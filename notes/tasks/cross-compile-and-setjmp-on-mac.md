@@ -27,8 +27,10 @@ matrix completion, not a prerequisite to starting its ready children.
 | [AArch64 QEMU spec gate](aarch64-qemu-spec-gate.md) | P1 | Cross codegen/linking | Repeatable target native/C conformance gate |
 | [AArch64 compiler-host matrix](aarch64-compiler-host-matrix.md) | P2 | Target spec gate | AArch64-host same-target and reverse-direction proof |
 
-The interface decision is complete (DD129, journal 687); toolchain/QEMU
-readiness is active next. Runtime work does not depend on the CLI implementation.
+The interface decision is complete (DD129, journal 687), as is toolchain/QEMU
+readiness (journal 688): an independent static ARM ELF runs with exact
+output/status controls and actual guest strace fault injection. Runtime and
+regex jumps are next; they do not depend on the CLI implementation.
 Cross codegen/linking joins their results; the full target suite follows the
 first executable, rather than postponing
 all execution until the suite is adapted. AArch64 compiler-host work reuses
