@@ -10,7 +10,7 @@ set -eu
 . common.sh
 setup cli
 set +e
-plan=78
+plan=113
 echo "1..$plan" >&3
 
 SASH=$(command -v "${SASH:-sash}")
@@ -92,7 +92,7 @@ extract_text=$($SASH --extract 2>&1 >/dev/null)
 
 # cli.13 the usage text covers every advertised flag
 missing=""
-for f in -c -o --emit-ir --emit-c --manifest --extract --no-taint --trace --sysroot= --heap-size=; do
+for f in -c -o --emit-ir --emit-c --manifest --extract --no-taint --trace --sysroot= --heap-size= --target= --runtime-lib= --linker=; do
     [[ $help_text == *"$f"* ]] || missing="$missing $f"
 done
 [[ -z $missing ]]; chk cli.13
@@ -629,12 +629,409 @@ sr_err=$(<host-loop.err)
 [[ $rc != 0 && ! -s host-loop.out && $sr_err == *SB5095* \
    && $sr_err == *'symlink chain does not terminate'* ]]; chk cli.44
 
-# A real linker failure cannot announce success or retain the temporary object.
-mkdir blocked-link-output
-$SASH -c 'echo yes' -o blocked-link-output >link-fail.out 2>link-fail.err; rc=$?
-[[ $rc != 0 && ! -s link-fail.out \
-   && $(<link-fail.err) == *'sash: linking failed'* \
-   && ! -e blocked-link-output.o && -d blocked-link-output ]]; chk cli.45
+# Native target, archive and linker selection; filenames remain single operands.
+native_host=$(uname -m)
+case $native_host in
+    x86_64) native_other=aarch64; foreign_machine=183 ;;
+    aarch64) native_other=x86_64; foreign_machine=62 ;;
+    *) echo "unsupported compiler host: $native_host" >&3; exit 1 ;;
+esac
+mkdir 'native tools' 'native lib' 'native output'
+cp "$SASH_RT_LIB" 'native lib/runtime.a'
+cat > 'native tools/linker' <<'SH'
+#!/bin/sh
+printf '%s\n' "$@" > native.argv
+cp "$3" native-input.o || exit
+exec ld "$@"
+SH
+chmod +x 'native tools/linker'
+"$SASH" --target="$native_host" --runtime-lib='native lib/runtime.a' \
+    --linker="$PWD/native tools/linker" -c 'echo selected' -o 'native output/program' \
+    >native.out 2>native.err; rc=$?
+native_args=()
+[[ ! -f native.argv ]] || mapfile -t native_args < native.argv
+out=$('native output/program' 2>/dev/null)
+[[ $rc = 0 && $out = selected && ! -s native.err \
+   && ${#native_args[@]} = 9 && ${native_args[0]} = -o \
+   && ${native_args[1]} = 'native output/program' \
+   && ${native_args[3]} = "$(realpath 'native lib/runtime.a')" \
+   && ${native_args[4]} = -static && ${native_args[5]} = --gc-sections \
+   && ${native_args[6]} = -z && ${native_args[7]} = noexecstack \
+   && ${native_args[8]} = --strip-debug \
+   && ! -e ${native_args[2]} \
+   && $("$SASH" --extract 'native output/program') = 'echo selected' ]]; chk cli.46
 
+ok=1
+for target in arm x86 aarch64-unknown-linux-gnu bogus; do
+    "$SASH" --target="$target" -c 'echo no' -o unsupported >native.out 2>native.err; rc=$?
+    [[ $rc = 1 && ! -s native.out && ! -e unsupported \
+       && $(<native.err) == *"unsupported target (expected aarch64 or x86_64)"* ]] || ok=0
+done
+[[ $ok = 1 ]]; chk cli.47
+
+"$SASH" --target="$native_other" -c 'echo no' -o missing-runtime >native.out 2>native.err; rc=$?
+[[ $rc = 1 && ! -s native.out && ! -e missing-runtime \
+   && $(<native.err) == *'cross-compilation requires --runtime-lib=FILE'* ]]; chk cli.48
+
+"$SASH" --target="$native_other" --runtime-lib="$SASH_RT_LIB" -c 'echo no' \
+    -o missing-linker >native.out 2>native.err; rc=$?
+[[ $rc = 1 && ! -s native.out && ! -e missing-linker \
+   && $(<native.err) == *'cross-compilation requires --linker=PROGRAM'* ]]; chk cli.49
+
+ok=1
+for option in --target= --runtime-lib= --linker=; do
+    "$SASH" "$option" -c 'echo no' -o empty-option >native.out 2>native.err; rc=$?
+    [[ $rc = 1 && ! -s native.out && ! -e empty-option \
+       && $(<native.err) == *"$option needs a nonempty value"* ]] || ok=0
+done
+[[ $ok = 1 ]]; chk cli.50
+
+ok=1
+for option in "--target=$native_host" "--runtime-lib=$SASH_RT_LIB" --linker=ld; do
+    "$SASH" "$option" "$option" -c 'echo no' -o duplicate-option >native.out 2>native.err; rc=$?
+    [[ $rc = 1 && ! -s native.out && ! -e duplicate-option \
+       && $(<native.err) == *'may only be supplied once'* ]] || ok=0
+done
+[[ $ok = 1 ]]; chk cli.51
+
+ok=1
+for option in "--target=$native_host" "--runtime-lib=$SASH_RT_LIB" --linker=ld; do
+    for mode in --emit-c --emit-ir --manifest; do
+        "$SASH" "$mode" "$option" -c 'echo no' >native.out 2>native.err; rc=$?
+        [[ $rc = 1 && ! -s native.out \
+           && $(<native.err) == *"$option is native-only and cannot be used with $mode"* ]] || ok=0
+    done
+    "$SASH" --extract mybin source "$option" >native.out 2>native.err; rc=$?
+    [[ $rc = 1 && ! -s native.out \
+       && $(<native.err) == *"$option is native-only and cannot be used with --extract"* ]] || ok=0
+done
+[[ $ok = 1 ]]; chk cli.52
+
+# An option-looking output or extraction filename is not a native option.
+"$SASH" --emit-ir -o --target=aarch64 -c 'echo operand' >native.out 2>native.err; rc=$?
+ok=0
+[[ $rc = 0 && -s native.out && ! -s native.err ]] && ok=1
+"$SASH" --extract mybin source -o --target=aarch64 >native.out 2>native.err; rc=$?
+[[ $rc = 0 && $(<native.out) = 'echo hello' && ! -s native.err ]] || ok=0
+cp mybin ./--target=aarch64
+"$SASH" --extract --target=aarch64 source >native.out 2>native.err; rc=$?
+[[ $ok = 1 && $rc = 0 && $(<native.out) = 'echo hello' && ! -s native.err ]]; chk cli.53
+
+"$SASH" '--linker=ld --version' -c 'echo no' -o linker-string >native.out 2>native.err; rc=$?
+[[ $rc = 1 && ! -s native.out && ! -e linker-string \
+   && $(<native.err) == *'cannot run linker ld --version:'* ]]; chk cli.54
+
+LD=/no/such/ld CC=/no/such/cc SASH_RT_LIB=/no/such/runtime \
+    "$SASH" -c 'echo defaults' -o native-default >native.out 2>native.err; rc=$?
+out=$(./native-default 2>/dev/null)
+[[ $rc = 0 && $out = defaults && ! -s native.err ]]; chk cli.55
+
+mkdir runtime-directory
+printf 'not an archive\n' > invalid-runtime
+printf '!<arch>\n' > empty-runtime.a
+ok=1
+for file in nonexistent-runtime runtime-directory invalid-runtime empty-runtime.a; do
+    "$SASH" --runtime-lib="$file" -c 'echo no' -o bad-runtime >native.out 2>native.err; rc=$?
+    [[ $rc = 1 && ! -s native.out && ! -e bad-runtime \
+       && $(<native.err) == *"$file"* \
+       && $(<native.err) != *'panicked'* \
+       && $(grep -c '^sash:' native.err) = 1 ]] || ok=0
+done
+[[ $ok = 1 ]]; chk cli.56
+
+# Even an unused incompatible archive member must be rejected before linking.
+printf 'int unused(void) { return 0; }\n' > archive-input.c
+gcc -c archive-input.c -o archive-input.o
+cp archive-input.o foreign.o
+python3 - "$foreign_machine" <<'PY'
+import struct
+import sys
+with open("foreign.o", "r+b") as f:
+    f.seek(18)
+    f.write(struct.pack("<H", int(sys.argv[1])))
+PY
+cp "$SASH_RT_LIB" mixed-runtime.a
+ar q mixed-runtime.a foreign.o
+rm -f native.argv
+"$SASH" --runtime-lib=mixed-runtime.a --linker="$PWD/native tools/linker" \
+    -c 'echo no' -o mixed-runtime-output >native.out 2>native.err; rc=$?
+[[ $rc = 1 && ! -s native.out && ! -e mixed-runtime-output && ! -e native.argv \
+   && $(<native.err) == *'member "foreign.o": expected little-endian 64-bit'* ]]; chk cli.57
+
+ar qc executable-runtime.a mybin
+"$SASH" --runtime-lib=executable-runtime.a -c 'echo no' -o executable-runtime-output \
+    >native.out 2>native.err; rc=$?
+[[ $rc = 1 && ! -s native.out && ! -e executable-runtime-output \
+   && $(<native.err) == *'Relocatable ELF'* ]]; chk cli.58
+
+ar qcT thin-runtime.a archive-input.o
+"$SASH" --runtime-lib=thin-runtime.a -c 'echo no' -o thin-runtime-output \
+    >native.out 2>native.err; rc=$?
+[[ $rc = 1 && ! -s native.out && ! -e thin-runtime-output \
+   && $(<native.err) == *'runtime archive must contain its objects, not thin references'* ]]; chk cli.59
+
+mkdir spawn-failure
+printf '#!/bin/sh\nexit 0\n' > 'native tools/not-executable'
+ok=1
+for linker in "$PWD/native tools/missing" "$PWD/native tools/not-executable"; do
+    "$SASH" --linker="$linker" -c 'echo no' -o spawn-failure/program \
+        >native.out 2>native.err; rc=$?
+    [[ $rc = 1 && ! -s native.out && $(<native.err) == *"cannot run linker $linker:"* \
+       && $(grep -c '^sash:' native.err) = 1 \
+       && -z $(find spawn-failure -mindepth 1 -maxdepth 1) ]] || ok=0
+done
+[[ $ok = 1 ]]; chk cli.60
+
+mkdir failed-link
+"$SASH" --linker=/bin/false -c 'echo no' -o failed-link/program >native.out 2>native.err; rc=$?
+[[ $rc = 1 && ! -s native.out && $(<native.err) == *'sash: linking failed: /bin/false'* \
+   && -z $(find failed-link -mindepth 1 -maxdepth 1) ]]; chk cli.61
+
+mkdir missing-link-output
+"$SASH" --linker=/bin/true -c 'echo no' -o missing-link-output/program \
+    >native.out 2>native.err; rc=$?
+[[ $rc = 1 && ! -s native.out && $(<native.err) == *'missing-link-output/program:'* \
+   && -z $(find missing-link-output -mindepth 1 -maxdepth 1) ]]; chk cli.62
+
+cp mybin foreign-executable
+python3 - "$foreign_machine" <<'PY'
+import struct
+import sys
+with open("foreign-executable", "r+b") as f:
+    f.seek(18)
+    f.write(struct.pack("<H", int(sys.argv[1])))
+PY
+cat > 'native tools/copy-linker' <<'SH'
+#!/bin/sh
+cp foreign-executable "$2"
+SH
+chmod +x 'native tools/copy-linker'
+"$SASH" --linker="$PWD/native tools/copy-linker" -c 'echo no' -o wrong-isa \
+    >native.out 2>native.err; rc=$?
+[[ $rc = 1 && ! -s native.out \
+   && ! -e wrong-isa \
+   && $(<native.err) == *'linker output wrong-isa: expected little-endian 64-bit'* ]]; chk cli.63
+
+printf 'int main(void) { return 0; }\n' > dynamic.c
+gcc -no-pie dynamic.c -o foreign-executable
+"$SASH" --linker="$PWD/native tools/copy-linker" -c 'echo no' -o dynamic-output \
+    >native.out 2>native.err; rc=$?
+[[ $rc = 1 && ! -s native.out \
+   && ! -e dynamic-output \
+   && $(<native.err) == *'linker output dynamic-output is not static'* ]]; chk cli.64
+
+# Object ownership is independent of the requested executable's basename.
+mkdir object-neighbor
+printf 'keep this object\n' > object-neighbor/program.o
+"$SASH" -c 'echo safe' -o object-neighbor/program >native.out 2>native.err; rc=$?
+[[ $rc = 0 && ! -s native.err && $(object-neighbor/program) = safe \
+   && $(<object-neighbor/program.o) = 'keep this object' \
+   && $(find object-neighbor -mindepth 1 -maxdepth 1 | sort) \
+      = $'object-neighbor/program\nobject-neighbor/program.o' ]]; chk cli.65
+
+mkdir object-symlink
+printf 'keep the target\n' > object-symlink/target
+ln -s target object-symlink/program.o
+"$SASH" -c 'echo safe' -o object-symlink/program >native.out 2>native.err; rc=$?
+[[ $rc = 0 && ! -s native.err && $(object-symlink/program) = safe \
+   && -L object-symlink/program.o && $(readlink object-symlink/program.o) = target \
+   && $(<object-symlink/target) = 'keep the target' \
+   && $(find object-symlink -mindepth 1 -maxdepth 1 | wc -l) = 3 ]]; chk cli.66
+
+mkdir -p object-directory/program.o
+"$SASH" -c 'echo safe' -o object-directory/program >native.out 2>native.err; rc=$?
+[[ $rc = 0 && ! -s native.err && $(object-directory/program) = safe \
+   && -d object-directory/program.o \
+   && $(find object-directory -mindepth 1 -maxdepth 1 | wc -l) = 2 ]]; chk cli.67
+
+printf 'parent file\n' > object-parent-file
+ok=1
+for parent in object-missing-directory object-parent-file; do
+    "$SASH" -c 'echo no' -o "$parent/program" >native.out 2>native.err; rc=$?
+    [[ $rc = 1 && ! -s native.out \
+       && $(<native.err) == *"cannot create temporary object in $parent:"* \
+       && $(grep -c '^sash:' native.err) = 1 \
+       && $(grep -cE 'SB[0-9]{4}|panicked' native.err) = 0 ]] || ok=0
+done
+[[ $ok = 1 && $(<object-parent-file) = 'parent file' \
+   && ! -e object-missing-directory ]]; chk cli.68
+
+mkdir object-write-failure
+(trap '' XFSZ; exec prlimit --fsize=512 "$SASH" -c 'echo no' -o object-write-failure/program) \
+    >native.out 2>native.err; rc=$?
+[[ $rc = 1 && ! -s native.out \
+   && $(<native.err) == *'cannot write temporary object'* \
+   && $(<native.err) == *'File too large'* \
+   && $(grep -c '^sash:' native.err) = 1 \
+   && -z $(find object-write-failure -mindepth 1 -maxdepth 1) ]]; chk cli.69
+
+# Default linker spawn failures need the same non-panicking cleanup.
+mkdir default-spawn-failure empty-tool-path blocked-tool-path
+printf '#!/bin/sh\nexit 0\n' > blocked-tool-path/ld
+ok=1
+for tools in empty-tool-path blocked-tool-path; do
+    PATH="$PWD/$tools" "$SASH" -c 'echo no' -o default-spawn-failure/program \
+        >native.out 2>native.err; rc=$?
+    [[ $rc = 1 && ! -s native.out && $(<native.err) == *'cannot run linker ld:'* \
+       && $(grep -c '^sash:' native.err) = 1 \
+       && -z $(find default-spawn-failure -mindepth 1 -maxdepth 1) ]] || ok=0
+done
+[[ $ok = 1 ]]; chk cli.70
+
+# A source operand that starts like an option still reaches source validation.
+"$SASH" --emit-ir -c '--target=aarch64' >native.out 2>native.err; rc=$?
+[[ $rc = 1 && ! -s native.out && $(<native.err) == *SB5011* \
+   && $(<native.err) != *'native-only'* && $(<native.err) != *'unrecognized option'* ]]; chk cli.71
+
+# A successful no-op linker must not validate yesterday's executable.
+mkdir stale-output
+cp mybin stale-output/program
+"$SASH" --linker=/bin/true -c 'echo new' -o stale-output/program \
+    >native.out 2>native.err; rc=$?
+[[ $rc = 1 && ! -s native.out && $(<native.err) == *'stale-output/program:'* \
+   && -z $(find stale-output -mindepth 1 -maxdepth 1) ]]; chk cli.72
+
+# Once linking starts, neither old nor partially linked output may remain.
+cat > 'native tools/partial-linker' <<'SH'
+#!/bin/sh
+cp mybin "$2" || exit
+exit 7
+SH
+chmod +x 'native tools/partial-linker'
+mkdir output-failure
+ok=1
+for linker in partial-linker missing not-executable; do
+    cp mybin output-failure/program
+    "$SASH" --linker="$PWD/native tools/$linker" -c 'echo new' -o output-failure/program \
+        >native.out 2>native.err; rc=$?
+    [[ $rc = 1 && ! -s native.out && $(<native.err) == *"$linker"* \
+       && $(grep -c '^sash:' native.err) = 1 \
+       && -z $(find output-failure -mindepth 1 -maxdepth 1) ]] || ok=0
+done
+[[ $ok = 1 ]]; chk cli.73
+
+# Source, type, runtime and object-write errors precede output removal.
+mkdir early-failure
+ok=1
+for failure in source type runtime object; do
+    cp mybin early-failure/program
+    case $failure in
+        source)
+            "$SASH" -c 'if' -o early-failure/program >native.out 2>native.err; rc=$?
+            expected=SB4027 ;;
+        type)
+            "$SASH" -c 'int n=bad; echo "$n"' -o early-failure/program \
+                >native.out 2>native.err; rc=$?
+            expected=SB4030 ;;
+        runtime)
+            "$SASH" --runtime-lib=nonexistent-runtime -c 'echo new' -o early-failure/program \
+                >native.out 2>native.err; rc=$?
+            expected='runtime archive nonexistent-runtime:' ;;
+        object)
+            (trap '' XFSZ; exec prlimit --fsize=512 "$SASH" -c 'echo new' -o early-failure/program) \
+                >native.out 2>native.err; rc=$?
+            expected='cannot write temporary object' ;;
+    esac
+    [[ $rc = 1 && ! -s native.out && $(<native.err) == *"$expected"* \
+       && $(find early-failure -mindepth 1 -maxdepth 1) = early-failure/program ]] || ok=0
+    cmp -s mybin early-failure/program || ok=0
+done
+[[ $ok = 1 ]]; chk cli.74
+
+# Replacing an output link must never write through to its other name.
+mkdir linked-output
+ok=1
+for kind in symbolic hard; do
+    cp mybin "linked-output/$kind-target"
+    if [[ $kind = symbolic ]]; then
+        ln -s "$kind-target" "linked-output/$kind"
+    else
+        ln "linked-output/$kind-target" "linked-output/$kind"
+    fi
+    "$SASH" -c 'echo new' -o "linked-output/$kind" >native.out 2>native.err; rc=$?
+    [[ $rc = 0 && ! -s native.err && ! -L linked-output/$kind \
+       && $("linked-output/$kind") = new ]] || ok=0
+    cmp -s mybin "linked-output/$kind-target" || ok=0
+done
+[[ $ok = 1 ]]; chk cli.75
+
+# A linker cannot substitute a symlink to an existing executable.
+cat > 'native tools/symlink-linker' <<'SH'
+#!/bin/sh
+ln -s ../mybin "$2"
+SH
+chmod +x 'native tools/symlink-linker'
+mkdir symlink-result
+cp mybin original-bin
+"$SASH" --linker="$PWD/native tools/symlink-linker" -c 'echo new' -o symlink-result/program \
+    >native.out 2>native.err; rc=$?
+[[ $rc = 1 && ! -s native.out && $(<native.err) == *'not a regular file'* \
+   && -z $(find symlink-result -mindepth 1 -maxdepth 1) \
+   && $(./mybin) = hello ]] && cmp -s mybin original-bin; chk cli.76
+
+# Refuse non-file destinations without deleting them or invoking the linker.
+mkdir blocked-link-output
+mkfifo fifo-link-output
+rm -f native.argv
+ok=1
+for output in blocked-link-output fifo-link-output; do
+    timeout "$SPEC_TIMEOUT" "$SASH" --linker="$PWD/native tools/linker" -c 'echo new' -o "$output" \
+        >native.out 2>native.err; rc=$?
+    [[ $rc = 1 && ! -s native.out && ! -e native.argv \
+       && $(<native.err) == *"cannot remove previous output $output: not a regular file or symlink"* ]] || ok=0
+done
+[[ $ok = 1 && -d blocked-link-output && -p fifo-link-output ]]; chk cli.77
+
+# Cleanup failures are reported alongside the primary link failure.
+cat > 'native tools/failed-cleanup-linker' <<'SH'
+#!/bin/sh
+rm "$3" || exit
+mkdir "$3" "$2" || exit
+exit 7
+SH
+chmod +x 'native tools/failed-cleanup-linker'
+mkdir failed-cleanup
+"$SASH" --linker="$PWD/native tools/failed-cleanup-linker" -c 'echo new' -o failed-cleanup/program \
+    >native.out 2>native.err; rc=$?
+[[ $rc = 1 && ! -s native.out && $(grep -c '^sash:' native.err) = 1 \
+   && $(<native.err) == *'linking failed:'* \
+   && $(<native.err) == *'cannot remove failed linker output failed-cleanup/program:'* \
+   && $(<native.err) == *'cannot remove temporary object '* \
+   && -d failed-cleanup/program \
+   && $(find failed-cleanup -mindepth 1 -maxdepth 1 -type d | wc -l) = 2 ]]; chk cli.78
+
+# A real unlink error must stop before the linker can overwrite old output.
+mkdir denied-output
+cp mybin denied-output/program
+rm -f native.argv
+strace -qq -e trace=unlink -e inject=unlink:error=EACCES:when=1 -o unlink.trace \
+    "$SASH" --linker="$PWD/native tools/linker" -c 'echo new' -o denied-output/program \
+    >native.out 2>native.err; rc=$?
+[[ $rc = 1 && ! -s native.out && ! -e native.argv \
+   && $(<native.err) == *'cannot remove previous output denied-output/program: Permission denied'* \
+   && $(find denied-output -mindepth 1 -maxdepth 1) = denied-output/program ]] \
+    && cmp -s mybin denied-output/program \
+    && grep -Eq '^unlink\("denied-output/program"\).*EACCES.*\(INJECTED\)' unlink.trace; chk cli.79
+
+# A valid but incomplete runtime reaches a real GNU ld failure (formerly cli.45).
+printf 'extern int main(void); void _start(void) { (void) main(); }\n' > incomplete-start.c
+gcc -c incomplete-start.c -o incomplete-start.o
+ar qc incomplete-runtime.a incomplete-start.o
+mkdir incomplete-link
+rm -f native.argv
+"$SASH" --runtime-lib=incomplete-runtime.a --linker="$PWD/native tools/linker" \
+    -c 'echo new' -o incomplete-link/program >native.out 2>native.err; rc=$?
+[[ $rc = 1 && ! -s native.out && -s native.argv \
+   && $(<native.err) == *'undefined reference'* && $(<native.err) == *'sash: linking failed:'* \
+   && -z $(find incomplete-link -mindepth 1 -maxdepth 1) ]]; chk cli.80
+
+# GNU ld can succeed after discarding everything when the archive lacks _start.
+ar qc missing-entry-runtime.a archive-input.o
+mkdir missing-entry
+"$SASH" --runtime-lib=missing-entry-runtime.a -c 'echo new' -o missing-entry/program \
+    >native.out 2>native.err; rc=$?
+[[ $rc = 1 && ! -s native.out \
+   && $(<native.err) == *'linker output missing-entry/program has no entry point'* \
+   && -z $(find missing-entry -mindepth 1 -maxdepth 1) ]]; chk cli.81
 set -e
 tally

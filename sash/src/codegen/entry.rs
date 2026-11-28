@@ -14,8 +14,7 @@ use std::collections::HashMap;
 use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::types::I64;
 use cranelift_codegen::ir::{Function, InstBuilder, MemFlags, Signature, UserFuncName};
-use cranelift_codegen::isa::CallConv;
-use cranelift_codegen::settings;
+use cranelift_codegen::isa::{CallConv, OwnedTargetIsa};
 use cranelift_codegen::verifier::verify_function;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
 use cranelift_module::{default_libcall_names, Linkage, Module};
@@ -50,6 +49,7 @@ pub fn compile_to_object(
     ssa: &crate::ssa::SsaProgram,
     bash_source: &str,
     enable_trace: bool,
+    isa: OwnedTargetIsa,
 ) -> Result<Vec<u8>, Vec<String>> {
     // DD#109: every native compile carries its own IR and manifest. The IR
     // emitter is exhaustive by construction, so running it on every build
@@ -67,6 +67,7 @@ pub fn compile_to_object(
                 manifest: &manifest_text,
             },
             enable_trace,
+            isa,
         )
     }));
     match result {
@@ -107,15 +108,14 @@ fn manifest_text(ssa: &SsaProgram) -> String {
     s
 }
 
-pub fn compile_ssa(program: &SsaProgram, embedded: Embedded, trace: bool) -> Vec<u8> {
-    let shared_flags = settings::Flags::new(settings::builder());
-    let isa = cranelift_native::builder()
-        .expect("host ISA")
-        .finish(shared_flags)
-        .expect("build ISA");
-
-    let obj_builder = ObjectBuilder::new(isa.clone(), "sash_program", default_libcall_names())
-        .expect("ObjectBuilder");
+pub fn compile_ssa(
+    program: &SsaProgram,
+    embedded: Embedded,
+    trace: bool,
+    isa: OwnedTargetIsa,
+) -> Vec<u8> {
+    let obj_builder =
+        ObjectBuilder::new(isa, "sash_program", default_libcall_names()).expect("ObjectBuilder");
     let mut module = ObjectModule::new(obj_builder);
 
     super::setup::define_heap_size(&mut module);
@@ -642,7 +642,8 @@ mod tests {
         // on stderr would read as a test failure.
         let prev = std::panic::take_hook();
         std::panic::set_hook(Box::new(|_| {}));
-        let result = compile_to_object(&program, &ssa, "", false);
+        let isa = crate::native::Target::host().unwrap().isa().unwrap();
+        let result = compile_to_object(&program, &ssa, "", false, isa);
         std::panic::set_hook(prev);
 
         let diags = result.expect_err("codegen must not succeed on a dangling entry");
@@ -658,7 +659,8 @@ mod tests {
         };
         let mut ssa = crate::ssa::SsaProgram::new();
         ssa.new_block("fn_unbound");
-        let diags = compile_to_object(&program, &ssa, "", false)
+        let isa = crate::native::Target::host().unwrap().isa().unwrap();
+        let diags = compile_to_object(&program, &ssa, "", false, isa)
             .expect_err("an unbound function template must not be emitted or silently skipped");
         assert_eq!(
             diags,

@@ -11,6 +11,7 @@ pub mod codegen;
 pub(crate) mod diagnostic;
 #[path = "../../sash-rt/src/glob_pattern.rs"]
 pub(crate) mod glob_pattern;
+pub(crate) mod native;
 pub(crate) mod output_taint;
 pub(crate) mod redirect_proof;
 pub(crate) mod regex_proof;
@@ -369,8 +370,6 @@ fn kind_from_metadata(md: &std::fs::Metadata) -> FileKind {
     }
 }
 
-use std::process::Command;
-
 /// The one usage text. Every call site prints this — there used to be three
 /// different strings, each advertising a different subset of the real flags.
 ///
@@ -394,6 +393,9 @@ Usage: sash [OPTION]... <script.sh>
   --no-taint          disable all taint checking (DD#82 escape hatch)
   --trace             compile in runtime tracing (DD#32)
   --heap-size=<size>  heap reservation, e.g. 512K, 64M, 2G (default 256M)
+  --target=<arch>     native Linux target: aarch64 or x86_64 (default host)
+  --runtime-lib=FILE  target runtime archive (required for cross-compilation)
+  --linker=PROGRAM    GNU-ld-compatible linker (required for cross-compilation)
   --sysroot=<path>    resolve external commands under PATH";
 
 /// Every `--` flag the driver accepts. An unknown one used to be collected
@@ -419,6 +421,7 @@ fn is_known_flag(flag: &str) -> bool {
     KNOWN_FLAGS.contains(&flag)
         || flag.starts_with("--sysroot=")
         || flag.starts_with("--heap-size=")
+        || native::is_option(flag)
 }
 
 pub fn cli_main(args: Vec<String>) {
@@ -466,15 +469,7 @@ pub fn cli_main(args: Vec<String>) {
         return;
     }
 
-    compile_native(
-        input,
-        &source,
-        &program,
-        &ssa,
-        parsed.output_path,
-        parsed.inline_source.is_some(),
-        &parsed.flags,
-    );
+    compile_native(input, &source, &program, &ssa, &parsed);
 }
 
 fn reject_bound_diagnostics(
@@ -584,6 +579,7 @@ fn check_flags(flags: &[&str]) {
         eprintln!("sash: '{f}' is not a valid flag — use sash-convert for source transformations");
         std::process::exit(1);
     }
+    native::check_mode_flags(flags).unwrap_or_else(native_error);
     if let Some(f) = flags.iter().find(|f| !is_known_flag(f)) {
         eprintln!("sash: unrecognized option '{f}'");
         eprintln!("{USAGE}");
@@ -858,6 +854,9 @@ fn dump_sash_source(args: &[String]) {
         eprintln!("{USAGE}");
         std::process::exit(1);
     }
+    let options = collect_cli_args(&args[2..]);
+    native::reject_options_in_mode(options.flags.iter().copied(), "--extract")
+        .unwrap_or_else(native_error);
     let binary_path = &args[2];
     let which = args.get(3).map(String::as_str).unwrap_or("source");
     let section = match which {
@@ -920,6 +919,7 @@ struct ParsedCli<'a> {
     output_path: Option<&'a str>,
     inline_source: Option<&'a str>,
     input: &'a str,
+    native: Option<native::Options>,
 }
 
 #[derive(Default)]
@@ -931,18 +931,24 @@ struct CliAccum<'a> {
 }
 
 fn parse_cli_args(args: &[String]) -> ParsedCli<'_> {
-    let mut acc = CliAccum::default();
-    let mut i = 1;
-    while i < args.len() {
-        i += take_cli_arg(args, i, &mut acc);
-    }
+    let acc = collect_cli_args(args);
     check_flags(&acc.flags);
     ParsedCli {
+        native: native::Options::parse(&acc.flags).unwrap_or_else(native_error),
         input: resolve_input(&acc.positional, acc.inline_source),
         flags: acc.flags,
         output_path: acc.output_path,
         inline_source: acc.inline_source,
     }
+}
+
+fn collect_cli_args(args: &[String]) -> CliAccum<'_> {
+    let mut acc = CliAccum::default();
+    let mut i = 1;
+    while i < args.len() {
+        i += take_cli_arg(args, i, &mut acc);
+    }
+    acc
 }
 
 /// Consume the argument at `i`, returning how many tokens it used — 2 for an
@@ -1054,39 +1060,9 @@ fn native_output_path(input: &str, output_path: Option<&str>, is_inline: bool) -
         .to_string()
 }
 
-/// Link the object against the runtime, then drop the object.
-///
-/// `-o` and the name must be SEPARATE arguments: `ld` uses
-/// `getopt_long_only`, so a glued `-ou` is matched against single-dash long
-/// options, where `ou` is an unambiguous prefix of `--out-implib` — which
-/// takes an argument, so ld swallowed the object file and left `_start`
-/// with an undefined reference to `main`.
-fn link_object(obj_path: &str, output: &str) {
-    let rt_path = format!(
-        "{}/../sash-rt/target/release/libsash_rt.a",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let ld = Command::new("ld")
-        .args([
-            "-o",
-            output,
-            obj_path,
-            &rt_path,
-            "-static",
-            "--gc-sections",
-            "-z",
-            "noexecstack",
-            "--strip-debug",
-        ])
-        .status()
-        .expect("ld failed");
-
-    let _ = std::fs::remove_file(obj_path);
-
-    if !ld.success() {
-        eprintln!("sash: linking failed");
-        std::process::exit(1);
-    }
+fn native_error<T>(message: String) -> T {
+    eprintln!("sash: {message}");
+    std::process::exit(1);
 }
 
 fn compile_native(
@@ -1094,17 +1070,19 @@ fn compile_native(
     source: &str,
     program: &crate::ir::Program,
     ssa: &crate::ssa::SsaProgram,
-    output_path: Option<&str>,
-    is_inline: bool,
-    flags: &[&str],
+    parsed: &ParsedCli<'_>,
 ) {
-    let output = native_output_path(input, output_path, is_inline);
-    let obj_path = format!("{}.o", output);
+    let output = native_output_path(input, parsed.output_path, parsed.inline_source.is_some());
+    let options = parsed
+        .native
+        .as_ref()
+        .expect("native mode has target options");
+    run_ssa_taint_gate(input, ssa, &parsed.flags);
+    let runtime = options.runtime_path().unwrap_or_else(native_error);
+    let isa = options.target.isa().unwrap_or_else(native_error);
 
-    run_ssa_taint_gate(input, ssa, flags);
-
-    let trace = flags.contains(&"--trace");
-    let obj_bytes = match codegen::compile_to_object(program, ssa, source, trace) {
+    let trace = parsed.flags.contains(&"--trace");
+    let obj_bytes = match codegen::compile_to_object(program, ssa, source, trace, isa) {
         Ok(bytes) => bytes,
         Err(diags) => {
             for d in &diags {
@@ -1113,9 +1091,9 @@ fn compile_native(
             std::process::exit(1);
         }
     };
-    std::fs::write(&obj_path, &obj_bytes).expect("write .o");
-
-    link_object(&obj_path, &output);
+    options
+        .link(&obj_bytes, &runtime, std::path::Path::new(&output))
+        .unwrap_or_else(native_error);
 
     println!("sash: {} -> {} (static binary)", input, output);
 }
@@ -1271,9 +1249,13 @@ mod native_error_tests {
                 "",
                 &program,
                 &ssa,
-                Some("/dev/null/not-created"),
-                false,
-                &[],
+                &super::ParsedCli {
+                    flags: vec![],
+                    output_path: Some("/dev/null/not-created"),
+                    inline_source: None,
+                    input: "native-codegen-fixture.sash",
+                    native: crate::native::Options::parse(&[]).unwrap(),
+                },
             );
             unreachable!("the native driver must exit on a codegen error");
         }

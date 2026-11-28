@@ -1,15 +1,52 @@
 title: "BUG: the native driver's temporary object `<output>.o` panics on a failed write or ld spawn, and overwrites, then deletes, whatever already has that name"
-status: open
+status: done
 priority: P2
 kind: bug
 depends: []
 gates:
   - "no input makes `sash` panic while writing the object or starting `ld`: each failure is one `sash:` diagnostic and exit 1, as `read_source` does"
-  - "a failure leaves no object behind, and `sash` never deletes or writes through a file it did not create"
+  - "Every write/link failure attempts temporary-object cleanup; cleanup failures are reported alongside the primary error. Neighboring objects and backing files are preserved."
+  - "Replacement of the requested executable follows DD129: remove only its regular-file/symlink pathname after object writing, immediately before linking."
   - "a pre-existing `<output>.o`, regular file or symlink, is untouched by a compile"
-  - "every new spec fails on the pre-fix binary (its negative control)"
+  - "Each repaired behavior has a failing before-control; preservation cases are distinguished and pinned by independent reversions where needed."
 
-## What
+## Resolved, 2026-11-28
+
+The native driver uses an exclusively created, same-directory temporary
+object rather than `<output>.o`. Object creation/writing and linker spawn
+errors return one `sash:` diagnostic with exit 1, not a Rust panic. Explicit
+cleanup runs on success and failure; failed cleanup is reported, including
+alongside the original error. A neighboring regular file, directory or
+symlink named `<output>.o` is not used or removed.
+
+DG selected the executable replacement boundary while implementing native
+cross-compilation: preserve old output through source/runtime/object-write
+failures, then remove only its pathname immediately before linking.
+Symlink targets and other hard links remain untouched; special-file
+destinations refuse. Failed/invalid linker output is removed, with explicit
+cleanup errors. A successful no-op linker cannot reuse stale output.
+This supersedes the old gate's unqualified deletion wording: the requested
+executable is intentionally replaced, whereas unrelated/backing files are not.
+There is no same-destination concurrency or atomic-publication guarantee.
+
+`cli.65`-`cli.69` and `cli.72`-`cli.81` cover the object/output failures and
+preservation contract. The actual object-write resource trace confirms
+exclusive creation, EFBIG and cleanup while preserving the prior executable.
+Independent reversions pin removal, its timing, secondary error reporting
+and failed-output cleanup. Real GNU ld unresolved-symbol and missing-entry
+cases exercise link failure and successful-but-unusable output respectively.
+The complete CLI file passes 113 checks in each mode. The ordinary gate
+passes with 13599 checks, no failures/flips and only the expected `cli.45`
+retirement in each mode.
+
+[DD129](../decisions/DD129-runtime-syscall-layer.md) owns the selected
+output contract; [journal 690](../journal/690-native-aarch64-codegen-and-linking.md)
+records the controls and gate. The separate
+[stdout-write owner](bug-stdout-write-failure-panics.md) remains open.
+A valid executable can remain if only final object cleanup or the completion
+message fails; this repair does not claim stdout delivery is fixed.
+
+## Original finding, 2026-10-26
 
 B55 in `batch-531-findings.md`. It went to the backlog on 2026-10-26 under
 DG's rule for the port: the branch does not fix it, and nothing in the port
@@ -58,7 +95,7 @@ output also race on one object.
 - `sash-convert/src/main.rs:64-68`: a failed output write is
   `sash-convert: <path>: <error>`, exit 1.
 
-## Design notes (2026-10-26 research; not yet discussed with DG)
+## Historical design notes (2026-10-26; superseded by the resolution above)
 
 1. ld spawn: take the `Result`, remove the object first, then report
    `sash: linking failed: ld is not installed` or
@@ -77,7 +114,7 @@ output also race on one object.
    If DG prefers an alternative, the specs change with it (the `d.o`
    directory row stops failing under a unique name).
 
-## Specs
+## Original spec scaffolding
 
 - In `spec/cli.sh`, which runs in both modes, so each check counts twice in
   the sweep. Take the id high-water mark from `spec.db` (it was `cli.45` on

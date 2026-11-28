@@ -1569,6 +1569,7 @@ mod invariant_tests {
                     manifest: "",
                 },
                 false,
+                crate::native::Target::host().unwrap().isa().unwrap(),
             )
         })
         .expect_err("malformed SSA must not compile");

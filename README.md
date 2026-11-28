@@ -46,9 +46,10 @@ Compilation alone does not sign a binary or make it tamper-evident.
 
 ## Build and run
 
-The current working platform is **x86-64 Linux**. AArch64 and
-cross-compilation support are planned, not yet delivered. The language
-and toolchain are under active development.
+The current compiler host is **x86-64 Linux**. AArch64 Linux cross-emission
+is implemented and generated programs run under QEMU; the full target suite
+and AArch64 compiler-host support are still in progress. The language and
+toolchain are under active development.
 
 Building requires stable Rust, a C development toolchain, and `ld`.
 From the repository root, build the separate runtime workspace, then the
@@ -70,8 +71,10 @@ sash total.sb -o total
 printf '12\n30\n' | ./total
 ```
 
-This prints `Total: 42`. Keep the build checkout: the compiler
-uses its runtime archive when linking.
+This prints `Total: 42`. By default, linking uses the runtime archive in the
+compiler's build checkout; `--runtime-lib=FILE` selects another.
+Cross builds require `--target=aarch64`, a matching runtime archive and
+`--linker=PROGRAM`. See [sash(1)](docs/sash.1) for the explicit tool contract.
 
 For existing Bash scripts, `sash-convert` assists migration:
 

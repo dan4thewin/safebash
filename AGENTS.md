@@ -272,9 +272,18 @@ Build system uses Plan 9 `mk` (not `make`). Top-level `mkfile` has
 **`sash-rt` is a SEPARATE cargo workspace.** Build the runtime with
 `(cd sash-rt && cargo build --release)` — `cargo build -p sash-rt` from the
 repo root fails ("package ID `sash-rt` did not match any packages"). Its
-output is `sash-rt/target/release/libsash_rt.a`; the c/native backends link
-it via `SASH_RT_LIB`. Rebuild it after touching `sash-rt/src` before an
+output is `sash-rt/target/release/libsash_rt.a`; the C spec harness links
+that archive through `SASH_RT_LIB`. Rebuild it after touching `sash-rt/src` before an
 `--emit-c` link, or gcc reports undefined references to new runtime symbols.
+
+Native `--target=aarch64|x86_64` defaults to the running compiler's
+architecture. Cross builds require explicit `--runtime-lib=FILE` and
+`--linker=PROGRAM`; same-target defaults remain the build-checkout archive
+and `ld`. Native selection never reads `SASH_RT_LIB`, `LD` or `CC`.
+Keep compiler-host regex and target runtime artifacts distinct; `--sysroot`
+only resolves external commands. `native.rs` validates archives/output and
+owns exclusive temporary objects. Preserve DD129's boundary: remove old
+output only after the object write, immediately before linking.
 
 Project-owned Linux syscall bindings live in `sash-rt/src/linux_syscalls.rs`
 (DD129), not scattered through `lib.rs`. Use public rustix where its

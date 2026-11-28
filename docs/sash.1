@@ -1,4 +1,4 @@
-.TH SASH 1 "2026-11-12" "safebash" "User Commands"
+.TH SASH 1 "2026-11-28" "safebash" "User Commands"
 .SH NAME
 sash \- compile safebash programs to static Linux executables
 .SH SYNOPSIS
@@ -56,6 +56,45 @@ defaults to
 .BR program.sb.out .
 An explicit output path is recommended.
 This option does not redirect inspection or C output.
+.TP
+.BI \-\-target= architecture
+Select native Linux output:
+.B aarch64
+or
+.BR x86_64 .
+Omission selects the running compiler's architecture, not the machine
+that built the compiler.
+Cross builds require both
+.B \-\-runtime-lib
+and
+.BR \-\-linker .
+.TP
+.BI \-\-runtime-lib= file
+Select the target runtime archive.
+It must be a nonempty, non-thin archive of matching little-endian ELF64
+relocatable objects.
+Same-architecture builds default to the build-checkout archive described
+under FILES.
+.TP
+.BI \-\-linker= program
+Select one GNU-ld-compatible executable or wrapper, by path or PATH lookup.
+Same-architecture builds default to
+.BR ld .
+Arguments are passed separately; this value is not shell-evaluated.
+Put additional SDK/toolchain arguments in an executable wrapper.
+.PP
+These three options are native-only and cannot accompany
+.BR \-\-emit-c ,
+.BR \-\-emit-ir ,
+.B \-\-manifest
+or
+.BR \-\-extract .
+The compiler does not download tools, build a runtime implicitly, or infer
+native artifacts from
+.BR LD ,
+.B CC
+or
+.BR SASH_RT_LIB .
 .TP
 .B \-\-emit-c
 Write C source to standard output instead of creating an executable.
@@ -164,6 +203,22 @@ Extraction is a separate artifact-reading operation.
 Native executables embed the source, IR and command manifest for
 .BR \-\-extract .
 Embedded source is recoverable text, not encrypted or authenticated.
+.PP
+Source checks, runtime validation and temporary-object writing preserve an
+existing output.
+Immediately before linking, an existing regular file or symlink at the
+output pathname is removed.
+Other hard links and symlink targets are left alone.
+Directories and other special-file destinations are refused.
+.PP
+A successful linker must create a regular, static executable for the
+selected target, with a nonzero entry point.
+Failed or invalid linker output is removed; cleanup errors are reported.
+Object files use exclusive temporary names beside the output, not
+.IR output.o .
+Concurrent writers to the same output are not supported.
+A valid executable can remain if only subsequent temporary-object cleanup
+or the completion message fails.
 .SH COMMAND RESOLUTION
 Bare external-command names are resolved at compile time using the
 compiler process's PATH.
@@ -179,8 +234,9 @@ Static linking does not bundle external commands or their dependencies.
 .TP
 .B PATH
 Used for external-command resolution and to locate build-host tools:
-.B ld
-for native linking, and
+the selected native linker (default
+.BR ld ),
+and
 .B unsquashfs
 when inspecting an image sysroot.
 .TP
@@ -197,11 +253,12 @@ disables tracing.
 .SH FILES
 .TP
 .I sash-rt/target/release/libsash_rt.a
-Runtime archive used by the native linker.
+Default runtime archive for same-architecture native linking.
 Its path is tied to the checkout where
 .B sash
 was built, not the current directory or the installed compiler's directory.
-Keep that build checkout and archive available.
+Keep that build checkout and archive available, or supply
+.BR \-\-runtime-lib=FILE .
 .B SASH_RT_LIB
 is not an override honored by the native driver.
 .SH EXIT STATUS
@@ -245,9 +302,20 @@ Trace a branch in a native executable:
 sash \-\-trace \-c 'int n=1; if (( n > 0 )) { echo yes }' \-o traced
 SASH_TRACE=1 ./traced
 .EE
+.PP
+Cross-compile on x86-64 Linux with explicitly supplied target artifacts:
+.PP
+.EX
+sash \-\-target=aarch64 \-\-runtime-lib=/path/to/arm/libsash_rt.a \e
+    \-\-linker=/path/to/ld.lld program.sb \-o program-arm
+.EE
+.PP
+Execute the result on AArch64 Linux or in an appropriate Linux emulator.
+External commands must exist in that target environment.
 .SH LIMITATIONS
-The verified native platform is x86-64 Linux.
-Full AArch64 support and cross-compilation are not yet delivered.
+The x86-64 Linux compiler emits x86-64 and AArch64 Linux executables.
+Generated ARM programs and runtime components execute under QEMU;
+the full target spec suite and AArch64 compiler-host matrix remain in progress.
 The compiler, language and runtime remain under active development.
 .PP
 Validation is not a sandbox or proof that an authored validation predicate
@@ -263,16 +331,9 @@ global searches; $ has no exception before a trailing newline.
 Dot and negated character classes exclude newline.
 There is no multiline-anchor flag.
 .SH BUGS
-Native builds use
-.I output.o
-as an intermediate object filename.
-An existing file at that name can be overwritten and removed.
-Concurrent builds to the same output are not safe.
-.PP
-Some driver I/O failures still cause a Rust panic, usually exiting 101,
-rather than a normal diagnostic.
-These include object-file writes, starting the linker, and stdout writes
-to a broken pipe or full device.
+Some stdout write failures still cause a Rust panic, usually exiting 101,
+rather than a normal diagnostic, including writes to a broken pipe or full
+device.
 A failed completion message can occur after an executable has been created.
 .SH SEE ALSO
 .BR sash-convert (1),

@@ -6,16 +6,19 @@ depends: []
 
 # aarch64 `_start` never calls `sash_trace_init`, so `--trace` is dead there
 
-The source repair below is complete. Its outstanding **AArch64 execution**
-gate now belongs to [the QEMU target spec gate](aarch64-qemu-spec-gate.md)
-under DG's 2026-11-28 Linux/AArch64 priority. Keep this bug done; do not
-mistake component assembly for the missing execution proof.
+The source repair below is complete. Journal 690 now executes real
+sash-generated **AArch64 branch/loop tracing** on QEMU cortex-a57 and max:
+enabled trace bytes match independently asserted host output, and unset
+tracing is silent. Dynamic inputs exercise both branch outcomes and EXIT/ERR.
+The complete `tr.*` campaign remains with
+[the QEMU target spec gate](aarch64-qemu-spec-gate.md), not claimed run by this
+bounded program. Keep this bug done.
 
 Journal 689 now executes the complete ARM runtime and checks trace-flag
 initialization with enabled, disabled and empty environments. It also checks
 the shared heap/initializer/argv/envp startup path. That is stronger than the
-original assembly-only evidence, but it does not yet execute sash-generated
-branch tracing: the source-spec obligation above remains open.
+original assembly-only evidence. Journal 690 adds generated branch tracing;
+the full source-spec campaign above remains open.
 
 ## Original finding, 2026-09-13
 

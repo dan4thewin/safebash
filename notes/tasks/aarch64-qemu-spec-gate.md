@@ -30,10 +30,13 @@ resolution aid, not runtime isolation.
 Required coverage includes argv/environment/startup, arithmetic and
 collections, captures/readers, fork/exec/pipelines/wait, redirects,
 EXIT/ERR/signals, and regex valid/invalid/repeated recovery. In particular,
-inherit the unmet ARM execution gate from
+inherit the full ARM trace-spec campaign from
 [the completed startup repair](bug-aarch64-trace-init-missing.md):
 compile with `--trace`, prove enabled branch output, and prove disabled
-tracing stays silent. Do not replace it with a source-text assertion.
+tracing stays silent. Journal 690 now proves those outcomes on a generated
+dynamic-loop/branch program on two QEMU CPUs; it does not claim the entire
+trace file ran. Preserve that positive control while extending the suite.
+Do not replace target execution with a source-text assertion.
 
 Use the [QEMU environment](aarch64-toolchain-qemu.md) for guest syscall/
 fault evidence. Host strace around a user-mode emulator measures emulator

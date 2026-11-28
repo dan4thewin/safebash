@@ -24,6 +24,9 @@ status: accepted
 10. Preserve future Yocto build/SDK integration: callers can supply target
     artifacts without an imposed installation layout, and sash command-resolution
     roots remain distinct from C-toolchain header/library sysroots.
+11. Remove an existing native output immediately before linking, not before
+    source validation or object generation. Require a newly produced static
+    target ELF and remove failed linker output; report cleanup failures.
 
 ---
 
@@ -33,9 +36,9 @@ Decided by DG on 2026-11-05:
 
 This settles the runtime's syscall-layer architecture. The layer and
 fresh-clone build repair were implemented on 2026-11-11 (journal 619).
-The AArch64 runtime/jump component is now implemented and executed under
-QEMU (journal 689). Native target emission, the target spec gate and the full
-compiler-host matrix remain separately owned work.
+The AArch64 runtime/jump component and native cross-emission are now
+implemented and executed under QEMU (journals 689-690). The target spec gate
+and complete compiler-host matrix remain separately owned work.
 
 ## Decision
 
@@ -93,8 +96,9 @@ This is a target commitment, **not an announcement of working end-to-end
 AArch64 support**. Completion requires target-specific runtime and emitted
 program evidence, not just a successful compiler build. The syscall shim
 now has implementations compiled to objects for both architectures.
-The later runtime work supplies and executes AArch64 jump support; native
-codegen still selects the host ISA. No AArch64 execution is claimed by the
+The later runtime work supplies and executes AArch64 jump support. Native
+codegen now selects the explicit target ISA, with real x86_64-to-AArch64 CLI
+execution recorded in journal 690. No AArch64 execution is claimed by the
 earlier syscall-layer repair itself.
 
 The existing `--emit-c` differential backend is not the separate C++
@@ -128,8 +132,9 @@ architecture; the runtime linked into generated programs is built for
 their target. Existing `--sysroot` command resolution does not select
 the machine-code target.
 
-This is a support commitment, not delivered cross-compilation or AArch64
-compiler-host support. Providing C compilers/linkers does not supply
+This is a full-matrix commitment, not completed AArch64 compiler-host support.
+The first cross direction now emits and executes target programs; the full
+target suite remains outstanding. Providing C compilers/linkers alone does not supply
 Cranelift target selection or a matching Rust/C runtime archive. The
 discussion considered user-provided toolchains, but the 2026-11-10 ruling
 selected no toolchain-distribution or runtime-packaging mechanism, new flag
@@ -152,8 +157,9 @@ now maps interface and environment readiness through runtime/jump support,
 target-aware native emission/linking and QEMU-backed native/C conformance,
 then the AArch64-host matrix. Target external commands and guest syscall/
 fault evidence must be genuine, and target results must remain distinguishable
-from host history. The completed shared-startup repair still needs its
-AArch64 trace execution proof.
+from host history. Journal 690 executes generated AArch64 branch/loop tracing,
+including enabled and disabled controls. The target suite still owns the
+complete trace-spec campaign.
 
 The initial roadmap recording was backlog prioritization, not an implementation
 go or delivered ARM support. DG subsequently said **"begin"** and approved the
@@ -211,7 +217,35 @@ keep provisioning explicit for reproducible external build systems.
 is a later delivery owner, not claimed working from this compatibility review.
 The [interface owner](../tasks/native-cross-compilation-interface.md) is complete
 as a decision; [native codegen/linking](../tasks/native-cross-codegen-linking.md)
-still owns implementation and real target execution.
+records implementation and real target execution.
+
+### Native output failure boundary, 2026-11-28
+
+DG selected:
+
+> Remove just before linking; source/validation errors preserve it.
+
+Finish source checks, runtime validation, code generation and the temporary
+object write before removing the previous destination. Then unlink an existing
+regular file or symlink and invoke the linker with the requested final output
+pathname. Do not write through a symlink or alter another hard-linked name;
+refuse directories and other special-file destinations without deleting them.
+
+A missing/unstartable linker, nonzero linker result, missing output or invalid
+target/static ELF fails the build. Remove any failed file/symlink output.
+The result must be a regular little-endian ELF64 `ET_EXEC` for the selected
+architecture, with no dynamic loader/segment and a nonzero entry point.
+Report removal failures rather than hiding them, including cleanup errors
+alongside the original failure. A successful no-op linker cannot borrow an
+old executable as evidence of success. This is not atomic publication or a
+guarantee for concurrent writers to the same destination.
+A valid output can remain if only subsequent temporary-object cleanup or
+the completion message fails.
+
+The installed GCC 9.4 comparison was stage-dependent: frontend failures and
+unstarted/no-writing linkers retained old output, ordinary GNU ld errors removed
+it, and even a successful no-op linker was trusted. GCC's behavior informed
+the discussion; it does not define sash's output contract.
 
 ## Native regex recovery
 
@@ -257,9 +291,10 @@ compiler-builtins' `getauxval` dependency and runs the linker's ordered
 without disabling CPU-capability initialization or naming private
 compiler-builtins constructors. Both CPU configurations execute the component;
 this is not an instruction-level proof of every optional CPU feature.
-The same component and ordinary x86 native/C gates pass. Real sash-generated
-ARM programs, full source tracing/specs and AArch64 compiler hosting remain
-the subsequent owners' obligations.
+The same component and ordinary x86 native/C gates pass. Journal 690 adds
+real sash-generated ARM programs with dynamic arithmetic, EXIT/ERR and
+enabled/disabled branch tracing. Full target specs and AArch64 compiler
+hosting remain the subsequent owners' obligations.
 
 ## Why this syscall layer
 
@@ -307,6 +342,17 @@ Both shim variants were assembled and their object architectures checked;
 that is component evidence, not an AArch64 runtime or cross-compiler.
 Journal 619 records the commands, counts and preservation controls.
 
+The 2026-11-28 native implementation moves target/artifact selection and
+link ownership into `sash/src/native.rs`, passing an explicit Cranelift ISA
+to native codegen. Both Linux backends are enabled. AArch64 uses PIC/GOT
+object relocations because Cranelift 0.130's object emitter does not support
+its non-PIC near relocations; linking still requires static `ET_EXEC`.
+Every member of the nonempty, non-thin runtime archive is validated for the
+target, including unused members. Exclusive same-directory temporary objects,
+explicit spawn/write/cleanup errors and fresh output validation implement
+the failure boundary above. Journal 690 records the real-CLI/QEMU evidence,
+including the discovered GNU-ld success with a missing `_start` and entry zero.
+
 DG separately chose tracked lockfiles and locked normal builds/tests on
 2026-11-10 (journal 615). AGENTS.md defines that build policy, with
 `notes/tasks/track-cargo-lockfiles.md` owning enforcement. It does not
@@ -334,4 +380,5 @@ The research and resolution are in `notes/tasks/q-runtime-syscall-layer.md`;
 journals 572, 612, 613 and 614 record the layer, output targets, regex
 recovery and compiler-host/cross-compilation matrix, respectively;
 journal 619 records the syscall-layer implementation; journal 686 records
-the AArch64-first priority and dependency roadmap.
+the AArch64-first priority and dependency roadmap; journals 689-690 record
+the executed runtime and native-emission milestones.

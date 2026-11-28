@@ -388,23 +388,25 @@ Filed as backlog tasks during F7, under the same rule as F15's:
   that preserves the status; ICE or precise answer. Also notes that its
   `Command` arm counts every internal sigil, as HEAD's scan did.
 
-### 7. B55 output-path panic (sent to the backlog)
+### 7. B55 output-path panic (subsequently repaired)
 
-- [ ] **B55** (open; no DD). `sash -o` into an unwritable directory panics
-  "write .o: Permission denied" (rc 101) at `compile_native`'s `.expect`;
-  `link_object`'s `.expect("ld failed")` has the same shape.
-  - Tracked by `bug-native-object-temp-file`, under the same rule as
-    F15's (2026-10-26). The branch does not fix it, and no later step
-    depends on it.
+- [x] **B55** (repaired after the port, 2026-11-28; DD129).
+  The old object-write and linker-spawn paths panicked; fixed object names
+  also overwrote and deleted neighboring files. The native cross-compilation
+  driver now owns exclusive objects and explicit write/spawn/cleanup errors.
+  - [The completed owner](bug-native-object-temp-file.md) and
+    [journal 690](../journal/690-native-aarch64-codegen-and-linking.md)
+    record before/reversion controls and the ordinary gate. The reference
+    branch did not fix it; the port correctly deferred the independent work.
 
-Filed as backlog tasks while researching B55, under the same rule:
+Originally filed while researching B55:
 
-- `bug-native-object-temp-file` (P2; B55):
-  - a failed object write or ld spawn panics (rc 101) and can leave the
+- `bug-native-object-temp-file` (P2; B55, now done):
+  - a failed object write or ld spawn panicked (rc 101) and could leave the
     object behind;
-  - the fixed name `<output>.o` overwrites, then deletes, an existing file
+  - the fixed name `<output>.o` overwrote, then deleted, an existing file
     of that name;
-  - a symlink with that name is written through.
+  - a symlink with that name was written through.
 - `bug-stdout-write-failure-panics` (P3): every stdout write in `sash` and
   `sash-expand` panics on EPIPE or ENOSPC, even after the binary is built.
   `sash-convert` already reports the error and exits 1. DD133 settles the

@@ -58,7 +58,7 @@ safebash source (.sb)
     terminal/entry checks + dead-variable checks
         +-- --emit-ir / --manifest: inspection output
         `-- SSA taint verification
-              +-- Cranelift -> object -> ld + sash-rt -> static ELF
+              +-- target Cranelift ISA -> object -> linker + sash-rt -> static ELF
               `-- --emit-c -> C source
 ```
 
@@ -97,6 +97,7 @@ that a source program passes the real compiler.
 | [`ssa.rs`](../sash/src/ssa.rs) | Values, instructions, blocks, versions and process/handler metadata |
 | [`signals.rs`](../sash/src/signals.rs), [`terminal.rs`](../sash/src/terminal.rs), [`ssa_taint.rs`](../sash/src/ssa_taint.rs) | Signal checkpoint planning, readonly ERR-import checks and SSA taint verification |
 | [`codegen/`](../sash/src/codegen/), [`emit_c.rs`](../sash/src/emit_c.rs) | Native and C emission from the same SSA |
+| [`native.rs`](../sash/src/native.rs) | Native target/artifact selection, ELF validation and temporary-object/linker ownership |
 | [`sash-rt/src/`](../sash-rt/src/) | Runtime ABI, data operations, descriptors, processes and terminal dispatch |
 
 These are responsibility boundaries, not independent copies of the language
@@ -581,9 +582,28 @@ resolution without deferring an ordinary failure or explicit termination.
 
 ## Backends and inspection
 
-The native backend uses Cranelift to emit an object. The driver invokes
-`ld` with the checkout's `sash-rt/target/release/libsash_rt.a` to produce a
-static ELF. External commands are runtime dependencies, not linked objects.
+The native backend uses the selected Cranelift ISA to emit an object.
+`--target=aarch64|x86_64` defaults to the running compiler's architecture.
+Cross builds require explicit `--runtime-lib=FILE` and `--linker=PROGRAM`;
+same-target builds retain `ld` and the build checkout's
+`sash-rt/target/release/libsash_rt.a` defaults. A linker is one executable
+or wrapper receiving separate arguments, not a shell command string.
+No `LD`, `CC` or `SASH_RT_LIB` environment variable overrides native selection.
+The compiler's regex validator remains a compiler-host library.
+
+[`native.rs`](../sash/src/native.rs) checks every runtime archive member
+against the selected ELF target. It creates an exclusive temporary object
+beside the output, leaving neighboring `output.o` files untouched. Earlier
+source/runtime/object-write failures preserve an existing executable; only
+immediately before linking is its pathname removed. Failed or invalid
+linker output is removed, and cleanup failures are reported. Directories
+and special files are never removed as output destinations.
+A successful linker must produce a regular, static target `ET_EXEC` with
+a nonzero entry point. Cranelift's ARM object emitter uses PIC/GOT
+relocations; final linking still produces a static executable. This is
+not atomic publication or a same-destination concurrent-build guarantee.
+
+External commands are runtime dependencies, not linked objects.
 The C backend emits source using the same runtime ABI; the spec harness
 compiles and links it as a differential oracle. Agreement between backends
 cannot exclude a bug in their shared frontend, SSA or runtime.
@@ -597,10 +617,11 @@ taint gate. Neither inspection output is a proof of executable acceptance.
 IR schema 4 includes an explicit `:best-effort` marker on every
 command; an older consumer must refuse it rather than erase recovery semantics.
 
-The verified working native compiler platform is x86-64 Linux. The complete
-AArch64 runtime now builds and executes its ABI/startup/regex component under
-QEMU. Native target emission, source-spec execution and AArch64 compiler
-hosting remain separate work under
+The x86-64 Linux compiler now emits both native targets. AArch64 runtime
+ABI/startup/regex controls and real sash-generated programs execute under
+QEMU, including dynamic arithmetic, EXIT/ERR and enabled/disabled tracing.
+The full target native/C spec suite and AArch64 compiler hosting remain
+separate work under
 [DD129](../notes/decisions/DD129-runtime-syscall-layer.md).
 `--sysroot` changes command-resolution checks; it does not select an output
 ISA or supply a target runtime and linker.

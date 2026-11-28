@@ -1,5 +1,5 @@
 title: "Implement target-aware native code generation and linking"
-status: open
+status: done
 priority: P1
 kind: work
 depends: [native-cross-compilation-interface, aarch64-runtime-jump-support]
@@ -11,6 +11,35 @@ gates:
 
 # Target-aware native code generation and linking
 
+## Delivered, 2026-11-28
+
+The real x86_64 compiler now selects either Linux target through
+`sash/src/native.rs`, passing the selected ISA to Cranelift and validating
+the explicit target runtime. Both backends are enabled; AArch64 uses PIC/GOT
+object relocations while the linked output remains static `ET_EXEC`.
+Native-only option checks preserve artifact modes and operand roles.
+
+Generated ARM programs execute on QEMU cortex-a57 and max, with dynamic
+arithmetic, both branch outcomes, EXIT/ERR, exact enabled trace output and
+disabled tracing silence. Embedded source/IR/manifest and actual
+runtime/linker selection are checked. A host-ISA reversion fails the real
+cross link; a wrong-program guest control fails its output/status assertions.
+
+The coupled temporary-object and output-failure repairs are complete in
+[their owner](bug-native-object-temp-file.md). Focused CLI coverage is
+113/113 per mode; before-controls and eight independent regression mechanisms
+pin validation, selection, output-removal timing and cleanup.
+The ordinary gate passes at rows 7719164-7732762:
+13599 checks, 13586 passing, 13 existing skips, 72 new IDs, two expected
+retirements and no flips. All 13527 retained prior statuses are unchanged.
+[Journal 690](../journal/690-native-aarch64-codegen-and-linking.md) records
+the implementation and evidence.
+
+This closes native emission, not the full ARM native/C suite or the
+AArch64 compiler-host/reverse-cross matrix.
+
+## Original delivery scope
+
 Join the interface and runtime readiness tracks from the
 [AArch64-first roadmap](cross-compile-and-setjmp-on-mac.md).
 Implement DD129's approved `--target=aarch64|x86_64`, `--runtime-lib=FILE`
@@ -21,9 +50,9 @@ A supplied linker wrapper must receive the unmodified argument vector,
 including paths containing spaces. This leaves later Yocto integration free
 to preserve its SDK linker arguments and relocation model.
 
-Current seams at `4a3286cb`: `compile_ssa` selects
+Historical seams at `4a3286cb`: `compile_ssa` selected
 `cranelift_native::builder` (`codegen/entry.rs:110-117`); `link_object`
-selects host `ld` and the sibling default runtime (`lib.rs:1064-1090`).
+selected host `ld` and the sibling default runtime (`lib.rs:1064-1090`).
 Thread one target selection through the real CLI/backend/link path.
 Enable both required Cranelift backends and use target-compatible ISA,
 settings, relocations and calling conventions. Do not copy host CPU

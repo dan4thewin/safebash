@@ -33,9 +33,11 @@ output/status controls and actual guest strace fault injection. The complete
 runtime and regex-jump component is now implemented and QEMU-executed too
 (journal 689), including no-libc auxiliary-vector/initializer support and
 independent ABI/recovery failure controls.
-Cross codegen/linking joins their results; the full target suite follows the
-first executable, rather than postponing
-all execution until the suite is adapted. AArch64 compiler-host work reuses
+Native cross-emission now joins their results (journal 690): the real x86_64
+CLI selects the ARM ISA/runtime/linker and its programs execute dynamic
+arithmetic, both terminal handlers and enabled/disabled tracing on two QEMU
+CPUs. The full target suite follows this first executable milestone, rather
+than postponing all execution until the suite is adapted. AArch64 compiler-host work reuses
 that target gate and does not block the first-direction milestone.
 
 The existing [C-oracle link-policy question](c-backend-link-policy.md)
@@ -89,8 +91,9 @@ implemented the shared Linux syscall layer and migrated all existing
 raw syscall sites (journal 619). Its syscall module assembled for both
 architectures, and fresh x86_64 runtime/workspace builds and native/C
 gates passed. That is not an AArch64 runtime or compiler-host execution
-result. The target-selection plumbing below still belongs to this task; the later
-runtime owner implements the previously unported jump assembly. No cross C
+result. The later runtime/native milestones implement the jump assembly
+and target-selection plumbing. The inventory below retains their original
+seams; the target suite and compiler-host matrix remain open. No cross C
 toolchain or emulator was added by the earlier build repair.
 
 ## Historical inventory
@@ -158,9 +161,11 @@ Linux compiler hosts and both cross directions. The existence of both
 `_start`s alone does not establish support. The Mach-O-specific work in
 the table is historical research, not required by DD129's target split.
 
-## Required cross-target plumbing
+## Cross-target plumbing inventory
 
-Source inspection at `4a3286cb` on 2026-11-28 confirms these remaining seams:
+Source inspection at `4a3286cb` on 2026-11-28 identified the following seams.
+The host-ISA and fixed-linker/archive items are implemented in journal 690;
+the spec harness item remains the next owner.
 
 - `sash/src/codegen/entry.rs:110-117` selects the host ISA through
   `cranelift_native::builder`. `sash/Cargo.toml:7-13` does not explicitly
@@ -195,11 +200,11 @@ accompanied this inspection.
 
 ## Remaining planning choices
 
-The interface owner has settled target/default spelling and explicit
-runtime/linker selection. The toolchain/QEMU owner established independent guest readiness; the runtime
-owner extended and verified the existing project-owned jump provider.
-Those choices must follow the repository's decision-authority rule when
-undertaken. The independent C-backend policy question has its own owner.
+The interface, independent guest readiness, existing jump provider and
+native emission/linking are implemented. Target-suite execution/accounting
+and compiler-host provisioning still need their own measured implementation
+choices under the repository's decision-authority rule. The independent
+C-backend policy question has its own owner.
 
 The layer, host/target-matrix and regex-recovery choices, and the completed
 build repair, do not settle those remaining mechanisms. DG's 2026-11-28
@@ -234,10 +239,11 @@ No implementation or cross-target execution accompanied the ruling.
 
 Any change here must keep `mk test` and the spec sweep green on x86_64
 Linux, using the ordinary predicted `mk gate`. First-direction completion
-requires the QEMU target gate, including the outstanding AArch64 execution
-proof from [shared startup/trace repair](bug-aarch64-trace-init-missing.md).
-Do not mark it satisfied from an assembly review or reopen the fixed source
-bug. End-to-end matrix completion requires the real compiler CLI
+requires the QEMU target gate. Generated ARM branch/loop tracing now executes
+with enabled/disabled controls (journal 690); the complete trace-spec campaign
+from [shared startup/trace repair](bug-aarch64-trace-init-missing.md) still
+belongs to that gate. Do not substitute assembly review or reopen the fixed
+source bug. End-to-end matrix completion requires the real compiler CLI
 executing on each compiler architecture and producing programs for both
 targets from each host. Verify the emitted architecture and execute the
 generated programs in the appropriate target environment, recording

@@ -1828,6 +1828,7 @@ mod invariant_tests {
                     manifest: "",
                 },
                 false,
+                crate::native::Target::host().unwrap().isa().unwrap(),
             )
         }) else {
             panic!("malformed SSA must not compile");
@@ -1915,12 +1916,7 @@ mod invariant_tests {
 
     #[test]
     fn the_direct_status_emitter_snapshots_its_integer_slot_without_calls() {
-        let isa = cranelift_native::builder()
-            .expect("host ISA")
-            .finish(cranelift_codegen::settings::Flags::new(
-                cranelift_codegen::settings::builder(),
-            ))
-            .expect("build ISA");
+        let isa = crate::native::Target::host().unwrap().isa().unwrap();
         let mut module = ObjectModule::new(
             cranelift_object::ObjectBuilder::new(
                 isa,
