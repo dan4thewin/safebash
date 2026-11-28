@@ -15,6 +15,15 @@ status: accepted
    exotic targets; it is distinct from the existing C differential backend.
 7. Prioritize x86_64 Linux -> AArch64 Linux delivery and execute ARM artifacts
    under QEMU as soon as they exist; retain the complete four-way matrix.
+8. Select native output with `--target=aarch64` or `--target=x86_64`, defaulting
+   to the compiler host architecture. Cross builds initially require explicit
+   `--runtime-lib=FILE` and `--linker=PROGRAM`; never substitute host artifacts.
+9. Keep these three options native-only. A linker is one executable or wrapper,
+   not a shell command string; do not infer target artifacts from SDK variables,
+   download tools or build a runtime implicitly.
+10. Preserve future Yocto build/SDK integration: callers can supply target
+    artifacts without an imposed installation layout, and sash command-resolution
+    roots remain distinct from C-toolchain header/library sysroots.
 
 ---
 
@@ -123,8 +132,9 @@ compiler-host support. Providing C compilers/linkers does not supply
 Cranelift target selection or a matching Rust/C runtime archive. The
 discussion considered user-provided toolchains, but the 2026-11-10 ruling
 selected no toolchain-distribution or runtime-packaging mechanism, new flag
-spelling, target default or delivery order. Interface/provider choices remain
-implementation planning; delivery priority was subsequently selected below.
+spelling, target default or delivery order. The subsequent delivery priority
+and initial CLI contract are recorded below; jump-provider and provisioning
+choices remain implementation work.
 
 ### AArch64-first delivery and QEMU, 2026-11-28
 
@@ -143,9 +153,63 @@ fault evidence must be genuine, and target results must remain distinguishable
 from host history. The completed shared-startup repair still needs its
 AArch64 trace execution proof.
 
-This is backlog prioritization, not delivered ARM support or an implementation
-go. No CLI spelling, artifact distribution, jump provider or concrete QEMU
-provisioning mechanism is selected here.
+The initial roadmap recording was backlog prioritization, not an implementation
+go or delivered ARM support. DG subsequently said **"begin"** and approved the
+initial interface below, conditional on compatibility with a later Yocto goal.
+That authorizes delivery work, not a claim that its execution gates have passed.
+
+### Native CLI contract and Yocto compatibility, 2026-11-28
+
+The AI proposed explicit target/tool/artifact selection, retaining ordinary
+same-architecture defaults rather than inventing automatic discovery or an
+installation layout. DG directed:
+
+> a later goal is to use sash from yocto - use the recommendations if they
+> are consonant with that goal
+
+The explicit interface is consonant with Yocto's separation of build/SDK-host
+tools from target artifacts. The first native contract is:
+
+| Option | Contract |
+|---|---|
+| `--target=aarch64` or `--target=x86_64` | Linux is implicit. Omission selects the architecture of the running compiler executable, not the machine that built it. Other target descriptions are rejected. |
+| `--runtime-lib=FILE` | Select the target runtime archive explicitly. Same-architecture builds retain the existing build-checkout default when omitted; cross builds require this option. |
+| `--linker=PROGRAM` | Select one GNU-ld-compatible executable or wrapper, by path or normal PATH lookup. Same-architecture builds retain `ld` when omitted; cross builds require this option. |
+
+Explicit options take precedence over those same-architecture defaults.
+There is no implicit `LD`, `CC`, `SASH_RT_LIB` or SDK-variable interpretation
+in this native selection contract. The spec harness's existing `SASH_RT_LIB`
+input remains a harness concern; it is not silently redefined as a compiler
+option. Missing tools, unsupported targets and incompatible artifacts fail
+explicitly, without reporting a successful host fallback.
+
+These three options are **native-binary options**. Reject their combination
+with `--emit-c`, `--emit-ir`, `--manifest` or `--extract` rather than silently
+ignore them. `--emit-c` remains target-neutral text; the C compiler and runtime
+used to link it select its target. This does not settle the independently owned
+C-oracle libc/pthread link policy.
+
+`--sysroot` keeps its existing external-command-resolution meaning. It does
+not select an ISA, a runtime archive, a C header/library sysroot, or an emulator.
+An SDK sysroot need not contain an image's executable commands and must not
+be substituted automatically for that command root.
+
+Yocto's SDK environment supplies `LD` as a tool **plus arguments**, including
+its C-toolchain sysroot. `--linker` does not shell-evaluate that string. A
+caller-supplied executable wrapper can preserve the required SDK linker
+arguments and forward sash's argument vector. This also permits SDK relocation
+without embedding a particular installation prefix in sash. Target runtime
+builds must use the target Rust/C ABI; the compiler's own regex library must
+use the ABI of the compiler executable.
+
+The interface does not download tools, build a runtime on demand, bundle a
+toolchain or choose an installed runtime-directory layout. These restrictions
+keep provisioning explicit for reproducible external build systems.
+[Yocto recipe/SDK integration](../tasks/yocto-cross-compilation-integration.md)
+is a later delivery owner, not claimed working from this compatibility review.
+The [interface owner](../tasks/native-cross-compilation-interface.md) is complete
+as a decision; [native codegen/linking](../tasks/native-cross-codegen-linking.md)
+still owns implementation and real target execution.
 
 ## Native regex recovery
 
@@ -179,8 +243,9 @@ diagnostic or process exit for every regex compilation failure. The
 quiet predicate entry is implemented (journal 648); it does not claim
 delivery of the separately owned AArch64 jump support.
 
-This is an accepted implementation direction, not delivered AArch64
-support or authorization to begin the implementation.
+This was accepted as an implementation direction, not delivered AArch64
+support. DG's 2026-11-28 "begin" now authorizes its implementation within the
+roadmap; the provider must still be evaluated and the ABI proved by execution.
 
 ## Why this syscall layer
 
@@ -240,10 +305,11 @@ native host/target matrix and the selected regex jump support through its
 AArch64-first dependency roadmap.
 [Interface/artifact selection](../tasks/native-cross-compilation-interface.md)
 and the independent [C-oracle link policy](../tasks/c-backend-link-policy.md)
-have distinct planning owners. All existing hand-written
-runtime syscall sites were accounted for in the repair rather than left
+have distinct owners; the initial interface is now settled above. All existing
+hand-written runtime syscall sites were accounted for in the repair rather than left
 for a later migration. This repair does not select the remaining
-mechanisms or authorize the cross-compilation/regex implementation.
+mechanisms; the cross-compilation implementation authorization is DG's later
+2026-11-28 "begin", not a consequence of the earlier syscall repair.
 
 `notes/tasks/q-glob-semantics.md` records the completed DD131/DD132 trial
 and acceptance, including quiet invalid-candidate reporting and the

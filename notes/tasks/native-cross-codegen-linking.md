@@ -13,7 +13,13 @@ gates:
 
 Join the interface and runtime readiness tracks from the
 [AArch64-first roadmap](cross-compile-and-setjmp-on-mac.md).
-Implement the approved interface, not an invented flag/default/provider.
+Implement DD129's approved `--target=aarch64|x86_64`, `--runtime-lib=FILE`
+and `--linker=PROGRAM` contract. Cross builds require explicit runtime/linker;
+same-architecture defaults remain. Keep these options native-only, preserve
+the command-resolution sysroot, and do not interpret SDK environment strings.
+A supplied linker wrapper must receive the unmodified argument vector,
+including paths containing spaces. This leaves later Yocto integration free
+to preserve its SDK linker arguments and relocation model.
 
 Current seams at `4a3286cb`: `compile_ssa` selects
 `cranelift_native::builder` (`codegen/entry.rs:110-117`); `link_object`

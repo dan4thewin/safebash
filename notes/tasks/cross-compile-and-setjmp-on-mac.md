@@ -27,17 +27,20 @@ matrix completion, not a prerequisite to starting its ready children.
 | [AArch64 QEMU spec gate](aarch64-qemu-spec-gate.md) | P1 | Cross codegen/linking | Repeatable target native/C conformance gate |
 | [AArch64 compiler-host matrix](aarch64-compiler-host-matrix.md) | P2 | Target spec gate | AArch64-host same-target and reverse-direction proof |
 
-Start with the two independent readiness/contract owners. Runtime work does
-not require the final CLI spelling. Cross codegen/linking joins their results;
-the full target suite follows the first executable, rather than postponing
+The interface decision is complete (DD129, journal 687); toolchain/QEMU
+readiness is active next. Runtime work does not depend on the CLI implementation.
+Cross codegen/linking joins their results; the full target suite follows the
+first executable, rather than postponing
 all execution until the suite is adapted. AArch64 compiler-host work reuses
 that target gate and does not block the first-direction milestone.
 
 The existing [C-oracle link-policy question](c-backend-link-policy.md)
 is now a separate P3 owner, not an ARM prerequisite. Neither the separate
 C++ project, lockfile enforcement nor fresh coverage work is on this
-delivery path. Implementation still requires its own go; this update
-organizes the backlog and selects no new public interface or provider.
+delivery path. DG subsequently authorized implementation with **"begin"**.
+The initial explicit CLI contract is recorded below; provider/provisioning
+choices follow the ordinary decision-authority rule. Work is on
+`aarch64-linux-cross`, not adopted onto main.
 
 ## Scope settled by DD129
 
@@ -69,10 +72,13 @@ host plus cross-compilation in both directions. This is no longer an
 unanswered host/matrix choice, nor a claim of working support today.
 Other host operating systems and architectures are outside this commitment.
 
-The cross-compilation interface and artifact/tool selection still require
-planning under the interface owner above. No new CLI spelling, target
-default or toolchain-distribution mechanism has been selected. Delivery
-priority is now settled by DG's 2026-11-28 direction.
+DG approved `--target=aarch64|x86_64` with the compiler-host default,
+`--runtime-lib=FILE` and `--linker=PROGRAM`, conditional on the later Yocto
+goal. Cross builds initially require the latter two explicitly; native-only
+options reject with artifact-only modes. DD129 supplies the full contract,
+including the SDK linker-wrapper and distinct sysroot boundaries.
+[Yocto recipe/SDK integration](yocto-cross-compilation-integration.md) is a
+follow-on owner, not a prerequisite or a claim of delivered integration.
 
 The 2026-11-11 repair of `bug-fresh-clone-rustix-runtime-private`
 implemented the shared Linux syscall layer and migrated all existing
@@ -176,25 +182,25 @@ Source inspection at `4a3286cb` on 2026-11-28 confirms these remaining seams:
   repository-root `spec.db`; result IDs distinguish backends, not targets.
   The target gate must adapt compilation, execution and accounting together.
 
-User-provided C compilers/linkers were the premise of the discussion,
-not a selection of distribution policy. They do not replace Cranelift
-target selection or the target runtime build. A target runtime may be
-built separately or supplied prebuilt; no packaging choice was made.
+The initial interface now takes an explicitly supplied target linker/runtime
+for cross builds. Those inputs do not replace Cranelift target selection
+or the target runtime build. A target runtime may be built separately or
+supplied prebuilt; no installed-layout or bundled-toolchain policy is selected.
 The matrix calls for shared target-selection machinery, not a separate
 implementation for each direction. No cross build or execution
 accompanied this inspection.
 
 ## Remaining planning choices
 
-The interface owner decides target/default spelling, runtime/linker
-selection and provision. The toolchain/QEMU owner determines the execution
+The interface owner has settled target/default spelling and explicit
+runtime/linker selection. The toolchain/QEMU owner determines the execution
 environment and provisioning; the runtime owner evaluates the jump provider.
 Those choices must follow the repository's decision-authority rule when
 undertaken. The independent C-backend policy question has its own owner.
 
 The layer, host/target-matrix and regex-recovery choices, and the completed
-build repair, do not settle those remaining mechanisms or authorize this
-cross-compilation/regex implementation.
+build repair, do not settle those remaining mechanisms. DG's 2026-11-28
+"begin" is the separate implementation authorization.
 
 ## Required regex jump support
 

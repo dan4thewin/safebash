@@ -5,13 +5,14 @@ modified: 2026-11-28
 
 ## Focus
 
-**Priority: x86_64 Linux -> AArch64 Linux cross-compilation.** DG requires
-QEMU execution as soon as ARM executables exist. The
-[P1 platform roadmap](tasks/cross-compile-and-setjmp-on-mac.md) now separates
-two ready starting points:
-[target/artifact interface decisions](tasks/native-cross-compilation-interface.md)
-and [toolchain/QEMU readiness](tasks/aarch64-toolchain-qemu.md).
-The dependency path continues through
+**Started: x86_64 Linux -> AArch64 Linux cross-compilation**, on
+`aarch64-linux-cross`; main and the completed unattended branch are unchanged.
+DG's "begin" authorizes the [P1 roadmap](tasks/cross-compile-and-setjmp-on-mac.md).
+The [interface decision](tasks/native-cross-compilation-interface.md) is done:
+`--target=aarch64|x86_64`, compiler-host default, explicit `--runtime-lib`
+and `--linker` required for cross builds. These are native-only options;
+`--sysroot` remains command resolution. Implementation of the flags is pending.
+[Toolchain/QEMU readiness](tasks/aarch64-toolchain-qemu.md) is next, followed by
 [runtime and regex jumps](tasks/aarch64-runtime-jump-support.md),
 [native target emission/linking](tasks/native-cross-codegen-linking.md) and
 [the QEMU native/C spec gate](tasks/aarch64-qemu-spec-gate.md).
@@ -22,8 +23,12 @@ target external/syscall execution plus distinct target result accounting.
 [AArch64 compiler-host/reverse-cross work](tasks/aarch64-compiler-host-matrix.md)
 follows using that gate; DD129's full four-way matrix remains required.
 [Journal 686](journal/686-aarch64-first-cross-compilation-roadmap.md) records
-the organization. Implementation, public interface/provider choices and guest
-provisioning remain queued; no ARM execution or tool installation is claimed.
+the organization; [journal 687](journal/687-native-cross-interface-yocto.md)
+records the interface and its compatibility with DG's later Yocto goal.
+SDK linker arguments can live in an explicit wrapper; SDK and command roots
+stay distinct. [Actual Yocto integration](tasks/yocto-cross-compilation-integration.md)
+is a follow-on, not delivered support. Provider/provisioning remain work;
+no ARM execution or tool installation is claimed yet.
 
 ## Recent work
 
