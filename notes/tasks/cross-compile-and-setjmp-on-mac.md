@@ -29,8 +29,10 @@ matrix completion, not a prerequisite to starting its ready children.
 
 The interface decision is complete (DD129, journal 687), as is toolchain/QEMU
 readiness (journal 688): an independent static ARM ELF runs with exact
-output/status controls and actual guest strace fault injection. Runtime and
-regex jumps are next; they do not depend on the CLI implementation.
+output/status controls and actual guest strace fault injection. The complete
+runtime and regex-jump component is now implemented and QEMU-executed too
+(journal 689), including no-libc auxiliary-vector/initializer support and
+independent ABI/recovery failure controls.
 Cross codegen/linking joins their results; the full target suite follows the
 first executable, rather than postponing
 all execution until the suite is adapted. AArch64 compiler-host work reuses
@@ -87,9 +89,9 @@ implemented the shared Linux syscall layer and migrated all existing
 raw syscall sites (journal 619). Its syscall module assembled for both
 architectures, and fresh x86_64 runtime/workspace builds and native/C
 gates passed. That is not an AArch64 runtime or compiler-host execution
-result. The unported regex jump assembly and target-selection plumbing
-below still belong to this task; no cross C toolchain or emulator was added
-by the build repair.
+result. The target-selection plumbing below still belongs to this task; the later
+runtime owner implements the previously unported jump assembly. No cross C
+toolchain or emulator was added by the earlier build repair.
 
 ## Historical inventory
 
@@ -169,10 +171,9 @@ Source inspection at `4a3286cb` on 2026-11-28 confirms these remaining seams:
   `sash-rt/target/release/libsash_rt.a`. Select a target-appropriate
   linker and runtime archive. That archive contains Rust plus the C
   regex engine/jump assembly and must be built for the output target.
-- `sash-rt/build.rs:19-31` still builds the x86-only `csrc/setjmp.S`
-  unconditionally. `csrc/lib9.h:55-56` includes the toolchain's
-  `<setjmp.h>`: assembly, declarations, layout and compiler assumptions
-  must agree, not just the exported symbol names.
+- The runtime's formerly unconditional x86 assembly is repaired in journal
+  689. Target-selected assembly and paired `<setjmp.h>` storage guards now
+  agree, and the complete runtime executes under ARM Linux.
 - `sash/build.rs:19-27` builds the compiler's regex validator separately.
   Keep that library built for the compiler's own architecture, distinct
   from the generated program's target runtime.
@@ -195,8 +196,8 @@ accompanied this inspection.
 ## Remaining planning choices
 
 The interface owner has settled target/default spelling and explicit
-runtime/linker selection. The toolchain/QEMU owner determines the execution
-environment and provisioning; the runtime owner evaluates the jump provider.
+runtime/linker selection. The toolchain/QEMU owner established independent guest readiness; the runtime
+owner extended and verified the existing project-owned jump provider.
 Those choices must follow the repository's decision-authority rule when
 undertaken. The independent C-backend policy question has its own owner.
 

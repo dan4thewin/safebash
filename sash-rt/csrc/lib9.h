@@ -55,6 +55,27 @@ static inline char *strcat(char *dst, const char *src) {
 /* setjmp/longjmp — regcomp uses for error handling */
 #include <setjmp.h>
 
+/* Runtime assembly owns these opaque buffers; compiler-host C uses libc.
+ * This checks storage, not interoperability with a libc's saved state. */
+#if defined(SASH_JUMP_X86_64) || defined(SASH_JUMP_AARCH64)
+#if !defined(__linux__) || __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
+#error The runtime jump ABI requires little-endian Linux.
+#endif
+_Static_assert(sizeof(void *) == 8, "runtime jump ABI requires 64-bit pointers");
+_Static_assert(_Alignof(jmp_buf) >= 8, "runtime jump buffer must be 8-byte aligned");
+#if defined(SASH_JUMP_AARCH64)
+#if !defined(__aarch64__)
+#error The C compiler target must match the AArch64 runtime.
+#endif
+_Static_assert(sizeof(jmp_buf) >= 176, "AArch64 runtime jump buffer is too small");
+#else
+#if !defined(__x86_64__)
+#error The C compiler target must match the x86_64 runtime.
+#endif
+_Static_assert(sizeof(jmp_buf) >= 64, "x86_64 runtime jump buffer is too small");
+#endif
+#endif
+
 /* nelem macro from Plan 9 */
 #ifndef nelem
 #define nelem(x) (sizeof(x)/sizeof((x)[0]))

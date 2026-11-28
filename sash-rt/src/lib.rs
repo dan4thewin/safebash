@@ -847,7 +847,7 @@ pub extern "C" fn sash_wait_status() -> i64 {
 #[no_mangle]
 pub extern "C" fn sash_redirect(fd: i64, path: *const u8, flags: i64) -> i64 {
     unsafe {
-        let path_cstr = core::ffi::CStr::from_ptr(path as *const i8);
+        let path_cstr = core::ffi::CStr::from_ptr(path.cast());
         let oflags = match flags {
             0 => rustix::fs::OFlags::RDONLY,
             1 => rustix::fs::OFlags::WRONLY
@@ -1700,12 +1700,45 @@ extern "C" {
 }
 
 // ═══════════════════════════════════════════════════════════════
-// _start — the ONLY assembly in the safebash project.
+// Linux process startup.
 // ═══════════════════════════════════════════════════════════════
 
 extern "C" {
     #[allow(dead_code)]
     fn main() -> i64;
+    static __init_array_start: unsafe extern "C" fn();
+    static __init_array_end: unsafe extern "C" fn();
+}
+
+/// Compiler-builtins uses this symbol for optional Linux CPU capabilities.
+/// Read the kernel's initial auxiliary vector, immediately after envp's NULL.
+/// This is not a libc replacement or an errno-producing public runtime API.
+#[export_name = "getauxval"]
+pub unsafe extern "C" fn compiler_auxval(kind: usize) -> usize {
+    let mut env = unsafe { sash_envp };
+    while !unsafe { *env }.is_null() {
+        env = unsafe { env.add(1) };
+    }
+    let mut aux = unsafe { env.add(1) }.cast::<usize>();
+    loop {
+        let key = unsafe { *aux };
+        if key == 0 {
+            return 0;
+        }
+        if key == kind {
+            return unsafe { *aux.add(1) };
+        }
+        aux = unsafe { aux.add(2) };
+    }
+}
+
+unsafe fn init_array() {
+    let mut entry = core::ptr::addr_of!(__init_array_start);
+    let end = core::ptr::addr_of!(__init_array_end);
+    while entry < end {
+        unsafe { (*entry)() };
+        entry = entry.wrapping_add(1);
+    }
 }
 
 /// The startup sequence, called from `_start` on every architecture.
@@ -1724,6 +1757,8 @@ extern "C" {
 #[no_mangle]
 pub unsafe extern "C" fn sash_startup() {
     unsafe { sash_init_heap() };
+    // GNU-compatible linkers retain and order compiler-builtins' initializers.
+    unsafe { init_array() };
     sash_trace_init();
     // DD#120: bind the invoker's own 0/1/2 before any user code can redirect
     // them. Both backends reach this through `_start`, so neither has to

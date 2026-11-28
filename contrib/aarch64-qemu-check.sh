@@ -4,6 +4,7 @@ set -euo pipefail
 
 die() { printf 'aarch64-qemu-check: %s\n' "$*" >&2; exit 1; }
 [[ $# == 5 ]] || die "usage: $0 SYSROOT KERNEL INITRD ARM_STRACE NEW_OUTPUT_DIR"
+here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 sysroot=$(realpath -e -- "$1")
 kernel=$(realpath -e -- "$2")
 initrd=$(realpath -e -- "$3")
@@ -148,11 +149,10 @@ cat "$initrd" "$out/payload.gz" > "$out/initrd.gz"
 run_guest()
 {
     local name=$1 extra=$2
-    if ! timeout 180 "$qemu" -no-user-config -nodefaults -machine virt \
-        -cpu cortex-a57 -accel tcg -m 512M -smp 1 -display none -monitor none \
-        -serial stdio -no-reboot -net none -kernel "$kernel" -initrd "$out/initrd.gz" \
-        -append "console=ttyAMA0 loglevel=3 panic=-1 rdinit=/sash-probe-init $extra" \
-        > "$out/$name.log" 2>&1; then
+    if ! QEMU_AARCH64=$qemu bash "$here/qemu-aarch64-guest.sh" \
+        "$kernel" "$out/initrd.gz" \
+        "console=ttyAMA0 loglevel=3 panic=-1 rdinit=/sash-probe-init $extra" \
+        cortex-a57 "$out/$name.log"; then
         cat "$out/$name.log" >&2
         die "QEMU $name did not finish successfully"
     fi

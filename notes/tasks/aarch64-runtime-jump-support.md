@@ -1,5 +1,5 @@
 title: "Build and execute the AArch64 Linux runtime and regex jump support"
-status: open
+status: done
 priority: P1
 kind: work
 depends: [aarch64-toolchain-qemu, bug-fresh-clone-rustix-runtime-private]
@@ -15,24 +15,39 @@ The public-rustix/shared-syscall repair is already done (journal 619), as
 is shared startup (journal 287). Reuse those implementations; assembling
 both syscall variants did not prove the full AArch64 runtime.
 
-`sash-rt/build.rs:24` still unconditionally builds the x86-only
-`csrc/setjmp.S`. `csrc/lib9.h:55-56` includes the toolchain's `<setjmp.h>`.
-Supply/select AArch64 jump support whose buffer size/alignment, saved
-registers/stack, declarations, compiler assumptions and exported symbols
-agree with that C build. Evaluate the provider when implementing; DD129
-selects regex-local jumps, not a particular provider or libc startup.
+Implemented on `aarch64-linux-cross`, 2026-11-28 (journal 689). The existing
+project-owned provider now has a base-AAPCS64 counterpart, selected by
+Cargo's target architecture/OS/width/endianness. C guards verify the actual
+compiler target and the toolchain's opaque `jmp_buf` storage. They do not
+claim interoperability with libc-saved state. Compiler-host regex continues
+using libc; target recovery remains inside the live C regex invocation.
 
-Build the complete runtime in its separate Cargo workspace with matching
-target C/assembler inputs and isolated target artifacts. Preserve the
-working x86 archive. Inspect the linked result as well as archive members;
-unresolved symbols or accidental host objects must not be hidden by a
-different libc/link arrangement.
+The complete ARM archive builds in the separate Cargo workspace, with
+explicit target C headers and isolated artifacts. The original build failed
+on x86 assembly, then exposed a signed-char pointer assumption. Linking the
+complete archive also exposed compiler-builtins' `getauxval` and ELF
+initializers: shared no-libc startup now supplies the real Linux auxiliary
+vector and runs the linker-ordered initializer array after heap setup.
 
-Use QEMU component executables to prove ordinary/jumped returns, required
-callee state and stack restoration, `longjmp(..., 0)` returning one, invalid
-regex cleanup and a later successful compilation. Preserve the implemented
-DD132 quiet `r?` false result and DD130 fatal faults. Recovery stays inside
-the live C regex invocation, not through live Rust frames or into EXIT/ERR.
+`contrib/aarch64-runtime-check.sh` takes an explicit sysroot, kernel, initrd,
+ARM strace, ARM timeout, runtime archive and new evidence directory. It
+executes the actual runtime on QEMU cortex-a57 and max, checks every archive
+member, and rejects a wrong-output control. Guest strace injects ENOMEM into
+the program's first heap mmap, not host QEMU. The shared launch helper uses
+no disks, network, host mounts or binfmt registration.
+
+The independent C/assembly component covers both save/jump aliases,
+zero-to-one and signed results, required GPR/FP/SP state, startup inputs,
+empty envp, trace initialization, ordered once-only constructors with an
+allocation, real auxv lookup, 4096 invalid/valid regex cycles and fatal
+allocation failures. `mk test` now runs the same component on the compiler
+host. Ordinary x86 native/C gates pass unchanged.
+
+Seven isolated reversions fail as intended: lost GPR, FP or SP recovery,
+lost zero conversion, false auxv values, omitted initializer dispatch and
+leaked regex allocations. Target/header and checker refusal controls pass;
+both linked component ELFs have no undefined symbols. All mutations are
+restored and the rebuilt ARM archive matches its positive snapshot.
 These are ABI controls, not a replacement for real-CLI specs.
 
 The [codegen/link owner](native-cross-codegen-linking.md) consumes this

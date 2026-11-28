@@ -21,7 +21,7 @@ target/release/sash-getopt: sash-getopt/sash-getopt.c
 $RT/target/release/libsash_rt.a: $RTSRC $RT/Cargo.toml $RT/build.rs $CSRC
 	(cd $RT && cargo clean -p sash-rt 2>/dev/null; cargo build --release)
 
-test:V: build regex-test sash-getopt-test status
+test:V: build regex-test runtime-abi-test sash-getopt-test status
 	(cd $SASH && cargo test --release) &&
 	(cd $CONVERT && cargo test --release) &&
 	(cd sash-expand && cargo test --release)
@@ -29,6 +29,15 @@ test:V: build regex-test sash-getopt-test status
 regex-test:V:
 	cc -O0 -o /tmp/sash_test_regex sash-rt/csrc/test_regex.c sash-rt/csrc/regcomp.c sash-rt/csrc/regexec.c sash-rt/csrc/regaux.c -I sash-rt/csrc
 	/tmp/sash_test_regex
+
+target/release/runtime-abi-test: contrib/runtime-abi-test.c contrib/runtime-abi-test.S $RT/target/release/libsash_rt.a
+	mkdir -p target/release &&
+	cc -O2 -ffreestanding -fno-stack-protector -fno-pie -c contrib/runtime-abi-test.c -o target/release/runtime-abi-test-c.o &&
+	cc -c contrib/runtime-abi-test.S -o target/release/runtime-abi-test-s.o &&
+	ld -static --gc-sections -z noexecstack -o target/release/runtime-abi-test target/release/runtime-abi-test-c.o target/release/runtime-abi-test-s.o $RT/target/release/libsash_rt.a
+
+runtime-abi-test:V: target/release/runtime-abi-test
+	bash contrib/runtime-abi-test.sh target/release/runtime-abi-test
 
 sash-getopt-test:V: target/release/sash-getopt
 	bash contrib/test-getopt.sh

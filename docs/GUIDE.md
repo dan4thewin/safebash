@@ -426,6 +426,13 @@ raw-descriptor, cwd and signal operations go through
 [`linux_syscalls.rs`](../sash-rt/src/linux_syscalls.rs), rather than private
 rustix APIs or scattered architecture-specific call sites.
 
+The shared Linux startup stores argv/envp, initializes the heap, runs the
+linker's ordered ELF initializers, then initializes tracing and descriptor
+scope. Its auxiliary-vector lookup supplies compiler-builtins' CPU-capability
+queries without libc startup. Target-selected x86-64/base-AAPCS64 jump
+providers serve only the C regex compiler's live recovery point; opaque
+buffer-storage guards are not a promise of libc jump-state interoperability.
+
 Generated code calls the runtime through a C ABI. Strings use pointer/length
 pairs, integers are signed 64-bit values, and arrays/maps share the
 `SashTable` implementation. Pointer/length representation does not prove
@@ -590,9 +597,10 @@ taint gate. Neither inspection output is a proof of executable acceptance.
 IR schema 4 includes an explicit `:best-effort` marker on every
 command; an older consumer must refuse it rather than erase recovery semantics.
 
-The verified working native platform is x86-64 Linux. The syscall shim has
-both x86-64 and AArch64 implementations, but full AArch64 compiler/runtime
-delivery and cross-compilation remain separate work under
+The verified working native compiler platform is x86-64 Linux. The complete
+AArch64 runtime now builds and executes its ABI/startup/regex component under
+QEMU. Native target emission, source-spec execution and AArch64 compiler
+hosting remain separate work under
 [DD129](../notes/decisions/DD129-runtime-syscall-layer.md).
 `--sysroot` changes command-resolution checks; it does not select an output
 ISA or supply a target runtime and linker.
@@ -605,7 +613,10 @@ cover internal contracts that source programs cannot exercise. Neither
 direct backend tests nor a Bash differential replaces an assertion of the
 safebash contract.
 
-`mk test` runs the Rust unit/doc tests. `mk gate` also runs static checks,
+`mk test` runs the Rust unit/doc tests and C/runtime component controls.
+`contrib/aarch64-runtime-check.sh` runs the runtime component in an isolated
+ARM Linux guest with explicit target inputs; it is not a target-language
+spec sweep. `mk gate` also runs static checks,
 the spec sweep and its result accounting, failing on mismatches;
 `spec/run.sh` alone is not a failure-reporting gate.
 [AGENTS.md](../AGENTS.md#spec-tests) owns the exact commands, prediction

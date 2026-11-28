@@ -11,6 +11,12 @@ gate now belongs to [the QEMU target spec gate](aarch64-qemu-spec-gate.md)
 under DG's 2026-11-28 Linux/AArch64 priority. Keep this bug done; do not
 mistake component assembly for the missing execution proof.
 
+Journal 689 now executes the complete ARM runtime and checks trace-flag
+initialization with enabled, disabled and empty environments. It also checks
+the shared heap/initializer/argv/envp startup path. That is stronger than the
+original assembly-only evidence, but it does not yet execute sash-generated
+branch tracing: the source-spec obligation above remains open.
+
 ## Original finding, 2026-09-13
 
 `sash-rt/src/lib.rs`, the two `_start` implementations:

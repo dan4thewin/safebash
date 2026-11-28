@@ -33,8 +33,9 @@ Decided by DG on 2026-11-05:
 
 This settles the runtime's syscall-layer architecture. The layer and
 fresh-clone build repair were implemented on 2026-11-11 (journal 619).
-The full native host/cross matrix and AArch64 regex jump support remain
-separately owned work.
+The AArch64 runtime/jump component is now implemented and executed under
+QEMU (journal 689). Native target emission, the target spec gate and the full
+compiler-host matrix remain separately owned work.
 
 ## Decision
 
@@ -92,9 +93,9 @@ This is a target commitment, **not an announcement of working end-to-end
 AArch64 support**. Completion requires target-specific runtime and emitted
 program evidence, not just a successful compiler build. The syscall shim
 now has implementations compiled to objects for both architectures.
-The runtime's regex jump assembly is still x86-only, and native codegen
-still selects the host ISA. No AArch64 execution is claimed by the
-syscall-layer repair.
+The later runtime work supplies and executes AArch64 jump support; native
+codegen still selects the host ISA. No AArch64 execution is claimed by the
+earlier syscall-layer repair itself.
 
 The existing `--emit-c` differential backend is not the separate C++
 transpiler and is not retired by this decision.
@@ -133,8 +134,9 @@ Cranelift target selection or a matching Rust/C runtime archive. The
 discussion considered user-provided toolchains, but the 2026-11-10 ruling
 selected no toolchain-distribution or runtime-packaging mechanism, new flag
 spelling, target default or delivery order. The subsequent delivery priority
-and initial CLI contract are recorded below; jump-provider and provisioning
-choices remain implementation work.
+and initial CLI contract are recorded below. The runtime implementation
+extends the existing project-owned jump provider; full target provisioning
+and compiler-host execution retain their own delivery gates.
 
 ### AArch64-first delivery and QEMU, 2026-11-28
 
@@ -241,11 +243,23 @@ an invalid `r?` candidate must return quiet false; resource faults remain
 fatal under DD130. Keeping the jump does not authorize an unconditional
 diagnostic or process exit for every regex compilation failure. The
 quiet predicate entry is implemented (journal 648); it does not claim
-delivery of the separately owned AArch64 jump support.
+delivery of AArch64 jump support by that earlier predicate change.
 
 This was accepted as an implementation direction, not delivered AArch64
-support. DG's 2026-11-28 "begin" now authorizes its implementation within the
-roadmap; the provider must still be evaluated and the ABI proved by execution.
+support. DG's 2026-11-28 "begin" authorized implementation within the roadmap.
+Journal 689 records the resulting runtime component: base-AAPCS64 save/restore,
+paired C storage guards and real QEMU execution, including independent
+register/stack, zero-result and regex-reclamation failure controls.
+
+Shared Linux startup also reads the kernel auxiliary vector for
+compiler-builtins' `getauxval` dependency and runs the linker's ordered
+`.init_array` after heap initialization. This preserves the no-libc model
+without disabling CPU-capability initialization or naming private
+compiler-builtins constructors. Both CPU configurations execute the component;
+this is not an instruction-level proof of every optional CPU feature.
+The same component and ordinary x86 native/C gates pass. Real sash-generated
+ARM programs, full source tracing/specs and AArch64 compiler hosting remain
+the subsequent owners' obligations.
 
 ## Why this syscall layer
 
@@ -313,8 +327,8 @@ mechanisms; the cross-compilation implementation authorization is DG's later
 
 `notes/tasks/q-glob-semantics.md` records the completed DD131/DD132 trial
 and acceptance, including quiet invalid-candidate reporting and the
-distinction from fatal faults. Native cross-target jump support remains
-separately owned; its accepted mechanism was never trial-only.
+distinction from fatal faults. Native cross-target jump support was delivered separately in journal 689;
+its accepted mechanism was never trial-only.
 
 The research and resolution are in `notes/tasks/q-runtime-syscall-layer.md`;
 journals 572, 612, 613 and 614 record the layer, output targets, regex
