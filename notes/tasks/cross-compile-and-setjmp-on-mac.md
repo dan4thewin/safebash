@@ -36,9 +36,10 @@ independent ABI/recovery failure controls.
 Native cross-emission now joins their results (journal 690): the real x86_64
 CLI selects the ARM ISA/runtime/linker and its programs execute dynamic
 arithmetic, both terminal handlers and enabled/disabled tracing on two QEMU
-CPUs. The full target suite follows this first executable milestone, rather
-than postponing all execution until the suite is adapted. AArch64 compiler-host work reuses
-that target gate and does not block the first-direction milestone.
+CPUs. The full native/C target gate now passes too (journal 691), with
+guest-local runtime fixtures, scratch-only compiler transport and preserved
+ordinary history. AArch64 compiler-host work reuses that gate and remains
+the next owner; the first-direction milestone is complete.
 
 The existing [C-oracle link-policy question](c-backend-link-policy.md)
 is now a separate P3 owner, not an ARM prerequisite. Neither the separate
@@ -93,8 +94,8 @@ architectures, and fresh x86_64 runtime/workspace builds and native/C
 gates passed. That is not an AArch64 runtime or compiler-host execution
 result. The later runtime/native milestones implement the jump assembly
 and target-selection plumbing. The inventory below retains their original
-seams; the target suite and compiler-host matrix remain open. No cross C
-toolchain or emulator was added by the earlier build repair.
+seams; the target suite is complete and the compiler-host matrix remains open.
+No cross C toolchain or emulator was added by the earlier build repair.
 
 ## Historical inventory
 
@@ -165,7 +166,7 @@ the table is historical research, not required by DD129's target split.
 
 Source inspection at `4a3286cb` on 2026-11-28 identified the following seams.
 The host-ISA and fixed-linker/archive items are implemented in journal 690;
-the spec harness item remains the next owner.
+the spec harness follows in journal 691. This retains the original inventory.
 
 - `sash/src/codegen/entry.rs:110-117` selects the host ISA through
   `cranelift_native::builder`. `sash/Cargo.toml:7-13` does not explicitly
@@ -200,9 +201,9 @@ accompanied this inspection.
 
 ## Remaining planning choices
 
-The interface, independent guest readiness, existing jump provider and
-native emission/linking are implemented. Target-suite execution/accounting
-and compiler-host provisioning still need their own measured implementation
+The interface, independent guest readiness, existing jump provider, native
+emission/linking and full target-suite execution/accounting are implemented.
+Compiler-host provisioning still needs its own measured implementation
 choices under the repository's decision-authority rule. The independent
 C-backend policy question has its own owner.
 

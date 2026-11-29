@@ -129,10 +129,10 @@ run_sash 'x=$(- getenv PATH); /bin/ls $x'
 [[ $rc != 0 && -z $out && -n $err ]]; chk 24.8
 
 # 24.9 attest makes var clean
-run_sash 'x=$(- getenv HOME)
+run_sash_under 'x=$(- getenv HOME)
 attest x [[ $x =~ ^/[a-zA-Z0-9/]+$ ]]
-echo $x'
-[[ $rc = 0 && -z $err ]]; chk 24.9
+echo $x' env HOME=/home/spec
+[[ $rc = 0 && $out = /home/spec && -z $err && -z $rerr ]]; chk 24.9
 
 # 24.10 attest requires $VAR in test expression
 run_sash 'x=$(- getenv HOME)
@@ -1216,10 +1216,10 @@ read $ckd:! opts
 run_sash 'x=hi; bless x'
 [[ $rc != 0 && $err == *SB5011* ]]; chk 93.1
 # 93.2 `attest` clears taint end-to-end (the renamed primitive works).
-run_sash 'x=$(- getenv HOME)
+run_sash_under 'x=$(- getenv HOME)
 attest x [[ $x =~ ^/[a-zA-Z0-9/]+$ ]]
-/bin/echo $x'
-[[ $rc = 0 && -z $err ]]; chk 93.2
+/bin/echo $x' env HOME=/home/spec
+[[ $rc = 0 && $out = /home/spec && -z $err && -z $rerr ]]; chk 93.2
 # 93.3 diagnostic wording follows the rename ("without attest")
 run_sash 'x=$(- getenv HOME); /bin/echo $x'
 [[ $rc != 0 && $err == *"without attest"* ]]; chk 93.3

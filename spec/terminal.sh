@@ -350,8 +350,8 @@ str v=before
 fn capture { /bin/echo unseen }
 v=$(capture)
 ERR { - echo "err:${v:!}" }
-' strace -qq -o capture-dup.trace -e trace=dup2 \
-   -e inject=dup2:error=EIO:when=1
+' strace -qq -o capture-dup.trace -e trace="$SASH_DUP_SYSCALL" \
+   -e inject="$SASH_DUP_SYSCALL":error=EIO:when=1
 [[ $rc = 1 && $out = err:before && -z $err &&
   $rerr == *"capture dup2"* ]] &&
    grep -q 'EIO.*INJECTED' capture-dup.trace; chk errresource.2

@@ -250,7 +250,7 @@ run_sash "glob a \$'glob-data/a\\x00.sel'; echo \"\$(len a)\""
 # Fail after a real entry buffer, not at the first directory read.
 run_sash_under 'array a=(old)
 if glob a "glob-data/*.sel" { echo wrong } else { echo "$(join a)" }' \
-    strace -qq -e trace=open,getdents64,close \
+    strace -qq -e "trace=$SASH_OPEN_SYSCALL,getdents64,close" \
     -e inject=getdents64:error=EIO:when=2 -o glob-read.trace
 opened=$(sed -nE '/"glob-data"/s/.* = ([0-9]+)$/\1/p' glob-read.trace)
 [[ $rc = 0 && $out = old && -z $err && -z $rerr && -n $opened ]] \
@@ -260,9 +260,10 @@ opened=$(sed -nE '/"glob-data"/s/.* = ([0-9]+)$/\1/p' glob-read.trace)
 
 run_sash_under 'array a=(old)
 if glob a "glob-data/*.sel" { echo wrong } else { echo "$(join a)" }' \
-    strace -qq -e trace=open,getdents64 -e inject=open:error=EACCES:when=1 -o glob-open.trace
+    strace -qq -e "trace=$SASH_OPEN_SYSCALL,getdents64" \
+    -e "inject=$SASH_OPEN_SYSCALL:error=EACCES:when=1" -o glob-open.trace
 [[ $rc = 0 && $out = old && -z $err && -z $rerr ]] \
-    && grep -qE 'open\(.*"glob-data".*EACCES.*INJECTED' glob-open.trace \
+    && grep -qE "$SASH_OPEN_SYSCALL\\(.*\"glob-data\".*EACCES.*INJECTED" glob-open.trace \
     && ! grep -q getdents64 glob-open.trace; chk globsel.28
 
 # Absolute patterns need no cwd; a failed relative attempt releases its fd.
@@ -270,7 +271,7 @@ run_sash_under "array a=(old)
 if glob a 'glob-data/a.sel' { echo wrong } else { echo \"\$(join a)\" }
 glob a '$base/a.sel'
 echo \"\$(join a ,)\"" \
-    strace -qq -e trace=open,getcwd,close -e inject=getcwd:error=ENOENT:when=1 -o glob-cwd.trace
+    strace -qq -e "trace=$SASH_OPEN_SYSCALL,getcwd,close" -e inject=getcwd:error=ENOENT:when=1 -o glob-cwd.trace
 opened=$(sed -nE '/"glob-data"/s/.* = ([0-9]+)$/\1/p' glob-cwd.trace)
 [[ $rc = 0 && $out = "old"$'\n'"old,$base/a.sel" && -z $err && -z $rerr \
     && $(grep -c getcwd glob-cwd.trace) = 1 && -n $opened ]] \
@@ -474,10 +475,10 @@ echo wrong'
 
 run_sash_under 'array patterns=(glob-data/a.sel "glob-missing/*"); array a=(old)
 if glob a @patterns { echo wrong } else { echo "$(join a)" }' \
-    strace -qq -e trace=open,getdents64 -o glob-list-failure.trace
+    strace -qq -e "trace=$SASH_OPEN_SYSCALL,getdents64" -o glob-list-failure.trace
 [[ $rc = 0 && $out = old && -z $err && -z $rerr ]] \
     && grep -qE 'getdents64\(.* = [1-9][0-9]*$' glob-list-failure.trace \
-    && grep -qE 'open\(.*"glob-missing".*ENOENT' glob-list-failure.trace; chk globlist.6
+    && grep -qE "$SASH_OPEN_SYSCALL\\(.*\"glob-missing\".*ENOENT" glob-list-failure.trace; chk globlist.6
 
 run_sash 'int array patterns=(7); glob a @patterns; echo "$(len a)"'
 [[ $rc != 0 && $err == *SB4030* && $err == *"integer elements"* ]]; chk globlist.7
@@ -636,7 +637,7 @@ rglob a "$directory" "."; echo "$(len a)"'
 # Fail after the second pattern has read its first buffer; publish neither batch.
 run_sash_under 'array a=(old)
 if rglob a glob-data "^a[.]sel$" "^b[.]sel$" { echo wrong } else { echo "$(join a)" }' \
-    strace -qq -e trace=open,getdents64,close \
+    strace -qq -e "trace=$SASH_OPEN_SYSCALL,getdents64,close" \
     -e inject=getdents64:error=EIO:when=4 -o rglob-read.trace
 opened=$(sed -nE '/"glob-data"/s/.* = ([0-9]+)$/\1/p' rglob-read.trace | tail -n 1)
 [[ $rc = 0 && $out = old && -z $err && -z $rerr && -n $opened \
@@ -659,7 +660,7 @@ run_sash_under "array a=(old)
 if rglob a glob-data '^a[.]sel\$' { echo wrong } else { echo \"\$(join a)\" }
 rglob a '$base' '^a[.]sel\$'
 echo \"\$(join a ,)\"" \
-    strace -qq -e trace=open,getcwd,close -e inject=getcwd:error=ENOENT:when=1 -o rglob-cwd.trace
+    strace -qq -e "trace=$SASH_OPEN_SYSCALL,getcwd,close" -e inject=getcwd:error=ENOENT:when=1 -o rglob-cwd.trace
 opened=$(sed -nE '/"glob-data"/s/.* = ([0-9]+)$/\1/p' rglob-cwd.trace)
 [[ $rc = 0 && $out = "old"$'\n'"old,$base/a.sel" && -z $err && -z $rerr \
     && $(grep -c getcwd rglob-cwd.trace) = 1 && -n $opened ]] \

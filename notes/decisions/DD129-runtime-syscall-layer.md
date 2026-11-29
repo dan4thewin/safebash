@@ -37,8 +37,9 @@ Decided by DG on 2026-11-05:
 This settles the runtime's syscall-layer architecture. The layer and
 fresh-clone build repair were implemented on 2026-11-11 (journal 619).
 The AArch64 runtime/jump component and native cross-emission are now
-implemented and executed under QEMU (journals 689-690). The target spec gate
-and complete compiler-host matrix remain separately owned work.
+implemented and executed under QEMU (journals 689-690). The x86_64-hosted
+AArch64 native/C spec gate is accepted too (journal 691); the AArch64
+compiler-host matrix remains separately owned work.
 
 ## Decision
 
@@ -92,10 +93,10 @@ The shared syscall boundary must account for both architectures' actual
 ABIs; an x86-specific implementation cannot be treated as portable merely
 because an AArch64 startup routine exists.
 
-This is a target commitment, **not an announcement of working end-to-end
-AArch64 support**. Completion requires target-specific runtime and emitted
-program evidence, not just a successful compiler build. The syscall shim
-now has implementations compiled to objects for both architectures.
+The original commitment was not itself evidence of working support. The
+x86_64-hosted AArch64 native/C gate now supplies end-to-end target evidence
+(journal 691); AArch64 compiler-host execution remains outstanding. The syscall
+shim now has implementations compiled to objects for both architectures.
 The later runtime work supplies and executes AArch64 jump support. Native
 codegen now selects the explicit target ISA, with real x86_64-to-AArch64 CLI
 execution recorded in journal 690. No AArch64 execution is claimed by the
@@ -133,8 +134,9 @@ their target. Existing `--sysroot` command resolution does not select
 the machine-code target.
 
 This is a full-matrix commitment, not completed AArch64 compiler-host support.
-The first cross direction now emits and executes target programs; the full
-target suite remains outstanding. Providing C compilers/linkers alone does not supply
+The first cross direction now passes the full native/C target gate;
+AArch64-hosted same-target and reverse-cross execution remain outstanding.
+Providing C compilers/linkers alone does not supply
 Cranelift target selection or a matching Rust/C runtime archive. The
 discussion considered user-provided toolchains, but the 2026-11-10 ruling
 selected no toolchain-distribution or runtime-packaging mechanism, new flag
@@ -158,8 +160,9 @@ target-aware native emission/linking and QEMU-backed native/C conformance,
 then the AArch64-host matrix. Target external commands and guest syscall/
 fault evidence must be genuine, and target results must remain distinguishable
 from host history. Journal 690 executes generated AArch64 branch/loop tracing,
-including enabled and disabled controls. The target suite still owns the
-complete trace-spec campaign.
+including enabled and disabled controls. The accepted full target gate
+(journal 691) now includes the complete native ARM trace-spec campaign.
+Compiler-host CLI checks retain their separately identified execution context.
 
 The initial roadmap recording was backlog prioritization, not an implementation
 go or delivered ARM support. DG subsequently said **"begin"** and approved the

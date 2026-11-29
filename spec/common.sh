@@ -12,6 +12,12 @@ setup() {
     date
     echo "SASH_MODE=$SASH_MODE"
 
+    case $(uname -m) in
+        x86_64) SASH_DUP_SYSCALL=dup2; SASH_OPEN_SYSCALL=open ;;
+        aarch64) SASH_DUP_SYSCALL=dup3; SASH_OPEN_SYSCALL=openat ;;
+        *) echo "unsupported spec runtime architecture" >&2; exit 2 ;;
+    esac
+
     # Ensure sash/sash-convert are on PATH even after cd to tmpdir.
     # When SASH_MODE-coverage runs use an alternate sash dir, fall through
     # to the regular target/release for sister tools (sash-convert).
@@ -26,8 +32,8 @@ setup() {
 
     local dir
     dir=$(mktemp -d)
-    # shellcheck disable=SC2064 # single quotes - false positive
-    trap "rm -r '$dir'" EXIT
+    declare -ga _spec_tmpdirs=("$dir")
+    trap 'rm -r -- "${_spec_tmpdirs[@]}"' EXIT
     cd "$dir"
     declare -gi index=0 fail=0 skip=0
     declare -g rc out err

@@ -4,6 +4,12 @@ cd "$(dirname "$0")/.."
 
 sha=$(git rev-parse --short HEAD)
 release=${SASH_RELEASE_DIR:-$(pwd)/target/release}
+db=${SPEC_DB:-spec.db}
+runner=${SPEC_FILE_RUNNER:-}
+if [[ -n $runner && (! -f $runner || ! -x $runner) ]]; then
+    echo "spec: SPEC_FILE_RUNNER must name an executable file: $runner" >&2
+    exit 2
+fi
 tsv=$(mktemp)
 retired_f=$(mktemp)
 trap 'rm -f "$tsv" "$retired_f"' EXIT
@@ -24,8 +30,8 @@ purge_cap=${SPEC_PURGE_MAX:-25}
 # _clause_import is created explicitly before .import: importing into a
 # table that does not exist makes sqlite3 consume the first row as column
 # names, which silently drops the first clause.
-sqlite3 spec.db < spec/schema.sql
-sqlite3 spec.db -cmd ".mode tabs" \
+sqlite3 "$db" < spec/schema.sql
+sqlite3 "$db" -cmd ".mode tabs" \
     "CREATE TEMP TABLE _clause_import(id TEXT, dd INTEGER, text TEXT);" \
     ".import spec/clauses.tsv _clause_import" \
     "INSERT OR IGNORE INTO clauses(id, dd, text) SELECT * FROM _clause_import;"
@@ -41,17 +47,30 @@ for mode in $MODES; do
     for f in *.sh; do
         [[ $f = common.sh ]] && continue
         [[ $f = run.sh ]] && continue
-        SPEC_TSV="$tsv" SASH_MODE="$mode" PATH="$release:$PATH" bash "$f" 2>/dev/null || true
+        if [[ -n $runner ]]; then
+            # A failed assertion file returns 1; transport/runner failures use 2+.
+            SPEC_TSV="$tsv" SASH_MODE="$mode" PATH="$release:$PATH" \
+                "$runner" "$mode" "$f" || {
+                rc=$?
+                if ((rc != 1)); then
+                    echo "spec: runner failed for $mode:$f (status $rc)" >&2
+                    exit "$rc"
+                fi
+            }
+        else
+            SPEC_TSV="$tsv" SASH_MODE="$mode" PATH="$release:$PATH" \
+                bash "$f" 2>/dev/null || true
+        fi
     done
 done
 cd ..
 
 # Load TSV into spec.db
 if [[ -s $tsv ]]; then
-    sqlite3 spec.db <<SQL
+    sqlite3 "$db" <<SQL
 .mode tabs
 CREATE TEMP TABLE _import(test_id TEXT, status TEXT, ts TEXT);
-.import $tsv _import
+.import "$tsv" _import
 
 -- Auto-register tests. The clause_id is the test id with the MODE: prefix and
 -- any sub-test letter suffix stripped ('native:56.12a' -> '56.12'), which is
@@ -100,7 +119,7 @@ WHERE instr(t.id, ':') > 0
 
 .headers off
 .mode list
-.output $retired_f
+.output "$retired_f"
 SELECT id FROM _retired ORDER BY id;
 .output stdout
 
@@ -131,7 +150,7 @@ fi
 # suite run appends a row per test, so a single broken/partial run left
 # thousands of stale `failing` rows that persisted even after later runs
 # passed those tests. test_status dedupes to the latest result.
-sqlite3 spec.db "
+sqlite3 "$db" "
 SELECT substr(id, 1, instr(id, ':') - 1) AS mode, status, count(*)
 FROM test_status
 WHERE instr(id, ':') > 0
@@ -139,7 +158,7 @@ GROUP BY mode, status
 ORDER BY mode, status
 "
 # List any tests whose latest result is failing (actionable, deduped).
-fails=$(sqlite3 spec.db "SELECT id FROM test_status WHERE status='failing' ORDER BY id")
+fails=$(sqlite3 "$db" "SELECT id FROM test_status WHERE status='failing' ORDER BY id")
 if [[ -n $fails ]]; then
     echo "--- currently failing (latest run per test) ---"
     echo "$fails"

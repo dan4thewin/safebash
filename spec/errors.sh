@@ -886,7 +886,7 @@ run_sash './tool a | /bin/cat'
 # compile time, while the path the author was most explicit about compiled
 # clean and became a runtime 127.
 #
-# "Not there" is only one of the faults. A directory, a device node and a
+# "Not there" is only one of the faults. A directory, a FIFO and a
 # regular file with no execute bit are all PRESENT, and none of them can be
 # `exec`ed; the diagnostic names which, because "command not found" for a
 # mode-0644 file sends the reader looking for the wrong thing.
@@ -894,7 +894,8 @@ run_sash '/nonexistent_cp991'
 [[ $rc != 0 && -z $out && $err == *SB5095* && $err == *"no such file"* ]]; chk cmdpath.1
 run_sash '/tmp'
 [[ $rc != 0 && -z $out && $err == *SB5095* && $err == *"is a directory"* ]]; chk cmdpath.2
-run_sash '/dev/null'
+mkfifo cp991_fifo || exit 1
+run_sash "$PWD/cp991_fifo"
 [[ $rc != 0 && -z $out && $err == *SB5095* && $err == *"not a regular file"* ]]; chk cmdpath.3
 rm -f cp991_noexec; printf 'not a program\n' > cp991_noexec; chmod 444 cp991_noexec
 run_sash "$PWD/cp991_noexec"

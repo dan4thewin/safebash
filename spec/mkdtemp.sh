@@ -323,8 +323,9 @@ mkdir parent next outside outside/inner || exit 1
 ln -s "$PWD/outside/inner" link || exit 1
 printf keep > parent-file
 
-TMPDIR="$PWD/missing" run_parent "str parent=$PWD/parent
-str p=\$(mkdtemp \$parent); echo \$p"
+run_sash_under "str parent=$PWD/parent
+str p=\$(mkdtemp \$parent); echo \$p" \
+    env TMPDIR="$PWD/missing" "${tracer[@]}" -o parent.trace
 [[ $rc == 0 && -z $err && -z $rerr && $out == "$PWD/parent/sash."* \
    && -d $out && ! -L $out && -O $out && $(stat -c %a -- "$out") == 700 \
    && $(grep -c '^mkdirat(.*= 0$' parent.trace) == 1 \

@@ -1398,24 +1398,24 @@ run_sash_under 'if x=$(/bin/sh -c "echo bad > capext.marker; echo leaked") {
    $rerr == *": fork: Input/output error"* ]] &&
     grep -q 'clone.*EIO.*INJECTED' capext.trace; chk errmig.45
 
-# Follow the child: a parent-only trace never injects its stdout dup2.
-# These programs have no parent dup2, so the failure is isolated to setup.
+# Follow the child: a parent-only trace never injects its stdout duplication.
+# These programs have no parent duplication, so the failure is isolated to setup.
 run_sash_under 'str x=$(/bin/sh -c "echo bad > capext.marker; echo leaked")
-echo "bad=${x:!}"' strace -f -qq -o capext.trace -e trace=execve,dup2 -e inject=dup2:error=EIO:when=1
+echo "bad=${x:!}"' strace -f -qq -o capext.trace -e trace=execve,"$SASH_DUP_SYSCALL" -e inject="$SASH_DUP_SYSCALL":error=EIO:when=1
 [[ $rc = 1 && -z $out && ! -e capext.marker && $rerr == *": dup2: "* ]] &&
-    grep -q 'dup2.*EIO.*INJECTED' capext.trace &&
+    grep -q "$SASH_DUP_SYSCALL.*EIO.*INJECTED" capext.trace &&
     ! grep -qE 'execve\("/(bin|usr/bin)/' capext.trace; chk capext.8
 
 run_sash_under 'str x=$(- /bin/sh -c "echo bad > capext.marker; echo leaked")
-echo "x=[${x:!}]"' strace -f -qq -o capext.trace -e trace=execve,dup2 -e inject=dup2:error=EIO:when=1
+echo "x=[${x:!}]"' strace -f -qq -o capext.trace -e trace=execve,"$SASH_DUP_SYSCALL" -e inject="$SASH_DUP_SYSCALL":error=EIO:when=1
 [[ $rc = 0 && $out = 'x=[]' && ! -e capext.marker && -z $rerr ]] &&
-    grep -q 'dup2.*EIO.*INJECTED' capext.trace; chk capext.9
+    grep -q "$SASH_DUP_SYSCALL.*EIO.*INJECTED" capext.trace; chk capext.9
 
 run_sash_under 'if x=$(/bin/sh -c "echo bad > capext.marker; echo leaked") {
   echo "bad=${x:!}"
-} else { echo $(status) }' strace -f -qq -o capext.trace -e trace=execve,dup2 -e inject=dup2:error=EIO:when=1
+} else { echo $(status) }' strace -f -qq -o capext.trace -e trace=execve,"$SASH_DUP_SYSCALL" -e inject="$SASH_DUP_SYSCALL":error=EIO:when=1
 [[ $rc = 0 && $out = 1 && ! -e capext.marker && -z $rerr ]] &&
-    grep -q 'dup2.*EIO.*INJECTED' capext.trace; chk capext.10
+    grep -q "$SASH_DUP_SYSCALL.*EIO.*INJECTED" capext.trace; chk capext.10
 
 # Drain before waiting, including more than a pipe buffer and embedded NULs.
 run_sash 'str x=$(/bin/head -c 131072 /dev/zero)

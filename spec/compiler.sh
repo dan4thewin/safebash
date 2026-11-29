@@ -65,17 +65,20 @@ if in_modes native; then
     echo 'echo hello' > .input.sash
     sash --emit-source .input.sash > /dev/null 2>err
     rc=$?; err=$(<err)
-    [[ $rc != 0 && -n $err ]]; chk 57.46a
+    [[ $rc = 1 && $err == *"'--emit-source' is not a valid flag"* &&
+       $err == *"use sash-convert for source transformations"* ]]; chk 57.46a
 
     # 57.74b --annotate
     sash --annotate .input.sash > /dev/null 2>err
     rc=$?; err=$(<err)
-    [[ $rc != 0 && -n $err ]]; chk 57.46b
+    [[ $rc = 1 && $err == *"'--annotate' is not a valid flag"* &&
+       $err == *"use sash-convert for source transformations"* ]]; chk 57.46b
 
     # 57.74c --nolint
     sash --nolint .input.sash > /dev/null 2>err
     rc=$?; err=$(<err)
-    [[ $rc != 0 && -n $err ]]; chk 57.46c
+    [[ $rc = 1 && $err == *"'--nolint' is not a valid flag"* &&
+       $err == *"use sash-convert for source transformations"* ]]; chk 57.46c
 else
     skip_chk 57.46a
     skip_chk 57.46b

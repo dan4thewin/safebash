@@ -12,6 +12,9 @@ echo "1..$plan" >&3
 
 set +e
 
+time_dir=$(mktemp -d /dev/shm/sash-filetest.XXXXXXXXXX) || exit 1
+_spec_tmpdirs+=("$time_dir")
+
 # ── A. -N: modified since last read ──────────────────────────────────
 # Bash: mtime >= atime on whole seconds. Nanoseconds are NOT consulted.
 # A1 freshly written, never read — mtime == atime to the nanosecond.
@@ -40,9 +43,15 @@ run_sash 'if [[ -N n4 ]]; then echo yes; else echo no; fi'
 # A5 same second, atime nanoseconds GREATER than mtime's. Bash still
 # says yes because it truncates to seconds. The old nsec tiebreak
 # made this "no".
-printf 'x\n' > n5
-touch -m -d '@1700000000.000000100' n5; touch -a -d '@1700000000.000000900' n5
-run_sash 'if [[ -N n5 ]]; then echo yes; else echo no; fi'
+printf 'x\n' > "$time_dir/n5"
+touch -m -d '@1700000000.000000100' "$time_dir/n5"
+touch -a -d '@1700000000.000000900' "$time_dir/n5"
+[[ $(stat -c %y "$time_dir/n5") == *'.000000100 '* \
+   && $(stat -c %x "$time_dir/n5") == *'.000000900 '* ]] || {
+    echo 'filetest: filesystem did not preserve subsecond fixture timestamps' >&3
+    exit 1
+}
+run_sash "if [[ -N \"$time_dir/n5\" ]]; then echo yes; else echo no; fi"
 [[ $rc = 0 && $out = "yes" && -z $err ]]; chk ft.5
 
 # A6 nonexistent file is never "modified since read"
@@ -201,13 +210,19 @@ run_sash 'if [[ b_old -ef b_new ]]; then echo yes; else echo no; fi'
 # whole seconds, so two files 1 ms apart inside the SAME whole second
 # still order. A seconds-granularity implementation passes ft.41 and
 # fails here, which is the only reason this test exists.
-touch -d '@1700000000.000000000' b_ns1; touch -d '@1700000000.001000000' b_ns2
-run_sash 'if [[ b_ns2 -nt b_ns1 ]]; then echo yes; else echo no; fi'
+touch -d '@1700000000.000000000' "$time_dir/b_ns1"
+touch -d '@1700000000.001000000' "$time_dir/b_ns2"
+[[ $(stat -c %y "$time_dir/b_ns1") == *'.000000000 '* \
+   && $(stat -c %y "$time_dir/b_ns2") == *'.001000000 '* ]] || {
+    echo 'filetest: filesystem did not preserve subsecond fixture timestamps' >&3
+    exit 1
+}
+run_sash "if [[ \"$time_dir/b_ns2\" -nt \"$time_dir/b_ns1\" ]]; then echo yes; else echo no; fi"
 [[ $rc = 0 && $out = "yes" && -z $err ]]; chk ft.45
 
 # D10 ... and the same pair is NOT newer the other way (strict >, and no
 # accidental symmetry from a truncating compare).
-run_sash 'if [[ b_ns1 -nt b_ns2 ]]; then echo yes; else echo no; fi'
+run_sash "if [[ \"$time_dir/b_ns1\" -nt \"$time_dir/b_ns2\" ]]; then echo yes; else echo no; fi"
 [[ $rc = 0 && $out = "no" && -z $err ]]; chk ft.46
 
 # DD135: counted NUL is distinct from the string's storage terminator.

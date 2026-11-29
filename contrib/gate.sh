@@ -17,6 +17,12 @@
 #   RETIRED=n  registered ids the sweep no longer produces. The purge cap is set
 #              to exactly this, so an unpredicted retirement deletes nothing.
 #   TOTAL=n    checks in the sweep (default: the plan-derived total)
+#   SKIPS=n    expected skips (optional for ordinary runs)
+#
+# SPEC_DB and GATE_STATE select isolated history and gate evidence. A
+# SPEC_FILE_RUNNER is permitted only with both isolated; it receives MODE FILE
+# and returns 0/1 for completed spec files, 2+ for infrastructure failure.
+# GATE_EXPECTED_SKIPS optionally names an exact, one-id-per-line skip list.
 #
 #   bash contrib/gate.sh            static, then sweep, then db
 #   bash contrib/gate.sh --static   static only (seconds)
@@ -27,7 +33,7 @@
 # `mk gate` builds and runs the unit tests first; this script does neither.
 # Exit status: 0 pass, 1 a check failed, 2 usage.
 set -u
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 2
 
 mode=full
 case ${1:-} in
@@ -43,9 +49,20 @@ count() {
 new=${NEW:-0} flips=${FLIPS:-0} retired=${RETIRED:-0}
 count NEW "$new"; count FLIPS "$flips"; count RETIRED "$retired"
 [[ -n ${TOTAL:-} ]] && count TOTAL "$TOTAL"
+[[ -n ${SKIPS:-} ]] && count SKIPS "$SKIPS"
 
-state=target/gate
-mkdir -p "$state"
+db=$(realpath -m "${SPEC_DB:-spec.db}") || exit 2
+state=$(realpath -m "${GATE_STATE:-target/gate}") || exit 2
+if [[ -n ${SPEC_FILE_RUNNER:-} ]] &&
+    [[ $db == "$(realpath -m spec.db)" || $state == "$(realpath -m target/gate)" ]]; then
+    echo "gate: a file runner requires isolated SPEC_DB and GATE_STATE" >&2
+    exit 2
+fi
+if [[ -n ${GATE_EXPECTED_SKIPS:-} && ! -f $GATE_EXPECTED_SKIPS ]]; then
+    echo "gate: GATE_EXPECTED_SKIPS is not a file" >&2
+    exit 2
+fi
+mkdir -p "$state" || exit 2
 failed=0
 pass() { printf 'PASS  %s\n' "$1"; }
 # check LABEL ACTUAL EXPECTED [DETAIL]: DETAIL (one item per line) is shown
@@ -114,26 +131,61 @@ plan_sums() {
 
 sweep() {
     local t0 rc
-    sqlite3 spec.db < spec/schema.sql
-    b0=$(sqlite3 spec.db 'SELECT COALESCE(MAX(rowid), 0) FROM runs')
-    sqlite3 spec.db 'SELECT id FROM tests ORDER BY id' > "$state/tests-before"
+    sqlite3 "$db" < spec/schema.sql || return 1
+    b0=$(sqlite3 "$db" 'SELECT COALESCE(MAX(rowid), 0) FROM runs') || return 1
+    sqlite3 "$db" 'SELECT id FROM tests ORDER BY id' > "$state/tests-before" || return 1
     echo "sweep: spec/run.sh, both modes (log: $state/sweep.log)"
     t0=$SECONDS
     # Unset anything that would point the sweep at another binary or a subset.
     env -u SASH -u SASH_RELEASE_DIR -u SPEC_MODES -u SASH_MODE -u SPEC_TSV \
-        SPEC_PURGE_MAX="$retired" timeout "${GATE_SWEEP_TIMEOUT:-3600}" \
+        SPEC_DB="$db" SPEC_PURGE_MAX="$retired" timeout --kill-after=30 "${GATE_SWEEP_TIMEOUT:-3600}" \
         bash spec/run.sh > "$state/sweep.log" 2>&1
     rc=$?
-    b1=$(sqlite3 spec.db 'SELECT COALESCE(MAX(rowid), 0) FROM runs')
+    b1=$(sqlite3 "$db" 'SELECT COALESCE(MAX(rowid), 0) FROM runs') || return 1
     echo "sweep: done in $((SECONDS - t0))s, rowids $((b0 + 1))-$b1"
     printf 'b0=%s\nb1=%s\nnat=%s\ncm=%s\n' "$b0" "$b1" "$nat" "$cm" > "$state/state"
     check "spec/run.sh exit status" "$rc" 0
+    return 0
+}
+
+flips_sql() {
+    printf '%s\n' "SELECT b.test_id || '  ' || p.status || ' -> ' || b.status FROM runs b
+        JOIN runs p ON p.rowid = (SELECT MAX(rowid) FROM runs
+                                  WHERE test_id = b.test_id AND rowid <= $1)
+        WHERE b.rowid > $1 AND b.rowid <= $2 AND p.status <> b.status ORDER BY b.test_id"
+}
+
+new_ids_sql() {
+    printf '%s\n' "SELECT DISTINCT b.test_id FROM runs b
+        WHERE b.rowid > $1 AND b.rowid <= $2 AND NOT EXISTS
+          (SELECT 1 FROM runs WHERE test_id = b.test_id AND rowid <= $1) ORDER BY 1"
+}
+
+comparison_control() {
+    local setup got
+    # One hash, two blocks: self-comparison and hash-based baselines must fail.
+    # These rows exist only in a separate in-memory control, never spec history.
+    setup="INSERT INTO runs(test_id, status, commit_hash, committed_at) VALUES
+        ('control:down', 'passing', 'same-hash', ''),
+        ('control:steady', 'passing', 'same-hash', ''),
+        ('control:up', 'failing', 'same-hash', ''),
+        ('control:down', 'failing', 'same-hash', ''),
+        ('control:steady', 'passing', 'same-hash', ''),
+        ('control:up', 'passing', 'same-hash', ''),
+        ('control:new', 'passing', 'same-hash', '');"
+    got=$(sqlite3 :memory: -cmd '.read spec/schema.sql' -cmd "$setup" \
+        "$(flips_sql 3 7)") || return 1
+    check "comparison control: regression and recovery, same commit" "$got" \
+        $'control:down  passing -> failing\ncontrol:up  failing -> passing'
+    got=$(sqlite3 :memory: -cmd '.read spec/schema.sql' -cmd "$setup" \
+        "$(new_ids_sql 3 7)") || return 1
+    check "comparison control: exactly one first-ever id" "$got" 'control:new'
 }
 
 db_checks() {
-    local blk total got v snap
+    local blk total got v snap expected_skips
     blk="SELECT rowid AS rid, test_id, status FROM runs WHERE rowid > $b0 AND rowid <= $b1"
-    q() { sqlite3 spec.db "WITH blk AS ($blk) $1"; }
+    q() { sqlite3 "$db" "WITH blk AS ($blk) $1"; }
     total=${TOTAL:-$((nat + cm))}
 
     check "rows in the block" "$(q 'SELECT COUNT(*) FROM blk')" "$total"
@@ -141,25 +193,31 @@ db_checks() {
     check "native ids" "$(q "SELECT COUNT(DISTINCT test_id) FROM blk WHERE test_id LIKE 'native:%'")" "$nat"
     check "c ids" "$(q "SELECT COUNT(DISTINCT test_id) FROM blk WHERE test_id LIKE 'c:%'")" "$cm"
 
-    v=$(q "SELECT test_id FROM blk WHERE status = 'failing' ORDER BY test_id")
+    v=$(q "SELECT test_id FROM blk WHERE status = 'failing' ORDER BY test_id") || return 1
     check "failing" "$(lines "$v")" 0 "$v"
-    pass "skipped (reported, not gated): $(q "SELECT COUNT(*) FROM blk WHERE status = 'skipped'")"
+    got=$(q "SELECT COUNT(*) FROM blk WHERE status = 'skipped'") || return 1
+    if [[ -n ${SKIPS:-} ]]; then
+        check "skipped (SKIPS)" "$got" "$SKIPS"
+    else
+        pass "skipped (reported, not gated): $got"
+    fi
+    if [[ -n ${GATE_EXPECTED_SKIPS:-} ]]; then
+        v=$(q "SELECT test_id FROM blk WHERE status = 'skipped' ORDER BY test_id") || return 1
+        expected_skips=$(LC_ALL=C sort "$GATE_EXPECTED_SKIPS") || return 1
+        check "exact expected skip ids" "$v" "$expected_skips"
+    fi
 
     v=$(grep -F '[plan=' "$state/sweep.log")
     check "files whose run disagreed with plan=" "$(lines "$v")" 0 "$v"
 
     # Previous row = the latest row before the block, never one inside it, so
     # this cannot compare a sweep against itself however dirty the tree is.
-    v=$(q "SELECT b.test_id || '  ' || p.status || ' -> ' || b.status FROM blk b
-           JOIN runs p ON p.rowid = (SELECT MAX(rowid) FROM runs
-                                     WHERE test_id = b.test_id AND rowid <= $b0)
-           WHERE p.status <> b.status ORDER BY b.test_id")
+    v=$(sqlite3 "$db" "$(flips_sql "$b0" "$b1")") || return 1
     check "flips (FLIPS)" "$(lines "$v")" "$flips" "$v"
 
     # First-ever also catches a new spec that reused a retired id: that id has
     # an old row, so the count comes up short of the prediction.
-    v=$(q "SELECT DISTINCT test_id FROM blk b WHERE NOT EXISTS
-           (SELECT 1 FROM runs WHERE test_id = b.test_id AND rowid <= $b0) ORDER BY 1")
+    v=$(sqlite3 "$db" "$(new_ids_sql "$b0" "$b1")") || return 1
     check "first-ever ids (NEW)" "$(lines "$v")" "$new" "$v"
 
     snap=$state/tests-before
@@ -167,19 +225,16 @@ db_checks() {
         <(q 'SELECT DISTINCT test_id FROM blk' | sort))
     check "retired ids (RETIRED)" "$(lines "$v")" "$retired" "$v"
 
-    v=$(sqlite3 spec.db "SELECT id FROM tests t WHERE NOT EXISTS (SELECT 1 FROM runs
-           WHERE test_id = t.id AND rowid > $b0 AND rowid <= $b1) ORDER BY id")
+    v=$(sqlite3 "$db" "SELECT id FROM tests t WHERE NOT EXISTS (SELECT 1 FROM runs
+           WHERE test_id = t.id AND rowid > $b0 AND rowid <= $b1) ORDER BY id") || return 1
     check "registry ids the sweep did not run (ghosts)" "$(lines "$v")" 0 "$v"
 
-    # Liveness: each id's first-ever status against its block status. Zero
-    # would mean the comparison machinery is broken, not that the tree is clean.
+    comparison_control || return 1
+    # Historical differences are useful evidence, but legitimately zero in a
+    # fresh all-green history. The actual query's independent control is the gate.
     got=$(q "SELECT COUNT(*) FROM blk b WHERE (SELECT status FROM runs
-             WHERE test_id = b.test_id ORDER BY rowid LIMIT 1) <> b.status")
-    if ((got > 0)); then
-        pass "liveness: $got ids differ from their first-ever status"
-    else
-        check "liveness: ids that differ from their first-ever status" 0 ">0"
-    fi
+             WHERE test_id = b.test_id ORDER BY rowid LIMIT 1) <> b.status") || return 1
+    pass "historical liveness: $got ids differ from their first-ever status"
 }
 
 echo "gate: NEW=$new FLIPS=$flips RETIRED=$retired TOTAL=${TOTAL:-plan}"
@@ -192,20 +247,23 @@ case $mode in
             if ((failed > 0)); then
                 echo "gate: static checks failed; not sweeping"
             else
-                sweep
-                db_checks
+                if ! sweep || ! db_checks; then
+                    echo "gate: database operation failed" >&2
+                    exit 1
+                fi
             fi
         fi
         ;;
     recheck)
-        [[ -s $state/state && -s $state/tests-before ]] ||
+        [[ -s $state/state && -f $state/tests-before ]] ||
             { echo "gate: no previous gate sweep in $state" >&2; exit 2; }
         b0=$(sed -n 's/^b0=//p' "$state/state")
         b1=$(sed -n 's/^b1=//p' "$state/state")
         nat=$(sed -n 's/^nat=//p' "$state/state")
         cm=$(sed -n 's/^cm=//p' "$state/state")
+        count b0 "$b0"; count b1 "$b1"; count native "$nat"; count c "$cm"
         echo "recheck: rowids $((b0 + 1))-$b1"
-        db_checks
+        db_checks || { echo "gate: database operation failed" >&2; exit 1; }
         ;;
 esac
 

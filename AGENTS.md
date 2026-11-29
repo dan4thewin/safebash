@@ -320,6 +320,21 @@ enforcement; journal 615 records the choice. That rollout remains pending.
 Spec tests live in `spec/*.sh`. Run with `cd spec && bash run.sh`.
 Results accumulate in `spec.db` (SQLite, repo root).
 
+`mk -p 1 gate-aarch64` reuses these specs and accounting with a networkless
+system guest and a dedicated, labeled target history. Never point it at
+ordinary `spec.db`. The [QEMU guide](docs/QEMU.md) documents the explicit
+profile, scratch-only sharing, host-side CLI cohort and evidence paths.
+`mk -p 1 spec-gate-test` exercises accounting and history controls without a
+guest and runs as part of `mk test`; `qemu-spec-test` is the opt-in actual
+guest transport/failure campaign. Serialize all sweeps and builds.
+
+Precision-sensitive `filetest.sh` fixtures use an owned directory in
+`/dev/shm`, with explicit timestamp preconditions. Linux 9p may round writes
+to whole seconds even with 9p2000.L; do not weaken or skip the comparisons.
+The QEMU init mounts a guest-local tmpfs there, never a host mount.
+`setup()` owns the `_spec_tmpdirs` cleanup array; append any additional
+`mktemp -d` fixture directory to it so normal exit and failure clean it too.
+
 **`mk gate` is the spec gate in one command, and it exits nonzero on any
 mismatch** (`contrib/gate.sh`, journal 540). It runs `mk test`, then the
 static checks below (duplicate and variable ids, plan vs chk, the SB census in
@@ -328,7 +343,7 @@ block of rowids:
 - the total and per-mode counts equal the plan sums;
 - nothing is failing, and no file's run disagreed with its `plan=`;
 - no registry row went unrun (a ghost);
-- the liveness query passes;
+- the comparison SQL passes independent regression, recovery and new-id controls;
 - flips, first-ever ids and retirements equal your predictions.
 
 Predict first, then pass the predictions in: `NEW=12 mk gate` for six new
@@ -519,9 +534,15 @@ standalone failure count is not a finding until it survives that.**
 or traces only the compiled binary, not sash or gcc. The suite requires
 `strace` with syscall injection and `poke_exit` support, plus util-linux
 `prlimit`. `mkdtemp.sh` checks that capability before its deterministic
-entropy/collision controls. On this x86_64 runtime fork is `clone`,
-pipe creation is `pipe2`, and wait is `wait4`. Verify the actual syscall
-before injecting it. Low-fd probes must account for the harness's inherited
+entropy/collision controls. Fork uses `clone`, pipe creation uses `pipe2`,
+and wait uses `wait4`. Descriptor-fault specs use `SASH_DUP_SYSCALL` from
+`common.sh`: `dup2` on x86_64, `dup3` on AArch64. It follows the executing
+kernel, not the compiler host. Keep logical `dup2` diagnostic labels.
+Directory-open fault specs similarly use `SASH_OPEN_SYSCALL`: `open` on
+x86_64, `openat` on AArch64.
+The AArch64 same-fd case uses `fcntl`, so verify actual calls and counts
+before selecting an injection ordinal. Strace accepting a selector does not
+prove it matches a syscall the program issues. Low-fd probes must account for the harness's inherited
 fd 3 (TAP output) and, during sweeps, fd 4 (TSV): trace the intended allocation
 failure instead of accepting a matching surface error as proof of the branch.
 
@@ -530,7 +551,7 @@ is queued even though its disposition is ignore. A child that exits while the
 parent sits in a later clone's syscall-entry stop therefore restarts that clone
 (ERESTARTNOINTR), the restart is counted, and the fault lands on the previous
 fork. A `when=N` with N ≥ 2 on a restartable syscall (clone, or a blocking
-read or wait4; pipe2 and dup2 never restart) is on target only if no earlier
+read or wait4; pipe2, dup2 and dup3 never restart) is on target only if no earlier
 counted entry can overlap a child's exit. The exposed `pipeown.28` is replaced
 by DD136's `errmig.56`: it reaps the outer producer before
 the inner forks and asserts the actual syscall order. The general detector
@@ -653,9 +674,14 @@ ORDER BY b.test_id;
 ```
 
 **The regression check is a gate, so prove it can fail.** A zero-flip result
-is only meaningful if the query is capable of a non-zero one. This costs one
-query — comparing each test's *first* recorded status against its current one
-should report hundreds:
+is only meaningful if the query is capable of a non-zero one. `mk gate`
+now runs its actual comparison SQL against an independent in-memory fixture:
+one regression, one recovery, one steady result and one first-ever id, all
+at the same commit hash. Both exact answers are mandatory. These control
+rows never enter measured history.
+
+The following historical cross-check remains useful, but is not the
+can-fail gate: compare each test's first recorded status with its current one.
 
 ```sql
 WITH cur AS (
@@ -667,8 +693,11 @@ WHERE (SELECT status FROM runs WHERE test_id = c.test_id
        ORDER BY rowid ASC LIMIT 1) <> c.status;
 ```
 
-It returned 231 on 2026-09-26. **A zero here means the comparison machinery is
-broken, not that the tree is clean.**
+It returned 231 on 2026-09-26. Zero is legitimate for a fresh all-green
+history, including the first target sweep; it proves neither breakage nor
+correctness. Do not fabricate prior failing rows or disable comparisons to
+bootstrap a new history. Predict all its first-ever ids and retain the
+independent comparison control.
 
 One caveat on the row-order query: with `SPEC_MODES="native"` the `c:` ids are
 neither produced nor purged, so their "current" row is from an older sweep and

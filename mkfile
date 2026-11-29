@@ -21,7 +21,7 @@ target/release/sash-getopt: sash-getopt/sash-getopt.c
 $RT/target/release/libsash_rt.a: $RTSRC $RT/Cargo.toml $RT/build.rs $CSRC
 	(cd $RT && cargo clean -p sash-rt 2>/dev/null; cargo build --release)
 
-test:V: build regex-test runtime-abi-test sash-getopt-test status
+test:V: build regex-test runtime-abi-test sash-getopt-test spec-gate-test status
 	(cd $SASH && cargo test --release) &&
 	(cd $CONVERT && cargo test --release) &&
 	(cd sash-expand && cargo test --release)
@@ -42,6 +42,10 @@ runtime-abi-test:V: target/release/runtime-abi-test
 sash-getopt-test:V: target/release/sash-getopt
 	bash contrib/test-getopt.sh
 
+spec-gate-test:V:
+	python3 -B contrib/spec-gate-check.py &&
+	python3 -B contrib/qemu-spec-check.py --host
+
 spec:V: build
 	bash spec/run.sh
 
@@ -57,6 +61,16 @@ gate:V: test
 
 gate-static:V:
 	bash contrib/gate.sh --static
+
+# Uses explicitly prepared compiler/runtime/guest artifacts; ordinary mk gate
+# remains the separate compiler-host gate and owns its managed status block.
+gate-aarch64:V:
+	test -n "$SASH_QEMU_CONFIG" &&
+	python3 -B contrib/qemu-spec.py "$SASH_QEMU_CONFIG"
+
+qemu-spec-test:V:
+	test -n "$SASH_QEMU_CONFIG" &&
+	python3 -B contrib/qemu-spec-check.py "$SASH_QEMU_CONFIG"
 
 clean:V:
 	(cd $RT && cargo clean)

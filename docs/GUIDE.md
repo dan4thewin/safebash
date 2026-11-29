@@ -640,6 +640,15 @@ ARM Linux guest with explicit target inputs; it is not a target-language
 spec sweep. `mk gate` also runs static checks,
 the spec sweep and its result accounting, failing on mismatches;
 `spec/run.sh` alone is not a failure-reporting gate.
+`mk -p 1 gate-aarch64` uses those same specifications and accounting with
+guest-resident runtime fixtures and a host-compilation bridge. One networkless
+system guest shares only disposable scratch; compiler-host CLI checks are
+identified separately. Target history, exact skip expectations and final
+guest/bridge completion checks prevent host results or infrastructure
+failures from impersonating target success.
+[The QEMU guide](QEMU.md) describes explicit environment selection, focused
+runs, evidence and the opt-in bridge controls. Ordinary `mk test` includes
+the shared accounting and host-only history controls.
 [AGENTS.md](../AGENTS.md#spec-tests) owns the exact commands, prediction
 rules, standalone-run environment, negative controls and coverage workflow.
 Use those instructions rather than copying a historical test count or

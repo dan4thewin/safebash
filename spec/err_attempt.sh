@@ -235,15 +235,15 @@ run_sash_under "$source" strace -qq -o mkdir-fail.trace -e trace=mkdirat \
 source='fn action { fail 7 }
 ERR { : action >saved; echo resumed }
 fail 9'
-run_sash_under "$source" strace -qq -o restore-ok.trace -e trace=dup2
+run_sash_under "$source" strace -qq -o restore-ok.trace -e trace="$SASH_DUP_SYSCALL"
 control=0
 [[ $rc = 9 && $out = resumed && -z $rerr &&
-   $(grep -c '^dup2(' restore-ok.trace) = 5 &&
-   $(grep -c '^dup2(.* = 1$' restore-ok.trace) = 3 ]] && control=1
-run_sash_under "$source" strace -qq -o restore-fail.trace -e trace=dup2 \
-    -e inject=dup2:error=EIO:when=5
+   $(grep -c "^$SASH_DUP_SYSCALL(" restore-ok.trace) = 5 &&
+   $(grep -c "^$SASH_DUP_SYSCALL(.* = 1$" restore-ok.trace) = 3 ]] && control=1
+run_sash_under "$source" strace -qq -o restore-fail.trace -e trace="$SASH_DUP_SYSCALL" \
+    -e inject="$SASH_DUP_SYSCALL":error=EIO:when=5
 [[ $control = 1 && $rc = 1 && -z $out && $rerr == *"restore fd"* ]] &&
-    grep -q '^dup2(.*EIO.*INJECTED' restore-fail.trace; chk errtry.35
+    grep -q "^$SASH_DUP_SYSCALL(.*EIO.*INJECTED" restore-fail.trace; chk errtry.35
 
 dd if=/dev/zero of=large-input bs=65536 count=1 status=none
 source='fn action { _=$(<large-input) }
