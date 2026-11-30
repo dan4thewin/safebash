@@ -1,60 +1,47 @@
 title: Status
-modified: 2026-11-29
+modified: 2026-11-30
 
 # Current status
 
 ## Focus
 
-**Native x86_64 Linux -> AArch64 Linux emission is implemented**, on
-`aarch64-linux-cross`; main and the completed unattended branch are unchanged.
-DG's "begin" authorizes the [P1 roadmap](tasks/cross-compile-and-setjmp-on-mac.md).
-The [native driver](tasks/native-cross-codegen-linking.md) implements
-`--target=aarch64|x86_64`, compiler-host default, explicit `--runtime-lib`
-and `--linker` required for cross builds. These are native-only options;
-`--sysroot` remains command resolution.
-[Toolchain/QEMU readiness](tasks/aarch64-toolchain-qemu.md) is complete:
-an independent static ARM ELF runs with exact output/status controls and real
-guest strace fault injection. [Runtime and regex jumps](tasks/aarch64-runtime-jump-support.md)
-are complete: the full no-libc archive runs under ARM Linux, with ABI,
-startup/auxv/initializer, regex-recovery and allocation-failure controls.
+**The complete x86_64/AArch64 Linux compiler-host/target matrix is delivered**
+on `aarch64-linux-cross`; main and the completed unattended branch are unchanged.
+The [P1 coordinator](tasks/cross-compile-and-setjmp-on-mac.md) and
+[compiler-host owner](tasks/aarch64-compiler-host-matrix.md) are complete.
+`--target=aarch64|x86_64` defaults to the compiler host; cross builds require
+explicit `--runtime-lib=FILE` and `--linker=PROGRAM`. These are native-only
+options. `--sysroot` still selects the external-command resolution root,
+not a C SDK or output ISA.
 
-Real sash-generated ARM programs now execute dynamic loops, both branch
-outcomes, EXIT/ERR and enabled/disabled tracing on QEMU cortex-a57 and max.
-[Journal 690](journal/690-native-aarch64-codegen-and-linking.md) records the
-native driver, B55 temporary-object repair, selected output-removal boundary,
-missing-entry refusal and eight independent regression mechanisms.
-That milestone's ordinary gate passed: 13599 checks, 13586 passing, 13 existing skips;
-72 new IDs, two expected retirements and no flips.
+All four combinations have full native/C acceptance: ordinary x86_64,
+x86_64-to-AArch64 under QEMU, native ARM hardware compiling for itself,
+and native ARM hardware cross-compiling for x86_64 execution. Each records
+13603 checks: 13590 passing and the same 13 existing C skips, with no failures.
+The ARM compiler's 240/27/20 Rust tests and component gates pass.
+Compiler-local CLI checks remain in the compiler kernel, distinct from
+target-runtime checks and IPC fixtures.
 
-[The QEMU native/C spec gate](tasks/aarch64-qemu-spec-gate.md) is complete.
-Guest-resident specs and runtime fixtures use a narrow host-compilation bridge,
-sharing only disposable scratch. The accepted full target run has 13586
-passing checks, the exact 13 existing C skips and 35 predicted recoveries.
-All 96 file/mode cohorts complete, with 17597 acknowledged compiler requests,
-clean shutdown and unchanged inputs. The 226 compiler-host CLI checks are
-identified separately from ARM execution. Ordinary preservation passes too;
-target execution leaves ordinary history and status unchanged.
-[Journal 691](journal/691-aarch64-qemu-spec-gate.md) records the failed
-attempts, ABI-sensitive fault selectors, fixture repairs, status-framing
-backstop and independent accounting/transport controls. Precision-sensitive
-fixtures now verify real nanoseconds on guest-local tmpfs instead of testing
-rounded 9p input.
-[AArch64 compiler-host/reverse-cross work](tasks/aarch64-compiler-host-matrix.md)
-follows using that gate; DD129's full four-way matrix remains required.
-[Journal 686](journal/686-aarch64-first-cross-compilation-roadmap.md) records
-the organization; [journal 687](journal/687-native-cross-interface-yocto.md)
-records the interface and its compatibility with DG's later Yocto goal.
-SDK linker arguments can live in an explicit wrapper; SDK and command roots
-stay distinct. [Actual Yocto integration](tasks/yocto-cross-compilation-integration.md)
-is a follow-on, not delivered support.
-[Journal 688](journal/688-aarch64-toolchain-qemu-readiness.md) records the
-reproducible diskless QEMU check and private target sysroot. Versioned LLD
-works, but Homebrew's post-install wrapper failed a shared-prefix chmod;
-permissions/protections were left alone.
-[Journal 689](journal/689-aarch64-runtime-jumps-and-startup.md) records the
-runtime implementation, seven independent reversions and the unchanged
-ordinary gate. The full target spec sweep now passes; the complete
-compiler-host matrix remains outstanding.
+DG directed the remaining runs to `rerd` and stopped nonessential QEMU.
+The native ARM sweep takes 4m10s (6m44s including cold build/unit/gate);
+the reverse sweep takes 20m46s (20m57s overall), with 96 complete cohorts
+and 17600 acknowledged ARM compiler requests. All 183 measured source/lock
+entries, tools, exact IDs/statuses, history isolation and shutdown are verified.
+The working VM checkout/tools remain available; QEMU is stopped.
+The interrupted emulated run's 81 cohorts are preserved, not accepted as a
+full sweep. Private SSH transport supplied the final execution evidence;
+it is not a shipped interface.
+
+[Journal 692](journal/692-aarch64-compiler-host-matrix.md) records the complete
+matrix, archived evidence from both endpoints and the first-direction
+harness-snapshot qualification. The public QEMU adapter supports all three
+placements with actual controls/focused cohorts; only its first-direction
+full sweep is claimed. Independent compiler/program deadlines and fixture
+repairs retain the original runtime limits and assertions.
+[Journals 686-691](journal/686-aarch64-first-cross-compilation-roadmap.md)
+record the roadmap, interface, QEMU readiness, runtime/jump support, native
+driver and first target gate. [Yocto integration](tasks/yocto-cross-compilation-integration.md),
+lockfile enforcement, C-oracle link policy and fresh coverage remain separate.
 
 ## Recent work
 
@@ -641,9 +628,9 @@ is the pre-commit HEAD under which the working-tree sweep ran.
 <!-- BEGIN: mk-status (regenerated by contrib/status-update.sh) -->
 ## Current branch: aarch64-linux-cross
 
-## Spec status: 13586 passing / 0 failing of 13599 (spec.db @ 4f716237)
+## Spec status: 13590 passing / 0 failing of 13603 (spec.db @ 83a8c60d)
 
-_Regenerated 2026-11-29 by `mk status`. Edits inside this block will be
+_Regenerated 2026-11-30 by `mk status`. Edits inside this block will be
 overwritten; edit outside the BEGIN/END markers._
 <!-- END: mk-status -->
 

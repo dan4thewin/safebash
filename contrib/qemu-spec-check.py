@@ -28,19 +28,23 @@ CASES = {
     "malformed-request": "unknown compiler request protocol",
     "malformed-response": "malformed guest spec result",
     "malformed-status": "unacknowledged=",
+    "malformed-report": "malformed compiler bridge completion",
+    "resident-input": "guest-resident compiler inputs do not match the selected artifacts",
     "closed-output": "unacknowledged=",
-    "missing-tool": "missing guest tools: sash-spec-missing-control",
-    "file-timeout": "TimeoutExpired",
+    "missing-tool": "tools: sash-spec-missing-control",
+    "missing-compiler-tool": "tools: sash-spec-missing-compiler-control",
+    "file-timeout": "Command '['bash', 'trace.sh']' timed out after 0.5 seconds",
     "omitted-check": "0/1 distinct checks",
     "omitted-cohort": "spec cohort completion mismatch",
     "failed-program": "spec driver exited 1",
 }
 OUT1, OUT2 = b"O1\0\xff\n", b"O2\n"
 ERR1, ERR2 = b"E1\0\xfe\n", b"E2\n"
+TARGETS = {"x86_64": (62, "dup2", "open"), "aarch64": (183, "dup3", "openat")}
 
 
-def adapter():
-    spec = importlib.util.spec_from_file_location("qemu_spec", ROOT / "contrib/qemu-spec.py")
+def adapter(path=None):
+    spec = importlib.util.spec_from_file_location("qemu_spec", path or ROOT / "contrib/qemu-spec.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -103,8 +107,9 @@ def host_controls():
     from unittest.mock import patch
 
     module = adapter()
+    config = {"compiler_machine": os.uname().machine, "target": "aarch64"}
     script = ROOT / "contrib/qemu-spec.py"
-    with tempfile.TemporaryDirectory(prefix="sash-qemu-controls-") as directory:
+    with tempfile.TemporaryDirectory(prefix="sash-qemu-controls-", dir="/tmp") as directory:
         root = Path(directory)
         run = root / "run"
         run.mkdir()
@@ -114,7 +119,7 @@ def host_controls():
         def refuses(path, message):
             with patch.dict(os.environ, {"SPEC_DB": str(path)}):
                 try:
-                    _, lock = module.history(run)
+                    _, lock = module.history(run, config)
                 except (OSError, ValueError) as error:
                     assert message in str(error), str(error)
                 else:
@@ -131,7 +136,7 @@ def host_controls():
             refuses(hardlink, "cannot use ordinary spec.db")
             database = root / "isolated/spec.db"
             with patch.dict(os.environ, {"SPEC_DB": str(database)}):
-                db, lock = module.history(run)
+                db, lock = module.history(run, config)
                 try:
                     assert db == database
                     context = json.loads(db.with_suffix(".db.context.json").read_text())
@@ -141,7 +146,7 @@ def host_controls():
                 finally:
                     lock.close()
                 db.write_bytes(b"isolated history sentinel\n")
-                _, lock = module.history(run)
+                _, lock = module.history(run, config)
                 lock.close()
                 context["target"] = "linux-x86_64"
                 db.with_suffix(".db.context.json").write_text(json.dumps(context))
@@ -151,9 +156,82 @@ def host_controls():
             unlabeled.touch()
             refuses(unlabeled, "missing its context")
             assert ordinary.read_bytes() == b"ordinary history sentinel\n"
+            for target in ("aarch64", "x86_64"):
+                selected = {"compiler_machine": "aarch64", "target": target}
+                path = root / f"arm-{target}/spec.db"
+                with patch.dict(os.environ, {"SPEC_DB": str(path)}):
+                    db, lock = module.history(run, selected)
+                    try:
+                        context = json.loads(db.with_suffix(".db.context.json").read_text())
+                        assert context["host"] == "linux-aarch64"
+                        assert context["target"] == f"linux-{target}"
+                    finally:
+                        lock.close()
 
         control = run / "shared/control"
         control.mkdir(parents=True)
+        work = control.parent
+        (work / "tmp").mkdir()
+        selected_tools = root / "selected tools"
+        selected_tools.mkdir()
+        release = work / "repo/target/release"
+        release.mkdir(parents=True)
+        for path, text in (
+            (selected_tools / "sash", "wrong compiler"),
+            (selected_tools / "spec-path-probe", "selected runtime tool"),
+            (release / "sash", "staged compiler bridge"),
+        ):
+            path.write_text(f"#!/bin/sh\nprintf '%s\\n' '{text}'\n")
+            path.chmod(0o700)
+        specs = work / "repo/spec"
+        specs.mkdir()
+        (specs / "path-control.sh").write_text("sash\nspec-path-probe\n")
+        plan = {
+            "compiler_location": "guest", "target": os.uname().machine,
+            "target_path": str(selected_tools) + os.pathsep + module.SYSTEM_PATH,
+            "spec_timeout": 1, "spec_compile_timeout": 1, "timeout": 10,
+        }
+        output = control / "selected-path.out"
+        with output.open("wb") as stream:
+            assert module.run_spec(
+                plan, "path-control.sh", "native", work / "path.tsv", work, stream) == 0
+        assert output.read_bytes() == b"staged compiler bridge\nselected runtime tool\n"
+        profile = {
+            key: sys.executable for key in
+            ("compiler", "converter", "expand", "runtime", "kernel", "initrd", "modules", "cc", "linker")
+        }
+        profile.update(guest_root=str(root), expected_skips=[])
+        profile_path = root / "path-profile.json"
+        for target_path in ("relative:/bin", "/bin:", ["/bin"]):
+            profile_path.write_text(json.dumps(dict(profile, target_path=target_path)))
+            with patch.object(module.shutil, "which", return_value=sys.executable):
+                try:
+                    module.load_config(profile_path)
+                except ValueError as error:
+                    assert "target_path" in str(error), str(error)
+                else:
+                    raise AssertionError(f"accepted invalid target_path: {target_path!r}")
+        outside = root / "outside-output"
+        translated = work / "tmp" / outside.relative_to("/tmp")
+        translated.parent.mkdir(parents=True)
+        translated.write_text("not the controller's file\n")
+        arguments = ["-c", ":", "-o", str(outside)]
+        try:
+            module.sash_arguments(arguments, work, work, None, work / "runtime.a", "ld", "x86_64")
+        except ValueError as error:
+            assert "path outside shared scratch" in str(error), str(error)
+        else:
+            raise AssertionError("reverse bridge redirected a controller /tmp path into scratch")
+        _, output, _ = module.sash_arguments(
+            arguments, work, work, None, work / "runtime.a", "ld", "aarch64")
+        assert output == translated
+        target_root = root / "target-root"
+        target_root.mkdir()
+        command_root = module.stage_command_root(
+            {"target": "x86_64", "compiler_location": "guest", "target_root": str(target_root)},
+            run, work)
+        assert not (command_root / outside.relative_to("/")).exists()
+        assert (command_root / translated.relative_to("/")).read_text() == translated.read_text()
         (control / "plan.json").write_text("{}\n")
         result = subprocess.run(
             [sys.executable, "-B", str(script), "native", "trace.sh"],
@@ -161,8 +239,32 @@ def host_controls():
             capture_output=True, timeout=10)
         assert result.returncode == 125, result
         assert b"unexpected controller error" in result.stderr and b"KeyError" in result.stderr
+        job = run / "shared/bridge/job.abcdef"
+        job.mkdir(parents=True)
+        (job / "done").touch()
+        (job / "cancel").touch()
+        report = {"compiler_machine": "aarch64", "requests": 1,
+                  "seen": [job.name], "faults": [], "pending": False}
+        assert module.verify_bridge(run / "shared", report, "aarch64") == 1
+        for invalid in (
+            dict(report, compiler_machine="x86_64"),
+            dict(report, seen=[job.name, "job.forged"], requests=2),
+        ):
+            try:
+                module.verify_bridge(run / "shared", invalid, "aarch64")
+            except ValueError:
+                pass
+            else:
+                raise AssertionError("bridge accepted a wrong host or fabricated request")
+        (job / "done").unlink()
+        try:
+            module.verify_bridge(run / "shared", report, "aarch64")
+        except ValueError as error:
+            assert "unacknowledged=" in str(error)
+        else:
+            raise AssertionError("bridge accepted an unacknowledged guest request")
         client_status_controls(root / "client-status")
-    print("QEMU bridge history, exception and client-status controls passed", flush=True)
+    print("QEMU bridge history, pathname, exception and client-status controls passed", flush=True)
 
 
 def execute(args, **kwargs):
@@ -198,11 +300,15 @@ def compile_program(work, source, output, **kwargs):
         runtime = work / "repo/sash-rt/target/release/libsash_rt.a"
         execute(["gcc", "-nostartfiles", "-static", "-fno-stack-protector",
                  "-o", str(output), str(text), str(runtime)], **kwargs)
-    assert struct.unpack_from("<H", output.read_bytes(), 18)[0] == 183
+    target = json.loads((work / "control/plan.json").read_text())["target"]
+    assert struct.unpack_from("<H", output.read_bytes(), 18)[0] == TARGETS[target][0]
     return execute([str(output)])
 
 
 def transport(work):
+    target = json.loads((work / "control/plan.json").read_text())["target"]
+    machine, dup, opendir = TARGETS[target]
+    assert os.uname().machine == target
     help_text = (work / "control/help").read_bytes()
     output, error = OUT1 + OUT2 + help_text, ERR1 + ERR2
     merged = OUT1 + ERR1 + OUT2 + ERR2 + help_text
@@ -253,7 +359,11 @@ def transport(work):
     check(compile_program(work, "echo /tmp", Path.cwd() / "literal").stdout == b"/tmp\n",
           "inline source path is not rewritten")
     path = Path.cwd() / "private executable"
-    compile_program(work, "echo private", path, umask=0o077)
+    old_mask = os.umask(0o077)
+    try:
+        compile_program(work, "echo private", path)
+    finally:
+        os.umask(old_mask)
     check(stat.S_IMODE(path.stat().st_mode) == 0o700, "compiler umask crosses the bridge")
     result = subprocess.run(["sash", "-c", "if {"], capture_output=True, timeout=150)
     check(result.returncode == 1 and b"error [" in result.stderr
@@ -268,8 +378,8 @@ def transport(work):
     config = Path("empty config")
     config.touch()
     expand = work / "repo/target/release/sash-expand"
-    check(struct.unpack_from("<H", expand.read_bytes(), 18)[0] == 183
-          and execute([str(expand), str(config)]).stdout == b"", "actual ARM sash-expand")
+    check(struct.unpack_from("<H", expand.read_bytes(), 18)[0] == machine
+          and execute([str(expand), str(config)]).stdout == b"", f"actual {target} sash-expand")
     program = Path.cwd() / "duplication"
     compile_program(work, 'str text=$(/bin/echo captured)\necho "${text:!}"', program)
     trace = Path.cwd() / "duplication-ok.trace"
@@ -277,17 +387,18 @@ def transport(work):
     result = execute([*args, "-o", str(trace), str(program)])
     text = trace.read_text()
     check(result.stdout == b"captured\n" and not result.stderr
-          and text.count("dup3(") == 1 and "dup2(" not in text,
-          "actual ARM stdout duplication uses dup3")
+          and text.count(dup + "(") == 1
+          and ("dup2(" if dup == "dup3" else "dup3(") not in text,
+          f"actual {target} stdout duplication uses {dup}")
     trace = Path.cwd() / "duplication-fail.trace"
     result = subprocess.run([*args, "-o", str(trace),
-                             "-e", "inject=dup3:error=EIO:when=1", str(program)],
+                             "-e", f"inject={dup}:error=EIO:when=1", str(program)],
                            capture_output=True, timeout=150)
     text = trace.read_text()
     check(result.returncode == 1 and not result.stdout and b": dup2: " in result.stderr
-          and re.search(r"dup3\(.*EIO.*INJECTED", text) is not None
+          and re.search(dup + r"\(.*EIO.*INJECTED", text) is not None
           and re.search(r'execve\("/(?:bin|usr/bin)/', text) is None,
-          "ARM duplication injection prevents external execution")
+          f"{target} duplication injection prevents external execution")
     Path("entries").mkdir()
     Path("entries/a").touch()
     program = Path.cwd() / "directory-open"
@@ -299,21 +410,22 @@ def transport(work):
     result = execute([*args, "-o", str(trace), str(program)])
     text = trace.read_text()
     check(result.stdout == b"2\n" and not result.stderr
-          and text.count("openat(") == 1 and "open(" not in text,
-          "actual ARM directory open uses openat")
+          and text.count(opendir + "(") == 1
+          and ("open(" if opendir == "openat" else "openat(") not in text,
+          f"actual {target} directory open uses {opendir}")
     trace = Path.cwd() / "open-fail.trace"
     result = execute([*args, "-o", str(trace),
-                      "-e", "inject=openat:error=EACCES:when=1", str(program)])
+                      "-e", f"inject={opendir}:error=EACCES:when=1", str(program)])
     text = trace.read_text()
     check(result.stdout == b"old\n" and not result.stderr
-          and re.search(r'openat\(.*"entries".*EACCES.*INJECTED', text) is not None
+          and re.search(opendir + r'\(.*"entries".*EACCES.*INJECTED', text) is not None
           and "getdents64(" not in text,
-          "ARM directory-open injection prevents enumeration")
+          f"{target} directory-open injection prevents enumeration")
 
 
 def guest_case(case):
     work = Path(os.environ["SASH_QEMU_WORK"])
-    cwd = Path("/tmp") / f"bridge-control-{os.environ['SASH_MODE']}"
+    cwd = work / "tmp" / f"bridge-control-{os.environ['SASH_MODE']}"
     cwd.mkdir()
     os.chdir(cwd)
     Path(os.environ["SPEC_TSV"]).touch()
@@ -357,7 +469,7 @@ def guest_case(case):
         child = subprocess.Popen(["sash-convert"], stdin=subprocess.PIPE,
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
-            child.wait(timeout=135)
+            child.wait(timeout=255)
             error = child.stderr.read()
             assert child.returncode == 128 + signal.SIGALRM and b"request timed out" in error
         finally:
@@ -371,7 +483,7 @@ def guest_case(case):
         child = subprocess.Popen(["sash", "-c", "echo bridge-cancel", "-o", "cancelled"],
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
-            deadline = time.monotonic() + 15
+            deadline = time.monotonic() + 30
             while not (work / "control/helper-started").exists():
                 if time.monotonic() > deadline:
                     raise AssertionError("compiler helper did not start")
@@ -382,101 +494,49 @@ def guest_case(case):
             if child.poll() is None:
                 child.kill()
                 child.wait()
-    elif case not in ("malformed-response", "missing-tool", "omitted-cohort"):
+    elif case not in ("malformed-response", "malformed-report", "missing-tool",
+                     "missing-compiler-tool", "omitted-cohort"):
         subprocess.run(["sash", "-c", f"echo bridge-{case}", "-o", "fault"],
                        capture_output=True, timeout=150)
     # Completed, passing assertions cannot excuse an infrastructure failure.
     check(True, f"negative-spec masking control: {case}")
 
 
-def control_case(case, profile):
-    module = adapter()
-    original_stage = module.stage
-
-    def stage(config, run):
-        result = original_stage(config, run)
-        work = result[0]
-        control = work / "control"
-        (run / "control-kind.json").write_text(json.dumps({
-            "synthetic": case, "check_sha256": module.digest(Path(__file__)),
-        }) + "\n")
-        shutil.copy2(__file__, control / "check.py")
-        filename = "harness.sh" if case == "transport" else "trace.sh"
-        (work / "repo/spec" / filename).write_text(
-            f'plan={20 if case == "transport" else 1}\n'
-            f'python3 "$SASH_QEMU_WORK/control/check.py" --guest {case}\n')
-        for name in ("help", "converted"):
-            shutil.copy2(profile.parent / name, control / name)
-        plan = json.loads((control / "plan.json").read_text())
-        if case == "missing-tool":
-            plan["tools"].append("sash-spec-missing-control")
-        if case == "file-timeout":
-            plan["timeout"] = 0.5
-        (control / "plan.json").write_text(json.dumps(plan) + "\n")
-        if case == "malformed-response":
-            guest = work / "repo/contrib/qemu-spec-guest.py"
-            text = guest.read_text()
-            old = 'publish(job / "result.json", {"status": result.returncode})'
-            assert text.count(old) == 1
-            guest.write_text(text.replace(old, 'publish(job / "result.json", {"status": "0"})'))
-        return result
-
-    module.stage = stage
-    if case == "malformed-status":
-        original_publish = module.publish
-
-        def publish(path, text):
-            if path.name == "result":
-                text = "0\n\0junk"
-            original_publish(path, text)
-
-        module.publish = publish
-    if case == "omitted-cohort":
-        original_step = module.Bridge.step
-
-        def step(bridge, guest):
-            original_step(bridge, guest)
-            path = bridge.run / "cohorts.jsonl"
-            if path.exists():
-                path.write_text("")
-
-        module.Bridge.step = step
-    if case == "server-timeout":
-        module.COMPILE_TIMEOUT = 0.25
-    module.subreaper()
-    signal.signal(signal.SIGTERM, module.interrupt)
-    signal.signal(signal.SIGINT, module.interrupt)
-    status = 125
-    try:
-        status = module.sweep(profile, ["harness.sh" if case == "transport" else "trace.sh"])
-    except (OSError, ValueError, subprocess.SubprocessError) as error:
-        print(f"QEMU control: {error}", file=sys.stderr)
-    finally:
-        if module.reap_children():
-            print("QEMU control: terminated orphaned helpers", file=sys.stderr)
-            status = 125
-    return status
-
-
-def controls(profile, selected):
-    module = adapter()
-    config = module.load_config(profile)
-    parent = ROOT / "target/qemu-spec"
-    parent.mkdir(parents=True, exist_ok=True)
-    root = Path(tempfile.mkdtemp(prefix="controls-", dir=parent))
-    print(f"QEMU bridge control evidence: {root}", flush=True)
-    (root / "help").write_bytes(execute([config["compiler"], "--help"]).stdout)
-    (root / "converted").write_bytes(execute(
+def prepare_control(work):
+    control = work / "control"
+    config = json.loads((control / "control-tools.json").read_text())
+    assert os.uname().machine == config["compiler_machine"]
+    module = adapter(work / "repo/contrib/qemu-spec.py")
+    (control / "help").write_bytes(execute([config["compiler"], "--help"]).stdout)
+    (control / "converted").write_bytes(execute(
         [config["converter"]], input=b'echo "conversion input"\n').stdout)
-    wrong = root / "wrong-isa"
+    wrong = control / "wrong-isa"
     execute([config["compiler"], "-c", "exit 0", "-o", str(wrong)])
-    module.elf(wrong, 62)
-    wrapper = root / "sash-control"
+    machine = TARGETS[config["compiler_machine"]][0]
+    module.elf(wrong, machine)
+    changed = config["compiler_machine"] == config["target"]
+    if changed:
+        machine = 62 if machine == 183 else 183
+        with wrong.open("r+b") as stream:
+            stream.seek(18)
+            stream.write(struct.pack("<H", machine))
+    module.elf(wrong, machine)
+    module.publish(control / "preparation.json", json.dumps({
+        "machine": os.uname().machine, "wrong_artifact_machine": machine,
+        "header_mutation": changed, "wrong_artifact_sha256": module.digest(wrong),
+    }) + "\n")
+
+
+def stage_control_compiler(work, plan):
+    control = work / "control"
+    (control / "control-tools.json").write_text(json.dumps(plan["server"]) + "\n")
+    wrapper = control / "sash-control"
     wrapper.write_text(
-        f"#!{sys.executable}\n"
+        "#!/usr/bin/env python3\n"
         "import json, os, pathlib, shutil, signal, subprocess, sys, time\n"
         "args = sys.argv[1:]\n"
-        f"root = pathlib.Path({str(root)!r})\n"
+        "root = pathlib.Path(__file__).parent\n"
+        "compiler = json.loads((root / 'control-tools.json').read_text())['compiler']\n"
         "with (root / 'arguments.jsonl').open('a') as log:\n"
         "    log.write(json.dumps(args) + '\\n')\n"
         "source = args[args.index('-c') + 1] if '-c' in args else None\n"
@@ -491,14 +551,149 @@ def controls(profile, selected):
         "        start_new_session=True)\n"
         "    with (root / 'helpers').open('a') as log:\n"
         "        log.write(str(helper.pid) + '\\n')\n"
-        "    (pathlib.Path(os.environ['TMPDIR']).parent / 'control/helper-started').touch()\n"
+        "    (root / 'helper-started').touch()\n"
         "    time.sleep(180)\n"
         "if '--help' in args:\n"
         f"    os.write(1, {OUT1!r}); os.write(2, {ERR1!r})\n"
         f"    os.write(1, {OUT2!r}); os.write(2, {ERR2!r})\n"
-        f"os.execv({config['compiler']!r}, [{config['compiler']!r}, *args])\n")
+        "os.execv(compiler, [compiler, *args])\n")
     wrapper.chmod(0o700)
-    config["compiler"] = str(wrapper)
+    plan["server"]["compiler"] = str(wrapper)
+
+
+def replace_control(path, old, new):
+    text = path.read_text()
+    assert text.count(old) == 1, (path, old)
+    path.write_text(text.replace(old, new))
+
+
+def control_case(case, profile):
+    module = adapter()
+    original_stage = module.stage
+    selected = ["harness.sh" if case == "transport" else "trace.sh"]
+    config = module.load_config(profile)
+    if case == "malformed-response" and module.file_context(config, selected[0])[0] != "guest":
+        selected = ["cli.sh"]
+    if case == "resident-input":
+        assert config["compiler_location"] == "guest"
+        with Path(config["compiler_runtime"]).open("rb") as stream:
+            header = stream.read(68)
+        assert header[:8] == b"!<arch>\n" and header[36:42] == b"0     ", header
+        original_cpio = module.cpio
+
+        def cpio(destination, entries):
+            changed = []
+            for name, mode, data in entries:
+                if name == "sash-spec-init":
+                    old = b'        mount --bind "/sash-spec-inputs/$path" "$work/$path"\n'
+                    assert data.count(old) == 1
+                    # Change only archive ownership metadata, leaving the linker inputs usable.
+                    data = data.replace(old, (
+                        b'        if [[ $path == compiler/sash-rt/target/release ]]; then\n'
+                        b'            printf 1 | dd of="/sash-spec-inputs/$path/libsash_rt.a" '
+                        b'bs=1 seek=36 count=1 conv=notrunc status=none\n'
+                        b'        fi\n' + old))
+                changed.append((name, mode, data))
+            original_cpio(destination, changed)
+
+        module.cpio = cpio
+
+    def stage(config, run):
+        result = original_stage(config, run)
+        work = result[0]
+        control = work / "control"
+        (run / "control-kind.json").write_text(json.dumps({
+            "synthetic": case, "check_sha256": module.digest(Path(__file__)),
+        }) + "\n")
+        shutil.copy2(__file__, control / "check.py")
+        plan = json.loads((control / "plan.json").read_text())
+        filename = selected[0]
+        text = (
+            f'plan={20 if case == "transport" else 1}\n'
+            f'python3 -B "$SASH_QEMU_WORK/control/check.py" --guest {case}\n')
+        (work / "repo/spec" / filename).write_text(text)
+        if filename in module.HOST_FILES and plan["compiler_location"] == "guest":
+            (work / "compiler/spec" / filename).write_text(text)
+        stage_control_compiler(work, plan)
+        if case == "missing-tool":
+            plan["tools"].append("sash-spec-missing-control")
+        if case == "missing-compiler-tool":
+            plan["compiler_tools"].append("sash-spec-missing-compiler-control")
+        if case == "file-timeout":
+            plan["timeout"] = 0.5
+        (control / "plan.json").write_text(json.dumps(plan) + "\n")
+        guest = work / "repo/contrib/qemu-spec-guest.py"
+        if plan["compiler_location"] == "guest":
+            old = '        if plan["compiler_location"] == "guest":\n'
+            replace_control(guest, old, (
+                "        module.subprocess.run([module.sys.executable, '-B', "
+                "str(control / 'check.py'), '--prepare'], check=True, timeout=150)\n" + old))
+        else:
+            prepare_control(work)
+        if case == "malformed-response":
+            replace_control(guest, 'publish(job / "result.json", {"status": result})',
+                            'publish(job / "result.json", {"status": "0"})')
+        if case == "malformed-status" and plan["compiler_location"] == "guest":
+            replace_control(work / "repo/contrib/qemu-spec.py",
+                            "def publish(path, text):\n",
+                            'def publish(path, text):\n'
+                            '    if path.name == "result":\n'
+                            '        text = "0\\n\\0junk"\n')
+        if case == "malformed-report" and plan["compiler_location"] == "guest":
+            replace_control(guest,
+                            'publish(control / "bridge-result.json", bridge.report())',
+                            'publish(control / "bridge-result.json", {"requests": 0})')
+        return result
+
+    module.stage = stage
+    if case == "malformed-status":
+        original_publish = module.publish
+
+        def publish(path, text):
+            if path.name == "result":
+                text = "0\n\0junk"
+            original_publish(path, text)
+
+        module.publish = publish
+    if case == "malformed-report":
+        module.Bridge.report = lambda _bridge: {"requests": 0}
+    if case == "omitted-cohort":
+        original_verify = module.verify_cohorts
+
+        def verify(run, filenames):
+            (run / "cohorts.jsonl").write_text("")
+            original_verify(run, filenames)
+
+        module.verify_cohorts = verify
+    if case == "server-timeout":
+        module.COMPILE_TIMEOUT = 30
+    module.subreaper()
+    signal.signal(signal.SIGTERM, module.interrupt)
+    signal.signal(signal.SIGINT, module.interrupt)
+    status = 125
+    try:
+        status = module.sweep(profile, selected)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        print(f"QEMU control: {error}", file=sys.stderr)
+    finally:
+        if module.reap_children():
+            print("QEMU control: terminated orphaned helpers", file=sys.stderr)
+            status = 125
+    return status
+
+
+def controls(profile, selected):
+    module = adapter()
+    config = module.load_config(profile)
+    if not selected:
+        selected = [case for case in CASES
+                    if case != "resident-input" or config["compiler_location"] == "guest"]
+    if "resident-input" in selected and config["compiler_location"] != "guest":
+        raise ValueError("resident-input requires a guest compiler")
+    parent = ROOT / "target/qemu-spec"
+    parent.mkdir(parents=True, exist_ok=True)
+    root = Path(tempfile.mkdtemp(prefix="controls-", dir=parent))
+    print(f"QEMU bridge control evidence: {root}", flush=True)
     selected_profile = root / "profile.json"
     selected_profile.write_text(json.dumps(config, indent=2) + "\n")
     module.subreaper()
@@ -507,7 +702,8 @@ def controls(profile, selected):
             try:
                 result = subprocess.run(
                     [sys.executable, "-B", __file__, "--case", case, str(selected_profile)],
-                    stdout=log, stderr=subprocess.STDOUT, timeout=240)
+                    stdout=log, stderr=subprocess.STDOUT,
+                    timeout={"transport": 900, "client-timeout": 600}.get(case, 420))
             finally:
                 leftovers = module.reap_children()
         text = (root / f"{case}.log").read_text()
@@ -527,9 +723,17 @@ def controls(profile, selected):
             assert json.loads((run / "shared/control/stopped.json").read_text()) == {"status": 0}
         else:
             assert result.returncode == 125 and not accepted.exists() and expected in evidence, evidence
-        if (root / "helpers").exists():
-            for pid in (root / "helpers").read_text().splitlines():
-                assert not Path(f"/proc/{pid}").exists(), f"owned helper {pid} survived"
+        helpers = run / "shared/control/helpers"
+        if case in ("cancel", "server-timeout"):
+            assert helpers.is_file(), f"{case}: compiler helper was never started"
+        if helpers.exists():
+            if config["compiler_location"] == "guest":
+                cleanup = json.loads((run / "shared/control/owned-children.json").read_text())
+                assert cleanup["machine"] == config["compiler_machine"] and not cleanup["surviving"]
+                assert set(map(int, helpers.read_text().splitlines())) <= set(cleanup["terminated"])
+            else:
+                for pid in helpers.read_text().splitlines():
+                    assert not Path(f"/proc/{pid}").exists(), f"owned helper {pid} survived"
         module.record(root / "results.jsonl", {
             "case": case, "status": result.returncode, "expected": expected, "run": str(run),
         })
@@ -543,7 +747,9 @@ if __name__ == "__main__":
         guest_case(sys.argv[2])
     elif sys.argv[1:2] == ["--case"]:
         sys.exit(control_case(sys.argv[2], Path(sys.argv[3])))
+    elif sys.argv[1:] == ["--prepare"]:
+        prepare_control(Path(os.environ["SASH_QEMU_WORK"]))
     else:
         if len(sys.argv) < 2 or any(case not in CASES for case in sys.argv[2:]):
             sys.exit("usage: qemu-spec-check.py CONFIG.json [CASE ...]")
-        controls(Path(sys.argv[1]), sys.argv[2:] or CASES)
+        controls(Path(sys.argv[1]), sys.argv[2:])

@@ -29,9 +29,26 @@ printf 'root:x:0:0:root:/root:/bin/bash\nspec:x:%s:%s:spec:%s/home:/bin/bash\n' 
 printf 'root:x:0:\nspec:x:%s:\n' "$gid" >/etc/group
 printf 'sash-spec\n' >/etc/hostname
 
+compiler_root=${config[4]:-}
+if [[ -n $compiler_root ]]; then
+    # Keep compiler inputs resident without changing their guest pathnames.
+    for path in compiler/target/release compiler/sash-rt/target/release repo/sash-rt/target/release; do
+        mkdir -p "/sash-spec-inputs/${path%/*}"
+        cp -a "$work/$path" "/sash-spec-inputs/$path"
+        mount --bind "/sash-spec-inputs/$path" "$work/$path"
+        mount -o remount,bind,ro "$work/$path"
+    done
+    mkdir -p "$compiler_root/sash" "$compiler_root/sash-rt/target/release"
+    ln -s "$work/compiler/sash-rt/target/release/libsash_rt.a" \
+        "$compiler_root/sash-rt/target/release/libsash_rt.a"
+    if [[ ! -e /bin/ld ]]; then
+        ln -s /usr/bin/ld /bin/ld
+    fi
+fi
+
 setpriv --reuid "$uid" --regid "$gid" --groups "$groups" \
     env -i HOME="$work/home" USER=spec LOGNAME=spec SHELL=/bin/bash LC_ALL=C \
     PATH="$work/repo/target/release:/usr/bin:/bin:/usr/sbin:/sbin" \
     TMPDIR="$work/tmp" SASH="$work/repo/target/release/sash" \
     SASH_QEMU_WORK="$work" \
-    python3 "$work/repo/contrib/qemu-spec-guest.py" </dev/null
+    python3 -B "$work/repo/contrib/qemu-spec-guest.py" </dev/null

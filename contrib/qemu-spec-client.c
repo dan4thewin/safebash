@@ -174,7 +174,7 @@ int main(int argc, char **argv)
     if (sigaction(SIGTERM, &action, NULL) || sigaction(SIGINT, &action, NULL) ||
         sigaction(SIGPIPE, &action, NULL) || sigaction(SIGALRM, &action, NULL))
         die("install cancellation");
-    alarm(120);
+    alarm(240);
 
     char *cwd = getcwd(NULL, 0);
     if (!cwd)

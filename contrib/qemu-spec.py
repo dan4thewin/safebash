@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""A serialized system-guest adapter for the existing spec runner.
-
-Only compiler operations cross the bridge. It is deliberately not a remote
-shell or a descriptor-transparent exec service: cli.sh runs on the compiler
-host, where its default-tool, stdout, signal and resource-fault checks belong.
-"""
+"""Keep specs in the output kernel and compiler operations in the compiler kernel."""
 
 import ctypes
 from contextlib import nullcontext
@@ -29,8 +24,10 @@ import traceback
 ROOT = Path(__file__).resolve().parent.parent
 HOST_FILES = {"cli.sh"}
 NATIVE_ONLY = {"convert.sh", "trace.sh"}
+MACHINES = {"x86_64": 62, "aarch64": 183}
+SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 FILE_TIMEOUT = 2400
-COMPILE_TIMEOUT = 60
+COMPILE_TIMEOUT = 180
 CC_FLAGS = {
     "-c", "-std=c11", "-Wall", "-nostartfiles", "-static",
     "-fno-stack-protector", "-lpthread",
@@ -65,18 +62,19 @@ def digest(path):
 
 
 def guest_path(path, work):
+    if path == work or work in path.parents:
+        return path
     if path == Path("/tmp") or Path("/tmp") in path.parents:
         return work / "tmp" / path.relative_to("/tmp")
     return path
 
 
-def path_argument(value, work):
-    path = guest_path(Path(value), work)
+def path_argument(value, work, target):
+    path = guest_path(Path(value), work) if target == "aarch64" else Path(value)
     return str(path) if path != Path(value) else value
 
 
 def owned(path, work):
-    path = guest_path(path, work)
     result = path.resolve()
     if result != work and work not in result.parents:
         raise ValueError(f"path outside shared scratch: {path}")
@@ -120,7 +118,7 @@ def elf(path, machine, executable=True):
     return {"machine": actual, "type": kind}
 
 
-def request_data(job, work):
+def request_data(job, work, target):
     with regular(job / "request", work).open("rb") as stream:
         data = stream.read(8 * 1024 * 1024 + 1)
     if len(data) > 8 * 1024 * 1024 or not data.endswith(b"\0"):
@@ -138,10 +136,10 @@ def request_data(job, work):
     if envc != len(pairs) or any("=" not in value for value in pairs):
         raise ValueError("invalid compiler request environment")
     env = dict(value.split("=", 1) for value in pairs)
-    return tool, owned(Path(cwd), work), mask, bool(merged), argv, env
+    return tool, owned(Path(path_argument(cwd, work, target)), work), mask, bool(merged), argv, env
 
 
-def sash_arguments(argv, cwd, work, root, runtime, linker):
+def sash_arguments(argv, cwd, work, root, runtime, linker, target):
     argv = list(argv)
     mode, source, output = "native", None, None
     inline = False
@@ -156,11 +154,11 @@ def sash_arguments(argv, cwd, work, root, runtime, linker):
             if arg == "-c":
                 inline = True
             elif arg == "-o":
-                argv[index] = path_argument(value, work)
+                argv[index] = path_argument(value, work, target)
                 output = cwd / argv[index]
                 owned(output, work)
             else:
-                argv[index] = path_argument(value, work)
+                argv[index] = path_argument(value, work, target)
                 regular(cwd / argv[index], work)
                 mode = "extract"
         elif mode == "extract" and arg in ("source", "ir", "manifest"):
@@ -173,7 +171,7 @@ def sash_arguments(argv, cwd, work, root, runtime, linker):
         elif arg.startswith("-"):
             raise ValueError(f"compiler option is not permitted through the bridge: {arg}")
         else:
-            argv[index] = path_argument(arg, work)
+            argv[index] = path_argument(arg, work, target)
             source = cwd / argv[index]
             regular(source, work)
         index += 1
@@ -189,16 +187,16 @@ def sash_arguments(argv, cwd, work, root, runtime, linker):
             else:
                 raise ValueError("native bridge request has no source")
         selected = [
-            "--target=aarch64", f"--runtime-lib={runtime}", f"--linker={linker}",
+            f"--target={target}", f"--runtime-lib={runtime}", f"--linker={linker}",
         ]
     else:
         selected = []
-    if mode not in ("extract", "-h", "--help"):
+    if root is not None and mode not in ("extract", "-h", "--help"):
         selected.append(f"--sysroot={root}")
     return selected + argv, output if mode == "native" else None, mode
 
 
-def converter_arguments(argv, cwd, work):
+def converter_arguments(argv, cwd, work, target):
     argv = list(argv)
     index = 0
     while index < len(argv):
@@ -207,20 +205,20 @@ def converter_arguments(argv, cwd, work):
             index += 1
             if index == len(argv):
                 raise ValueError("missing converter output operand")
-            argv[index] = path_argument(argv[index], work)
+            argv[index] = path_argument(argv[index], work, target)
             owned(cwd / argv[index], work)
         elif arg in ("--annotate", "--help", "-h"):
             pass
         elif arg.startswith("-"):
             raise ValueError(f"converter option is not permitted through the bridge: {arg}")
         else:
-            argv[index] = path_argument(arg, work)
+            argv[index] = path_argument(arg, work, target)
             regular(cwd / argv[index], work)
         index += 1
     return argv
 
 
-def cc_arguments(argv, cwd, work, runtime, generated):
+def cc_arguments(argv, cwd, work, runtime, generated, target):
     argv = list(argv)
     source, output = None, None
     index = 0
@@ -230,7 +228,7 @@ def cc_arguments(argv, cwd, work, runtime, generated):
             index += 1
             if index == len(argv):
                 raise ValueError("missing C output operand")
-            argv[index] = path_argument(argv[index], work)
+            argv[index] = path_argument(argv[index], work, target)
             output = cwd / argv[index]
             owned(output, work)
         elif arg in CC_FLAGS:
@@ -238,7 +236,7 @@ def cc_arguments(argv, cwd, work, runtime, generated):
         elif arg.startswith("-"):
             raise ValueError(f"C option is not permitted through the bridge: {arg}")
         else:
-            argv[index] = path_argument(arg, work)
+            argv[index] = path_argument(arg, work, target)
             path = regular(cwd / argv[index], work)
             if path == runtime:
                 pass
@@ -254,6 +252,8 @@ def cc_arguments(argv, cwd, work, runtime, generated):
 
 class Bridge:
     def __init__(self, config, run, command_root, runtime):
+        if os.uname().machine != config["compiler_machine"]:
+            raise ValueError("compiler bridge is running in the wrong kernel")
         self.config = config
         self.run = run
         self.work = run / "shared"
@@ -266,28 +266,37 @@ class Bridge:
         self.offset = 0
         self.pending = b""
 
+    def report(self):
+        return {
+            "compiler_machine": os.uname().machine,
+            "requests": self.count, "seen": sorted(self.seen),
+            "faults": self.faults, "pending": bool(self.pending),
+        }
+
     def serve(self, job, guest):
         output = None
         mode = ""
-        tool, cwd, mask, merged, argv, requested_env = request_data(job, self.work)
+        target = self.config["target"]
+        tool, cwd, mask, merged, argv, requested_env = request_data(job, self.work, target)
         env = {
             key: value for key, value in requested_env.items()
             if key in ("PATH", "HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "LANG")
             or key.startswith("LC_")
         }
         if "TMPDIR" in env:
-            env["TMPDIR"] = str(owned(Path(env["TMPDIR"]), self.work))
+            env["TMPDIR"] = str(owned(Path(path_argument(env["TMPDIR"], self.work, target)), self.work))
         executable = True
         if tool == "sash":
             args, output, mode = sash_arguments(
-                argv, cwd, self.work, self.command_root, self.runtime, self.config["linker"])
+                argv, cwd, self.work, self.command_root, self.runtime,
+                self.config["linker"], target)
             command = [self.config["compiler"], *args]
         elif tool == "sash-convert":
-            command = [self.config["converter"], *converter_arguments(argv, cwd, self.work)]
+            command = [self.config["converter"], *converter_arguments(argv, cwd, self.work, target)]
             env["PATH"] = self.config["host_path"]
         elif tool == "gcc":
             args, output, executable = cc_arguments(
-                argv, cwd, self.work, self.runtime, self.generated)
+                argv, cwd, self.work, self.runtime, self.generated, target)
             command = [self.config["cc"], *args]
         else:
             raise ValueError(f"unselected compiler operation: {tool}")
@@ -304,9 +313,11 @@ class Bridge:
                 while child.poll() is None:
                     if (job / "cancel").stat().st_size:
                         raise ValueError(f"compiler request cancelled: {job.name}")
-                    if guest.poll() is not None:
+                    if guest is not None and guest.poll() is not None:
                         raise ValueError("guest exited during compilation")
-                    if time.monotonic() - started > COMPILE_TIMEOUT:
+                    if (self.work / "control/stop").exists():
+                        raise ValueError("spec runner stopped during compilation")
+                    if time.monotonic() - started > self.config["compile_timeout"]:
                         raise ValueError(f"compiler request timed out: {job.name}")
                     time.sleep(0.002)
             finally:
@@ -316,13 +327,14 @@ class Bridge:
         code = child.returncode
         if code < 0 or code == 101:
             raise ValueError(f"{tool} crashed with status {code}")
-        artifact = elf(output, 183, executable) if code == 0 and output else None
+        artifact = elf(output, MACHINES[self.config["target"]], executable) if code == 0 and output else None
         if artifact is not None:
             artifact["sha256"] = digest(output)
         if code == 0 and mode == "--emit-c":
             self.generated.add(digest(job / "stdout"))
-        record(self.run / "compiler.jsonl", {
+        record(self.work / "control/compiler.jsonl", {
             "job": job.name, "tool": tool, "cwd": str(cwd), "argv": argv,
+            "compiler_machine": os.uname().machine,
             "status": code, "artifact": artifact, "seconds": time.monotonic() - started,
         })
         publish(job / "result", f"{code}\n")
@@ -348,7 +360,7 @@ class Bridge:
             except (OSError, ValueError) as error:
                 message = f"sash: spec bridge: {error}\n"
                 self.faults.append(message)
-                record(self.run / "bridge-errors.jsonl", {"job": job.name, "error": str(error)})
+                record(self.work / "control/bridge-errors.jsonl", {"job": job.name, "error": str(error)})
                 if not job.is_symlink() and owned(job, self.work) == job:
                     for name in ("stdout", "stderr"):
                         fd = os.open(job / name, os.O_WRONLY | os.O_CREAT | os.O_APPEND |
@@ -359,6 +371,124 @@ class Bridge:
                             if name == "stderr":
                                 stream.write(message.encode())
                     publish(job / "result", "125\n")
+
+
+def verify_bridge(work, report, compiler_machine):
+    if (not isinstance(report, dict) or report.get("compiler_machine") != compiler_machine
+            or type(report.get("requests")) is not int
+            or not isinstance(report.get("seen"), list)
+            or any(not isinstance(name, str) for name in report["seen"])
+            or not isinstance(report.get("faults"), list)
+            or type(report.get("pending")) is not bool):
+        raise ValueError("malformed compiler bridge completion")
+    seen = set(report["seen"])
+    jobs = list((work / "bridge").glob("job.*"))
+    unfinished = [
+        job.name for job in jobs
+        if job.name not in seen or not (job / "done").exists()
+        or regular(job / "cancel", work).stat().st_size
+    ]
+    if (report["faults"] or unfinished or report["pending"]
+            or len(seen) != len(report["seen"]) or report["requests"] != len(seen)
+            or seen != {job.name for job in jobs}):
+        raise ValueError(
+            f"bridge failures={len(report['faults'])}, unacknowledged={unfinished}, "
+            f"requests={report['requests']}/{len(seen)}")
+    return report["requests"]
+
+
+def runtime_environment(work, target_path):
+    return {
+        "HOME": str(work / "home"), "USER": "spec", "LOGNAME": "spec",
+        "SHELL": "/bin/bash", "LC_ALL": "C",
+        "PATH": str(work / "repo/target/release") + os.pathsep + target_path,
+        "TMPDIR": str(work / "tmp"), "SASH": str(work / "repo/target/release/sash"),
+        "SASH_QEMU_WORK": str(work),
+    }
+
+
+def file_context(plan, filename):
+    if filename in HOST_FILES:
+        return plan["compiler_location"], plan["compiler_machine"], "compiler-host"
+    location = "guest" if plan["target"] == "aarch64" else "host"
+    return location, plan["target"], f"{plan['target']}-{location}"
+
+
+def run_spec(plan, filename, mode, tsv, work, output=None, bridge=None):
+    _, machine, _ = file_context(plan, filename)
+    if os.uname().machine != machine:
+        raise ValueError("spec file is running in the wrong kernel")
+    if filename in HOST_FILES and plan["compiler_location"] == "host":
+        cwd = ROOT / "spec"
+        env = dict(os.environ, SASH=plan["compiler"])
+        env["PATH"] = str(Path(plan["compiler"]).parent) + os.pathsep + plan["host_path"]
+        env.pop("SASH_RT_LIB", None)
+    else:
+        env = runtime_environment(work, plan["target_path"])
+        cwd = work / "repo/spec"
+        if filename in HOST_FILES:
+            cwd = work / "compiler/spec"
+            release = work / "compiler/target/release"
+            env["SASH"] = str(release / "sash")
+            env["PATH"] = str(release) + os.pathsep + SYSTEM_PATH
+    env.update(
+        SASH_MODE=mode, SPEC_TSV=str(tsv), SPEC_TIMEOUT=str(plan["spec_timeout"]),
+        SPEC_COMPILE_TIMEOUT=str(plan["spec_compile_timeout"]),
+    )
+    command = ["bash", filename]
+    child = subprocess.Popen(
+        command, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+        stdout=output, stderr=subprocess.STDOUT if output is not None else None,
+        start_new_session=True,
+    )
+    started = time.monotonic()
+    try:
+        while child.poll() is None:
+            if bridge is not None:
+                bridge.step(None)
+            if (work / "control/stop").exists():
+                raise ValueError("spec runner stopped during a file")
+            if time.monotonic() - started > plan["timeout"]:
+                raise subprocess.TimeoutExpired(command, plan["timeout"])
+            time.sleep(0.002)
+        return child.returncode
+    finally:
+        terminate(child)
+
+
+def check_tools(tools, env, location):
+    missing = [
+        tool for tool in tools
+        if subprocess.run(
+            ["/bin/sh", "-c", 'command -v "$1" >/dev/null', "sh", tool],
+            env=env, stdin=subprocess.DEVNULL,
+        ).returncode
+    ]
+    if missing:
+        raise ValueError(f"missing {location} tools: {', '.join(missing)}")
+
+
+def build_target_helpers(config, work, csrc):
+    release = work / "repo/target/release"
+    client = release / "sash"
+    subprocess.run([
+        config["cc"], "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2", "-static",
+        "-DSASH_SPEC_BRIDGE=" + json.dumps(str(work / "bridge")),
+        str(csrc.parent.parent / "contrib/qemu-spec-client.c"), "-o", str(client),
+    ], check=True, timeout=60)
+    elf(client, MACHINES[config["target"]])
+    for name in ("gcc", "sash-convert"):
+        (release / name).symlink_to("sash")
+    regex = release / "sash-regex"
+    subprocess.run([
+        config["cc"], "-O2", "-static", "-I", str(csrc), "-o", str(regex),
+        *(str(csrc / name) for name in ("sash-regex.c", "regcomp.c", "regexec.c", "regaux.c")),
+    ], check=True, timeout=60)
+    elf(regex, MACHINES[config["target"]])
+    publish(work / "control/target-helpers.json", json.dumps({
+        "compiler_machine": os.uname().machine, "target": config["target"],
+        "sha256": {name: digest(release / name) for name in ("sash", "sash-regex")},
+    }) + "\n")
 
 
 def cpio(destination, entries):
@@ -374,61 +504,44 @@ def cpio(destination, entries):
             archive.write(b"\0" * (-len(data) % 4))
 
 
-def stage(config, run):
-    work = run / "shared"
-    work.mkdir(mode=0o700)
-    for name in ("tmp", "home", "bridge", "files", "control"):
-        (work / name).mkdir()
-    (work / "bridge/ready").touch(mode=0o600)
-    paths = subprocess.check_output(
-        ["git", "ls-files", "-z", "--", "spec", "docs/tour"], cwd=ROOT
-    ).decode().split("\0")
-    for relative in filter(None, paths):
-        source, target = ROOT / relative, work / "repo" / relative
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(source, target)
-    destination = work / "repo/contrib/qemu-spec-guest.py"
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(ROOT / "contrib/qemu-spec-guest.py", destination)
-    release = work / "repo/target/release"
-    release.mkdir(parents=True)
-    client = release / "sash"
-    subprocess.run([
-        config["cc"], "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2", "-static",
-        "-DSASH_SPEC_BRIDGE=" + json.dumps(str(work / "bridge")),
-        str(ROOT / "contrib/qemu-spec-client.c"), "-o", str(client),
-    ], check=True, timeout=60)
-    elf(client, 183)
-    for name in ("gcc", "sash-convert"):
-        (release / name).symlink_to("sash")
-    shutil.copy2(config["expand"], release / "sash-expand")
-    elf(release / "sash-expand", 183)
-    csrc = ROOT / "sash-rt/csrc"
-    regex = release / "sash-regex"
-    subprocess.run([
-        config["cc"], "-O2", "-static", "-I", str(csrc), "-o", str(regex),
-        *(str(csrc / name) for name in ("sash-regex.c", "regcomp.c", "regexec.c", "regaux.c")),
-    ], check=True, timeout=60)
-    elf(regex, 183)
-    runtime = work / "repo/sash-rt/target/release/libsash_rt.a"
-    runtime.parent.mkdir(parents=True)
-    shutil.copy2(config["runtime"], runtime)
-    files = sorted(path.name for path in (work / "repo/spec").glob("*.sh")
-                   if path.name not in {"run.sh", "common.sh", *HOST_FILES})
-    plan = {
-        "files": files, "uid": os.getuid(), "gid": os.getgid(), "groups": os.getgroups(),
-        "timeout": FILE_TIMEOUT,
-        "compiler": config["compiler"], "host_path": config["host_path"],
-        "expected_skips": config["expected_skips"],
-        "tools": ["bash", "awk", "cat", "chmod", "cmp", "date", "dd", "find",
-                  "grep", "head", "id", "mkfifo", "mktemp", "objdump", "od",
-                  "perl", "prlimit", "ps", "python3", "readlink", "realpath",
-                  "sash-expand", "sash-regex", "sed", "seq", "sort", "stat", "strace", "timeout", "tr",
-                  "uniq", "wc", "which"],
-    }
-    (work / "control/plan.json").write_text(json.dumps(plan) + "\n")
-    command_root = run / "command-root"
-    shutil.copytree(config["guest_root"], command_root, symlinks=True)
+def stage_compiler(config, work):
+    server = {key: config[key] for key in (
+        "compiler", "converter", "cc", "linker", "host_path", "target", "compiler_machine",
+    )}
+    server["compile_timeout"] = COMPILE_TIMEOUT
+    if config["compiler_location"] == "guest":
+        root = work / "compiler"
+        release = root / "target/release"
+        release.mkdir(parents=True)
+        for key, name in (("compiler", "sash"), ("converter", "sash-convert")):
+            destination = release / name
+            shutil.copy2(config[key], destination)
+            server[key] = str(destination)
+        runtime = root / "sash-rt/target/release/libsash_rt.a"
+        runtime.parent.mkdir(parents=True)
+        shutil.copy2(config["compiler_runtime"], runtime)
+        (root / "spec").mkdir()
+        for name in ("common.sh", *HOST_FILES):
+            shutil.copy2(ROOT / "spec" / name, root / "spec" / name)
+        server["host_path"] = str(release) + os.pathsep + SYSTEM_PATH
+    return server
+
+
+def compiler_inputs(work):
+    return {name: digest(work / name) for name in (
+        "compiler/target/release/sash", "compiler/target/release/sash-convert",
+        "compiler/sash-rt/target/release/libsash_rt.a",
+        "repo/sash-rt/target/release/libsash_rt.a",
+    )}
+
+
+def stage_command_root(config, run, work):
+    target_location = "guest" if config["target"] == "aarch64" else "host"
+    if target_location == config["compiler_location"]:
+        return None
+    parent = work if config["compiler_location"] == "guest" else run
+    command_root = parent / "command-root"
+    shutil.copytree(config["target_root"], command_root, symlinks=True)
     for directory, subdirs, filenames in os.walk(command_root):
         for name in [*subdirs, *filenames]:
             link = Path(directory) / name
@@ -436,18 +549,76 @@ def stage(config, run):
                 target = command_root / os.readlink(link).lstrip("/")
                 link.unlink()
                 link.symlink_to(target)
-    for guest_path, host_path in (("/tmp", work / "tmp"), (str(work), work)):
-        target = command_root / guest_path.lstrip("/")
+    mappings = [(str(work), work)]
+    if target_location == "guest":
+        mappings.insert(0, ("/tmp", work / "tmp"))
+    for guest_name, host_path in mappings:
+        target = command_root / guest_name.lstrip("/")
         if target.is_dir() and not target.is_symlink():
             target.rmdir()
         elif target.is_symlink():
             target.unlink()
         target.parent.mkdir(parents=True, exist_ok=True)
         target.symlink_to(host_path)
+    return command_root
+
+
+def stage(config, run):
+    work = run / "shared"
+    work.mkdir(mode=0o700)
+    for name in ("tmp", "home", "bridge", "files", "control"):
+        (work / name).mkdir()
+    (work / "bridge/ready").touch(mode=0o600)
+    for name in ("compiler.jsonl", "bridge-errors.jsonl"):
+        (run / name).symlink_to(work / "control" / name)
+    paths = subprocess.check_output(
+        ["git", "ls-files", "-z", "--", "spec", "docs/tour", "sash-rt/csrc",
+         "contrib/qemu-spec.py", "contrib/qemu-spec-guest.py", "contrib/qemu-spec-client.c"],
+        cwd=ROOT,
+    ).decode().split("\0")
+    for relative in filter(None, paths):
+        source, target = ROOT / relative, work / "repo" / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source, target)
+    release = work / "repo/target/release"
+    release.mkdir(parents=True)
+    shutil.copy2(config["expand"], release / "sash-expand")
+    elf(release / "sash-expand", MACHINES[config["target"]])
+    if config["compiler_location"] == "host":
+        build_target_helpers(config, work, ROOT / "sash-rt/csrc")
+    runtime = work / "repo/sash-rt/target/release/libsash_rt.a"
+    runtime.parent.mkdir(parents=True)
+    shutil.copy2(config["runtime"], runtime)
+    files = sorted(path.name for path in (work / "repo/spec").glob("*.sh")
+                   if path.name not in {"run.sh", "common.sh", *HOST_FILES})
+    server = stage_compiler(config, work)
+    command_root = stage_command_root(config, run, work)
+    plan = {
+        "files": files, "uid": os.getuid(), "gid": os.getgid(), "groups": os.getgroups(),
+        "timeout": FILE_TIMEOUT,
+        "spec_timeout": config["spec_timeout"],
+        "spec_compile_timeout": config["spec_compile_timeout"],
+        "compiler": config["compiler"], "host_path": config["host_path"],
+        "target_path": config["target_path"],
+        "compiler_location": config["compiler_location"],
+        "compiler_machine": config["compiler_machine"], "target": config["target"],
+        "server": server, "command_root": str(command_root) if command_root is not None else None,
+        "expected_skips": config["expected_skips"],
+        "tools": ["bash", "awk", "cat", "chmod", "cmp", "date", "dd", "find",
+                  "grep", "head", "id", "mkfifo", "mktemp", "objdump", "od",
+                  "perl", "prlimit", "ps", "python3", "readlink", "realpath",
+                  "sash-expand", "sash-regex", "sed", "seq", "sort", "stat", "strace", "timeout", "tr",
+                  "uniq", "wc", "which"],
+        "compiler_tools": [
+            server["compiler"], server["converter"], server["cc"], server["linker"],
+            "gcc", "ld", "ar", "mksquashfs", "unsquashfs", "strace", "prlimit", "shellcheck",
+        ],
+    }
+    (work / "control/plan.json").write_text(json.dumps(plan) + "\n")
     overlay = run / "overlay.gz"
     root_config = "\0".join([
         str(work), str(os.getuid()), str(os.getgid()),
-        ",".join(map(str, os.getgroups())), "",
+        ",".join(map(str, os.getgroups())), config.get("compiler_root", ""), "",
     ]).encode()
     cpio(overlay, [
         ("sash-spec-init", 0o100755, (ROOT / "contrib/qemu-spec-init.sh").read_bytes()),
@@ -471,20 +642,16 @@ def file_run(mode, filename):
     if mode == "c" and filename in NATIVE_ONLY:
         record(run / "cohorts.jsonl", {
             "file": filename, "mode": mode, "checks": 0, "kernel": "native-only",
-            "status": 0, "skipped": [],
+            "machine": None, "status": 0, "skipped": [],
         })
         return 0
     tsv = owned(Path(os.environ["SPEC_TSV"]), work)
     before = tsv.stat().st_size if tsv.exists() else 0
-    if filename in HOST_FILES:
-        env = dict(os.environ, SASH=plan["compiler"], SASH_MODE=mode)
-        env["PATH"] = str(Path(plan["compiler"]).parent) + os.pathsep + plan["host_path"]
-        env.pop("SASH_RT_LIB", None)
-        result = subprocess.run(
-            ["bash", filename], cwd=ROOT / "spec", env=env, timeout=plan["timeout"],
-        ).returncode
-    else:
+    location, machine, kernel = file_context(plan, filename)
+    if location == "guest":
         result = guest_file(run, work, plan, mode, filename, tsv)
+    else:
+        result = run_spec(plan, filename, mode, tsv, work)
     if result not in (0, 1):
         raise ValueError(f"{mode}:{filename}: spec process exited {result}")
     with tsv.open("rb") as stream:
@@ -503,7 +670,7 @@ def file_run(mode, filename):
         raise ValueError(f"{mode}:{filename}: skipped {skipped}, expected {predicted}")
     record(run / "cohorts.jsonl", {
         "file": filename, "mode": mode,
-        "kernel": "compiler-host" if filename in HOST_FILES else "aarch64-guest",
+        "kernel": kernel, "machine": machine,
         "checks": len(rows), "skipped": skipped, "status": result,
     })
     return result
@@ -546,30 +713,70 @@ def spec_count(path):
 
 
 def verify_cohorts(run, filenames):
+    plan = json.loads((run / "shared/control/plan.json").read_text())
     expected = []
     for mode in ("native", "c"):
         for filename in filenames:
             count = spec_count(run / "shared/repo/spec" / filename)
-            kernel = "compiler-host" if filename in HOST_FILES else "aarch64-guest"
+            _, machine, kernel = file_context(plan, filename)
             if mode == "c" and filename in NATIVE_ONLY:
-                count, kernel = 0, "native-only"
-            expected.append((mode, filename, kernel, count, 0))
+                count, kernel, machine = 0, "native-only", None
+            expected.append((mode, filename, kernel, machine, count, 0))
     path = run / "cohorts.jsonl"
     rows = [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
     if any(not isinstance(row, dict) or type(row.get("checks")) is not int
            or type(row.get("status")) is not int for row in rows):
         raise ValueError("malformed spec cohort record")
-    actual = [tuple(row.get(key) for key in ("mode", "file", "kernel", "checks", "status"))
+    actual = [tuple(row.get(key) for key in ("mode", "file", "kernel", "machine", "checks", "status"))
               for row in rows]
     if actual != expected:
         raise ValueError(f"spec cohort completion mismatch: {actual}, expected {expected}")
+
+
+def image_tool(config, key):
+    root = Path(config["guest_root"]).resolve()
+    parts = list(Path(config[key]).parts[1:])
+    current = root
+    links = 0
+    while parts:
+        part = parts.pop(0)
+        if part == "..":
+            current = current.parent if current != root else root
+            continue
+        current = current / part
+        if current.is_symlink():
+            links += 1
+            if links > 40:
+                raise ValueError(f"guest tool symlink loop: {key}")
+            target = Path(os.readlink(current))
+            parts = list(target.parts[1:] if target.is_absolute() else target.parts) + parts
+            current = root if target.is_absolute() else current.parent
+    return current
+
+
+def tool_input(config, key):
+    if config["compiler_location"] == "guest" and key in ("cc", "linker"):
+        return image_tool(config, key)
+    return Path(config[key])
 
 
 def load_config(path):
     config = json.loads(path.read_text())
     if not isinstance(config, dict):
         raise ValueError("profile must be a JSON object")
-    for key in ("compiler", "converter", "cc", "linker", "expand", "runtime",
+    if os.uname().sysname != "Linux" or os.uname().machine not in MACHINES:
+        raise ValueError("the controller must run on x86_64 or AArch64 Linux")
+    config["compiler_location"] = config.get("compiler_location", "host")
+    config["target"] = config.get("target", "aarch64")
+    if (not isinstance(config["compiler_location"], str)
+            or config["compiler_location"] not in ("host", "guest")
+            or not isinstance(config["target"], str) or config["target"] not in MACHINES):
+        raise ValueError("profile must select a host/guest compiler and x86_64/aarch64 target")
+    if config["target"] == "x86_64" and os.uname().machine != "x86_64":
+        raise ValueError("x86_64 program execution requires an x86_64 controller")
+    config["compiler_machine"] = (
+        "aarch64" if config["compiler_location"] == "guest" else os.uname().machine)
+    for key in ("compiler", "converter", "expand", "runtime",
                 "kernel", "initrd", "modules", "guest_root"):
         if not isinstance(config.get(key), str):
             raise ValueError(f"profile must select a pathname for {key}")
@@ -581,17 +788,50 @@ def load_config(path):
         elif not value.is_file():
             raise ValueError(f"not a file: {key}")
         config[key] = str(value)
+    for key in ("cc", "linker"):
+        if not isinstance(config.get(key), str):
+            raise ValueError(f"profile must select a pathname for {key}")
+        if config["compiler_location"] == "guest":
+            if not Path(config[key]).is_absolute():
+                raise ValueError(f"guest {key} must name an absolute guest pathname")
+        else:
+            config[key] = str(Path(config[key]).absolute())
+        if not tool_input(config, key).is_file():
+            raise ValueError(f"not a file in the compiler environment: {key}")
     for key in ("compiler", "converter", "cc", "linker", "expand"):
-        if not os.access(config[key], os.X_OK):
+        if not os.access(tool_input(config, key), os.X_OK):
             raise ValueError(f"not executable: {key}")
-    if os.uname().sysname != "Linux" or os.uname().machine not in ("x86_64", "aarch64"):
-        raise ValueError("the compiler host must be x86_64 or AArch64 Linux")
+    if config["compiler_location"] == "guest":
+        for key in ("compiler_runtime", "compiler_root"):
+            if not isinstance(config.get(key), str) or not Path(config[key]).is_absolute():
+                raise ValueError(f"a guest compiler requires an absolute {key}")
+        if not Path(config["compiler_runtime"]).is_file():
+            raise ValueError("not a file: compiler_runtime")
+        if Path(config["compiler_root"]) == Path("/") or ".." in Path(config["compiler_root"]).parts:
+            raise ValueError("compiler_root must name the compiler's build checkout")
+    elif "compiler_root" in config or "compiler_runtime" in config:
+        raise ValueError("compiler_root and compiler_runtime are guest-compiler inputs")
+    config["target_root"] = config.get(
+        "target_root", config["guest_root"] if config["target"] == "aarch64" else None)
+    if config["target_root"] is not None:
+        if not isinstance(config["target_root"], str) or not Path(config["target_root"]).is_dir():
+            raise ValueError("target_root must be a matching command-resolution directory")
+        config["target_root"] = str(Path(config["target_root"]).absolute())
+    elif config["compiler_location"] == "guest":
+        raise ValueError("reverse cross-compilation requires an explicit target_root")
+    config["target_path"] = config.get("target_path", SYSTEM_PATH)
+    if not isinstance(config["target_path"], str) or any(
+            not Path(part).is_absolute() for part in config["target_path"].split(os.pathsep)):
+        raise ValueError("target_path must contain only absolute, nonempty directories")
     if os.getuid() == 0:
         raise ValueError("run the guest gate as the ordinary test user, not root")
     config["host_path"] = os.environ["PATH"]
     config["cpu"] = config.get("cpu", "cortex-a57")
     if not isinstance(config["cpu"], str) or not config["cpu"]:
         raise ValueError("profile cpu must name a QEMU CPU")
+    config["memory"] = config.get("memory", "1G")
+    if not isinstance(config["memory"], str) or not re.fullmatch(r"[1-9][0-9]*[MG]", config["memory"]):
+        raise ValueError("profile memory must be a positive quantity in M or G")
     skipped = config.get("expected_skips")
     if not isinstance(skipped, list) or any(
             not isinstance(value, str) or not re.fullmatch(r"(native|c):[A-Za-z0-9._]+", value)
@@ -601,6 +841,11 @@ def load_config(path):
     if qemu is None:
         raise ValueError("qemu-system-aarch64 is not available")
     config["qemu"] = qemu
+    config["spec_timeout"] = int(os.environ.get("SPEC_TIMEOUT", "10"))
+    config["spec_compile_timeout"] = int(os.environ.get(
+        "SPEC_COMPILE_TIMEOUT", str(config["spec_timeout"])))
+    if config["spec_timeout"] <= 0 or config["spec_compile_timeout"] <= 0:
+        raise ValueError("spec execution and compilation deadlines must be positive seconds")
     return config
 
 
@@ -684,16 +929,22 @@ def snapshot(config):
         "Cargo.toml", "Cargo.lock", "sash-rt/Cargo.lock",
     })
     source = {name: digest(ROOT / name) for name in files if (ROOT / name).is_file()}
-    artifacts = {key: {"path": config[key], "sha256": digest(Path(config[key]))}
+    artifacts = {key: {"path": config[key], "sha256": digest(tool_input(config, key))}
                  for key in ("compiler", "converter", "cc", "linker", "expand", "runtime",
                              "kernel", "initrd", "modules", "qemu")}
+    if config["compiler_location"] == "guest":
+        artifacts["compiler_runtime"] = {
+            "path": config["compiler_runtime"], "sha256": digest(Path(config["compiler_runtime"])),
+        }
     return {"source": source, "artifacts": artifacts,
-            "userspace": tree_digest(Path(config["guest_root"]))}
+            "userspace": tree_digest(Path(config["guest_root"])),
+            "target_commands": tree_digest(Path(config["target_root"]))
+            if config["target_root"] is not None else None}
 
 
-def history(run):
-    host = os.uname().machine
-    db = Path(os.environ.get("SPEC_DB", ROOT / f"target/qemu-spec/{host}-aarch64/spec.db")).resolve()
+def history(run, config):
+    host, target = config["compiler_machine"], config["target"]
+    db = Path(os.environ.get("SPEC_DB", ROOT / f"target/qemu-spec/{host}-{target}/spec.db")).resolve()
     ordinary = ROOT / "spec.db"
     if db == ordinary or (db.exists() and ordinary.exists() and db.samefile(ordinary)):
         raise ValueError("the target gate cannot use ordinary spec.db")
@@ -705,7 +956,7 @@ def history(run):
         except BlockingIOError as error:
             raise ValueError("target history is already in use") from error
         path = db.with_suffix(db.suffix + ".context.json")
-        context = {"format": 1, "host": f"linux-{host}", "target": "linux-aarch64",
+        context = {"format": 1, "host": f"linux-{host}", "target": f"linux-{target}",
                    "host_files": sorted(HOST_FILES), "backends": ["native", "c"]}
         if path.exists():
             if json.loads(path.read_text()) != context:
@@ -723,13 +974,25 @@ def history(run):
 
 def sweep(config_path, selected):
     config = load_config(config_path)
+    sweep_timeout = int(os.environ.get("GATE_SWEEP_TIMEOUT", "13800"))
+    guest_timeout = int(os.environ.get("QEMU_GUEST_TIMEOUT", str(sweep_timeout + 600)))
+    if sweep_timeout <= 0 or guest_timeout <= 0:
+        raise ValueError("sweep and guest deadlines must be positive seconds")
     parent = ROOT / "target/qemu-spec"
     parent.mkdir(parents=True, exist_ok=True)
     run = Path(tempfile.mkdtemp(prefix="aarch64-", dir=parent))
     print(f"QEMU spec evidence: {run}", flush=True)
     identity = snapshot(config)
     publish(run / "manifest.json", json.dumps({
-        "inputs": identity, "cpu": config["cpu"], "host": list(os.uname()),
+        "inputs": identity, "cpu": config["cpu"], "controller": list(os.uname()),
+        "compiler_location": config["compiler_location"],
+        "compiler_machine": config["compiler_machine"], "target": config["target"],
+        "target_path": config["target_path"],
+        "memory": config["memory"],
+        "timeouts": {"sweep": sweep_timeout, "guest": guest_timeout,
+                     "file": FILE_TIMEOUT, "compiler": COMPILE_TIMEOUT,
+                     "spec": config["spec_timeout"],
+                     "spec_compile": config["spec_compile_timeout"]},
         "selected": selected, "host_files": sorted(HOST_FILES),
         "expected_skips": config["expected_skips"],
         "commit": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT).decode().strip(),
@@ -741,25 +1004,30 @@ def sweep(config_path, selected):
         raise ValueError("unknown focused spec file")
     publish(run / "staged-inputs.json", json.dumps({
         "repo": tree_digest(work / "repo"), "control": tree_digest(work / "control"),
+        "compiler": tree_digest(work / "compiler") if (work / "compiler").exists() else None,
         "initrd": digest(initrd),
     }, sort_keys=True) + "\n")
-    bridge = Bridge(config, run, command_root, runtime)
+    plan = json.loads((work / "control/plan.json").read_text())
+    bridge = (Bridge(plan["server"], run, command_root, runtime)
+              if config["compiler_location"] == "host" else None)
     env = dict(os.environ, SASH_QEMU_RUN=str(run), TMPDIR=str(work / "tmp"))
     env["SASH"] = config["compiler"]
     env["PATH"] = str(Path(config["compiler"]).parent) + os.pathsep + config["host_path"]
     env["SPEC_FILE_RUNNER"] = str(Path(__file__).resolve())
     env["QEMU_AARCH64"] = config["qemu"]
-    env["QEMU_GUEST_TIMEOUT"] = "14400"
-    env["QEMU_GUEST_MEMORY"] = "1G"
-    env["GATE_SWEEP_TIMEOUT"] = "13800"
+    env["QEMU_GUEST_TIMEOUT"] = str(guest_timeout)
+    env["QEMU_GUEST_MEMORY"] = config["memory"]
+    env["GATE_SWEEP_TIMEOUT"] = str(sweep_timeout)
     env["GATE_STATE"] = str(run / "gate")
     env["SKIPS"] = str(len(config["expected_skips"]))
     expected_skips = run / "expected-skips"
     publish(expected_skips, "".join(value + "\n" for value in sorted(config["expected_skips"])))
     env["GATE_EXPECTED_SKIPS"] = str(expected_skips)
+    if config["compiler_location"] == "host":
+        check_tools(plan["compiler_tools"], env, "compiler host")
     lock = None
     if not selected:
-        db, lock = history(run)
+        db, lock = history(run, config)
         env["SPEC_DB"] = str(db)
     command = [
         str(ROOT / "contrib/qemu-aarch64-guest.sh"), config["kernel"], str(initrd),
@@ -776,6 +1044,17 @@ def sweep(config_path, selected):
                 if guest.poll() is not None or time.monotonic() > deadline:
                     raise ValueError(f"guest did not become ready; see {run / 'guest.log'}")
                 time.sleep(0.05)
+            ready = json.loads((work / "control/ready.json").read_text())
+            if ready.get("machine") != "aarch64":
+                raise ValueError("the guest readiness record has the wrong machine")
+            if config["compiler_location"] == "guest":
+                resident = json.loads((work / "control/compiler-inputs.json").read_text())
+                if resident != compiler_inputs(work):
+                    raise ValueError("guest-resident compiler inputs do not match the selected artifacts")
+            for name in ("sash", "sash-expand", "sash-regex"):
+                elf(work / "repo/target/release" / name, MACHINES[config["target"]])
+            if config["target"] == "x86_64":
+                check_tools(plan["tools"], runtime_environment(work, plan["target_path"]), "host")
             if selected:
                 env["SPEC_TSV"] = str(work / "focused.tsv")
                 child = subprocess.Popen([
@@ -789,18 +1068,14 @@ def sweep(config_path, selected):
             while child.poll() is None:
                 if guest.poll() is not None:
                     raise ValueError(f"guest exited during the sweep; see {run / 'guest.log'}")
-                bridge.step(guest)
+                if bridge is not None:
+                    bridge.step(guest)
                 time.sleep(0.002)
             if child.returncode != 0:
                 raise ValueError(f"spec driver exited {child.returncode}")
-            bridge.step(guest)
-            unfinished = [
-                job.name for job in (work / "bridge").glob("job.*")
-                if job.name not in bridge.seen or not (job / "done").exists()
-                or regular(job / "cancel", work).stat().st_size
-            ]
-            if bridge.faults or unfinished or bridge.pending:
-                raise ValueError(f"bridge failures={len(bridge.faults)}, unacknowledged={unfinished}")
+            if bridge is not None:
+                bridge.step(guest)
+                verify_bridge(work, bridge.report(), config["compiler_machine"])
             verify_cohorts(run, selected or sorted([*files, *HOST_FILES]))
             finished = True
         finally:
@@ -819,11 +1094,20 @@ def sweep(config_path, selected):
             raise ValueError(f"guest did not shut down cleanly; see {run / 'guest.log'}")
         if json.loads((work / "control/stopped.json").read_text()) != {"status": 0}:
             raise ValueError("guest reported an unsuccessful shutdown")
+        if json.loads((work / "control/owned-children.json").read_text()) != {
+                "machine": "aarch64", "terminated": [], "surviving": []}:
+            raise ValueError("guest reported leftover owned helpers")
+        report = (bridge.report() if bridge is not None else
+                  json.loads((work / "control/bridge-result.json").read_text()))
+        requests = verify_bridge(work, report, config["compiler_machine"])
         if reap_children():
             raise ValueError("spec execution left orphaned host helpers; they were terminated")
         if snapshot(config) != identity:
             raise ValueError("compiler, runtime, harness or environment changed during the sweep")
-        record(run / "result.jsonl", {"requests": bridge.count, "status": 0})
+        record(run / "result.jsonl", {
+            "requests": requests, "status": 0,
+            "compiler_machine": config["compiler_machine"], "target": config["target"],
+        })
         return 0
 
 

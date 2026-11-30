@@ -125,8 +125,8 @@ run_sash "$minimum_source"
    && $out = $'[-9223372036854775808]\nstatus=[-9223372036854775808]\n[-9223372036854775807]\n[-9223372036854775808]\n[abc] []' ]]
 minimum_runtime=$?
 printf '%s\n' "$minimum_source" > minimum.sb
-timeout 10 "${SASH:-sash}" --emit-c minimum.sb > minimum.c 2>minimum-emit.err \
-    && LC_ALL=C timeout 30 gcc -std=c11 -Wall -c minimum.c -o minimum.o 2>minimum-gcc.err \
+timeout "${SPEC_COMPILE_TIMEOUT:-$SPEC_TIMEOUT}" "${SASH:-sash}" --emit-c minimum.sb > minimum.c 2>minimum-emit.err \
+    && LC_ALL=C timeout "${SPEC_COMPILE_TIMEOUT:-30}" gcc -std=c11 -Wall -c minimum.c -o minimum.o 2>minimum-gcc.err \
     && minimum_gcc_warnings=$(<minimum-gcc.err) \
     && [[ $minimum_gcc_warnings != *'integer constant'* ]] \
     && [[ $minimum_runtime = 0 && ! -s minimum-emit.err ]]; chk cmin.1

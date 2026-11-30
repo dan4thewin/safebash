@@ -33,7 +33,7 @@ run_sash_emit_ir() {
     # `:end-block nil` regression the test exists to catch — a failure with
     # nothing to do with the working tree. Under run.sh it happened to work,
     # because run.sh prepends target/release to PATH.
-    timeout "$SPEC_TIMEOUT" ${SASH:-sash} --emit-ir .input.sash \
+    timeout "${SPEC_COMPILE_TIMEOUT:-$SPEC_TIMEOUT}" ${SASH:-sash} --emit-ir .input.sash \
         </dev/null > out 2> err
     rc=$?
     out=$(<out)

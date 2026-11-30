@@ -450,7 +450,7 @@ echo $(signum)' strace -qq -o signal.log -e inject=write:signal=SIGTERM:when=1
 [[ $rc = 0 && $out = $'armed\n15' && -z $rerr ]]; chk sig518.16
 
 printf '%s\n' 'signal 15 FLAG; fn f { echo ok }; f' > flag.sash
-out=$(timeout "$SPEC_TIMEOUT" "${SASH:-sash}" --emit-c flag.sash 2> flag.err)
+out=$(timeout "${SPEC_COMPILE_TIMEOUT:-$SPEC_TIMEOUT}" "${SASH:-sash}" --emit-c flag.sash 2> flag.err)
 rc=$?
 [[ $rc = 0 && $out != *"= sash_exit_signum;"* && $out != *"__signal_checkpoint"* && ! -s flag.err ]]; chk sig518.17
 

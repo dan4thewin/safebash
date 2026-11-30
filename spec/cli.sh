@@ -224,7 +224,7 @@ $SASH --extract notsash.bin manifest >/dev/null 2>&1; rc=$?
 
 # 109.8 empty source is still a real program, with an exactly empty source
 # artifact through both the default and explicit extraction spellings.
-timeout "$SPEC_TIMEOUT" "$SASH" -c '' -o emptyartifacts >/dev/null 2>art.err
+timeout "${SPEC_COMPILE_TIMEOUT:-$SPEC_TIMEOUT}" "$SASH" -c '' -o emptyartifacts >/dev/null 2>art.err
 compile_rc=$?
 timeout "$SPEC_TIMEOUT" ./emptyartifacts >empty-run.out 2>empty-run.err; run_rc=$?
 "$SASH" --extract emptyartifacts >empty-default.out 2>art.err; default_rc=$?
@@ -255,7 +255,7 @@ err3=$(<art.err)
    && $err2 == *"no .sash_manifest section found"* \
    && $err3 == *"no .sash_ir section found"* ]]; chk 109.10
 
-timeout "$SPEC_TIMEOUT" "$SASH" -c '/bin/true' -o artifact-fixture >/dev/null 2>art.err
+timeout "${SPEC_COMPILE_TIMEOUT:-$SPEC_TIMEOUT}" "$SASH" -c '/bin/true' -o artifact-fixture >/dev/null 2>art.err
 fixture_rc=$?
 corrupt_artifact() {
     python3 - "$1" "$2" <<'PY'
@@ -975,7 +975,7 @@ mkfifo fifo-link-output
 rm -f native.argv
 ok=1
 for output in blocked-link-output fifo-link-output; do
-    timeout "$SPEC_TIMEOUT" "$SASH" --linker="$PWD/native tools/linker" -c 'echo new' -o "$output" \
+    timeout "${SPEC_COMPILE_TIMEOUT:-$SPEC_TIMEOUT}" "$SASH" --linker="$PWD/native tools/linker" -c 'echo new' -o "$output" \
         >native.out 2>native.err; rc=$?
     [[ $rc = 1 && ! -s native.out && ! -e native.argv \
        && $(<native.err) == *"cannot remove previous output $output: not a regular file or symlink"* ]] || ok=0
@@ -1004,14 +1004,15 @@ mkdir failed-cleanup
 mkdir denied-output
 cp mybin denied-output/program
 rm -f native.argv
-strace -qq -e trace=unlink -e inject=unlink:error=EACCES:when=1 -o unlink.trace \
+strace -qq -e trace="$SASH_UNLINK_SYSCALL" \
+    -e inject="$SASH_UNLINK_SYSCALL":error=EACCES:when=1 -o unlink.trace \
     "$SASH" --linker="$PWD/native tools/linker" -c 'echo new' -o denied-output/program \
     >native.out 2>native.err; rc=$?
 [[ $rc = 1 && ! -s native.out && ! -e native.argv \
    && $(<native.err) == *'cannot remove previous output denied-output/program: Permission denied'* \
    && $(find denied-output -mindepth 1 -maxdepth 1) = denied-output/program ]] \
     && cmp -s mybin denied-output/program \
-    && grep -Eq '^unlink\("denied-output/program"\).*EACCES.*\(INJECTED\)' unlink.trace; chk cli.79
+    && grep -Eq "^$SASH_UNLINK_SYSCALL\(.*\"denied-output/program\".*EACCES.*\(INJECTED\)" unlink.trace; chk cli.79
 
 # A valid but incomplete runtime reaches a real GNU ld failure (formerly cli.45).
 printf 'extern int main(void); void _start(void) { (void) main(); }\n' > incomplete-start.c

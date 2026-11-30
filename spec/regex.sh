@@ -1432,11 +1432,11 @@ if match a "$p" { echo matched }'
 [[ $rc = 0 && $out = matched && -z $err && -z $rerr ]]; chk regexproof.70
 
 printf '%s\n' 'const p=a; if match a "$p" { echo matched }' > proof.sb
-timeout "$SPEC_TIMEOUT" "${SASH:-sash}" --emit-ir proof.sb > proof.ir 2> proof.err
+timeout "${SPEC_COMPILE_TIMEOUT:-$SPEC_TIMEOUT}" "${SASH:-sash}" --emit-ir proof.sb > proof.ir 2> proof.err
 rc=$?; err=$(<proof.err)
 [[ $rc != 0 && $err == *SB5106* && ! -s proof.ir ]]; chk regexproof.71
 
-timeout "$SPEC_TIMEOUT" "${SASH:-sash}" --manifest proof.sb > proof.manifest 2> proof.err
+timeout "${SPEC_COMPILE_TIMEOUT:-$SPEC_TIMEOUT}" "${SASH:-sash}" --manifest proof.sb > proof.manifest 2> proof.err
 rc=$?; err=$(<proof.err)
 [[ $rc != 0 && $err == *SB5106* && ! -s proof.manifest ]]; chk regexproof.72
 

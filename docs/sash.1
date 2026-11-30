@@ -313,9 +313,9 @@ sash \-\-target=aarch64 \-\-runtime-lib=/path/to/arm/libsash_rt.a \e
 Execute the result on AArch64 Linux or in an appropriate Linux emulator.
 External commands must exist in that target environment.
 .SH LIMITATIONS
-The x86-64 Linux compiler emits x86-64 and AArch64 Linux executables.
-Generated ARM programs and runtime components execute under QEMU;
-the full target spec suite and AArch64 compiler-host matrix remain in progress.
+The compiler runs on x86-64 and AArch64 Linux, producing native Linux
+executables for either architecture.
+Both same-architecture builds and cross-compilation directions are supported.
 The compiler, language and runtime remain under active development.
 .PP
 Validation is not a sandbox or proof that an authored validation predicate

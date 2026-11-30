@@ -617,12 +617,15 @@ taint gate. Neither inspection output is a proof of executable acceptance.
 IR schema 4 includes an explicit `:best-effort` marker on every
 command; an older consumer must refuse it rather than erase recovery semantics.
 
-The x86-64 Linux compiler now emits both native targets. AArch64 runtime
-ABI/startup/regex controls and real sash-generated programs execute under
-QEMU, including dynamic arithmetic, EXIT/ERR and enabled/disabled tracing.
-The full target native/C spec suite and AArch64 compiler hosting remain
-separate work under
-[DD129](../notes/decisions/DD129-runtime-syscall-layer.md).
+Both x86-64 and AArch64 Linux compilers emit either native target.
+All four host/target combinations have full native/C spec acceptance:
+ordinary x86-64 execution, x86-64-to-ARM under QEMU, and native ARM hardware
+compiling for itself and for an x86-64 execution host. ARM runtime
+ABI/startup/regex controls also execute under QEMU, including dynamic
+arithmetic, EXIT/ERR and enabled/disabled tracing.
+[Journal 692](../notes/journal/692-aarch64-compiler-host-matrix.md) records
+the matrix, compiler-kernel CLI checks and harness-snapshot qualifications;
+[DD129](../notes/decisions/DD129-runtime-syscall-layer.md) defines the contract.
 `--sysroot` changes command-resolution checks; it does not select an output
 ISA or supply a target runtime and linker.
 
@@ -635,15 +638,18 @@ direct backend tests nor a Bash differential replaces an assertion of the
 safebash contract.
 
 `mk test` runs the Rust unit/doc tests and C/runtime component controls.
+The ordinary gate runs same-architecture on either supported Linux host.
 `contrib/aarch64-runtime-check.sh` runs the runtime component in an isolated
 ARM Linux guest with explicit target inputs; it is not a target-language
 spec sweep. `mk gate` also runs static checks,
 the spec sweep and its result accounting, failing on mismatches;
 `spec/run.sh` alone is not a failure-reporting gate.
-`mk -p 1 gate-aarch64` uses those same specifications and accounting with
-guest-resident runtime fixtures and a host-compilation bridge. One networkless
-system guest shares only disposable scratch; compiler-host CLI checks are
-identified separately. Target history, exact skip expectations and final
+`mk -p 1 gate-qemu` (`gate-aarch64` is an alias) uses those same specifications
+and accounting with separately selected compiler and output kernels.
+Compiler tools stay in the compiler kernel; runtime specs and IPC fixtures
+stay in the output kernel, and only compiler operations cross the bridge.
+One networkless system guest shares only disposable scratch; compiler-local
+CLI checks are identified separately. Target history, exact skip expectations and final
 guest/bridge completion checks prevent host results or infrastructure
 failures from impersonating target success.
 [The QEMU guide](QEMU.md) describes explicit environment selection, focused

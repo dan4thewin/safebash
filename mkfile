@@ -64,7 +64,7 @@ gate-static:V:
 
 # Uses explicitly prepared compiler/runtime/guest artifacts; ordinary mk gate
 # remains the separate compiler-host gate and owns its managed status block.
-gate-aarch64:V:
+gate-qemu gate-aarch64:V:
 	test -n "$SASH_QEMU_CONFIG" &&
 	python3 -B contrib/qemu-spec.py "$SASH_QEMU_CONFIG"
 

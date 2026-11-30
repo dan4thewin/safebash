@@ -1,5 +1,5 @@
 title: "AArch64-first native Linux cross-compilation"
-status: open
+status: done
 priority: P1
 kind: work
 depends: [aarch64-compiler-host-matrix]
@@ -38,8 +38,14 @@ CLI selects the ARM ISA/runtime/linker and its programs execute dynamic
 arithmetic, both terminal handlers and enabled/disabled tracing on two QEMU
 CPUs. The full native/C target gate now passes too (journal 691), with
 guest-local runtime fixtures, scratch-only compiler transport and preserved
-ordinary history. AArch64 compiler-host work reuses that gate and remains
-the next owner; the first-direction milestone is complete.
+ordinary history. AArch64 compiler-host work reuses that gate (journal 692).
+The actual ARM compiler passes its component tests and both full output-target
+gates: native ARM hardware compiles for itself and cross-compiles for an
+x86_64 execution host. All four matrix cells have native/C acceptance at
+13603 checks each, with exactly 13 existing C skips and no failures.
+Journal 692 records the source-snapshot qualifications and complete evidence.
+DG directed the last two cells to native hardware; the interrupted ARM-local
+QEMU run is preserved, not represented as a completed sweep.
 
 The existing [C-oracle link-policy question](c-backend-link-policy.md)
 is now a separate P3 owner, not an ARM prerequisite. Neither the separate
@@ -76,7 +82,8 @@ DG then confirmed **"x86-64 and AArch64 and each to the other"**
 (DD129, journal 614). Both Linux architectures are compiler hosts, and
 each must emit both Linux targets: same-architecture compilation on each
 host plus cross-compilation in both directions. This is no longer an
-unanswered host/matrix choice, nor a claim of working support today.
+unanswered host/matrix choice. Journal 692 now records working support in
+all four combinations.
 Other host operating systems and architectures are outside this commitment.
 
 DG approved `--target=aarch64|x86_64` with the compiler-host default,
@@ -94,7 +101,7 @@ architectures, and fresh x86_64 runtime/workspace builds and native/C
 gates passed. That is not an AArch64 runtime or compiler-host execution
 result. The later runtime/native milestones implement the jump assembly
 and target-selection plumbing. The inventory below retains their original
-seams; the target suite is complete and the compiler-host matrix remains open.
+seams; the target suite and compiler-host matrix are now complete.
 No cross C toolchain or emulator was added by the earlier build repair.
 
 ## Historical inventory
@@ -199,17 +206,18 @@ The matrix calls for shared target-selection machinery, not a separate
 implementation for each direction. No cross build or execution
 accompanied this inspection.
 
-## Remaining planning choices
+## Independent follow-on work
 
-The interface, independent guest readiness, existing jump provider, native
-emission/linking and full target-suite execution/accounting are implemented.
-Compiler-host provisioning still needs its own measured implementation
-choices under the repository's decision-authority rule. The independent
-C-backend policy question has its own owner.
+The interface, guest readiness, existing jump provider, native emission/linking,
+target-suite accounting and compiler-host provisioning/execution are complete.
+The matrix closes on `aarch64-linux-cross`; main remains unchanged.
+The public QEMU adapter retains all three placements, with actual controls
+and focused execution. The full ARM-host gates use native hardware and a
+private session-only transport, not a newly shipped SSH interface.
 
-The layer, host/target-matrix and regex-recovery choices, and the completed
-build repair, do not settle those remaining mechanisms. DG's 2026-11-28
-"begin" is the separate implementation authorization.
+This delivery does not choose an installed artifact layout, implement Yocto
+integration, enforce the separate lockfile policy or settle the C-oracle
+link-policy question. Those independent owners remain outside this task.
 
 ## Required regex jump support
 
@@ -241,9 +249,10 @@ No implementation or cross-target execution accompanied the ruling.
 Any change here must keep `mk test` and the spec sweep green on x86_64
 Linux, using the ordinary predicted `mk gate`. First-direction completion
 requires the QEMU target gate. Generated ARM branch/loop tracing now executes
-with enabled/disabled controls (journal 690); the complete trace-spec campaign
-from [shared startup/trace repair](bug-aarch64-trace-init-missing.md) still
-belongs to that gate. Do not substitute assembly review or reopen the fixed
+with enabled/disabled controls (journal 690); the target gate also passes
+the complete trace-spec campaign from
+[shared startup/trace repair](bug-aarch64-trace-init-missing.md) (journal 691).
+Do not substitute assembly review or reopen the fixed
 source bug. End-to-end matrix completion requires the real compiler CLI
 executing on each compiler architecture and producing programs for both
 targets from each host. Verify the emitted architecture and execute the

@@ -320,13 +320,35 @@ enforcement; journal 615 records the choice. That rollout remains pending.
 Spec tests live in `spec/*.sh`. Run with `cd spec && bash run.sh`.
 Results accumulate in `spec.db` (SQLite, repo root).
 
-`mk -p 1 gate-aarch64` reuses these specs and accounting with a networkless
-system guest and a dedicated, labeled target history. Never point it at
-ordinary `spec.db`. The [QEMU guide](docs/QEMU.md) documents the explicit
-profile, scratch-only sharing, host-side CLI cohort and evidence paths.
+`mk -p 1 gate-qemu` (`gate-aarch64` is an alias) reuses these specs and
+accounting with a networkless system guest and a dedicated, labeled
+compiler-host/target history. Never point it at ordinary `spec.db`.
+Compiler tools run in the selected compiler kernel; runtime specs and IPC
+fixtures run in the output kernel. `cli.sh` always stays with the compiler.
+The [QEMU guide](docs/QEMU.md) documents the explicit profile, scratch-only
+sharing, compiler-local CLI cohort and evidence paths.
 `mk -p 1 spec-gate-test` exercises accounting and history controls without a
 guest and runs as part of `mk test`; `qemu-spec-test` is the opt-in actual
 guest transport/failure campaign. Serialize all sweeps and builds.
+
+To cancel a queued QEMU run, signal its verified `qemu-spec.py` controller
+and verify that its guest/helpers exit and its history lock is released.
+Stopping only the outer shell can leave `timeout`/`mk` and the sweep alive.
+Never delete the lock or select another history to bypass an active owner.
+
+`SPEC_COMPILE_TIMEOUT` gives compiler/converter/C-tool calls an independent
+budget, falling back to `SPEC_TIMEOUT` when unset. `SPEC_TIMEOUT` still
+bounds generated programs. The QEMU runner forwards and records both;
+do not let an emulated compiler consume a deliberately short runtime-hang
+probe's budget. Distinguish compiler `$err` from runtime `$rerr`.
+
+`target_path` selects prepared runtime tools without inheriting the whole
+interactive PATH; keep the target command-root metadata aligned with it.
+The runtime strace must support `poke_exit`, not merely be installed.
+
+Use `touch -c` on pre-created timestamp fixtures and verify the intended
+atime/mtime with `stat` before testing `-N`. A successful `touch` alone does
+not prove the stamps survived; its creation/open path can disturb atime.
 
 Precision-sensitive `filetest.sh` fixtures use an owned directory in
 `/dev/shm`, with explicit timestamp preconditions. Linux 9p may round writes
@@ -540,6 +562,8 @@ and wait uses `wait4`. Descriptor-fault specs use `SASH_DUP_SYSCALL` from
 kernel, not the compiler host. Keep logical `dup2` diagnostic labels.
 Directory-open fault specs similarly use `SASH_OPEN_SYSCALL`: `open` on
 x86_64, `openat` on AArch64.
+Compiler-output removal uses `SASH_UNLINK_SYSCALL`: `unlink` on x86_64,
+`unlinkat` on AArch64, selected in the compiler-local CLI kernel.
 The AArch64 same-fd case uses `fcntl`, so verify actual calls and counts
 before selecting an injection ordinal. Strace accepting a selector does not
 prove it matches a syscall the program issues. Low-fd probes must account for the harness's inherited

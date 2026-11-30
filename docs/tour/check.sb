@@ -98,7 +98,9 @@ if (( argument_count == 2 )) {
     }
 }
 
-work=$(mkdtemp)
+temp_parent=$(getenv TMPDIR "/tmp")
+attest temp_parent -d
+work=$(mkdtemp $temp_parent)
 array demo_env
 str draft
 if (( render == 1 )) {

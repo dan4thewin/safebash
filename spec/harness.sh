@@ -14,7 +14,7 @@ set -eu
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 . common.sh
 setup harness
-plan=9
+plan=11
 echo "1..$plan" >&3
 set +e
 
@@ -35,6 +35,23 @@ SPEC_TIMEOUT=2 run_sash '/bin/sleep 30'
 # runaway spec must cost its timeout, not the rest of the run.
 run_sash 'echo alive'
 [[ $rc = 0 && $out = "alive" ]]; chk ht.3
+
+# A slow compiler must not borrow the program's short runtime budget, or
+# vice versa. Delay before the real CLI so timeout needs no compiler fault.
+compiler=$(command -v "${SASH:-sash}")
+cat > slow-compiler <<'SH'
+#!/bin/bash
+sleep 2
+exec "$SASH_HARNESS_COMPILER" "$@"
+SH
+chmod +x slow-compiler
+SASH_HARNESS_COMPILER=$compiler SASH="$PWD/slow-compiler" \
+    SPEC_COMPILE_TIMEOUT=30 SPEC_TIMEOUT=1 run_sash 'echo separate-budgets'
+[[ $rc = 0 && $out = separate-budgets && -z $err && -z $rerr ]]; chk ht.4
+SASH_HARNESS_COMPILER=$compiler SASH="$PWD/slow-compiler" \
+    SPEC_COMPILE_TIMEOUT=1 SPEC_TIMEOUT=30 run_sash 'echo must-not-run'
+[[ $rc = 124 && -z $out && -z $rerr &&
+   $err == "spec: the compiler exceeded the 1s hang guard (raise SPEC_COMPILE_TIMEOUT)" ]]; chk ht.5
 
 # Compile the shipped helpers through common.sh in each backend, preserving
 # their executable-relative target/tour layout rather than interpreting .sb.
@@ -66,9 +83,9 @@ tour_run() {
         tour_rc=$?
 }
 
-shopt -s nullglob
+shopt -s nullglob dotglob
 tour_clean() {
-    local -a leftovers=("$fixture/docs/tour"/.README.md.* "$tour_scratch"/sash-tour.*)
+    local -a leftovers=("$fixture/docs/tour"/.README.md.* "$tour_scratch"/*)
     [[ ${#leftovers[@]} = 0 ]]
 }
 
@@ -142,6 +159,11 @@ TEXT
 # numbers/text. A TMPDIR with regex metacharacters must be compared literally.
 tour_deck "$(cat <<'MD'
 ```bash +exec:sash
+/// str temp=$(getenv TMPDIR "/tmp")
+/// attest temp -d
+/// str here=$(/bin/pwd)
+/// attest here -d
+/// if [[ $(dirname $(dirname $here)) != $temp ]] { fail 1 }
 echo started job 4321
 echo kernel literal
 echo hostname: literal

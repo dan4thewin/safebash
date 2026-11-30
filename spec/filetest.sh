@@ -15,6 +15,14 @@ set +e
 time_dir=$(mktemp -d /dev/shm/sash-filetest.XXXXXXXXXX) || exit 1
 _spec_tmpdirs+=("$time_dir")
 
+# Set existing fixtures with touch -c; reopening them can disturb atime.
+require_times() {
+    [[ $(stat -c '%X %Y' "$1") == "$2 $3" ]] || {
+        echo "filetest: fixture timestamp mismatch: $1" >&3
+        exit 1
+    }
+}
+
 # ── A. -N: modified since last read ──────────────────────────────────
 # Bash: mtime >= atime on whole seconds. Nanoseconds are NOT consulted.
 # A1 freshly written, never read — mtime == atime to the nanosecond.
@@ -24,19 +32,25 @@ run_sash 'if [[ -N n1 ]]; then echo yes; else echo no; fi'
 [[ $rc = 0 && $out = "yes" && -z $err ]]; chk ft.1
 
 # A2 same, with both stamps pinned exactly equal
-printf 'x\n' > n2; touch -d '@1700000000.000000000' n2
+printf 'x\n' > n2
+touch -c -d '@1700000000.000000000' n2
+require_times n2 1700000000 1700000000
 run_sash 'if [[ -N n2 ]]; then echo yes; else echo no; fi'
 [[ $rc = 0 && $out = "yes" && -z $err ]]; chk ft.2
 
 # A3 mtime strictly newer than atime
 printf 'x\n' > n3
-touch -a -d '@1700000000' n3; touch -m -d '@1700000900' n3
+touch -c -a -d '@1700000000' n3
+touch -c -m -d '@1700000900' n3
+require_times n3 1700000000 1700000900
 run_sash 'if [[ -N n3 ]]; then echo yes; else echo no; fi'
 [[ $rc = 0 && $out = "yes" && -z $err ]]; chk ft.3
 
 # A4 mtime older than atime — read since last write
 printf 'x\n' > n4
-touch -m -d '@1700000000' n4; touch -a -d '@1700000900' n4
+touch -c -m -d '@1700000000' n4
+touch -c -a -d '@1700000900' n4
+require_times n4 1700000900 1700000000
 run_sash 'if [[ -N n4 ]]; then echo yes; else echo no; fi'
 [[ $rc = 0 && $out = "no" && -z $err ]]; chk ft.4
 
@@ -44,8 +58,9 @@ run_sash 'if [[ -N n4 ]]; then echo yes; else echo no; fi'
 # says yes because it truncates to seconds. The old nsec tiebreak
 # made this "no".
 printf 'x\n' > "$time_dir/n5"
-touch -m -d '@1700000000.000000100' "$time_dir/n5"
-touch -a -d '@1700000000.000000900' "$time_dir/n5"
+touch -c -m -d '@1700000000.000000100' "$time_dir/n5"
+touch -c -a -d '@1700000000.000000900' "$time_dir/n5"
+require_times "$time_dir/n5" 1700000000 1700000000
 [[ $(stat -c %y "$time_dir/n5") == *'.000000100 '* \
    && $(stat -c %x "$time_dir/n5") == *'.000000900 '* ]] || {
     echo 'filetest: filesystem did not preserve subsecond fixture timestamps' >&3

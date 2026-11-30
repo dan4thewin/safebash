@@ -38,8 +38,10 @@ This settles the runtime's syscall-layer architecture. The layer and
 fresh-clone build repair were implemented on 2026-11-11 (journal 619).
 The AArch64 runtime/jump component and native cross-emission are now
 implemented and executed under QEMU (journals 689-690). The x86_64-hosted
-AArch64 native/C spec gate is accepted too (journal 691); the AArch64
-compiler-host matrix remains separately owned work.
+AArch64 native/C spec gate is accepted too (journal 691). Journal 692 completes
+the compiler-host matrix with native ARM hardware compiling for both targets.
+All four combinations have full native/C execution evidence on
+`aarch64-linux-cross`; main adoption is separate.
 
 ## Decision
 
@@ -95,7 +97,8 @@ because an AArch64 startup routine exists.
 
 The original commitment was not itself evidence of working support. The
 x86_64-hosted AArch64 native/C gate now supplies end-to-end target evidence
-(journal 691); AArch64 compiler-host execution remains outstanding. The syscall
+(journal 691), and native ARM hardware supplies both ARM-hosted full gates
+(journal 692). The syscall
 shim now has implementations compiled to objects for both architectures.
 The later runtime work supplies and executes AArch64 jump support. Native
 codegen now selects the explicit target ISA, with real x86_64-to-AArch64 CLI
@@ -133,17 +136,20 @@ architecture; the runtime linked into generated programs is built for
 their target. Existing `--sysroot` command resolution does not select
 the machine-code target.
 
-This is a full-matrix commitment, not completed AArch64 compiler-host support.
-The first cross direction now passes the full native/C target gate;
-AArch64-hosted same-target and reverse-cross execution remain outstanding.
+The complete matrix now has native/C execution acceptance (journal 692):
+x86_64 same-target locally, x86_64-to-AArch64 under QEMU, and native AArch64
+hardware compiling for itself and for an x86_64 execution host. Compiler CLI
+fault/default checks run in the compiler kernel and are labeled separately
+from output-target execution. The journal records the harness snapshots;
+this is not a claim that the two ARM-hosted full sweeps completed under QEMU.
 Providing C compilers/linkers alone does not supply
 Cranelift target selection or a matching Rust/C runtime archive. The
 discussion considered user-provided toolchains, but the 2026-11-10 ruling
 selected no toolchain-distribution or runtime-packaging mechanism, new flag
 spelling, target default or delivery order. The subsequent delivery priority
 and initial CLI contract are recorded below. The runtime implementation
-extends the existing project-owned jump provider; full target provisioning
-and compiler-host execution retain their own delivery gates.
+extends the existing project-owned jump provider; the completed target and
+compiler-host gates retain separately identified evidence.
 
 ### AArch64-first delivery and QEMU, 2026-11-28
 
@@ -296,8 +302,8 @@ compiler-builtins constructors. Both CPU configurations execute the component;
 this is not an instruction-level proof of every optional CPU feature.
 The same component and ordinary x86 native/C gates pass. Journal 690 adds
 real sash-generated ARM programs with dynamic arithmetic, EXIT/ERR and
-enabled/disabled branch tracing. Full target specs and AArch64 compiler
-hosting remain the subsequent owners' obligations.
+enabled/disabled branch tracing. Journals 691-692 complete the full target
+specs and AArch64 compiler-host obligations with separately identified runs.
 
 ## Why this syscall layer
 
@@ -363,16 +369,20 @@ replace this decision's public-API/shim repair: its compatibility control
 must deliberately resolve fresh dependencies in an isolated source copy,
 even once the ordinary build uses a checked-in lockfile.
 
-`notes/tasks/cross-compile-and-setjmp-on-mac.md` owns delivery of the chosen
-native host/target matrix and the selected regex jump support through its
-AArch64-first dependency roadmap.
+`notes/tasks/cross-compile-and-setjmp-on-mac.md` records completed delivery
+of the native host/target matrix and selected regex jump support through its
+AArch64-first dependency roadmap. Journal 692 closes the matrix, preserving
+ordinary history and identifying all four execution environments. DG's later
+instruction to use native ARM hardware supersedes the queued ARM-host QEMU
+sweeps; their interruption is not an accepted result.
 [Interface/artifact selection](../tasks/native-cross-compilation-interface.md)
 and the independent [C-oracle link policy](../tasks/c-backend-link-policy.md)
 have distinct owners; the initial interface is now settled above. All existing
 hand-written runtime syscall sites were accounted for in the repair rather than left
-for a later migration. This repair does not select the remaining
-mechanisms; the cross-compilation implementation authorization is DG's later
-2026-11-28 "begin", not a consequence of the earlier syscall repair.
+for a later migration. The cross-compilation implementation authorization was
+DG's later 2026-11-28 "begin", not a consequence of the earlier syscall repair.
+Yocto integration, installed artifact layout and the independent C-oracle
+link policy are not supplied or selected by this completed matrix.
 
 `notes/tasks/q-glob-semantics.md` records the completed DD131/DD132 trial
 and acceptance, including quiet invalid-candidate reporting and the
@@ -384,4 +394,6 @@ journals 572, 612, 613 and 614 record the layer, output targets, regex
 recovery and compiler-host/cross-compilation matrix, respectively;
 journal 619 records the syscall-layer implementation; journal 686 records
 the AArch64-first priority and dependency roadmap; journals 689-690 record
-the executed runtime and native-emission milestones.
+the executed runtime and native-emission milestones; journals 691-692 record
+the target gate and complete compiler-host matrix, including the distinct
+full-run source snapshots.

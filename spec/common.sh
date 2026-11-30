@@ -13,8 +13,8 @@ setup() {
     echo "SASH_MODE=$SASH_MODE"
 
     case $(uname -m) in
-        x86_64) SASH_DUP_SYSCALL=dup2; SASH_OPEN_SYSCALL=open ;;
-        aarch64) SASH_DUP_SYSCALL=dup3; SASH_OPEN_SYSCALL=openat ;;
+        x86_64) SASH_DUP_SYSCALL=dup2; SASH_OPEN_SYSCALL=open; SASH_UNLINK_SYSCALL=unlink ;;
+        aarch64) SASH_DUP_SYSCALL=dup3; SASH_OPEN_SYSCALL=openat; SASH_UNLINK_SYSCALL=unlinkat ;;
         *) echo "unsupported spec runtime architecture" >&2; exit 2 ;;
     esac
 
@@ -95,13 +95,15 @@ tally() {
 # generated code does the same. Either way the spec must FAIL loudly and let
 # the rest of the suite finish, never hang it.
 #
-# Raise SPEC_TIMEOUT for a deliberately slow spec; it is seconds.
+# SPEC_COMPILE_TIMEOUT can give compiler tools a separate budget; otherwise
+# they retain SPEC_TIMEOUT. Both limits are in seconds.
 : "${SPEC_TIMEOUT:=10}"
 
 # `timeout` exits 124 when the limit fires. On its own that reads as an
 # ordinary bad exit status, so name it.
 _hang_msg() {
-    echo "spec: $1 exceeded the ${SPEC_TIMEOUT}s hang guard (raise SPEC_TIMEOUT)"
+    local seconds=${2:-$SPEC_TIMEOUT} setting=${3:-SPEC_TIMEOUT}
+    echo "spec: $1 exceeded the ${seconds}s hang guard (raise $setting)"
 }
 
 # Compile sash source with the current backend, run, capture rc/out/err.
@@ -159,7 +161,7 @@ _vanish_now() {
 
 _run_sash_native() {
     local src=$1; shift
-    timeout "$SPEC_TIMEOUT" ${SASH:-sash} ${SASH_CFLAGS:-} -c "$src" -o ./test_bin \
+    timeout "${SPEC_COMPILE_TIMEOUT:-$SPEC_TIMEOUT}" ${SASH:-sash} ${SASH_CFLAGS:-} -c "$src" -o ./test_bin \
         </dev/null 2> err.raw
     rc=$?
     if [[ $rc = 0 ]]; then
@@ -173,7 +175,7 @@ _run_sash_native() {
         rm -f ./test_bin rt.err
         err=""
     elif (( rc == 124 )); then
-        out="" err=$(_hang_msg "the compiler")
+        out="" err=$(_hang_msg "the compiler" "${SPEC_COMPILE_TIMEOUT:-$SPEC_TIMEOUT}" SPEC_COMPILE_TIMEOUT)
     else
         out=""
         err=$(grep -E '^\S+:[0-9]+:[0-9]+:|^sash:|: (ICE|tainted)' err.raw | grep -v 'static binary' || true)
@@ -188,17 +190,17 @@ _run_sash_c() {
         return
     fi
     printf '%s\n' "$src" > .input.sash
-    timeout "$SPEC_TIMEOUT" ${SASH:-sash} ${SASH_CFLAGS:-} --emit-c .input.sash \
+    timeout "${SPEC_COMPILE_TIMEOUT:-$SPEC_TIMEOUT}" ${SASH:-sash} ${SASH_CFLAGS:-} --emit-c .input.sash \
         </dev/null > .out.c 2> err.raw
     rc=$?
     if [[ $rc = 0 ]]; then
-        timeout "$SPEC_TIMEOUT" gcc -nostartfiles -static -fno-stack-protector \
+        timeout "${SPEC_COMPILE_TIMEOUT:-$SPEC_TIMEOUT}" gcc -nostartfiles -static -fno-stack-protector \
             -o ./test_bin .out.c "$SASH_RT_LIB" -lpthread </dev/null 2> gcc.err
         local gcc_rc=$?
         if (( gcc_rc != 0 )); then
             # gcc rejecting our emitted C is a compiler bug. Surface it.
             if (( gcc_rc == 124 )); then
-                rc=126 out="" err=$(_hang_msg "gcc")
+                rc=126 out="" err=$(_hang_msg "gcc" "${SPEC_COMPILE_TIMEOUT:-$SPEC_TIMEOUT}" SPEC_COMPILE_TIMEOUT)
             else
                 rc=126 out="" err="gcc failed: $(<gcc.err)"
             fi
@@ -213,7 +215,7 @@ _run_sash_c() {
         fi
         rm -f ./test_bin gcc.err
     elif (( rc == 124 )); then
-        out="" err=$(_hang_msg "the compiler")
+        out="" err=$(_hang_msg "the compiler" "${SPEC_COMPILE_TIMEOUT:-$SPEC_TIMEOUT}" SPEC_COMPILE_TIMEOUT)
     else
         out=""
         err=$(grep -E '^\S+:[0-9]+:[0-9]+:|^sash:|: (ICE|tainted)' err.raw | grep -v 'static binary' || true)
@@ -224,7 +226,7 @@ _run_sash_c() {
 run_convert() {
     rc=-1 out="" err=""
     printf '%s\n' "$1" > .input.sh
-    timeout "$SPEC_TIMEOUT" sash-convert .input.sh </dev/null > out 2> err
+    timeout "${SPEC_COMPILE_TIMEOUT:-$SPEC_TIMEOUT}" sash-convert .input.sh </dev/null > out 2> err
     rc=$?
     out=$(<out)
     err=$(<err)
@@ -233,7 +235,7 @@ run_convert() {
 run_convert_annotate() {
     rc=-1 out="" err=""
     printf '%s\n' "$1" > .input.sh
-    timeout "$SPEC_TIMEOUT" sash-convert --annotate .input.sh </dev/null > out 2> err
+    timeout "${SPEC_COMPILE_TIMEOUT:-$SPEC_TIMEOUT}" sash-convert --annotate .input.sh </dev/null > out 2> err
     rc=$?
     out=$(<out)
     err=$(<err)
