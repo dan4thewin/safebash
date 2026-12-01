@@ -15,17 +15,20 @@ pub struct TypeError {
     pub span: Span,
 }
 
-/// Checked scalar/element types and collection kinds, including body locals.
+/// Checked binding types and collection signatures, including body locals.
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct CheckedTypes {
     pub(crate) vars: HashMap<String, VarType>,
     /// Collection identity -> whether it is a map.
     pub(crate) collections: HashMap<String, bool>,
+    /// Missing entries are uncalled functions; missing slot types are unknown.
+    pub(crate) slot_signatures: HashMap<String, CollectionSignature>,
 }
 
 /// Environment tracking variable and function types.
 #[derive(Clone, PartialEq, Eq)]
 struct TypeEnv {
-    vars: HashMap<String, VarType>,
+    types: CheckedTypes,
     /// Actual bindings in this pass, distinct from the previous pass's seeds.
     bound: HashSet<String>,
     funcs: HashMap<String, VarType>,
@@ -33,8 +36,6 @@ struct TypeEnv {
     intrinsic_int: HashSet<String>,
     /// Variables declared as array or map (collections)
     collections: HashSet<String>,
-    /// DD#100: one collection signature per function, inferred from all calls.
-    slot_signatures: HashMap<String, CollectionSignature>,
     /// The slots whose kind is known while checking the current body. A slot
     /// outside this set is genuinely unknown (the function is never called
     /// with one, or the argument was undeclared), so kind checks skip it.
@@ -70,12 +71,11 @@ impl TypeEnv {
             .map(crate::ir::collection_slot_name)
             .collect();
         Self {
-            vars: HashMap::new(),
+            types: CheckedTypes::default(),
             bound: HashSet::new(),
             funcs: HashMap::new(),
             intrinsic_int,
             collections,
-            slot_signatures: HashMap::new(),
             known_slots: HashSet::new(),
             assoc_arrays: HashSet::new(),
             declared_str: HashSet::new(),
@@ -86,7 +86,11 @@ impl TypeEnv {
         if self.intrinsic_int.contains(name) {
             VarType::Int
         } else {
-            self.vars.get(name).copied().unwrap_or(VarType::String)
+            self.types
+                .vars
+                .get(name)
+                .copied()
+                .unwrap_or(VarType::String)
         }
     }
 
@@ -128,13 +132,13 @@ impl TypeEnv {
     fn declare(&mut self, name: &str, vtype: VarType) {
         if self.bound.contains(name) {
             assert_eq!(
-                self.vars.get(name),
+                self.types.vars.get(name),
                 Some(&vtype),
                 "checked binding cannot change type"
             );
         }
         self.bound.insert(name.to_string());
-        self.vars.insert(name.to_string(), vtype);
+        self.types.vars.insert(name.to_string(), vtype);
     }
 }
 
@@ -462,7 +466,7 @@ fn check_scalar_import_operand(e: &Expr, span: Span, env: &TypeEnv, errors: &mut
 }
 
 fn check_string_scalar_operand(name: &str, span: Span, env: &TypeEnv, errors: &mut Vec<TypeError>) {
-    if env.vars.contains_key(name) && env.var_type(name) == VarType::String {
+    if env.types.vars.contains_key(name) && env.var_type(name) == VarType::String {
         errors.push(TypeError {
             message: format!(
                 "bare string `{name}` in arithmetic — a string→int conversion must \
@@ -725,10 +729,10 @@ pub(crate) fn expr_to_name(expr: &Expr) -> String {
 }
 
 /// DD#100: structure and element type are both part of the signature.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct CollectionType {
-    is_map: bool,
-    element: VarType,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CollectionType {
+    pub(crate) is_map: bool,
+    pub(crate) element: VarType,
 }
 
 impl CollectionType {
@@ -742,10 +746,10 @@ impl CollectionType {
     }
 }
 
-#[derive(Clone, PartialEq, Eq)]
-struct CollectionSignature {
-    arity: usize,
-    slots: [Option<CollectionType>; MAX_COLLECTION_SLOTS],
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CollectionSignature {
+    pub(crate) arity: usize,
+    pub(crate) slots: [Option<CollectionType>; MAX_COLLECTION_SLOTS],
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1104,7 +1108,7 @@ pub fn type_check(program: &Program) -> Result<CheckedTypes, Vec<Diagnostic>> {
 
     // DD#100: the full signature comes from the call sites, so infer it
     // before checking any body (a call may appear after the definition).
-    env.slot_signatures = infer_collection_signatures(program, &mut errors);
+    env.types.slot_signatures = infer_collection_signatures(program, &mut errors);
 
     check_body_types(program, &mut env, &mut errors);
     run_stmt_pass(program, &env, &mut errors, check_subscript_keys);
@@ -1143,19 +1147,16 @@ pub fn type_check(program: &Program) -> Result<CheckedTypes, Vec<Diagnostic>> {
     run_stmt_pass(program, &env, &mut diagnostics, check_assignment_shape);
 
     if diagnostics.is_empty() {
-        let collections = env
+        env.types.collections = env
             .collections
             .into_iter()
-            .filter(|name| env.vars.contains_key(name))
+            .filter(|name| env.types.vars.contains_key(name))
             .map(|name| {
                 let is_map = env.assoc_arrays.contains(&name);
                 (name, is_map)
             })
             .collect();
-        Ok(CheckedTypes {
-            vars: env.vars,
-            collections,
-        })
+        Ok(env.types)
     } else {
         Err(diagnostics)
     }
@@ -1962,7 +1963,7 @@ fn check_len_operand(c: &Command, span: Span, env: &TypeEnv, errors: &mut Vec<Ty
     // before type check runs. An `|| env.loop_vars.contains(&name)` clause
     // went with it: `check_for` types every loop variable into `vars`, so the
     // first disjunct already answers for them.
-    if !env.vars.contains_key(&name) || env.collections.contains(&name) || name == "args" {
+    if !env.types.vars.contains_key(&name) || env.collections.contains(&name) || name == "args" {
         return;
     }
     errors.push(TypeError {
@@ -2478,7 +2479,7 @@ fn collection_fill_error(
     element: VarType,
     env: &TypeEnv,
 ) -> Option<String> {
-    if env.vars.contains_key(name) && !env.collections.contains(name) {
+    if env.types.vars.contains_key(name) && !env.collections.contains(name) {
         return Some(format!(
             "cannot fill the collection `{}` with `{}` — `{}` is already a \
                  {} variable, and a variable does not change type (DD#86); \
@@ -2506,7 +2507,7 @@ fn collection_fill_error(
             name
         ));
     }
-    match env.vars.get(name) {
+    match env.types.vars.get(name) {
         Some(&actual) if actual != element => {
             Some(collection_element_error(c, name, actual, element))
         }
@@ -2616,7 +2617,7 @@ fn attest_scalar_form_error(var: &str, env: &TypeEnv) -> Option<String> {
 /// rejects an attest-all over an undeclared name, so the program would
 /// compile and iterate a collection that does not exist.
 fn attest_unknown_name_error(name: &str, env: &TypeEnv) -> Option<String> {
-    if env.vars.contains_key(name) || env.collections.contains(name) {
+    if env.types.vars.contains_key(name) || env.collections.contains(name) {
         return None;
     }
     Some(format!(
@@ -2698,7 +2699,7 @@ fn check_function(f: &Function, env: &mut TypeEnv, errors: &mut Vec<TypeError>) 
     }
     for j in 0..MAX_COLLECTION_SLOTS {
         let name = collection_slot_name(j);
-        env.vars.remove(&name);
+        env.types.vars.remove(&name);
         env.bound.remove(&name);
         env.assoc_arrays.remove(&name);
         env.known_slots.remove(&name);
@@ -2711,12 +2712,13 @@ fn check_function(f: &Function, env: &mut TypeEnv, errors: &mut Vec<TypeError>) 
 fn enter_function_slots(fname: &str, env: &mut TypeEnv) {
     env.collections.insert("args".to_string());
     let slots = env
+        .types
         .slot_signatures
         .get(fname)
         .map_or([None; MAX_COLLECTION_SLOTS], |s| s.slots);
     for (j, kind) in slots.into_iter().enumerate() {
         let name = collection_slot_name(j);
-        env.vars.remove(&name);
+        env.types.vars.remove(&name);
         env.bound.remove(&name);
         env.assoc_arrays.remove(&name);
         env.known_slots.remove(&name);

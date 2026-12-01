@@ -8,12 +8,12 @@ use std::collections::HashSet;
 /// Transform an IR Program into SSA form with type information.
 pub(crate) fn ir_to_ssa_typed(
     program: &Program,
-    types: crate::type_check::CheckedTypes,
+    types: &crate::type_check::CheckedTypes,
     scratch: &crate::scratch::Bindings,
     functions: &std::rc::Rc<crate::function_facts::FunctionFacts>,
 ) -> (SsaProgram, Vec<String>) {
     let mut ssa = SsaProgram::new();
-    ssa.globals = source_globals(program, &types);
+    ssa.globals = source_globals(program, types);
     ssa.user_fds = program_referenced_fds(program);
     ssa.source_bindings = types.vars.keys().cloned().collect();
     ssa.immutable_bindings.extend(scratch.sites.keys().cloned());
@@ -22,12 +22,12 @@ pub(crate) fn ir_to_ssa_typed(
             crate::validate::collect_const_names(stmt, &mut ssa.immutable_bindings)
         });
     }
-    let mut state = VersionState::with_types(types.vars);
+    let mut state = VersionState::with_types(types.vars.clone());
     state.function_facts = std::rc::Rc::clone(functions);
     state.attempt_calls =
         super::AttemptSites::with_classes(program, functions.classes.clone()).calls;
     state.scratch = scratch.clone();
-    state.checked_collections = types.collections;
+    state.checked_collections = types.collections.clone();
     seed_global_collections(program, &ssa, &mut state);
     reserve_source_names(program, &mut state.reserved_names);
 
@@ -227,19 +227,24 @@ pub(super) fn uncheck_last_condition_inst(insts: &mut [SsaInst]) {
 mod invariant_tests {
     use super::*;
     use crate::function_facts::{Arity, ArityDefect, ExitSummary, FunctionFacts};
+    use crate::type_check::{CheckedTypes, CollectionType};
 
-    fn lower_with_facts(change: impl FnOnce(&mut FunctionFacts)) -> Vec<String> {
-        let source = "fn take { echo \"$1\" }\ntake word\n";
+    fn checked_source(source: &str) -> (Program, CheckedTypes) {
         let (program, diagnostics) = crate::parse::parse(source).unwrap();
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let (program, _) = crate::bindings::resolve(&program, source);
         let types = crate::type_check::type_check(&program).unwrap();
+        (program, types)
+    }
+
+    fn lower_with_facts(change: impl FnOnce(&mut FunctionFacts)) -> Vec<String> {
+        let (program, types) = checked_source("fn take { echo \"$1\" }\ntake word\n");
         let mut functions = FunctionFacts::new(&program);
         // Contradict the AST to distinguish retained facts from re-analysis.
         change(&mut functions);
         ir_to_ssa_typed(
             &program,
-            types,
+            &types,
             &crate::scratch::Bindings::default(),
             &std::rc::Rc::new(functions),
         )
@@ -272,5 +277,64 @@ mod invariant_tests {
                 "{diagnostics:?}"
             );
         }
+    }
+
+    #[test]
+    fn checked_collection_signatures_survive_lowering() {
+        let (program, types) = checked_source(
+            r#"
+fn sink { echo "$(len A) $(len B) $(len C) $(len D) $(len E)" }
+fn relay { sink =A =B =C =D =E }
+fn start {
+    int array numbers
+    array words
+    int map counts
+    map names
+    array extra
+    relay =numbers =words =counts =names =extra
+}
+start
+"#,
+        );
+        let functions = std::rc::Rc::new(FunctionFacts::new(&program));
+        let (_, diagnostics) = ir_to_ssa_typed(
+            &program,
+            &types,
+            &crate::scratch::Bindings::default(),
+            &functions,
+        );
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let slots = [
+            (false, VarType::Int),
+            (false, VarType::String),
+            (true, VarType::Int),
+            (true, VarType::String),
+            (false, VarType::String),
+        ]
+        .map(|(is_map, element)| Some(CollectionType { is_map, element }));
+        for name in ["sink", "relay"] {
+            let signature = &types.slot_signatures[name];
+            assert_eq!(signature.arity, 5);
+            assert_eq!(signature.slots, slots, "{name}");
+        }
+    }
+
+    #[test]
+    fn checked_collection_signatures_preserve_unknowns() {
+        let (_, types) = checked_source(
+            r#"
+fn sink { echo "$(len A)" }
+fn dormant { sink =A }
+fn zero { : }
+zero
+"#,
+        );
+        assert!(!types.slot_signatures.contains_key("dormant"));
+        let forwarded = &types.slot_signatures["sink"];
+        assert_eq!(forwarded.arity, 1);
+        assert_eq!(forwarded.slots, [None; MAX_COLLECTION_SLOTS]);
+        let zero = &types.slot_signatures["zero"];
+        assert_eq!(zero.arity, 0);
+        assert_eq!(zero.slots, [None; MAX_COLLECTION_SLOTS]);
     }
 }

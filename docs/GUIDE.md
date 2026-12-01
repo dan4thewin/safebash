@@ -78,9 +78,15 @@ distinct binding identities. The pre-binding AST and original source remain
 available for artifacts and source-facing names.
 
 `CheckedTypes` is the type checker's result, not a hint to a second inference
-pass. Lowering consumes it and builds one `SsaProgram`. Signal planning and
+pass. Lowering uses it and builds one `SsaProgram`. Signal planning and
 handler checks operate on that program; native and C emission both run the
 SSA taint backstop on it, subject to the explicit taint switch.
+
+On the integration branch, `CheckedTypes` also retains the checker's full
+collection signatures. Lowering borrows the result, copying its binding maps
+into the existing working state. The driver keeps the original facts: no
+call-site signature, known zero collection arguments, and unknown forwarded
+slot types are distinct.
 
 On the integration branch, `FunctionFacts` retains scalar argument signatures,
 definition defects, exit summaries, and effective result classes. The driver

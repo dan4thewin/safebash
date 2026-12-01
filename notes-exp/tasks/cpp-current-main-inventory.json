@@ -53,8 +53,8 @@
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
     "signature": {
-      "available": "CollectionSignature computes one count/kind/element signature; shared FunctionFacts retains fixed/variadic scalar requirements and definition defects for lowering.",
-      "missing": "Retain collection signatures and call-slot mappings, and connect signatures to the source identity/export layer.",
+      "available": "CheckedTypes retains the checker's actual collection count/kind/element signatures, including forwarding and unknown facts; shared FunctionFacts retains fixed/variadic scalar requirements and definition defects for lowering.",
+      "missing": "Export call-slot mappings and connect retained signatures to source identities and the serialized contract.",
       "evidence": ["sash/src/type_check.rs#CollectionSignature", "sash/src/type_check.rs#infer_collection_signatures", "sash/src/function_facts.rs#FunctionFacts", "sash/src/function_facts.rs#analyze_arity"],
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },

@@ -449,7 +449,7 @@ pub fn cli_main(args: Vec<String>) {
     let functions = std::rc::Rc::new(function_facts::FunctionFacts::new(&bound));
 
     // Transform-time compile errors precede the dead-variable gate for every backend.
-    let mut ssa = transform_or_exit(input, &bound, &names, type_map, &scratch, &functions);
+    let mut ssa = transform_or_exit(input, &bound, &names, &type_map, &scratch, &functions);
     ssa.source_names = names.clone();
     reject_bound_diagnostics(input, &names, scratch::check_writes(&ssa, &scratch));
     signals::prepare(&mut ssa, &taint_analysis.signal_pairs);
@@ -792,7 +792,7 @@ fn transform_or_exit(
     input: &str,
     program: &crate::ir::Program,
     names: &bindings::SourceNames,
-    type_map: type_check::CheckedTypes,
+    type_map: &type_check::CheckedTypes,
     scratch: &scratch::Bindings,
     functions: &std::rc::Rc<function_facts::FunctionFacts>,
 ) -> crate::ssa::SsaProgram {

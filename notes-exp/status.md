@@ -1,6 +1,6 @@
 ## Focus: current-main alignment and a real generated C++ slice
 
-**2026-12-01: named-function signatures and result analyses are retained.**
+**2026-12-01: checked collection signatures now survive lowering too.**
 DG accepted [DD#16](decisions/DD16-current-main-and-structured-json-ir.md)
 and publication of the revised producer draft and dependency-ordered
 [roadmap](tasks/cpp-current-main-roadmap.md), then authorized the linked-worktree
@@ -15,8 +15,10 @@ preserves C-style loop initialization, condition, update, and body. Native
 and C continuation reaches the update, including counted outer transfers;
 the original init-plus-while representation incorrectly skipped it.
 The driver now shares scalar signatures, definition defects, exit summaries
-and effective result classes with lowering. Collection signatures and the
-broader checked-fact/correspondence package remain open.
+and effective result classes with lowering. The type checker also retains
+its actual collection count/kind/element signatures; lowering borrows its
+result rather than consuming it. Unknown signatures/types stay unknown.
+The broader checked-fact/correspondence package remains open.
 
 This checkout now builds its own current-main compiler and companion runtime;
 its index, locks, databases and outputs are independent. The baseline
@@ -92,6 +94,13 @@ function-analysis owner, immutable driver/lowering handoff, and preserved
 source-order and anonymous-body behavior. Two cross-pass API controls are
 pinned by four independent re-inference reversions. The ordinary gate again
 passes 13678 checks with no additions, retirements or changed statuses.
+[Journal 032](journal/032-retained-collection-signatures.md) records the
+retained collection table, all four kinds through forwarded A-E slots,
+and the distinction between uncalled, zero-arity and unconstrained facts.
+Two cross-pass API tests are pinned by three independent omission/default
+controls. This changes neither source admission nor the artifact schema.
+The 13678-check native/C preservation gate passes with no changed identities
+or statuses; both private source fixtures retain byte-identical IR output.
 No fresh Apple measurement is claimed.
 
 The source-pair target now selects its runtime with `--runtime-lib`.
@@ -103,8 +112,8 @@ inside EXIT terminating directly rather than invoking ERR. The other
 pair migrations retain their named owners. This is not a fresh full pair
 pass or generated-code acceptance. Main adoption remains separate.
 
-The remaining shared checked facts are next: retained collection signatures,
-occurrence types, source/bound correspondence, operation roles and provenance.
+The remaining shared checked facts are next: occurrence types, source/bound
+correspondence, call-slot mappings, operation roles and provenance.
 Remaining runtime alignment, the JSON producer and the independent consumer
 remain open; these prerequisites do not constitute generated-code acceptance.
 

@@ -64,7 +64,7 @@ binding maps do not yet supply every desired occurrence/signature fact.
   stdout effects and process status are separate from an integer result.
 - [x] Retain fixed/optional/variadic scalar arity and its definition defects;
   all scalar call paths and definition checks consume the retained facts.
-- [ ] Retain the one inferred collection count/kind/element signature,
+- [x] Retain the one inferred collection count/kind/element signature,
   including forwarded slots.
   Preserve explicit unknown facts for truly uncalled/unconstrained slots;
   never select string or array merely to make emission possible.
@@ -97,8 +97,17 @@ availability, contextual return checks, and anonymous-body analyses remain.
 Early validation uses the same result-only analysis without prematurely
 running scalar inference. Two cross-pass API controls fail under four
 independent re-inference reversions. The unchanged 13678-check native/C
-gate passes. Collection signatures, occurrence types, identities, locations,
-channels, provenance, and the complete driver package remain open.
+gate passes.
+
+**Collection signatures retained, 2026-12-01:**
+[journal 032](../journal/032-retained-collection-signatures.md) records the
+checker-owned `CheckedTypes` payload and borrowed lowering handoff. The
+actual count/kind/element table survives checking and lowering, including
+forwarded fifth slots. Missing call-site signatures, known zero arity, and
+unknown forwarded slot types remain distinct. Two cross-pass API tests
+reject table omission and fabricated slot-type/arity facts under three
+independent controls. Occurrence types, identities, locations, call-slot
+mappings, channels, provenance, and the complete driver package remain open.
 
 Package the source-shaped tree, bound correspondence, and retained facts
 through one driver result. Move body analyses out of lowering only where
