@@ -59,11 +59,13 @@ binding maps do not yet supply every desired occurrence/signature fact.
 - [ ] Retain checked scalar and element types, array/map kinds, and actual
   expression types at their authoritative producers. Include implicit reader
   targets, loop binders, cells, slots, defaults, and nested value producers.
-- [ ] Share effective void/status/int function classification and compatible
+- [x] Share effective void/status/int function classification and compatible
   forwarding with lowering. Declared `Function.return_type` is insufficient;
   stdout effects and process status are separate from an integer result.
-- [ ] Retain fixed/optional/variadic scalar arity and the one inferred
-  collection count/kind/element signature, including forwarded slots.
+- [x] Retain fixed/optional/variadic scalar arity and its definition defects;
+  all scalar call paths and definition checks consume the retained facts.
+- [ ] Retain the one inferred collection count/kind/element signature,
+  including forwarded slots.
   Preserve explicit unknown facts for truly uncalled/unconstrained slots;
   never select string or array merely to make emission possible.
 - [ ] Map every call's collection arguments to caller identities and callee
@@ -86,6 +88,17 @@ binding maps do not yet supply every desired occurrence/signature fact.
 - [ ] Carry validation provenance and target qualification. Do not label IR
   fully checked merely because `--emit-ir` returned before a later shared
   SSA backstop. Record bypasses rather than erasing them.
+
+**Named-function analyses delivered, 2026-12-01:**
+[journal 031](../journal/031-shared-function-analyses.md) records the shared
+`function_facts` owner and the driver's immutable retained table. Signature
+checks and named exit-summary consumers use the retained facts; source-order
+availability, contextual return checks, and anonymous-body analyses remain.
+Early validation uses the same result-only analysis without prematurely
+running scalar inference. Two cross-pass API controls fail under four
+independent re-inference reversions. The unchanged 13678-check native/C
+gate passes. Collection signatures, occurrence types, identities, locations,
+channels, provenance, and the complete driver package remain open.
 
 Package the source-shaped tree, bound correspondence, and retained facts
 through one driver result. Move body analyses out of lowering only where

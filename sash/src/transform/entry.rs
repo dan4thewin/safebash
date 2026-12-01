@@ -10,6 +10,7 @@ pub(crate) fn ir_to_ssa_typed(
     program: &Program,
     types: crate::type_check::CheckedTypes,
     scratch: &crate::scratch::Bindings,
+    functions: &std::rc::Rc<crate::function_facts::FunctionFacts>,
 ) -> (SsaProgram, Vec<String>) {
     let mut ssa = SsaProgram::new();
     ssa.globals = source_globals(program, &types);
@@ -22,7 +23,9 @@ pub(crate) fn ir_to_ssa_typed(
         });
     }
     let mut state = VersionState::with_types(types.vars);
-    state.attempt_calls = super::AttemptSites::new(program).calls;
+    state.function_facts = std::rc::Rc::clone(functions);
+    state.attempt_calls =
+        super::AttemptSites::with_classes(program, functions.classes.clone()).calls;
     state.scratch = scratch.clone();
     state.checked_collections = types.collections;
     seed_global_collections(program, &ssa, &mut state);
@@ -152,9 +155,8 @@ fn reserve_stmt_names(stmt: &Statement, names: &mut HashSet<String>) {
 }
 
 /// Pre-register names and integer returns for forward references.
-/// Each function's class whatever the call site (DD#55) is decided here too,
-/// over every definition, for the `fn_NAME` templates; a real call checks the
-/// class of the definition in force (`lower_function_stmt`).
+/// Result and signature analyses are retained separately in `function_facts`.
+/// Real calls keep the existing definition-in-force availability.
 fn register_functions(program: &Program, state: &mut VersionState) {
     for f in program.function_defs() {
         state.known_functions.insert(f.name.clone());
@@ -162,7 +164,6 @@ fn register_functions(program: &Program, state: &mut VersionState) {
             state.function_int_typed.insert(f.name.clone());
         }
     }
-    state.class_static = super::functions::static_classes(program, &state.known_functions);
 }
 
 fn lower_handler(
@@ -219,5 +220,57 @@ pub(super) fn uncheck_last_condition_inst(insts: &mut [SsaInst]) {
     | SsaInst::PipelineFinish { checked, .. } = &mut insts[idx]
     {
         *checked = false;
+    }
+}
+
+#[cfg(test)]
+mod invariant_tests {
+    use super::*;
+    use crate::function_facts::{Arity, ArityDefect, ExitSummary, FunctionFacts};
+
+    fn lower_with_facts(change: impl FnOnce(&mut FunctionFacts)) -> Vec<String> {
+        let source = "fn take { echo \"$1\" }\ntake word\n";
+        let (program, diagnostics) = crate::parse::parse(source).unwrap();
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let (program, _) = crate::bindings::resolve(&program, source);
+        let types = crate::type_check::type_check(&program).unwrap();
+        let mut functions = FunctionFacts::new(&program);
+        // Contradict the AST to distinguish retained facts from re-analysis.
+        change(&mut functions);
+        ir_to_ssa_typed(
+            &program,
+            types,
+            &crate::scratch::Bindings::default(),
+            &std::rc::Rc::new(functions),
+        )
+        .1
+    }
+
+    #[test]
+    fn lowering_uses_retained_scalar_signature_and_defects() {
+        let diagnostics = lower_with_facts(|functions| {
+            let signature = functions.scalars.get_mut("take").unwrap();
+            signature.arity = Arity::Fixed { min: 2, max: 2 };
+            signature.defects.push(ArityDefect::Hole(7));
+        });
+        for code in ["[SB5042]", "[SB5044]"] {
+            assert!(
+                diagnostics.iter().any(|d| d.contains(code)),
+                "{diagnostics:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn named_return_checks_use_retained_exit_summaries() {
+        let diagnostics = lower_with_facts(|functions| {
+            functions.exits.insert("take".into(), ExitSummary::Status);
+        });
+        for code in ["[SB4037]", "[SB4016]"] {
+            assert!(
+                diagnostics.iter().any(|d| d.contains(code)),
+                "{diagnostics:?}"
+            );
+        }
     }
 }

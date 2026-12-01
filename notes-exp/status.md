@@ -1,6 +1,6 @@
 ## Focus: current-main alignment and a real generated C++ slice
 
-**2026-12-01: first-class C-style loops and correct continuation are delivered.**
+**2026-12-01: named-function signatures and result analyses are retained.**
 DG accepted [DD#16](decisions/DD16-current-main-and-structured-json-ir.md)
 and publication of the revised producer draft and dependency-ordered
 [roadmap](tasks/cpp-current-main-roadmap.md), then authorized the linked-worktree
@@ -14,6 +14,9 @@ primitives; the bounded owner remains open. Shared source retention now
 preserves C-style loop initialization, condition, update, and body. Native
 and C continuation reaches the update, including counted outer transfers;
 the original init-plus-while representation incorrectly skipped it.
+The driver now shares scalar signatures, definition defects, exit summaries
+and effective result classes with lowering. Collection signatures and the
+broader checked-fact/correspondence package remain open.
 
 This checkout now builds its own current-main compiler and companion runtime;
 its index, locks, databases and outputs are independent. The baseline
@@ -84,6 +87,11 @@ traversal. The ordinary native gate passes 13678 checks (13665 passing,
 no flips. After a small behavior-preserving complexity refactor, the final
 gate repeats that total with no further additions, retirements or flips.
 Both original checkout heads, runtime and locks are preserved.
+[Journal 031](journal/031-shared-function-analyses.md) records the shared
+function-analysis owner, immutable driver/lowering handoff, and preserved
+source-order and anonymous-body behavior. Two cross-pass API controls are
+pinned by four independent re-inference reversions. The ordinary gate again
+passes 13678 checks with no additions, retirements or changed statuses.
 No fresh Apple measurement is claimed.
 
 The source-pair target now selects its runtime with `--runtime-lib`.
@@ -95,8 +103,8 @@ inside EXIT terminating directly rather than invoking ERR. The other
 pair migrations retain their named owners. This is not a fresh full pair
 pass or generated-code acceptance. Main adoption remains separate.
 
-The remaining shared checked facts are next: source/bound correspondence,
-types, signatures, effective results, operation roles and provenance.
+The remaining shared checked facts are next: retained collection signatures,
+occurrence types, source/bound correspondence, operation roles and provenance.
 Remaining runtime alignment, the JSON producer and the independent consumer
 remain open; these prerequisites do not constitute generated-code acceptance.
 

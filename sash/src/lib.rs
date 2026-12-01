@@ -9,6 +9,7 @@ pub(crate) mod bindings;
 pub(crate) mod capture_purity;
 pub mod codegen;
 pub(crate) mod diagnostic;
+pub(crate) mod function_facts;
 #[path = "../../sash-rt/src/glob_pattern.rs"]
 pub(crate) mod glob_pattern;
 pub(crate) mod native;
@@ -445,9 +446,10 @@ pub fn cli_main(args: Vec<String>) {
     let (bound, names) = bindings::resolve(&program, &source);
     let (type_map, taint_analysis, scratch) =
         run_semantic_checks(input, &bound, &parsed.flags, &names);
+    let functions = std::rc::Rc::new(function_facts::FunctionFacts::new(&bound));
 
     // Transform-time compile errors precede the dead-variable gate for every backend.
-    let mut ssa = transform_or_exit(input, &bound, &names, type_map, &scratch);
+    let mut ssa = transform_or_exit(input, &bound, &names, type_map, &scratch, &functions);
     ssa.source_names = names.clone();
     reject_bound_diagnostics(input, &names, scratch::check_writes(&ssa, &scratch));
     signals::prepare(&mut ssa, &taint_analysis.signal_pairs);
@@ -792,8 +794,9 @@ fn transform_or_exit(
     names: &bindings::SourceNames,
     type_map: type_check::CheckedTypes,
     scratch: &scratch::Bindings,
+    functions: &std::rc::Rc<function_facts::FunctionFacts>,
 ) -> crate::ssa::SsaProgram {
-    let (ssa, diags) = transform::ir_to_ssa_typed(program, type_map, scratch);
+    let (ssa, diags) = transform::ir_to_ssa_typed(program, type_map, scratch, functions);
     if !diags.is_empty() {
         for d in &diags {
             eprintln!("{}:{}", input, names.restore(d));

@@ -18,6 +18,8 @@
 use std::collections::{BTreeMap, HashMap};
 use std::ops::RangeInclusive;
 
+pub(crate) use crate::function_facts::{ExitSummary, FnClass};
+
 /// A unique identifier for a basic block.
 pub type BlockId = usize;
 
@@ -2624,29 +2626,6 @@ pub(crate) struct TailLoop {
     pub(crate) args_name: String,
 }
 
-/// DD#55: what a call of a user function hands back to its caller.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FnClass {
-    /// No result: bare return, fall-through, or void forwarding.
-    Void,
-    /// A status the caller must handle or discard.
-    Status,
-    /// An `-> int` function's int.
-    Int,
-}
-
-/// DD#55: what one function definition's own exits decide about its class.
-#[derive(Debug, Clone)]
-pub(crate) enum ExitSummary {
-    /// An `-> int` definition.
-    Int,
-    /// Some exit hands back a status of its own.
-    Status,
-    /// Every other exit is void, so the class is that of the functions these
-    /// `return g` exits hand the result to: void when there are none.
-    Returns(Vec<String>),
-}
-
 #[derive(Debug, Clone)]
 pub(crate) struct LoopJump {
     pub predecessor: BlockId,
@@ -2692,9 +2671,8 @@ pub struct VersionState {
     /// DD#55: the class of each function in force, recomputed from
     /// `exits_in_force` at each `fn` statement: what a call lowered here runs.
     pub(crate) class_in_force: HashMap<String, FnClass>,
-    /// DD#55: classes over all unique definitions (`functions::static_classes`)
-    /// for a `fn_NAME` template, which has no call site.
-    pub(crate) class_static: HashMap<String, FnClass>,
+    /// Source analyses shared with the driver, including uncalled definitions.
+    pub(crate) function_facts: std::rc::Rc<crate::function_facts::FunctionFacts>,
     /// Functions declared with `-> int` return type.
     pub function_int_typed: std::collections::HashSet<String>,
     /// Depth counter for condition position (if/while condition, LHS of &&/||).
@@ -2854,7 +2832,7 @@ impl VersionState {
             function_bodies: HashMap::new(),
             exits_in_force: HashMap::new(),
             class_in_force: HashMap::new(),
-            class_static: HashMap::new(),
+            function_facts: std::rc::Rc::default(),
             function_int_typed: std::collections::HashSet::new(),
             in_condition: 0,
             suppressed: 0,
@@ -3035,7 +3013,7 @@ impl VersionState {
     /// site, the name's only definition. `None` for a name with neither.
     pub(crate) fn call_class(&self, name: &str) -> Option<FnClass> {
         let classes = if self.lowering_fn_template {
-            &self.class_static
+            &self.function_facts.classes
         } else {
             &self.class_in_force
         };

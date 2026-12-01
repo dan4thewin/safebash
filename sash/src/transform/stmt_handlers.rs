@@ -659,12 +659,7 @@ fn lower_int_tail_call(
     // DD#81 Part B checks arity at *every* call site. A self-tail call lowers
     // to this back edge rather than through `inline_int_func`, so it is
     // checked here.
-    let body = state
-        .function_bodies
-        .get(name)
-        .cloned()
-        .expect("a self-tail loop is open only while its own function body is lowered");
-    super::cmd_handlers::check_callee_arity(name, &body, args, state);
+    super::cmd_handlers::check_callee_arity(name, args, state);
     let lifted = lift_int_func_args(args.clone(), ssa, state, block);
     Some(super::functions::emit_tail_call(
         header, &aname, lifted, ssa, state, *block,
@@ -1856,7 +1851,7 @@ pub(super) fn capture_func_into(
     }
     // DD#81 Part B: arity-check the `$( )` capture path too (it now carries the
     // call's args), matching the plain-call and pipeline-stage paths.
-    super::cmd_handlers::check_callee_arity(fname, &body, arg_values, state);
+    super::cmd_handlers::check_callee_arity(fname, arg_values, state);
     let mut block = block;
     let arg_values =
         super::functions::lift_int_func_args(arg_values.to_vec(), ssa, state, &mut block);

@@ -334,7 +334,7 @@ fn inline_function_body(
     let (scalar_args, coll_args) = super::functions::split_call_args(&c.args);
     let arg_values: Vec<SsaValue> = scalar_args.iter().map(|a| arg_to_value(a, state)).collect();
 
-    check_callee_arity(name, body, &arg_values, state);
+    check_callee_arity(name, &arg_values, state);
     let arg_values = lift_int_func_args(arg_values, ssa, state, &mut block);
     let args = super::functions::materialize_args(&arg_values, ssa, state, block);
     let checked = state.in_condition == 0 || state.call_class(name) != Some(FnClass::Status);
@@ -389,16 +389,18 @@ fn inline_prepared_function(
 /// the callee accepts any number. A fixed-arity callee cannot be satisfied by a
 /// count that does not exist yet, and a variadic callee whose floor is above
 /// the call's minimum can be starved by an empty one.
-pub(super) fn check_callee_arity(
-    name: &str,
-    body: &[Statement],
-    arg_values: &[SsaValue],
-    state: &mut VersionState,
-) {
+pub(super) fn check_callee_arity(name: &str, arg_values: &[SsaValue], state: &mut VersionState) {
+    use crate::function_facts::Arity;
+
     let bounds = call_arg_bounds(arg_values);
-    let complaint = match super::functions::analyze_arity(body).0 {
-        super::functions::Arity::Fixed { min, max } => fixed_arity_msg(name, min, max, &bounds),
-        super::functions::Arity::Variadic { floor } => variadic_arity_msg(name, floor, &bounds),
+    let signature = state
+        .function_facts
+        .scalars
+        .get(name)
+        .expect("every source function has a retained scalar signature");
+    let complaint = match signature.arity {
+        Arity::Fixed { min, max } => fixed_arity_msg(name, min, max, &bounds),
+        Arity::Variadic { floor } => variadic_arity_msg(name, floor, &bounds),
     };
     if let Some(msg) = complaint {
         state.error_at_stmt(msg);

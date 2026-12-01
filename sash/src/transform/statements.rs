@@ -5,7 +5,8 @@
 
 use super::control_flow::{flatten_elif, lower_case, lower_for, lower_if, lower_loop};
 use super::expressions::{arg_to_value, expr_to_value, literal_name_of};
-use super::functions::{classify, exit_summary, lift_int_func_calls, Absent};
+use super::functions::lift_int_func_calls;
+use crate::function_facts::{classify, Absent, ArityDefect};
 use crate::ir::*;
 use crate::ssa::*;
 
@@ -269,12 +270,7 @@ fn try_producer_tail_call(
     // DD#81 Part B checks arity at every call site, and a self tail-call is
     // one. It used to be checked only because the `fn_` template inlined it
     // as an ordinary call; the template now loops, so the check is made here.
-    let body = state
-        .function_bodies
-        .get(&func)
-        .cloned()
-        .expect("a tail loop is entered only for a registered function body");
-    super::cmd_handlers::check_callee_arity(&func, &body, &new_args, state);
+    super::cmd_handlers::check_callee_arity(&func, &new_args, state);
     let after = super::functions::emit_tail_call(header, &aname, new_args, ssa, state, block);
     state.stmt_span = enclosing;
     Some(after)
@@ -304,7 +300,12 @@ fn lower_function_stmt(
         ));
     }
     state.function_bodies.insert(f.name.clone(), f.body.clone());
-    let exits = exit_summary(f, |n| state.known_functions.contains(n));
+    let exits = state
+        .function_facts
+        .exits
+        .get(&f.name)
+        .expect("every source function has a retained exit summary")
+        .clone();
     state.exits_in_force.insert(f.name.clone(), exits);
     state.class_in_force = classify(&state.exits_in_force, Absent::Status);
     report_arity_defects(f, stmt, state);
@@ -362,16 +363,21 @@ fn lower_fn_template(
 /// DD#81 rule (a) contiguity + DD#84 mixing / optional-trailing: emit each
 /// structural defect of the fixed-arity `args` signature at the definition.
 fn report_arity_defects(f: &Function, stmt: &Statement, state: &mut VersionState) {
-    for defect in super::functions::analyze_arity(&f.body).1 {
+    let signature = state
+        .function_facts
+        .scalars
+        .get(&f.name)
+        .expect("every source function has a retained scalar signature");
+    for defect in &signature.defects {
         let (line, col, name) = (stmt.span.line, stmt.span.col, &f.name);
         let msg = match defect {
-            super::functions::ArityDefect::Hole(i) => format!(
+            ArityDefect::Hole(i) => format!(
                 "{line}:{col}: error [SB5044] function '{name}' reads args non-contiguously — argument {i} is unused; read args in order from index 0, or use @args for a variable number"
             ),
-            super::functions::ArityDefect::Mixed(i) => format!(
+            ArityDefect::Mixed(i) => format!(
                 "{line}:{col}: error [SB5047] function '{name}' reads argument {i} both as required (${{args[{i}]}}) and optional (${{args[{i}]:-}}/`:~`) — a positional is one or the other; drop the bare read or give every read a disposition"
             ),
-            super::functions::ArityDefect::RequiredAfterOptional(i) => format!(
+            ArityDefect::RequiredAfterOptional(i) => format!(
                 "{line}:{col}: error [SB5048] function '{name}' has a required argument {i} after an optional one — optional args (`:-`/`:~`) must be trailing; reorder so required args come first"
             ),
         };

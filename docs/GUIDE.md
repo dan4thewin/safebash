@@ -82,6 +82,13 @@ pass. Lowering consumes it and builds one `SsaProgram`. Signal planning and
 handler checks operate on that program; native and C emission both run the
 SSA taint backstop on it, subject to the explicit taint switch.
 
+On the integration branch, `FunctionFacts` retains scalar argument signatures,
+definition defects, exit summaries, and effective result classes. The driver
+and lowering share this immutable table instead of repeating named-function
+arity and exit-summary inference. Existing definition-in-force classification,
+contextual return checks and anonymous-body analyses remain; this is not yet
+a complete exportable checked-fact package.
+
 `codegen::compile_to_object` accepts the already-built program and SSA.
 It is **not** a source-validation entry point and must not reconstruct a
 different frontend result. Direct backend API tests therefore cannot prove
@@ -97,6 +104,7 @@ that a source program passes the real compiler.
 | [`bindings.rs`](../sash/src/bindings.rs) | Lexical identities and restoration of source names |
 | [`validate.rs`](../sash/src/validate.rs) | Structural and semantic checks, taint summaries and source-level flow |
 | [`type_check.rs`](../sash/src/type_check.rs) | Scalar/element types, collection signatures and `CheckedTypes` |
+| [`function_facts.rs`](../sash/src/function_facts.rs) | Shared scalar signatures, exit summaries and effective function results |
 | [`transform/`](../sash/src/transform/) | Typed AST lowering, inlining, control flow, captures and pipelines |
 | [`ssa.rs`](../sash/src/ssa.rs) | Values, instructions, blocks, versions and process/handler metadata |
 | [`signals.rs`](../sash/src/signals.rs), [`terminal.rs`](../sash/src/terminal.rs), [`ssa_taint.rs`](../sash/src/ssa_taint.rs) | Signal checkpoint planning, readonly ERR-import checks and SSA taint verification |

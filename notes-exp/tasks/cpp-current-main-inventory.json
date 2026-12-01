@@ -53,9 +53,9 @@
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
     "signature": {
-      "available": "CollectionSignature has one inferred count/kind/element signature; analyze_arity has fixed/variadic positional requirements.",
-      "missing": "Retain these actual signatures and call-slot mappings instead of recomputing from names or examples.",
-      "evidence": ["sash/src/type_check.rs#CollectionSignature", "sash/src/type_check.rs#infer_collection_signatures", "sash/src/transform/functions.rs#analyze_arity"],
+      "available": "CollectionSignature computes one count/kind/element signature; shared FunctionFacts retains fixed/variadic scalar requirements and definition defects for lowering.",
+      "missing": "Retain collection signatures and call-slot mappings, and connect signatures to the source identity/export layer.",
+      "evidence": ["sash/src/type_check.rs#CollectionSignature", "sash/src/type_check.rs#infer_collection_signatures", "sash/src/function_facts.rs#FunctionFacts", "sash/src/function_facts.rs#analyze_arity"],
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
     "target": {
@@ -71,9 +71,9 @@
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
     "result": {
-      "available": "body_class/class_summary and producer classification distinguish effective void/status/int, forwarding, self-tail and termination; lookup/regex operations can have a second result.",
-      "missing": "Retain effective result and consumption/discard facts. Declared return_type, stdout and a C++ int return are not interchangeable.",
-      "evidence": ["sash/src/transform/functions.rs#body_class", "sash/src/transform/functions.rs#classify_producer", "sash/src/ssa.rs#lookup_has_status"],
+      "available": "Shared FunctionFacts retains effective void/status/int and exit summaries; lowering preserves its contextual result view. Lookup/regex operations can have a second result.",
+      "missing": "Connect effective results to source identities and retain consumption/discard and separate result-channel facts. Declared return_type, stdout and a C++ int return are not interchangeable.",
+      "evidence": ["sash/src/function_facts.rs#FunctionFacts", "sash/src/transform/functions.rs#body_class", "sash/src/function_facts.rs#classify_producer", "sash/src/ssa.rs#lookup_has_status"],
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
     "control": {
@@ -380,7 +380,7 @@
       "cpp": "Handwritten C++ functions/reference parameters exist; no generated signature or call emitter exists.",
       "gap": "Emit real functions using retained classification and exact slot mappings; repeated private locals and caller argument values must stay independent.",
       "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
-      "evidence": ["sash/src/bindings.rs", "sash/src/type_check.rs#infer_collection_signatures", "sash/src/transform/functions.rs#analyze_arity"],
+      "evidence": ["sash/src/bindings.rs", "sash/src/type_check.rs#infer_collection_signatures", "sash/src/function_facts.rs#analyze_arity"],
       "acceptance": "Typed slot forwarding preserves array/map and element types; source alias collisions reject; distinct return kinds remain distinct C++ interfaces."
     },
     {
@@ -391,7 +391,7 @@
       "cpp": "CommandResult and arithmetic values exist; generated result-kind-specific functions do not.",
       "gap": "Do not infer effective status from declared return_type or convert integers to status. Self-tail emission has a separate refused entry.",
       "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
-      "evidence": ["sash/src/transform/functions.rs#body_class", "sash/src/transform/functions.rs#classify_producer"],
+      "evidence": ["sash/src/transform/functions.rs#body_class", "sash/src/function_facts.rs#classify_producer"],
       "acceptance": "Forward void/status/int results without coercion; int capture returns the integer even when the function writes stdout."
     },
     {
@@ -402,7 +402,7 @@
       "cpp": "Real generated functions alone do not guarantee bounded-stack self-tail execution.",
       "gap": "Emit the explicit loop/rebinding from shared checked tail facts; do not rely on optional C++ tail-call optimization.",
       "first_slice": "refuse", "owner": "notes-exp/tasks/cpp-language-completion.md",
-      "evidence": ["sash/src/transform/functions.rs#classify_producer", "sash/src/transform/functions.rs#initialize_body_locals"],
+      "evidence": ["sash/src/function_facts.rs#classify_producer", "sash/src/transform/functions.rs#initialize_body_locals"],
       "acceptance": "A long self-tail run uses bounded stack and resets private locals without clearing globals or aliased slots."
     },
     {

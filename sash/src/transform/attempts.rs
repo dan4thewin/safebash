@@ -436,10 +436,17 @@ pub(crate) struct AttemptSites {
 impl AttemptSites {
     pub(crate) fn new(program: &Program) -> Self {
         let known = program.function_defs().map(|f| f.name.clone()).collect();
+        Self::with_classes(
+            program,
+            crate::function_facts::static_classes(program, &known),
+        )
+    }
+
+    pub(crate) fn with_classes(program: &Program, classes: HashMap<String, FnClass>) -> Self {
         let mut sites = Self {
             calls: HashSet::new(),
             diagnostics: Vec::new(),
-            classes: super::functions::static_classes(program, &known),
+            classes,
         };
         sites.block(&program.statements, false, false);
         for (kind, body) in program.handlers() {
