@@ -561,6 +561,12 @@ impl AttemptSites {
                 self.block(&w.condition, owner, true);
                 self.block(&w.body, owner, false);
             }
+            StmtKind::CFor(f) => {
+                self.block(&f.init, owner, false);
+                self.block(&f.condition, owner, true);
+                self.block(&f.body, owner, false);
+                self.block(&f.update, owner, false);
+            }
             StmtKind::For(f) => self.block(&f.body, owner, false),
             StmtKind::Case(c) => self.case_statement(c, owner),
         }

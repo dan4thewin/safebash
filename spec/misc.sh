@@ -49,7 +49,7 @@ run_sash_emit_ir() {
 # 104.1 --emit-ir accepted, and stamps a version a consumer can refuse on
 if in_modes native; then
     run_sash_emit_ir 'echo hello'
-    [[ $rc = 0 && -z $err && $out == *":ir-version 4"* \
+    [[ $rc = 0 && -z $err && $out == *":ir-version 5"* \
        && $out == *":exit-block nil"* && $out == *":err-block nil"* ]]; chk errmig.48
 else
     skip_chk errmig.48
@@ -87,7 +87,7 @@ EXIT {
 echo bye
 }
 ERR { - echo failed; : cleanup }'
-    [[ $rc = 0 && -z $err && $out == *":ir-version 4"* \
+    [[ $rc = 0 && -z $err && $out == *":ir-version 5"* \
        && $out == *":exit-block [{:kind :command"* \
        && $out == *":err-block [{:kind :suppressed"* \
        && $out == *":best-effort true"* && $out == *":best-effort false"* \
@@ -128,13 +128,23 @@ else
     skip_chk ircell.3
 fi
 
-# 104.8 a C-style `for` header is desugared at parse time into a group holding
-#       the init assignment and a while, so its `i++` is an assignment too
+# C-for retains four source sections, including omission. Header mutation
+# still uses the shared arithmetic normalization instead of an incdec node.
 if in_modes native; then
     run_sash_emit_ir 'int i=0; for (( i=0; i<2; i++ )); do echo $i; done'
-    [[ $rc = 0 && -z $err && $out == *":kind :group"* && $out == *":kind :while"* && $out != *"incdec"* ]]; chk 104.8
+    full_ok=0
+    [[ $rc = 0 && -z $err && $out == *":kind :c-for"* \
+       && $out == *":init [{:kind :assignment"* \
+       && $out == *":condition [{:kind :arith-test"* \
+       && $out == *":update [{:kind :assignment"* \
+       && $out == *":body [{:kind :command"* \
+       && $out != *":kind :while"* && $out != *"incdec"* ]] && full_ok=1
+    run_sash_emit_ir 'for (( ;; )) { echo hi; break }'
+    [[ $full_ok = 1 && $rc = 0 && -z $err && $out == *":kind :c-for"* \
+       && $out == *":init []"* && $out == *":condition []"* \
+       && $out == *":update []"* && $out == *'"hi"'* ]]; chk cforir.17
 else
-    skip_chk 104.8
+    skip_chk cforir.17
 fi
 
 # 104.4 a literal containing a quote and a backslash is escaped for the data

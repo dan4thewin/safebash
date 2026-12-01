@@ -515,9 +515,13 @@ fn compound_background_error(span: Span) -> Diagnostic {
 /// is refused with its own reason.
 fn is_compound(kind: &StmtKind) -> bool {
     match kind {
-        StmtKind::If(_) | StmtKind::While(_) | StmtKind::For(_) | StmtKind::Case(_) => true,
+        StmtKind::If(_)
+        | StmtKind::While(_)
+        | StmtKind::CFor(_)
+        | StmtKind::For(_)
+        | StmtKind::Case(_) => true,
         StmtKind::Group(g) => match g.origin {
-            GroupOrigin::Braced | GroupOrigin::CStyleFor => true,
+            GroupOrigin::Braced => true,
             GroupOrigin::ArithComma => false,
         },
         _ => false,
@@ -651,6 +655,7 @@ fn condition_shape_fault(stmt: &Statement) -> Option<Diagnostic> {
         | StmtKind::Command(_)
         | StmtKind::If(_)
         | StmtKind::While(_)
+        | StmtKind::CFor(_)
         | StmtKind::For(_)
         | StmtKind::Function(_)
         | StmtKind::ArithTest(_) => None,
@@ -659,12 +664,11 @@ fn condition_shape_fault(stmt: &Statement) -> Option<Diagnostic> {
 
 /// [`condition_shape_fault`] for a group. Only a group the user braced is a
 /// `{ }`. The parser's own groups stand for a mutating `(( a, b ))`, the
-/// arithmetic command DD#31 lets a condition hold, and for a C-style `for`, a
-/// loop like any other nested compound.
+/// arithmetic command DD#31 lets a condition hold.
 fn group_condition_fault(g: &Group, span: Span) -> Option<Diagnostic> {
     match g.origin {
         GroupOrigin::Braced => Some(brace_group_cond_error(span)),
-        GroupOrigin::ArithComma | GroupOrigin::CStyleFor => None,
+        GroupOrigin::ArithComma => None,
     }
 }
 
@@ -1448,6 +1452,7 @@ fn dispatch_in(stmt: &Statement) -> Option<&Statement> {
         | StmtKind::Pipeline(_)
         | StmtKind::If(_)
         | StmtKind::While(_)
+        | StmtKind::CFor(_)
         | StmtKind::For(_)
         | StmtKind::Function(_)
         | StmtKind::List(_)
@@ -3952,6 +3957,7 @@ fn background_fault(stmt: &Statement) -> Option<Diagnostic> {
         StmtKind::ArithTest(_) | StmtKind::Function(_) => None,
         StmtKind::If(_)
         | StmtKind::While(_)
+        | StmtKind::CFor(_)
         | StmtKind::For(_)
         | StmtKind::Case(_)
         | StmtKind::Group(_) => Some(compound_background_error(stmt.span)),

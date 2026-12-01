@@ -2794,6 +2794,7 @@ fn stmt_predicate_positions(stmt: &Statement, env: &TypeEnv, found: &mut Vec<(Sp
         StmtKind::If(i) => if_predicate_positions(i, env, found),
         // Covers `until` too — it is a `While` with `until: true`.
         StmtKind::While(w) => condition_predicate(&w.condition, env, found),
+        StmtKind::CFor(f) => condition_predicate(&f.condition, env, found),
         // DD#74 addendum: the TAIL of a bare `&&`/`||` *statement* is not a
         // predicate — nothing branches on it, it is the statement's own
         // status. The left operand is, and by left-associativity so is every

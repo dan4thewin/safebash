@@ -2682,7 +2682,7 @@ pub struct VersionState {
     pub collections: std::collections::HashSet<String>,
     /// Variables declared readonly — error on reassignment.
     pub readonly_vars: std::collections::HashSet<String>,
-    /// Loop context stack: (header_block, exit_block) for break/continue.
+    /// Loop context stack: (continue_block, exit_block); C-for continues update first.
     pub loop_stack: Vec<(usize, usize)>,
     pub(crate) loop_jumps: HashMap<BlockId, Vec<LoopJump>>,
     /// Return target block for `return` in inlined functions.

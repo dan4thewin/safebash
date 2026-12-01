@@ -31,7 +31,7 @@ use std::fmt::Write;
 
 /// Bumped when the shape of the emitted data changes incompatibly, so a
 /// consumer can refuse a capture it does not understand.
-pub const IR_VERSION: u32 = 4;
+pub const IR_VERSION: u32 = 5;
 
 /// Render a whole program as the inert janet data literal.
 pub fn emit_ir(program: &Program) -> String {
@@ -252,6 +252,7 @@ fn stmt(s: &Statement, ind: usize, out: &mut String) {
         StmtKind::Pipeline(p) => st_pipeline(p, ln, i, out),
         StmtKind::If(f) => st_if(f, ln, i, out),
         StmtKind::While(w) => st_while(w, ln, i, out),
+        StmtKind::CFor(f) => st_c_for(f, ln, i, out),
         StmtKind::For(f) => st_for(f, ln, i, out),
         StmtKind::Case(c) => st_case(c, ln, i, out),
         StmtKind::Function(f) => st_function(f, ln, i, out),
@@ -366,6 +367,21 @@ fn st_for(f: &For, ln: usize, i: usize, out: &mut String) {
     nl(i, out);
     out.push_str(":body ");
     stmt_list(&f.body, i + 6, out);
+    out.push('}');
+}
+
+fn st_c_for(f: &CFor, ln: usize, i: usize, out: &mut String) {
+    let _ = write!(out, "{{:kind :c-for :line {}", ln);
+    for (name, body) in [
+        ("init", &f.init),
+        ("condition", &f.condition),
+        ("update", &f.update),
+        ("body", &f.body),
+    ] {
+        nl(i, out);
+        let _ = write!(out, ":{name} ");
+        stmt_list(body, i + name.len() + 2, out);
+    }
     out.push('}');
 }
 

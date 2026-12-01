@@ -1592,6 +1592,7 @@ fn collect_return_site<'a>(stmt: &'a Statement, sites: &mut ReturnSites<'a>) {
         StmtKind::While(w) => {
             collect_conditional_returns(&w.condition, &w.body, sites);
         }
+        StmtKind::CFor(f) => collect_c_for_returns(f, sites),
         StmtKind::List(l) if matches!(l.op, ListOp::And | ListOp::Or) => {
             collect_short_circuit_returns(l, sites);
         }
@@ -1606,6 +1607,15 @@ fn collect_return_site<'a>(stmt: &'a Statement, sites: &mut ReturnSites<'a>) {
         | StmtKind::Suppressed(_)
         | StmtKind::Negated(_)
         | StmtKind::ArithTest(_) => collect_return_sites_bodies(stmt, sites),
+    }
+}
+
+fn collect_c_for_returns<'a>(f: &'a CFor, sites: &mut ReturnSites<'a>) {
+    for body in [&f.init, &f.condition, &f.body, &f.update] {
+        collect_return_sites_inner(body, sites);
+        if crate::validate::body_always_returns(body) {
+            break;
+        }
     }
 }
 

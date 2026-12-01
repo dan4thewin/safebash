@@ -373,7 +373,7 @@ pub fn lower_arith_command(expr: ArithExpr, span: Span) -> Statement {
     }
 }
 
-/// Lower a C-style for loop: for (( init; cond; update )); do body; done
+/// Retain a C-style for loop and its separately parsed header clauses.
 ///
 /// Every slot **propagates** its parse error. It used to swallow all three
 /// with `if let Ok(...)`, which did not merely lose a diagnostic — it built a
@@ -390,64 +390,27 @@ pub fn lower_c_style_for(
     body: Vec<Statement>,
     span: Span,
 ) -> Result<Statement, Diagnostic> {
-    // Init
-    let mut init_stmts = Vec::new();
-    let init_trimmed = init.trim();
-    if !init_trimmed.is_empty() {
-        init_stmts.push(lower_arith_command(
-            parse_arith_slot(init_trimmed, span)?,
-            span,
-        ));
-    }
-
-    // Condition. An empty slot is the deliberate `for (( ;; ))` spelling and
-    // is the ONLY thing that may become `true` here.
-    //
-    // This goes through `lower_arith_command`, not straight to
-    // `lower_arith_test_structured`, so that a DD#31 comma condition decomposes
-    // into a `Group` exactly as it does for `if` / `while` / `until`. Bypassing
-    // it left the mutation embedded in a single `ArithTest`, where
-    // `check_arith_test_placement` rejected it (SB4020) — so
-    // `for (( ; k++, k<3; ))` was the one condition context of four that
-    // refused a form bash accepts, and that the other three compile.
-    let cond_trimmed = cond.trim();
-    let condition = if cond_trimmed.is_empty() {
-        vec![Statement::true_cmd(span)]
-    } else {
-        vec![lower_arith_command(
-            parse_arith_slot(cond_trimmed, span)?,
-            span,
-        )]
-    };
-
-    // Update
-    let mut loop_body = body;
-    let update_trimmed = update.trim();
-    if !update_trimmed.is_empty() {
-        loop_body.push(lower_arith_command(
-            parse_arith_slot(update_trimmed, span)?,
-            span,
-        ));
-    }
-
-    let while_stmt = Statement {
-        kind: StmtKind::While(While {
-            condition,
-            body: loop_body,
-            until: false,
-        }),
-        span,
-    };
-
-    let mut group_body = init_stmts;
-    group_body.push(while_stmt);
     Ok(Statement {
-        kind: StmtKind::Group(Group {
-            body: group_body,
-            origin: GroupOrigin::CStyleFor,
+        kind: StmtKind::CFor(CFor {
+            init: c_for_clause(init, span)?,
+            condition: c_for_clause(cond, span)?,
+            update: c_for_clause(update, span)?,
+            body,
         }),
         span,
     })
+}
+
+fn c_for_clause(text: &str, span: Span) -> Result<Vec<Statement>, Diagnostic> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(Vec::new());
+    }
+    // Keep DD31's mutation/comma lowering identical in every arithmetic slot.
+    Ok(vec![lower_arith_command(
+        parse_arith_slot(text, span)?,
+        span,
+    )])
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -77,9 +77,9 @@
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
     "control": {
-      "available": "Source branches and word loops survive; C-for currently becomes init plus a while/body/update structure. loop_jump_index owns counted transfers.",
-      "missing": "Keep a first-class C-for and lexical control destinations, including continue-to-update and capture/function barriers, through all shared passes.",
-      "evidence": ["sash/src/parse/parser.rs#parse_c_style_for", "sash/src/parse/arith.rs#lower_c_style_for", "sash/src/ir.rs#loop_jump_index"],
+      "available": "Source branches, word loops and first-class C-for survive. Shared conditional-loop lowering routes continue through the update; loop_jump_index owns counted transfers.",
+      "missing": "Retain lexical destination identities and their capture/function barriers in the shared checked-fact package; the source node and native/C continuation repair do not supply that package.",
+      "evidence": ["sash/src/parse/parser.rs#parse_c_style_for", "sash/src/parse/arith.rs#lower_c_style_for", "sash/src/ir.rs#loop_jump_index", "sash/src/transform/control_flow.rs#lower_loop"],
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
     "capture": {
@@ -212,7 +212,7 @@
       "id": "c-for-clauses",
       "rule": "Init, condition, update and body remain separately recognizable; each clause participates in binding, typing, taint and nested operand traversal.",
       "facts": ["location", "binding", "type", "control", "validation"],
-      "evidence": ["sash/src/parse/parser.rs#parse_c_style_for", "sash/src/parse/arith.rs#lower_c_style_for"],
+      "evidence": ["sash/src/parse/parser.rs#parse_c_style_for", "sash/src/parse/arith.rs#lower_c_style_for", "sash/src/ir.rs#CFor", "spec/control_flow.sh"],
       "owner": "notes-exp/tasks/ir-checked-source-facts.md",
       "acceptance": "Interior continue executes update once, break executes it zero times, and a call hidden in a header is classified."
     }
@@ -356,7 +356,7 @@
       "rule": "DD31/DD79: legal scalar/cell mutation is statement work; parser normalization does not license a value result from a write.",
       "facts": ["binding", "type", "operand", "control", "publication"],
       "cpp": "Checked arithmetic plus cell/set primitives exist.",
-      "gap": "Retain mutations in C-for clauses and normalize consistently for ordinary statements; do not serialize already-eliminated intermediates accidentally.",
+      "gap": "C-for clauses now retain the parser's ordinary normalized mutation nodes. JSON and generated execution must preserve them without serializing already-eliminated intermediates as admitted operations.",
       "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
       "evidence": ["sash/src/parse/arith.rs", "sash/src/ir.rs#ArithExpr", "sash-cpp/include/sash/runtime.hpp"],
       "acceptance": "C-for update and cell compound assignment execute once, and a fault leaves the old target value visible."
@@ -418,14 +418,14 @@
     },
     {
       "id": "c-for",
-      "covers": ["group-origin:CStyleFor"],
+      "covers": ["stmt:CFor"],
       "rule": "DD68: source C-for has distinct init, condition, update and body; continue targets update and break bypasses it.",
       "facts": ["control", "binding", "type", "location"],
       "cpp": "A real C++ for can preserve the source shape.",
-      "gap": "Current AST has already desugared this shape; add shared first-class source structure rather than heuristically reconstructing it in the exporter.",
+      "gap": "The shared AST and interim Janet schema 5 retain all four sections, including omission. Canonical JSON, linked facts and generated C++ still need implementation; do not reconstruct this node heuristically.",
       "first_slice": "required", "owner": "notes-exp/tasks/ir-checked-source-facts.md",
-      "evidence": ["sash/src/parse/parser.rs#parse_c_style_for", "sash/src/parse/arith.rs#lower_c_style_for"],
-      "acceptance": "A branch containing continue still updates exactly once; break does not update. This is a preservation gate, not a claim of a demonstrated current bug."
+      "evidence": ["sash/src/parse/parser.rs#parse_c_style_for", "sash/src/parse/arith.rs#lower_c_style_for", "sash/src/transform/control_flow.rs#lower_loop", "spec/control_flow.sh", "spec/misc.sh"],
+      "acceptance": "Native/C cforir regressions pin update on continuing paths, counted targets, skipped updates on exits, and header traversal; the frozen original compiler demonstrably skipped updates on continue."
     },
     {
       "id": "map-key-for",
@@ -455,7 +455,7 @@
       "rule": "DD68/DD86: transfers target lexical loops and cannot escape a function/capture body; counted forms use canonical checked target selection.",
       "facts": ["control", "binding"],
       "cpp": "Direct C++ break/continue cover the first-slice simple destinations; counted outer transfers need explicit lowering.",
-      "gap": "Retain destinations and C-for update semantics; refuse unsupported counted subforms rather than silently using the nearest loop.",
+      "gap": "Native/C now share correct C-for update destinations. Retain their lexical identities for JSON and generated execution; refuse unsupported counted subforms rather than silently using the nearest loop.",
       "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
       "evidence": ["sash/src/ir.rs#loop_jump_index", "sash/src/transform/control_flow.rs"],
       "acceptance": "An interior continue reaches its own C-for update, while a nested capture cannot jump to the enclosing function's loop."
@@ -477,7 +477,7 @@
       "rule": "Current AST still constructs source braced groups; accepted group retirement remains separately pending.",
       "facts": ["control", "result", "location", "validation"],
       "cpp": "No general source-group feature is required by the first slice.",
-      "gap": "Do not claim the pending source-group retirement is already implemented or confuse source groups with generated arithmetic/C-for carriers.",
+      "gap": "Do not claim the pending source-group retirement is already implemented or confuse source groups with generated arithmetic carriers or first-class C-for nodes.",
       "first_slice": "refuse", "owner": "notes-exp/tasks/cpp-language-completion.md",
       "evidence": ["sash/src/ir.rs#GroupOrigin", "sash/src/parse/parser.rs#parse_group", "notes/tasks/retire-command-groups.md"],
       "acceptance": "A refused braced group cannot sneak through a redirect/mark; a legal C-for is exported as its own source node, not mistaken for a group."

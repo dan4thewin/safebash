@@ -1,6 +1,6 @@
 ## Focus: current-main alignment and a real generated C++ slice
 
-**2026-12-01: terminal routing and collection publication prerequisites are delivered.**
+**2026-12-01: first-class C-style loops and correct continuation are delivered.**
 DG accepted [DD#16](decisions/DD16-current-main-and-structured-json-ir.md)
 and publication of the revised producer draft and dependency-ordered
 [roadmap](tasks/cpp-current-main-roadmap.md), then authorized the linked-worktree
@@ -10,7 +10,10 @@ combines native main `85299be9` and experiment `6b65b662` under the native
 repository's Git store. Both original checkouts and branches are retained.
 No JSON producer or Rust consumer is implemented. Runtime alignment has
 delivered terminal causes, fatal forks, and collection snapshot/publication
-primitives; the bounded owner remains open.
+primitives; the bounded owner remains open. Shared source retention now
+preserves C-style loop initialization, condition, update, and body. Native
+and C continuation reaches the update, including counted outer transfers;
+the original init-plus-while representation incorrectly skipped it.
 
 This checkout now builds its own current-main compiler and companion runtime;
 its index, locks, databases and outputs are independent. The baseline
@@ -71,9 +74,17 @@ fixture. GCC/Clang and supported GNU ASan pass 74 groups and fifteen goldens;
 focused collection UBSan and five independent wrong-implementation/selection
 controls pass. Source immutability and actual generated selection remain
 producer/consumer obligations, not runtime admission.
-No fresh Apple measurement is claimed. The preserved ordinary native gate passes
-13642 checks (13629 passing, 13 existing skips), with exactly six new IDs
-and no flips or retirements; its sources/products remain unchanged.
+[Journal 030](journal/030-c-for-source-retention.md) records the C-style
+source-retention prerequisite, its continuation/SSA merge repair, and the
+false taint refusal caused by an unreachable `continue`. The intermediate
+artifact is Janet schema 5, not JSON. Original-binary controls and five
+independent reversions pin behavior, both taint layers, and canonical
+traversal. The ordinary native gate passes 13678 checks (13665 passing,
+13 existing skips), with exactly 38 new IDs, two expected retirements and
+no flips. After a small behavior-preserving complexity refactor, the final
+gate repeats that total with no further additions, retirements or flips.
+Both original checkout heads, runtime and locks are preserved.
+No fresh Apple measurement is claimed.
 
 The source-pair target now selects its runtime with `--runtime-lib`.
 The original independent current-main runs found seven exact passes, three valid
@@ -84,9 +95,10 @@ inside EXIT terminating directly rather than invoking ERR. The other
 pair migrations retain their named owners. This is not a fresh full pair
 pass or generated-code acceptance. Main adoption remains separate.
 
-Shared source/fact retention is next. Remaining runtime alignment, the JSON
-producer and the independent consumer remain open; the runtime-only
-milestones do not constitute generated-code acceptance.
+The remaining shared checked facts are next: source/bound correspondence,
+types, signatures, effective results, operation roles and provenance.
+Remaining runtime alignment, the JSON producer and the independent consumer
+remain open; these prerequisites do not constitute generated-code acceptance.
 
 ## Historical runtime delivery
 

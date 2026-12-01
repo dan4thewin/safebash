@@ -149,6 +149,7 @@ impl Statement {
         match &self.kind {
             StmtKind::If(i) => Self::if_child_bodies(i),
             StmtKind::While(w) => vec![&w.condition, &w.body],
+            StmtKind::CFor(f) => vec![&f.init, &f.condition, &f.body, &f.update],
             StmtKind::For(f) => vec![&f.body],
             StmtKind::Case(c) => c.items.iter().map(|item| item.body.as_slice()).collect(),
             StmtKind::Function(f) => vec![&f.body],
@@ -256,6 +257,7 @@ impl Statement {
         match &mut self.kind {
             StmtKind::If(i) => Self::if_child_bodies_mut(i),
             StmtKind::While(w) => vec![&mut w.condition, &mut w.body],
+            StmtKind::CFor(f) => vec![&mut f.init, &mut f.condition, &mut f.body, &mut f.update],
             StmtKind::For(f) => vec![&mut f.body],
             StmtKind::Case(c) => c
                 .items
@@ -335,6 +337,7 @@ impl Statement {
             StmtKind::Pipeline(_)
             | StmtKind::If(_)
             | StmtKind::While(_)
+            | StmtKind::CFor(_)
             | StmtKind::Function(_)
             | StmtKind::List(_)
             | StmtKind::Group(_)
@@ -403,6 +406,7 @@ impl Statement {
             StmtKind::Pipeline(_)
             | StmtKind::If(_)
             | StmtKind::While(_)
+            | StmtKind::CFor(_)
             | StmtKind::Function(_)
             | StmtKind::List(_)
             | StmtKind::Group(_)
@@ -1150,6 +1154,9 @@ pub enum StmtKind {
     /// while condition; do body; done
     While(While),
 
+    /// for (( init; condition; update )) { body }
+    CFor(CFor),
+
     /// for var in words; do body; done
     For(For),
 
@@ -1710,6 +1717,16 @@ pub struct While {
 }
 
 impl While {
+    pub(crate) fn loop_parts(&self) -> LoopParts<'_> {
+        LoopParts {
+            init: &[],
+            condition: std::borrow::Cow::Borrowed(&self.condition),
+            update: &[],
+            body: &self.body,
+            until: self.until,
+        }
+    }
+
     /// The keyword the user wrote, for a diagnostic that names the loop.
     pub fn keyword(&self) -> &'static str {
         if self.until {
@@ -1718,6 +1735,41 @@ impl While {
             "while"
         }
     }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct CFor {
+    /// An empty clause records omission, not a synthesized command.
+    pub init: Vec<Statement>,
+    pub condition: Vec<Statement>,
+    pub update: Vec<Statement>,
+    pub body: Vec<Statement>,
+}
+
+impl CFor {
+    pub(crate) fn loop_parts(&self, span: Span) -> LoopParts<'_> {
+        let condition = if self.condition.is_empty() {
+            std::borrow::Cow::Owned(vec![Statement::true_cmd(span)])
+        } else {
+            std::borrow::Cow::Borrowed(self.condition.as_slice())
+        };
+        LoopParts {
+            init: &self.init,
+            condition,
+            update: &self.update,
+            body: &self.body,
+            until: false,
+        }
+    }
+}
+
+/// Shared executable view; the source tree keeps omitted C-for clauses empty.
+pub(crate) struct LoopParts<'a> {
+    pub init: &'a [Statement],
+    pub condition: std::borrow::Cow<'a, [Statement]>,
+    pub update: &'a [Statement],
+    pub body: &'a [Statement],
+    pub until: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1939,6 +1991,7 @@ fn collect_stmt_fds(stmt: &Statement, fds: &mut std::collections::BTreeSet<i64>)
         | StmtKind::Pipeline(_)
         | StmtKind::If(_)
         | StmtKind::While(_)
+        | StmtKind::CFor(_)
         | StmtKind::For(_)
         | StmtKind::Case(_)
         | StmtKind::Function(_)
@@ -2016,8 +2069,8 @@ pub enum ListOp {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Group {
     pub body: Vec<Statement>,
-    /// The spelling the group stands for. The parser builds two of the three
-    /// itself, so a check that judges what the user wrote must ask this
+    /// The spelling the group stands for. Arithmetic commas are parser-built,
+    /// so a check that judges what the user wrote must ask this
     /// rather than read every group as a `{ }`.
     pub origin: GroupOrigin,
 }
@@ -2031,9 +2084,6 @@ pub enum GroupOrigin {
     /// its own statement (DD#31). It is still the single arithmetic command
     /// the user wrote.
     ArithComma,
-    /// A C-style `for (( init; cond; step ))`, lowered to its init followed by
-    /// the loop. It is still the one loop the user wrote.
-    CStyleFor,
 }
 
 // ── Expression types ──────────────────────────────────────────
@@ -2792,6 +2842,49 @@ mod cmdsub_twin_tests {
             let (shared, unique) = body_addresses(stmt);
             assert_eq!(shared.len(), want, "{src}: cmdsub_bodies count");
             assert_eq!(shared, unique, "{src}: cmdsub_bodies_mut diverges");
+        }
+    }
+
+    #[test]
+    fn c_for_body_walks_share_sections_and_capture_order() {
+        let src = "for (( i=${v[$(a)]:-0}; ${v[$(b)]:-0}; i=${v[$(d)]:-0} )) {
+            echo $(c)
+        }";
+        let (mut program, _) = crate::parse::parse(src).unwrap();
+        let stmt = &mut program.statements[0];
+        let shared: Vec<_> = stmt
+            .structural_bodies()
+            .iter()
+            .map(|b| b.as_ptr())
+            .collect();
+        let unique: Vec<_> = stmt
+            .structural_bodies_mut()
+            .iter()
+            .map(|b| b.as_ptr())
+            .collect();
+        assert_eq!(shared.len(), 4);
+        assert_eq!(shared, unique);
+        let names: Vec<_> = stmt
+            .structural_bodies()
+            .into_iter()
+            .flatten()
+            .flat_map(Statement::cmdsub_bodies)
+            .flatten()
+            .map(|s| {
+                let StmtKind::Command(c) = &s.kind else {
+                    panic!("expected a captured command");
+                };
+                let ExprKind::Literal(name) = &c.name.kind else {
+                    panic!("expected a literal command name");
+                };
+                name.as_str()
+            })
+            .collect();
+        assert_eq!(names, ["a", "b", "c", "d"]);
+        for clause in stmt.structural_bodies_mut().into_iter().flatten() {
+            let (shared, unique) = body_addresses(clause);
+            assert_eq!(shared.len(), 1);
+            assert_eq!(shared, unique);
         }
     }
 

@@ -133,6 +133,7 @@ fn reserve_stmt_names(stmt: &Statement, names: &mut HashSet<String>) {
         StmtKind::Pipeline(_)
         | StmtKind::If(_)
         | StmtKind::While(_)
+        | StmtKind::CFor(_)
         | StmtKind::Case(_)
         | StmtKind::Function(_)
         | StmtKind::Redirected(_)

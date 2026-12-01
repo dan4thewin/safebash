@@ -477,17 +477,23 @@ pub(super) fn lower_if(
     merge_block
 }
 
-// ── While lowering ────────────────────────────────────────────
+// ── Conditional loop lowering ─────────────────────────────────
 
-pub(super) fn lower_while(
-    w: &While,
+pub(super) fn lower_loop(
+    w: LoopParts<'_>,
     ssa: &mut SsaProgram,
     state: &mut VersionState,
     block: BlockId,
 ) -> BlockId {
+    let block = lower_stmts(w.init, ssa, state, block);
     let header = ssa.new_checkpoint_block("while.header");
     let body_block = ssa.new_block("while.body");
     let exit_block = ssa.new_block("while.exit");
+    let latch = if w.update.is_empty() {
+        header
+    } else {
+        ssa.new_block("while.update")
+    };
 
     // Wire entry → header
     ssa.block_mut(block).terminator = Terminator::Goto(header);
@@ -496,7 +502,7 @@ pub(super) fn lower_while(
     let pre_state = state.snapshot();
 
     // === Two-pass loop lowering ===
-    // Pass 1: Lower body to discover which variables are modified.
+    // Pass 1: Discover writes in both the body and the update.
     //
     // Pass 1's *instructions* are discarded below, so any state it sets that
     // gates emission must be rolled back too — otherwise pass 2 takes a
@@ -504,11 +510,11 @@ pub(super) fn lower_while(
     // are the guard-then-emit pair: `autodeclare_bulk_target` skips the
     // empty-collection Assign once the name is registered, which would leave
     // a bulk-read target (`read ARR`) with no table to fill.
-    let _state_at_header = state.snapshot();
     let pre_collections = state.collections.clone();
     let pre_assoc_arrays = state.assoc_arrays.clone();
     let pre_jumps = state.loop_jumps.clone();
-    let body_exit_1 = lower_stmts(&w.body, ssa, state, body_block);
+    let body_exit_1 = lower_stmts(w.body, ssa, state, body_block);
+    let body_exit_1 = lower_stmts(w.update, ssa, state, body_exit_1);
     let body_state_1 = state.snapshot();
     state.loop_jumps = pre_jumps;
 
@@ -534,7 +540,7 @@ pub(super) fn lower_while(
     // The condition runs inside the loop as much as the body does: a `break`
     // or `continue` in it targets this loop (SB5081 judges it in-loop too), so
     // the context is pushed before the condition is lowered, not after.
-    state.loop_stack.push((header, exit_block));
+    state.loop_stack.push((latch, exit_block));
 
     // Lower condition in header using post-phi state
     state.in_condition += 1;
@@ -569,7 +575,13 @@ pub(super) fn lower_while(
     let condition_state = state.snapshot();
 
     // Re-lower body with phi-merged versions
-    let body_exit = lower_stmts(&w.body, ssa, state, body_block);
+    let mut body_exit = lower_stmts(w.body, ssa, state, body_block);
+    if !w.update.is_empty() {
+        ssa.block_mut(body_exit).terminator = Terminator::Goto(latch);
+        let body_state = state.snapshot();
+        merge_loop_jumps(state, ssa, latch, body_exit, &body_state);
+        body_exit = lower_stmts(w.update, ssa, state, latch);
+    }
     ssa.block_mut(body_exit).terminator = Terminator::Goto(header);
 
     // Pop loop context

@@ -140,6 +140,7 @@ impl Resolver {
             StmtKind::Pipeline(_)
             | StmtKind::If(_)
             | StmtKind::While(_)
+            | StmtKind::CFor(_)
             | StmtKind::List(_)
             | StmtKind::Group(_)
             | StmtKind::Suppressed(_)

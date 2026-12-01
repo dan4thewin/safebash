@@ -522,14 +522,14 @@ pub(super) fn push_attest_retag(
 }
 
 /// The loop-stack entry a `break`/`continue` count selects, or `None` during
-/// pass 1 of `lower_while`.
+/// pass 1 of `lower_loop`.
 ///
 /// `break` and `continue` are twins here — same count, same clamp, same stack —
 /// so they share this rather than keeping two copies of it. The copies had
 /// already drifted: `continue N` was uncovered by any spec while `break 2` was
 /// specified, which is how the count faults SB5097 now rejects survived in both.
 ///
-/// **An empty stack is not an error.** `lower_while` lowers the body twice —
+/// **An empty stack is not an error.** `lower_loop` lowers the body twice —
 /// pass 1 only to discover which variables the body modifies, its instructions
 /// then discarded — and pushes the loop context after pass 1, just before the
 /// condition (which belongs to the loop as much as the body does). So a

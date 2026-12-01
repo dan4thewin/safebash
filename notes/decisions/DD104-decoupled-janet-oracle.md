@@ -9,8 +9,9 @@ supersedes: DD15
    interpretation; tags name IR nodes.
 3. Consumers must refuse unsupported schema versions. The capture retains a
    compound cell assignment's arithmetic operator, single index and unexpanded
-   right-hand side. Provisional DD136 schema 4 also records each command's
-   explicit `:best-effort` boolean, rather than erasing the attempt prefix.
+   right-hand side. DD136 adds each command's explicit `:best-effort` boolean.
+   Integration schema 5 retains C-style loop sections and omissions,
+   rather than disguising them as a group and while loop.
 4. Optional EXIT and ERR bodies have separate fields; absent differs from empty.
 
 ---
@@ -132,10 +133,22 @@ for ordinary commands, including bare colon. The command still names the
 actual function and retains its ordinary arguments and redirects. A consumer
 must not interpret a resultless attempt as a normal call or ignored data.
 
-Schema 4 retains the earlier compound-update and handler fields. Both
+The C++ integration's source-retention prerequisite advances the capture to
+**`:ir-version 5`** (2026-12-01). A C-style loop is
+`{:kind :c-for :line N :init [...] :condition [...] :update [...] :body [...]}`.
+An omitted header clause is an empty list, including the condition: the
+synthetic true used for execution is not source text. Clause arithmetic
+still uses the existing parsed and normalized nodes. DD68 defines the
+shared continuation semantics.
+
+Schema 5 retains the compound-update, handler and attempt fields. Both
 `--emit-ir` and the embedded/extracted IR use the same schema. The data
 remains inert; consumers must refuse versions they cannot interpret rather
-than silently dropping a handler, attempt marker or compound update.
+than silently dropping a handler, attempt marker, compound update or loop
+section. [Experiment DD16](../../notes-exp/decisions/DD16-current-main-and-structured-json-ir.md)
+separately authorizes replacing Janet with readable JSON and linked checked
+facts. That producer is not delivered by this interim shape change; its
+incompatible format must take a subsequent version.
 
 ## Where the old code went
 

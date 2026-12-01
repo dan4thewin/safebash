@@ -65,6 +65,10 @@ safebash source (.sb)
 The hand-written parser uses a logos lexer and recursive descent. It
 produces the AST directly: there is no compiler CST or Bash-coercion pass.
 The code calls this AST its **IR**; it is distinct from the later SSA.
+On the C++ integration branch, C-style loops retain initialization,
+condition, update and body as separate sections. Shared loop lowering gives
+body fall-through and targeted `continue` edges one update destination;
+omitted source clauses remain omitted in artifacts.
 Structural refusals precede command resolution so an unsupported form
 gets its own diagnostic rather than an error about its leftover tokens.
 

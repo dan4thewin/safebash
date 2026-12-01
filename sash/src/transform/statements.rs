@@ -3,7 +3,7 @@
 //! `lower_one` is the main dispatch — each StmtKind variant is handled.
 //! SECURITY: This is where commands become SsaInst::Command with resolved names.
 
-use super::control_flow::{flatten_elif, lower_case, lower_for, lower_if, lower_while};
+use super::control_flow::{flatten_elif, lower_case, lower_for, lower_if, lower_loop};
 use super::expressions::{arg_to_value, expr_to_value, literal_name_of};
 use super::functions::{classify, exit_summary, lift_int_func_calls, Absent};
 use crate::ir::*;
@@ -188,7 +188,8 @@ fn lower_stmt_kind(
             let flattened = flatten_elif(i);
             lower_if(&flattened, ssa, state, block)
         }
-        StmtKind::While(w) => lower_while_stmt(w, ssa, state, block),
+        StmtKind::While(w) => lower_loop(w.loop_parts(), ssa, state, block),
+        StmtKind::CFor(f) => lower_loop(f.loop_parts(stmt.span), ssa, state, block),
         StmtKind::For(f) => lower_for(f, ssa, state, block),
         StmtKind::Pipeline(p) => super::stmt_handlers::handle_pipeline(p, stmt, ssa, state, block),
         StmtKind::List(l) => lower_list_stmt(l, stmt, ssa, state, block),
@@ -277,18 +278,6 @@ fn try_producer_tail_call(
     let after = super::functions::emit_tail_call(header, &aname, new_args, ssa, state, block);
     state.stmt_span = enclosing;
     Some(after)
-}
-
-/// `while`/`until`. Both forms lower through `lower_while`, which applies the
-/// `until` negation itself — it is the only place that knows which block the
-/// condition actually finishes in (see the comment there).
-fn lower_while_stmt(
-    w: &While,
-    ssa: &mut SsaProgram,
-    state: &mut VersionState,
-    block: BlockId,
-) -> BlockId {
-    lower_while(w, ssa, state, block)
 }
 
 /// Function definition. Registers the body for inline expansion at call sites,

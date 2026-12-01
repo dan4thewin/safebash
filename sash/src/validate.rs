@@ -192,6 +192,7 @@ fn stmt_written_names(stmt: &Statement, f: &mut impl FnMut(&str)) {
         | StmtKind::Pipeline(_)
         | StmtKind::If(_)
         | StmtKind::While(_)
+        | StmtKind::CFor(_)
         | StmtKind::Case(_)
         | StmtKind::Function(_)
         | StmtKind::Redirected(_)
@@ -504,7 +505,7 @@ fn flag_nested_fns(stmts: &[Statement], diags: &mut Vec<Diagnostic>) {
 /// `for` because the static form unrolls into genuinely repeated bindings,
 /// `while` because the body is re-entered.
 ///
-/// The rule also keeps lowering sound: `lower_while` lowers a body twice (the
+/// The rule also keeps lowering sound: `lower_loop` lowers a body twice (the
 /// first pass is discarded) and the static `for` unrolls one, so a `const` in
 /// either would be defined twice, which `VersionState::define` asserts never
 /// happens.
@@ -529,6 +530,7 @@ fn scan_for_loops(stmts: &[Statement], diags: &mut Vec<Diagnostic>) {
 fn loop_body(stmt: &Statement) -> Option<&[Statement]> {
     match &stmt.kind {
         StmtKind::While(w) => Some(&w.body),
+        StmtKind::CFor(f) => Some(&f.body),
         StmtKind::For(f) => Some(&f.body),
         _ => None,
     }
@@ -1336,7 +1338,8 @@ fn validate_stmt_ctx(stmt: &Statement, diags: &mut Vec<Diagnostic>, in_condition
         StmtKind::Declaration(d) => validate_declaration_stmt(d, stmt.span, in_condition, diags),
         StmtKind::Assignment(a) => validate_assignment_stmt(a, stmt.span, in_condition, diags),
         StmtKind::If(i) => validate_if(i, diags),
-        StmtKind::While(w) => validate_while(w, diags),
+        StmtKind::While(w) => validate_loop(w.loop_parts(), diags),
+        StmtKind::CFor(f) => validate_loop(f.loop_parts(stmt.span), diags),
         StmtKind::For(f) => validate_for(f, diags),
         StmtKind::Group(g) => validate_group(g, in_condition, diags),
         StmtKind::ArithTest(expr) => {
@@ -1701,13 +1704,17 @@ fn validate_if(i: &If, diags: &mut Vec<Diagnostic>) {
     }
 }
 
-fn validate_while(w: &While, diags: &mut Vec<Diagnostic>) {
-    check_loop_read_condition(w, diags);
-    for s in &w.condition {
-        validate_stmt_ctx(s, diags, true);
-    }
-    for s in &w.body {
-        validate_stmt_ctx(s, diags, false);
+fn validate_loop(w: LoopParts<'_>, diags: &mut Vec<Diagnostic>) {
+    check_loop_read_condition(&w.condition, w.until, diags);
+    for (body, in_condition) in [
+        (w.init, false),
+        (w.condition.as_ref(), true),
+        (w.body, false),
+        (w.update, false),
+    ] {
+        for s in body {
+            validate_stmt_ctx(s, diags, in_condition);
+        }
     }
 }
 
@@ -1718,9 +1725,9 @@ fn validate_while(w: &While, diags: &mut Vec<Diagnostic>) {
 /// array rather than iterating. The two-argument form (`read $s ARR`) splits
 /// a value already in hand, which cannot change between iterations either.
 /// `readline v` is the iteration form, and the message names it.
-fn check_loop_read_condition(w: &While, diags: &mut Vec<Diagnostic>) {
-    let keyword = w.keyword();
-    for stmt in &w.condition {
+fn check_loop_read_condition(condition: &[Statement], until: bool, diags: &mut Vec<Diagnostic>) {
+    let keyword = if until { "until" } else { "while" };
+    for stmt in condition {
         let Some(span) = first_read_span(stmt) else {
             continue;
         };
@@ -2720,6 +2727,7 @@ fn stmt_can_write_capture<'a>(
         // abandoned on their account.
         StmtKind::If(_)
         | StmtKind::While(_)
+        | StmtKind::CFor(_)
         | StmtKind::For(_)
         | StmtKind::Case(_)
         | StmtKind::Group(_)
@@ -3678,21 +3686,26 @@ fn check_dq_stmt(stmt: &Statement, state: &mut FlowState, diags: &mut Vec<Diagno
     match &stmt.kind {
         StmtKind::List(l) => check_dq_list(l, state, diags),
         StmtKind::Group(g) => {
-            for s in &g.body {
-                check_dq_stmt(s, state, diags);
-            }
+            check_dq_group(g, state, diags);
             // A group is braces, not a catching construct: its last statement
             // owns the latch on the way out, so do not overwrite it below.
             return;
         }
         StmtKind::Function(f) => check_dq_function(f, diags),
         StmtKind::If(i) => check_dq_if(i, state, diags),
-        StmtKind::While(w) => check_dq_while(w, state, diags),
+        StmtKind::While(w) => check_dq_loop(w.loop_parts(), state, diags),
+        StmtKind::CFor(f) => check_dq_loop(f.loop_parts(stmt.span), state, diags),
         StmtKind::For(f) => check_dq_for(f, state, diags),
         StmtKind::Case(c) => check_dq_case(c, state, diags),
         _ => check_dq_leaf(stmt, state, diags),
     }
     state.latch = latch_after(stmt);
+}
+
+fn check_dq_group(g: &crate::ir::Group, state: &mut FlowState, diags: &mut Vec<Diagnostic>) {
+    for stmt in &g.body {
+        check_dq_stmt(stmt, state, diags);
+    }
 }
 
 /// What a statement leaves the latch in — **the single authority**, applied
@@ -3772,15 +3785,14 @@ fn check_dq_if(i: &crate::ir::If, state: &mut FlowState, diags: &mut Vec<Diagnos
     state.end_construct();
 }
 
-/// `while … do … done`: condition uses inherited state, body
-/// re-reads it fresh for each iteration. After the loop, state
-/// is undefined.
-fn check_dq_while(w: &crate::ir::While, state: &mut FlowState, diags: &mut Vec<Diagnostic>) {
-    for s in &w.condition {
+/// The condition uses inherited state; the body and update start from it.
+/// After the loop, status and process latches are out of scope.
+fn check_dq_loop(w: LoopParts<'_>, state: &mut FlowState, diags: &mut Vec<Diagnostic>) {
+    for s in w.init.iter().chain(w.condition.iter()) {
         check_dq_stmt(s, state, diags);
     }
     let mut bs = *state;
-    for s in &w.body {
+    for s in w.body.iter().chain(w.update) {
         check_dq_stmt(s, &mut bs, diags);
     }
     state.end_construct();
@@ -4277,13 +4289,9 @@ fn collect_predicate_uses_stmt(
     out: &mut HashSet<String>,
 ) {
     match &stmt.kind {
-        StmtKind::If(i) => {
-            mark_condition_predicate(&i.condition, funcs, out);
-            for elif in &i.elif_clauses {
-                mark_condition_predicate(&elif.condition, funcs, out);
-            }
-        }
+        StmtKind::If(i) => mark_if_predicates(i, funcs, out),
         StmtKind::While(w) => mark_condition_predicate(&w.condition, funcs, out),
+        StmtKind::CFor(f) => mark_condition_predicate(&f.condition, funcs, out),
         StmtKind::List(l) if matches!(l.op, ListOp::And | ListOp::Or) => {
             // Only the LEFT operand is a predicate: its status decides whether
             // the right side runs. The final clause's status is simply the
@@ -4307,6 +4315,13 @@ fn collect_predicate_uses_stmt(
     }
     for body in stmt.child_bodies() {
         collect_predicate_uses(body, funcs, out);
+    }
+}
+
+fn mark_if_predicates(i: &crate::ir::If, funcs: &HashSet<String>, out: &mut HashSet<String>) {
+    mark_condition_predicate(&i.condition, funcs, out);
+    for elif in &i.elif_clauses {
+        mark_condition_predicate(&elif.condition, funcs, out);
     }
 }
 
@@ -4363,6 +4378,9 @@ fn stmt_always_ends(stmt: &Statement, call_ends: &impl Fn(&Command) -> bool) -> 
         }
         StmtKind::If(i) => if_always_returns(i, call_ends),
         StmtKind::While(w) => body_always_ends(&w.condition, call_ends),
+        StmtKind::CFor(f) => {
+            body_always_ends(&f.init, call_ends) || body_always_ends(&f.condition, call_ends)
+        }
         StmtKind::Group(g) => body_always_ends(&g.body, call_ends),
         StmtKind::Redirected(r) => stmt_always_ends(&r.body, call_ends),
         StmtKind::Suppressed(inner) | StmtKind::Negated(inner) => {
@@ -6794,11 +6812,12 @@ fn taint_stmt_inner(
         StmtKind::Redirected(r) => taint_redirected(r, tainted, just, sx, diags),
         StmtKind::Case(c) => taint_case_arms(c, tainted, sx, diags),
         StmtKind::For(f) => taint_for(f, stmt.span, tainted, sx, diags),
-        // DD#121: the three shapes with alternative paths. Each clones the set
+        // DD#121: alternative paths clone the set
         // per path and unions at the merge, so a removal on one path cannot be
         // seen by a sibling path or by anything after the construct.
         StmtKind::If(i) => taint_if(i, stmt.span, tainted, just, sx, diags),
-        StmtKind::While(w) => taint_while(w, tainted, sx, diags),
+        StmtKind::While(w) => taint_loop(w.loop_parts(), tainted, just, sx, diags),
+        StmtKind::CFor(f) => taint_loop(f.loop_parts(stmt.span), tainted, just, sx, diags),
         StmtKind::List(l) => taint_list(l, stmt.span, tainted, just, sx, diags),
         // `(( … ))` as a statement or an `if`/`while` condition. It has no
         // child bodies, so the `_` arm below walked nothing and every read
@@ -7255,39 +7274,80 @@ fn unresolved_msg(n: &str) -> String {
 }
 
 /// The body may run zero times, but the condition still runs on that path.
-fn taint_while(w: &While, tainted: &mut Tainted, sx: &SlotCx, diags: &mut Vec<Diagnostic>) {
+fn taint_loop(
+    w: LoopParts<'_>,
+    tainted: &mut Tainted,
+    just: &JustTainted,
+    sx: &SlotCx,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let prefix = SlotCx {
+        handled: false,
+        condition_abort: None,
+        ..*sx
+    };
+    taint_block(w.init, tainted, just, &prefix, diags);
+    let continues = taint_falls_through(w.init, sx);
+    let sx = SlotCx {
+        flow_live: sx.flow_live && continues,
+        terminal_live: sx.terminal_live && continues,
+        ..*sx
+    };
     // `while readline v { attest v … }`: the condition is the statement
     // immediately above the body, so what it taints is adjacent to the body's
     // first statement.
-    let lead = block_taints(&w.condition, sx);
-    let head = loop_entry_fixpoint(tainted, sx, |head, cx, diags| {
-        while_pass(w, head, &lead, cx, diags).0
+    let lead = block_taints(&w.condition, &sx);
+    let head = loop_entry_fixpoint(tainted, &sx, |head, cx, diags| {
+        while_pass(&w, head, &lead, cx, diags).0
     });
-    *tainted = while_pass(w, &head, &lead, sx, diags).1;
+    *tainted = while_pass(&w, &head, &lead, &sx, diags).1;
 }
 
 fn while_pass(
-    w: &While,
+    w: &LoopParts<'_>,
     head: &Tainted,
     lead: &JustTainted,
     sx: &SlotCx,
     diags: &mut Vec<Diagnostic>,
 ) -> (Tainted, Tainted) {
+    let body_cx = SlotCx {
+        handled: sx.handled && w.update.is_empty(),
+        condition_abort: sx.condition_abort.filter(|_| w.update.is_empty()),
+        ..*sx
+    };
     let ((failed, body), exits) = sx.body.in_loop(|| {
-        let (yes, no) = taint_condition_block(&w.condition, head, &JustTainted::new(), sx, diags);
-        let (mut body, failed) = if w.until { (no, yes) } else { (yes, no) };
+        let (mut body, mut failed) =
+            taint_condition_block(&w.condition, head, &JustTainted::new(), sx, diags);
+        if w.until {
+            std::mem::swap(&mut body, &mut failed);
+        }
         let mut body_lead = lead.clone();
         body_lead.retain_fresh(&body);
-        taint_block(&w.body, &mut body, &body_lead, sx, diags);
+        taint_block(w.body, &mut body, &body_lead, &body_cx, diags);
         (failed, body)
     });
-    let mut next = exits.continues;
-    if taint_falls_through(&w.body, sx) {
-        next.extend(body);
-    }
+    let next = match loop_back_edge(w.body, body, exits.continues, sx) {
+        Some(mut next) => {
+            taint_block(w.update, &mut next, &JustTainted::new(), sx, diags);
+            next
+        }
+        None => Tainted::default(),
+    };
     let mut exit = exits.breaks;
     exit.extend(failed);
     (next, exit)
+}
+
+fn loop_back_edge(
+    body: &[Statement],
+    body_state: Tainted,
+    mut continues: Option<Tainted>,
+    sx: &SlotCx,
+) -> Option<Tainted> {
+    if taint_falls_through(body, sx) {
+        continues.get_or_insert_default().extend(body_state);
+    }
+    continues
 }
 
 /// The union of what every statement in a block taints — the `just` set a
@@ -7405,10 +7465,7 @@ fn for_pass(
     let (_, exits) = sx
         .body
         .in_loop(|| taint_block(&f.body, &mut body, &lead, sx, diags));
-    let mut next = exits.continues;
-    if taint_falls_through(&f.body, sx) {
-        next.extend(body);
-    }
+    let next = loop_back_edge(&f.body, body, exits.continues, sx).unwrap_or_default();
     let mut exit = exits.breaks;
     exit.extend(words);
     (next, exit)
@@ -9141,6 +9198,7 @@ fn collect_stmt_scope_names(stmt: &Statement, set: &mut HashSet<String>) {
         StmtKind::Pipeline(_)
         | StmtKind::If(_)
         | StmtKind::While(_)
+        | StmtKind::CFor(_)
         | StmtKind::Case(_)
         | StmtKind::List(_)
         | StmtKind::Group(_)
@@ -10862,7 +10920,7 @@ impl TerminalLog {
 #[derive(Clone, Default)]
 struct LoopExits {
     breaks: Tainted,
-    continues: Tainted,
+    continues: Option<Tainted>,
 }
 
 impl BodyCx {
@@ -11270,7 +11328,7 @@ fn record_exit(tainted: &Tainted, self_tail: bool, cx: &SlotCx) {
 
 fn record_loop_exit(c: &Command, name: &str, span: Span, tainted: &Tainted, cx: &SlotCx) {
     // SB5097 is emitted later in the same validation batch.
-    if loop_count_diag(name, c, span).is_some() {
+    if !cx.flow_live || loop_count_diag(name, c, span).is_some() {
         return;
     }
     let mut loops = cx.body.loops.borrow_mut();
@@ -11281,7 +11339,7 @@ fn record_loop_exit(c: &Command, name: &str, span: Span, tainted: &Tainted, cx: 
     let target = if name == "break" {
         &mut loops[i].breaks
     } else {
-        &mut loops[i].continues
+        loops[i].continues.get_or_insert_default()
     };
     target.extend(tainted.clone());
 }
@@ -13530,13 +13588,25 @@ fn check_loop_control_stmt(stmt: &Statement, in_loop: bool, diags: &mut Vec<Diag
             descend_loop_control(stmt, in_loop, diags);
         }
         // A loop body is a loop context; a function body resets it.
-        StmtKind::For(_) | StmtKind::While(_) => descend_loop_control(stmt, true, diags),
+        StmtKind::For(_) | StmtKind::While(_) => {
+            descend_loop_control(stmt, true, diags);
+        }
+        StmtKind::CFor(f) => check_c_for_loop_control(f, in_loop, diags),
         StmtKind::Function(f) => {
             for s in &f.body {
                 check_loop_control_stmt(s, false, diags);
             }
         }
         _ => descend_loop_control(stmt, in_loop, diags),
+    }
+}
+
+fn check_c_for_loop_control(f: &CFor, in_loop: bool, diags: &mut Vec<Diagnostic>) {
+    for s in &f.init {
+        check_loop_control_stmt(s, in_loop, diags);
+    }
+    for s in f.condition.iter().chain(&f.body).chain(&f.update) {
+        check_loop_control_stmt(s, true, diags);
     }
 }
 

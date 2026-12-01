@@ -19,16 +19,17 @@ requires both comprehensibility and a robust machine interface.
 
 ## Structured source and correspondence
 
-- [ ] Retain a first-class C-style loop instead of the parser's
+- [x] Retain a first-class C-style loop instead of the parser's
   initialization-group/while-with-appended-update representation. Preserve
   omitted clauses, parsed mutation sequences, conditions, and body.
-- [ ] Extend the canonical body/expression/arithmetic walkers exhaustively.
+- [x] Extend the canonical body/expression/arithmetic walkers exhaustively.
   Include loop headers, nested captures, redirects, defaults, and indices;
   no private partial walker or new wildcard escape.
-- [ ] Lower through the shared loop machinery. Continue reaches the correct
+- [x] Lower through the shared loop machinery. Continue reaches the correct
   update; break/return/termination do not. Pin nested and counted transfers,
-  omitted headers, condition preludes, and cleanup ownership. Do not claim
-  the old representation already has a demonstrated continue bug.
+  omitted headers, condition preludes, and cleanup ownership. The original
+  compiler demonstrably skipped the appended update on `continue`; the
+  shared update destination repairs it in native and C.
 - [ ] Keep source scope/lifetime unchanged: loops create no new scope.
   Give functions, anonymous bodies, bindings, and source nodes deterministic
   capture-local identities before lexical rewriting obscures correspondence.
@@ -38,6 +39,16 @@ requires both comprehensibility and a robust machine interface.
 - [ ] Preserve statement and expression locations and available byte spans.
   Re-lexed/synthetic origins explicitly say exact, enclosing, or generated;
   do not invent columns or source ranges that were discarded upstream.
+
+**C-style prerequisite delivered, 2026-12-01:**
+[journal 030](../journal/030-c-for-source-retention.md) records the source
+node, shared executable loop view, continuation/state merging, and the
+unreachable-continue taint repair. Nineteen `cforir` identities cover source
+behavior, both taint layers, and artifact structure; the mutable/immutable
+walker invariant has a direct API test. Original-binary and five independent
+reversion controls pass, followed by the predicted 13678-check native/C gate.
+The intermediate artifact is still Janet, now schema 5. Deterministic
+correspondence and the shared checked-fact package below remain open.
 
 ## Shared results, not a new inference layer
 
