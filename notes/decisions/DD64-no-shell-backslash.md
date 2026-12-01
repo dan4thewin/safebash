@@ -1,24 +1,26 @@
 title: DD#64 — No shell-level backslash escaping; quoting + concatenation instead
 status: accepted
 
-1. Shell backslash processing is limited to `$'…'` escapes and line
-   continuation. Otherwise backslash is literal in words and quotes;
-   use quoting and concatenation for shell metacharacters.
-2. A continuation joins across newline; a final unquoted backslash at
-   end-of-input is discarded too. Single-quoted strings remain literal.
-3. `$'…'` expands inside double quotes, with DD115's ASCII-byte and Unicode
-   escape set. Nested captures use the same quote, escape and comment rules.
+1. Shell backslash processing is limited to cstring escapes (`$'…'` and
+   fixed-width `$\X`) and line continuation. Otherwise backslash is literal
+   in words and quotes; use quoting and concatenation for shell metacharacters.
+2. Outside cstrings, a continuation joins across newline; a final unquoted
+   backslash at end-of-input is discarded too. Single quotes remain literal.
+3. Both cstring forms expand inside double quotes. DD115 supplies their
+   shared named escapes; numeric ASCII-byte and Unicode escapes require
+   `$'…'`. Nested captures use the same quote, escape and comment rules.
 4. A dollar that starts no recognized expansion remains literal in ordinary
    words and double quotes. Malformed recognized expansions remain errors;
    arithmetic and regex-sugar fields retain their own dollar rules.
 
 ---
 
-The shell interprets backslash in **exactly two** places — `$'…'`
-(C-escapes) and `\` at end-of-line (line continuation). Everywhere else —
+The shell interprets backslash only in a **cstring form** (`$'…'` or
+fixed-width `$\X`) and at end-of-line (line continuation). Everywhere else —
 unquoted, `'…'`, `"…"` — `\` is a verbatim literal byte. Escaping shell
 metacharacters is done by **quoting and string concatenation**, not
-backslashes. From the 2026-06-17/18 discussion.
+backslashes. From the 2026-06-17/18 discussion, extended by DG's
+2026-12-01 cstring shorthand decision below.
 
 ## Ratified (DG, 2026-06-21)
 
@@ -62,7 +64,8 @@ did not, so the rule above — "`\` at EOL — line continuation. Kept
 
 Fixed by adding the arm to `scan_word_chars`. The *non*-EOL divergence is
 unchanged and still deliberate: `a\b` is `a\b` in sash and `ab` in bash,
-because unquoted `\` is a verbatim byte everywhere except end-of-line.
+because, outside a cstring form, unquoted `\` is a verbatim byte everywhere
+except end-of-line.
 
 ### Second amendment (same day) — end-of-input is end-of-line too
 
@@ -102,22 +105,25 @@ Backslash is currently handled in ~7 inconsistent, context-dependent ways
 verbatim, ANSI-C, word-char, `find_unescaped_slash`), producing warts:
 the `"\\"`→`\` collapse and the awful `"\\\\"` for one backslash; `a\ b`
 not equal to `'a b'`; `\/` broken in `:s/`; a standalone `\` silently
-dropped on `=~`. Collapsing to "verbatim except `$'…'` and EOL" removes
+dropped on `=~`. Collapsing to "verbatim except cstrings and EOL" removes
 the warts and the brittle code.
 
 ## The rule
 
-- **`$'…'`** — C-escapes (`\n`, `\t`, `\xNN`, …). Kept; the one place the
-  *shell* reads backslash escapes. **The exact set is DD#115's** — this DD
+- **`$'…'` and `$\X`** — cstrings are the one facility in which the
+  *shell* reads backslash escapes. The short form takes one named escape;
+  numeric escapes such as `\xNN` need the quoted form.
+  **The exact set is DD#115's** — this DD
   decides only *where* escapes are read, not which ones.
 - **`\` at EOL** — line continuation. Kept (structural).
-- **unquoted / `'…'` / `"…"`** — `\` is a verbatim literal byte. No `\"`,
-  no `\$`, no `\\`-collapse, no `\ `, no word-char escaping. `'…'` and
+- **unquoted / `'…'` / `"…"`** — outside cstring expansions, `\` is a
+  verbatim literal byte. No `\"`, no `\$`, no `\\`-collapse, no `\ `,
+  no word-char escaping. `'…'` and
   `"…"` differ *only* by `$`-interpolation.
 
 Two backslash *interpreters* remain, both downstream and contextual:
-`$'…'` (shell C-escapes) and the regex engine (`\.`, `\\`). The shell
-proper interprets none.
+cstrings (shell C-escapes) and the regex engine (`\.`, `\\`). Outside
+cstrings and continuations, the shell does not interpret backslashes.
 
 ## Non-expanding dollars (DG, 2026-11-10)
 
@@ -133,7 +139,7 @@ still follow double-quoted-body interpolation.~~ Defaults remain literal-only
 under DD65's 2026-09-30 follow-on; the word-level dollar rule does not change it.
 
 The fallback does not turn malformed recognized forms into text: existing
-`${…}`, `$(…)` and `$'…'` diagnostics remain. In particular, native `${-}`
+`${…}`, `$(…)`, `$'…'` and `$\X` diagnostics remain. In particular, native `${-}`
 keeps its existing rejection; it does not become an alternative spelling
 of literal `$-`. DD#72's stray-dollar rejection is arithmetic-specific,
 and DD#63's `s///` fields retain their separate regex-anchor rule.
@@ -156,7 +162,8 @@ deliberate, capability-adding divergence).
 put a control byte (newline/tab) into an interpolated string — only
 concatenation (`"a"$'\n'"b"`) or a variable. This restores it via the one
 sanctioned escape syntax, reinforcing (not weakening) DD#64: *escapes live
-only in `$'…'`, now usable everywhere including inside `"…"`.*
+only in cstring syntax, usable inside `"…"`.* The 2026-12-01 shorthand
+below shares this same facility.
 
 **Universal escape hatch.** Because `$'…'` is escape-aware and can encode
 every structural char (`$'\x22'`→`"`, `$'\x24'`→`$`, `$'\''`→`'`,
@@ -187,6 +194,28 @@ in `${var:-default}`, and in the `sub`/`gsub` replacement. There is no
 split — they are the same interpolating context (see DD#65/DD#63).~~
 DD65's literal-default follow-on retires the default half.
 
+## Amendment (DG, 2026-12-01): fixed-width cstring shorthand
+
+DD115 adds `\@` for NUL and `$\X` for exactly one named escape:
+`$\@`, `$\n`, `$\t`, `$\\`, `$\'`, `$\"` and the other designators in
+its named table. It is an ordinary constant string, not general shell
+backslash escaping. Both cstring forms expand in ordinary words and inside
+double quotes; single quotes still preserve their contents literally.
+
+The shorthand consumes exactly three source characters. Adjacent text
+concatenates, and decoded quote/backslash bytes cannot change parsing:
+`"a$\"b"` contains `a"b`, and `$\nfoo` contains a newline followed by `foo`.
+The `$\` prefix claims its sequence like `$'`; unknown, numeric and
+incomplete shorthand is SB4063, not literal fallback or line continuation.
+Write numeric escapes with their quotes: `$'\x2f'`, `$'\u00e9'`.
+No new interpolation is introduced into DD65's literal-only dispositions.
+
+This changes the old literal dollar/backslash spellings only where
+interpolation is active. Plain `'$\n'` remains literal, `"\n"` remains
+literal, and `$'\\@'` preserves a literal backslash-`@` rather than the
+new NUL escape. The converter preserves Bash's literal meanings before
+emitting these newly reserved native spellings.
+
 ## Escaping by quoting + concatenation
 
 Adjacent single-quoted literals and interpolations concatenate (verified:
@@ -200,7 +229,7 @@ replaces every backslash escape:
 | literal `\` | `'\'` (or verbatim in any quote) |
 | a space | `'a b'` / `' '` |
 | literal byte in a regex (space, `/`, `}`, `\`) | `\xNN` (`\x7d` = `}`, `\x5c` = `\`) |
-| newline etc. | `$'\n'` |
+| newline etc. | `$'\n'` or `$\n` |
 
 ## Consequences
 
@@ -231,8 +260,8 @@ in-operand backslash handlers are removed:
   longer load-bearing for either kept operator.
 
 So the `${var:OP}` family is fully clean under "no shell backslash": the
-only backslash interpreters left anywhere are `$'…'`, `\`-at-EOL, and the
-regex engine.
+only backslash interpreters left anywhere are cstring forms, `\`-at-EOL,
+and the regex engine.
 
 ## Addendum (DG, 2026-09-19): the escape set is narrowed — see DD#115
 

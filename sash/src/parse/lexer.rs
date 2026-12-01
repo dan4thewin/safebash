@@ -112,7 +112,7 @@ pub enum Tok {
     Word(String),
     SingleQuoted(String),          // content without quotes
     DoubleQuoted(Vec<StringPart>), // interpolated parts
-    AnsiCQuoted(String),           // $'...' → expanded string
+    AnsiCQuoted(String),           // $'...' or $\X → expanded string
 
     // Expansions (produced by scanner)
     Dollar(String),      // $var, $1, $@, $#, $?, $$, $!
@@ -955,10 +955,8 @@ impl Scanner {
         }
 
         match self.source[self.pos] {
-            b'\'' => {
-                // $'...' ANSI-C quoting
-                self.pos += 1; // skip '
-                let value = self.consume_ansi_c_quoted(start);
+            b'\'' | b'\\' => {
+                let value = self.consume_cstring(start);
                 SpannedToken {
                     token: Tok::AnsiCQuoted(value),
                     span: LexSpan {
@@ -1446,7 +1444,7 @@ impl Scanner {
                 b'}' if slashes >= 2 => return (j, true),
                 _ => {}
             }
-            j += 1;
+            j = short_cstring_end(src, j).unwrap_or(j + 1);
         }
         (j, false)
     }
@@ -1691,7 +1689,7 @@ impl Scanner {
                 parts.push(StringPart::Expansion(content, origin));
             }
             b'(' => self.scan_dq_paren(parts),
-            b'\'' => self.scan_dq_cstring(literal),
+            b'\'' | b'\\' => self.scan_dq_cstring(literal),
             c if c.is_ascii_alphabetic() || c == b'_' => {
                 let name = self.consume_dq_var_name();
                 parts.push(self.dq_subscript_or_variable(name));
@@ -1744,14 +1742,13 @@ impl Scanner {
         }
     }
 
-    /// DD#64 addendum: `$'…'` inside `"…"` is an escape-aware,
-    /// compile-time-constant C-string. The opening `'` is at `self.pos`.
+    /// DD#64: `$'…'` and `$\X` inside `"…"` are constant C-strings.
+    /// The opening `'` or `\` is at `self.pos`.
     /// Its resolved bytes become literal text in the concat (they merge
     /// with adjacent literal runs). `$'` claims its sequence, like `${`/`$(`.
     fn scan_dq_cstring(&mut self, literal: &mut String) {
         let dollar = self.pos - 1;
-        self.pos += 1; // skip opening '
-        literal.push_str(&self.consume_ansi_c_quoted(dollar));
+        literal.push_str(&self.consume_cstring(dollar));
     }
 
     /// `${…}` — opening `{` is at `self.pos`. Returns the inner text
@@ -1829,10 +1826,10 @@ impl Scanner {
             b'"' => {
                 self.scan_double_quoted(self.pos);
             }
-            b'$' if self.source.get(self.pos + 1) == Some(&b'\'') => {
+            b'$' if matches!(self.source.get(self.pos + 1), Some(b'\'' | b'\\')) => {
                 let start = self.pos;
-                self.pos += 2;
-                self.consume_ansi_c_quoted(start);
+                self.pos += 1;
+                self.consume_cstring(start);
             }
             b'#' if self.hash_starts_comment() => {
                 self.scan_via_logos(self.pos);
@@ -1870,6 +1867,30 @@ impl Scanner {
         let content = String::from_utf8_lossy(&self.source[inner_start..self.pos]).to_string();
         self.require_closer(inner_start.saturating_sub(1), "`` ` `` span");
         parts.push(StringPart::Literal(format!("`{}`", content)));
+    }
+
+    /// The `$` is consumed; either a quote or a shorthand backslash follows.
+    fn consume_cstring(&mut self, start: usize) -> String {
+        let opener = self.pos;
+        self.pos += 1;
+        if self.source[opener] == b'\'' {
+            return self.consume_ansi_c_quoted(start);
+        }
+        match self.source.get(self.pos).copied().and_then(simple_escape) {
+            Some(ch) => {
+                self.pos += 1;
+                ch.to_string()
+            }
+            None => {
+                self.reject_escape(
+                    opener,
+                    "cstring shorthand requires one named escape; \
+                     numeric escapes require the full `$'…'` form"
+                        .to_string(),
+                );
+                String::new()
+            }
+        }
     }
 
     /// Scan $'...' ANSI-C quoted string (opening $' already consumed).
@@ -1942,7 +1963,7 @@ impl Scanner {
             b'0'..=b'7' => self.reject_escape(
                 at,
                 "octal escapes are not supported (`\\0`, `\\101`, `\\0101`) — write \
-                 the byte as `\\xNN` hex (NUL is `\\x00`), or the character as \
+                 the byte as `\\xNN` hex (NUL is `\\@`), or the character as \
                  `\\uHHHH`"
                     .to_string(),
             ),
@@ -2299,11 +2320,19 @@ fn push_utf8(out: &mut Vec<u8>, ch: char) {
     out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
 }
 
-/// Named-escape table for `$'…'`: `\n`, `\t`, `\r`, `\a`, `\b`, `\e`/`\E`,
-/// `\f`, `\v`, `\\`, `\'`, `\"`. Returns `None` for anything else (octal
-/// `\0NNN`, hex `\xHH`, or unknown — caller handles).
+/// End of a recognized fixed-width cstring, for collectors that retain source.
+pub(super) fn short_cstring_end(source: &[u8], from: usize) -> Option<usize> {
+    match source.get(from..) {
+        Some([b'$', b'\\', escape, ..]) if simple_escape(*escape).is_some() => Some(from + 3),
+        _ => None,
+    }
+}
+
+/// Shared named escapes for `$'…'` and `$\X`. Numeric escapes belong only
+/// to the quoted form; unknown quoted escapes retain their backslash.
 fn simple_escape(b: u8) -> Option<char> {
     Some(match b {
+        b'@' => '\0',
         b'n' => '\n',
         b't' => '\t',
         b'r' => '\r',

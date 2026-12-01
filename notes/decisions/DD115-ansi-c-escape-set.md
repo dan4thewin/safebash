@@ -1,19 +1,26 @@
-title: "DD#115 — the `$'…'` escape set"
+title: "DD#115 — cstring escapes and fixed-width shorthand"
 status: accepted
 
-1. `$'…'` literals support the named escapes `\n \t \r \a \b \e \E \f \v`,
+1. `$'…'` literals support the named escapes `\@ \n \t \r \a \b \e \E \f \v`,
    `\\`, `\'` and `\"`; `\x` takes one or two hex digits up to `7f`.
+   `\@` names one counted NUL byte, equivalent to `\x00`.
 2. `\u` and `\U` take up to four and eight hex digits respectively and
    emit a valid Unicode scalar as UTF-8. Missing digits, surrogates and
    out-of-range values are errors.
-3. Unrecognized nonnumeric escapes retain their backslash literally.
-   Literal escape errors must survive nested scanning and re-lexing.
+3. In `$'…'`, unrecognized nonnumeric escapes retain their backslash
+   literally. Literal escape errors must survive nested scanning and re-lexing.
 4. The UTF-8 constraint applies to authored literals, not runtime data:
    reads, arguments, environment values and captures remain byte-clean.
+5. `$\X` is a fixed-width shorthand for one named escape from clause 1:
+   exactly dollar, backslash and one designator. Numeric `\x`, `\u`, `\U`,
+   octal, unknown and incomplete shorthand escapes are SB4063.
+6. Both forms are ordinary constant strings, including inside double quotes.
+   Adjacent text concatenates; decoded characters are not rescanned as syntax.
+   Single quotes stay literal, and literal-only dispositions stay literal-only.
 
 ---
 
-# DD#115 — the `$'…'` escape set
+# DD#115 — cstring escapes and fixed-width shorthand
 
 Decided 2026-09-19 (DG). `$'…'` had no governing decision: the escape
 set was whatever the lexer happened to implement, and it diverged from
@@ -58,19 +65,19 @@ ambiguous octal that sash implemented and got subtly wrong, just as
 
 ### Accepted
 
-- **named** — `\n` `\t` `\r` `\a` `\b` `\e` `\E` `\f` `\v` `\\` `\'` `\"`.
-  All below 0x80, all universally understood.
+- **named** — `\@` `\n` `\t` `\r` `\a` `\b` `\e` `\E` `\f` `\v` `\\` `\'` `\"`.
+  All below 0x80. The 2026-12-01 amendment adds `\@` for NUL.
 - **`\xNN`** — one to two hex digits, naming a **byte**. Capped at `\x7f`.
 - **`\uHHHH` / `\UHHHHHHHH`** — up to four / eight hex digits, naming a
   **character**, emitted as UTF-8. *New in this DD.*
-- **anything bash does not read as an escape** (`\q`, `\z`) stays a
-  literal `\<byte>`, exactly as bash leaves it. No divergence, so no
-  reason to reject.
+- **other unrecognized nonnumeric escapes** (`\q`, `\z`) stay literal
+  `\<byte>` text in the quoted form. This does not turn an unknown
+  shorthand into a valid single-character escape.
 
 ### Rejected — SB4063, never silent
 
 - **octal** — `\101`, `\0101`, `\012`, `\777`, **and `\0`**. Dropped bash
-  creep; write the byte as `\xNN` or the character as `\uHHHH`.
+  creep; write NUL as `\@`, another byte as `\xNN`, or a character as `\uHHHH`.
 - **`\cX`** — archaic control notation. `\cA` is `\x01`.
 - **`\xNN` above `\x7f`** — a lone byte above ASCII is not UTF-8 text.
 - **a prefix with no digits** — `\x`, `\u`. Same as DD#72 rejecting `0x`.
@@ -106,8 +113,8 @@ all 127 `ExprKind::Literal` sites.
 
 DD#64's *"any byte via `\xNN`"* and *"complete literal-byte control"* are
 narrowed to **any ASCII byte, and any character via `\uHHHH`**. The
-surrounding argument is untouched: escapes still live only in `$'…'`, and
-`$'…'` still works everywhere a `$`-form does, including inside `"…"`.
+surrounding argument is untouched: escapes live in the cstring forms
+`$'…'` and, since 2026-12-01, `$\X`, including inside `"…"`.
 The escape-hatch table in DD#64 still holds — every structural character
 it lists (`"` `$` `'` `\`) is ASCII.
 
@@ -127,7 +134,52 @@ to still build the interior NUL and still fire the DD#55 abort.
 The general principle, worth keeping: *a popular spelling is not a different
 spelling.* Frequency of use is not an argument about meaning.
 
-## Breaking
+## Amendment (DG, 2026-12-01): named NUL and one-escape shorthand
+
+DG proposed `\@` for NUL and a quote-free spelling for a single cstring
+escape. DG then limited that shorthand to the single-character designators:
+numeric escapes must still use the full quoted form.
+
+`\@` is a named escape for one NUL content byte, in either `$'\@'` or
+`$\@`. It does not revive `\0` or any octal spelling, and `\x00` remains
+valid. The result is a one-byte counted string, not an empty string, a
+storage terminator or a new character/integer type. Existing NUL guards at
+argv and pathname boundaries are unchanged.
+
+The shorthand has exactly three source characters: `$`, `\`, and one of
+`@ n t r a b e E f v \ ' "`. For example:
+
+```sh
+str nul=$\@
+str newline=$\n
+str message="first$\nsecond"
+str quotes=$\'$\"
+```
+
+`$\nfoo` is a newline followed by literal `foo`. The same rule works in an
+ordinary word and inside double quotes; single-quoted `'$\n'` is literal
+text, and ordinary `"\n"` still contains a backslash and `n`. Quote and
+backslash results are data, not new syntax. Capture, subscript and replacement
+collectors must preserve that boundary when they retain source for re-lexing.
+DD65's literal-only defaults and abort messages acquire no interpolation.
+
+**No numeric shorthand:** `$\x2f`, `$\u00e9` and `$\U0001F600` are errors.
+Write `$'\x2f'`, `$'\u00e9'` and `$'\U0001F600'`. Their existing digit
+limits and Unicode/ASCII restrictions are unchanged. `$\q`, `$\0` and
+an incomplete `$\` are errors too: the recognized `$\` opener cannot
+fall back to literal text or line continuation. These use SB4063 and
+identify the shorthand restriction. Full `$'\q'` still preserves `\q`.
+
+This deliberately changes the old literal meanings of `$'\@'` and ordinary
+`$\n`-shaped text. Use plain single quotes to preserve that text, or
+`$'\\@'` for a literal backslash followed by `@`. `sash-convert` preserves
+Bash's literal `\@` and dollar/backslash escape spellings rather than passing
+them through with their new native meanings.
+
+The AI implements DG's choice through one named-escape table, shared by
+the quoted and short forms; there is no separate runtime representation.
+
+## Breaking (2026-09-19)
 
 Ten `$'\0'` sites were migrated to `$'\x00'` (`collparam.sh`, `commands.sh`,
 `var_modifiers.sh`, `wordsplit.sh`) — see above. Two further spec tests
@@ -139,7 +191,9 @@ not four — is unchanged and still enforced.
 
 ## Implementation
 
-`lexer.rs`: `consume_ansi_c_escape` dispatches; `take_hex_digits`,
+`lexer.rs`: `consume_cstring` selects the quoted or fixed-width form;
+`simple_escape` is their shared named-escape table. For the quoted form,
+`consume_ansi_c_escape` dispatches; `take_hex_digits`,
 `consume_ansi_c_hex`, `consume_ansi_c_unicode`, `push_utf8`.
 `scan_ansi_c_octal` is gone. A rejected escape is recorded in
 `Scanner::bad_escape` and reported by `parse` as **SB4063**, mirroring
@@ -164,7 +218,8 @@ The body buffer is now valid UTF-8 **by construction**: `\xNN` is ASCII
 and `\u` emits a whole character, so no two escapes can combine into one
 character any more.
 
-Specs: `misc.sh` `esc.1`-`esc.20`.
+Specs: `misc.sh` `esc.1`-`esc.34`; converter literal preservation is
+`convert.sh` `57.194`-`57.198`.
 
 ## See also
 - DD#72 — numeric literals; the model this follows.

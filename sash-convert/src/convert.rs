@@ -73,25 +73,100 @@ fn parse_conversion_source(source: &str) -> (std::borrow::Cow<'_, str>, tree_sit
         .parse(source.as_bytes(), None)
         .expect("Failed to parse");
     loop {
-        if !tree.root_node().has_error() {
-            return (source, tree);
-        }
         let mut tokens = Vec::new();
         collect_bash_tokens(tree.root_node(), &mut tokens);
-        let insertions: Vec<_> = tokens
-            .windows(3)
-            .filter_map(|t| implicit_for_separator(t[0], t[1], t[2]))
+        let literals: Vec<_> = tokens
+            .iter()
+            .filter_map(|&node| native_escape_collision(node, &source))
             .collect();
-        if insertions.is_empty() {
-            return (source, tree);
-        }
-        for at in insertions.into_iter().rev() {
-            source.to_mut().insert(at, ';');
+        if literals.is_empty() {
+            if !tree.root_node().has_error() {
+                return (source, tree);
+            }
+            let insertions: Vec<_> = tokens
+                .windows(3)
+                .filter_map(|t| implicit_for_separator(t[0], t[1], t[2]))
+                .collect();
+            if insertions.is_empty() {
+                return (source, tree);
+            }
+            for at in insertions.into_iter().rev() {
+                source.to_mut().insert(at, ';');
+            }
+        } else {
+            for patch in literals.into_iter().rev() {
+                source
+                    .to_mut()
+                    .replace_range(patch.start..patch.end, &patch.replacement);
+            }
         }
         tree = parser
             .parse(source.as_bytes(), None)
             .expect("Failed to parse");
     }
+}
+
+// Normalize before walking: stock tree-sitter can misparse bare `$\n` and
+// absorb the next dollar into an expansion. Preserve Bash's literal meanings.
+fn native_escape_collision(node: Node, source: &str) -> Option<Patch> {
+    let text = &source[node.byte_range()];
+    match node.kind() {
+        "ansi_c_string" => {
+            preserve_bash_cstring(text).map(|literal| Patch::replace_node(node, literal, None))
+        }
+        "$" if source.as_bytes().get(node.end_byte()) == Some(&b'\\') => {
+            preserve_bash_dollar_escape(node, source)
+        }
+        _ => None,
+    }
+}
+
+fn preserve_bash_cstring(text: &str) -> Option<String> {
+    let mut literal = String::new();
+    let mut chars = text.chars();
+    while let Some(ch) = chars.next() {
+        literal.push(ch);
+        if ch == '\\' {
+            if let Some(escaped) = chars.next() {
+                if escaped == '@' {
+                    literal.push('\\');
+                }
+                literal.push(escaped);
+            }
+        }
+    }
+    (literal != text).then_some(literal)
+}
+
+fn preserve_bash_dollar_escape(node: Node, source: &str) -> Option<Patch> {
+    let escaped = source.get(node.end_byte() + 1..)?.chars().next()?;
+    let quoted = node.parent().is_some_and(|p| p.kind() == "string");
+    if escaped == '\n' {
+        let boundary = source
+            .as_bytes()
+            .get(node.end_byte() + 2)
+            .is_none_or(u8::is_ascii_whitespace);
+        // Keep the continuation and its source line; only encode the literal dollar.
+        return (quoted || boundary).then(|| {
+            Patch::replace_span(node.start_byte(), node.end_byte(), "$'\\x24'".into(), None)
+        });
+    }
+    let slash = if quoted && !matches!(escaped, '\\' | '"' | '$' | '`') {
+        "\\x5c"
+    } else {
+        ""
+    };
+    let character = if escaped.is_ascii() {
+        format!("\\x{:02x}", u32::from(escaped))
+    } else {
+        format!("\\U{:08x}", u32::from(escaped))
+    };
+    Some(Patch::replace_span(
+        node.start_byte(),
+        node.end_byte() + 1 + escaped.len_utf8(),
+        format!("$'\\x24{slash}{character}'"),
+        None,
+    ))
 }
 
 // Stock tree-sitter-bash misparses Bash's `for x do`. Add its optional

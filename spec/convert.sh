@@ -6,7 +6,7 @@ set -eu
 # Run only in native mode to avoid 3× redundancy.
 [[ ${SASH_MODE:-native} != native ]] && exit 0
 setup convert
-plan=248
+plan=253
 echo "1..$plan" >&3
 
 set +e
@@ -1888,6 +1888,68 @@ for mode in native c; do
        $out = $'k0 kx\nj a0 a ./test_bin1' ]] || bad=1
 done
 [[ $bad = 0 ]]; chk convpos.3
+
+run_convert "$(cat <<'EOF'
+printf '%s' $'\@' $'\\@' $'\\\@' '$\n'
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted != *MANUAL* ]] || bad=1
+for mode in native c; do
+    SASH_MODE=$mode run_sash "$converted"
+    [[ $rc = 0 && -z $err && -z $rerr && $out = '\@\@\\@$\n' ]] || bad=1
+done
+[[ $bad = 0 ]]; chk 57.194
+
+run_convert 'printf "%s" "$\n|$\@|$\x2f|$\u00e9"'
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted != *MANUAL* ]] || bad=1
+for mode in native c; do
+    SASH_MODE=$mode run_sash "$converted"
+    [[ $rc = 0 && -z $err && -z $rerr && $out = '$\n|$\@|$\x2f|$\u00e9' ]] || bad=1
+done
+[[ $bad = 0 ]]; chk 57.195
+
+run_convert 'printf "%s" "$\\|$\"|$\$|$\`"'
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted != *MANUAL* ]] || bad=1
+for mode in native c; do
+    SASH_MODE=$mode run_sash "$converted"
+    [[ $rc = 0 && -z $err && -z $rerr && $out = '$\|$"|$$|$`' ]] || bad=1
+done
+[[ $bad = 0 ]]; chk 57.196
+
+run_convert "$(cat <<'EOF'
+printf '%s|' $\n $\@ $\x2f $\\ $\'
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted != *MANUAL* ]] || bad=1
+for mode in native c; do
+    SASH_MODE=$mode run_sash "$converted"
+    [[ $rc = 0 && -z $err && -z $rerr && $out = '$n|$@|$x2f|$\|$'"'"'|' ]] || bad=1
+done
+[[ $bad = 0 ]]; chk 57.197
+
+run_convert "$(cat <<'EOF'
+x=value
+printf '%s|' "$\n$x" "$\
+" $\
+ tail
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted != *MANUAL* ]] || bad=1
+for mode in native c; do
+    SASH_MODE=$mode run_sash "$converted"
+    [[ $rc = 0 && -z $err && -z $rerr && $out = '$\nvalue|$|$|tail|' ]] || bad=1
+done
+[[ $bad = 0 ]]; chk 57.198
 
 set -e
 tally

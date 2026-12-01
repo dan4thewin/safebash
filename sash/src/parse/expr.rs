@@ -1012,14 +1012,27 @@ pub(super) fn balanced_close(bytes: &[u8], open: usize) -> Option<usize> {
     };
     let mut depth = 0i32;
     let mut quote: Option<u8> = None;
-    for (i, &b) in bytes.iter().enumerate().skip(open) {
+    let mut at = open;
+    while let Some(b) = next_subscript_byte(bytes, &mut at, quote) {
         if subscript_scan_step(&mut quote, &mut depth, b) {
             // A balanced run closes on its own closer; a different closer at
             // depth 0 means the brackets were mismatched.
-            return (b == want).then_some(i);
+            return (b == want).then_some(at - 1);
         }
     }
     None
+}
+
+fn next_subscript_byte(bytes: &[u8], at: &mut usize, quote: Option<u8>) -> Option<u8> {
+    while let Some(end) = super::lexer::short_cstring_end(bytes, *at) {
+        if quote == Some(b'\'') {
+            break;
+        }
+        *at = end;
+    }
+    let byte = *bytes.get(*at)?;
+    *at += 1;
+    Some(byte)
 }
 
 /// One byte of `balanced_subscript_close`'s scan: track quoting and bracket

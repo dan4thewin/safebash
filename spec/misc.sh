@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup misc
-plan=125
+plan=139
 echo "1..$plan" >&3
 
 set +e
@@ -1131,6 +1131,85 @@ run_sash "echo \$'\\ud800'"
 # esc.18 above U+10FFFF is not a character either; bash emits `f4 90 80 80`.
 run_sash "echo \$'\\U00110000'"
 [[ $rc != 0 && -z $out && $err == *SB4063* ]]; chk esc.18
+
+# Named NUL is counted data in both cstring contexts, not a terminator.
+run_sash "$(cat <<'EOF'
+str a=$'\@'
+str b="a$'\@'b"
+echo $a$b | /usr/bin/od -An -tx1
+/usr/bin/printf '%s' $a
+EOF
+)"
+[[ $rc != 0 && $out = ' 00 61 00 62 0a' && -z $err && $rerr == *NUL* ]]; chk esc.21
+
+# Every fixed-width escape shares the quoted form's byte meanings.
+run_sash "$(cat <<'EOF'
+str s=$\@$\n$\t$\r$\a$\b$\e$\E$\f$\v$\\$\'$\"
+echo $s | /usr/bin/od -An -tx1
+EOF
+)"
+[[ $rc = 0 && $out = ' 00 0a 09 0d 07 08 1b 1b 0c 0b 5c 27 22 0a' && -z $err && -z $rerr ]]; chk esc.22
+
+run_sash "$(cat <<'EOF'
+str s="a$\@$\n$\t$\r$\a$\b$\e$\E$\f$\v$\\$\'$\"b"
+echo $s | /usr/bin/od -An -tx1
+EOF
+)"
+[[ $rc = 0 && $out = ' 61 00 0a 09 0d 07 08 1b 1b 0c 0b 5c 27 22 62 0a' && -z $err && -z $rerr ]]; chk esc.23
+
+run_sash "$(cat <<'EOF'
+echo pre$\nfoo$\tpost
+echo '$\n' "\n" $'\x2f\u00e9'
+EOF
+)"
+[[ $rc = 0 && $out = $'pre\nfoo\tpost\n$\\n \\n /\u00e9' && -z $err && -z $rerr ]]; chk esc.24
+
+# Captured source must not mistake either escaped quote for a boundary.
+run_sash "$(cat <<'EOF'
+str a=$(echo $\')
+str b="$(echo $\")"
+echo "$a$b"
+EOF
+)"
+[[ $rc = 0 && $out = "'\"" && -z $err && -z $rerr ]]; chk esc.25
+
+run_sash "$(cat <<'EOF'
+map m=()
+m[$\']=one
+m[$\"]=two
+echo ${m[$\']} $m[$\"] "${m[$\']}" "$m[$\"]"
+EOF
+)"
+[[ $rc = 0 && $out = 'one two one two' && -z $err && -z $rerr ]]; chk esc.26
+
+run_sash "$(cat <<'EOF'
+str s=ab
+s =~ s/a/$\'/
+echo "${s:s/b/$\"/}" | /usr/bin/od -An -tx1
+EOF
+)"
+[[ $rc = 0 && $out = ' 27 22 0a' && -z $err && -z $rerr ]]; chk esc.27
+
+run_sash 'echo $\x2f'
+[[ $rc != 0 && -z $out && $err == *SB4063* && $err == *'cstring shorthand requires one named escape'* ]]; chk esc.28
+
+run_sash 'echo "$\u00e9"'
+[[ $rc != 0 && -z $out && $err == *SB4063* && $err == *'cstring shorthand requires one named escape'* ]]; chk esc.29
+
+run_sash 'echo "$(echo $\U00000041)"'
+[[ $rc != 0 && -z $out && $err == *SB4063* && $err == *'cstring shorthand requires one named escape'* ]]; chk esc.30
+
+run_sash 'map m=(); echo ${m[$\q]}'
+[[ $rc != 0 && -z $out && $err == *SB4063* && $err == *'cstring shorthand requires one named escape'* ]]; chk esc.31
+
+run_sash 'echo $\0'
+[[ $rc != 0 && -z $out && $err == *SB4063* && $err == *'cstring shorthand requires one named escape'* ]]; chk esc.32
+
+run_sash 'echo $\'
+[[ $rc != 0 && -z $out && $err == *SB4063* && $err == *'cstring shorthand requires one named escape'* ]]; chk esc.33
+
+run_sash 'str s=a; echo ${s:s/a/$\x41/}'
+[[ $rc != 0 && -z $out && $err == *SB4063* && $err == *'cstring shorthand requires one named escape'* ]]; chk esc.34
 
 
 set -e
