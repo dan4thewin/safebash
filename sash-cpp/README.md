@@ -484,7 +484,34 @@ the current cell. Temporary containers are rejected by the live-range API.
 Collection helpers do not insert lifecycle checkpoints.
 
 `snapshot_keys(map)` returns a separate dense string array, unchanged by
-later map mutations. `join(collection, separator)` joins sorted values,
+later map mutations. DD16 source key loops must traverse that saved array,
+not the live `keys(map)` range; lookups in the body still use the current
+map. Deleting a saved key therefore leaves its iteration present, with a
+typed-zero lookup if it has not been reinserted.
+
+`append_batch(array, batch)` takes a completed owned array and appends its
+values after the destination's greatest index, preserving existing sparse
+indices. An empty batch changes nothing. Negative indices and the entire
+new index range are checked before mutation. C++17 node transfers then
+publish without allocating or copying values; index overflow raises the
+existing fatal `ArithmeticError`. Pass a private batch with `std::move`
+to avoid copying it. Copying an lvalue batch finishes before publication.
+
+`construct_fresh(collection, builder)` expires the previous array or map
+contents before invoking the builder. The builder returns a complete owned
+collection of exactly the same type; successful construction replaces the
+contents without changing the destination's identity. Failure leaves the
+new instance empty, not stale or partially populated. Keep all fallible
+initializer evaluation inside the builder; generated callbacks must not
+copy allocating operands before entering this helper.
+
+These are publication primitives, not runtime immutability or alias checks.
+The checked producer must still enforce scratch introduction, initializer
+self-read restrictions, and immutability through forwarded slots. Ordinary
+whole-collection assignment remains replacement; map conversion does not
+become accumulation. Generated uses remain part of the unfinished consumer.
+
+`join(collection, separator)` joins sorted values,
 rendering integers and preserving counted binary bytes. Its default
 separator is a space; an explicitly empty separator stays empty, and there
 is no fixed-size result buffer.

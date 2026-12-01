@@ -1,6 +1,6 @@
 ## Focus: current-main alignment and a real generated C++ slice
 
-**2026-12-01: exit/fail routing and fatal-fork propagation are delivered.**
+**2026-12-01: terminal routing and collection publication prerequisites are delivered.**
 DG accepted [DD#16](decisions/DD16-current-main-and-structured-json-ir.md)
 and publication of the revised producer draft and dependency-ordered
 [roadmap](tasks/cpp-current-main-roadmap.md), then authorized the linked-worktree
@@ -9,7 +9,8 @@ layout and directed **"start work on the plan"**.
 combines native main `85299be9` and experiment `6b65b662` under the native
 repository's Git store. Both original checkouts and branches are retained.
 No JSON producer or Rust consumer is implemented. Runtime alignment has
-delivered terminal causes and fatal forks; the bounded owner remains open.
+delivered terminal causes, fatal forks, and collection snapshot/publication
+primitives; the bounded owner remains open.
 
 This checkout now builds its own current-main compiler and companion runtime;
 its index, locks, databases and outputs are independent. The baseline
@@ -21,7 +22,7 @@ Preserve C++17, sorted collections,
 ECMAScript/counting/standard iteration, but adopt current source result, lifetime, failure,
 capture and publication contracts. Map-key loops use sorted entry snapshots;
 `exit` is orderly at every status and `fail` selects ERR even for zero.
-The exit/fail and fatal-fork migrations have their own evidence; the remaining
+The terminal and collection migrations have their own evidence; the remaining
 runtime migrations are queued, not represented by the old passes.
 
 The IR becomes one readable, deterministic, versioned JSON document with
@@ -64,6 +65,12 @@ bypassing inspectable results, close/reap before ERR, direct termination
 inside ERR, and the independently failing launcher/main/ERR reversions.
 Both compiler fault gates, supported ASan, focused UBSan, and the
 169-case error showcase pass.
+[Journal 029](journal/029-collection-publication.md) records complete-batch
+array append, fresh scratch construction, and the snapshot/live-lookup
+fixture. GCC/Clang and supported GNU ASan pass 74 groups and fifteen goldens;
+focused collection UBSan and five independent wrong-implementation/selection
+controls pass. Source immutability and actual generated selection remain
+producer/consumer obligations, not runtime admission.
 No fresh Apple measurement is claimed. The preserved ordinary native gate passes
 13642 checks (13629 passing, 13 existing skips), with exactly six new IDs
 and no flips or retirements; its sources/products remain unchanged.
@@ -77,8 +84,9 @@ inside EXIT terminating directly rather than invoking ERR. The other
 pair migrations retain their named owners. This is not a fresh full pair
 pass or generated-code acceptance. Main adoption remains separate.
 
-Shared source facts, remaining runtime alignment, the JSON producer and
-the independent consumer remain in progress or queued.
+Shared source/fact retention is next. Remaining runtime alignment, the JSON
+producer and the independent consumer remain open; the runtime-only
+milestones do not constitute generated-code acceptance.
 
 ## Historical runtime delivery
 

@@ -12,6 +12,8 @@ lexical globals instead of omitting main-loop binders. The source-pair and
 checked operation/fact baseline is complete. C++ exit/fail routing now
 matches the cause-based contract, and fatal forks unwind before ERR instead
 of returning handled setup failures; native main itself is unchanged.
+Complete-batch append, fresh scratch construction, and key-snapshot runtime
+prerequisites are also delivered; no JSON producer or generated consumer yet.
 Continue via the
 [experiment status](../notes-exp/status.md); adoption onto main remains separate.
 

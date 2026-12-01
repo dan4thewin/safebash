@@ -2772,6 +2772,139 @@ void collection_values() {
                                      })
                 .empty(),
             "an empty array is a valid empty pair map");
+
+    sash::Map<std::int64_t> live{{"a", 1}, {"c", 3}, {"e", 5}, {"g", 7}, {"z", 26}};
+    const auto loop_keys = sash::snapshot_keys(live);
+    std::vector<std::pair<std::string, std::int64_t>> visits;
+    for (const auto key : sash::values(loop_keys)) {
+        visits.emplace_back(key, sash::cell(live, key));
+        if (key == "a") {
+            sash::unset(live, "a");
+            sash::unset(live, "c");
+            sash::set_cell(live, "a", 10);
+            sash::set_cell(live, "b", 2);
+        } else if (key == "c") {
+            sash::set_cell(live, "c", 30);
+            sash::set_cell(live, "e", 50);
+        } else if (key == "e") {
+            live.clear();
+            sash::set_cell(live, "g", 700);
+            sash::set_cell(live, "x", 24);
+        } else if (key == "g") {
+            live = {{"q", 17}, {"z", 260}};
+        }
+    }
+    require(visits ==
+                std::vector<std::pair<std::string, std::int64_t>>{
+                    {"a", 1}, {"c", 0}, {"e", 50}, {"g", 700}, {"z", 260}},
+            "snapshot key loops must keep every original key and read each cell live");
+}
+
+void collection_publication() {
+    const std::string bytes("a\0b", 3);
+    sash::Array<std::string> target{{2, "kept"}, {5, ""}};
+    const sash::Array<std::string> source{{3, bytes}, {9, ""}};
+    auto forward = [](sash::Array<std::string> &slot, const sash::Array<std::string> &batch) {
+        sash::append_batch(slot, batch);
+    };
+    forward(target, source);
+    sash::append_batch(target, {});
+    require(
+        target == sash::Array<std::string>{{2, "kept"}, {5, ""}, {6, bytes}, {7, ""}} &&
+            source == sash::Array<std::string>{{3, bytes}, {9, ""}},
+        "batch fills append after the greatest index without losing empty/binary cells or source");
+
+    sash::Array<std::string> ready{{0, std::string(2048, 'x')}, {1, "last"}};
+    {
+        AllocationFailure fault(1);
+        sash::append_batch(target, std::move(ready));
+    }
+    require(sash::len(target) == 6 && sash::cell(target, 8) == std::string(2048, 'x') &&
+                sash::cell(target, 9) == "last",
+            "a prepared batch must publish without allocating or copying its values");
+
+    const auto maximum = std::numeric_limits<std::int64_t>::max();
+    sash::Array<std::int64_t> numbers{{maximum - 1, 7}};
+    bool overflow = false;
+    try {
+        sash::append_batch(numbers, {{0, 8}, {1, 9}});
+    } catch (const sash::ArithmeticError &error) {
+        overflow = error.fault() == sash::ArithmeticFault::Overflow;
+    }
+    require(overflow && numbers == sash::Array<std::int64_t>{{maximum - 1, 7}},
+            "append index overflow must be fatal before publishing any part of the batch");
+    sash::append_batch(numbers, {{0, 8}});
+    sash::append_batch(numbers, {});
+    require(numbers == sash::Array<std::int64_t>{{maximum - 1, 7}, {maximum, 8}},
+            "the last representable index and an empty batch must remain valid");
+
+    for (const auto index : {std::int64_t{-1}, std::numeric_limits<std::int64_t>::min()}) {
+        bool rejected = false;
+        try {
+            sash::append_batch(target, {{index, "invalid"}});
+        } catch (const sash::SetupError &error) {
+            rejected = error.code() == std::errc::invalid_argument;
+        }
+        require(rejected && sash::len(target) == 6 && sash::cell(target, 9) == "last",
+                "an invalid batch index must not partially publish");
+    }
+
+    sash::Array<std::string> scratch{{0, "expired"}, {1, "old tail"}};
+    for (const auto *value : {"first", "second"}) {
+        sash::construct_fresh(scratch, [&] { return sash::Array<std::string>{{0, value}}; });
+        require(scratch == sash::Array<std::string>{{0, value}},
+                "repeated scratch construction must replace rather than accumulate");
+    }
+    sash::Map<std::int64_t> map{{"expired", 7}};
+    sash::construct_fresh(map, [] { return sash::Map<std::int64_t>{{"empty", 0}, {"value", 8}}; });
+    require(map == sash::Map<std::int64_t>{{"empty", 0}, {"value", 8}},
+            "fresh map construction must preserve integer cells, including stored zero");
+    bool failed = false;
+    try {
+        sash::construct_fresh(map, []() -> sash::Map<std::int64_t> {
+            throw sash::ArithmeticError(sash::ArithmeticFault::Overflow);
+        });
+    } catch (const sash::ArithmeticError &error) {
+        failed = error.fault() == sash::ArithmeticFault::Overflow;
+    }
+    require(failed && map.empty(),
+            "failed fresh map construction cannot resurrect an old instance");
+
+    for (const bool fresh : {false, true}) {
+        const auto result = run_child([&] {
+            const sash::Array<std::string> previous{{2, "kept"}};
+            auto destination = previous;
+            bool continued = false;
+            const auto rejected_before = rejected_allocations;
+            return sash::run(
+                "publication-report",
+                [&] {
+                    auto build = [] {
+                        sash::Array<std::string> batch{{0, "partial"}};
+                        batch.emplace(1, std::string(2048, 'x'));
+                        return batch;
+                    };
+                    AllocationFailure fault(1024);
+                    if (fresh) {
+                        sash::construct_fresh(destination, build);
+                    } else {
+                        sash::append_batch(destination, build());
+                    }
+                    continued = true;
+                },
+                nullptr,
+                [&](const sash::Shutdown &shutdown) {
+                    const bool intact = fresh ? destination.empty() : destination == previous;
+                    sash::exit_program(shutdown.reason == sash::ShutdownReason::Failure &&
+                                               shutdown.status == 2 && intact && !continued &&
+                                               rejected_allocations == rejected_before + 1
+                                           ? 17
+                                           : 18);
+                });
+        });
+        require(result.status == 17 && result.diagnostic == "publication-report: out of memory\n",
+                "ERR must observe an unchanged ordinary target or an empty fresh target after OOM");
+    }
 }
 
 void collection_dispositions() {
@@ -4594,6 +4727,7 @@ int main(int argc, char **argv) {
                                 collection_cells();
                                 collection_traversal();
                                 collection_values();
+                                collection_publication();
                                 collection_dispositions();
                                 collection_arguments(helper);
                                 collection_allocation();
@@ -4784,6 +4918,7 @@ int main(int argc, char **argv) {
         {"collection cells and aliases", collection_cells},
         {"live sorted collection traversal", collection_traversal},
         {"collection joins, snapshots and pairs", collection_values},
+        {"complete batch and fresh scratch publication", collection_publication},
         {"lazy collection dispositions", collection_dispositions},
         {"owned collection arguments", [&] { collection_arguments(helper); }},
         {"collection allocation failures", collection_allocation},

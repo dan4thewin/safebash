@@ -39,18 +39,22 @@ the contract migration; the prior tests remain historical evidence.
 
 ## Values, collections, and capture
 
-- [ ] Provide/use owned sorted key snapshots for source key loops. Pin
+- [x] Provide/use owned sorted key snapshots for source key loops. Pin
   insertion, deletion, reinsertion, clear/replacement, and a body reading
   a current cell after the snapshot. Keep safe live ranges as library APIs
-  if still useful; generated key loops must not select them.
+  if still useful; generated key loops must not select them. Runtime
+  prerequisites are covered; actual generated selection remains with the
+  first-slice owner.
 - [ ] Preserve ordinary collection identity through typed reference slots
   and forwarding, without adding runtime alias admission in place of
   the producer's check. Cover globals and fresh per-call local state.
-- [ ] Supply the common publication primitive needed for ordinary complete
+- [x] Supply the common publication primitive needed for ordinary complete
   batch accumulation and fresh immutable scratch. Normal empty/no-match
   batches do not clear ordinary destinations; assignment remains replacement.
   Reserve/stage all fallible work before publication; failure cannot leave a
-  partial append or resurrect an expired scratch instance.
+  partial append or resurrect an expired scratch instance. `append_batch`
+  and `construct_fresh` provide this; the producer still owns source
+  immutability, introduction, and alias legality.
 - [ ] Reuse existing owned string/number/value helpers, distinguishing
   presence from present-empty and missing cells from stored empty/zero.
   Pin source-required counted bytes and checked i64 behavior.
@@ -90,6 +94,19 @@ against the original archive and three independently reverted implementations.
 Both compiler fault gates, supported GNU ASan, focused all-category UBSan,
 and the 169-case error showcase pass. No fresh native sweep, Apple execution,
 or generated-code acceptance is claimed.
+
+The collection component is delivered in
+[journal 029](../journal/029-collection-publication.md). The existing snapshot
+helper is pinned against insert/delete/reinsert/clear/replacement while body
+lookups stay live. Owned array batches preflight the complete index range and
+transfer nodes without allocation; fresh construction clears before invoking
+its builder. Actual allocation failures enter ERR with either the unchanged
+ordinary target or the empty new scratch instance. Four independent private
+header reversions and a wrong-live-loop fixture fail their predicted
+assertions. GCC/Clang and supported GNU ASan pass 74 runtime groups and
+fifteen goldens; focused all-category collection UBSan passes. These are new
+header-only APIs, so their absence in the original header is a compilation
+refusal, not behavioral before-evidence. Native artifacts/history are unchanged.
 
 Use the existing C++ fixture/fault harness and independent expected outcomes.
 Controls must distinguish exit 0 from fail 0 and orderly 256 from failure

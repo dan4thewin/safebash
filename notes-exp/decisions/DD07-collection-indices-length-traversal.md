@@ -6,9 +6,10 @@ status: accepted
 DG selected the original runtime policies on 2026-11-01. On 2026-12-01,
 [DD#16](DD16-current-main-and-structured-json-ir.md) revised source map-key
 loops to sorted entry snapshots while retaining the safe live-range library
-APIs. Index and length rules below are unchanged. Source-loop migration is
-owned by the [runtime alignment](../tasks/cpp-current-main-runtime-alignment.md)
-and [generated slice](../tasks/cpp-first-generated-slice.md), not yet delivered.
+APIs. Index and length rules below are unchanged. The runtime snapshot
+prerequisite is pinned in [journal 029](../journal/029-collection-publication.md).
+Actual source-loop generation remains with the
+[generated slice](../tasks/cpp-first-generated-slice.md), not yet delivered.
 
 ## Array indices
 
@@ -93,3 +94,9 @@ The original runtime unit was implemented on 2026-11-02;
 helpers, paired example, and controls. Those are historical runtime results,
 not evidence of the newly selected source-loop migration. Native behavior
 is unchanged by this experiment decision.
+
+The current-main runtime prerequisite reuses `snapshot_keys`, with a
+mutation fixture distinguishing saved keys/live body lookups from live
+iteration. Common complete-batch append and fresh-construction helpers
+implement DD16's adopted native DD131 publication rules. They do not
+implement source immutability checking or deliver a generated loop.

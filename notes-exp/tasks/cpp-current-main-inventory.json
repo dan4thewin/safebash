@@ -101,8 +101,8 @@
       "owner": "notes-exp/tasks/emit-ir-json-for-c-transpiler.md"
     },
     "publication": {
-      "available": "Ordinary collection fillers accumulate complete batches; scratch is fresh and immutable. Handler-visible globals preserve completed writes, not interrupted publication.",
-      "missing": "Retain construction/append/replacement and handler storage facts; supply shared C++ staging/publication and fresh-entry behavior.",
+      "available": "Ordinary collection fillers accumulate complete batches; scratch is fresh and immutable. C++ append_batch preflights and transfers owned nodes without allocation; construct_fresh expires prior contents before building. Handler-visible globals preserve completed writes, not interrupted publication.",
+      "missing": "Retain construction/append/replacement and handler storage facts; generate the correct publication and private-entry behavior without moving fallible scratch initialization before expiry. Source immutability and alias legality remain producer checks.",
       "evidence": ["sash/src/scratch.rs", "sash/src/transform/functions.rs#initialize_body_locals", "sash-cpp/include/sash/runtime.hpp"],
       "owner": "notes-exp/tasks/cpp-current-main-runtime-alignment.md"
     },
@@ -245,7 +245,7 @@
       "covers": ["stmt:Assignment", "stmt:Declaration", "assign-op:Set", "assign-op:Append", "decl-keyword:Declare", "decl-keyword:Readonly"],
       "rule": "DD35/DD86: scalar/collection type and constness come from checked declarations; writes and discarded value sinks do not invent a source status.",
       "facts": ["binding", "type", "operand", "publication", "result"],
-      "cpp": "C++ assignment and checked arithmetic primitives exist; collection append needs staged publication.",
+      "cpp": "C++ assignment and checked arithmetic exist; append_batch supplies staged array publication and construct_fresh supplies fresh scratch construction.",
       "gap": "Preserve actual target kind, source-order writes and no-result use; native pending incidental-result rules are not new consumer features.",
       "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
       "evidence": ["sash/src/parse/parser.rs#declaration_axes", "sash/src/type_check.rs", "sash/src/transform/statements.rs"],
@@ -267,8 +267,8 @@
       "covers": ["expr:Array", "expr:AssocArray"],
       "rule": "DD75/DD76/DD100: string/int arrays and maps have meaningful empty values and checked element types; C++ ordering is deliberately sorted.",
       "facts": ["binding", "type", "operand", "publication"],
-      "cpp": "Array<T>/Map<T>, set/cell/len and typed C++ storage exist.",
-      "gap": "Generated constructors and complete-batch append/replacement must preserve types and publication, not alias temporary arrays.",
+      "cpp": "Array<T>/Map<T>, set/cell/len, typed storage, complete-batch append and fresh-construction primitives exist.",
+      "gap": "Generate constructors and use the matching append/fresh/replacement recipe, preserving types and publication without aliasing temporary arrays.",
       "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
       "evidence": ["sash/src/type_check.rs", "sash-cpp/include/sash/runtime.hpp"],
       "acceptance": "Typed empty arrays/maps, sparse integer keys and string/int elements behave correctly across assignment and slot forwarding."
@@ -432,8 +432,8 @@
       "covers": ["stmt:For", "builtin:keys"],
       "rule": "DD75/DD16: $(keys MAP) snapshots once at entry; C++ sorts that snapshot. Mutations never change the saved sequence, but body lookups see current values.",
       "facts": ["binding", "type", "operand", "control", "publication"],
-      "cpp": "snapshot_keys already returns owned Array<string>; LiveRange remains a library API, not source key-loop semantics.",
-      "gap": "Generated loops must use the owned snapshot; keys MAP ARRAY also needs ordinary accumulation or fresh scratch construction.",
+      "cpp": "snapshot_keys returns owned Array<string>; mutation tests pin saved keys and live body lookups. append_batch/construct_fresh supply destination publication. LiveRange remains a library API.",
+      "gap": "Generated loops must select the owned snapshot; keys MAP ARRAY must select ordinary accumulation or fresh construction from checked facts.",
       "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
       "evidence": ["sash/src/transform/control_flow.rs#try_dispatch_array", "sash-cpp/include/sash/runtime.hpp#snapshot_keys"],
       "acceptance": "Delete/reinsert a saved key and insert a new key: saved keys appear once in sorted order, new keys do not, and body lookups observe the mutations."

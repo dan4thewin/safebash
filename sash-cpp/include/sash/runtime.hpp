@@ -229,6 +229,37 @@ template <typename Key, typename T>
     return detail::collection_count(collection.size());
 }
 
+template <typename T> void append_batch(Array<T> &collection, Array<T> batch) {
+    if (batch.empty()) {
+        return;
+    }
+    detail::check_key(batch.begin()->first);
+    if (!collection.empty()) {
+        detail::check_key(collection.begin()->first);
+    }
+    const auto count = len(batch);
+    auto index = collection.empty() ? 0 : add(collection.rbegin()->first, 1);
+    (void)add(index, count - 1);
+    // Integer-keyed node transfers allocate nothing and cannot throw after this point.
+    for (auto remaining = count; remaining > 0; --remaining) {
+        auto entry = batch.extract(batch.begin());
+        entry.key() = index;
+        collection.insert(std::move(entry));
+        if (remaining > 1) {
+            ++index;
+        }
+    }
+}
+
+template <typename Key, typename T, typename Build>
+void construct_fresh(std::map<Key, T> &collection, Build &&build) {
+    static_assert(std::is_same_v<std::invoke_result_t<Build>, std::map<Key, T>>,
+                  "a scratch constructor must return an owned collection of the same type");
+    collection.clear();
+    auto batch = std::invoke(std::forward<Build>(build));
+    collection.swap(batch);
+}
+
 namespace detail {
 
 template <typename Key, typename T, bool Keys> class LiveRange {
