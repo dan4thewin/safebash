@@ -21,10 +21,11 @@ DD16 now governs current-main alignment and the first generated slice.
 The coordinator is `../notes-exp/tasks/cpp-current-main-roadmap.md`;
 the old runtime-task slug remains the whole-library completion owner.
 The selected consumer is an independent Rust CLI here, reading canonical
-JSON and emitting C++17 without importing compiler internals. That consumer,
-the richer producer, and current-contract runtime migration are planned,
-not delivered. Do not treat the old native tree or hand-written pairs as
-current-main/generated-code evidence.
+JSON and emitting C++17 without importing compiler internals. That consumer
+and the richer producer are not delivered. Runtime alignment is partial:
+current exit/fail routing is implemented; collection/publication and capture
+alignment remain with the bounded owner. Do not treat the old native tree
+or hand-written pairs as current-main/generated-code evidence.
 
 Build and exercise changes with `mk -p 1 test` in this directory. Use distinct
 `BUILD` directories when changing compilers or sanitizer flags. `mk -p 1
@@ -278,8 +279,9 @@ to C++ helpers. Preserve the independent golden when adapting source rules.
 
 The current accepted terminal contract is
 [DD#15](../notes-exp/decisions/DD15-checked-exit-explicit-err.md), adopting
-DD16's current-main revision and superseding DD#5. The November 5 runtime
-still needs the named migration. END is removed, not aliased.
+DD16's current-main revision and superseding DD#5. Current exit/fail routing
+is implemented (journal 027); DD136 attempts remain separate. END is removed,
+not aliased.
 Source function definitions are allowed only directly at program top level;
 no handler or other nested source scope may contain one.
 
@@ -288,9 +290,11 @@ substitute the other handler. Bodies may return full-i64 fall-through status
 or void for zero. Route by cause and complete integer, not the process byte.
 Fall-through, every ordinary explicit exit, and cooperative signals select
 EXIT; explicit fail (including zero) and uncaught failure select ERR.
-Exit within either handler terminates directly. Checked EXIT can fail into
-ERR once. Successful cleanup preserves entry status; only the final process
-boundary truncates it. Fatal arithmetic/heap faults attempt ERR once, even
+`exit_program` defaults to zero; silent `fail_program` defaults to one.
+Exit within either handler and fail within ERR terminate directly.
+Checked EXIT can fail into ERR once. Successful cleanup preserves entry
+status; only the final process boundary truncates it. Fatal arithmetic/heap
+faults attempt ERR once, even
 from EXIT; a fault in ERR terminates without allocating another handler.
 
 Use actual process-global source storage and generated handler functions,

@@ -1389,7 +1389,6 @@ void lifecycle_completion() {
                     BodyLifetime lifetime{unwound};
                     sash::exit_program(7);
                 },
-                nullptr,
                 [&](const sash::Shutdown &shutdown) {
                     ++ends;
                     require(unwound && shutdown.reason == sash::ShutdownReason::ExplicitExit &&
@@ -1397,10 +1396,10 @@ void lifecycle_completion() {
                             "explicit exit must remain distinct from command failure");
                 }) == 7 &&
                 ends == 1,
-            "ERR must preserve the requested status");
+            "EXIT must preserve the requested status");
     ends = 0;
     require(sash::run(
-                "override", [] { sash::exit_program(7); }, nullptr,
+                "override", [] { sash::fail_program(7); }, nullptr,
                 [&](const sash::Shutdown &shutdown) {
                     ++ends;
                     require(shutdown.status == 7, "ERR receives the original status");
@@ -1461,7 +1460,7 @@ void lifecycle_failures() {
     bool later = false;
     try {
         (void)sash::run(
-            "invalid-host-ERR", [] { sash::exit_program(1); }, nullptr,
+            "invalid-host-ERR", [] { sash::fail_program(1); }, nullptr,
             [&](const sash::Shutdown &) {
                 sash::write("unhandled", -1);
                 later = true;
@@ -1536,7 +1535,6 @@ void lifecycle_scopes(const std::string &helper) {
                             });
                     });
                 },
-                nullptr,
                 [&](const sash::Shutdown &shutdown) {
                     ++ends;
                     require(shutdown.reason == sash::ShutdownReason::ExplicitExit &&
@@ -1544,15 +1542,15 @@ void lifecycle_scopes(const std::string &helper) {
                             "exit unwinds capture without assigning partial output");
                     int child_status;
                     require(::waitpid(-1, &child_status, WNOHANG) < 0 && errno == ECHILD,
-                            "ERR must see every foreground producer already reaped");
+                            "EXIT must see every foreground producer already reaped");
                     require(sash::try_execute(helper, probe).success(),
-                            "capture and pipeline-private fds must close before ERR");
-                    sash::write("ERR\n");
+                            "capture and pipeline-private fds must close before EXIT");
+                    sash::write("EXIT\n");
                 });
             require(status == 5 && ends == 1, "resource exit must preserve its status once");
             sash::write("caller\n");
         });
-        require(output == "ERR\ncaller\n", "ERR must write to the restored program channel");
+        require(output == "EXIT\ncaller\n", "EXIT must write to the restored program channel");
         struct stat after{};
         require(::fstat(1, &after) == 0 && before.st_dev == after.st_dev &&
                     before.st_ino == after.st_ino,
@@ -1651,7 +1649,7 @@ void lifecycle_signal_scopes() {
                 "restore-host-ERR",
                 [] {
                     sash::signal(SIGUSR1, sash::SignalDisposition::Flag);
-                    sash::exit_program(1);
+                    sash::fail_program(1);
                 },
                 nullptr, [](const sash::Shutdown &) { sash::write("unhandled", -1); });
         } catch (const sash::CommandError &) {
@@ -1927,7 +1925,7 @@ void lifecycle_signal_install_failure() {
 void lifecycle_signal_err_failure(bool mask_failure) {
     bool caught = false;
     const int status = sash::run(
-        "ERR-signal-fault", [] { sash::exit_program(7); }, nullptr,
+        "ERR-signal-fault", [] { sash::fail_program(7); }, nullptr,
         [&](const sash::Shutdown &) {
             try {
                 sash::signal(SIGUSR1, sash::SignalDisposition::Flag);
@@ -1976,18 +1974,13 @@ void terminal_routing() {
                     "wide-exit", [=] { sash::exit_program(status); },
                     [&](const sash::Shutdown &shutdown) {
                         ++exits;
-                        require(status == 0 && shutdown.status == status &&
+                        require(shutdown.status == status &&
                                     shutdown.reason == sash::ShutdownReason::ExplicitExit,
-                                "only full-integer explicit zero selects EXIT");
+                                "every explicit exit selects EXIT with its full integer status");
                     },
-                    [&](const sash::Shutdown &shutdown) {
-                        ++errors;
-                        require(status != 0 && shutdown.status == status &&
-                                    shutdown.reason == sash::ShutdownReason::ExplicitExit,
-                                "ERR receives the full nonzero integer before byte truncation");
-                    }) == expected &&
-                    exits == (status == 0 ? 1 : 0) && errors == (status == 0 ? 0 : 1),
-                "explicit exit routes by cause and complete integer");
+                    [&](const sash::Shutdown &) { ++errors; }) == expected &&
+                    exits == 1 && errors == 0,
+                "explicit exit routes by cause independently of its complete integer");
         exits = errors = 0;
         require(sash::run(
                     "wide-fallthrough", [=]() -> std::int64_t { return status; },
@@ -2000,22 +1993,53 @@ void terminal_routing() {
                     [&](const sash::Shutdown &) { ++errors; }) == expected &&
                     exits == 1 && errors == 0,
                 "successful cleanup preserves the complete fall-through status");
+
+        const auto failure = run_child([=] {
+            int exits = 0;
+            int errors = 0;
+            const int result = sash::run(
+                "wide-fail", [=] { sash::fail_program(status); },
+                [&](const sash::Shutdown &) { ++exits; },
+                [&](const sash::Shutdown &shutdown) {
+                    ++errors;
+                    require(shutdown.status == status && shutdown.signal == 0 &&
+                                shutdown.reason == sash::ShutdownReason::Failure,
+                            "explicit fail supplies ERR its full status, including zero");
+                });
+            require(exits == 0 && errors == 1, "explicit fail selects only ERR");
+            return result;
+        });
+        require(failure.status == expected && failure.diagnostic.empty(),
+                "explicit fail is a quiet terminal request, not a command failure diagnostic");
     }
 
     int calls = 0;
     require(sash::run(
-                "no-EXIT", [] {}, nullptr, [&](const sash::Shutdown &) { ++calls; }) == 0 &&
+                "no-EXIT", [] { sash::exit_program(256); }, nullptr,
+                [&](const sash::Shutdown &) { ++calls; }) == 0 &&
                 calls == 0,
             "missing EXIT cannot substitute ERR");
     require(sash::run(
-                "no-ERR", [] { sash::exit_program(256); }, [&](const sash::Shutdown &) { ++calls; },
+                "no-ERR", [] { sash::fail_program(256); }, [&](const sash::Shutdown &) { ++calls; },
                 nullptr) == 0 &&
                 calls == 0,
             "missing ERR cannot substitute EXIT even when the process byte is zero");
     require(sash::run(
-                "empty-ERR", [] { sash::exit_program(7); }, nullptr,
+                "empty-ERR", [] { sash::fail_program(7); }, nullptr,
                 [](const sash::Shutdown &) {}) == 7,
             "an explicitly present empty ERR preserves its incoming status");
+    require(sash::run(
+                "empty-EXIT", [] { sash::exit_program(7); }, [](const sash::Shutdown &) {},
+                [&](const sash::Shutdown &) { ++calls; }) == 7 &&
+                calls == 0,
+            "an explicitly present empty EXIT preserves its incoming nonzero status");
+    require(sash::run(
+                "default-fail", [] { sash::fail_program(); },
+                [](const sash::Shutdown &) { require(false, "default fail entered EXIT"); },
+                [](const sash::Shutdown &shutdown) {
+                    require(shutdown.status == 1, "fail defaults to status one");
+                }) == 1,
+            "default fail selects ERR");
     require(sash::run(
                 "caught",
                 [&] {
@@ -2057,7 +2081,8 @@ void terminal_exit_failures() {
     require(checked.status == 7 && checked.diagnostic == "checked-EXIT: cleanup failed\n",
             "checked EXIT failure is diagnosed once before ERR");
 
-    for (const std::int64_t requested : {0, 256}) {
+    for (const std::int64_t requested : {0, 7, 256}) {
+        const int expected = static_cast<int>(static_cast<std::uint64_t>(requested) & 255);
         int exits = 0;
         int errors = 0;
         require(sash::run(
@@ -2066,14 +2091,45 @@ void terminal_exit_failures() {
                         ++exits;
                         sash::exit_program(requested);
                     },
+                    [&](const sash::Shutdown &) { ++errors; }) == expected &&
+                    exits == 1 && errors == 0,
+                "exit in EXIT terminates directly for every requested status");
+        exits = errors = 0;
+        require(sash::run(
+                    "EXIT-fail", []() -> std::int64_t { return 23; },
+                    [&](const sash::Shutdown &shutdown) {
+                        ++exits;
+                        require(shutdown.status == 23, "EXIT receives its original status");
+                        sash::fail_program(requested);
+                    },
                     [&](const sash::Shutdown &shutdown) {
                         ++errors;
-                        require(requested == 256 && shutdown.status == 256,
-                                "nonzero explicit exit within EXIT selects ERR at full width");
-                        sash::exit_program();
-                    }) == 0 &&
-                    exits == 1 && errors == (requested == 0 ? 0 : 1),
-                "exit zero in either handler terminates without re-entry");
+                        require(shutdown.status == requested &&
+                                    shutdown.reason == sash::ShutdownReason::Failure,
+                                "fail in EXIT replaces its incoming status and enters ERR");
+                    }) == expected &&
+                    exits == 1 && errors == 1,
+                "explicit fail progresses from EXIT to ERR even at zero");
+        exits = errors = 0;
+        require(sash::run(
+                    "ERR-exit", [] { sash::fail_program(23); },
+                    [&](const sash::Shutdown &) { ++exits; },
+                    [&](const sash::Shutdown &) {
+                        ++errors;
+                        sash::exit_program(requested);
+                    }) == expected &&
+                    exits == 0 && errors == 1,
+                "exit in ERR terminates directly with its replacement status");
+        exits = errors = 0;
+        require(sash::run(
+                    "ERR-fail", [] { sash::fail_program(23); },
+                    [&](const sash::Shutdown &) { ++exits; },
+                    [&](const sash::Shutdown &) {
+                        ++errors;
+                        sash::fail_program(requested);
+                    }) == expected &&
+                    exits == 0 && errors == 1,
+                "fail in ERR terminates directly without re-entry");
     }
 
     const auto setup = run_child([] {
@@ -2281,31 +2337,39 @@ void terminal_signal_guards(const std::string &helper) {
                     failed.diagnostic == "protected-failure: acquisition failed\n",
                 "ordinary failure takes precedence over deferred signal dispatch");
 
-        for (const std::int64_t requested : {0, 256}) {
-            int exits = 0;
-            int errors = 0;
-            require(sash::run(
-                        "protected-explicit",
-                        [&] {
-                            sash::signal(SIGUSR1, sash::SignalDisposition::Exit);
-                            require(std::raise(SIGUSR1) == 0, "receive explicit-exit signal");
-                            sash::checkpoint(true);
-                            sash::exit_program(requested);
-                        },
-                        [&](const sash::Shutdown &shutdown) {
-                            ++exits;
-                            require(requested == 0 && shutdown.signal == 0 &&
-                                        shutdown.reason == sash::ShutdownReason::ExplicitExit,
-                                    "protected explicit zero remains an explicit orderly exit");
-                        },
-                        [&](const sash::Shutdown &shutdown) {
-                            ++errors;
-                            require(requested == 256 && shutdown.status == 256 &&
-                                        shutdown.reason == sash::ShutdownReason::ExplicitExit,
-                                    "pending signal cannot replace a nonzero explicit exit");
-                        }) == 0 &&
-                        exits == (requested == 0 ? 1 : 0) && errors == (requested == 0 ? 0 : 1),
-                    "signal protection never defers or reclassifies explicit exit");
+        for (const bool failure : {false, true}) {
+            for (const std::int64_t requested : {0, 7, 256}) {
+                const int expected = static_cast<int>(static_cast<std::uint64_t>(requested) & 255);
+                int exits = 0;
+                int errors = 0;
+                require(sash::run(
+                            "protected-explicit",
+                            [&] {
+                                sash::signal(SIGUSR1, sash::SignalDisposition::Exit);
+                                require(std::raise(SIGUSR1) == 0, "receive pending EXIT signal");
+                                sash::checkpoint(true);
+                                if (failure) {
+                                    sash::fail_program(requested);
+                                }
+                                sash::exit_program(requested);
+                            },
+                            [&](const sash::Shutdown &shutdown) {
+                                ++exits;
+                                require(!failure && shutdown.status == requested &&
+                                            shutdown.signal == 0 &&
+                                            shutdown.reason == sash::ShutdownReason::ExplicitExit,
+                                        "explicit exit remains orderly despite pending signal");
+                            },
+                            [&](const sash::Shutdown &shutdown) {
+                                ++errors;
+                                require(failure && shutdown.status == requested &&
+                                            shutdown.signal == 0 &&
+                                            shutdown.reason == sash::ShutdownReason::Failure,
+                                        "explicit fail keeps its cause despite pending signal");
+                            }) == expected &&
+                            exits == (failure ? 0 : 1) && errors == (failure ? 1 : 0),
+                        "signal protection never defers or reclassifies explicit exit/fail");
+            }
         }
 
         bool false_edge = false;
@@ -2351,7 +2415,7 @@ void terminal_resources(const std::string &helper) {
                     saved = 23;
                     pending = sash::capture_stdout([&] {
                         sash::write("unpublished");
-                        sash::exit_program(256);
+                        sash::fail_program(256);
                     });
                 },
                 [&](const sash::Shutdown &shutdown) {
@@ -2376,7 +2440,7 @@ void terminal_resources(const std::string &helper) {
                                                   O_WRONLY | O_CREAT | O_TRUNC, 0600);
                             require(fd >= 0 && ::dup2(fd, 1) == 1 && ::close(fd) == 0,
                                     "change stdout after first invoker restoration");
-                            sash::exit_program(7);
+                            sash::fail_program(7);
                         },
                         [](const sash::Shutdown &) { (void)sash::try_write("ERR"); }) == 7,
                     "EXIT-to-ERR retains original invoker snapshots");
@@ -2390,13 +2454,22 @@ void terminal_resources(const std::string &helper) {
         require(sash::run(
                     "child-ERR",
                     [&] {
+                        struct ChildUnwind {
+                            int fd;
+                            pid_t owner = ::getpid();
+                            ~ChildUnwind() {
+                                if (::getpid() != owner && ::write(fd, "U", 1) != 1) {
+                                    std::_Exit(1);
+                                }
+                            }
+                        } lifetime{marker[1]};
                         child = ::fork();
                         require(child >= 0, "fork ERR ownership fixture");
-                        sash::exit_program(256);
+                        sash::fail_program(256);
                     },
                     nullptr,
                     [&](const sash::Shutdown &) { (void)sash::try_write("E", marker[1]); }) == 0,
-                "parent nonzero full-integer exit enters ERR");
+                "parent explicit fail enters ERR even when the process byte is zero");
         int status;
         require(::waitpid(child, &status, 0) == child && WIFEXITED(status) &&
                     WEXITSTATUS(status) == 0,
@@ -2404,7 +2477,7 @@ void terminal_resources(const std::string &helper) {
         require(::close(marker[1]) == 0, "close ERR marker writer");
         char bytes[2];
         require(::read(marker[0], bytes, sizeof(bytes)) == 1 && bytes[0] == 'E',
-                "only the owning process runs ERR");
+                "only the owner runs ERR and the child cannot unwind parent ownership");
         require(::close(marker[0]) == 0, "close ERR marker reader");
     });
 }
@@ -3280,7 +3353,7 @@ void numeric_dispositions() {
             "out-of-range input must report its requested message, not arithmetic overflow");
     bool handled = false;
     require(sash::run(
-                "numeric-ERR", [] { sash::exit_program(1); }, nullptr,
+                "numeric-ERR", [] { sash::fail_program(1); }, nullptr,
                 [&](const sash::Shutdown &) {
                     try {
                         (void)sash::int_required("bad", [] { return "explicit"; });
@@ -3293,7 +3366,7 @@ void numeric_dispositions() {
     bool escaped = false;
     try {
         (void)sash::run(
-            "invalid-host-numeric-ERR", [] { sash::exit_program(1); }, nullptr,
+            "invalid-host-numeric-ERR", [] { sash::fail_program(1); }, nullptr,
             [](const sash::Shutdown &) {
                 (void)sash::int_required("bad", [] { return "explicit"; });
             });

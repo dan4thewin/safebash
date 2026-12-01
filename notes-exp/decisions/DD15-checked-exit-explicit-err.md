@@ -11,12 +11,15 @@ not the native allocator or direct-dispatch implementation.
 It supersedes [DD#5](DD05-planned-end-explicit-handling.md). END is removed;
 its former body is not automatically equivalent to either new handler.
 
-The runtime still implements the November 5 routing described in
-[journal 022](../journal/022-checked-exit-explicit-err.md).
-The [bounded migration](../tasks/cpp-current-main-runtime-alignment.md) owns
-the new exit/fail behavior; [language completion](../tasks/cpp-language-completion.md)
-owns ERR call attempts. The following is the accepted target contract,
-not a claim that those migrations have run.
+The runtime's current cause-based exit/fail routing is implemented;
+[journal 027](../journal/027-cause-based-exit-and-fail.md) records its controls
+and deliberately migrated terminal pair. The November 5 routing in
+[journal 022](../journal/022-checked-exit-explicit-err.md) is historical.
+The [bounded migration](../tasks/cpp-current-main-runtime-alignment.md)
+still owns remaining first-slice runtime alignment;
+[language completion](../tasks/cpp-language-completion.md) owns ERR call
+attempts. Generated-code admission and the consumer obligations below are
+not yet implemented.
 
 ## Causes, status, and progression
 

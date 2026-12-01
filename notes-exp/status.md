@@ -1,6 +1,6 @@
 ## Focus: current-main alignment and a real generated C++ slice
 
-**2026-12-01: the current-main baseline is complete.**
+**2026-12-01: current exit/fail runtime routing is delivered.**
 DG accepted [DD#16](decisions/DD16-current-main-and-structured-json-ir.md)
 and publication of the revised producer draft and dependency-ordered
 [roadmap](tasks/cpp-current-main-roadmap.md), then authorized the linked-worktree
@@ -8,7 +8,8 @@ layout and directed **"start work on the plan"**.
 `~/src/safebash-cpp-work`, branch `cpp-current-main-integration`,
 combines native main `85299be9` and experiment `6b65b662` under the native
 repository's Git store. Both original checkouts and branches are retained.
-No JSON producer, Rust consumer, or runtime-language migration is implemented.
+No JSON producer or Rust consumer is implemented. Runtime alignment has
+begun with the terminal component; the bounded owner remains open.
 
 This checkout now builds its own current-main compiler and companion runtime;
 its index, locks, databases and outputs are independent. The baseline
@@ -20,7 +21,8 @@ Preserve C++17, sorted collections,
 ECMAScript/counting/standard iteration, but adopt current source result, lifetime, failure,
 capture and publication contracts. Map-key loops use sorted entry snapshots;
 `exit` is orderly at every status and `fail` selects ERR even for zero.
-These runtime migrations are queued, not represented by the old passes.
+The exit/fail migration now has its own evidence; the remaining runtime
+migrations are queued, not represented by the old passes.
 
 The IR becomes one readable, deterministic, versioned JSON document with
 source-shaped functions/control flow, recognizable names, honest origins,
@@ -53,20 +55,25 @@ records the integration and its limits.
 [Journal 025](journal/025-current-main-pairs-and-lexical-globals.md) records
 the pair results and frontend repair, published as `8e26925a`.
 [Journal 026](journal/026-checked-current-main-inventory.md) records the
-inventory and its limits. The ordinary native gate now passes
+inventory and its limits. [Journal 027](journal/027-cause-based-exit-and-fail.md)
+records the exit/fail runtime migration: 73 groups and fifteen C++ goldens
+on GCC, Clang and supported GNU ASan, GCC fault gates, focused all-category
+lifecycle UBSan, and four independently failing compiled reversions.
+No fresh Apple measurement is claimed. The preserved ordinary native gate passes
 13642 checks (13629 passing, 13 existing skips), with exactly six new IDs
-and no flips or retirements. The unchanged C++ runtime's setup measurement
-remains 73 GCC groups and fifteen handwritten goldens.
+and no flips or retirements; its sources/products remain unchanged.
 
 The source-pair target now selects its runtime with `--runtime-lib`.
-Independent current-main runs find seven exact passes, three valid
+The original independent current-main runs found seven exact passes, three valid
 global-reader taint refusals, four unconsumed-result refusals, and one stale
-terminal golden. The examples/goldens are not silently rewritten; their
-migrations have named owners in the baseline task. This is not a full pair
+terminal golden. That terminal golden is now deliberately migrated:
+both unchanged programs produce the native two-line result, with exit 256
+inside EXIT terminating directly rather than invoking ERR. The other
+pair migrations retain their named owners. This is not a fresh full pair
 pass or generated-code acceptance. Main adoption remains separate.
 
-No JSON producer, Rust consumer or current-contract C++ runtime migration is
-claimed yet. The broader roadmap remains in progress.
+Shared source facts, remaining runtime alignment, the JSON producer and
+the independent consumer remain in progress or queued.
 
 ## Historical runtime delivery
 

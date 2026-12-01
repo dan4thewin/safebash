@@ -6,6 +6,12 @@ There is no IR reader or emitter yet. The examples are hand-written:
 [greetings.sash](examples/greetings.sash), retaining a function, sparse
 collection, loop, regex condition, and stdout capture.
 
+Current-main alignment is in progress. The pair descriptions below retain
+their original examples, not a claim that all compile on current main.
+The [measured baseline](../notes-exp/tasks/cpp-current-main-baseline.md)
+records their dispositions; the terminal pair is now migrated as described
+in [journal 027](../notes-exp/journal/027-cause-based-exit-and-fail.md).
+
 [job_report.cpp](examples/job_report.cpp) and
 [job_report.sash](examples/job_report.sash) add a bounded while loop,
 external commands inside a captured function, a command used as a
@@ -98,11 +104,11 @@ a caught missing-input failure leaves stdout restored. Both match the
 adjacent eleven-line golden in a private, cleaned test directory.
 
 [terminal_report.cpp](examples/terminal_report.cpp) and
-[terminal_report.sash](examples/terminal_report.sash) add checked EXIT to
-ERR progression. A real function updates global state and exits with 256
-inside EXIT's capture. ERR sees that completed write but not an interrupted
-assignment's private output; its incoming status is 256 although the
-process byte is zero. Both match the adjacent four-line golden.
+[terminal_report.sash](examples/terminal_report.sash) exercise direct
+termination from EXIT. A real function updates global state and exits with
+256 inside EXIT's capture. That exit terminates without entering ERR or
+publishing the interrupted capture, and the final process byte is zero.
+Both match the adjacent two-line golden under the current cause-based rule.
 
 On Linux or macOS, with a C++17 compiler, Plan 9 `mk`, and `timeout` on PATH:
 
@@ -141,7 +147,7 @@ bash tests/file_report.sh ./build/file_report \
 `record_report` prints split fields, owned stream records, and replacement-on-read results.
 `file_report` reads back redirected files and demonstrates ordering and restoration;
 use its harness above to provide and clean the required work directory.
-`terminal_report` prints full-width routing and the actual retained global state.
+`terminal_report` demonstrates exit 256 inside EXIT without an ERR continuation.
 The build produces a normal C++ static library, `build/libsash_cpp.a`;
 it does not build Rust or link sash-rt.
 For example, the C++ program can also be linked directly:
@@ -771,19 +777,21 @@ return reduces status to its low byte.
 | Cause | Selected handler |
 |---|---|
 | Normal fall-through with any saved status | EXIT |
-| Explicit full-i64 zero, including argumentless exit | EXIT |
+| Explicit exit at every full-i64 status, default zero | EXIT |
 | Cooperative EXIT signal dispatched at a checkpoint | EXIT |
-| Explicit full-i64 nonzero exit | ERR |
+| Explicit fail at every full-i64 status, default one, including zero | ERR |
 | Uncaught operational failure or first fatal arithmetic/heap fault | ERR |
 
-`exit_program(status = 0)` raises a dedicated `ExitRequest`, not a command
-verdict or function return. Selection uses cause and the complete integer,
-not the process byte: `exit_program(256)` enters ERR with 256, not EXIT.
+`exit_program(status = 0)` and `fail_program(status = 1)` raise distinct
+terminal requests, not command verdicts or function returns. Selection uses
+cause, independently of status: `exit_program(256)` enters EXIT with 256;
+`fail_program(0)` enters ERR with zero. Explicit fail adds no diagnostic.
 An absent handler never substitutes the other one.
 
 EXIT is checked like main, including called functions, operands, and setup.
-Uncaught failure or explicit nonzero exit in EXIT enters ERR once; explicit
-zero terminates. Explicit exit in ERR terminates without entering EXIT.
+Uncaught failure or explicit fail in EXIT enters ERR once. Explicit exit
+within either handler terminates directly for every status; fail within ERR
+also terminates without re-entry.
 Successful callback completion preserves its incoming status.
 First fatal arithmetic/heap failure in main or EXIT also attempts ERR;
 a fault in ERR reports and terminates without another entry or allocation.
@@ -801,7 +809,8 @@ handler or another nested scope. Generated handler functions read actual
 process-global storage, not a hypothetical final-state snapshot.
 Default-initialize that backing storage and execute source initializers
 inside the body. Completed writes survive; interrupted assignments do not
-publish. The terminal pair demonstrates this across an EXIT capture.
+publish. Runtime fixtures pin both properties; the terminal pair pins direct
+termination within an EXIT capture rather than observing state in ERR.
 
 C++ unwinding restores captures and closes pipeline endpoints before
 reaping and callback entry. Invoker stdio is restored before each handler,
@@ -812,7 +821,7 @@ restoration prevents invoking a callback on known-wrong channels.
 
 The lifecycle checks its owning PID before handlers and driver return.
 External pre-exec children never unwind inherited C++ objects; explicit
-program exit in a forked child uses `_exit`, not parent handlers.
+program exit or fail in a forked child uses `_exit`, not parent handlers.
 This does not solve future forked-C++/job inherited-reader ownership.
 Broken descriptor, reap, signal-restoration, or lifecycle-handoff guarantees
 retain the existing nonallocating fatal-cleanup policy.
@@ -835,7 +844,7 @@ EXIT identity even if a later FLAG changes `signum()`.
 `checkpoint(bool deferred = false)` raises a signal exit request in ordinary
 execution context only when dispatch is allowed. A true argument defers
 dispatch, not receipt or `signum()` updates. Neither phase of terminal
-handling can redispatch; ordinary failure and explicit exit keep their
+handling can redispatch; ordinary failure and explicit exit/fail keep their
 own routes even while a signal is pending.
 
 Polls belong before/after relevant commands, pipelines, functions, and

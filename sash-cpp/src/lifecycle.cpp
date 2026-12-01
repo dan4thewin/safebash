@@ -58,6 +58,10 @@ ProgramScope *active_program = nullptr;
 
 enum class TerminalPhase { Main, Exit, Error };
 
+struct FailRequest {
+    std::int64_t status;
+};
+
 class ProgramScope {
   public:
     ProgramScope() noexcept : owner_(::getpid()) {
@@ -142,6 +146,8 @@ template <typename Body> Shutdown checked(std::string_view program, Body &&body)
     } catch (const ExitRequest &request) {
         return {request.signal == 0 ? ShutdownReason::ExplicitExit : ShutdownReason::Signal,
                 request.status, request.signal};
+    } catch (const FailRequest &request) {
+        return {ShutdownReason::Failure, request.status, 0};
     } catch (const CommandError &error) {
         return failed(program, error.what(), error.status());
     } catch (const ArithmeticError &error) {
@@ -158,8 +164,7 @@ template <typename Body> Shutdown checked(std::string_view program, Body &&body)
 }
 
 bool selects_error(const Shutdown &shutdown) noexcept {
-    return shutdown.reason == ShutdownReason::Failure ||
-           (shutdown.reason == ShutdownReason::ExplicitExit && shutdown.status != 0);
+    return shutdown.reason == ShutdownReason::Failure;
 }
 
 std::int64_t finish_error(std::string_view program,
@@ -172,6 +177,8 @@ std::int64_t finish_error(std::string_view program,
         on_error(shutdown);
         return shutdown.status;
     } catch (const ExitRequest &request) {
+        return request.status;
+    } catch (const FailRequest &request) {
         return request.status;
     } catch (const ArithmeticError &error) {
         return detail::report_error(program, error.what(), 2);
@@ -187,6 +194,13 @@ std::int64_t finish_error(std::string_view program,
         ::_exit(exit_byte(status));
     }
     throw ExitRequest{status};
+}
+
+[[noreturn]] void fail_program(std::int64_t status) {
+    if (active_program != nullptr && !active_program->owner()) {
+        ::_exit(exit_byte(status));
+    }
+    throw FailRequest{status};
 }
 
 void signal(int number, SignalDisposition disposition) {

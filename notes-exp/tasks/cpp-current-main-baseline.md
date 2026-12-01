@@ -152,6 +152,12 @@ measurements, and the before/after/reversion evidence.
 | `record_report` | SB4018, unconsumed gsub boolean | Regex result migration, then `cpp-process-reader-emission` |
 | `file_report` | SB4018, unconsumed bare-arg presence | `cpp-language-completion` |
 
+The table preserves the original classification. The subsequent
+[terminal migration](../journal/027-cause-based-exit-and-fail.md) changes its
+golden to the current native two-line result without rewriting either
+program. Current native and migrated C++ agree for that pair; the other
+source-pair owners remain open.
+
 The reader refusals are valid: a later main loop introduces `person` as a
 global, and the final false read leaves unresolved taint which a clean
 loop rebind cannot erase. Their investigation nevertheless exposed a native

@@ -20,15 +20,15 @@ the contract migration; the prior tests remain historical evidence.
 
 ## Terminal causes
 
-- [ ] Ordinary `exit [N]` selects EXIT, default zero, at every full-i64
+- [x] Ordinary `exit [N]` selects EXIT, default zero, at every full-i64
   status. `fail [N]` selects ERR, default one, including zero.
-- [ ] Exit inside EXIT or ERR terminates directly; fail/uncaught fatal
+- [x] Exit inside EXIT or ERR terminates directly; fail/uncaught fatal
   failure during EXIT can enter ERR once; ERR never re-enters itself.
   Preserve status until the actual process boundary.
-- [ ] Update DD15's old nonzero-exit routing implementation, fixtures, and
+- [x] Update DD15's old nonzero-exit routing implementation, fixtures, and
   terminal pair deliberately. Include 0, nonzero, and 256 independently
   of cause. Do not merely change the golden to whatever the runtime prints.
-- [ ] Preserve real global backing, meaningful initial zeros, source
+- [x] Preserve real global backing, meaningful initial zeros, source
   initialization inside the driver, completed writes, and unpublished
   interrupted assignments. Keep child/once-only/invoker-channel rules.
 - [ ] Reconcile failure classification with implemented main and DD130.
@@ -71,6 +71,14 @@ No new automatic child kill, background wait, taint exemption, or platform
 support is implied.
 
 ## Evidence
+
+The terminal component is delivered in
+[journal 027](../journal/027-cause-based-exit-and-fail.md): existing runtime
+groups, original-runtime failures, four isolated compiled reversions, and
+the unchanged terminal source against current native all pin the migration.
+Linux GCC/Clang, supported GNU ASan, focused all-category lifecycle UBSan,
+and GCC fault gates pass. This does not claim a fresh Apple run or generated
+acceptance. The unchecked obligations above keep this owner open.
 
 Use the existing C++ fixture/fault harness and independent expected outcomes.
 Controls must distinguish exit 0 from fail 0 and orderly 256 from failure

@@ -129,6 +129,7 @@ struct ExitRequest {
 enum class SignalDisposition { Ignore, Default, Flag, Exit };
 
 [[noreturn]] void exit_program(std::int64_t status = 0);
+[[noreturn]] void fail_program(std::int64_t status = 1);
 void signal(int number, SignalDisposition disposition);
 [[nodiscard]] int signum() noexcept;
 void clear_signum() noexcept;
