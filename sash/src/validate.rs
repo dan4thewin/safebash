@@ -4954,10 +4954,7 @@ pub(crate) fn check_taint(
     let mut tainted = Tainted::default();
     let mut diags = Vec::new();
     let map_names = collect_map_names(program);
-    let mut interface = HashSet::new();
-    for block in program_blocks(program) {
-        collect_global_names(block, &mut interface);
-    }
+    let mut interface = crate::bindings::global_names(program);
     interface.extend((0..MAX_COLLECTION_SLOTS).map(collection_slot_name));
     let census = take_census(program);
     let output = OutputTaint::new(program);
@@ -11575,32 +11572,6 @@ fn taint_value_call(
     let mut after = tainted.clone();
     apply_call(name, &[], span, &mut after, cx, diags);
     tainted.extend(after);
-}
-
-/// Top-level bindings, including control flow but not function bodies.
-/// Structural on purpose: a name introduced inside `$( … )` is local
-/// to that body (DD#86), not a global.
-fn collect_global_names(stmts: &[Statement], out: &mut HashSet<String>) {
-    crate::ir::walk_scoped_structural_stmts(stmts, "", &mut |stmt, in_fn| {
-        if in_fn.is_empty() {
-            record_global_name(stmt, out);
-        }
-    });
-}
-
-fn record_global_name(stmt: &Statement, out: &mut HashSet<String>) {
-    match &stmt.kind {
-        StmtKind::Declaration(d) => {
-            for a in &d.assignments {
-                out.insert(a.name.clone());
-            }
-        }
-        StmtKind::Assignment(a) => {
-            out.insert(a.name.clone());
-        }
-        StmtKind::Command(c) => collect_read_targets(c, out),
-        _ => {}
-    }
 }
 
 fn escaping_taint_diag(span: Span, fname: &str, target: &str, via: &str, why: &str) -> Diagnostic {

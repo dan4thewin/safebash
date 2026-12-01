@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup taint
-plan=556
+plan=559
 echo "1..$plan" >&3
 
 set +e
@@ -3852,6 +3852,32 @@ if attest x [[ $x == allowed ]] { : } else {
   x=safe
 }' dirty
 [[ $rc != 0 && $err == *':3:20: error [SB5020]'* ]]; chk adjresolve.18
+
+# Implicit loop binders are globals in function summaries, just as in binding resolution.
+run_sash 'fn collect {
+    /usr/bin/printf "Ada\n" | while readline person {
+        attest person p?
+        echo $person
+    }
+}
+collect
+for person in saved { echo $person }'
+[[ $rc != 0 && $err == *SB5020* && $err == *'$person'* ]]; chk globintro.1
+
+run_sash 'fn show { echo $person }
+for person in $(argv 1) { show }' dirty
+[[ $rc != 0 && $err == *SB5020* && $err == *'show'* ]]; chk globintro.2
+
+run_sash 'fn collect {
+    /usr/bin/printf "Ada\n" | while readline person {
+        attest person p?
+        echo $person
+    }
+}
+collect
+collect
+for person in saved { echo ${person:!} }'
+[[ $rc != 0 && $err == *SB5067* && $err == *'collect'* ]]; chk globintro.3
 
 set -e
 tally

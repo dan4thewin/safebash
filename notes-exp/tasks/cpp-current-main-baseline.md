@@ -14,9 +14,10 @@ gates:
 This is the first implementation prerequisite in the
 [roadmap](cpp-current-main-roadmap.md).
 [DD#16](../decisions/DD16-current-main-and-structured-json-ir.md)
-settles the compatibility boundary and consumer direction. DG subsequently
-authorized the bounded linked-worktree preparation on 2026-12-01; it does not
-authorize the remaining IR, consumer, or runtime-language implementation.
+settles the compatibility boundary and consumer direction. After authorizing
+the linked-worktree preparation, DG directed **"start work on the plan"**
+on 2026-12-01. Implementation follows the published dependency graph in the
+isolated integration checkout; adoption onto main remains separate.
 
 - [ ] Re-read current main's status, relevant DDs, implementation owners,
   shared operation classifiers, and specs. Start from the roadmap's pinned
@@ -44,7 +45,7 @@ authorize the remaining IR, consumer, or runtime-language implementation.
   first-slice admission, owning task, and a distinguishing acceptance claim.
   Keep the inventory with this task or its tracked companion, not in an
   unversioned session-only spreadsheet.
-- [ ] Check the existing hand-written pairs against the new reference.
+- [x] Check the existing hand-written pairs against the new reference.
   Classify intentional target differences separately from invalidated source
   spellings, stale expected results, and implementation defects. Preserve
   historical measurements rather than calling them current passes.
@@ -59,7 +60,7 @@ branch `cpp-current-main-integration`. It combines native
 `85299be94d072227b63c53cdc0bff3f57b4a3b41` with published experiment
 `6b65b662d1f0138feaefa86ab498070697b11401` without rewriting either history.
 Both original checkouts/refs and the detached reference worktrees are retained.
-Native product, build and spec sources are unchanged.
+Native product, build and spec sources were unchanged at that setup milestone.
 
 A fresh local index passes insertion/edit/deletion controls. Matching local
 locks, an independent spec-history backup through row 7814405, and newly built
@@ -80,9 +81,48 @@ archive; the repaired version refuses before producing the first executable.
 The default-runtime trace selects only this worktree's rebuilt archive.
 With the valid pair, `greetings` and `job_report` match their goldens, but
 `stream_report` is rejected by the SSA taint backstop on `person_13`.
-Later pairs were not reached. This remains an unclassified compatibility
-discrepancy for the unchecked inventory/reconciliation work, not permission
-to disable taint or declare the entire baseline complete.
+Later pairs were not reached by that fail-fast setup run. The independent
+measurements below now classify all fifteen; they do not justify bypassing
+taint or declaring the remaining inventory complete.
+
+## Source-pair classification and frontend repair, 2026-12-01
+
+[Journal 025](../journal/025-current-main-pairs-and-lexical-globals.md)
+records the matching artifact identities, inputs, all fifteen independent
+measurements, and the before/after/reversion evidence.
+
+| Pair | Measured current-main result | Delivery disposition |
+|---|---|---|
+| `greetings` | Exact golden, exit 0, empty stderr | Preserve |
+| `job_report` | Exact golden, exit 0, empty stderr | Preserve; jobs remain outside first generated slice |
+| `stream_report` | SSA taint refusal on global `person` | Private-reader source migration: `cpp-process-reader-emission` |
+| `pipeline_report` | Same global-reader refusal | Same owner |
+| `capture_report` | Exact golden, exit 0, empty stderr | Preserve; general capture support still needs explicit admission |
+| `lifecycle_report` | Same global-reader refusal | Reader migration plus later `ir-signal-checkpoint-emission` |
+| `terminal_report` | Exit 0; two old ERR lines no longer run | Current exit/fail routing: `cpp-current-main-runtime-alignment` |
+| `option_report` | Exact golden, exit 0, empty stderr | Preserve |
+| `arithmetic_report` | Exact golden, exit 0, empty stderr | Preserve |
+| `numeric_report` | Exact golden, exit 0, empty stderr | Preserve |
+| `string_report` | Exact golden, exit 0, empty stderr | Preserve |
+| `regex_report` | SB4018, unconsumed match boolean | `cpp-regex-target-alignment` |
+| `rewrite_report` | Seven SB4018s, unconsumed sub/gsub booleans | `cpp-regex-target-alignment` |
+| `record_report` | SB4018, unconsumed gsub boolean | Regex result migration, then `cpp-process-reader-emission` |
+| `file_report` | SB4018, unconsumed bare-arg presence | `cpp-language-completion` |
+
+The reader refusals are valid: a later main loop introduces `person` as a
+global, and the final false read leaves unresolved taint which a clean
+loop rebind cannot erase. Their investigation nevertheless exposed a native
+frontend defect: a private global-name enumeration omitted these binders
+from function taint summaries, allowing invalid `--emit-ir` artifacts.
+The source checker now uses `bindings::global_names`; its duplicate
+collectors are removed. `globintro.1-.3` pin outgoing, incoming, and
+shared-function obligations in both modes.
+
+The predicted gate passes at rows 7828042-7841683: 13642 checks,
+13629 passing, 13 existing skips, six first-ever IDs, and no flips or
+retirements. The defect is repaired on the integration branch, not main.
+The original compiler and raw pair outcomes remain the baseline evidence;
+the original examples and goldens have not yet been migrated.
 
 Required discrepancy seeds are in the coordinator table. In particular:
 END and duplicate collection arguments are no longer legal; declared return

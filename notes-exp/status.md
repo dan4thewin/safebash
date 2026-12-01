@@ -1,17 +1,22 @@
 ## Focus: current-main alignment and a real generated C++ slice
 
-**2026-12-01: the linked integration workspace is prepared.**
+**2026-12-01: implementation has begun with source-pair reconciliation.**
 DG accepted [DD#16](decisions/DD16-current-main-and-structured-json-ir.md)
 and publication of the revised producer draft and dependency-ordered
 [roadmap](tasks/cpp-current-main-roadmap.md), then authorized the linked-worktree
-layout. `~/src/safebash-cpp-work`, branch `cpp-current-main-integration`,
+layout and directed **"start work on the plan"**.
+`~/src/safebash-cpp-work`, branch `cpp-current-main-integration`,
 combines native main `85299be9` and experiment `6b65b662` under the native
 repository's Git store. Both original checkouts and branches are retained.
 No JSON producer, Rust consumer, or runtime-language migration is implemented.
 
 This checkout now builds its own current-main compiler and companion runtime;
-its index, locks, databases and outputs are independent. Native product and
-spec sources remain identical to `85299be9`. Preserve C++17, sorted collections,
+its index, locks, databases and outputs are independent. The baseline
+investigation repaired one native frontend defect: function taint summaries
+now share the lexical global-name authority, including implicit loop binders.
+Three regressions pin outgoing, incoming, and shared-body obligations;
+invalid `--emit-ir` artifacts are refused before the SSA backstop.
+Preserve C++17, sorted collections,
 ECMAScript/counting/standard iteration, but adopt current source result, lifetime, failure,
 capture and publication contracts. Map-key loops use sorted entry snapshots;
 `exit` is orderly at every status and `fail` selects ERR even for zero.
@@ -23,8 +28,8 @@ and linked shared checked facts. The consumer is a standalone Rust CLI
 under `sash-cpp/`, importing no compiler crate.
 
 Continue [baseline/inventory preparation](tasks/cpp-current-main-baseline.md):
-workspace preparation is done, but the operation inventory and complete
-source-pair reconciliation remain open.
+workspace preparation and all fifteen source-pair classifications are done;
+the operation/fact/owner inventory remains open.
 Then [source/fact retention](tasks/ir-checked-source-facts.md) and
 [bounded runtime alignment](tasks/cpp-current-main-runtime-alignment.md)
 are independent tracks. The [JSON producer](tasks/emit-ir-json-for-c-transpiler.md)
@@ -41,16 +46,19 @@ regex is enabled; no Plan 9 proof may be treated as an ECMAScript proof.
 
 [Journal 023](journal/023-current-main-generated-slice-plan.md) records the
 accepted plan; [journal 024](journal/024-linked-current-main-worktree.md)
-records the integration and its limits. The ordinary native gate passes
-13636 checks (13623 passing, 13 existing skips), and the unchanged C++ runtime
-passes 73 GCC groups and fifteen handwritten goldens.
+records the integration and its limits.
+[Journal 025](journal/025-current-main-pairs-and-lexical-globals.md) records
+the pair results and frontend repair. The ordinary native gate now passes
+13642 checks (13629 passing, 13 existing skips), with exactly six new IDs
+and no flips or retirements. The unchanged C++ runtime's setup measurement
+remains 73 GCC groups and fifteen handwritten goldens.
 
 The source-pair target now selects its runtime with `--runtime-lib`.
-Against current main it passes `greetings` and `job_report`, then stops at
-`stream_report` with an SSA taint-backstop refusal; later source pairs were
-not reached. This is not a full pair pass or generated-code acceptance.
-The inventory owner must classify the discrepancy without bypassing taint or
-silently switching back to the old compiler. Main adoption remains separate.
+Independent current-main runs find seven exact passes, three valid
+global-reader taint refusals, four unconsumed-result refusals, and one stale
+terminal golden. The examples/goldens are not silently rewritten; their
+migrations have named owners in the baseline task. This is not a full pair
+pass or generated-code acceptance. Main adoption remains separate.
 
 ## Historical runtime delivery
 
