@@ -33,6 +33,12 @@ CLI. Its defaults select this worktree's compiler and runtime; `SASH_RT_LIB`
 is passed as `--runtime-lib`, not an environment-only selector. The old
 source pairs still require current-main reconciliation, independently of
 the C++ tests. Ordinary C++ tests do not require a Rust build or IR input.
+Their complete measured dispositions are in the baseline task. Keep its
+tracked operation/fact inventory current when changing the producer surface:
+from the integration root, run
+`python3 sash-cpp/tests/check-inventory.py --self-test` against the local
+native index. This developer census is not a dependency of runtime tests
+or the independent consumer, and does not replace semantic review.
 `mk -p 1 fault-test` adds Linux strace probes; run it without sanitizer
 instrumentation. The native command helper is deliberately unsanitized.
 

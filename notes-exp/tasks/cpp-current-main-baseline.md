@@ -1,6 +1,6 @@
 ---
 title: "Prepare a current-main implementation base and language inventory"
-status: open
+status: done
 priority: P1
 kind: work
 depends: []
@@ -19,7 +19,7 @@ the linked-worktree preparation, DG directed **"start work on the plan"**
 on 2026-12-01. Implementation follows the published dependency graph in the
 isolated integration checkout; adoption onto main remains separate.
 
-- [ ] Re-read current main's status, relevant DDs, implementation owners,
+- [x] Re-read current main's status, relevant DDs, implementation owners,
   shared operation classifiers, and specs. Start from the roadmap's pinned
   `85299be9` baseline; record the actual tip adopted for implementation.
 - [x] Prepare a non-history-rewriting integration branch combining that
@@ -36,11 +36,11 @@ isolated integration checkout; adoption onto main remains separate.
   refreshed compiler through its normal path before calling it the reference.
   Update example harness selection so it cannot silently use an installed
   `sash`, the old `_tmp/sash`, or an unrelated runtime archive.
-- [ ] Derive an operation-level inventory from the shared compiler's
+- [x] Derive an operation-level inventory from the shared compiler's
   statements, expressions, builtins, operand roles, and current spec claims.
   Include nested/default/subscript/capture/handler positions, not just
   command names or the fifteen examples.
-- [ ] For each entry record source rule and implemented evidence, available
+- [x] For each entry record source rule and implemented evidence, available
   producer facts, C++ helper coverage, semantic difference or missing work,
   first-slice admission, owning task, and a distinguishing acceptance claim.
   Keep the inventory with this task or its tracked companion, not in an
@@ -49,9 +49,52 @@ isolated integration checkout; adoption onto main remains separate.
   Classify intentional target differences separately from invalidated source
   spellings, stale expected results, and implementation defects. Preserve
   historical measurements rather than calling them current passes.
-- [ ] Demonstrate the inventory can expose a missing operation/fact/owner.
+- [x] Demonstrate the inventory can expose a missing operation/fact/owner.
   A feature absent from the first slice is a deliberate refusal with a later
   owner, not a checkbox claiming language completion.
+
+## Completed inventory, 2026-12-01
+
+The tracked companion is
+[`cpp-current-main-inventory.json`](cpp-current-main-inventory.json):
+57 operation families, 14 retained-fact requirements, and 12 nested/operand
+positions. Every operation records the rule, actual source evidence, available
+C++ helpers, the gap or difference, a first-slice disposition, a delivery
+owner, and a distinguishing acceptance assertion. Assertions describe future
+delivery obligations, not already executed generated-code tests.
+
+Run from the integration root:
+
+```sh
+python3 sash-cpp/tests/check-inventory.py --self-test
+```
+
+The checker uses the normal `sqlite3` freshening shim and the worktree's
+native source index. It compares all 192 tokens in fourteen source enums
+and four named-operation authorities, then checks required facts, nested
+positions, non-enum semantic forms, evidence paths and task owners.
+Its in-memory operation, signature-fact and owner omissions each fail for
+their intended reason. It never mutates the actual inventory or source.
+
+This is a maintained census, not proof that a future grammar/field change
+cannot evade the token comparison. Changes inside an existing variant,
+operand semantics and newly encoded spellings still require review.
+The inventory is not the JSON wire schema or the consumer's capability
+manifest. `required` names a needed first-slice family/subform, not automatic
+admission of every shape in that family; the consumer manifest must enumerate
+actual support. `refuse`
+means deliberately unsupported until its named owner delivers it, and
+`internal` identifies recognition/intermediate tags that do not grant
+source admission. Subforms are called out explicitly, including plain
+negation's one-command pipeline carrier and pending native policies.
+
+The source-pair classifications and taint-summary repair were published as
+`8e26925a73068425e891dd30e951d9a6cd51947b`; native main remains
+`85299be94d072227b63c53cdc0bff3f57b4a3b41`.
+[Journal 026](../journal/026-checked-current-main-inventory.md) records
+the inventory and its controls. Baseline preparation is complete;
+`ir-checked-source-facts` and `cpp-current-main-runtime-alignment` are
+the next independent delivery roots, not completed by this census.
 
 ## Workspace preparation, 2026-12-01
 

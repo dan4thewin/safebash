@@ -1,6 +1,6 @@
 ## Focus: current-main alignment and a real generated C++ slice
 
-**2026-12-01: implementation has begun with source-pair reconciliation.**
+**2026-12-01: the current-main baseline is complete.**
 DG accepted [DD#16](decisions/DD16-current-main-and-structured-json-ir.md)
 and publication of the revised producer draft and dependency-ordered
 [roadmap](tasks/cpp-current-main-roadmap.md), then authorized the linked-worktree
@@ -27,10 +27,13 @@ source-shaped functions/control flow, recognizable names, honest origins,
 and linked shared checked facts. The consumer is a standalone Rust CLI
 under `sash-cpp/`, importing no compiler crate.
 
-Continue [baseline/inventory preparation](tasks/cpp-current-main-baseline.md):
-workspace preparation and all fifteen source-pair classifications are done;
-the operation/fact/owner inventory remains open.
-Then [source/fact retention](tasks/ir-checked-source-facts.md) and
+[Baseline/inventory preparation](tasks/cpp-current-main-baseline.md) is complete:
+workspace preparation, all fifteen source-pair classifications and the
+checked operation/fact/owner inventory are complete. The tracked
+[inventory](tasks/cpp-current-main-inventory.json) has 57 operation families,
+14 fact categories and 12 nested positions; its 192-token source census and
+operation/fact/owner omission controls pass.
+[Source/fact retention](tasks/ir-checked-source-facts.md) and
 [bounded runtime alignment](tasks/cpp-current-main-runtime-alignment.md)
 are independent tracks. The [JSON producer](tasks/emit-ir-json-for-c-transpiler.md)
 joins that runtime work at the [first generated slice](tasks/cpp-first-generated-slice.md):
@@ -48,7 +51,9 @@ regex is enabled; no Plan 9 proof may be treated as an ECMAScript proof.
 accepted plan; [journal 024](journal/024-linked-current-main-worktree.md)
 records the integration and its limits.
 [Journal 025](journal/025-current-main-pairs-and-lexical-globals.md) records
-the pair results and frontend repair. The ordinary native gate now passes
+the pair results and frontend repair, published as `8e26925a`.
+[Journal 026](journal/026-checked-current-main-inventory.md) records the
+inventory and its limits. The ordinary native gate now passes
 13642 checks (13629 passing, 13 existing skips), with exactly six new IDs
 and no flips or retirements. The unchanged C++ runtime's setup measurement
 remains 73 GCC groups and fifteen handwritten goldens.
@@ -59,6 +64,9 @@ global-reader taint refusals, four unconsumed-result refusals, and one stale
 terminal golden. The examples/goldens are not silently rewritten; their
 migrations have named owners in the baseline task. This is not a full pair
 pass or generated-code acceptance. Main adoption remains separate.
+
+No JSON producer, Rust consumer or current-contract C++ runtime migration is
+claimed yet. The broader roadmap remains in progress.
 
 ## Historical runtime delivery
 

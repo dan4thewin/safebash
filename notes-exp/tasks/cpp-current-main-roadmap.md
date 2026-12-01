@@ -76,9 +76,10 @@ No new hand-written pair advances the generated-slice completion gate.
 | Artifact seam | Schema 4 -> new JSON version; optional EXIT/ERR, exact numbers/strings, source FD set, validation provenance | JSON producer |
 | Signals | Whole-program relevance and every explicit/backend-emitted poll, including protected return/reader edges | Signal-plan bridge, checkpoint regression |
 
-The baseline owner must expand this table into an operation-level inventory,
-using the actual shared compiler classifiers and existing specs. This table
-is a discrepancy seed, not a claim that the full language has been enumerated.
+The completed baseline owner expanded this table into the tracked
+[operation/fact inventory](cpp-current-main-inventory.json), with a
+source-token census and operation/fact/owner omission controls. This table
+remains a discrepancy seed, not a substitute for that maintained inventory.
 For example, DD134's element-typed loop binder is accepted but still pending
 on the inspected main; the emitter must use the actual checked binder type,
 not implement a different inference from that DD's desired future rule.
@@ -106,6 +107,7 @@ Do not silently regenerate expected output from either backend. A deliberately
 wrong result, omitted semantic operation, or weakened refusal must turn the
 appropriate acceptance gate red.
 
-Planning records are approved for publication. Implementation and combining
-the main/experiment histories are the next authorization boundary, not work
-performed by this roadmap commit.
+The planning commit did not implement the roadmap. DG subsequently approved
+the linked-worktree integration and directed "start work on the plan".
+Baseline preparation is complete; the shared-fact and bounded-runtime
+owners are the next independent roots. Adoption onto main remains separate.

@@ -1,0 +1,849 @@
+{
+  "format": 1,
+  "native_base": "85299be94d072227b63c53cdc0bff3f57b4a3b41",
+  "integration_base": "14ff2b6c7b3ea7d95454a2f170d29db0c4979a75",
+  "frontend_repair": "8e26925a73068425e891dd30e951d9a6cd51947b",
+  "consumer_implemented": false,
+  "scope": "A source-operation and retained-fact inventory, not the JSON wire schema or a claim that generated C++ exists. required names a family/subform needed by the first-slice requirements, not automatic admission of every shape in that family; the consumer capability manifest must enumerate its actual support. refuse means explicit capability rejection until its owner delivers it. Enum recognition alone does not establish source admission.",
+  "pair_record": "notes-exp/tasks/cpp-current-main-baseline.md",
+  "target_differences": [
+    "DD16: C++ collections use sorted std::map order. Source key loops take one owned sorted snapshot; body lookups remain live. Native also snapshots keys (DD75), but does not promise C++ sorted collection order.",
+    "DD16: ECMAScript regex, counted subjects including NUL, and standard iteration are named differences. Native Plan 9 validity proofs are not target proofs. Regex is refused by the first slice.",
+    "DD16: C++17 library/platform implementation is independent of the native no-libc runtime. Native host/target validation is not C++ platform validation."
+  ],
+  "pending_native": [
+    {
+      "rule": "DD134 collection-for binder typing is accepted but not implemented; do not infer element-typed binders from the collection element type alone.",
+      "evidence": ["sash/src/type_check.rs#check_for_binding_type"],
+      "owner": "notes-exp/tasks/ir-checked-source-facts.md"
+    },
+    {
+      "rule": "General braced-group retirement and symmetric conditional-block sugar are pending; current parse_group still constructs GroupOrigin::Braced.",
+      "evidence": ["notes/tasks/retire-command-groups.md", "sash/src/parse/parser.rs#parse_group"],
+      "owner": "notes-exp/tasks/cpp-language-completion.md"
+    },
+    {
+      "rule": "Source-order value stabilization and arguments-first attached redirects have native implementation owners. A readable source tree must not pretend those owners are completed or recover evaluation order by guessing from emitted SSA.",
+      "evidence": ["notes/tasks/q-capture-hoisting-order.md", "notes/tasks/q-stage-capture-redirect-order.md"],
+      "owner": "notes-exp/tasks/ir-checked-source-facts.md"
+    },
+    {
+      "rule": "Resultless compound/arithmetic statements and pointless-result rules have separate native owners; first-slice fixtures must not depend on legacy incidental results.",
+      "evidence": ["notes/tasks/q-compound-as-condition.md", "notes/tasks/q-arith-test-statement-status.md", "notes/tasks/reject-pointless-statements.md"],
+      "owner": "notes-exp/tasks/cpp-language-completion.md"
+    }
+  ],
+  "facts": {
+    "location": {
+      "available": "Span carries line and column; relex Origin distinguishes exact and enclosing locations.",
+      "missing": "Retain deterministic occurrence identity and honest origin precision; byte ranges discarded by the parser cannot be invented.",
+      "evidence": ["sash/src/ir.rs#Span", "sash/src/parse/lexer.rs#Origin"],
+      "owner": "notes-exp/tasks/ir-checked-source-facts.md"
+    },
+    "binding": {
+      "available": "bindings resolves lexical identities and source names once; global_names includes implicit main-loop and reader targets.",
+      "missing": "Retain source-to-bound occurrence correspondence, storage ownership, private entry initialization, args, slots and scratch lifetime distinctions.",
+      "evidence": ["sash/src/bindings.rs#resolve", "sash/src/bindings.rs#global_names", "sash/src/transform/functions.rs#initialize_body_locals"],
+      "owner": "notes-exp/tasks/ir-checked-source-facts.md"
+    },
+    "type": {
+      "available": "CheckedTypes contains the checker's scalar/element types and array/map kinds, including implicit targets.",
+      "missing": "Expose actual occurrence/operand types and typed empty collections; neither exporter nor consumer may default an unknown to string/array.",
+      "evidence": ["sash/src/type_check.rs#CheckedTypes"],
+      "owner": "notes-exp/tasks/ir-checked-source-facts.md"
+    },
+    "signature": {
+      "available": "CollectionSignature has one inferred count/kind/element signature; analyze_arity has fixed/variadic positional requirements.",
+      "missing": "Retain these actual signatures and call-slot mappings instead of recomputing from names or examples.",
+      "evidence": ["sash/src/type_check.rs#CollectionSignature", "sash/src/type_check.rs#infer_collection_signatures", "sash/src/transform/functions.rs#analyze_arity"],
+      "owner": "notes-exp/tasks/ir-checked-source-facts.md"
+    },
+    "target": {
+      "available": "Resolution distinguishes user functions, builtins, intrinsics and resolved external paths before binding and checking.",
+      "missing": "Export classified call targets with names/identities and explicit external command data; no consumer PATH re-resolution.",
+      "evidence": ["sash/src/resolve.rs#resolve_commands", "sash/src/resolve.rs#builtin_denotation", "sash/src/ssa.rs#BuiltinCmd::from_name"],
+      "owner": "notes-exp/tasks/ir-checked-source-facts.md"
+    },
+    "operand": {
+      "available": "command_exprs/value_args, unset_targets, collection_args, classify_attest and slice_operands distinguish values from binding-valued operands.",
+      "missing": "Serialize roles, not just argument arrays; retain evaluated indices and literal defaults without promoting storage names to string reads.",
+      "evidence": ["sash/src/ir.rs#command_exprs", "sash/src/ir.rs#value_args", "sash/src/ir.rs#unset_targets", "sash/src/ir.rs#collection_args", "sash/src/ir.rs#classify_attest", "sash/src/ir.rs#slice_operands"],
+      "owner": "notes-exp/tasks/ir-checked-source-facts.md"
+    },
+    "result": {
+      "available": "body_class/class_summary and producer classification distinguish effective void/status/int, forwarding, self-tail and termination; lookup/regex operations can have a second result.",
+      "missing": "Retain effective result and consumption/discard facts. Declared return_type, stdout and a C++ int return are not interchangeable.",
+      "evidence": ["sash/src/transform/functions.rs#body_class", "sash/src/transform/functions.rs#classify_producer", "sash/src/ssa.rs#lookup_has_status"],
+      "owner": "notes-exp/tasks/ir-checked-source-facts.md"
+    },
+    "control": {
+      "available": "Source branches and word loops survive; C-for currently becomes init plus a while/body/update structure. loop_jump_index owns counted transfers.",
+      "missing": "Keep a first-class C-for and lexical control destinations, including continue-to-update and capture/function barriers, through all shared passes.",
+      "evidence": ["sash/src/parse/parser.rs#parse_c_style_for", "sash/src/parse/arith.rs#lower_c_style_for", "sash/src/ir.rs#loop_jump_index"],
+      "owner": "notes-exp/tasks/ir-checked-source-facts.md"
+    },
+    "capture": {
+      "available": "single_value_command/value_command and capture_body_is_pure distinguish direct values from executable stdout bodies and buffer eligibility.",
+      "missing": "Retain result channel, body identity, transport and checked completion/publication facts; purity is buffer eligibility, not freedom from effects.",
+      "evidence": ["sash/src/ir.rs#single_value_command", "sash/src/ir.rs#value_command", "sash/src/capture_purity.rs#capture_body_is_pure"],
+      "owner": "notes-exp/tasks/ir-checked-source-facts.md"
+    },
+    "fd": {
+      "available": "resolved_fd, validated_fd_number and program_referenced_fds provide canonical descriptor facts across every body.",
+      "missing": "Export source-FD reservations and redirect operands/order; generated private descriptors must not collide with source descriptors.",
+      "evidence": ["sash/src/ir.rs#resolved_fd", "sash/src/ir.rs#validated_fd_number", "sash/src/ir.rs#program_referenced_fds"],
+      "owner": "notes-exp/tasks/ir-checked-source-facts.md"
+    },
+    "validation": {
+      "available": "Normal source validation, binding, type checking and lowering precede artifact production; native/C additionally run the SSA taint backstop.",
+      "missing": "Record actual validation/profile switches and retained checked facts without claiming unrun passes. No consumer taint re-inference or implicit bypass.",
+      "evidence": ["sash/src/lib.rs#cli_main", "sash/src/lib.rs#run_ssa_taint_gate", "sash/src/validate.rs#check_taint", "spec/taint.sh#globintro.1"],
+      "owner": "notes-exp/tasks/emit-ir-json-for-c-transpiler.md"
+    },
+    "publication": {
+      "available": "Ordinary collection fillers accumulate complete batches; scratch is fresh and immutable. Handler-visible globals preserve completed writes, not interrupted publication.",
+      "missing": "Retain construction/append/replacement and handler storage facts; supply shared C++ staging/publication and fresh-entry behavior.",
+      "evidence": ["sash/src/scratch.rs", "sash/src/transform/functions.rs#initialize_body_locals", "sash-cpp/include/sash/runtime.hpp"],
+      "owner": "notes-exp/tasks/cpp-current-main-runtime-alignment.md"
+    },
+    "regex": {
+      "available": "Native static validation and immutable-value r? proofs belong to the Plan 9 engine; match/substitution result kinds are explicit.",
+      "missing": "Target-qualified ECMAScript validation/proofs and text-plus-boolean helpers; deployment/public interface remains a later decision gate.",
+      "evidence": ["sash/src/regex_validate.rs", "sash/src/regex_proof.rs", "sash-cpp/include/sash/runtime.hpp"],
+      "owner": "notes-exp/tasks/cpp-regex-target-alignment.md"
+    },
+    "signal": {
+      "available": "signals::prepare plans explicit and backend-required checkpoints with protected acquisition/resolution regions.",
+      "missing": "Export and consume the shared plan; ad hoc function/command polls cannot stand in for it. First slice is signal-free.",
+      "evidence": ["sash/src/signals.rs#prepare", "sash-cpp/src/lifecycle.cpp"],
+      "owner": "notes-exp/tasks/ir-signal-plan-export.md"
+    }
+  },
+  "positions": [
+    {
+      "id": "roots",
+      "rule": "Main, every named function, EXIT and ERR are independent executable roots; absent handlers differ from present empty handlers.",
+      "facts": ["location", "binding", "result", "publication", "validation"],
+      "evidence": ["sash/src/ir.rs#Program", "sash/src/bindings.rs"],
+      "owner": "notes-exp/tasks/ir-checked-source-facts.md",
+      "acceptance": "An invalid use in an uncalled function or either handler cannot disappear; explicit empty EXIT/ERR remains present in the artifact."
+    },
+    {
+      "id": "structural-bodies",
+      "rule": "Visit reached condition lists and nested branch/loop/dispatch bodies; structural nesting does not invent a private scope.",
+      "facts": ["location", "binding", "control"],
+      "evidence": ["sash/src/ir.rs#child_bodies", "sash/src/ir.rs#walk_scoped_structural_stmts"],
+      "owner": "notes-exp/tasks/ir-checked-source-facts.md",
+      "acceptance": "The same logical global is used inside and after a branch while an anonymous body's private binding remains distinct."
+    },
+    {
+      "id": "capture-bodies",
+      "rule": "Visit anonymous bodies nested in any operand without leaking caller positional/status/control context; inherited bindings retain identities.",
+      "facts": ["binding", "capture", "signature", "control", "validation"],
+      "evidence": ["sash/src/ir.rs#cmdsub_bodies", "sash/src/ir.rs#walk_expr_tree"],
+      "owner": "notes-exp/tasks/ir-checked-source-facts.md",
+      "acceptance": "Two sibling captures with identically spelled private locals get distinct IDs, and a nested unsupported operation is refused."
+    },
+    {
+      "id": "word-parts",
+      "rule": "Double-quoted and concatenated parts retain order, type and literal/cstring decoding; decoded bytes are never reparsed as syntax.",
+      "facts": ["type", "operand", "capture", "location"],
+      "evidence": ["sash/src/ir.rs#walk_expr_tree", "sash/src/parse/expr.rs"],
+      "owner": "notes-exp/tasks/ir-checked-source-facts.md",
+      "acceptance": "A NUL and a dollar in decoded literal bytes survive exactly, and a capture hidden between literal parts is classified."
+    },
+    {
+      "id": "defaults",
+      "rule": "Disposition/default messages are literal-only where the parser requires it; empty literal fallback differs from an absent fallback/elision.",
+      "facts": ["type", "operand", "validation"],
+      "evidence": ["sash/src/parse/expr.rs#parse_disposition_literal", "sash/src/parse/expr.rs#parse_splat_op"],
+      "owner": "notes-exp/tasks/ir-checked-source-facts.md",
+      "acceptance": "Literal dollar/capture-shaped fallback text does not execute; an empty splat fallback yields one empty argument, not zero."
+    },
+    {
+      "id": "subscripts",
+      "rule": "Read, write, unset and parameter indices are evaluated operands; their collection names are identities, with array/map-specific key types.",
+      "facts": ["binding", "type", "operand", "capture"],
+      "evidence": ["sash/src/ir.rs#walk_arith_subscripts", "sash/src/ir.rs#unset_targets", "sash/src/ir.rs#walk_expr_tree"],
+      "owner": "notes-exp/tasks/ir-checked-source-facts.md",
+      "acceptance": "A nested capture in a legal map index is not skipped and the same index is evaluated exactly once at a mutation."
+    },
+    {
+      "id": "arithmetic-imports",
+      "rule": "Arithmetic calls, imported normal expansions and subscript operands retain their different grammar/type roles.",
+      "facts": ["type", "target", "signature", "operand", "result"],
+      "evidence": ["sash/src/ir.rs#walk_arith_expansion_roots", "sash/src/ir.rs#walk_arith_imported_operands", "sash/src/ir.rs#walk_arith_funccalls"],
+      "owner": "notes-exp/tasks/ir-checked-source-facts.md",
+      "acceptance": "A nested integer call has its actual arity and slot facts; a string cell never silently becomes integer zero."
+    },
+    {
+      "id": "test-patterns",
+      "rule": "Test and dispatch subjects/patterns, including lazy alternatives, are operands; explicit default is not a pattern wildcard.",
+      "facts": ["type", "operand", "capture", "control", "regex"],
+      "evidence": ["sash/src/ir.rs#walk_test_operands", "sash/src/ir.rs#Case", "sash/src/parse/parser.rs#parse_dispatch"],
+      "owner": "notes-exp/tasks/ir-checked-source-facts.md",
+      "acceptance": "An untaken pattern capture does not execute and a default arm remains distinguishable from a literal star."
+    },
+    {
+      "id": "binding-operands",
+      "rule": "Reader/filler/attest/slice targets and collection aliases are typed storage roles, not normal string arguments.",
+      "facts": ["binding", "type", "signature", "operand", "publication"],
+      "evidence": ["sash/src/ir.rs#command_exprs", "sash/src/ir.rs#collection_args", "sash/src/ir.rs#classify_attest"],
+      "owner": "notes-exp/tasks/ir-checked-source-facts.md",
+      "acceptance": "An integer slot forwarded twice stays an integer collection; a literal that merely looks like =name stays data."
+    },
+    {
+      "id": "redirect-targets",
+      "rule": "Redirect targets and descriptor operands are included independently of call arguments and all body nesting.",
+      "facts": ["operand", "fd", "capture", "validation"],
+      "evidence": ["sash/src/ir.rs#program_referenced_fds", "sash/src/ir.rs#walk_own_exprs"],
+      "owner": "notes-exp/tasks/ir-checked-source-facts.md",
+      "acceptance": "A source fd mentioned only inside a handler or nested capture is still reserved; unsupported redirect use is not silently stripped."
+    },
+    {
+      "id": "collection-literals",
+      "rule": "Array elements and map values retain individual types, captures, ordering and publication; stored map-key bytes are not reparsed.",
+      "facts": ["type", "operand", "capture", "publication"],
+      "evidence": ["sash/src/ir.rs#walk_expr_tree", "sash/src/type_check.rs"],
+      "owner": "notes-exp/tasks/ir-checked-source-facts.md",
+      "acceptance": "An unsupported operation in a later element is refused before output publication, and empty literals retain their checked element type."
+    },
+    {
+      "id": "c-for-clauses",
+      "rule": "Init, condition, update and body remain separately recognizable; each clause participates in binding, typing, taint and nested operand traversal.",
+      "facts": ["location", "binding", "type", "control", "validation"],
+      "evidence": ["sash/src/parse/parser.rs#parse_c_style_for", "sash/src/parse/arith.rs#lower_c_style_for"],
+      "owner": "notes-exp/tasks/ir-checked-source-facts.md",
+      "acceptance": "Interior continue executes update once, break executes it zero times, and a call hidden in a header is classified."
+    }
+  ],
+  "operations": [
+    {
+      "id": "literal-words",
+      "covers": ["expr:Literal", "expr:SingleQuoted", "expr:DoubleQuoted", "expr:Concat"],
+      "rule": "DD64/DD115: counted decoded bytes, explicit interpolation and current named cstring escapes including NUL; no consumer source reparse.",
+      "facts": ["location", "type", "operand"],
+      "cpp": "std::string and counted output APIs exist; literals need a safe generated byte encoding.",
+      "gap": "JSON encoding and generated literals must preserve empty/NUL/UTF-8 data and avoid C++ greedy-escape bugs.",
+      "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
+      "evidence": ["sash/src/parse/expr.rs", "sash/src/parse/lexer.rs", "sash-cpp/include/sash/runtime.hpp"],
+      "acceptance": "Compare exact bytes and lengths for empty, NUL, named shorthand and numeric quoted escapes; decoded dollar text never executes."
+    },
+    {
+      "id": "scalar-identity-and-type",
+      "covers": ["expr:SimpleExpansion", "arith:Var", "arith:DollarVar", "var-type:String", "var-type:Int"],
+      "rule": "DD62/DD86: meaningful zero, actual globals, typed scalar bindings and fresh private lifetimes; immutable clean args are distinct from process argv.",
+      "facts": ["binding", "type", "signature", "validation"],
+      "cpp": "C++ string/i64 storage exists; generated globals, private declarations and parameter bindings do not.",
+      "gap": "Never use source spelling alone as identity or infer type from an initializer/default.",
+      "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
+      "evidence": ["sash/src/bindings.rs", "sash/src/type_check.rs#CheckedTypes", "sash/src/transform/functions.rs#initialize_body_locals"],
+      "acceptance": "Same-named locals in different functions stay distinct; repeated calls start from zero while completed global writes remain visible."
+    },
+    {
+      "id": "assignment-and-declaration",
+      "covers": ["stmt:Assignment", "stmt:Declaration", "assign-op:Set", "assign-op:Append", "decl-keyword:Declare", "decl-keyword:Readonly"],
+      "rule": "DD35/DD86: scalar/collection type and constness come from checked declarations; writes and discarded value sinks do not invent a source status.",
+      "facts": ["binding", "type", "operand", "publication", "result"],
+      "cpp": "C++ assignment and checked arithmetic primitives exist; collection append needs staged publication.",
+      "gap": "Preserve actual target kind, source-order writes and no-result use; native pending incidental-result rules are not new consumer features.",
+      "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
+      "evidence": ["sash/src/parse/parser.rs#declaration_axes", "sash/src/type_check.rs", "sash/src/transform/statements.rs"],
+      "acceptance": "An int += remains arithmetic, string += remains concatenation, and a failed replacement leaves the prior published global visible to ERR."
+    },
+    {
+      "id": "legacy-declaration-tags",
+      "covers": ["decl-keyword:Export"],
+      "rule": "An AST declaration tag is not permission to accept Bash export/local/readonly spellings; source validation remains authoritative.",
+      "facts": ["validation", "type"],
+      "cpp": "No generated source support is required for rejected legacy declaration forms.",
+      "gap": "Do not serialize an unvalidated AST and advertise legacy enum comments as the source language.",
+      "first_slice": "internal", "owner": "notes-exp/tasks/emit-ir-json-for-c-transpiler.md",
+      "evidence": ["sash/src/parse/parser.rs#declaration_axes", "sash/src/validate.rs"],
+      "acceptance": "Rejected source cannot be turned into usable JSON by selecting the artifact-only path."
+    },
+    {
+      "id": "collection-literals",
+      "covers": ["expr:Array", "expr:AssocArray"],
+      "rule": "DD75/DD76/DD100: string/int arrays and maps have meaningful empty values and checked element types; C++ ordering is deliberately sorted.",
+      "facts": ["binding", "type", "operand", "publication"],
+      "cpp": "Array<T>/Map<T>, set/cell/len and typed C++ storage exist.",
+      "gap": "Generated constructors and complete-batch append/replacement must preserve types and publication, not alias temporary arrays.",
+      "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
+      "evidence": ["sash/src/type_check.rs", "sash-cpp/include/sash/runtime.hpp"],
+      "acceptance": "Typed empty arrays/maps, sparse integer keys and string/int elements behave correctly across assignment and slot forwarding."
+    },
+    {
+      "id": "cell-read-and-write",
+      "covers": ["expr:Subscript", "arith:Subscript", "arith:Expansion"],
+      "rule": "DD79/DD80: array indices and map keys have distinct grammar/types; missing cells yield the element's meaningful zero.",
+      "facts": ["binding", "type", "operand", "capture"],
+      "cpp": "cell/set helpers exist with negative-index refusal and typed missing values.",
+      "gap": "Evaluate indices once and retain checked element/key types, including arithmetic imports and nested legal map-key captures.",
+      "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
+      "evidence": ["sash/src/ir.rs#walk_arith_subscripts", "sash/src/type_check.rs", "sash-cpp/include/sash/runtime.hpp"],
+      "acceptance": "A missing int cell is 0, a missing string cell is empty, a negative array key refuses, and mutation does not evaluate its key twice."
+    },
+    {
+      "id": "dispositions-and-trust",
+      "covers": ["expr:ParameterExpansion"],
+      "rule": "DD65/DD77/DD84: scalar/cell :-, :?, :~ and independent :! preserve context-specific type and literal operands; integer zero elision remains deferred.",
+      "facts": ["binding", "type", "operand", "validation"],
+      "cpp": "default/require/int-required and elision helpers exist, but a helper's behavior is not automatically native compatibility.",
+      "gap": "C++ integer append_elided currently drops zero; native keeps rendered 0. Bind the actual checked disposition, never an arbitrary operator string.",
+      "first_slice": "refuse", "owner": "notes-exp/tasks/cpp-language-completion.md",
+      "evidence": ["sash/src/parse/expr.rs#parse_disposition_operator", "sash/src/parse/expr.rs#parse_trusted_operator", "sash-cpp/include/sash/runtime.hpp"],
+      "acceptance": "Distinguish empty-string fallback from integer 0 and invalid numeric conversion; :! changes only checked use permissions, never runtime bytes."
+    },
+    {
+      "id": "trusted-read",
+      "covers": [],
+      "rule": "DD127/DD128: an explicit trusted read is a use-site escape, not taint cleanup or permission to write an inherited readonly ERR global.",
+      "facts": ["binding", "type", "operand", "validation"],
+      "cpp": "No runtime declassification operation is needed for an already checked read.",
+      "gap": "The producer must retain the actual modifier independently of disposition and must not manufacture it for C++ acceptance.",
+      "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
+      "evidence": ["sash/src/ir.rs#ParameterExpansion", "sash/src/validate.rs#check_taint", "spec/taint.sh"],
+      "acceptance": "A legal trusted read emits unchanged bytes; removing the source escape from the companion invalid fixture still gets a producer refusal."
+    },
+    {
+      "id": "splats",
+      "covers": [],
+      "rule": "DD69/DD84: @collection denotes values; explicit empty fallback gives one empty argument, :~ gives none, and :? requires nonempty collection.",
+      "facts": ["binding", "type", "operand", "signature"],
+      "cpp": "append_splat, elision and map-pairing helpers exist.",
+      "gap": "Preserve each disposition and per-element rendering; source map iteration order is target-qualified, not an accidental native comparison.",
+      "first_slice": "refuse", "owner": "notes-exp/tasks/cpp-language-completion.md",
+      "evidence": ["sash/src/parse/expr.rs#parse_splat_op", "sash/src/transform/expressions.rs#splat_disposition", "sash-cpp/include/sash/runtime.hpp"],
+      "acceptance": "An empty array with :- produces argc 1 and with :~ produces argc 0; a map splat emits values rather than keys."
+    },
+    {
+      "id": "substring-and-normalized-sugar",
+      "covers": [],
+      "rule": "DD65/DD63/DD96: admitted substring and sed spellings normalize through the parser; retired Bash operators and rejection sentinels are not operations.",
+      "facts": ["type", "operand", "result", "regex", "validation"],
+      "cpp": "substring and regex string helpers exist, but substitution booleans and target proofs need migration.",
+      "gap": "Export normalized checked operations with honest locations; do not reparse encoded operator strings or turn sentinels into fallbacks.",
+      "first_slice": "refuse", "owner": "notes-exp/tasks/cpp-language-completion.md",
+      "evidence": ["sash/src/parse/expr.rs#split_operator", "sash/src/parse/expr.rs#parse_disposition_operator", "sash/src/parse/expr.rs#build_sed_sub"],
+      "acceptance": "Unsupported trim/case/indirect forms remain source refusals; chained substitutions preserve lazy/result obligations and literal-field rules."
+    },
+    {
+      "id": "integer-operators",
+      "covers": ["expr:Arithmetic", "arith:Literal", "arith:BinOp", "arith:UnaryOp", "arith:Paren", "arith-op:Add", "arith-op:Sub", "arith-op:Mul", "arith-op:Div", "arith-op:Mod", "arith-op:Pow", "arith-op:Eq", "arith-op:Ne", "arith-op:Lt", "arith-op:Le", "arith-op:Gt", "arith-op:Ge", "arith-op:Shl", "arith-op:Shr", "arith-op:BitAnd", "arith-op:BitOr", "arith-op:BitXor", "unary-arith-op:Neg", "unary-arith-op:Pos", "unary-arith-op:Not", "unary-arith-op:BitNot"],
+      "rule": "DD31/DD58: signed i64 arithmetic, exact literal interpretation, explicit conversion and fatal arithmetic faults.",
+      "facts": ["type", "operand", "result"],
+      "cpp": "Checked arithmetic and strict integer conversion helpers exist.",
+      "gap": "Generate calls without signed C++ overflow/shift UB; preserve native value types and source fault routing.",
+      "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
+      "evidence": ["sash/src/ir.rs#IrArithOp", "sash/src/parse/arith.rs", "sash-cpp/include/sash/runtime.hpp", "sash-cpp/examples/arithmetic_report.cpp"],
+      "acceptance": "INT64_MIN/MAX round-trip exactly; overflow, division zero and invalid shifts enter ERR without publishing the interrupted assignment."
+    },
+    {
+      "id": "lazy-arithmetic",
+      "covers": ["arith:Ternary", "arith:Comma", "arith-op:And", "arith-op:Or"],
+      "rule": "DD31/DD95: reached arithmetic operands only; statement comma mutations and condition preludes keep their distinct result uses.",
+      "facts": ["type", "operand", "control", "result"],
+      "cpp": "C++ lazy operators/control flow are available; checked arithmetic helpers must only run on reached operands.",
+      "gap": "Keep explicit source sequencing rather than using unspecified C++ function-argument evaluation order.",
+      "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
+      "evidence": ["sash/src/parse/arith.rs", "sash/src/parse/parser.rs#condition_shape_fault"],
+      "acceptance": "An unselected divide-by-zero branch does not run; a condition mutation prelude runs once per test."
+    },
+    {
+      "id": "arithmetic-writes",
+      "covers": ["assign-op:Arith", "arith:Assign", "arith:CompoundAssign", "arith:PostIncDec", "arith:SubscriptAssign"],
+      "rule": "DD31/DD79: legal scalar/cell mutation is statement work; parser normalization does not license a value result from a write.",
+      "facts": ["binding", "type", "operand", "control", "publication"],
+      "cpp": "Checked arithmetic plus cell/set primitives exist.",
+      "gap": "Retain mutations in C-for clauses and normalize consistently for ordinary statements; do not serialize already-eliminated intermediates accidentally.",
+      "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
+      "evidence": ["sash/src/parse/arith.rs", "sash/src/ir.rs#ArithExpr", "sash-cpp/include/sash/runtime.hpp"],
+      "acceptance": "C-for update and cell compound assignment execute once, and a fault leaves the old target value visible."
+    },
+    {
+      "id": "rejected-prefix-increment",
+      "covers": ["arith:PreIncDec"],
+      "rule": "Parser-intermediate prefix increment/decrement is not an admitted downstream operation.",
+      "facts": ["validation"],
+      "cpp": "C++ happens to support prefix increments; that is not source authority.",
+      "gap": "Keep the source refusal and reject impossible/unvalidated wire shapes instead of implementing C++ syntax merely because it exists.",
+      "first_slice": "internal", "owner": "notes-exp/tasks/emit-ir-json-for-c-transpiler.md",
+      "evidence": ["sash/src/parse/arith.rs", "sash/src/emit_ir.rs"],
+      "acceptance": "A rejected prefix-mutation source cannot yield a usable artifact."
+    },
+    {
+      "id": "calls-and-functions",
+      "covers": ["stmt:Command", "stmt:Function", "arith:FuncCall"],
+      "rule": "DD81/DD86/DD100: unique hoisted functions, checked scalar arity and one typed collection signature; slots are aliases with strict non-overlap.",
+      "facts": ["binding", "signature", "target", "operand", "result", "control"],
+      "cpp": "Handwritten C++ functions/reference parameters exist; no generated signature or call emitter exists.",
+      "gap": "Emit real functions using retained classification and exact slot mappings; repeated private locals and caller argument values must stay independent.",
+      "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
+      "evidence": ["sash/src/bindings.rs", "sash/src/type_check.rs#infer_collection_signatures", "sash/src/transform/functions.rs#analyze_arity"],
+      "acceptance": "Typed slot forwarding preserves array/map and element types; source alias collisions reject; distinct return kinds remain distinct C++ interfaces."
+    },
+    {
+      "id": "returns",
+      "covers": ["stmt:ReturnProducer", "builtin:return"],
+      "rule": "DD55/DD58/DD74: bare return/fallthrough is void; status and int require compatible explicit results; forwarding preserves kind and self-tail is a loop edge.",
+      "facts": ["result", "target", "signature", "control"],
+      "cpp": "CommandResult and arithmetic values exist; generated result-kind-specific functions do not.",
+      "gap": "Do not infer effective status from declared return_type or convert integers to status. Self-tail emission has a separate refused entry.",
+      "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
+      "evidence": ["sash/src/transform/functions.rs#body_class", "sash/src/transform/functions.rs#classify_producer"],
+      "acceptance": "Forward void/status/int results without coercion; int capture returns the integer even when the function writes stdout."
+    },
+    {
+      "id": "self-tail",
+      "covers": [],
+      "rule": "DD27/DD74: legal self-tail control is a loop edge, with fresh private body entry and preserved outer storage, not a result exit or unrestricted recursion.",
+      "facts": ["control", "binding", "signature", "result"],
+      "cpp": "Real generated functions alone do not guarantee bounded-stack self-tail execution.",
+      "gap": "Emit the explicit loop/rebinding from shared checked tail facts; do not rely on optional C++ tail-call optimization.",
+      "first_slice": "refuse", "owner": "notes-exp/tasks/cpp-language-completion.md",
+      "evidence": ["sash/src/transform/functions.rs#classify_producer", "sash/src/transform/functions.rs#initialize_body_locals"],
+      "acceptance": "A long self-tail run uses bounded stack and resets private locals without clearing globals or aliased slots."
+    },
+    {
+      "id": "if-and-while",
+      "covers": ["stmt:If", "stmt:While", "stmt:ArithTest"],
+      "rule": "DD68/DD95: source control flow, repeated condition evaluation and lazy selection; ordinary body failures remain checked.",
+      "facts": ["control", "result", "binding", "operand"],
+      "cpp": "C++ branches/loops can represent these directly.",
+      "gap": "Use retained result consumers and lexical transfers, not flattened labels or a status guessed from the final statement.",
+      "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
+      "evidence": ["sash/src/parse/parser.rs", "sash/src/transform/control_flow.rs"],
+      "acceptance": "Only the selected branch runs, while re-evaluates its condition, and catching a call result does not catch failures in its body."
+    },
+    {
+      "id": "c-for",
+      "covers": ["group-origin:CStyleFor"],
+      "rule": "DD68: source C-for has distinct init, condition, update and body; continue targets update and break bypasses it.",
+      "facts": ["control", "binding", "type", "location"],
+      "cpp": "A real C++ for can preserve the source shape.",
+      "gap": "Current AST has already desugared this shape; add shared first-class source structure rather than heuristically reconstructing it in the exporter.",
+      "first_slice": "required", "owner": "notes-exp/tasks/ir-checked-source-facts.md",
+      "evidence": ["sash/src/parse/parser.rs#parse_c_style_for", "sash/src/parse/arith.rs#lower_c_style_for"],
+      "acceptance": "A branch containing continue still updates exactly once; break does not update. This is a preservation gate, not a claim of a demonstrated current bug."
+    },
+    {
+      "id": "map-key-for",
+      "covers": ["stmt:For", "builtin:keys"],
+      "rule": "DD75/DD16: $(keys MAP) snapshots once at entry; C++ sorts that snapshot. Mutations never change the saved sequence, but body lookups see current values.",
+      "facts": ["binding", "type", "operand", "control", "publication"],
+      "cpp": "snapshot_keys already returns owned Array<string>; LiveRange remains a library API, not source key-loop semantics.",
+      "gap": "Generated loops must use the owned snapshot; keys MAP ARRAY also needs ordinary accumulation or fresh scratch construction.",
+      "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
+      "evidence": ["sash/src/transform/control_flow.rs#try_dispatch_array", "sash-cpp/include/sash/runtime.hpp#snapshot_keys"],
+      "acceptance": "Delete/reinsert a saved key and insert a new key: saved keys appear once in sorted order, new keys do not, and body lookups observe the mutations."
+    },
+    {
+      "id": "word-and-value-for",
+      "covers": [],
+      "rule": "DD68/DD75: explicit nonempty source list, data-dependent empty iteration allowed; current checked binder type must not be replaced by pending DD134 policy.",
+      "facts": ["binding", "type", "operand", "control"],
+      "cpp": "values/live collection traversal helpers exist but are not an automatic source iteration plan.",
+      "gap": "Retain word-list versus collection/value iteration and actual binder conversion/type; do not infer semantics from generic table-loop helpers.",
+      "first_slice": "refuse", "owner": "notes-exp/tasks/cpp-language-completion.md",
+      "evidence": ["sash/src/type_check.rs#check_for_binding_type", "sash/src/transform/pipelines.rs#lower_for_array"],
+      "acceptance": "Empty runtime input executes zero iterations; integer collection elements follow the producer's actual checked binder type."
+    },
+    {
+      "id": "loop-transfers",
+      "covers": ["builtin:break", "builtin:continue"],
+      "rule": "DD68/DD86: transfers target lexical loops and cannot escape a function/capture body; counted forms use canonical checked target selection.",
+      "facts": ["control", "binding"],
+      "cpp": "Direct C++ break/continue cover the first-slice simple destinations; counted outer transfers need explicit lowering.",
+      "gap": "Retain destinations and C-for update semantics; refuse unsupported counted subforms rather than silently using the nearest loop.",
+      "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
+      "evidence": ["sash/src/ir.rs#loop_jump_index", "sash/src/transform/control_flow.rs"],
+      "acceptance": "An interior continue reaches its own C-for update, while a nested capture cannot jump to the enclosing function's loop."
+    },
+    {
+      "id": "logical-lists-and-marks",
+      "covers": ["stmt:List", "list-op:And", "list-op:Or", "stmt:Suppressed", "stmt:Negated"],
+      "rule": "DD55/DD70/DD74: handling, negation and explicit result discard are distinct; no mark reaches operand captures or called bodies.",
+      "facts": ["result", "operand", "control", "capture", "validation"],
+      "cpp": "Explicit CommandResult checking can implement the selected consumers.",
+      "gap": "Retain source discard versus disabled implicit checking; one-stage Pipeline.negated is also the standalone ! carrier.",
+      "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
+      "evidence": ["sash/src/ir.rs#StmtKind", "sash/src/transform/stmt_handlers.rs", "sash/src/transform/functions.rs"],
+      "acceptance": "Handled external failure reaches the correct arm; discarded call status does not suppress an internal failure or an argument capture."
+    },
+    {
+      "id": "source-groups",
+      "covers": ["stmt:Group", "group-origin:Braced"],
+      "rule": "Current AST still constructs source braced groups; accepted group retirement remains separately pending.",
+      "facts": ["control", "result", "location", "validation"],
+      "cpp": "No general source-group feature is required by the first slice.",
+      "gap": "Do not claim the pending source-group retirement is already implemented or confuse source groups with generated arithmetic/C-for carriers.",
+      "first_slice": "refuse", "owner": "notes-exp/tasks/cpp-language-completion.md",
+      "evidence": ["sash/src/ir.rs#GroupOrigin", "sash/src/parse/parser.rs#parse_group", "notes/tasks/retire-command-groups.md"],
+      "acceptance": "A refused braced group cannot sneak through a redirect/mark; a legal C-for is exported as its own source node, not mistaken for a group."
+    },
+    {
+      "id": "normalized-arithmetic-sequences",
+      "covers": ["group-origin:ArithComma"],
+      "rule": "The parser-generated carrier for ordered arithmetic mutations is distinct from a source braced group.",
+      "facts": ["control", "operand", "location", "result"],
+      "cpp": "Ordered statements can implement legal mutations without admitting general source groups.",
+      "gap": "Retain or normalize the explicit origin through shared source facts; never heuristically reconstruct it from arbitrary group contents.",
+      "first_slice": "internal", "owner": "notes-exp/tasks/ir-checked-source-facts.md",
+      "evidence": ["sash/src/ir.rs#GroupOrigin", "sash/src/parse/arith.rs"],
+      "acceptance": "A legal mutation sequence keeps source order and no-result semantics, even while general braced groups remain a first-slice refusal."
+    },
+    {
+      "id": "dispatch",
+      "covers": ["stmt:Case"],
+      "rule": "DD66: [[ subject PATTERN { body } ... || { default } ]] with lazy reached patterns; the Case tag is not Bash case/esac.",
+      "facts": ["control", "operand", "type", "capture", "regex"],
+      "cpp": "String/test primitives exist, but no generated dispatch emitter.",
+      "gap": "Preserve subject stabilization, explicit default and lazy pattern effects; regex arms need target-qualified proof.",
+      "first_slice": "refuse", "owner": "notes-exp/tasks/cpp-language-completion.md",
+      "evidence": ["sash/src/parse/parser.rs#parse_dispatch", "sash/src/ir.rs#Case", "sash/src/transform/control_flow.rs"],
+      "acceptance": "An unvisited pattern cannot mutate the subject or run a command; default is not represented by a wildcard string."
+    },
+    {
+      "id": "basic-tests",
+      "covers": ["expr:Test", "test-expr:Unary", "test-expr:Binary", "test-expr:Not", "test-expr:And", "test-expr:Or", "builtin:[[", "unary-test:-n", "unary-test:-z", "binary-test:==", "binary-test:!="],
+      "rule": "DD30/DD62/DD95: string comparisons, explicit negation and short-circuit boolean structure; whole int operands require explicit string rendering.",
+      "facts": ["type", "operand", "result", "control"],
+      "cpp": "Counted string comparisons and C++ lazy boolean operators are sufficient.",
+      "gap": "Do not reinterpret == as glob matching or serialize a whole test as source text.",
+      "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
+      "evidence": ["sash/src/parse/parser.rs#is_unary_test_op", "sash/src/parse/parser.rs#is_binary_test_op", "sash/src/type_check.rs"],
+      "acceptance": "NUL-containing strings compare by full contents and untaken boolean operands do not execute."
+    },
+    {
+      "id": "shape-tests",
+      "covers": ["unary-test:i?", "unary-test:p?", "unary-test:g?", "unary-test:cpath?", "unary-test:0?"],
+      "rule": "DD93/DD135: explicit content-shape/NUL predicates, distinct from taint cleanliness and regex validity.",
+      "facts": ["type", "operand", "result", "validation"],
+      "cpp": "Strict integer parsing exists; other predicates need exact admitted-source implementations.",
+      "gap": "No locale-dependent approximations or universal trust inference from a successful test.",
+      "first_slice": "refuse", "owner": "notes-exp/tasks/cpp-language-completion.md",
+      "evidence": ["sash/src/parse/parser.rs#is_unary_test_op", "sash/src/codegen/tests.rs", "sash-cpp/include/sash/runtime.hpp"],
+      "acceptance": "Integer boundaries, embedded NUL and disallowed path bytes receive their own correct verdicts without declassifying an unrelated binding."
+    },
+    {
+      "id": "file-tests",
+      "covers": ["unary-test:-f", "unary-test:-d", "unary-test:-e", "unary-test:-r", "unary-test:-w", "unary-test:-x", "unary-test:-s", "unary-test:-L", "unary-test:-h", "unary-test:-b", "unary-test:-c", "unary-test:-p", "unary-test:-k", "unary-test:-g", "unary-test:-u", "unary-test:-S", "unary-test:-O", "unary-test:-G", "unary-test:-N", "unary-test:-a", "binary-test:-nt", "binary-test:-ot", "binary-test:-ef"],
+      "rule": "DD30/DD135: filename predicates use actual filesystem semantics and reject NUL at both operands before lookup.",
+      "facts": ["type", "operand", "result"],
+      "cpp": "Platform file predicates exist in the handwritten file example/runtime.",
+      "gap": "Map every admitted predicate explicitly; platform portability and operational failures need their own assertions.",
+      "first_slice": "refuse", "owner": "notes-exp/tasks/cpp-language-completion.md",
+      "evidence": ["sash/src/codegen/tests.rs", "sash-cpp/examples/file_report.cpp", "sash-cpp/src/platform_posix.cpp"],
+      "acceptance": "A filename containing NUL is not truncated to a valid existing path, including either binary-test operand."
+    },
+    {
+      "id": "recognized-but-rejected-tests",
+      "covers": ["unary-test:-v", "unary-test:-o", "unary-test:-R", "unary-test:-t", "binary-test:-eq", "binary-test:-ne", "binary-test:-lt", "binary-test:-le", "binary-test:-gt", "binary-test:-ge"],
+      "rule": "SB5028 rejects unsupported unary tests; SB5019 rejects numeric [[ ]] comparisons in favor of arithmetic.",
+      "facts": ["validation", "type"],
+      "cpp": "C++ operations or parser recognition do not authorize these source forms.",
+      "gap": "Keep rejected spellings out of the admitted wire/consumer vocabulary.",
+      "first_slice": "internal", "owner": "notes-exp/tasks/emit-ir-json-for-c-transpiler.md",
+      "evidence": ["sash/src/validate.rs#unsupported_unary_test_hint", "sash/src/validate.rs#check_unsupported_test_ops"],
+      "acceptance": "Each rejected operator still fails in --emit-ir rather than reaching generated code."
+    },
+    {
+      "id": "scalar-attest",
+      "covers": ["builtin:attest", "attest-form:Scalar", "attest-predicate:Test"],
+      "rule": "DD93/DD127/DD128: legal adjacent scalar attestation validates a predicate; failed-path replacement and inherited taint have separate checked rules.",
+      "facts": ["binding", "operand", "result", "validation", "control"],
+      "cpp": "Runtime checks and terminal failure routing can express scalar tests; no generic unchecked declassify operation is needed.",
+      "gap": "Retain target/predicate roles and caught versus checked failure; normal producer taint enforcement remains mandatory.",
+      "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
+      "evidence": ["sash/src/ir.rs#classify_attest", "sash/src/validate.rs#check_taint", "spec/taint.sh"],
+      "acceptance": "A legal adjacent equality attest accepts the matching captured bytes and rejects others; deleting/moving it causes the expected producer refusal."
+    },
+    {
+      "id": "collection-and-converting-attest",
+      "covers": ["attest-form:Indexed", "attest-form:Map", "attest-predicate:ArithConvert"],
+      "rule": "DD93/DD100: collection attest-all is lazy over checked element/key roles; conversion binds an int target and does not change the source's type.",
+      "facts": ["binding", "type", "operand", "result", "validation"],
+      "cpp": "Collection traversal and integer parsing primitives exist; typed generated attest loops/conversion are missing.",
+      "gap": "Preserve first failure, single predicate evaluation and source/target identities, including slots and const sources.",
+      "first_slice": "refuse", "owner": "notes-exp/tasks/cpp-language-completion.md",
+      "evidence": ["sash/src/ir.rs#AttestForm", "sash/src/ir.rs#AttestPredicate", "sash/src/type_check.rs"],
+      "acceptance": "The first failed cell stops later predicates, and conversion creates the checked int target without writing a const source."
+    },
+    {
+      "id": "output-and-noop",
+      "covers": ["builtin:echo", "builtin:write", "builtin::"],
+      "rule": "DD55/DD69/DD99: echo/write formatting and counted bytes follow current source rules; : evaluates its operands even though it emits nothing.",
+      "facts": ["operand", "type", "result", "capture"],
+      "cpp": "echo/write and command-result checking exist.",
+      "gap": "Preserve empty arguments, exact separators/newline and operand effects. Pending native single-request output work is not a new byte-format rule.",
+      "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
+      "evidence": ["sash/src/codegen/commands.rs", "sash-cpp/include/sash/runtime.hpp", "sash-cpp/src/runtime.cpp"],
+      "acceptance": "Empty and NUL arguments produce exact bytes; a : operand capture still runs and its failure is not ignored."
+    },
+    {
+      "id": "external-command",
+      "covers": [],
+      "rule": "DD23/DD55: resolved absolute commands execute with explicit argv/status; source result handling does not reach into operands.",
+      "facts": ["target", "operand", "result", "fd", "validation"],
+      "cpp": "Owned Command, execute/check and pre-fork argv preparation exist.",
+      "gap": "Emit resolved paths and prepared owned arguments, preserve setup errors and no-allocation/no-unwind pre-exec child discipline.",
+      "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
+      "evidence": ["sash/src/resolve.rs", "sash-cpp/src/runtime.cpp", "sash-cpp/src/platform_posix.cpp"],
+      "acceptance": "A handled nonzero external status is distinct from exec setup failure; argv rejects NUL instead of truncating it."
+    },
+    {
+      "id": "typed-value-capture",
+      "covers": ["expr:CommandSubstitution"],
+      "rule": "DD58: direct integer producers return typed values, including through otherwise-legal redirects; stdout is an independent effect.",
+      "facts": ["capture", "result", "type", "target", "signature"],
+      "cpp": "Ordinary C++ integer calls need no stdout capture.",
+      "gap": "Use the producer's classification, not the textual $() shape; never capture stdout just because a value call is wrapped.",
+      "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
+      "evidence": ["sash/src/ir.rs#value_command", "sash/src/transform/expr_handlers.rs", "sash/src/transform/functions.rs"],
+      "acceptance": "An int function that prints and returns 7 yields integer 7 while its printed bytes follow normal stdout routing."
+    },
+    {
+      "id": "external-stdout-capture",
+      "covers": [],
+      "rule": "DD88/DD127: stdout bytes and the command status are separate; handled failure publishes this attempt's bytes, and kernel acquisition is tainted.",
+      "facts": ["capture", "target", "operand", "result", "fd", "publication", "validation"],
+      "cpp": "PipelineCapture carries output separately from outcome; capture_stdout currently exposes a void-body interface.",
+      "gap": "Provide the bounded direct external capture outcome interface; retain status across completion and validate the captured binding normally.",
+      "first_slice": "required", "owner": "notes-exp/tasks/cpp-current-main-runtime-alignment.md",
+      "evidence": ["sash/src/transform/stmt_handlers.rs", "sash-cpp/include/sash/runtime.hpp", "sash-cpp/src/runtime.cpp"],
+      "acceptance": "A command prints bytes then exits nonzero; the false branch sees those exact bytes and the real status, not stale data or empty success."
+    },
+    {
+      "id": "general-stdout-capture",
+      "covers": [],
+      "rule": "DD86/DD127: anonymous stdout bodies are function bodies; actual buffer copies and kernel-backed reads have different taint classifications.",
+      "facts": ["capture", "binding", "result", "control", "fd", "validation"],
+      "cpp": "capture_stdout and body callbacks exist; helper presence does not supply checked transport/body facts.",
+      "gap": "Do not approximate all captures with a fork, a buffer or a memfd; preserve same-process global effects and body barriers.",
+      "first_slice": "refuse", "owner": "notes-exp/tasks/cpp-process-reader-emission.md",
+      "evidence": ["sash/src/capture_purity.rs", "sash/src/output_taint.rs", "sash-cpp/include/sash/runtime.hpp"],
+      "acceptance": "Buffered and kernel-backed examples retain their producer-checked taint; private repeated captures cannot inherit expired locals."
+    },
+    {
+      "id": "slurp",
+      "covers": ["expr:SlurpFile"],
+      "rule": "DD99/DD88: file acquisition is byte-preserving and tainted; pending recoverable-file handling remains distinguished from implemented behavior.",
+      "facts": ["capture", "operand", "result", "publication", "validation"],
+      "cpp": "File-read support exists in the runtime example, not a generated checked slurp emitter.",
+      "gap": "Retain the filename operand and actual producer result contract; do not replace failure with empty success or fork cat as an approximation.",
+      "first_slice": "refuse", "owner": "notes-exp/tasks/cpp-process-reader-emission.md",
+      "evidence": ["sash/src/parse/expr.rs#parse_slurp_form", "notes/tasks/recoverable-file-failures.md", "sash-cpp/examples/file_report.cpp"],
+      "acceptance": "Empty successful reads differ from failed reads; counted NUL data survives and invalid filenames cannot be silently truncated."
+    },
+    {
+      "id": "readers",
+      "covers": ["builtin:read", "builtin:readline"],
+      "rule": "DD99/DD122/DD127: scalar line read versus array fill, explicit EOF/data result, kernel taint and lexical reader ownership.",
+      "facts": ["binding", "type", "operand", "result", "publication", "fd", "validation"],
+      "cpp": "LineReader and read wrappers exist.",
+      "gap": "Migrate stale reader globals and preserve final EOF acquisition, complete-batch accumulation and process-owned cleanup.",
+      "first_slice": "refuse", "owner": "notes-exp/tasks/cpp-process-reader-emission.md",
+      "evidence": ["sash/src/ir.rs#readline_target", "sash/src/transform/reader_cleanup.rs", "sash-cpp/include/sash/runtime.hpp", "spec/taint.sh#globintro.1"],
+      "acceptance": "Reader EOF does not erase unresolved global taint; nested/early-exit readers close their own input and wait only for their own producers."
+    },
+    {
+      "id": "retired-readers",
+      "covers": ["builtin:mapfile", "builtin:readarray"],
+      "rule": "Recognition-only retired reader names receive SB5060; they are not admitted source operations.",
+      "facts": ["validation"],
+      "cpp": "Legacy C++ reader helpers are not a reason to revive retired source names.",
+      "gap": "Refuse at the normal producer boundary, including artifact modes.",
+      "first_slice": "internal", "owner": "notes-exp/tasks/emit-ir-json-for-c-transpiler.md",
+      "evidence": ["sash/src/ssa.rs#BuiltinCmd::from_name", "sash/src/validate.rs"],
+      "acceptance": "mapfile/readarray cannot produce usable JSON."
+    },
+    {
+      "id": "pipelines-and-jobs",
+      "covers": ["stmt:Pipeline", "list-op:Background"],
+      "rule": "DD55/DD122: stage status/setup outcomes, process-owned effects and final parent readers remain distinct; standalone negation may use a one-command Pipeline carrier.",
+      "facts": ["control", "result", "target", "operand", "fd", "capture", "validation"],
+      "cpp": "External pipeline execution/capture and job primitives exist; source function stages and reader emission do not.",
+      "gap": "Refuse real multi-stage/background process forms in the first slice without accidentally refusing the standalone-negation carrier.",
+      "first_slice": "refuse", "owner": "notes-exp/tasks/cpp-process-reader-emission.md",
+      "evidence": ["sash/src/ir.rs#Pipeline", "sash/src/transform/pipelines.rs", "sash-cpp/src/runtime.cpp"],
+      "acceptance": "A nested real pipeline refuses before output creation; later execution keeps per-stage outcomes and setup failure separate and never runs parent handlers in children."
+    },
+    {
+      "id": "wait-and-process-latches",
+      "covers": ["builtin:wait", "intrinsic:getcpid", "intrinsic:waitstatus"],
+      "rule": "DD126: wait returns a pid value; waitstatus and last-child latches have their own permissions and process ownership.",
+      "facts": ["result", "binding", "control", "validation"],
+      "cpp": "Job/wait helpers exist in the handwritten process path.",
+      "gap": "No status/int conflation, unconditional latch inheritance, or implicit wait-for-all at shutdown.",
+      "first_slice": "refuse", "owner": "notes-exp/tasks/cpp-process-reader-emission.md",
+      "evidence": ["sash/src/resolve.rs#INTRINSICS", "sash/src/ssa.rs#BuiltinCmd", "sash-cpp/examples/job_report.cpp"],
+      "acceptance": "The returned pid and reaped outcome remain distinct; a fresh body cannot borrow a caller's ungranted latch permission."
+    },
+    {
+      "id": "redirects",
+      "covers": ["stmt:Redirected", "redirect:Write", "redirect:Append", "redirect:Read", "redirect:DupOutput", "redirect:DupInput", "redirect:ReadWrite"],
+      "rule": "DD119/DD130: explicit ordered redirect operands, source descriptor reservations and failure ownership; arguments-first policy has its own pending native owner.",
+      "facts": ["fd", "operand", "result", "capture", "control"],
+      "cpp": "Owned redirect commands, snapshots and reservations exist.",
+      "gap": "Generated evaluation/application/restoration must follow actual shared facts, not loop over strings with silent fd defaults.",
+      "first_slice": "refuse", "owner": "notes-exp/tasks/cpp-language-completion.md",
+      "evidence": ["sash/src/ir.rs#Redirect", "sash/src/ir.rs#program_referenced_fds", "sash-cpp/src/platform_posix.cpp"],
+      "acceptance": "A failing open cannot run the command on the old fd; reservations survive handler entry and failed invoker setup."
+    },
+    {
+      "id": "process-local-operations",
+      "covers": ["builtin:exec", "builtin:cd", "builtin:close"],
+      "rule": "DD55/DD86: process replacement, cwd mutation and fd close have distinct source roles and process restrictions.",
+      "facts": ["target", "operand", "fd", "result", "control"],
+      "cpp": "Platform process/cwd/fd operations exist.",
+      "gap": "Source exec restrictions and fd-only exec differ from ordinary external execution; don't infer legality from an available platform helper.",
+      "first_slice": "refuse", "owner": "notes-exp/tasks/cpp-language-completion.md",
+      "evidence": ["sash/src/ssa.rs#acts_on_its_process", "sash/src/validate.rs", "sash-cpp/src/platform_posix.cpp"],
+      "acceptance": "Rejected exec-in-capture source stays rejected; an ordinary external capture still executes normally."
+    },
+    {
+      "id": "termination-and-handlers",
+      "covers": ["builtin:exit", "builtin:fail"],
+      "rule": "DD128: exit selects orderly EXIT at every status; fail selects ERR even at zero; exit inside either handler terminates directly, once-only and main-only.",
+      "facts": ["result", "control", "binding", "publication"],
+      "cpp": "Existing run/ExitRequest/Shutdown machinery predates the current split; fail_program is absent.",
+      "gap": "Align routing and effective incoming status, preserve absent/empty handlers and completed globals, and avoid reentrant handler dispatch.",
+      "first_slice": "required", "owner": "notes-exp/tasks/cpp-current-main-runtime-alignment.md",
+      "evidence": ["sash-cpp/src/lifecycle.cpp", "sash-cpp/include/sash/runtime.hpp", "sash-cpp/examples/terminal_report.sash"],
+      "acceptance": "exit 7 runs EXIT not ERR; fail 0 runs ERR; exit 256 inside EXIT terminates directly; a second fault in ERR does not reenter it."
+    },
+    {
+      "id": "status-read",
+      "covers": ["intrinsic:status"],
+      "rule": "DD55: status availability is checked independently of its runtime integer representation and fresh executable-body boundaries.",
+      "facts": ["result", "binding", "validation"],
+      "cpp": "CommandResult and driver incoming status exist.",
+      "gap": "Retain the exact source consumer's status through capture/redirect completion; no arbitrary last-C++-return fallback.",
+      "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
+      "evidence": ["sash/src/resolve.rs#INTRINSICS", "sash/src/validate.rs", "sash-cpp/src/lifecycle.cpp"],
+      "acceptance": "The false capture arm reads the failed command's full status rather than capture cleanup's result."
+    },
+    {
+      "id": "lookup-and-argv",
+      "covers": ["builtin:argv", "intrinsic:arg", "intrinsic:argc", "intrinsic:getenv"],
+      "rule": "DD60/DD101: bare arg/getenv return text plus presence; literal-default forms return selected text only; present-empty is not absence and all acquired text remains tainted.",
+      "facts": ["signature", "operand", "result", "type", "validation", "publication"],
+      "cpp": "arg/argv helpers exist; arg lacks a separate presence carrier and old examples silently discard it.",
+      "gap": "Supply symmetric result shapes, correct defaults and ordinary argv accumulation; immutable function args remain a separate binding.",
+      "first_slice": "refuse", "owner": "notes-exp/tasks/cpp-language-completion.md",
+      "evidence": ["sash/src/ssa.rs#lookup_has_status", "sash/src/resolve.rs#INTRINSICS", "sash-cpp/include/sash/runtime.hpp", "sash-cpp/examples/file_report.sash"],
+      "acceptance": "Absent and present-empty inputs take different status paths; a default resolves absence without leaving a second status to consume."
+    },
+    {
+      "id": "length",
+      "covers": ["builtin:len", "builtin:strlen"],
+      "rule": "DD75: len is collection population, strlen is byte length; neither guesses from an untyped name.",
+      "facts": ["type", "operand", "result", "binding"],
+      "cpp": "Collection len and counted string lengths exist.",
+      "gap": "Generate from the actual checked operand type and use-count, including typed collection slots.",
+      "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
+      "evidence": ["sash/src/type_check.rs", "sash-cpp/include/sash/runtime.hpp"],
+      "acceptance": "Sparse array population differs from largest index; strlen counts bytes beyond an interior NUL."
+    },
+    {
+      "id": "string-transforms",
+      "covers": ["builtin:join", "builtin:toupper", "builtin:tolower", "builtin:basename", "builtin:dirname"],
+      "rule": "DD75/DD102/DD116: value-only string operations with checked collection/string operands and explicit separators; no independent status to discard.",
+      "facts": ["type", "operand", "result"],
+      "cpp": "Corresponding string/join helpers exist.",
+      "gap": "Retain real arity and operand roles, counted bytes, and target-qualified collection ordering.",
+      "first_slice": "refuse", "owner": "notes-exp/tasks/cpp-language-completion.md",
+      "evidence": ["sash/src/ssa.rs#value_intrinsic_arity", "sash-cpp/include/sash/runtime.hpp", "sash-cpp/examples/string_report.cpp"],
+      "acceptance": "Joining sparse/int collections and embedded-NUL separators preserves the intended ordered bytes without a fixed-size truncation."
+    },
+    {
+      "id": "unset",
+      "covers": ["builtin:unset"],
+      "rule": "DD75/DD79: unset names storage and only its index is evaluated as a value; deletion preserves collection identity.",
+      "facts": ["binding", "type", "operand", "publication"],
+      "cpp": "unset/cell and collection clear primitives exist.",
+      "gap": "Unset cell/collection is needed for snapshot-loop fixtures; do not misclassify the target as an ordinary value operand.",
+      "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
+      "evidence": ["sash/src/ir.rs#unset_targets", "sash-cpp/include/sash/runtime.hpp"],
+      "acceptance": "Deleting a saved key does not remove it from an active key snapshot; an unset index executes once and missing values read as typed zero."
+    },
+    {
+      "id": "slice",
+      "covers": ["builtin:slice"],
+      "rule": "DD137: slice has typed collection source/destination roles, evaluated numeric operands, and complete-batch publication.",
+      "facts": ["binding", "type", "operand", "publication"],
+      "cpp": "Generic collection helpers do not establish source-compatible slice semantics.",
+      "gap": "Use shared slice_operands classification and checked publication, not positional string-name inference.",
+      "first_slice": "refuse", "owner": "notes-exp/tasks/cpp-language-completion.md",
+      "evidence": ["sash/src/ir.rs#slice_operands", "sash-cpp/include/sash/runtime.hpp"],
+      "acceptance": "A sparse typed source preserves selected values and order; failed publication leaves an ordinary destination unchanged."
+    },
+    {
+      "id": "scratch-and-bulk-publication",
+      "covers": [],
+      "rule": "DD131/DD132: underscore construction creates a fresh immutable lifetime; ordinary fillers append complete batches; failed construction cannot revive an expired scratch instance.",
+      "facts": ["binding", "type", "publication", "validation"],
+      "cpp": "Mutable std::map helpers alone do not provide fresh immutable construction or atomic publication.",
+      "gap": "Bounded runtime alignment owns the shared staging primitive; wider scratch/filler source emission has this later owner.",
+      "first_slice": "refuse", "owner": "notes-exp/tasks/cpp-language-completion.md",
+      "evidence": ["sash/src/scratch.rs", "sash/src/transform/statements.rs", "sash-cpp/include/sash/runtime.hpp"],
+      "acceptance": "Repeated scratch construction expires the old value before a failing attempt; ordinary append failure retains the old published collection."
+    },
+    {
+      "id": "glob",
+      "covers": ["builtin:glob"],
+      "rule": "DD131: bounded star patterns, lexical absolute paths, per-expansion sorting, explicit dotfile rules and complete-batch ordinary accumulation.",
+      "facts": ["operand", "type", "result", "publication"],
+      "cpp": "No complete source-compatible glob API is declared in the current runtime header.",
+      "gap": "Implement enumeration/error/publication semantics, including mixed-list sugar, without treating failed directory access as an empty successful result.",
+      "first_slice": "refuse", "owner": "notes-exp/tasks/cpp-language-completion.md",
+      "evidence": ["sash/src/parse/expr.rs", "sash/src/transform/statements.rs", "sash-cpp/include/sash/runtime.hpp"],
+      "acceptance": "No matches succeeds with an empty new batch; a directory error fails without changing the prior target; expansions sort separately."
+    },
+    {
+      "id": "regex",
+      "covers": ["builtin:sub", "builtin:gsub", "builtin:match", "builtin:matchall", "builtin:rglob", "unary-test:r?", "binary-test:=~"],
+      "rule": "DD132/DD16: explicit matched boolean plus text, quiet validity checks, immutable exact-value proofs and target-qualified regex dialect.",
+      "facts": ["regex", "result", "operand", "type", "publication", "validation"],
+      "cpp": "ECMAScript helpers exist; sub/gsub return only string and native proof compatibility is absent.",
+      "gap": "Target validation/proofs, boolean carriers, counted matching/iteration and whole-batch fillers must land together with precise admission.",
+      "first_slice": "refuse", "owner": "notes-exp/tasks/cpp-regex-target-alignment.md",
+      "evidence": ["sash/src/regex_validate.rs", "sash/src/regex_proof.rs", "sash-cpp/include/sash/runtime.hpp", "sash-cpp/examples/rewrite_report.sash"],
+      "acceptance": "A pattern accepted by Plan 9 but invalid under ECMAScript cannot carry a valid C++ proof; no-match keeps original text and returns false."
+    },
+    {
+      "id": "miscellaneous-values",
+      "covers": ["intrinsic:mkdtemp", "intrinsic:epochseconds", "intrinsic:epochuseconds", "intrinsic:random", "intrinsic:getpid", "intrinsic:getppid", "intrinsic:getcwd"],
+      "rule": "DD101/DD116/DD135: intrinsic-specific types/effects/results, including mkdtemp's directory operand and text-plus-status, and actual process/cwd reads.",
+      "facts": ["type", "operand", "result", "target"],
+      "cpp": "Some platform/value helpers exist; header availability does not establish all current source result contracts.",
+      "gap": "Implement each admitted value/result explicitly; no generic integer/string intrinsic fallback.",
+      "first_slice": "refuse", "owner": "notes-exp/tasks/cpp-language-completion.md",
+      "evidence": ["sash/src/resolve.rs#INTRINSICS", "sash/src/ssa.rs#value_intrinsic_arity", "sash-cpp/include/sash/runtime.hpp"],
+      "acceptance": "mkdtemp failure is not a fabricated pathname; pid/time values retain int types and cwd remains counted string data."
+    },
+    {
+      "id": "signals",
+      "covers": ["builtin:signal", "intrinsic:signum"],
+      "rule": "DD128/DD16: terminal signal dispatch follows the shared producer plan, including legal acquisition/attest deferral and main-only handlers.",
+      "facts": ["signal", "control", "result", "binding", "validation"],
+      "cpp": "Signal collection/checkpoint helpers and hand-placed example polls exist.",
+      "gap": "Consume the exported shared plan; handwritten polling is not a generated-language implementation.",
+      "first_slice": "refuse", "owner": "notes-exp/tasks/ir-signal-checkpoint-emission.md",
+      "evidence": ["sash/src/signals.rs", "sash-cpp/src/lifecycle.cpp", "sash-cpp/examples/lifecycle_report.cpp"],
+      "acceptance": "A pending signal dispatches only after an admitted acquisition/resolution pair, without deferring ordinary failure or explicit exit/fail."
+    },
+    {
+      "id": "err-attempts",
+      "covers": [],
+      "rule": "DD136: ERR-owned attempts and best-effort handling are separate from ordinary result discard and fatal-fault routing.",
+      "facts": ["result", "control", "binding", "publication", "validation"],
+      "cpp": "The old run/exception API is not a generated source attempt implementation.",
+      "gap": "Retain Command.best_effort and checked attempt ownership explicitly; first slice refuses attempts rather than weakening them.",
+      "first_slice": "refuse", "owner": "notes-exp/tasks/cpp-language-completion.md",
+      "evidence": ["sash/src/ir.rs#Command", "sash/src/validate.rs", "sash-cpp/src/lifecycle.cpp"],
+      "acceptance": "An attempt marker nested in a handler/call cannot disappear; ordinary - still does not catch body or fatal failures."
+    }
+  ]
+}
