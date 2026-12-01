@@ -2,7 +2,8 @@
 title: "Test checkpoint emission against IR signal handling"
 status: open
 kind: testing
-depends: []
+depends:
+  - ir-signal-plan-export
 gates:
   - "the IR reader and C++ emitter are implemented"
   - "signal-free IR emits no checkpoint calls"
@@ -19,7 +20,10 @@ this task.
 explicit compiler-owned deferral flag. Native DD128 makes placement inside
 protected windows part of this future consumer regression too.
 
-Exercise actual emitted C++ from focused IR fixtures:
+The [signal-plan bridge](ir-signal-plan-export.md) owns implementation,
+using the shared compiler plan rather than a second consumer analysis.
+Exercise actual source -> CLI IR -> emitted C++ -> execution; malformed
+IR fixtures supplement, not replace, that chain:
 
 - Signal-free IR containing functions, loops, and commands emits no
   checkpoint calls.
@@ -37,13 +41,14 @@ Exercise actual emitted C++ from focused IR fixtures:
   their actual polls without inventing a successful body attest. Cover
   function-return and external-command/pipeline polls as well as explicit
   checkpoint instructions.
-- Ordinary failure and explicit zero/nonzero exit inside a protected window
+- Ordinary failure and explicit zero/nonzero exit/fail inside a protected window
   retain their own routes; a pending signal cannot turn failure into EXIT.
 - Signals received during either terminal handler update their information
   without redispatch or re-entry.
 
-Derive the decision from the whole program IR, not sash source text or
-an unrelated emitter option. The positive case must reject an emitter
+Consume the whole-program relevance and protected-edge facts exported by
+the shared compiler planner, not sash source text, a private taint analysis,
+or an unrelated emitter option. The positive case must reject an emitter
 that omits every checkpoint; the negative case must reject an emitter
 that inserts checkpoints unconditionally.
 Also require the placement gate to reject ignored deferral and omitted
@@ -52,5 +57,5 @@ values as well as generated calls; counting calls cannot prove protection.
 
 This checks calls added to generated code, not `run`'s fixed internal
 lifecycle checks. It belongs to the consumer work on the
-[runtime roadmap](cpp-transpiler-runtime-before-ir.md), not the runtime's
-completion gate.
+[current-main roadmap](cpp-current-main-roadmap.md). It does not block the
+signal-free first generated slice or ordinary direct runtime fixture runs.

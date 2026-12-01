@@ -9,7 +9,14 @@ Darwin uses private mkstemp files unlinked before the in-process body;
 shared-memory fds cannot service that byte-write contract. Linux has no
 temporary-file fallback.
 DG makes consequential design decisions; see `../notes-exp/decisions/`.
-The runtime task is `../notes-exp/tasks/cpp-transpiler-runtime-before-ir.md`.
+DD16 now governs current-main alignment and the first generated slice.
+The coordinator is `../notes-exp/tasks/cpp-current-main-roadmap.md`;
+the old runtime-task slug remains the whole-library completion owner.
+The selected consumer is an independent Rust CLI here, reading canonical
+JSON and emitting C++17 without importing compiler internals. That consumer,
+the richer producer, and current-contract runtime migration are planned,
+not delivered. Do not treat the old native tree or hand-written pairs as
+current-main/generated-code evidence.
 
 Build and exercise changes with `mk -p 1 test` in this directory. Use distinct
 `BUILD` directories when changing compilers or sanitizer flags. `mk -p 1
@@ -124,11 +131,12 @@ rather than adding source-admission checks or copying parameters.
 Use `cell`, `set_cell`, and `unset` for source cell accesses: reads are
 owned typed-zero values without insertion, and negative array indices fail.
 Population length counts stored empty/zero cells.
-Use the shared live `values`/map-only `keys` ranges for source iteration,
-not a private iterator walk: a body or called alias may erase the current
-cell. They retain a copied key and advance via `upper_bound`; loop values
-are copies. Explicit key snapshots and completed argument vectors remain
-independent values. Do not accept a temporary in a borrowed live range.
+Source map-key loops must use independent sorted entry snapshots under
+DD16; body cell reads remain live. The existing live `values`/map-only `keys`
+ranges are safe library APIs, not a substitute for source-loop semantics.
+They retain a copied key and advance via `upper_bound`, so current-cell
+deletion through an alias is safe. Do not accept a temporary in a borrowed
+live range. Completed argument vectors remain independent values.
 Keep scalar/cell dispositions shared and lazy, and preserve empty splat
 cells unless the source explicitly elides the entire empty collection.
 Prepare owned arguments before launch; NUL is rejected at the existing
@@ -176,13 +184,19 @@ whole matches without groups. Empty/unmatched groups keep their slots.
 Subjects are fully counted, including NUL: this is a deliberate difference
 from native DD#63's first-NUL subject boundary, not a native bug fix.
 Use standard regex_iterator progress and original anchor context, not
-native-style suffix searches or immediate one-byte empty-match skips.
-Build owned captures locally and swap once: no-match clears the target,
-but exceptions preserve it and a target-borrowed subject remains safe.
-False is ordinary; regex errors use the existing status-2 exception and
-allocation failures escape. Native regcomp failure does not return a
-catchable verdict. Reject literal NUL in patterns with an explicit
-diagnostic directing to `\x00`; do not silently truncate or rewrite them.
+re-anchored suffix searches or immediate one-byte empty-match skips.
+Existing helper out-arrays build owned captures locally and swap once;
+no-match clears that helper target and exceptions preserve it. Current
+source fillers instead require a private batch followed by ordinary
+accumulation or fresh immutable scratch publication; no-match must not
+clear an ordinary source destination. That integration is pending.
+Current source r? must give quiet false for malformed candidates using the
+actual target dialect, with resource faults kept distinct. Shared immutable-
+value/all-reaching-path proof is not a Plan 9 certificate for ECMAScript
+and cannot be replaced by a taint exemption. The existing status-2 exception
+API alone does not implement that contract. Reject literal NUL in patterns
+with an explicit diagnostic directing to `\x00`; do not silently truncate
+or rewrite them.
 Copy-allocation faults use the host string capacity's exact allocation
 size; first prove scalar search and the complete standard iterator walk
 succeed under that fault. A broad size threshold can block libc++'s
@@ -199,6 +213,9 @@ Preserve unmatched input and return owned unchanged input on a normal miss,
 never as an exception fallback. Destination-borrowed views remain valid
 until evaluation completes. Native-template translation belongs to the
 future IR consumer, not a runtime adapter (experiment DD#12).
+The consumer must also preserve the source text-plus-matched/no-match result
+without running replacement twice; the current string-only helpers do not
+yet supply the complete source result interface.
 Replacement allocation faults derive their exact size from the completed
 output capacity, not the borrowed template's capacity. First prove the
 search/complete iterator walk succeeds under that same fault.
@@ -206,7 +223,9 @@ search/complete iterator walk succeeds under that same fault.
 NUL reads return owned dense string arrays for counted strings, string
 cells, borrowed fds, and command-backed readers. Retain DD#99 terminator
 semantics: real empty records survive, a final NUL adds no synthetic field,
-and empty input/EOF replaces the old array with empty. Newline/CR/high bytes
+and empty input/EOF returns an empty owned batch. Whole-value assignment
+replaces; source fillers must use ordinary accumulation or fresh immutable
+scratch under DD131/DD16. Newline/CR/high bytes
 remain data; convert other separators upstream. The current source pair
 uses `$'\x00'`, not the reference compiler's retired `$'\0'` escape.
 Use `LineReader::read()` inside an existing callback so prefetched bytes
@@ -221,15 +240,18 @@ complete small-field control; collector faults start inside the callback,
 after launch. A nonblocking pipe with its writer held open pins real
 post-prefix EAGAIN rather than manufacturing EOF.
 
-A native undeclared word-loop binder is a string even over an int
-collection (DD#86), not automatically the range's C++ value type. Honor
-that source binding in a consumer; arithmetic-only pairs can use genuine
-counting loops instead of introducing string-to-int parsing.
+Use the producer's actual checked loop-binder type, not the C++ range's
+value type. The inspected main still binds strings over int collections;
+accepted DD134's element-typed binder has an open implementation task.
+Do not silently implement that pending policy in the consumer or hard-code
+the old behavior after the shared checker changes.
 
 Function-result discard follows native DD#55's 2026-10-30 no-reach rule:
 ignoring a returned int/status must not catch failures inside the function,
 its arguments, or nested calls. Conditions leave called bodies checked too.
-Keep result handling at the call site, not in an inherited unchecked mode.
+Keep ordinary result handling at the call site, not in an inherited unchecked
+mode. DD136's ERR-owned recovery attempt is a distinct, separately planned
+construct, not a reason to broaden ordinary suppression.
 
 Paired source examples also follow native DD#127: single-use captures with
 unattested external stdout are attested immediately after capture; shared
@@ -237,17 +259,19 @@ stdout-producing functions attest their own data inside the definition.
 Do not add caller-side attests for a shared producer or runtime taint checks
 to C++ helpers. Preserve the independent golden when adapting source rules.
 
-The current terminal contract is
+The current accepted terminal contract is
 [DD#15](../notes-exp/decisions/DD15-checked-exit-explicit-err.md), adopting
-implemented native DD128 and superseding DD#5. END is removed, not aliased.
+DD16's current-main revision and superseding DD#5. The November 5 runtime
+still needs the named migration. END is removed, not aliased.
 Source function definitions are allowed only directly at program top level;
 no handler or other nested source scope may contain one.
 
 `run` borrows optional EXIT/ERR callbacks; use `nullptr` for absence, never
 substitute the other handler. Bodies may return full-i64 fall-through status
 or void for zero. Route by cause and complete integer, not the process byte.
-Fall-through, explicit zero, and cooperative signals select EXIT; nonzero
-explicit exit and uncaught failure select ERR. Checked EXIT can fail into
+Fall-through, every ordinary explicit exit, and cooperative signals select
+EXIT; explicit fail (including zero) and uncaught failure select ERR.
+Exit within either handler terminates directly. Checked EXIT can fail into
 ERR once. Successful cleanup preserves entry status; only the final process
 boundary truncates it. Fatal arithmetic/heap faults attempt ERR once, even
 from EXIT; a fault in ERR terminates without allocating another handler.
@@ -259,8 +283,10 @@ writes and leave interrupted assignments unpublished. Ordinary C++ unwinding
 closes readers/captures before dispatch; do not port native linked stacks.
 Keep parent handlers out of fork children.
 
-ERR's source operations, operands, setup and called bodies need explicit
-failure handling; result discard does not reach into callees. Invalid
+ERR source operations use current DD136 call-attempt/best-effort ownership,
+including applicable operands, setup and called bodies; ordinary result
+discard still does not reach into callees. The first generated slice refuses
+unimplemented ERR attempt forms rather than inventing a broad catch. Invalid
 unhandled operational host ERR exceptions escape the C++ caller, rather
 than receiving automatic cleanup policy. Source admission, incoming-taint
 rules and top-level placement belong to the future front end/consumer;
@@ -271,7 +297,13 @@ do not conflate them or clear the pending request with `clear_signum`.
 `checkpoint(deferred)` consumes a compiler-owned decision: defer dispatch,
 not receipt, through acquisition/adjacent attest or replacement, including
 function returns and reader false/completion edges. Never defer failure or
-explicit exit. Polls during either handler cannot redispatch. Placement
+explicit exit/fail. Polls during either handler cannot redispatch. Placement
 belongs in generated/hand-written code, not execute/read/capture helpers;
 signal-free IR must emit none. Blocking work retries EINTR, without
 automatic cancellation, a latency bound, or force-kill.
+
+The producer must export the canonical source-FD inventory and shared
+signal relevance/protection plan tied to source-shaped execution edges.
+The consumer must not independently reconstruct those analyses or silently
+treat unavailable planning facts as an empty plan. The signal-free first
+slice precedes the separate signal bridge and checkpoint regression.

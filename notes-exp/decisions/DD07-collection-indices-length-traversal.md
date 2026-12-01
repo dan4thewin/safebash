@@ -1,12 +1,14 @@
 ---
-title: "DD#7 - Nonnegative array indices, population length, live traversal"
+title: "DD#7 - Nonnegative indices, population length, and snapshot key loops"
 status: accepted
 ---
 
-DG selected these three policies on 2026-11-01 for the next
-collection/argument runtime unit. Together with
-[DD#6](DD06-missing-cell-reads.md), they settle that unit's collection
-questions, not the broader runtime roadmap.
+DG selected the original runtime policies on 2026-11-01. On 2026-12-01,
+[DD#16](DD16-current-main-and-structured-json-ir.md) revised source map-key
+loops to sorted entry snapshots while retaining the safe live-range library
+APIs. Index and length rules below are unchanged. Source-loop migration is
+owned by the [runtime alignment](../tasks/cpp-current-main-runtime-alignment.md)
+and [generated slice](../tasks/cpp-first-generated-slice.md), not yet delivered.
 
 ## Array indices
 
@@ -32,11 +34,23 @@ it unchanged, and deleting a present cell reduces it.
 This retains [native DD#75's](../../notes/decisions/DD75-canonical-keyword-forms-uniform-collections.md)
 element/entry count and matches `std::map::size()`.
 
-## Live sorted traversal
+## Source map-key loops
 
-Direct collection iteration follows the source container's live contents
-in the already-selected sorted-key order. It does not snapshot the
-collection or the initial set of keys.
+Snapshot the sorted key sequence once at loop entry, independently of the
+source map. Inserting, deleting, reinserting, clearing, or replacing cells
+cannot change that sequence. A body lookup still reads the current cell,
+including the ordinary typed-zero result if its key is now absent.
+
+This adopts current native DD75's snapshot rule but retains this target's
+selected sorted order. It replaces the former source-loop use of live
+traversal. The generated consumer must not pick a live iterator merely
+because the runtime already supplies one.
+
+## Retained live-range runtime API
+
+The existing C++ library ranges follow the container's live contents in
+sorted-key order. These low-level APIs do not define source key-loop
+semantics and must not be used as their substitute.
 
 Start at the smallest present key. After each visited key, advance to
 the smallest currently present key strictly greater than it:
@@ -63,16 +77,19 @@ before launch under the existing process contract.
 
 ## Scope
 
-DG chose rejection over signed-key or from-end indexing, population over
-extent length, and live iteration over either snapshot alternative.
-The AI's snapshot recommendation was not adopted.
+Historically, DG chose rejection over signed-key or from-end indexing,
+population over extent length, and live iteration over either snapshot
+alternative. That live-source-loop choice was superseded by DD16; the
+index, population, and safe library-range choices remain.
 
-The next unit can implement these rules with ordinary C++ containers,
-functions, references, and a harmless C++/sash report pair. This decision
-adds no runtime implementation, source intrinsic, IR reader, emitter, or
-native compiler change. See
+The original policy step selected ordinary C++ containers, functions,
+references, and a harmless C++/sash report pair. It added no runtime
+implementation, source intrinsic, IR reader, emitter, or native compiler
+change. See
 [journal 013](../journal/013-collection-unit-policies.md).
 
-Implemented by the bounded collection/argument runtime unit on 2026-11-02;
+The original runtime unit was implemented on 2026-11-02;
 [journal 014](../journal/014-collection-argument-runtime.md) records its
-helpers, paired example, and controls. Native behavior remains unchanged.
+helpers, paired example, and controls. Those are historical runtime results,
+not evidence of the newly selected source-loop migration. Native behavior
+is unchanged by this experiment decision.

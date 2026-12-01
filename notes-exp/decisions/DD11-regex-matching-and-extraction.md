@@ -8,6 +8,13 @@ The modified ECMAScript `std::regex` engine was already selected by DD#1.
 Native DD#63 guides the operation shapes but does not automatically impose
 its pragmatic engine restrictions on this independent target.
 
+[DD#16](DD16-current-main-and-structured-json-ir.md), accepted 2026-12-01,
+retains the engine, counted-subject, and standard-iteration choices while
+adopting current-main proof, result, and source-publication rules.
+The [regex alignment task](../tasks/cpp-regex-target-alignment.md) owns that
+undelivered migration. The existing helper APIs below are not themselves
+the complete source-operation interface.
+
 ## Choices and their reasons
 
 | Choice | Authority / reason | Observable consequence |
@@ -15,7 +22,7 @@ its pragmatic engine restrictions on this independent target.
 | Host standard-library ECMAScript | DG's pragmatic dependency/portability starting point, DD#1 | Not Plan 9 grammar or alternative ordering; no extra regex dependency |
 | Full counted subjects | DG explicitly chose byte-transparent subjects | NUL is ordinary subject data, not a stopping point |
 | Standard repeated iteration | DG chose C++ iteration; reuse avoids bespoke progression logic | Original anchor/boundary context and nonempty retry after empty matches |
-| Atomic out-array replacement | DG delegated to simplicity; AI chose local collection plus swap | Exception preserves the previous target; normal miss still clears it |
+| Atomic replacement in the existing helper API | DG delegated to simplicity; AI chose local collection plus swap | Exception preserves its target; normal miss clears that helper target, not a current source filler destination |
 | Explicit literal-NUL pattern rejection | Small portability guard after a direct standard-library probe failed | Error names the problem and directs to the ordinary `\x00` regex escape |
 
 The NUL and iteration policies are deliberate target differences, not
@@ -52,11 +59,20 @@ replaces the old target with empty. Allocation errors escape; standard
 regex errors use the existing `CommandError(2)` / `regex: ` renderer.
 No helper adds a checkpoint or suppresses a body failure.
 
+For current source fillers, build the private batch with these helpers and
+publish through the common accumulation/scratch path. A normal miss appends
+nothing to an ordinary destination; it does not clear it. Fresh immutable
+scratch and whole assignment have their own construction/replacement rules.
+All fallible batch work must finish before publication. This consumer/runtime
+integration is pending under DD16, not delivered by the old replacement API.
+
 ## Iteration examples
 
-For subject `ab`, pattern `^`, native fresh-suffix iteration emits three
-empty spans, while standard C++ iteration emits one at the original
-beginning. This pair was executed through both the real CLI and C++ runtime.
+Historically, for subject `ab`, pattern `^`, the then-native fresh-suffix
+iteration emitted three empty spans while standard C++ iteration emitted
+one at the original beginning. That pair was executed at the original
+unit's baseline; native anchor/progression repairs have since landed.
+Do not present this as a current-main difference without remeasurement.
 
 Under the same ECMAScript engine, subject `a`, pattern `(|a)`, standard
 iteration yields `["", "a", ""]`. Immediate byte-skipping after the first
@@ -74,12 +90,17 @@ The ordinary regex escape remains supported, and subjects stay fully counted.
 An externally constructed regex does not retain an inspectable source
 pattern; use `compile_regex` for this target's admission policy.
 
-Native `regcomp9` failure aborts status 2; a condition or `||` cannot resume
-that in-process call. C++ may catch its standard runtime exception. Neither
-policy is an ordinary false match, and no native recoverability is claimed.
+The original native reference aborted on failed dynamic compilation.
+Current native DD132 instead requires quiet malformed-candidate `r?`,
+immutable-value/all-reaching-path proof, and distinct resource failures.
+DD16 adopts those source rules for the selected target dialect. The existing
+C++ exception API alone implements neither the predicate nor the proof
+contract; a Plan 9 validity result cannot certify ECMAScript.
 DG separately requested the native backlog task
 [`reject-literal-nul-patterns-and-source`](../../notes/tasks/reject-literal-nul-patterns-and-source.md);
-the broader raw-source ban still needs its native decision.
+that note exists on this experiment branch, not the inspected current main.
+The baseline/integration owner must account for it. No broader raw-source
+ban is selected by this experiment decision.
 
 ## Scope
 

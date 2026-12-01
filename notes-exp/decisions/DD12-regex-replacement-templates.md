@@ -11,6 +11,13 @@ This settles the remaining template fork after DD#11's matching/extraction
 unit. No native template adapter or IR-consumer implementation belongs in
 this runtime unit.
 
+[DD#16](DD16-current-main-and-structured-json-ir.md) now adopts current-main
+source text-plus-matched/no-match results while retaining this runtime's
+template notation. The [regex alignment owner](../tasks/cpp-regex-target-alignment.md)
+must expose both results without evaluating the operation twice and translate
+computed source templates. This is planned integration, not an already
+implemented change to the string-returning helpers below.
+
 ## Operations and representation
 
 Use ordinary counted string values/views and compiled `std::regex`:
@@ -23,7 +30,9 @@ Use ordinary counted string values/views and compiled `std::regex`:
 The string `sub` overload is distinct from the existing two-integer
 arithmetic helper. No wrapper, output parameter, or public flag mode is
 needed. Scalars and owned string-cell reads share these operations.
-No-match returns an owned unchanged subject, not false or an error.
+At this C++ value-helper boundary, no-match returns an owned unchanged
+subject, not a boolean or an error. The source operation additionally needs
+its separate false result under the accepted current-main contract.
 
 The implementation uses standard `regex_iterator` matches and
 `match_results::format` with explicit format begin/end pointers. It copies

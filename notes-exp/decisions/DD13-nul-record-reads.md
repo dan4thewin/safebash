@@ -7,6 +7,14 @@ DG authorized this bounded unit after the proposal to retain native DD#99's
 NUL-only, no-flags model: a stream or counted string produces an owned string
 array. There is no new delimiter option or declaration-dependent target kind.
 
+[DD#16](DD16-current-main-and-structured-json-ir.md) adopts current-main
+ordinary accumulation and fresh immutable scratch. The helpers below still
+produce independent values; assigning such a value replaces a C++ container,
+but that is not the lowering of a source `read ... TARGET` filler anymore.
+The [runtime alignment](../tasks/cpp-current-main-runtime-alignment.md) and
+[process/reader](../tasks/cpp-process-reader-emission.md) owners integrate
+complete-batch publication without changing the NUL record protocol.
+
 ## Values and boundaries
 
 The C++ entry points are:
@@ -67,6 +75,6 @@ completes. Already-consumed stream bytes are not rewound or restored, and a
 retry after failure has no transaction guarantee.
 
 These value helpers introduce no source taint/admission checks, flags,
-cancellation, checkpoints, timeout, END policy, or hidden child verdict.
+cancellation, checkpoints, timeout, terminal policy, or hidden child verdict.
 Source statement/condition disposition remains a future consumer call-site
 responsibility. There is still no IR reader, emitter, or producer change.

@@ -1,8 +1,11 @@
 ---
-title: "Build the external C++ transpiler runtime before the IR changes"
+title: "Complete the external C++ runtime alongside generated language support"
 status: open
 kind: feature
-depends: []
+depends:
+  - cpp-current-main-runtime-alignment
+  - cpp-process-reader-emission
+  - cpp-regex-target-alignment
 gates:
   - "a standalone C++17 library supports source-shaped hand-written programs without compiler internals or an IR reader"
   - "Linux process launch, redirection, memfd capture, streaming pipelines, and shutdown work together"
@@ -14,16 +17,23 @@ gates:
 
 ## Purpose and relationship to the producer task
 
-Build the runtime for the separate, readable C++ transpiler now, without
-waiting for changes to `sash --emit-ir`. Exercise it with hand-written C++
-programs shaped like the intended output: ordinary functions, variables,
-references, loops, branches, and standard containers, with small runtime
-helpers for operations C++ does not directly provide.
+The 2026-12-01 [current-main roadmap](cpp-current-main-roadmap.md) and
+[DD#16](../decisions/DD16-current-main-and-structured-json-ir.md) supersede
+the original runtime-before-IR delivery order. The next delivery goal is
+the [first generated slice](cpp-first-generated-slice.md), which depends
+only on the bounded runtime alignment, not completion of this task.
 
-The sibling draft, `emit-ir-json-for-c-transpiler.md` (kept uncommitted as
-requested), prepares the producer. These tasks are independent: neither
-is a prerequisite for the other. This task does not add an IR reader,
-change the compiler, or implement a temporary interpreter.
+Retain the standalone C++17 library and useful hand-written runtime controls.
+The producer draft is now approved for revision/publication and the consumer
+is a standalone Rust CLI. This runtime owner does not implement a temporary
+source interpreter or privately duplicate compiler admission.
+
+The bounded alignment, process/reader, and regex tasks own their coupled
+runtime migrations and generated proofs. Their dependency edges here make
+this task an honest whole-library completion owner. Remaining formatting,
+path/OS helpers, and library-wide ownership/platform work stay here.
+Hand-written fixtures remain independent runtime tests, not evidence that
+an IR reader or generated slice exists.
 
 Implementation lives under `sash-cpp/`, not inside `sash-rt` or the existing
 SSA-based C backend. Its journal, tasks, decisions, and status live under
@@ -32,6 +42,14 @@ SSA-based C backend. Its journal, tasks, decisions, and status live under
 The front end is undergoing active fixes. Runtime development must not
 freeze its current accepted forms, reproduce its bugs, or depend on a
 particular arrangement of its passes.
+
+## Historical delivery record
+
+The fifteen milestones below retain their original contracts, baselines,
+counts, and evidence. They are not rerun or retrospectively upgraded by the
+new roadmap. In particular, live source key loops, replacement fillers,
+nonzero-exit-to-ERR routing, and the old schema references are historical.
+Current requirements follow DD16 and the named migration owners.
 
 ## First runnable milestone - implemented
 
@@ -505,10 +523,9 @@ seventeen compiled reversions, and fifteen pinned actual-CLI pairs pass.
 negative controls, allocation-denied startup entry, and 67-file Mac parity.
 This is not a full/combined UBSan claim.
 
-Persistent redirects remain the next runtime unit. Top-level source
-definition placement, ERR admission/taint, schema-2 handler fields, global
-initialization, and protected poll planning remain future consumer work;
-there is still no IR reader, emitter, or producer implementation.
+Persistent redirects were the next unit at this milestone's close. The
+current-main/generated-slice roadmap above now controls delivery order.
+There is still no implemented IR reader, emitter, or producer migration.
 
 ## Starting points selected by DG
 
@@ -523,7 +540,7 @@ there is still no IR reader, emitter, or producer implementation.
 | Regex replacement | Standard C++ templates, selected in DD#12; native-template translation belongs to the future consumer |
 | NUL record reads | Owned dense arrays with DD#99 terminator semantics, retained in DD#13; other separators are converted upstream |
 | Descriptor seam | Compiler-supplied source-fd set; runtime/OS private allocation; temporary scopes and invoker channels retained in DD#14 |
-| Terminal handlers | Checked EXIT and explicitly handled ERR; cause/full-i64 routing and compiler-owned signal deferral, adopted in DD#15 |
+| Terminal handlers | DD16's current exit/fail and ERR-attempt rules; DD15's ownership/storage/deferral seam; migration pending |
 | General in-process stdout capture | Linux `memfd_create`, not a named temporary file or a synchronously filled pipe |
 | Failure propagation | Exceptions for uncaught failures; retain caught outcomes and explicit suppression rather than making every nonzero command exit throw |
 | External pipeline completion | Retain every stage; checked pipelines fail on any stage and use the rightmost failure, selected in DD#3 |
@@ -540,8 +557,9 @@ so the fd-1 capture contract uses an unlinked regular file, not shm_open.
 
 ECMAScript here means the C++ standard library's modified ECMAScript
 grammar, not an unspecified JavaScript engine. Do not substitute POSIX
-ERE or the Plan 9 engine. Choosing a corresponding Rust-side pattern
-checker is separate producer work and does not block this runtime.
+ERE or the Plan 9 engine. The regex owner must align literal admission,
+quiet `r?`, and shared proofs with the actual target engine; choosing an
+approximately corresponding Rust pattern checker is not sufficient.
 
 Use the normal C++ standard library and host C/POSIX interfaces. Do not
 port the native allocator, `_start`, assembly stubs, hash table, or regex
@@ -563,7 +581,7 @@ number or copy an obsolete helper.
 | General and buffered capture | Runtime capture helpers; `transform/capture_purity.rs` or its successor | In-process capture, nested frames, and the difference between collecting helper writes and redirecting actual fd 1 |
 | Shutdown and signals | Experiment DD#15 adopting implemented native DD128 | Checked EXIT -> explicit ERR, cause/full-i64 status, actual globals, signal-safe recording, protected compiler-owned polls |
 | Explicit wait | DD#126; runtime wait and cached-reader-status helpers | Reaped pid separate from child status, shared ownership when public wait meets pipeline completion |
-| Collections, reads, and arguments | DD#79, DD#99, DD#100, DD#123; collection and read helpers | Sparse cells, replacement on read, reference parameters, forwarding, and aliasing |
+| Collections, reads, and arguments | Current DD#75/#99/#100/#123/#131; collection and read helpers | Sparse cells, ordinary accumulation versus scratch/assignment, snapshot keys, strict source identities and safe C++ references |
 | Strings and arithmetic | DD#12, DD#25, DD#77, DD#87 | Counted bytes, OS string boundaries, conversions, and defined arithmetic faults |
 | Pattern operations and paths | DD#39, DD#63, DD#73; regex, glob, and file-test helpers | Operation families and edge cases, not a requirement to retain the native engines |
 
@@ -811,7 +829,7 @@ the integration does not add a second child-status registry.
 ## 6. Implement shutdown, EXIT/ERR, and signals as one lifecycle
 
 Target [DD#15](../decisions/DD15-checked-exit-explicit-err.md), adopting
-implemented native DD128 and superseding the old DD#5 END-only model.
+DD16's current-main revision and superseding the old DD#5 END-only model.
 Source admission belongs to the future consumer, not a temporary parser.
 
 - [x] Provide one driver with optional borrowed EXIT/ERR functions and
@@ -820,9 +838,10 @@ Source admission belongs to the future consumer, not a temporary parser.
   document that all nested source scopes, including both handlers, reject them.
 - [x] Retain ordinary checking in EXIT, including called bodies and setup;
   demonstrate explicit handling in ERR without an inherited unchecked mode.
-- [x] Distinguish normal fall-through, full-i64 explicit exit, uncaught
-  failure, and cooperative signal causes. Truncate only at process exit;
-  nonzero fall-through selects EXIT, whereas explicit 256 selects ERR.
+- [ ] Migrate the implemented cause/status machinery to orderly exit at
+  every status and explicit fail including zero. The bounded alignment owner
+  replaces the historical explicit-256-to-ERR rule, preserving full i64
+  until the process boundary.
 - [x] Admit only main -> EXIT, main -> ERR, and main -> EXIT -> ERR.
   Preserve entry status on success and never substitute an absent handler.
 - [x] Attempt ERR once on fatal arithmetic/heap failure in main or EXIT;
@@ -883,6 +902,9 @@ of most process work. Keep ordinary C++ representations visible.
   deletion through an alias without invalidated-iterator use. Keep explicit
   snapshots independent, and apply sorted-key order consistently, not
   just to `keys`.
+- [ ] Use independent sorted entry snapshots for source key loops under
+  DD16. Existing safe live ranges remain library APIs, not source lowering.
+  The bounded alignment owner supplies this integration.
 
 ### Strings, arguments, and reads
 
@@ -903,9 +925,11 @@ of most process work. Keep ordinary C++ representations visible.
 - [x] Implement scalar line reading, NUL-separated bulk reading, and
   string splitting. Cover empty records, consecutive/trailing separators,
   final unterminated records, and read error versus EOF.
-- [x] Pin replacement-on-read behavior, including clearing at empty input
-  and EOF, using DD#99 as the reference rather than reviving retired
-  `mapfile`, IFS, or flag-dependent read variants.
+- [x] Pin owned NUL-read result construction and whole-value replacement,
+  including empty results, without reviving mapfile/IFS/flag variants.
+- [ ] Publish source fillers through DD131's ordinary accumulation or fresh
+  immutable scratch path, not unconditional replacement/clear on EOF.
+  Alignment and process/reader owners cover common publication and streams.
 
 ### Arithmetic - checked operations and strict text conversion implemented
 
@@ -940,15 +964,20 @@ of most process work. Keep ordinary C++ representations visible.
 - [x] Exercise matching/extraction and replacement with libstdc++ and
   real Apple libc++. There is no linear-time/backtracking-cost guarantee
   or hidden timeout.
+- [ ] Complete the regex owner's target-qualified `r?`/proof, text-plus-
+  boolean result, current publication, and computed-template translation.
+  The old helpers' green fixtures do not establish these source contracts.
 
 ### Paths and other OS values
 
 - [ ] Implement globbing, file predicates, path operations, `cd`/cwd,
   process IDs, time, and random values using standard facilities or the
   small platform boundary.
-- [ ] Discuss POSIX glob versus filesystem traversal with DG, including
-  dotfiles, no-match behavior, sorting, symlinks, and lexical versus
-  resolved paths. Regex grammar is not glob grammar.
+- [ ] Apply implemented current-main DD131/132 selector semantics, including
+  directory operands, dotfiles, sorting, bounded glob grammar, failures,
+  accumulation/scratch and lexical paths. Do not reopen these as unspecified
+  language choices. Choose a matching implementation, discussing a
+  consequential mechanism fork if one remains; regex grammar is not glob.
 - [ ] Pin root/trailing-slash and basename/dirname behavior rather than
   assuming a standard-library operation has identical semantics.
 - [ ] Distinguish an ordinary negative file predicate from an OS error
@@ -977,7 +1006,7 @@ Do not wait for every Linux feature or optimization to be finished.
 
 ## Ordering, evidence, and completion
 
-The critical path is:
+The historical runtime-only critical path was:
 
 **Common interfaces -> descriptor ownership -> process launch ->
 one-command capture -> streaming pipelines -> integrated shutdown.**
@@ -986,6 +1015,9 @@ General memfd capture can start after descriptor ownership; value
 operations start after the common interfaces. Integrate both capture paths
 with pipeline ownership rather than developing independent child trackers.
 Begin macOS bring-up after the first Linux launch/capture slice.
+That bring-up is implemented. The current critical path and completion
+dependencies are in the coordinator; finish the representative generated
+slice before pursuing all remaining runtime breadth.
 
 - [ ] Exercise real native operations through small programs, with
   independently stated expected bytes, statuses, state changes, and fd
@@ -1009,15 +1041,17 @@ Begin macOS bring-up after the first Linux launch/capture slice.
 - [ ] Never execute the supplied disk-preparation script or incorporate
   its destructive operations into fixtures.
 
-Completion is a standalone library and a set of readable C++ programs
-demonstrating the complete lifecycle, including difficult failure paths.
-No part of that demonstration depends on new producer output.
+Completion is the standalone library with all advertised runtime families
+and ownership/failure paths, reconciled with current-main contracts. The
+coupled migration owners also prove their generated call sites. Direct C++
+fixtures remain independently runnable without producer output.
 
 The later consumer still has substantial work: binding/type mapping,
 expression evaluation order, source-shaped control flow, call-site result
 handling, reader-region exits, and protected signal-checkpoint placement.
-Schema 2 has optional `:exit-block`/`:err-block` and no `:end-block`;
-absence differs from an empty handler. Source definitions are top-level
+The inspected native baseline is Janet schema 4; the new producer supplies
+versioned JSON. Optional EXIT/ERR preserve absence versus an empty handler;
+there is no END field. Source definitions are top-level
 only. ERR admission must cover operands/callees and conservative inherited
 taint, without inventing runtime taint guards. Generated handlers need
 actual global backing with source initializers inside the driver body.

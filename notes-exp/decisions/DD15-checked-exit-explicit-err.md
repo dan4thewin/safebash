@@ -3,20 +3,29 @@ title: "DD#15 - Checked EXIT and explicitly handled ERR"
 status: accepted
 ---
 
-DG directed the lifecycle migration after native DD128 was implemented at
-`09a5bd497cae238b7412ea8357943e541b590c1d`. This adopts its terminal model,
+DG directed the original lifecycle migration after native DD128 was
+implemented at `09a5bd497cae238b7412ea8357943e541b590c1d`. On 2026-12-01,
+[DD#16](DD16-current-main-and-structured-json-ir.md) adopted current main's
+later exit/fail and ERR-attempt contracts. This adopts source semantics,
 not the native allocator or direct-dispatch implementation.
 It supersedes [DD#5](DD05-planned-end-explicit-handling.md). END is removed;
 its former body is not automatically equivalent to either new handler.
+
+The runtime still implements the November 5 routing described in
+[journal 022](../journal/022-checked-exit-explicit-err.md).
+The [bounded migration](../tasks/cpp-current-main-runtime-alignment.md) owns
+the new exit/fail behavior; [language completion](../tasks/cpp-language-completion.md)
+owns ERR call attempts. The following is the accepted target contract,
+not a claim that those migrations have run.
 
 ## Causes, status, and progression
 
 | Cause | Selected handler |
 |---|---|
 | Normal fall-through, including a nonzero saved status | EXIT |
-| Explicit full-integer `exit 0`, including argumentless exit | EXIT |
+| Explicit `exit [N]`, default zero, at every full-integer status | EXIT |
 | Cooperative EXIT signal dispatched at a checkpoint | EXIT |
-| Explicit full-integer nonzero exit | ERR |
+| Explicit `fail [N]`, default one, including zero | ERR |
 | Uncaught operational failure | ERR |
 | First fatal arithmetic/heap fault in main or EXIT | ERR |
 | Caught/suppressed failure followed by continuation | Neither at that point |
@@ -27,13 +36,14 @@ termination, and main -> EXIT -> ERR -> termination.
 
 EXIT retains ordinary checking, including inside called functions and
 operand/setup evaluation. Its uncaught failure replaces the incoming
-status and enters ERR. Explicit zero exit in EXIT terminates; explicit
-nonzero exit enters ERR. Any explicit exit in ERR terminates.
+status and enters ERR. Any explicit exit in EXIT or ERR terminates directly.
+Explicit fail in EXIT enters ERR; fail in ERR terminates without re-entry.
 Successful cleanup preserves the handler's entry status.
 
 Status remains `std::int64_t` through routing and callbacks. Only the
 terminating process-status result is reduced to its low byte:
-`exit 256` selects ERR with 256 although its parent sees zero.
+`exit 256` selects EXIT with 256 although its parent sees zero; `fail 0`
+selects ERR with zero. Cause is independent of status.
 An arithmetic/heap fault in ERR is reported and terminates without retry,
 re-entry, an invented result, or a fresh cleanup allocation.
 
@@ -89,7 +99,7 @@ survive unavailable resources or broken runtime invariants.
 
 `checkpoint(bool deferred = false)` mirrors the compiler-owned dispatch
 decision. A true flag defers EXIT dispatch, not signal receipt:
-`signum()` still updates. Failure and explicit exit keep their own routes.
+`signum()` still updates. Failure and explicit exit/fail keep their own routes.
 Checkpoints during either handler cannot redispatch.
 
 The future consumer must protect acquisition through legal adjacent
@@ -105,11 +115,13 @@ top-level statement list, never in either handler or another nested scope.
 Generated C++ callbacks/lambdas are implementation machinery, not nested
 source definitions.
 
-ERR must explicitly handle actual operational failures, including called
-bodies, operands, and setup; discarding a function's returned result does
-not uncheck its body. Incoming bindings potentially tainted anywhere in
-main/EXIT require `:!`; they cannot be blessed by a late attest or unrelated
-overwrite. Genuinely fresh ERR input retains its adjacent caught-attest
+ERR uses the current native DD136 owned call-attempt and explicit best-effort
+rules, not inherited unchecked execution. The ordinary rule that discarding
+a function's returned result does not uncheck its body remains. A legal
+ERR-owned recovery attempt is a distinct boundary, including the operation's
+applicable operands/callees/setup. Incoming bindings potentially tainted
+anywhere in main/EXIT require `:!`; they cannot be blessed by a late attest
+or unrelated overwrite. Genuinely fresh ERR input retains its adjacent caught-attest
 opportunity. These are future front-end/consumer obligations, not runtime
 taint checks or a temporary source validator.
 
@@ -118,6 +130,8 @@ invalid under that source contract and escapes the C++ caller, rather than
 receiving implicit catch-and-continue. Fatal arithmetic/heap faults remain
 the explicit terminal exceptions.
 
-Native schema 2 has optional `:exit-block` and `:err-block`, with an empty
-handler distinct from absence, and no `:end-block`. This unit implements no
-IR reader, emitter, or producer change. Persistent redirects remain next.
+Current-main Janet schema 4 has optional `:exit-block` and `:err-block`, with
+an empty handler distinct from absence, and no `:end-block`. The planned
+JSON schema preserves that distinction. No IR reader, emitter, or producer
+change is implemented by this record; the first generated slice is now the
+next delivery goal rather than finishing every runtime operation first.

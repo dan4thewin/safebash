@@ -1,3 +1,48 @@
+## Focus: current-main alignment and a real generated C++ slice
+
+**2026-12-01: planning accepted; implementation has not started.**
+DG accepted [DD#16](decisions/DD16-current-main-and-structured-json-ir.md)
+and publication of the revised producer draft and dependency-ordered
+[roadmap](tasks/cpp-current-main-roadmap.md).
+
+The baseline is native main `85299be9`, not this checkout's embedded
+October compiler. Preserve C++17, sorted collections, ECMAScript/counting/
+standard iteration, but adopt current source result, lifetime, failure,
+capture and publication contracts. Map-key loops use sorted entry snapshots;
+`exit` is orderly at every status and `fail` selects ERR even for zero.
+These runtime migrations are queued, not represented by the old passes.
+
+The IR becomes one readable, deterministic, versioned JSON document with
+source-shaped functions/control flow, recognizable names, honest origins,
+and linked shared checked facts. The consumer is a standalone Rust CLI
+under `sash-cpp/`, importing no compiler crate.
+
+Start with [baseline/inventory preparation](tasks/cpp-current-main-baseline.md).
+Then [source/fact retention](tasks/ir-checked-source-facts.md) and
+[bounded runtime alignment](tasks/cpp-current-main-runtime-alignment.md)
+are independent tracks. The [JSON producer](tasks/emit-ir-json-for-c-transpiler.md)
+joins that runtime work at the [first generated slice](tasks/cpp-first-generated-slice.md):
+functions/typed results, branches, C-for/continue, collection passing,
+external stdout capture/status, and EXIT/ERR.
+
+Regex, processes/readers/jobs, shared signal-plan export/checkpoint proof,
+ERR attempts and remaining language families have explicit later owners.
+They are initial consumer refusals, not silent omissions, and completing
+the entire runtime is **not** a first-slice prerequisite. The public
+producer/target regex-validator interface remains a decision gate before
+regex is enabled; no Plan 9 proof may be treated as an ECMAScript proof.
+
+[Journal 023](journal/023-current-main-generated-slice-plan.md) records the
+survey, accepted choices, baseline distinctions, delivery boundaries, and
+evidence obligations. No source, toolchain, build, or branch integration
+changed in this planning step. Main remains untouched.
+
+## Historical runtime delivery
+
+The entries below retain their original baselines, contracts, and results.
+They are not current-main or generated-code acceptance, and their former
+"next" directions are superseded by the roadmap above.
+
 ## Fifteenth pair: checked EXIT and explicitly handled ERR complete
 
 DG directed adoption of implemented native DD128.
