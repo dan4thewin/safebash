@@ -151,7 +151,7 @@ runner's result. These are not interchangeable:
 |---|---|---|---|
 | `exit7-caught` | Exit 7 | 0, after reporting the caught result | 0 |
 | `exit7-checked` | Exit 7 | 7, after reporting at the program boundary | 0 |
-| `fork` | No helper was created | 2 | 0 |
+| `fork` | No helper was created | 1 | 0 |
 | `fork --without-injection` | Exit 0 | 0 | 1: the required fault never happened |
 
 A successful showcase deliberately contains many failed C++ invocations.
@@ -273,8 +273,9 @@ The latter is a `SetupError` carrying errno and operation context, not a
 that distinction survives a pre-exec child exiting 127.
 
 `try_execute`'s name does not promise that no C++ exception can escape:
-building strings and vectors can still throw allocation exceptions. Its
-ordinary command and OS setup outcomes are what it exposes as values.
+building strings and vectors can still throw allocation exceptions, and
+fork failure is a fatal exception. Its ordinary command and recoverable OS
+setup outcomes are what it exposes as values.
 
 ## Path 2: failed capture, stack unwinding, unchanged assignment
 
@@ -440,15 +441,17 @@ shell/awk quoting layers without a backslash ambiguity.
 
 The runner repeats the same scenario and fd context with the injection
 option, then requires all of the following: an `(INJECTED)` record for
-the syscall, demo status 2, no leaked stdout, and the expected diagnostic
-site. A nonzero exit alone is insufficient.
+the syscall, demo status 1 for fork (2 for the other non-EINTR faults),
+no leaked stdout, and the expected diagnostic site. A nonzero exit alone
+is insufficient.
 
 ### Through the C++ owners
 
 At the failed fork the completion pipe and shared cell already exist,
 but the `Child` owner has not been constructed: there is no child pid to
 own. The implementation saves errno before allocating diagnostic strings,
-throws `SetupError`, and unwinds the mapping and pipe owners.
+throws the private `platform::ForkError`, and unwinds the mapping and pipe
+owners. It is deliberately not a public `SetupError`.
 
 The body-level trace shows the acquisition and reverse-order cleanup:
 
@@ -463,9 +466,11 @@ write(2, "error_paths", 11)                       = 11
 ...
 ```
 
-`try_execute` catches that `SetupError` and returns it in `ProcessResult`.
-The demo is in checked mode, so `check` throws the stored error again.
-`run` reports it and returns 2. Capturing errno in the error object keeps
+`try_execute` does not catch that fatal exception or return a `ProcessResult`.
+It bypasses checked, caught, and discarded result handling alike.
+The lifecycle boundary reports it and selects ERR with status 1; this demo
+has no ERR callback, so `run` returns 1. A fault during an ERR callback
+reports and terminates directly. Capturing errno in the error object keeps
 later allocation and cleanup from changing the reported cause.
 
 ### Inspect the evidence and remove the fault
@@ -760,7 +765,8 @@ Checking gives the first setup error precedence over process verdicts.
 
 `pipeline-fork-later` fails the second fork while the first producer is
 live. The consumer is skipped, remaining pipes close, and the started
-producer is reaped after SIGPIPE. A focused `--pipeline-wait-failure`
+producer is reaped after SIGPIPE before ERR runs. The fatal exception
+returns no partial pipeline result. A focused `--pipeline-wait-failure`
 fixture instead injects EIO into the first wait, then requires cleanup
 reaping to retain all three actual exit-zero outcomes while the original
 wait error stays checked:
@@ -774,8 +780,8 @@ wait4(C, [{... WEXITSTATUS(s) == 0}], ...) = C
 
 On completion or construction failure, the explicit close loop attempts
 each endpoint separately, even if another close fails, before waiting on
-any child. During consumer unwinding, the pipe-owner vector is destroyed
-before the child-owner vector. Moving the waits ahead of these closes
+any child. During consumer or fatal-fork unwinding, the pipe-owner vector is
+destroyed before the child-owner vector. Moving the waits ahead of these closes
 deadlocks the later-fork fixture: the producer's pipe still has a reader,
 so its endless writes block instead of receiving SIGPIPE. The negative
 control terminates that deliberately broken fixture through a timeout

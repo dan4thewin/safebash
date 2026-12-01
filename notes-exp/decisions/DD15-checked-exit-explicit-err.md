@@ -13,7 +13,9 @@ its former body is not automatically equivalent to either new handler.
 
 The runtime's current cause-based exit/fail routing is implemented;
 [journal 027](../journal/027-cause-based-exit-and-fail.md) records its controls
-and deliberately migrated terminal pair. The November 5 routing in
+and deliberately migrated terminal pair. Fatal fork propagation is implemented
+and pinned by [journal 028](../journal/028-fatal-fork-propagation.md).
+The November 5 routing in
 [journal 022](../journal/022-checked-exit-explicit-err.md) is historical.
 The [bounded migration](../tasks/cpp-current-main-runtime-alignment.md)
 still owns remaining first-slice runtime alignment;
@@ -30,7 +32,7 @@ not yet implemented.
 | Cooperative EXIT signal dispatched at a checkpoint | EXIT |
 | Explicit `fail [N]`, default one, including zero | ERR |
 | Uncaught operational failure | ERR |
-| First fatal arithmetic/heap fault in main or EXIT | ERR |
+| First fatal arithmetic/heap/fork fault in main or EXIT | ERR |
 | Caught/suppressed failure followed by continuation | Neither at that point |
 
 Each handler is optional. Absence never substitutes the other handler.
@@ -47,8 +49,11 @@ Status remains `std::int64_t` through routing and callbacks. Only the
 terminating process-status result is reduced to its low byte:
 `exit 256` selects EXIT with 256 although its parent sees zero; `fail 0`
 selects ERR with zero. Cause is independent of status.
-An arithmetic/heap fault in ERR is reported and terminates without retry,
+An arithmetic/heap/fork fault in ERR is reported and terminates without retry,
 re-entry, an invented result, or a fresh cleanup allocation.
+Fork failure uses current native's status 1 and preserves its errno/context
+diagnostic. It is not a returned `SetupError`: even inspectable command,
+reader, and capture calls unwind instead of allowing continuation.
 
 ## C++ seam and actual storage
 
@@ -130,7 +135,7 @@ taint checks or a temporary source validator.
 
 An unhandled operational exception in a hand-written host ERR callback is
 invalid under that source contract and escapes the C++ caller, rather than
-receiving implicit catch-and-continue. Fatal arithmetic/heap faults remain
+receiving implicit catch-and-continue. Fatal arithmetic/heap/fork faults remain
 the explicit terminal exceptions.
 
 Current-main Janet schema 4 has optional `:exit-block` and `:err-block`, with

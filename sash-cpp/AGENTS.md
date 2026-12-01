@@ -100,9 +100,13 @@ the actual injected syscall, and keep negative controls capable of failing.
 Use the selected single-threaded fork/exec model. Prepare argument storage
 before fork; the pre-exec child must not allocate or unwind parent objects.
 Keep normal exit, signal termination, and setup failure distinguishable.
+Fork failure is fatal under DD16/native DD130, never a returned `SetupError`.
+The private launch exception must bypass inspectable wrappers, close pipes
+and reap started children before ERR, and use status 1. Main/EXIT enter
+ERR once; a fork fault in ERR reports and terminates directly.
 
-External pipelines retain every stage outcome. Checking uses the rightmost
-failed stage, not the largest numeric status; setup/cleanup errors are
+Returned external pipeline results retain every stage outcome. Checking uses
+the rightmost failed stage, not the largest numeric status; setup/cleanup errors are
 recorded separately and the first takes precedence (experiment DD#3).
 Unstarted stages have no invented exit status. Close every remaining parent
 endpoint before waiting for any child, including partial construction and
@@ -293,7 +297,7 @@ EXIT; explicit fail (including zero) and uncaught failure select ERR.
 `exit_program` defaults to zero; silent `fail_program` defaults to one.
 Exit within either handler and fail within ERR terminate directly.
 Checked EXIT can fail into ERR once. Successful cleanup preserves entry
-status; only the final process boundary truncates it. Fatal arithmetic/heap
+status; only the final process boundary truncates it. Fatal arithmetic/heap/fork
 faults attempt ERR once, even
 from EXIT; a fault in ERR terminates without allocating another handler.
 

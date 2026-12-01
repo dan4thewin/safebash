@@ -393,7 +393,7 @@ class RedirectFrame {
     const auto pid = ::fork();
     if (pid < 0) {
         const auto error = last_error();
-        throw SetupError(error, "fork " + command[0]);
+        throw ForkError(error, "fork " + command[0]);
     }
     if (pid == 0) {
         if (::close(reader) < 0) {

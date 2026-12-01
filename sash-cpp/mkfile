@@ -83,7 +83,7 @@ error-demo:V: fixtures
 
 fault-test:V: test
 	if test "$PLATFORM" != linux; then printf '%s\n' 'fault-test requires Linux strace injection' >&2; exit 2; fi &&
-	timeout 10 strace -qq -e trace=clone -e inject=clone:error=EAGAIN:when=1 -o $BUILD/fork-failure.trace $BUILD/runtime-tests --fork-failure $BUILD/command-helper &&
+	timeout 10 strace -qq -e trace=clone -e inject=clone:error=EAGAIN:when=1+ -o $BUILD/fork-failure.trace $BUILD/runtime-tests --fork-failure $BUILD/command-helper &&
 	grep -qE 'clone.*EAGAIN.*INJECTED' $BUILD/fork-failure.trace &&
 	timeout 10 strace -qq -e trace=clone,close,wait4 -e inject=clone:error=EAGAIN:when=2 -o $BUILD/pipeline-fork-failure.trace $BUILD/runtime-tests --pipeline-fork-failure $BUILD/command-helper &&
 	grep -qE 'clone.*EAGAIN.*INJECTED' $BUILD/pipeline-fork-failure.trace &&

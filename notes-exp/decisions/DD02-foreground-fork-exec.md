@@ -12,6 +12,17 @@ stages. It requires our own child-setup/error-channel code; the hybrid
 would reduce external child setup but introduce a second path and would
 not remove the threading constraints on C++ stages.
 
+## Current fatal-fork contract
+
+[DD#16](DD16-current-main-and-structured-json-ir.md) adopts native DD130:
+a failed fork is fatal, not an inspectable setup result. It bypasses
+ordinary handling and discard, unwinds owned resources, and enters ERR
+once with status 1 from main or EXIT. A fork fault in ERR reports and
+terminates directly. Other setup failures retain their existing classification.
+[Journal 028](../journal/028-fatal-fork-propagation.md) records the implementation
+and injected before/reversion controls. The historical initial interface
+below now excludes fork failure from its returned `SetupError` alternative.
+
 ## Initial implementation
 
 The next pair is a job report with ordinary functions, sparse records,

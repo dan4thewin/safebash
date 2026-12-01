@@ -19,8 +19,8 @@ Earlier failures remain inspectable. Exit numbers are not treated as a
 severity ranking. This is an external-target choice, not a change to the
 native compiler's aggregate.
 
-The first construction/setup failure remains distinct and takes precedence
-over process verdicts caused by its cleanup. Stages that were not started
+The first recoverable construction/setup failure remains distinct and takes
+precedence over process verdicts caused by its cleanup. Stages that were not started
 have no invented success or exit status. Failed setup skips the consumer,
 closes all parent pipe endpoints, and accounts for children already started.
 Cleanup does not force-kill or impose a runtime timeout.
@@ -35,6 +35,15 @@ The initial implementation is multiple external stages followed by an
 explicit parent reader. It reuses DD#2's single-threaded launch path and
 DD#122's close-before-wait ownership rule. Consumer exceptions remain their
 own errors, and consumed state is not rolled back on producer failure.
+
+[DD#16](DD16-current-main-and-structured-json-ir.md)'s current-main alignment
+excludes fatal fork faults from these returned outcomes. A failed stage
+launch unwinds the remaining pipe endpoints before reaping started children,
+then enters ERR with status 1; neither the consumer nor a continuation of
+the inspectable call runs. No partial `PipelineResult` or `PipelineCapture`
+is returned. A fork fault inside ERR reports and terminates without re-entry.
+This is implemented and pinned by [journal 028](../journal/028-fatal-fork-propagation.md);
+the separate aggregation policy for returned outcomes is unchanged.
 
 Stage/function suppression, negation, forked C++ stages, public wait, END,
 and signals beyond existing fork/exec inheritance are outside this slice.

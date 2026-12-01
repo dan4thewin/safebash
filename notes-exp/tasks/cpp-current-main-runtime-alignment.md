@@ -31,9 +31,11 @@ the contract migration; the prior tests remain historical evidence.
 - [x] Preserve real global backing, meaningful initial zeros, source
   initialization inside the driver, completed writes, and unpublished
   interrupted assignments. Keep child/once-only/invoker-channel rules.
-- [ ] Reconcile failure classification with implemented main and DD130.
+- [x] Reconcile failure classification with implemented main and DD130.
   Fatal arithmetic/heap/fork faults cannot become a handled false outcome.
-  Classify actual operation/cause, not every setup error uniformly.
+  Fork faults now bypass returned setup results and terminate with status 1
+  after cleanup. Other setup classifications are unchanged; classify actual
+  operation/cause, not every setup error uniformly.
 
 ## Values, collections, and capture
 
@@ -79,6 +81,15 @@ the unchanged terminal source against current native all pin the migration.
 Linux GCC/Clang, supported GNU ASan, focused all-category lifecycle UBSan,
 and GCC fault gates pass. This does not claim a fresh Apple run or generated
 acceptance. The unchecked obligations above keep this owner open.
+
+The fatal-fork component is delivered in
+[journal 028](../journal/028-fatal-fork-propagation.md). Nine first-fork
+cases cover main/EXIT/ERR through inspectable command, reader, and capture
+forms; a later-stage fault proves close/reap before ERR. Final tests fail
+against the original archive and three independently reverted implementations.
+Both compiler fault gates, supported GNU ASan, focused all-category UBSan,
+and the 169-case error showcase pass. No fresh native sweep, Apple execution,
+or generated-code acceptance is claimed.
 
 Use the existing C++ fixture/fault harness and independent expected outcomes.
 Controls must distinguish exit 0 from fail 0 and orderly 256 from failure

@@ -218,7 +218,12 @@ fault() {
         cmp -s "$baseline.out" "$active.out" && cmp -s "$baseline.err" "$active.err" ||
             die "$name changed output while recovering from interruption"
     else
-        [[ $observed == 2 ]] || die "$name exited $observed instead of 2"
+        local failure_status=2
+        if [[ $syscall == clone ]]; then
+            failure_status=1
+        fi
+        [[ $observed == "$failure_status" ]] ||
+            die "$name exited $observed instead of $failure_status"
         [[ ! -s $active.out ]] || die "$name leaked captured output after failure"
         if [[ $diagnostic == none ]]; then
             [[ ! -s $active.err ]] || die "$name unexpectedly managed to print its diagnostic"

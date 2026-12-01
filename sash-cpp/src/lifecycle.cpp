@@ -152,6 +152,8 @@ template <typename Body> Shutdown checked(std::string_view program, Body &&body)
         return failed(program, error.what(), error.status());
     } catch (const ArithmeticError &error) {
         return failed(program, error.what());
+    } catch (const platform::ForkError &error) {
+        return failed(program, error.what(), 1);
     } catch (const SetupError &error) {
         return failed(program, error.what());
     } catch (const std::regex_error &error) {
@@ -182,6 +184,8 @@ std::int64_t finish_error(std::string_view program,
         return request.status;
     } catch (const ArithmeticError &error) {
         return detail::report_error(program, error.what(), 2);
+    } catch (const platform::ForkError &error) {
+        return detail::report_error(program, error.what(), 1);
     } catch (const std::bad_alloc &) {
         return detail::report_error(program, "out of memory", 2);
     }

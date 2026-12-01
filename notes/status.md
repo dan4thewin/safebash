@@ -9,8 +9,9 @@ modified: 2026-12-01
 This linked checkout combines native main `85299be9` with the experiment,
 and now includes a frontend repair: function taint summaries reuse canonical
 lexical globals instead of omitting main-loop binders. The source-pair and
-checked operation/fact baseline is complete, and C++ exit/fail routing now
-matches the current cause-based contract; native main itself is unchanged.
+checked operation/fact baseline is complete. C++ exit/fail routing now
+matches the cause-based contract, and fatal forks unwind before ERR instead
+of returning handled setup failures; native main itself is unchanged.
 Continue via the
 [experiment status](../notes-exp/status.md); adoption onto main remains separate.
 

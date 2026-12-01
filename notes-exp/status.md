@@ -1,6 +1,6 @@
 ## Focus: current-main alignment and a real generated C++ slice
 
-**2026-12-01: current exit/fail runtime routing is delivered.**
+**2026-12-01: exit/fail routing and fatal-fork propagation are delivered.**
 DG accepted [DD#16](decisions/DD16-current-main-and-structured-json-ir.md)
 and publication of the revised producer draft and dependency-ordered
 [roadmap](tasks/cpp-current-main-roadmap.md), then authorized the linked-worktree
@@ -9,7 +9,7 @@ layout and directed **"start work on the plan"**.
 combines native main `85299be9` and experiment `6b65b662` under the native
 repository's Git store. Both original checkouts and branches are retained.
 No JSON producer or Rust consumer is implemented. Runtime alignment has
-begun with the terminal component; the bounded owner remains open.
+delivered terminal causes and fatal forks; the bounded owner remains open.
 
 This checkout now builds its own current-main compiler and companion runtime;
 its index, locks, databases and outputs are independent. The baseline
@@ -21,8 +21,8 @@ Preserve C++17, sorted collections,
 ECMAScript/counting/standard iteration, but adopt current source result, lifetime, failure,
 capture and publication contracts. Map-key loops use sorted entry snapshots;
 `exit` is orderly at every status and `fail` selects ERR even for zero.
-The exit/fail migration now has its own evidence; the remaining runtime
-migrations are queued, not represented by the old passes.
+The exit/fail and fatal-fork migrations have their own evidence; the remaining
+runtime migrations are queued, not represented by the old passes.
 
 The IR becomes one readable, deterministic, versioned JSON document with
 source-shaped functions/control flow, recognizable names, honest origins,
@@ -59,6 +59,11 @@ inventory and its limits. [Journal 027](journal/027-cause-based-exit-and-fail.md
 records the exit/fail runtime migration: 73 groups and fifteen C++ goldens
 on GCC, Clang and supported GNU ASan, GCC fault gates, focused all-category
 lifecycle UBSan, and four independently failing compiled reversions.
+[Journal 028](journal/028-fatal-fork-propagation.md) records fatal fork faults
+bypassing inspectable results, close/reap before ERR, direct termination
+inside ERR, and the independently failing launcher/main/ERR reversions.
+Both compiler fault gates, supported ASan, focused UBSan, and the
+169-case error showcase pass.
 No fresh Apple measurement is claimed. The preserved ordinary native gate passes
 13642 checks (13629 passing, 13 existing skips), with exactly six new IDs
 and no flips or retirements; its sources/products remain unchanged.

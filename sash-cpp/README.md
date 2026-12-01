@@ -301,8 +301,10 @@ cleanup. It assumes C and Unix experience rather than C++ familiarity.
 
 Checked captures demonstrate that partial output does not replace the
 assignment target; inspectable pipeline capture instead retains the bytes
-with failed producer outcomes. Caught and discarded operations continue; checked
-failures reach the program boundary instead. Fatal cleanup cannot be
+with failed producer outcomes. Caught and discarded recoverable operations
+continue; checked failures reach the program boundary instead.
+Fork faults bypass these returned results and enter ERR with status 1,
+after closing pipes and reaping started children. Fatal cleanup cannot be
 suppressed: it diagnoses the broken ownership/restoration guarantee and
 terminates with status 2. This exposes existing runtime policy; it does
 not add source-level function-result handling.
@@ -363,6 +365,10 @@ exception; checking a signal result encodes it as `128 + signal`, while
 the raw outcome retains the actual signal. Failed exec is not exit 127.
 Caught setup failures do not print runtime diagnostics, and a child's own
 stderr is still inherited.
+Fork failure is fatal, not one of those returned setup outcomes: inspectable
+calls cannot resume it. It unwinds to the lifecycle boundary, which reports
+the errno/context diagnostic and enters ERR with status 1. A fork fault
+during ERR terminates directly without re-entry.
 
 Launch uses single-threaded fork/exec with prebuilt argument storage:
 no PATH lookup, shell parsing, or ENOEXEC shell fallback. The child does
@@ -780,7 +786,7 @@ return reduces status to its low byte.
 | Explicit exit at every full-i64 status, default zero | EXIT |
 | Cooperative EXIT signal dispatched at a checkpoint | EXIT |
 | Explicit fail at every full-i64 status, default one, including zero | ERR |
-| Uncaught operational failure or first fatal arithmetic/heap fault | ERR |
+| Uncaught operational failure or first fatal arithmetic/heap/fork fault | ERR |
 
 `exit_program(status = 0)` and `fail_program(status = 1)` raise distinct
 terminal requests, not command verdicts or function returns. Selection uses
@@ -793,7 +799,7 @@ Uncaught failure or explicit fail in EXIT enters ERR once. Explicit exit
 within either handler terminates directly for every status; fail within ERR
 also terminates without re-entry.
 Successful callback completion preserves its incoming status.
-First fatal arithmetic/heap failure in main or EXIT also attempts ERR;
+First fatal arithmetic/heap/fork failure in main or EXIT also attempts ERR;
 a fault in ERR reports and terminates without another entry or allocation.
 
 ERR's source operations need explicit handling; discarding a function's
@@ -966,7 +972,9 @@ without overwriting known child exits or signals.
 
 An empty command list is an invalid API request and raises `SetupError`,
 including in the inspectable form. Allocation failures and consumer
-exceptions may also escape rather than becoming stage outcomes.
+exceptions may also escape rather than becoming stage outcomes. Fatal
+fork failure closes remaining endpoints and reaps started children before
+ERR; it returns no partial pipeline result and never calls the consumer.
 
 Success requires every stage to succeed and no setup error. Checking first
 raises the earliest setup error, otherwise the rightmost failed stage's
@@ -1007,8 +1015,9 @@ and completion with the line-reader pipeline. The terminal command observes
 a FIFO on stdout. Raw capture can run inside an in-process capture body or a parent-reader
 loop without adopting their channels.
 
-Command validation and setup failure before consumption leave output empty
-and retain unstarted stages. An empty command list throws `SetupError`.
+Command validation and recoverable setup failure before consumption leave
+output empty and retain unstarted stages. Fatal fork failure unwinds without
+returning a `PipelineCapture`. An empty command list throws `SetupError`.
 Consumer read errors, allocation failures, and string-capacity errors also
 escape the inspectable form: they are not EOF or invented child outcomes,
 and no partial `PipelineCapture` is returned. Successful cleanup closes all

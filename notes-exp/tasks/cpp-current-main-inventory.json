@@ -586,10 +586,10 @@
       "covers": [],
       "rule": "DD23/DD55: resolved absolute commands execute with explicit argv/status; source result handling does not reach into operands.",
       "facts": ["target", "operand", "result", "fd", "validation"],
-      "cpp": "Owned Command, execute/check and pre-fork argv preparation exist.",
+      "cpp": "Owned Command, execute/check and pre-fork argv preparation exist. Fatal fork faults bypass returned setup results and route through lifecycle status 1 (journal 028).",
       "gap": "Emit resolved paths and prepared owned arguments, preserve setup errors and no-allocation/no-unwind pre-exec child discipline.",
       "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
-      "evidence": ["sash/src/resolve.rs", "sash-cpp/src/runtime.cpp", "sash-cpp/src/platform_posix.cpp"],
+      "evidence": ["sash/src/resolve.rs", "sash-cpp/src/runtime.cpp", "sash-cpp/src/platform_posix.cpp", "notes-exp/journal/028-fatal-fork-propagation.md"],
       "acceptance": "A handled nonzero external status is distinct from exec setup failure; argv rejects NUL instead of truncating it."
     },
     {
@@ -707,10 +707,10 @@
       "covers": ["builtin:exit", "builtin:fail"],
       "rule": "DD128: exit selects orderly EXIT at every status; fail selects ERR even at zero; exit inside either handler terminates directly, once-only and main-only.",
       "facts": ["result", "control", "binding", "publication"],
-      "cpp": "run/exit_program/fail_program implement current cause-based routing, full-width status, absent/empty handlers, direct handler termination and child ownership (journal 027).",
+      "cpp": "run/exit_program/fail_program implement current cause-based routing, full-width status, absent/empty handlers, direct handler termination and child ownership (journal 027); fatal forks unwind before ERR and terminate directly inside ERR (journal 028).",
       "gap": "Emit the checked source causes and real global backing through these helpers; runtime fixtures and the migrated handwritten pair are not generated-code acceptance.",
       "first_slice": "required", "owner": "notes-exp/tasks/cpp-current-main-runtime-alignment.md",
-      "evidence": ["sash-cpp/src/lifecycle.cpp", "sash-cpp/include/sash/runtime.hpp", "sash-cpp/tests/runtime.cpp", "sash-cpp/examples/terminal_report.sash", "notes-exp/journal/027-cause-based-exit-and-fail.md"],
+      "evidence": ["sash-cpp/src/lifecycle.cpp", "sash-cpp/include/sash/runtime.hpp", "sash-cpp/tests/runtime.cpp", "sash-cpp/examples/terminal_report.sash", "notes-exp/journal/027-cause-based-exit-and-fail.md", "notes-exp/journal/028-fatal-fork-propagation.md"],
       "acceptance": "exit 7 runs EXIT not ERR; fail 0 runs ERR; exit 256 inside EXIT terminates directly; a second fault in ERR does not reenter it."
     },
     {

@@ -1063,18 +1063,50 @@ void pipeline_scopes(const std::string &helper) {
 }
 
 void pipeline_fork_failure(const std::string &helper) {
-    default_signal(SIGPIPE);
-    bool called = false;
-    const auto result =
-        sash::try_read_pipeline({{helper, {"flood"}}, {helper, {"relay"}}, {helper, {"relay"}}},
-                                [&](sash::LineReader &) { called = true; });
-    require(result.setup_errors.size() == 1 && result.setup_errors[0].stage == 1 &&
-                result.stages[0] && !result.stages[1] && !result.stages[2] && !called &&
-                result.setup_errors[0].error.code().value() == EAGAIN,
-            "the injected second fork must close pipes and retain the started producer");
-    int status;
-    require(::waitpid(-1, &status, WNOHANG) < 0 && errno == ECHILD,
-            "failed later fork must not orphan the first producer");
+    require(
+        sash::run(
+            "pipeline-fork-fixture",
+            [&] {
+                default_signal(SIGPIPE);
+                bool called = false;
+                bool continued = false;
+                int errors = 0;
+                int status = 0;
+                const auto descriptors = descriptor_probe_arguments();
+                const auto diagnostic = sash::capture_stdout([&] {
+                    sash::redirected({sash::Redirect::duplicate(2, 1)}, [&] {
+                        status = sash::run(
+                            "pipeline-fork",
+                            [&] {
+                                (void)sash::try_read_pipeline(
+                                    {{helper, {"flood"}}, {helper, {"relay"}}, {helper, {"relay"}}},
+                                    [&](sash::LineReader &) { called = true; });
+                                continued = true;
+                            },
+                            [](const sash::Shutdown &) {
+                                require(false, "fatal pipeline fork selected EXIT");
+                            },
+                            [&](const sash::Shutdown &shutdown) {
+                                ++errors;
+                                int child_status;
+                                require(shutdown.reason == sash::ShutdownReason::Failure &&
+                                            shutdown.status == 1 && !called && !continued &&
+                                            ::waitpid(-1, &child_status, WNOHANG) < 0 &&
+                                            errno == ECHILD,
+                                        "failed later fork must close pipes and reap before ERR");
+                            });
+                    });
+                });
+                require(status == 1 && errors == 1 && !called && !continued &&
+                            diagnostic ==
+                                "pipeline-fork: fork " + helper + ": " +
+                                    std::error_code(EAGAIN, std::generic_category()).message() +
+                                    "\n" &&
+                            descriptor_probe_arguments() == descriptors,
+                        "partial pipeline fork failure cannot become a handled result or leak "
+                        "descriptors");
+            }) == 0,
+        "pipeline fork fixture completes");
 }
 
 void pipeline_wait_failure(const std::string &helper) {
@@ -1348,14 +1380,95 @@ void pipeline_capture_wait_failure(const std::string &helper) {
 }
 
 void fork_failure(const std::string &helper) {
-    const auto output = sash::capture_stdout([&] {
-        const auto result = sash::try_execute(helper, {"args", "must not run"});
-        const auto *error = std::get_if<sash::SetupError>(&result.outcome);
-        require(error != nullptr && error->code().value() == EAGAIN &&
-                    std::string(error->what()).find("fork ") != std::string::npos,
-                "expected the injected fork failure");
-    });
-    require(output.empty(), "failed fork must not execute the command");
+    require(
+        sash::run(
+            "fork-fixture",
+            [&] {
+                enum class Phase { Main, Exit, Error };
+                enum class Form { Command, Reader, Capture };
+                for (const auto phase : {Phase::Main, Phase::Exit, Phase::Error}) {
+                    for (const auto form : {Form::Command, Form::Reader, Form::Capture}) {
+                        bool continued = false;
+                        bool consumed = false;
+                        bool escaped = false;
+                        std::string target = "unchanged";
+                        int exits = 0;
+                        int errors = 0;
+                        int status = 0;
+                        const auto descriptors = descriptor_probe_arguments();
+                        const auto launch = [&] {
+                            switch (form) {
+                            case Form::Command:
+                                (void)sash::try_execute(helper, {"args", "must not run"}).success();
+                                break;
+                            case Form::Reader:
+                                (void)sash::try_read_from(
+                                    helper, {"args", "must not run"},
+                                    [&](sash::LineReader &) { consumed = true; });
+                                break;
+                            case Form::Capture:
+                                target =
+                                    sash::try_capture_pipeline({{helper, {"args", "must not run"}}})
+                                        .output;
+                                break;
+                            }
+                            continued = true;
+                        };
+                        const auto diagnostic = sash::capture_stdout([&] {
+                            sash::redirected({sash::Redirect::duplicate(2, 1)}, [&] {
+                                try {
+                                    status = sash::run(
+                                        "fork",
+                                        [&] {
+                                            if (phase == Phase::Main) {
+                                                launch();
+                                            } else if (phase == Phase::Error) {
+                                                sash::fail_program(7);
+                                            }
+                                        },
+                                        [&](const sash::Shutdown &) {
+                                            ++exits;
+                                            if (phase == Phase::Exit) {
+                                                launch();
+                                            }
+                                        },
+                                        [&](const sash::Shutdown &shutdown) {
+                                            ++errors;
+                                            require(shutdown.reason ==
+                                                            sash::ShutdownReason::Failure &&
+                                                        shutdown.status ==
+                                                            (phase == Phase::Error ? 7 : 1),
+                                                    "ERR must receive the fatal fork or explicit "
+                                                    "incoming cause");
+                                            if (phase == Phase::Error) {
+                                                launch();
+                                            }
+                                        });
+                                } catch (const std::system_error &) {
+                                    escaped = true;
+                                }
+                            });
+                        });
+                        int child_status;
+                        require(!escaped && status == 1 && errors == 1 &&
+                                    exits == (phase == Phase::Exit ? 1 : 0) && !continued &&
+                                    !consumed && target == "unchanged",
+                                "fork failure must bypass handled results and terminate ERR "
+                                "without re-entry");
+                        require(diagnostic ==
+                                    "fork: fork " + helper + ": " +
+                                        std::error_code(EAGAIN, std::generic_category()).message() +
+                                        "\n",
+                                "each failed fork reports its actual cause once and never executes "
+                                "the command");
+                        require(descriptor_probe_arguments() == descriptors &&
+                                    ::waitpid(-1, &child_status, WNOHANG) < 0 && errno == ECHILD,
+                                "fatal fork unwinding must release private descriptors without "
+                                "inventing children");
+                    }
+                }
+            }) == 0,
+        "fork failure fixture completes");
 }
 
 void interrupted_wait(const std::string &helper) {

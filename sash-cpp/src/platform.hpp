@@ -16,6 +16,11 @@ struct Redirect;
 
 namespace sash::platform {
 
+class ForkError final : public std::system_error {
+  public:
+    using std::system_error::system_error;
+};
+
 [[noreturn]] void cleanup_failed(std::string_view operation, std::error_code error) noexcept;
 std::error_code write_all(int fd, std::string_view bytes) noexcept;
 int report_error(std::string_view program, std::string_view diagnostic, int status) noexcept;
