@@ -1,0 +1,383 @@
+---
+title: "Emit source-structured JSON IR for the external C++ transpiler"
+status: open
+priority: P1
+kind: feature
+depends:
+  - ir-checked-source-facts
+gates:
+  - "`--emit-ir` writes JSON, with functions and control flow retained as structured source-level constructs"
+  - "C-style for loops retain separate initialization, condition, update, and body sections"
+  - "bindings, expression types, function signatures, and resolved callees are available without repeating compiler inference in the consumer"
+  - "source names and locations remain usable beside the original script"
+  - "effective result channels, source descriptors, and validation/target qualifications are explicit"
+  - "unsupported schema versions and unavailable required capabilities cannot masquerade as usable facts"
+  - "stdout IR and extracted embedded IR are byte-identical for the same source and options"
+  - "native and existing C-backend behavior are preserved"
+---
+
+## Purpose and scope
+
+This producer task belongs to the external-transpiler experiment. Its
+project records live under `notes-exp/`; the implementation points below
+remain in the sash compiler.
+
+Prepare the producer half of the independent Rust consumer that reads
+`sash --emit-ir` and emits readable C++17. A source function should
+remain a function; loops and branches should retain their recognizable
+structure. The consumer must not have to reconstruct source control flow
+from SSA or rediscover binding and type facts the compiler already knows.
+
+Switch the existing output to JSON. Keep one `--emit-ir` path, not separate
+Janet and JSON implementations. The output remains data, not executable
+code, and the structural node kinds continue to describe the compiler IR.
+Add semantic facts separately from those structural kinds.
+
+The front end is undergoing active bug fixes. This task does not wait for
+that work to finish, freeze today's accepted programs, or take ownership
+of unrelated fixes. Integrate with the shared analyses present when this
+is implemented. A correction to those analyses must reach the export
+without a second implementation needing the same correction.
+
+[DD#16](../decisions/DD16-current-main-and-structured-json-ir.md) records
+DG's acceptance on 2026-12-01 and releases this formerly uncommitted draft
+for publication. The [roadmap](cpp-current-main-roadmap.md) pins current
+native main, not the older compiler present in this checkout.
+
+The [source/fact prerequisite](ir-checked-source-facts.md) owns the frontend
+changes detailed in sections 2-4 below; this task owns their serialized
+contract, artifact integration, documentation, and source-driven assertions.
+These sections are interface requirements, not duplicate implementation owners.
+
+This task does not implement the consumer, select C++ calling conventions,
+or change source-language policy. The C++17 runtime is already selected and
+substantially implemented; its current-main migration has a separate owner.
+
+## Finding the relevant code later
+
+Paths and symbols below are discovery hints, not fixed interfaces. Find the
+current owner of each responsibility, even if files have split or helpers
+have been renamed. Use the source index and callers to follow the flow;
+do not apply edits by historical line number.
+
+| Responsibility | Where to start | Recognizable behavior to find |
+|---|---|---|
+| Current IR serialization | `sash/src/emit_ir.rs`; currently `emit_ir` | Exhaustive matches over statements, expressions, tests, and arithmetic; main writes Janet schema 4 with statements and optional EXIT/ERR |
+| Compiler orchestration | `sash/src/lib.rs`; the `--emit-ir` branch and its callers | Holds a source-named program, a lexically bound copy, source-name restoration, and SSA; chooses stdout output or native compilation |
+| Lexical identity | `sash/src/bindings.rs`; currently `resolve` and `SourceNames` | Separates globals from function/capture locals, rewrites references and name operands, and remembers original spellings |
+| Type facts | `sash/src/type_check.rs`; `CheckedTypes` and the checking entry point | Main retains actual binding/element types and array/map kinds; retain remaining occurrence and signature facts at their shared producers |
+| Effective result kind | `FnClass` and its shared classification callers | Distinguishes void/status/int, including forwarding; declared `Function.return_type` alone cannot supply this |
+| Scalar argument signatures | Currently `sash/src/transform/functions.rs`; `analyze_arity` is one locator | Scans literal `args` indices, optional dispositions, dynamic indices, and whole-argument access; produces a fixed argument range or a variadic floor |
+| Collection signatures | Currently in `sash/src/type_check.rs` | Propagates array/map and element types through collection-argument calls to a fixpoint |
+| Callee and intrinsic meaning | `sash/src/resolve.rs`, the builtin classification in `ssa.rs`, and their callers | Resolves external paths, recognizes compiler-owned names, and distinguishes integer producers, string producers, and statements |
+| High-level tree and shared walkers | `sash/src/ir.rs` | Statement/expression enums, body enumerators, scoped traversal, source locations, and helpers for builtin operand roles |
+| C-style loop parsing | `sash/src/parse/parser.rs` and `parse/arith.rs` | The `for` branch followed by `((`; splits initialization/test/update and currently constructs initialization plus a while whose body ends with the update |
+| Loop lowering | `sash/src/transform/`, particularly control-flow lowering | Creates loop condition/body/exit blocks and records break/continue destinations |
+| Re-lexed source positions | `sash/src/parse/`, especially scanner origins and span-building helpers | Translates positions inside captures, indices, and arithmetic back to the enclosing source |
+| Source descriptors | `ir::program_referenced_fds` and its callers | Canonical whole-program source-FD reservation inventory, distinct from private runtime allocation |
+| Signal planning | `TaintAnalysis.signal_pairs`, `signals::prepare`, and backend poll sites | Shared relevance/protection plan; later source-edge export belongs to the signal-plan owner |
+| Embedded artifacts | `sash/src/codegen/entry.rs`; currently `compile_to_object`, `Embedded`, and artifact embedding | Currently invokes serialization separately; must instead receive the same prepared capture used for stdout |
+| Artifact extraction | The `--extract` branch in the compiler CLI | Reads `.sash_ir` back from the ELF without interpreting or regenerating it |
+
+Before implementing a phase, find these responsibilities in the current
+tree and inspect their shared callers. Do not preserve an obsolete helper
+merely because this plan names it.
+
+## 1. Replace Janet emission with JSON
+
+- [ ] Publish the schema/operation vocabulary and a small real-source
+  readable example before freezing the consumer contract. Allocate the next
+  unused version; do not relabel changed JSON as Janet schema 4.
+- [ ] Use `serde_json` for JSON construction and escaping. Add only the
+  direct dependencies needed by the chosen serialization approach.
+- [ ] Keep explicit, exhaustive matches over the compiler's IR enums.
+  Do not replace them with wildcard arms or debug-string serialization.
+- [ ] Preserve the existing structural vocabulary as string-valued node
+  kinds. Keep functions, commands, wrappers, pipelines, dispatch arms,
+  declarations, tests, and arithmetic as distinct structures.
+- [ ] Use ordinary JSON objects, arrays, strings, booleans, integers, and
+  `null`. Preserve the distinction between an absent optional body and an
+  empty body, and between an absent initializer and an empty string.
+- [ ] Keep numeric-looking word literals as strings. Emit actual arithmetic
+  integer literals as exact signed integers, never through floating point.
+- [ ] Preserve all expression fields, optional operands, indices, modifiers,
+  redirects, and declaration flags. Do not simplify away quote distinctions
+  that affect operand interpretation.
+- [ ] Pretty-print deterministically with a final newline and no Janet
+  comments or keyword syntax. Keep source statement and argument order;
+  order inherently unordered fact collections deterministically.
+- [ ] Keep source names and essential checked types/result kinds easy to
+  find beside the nested tree. IDs connect facts; they must not replace
+  every human-readable operand with a table lookup. Avoid generated-name
+  noise and unrelated host paths/timestamps in deterministic captures.
+- [ ] Document required fields, optional/unknown/unavailable distinctions,
+  identity domains, supported capabilities, validation provenance, and target
+  qualification. Unknown semantic tags/versions are refusal boundaries;
+  a missing fact is not a false boolean, empty plan, or default type.
+- [ ] Update the CLI description, capture examples, and existing capture
+  assertions as part of this phase.
+
+Use the existing emitter as the coverage inventory, not as a reason to
+retain hand-written string escaping. Serialization helpers should share
+the handling of repeated structures such as statement lists, expressions,
+optional children, and redirects.
+
+The output should contain the source-structured program, its optional EXIT
+and ERR bodies (absence distinct from empty),
+and the facts described below. Compiler-internal temporary spellings and
+SSA blocks are not substitutes for that program.
+
+## 2. Retain C-style for loops through the front end
+
+Add a first-class high-level C-style loop node, with separate parsed
+initialization, condition, update, and body sections. Retain the ordinary
+word-list `for` node and the `while`/`until` distinction.
+
+- [ ] Change the parser path that currently assembles an initialization
+  group and a while loop. Build the new node instead, using the existing
+  arithmetic parsing and clause handling.
+- [ ] Represent omitted header clauses explicitly. Keep comma-expanded
+  clause statements structured; do not export a header as source text that
+  the consumer must parse again.
+- [ ] Extend the shared body enumerators and all affected total walkers.
+  Cover header clauses as well as the body; do not make a new variant
+  compile by adding catch-all arms.
+- [ ] Preserve the existing scope model: a loop introduces no lexical
+  scope, and its control variable remains an ordinary binding.
+- [ ] Keep the existing distinction between arithmetic mutation clauses
+  and condition clauses. A grouped condition still executes its leading
+  mutations before evaluating its final predicate.
+- [ ] Lower the new node through the existing control-flow machinery,
+  with an explicit update destination for continuation. Reuse shared loop
+  helpers rather than keeping a second parser-time desugaring.
+- [ ] Account for nested loop transfers, returns, and redirect cleanup.
+  Appending the update to a while body is not an adequate implementation
+  of a C-style loop's continuation behavior.
+- [ ] Emit the four sections directly in JSON. Do not ask the consumer
+  to recognize a loop from assignment patterns or repeated source lines.
+
+The front-end change must preserve source-language meaning, not merely
+produce the same-looking native blocks. Existing arithmetic and loop
+behavior belongs to the current shared implementations.
+
+Relevant decisions: DD#31 for arithmetic clause contexts, DD#68 for loop
+forms, and DD#86 for scope. Brace versus `do`/`done` spelling need not
+become a separate node: preserving the loop construct is the requirement.
+
+## 3. Connect source nodes, bindings, and locations
+
+Introduce capture-local identities for source nodes, lexical scopes,
+bindings, and functions. Use one deterministic indexing/correspondence
+mechanism, shared by the fact producers and emitter.
+
+- [ ] Index the structured tree before lexical rewriting obscures the
+  connection to source references. Retain the correspondence through the
+  bound copy used by the semantic passes.
+- [ ] Keep original source spelling separate from binding identity.
+  Sibling functions may use the same local spelling without sharing a
+  binding; a function's access to a global must identify that global.
+- [ ] Record owners for function locals, capture locals, argument
+  collections, and collection slots. Control-flow bodies must not create
+  fictitious scopes.
+- [ ] Include declaration and assignment targets, scalar references,
+  subscript containers, collection identities, and builtin name operands.
+  Do not resolve only the expressions spelled with `$`.
+- [ ] Connect positional argument sugar to the appropriate function's
+  argument collection and index. Do not confuse it with the caller's
+  arguments or top-level process arguments.
+- [ ] Keep an original name on the readable tree even when a fact refers
+  to a binding ID. Do not make external tools decode generated prefixes.
+
+These IDs need only identify things within a capture. Source line numbers,
+variable spellings, and compiler temporary names are not sufficient
+identities.
+
+For source correspondence:
+
+- [ ] Carry statement and expression locations, not just statement lines.
+  Preserve columns and exact byte ranges where the parser has them.
+- [ ] Retain origins for synthetic nodes and re-lexed fragments. Where only
+  an enclosing location is known, describe that relationship instead of
+  inventing an exact range.
+- [ ] Find the point where scanner positions are currently reduced to the
+  high-level IR's line/column location. Preserve available information
+  there, including the scanner's existing origin handling.
+- [ ] Ensure source names and locations survive the shared fact-building
+  path used for both stdout and embedded captures.
+
+The minimum does not require copying all original comments into the IR.
+The location information should let a consumer associate constructs with
+the source without making a second parser part of the transpiler.
+
+## 4. Retain and export shared semantic facts
+
+Have the existing front-end work return a reusable fact bundle. Keep
+the source-named tree, bound correspondence, and facts together through
+the compiler's output-selection path.
+
+Do not build an exporter-private type checker, arity scanner, builtin
+table, or binding resolver. If a body-only analysis currently lives
+inside SSA lowering, move that analysis to a shared owner and update its
+existing callers. The exporter consumes the same result.
+
+### Binding and expression types
+
+- [ ] Export scalar string/int and string/int array/map distinctions.
+  Include mutability and binding ownership.
+- [ ] Record expression types at the point where the shared analysis
+  determines them. A final name-to-scalar-type map alone is insufficient.
+- [ ] Cover cells, collection slots, intrinsic results, function results,
+  and command substitutions, including occurrences in defaults, redirects,
+  conditions, and nested captures.
+- [ ] Preserve the difference between source string literals and integers.
+  Do not infer a C++ parameter's numeric type from a numeric-looking word.
+
+### Function signatures
+
+- [ ] Retain scalar argument minimum/maximum for fixed signatures, or
+  the required floor for variadic signatures. Include trailing optional
+  arguments rather than reducing every signature to one argument count.
+- [ ] Export collection argument count, slot identity, array/map kind,
+  and string/int element type, using the shared call-graph result.
+- [ ] Connect collection arguments at each call to caller bindings and
+  callee slots. Preserve forwarding and DD100's distinct-identity/transitive
+  global nonaliasing rule; passing the same collection twice is rejected.
+- [ ] Export the shared effective void/status/int category, not only the
+  declared result type. Preserve compatible forwarding, explicit result
+  consumption/discard, and the distinction between full status and process
+  byte. Stdout production is not a C++ string return.
+- [ ] Keep genuinely unknown slots of uncalled functions explicit.
+  Do not invent a concrete collection type to complete the output.
+
+The compiler already computes much of this information. Retain it instead
+of collecting it again from source-named AST or discarding it after a
+pass. Lowering should use that same information where applicable.
+
+### Callees, captures, and operand roles
+
+- [ ] Identify user-function calls, compiler intrinsics, builtins, and
+  external programs. Keep existing resolved external paths.
+- [ ] Identify a function call used as a bare arithmetic operand, not
+  merely explicit arithmetic call nodes. The consumer must not have to
+  guess whether a name denotes a variable or a zero-argument function.
+- [ ] Identify whether a capture obtains an integer result, an intrinsic
+  string value, or captured stdout. Retain the structured captured body
+  and its effects in the tree.
+- [ ] Preserve separate text/presence or text/match results where current
+  operations supply them, versus value-only defaulted lookups. Preserve
+  explicit best-effort and discard semantics without unchecking a body.
+- [ ] Export operand roles where the source tree carries an ordinary
+  word but the operation consumes a binding or collection identity.
+  Examples include `len`/`join`, read destinations, match output arrays,
+  and collection arguments.
+- [ ] Keep these facts separate from structural node kinds. A command
+  remains a command; do not replace the tree with execution templates or
+  C++ runtime calls.
+- [ ] Preserve all existing structured parameter-expansion operands and
+  modifiers. Explain their vocabulary alongside the emitter rather than
+  requiring consumers to reverse-engineer encoded words.
+
+The consumer still implements sash's operation semantics. This work removes
+duplicated name, type, and signature inference; it does not move a second
+backend into the producer or select a C++ representation for every operation.
+
+### Execution metadata and staged capabilities
+
+- [ ] Export the canonical source-FD set and capture transport classification.
+  Record actual global/private storage and lifetime ownership rather than
+  asking the consumer to derive them from name prefixes.
+- [ ] Record which shared validation stages actually ran, including any
+  bypass. Unify required shared checks before export or describe their
+  absence honestly; current `--emit-ir` returns before later backend
+  backstops and is not by itself proof that every native gate ran.
+- [ ] Define the extension points for shared
+  [signal planning](ir-signal-plan-export.md) and
+  [target regex proofs](cpp-regex-target-alignment.md). Initial unavailable
+  capabilities remain explicit and the first consumer refuses those
+  features. Do not advertise missing signal metadata as an empty safe plan
+  or a native-engine proof as target-independent validity.
+
+## 5. Carry the same capture through both output paths
+
+- [ ] Extend the compiler's existing front-end result flow so the stdout
+  branch can access the tree and shared facts after the normal compiler
+  work has completed. Do not introduce a separate front-end route just
+  for IR emission.
+- [ ] Build capture text with one serializer from that shared result.
+  Native compilation must receive the prepared capture for `.sash_ir`,
+  rather than reconstructing facts privately inside code generation.
+- [ ] Keep artifact extraction a verbatim read. It must not reinterpret
+  or regenerate the JSON.
+- [ ] Preserve the existing source and manifest artifacts and the
+  nonempty IR artifact for an empty program.
+- [ ] Keep native SSA construction on the bound program and the shared
+  analysis. Do not rebuild it from the source-named artifact tree.
+- [ ] Update all direct emitter callers and any object-generation callers
+  affected by carrying prepared artifact text.
+
+Find these integration points by following the `--emit-ir` branch and the
+producer of `.sash_ir`; their signatures may differ by implementation time.
+Do not leave a second, less informative capture path in native compilation.
+
+## 6. Focused examples, documentation, and completion
+
+Add a small set of source-driven specs for the producer behavior:
+
+- [ ] JSON strings with quotes, backslashes, controls, and non-ASCII text;
+  exact large integer literals; absent versus empty values.
+- [ ] A source function retained once with calls left as calls; integer
+  results distinguished from stdout captures.
+- [ ] Sibling same-named locals distinguished from each other, globals
+  shared across functions, and a capture's local binding kept distinct.
+- [ ] Fixed, optional, and variadic scalar signatures; collection slot
+  types, forwarded slots, and distinct collection arguments. A duplicated
+  identity is a normal compiler rejection control.
+- [ ] Ordinary for-in, while/until, and C-style for; omitted clauses,
+  grouped condition mutations, continuation through the update, and
+  nested loop transfers.
+- [ ] Binding-valued builtin operands, cell types, and captures nested
+  inside expressions or redirects.
+- [ ] Matching stdout and extracted embedded JSON, including EXIT/ERR and the
+  empty program.
+- [ ] Effective status versus void/int, separate lookup/regex result
+  channels, referenced descriptors, and explicit capability/validation facts.
+- [ ] Deterministic complete captures plus human review of representative
+  functions, source names, loop headers, and operation vocabulary. Structural
+  assertions alone do not prove readability or consumer sufficiency.
+
+Read JSON structurally in these assertions rather than matching incidental
+whitespace. Keep ordinary end-to-end coverage in the existing spec harness.
+Retain direct emitter tests only where source cannot exercise the claim.
+Use current task/test conventions when assigning spec IDs and running the
+unit and full spec gates; do not bake today's counts into this plan.
+
+The formerly supplied `~/src/safebash/_tmp/diskprep.ir` is historical
+orientation, not a current-schema or language authority and not a required
+installed fixture. Its useful roles can be represented by harmless programs:
+
+| Example role | Current name | What the richer export should make straightforward |
+|---|---|---|
+| Thin external wrapper with forwarded arguments | `Parted` | A real function, its globals, variadic arguments, and an external callee |
+| Partition-number loop | `erase_part_table` | A C-style loop with header sections distinct from its body |
+| Pipeline filling a local collection before an integer return | `get_part_count` | Reader destination identity, collection type, and integer result |
+| Option-array traversal and string dispatch | `parse_args` | Function-local collections, cell types, loop updates, and dispatch structure |
+| Process cleanup | Historical END body | Derive a new legal EXIT/ERR specimen; do not automatically rename END |
+
+The example's path and function names may change. Find it by those roles;
+derive small, harmless source specimens for automated coverage. Never run
+its disk preparation or service-management commands as part of this task,
+and do not add the local capture as a tracked fixture.
+
+Update the current descriptions of IR emission in CLI help,
+`docs/GUIDE.md`, `docs/sash.1`, and the contributor notes. Reconcile DD#104
+in place for JSON plus the separate fact layer, retaining its data-only
+and exhaustive-capture principles. Update the DD#109 artifact description
+where necessary. Explain the retained C-style loop node beside the
+parser/IR/lowering architecture.
+
+Completion means the external consumer can read one JSON document and find
+the original program structure, lexical identities, resolved operation
+targets, types, and signatures without importing compiler internals or
+reconstructing those facts from strings and SSA. The
+[first generated slice](cpp-first-generated-slice.md) is the independent
+integration proof; a JSON-only green gate does not close that milestone.

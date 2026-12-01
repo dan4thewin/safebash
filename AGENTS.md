@@ -108,8 +108,10 @@ on a consequential fork violates Decision authority.
 - **sash-convert/** — bash → sash-native converter
 - **sash-expand/** — expansion utilities
 - **sash-getopt/** — option-parsing helper (`mk sash-getopt-test`)
+- **sash-cpp/** — independent C++17 runtime experiment; the Rust IR consumer is planned
 - **docs/** — GUIDE, REVIEW, TIMELINE, sash.1
 - **notes/** — iwe knowledge graph: journal, decisions, tasks, status, architecture
+- **notes-exp/** — C++ experiment journal, decisions, tasks, and status
 - **audit/** — adversarial audit findings and remediation
 - **contrib/** — contributed scripts/tools
 - **exp/** — git submodule → safebash-exp (historical experiments, not needed for build)
@@ -314,6 +316,22 @@ Do not delete or regenerate the working checkout's locks for that control.
 
 `notes/tasks/track-cargo-lockfiles.md` owns tracking and locked-build
 enforcement; journal 615 records the choice. That rollout remains pending.
+
+### Linked integration worktrees
+
+Keep compiler and runtime target directories, both local lockfiles, indexnudge
+databases, and spec databases worktree-local. Build the compiler in the
+worktree that owns its companion runtime; moving a binary does not change
+its compiled-in default archive path. When carrying spec history into a new
+worktree, use an independent SQLite backup and record its source row boundary,
+not a symlink or hard link. Serialize sweeps across worktrees.
+
+Git configuration is shared by default. A common
+`core.hooksPath=.githooks` resolves the tracked hooks in each worktree.
+Check the effective setting and `git rev-parse --git-path hooks/pre-commit`;
+an absent `.git/hooks/pre-commit` does not mean hooks are inactive.
+Do not silently change other worktrees' effective settings. C++ experiment
+records remain under `notes-exp/`.
 
 ### Spec tests
 

@@ -1,0 +1,99 @@
+---
+title: "Retain readable source structure and shared checked IR facts"
+status: open
+priority: P1
+kind: feature
+depends:
+  - cpp-current-main-baseline
+gates:
+  - "C-style loops retain initialization, condition, update, and body with correct continuation"
+  - "one correspondence connects source names/nodes to canonical bindings and shared checked facts"
+  - "types, effective result kinds, signatures, operand roles, and source descriptors are not re-inferred by export"
+  - "native and C lowering continue to use the bound program and the same analyses"
+---
+
+This prerequisite supplies the semantic model used by the
+[JSON producer](emit-ir-json-for-c-transpiler.md). It is not a second
+checker or a consumer backend. [DD#16](../decisions/DD16-current-main-and-structured-json-ir.md)
+requires both comprehensibility and a robust machine interface.
+
+## Structured source and correspondence
+
+- [ ] Retain a first-class C-style loop instead of the parser's
+  initialization-group/while-with-appended-update representation. Preserve
+  omitted clauses, parsed mutation sequences, conditions, and body.
+- [ ] Extend the canonical body/expression/arithmetic walkers exhaustively.
+  Include loop headers, nested captures, redirects, defaults, and indices;
+  no private partial walker or new wildcard escape.
+- [ ] Lower through the shared loop machinery. Continue reaches the correct
+  update; break/return/termination do not. Pin nested and counted transfers,
+  omitted headers, condition preludes, and cleanup ownership. Do not claim
+  the old representation already has a demonstrated continue bug.
+- [ ] Keep source scope/lifetime unchanged: loops create no new scope.
+  Give functions, anonymous bodies, bindings, and source nodes deterministic
+  capture-local identities before lexical rewriting obscures correspondence.
+- [ ] Preserve names on the readable tree as well as identity references.
+  Track globals, locals, argument collections, collection slots, scratch
+  construction sites, mutability, and private-lifetime ownership.
+- [ ] Preserve statement and expression locations and available byte spans.
+  Re-lexed/synthetic origins explicitly say exact, enclosing, or generated;
+  do not invent columns or source ranges that were discarded upstream.
+
+## Shared results, not a new inference layer
+
+The inspected main already returns `CheckedTypes`. Reuse it and extend the
+actual shared analyses where information is currently discarded. Its final
+binding maps do not yet supply every desired occurrence/signature fact.
+
+- [ ] Retain checked scalar and element types, array/map kinds, and actual
+  expression types at their authoritative producers. Include implicit reader
+  targets, loop binders, cells, slots, defaults, and nested value producers.
+- [ ] Share effective void/status/int function classification and compatible
+  forwarding with lowering. Declared `Function.return_type` is insufficient;
+  stdout effects and process status are separate from an integer result.
+- [ ] Retain fixed/optional/variadic scalar arity and the one inferred
+  collection count/kind/element signature, including forwarded slots.
+  Preserve explicit unknown facts for truly uncalled/unconstrained slots;
+  never select string or array merely to make emission possible.
+- [ ] Map every call's collection arguments to caller identities and callee
+  slots. Keep DD100's distinct identities and transitive global nonaliasing;
+  duplicate collection arguments are rejection controls, not export examples.
+- [ ] Export resolved user-function, intrinsic, builtin, and external targets,
+  including bare-name arithmetic calls. Retain resolved external paths.
+- [ ] Export binding-valued operand roles from the shared operation knowledge:
+  destinations, containers, slots, and ordinary string operands are not
+  interchangeable. Document parameter-expansion/modifier vocabulary.
+- [ ] Preserve result channels and consumption: value-only, status/boolean,
+  text plus presence/match, captured stdout, explicit discard, ordinary
+  checking, negation, and best-effort are not one `suppressed` bit.
+- [ ] Retain the shared capture-path classification and its provenance.
+  A compiler-managed buffer copy and a kernel-backed read have different
+  taint meaning; the consumer cannot substitute one silently.
+- [ ] Export the canonical `program_referenced_fds` result, including handlers
+  and nested operands. Source numbers reserve runtime allocation space;
+  private fd numbers remain runtime choices.
+- [ ] Carry validation provenance and target qualification. Do not label IR
+  fully checked merely because `--emit-ir` returned before a later shared
+  SSA backstop. Record bypasses rather than erasing them.
+
+Package the source-shaped tree, bound correspondence, and retained facts
+through one driver result. Move body analyses out of lowering only where
+necessary to share their result; update existing callers rather than cloning
+them. Keep SSA construction on the bound program and preserve actual global
+storage and temporary-name reservation invariants.
+
+The [signal bridge](ir-signal-plan-export.md) owns later export of executable
+poll/deferral placement. The [regex owner](cpp-regex-target-alignment.md)
+owns target-consistent proof/admission. Their unavailable capabilities must
+be explicit in the initial contract; missing facts cannot look like empty
+plans or universal validity.
+
+## Proof
+
+Use real source specs for correspondence, result/arity/slot preservation,
+scope collisions, current checked binder types, C-for semantics, and both
+native/C behavior. Direct API tests are reserved for impossible source
+shapes and cross-pass invariants. Require focused before/reversion controls,
+existing totality/complexity checks, and the predicted native spec gate.
+The producer task adds serialization/artifact assertions; do not create a
+rival test suite that bypasses normal validation.
