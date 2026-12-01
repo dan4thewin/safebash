@@ -30,9 +30,12 @@ requires both comprehensibility and a robust machine interface.
   omitted headers, condition preludes, and cleanup ownership. The original
   compiler demonstrably skipped the appended update on `continue`; the
   shared update destination repairs it in native and C.
-- [ ] Keep source scope/lifetime unchanged: loops create no new scope.
-  Give functions, anonymous bodies, bindings, and source nodes deterministic
-  capture-local identities before lexical rewriting obscures correspondence.
+- [x] Retain the resolver's structured ownership of ordinary globals,
+  function/capture locals, predicate binders, and qualified discard targets.
+  Loops create no new scope; main/EXIT/ERR share global identities.
+- [ ] Connect retained owners to deterministic identities on the readable
+  and bound trees, including functions, bodies, targets, expressions, and
+  arithmetic/test nodes, before lexical rewriting obscures correspondence.
 - [ ] Preserve names on the readable tree as well as identity references.
   Track globals, locals, argument collections, collection slots, scratch
   construction sites, mutability, and private-lifetime ownership.
@@ -49,6 +52,18 @@ walker invariant has a direct API test. Original-binary and five independent
 reversion controls pass, followed by the predicted 13678-check native/C gate.
 The intermediate artifact is still Janet, now schema 5. Deterministic
 correspondence and the shared checked-fact package below remain open.
+
+**Resolver ownership retained, 2026-12-01:**
+[journal 033](../journal/033-retained-binding-ownership.md) records the
+`SourceNames` binding records and deterministic owner graph. Name generation
+uses the recorded owner, preserving existing namespace spellings rather than
+recovering ownership by parsing them. Two API tests join actual bound names
+to checked types and distinguish nested/sibling captures, temporary predicate
+bindings, and fresh discard targets. Three compiled ownership-loss controls
+fail as predicted. The exact fixture runs unchanged in native/C before and
+after, and the 13678-check preservation gate passes. Source-node links,
+context-owned `args`/A-E, scratch construction/mutability, and complete
+location/call correspondence remain open; the graph is not yet serialized.
 
 ## Shared results, not a new inference layer
 

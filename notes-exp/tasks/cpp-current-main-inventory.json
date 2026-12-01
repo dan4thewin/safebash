@@ -41,9 +41,9 @@
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
     "binding": {
-      "available": "bindings resolves lexical identities and source names once; global_names includes implicit main-loop and reader targets.",
-      "missing": "Retain source-to-bound occurrence correspondence, storage ownership, private entry initialization, args, slots and scratch lifetime distinctions.",
-      "evidence": ["sash/src/bindings.rs#resolve", "sash/src/bindings.rs#global_names", "sash/src/transform/functions.rs#initialize_body_locals"],
+      "available": "SourceNames retains canonical/source spellings and deterministic function, capture, and predicate ownership at resolution; global_names includes implicit main-loop and reader targets.",
+      "missing": "Source/bound node and occurrence correspondence, context-owned args/slots, actual private entry initialization, scratch lifetimes and mutability, and serialized owner links.",
+      "evidence": ["sash/src/bindings.rs#resolve", "sash/src/bindings.rs#global_names", "sash/src/bindings.rs#local", "sash/src/bindings.rs#child_owner", "sash/src/bindings.rs#predicate_scope", "sash/src/transform/functions.rs#initialize_body_locals"],
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
     "type": {

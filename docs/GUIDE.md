@@ -77,6 +77,12 @@ semantic analysis. Lexical resolution then creates a compiler copy with
 distinct binding identities. The pre-binding AST and original source remain
 available for artifacts and source-facing names.
 
+On the integration branch, `SourceNames` retains binding/source-name records
+and a deterministic function/capture/predicate ownership graph. Namespace
+generation uses that graph rather than decoding mangled identifiers.
+Structural bodies add no scope; main/EXIT/ERR share global identities.
+This is not yet source-node correspondence or a serialized fact interface.
+
 `CheckedTypes` is the type checker's result, not a hint to a second inference
 pass. Lowering uses it and builds one `SsaProgram`. Signal planning and
 handler checks operate on that program; native and C emission both run the
@@ -107,7 +113,7 @@ that a source program passes the real compiler.
 | [`parse/`](../sash/src/parse/) | Tokens, source origins, statements, words, expansions and arithmetic parsing |
 | [`ir.rs`](../sash/src/ir.rs) | AST definitions, shared traversal and source-form classification |
 | [`resolve.rs`](../sash/src/resolve.rs) | Command resolution and shared call discovery |
-| [`bindings.rs`](../sash/src/bindings.rs) | Lexical identities and restoration of source names |
+| [`bindings.rs`](../sash/src/bindings.rs) | Lexical identities, retained ownership, and source-name restoration |
 | [`validate.rs`](../sash/src/validate.rs) | Structural and semantic checks, taint summaries and source-level flow |
 | [`type_check.rs`](../sash/src/type_check.rs) | Scalar/element types, collection signatures and `CheckedTypes` |
 | [`function_facts.rs`](../sash/src/function_facts.rs) | Shared scalar signatures, exit summaries and effective function results |

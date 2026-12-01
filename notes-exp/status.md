@@ -1,6 +1,6 @@
 ## Focus: current-main alignment and a real generated C++ slice
 
-**2026-12-01: checked collection signatures now survive lowering too.**
+**2026-12-01: lexical binding ownership is retained at resolution.**
 DG accepted [DD#16](decisions/DD16-current-main-and-structured-json-ir.md)
 and publication of the revised producer draft and dependency-ordered
 [roadmap](tasks/cpp-current-main-roadmap.md), then authorized the linked-worktree
@@ -18,6 +18,9 @@ The driver now shares scalar signatures, definition defects, exit summaries
 and effective result classes with lowering. The type checker also retains
 its actual collection count/kind/element signatures; lowering borrows its
 result rather than consuming it. Unknown signatures/types stay unknown.
+`SourceNames` now retains canonical/source spellings and deterministic
+function/capture/predicate owners. Name generation uses that graph without
+changing global identity or loop scope.
 The broader checked-fact/correspondence package remains open.
 
 This checkout now builds its own current-main compiler and companion runtime;
@@ -101,6 +104,13 @@ Two cross-pass API tests are pinned by three independent omission/default
 controls. This changes neither source admission nor the artifact schema.
 The 13678-check native/C preservation gate passes with no changed identities
 or statuses; both private source fixtures retain byte-identical IR output.
+[Journal 033](journal/033-retained-binding-ownership.md) records resolver-owned
+binding metadata, nested/sibling ownership, and temporary predicate/discard
+identities. Two API tests fail under three independent ownership-loss
+controls. Their exact source fixture executes identically in native and C
+before and after; IR bytes and the 13678-check preservation gate are unchanged.
+Source-node links, context-owned args/slots and complete lifetime facts remain
+open; the ownership graph is not yet a serialized interface.
 No fresh Apple measurement is claimed.
 
 The source-pair target now selects its runtime with `--runtime-lib`.

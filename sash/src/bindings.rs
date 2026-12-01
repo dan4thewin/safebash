@@ -5,12 +5,62 @@ use std::collections::{HashMap, HashSet};
 
 type Scope = HashMap<String, String>;
 
-#[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct SourceNames(HashMap<String, String>);
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ScopeId(usize);
+
+impl ScopeId {
+    const GLOBAL: Self = Self(0);
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum ScopeKind {
+    Global,
+    Function(String),
+    Capture { parent: ScopeId, ordinal: usize },
+    Predicate { parent: ScopeId },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+struct Binding {
+    name: String,
+    owner: ScopeId,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct SourceNames {
+    bindings: HashMap<String, Binding>,
+    scopes: Vec<ScopeKind>,
+}
+
+impl Default for SourceNames {
+    fn default() -> Self {
+        Self {
+            bindings: HashMap::new(),
+            scopes: vec![ScopeKind::Global],
+        }
+    }
+}
 
 impl SourceNames {
     pub(crate) fn original<'a>(&'a self, name: &'a str) -> &'a str {
-        self.0.get(name).map_or(name, String::as_str)
+        self.bindings.get(name).map_or(name, |b| b.name.as_str())
+    }
+
+    fn add_scope(&mut self, kind: ScopeKind) -> ScopeId {
+        let id = ScopeId(self.scopes.len());
+        self.scopes.push(kind);
+        id
+    }
+
+    fn owner_prefix(&self, owner: ScopeId) -> String {
+        match &self.scopes[owner.0] {
+            ScopeKind::Global => "top".to_string(),
+            ScopeKind::Function(name) => name.replace(|c: char| !c.is_ascii_alphanumeric(), "_"),
+            ScopeKind::Capture { parent, ordinal } => {
+                format!("{}_capture{ordinal}", self.owner_prefix(*parent))
+            }
+            ScopeKind::Predicate { parent } => self.owner_prefix(*parent),
+        }
     }
 
     pub(crate) fn restore(&self, message: &str) -> String {
@@ -41,11 +91,20 @@ pub(crate) fn resolve(program: &Program, source: &str) -> (Program, SourceNames)
             .map(str::to_string)
             .collect(),
         names: SourceNames::default(),
-        next_scope: 0,
+        next_capture: 0,
     };
+    for name in globals.keys().filter(|name| !is_discard_binder(name)) {
+        resolver.names.bindings.insert(
+            name.clone(),
+            Binding {
+                name: name.clone(),
+                owner: ScopeId::GLOBAL,
+            },
+        );
+    }
     let mut program = program.clone();
     for body in program.bodies_mut() {
-        resolver.statements(body, &globals, "top");
+        resolver.statements(body, &globals, ScopeId::GLOBAL);
     }
     (program, resolver.names)
 }
@@ -63,29 +122,37 @@ struct Resolver {
     functions: HashSet<String>,
     used: HashSet<String>,
     names: SourceNames,
-    next_scope: usize,
+    next_capture: usize,
 }
 
 impl Resolver {
-    fn local(&mut self, owner: &str, name: &str) -> String {
-        let base = format!("__{owner}_{name}");
+    fn local(&mut self, owner: ScopeId, name: &str) -> String {
+        let binding = Binding {
+            name: name.to_string(),
+            owner,
+        };
+        let base = format!(
+            "__{}_{}",
+            self.names.owner_prefix(binding.owner),
+            binding.name
+        );
         let mut qualified = base.clone();
         let mut suffix = 0;
         while !self.used.insert(qualified.clone()) {
             suffix += 1;
             qualified = format!("{base}_{suffix}");
         }
-        self.names.0.insert(qualified.clone(), name.to_string());
+        self.names.bindings.insert(qualified.clone(), binding);
         qualified
     }
 
-    fn child_owner(&mut self, owner: &str) -> String {
-        let id = self.next_scope;
-        self.next_scope += 1;
-        format!("{owner}_capture{id}")
+    fn child_owner(&mut self, parent: ScopeId) -> ScopeId {
+        let ordinal = self.next_capture;
+        self.next_capture += 1;
+        self.names.add_scope(ScopeKind::Capture { parent, ordinal })
     }
 
-    fn binder(&mut self, name: &mut String, scope: &Scope, owner: &str) {
+    fn binder(&mut self, name: &mut String, scope: &Scope, owner: ScopeId) {
         if is_discard_binder(name) {
             *name = self.local(owner, "_");
         } else {
@@ -93,7 +160,7 @@ impl Resolver {
         }
     }
 
-    fn scope(&mut self, body: &mut [Statement], parent: &Scope, owner: &str) {
+    fn scope(&mut self, body: &mut [Statement], parent: &Scope, owner: ScopeId) {
         let mut introduced = HashSet::new();
         crate::validate::collect_scope_names(body, &mut introduced);
         let mut introduced: Vec<_> = introduced.into_iter().collect();
@@ -107,14 +174,14 @@ impl Resolver {
         self.statements(body, &scope, owner);
     }
 
-    fn statements(&mut self, body: &mut [Statement], scope: &Scope, owner: &str) {
+    fn statements(&mut self, body: &mut [Statement], scope: &Scope, owner: ScopeId) {
         for stmt in body {
             self.statement(stmt, scope, owner);
         }
     }
 
     /// Total over `StmtKind`; do not add a wildcard.
-    fn statement(&mut self, stmt: &mut Statement, scope: &Scope, owner: &str) {
+    fn statement(&mut self, stmt: &mut Statement, scope: &Scope, owner: ScopeId) {
         match &mut stmt.kind {
             StmtKind::Function(f) => {
                 self.function(f);
@@ -154,34 +221,30 @@ impl Resolver {
 
     fn function(&mut self, f: &mut Function) {
         let globals = self.globals.clone();
-        let owner = f
-            .name
-            .chars()
-            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
-            .collect::<String>();
-        self.scope(&mut f.body, &globals, &owner);
+        let owner = self.names.add_scope(ScopeKind::Function(f.name.clone()));
+        self.scope(&mut f.body, &globals, owner);
     }
 
-    fn declaration(&mut self, d: &mut Declaration, scope: &Scope, owner: &str) {
+    fn declaration(&mut self, d: &mut Declaration, scope: &Scope, owner: ScopeId) {
         for a in &mut d.assignments {
             self.binder(&mut a.name, scope, owner);
             self.optional_expr(a.value.as_mut(), scope, owner);
         }
     }
 
-    fn case_patterns(&mut self, items: &mut [CaseItem], scope: &Scope, owner: &str) {
+    fn case_patterns(&mut self, items: &mut [CaseItem], scope: &Scope, owner: ScopeId) {
         for item in items {
             self.exprs(&mut item.patterns, scope, owner);
         }
     }
 
-    fn redirects(&mut self, redirects: &mut [Redirect], scope: &Scope, owner: &str) {
+    fn redirects(&mut self, redirects: &mut [Redirect], scope: &Scope, owner: ScopeId) {
         for redirect in redirects {
             self.expr(&mut redirect.target, scope, owner);
         }
     }
 
-    fn command(&mut self, c: &mut Command, scope: &Scope, owner: &str) {
+    fn command(&mut self, c: &mut Command, scope: &Scope, owner: ScopeId) {
         let predicate_scope = self.predicate_scope(c, scope, owner);
         let scope = &predicate_scope;
         let mut targets = HashSet::new();
@@ -195,35 +258,42 @@ impl Resolver {
         self.exprs(&mut c.args, scope, owner);
     }
 
-    fn predicate_scope(&mut self, c: &Command, scope: &Scope, owner: &str) -> Scope {
+    fn predicate_scope(&mut self, c: &Command, scope: &Scope, owner: ScopeId) -> Scope {
         let mut scope = scope.clone();
         let Some((form, _)) = classify_attest(&c.args)
             .filter(|_| crate::type_check::expr_to_name(&c.name) == "attest")
         else {
             return scope;
         };
-        for binder in attest_binders(form) {
-            if local_name(&binder) {
-                scope.insert(binder.clone(), self.local(owner, &binder));
-            }
+        let binders: Vec<_> = attest_binders(form)
+            .into_iter()
+            .filter(|binder| local_name(binder))
+            .collect();
+        let owner = if binders.is_empty() {
+            owner
+        } else {
+            self.names.add_scope(ScopeKind::Predicate { parent: owner })
+        };
+        for binder in binders {
+            scope.insert(binder.clone(), self.local(owner, &binder));
         }
         scope
     }
 
-    fn optional_expr(&mut self, expr: Option<&mut Expr>, scope: &Scope, owner: &str) {
+    fn optional_expr(&mut self, expr: Option<&mut Expr>, scope: &Scope, owner: ScopeId) {
         if let Some(expr) = expr {
             self.expr(expr, scope, owner);
         }
     }
 
-    fn exprs(&mut self, exprs: &mut [Expr], scope: &Scope, owner: &str) {
+    fn exprs(&mut self, exprs: &mut [Expr], scope: &Scope, owner: ScopeId) {
         for expr in exprs {
             self.expr(expr, scope, owner);
         }
     }
 
     /// Total over `ExprKind`; do not add a wildcard.
-    fn expr(&mut self, expr: &mut Expr, scope: &Scope, owner: &str) {
+    fn expr(&mut self, expr: &mut Expr, scope: &Scope, owner: ScopeId) {
         match &mut expr.kind {
             ExprKind::SimpleExpansion(name) => rename(name, scope),
             ExprKind::ParameterExpansion(pe) => {
@@ -237,7 +307,7 @@ impl Resolver {
             }
             ExprKind::CommandSubstitution(body) => {
                 let child = self.child_owner(owner);
-                self.scope(body, scope, &child);
+                self.scope(body, scope, child);
             }
             ExprKind::DoubleQuoted(parts) | ExprKind::Concat(parts) | ExprKind::Array(parts) => {
                 self.exprs(parts, scope, owner);
@@ -250,14 +320,14 @@ impl Resolver {
         }
     }
 
-    fn assoc_values(&mut self, pairs: &mut [(String, Expr)], scope: &Scope, owner: &str) {
+    fn assoc_values(&mut self, pairs: &mut [(String, Expr)], scope: &Scope, owner: ScopeId) {
         for (_, value) in pairs {
             self.expr(value, scope, owner);
         }
     }
 
     /// Total over `TestExpr`; do not add a wildcard.
-    fn test(&mut self, test: &mut TestExpr, scope: &Scope, owner: &str) {
+    fn test(&mut self, test: &mut TestExpr, scope: &Scope, owner: ScopeId) {
         match test {
             TestExpr::Unary { operand, .. } => self.expr(operand, scope, owner),
             TestExpr::Binary { left, right, .. } => {
@@ -273,7 +343,7 @@ impl Resolver {
     }
 
     /// Total over `ArithExpr`; do not add a wildcard.
-    fn arith(&mut self, a: &mut ArithExpr, scope: &Scope, owner: &str) {
+    fn arith(&mut self, a: &mut ArithExpr, scope: &Scope, owner: ScopeId) {
         match a {
             ArithExpr::Var(name)
             | ArithExpr::DollarVar(name)
@@ -314,7 +384,7 @@ impl Resolver {
         }
     }
 
-    fn arith_parts(&mut self, parts: &mut [ArithExpr], scope: &Scope, owner: &str) {
+    fn arith_parts(&mut self, parts: &mut [ArithExpr], scope: &Scope, owner: ScopeId) {
         for part in parts {
             self.arith(part, scope, owner);
         }
@@ -404,6 +474,142 @@ fn rename_literal_operand(name: &mut String, scope: &Scope) {
 #[cfg(test)]
 mod invariant_tests {
     use super::*;
+
+    const OWNERS_SOURCE: &str = r#"str g=shared
+str __alpha_item=reserved
+_=discarded
+fn alpha {
+    str item=alpha
+    array cells=(ok)
+    for word in one { echo "$item $word" }
+    str first=$(
+        str hidden=first
+        str nested=$(str deeper=inside; echo "$deeper $hidden")
+        echo "$hidden $item $g $nested"
+    )
+    str second=$(str hidden=second; echo "$hidden $item")
+    attest value in cells [[ $value == ok ]]
+    map table=([key]=ok)
+    attest key value in table [[ $key == key && $value == ok ]]
+    _=discarded
+    str _=discarded
+    argv _
+    echo "$first $second"
+}
+fn beta { int item=7; echo "$item $g" }
+alpha
+beta
+echo "$__alpha_item"
+EXIT { str final=$(str ending=done; echo "$ending"); echo "$g $final" }
+ERR { if [[ $g == shared ]] { exit 3 } }
+"#;
+
+    fn checked_owners() -> (Program, SourceNames, crate::type_check::CheckedTypes) {
+        let (source, diagnostics) = crate::parse::parse(OWNERS_SOURCE).unwrap();
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let (bound, names) = resolve(&source, OWNERS_SOURCE);
+        assert_eq!(
+            resolve(&source, OWNERS_SOURCE),
+            (bound.clone(), names.clone())
+        );
+        let types = crate::type_check::type_check(&bound).unwrap();
+        (bound, names, types)
+    }
+
+    fn function_scope(names: &SourceNames, name: &str) -> ScopeId {
+        ScopeId(
+            names
+                .scopes
+                .iter()
+                .position(|scope| scope == &ScopeKind::Function(name.to_string()))
+                .unwrap(),
+        )
+    }
+
+    fn bindings_named<'a>(names: &'a SourceNames, name: &str) -> Vec<(&'a str, &'a Binding)> {
+        names
+            .bindings
+            .iter()
+            .filter(|(_, binding)| binding.name == name)
+            .map(|(resolved, binding)| (resolved.as_str(), binding))
+            .collect()
+    }
+
+    fn capture_parent(names: &SourceNames, owner: ScopeId) -> ScopeId {
+        let ScopeKind::Capture { parent, .. } = names.scopes[owner.0] else {
+            panic!("expected capture owner");
+        };
+        parent
+    }
+
+    #[test]
+    fn retained_owners_join_checked_bindings() {
+        let (bound, names, types) = checked_owners();
+        for (function, expected) in [("alpha", VarType::String), ("beta", VarType::Int)] {
+            let owner = function_scope(&names, function);
+            let f = bound.function_defs().find(|f| f.name == function).unwrap();
+            let StmtKind::Declaration(d) = &f.body[0].kind else {
+                panic!("expected local declaration");
+            };
+            let resolved = &d.assignments[0].name;
+            assert_eq!(names.bindings[resolved].owner, owner);
+            assert_eq!(names.original(resolved), "item");
+            assert_eq!(types.vars[resolved], expected);
+            assert_ne!(resolved, "__alpha_item");
+        }
+        let word = bindings_named(&names, "word");
+        assert_eq!(word.len(), 1);
+        assert_eq!(word[0].1.owner, function_scope(&names, "alpha"));
+        for name in ["g", "__alpha_item", "final"] {
+            assert_eq!(names.bindings[name].owner, ScopeId::GLOBAL);
+            assert_eq!(names.original(name), name);
+            assert_eq!(types.vars[name], VarType::String);
+        }
+        assert!(!names.bindings.contains_key("_"));
+    }
+
+    #[test]
+    fn retained_owners_separate_captures_predicates_and_discards() {
+        let (_, names, _) = checked_owners();
+        let alpha = function_scope(&names, "alpha");
+        let hidden = bindings_named(&names, "hidden");
+        assert_eq!(hidden.len(), 2);
+        assert_ne!(hidden[0].1.owner, hidden[1].1.owner);
+        for (_, binding) in &hidden {
+            assert_eq!(capture_parent(&names, binding.owner), alpha);
+        }
+        let deeper = bindings_named(&names, "deeper");
+        let parent = capture_parent(&names, deeper[0].1.owner);
+        assert!(hidden.iter().any(|(_, binding)| binding.owner == parent));
+        let ending = bindings_named(&names, "ending");
+        assert_eq!(capture_parent(&names, ending[0].1.owner), ScopeId::GLOBAL);
+
+        let values = bindings_named(&names, "value");
+        assert_eq!(values.len(), 2);
+        assert_ne!(values[0].1.owner, values[1].1.owner);
+        for (_, binding) in &values {
+            assert_eq!(
+                names.scopes[binding.owner.0],
+                ScopeKind::Predicate { parent: alpha }
+            );
+        }
+        let key = bindings_named(&names, "key");
+        assert!(values
+            .iter()
+            .any(|(_, value)| value.owner == key[0].1.owner));
+        let discards = bindings_named(&names, "_");
+        assert_eq!(discards.len(), 4);
+        let owners: Vec<_> = discards.iter().map(|(_, binding)| binding.owner).collect();
+        assert_eq!(owners.iter().filter(|&&owner| owner == alpha).count(), 3);
+        assert_eq!(
+            owners
+                .iter()
+                .filter(|&&owner| owner == ScopeId::GLOBAL)
+                .count(),
+            1
+        );
+        assert_eq!(names.scopes.len(), 9);
+    }
 
     #[test]
     #[should_panic(expected = "arithmetic subscript mutation is lowered to a statement")]
