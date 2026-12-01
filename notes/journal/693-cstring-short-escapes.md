@@ -141,3 +141,20 @@ identity manifest and `gate.log`. The earlier pre-continuation manifest
 remains separately named rather than being presented as the final source.
 Runtime, dependencies and both local lockfiles are unchanged. QEMU remains
 stopped; this syntax change does not rerun or reopen the completed ARM matrix.
+
+## Main adoption, 2026-12-01
+
+DG requested "bring all to main". Main was fast-forwarded from
+`4e5090c9b62a0b7f96454883c69592abd6d4ff07` through
+`da7edfa236276504feed8592acacfdd5398a2f4a`: thirteen commits covering the
+unattended backlog batch, AArch64 Linux roadmap and complete host/target
+matrix, and the cstring work above. No merge commit or history rewrite was
+needed. The three feature branches remain at their published tips:
+`unattended-backlog-20261128` at `cb9b0c16`, `aarch64-linux-cross` at
+`dc432e03`, and `cstring-short-escapes` at `da7edfa2`.
+
+The AI reconciled the current status to reflect DG's adoption. This adds
+no source or language change, and does not implement the independently
+deferred owners. The accepted implementation evidence remains applicable;
+there is no new spec sweep or coverage measurement. Both detached reference
+worktrees and unrelated `notes/dat` are preserved.

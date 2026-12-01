@@ -5,8 +5,12 @@ modified: 2026-12-01
 
 ## Focus
 
-**Named NUL and fixed-width cstring escapes are implemented** on
-`cstring-short-escapes`, above the completed ARM branch; main is unchanged.
+**The completed session work is now on `main`.** DG requested adoption on
+2026-12-01. The unattended batch, complete Linux ARM matrix and cstring
+changes were fast-forwarded together through `da7edfa2`; all three feature
+branches are retained.
+
+**Named NUL and fixed-width cstring escapes are implemented.**
 DG's `\@` denotes one NUL byte, in `$'\@'` or `$\@`. Short forms such as
 `$\n` consume exactly one named designator in ordinary words and double
 quotes. Numeric escapes still require `$'…'`; invalid shorthand gets SB4063.
@@ -23,8 +27,8 @@ the original-binary controls, four independent reversions and accepted
 
 ## Recent work
 
-**The complete x86_64/AArch64 Linux compiler-host/target matrix is delivered**
-on `aarch64-linux-cross`; main and the completed unattended branch are unchanged.
+**The complete x86_64/AArch64 Linux compiler-host/target matrix is delivered
+on `main`.**
 The [P1 coordinator](tasks/cross-compile-and-setjmp-on-mac.md) and
 [compiler-host owner](tasks/aarch64-compiler-host-matrix.md) are complete.
 `--target=aarch64|x86_64` defaults to the compiler host; cross builds require
@@ -61,8 +65,7 @@ record the roadmap, interface, QEMU readiness, runtime/jump support, native
 driver and first target gate. [Yocto integration](tasks/yocto-cross-compilation-integration.md),
 lockfile enforcement, C-oracle link policy and fresh coverage remain separate.
 
-DG's twenty-item unattended backlog batch is on
-`unattended-backlog-20261128`; main remains at `4e5090c9`.
+DG's twenty-item unattended backlog batch is on `main`.
 Nineteen selected owners are complete: duplicate definitions,
 integer-call redefinitions, function names, declaration/loop-binder names
 and keyword documentation. SB5109 rejects repeats before name-keyed
@@ -89,7 +92,7 @@ index unless explicitly bypassed, including empty additions, deletions and
 renames. [Journal 685](journal/685-unattended-required-complexity-index.md)
 records the actual-hook controls and final gate. All twenty selected owners
 are accounted for: nineteen completed, one deferred. Checked-input snapshot
-agreement remains separately queued. None of this branch is adopted onto main.
+agreement remains separately queued.
 
 Computed sources for `read SOURCE ARRAY` are repaired on main. Every source
 uses shared value materialization before splitting, preserving once-only
