@@ -169,6 +169,10 @@ binding maps do not yet supply every desired occurrence/signature fact.
   function stdout-owner summaries. Preserve direct-value/file-read origins,
   buffer eligibility versus allocated transport, symbolic stdin witnesses,
   and analysis/diagnostics under bypass. Missing site facts stay unavailable.
+- [x] Retain validated lexical break/continue destinations through the existing
+  semantic walk. Preserve count clamping, C-for initializer placement and
+  named/capture body barriers, including unused definitions and absent IDs.
+  Keep lexical source destinations distinct from executable CFG blocks.
 - [ ] Export the canonical `program_referenced_fds` result, including handlers
   and nested operands. Source numbers reserve runtime allocation space;
   private fd numbers remain runtime choices.
@@ -368,7 +372,7 @@ full bypass is not labeled verified.
 
 The driver package is delivered without changing admission or moving a
 validation boundary. Complete conversion/result/consumption and capture
-facts, other validation/target qualifications, control destinations and
+facts, other validation/target qualifications, control-destination export and
 serialization remain open. Move body analyses out of lowering only where
 necessary to share their result; update existing callers rather than cloning
 them. Keep SSA construction on the bound program and preserve actual global
@@ -434,6 +438,28 @@ behavior and artifact bytes; the 13722-check gate preserves every identity
 and status. Unqueried sites remain unavailable, not clean. Contextual
 per-site output witnesses, reader/control facts, complete result/consumption
 joins and serialization remain open.
+
+**Lexical loop destinations and executable body barriers, 2026-12-02:**
+[journal 050](../journal/050-loop-destinations-and-body-boundaries.md) records
+`LoopControlAnalysis`, retained with taint analysis in `SemanticAnalysis`.
+The existing SB5081/SB5097 walk records source and destination metadata only
+after validation, using the shared count decoder. C-for initialization stays
+outside its new loop; named and anonymous executable bodies start fresh.
+These are lexical facts, including unused definitions and structural dead
+suffixes, not a second reachability analysis.
+
+The real-CLI fixture exposed the already-owned counted-jump lowering defect
+in named calls as well as captures. The canonical `lower_body` now saves,
+clears and restores the caller's loop stack without changing return or
+self-tail ownership. Seven dual-mode source regressions cover ordinary,
+integer, self-tail and captured calls, nested captures, caller-stack
+restoration and the legal adjacent-attest counterpart of the original bug.
+Original-compiler and repair-only reversion controls fail all seven in both
+modes, with and without taint enforcement. Four API assertions reject five
+independently compiled metadata-loss/boundary mutations. All mutations are
+restored; the 13736-check gate adds exactly fourteen mode IDs and preserves
+all 13722 prior identities/statuses. Complete contextual output/reader,
+result/consumption, target and serialization joins remain open.
 
 ## Proof
 

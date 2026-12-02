@@ -160,7 +160,7 @@ Janet schema 5.
 `CheckedTypes` is the type checker's result, not a hint to a second inference
 pass. The integration driver's `PreparedProgram` keeps the readable and
 bound trees, actual checked types, shared function analyses, and one final
-`SsaProgram` together with the frontend taint analysis. Lowering still uses
+`SsaProgram` together with the frontend semantic analyses. Lowering still uses
 the bound tree. The retained SSA owns source-name correspondence, canonical
 source-FD reservations and the binding facts completed by the late ERR gate,
 not an earlier partial copy.
@@ -173,6 +173,16 @@ outputs still return before that gate; native and C reach it, with
 `--no-taint-cst` bypasses source enforcement only. Source taint analysis is
 still computed under bypass. This does not unify artifact admission or
 provide complete validation/target qualification; serialization is unchanged.
+
+The existing loop-control validator also retains lexical `break`/`continue`
+destinations, linked to source nodes and kept beside taint analysis in
+`SemanticAnalysis`. Count validation precedes the shared clamping decoder.
+C-for initialization belongs to the enclosing context; condition, body and
+update belong to the new loop. Named and anonymous executable bodies start
+fresh. These facts include structurally visited unused/dead source; they
+are neither reachability claims nor CFG block identities. Shared `lower_body`
+independently saves, clears and restores the executable loop stack so counted
+transfers cannot escape into a caller or bypass capture completion.
 
 On the integration branch, `CheckedTypes` also retains the checker's full
 collection signatures. Lowering borrows the result, copying its binding maps

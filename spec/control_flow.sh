@@ -5,7 +5,7 @@
 set -eu
 . common.sh
 setup control_flow
-plan=163
+plan=170
 echo "1..$plan" >&3
 
 set +e
@@ -1190,6 +1190,110 @@ fn refill -> int { text=$(/bin/echo dirty); return 0 }
 for (( ; i<1; i=(refill) )) { break; continue }
 echo "[$text]"'
 [[ $rc = 0 && $out = '[]' && -z $err && -z $rerr ]]; chk cforir.18
+
+# Counted transfers clamp within a called body, not its caller's loops.
+run_sash 'fn stop {
+  for inner in a b { echo "$inner"; break 2 }
+  echo function-end
+}
+for outer in first second {
+  stop
+  echo "$outer"
+  break
+}
+echo done'
+[[ $rc = 0 && $out = $'a\nfunction-end\nfirst\ndone' && -z $err && -z $rerr ]]; chk bodyjump.1
+
+run_sash 'fn step {
+  for inner in a b { echo "$inner"; continue 999999999999999999999999999999 }
+  echo function-end
+}
+for outer in first second {
+  step
+  echo "$outer"
+  break
+}
+echo done'
+[[ $rc = 0 && $out = $'a\nb\nfunction-end\nfirst\ndone' && -z $err && -z $rerr ]]; chk bodyjump.2
+
+# Each nested capture owns its loops and must reach its capture cleanup.
+run_sash 'for outer in first second {
+  str captured=$(
+    for middle in m n {
+      str inner=$(
+        for leaf in a b { echo "$leaf"; break 99 }
+        echo leaf-end
+      )
+      echo "$middle:$inner"
+      continue 99
+    }
+    echo middle-end
+  )
+  echo "$outer:$captured"
+  break
+}
+echo done'
+[[ $rc = 0 && $out = $'first:m:a\nleaf-end\nn:a\nleaf-end\nmiddle-end\ndone' && -z $err && -z $rerr ]]; chk bodyjump.3
+
+run_sash 'fn text {
+  for word in a b { echo "$word"; break 99 }
+  echo function-end
+}
+for outer in first second {
+  str captured=$(text)
+  echo "$outer:$captured"
+  break
+}
+echo done'
+[[ $rc = 0 && $out = $'first:a\nfunction-end\ndone' && -z $err && -z $rerr ]]; chk bodyjump.4
+
+# An integer call restores the caller's two-loop destination stack.
+run_sash 'fn number -> int {
+  int total=0
+  for word in one two {
+    if [[ $word == one ]] { continue 2 }
+    (( total+=1 ))
+  }
+  return $total
+}
+int iteration=0
+for (( iteration=0; iteration<2; iteration++ )) {
+  for outer in a b {
+    echo "$iteration:$outer:$(number)"
+    continue 2
+  }
+}
+echo "done:$iteration"'
+[[ $rc = 0 && $out = $'0:a:1\n1:a:1\ndone:2' && -z $err && -z $rerr ]]; chk bodyjump.5
+
+# A self-tail entry retains its own target without inheriting caller loops.
+run_sash 'fn replay {
+  for word in a b { echo "$1:$word"; break 9 }
+  if [[ $1 == first ]] { return replay last }
+  echo function-end
+}
+for outer in once twice {
+  replay first
+  echo "$outer"
+  break
+}
+echo done'
+[[ $rc = 0 && $out = $'first:a\nlast:a\nfunction-end\nonce\ndone' && -z $err && -z $rerr ]]; chk bodyjump.6
+
+# Capture cleanup must also preserve the caller's adjacent global attest.
+run_sash 'str x=clean
+for k in a b { _="$k"
+    y=$(
+        for j in c d {
+            if [[ $j == c ]] { x=$(/bin/echo dirty); break 2 }
+        }
+        echo hi
+    )
+    attest x [[ $x == dirty ]]
+    x=clean
+}
+echo "$x $y"'
+[[ $rc = 0 && $out = 'clean hi' && -z $err && -z $rerr ]]; chk bodyjump.7
 
 set -e
 tally

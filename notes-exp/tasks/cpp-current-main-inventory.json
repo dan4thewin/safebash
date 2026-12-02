@@ -77,9 +77,9 @@
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
     "control": {
-      "available": "Source branches, word loops and first-class C-for survive. Shared conditional-loop lowering routes continue through the update; loop_jump_index owns counted transfers.",
-      "missing": "Retain lexical destination identities and their capture/function barriers in the shared checked-fact package; the source node and native/C continuation repair do not supply that package.",
-      "evidence": ["sash/src/parse/parser.rs#parse_c_style_for", "sash/src/parse/arith.rs#lower_c_style_for", "sash/src/ir.rs#loop_jump_index", "sash/src/transform/control_flow.rs#lower_loop"],
+      "available": "Source branches, word loops and first-class C-for survive. LoopControlAnalysis retains validated break/continue kinds and source/destination NodeSource identities through SemanticAnalysis. The existing diagnostic walk uses loop_jump_index after count validation, keeps C-for initialization outside its new loop and resets named/capture body contexts. Unused definitions and structural dead suffixes retain lexical facts, not reachability claims; missing IDs stay absent. Shared lower_body now also isolates and restores the executable loop stack, repairing counted transfers that escaped into caller loops in native/C.",
+      "missing": "Serialize lexical destinations and join actual lowering occurrences without conflating source-loop identity with a CFG block or C-for update destination. Complete contextual reader, result/consumption and target facts remain separate.",
+      "evidence": ["sash/src/parse/parser.rs#parse_c_style_for", "sash/src/parse/arith.rs#lower_c_style_for", "sash/src/ir.rs#loop_jump_index", "sash/src/transform/control_flow.rs#lower_loop", "sash/src/validate.rs#LoopControlAnalysis", "sash/src/validate.rs#LoopTransfer", "sash/src/validate.rs#check_loop_control_context", "sash/src/lib.rs#SemanticAnalysis", "sash/src/transform/functions.rs#lower_body"],
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
     "capture": {

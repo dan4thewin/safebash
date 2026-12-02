@@ -455,7 +455,12 @@ struct CheckedSource {
     bound: ir::Program,
     types: type_check::CheckedTypes,
     functions: std::rc::Rc<function_facts::FunctionFacts>,
+    semantics: SemanticAnalysis,
+}
+
+struct SemanticAnalysis {
     taint: validate::TaintAnalysis,
+    loop_controls: validate::LoopControlAnalysis,
 }
 
 /// Shared preparation; output-specific SSA taint enforcement may not have run.
@@ -488,7 +493,7 @@ fn prepare_program(input: &str, text: &str, flags: &[&str]) -> PreparedProgram {
     };
     let readable = parse_and_resolve(input, text);
     let (bound, names) = bindings::resolve(&readable, text);
-    let (types, taint_analysis, binding_facts) =
+    let (types, semantics, binding_facts) =
         run_semantic_checks(input, &bound, validation.source_taint, &names);
     let functions = std::rc::Rc::new(function_facts::FunctionFacts::new(&bound));
     let source = CheckedSource {
@@ -496,7 +501,7 @@ fn prepare_program(input: &str, text: &str, flags: &[&str]) -> PreparedProgram {
         bound,
         types,
         functions,
-        taint: taint_analysis,
+        semantics,
     };
 
     // Transform-time compile errors precede the dead-variable gate for every backend.
@@ -514,7 +519,7 @@ fn prepare_program(input: &str, text: &str, flags: &[&str]) -> PreparedProgram {
         &ssa.source_names,
         scratch::check_writes(&ssa, &binding_facts.scratch),
     );
-    signals::prepare(&mut ssa, &source.taint.signal_pairs);
+    signals::prepare(&mut ssa, &source.semantics.taint.signal_pairs);
     reject_bound_diagnostics(
         input,
         &ssa.source_names,
@@ -524,7 +529,7 @@ fn prepare_program(input: &str, text: &str, flags: &[&str]) -> PreparedProgram {
         input,
         &source.bound,
         &mut ssa,
-        &source.taint,
+        &source.semantics.taint,
         validation.source_taint,
     );
 
@@ -773,7 +778,7 @@ fn run_semantic_checks(
     names: &bindings::SourceNames,
 ) -> (
     type_check::CheckedTypes,
-    validate::TaintAnalysis,
+    SemanticAnalysis,
     bindings::BindingFacts,
 ) {
     // SB4044 sits outside the taint switch: a const write is no taint
@@ -811,7 +816,11 @@ fn run_semantic_checks(
         program,
         validate::ReservedScope::CommandTargets,
     ));
-    tdiags.extend(validate::check_loop_control_context(program));
+    let mut semantics = SemanticAnalysis {
+        taint: taint_analysis,
+        loop_controls: validate::check_loop_control_context(program),
+    };
+    tdiags.append(&mut semantics.loop_controls.diagnostics);
     tdiags.extend(validate::check_readline_arity(program));
     tdiags.extend(validate::check_match_arity(program));
     tdiags.extend(validate::check_argv_form(program));
@@ -826,7 +835,7 @@ fn run_semantic_checks(
 
     (
         type_check_or_exit(input, program, names),
-        taint_analysis,
+        semantics,
         bindings,
     )
 }
@@ -1303,6 +1312,79 @@ mod invariant_tests {
 mod prepared_program_tests {
     use super::*;
 
+    const LOOP_DESTINATIONS: &str = r#"int index=0
+for ((index=0; index<3; index+=1)) {
+    for word in a b {
+        echo "$index:$word"
+        if ((index == 0)) {
+            continue 2
+        }
+        if ((index == 1)) {
+            break 2
+        }
+        continue
+    }
+}
+echo "after=$index"
+for ((;;)) {
+    break
+}
+while break; true {
+    echo missed
+}
+for item in one two {
+    echo "$item"
+    while true {
+        continue 999999999999999999999999999999
+    }
+}
+while true {
+    break
+}
+until false {
+    break
+}
+"#;
+
+    const LOOP_BODIES: &str = r#"fn bounded {
+    for word in a b {
+        echo "$word"
+        continue 999999999999999999999999999999
+    }
+}
+for outer in first second {
+    bounded
+    str captured=$(
+        for inner in a b {
+            echo "$inner"
+            continue 99
+        }
+    )
+    echo "$outer:$captured"
+    str nested_output=$(
+        while true {
+            echo nested
+            break 99
+        }
+    )
+    attest nested_output [[ $nested_output == nested ]]
+    echo "$nested_output"
+    break
+}
+EXIT {
+    for final in z {
+        echo "$final"
+        break
+    }
+}
+fn unused {
+    for local in unused {
+        echo "$local"
+        break
+    }
+}
+"#;
+
     const INTRINSIC_RESULTS: &str = r#"str missing=$(- getenv SASH_CPP_RESULT_MISSING)
 str fallback=$(getenv SASH_CPP_RESULT_MISSING fallback)
 str argument=$(- arg 1)
@@ -1370,6 +1452,70 @@ fail 0
             });
         }
         nodes
+    }
+
+    fn assert_loop_destinations(
+        prepared: &PreparedProgram,
+        expected: &[(usize, usize, validate::LoopTransferKind)],
+    ) {
+        let statements = source_statements(&prepared.source.readable);
+        let analysis = &prepared.source.semantics.loop_controls;
+        assert!(analysis.diagnostics.is_empty());
+        let mut actual: Vec<_> = analysis
+            .transfers
+            .iter()
+            .map(|(id, transfer)| {
+                let source = &statements[id];
+                let target = &statements[&transfer.target.id.unwrap()];
+                assert_eq!(transfer.source, source.source);
+                assert_eq!(transfer.target, target.source);
+                assert!(matches!(
+                    target.kind,
+                    ir::StmtKind::For(_) | ir::StmtKind::While(_) | ir::StmtKind::CFor(_)
+                ));
+                (source.span.line, target.span.line, transfer.kind)
+            })
+            .collect();
+        actual.sort_by_key(|(line, _, _)| *line);
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn prepared_loop_transfers_keep_nested_destinations() {
+        use validate::LoopTransferKind::{Break, Continue};
+        let prepared = prepare_program("loop-destinations.sb", LOOP_DESTINATIONS, &[]);
+        assert_loop_destinations(
+            &prepared,
+            &[
+                (6, 2, Continue),
+                (9, 2, Break),
+                (11, 3, Continue),
+                (16, 15, Break),
+                (18, 18, Break),
+                (24, 21, Continue),
+                (28, 27, Break),
+                (31, 30, Break),
+            ],
+        );
+    }
+
+    #[test]
+    fn prepared_loop_transfers_keep_body_boundaries_and_unused_definitions() {
+        use validate::LoopTransferKind::{Break, Continue};
+        for flags in [&[][..], &["--no-taint-cst"][..], &["--no-taint"][..]] {
+            let prepared = prepare_program("loop-bodies.sb", LOOP_BODIES, flags);
+            assert_loop_destinations(
+                &prepared,
+                &[
+                    (4, 2, Continue),
+                    (12, 10, Continue),
+                    (19, 17, Break),
+                    (24, 7, Break),
+                    (29, 27, Break),
+                    (35, 33, Break),
+                ],
+            );
+        }
     }
 
     #[test]
@@ -1737,7 +1883,7 @@ ERR { echo "${value:!}" 23>/dev/null }
         let prepared = prepare_program("input-paths.sb", CAPTURE_PATHS, &[]);
         let nodes = capture_nodes(&prepared.source.readable);
         assert_eq!(nodes, capture_nodes(&prepared.source.bound));
-        let acquisitions = prepared.source.taint.output.acquisitions.borrow();
+        let acquisitions = prepared.source.semantics.taint.output.acquisitions.borrow();
         let buffered = Output {
             buffer_eligible: true,
         };
@@ -1771,7 +1917,7 @@ ERR { echo "${value:!}" 23>/dev/null }
             assert_eq!(actual.source, node);
             assert_eq!(actual.kind, kind);
         }
-        let stdout = &prepared.source.taint.function_summaries["kernel"].stdout;
+        let stdout = &prepared.source.semantics.taint.function_summaries["kernel"].stdout;
         assert!(stdout.direct);
         assert!(stdout.stdin);
         assert!(stdout.owners.is_empty());
@@ -1782,7 +1928,7 @@ ERR { echo "${value:!}" 23>/dev/null }
         use output_taint::{AcquisitionKind, OutputPaths};
         for flags in [vec![], vec!["--no-taint-cst"], vec!["--no-taint"]] {
             let prepared = prepare_program("output-witnesses.sb", OUTPUT_WITNESSES, &flags);
-            let summaries = &prepared.source.taint.function_summaries;
+            let summaries = &prepared.source.semantics.taint.function_summaries;
             let names: std::collections::BTreeSet<_> =
                 summaries.keys().map(String::as_str).collect();
             let definitions = prepared
@@ -1805,7 +1951,7 @@ ERR { echo "${value:!}" 23>/dev/null }
                     ..OutputPaths::default()
                 }
             );
-            let acquisitions = prepared.source.taint.output.acquisitions.borrow();
+            let acquisitions = prepared.source.semantics.taint.output.acquisitions.borrow();
             let files = file_nodes(&prepared.source.readable);
             assert_eq!(files.len(), 1);
             let file = acquisitions[&files[0].id.expect("parsed file read identity")];
@@ -1832,12 +1978,13 @@ ERR { echo "${value:!}" 23>/dev/null }
         assert_eq!(prepared.validation.ssa_taint, None);
         assert!(prepared
             .source
+            .semantics
             .taint
             .diagnostics
             .iter()
             .any(|diagnostic| diagnostic.code == "SB5020"));
         let source = capture_nodes(&prepared.source.readable)[0];
-        let acquisitions = prepared.source.taint.output.acquisitions.borrow();
+        let acquisitions = prepared.source.semantics.taint.output.acquisitions.borrow();
         assert_eq!(acquisitions[&source.id.unwrap()].source, source);
         assert_eq!(
             acquisitions[&source.id.unwrap()].kind,

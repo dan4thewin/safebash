@@ -1,6 +1,6 @@
 ## Focus: current-main alignment and a real generated C++ slice
 
-**2026-12-02: frontend acquisition and output-owner facts now survive preparation.**
+**2026-12-02: lexical loop destinations survive; counted body transfers are repaired.**
 DG accepted [DD#16](decisions/DD16-current-main-and-structured-json-ir.md)
 and publication of the revised producer draft and dependency-ordered
 [roadmap](tasks/cpp-current-main-roadmap.md), then authorized the linked-worktree
@@ -155,6 +155,22 @@ analysis and its unenforced diagnostics. Missing site records are unavailable,
 not clean. [Journal 049](journal/049-retained-frontend-input-facts.md) records
 the bounded retention and its limits. Contextual output-witness, reader,
 result/consumption and serialization joins remain open.
+
+Lexical `break`/`continue` destinations now survive the existing semantic
+validator, including count clamping, C-for initializer placement and fresh
+named/capture contexts. The coupled lowering defect is repaired at shared
+`lower_body`: a callee cannot jump into its caller's loops or skip capture
+completion, and the caller's stack is restored afterward.
+[Journal 050](journal/050-loop-destinations-and-body-boundaries.md) records
+seven dual-mode regressions, original and repair-only controls under normal
+and bypassed taint checking, four API assertions and five independent
+metadata controls. The 13736-check gate adds fourteen mode IDs and preserves
+all 13722 baseline identities/statuses. The
+[existing native P1](../notes/tasks/bug-counted-jump-crosses-capture-boundary.md)
+is closed on this integration branch, not adopted onto main.
+Lexical facts are not CFG reachability or update-block identities.
+Contextual output/reader, complete result/consumption and target joins remain
+open before canonical JSON and generated acceptance.
 
 This checkout now builds its own current-main compiler and companion runtime;
 its index, locks, databases and outputs are independent. The baseline

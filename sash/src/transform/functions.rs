@@ -1035,7 +1035,9 @@ pub(super) fn lower_body(
             .expect("body entries retain their source metadata"),
     });
     let inherited = initialize_body_locals(body, ssa, state, block, origin);
+    let caller_loops = std::mem::take(&mut state.loop_stack);
     let exit = lower_stmts(body, ssa, state, block);
+    state.loop_stack = caller_loops;
     state.live_locals = inherited;
     ssa.leave_source(parent, exit);
     exit

@@ -13829,6 +13829,25 @@ fn flag_reserved(name: &str, what: &str, span: Span, diags: &mut Vec<Diagnostic>
     ));
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LoopTransferKind {
+    Break,
+    Continue,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LoopTransfer {
+    pub(crate) source: NodeSource,
+    pub(crate) target: NodeSource,
+    pub(crate) kind: LoopTransferKind,
+}
+
+#[derive(Default)]
+pub(crate) struct LoopControlAnalysis {
+    pub(crate) transfers: HashMap<NodeId, LoopTransfer>,
+    pub(crate) diagnostics: Vec<Diagnostic>,
+}
+
 /// SB5081: `break`/`continue` outside any enclosing loop. The transform lowers
 /// both through `state.loop_stack`, and an empty stack makes them a **silent
 /// no-op** — the statement compiles and does nothing. bash warns; sash rejects.
@@ -13844,51 +13863,103 @@ fn flag_reserved(name: &str, what: &str, span: Span, diags: &mut Vec<Diagnostic>
 /// loop. A count that is not a literal decimal was worse than a no-op — a
 /// non-literal `continue $k` crashed the compiler in `literal_name_of`, and a
 /// non-numeric `continue abc` silently became `continue 1` via `unwrap_or(1)`.
-pub fn check_loop_control_context(program: &Program) -> Vec<Diagnostic> {
-    let mut diags = Vec::new();
+pub(crate) fn check_loop_control_context(program: &Program) -> LoopControlAnalysis {
+    let mut analysis = LoopControlAnalysis::default();
     for stmt in program.bodies().flatten() {
-        check_loop_control_stmt(stmt, false, &mut diags);
+        check_loop_control_stmt(stmt, &mut Vec::new(), &mut analysis);
     }
-    diags
+    analysis
 }
 
-fn check_loop_control_stmt(stmt: &Statement, in_loop: bool, diags: &mut Vec<Diagnostic>) {
+fn check_loop_control_stmt(
+    stmt: &Statement,
+    loops: &mut Vec<NodeSource>,
+    analysis: &mut LoopControlAnalysis,
+) {
     match &stmt.kind {
         StmtKind::Command(c) => {
-            diags.extend(loop_control_diag(c, stmt.span, in_loop));
-            descend_loop_control(stmt, in_loop, diags);
+            check_loop_control_command(c, stmt, loops, analysis);
+            descend_loop_control(stmt, loops, analysis);
         }
         // A loop body is a loop context; a function body resets it.
         StmtKind::For(_) | StmtKind::While(_) => {
-            descend_loop_control(stmt, true, diags);
+            loops.push(stmt.source);
+            descend_loop_control(stmt, loops, analysis);
+            loops.pop();
         }
-        StmtKind::CFor(f) => check_c_for_loop_control(f, in_loop, diags),
+        StmtKind::CFor(f) => check_c_for_loop_control(f, stmt.source, loops, analysis),
         StmtKind::Function(f) => {
-            for s in &f.body {
-                check_loop_control_stmt(s, false, diags);
-            }
+            check_loop_control_body(&f.body, &mut Vec::new(), analysis);
         }
-        _ => descend_loop_control(stmt, in_loop, diags),
+        _ => descend_loop_control(stmt, loops, analysis),
     }
 }
 
-fn check_c_for_loop_control(f: &CFor, in_loop: bool, diags: &mut Vec<Diagnostic>) {
-    for s in &f.init {
-        check_loop_control_stmt(s, in_loop, diags);
-    }
+fn check_c_for_loop_control(
+    f: &CFor,
+    source: NodeSource,
+    loops: &mut Vec<NodeSource>,
+    analysis: &mut LoopControlAnalysis,
+) {
+    check_loop_control_body(&f.init, loops, analysis);
+    loops.push(source);
     for s in f.condition.iter().chain(&f.body).chain(&f.update) {
-        check_loop_control_stmt(s, true, diags);
+        check_loop_control_stmt(s, loops, analysis);
+    }
+    loops.pop();
+}
+
+fn check_loop_control_body(
+    body: &[Statement],
+    loops: &mut Vec<NodeSource>,
+    analysis: &mut LoopControlAnalysis,
+) {
+    for stmt in body {
+        check_loop_control_stmt(stmt, loops, analysis);
     }
 }
 
 /// Recurse into every child body: a structural body carries the loop context
 /// unchanged, and a `$( … )` body starts a fresh one, as a function body does.
-fn descend_loop_control(stmt: &Statement, in_loop: bool, diags: &mut Vec<Diagnostic>) {
+fn descend_loop_control(
+    stmt: &Statement,
+    loops: &mut Vec<NodeSource>,
+    analysis: &mut LoopControlAnalysis,
+) {
     for s in stmt.structural_bodies().into_iter().flatten() {
-        check_loop_control_stmt(s, in_loop, diags);
+        check_loop_control_stmt(s, loops, analysis);
     }
     for s in stmt.cmdsub_bodies().into_iter().flatten() {
-        check_loop_control_stmt(s, false, diags);
+        check_loop_control_stmt(s, &mut Vec::new(), analysis);
+    }
+}
+
+fn check_loop_control_command(
+    command: &Command,
+    stmt: &Statement,
+    loops: &[NodeSource],
+    analysis: &mut LoopControlAnalysis,
+) {
+    if let Some(diag) = loop_control_diag(command, stmt.span, !loops.is_empty()) {
+        analysis.diagnostics.push(diag);
+        return;
+    }
+    let kind = match expr_literal_str(&command.name) {
+        "break" => LoopTransferKind::Break,
+        "continue" => LoopTransferKind::Continue,
+        _ => return,
+    };
+    if let Some(id) = stmt.source.id {
+        let levels = command.args.first().map(expr_literal_str);
+        let index = loop_jump_index(levels, loops.len()).expect("validated enclosing loop");
+        analysis.transfers.insert(
+            id,
+            LoopTransfer {
+                source: stmt.source,
+                target: loops[index],
+                kind,
+            },
+        );
     }
 }
 
@@ -13985,6 +14056,118 @@ mod tests {
             op: "-n".to_string(),
             operand: Box::new(e(ExprKind::SimpleExpansion(var.to_string()))),
         })
+    }
+
+    #[test]
+    fn loop_controls_keep_initializers_and_function_boundaries() {
+        let (mut program, _) = crate::parse::parse(
+            r#"for outer in outer {
+    for ((;;)) {
+        break
+        continue
+        break 2
+        continue
+    }
+    fn inner {
+        for word in word {
+            break 99
+        }
+    }
+}
+"#,
+        )
+        .unwrap();
+        let outer_source = program.statements[0].source;
+        let StmtKind::For(outer) = &mut program.statements[0].kind else {
+            panic!("expected outer for");
+        };
+        let inner_source = outer.body[0].source;
+        let StmtKind::CFor(inner) = &mut outer.body[0].kind else {
+            panic!("expected C-for");
+        };
+        // These header commands and the nested definition are API-only shapes.
+        inner.init.push(inner.body.remove(0));
+        inner.condition.clear();
+        inner.condition.push(inner.body.remove(0));
+        inner.update.push(inner.body.remove(0));
+        let expected = [
+            (inner.init[0].source, outer_source, LoopTransferKind::Break),
+            (
+                inner.condition[0].source,
+                inner_source,
+                LoopTransferKind::Continue,
+            ),
+            (
+                inner.update[0].source,
+                outer_source,
+                LoopTransferKind::Break,
+            ),
+            (
+                inner.body[0].source,
+                inner_source,
+                LoopTransferKind::Continue,
+            ),
+        ];
+        let StmtKind::Function(function) = &outer.body[1].kind else {
+            panic!("expected nested function");
+        };
+        let function_loop_source = function.body[0].source;
+        let StmtKind::For(function_loop) = &function.body[0].kind else {
+            panic!("expected function loop");
+        };
+        let nested = (
+            function_loop.body[0].source,
+            function_loop_source,
+            LoopTransferKind::Break,
+        );
+        let analysis = check_loop_control_context(&program);
+        assert!(analysis.diagnostics.is_empty());
+        assert_eq!(analysis.transfers.len(), 5);
+        for (source, target, kind) in expected.into_iter().chain([nested]) {
+            assert_eq!(
+                analysis.transfers[&source.id.unwrap()],
+                LoopTransfer {
+                    source,
+                    target,
+                    kind,
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn loop_controls_do_not_invent_valid_destinations_or_source_ids() {
+        let (mut program, _) = crate::parse::parse(
+            "break\ncontinue\nfor item in x {\nbreak 0\ncontinue $n\nbreak 2 3\nbreak\n}\n",
+        )
+        .unwrap();
+        let analysis = check_loop_control_context(&program);
+        assert_eq!(
+            analysis
+                .diagnostics
+                .iter()
+                .map(|diagnostic| diagnostic.code)
+                .collect::<Vec<_>>(),
+            ["SB5081", "SB5081", "SB5097", "SB5097", "SB5097"]
+        );
+        assert_eq!(analysis.transfers.len(), 1);
+        let valid = *analysis.transfers.values().next().unwrap();
+        assert_eq!(valid.target, program.statements[2].source);
+
+        program.statements[2].source.id = None;
+        let analysis = check_loop_control_context(&program);
+        assert_eq!(analysis.transfers.len(), 1);
+        assert_eq!(
+            analysis.transfers[&valid.source.id.unwrap()].target,
+            program.statements[2].source
+        );
+        let StmtKind::For(loop_body) = &mut program.statements[2].kind else {
+            panic!("expected for");
+        };
+        loop_body.body.last_mut().unwrap().source.id = None;
+        let analysis = check_loop_control_context(&program);
+        assert_eq!(analysis.diagnostics.len(), 5);
+        assert!(analysis.transfers.is_empty());
     }
 
     // `expr_uses_tainted` must stay total over `ExprKind` — a `_ => {}` there
