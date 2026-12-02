@@ -1,6 +1,6 @@
 ## Focus: current-main alignment and a real generated C++ slice
 
-**2026-12-01: source contexts and exact scratch construction links are retained.**
+**2026-12-02: binding references and operand roles are retained.**
 DG accepted [DD#16](decisions/DD16-current-main-and-structured-json-ir.md)
 and publication of the revised producer draft and dependency-ordered
 [roadmap](tasks/cpp-current-main-roadmap.md), then authorized the linked-worktree
@@ -29,6 +29,12 @@ Every identified occurrence now retains its lexical context. Captures and
 predicate scopes inherit enclosing named-function inputs independently of
 private ownership, and scratch sites link to their exact declarator or
 constructing statement without changing diagnostic spans.
+Explicit references now join ordinary bindings, argument collections and
+slots to their occurrences. Retained roles distinguish values from targets,
+containers, collection arguments and attest operands. Collection qualification
+keeps source-fragment identities. Two existing arithmetic resolver defects
+are repaired: literal intrinsic operands no longer become qualified local
+names, and grouped local-variable reads retain their lexical binding.
 The broader checked-fact/correspondence package remains open.
 
 This checkout now builds its own current-main compiler and companion runtime;
@@ -133,9 +139,16 @@ source-occurrence contexts, inherited named-function inputs through nested
 captures/predicates, and exact scratch construction links. Two new API
 tests reject five independent compiled loss mutations. Both legal fixtures
 preserve native/C behavior and identical Janet/C output. The ordinary
-13678-check gate preserves every identity and status. Explicit binding
-references, actual private-entry/lifetime facts, mutability, occurrence
-types, and serialization remain open.
+13678-check gate preserves every identity and status. That milestone left
+explicit references, private-entry/lifetime facts, mutability, occurrence
+types, and serialization open.
+[Journal 036](journal/036-binding-references-and-operand-roles.md) records
+explicit references/roles, preserved collection fragments and the two
+arithmetic repairs. Four new cross-pass API tests and four dual-mode source
+specs have original-binary and seven independent compiled mutation controls.
+The final native/C fixtures and Janet/C artifacts preserve their prior
+results. The ordinary gate passes 13686 checks: 13673 passing, thirteen
+existing skips, exactly eight additions and no flips or retirements.
 No fresh Apple measurement is claimed.
 
 The source-pair target now selects its runtime with `--runtime-lib`.
@@ -147,9 +160,9 @@ inside EXIT terminating directly rather than invoking ERR. The other
 pair migrations retain their named owners. This is not a fresh full pair
 pass or generated-code acceptance. Main adoption remains separate.
 
-The remaining shared checked facts are next: explicit ordinary/contextual
-binding references, occurrence types, actual private-entry/lifetime facts,
-mutability, call-slot mappings, operation roles and validation/capture provenance.
+The remaining shared checked facts are next: occurrence types, actual
+private-entry/lifetime facts, mutability, function/call-slot mappings,
+complete operation/channel exports and validation/capture provenance.
 Remaining runtime alignment, the JSON producer and the independent consumer
 remain open; these prerequisites do not constitute generated-code acceptance.
 

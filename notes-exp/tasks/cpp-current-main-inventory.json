@@ -41,9 +41,9 @@
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
     "binding": {
-      "available": "SourceNames retains canonical/source spellings, deterministic owners linked to AST nodes, and every identified source occurrence's lexical context. Named functions own args/A-E input contexts; captures and predicates inherit those inputs independently of private lexical ownership. global_names includes implicit main-loop and reader targets. PATH resolution retains original command spelling and head identity.",
-      "missing": "Explicit ordinary/contextual binding references and operand roles, actual private entry initialization, scratch lifetimes and mutability, complete occurrence types, and serialized links.",
-      "evidence": ["sash/src/bindings.rs#resolve", "sash/src/bindings.rs#global_names", "sash/src/bindings.rs#local", "sash/src/bindings.rs#child_owner", "sash/src/bindings.rs#predicate_scope", "sash/src/bindings.rs#add_scope", "sash/src/bindings.rs#own_node", "sash/src/transform/functions.rs#initialize_body_locals"],
+      "available": "SourceNames retains canonical/source spellings, deterministic owners linked to AST nodes, lexical occurrence contexts, and explicit ordinary/argument-collection/slot references with operand roles. Named functions own args/A-E input contexts; captures and predicates inherit those inputs independently of private lexical ownership. global_names includes implicit main-loop and reader targets. PATH resolution retains original command spelling and head identity.",
+      "missing": "Actual private entry initialization, scratch lifetimes and mutability, complete occurrence types, function/call joins, and serialized links.",
+      "evidence": ["sash/src/bindings.rs#resolve", "sash/src/bindings.rs#global_names", "sash/src/bindings.rs#local", "sash/src/bindings.rs#child_owner", "sash/src/bindings.rs#predicate_scope", "sash/src/bindings.rs#add_scope", "sash/src/bindings.rs#own_node", "sash/src/bindings.rs#binding_reference", "sash/src/bindings.rs#reference", "sash/src/transform/functions.rs#initialize_body_locals"],
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
     "type": {
@@ -65,9 +65,9 @@
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
     "operand": {
-      "available": "command_exprs/value_args, unset_targets, collection_args, classify_attest and slice_operands distinguish values from binding-valued operands.",
-      "missing": "Serialize roles, not just argument arrays; retain evaluated indices and literal defaults without promoting storage names to string reads.",
-      "evidence": ["sash/src/ir.rs#command_exprs", "sash/src/ir.rs#value_args", "sash/src/ir.rs#unset_targets", "sash/src/ir.rs#collection_args", "sash/src/ir.rs#classify_attest", "sash/src/ir.rs#slice_operands"],
+      "available": "command_exprs/value_args, unset_targets, collection_args, classify_attest and slice_operands distinguish values from binding-valued operands. Existing resolver producers retain value/target/container/collection-argument/attest-subject/predicate-binder roles. Collection ordinals count identity arguments, not ordinary data; qualified literal fragments keep their source IDs. Arithmetic scalar literals share the validator's operand-denotation authority and are not binding references.",
+      "missing": "Serialize retained roles and their identity links, not just argument arrays; join evaluated indices and literal defaults to actual type/channel facts. Operand roles alone are not complete read/write effects.",
+      "evidence": ["sash/src/ir.rs#command_exprs", "sash/src/ir.rs#value_args", "sash/src/ir.rs#unset_targets", "sash/src/ir.rs#collection_args", "sash/src/ir.rs#classify_attest", "sash/src/ir.rs#slice_operands", "sash/src/bindings.rs#name_operand_roles", "sash/src/bindings.rs#rename_collection_args", "sash/src/bindings.rs#arith_call_args", "sash/src/validate.rs#sexpr_arg_is_literal_operand"],
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
     "result": {

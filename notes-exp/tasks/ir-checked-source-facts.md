@@ -93,6 +93,23 @@ the 13678-check preservation gate passes. Explicit binding references,
 mutability, actual private-entry/lifetime facts, occurrence types and
 serialization remain open; the broad names/identity checkbox is not complete.
 
+**Binding references and operand roles retained, 2026-12-02:**
+[journal 036](../journal/036-binding-references-and-operand-roles.md) records
+explicit ordinary, argument-collection and slot references at the resolver's
+existing producers. Roles distinguish values, targets, containers,
+collection-argument ordinals, attest subjects and predicate binders.
+Collection qualification preserves identified literal-fragment carriers.
+The same work repairs two existing arithmetic resolver defects: scalar
+intrinsic literal operands were renamed as locals, and unknown nullary
+groupings failed to resolve local variables. Four dual-mode source
+regressions fail on the original compiler. Four new API tests and seven
+independently compiled mutations pin references, contexts, roles, ordinals,
+source preservation and both repairs. Final fixture behavior and Janet/C
+bytes remain unchanged; the predicted 13686-check gate passes. Actual
+occurrence types, mutability, private-entry/lifetime facts, function/call
+joins and serialization remain open. The broad identity and operand-export
+checkboxes are not complete merely because these records now survive.
+
 ## Shared results, not a new inference layer
 
 The inspected main already returns `CheckedTypes`. Reuse it and extend the

@@ -26,6 +26,29 @@ struct Binding {
     owner: ScopeId,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum BindingRef {
+    Ordinary(String),
+    Arguments(ScopeId),
+    Slot { owner: ScopeId, index: usize },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BindingRole {
+    Value,
+    Target,
+    Container,
+    CollectionArgument { slot: usize },
+    AttestSubject,
+    PredicateBinder,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct BindingUse {
+    binding: BindingRef,
+    role: BindingRole,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 struct ScopeOwner {
     kind: ScopeKind,
@@ -39,6 +62,7 @@ pub(crate) struct SourceNames {
     bindings: HashMap<String, Binding>,
     scopes: Vec<ScopeOwner>,
     node_scopes: HashMap<NodeId, ScopeId>,
+    references: HashMap<NodeId, BindingUse>,
 }
 
 impl Default for SourceNames {
@@ -51,6 +75,7 @@ impl Default for SourceNames {
                 inputs: None,
             }],
             node_scopes: HashMap::new(),
+            references: HashMap::new(),
         }
     }
 }
@@ -58,6 +83,22 @@ impl Default for SourceNames {
 impl SourceNames {
     pub(crate) fn original<'a>(&'a self, name: &'a str) -> &'a str {
         self.bindings.get(name).map_or(name, |b| b.name.as_str())
+    }
+
+    fn binding_reference(&self, name: &str, owner: ScopeId) -> Option<BindingRef> {
+        if self.bindings.contains_key(name) {
+            return Some(BindingRef::Ordinary(name.to_string()));
+        }
+        let owner = self.scopes[owner.0].inputs?;
+        if matches!(
+            name,
+            "args" | "#" | "@" | "*" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"
+        ) {
+            return Some(BindingRef::Arguments(owner));
+        }
+        (0..MAX_COLLECTION_SLOTS)
+            .find(|&index| collection_slot_name(index) == name)
+            .map(|index| BindingRef::Slot { owner, index })
     }
 
     fn add_scope(&mut self, kind: ScopeKind, node: Option<NodeId>) -> ScopeId {
@@ -175,12 +216,39 @@ impl Resolver {
             .add_scope(ScopeKind::Capture { parent, ordinal }, node)
     }
 
-    fn binder(&mut self, name: &mut String, scope: &Scope, owner: ScopeId) {
+    fn binder(&mut self, name: &mut String, scope: &Scope, owner: ScopeId, source: NodeSource) {
         if is_discard_binder(name) {
             *name = self.local(owner, "_");
         } else {
             rename(name, scope);
         }
+        self.reference(source, name, owner, BindingRole::Target);
+    }
+
+    fn reference(&mut self, source: NodeSource, name: &str, owner: ScopeId, role: BindingRole) {
+        // Resolution precedes semantic diagnosis; unknown names remain unresolved.
+        if let (Some(node), Some(binding)) = (source.id, self.names.binding_reference(name, owner))
+        {
+            assert!(
+                self.names
+                    .references
+                    .insert(node, BindingUse { binding, role })
+                    .is_none(),
+                "each binding occurrence has one reference"
+            );
+        }
+    }
+
+    fn rename_reference(
+        &mut self,
+        name: &mut String,
+        scope: &Scope,
+        owner: ScopeId,
+        source: NodeSource,
+        role: BindingRole,
+    ) {
+        rename(name, scope);
+        self.reference(source, name, owner, role);
     }
 
     fn scope(&mut self, body: &mut Body, parent: &Scope, owner: ScopeId) {
@@ -226,14 +294,14 @@ impl Resolver {
                 return;
             }
             StmtKind::Assignment(a) => {
-                self.binder(&mut a.name, scope, owner);
+                self.binder(&mut a.name, scope, owner, stmt.source);
                 self.optional_expr(a.index.as_mut(), scope, owner);
                 self.expr(&mut a.value, scope, owner);
             }
             StmtKind::Declaration(d) => self.declaration(d, scope, owner),
             StmtKind::Command(c) => self.command(c, scope, owner, stmt.source.id),
             StmtKind::For(f) => {
-                self.binder(&mut f.variable, scope, owner);
+                self.binder(&mut f.variable, scope, owner, stmt.source);
                 self.exprs(&mut f.words, scope, owner);
             }
             StmtKind::Case(c) => {
@@ -275,7 +343,7 @@ impl Resolver {
     fn declaration(&mut self, d: &mut Declaration, scope: &Scope, owner: ScopeId) {
         for a in &mut d.assignments {
             self.own_node(a.source, owner);
-            self.binder(&mut a.name, scope, owner);
+            self.binder(&mut a.name, scope, owner, a.source);
             self.optional_expr(a.value.as_mut(), scope, owner);
         }
     }
@@ -301,9 +369,11 @@ impl Resolver {
         if targets.contains("_") && crate::type_check::expr_to_name(&c.name) != "attest" {
             target_scope.insert("_".to_string(), self.local(owner, "_"));
         }
-        rename_command_operands(c, &target_scope, &self.functions);
+        let roles = rename_command_operands(c, &target_scope, &self.functions);
         self.expr(&mut c.name, scope, owner);
-        self.exprs(&mut c.args, scope, predicate_owner);
+        for (index, arg) in c.args.iter_mut().enumerate() {
+            self.expr_with_role(arg, scope, predicate_owner, operand_role(&roles, index));
+        }
     }
 
     fn predicate_scope(
@@ -347,18 +417,48 @@ impl Resolver {
         }
     }
 
-    /// Total over `ExprKind`; do not add a wildcard.
     fn expr(&mut self, expr: &mut Expr, scope: &Scope, owner: ScopeId) {
+        self.expr_with_role(expr, scope, owner, BindingRole::Value);
+    }
+
+    fn literal_reference(&mut self, expr: &Expr, owner: ScopeId, role: BindingRole) {
+        let name = match role {
+            BindingRole::CollectionArgument { .. } => collection_arg_name(expr),
+            BindingRole::Value => None,
+            BindingRole::Target
+            | BindingRole::Container
+            | BindingRole::AttestSubject
+            | BindingRole::PredicateBinder => match &expr.kind {
+                ExprKind::Literal(name) => Some(name.clone()),
+                _ => None,
+            },
+        };
+        if let Some(name) = name {
+            self.reference(expr.source, &name, owner, role);
+        }
+    }
+
+    /// Total over `ExprKind`; do not add a wildcard.
+    fn expr_with_role(
+        &mut self,
+        expr: &mut Expr,
+        scope: &Scope,
+        owner: ScopeId,
+        role: BindingRole,
+    ) {
         self.own_node(expr.source, owner);
+        self.literal_reference(expr, owner, role);
         match &mut expr.kind {
-            ExprKind::SimpleExpansion(name) => rename(name, scope),
+            ExprKind::SimpleExpansion(name) => {
+                self.rename_reference(name, scope, owner, expr.source, role)
+            }
             ExprKind::ParameterExpansion(pe) => {
-                rename(&mut pe.name, scope);
+                self.rename_reference(&mut pe.name, scope, owner, expr.source, role);
                 self.optional_expr(pe.index.as_deref_mut(), scope, owner);
                 self.optional_expr(pe.operand.as_deref_mut(), scope, owner);
             }
             ExprKind::Subscript { name, index } => {
-                rename(name, scope);
+                self.rename_reference(name, scope, owner, expr.source, role);
                 self.expr(index, scope, owner);
             }
             ExprKind::CommandSubstitution(body) => {
@@ -415,20 +515,31 @@ impl Resolver {
         }
     }
 
-    /// Total over `ArithExpr`; do not add a wildcard.
     fn arith(&mut self, a: &mut ArithExpr, scope: &Scope, owner: ScopeId) {
+        self.arith_with_role(a, scope, owner, Some(BindingRole::Value));
+    }
+
+    /// Total over `ArithExpr`; do not add a wildcard.
+    fn arith_with_role(
+        &mut self,
+        a: &mut ArithExpr,
+        scope: &Scope,
+        owner: ScopeId,
+        role: Option<BindingRole>,
+    ) {
         self.own_node(a.source, owner);
+        let source = a.source;
         match a {
             ArithExpr { kind: ArithExprKind::Var(name), .. }
-            | ArithExpr { kind: ArithExprKind::DollarVar(name), .. }
-            | ArithExpr { kind: ArithExprKind::PostIncDec { var: name, .. }, .. }
-            | ArithExpr { kind: ArithExprKind::PreIncDec { var: name, .. }, .. } => rename(name, scope),
+            | ArithExpr { kind: ArithExprKind::DollarVar(name), .. } => self.arith_reference(name, scope, owner, source, role),
+            ArithExpr { kind: ArithExprKind::PostIncDec { var: name, .. }, .. }
+            | ArithExpr { kind: ArithExprKind::PreIncDec { var: name, .. }, .. } => self.rename_reference(name, scope, owner, source, BindingRole::Target),
             ArithExpr { kind: ArithExprKind::Assign { var, value }, .. } | ArithExpr { kind: ArithExprKind::CompoundAssign { var, value, .. }, .. } => {
-                self.binder(var, scope, owner);
+                self.binder(var, scope, owner, source);
                 self.arith(value, scope, owner);
             }
             ArithExpr { kind: ArithExprKind::Subscript { name, index }, .. } => {
-                rename(name, scope);
+                self.arith_reference(name, scope, owner, source, role);
                 self.arith(index, scope, owner);
             }
             ArithExpr { kind: ArithExprKind::SubscriptAssign { .. }, .. } => unreachable!(
@@ -438,8 +549,11 @@ impl Resolver {
                 self.arith(left, scope, owner);
                 self.arith(right, scope, owner);
             }
-            ArithExpr { kind: ArithExprKind::UnaryOp { operand, .. }, .. } | ArithExpr { kind: ArithExprKind::Paren(operand), .. } => {
+            ArithExpr { kind: ArithExprKind::UnaryOp { operand, .. }, .. } => {
                 self.arith(operand, scope, owner)
+            }
+            ArithExpr { kind: ArithExprKind::Paren(operand), .. } => {
+                self.arith_with_role(operand, scope, owner, role)
             }
             ArithExpr { kind: ArithExprKind::Ternary {
                 cond,
@@ -450,11 +564,59 @@ impl Resolver {
                 self.arith(true_val, scope, owner);
                 self.arith(false_val, scope, owner);
             }
-            ArithExpr { kind: ArithExprKind::Comma(parts), .. } | ArithExpr { kind: ArithExprKind::FuncCall { args: parts, .. }, .. } => {
+            ArithExpr { kind: ArithExprKind::Comma(parts), .. } => {
                 self.arith_parts(parts, scope, owner);
             }
-            ArithExpr { kind: ArithExprKind::Expansion(e), .. } => self.expr(e, scope, owner),
+            ArithExpr { kind: ArithExprKind::FuncCall { name, args }, .. } => {
+                self.arith_call(name, args, scope, owner, source);
+            }
+            ArithExpr { kind: ArithExprKind::Expansion(e), .. } => self.expr_with_role(e, scope, owner, role.unwrap_or(BindingRole::Value)),
             ArithExpr { kind: ArithExprKind::Literal(_), .. } => {}
+        }
+    }
+
+    fn arith_reference(
+        &mut self,
+        name: &mut String,
+        scope: &Scope,
+        owner: ScopeId,
+        source: NodeSource,
+        role: Option<BindingRole>,
+    ) {
+        if let Some(role) = role {
+            self.rename_reference(name, scope, owner, source, role);
+        }
+    }
+
+    fn arith_call(
+        &mut self,
+        name: &mut String,
+        args: &mut [ArithExpr],
+        scope: &Scope,
+        owner: ScopeId,
+        source: NodeSource,
+    ) {
+        if args.is_empty()
+            && !self.functions.contains(name)
+            && crate::resolve::arith_denotation(name).is_none()
+        {
+            self.rename_reference(name, scope, owner, source, BindingRole::Value);
+        }
+        self.arith_call_args(name, args, scope, owner);
+    }
+
+    fn arith_call_args(
+        &mut self,
+        name: &str,
+        args: &mut [ArithExpr],
+        scope: &Scope,
+        owner: ScopeId,
+    ) {
+        let roles = name_operand_roles(name, args.len());
+        for (index, arg) in args.iter_mut().enumerate() {
+            let role = (!crate::validate::sexpr_arg_is_literal_operand(name, arg))
+                .then(|| operand_role(&roles, index));
+            self.arith_with_role(arg, scope, owner, role);
         }
     }
 
@@ -487,45 +649,113 @@ fn attest_binders(form: AttestForm<'_>) -> Vec<String> {
     }
 }
 
-fn rename_command_operands(c: &mut Command, scope: &Scope, functions: &HashSet<String>) {
+fn rename_command_operands(
+    c: &mut Command,
+    scope: &Scope,
+    functions: &HashSet<String>,
+) -> Vec<(usize, BindingRole)> {
     let name = crate::type_check::expr_to_name(&c.name);
-    let indices = command_name_operands(c, &name);
-    if functions.contains(&name) && indices.is_empty() {
-        rename_collection_args(&mut c.args, scope);
+    let roles = command_name_operands(c, &name);
+    if functions.contains(&name) && roles.is_empty() {
+        return rename_collection_args(&mut c.args, scope);
     }
-    rename_name_operands(&mut c.args, indices, scope);
+    rename_name_operands(&mut c.args, &roles, scope);
+    roles
 }
 
-fn rename_name_operands(args: &mut [Expr], indices: Vec<usize>, scope: &Scope) {
-    for i in indices {
+fn rename_name_operands(args: &mut [Expr], roles: &[(usize, BindingRole)], scope: &Scope) {
+    for &(i, _) in roles {
         if let Some(arg) = args.get_mut(i) {
             rename_name_operand(arg, scope);
         }
     }
 }
 
-fn command_name_operands(c: &Command, name: &str) -> Vec<usize> {
-    let last = c.args.len().checked_sub(1);
+fn command_name_operands(c: &Command, name: &str) -> Vec<(usize, BindingRole)> {
+    if name == "slice" && c.slice_operands().is_none() {
+        return vec![];
+    }
+    name_operand_roles(name, c.args.len())
+}
+
+fn name_operand_roles(name: &str, count: usize) -> Vec<(usize, BindingRole)> {
+    use BindingRole::*;
+    let last = count.checked_sub(1);
     match name {
-        "read" | "readline" | "argv" => last.into_iter().collect(),
-        "match" | "matchall" if c.args.len() == 3 => vec![2],
-        "keys" => (0..c.args.len()).collect(),
-        "slice" => c
-            .slice_operands()
-            .map_or_else(Vec::new, |_| vec![0, c.args.len() - 1]),
-        "glob" | "rglob" => vec![0],
-        "len" | "join" => vec![0],
-        "unset" => (0..c.args.len()).collect(),
-        "attest" => (0..c.args.len().saturating_sub(1)).collect(),
+        "read" | "readline" | "argv" => last.map(|index| (index, Target)).into_iter().collect(),
+        "match" | "matchall" if count == 3 => vec![(2, Target)],
+        "keys" => keys_operand_roles(count),
+        "slice" if matches!(count, 3 | 4) => vec![(0, Container), (count - 1, Target)],
+        "glob" | "rglob" => vec![(0, Target)],
+        "len" | "join" => vec![(0, Container)],
+        "unset" => (0..count).map(|index| (index, Target)).collect(),
+        "attest" => attest_operand_roles(count),
         _ => vec![],
     }
 }
 
-fn rename_collection_args(args: &mut [Expr], scope: &Scope) {
-    for arg in args {
-        if let Some(name) = collection_arg_name(arg).and_then(|n| scope.get(&n)) {
-            arg.kind = ExprKind::Literal(format!("={name}"));
+fn keys_operand_roles(count: usize) -> Vec<(usize, BindingRole)> {
+    let mut roles: Vec<_> = (0..count)
+        .map(|index| (index, BindingRole::Target))
+        .collect();
+    if let Some((_, role)) = roles.first_mut() {
+        *role = BindingRole::Container;
+    }
+    roles
+}
+
+fn attest_operand_roles(count: usize) -> Vec<(usize, BindingRole)> {
+    let Some(subject) = count.checked_sub(2) else {
+        return vec![];
+    };
+    let mut roles: Vec<_> = (0..subject)
+        .map(|index| (index, BindingRole::PredicateBinder))
+        .collect();
+    roles.push((subject, BindingRole::AttestSubject));
+    roles
+}
+
+fn operand_role(roles: &[(usize, BindingRole)], index: usize) -> BindingRole {
+    roles
+        .iter()
+        .find(|(position, _)| *position == index)
+        .map_or(BindingRole::Value, |(_, role)| *role)
+}
+
+fn rename_collection_args(args: &mut [Expr], scope: &Scope) -> Vec<(usize, BindingRole)> {
+    let mut roles = Vec::new();
+    for (index, arg) in args.iter_mut().enumerate() {
+        let Some(name) = collection_arg_name(arg) else {
+            continue;
+        };
+        if let Some(qualified) = scope.get(&name) {
+            rename_collection_arg(arg, qualified);
         }
+        roles.push((index, BindingRole::CollectionArgument { slot: roles.len() }));
+    }
+    roles
+}
+
+fn rename_collection_arg(arg: &mut Expr, name: &str) {
+    let replacement = format!("={name}");
+    match &mut arg.kind {
+        ExprKind::Literal(word) => *word = replacement,
+        ExprKind::Concat(parts) => replace_literal_parts(parts, replacement),
+        _ => unreachable!("collection_arg_name accepts only literal words"),
+    }
+}
+
+fn replace_literal_parts(parts: &mut [Expr], replacement: String) {
+    // Rewrite the word without discarding its identified source fragments.
+    let (first, rest) = parts
+        .split_first_mut()
+        .expect("a collection argument is nonempty");
+    first.kind = ExprKind::Literal(replacement);
+    for part in rest {
+        let ExprKind::Literal(word) = &mut part.kind else {
+            unreachable!("collection_arg_name accepts only literal word parts");
+        };
+        word.clear();
     }
 }
 
@@ -807,6 +1037,344 @@ fn show {
 show
 echo "$_left $_right $_value $(join _parts ,)"
 "#;
+
+    #[test]
+    fn collection_argument_resolution_retains_source_nodes() {
+        let text = format!(
+            "{CONTEXT_SOURCE}\nfn gamma {{ array owncells=(green); alpha inside =owncells }}\ngamma\n"
+        );
+        let (mut original, diagnostics) = crate::parse::parse(&text).unwrap();
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let (mut bound, names) = resolve(&original, &text);
+        crate::type_check::type_check(&bound).unwrap();
+        assert_eq!(source_nodes(&mut bound), source_nodes(&mut original));
+        assert_contexts_cover_source(&original, &names);
+    }
+
+    fn assert_reference(
+        names: &SourceNames,
+        source: NodeSource,
+        binding: BindingRef,
+        role: BindingRole,
+    ) {
+        assert_eq!(
+            names.references.get(&source.id.unwrap()),
+            Some(&BindingUse { binding, role }),
+            "{source:?}"
+        );
+    }
+
+    fn assert_value_reference(expr: &Expr, function: &str, names: &SourceNames) -> bool {
+        let name = match &expr.kind {
+            ExprKind::SimpleExpansion(name) | ExprKind::Subscript { name, .. } => name,
+            ExprKind::ParameterExpansion(pe) => &pe.name,
+            _ => return false,
+        };
+        let binding = match name.as_str() {
+            "args" | "1" | "#" | "@" => BindingRef::Arguments(function_scope(names, function)),
+            "A" => BindingRef::Slot {
+                owner: function_scope(names, function),
+                index: 0,
+            },
+            _ => BindingRef::Ordinary(name.clone()),
+        };
+        assert_reference(names, expr.source, binding, BindingRole::Value);
+        true
+    }
+
+    fn assert_statement_targets(stmt: &Statement, names: &SourceNames) {
+        let target = |name: &str, source| {
+            assert_reference(
+                names,
+                source,
+                BindingRef::Ordinary(name.into()),
+                BindingRole::Target,
+            );
+        };
+        match &stmt.kind {
+            StmtKind::Declaration(declaration) => {
+                for assignment in &declaration.assignments {
+                    target(&assignment.name, assignment.source);
+                }
+            }
+            StmtKind::Assignment(assignment) => target(&assignment.name, stmt.source),
+            StmtKind::For(loop_) => target(&loop_.variable, stmt.source),
+            StmtKind::ArithTest(a) => {
+                walk_arith_nodes(a, &mut |a| assert_arithmetic_target(a, names))
+            }
+            _ => {}
+        }
+    }
+
+    fn assert_arithmetic_target(a: &ArithExpr, names: &SourceNames) {
+        let var = match &a.kind {
+            ArithExprKind::Assign { var, .. }
+            | ArithExprKind::CompoundAssign { var, .. }
+            | ArithExprKind::PreIncDec { var, .. }
+            | ArithExprKind::PostIncDec { var, .. } => var,
+            _ => return,
+        };
+        assert_reference(
+            names,
+            a.source,
+            BindingRef::Ordinary(var.clone()),
+            BindingRole::Target,
+        );
+    }
+
+    #[test]
+    fn retained_references_join_values_and_inherited_inputs() {
+        for text in [OWNERS_SOURCE, CONTEXT_SOURCE] {
+            let (bound, names, _) = checked_source(text);
+            let mut reads = 0;
+            for body in bound.bodies() {
+                walk_scoped_stmts(body, "", &mut |stmt, function| {
+                    assert_statement_targets(stmt, &names);
+                    walk_own_exprs(stmt, &mut |expr| {
+                        reads += usize::from(assert_value_reference(expr, function, &names));
+                    });
+                });
+            }
+            assert!(reads > 0);
+            let source_ids: HashSet<_> = source_nodes(&mut bound.clone())
+                .into_iter()
+                .map(|(_, source)| source.id.unwrap())
+                .collect();
+            assert!(names
+                .references
+                .keys()
+                .all(|node| source_ids.contains(node)));
+        }
+        let (unknown, diagnostics) = crate::parse::parse("echo $unknown").unwrap();
+        assert!(diagnostics.is_empty());
+        assert!(resolve(&unknown, "echo $unknown").1.references.is_empty());
+        let (mut generated, diagnostics) = crate::parse::parse("int n=1; echo $n").unwrap();
+        assert!(diagnostics.is_empty());
+        generated.walk_source_nodes_mut(&mut |_, source| source.id = None);
+        assert!(resolve(&generated, "int n=1; echo $n")
+            .1
+            .references
+            .is_empty());
+    }
+
+    const OPERAND_SOURCE: &str = r#"fn sink { echo "${A[0]} ${B[red]} ${C[0]} ${D[red]} ${E[0]} $1" }
+fn forwarding { sink "$1" =A =B =C =D =E }
+fn operations {
+    str text=red
+    array data=(red blue)
+    map table=([red]=one)
+    int array nums=(7)
+    int map numap=([red]=8)
+    array final=(last)
+    read "$text" selected
+    argv 1 incoming
+    attest item in incoming [[ -n "$item" ]]
+    - match "$text" red matched
+    - matchall "$text" red matches
+    keys table keylist
+    slice data 0 1 portion
+    glob paths '/safebash-binding-reference-*'
+    rglob regexpaths / '^safebash-binding-reference-nothing$'
+    if readline line { attest line [[ -n "$line" ]] }
+    int cursor=0
+    unset data[$cursor] table[red]
+    attest key val in table [[ -n "$key" && -n "$val" ]]
+    str raw=12
+    attest raw (( number = raw ))
+    echo "$number $(join selected ,) $(len incoming) $(len matched) $(len matches) $(len keylist) $(len portion) $(len paths) $(len regexpaths) ${line:!}"
+    forwarding '=data' =data =table =nums =numap =final
+}
+operations
+"#;
+
+    fn commands(program: &Program) -> Vec<Command> {
+        let mut commands = Vec::new();
+        for body in program.bodies() {
+            walk_stmt_tree(body, &mut |stmt| {
+                if let StmtKind::Command(command) = &stmt.kind {
+                    commands.push(command.clone());
+                }
+            });
+        }
+        commands
+    }
+
+    fn operand_name(expr: &Expr) -> Option<String> {
+        collection_arg_name(expr)
+            .or_else(|| unset_target(expr).map(|target| target.name.to_string()))
+    }
+
+    #[test]
+    fn retained_operand_roles_distinguish_bindings_from_data() {
+        use BindingRole::*;
+        let (bound, names, _) = checked_source(OPERAND_SOURCE);
+        let commands = commands(&bound);
+        for (operation, index, original, role) in [
+            ("read", 1, "selected", Target),
+            ("argv", 1, "incoming", Target),
+            ("readline", 0, "line", Target),
+            ("match", 2, "matched", Target),
+            ("matchall", 2, "matches", Target),
+            ("keys", 0, "table", Container),
+            ("keys", 1, "keylist", Target),
+            ("slice", 0, "data", Container),
+            ("slice", 3, "portion", Target),
+            ("glob", 0, "paths", Target),
+            ("rglob", 0, "regexpaths", Target),
+            ("join", 0, "selected", Container),
+            ("len", 0, "incoming", Container),
+            ("unset", 0, "data", Target),
+            ("unset", 1, "table", Target),
+            ("attest", 0, "item", PredicateBinder),
+            ("attest", 1, "incoming", AttestSubject),
+            ("attest", 0, "key", PredicateBinder),
+            ("attest", 1, "val", PredicateBinder),
+            ("attest", 2, "table", AttestSubject),
+            ("attest", 0, "raw", AttestSubject),
+            ("forwarding", 1, "data", CollectionArgument { slot: 0 }),
+            ("forwarding", 2, "table", CollectionArgument { slot: 1 }),
+            ("forwarding", 3, "nums", CollectionArgument { slot: 2 }),
+            ("forwarding", 4, "numap", CollectionArgument { slot: 3 }),
+            ("forwarding", 5, "final", CollectionArgument { slot: 4 }),
+        ] {
+            let command = commands
+                .iter()
+                .find(|command| {
+                    crate::type_check::expr_to_name(&command.name) == operation
+                        && command
+                            .args
+                            .get(index)
+                            .and_then(operand_name)
+                            .is_some_and(|name| names.original(&name) == original)
+                })
+                .unwrap_or_else(|| panic!("missing {operation} operand {index}: {original}"));
+            let operand = &command.args[index];
+            assert_reference(
+                &names,
+                operand.source,
+                BindingRef::Ordinary(operand_name(operand).unwrap()),
+                role,
+            );
+        }
+        assert_function_input_operands(&commands, &names);
+        let unset = commands
+            .iter()
+            .find(|command| crate::type_check::expr_to_name(&command.name) == "unset")
+            .unwrap();
+        let index = unset_target(&unset.args[0]).unwrap().index.unwrap();
+        assert_reference(
+            &names,
+            index.source,
+            BindingRef::Ordinary(bindings_named(&names, "cursor")[0].0.into()),
+            Value,
+        );
+        for command in commands {
+            assert!(!names
+                .references
+                .contains_key(&command.name.source.id.unwrap()));
+        }
+    }
+
+    fn assert_function_input_operands(commands: &[Command], names: &SourceNames) {
+        let call = commands
+            .iter()
+            .find(|command| crate::type_check::expr_to_name(&command.name) == "forwarding")
+            .unwrap();
+        assert!(matches!(&call.args[0].kind, ExprKind::SingleQuoted(text) if text == "=data"));
+        assert!(!names
+            .references
+            .contains_key(&call.args[0].source.id.unwrap()));
+        let forwarded = commands
+            .iter()
+            .find(|command| crate::type_check::expr_to_name(&command.name) == "sink")
+            .unwrap();
+        let owner = function_scope(names, "forwarding");
+        for (index, slot) in ["A", "B", "C", "D", "E"].into_iter().enumerate() {
+            let operand = &forwarded.args[index + 1];
+            assert_eq!(collection_arg_name(operand).as_deref(), Some(slot));
+            assert_reference(
+                names,
+                operand.source,
+                BindingRef::Slot { owner, index },
+                BindingRole::CollectionArgument { slot: index },
+            );
+        }
+    }
+
+    #[test]
+    fn retained_arithmetic_references_follow_operand_denotations() {
+        let (bound, names, _) = checked_source(
+            r#"fn answer -> int { return 3 }
+fn show {
+    int n=7
+    array items=(x)
+    str token=abcd
+    echo "$(( n )) $(( (n) )) $(( answer )) $(( (answer) )) $(( (len items) )) $(( (strlen token) )) $(( (strlen ($token)) ))"
+}
+show"#,
+        );
+        let arithmetic = arithmetic_values(&bound);
+        assert_eq!(arithmetic.len(), 7);
+        let n = bindings_named(&names, "n")[0].0;
+        for a in &arithmetic[..2] {
+            assert_reference(
+                &names,
+                a.source,
+                BindingRef::Ordinary(n.into()),
+                BindingRole::Value,
+            );
+        }
+        for a in &arithmetic[2..4] {
+            assert!(!names.references.contains_key(&a.source.id.unwrap()));
+        }
+        let items = bindings_named(&names, "items")[0].0;
+        let token = bindings_named(&names, "token")[0].0;
+        for (index, binding, role) in [
+            (4, items, Some(BindingRole::Container)),
+            (5, "token", None),
+            (6, token, Some(BindingRole::Value)),
+        ] {
+            let ArithExprKind::FuncCall { args, .. } = &arithmetic[index].kind else {
+                unreachable!()
+            };
+            assert_arithmetic_operand(&args[0], &names, binding, role);
+        }
+    }
+
+    fn arithmetic_values(bound: &Program) -> Vec<&ArithExpr> {
+        let mut arithmetic = Vec::new();
+        for stmt in bound.bodies().flatten() {
+            walk_all_exprs(stmt, &mut |expr| {
+                if let ExprKind::Arithmetic(a) = &expr.kind {
+                    arithmetic.push(a.as_ref());
+                }
+            });
+        }
+        arithmetic
+    }
+
+    fn assert_arithmetic_operand(
+        a: &ArithExpr,
+        names: &SourceNames,
+        binding: &str,
+        role: Option<BindingRole>,
+    ) {
+        let mut leaves = 0;
+        walk_arith_nodes(a, &mut |a| {
+            let (ArithExprKind::Var(name) | ArithExprKind::DollarVar(name)) = &a.kind else {
+                return;
+            };
+            leaves += 1;
+            assert_eq!(name, binding);
+            match role {
+                Some(role) => {
+                    assert_reference(names, a.source, BindingRef::Ordinary(binding.into()), role)
+                }
+                None => assert!(!names.references.contains_key(&a.source.id.unwrap())),
+            }
+        });
+        assert_eq!(leaves, 1);
+    }
 
     #[test]
     fn retained_scratch_sites_join_exact_targets_and_private_bindings() {

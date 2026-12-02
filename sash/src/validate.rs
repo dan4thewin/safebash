@@ -1119,16 +1119,17 @@ fn arith_intrinsic_operand_ok(a: &ArithExpr) -> bool {
 /// Does this sexpr argument rebuild to a **literal**, rather than to something
 /// that reads a variable?
 ///
-/// Only meaningful together with [`is_scalar_operand_intrinsic`]: the same
+/// Includes the [`is_scalar_operand_intrinsic`] discipline: the same
 /// `ArithExpr::Var("a")` rebuilds to `ExprKind::Literal("a")` for both `len`
 /// and `strlen`, but it *names a collection* to `len` and *is* the
 /// one-character string `"a"` to `strlen`. The shape is shared; the discipline
 /// is not.
-fn sexpr_arg_is_literal_operand(a: &ArithExpr) -> bool {
-    matches!(
-        crate::transform::expr_handlers::intrinsic_operand_kind(a),
-        Some(ExprKind::Literal(_))
-    )
+pub(crate) fn sexpr_arg_is_literal_operand(name: &str, a: &ArithExpr) -> bool {
+    is_scalar_operand_intrinsic(name)
+        && matches!(
+            crate::transform::expr_handlers::intrinsic_operand_kind(a),
+            Some(ExprKind::Literal(_))
+        )
 }
 
 /// The arguments of an arith sexpr `(name args…)`, as reads.
@@ -1162,12 +1163,8 @@ fn check_sexpr_arg_reads(
     known: &HashSet<String>,
     sink: &mut ReadSink,
 ) {
-    if !is_scalar_operand_intrinsic(name) {
-        check_arith_each(args, span, known, sink);
-        return;
-    }
     for a in args {
-        if sexpr_arg_is_literal_operand(a) {
+        if sexpr_arg_is_literal_operand(name, a) {
             continue;
         }
         check_arith_reads(a, span, known, sink);

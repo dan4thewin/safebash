@@ -89,8 +89,13 @@ necessarily the owner of the binding it references. A named function owns
 its `args`/A-E input context; captures and predicates inherit those inputs
 independently of their private-name ownership. Scratch facts link to the
 actual declarator or constructing statement, keeping diagnostic spans
-separate. Explicit binding references and actual private-entry facts remain
-work for the checked-fact interface.
+separate. Binding occurrences retain explicit ordinary, argument-collection
+or slot references and their operand roles. Name operands, collection
+arguments, targets and ordinary values stay distinct; a role is not a
+read/write-effect summary. Arithmetic literal operands share the validator's
+denotation rule instead of being mistaken for local names. Actual
+private-entry/lifetime and occurrence-type facts remain work for the
+checked-fact interface.
 
 Parser-assigned node IDs travel directly with statements, bodies, declaration
 targets, expressions, arithmetic and tests through cloning and resolution.
