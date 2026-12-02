@@ -82,7 +82,7 @@ pub(crate) fn record_target(
     if !ssa.source_bindings.contains(name) || state.lookup(name).var_type != VarType::String {
         return false;
     }
-    let parent = ssa.enter_source(expr.span, None, false, block);
+    let parent = ssa.enter_source(expr.span, Some(expr.source), None, false, block);
     let origin = ssa
         .current_origin
         .expect("the redirect just entered its origin");

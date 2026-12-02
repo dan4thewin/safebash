@@ -41,6 +41,7 @@ pub(super) fn lower_one(
     let enclosing = std::mem::replace(&mut state.stmt_span, stmt.span);
     let origin = ssa.enter_source(
         stmt.span,
+        Some(stmt.source),
         source_attest_span(stmt),
         matches!(stmt.kind, StmtKind::For(_)),
         block,

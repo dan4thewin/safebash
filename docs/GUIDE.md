@@ -103,6 +103,11 @@ locals keep their existing lifetimes. This retains the existing producer's
 answer rather than introducing another lifetime analysis. Complete
 operation-specific types and public fact packaging remain open.
 
+Statement, body-entry and redirect-proof origins now also retain their
+actual AST node metadata. Parent origin IDs identify lowering occurrences,
+not source nodes: repeated calls stay distinct. Body entries keep their
+call-site diagnostic spans separately from the source body's identity.
+
 Actual stdout-storage captures also retain source-body links and the
 enclosing lowering origin. `CaptureStart` keeps those links beside its
 selected buffer/kernel route; direct external captures retain them on the
@@ -113,6 +118,15 @@ Integer returns, intrinsic values and optimized echo substitutions do not
 gain fictitious storage-capture sites. This retains lowering's existing
 choice without changing transport, taint or completion; complete result/
 consumption and frontend output-provenance facts remain separate work.
+
+The shared intrinsic classifier distinguishes presence (`arg`/`getenv`),
+match (`match`/`sub`/`gsub`) and creation (`mkdtemp`) verdicts. Checked command
+operations retain that answer; defaulted lookups have no presence verdict.
+Existing capture checks use the same classification without conflating
+creation's checking policy with mandatory explicit lookup/regex handling.
+This is partial result metadata, not a resultless classification for every
+operation without an intrinsic verdict. Source discard, handling, negation
+and best-effort remain distinct from an SSA command's operational check flag.
 
 The shared `BindingFacts` record retains actual const declaration targets,
 scratch construction facts and contextual ERR imports. Lowering consumes

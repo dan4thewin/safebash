@@ -1320,7 +1320,7 @@ mod invariant_tests {
         };
         program.source_bindings.insert(source.name.clone());
         program.immutable_bindings.insert(source.name.clone());
-        program.enter_source(Span::new(1, 1), None, false, block);
+        program.enter_source(Span::new(1, 1), None, None, false, block);
         program.origins[0].nonempty_test = true;
         program.block_mut(block).insts.push(SsaInst::Attest {
             target: VarRef {
@@ -1336,7 +1336,7 @@ mod invariant_tests {
         program.leave_source(None, block);
         let before_use = program.block(block).insts.len();
         let span = Span::new(2, 14);
-        program.enter_source(span, None, false, block);
+        program.enter_source(span, None, None, false, block);
         program.redirect_targets.insert(1, source.name.clone());
         program.leave_source(None, block);
         assert!(check(&program, true).is_empty());

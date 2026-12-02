@@ -35,9 +35,9 @@
   ],
   "facts": {
     "location": {
-      "available": "Parser-assigned NodeIds and NodeSource travel with statements, bodies, declaration targets, expressions, arithmetic and tests through cloning and resolution. SourceOrigin distinguishes half-open exact line/byte-column ranges, enclosing locations and generated nodes, separately from diagnostic Span.",
+      "available": "Parser-assigned NodeIds and NodeSource travel with statements, bodies, declaration targets, expressions, arithmetic and tests through cloning and resolution. IR SourceOrigin distinguishes half-open exact line/byte-column ranges, enclosing locations and generated nodes, separately from diagnostic Span. Actual SSA statement/body/redirect origins retain NodeSource beside their parent lowering occurrence and diagnostic span; repeated calls remain distinct and body identity does not replace the call-site span.",
       "missing": "Serialize identity/origin links with the checked facts. Discarded sub-token ranges remain unavailable; reconstructed text must not acquire invented exact ranges.",
-      "evidence": ["sash/src/ir.rs#Span", "sash/src/ir.rs#NodeSource", "sash/src/ir.rs#SourceOrigin", "sash/src/ir.rs#identify_source_nodes", "sash/src/parse/lexer.rs#Origin", "sash/src/parse/lexer.rs#source_range"],
+      "evidence": ["sash/src/ir.rs#Span", "sash/src/ir.rs#NodeSource", "sash/src/ir.rs#SourceOrigin", "sash/src/ir.rs#identify_source_nodes", "sash/src/parse/lexer.rs#Origin", "sash/src/parse/lexer.rs#source_range", "sash/src/ssa.rs#SourceOrigin", "sash/src/ssa.rs#enter_source", "sash/src/transform/functions.rs#lower_body", "sash/src/redirect_proof.rs#record_target"],
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
     "binding": {
@@ -71,9 +71,9 @@
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
     "result": {
-      "available": "Shared FunctionFacts retains effective void/status/int and exit summaries; lowering preserves its contextual result view. Lookup/regex operations can have a second result.",
-      "missing": "Connect effective results to source identities and retain consumption/discard and separate result-channel facts. Declared return_type, stdout and a C++ int return are not interchangeable.",
-      "evidence": ["sash/src/function_facts.rs#FunctionFacts", "sash/src/transform/functions.rs#body_class", "sash/src/function_facts.rs#classify_producer", "sash/src/ssa.rs#lookup_has_status"],
+      "available": "Shared FunctionFacts retains effective void/status/int and exit summaries; lowering preserves its contextual result view. Checked command operations retain shared intrinsic presence/match/creation verdicts. Defaulted lookups have no presence verdict; creation keeps its distinct checking policy. Absence of this partial fact does not classify other channels as resultless. Actual lowering origins join operational checks to source discard, handling, negation and best-effort structure without treating the unchecked flag as source discard.",
+      "missing": "Complete source-linked result/conversion/consumption facts and serialize each channel, including forwarding, captured stdout and file/direct values. Declared return_type, stdout and a C++ int return are not interchangeable; retained source/check joins are not yet a complete public channel table.",
+      "evidence": ["sash/src/function_facts.rs#FunctionFacts", "sash/src/transform/functions.rs#body_class", "sash/src/function_facts.rs#classify_producer", "sash/src/ssa.rs#IntrinsicVerdict", "sash/src/ssa.rs#intrinsic_verdict", "sash/src/type_check.rs#ResolvedOperation", "sash/src/transform/expr_handlers.rs#check_intrinsic_capture", "sash/src/validate.rs#is_intrinsic_capture_condition"],
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
     "control": {
@@ -732,7 +732,7 @@
       "cpp": "arg/argv helpers exist; arg lacks a separate presence carrier and old examples silently discard it.",
       "gap": "Supply symmetric result shapes, correct defaults and ordinary argv accumulation; immutable function args remain a separate binding.",
       "first_slice": "refuse", "owner": "notes-exp/tasks/cpp-language-completion.md",
-      "evidence": ["sash/src/ssa.rs#lookup_has_status", "sash/src/resolve.rs#INTRINSICS", "sash-cpp/include/sash/runtime.hpp", "sash-cpp/examples/file_report.sash"],
+      "evidence": ["sash/src/ssa.rs#intrinsic_verdict", "sash/src/resolve.rs#INTRINSICS", "sash-cpp/include/sash/runtime.hpp", "sash-cpp/examples/file_report.sash"],
       "acceptance": "Absent and present-empty inputs take different status paths; a default resolves absence without leaving a second status to consume."
     },
     {

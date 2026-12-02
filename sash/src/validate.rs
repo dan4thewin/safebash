@@ -1667,12 +1667,14 @@ fn is_intrinsic_capture_condition(stmt: &Statement, c: &crate::ir::Command) -> b
     if matches!(stmt.kind, StmtKind::Suppressed(_)) {
         return false;
     }
-    if crate::ssa::lookup_has_status(name, c.args.len()) {
-        return true;
+    match crate::ssa::intrinsic_verdict(name, c.args.len()) {
+        Some(crate::ssa::IntrinsicVerdict::Presence) => true,
+        Some(crate::ssa::IntrinsicVerdict::Match | crate::ssa::IntrinsicVerdict::Creation) => {
+            crate::ssa::value_intrinsic_arity(name)
+                .is_some_and(|arity| arity.contains(&c.args.len()))
+        }
+        None => false,
     }
-    (name == "mkdtemp" || crate::ssa::BuiltinCmd::from_name(name).is_regex_value())
-        && crate::ssa::value_intrinsic_arity(name)
-            .is_some_and(|arity| arity.contains(&c.args.len()))
 }
 
 /// A command whose head is (or resolves to) an external program. `validate`
@@ -4640,11 +4642,11 @@ fn value_intrinsic_diag(name: &str, c: &Command, pos: CmdPos) -> Option<Diagnost
 
 fn value_intrinsic_capture_spelling(name: &str, c: &Command) -> String {
     let ellipsis = if c.args.is_empty() { "" } else { " …" };
-    let discard = match crate::ssa::BuiltinCmd::from_name(name).is_regex_value()
-        || crate::ssa::lookup_has_status(name, c.args.len())
+    let discard = match crate::ssa::intrinsic_verdict(name, c.args.len())
+        .and_then(crate::ssa::IntrinsicVerdict::required_use)
     {
-        true => "- ",
-        false => "",
+        Some(_) => "- ",
+        None => "",
     };
     format!("x=$({discard}{name}{ellipsis})")
 }

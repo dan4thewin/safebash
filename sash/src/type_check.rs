@@ -70,6 +70,8 @@ pub(crate) struct ResolvedOperation {
     pub(crate) source: NodeSource,
     pub(crate) name: String,
     pub(crate) target: crate::resolve::CommandTarget,
+    /// Known additional intrinsic verdict, not a classification of every result channel.
+    pub(crate) intrinsic_verdict: Option<crate::ssa::IntrinsicVerdict>,
 }
 
 /// Environment tracking variable and function types.
@@ -1437,6 +1439,7 @@ fn record_statement_operations(
                 source: stmt.source,
                 name: name.clone(),
                 target: crate::resolve::command_target(name, &|name| env.funcs.contains_key(name)),
+                intrinsic_verdict: crate::ssa::intrinsic_verdict(name, command.args.len()),
             });
         }
     }
@@ -1448,6 +1451,7 @@ fn record_statement_operations(
                 source: node.source,
                 name: name.to_string(),
                 target,
+                intrinsic_verdict: None,
             });
         },
     );

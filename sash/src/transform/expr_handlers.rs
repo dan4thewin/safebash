@@ -16,13 +16,7 @@ fn check_intrinsic_capture(expr: &Expr, state: &VersionState) {
     };
     let discarded = matches!(stmt.kind, StmtKind::Suppressed(_));
     let call = call_spelling(&name, c);
-    let result = if lookup_has_status(&name, c.args.len()) {
-        Some("lookup status")
-    } else if BuiltinCmd::from_name(&name).is_regex_value() {
-        Some("boolean")
-    } else {
-        None
-    };
+    let result = intrinsic_verdict(&name, c.args.len()).and_then(IntrinsicVerdict::required_use);
     let what = match (discarded, name.as_str(), result, c.args.len()) {
         (true, "arg" | "getenv", _, 2) => format!(
             "[SB4076] a defaulted `{name}` lookup returns only text, so `-` has nothing \

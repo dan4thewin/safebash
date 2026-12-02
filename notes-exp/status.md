@@ -139,6 +139,13 @@ native/C fixture behavior and artifact bytes, and the 13722-check preservation
 gate. Complete result/consumption, frontend output-owner witnesses and
 file/direct-value provenance remain open; this is not JSON delivery.
 
+Shared presence/match/creation verdicts now survive beside checked intrinsic
+operations. Real statement/body/redirect origins also retain source-node
+links, keeping call-site diagnostic spans and repeated lowering occurrences
+distinct. [Journal 048](journal/048-intrinsic-verdicts-and-source-joins.md)
+records the source/check joins and independent loss controls. Complete
+result-channel export and the generated slice remain active.
+
 This checkout now builds its own current-main compiler and companion runtime;
 its index, locks, databases and outputs are independent. The baseline
 investigation repaired one native frontend defect: function taint summaries

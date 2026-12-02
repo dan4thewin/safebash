@@ -1301,6 +1301,253 @@ mod invariant_tests {
 mod prepared_program_tests {
     use super::*;
 
+    const INTRINSIC_RESULTS: &str = r#"str missing=$(- getenv SASH_CPP_RESULT_MISSING)
+str fallback=$(getenv SASH_CPP_RESULT_MISSING fallback)
+str argument=$(- arg 1)
+str default_arg=$(arg 1 fallback)
+echo "${missing:!}|${fallback:!}|${argument:!}|${default_arg:!}"
+if present=$(getenv SASH_CPP_RESULT_PRESENT) { echo "present=${present:!}" }
+if supplied=$(arg 1) { echo "supplied=${supplied:!}" } else { echo "missing=${supplied:!}" }
+str matched=$(- match alphabet '^alpha')
+str replaced=$(- sub alphabet '^alpha' A)
+str all=$(- gsub aa a b)
+str upper=$(toupper mixed)
+int length=$(strlen mixed)
+echo "$matched|$replaced|$all|$upper|$length"
+if matched_if=$(match alphabet '^alpha') { echo "match=$matched_if" }
+if replaced_if=$(sub alphabet '^alpha' A) { echo "sub=$replaced_if" }
+if all_if=$(gsub aa a b) { echo "gsub=$all_if" }
+str directory=$(mkdtemp)
+/bin/rmdir "$directory"
+if directory_if=$(mkdtemp) { /bin/rmdir "$directory_if" } else { exit 1 }
+"#;
+
+    const RESULT_USES: &str = r#"fn number -> int { return 7 }
+fn predicate { return 0 }
+fn forwarded { return predicate }
+fn ordinary { /bin/true body }
+fn cleanup { echo cleanup; /bin/true cleanup }
+int n=$(number)
+ordinary
+ordinary
+if predicate { echo predicate }
+if forwarded { echo forwarded }
+- predicate
+/bin/true ordinary
+- /bin/true discarded
+if /bin/true handled { echo handled }
+if ! /bin/false negated { echo negated }
+if text=$(/bin/echo captured) { echo "${text:!}" }
+str discarded=$(- /bin/echo discarded)
+echo "${discarded:!} $n"
+const path=/dev/null
+if [[ -n $path ]] { /bin/true redirect >$path }
+ERR { : cleanup; echo err; exit 9 }
+fail 0
+"#;
+
+    fn source_nodes(
+        program: &ir::Program,
+    ) -> std::collections::HashMap<ir::NodeId, (ir::SourceNodeKind, ir::NodeSource)> {
+        let mut nodes = std::collections::HashMap::new();
+        program.clone().walk_source_nodes_mut(&mut |kind, source| {
+            assert!(nodes.insert(source.id.unwrap(), (kind, *source)).is_none());
+        });
+        nodes
+    }
+
+    fn source_statements(
+        program: &ir::Program,
+    ) -> std::collections::HashMap<ir::NodeId, ir::Statement> {
+        let mut nodes = std::collections::HashMap::new();
+        for body in program.bodies() {
+            ir::walk_stmt_tree(body, &mut |stmt| {
+                assert!(nodes
+                    .insert(stmt.source.id.unwrap(), stmt.clone())
+                    .is_none());
+            });
+        }
+        nodes
+    }
+
+    #[test]
+    fn prepared_result_verdicts_join_the_checked_operations() {
+        use ssa::IntrinsicVerdict::{Creation, Match, Presence};
+        let prepared = prepare_program("intrinsic-results.sb", INTRINSIC_RESULTS, &[]);
+        let statements = source_statements(&prepared.source.readable);
+        let operations = &prepared.source.types.operations;
+        for operation in operations {
+            let stmt = &statements[&operation.source.id.unwrap()];
+            assert_eq!(operation.source, stmt.source);
+            let ir::StmtKind::Command(command) = &stmt.kind else {
+                panic!("this fixture has command operations");
+            };
+            assert_eq!(
+                command.name.kind,
+                ir::ExprKind::Literal(operation.name.clone())
+            );
+        }
+        for (name, expected) in [
+            ("getenv", vec![Some(Presence), None, Some(Presence)]),
+            ("arg", vec![Some(Presence), None, Some(Presence)]),
+            ("match", vec![Some(Match), Some(Match)]),
+            ("sub", vec![Some(Match), Some(Match)]),
+            ("gsub", vec![Some(Match), Some(Match)]),
+            ("mkdtemp", vec![Some(Creation), Some(Creation)]),
+            ("toupper", vec![None]),
+            ("strlen", vec![None]),
+        ] {
+            let actual: Vec<_> = operations
+                .iter()
+                .filter(|operation| operation.name == name)
+                .map(|operation| operation.intrinsic_verdict)
+                .collect();
+            assert_eq!(actual, expected, "{name}");
+        }
+        assert_eq!(
+            operations
+                .iter()
+                .filter(|operation| operation.intrinsic_verdict.is_some())
+                .count(),
+            12
+        );
+    }
+
+    fn block_external_checks(block: &ssa::BasicBlock) -> Vec<(usize, bool)> {
+        let mut checks = Vec::new();
+        let mut origin = block.origin;
+        for inst in &block.insts {
+            match inst {
+                ssa::SsaInst::SourceOrigin(next, _) => origin = *next,
+                ssa::SsaInst::Command {
+                    kind: ssa::BuiltinCmd::Other,
+                    checked,
+                    ..
+                } => {
+                    checks.push((origin.unwrap(), *checked));
+                }
+                _ => {}
+            }
+        }
+        checks
+    }
+
+    fn external_checks(
+        program: &ssa::SsaProgram,
+        statements: &std::collections::HashMap<ir::NodeId, ir::Statement>,
+    ) -> std::collections::HashMap<String, Vec<(usize, bool)>> {
+        let mut checks: std::collections::HashMap<_, Vec<_>> = std::collections::HashMap::new();
+        for (at, checked) in program.blocks.values().flat_map(block_external_checks) {
+            let node = program.origins[at].node.unwrap();
+            let ir::StmtKind::Command(command) = &statements[&node.id.unwrap()].kind else {
+                panic!("external command source");
+            };
+            let ir::ExprKind::Literal(label) = &command.args[0].kind else {
+                panic!("fixture command label");
+            };
+            checks.entry(label.clone()).or_default().push((at, checked));
+        }
+        checks
+    }
+
+    fn assert_origin_sources(prepared: &PreparedProgram) {
+        let readable = source_nodes(&prepared.source.readable);
+        assert_eq!(readable, source_nodes(&prepared.source.bound));
+        for (id, node) in prepared.ssa.origins.iter().filter_map(|origin| {
+            let node = origin.node.expect("an actual lowering node");
+            node.id.map(|id| (id, node))
+        }) {
+            assert_eq!(readable[&id].1, node);
+        }
+        for (origin, body) in prepared
+            .ssa
+            .origins
+            .iter()
+            .filter_map(|origin| origin.body.map(|body| (origin, body)))
+        {
+            assert_eq!(origin.node, Some(body.source));
+            assert_eq!(
+                readable[&body.source.id.unwrap()].0,
+                ir::SourceNodeKind::Body
+            );
+        }
+        assert!(!prepared.ssa.redirect_targets.is_empty());
+        for origin in prepared.ssa.redirect_targets.keys() {
+            let node = prepared.ssa.origins[*origin].node.unwrap();
+            assert_eq!(
+                readable[&node.id.unwrap()].0,
+                ir::SourceNodeKind::Expression
+            );
+        }
+    }
+
+    #[test]
+    fn prepared_result_uses_keep_distinct_source_and_lowering_origins() {
+        let prepared = prepare_program("result-uses.sb", RESULT_USES, &[]);
+        assert_origin_sources(&prepared);
+        let statements = source_statements(&prepared.source.bound);
+        let checks = external_checks(&prepared.ssa, &statements);
+        for (label, checked, count) in [
+            ("ordinary", true, 1),
+            ("discarded", false, 1),
+            ("handled", false, 1),
+            ("negated", false, 1),
+            ("body", true, 3),
+            ("cleanup", true, 2),
+            ("redirect", true, 1),
+        ] {
+            let occurrences = &checks[label];
+            assert_eq!(occurrences.len(), count, "{label}");
+            assert!(occurrences.iter().all(|(_, actual)| *actual == checked));
+            let distinct: std::collections::HashSet<_> =
+                occurrences.iter().map(|(origin, _)| origin).collect();
+            assert_eq!(distinct.len(), count);
+        }
+        let discarded = prepared.ssa.origins[checks["discarded"][0].0];
+        let parent = prepared.ssa.origins[discarded.parent.unwrap()]
+            .node
+            .unwrap();
+        assert!(matches!(
+            statements[&parent.id.unwrap()].kind,
+            ir::StmtKind::Suppressed(_)
+        ));
+        let handled = prepared.ssa.origins[checks["handled"][0].0];
+        let parent = prepared.ssa.origins[handled.parent.unwrap()].node.unwrap();
+        assert!(matches!(
+            statements[&parent.id.unwrap()].kind,
+            ir::StmtKind::If(_)
+        ));
+        let attempts = checks["cleanup"]
+            .iter()
+            .map(|(origin, _)| {
+                let body = prepared.ssa.source_body(Some(*origin)).unwrap();
+                let call = prepared.ssa.origins[body].parent.unwrap();
+                let node = prepared.ssa.origins[call].node.unwrap();
+                &statements[&node.id.unwrap()]
+            })
+            .filter(
+                |stmt| matches!(&stmt.kind, ir::StmtKind::Command(command) if command.best_effort),
+            )
+            .count();
+        assert_eq!(attempts, 1);
+        let body = &prepared
+            .source
+            .bound
+            .function_defs()
+            .find(|f| f.name == "ordinary")
+            .unwrap()
+            .body;
+        let mut spans: Vec<_> = prepared
+            .ssa
+            .origins
+            .iter()
+            .filter(|origin| origin.body.is_some_and(|entry| entry.source == body.source))
+            .map(|origin| (origin.span.line, origin.span.col))
+            .collect();
+        spans.sort();
+        assert_eq!(spans, vec![(4, 1), (7, 1), (8, 1)]);
+    }
+
     const CAPTURE_PATHS: &str = r#"fn named { echo "$1" }
 fn kernel { /bin/echo kernel }
 fn number -> int { echo integer-output; return 7 }

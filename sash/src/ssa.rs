@@ -2021,6 +2021,8 @@ pub struct CaptureSource {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SourceOrigin {
     pub(crate) span: crate::ir::Span,
+    /// Actual AST occurrence, separate from a body entry's call-site diagnostic span.
+    pub(crate) node: Option<crate::ir::NodeSource>,
     pub(crate) parent: Option<usize>,
     pub(crate) attest: Option<crate::ir::Span>,
     pub(crate) for_binding: bool,
@@ -2416,6 +2418,7 @@ impl SsaProgram {
     pub(crate) fn enter_source(
         &mut self,
         span: crate::ir::Span,
+        node: Option<crate::ir::NodeSource>,
         attest: Option<crate::ir::Span>,
         for_binding: bool,
         block: BlockId,
@@ -2424,6 +2427,7 @@ impl SsaProgram {
         let id = self.origins.len();
         self.origins.push(SourceOrigin {
             span,
+            node,
             parent,
             attest,
             for_binding,
@@ -2828,8 +2832,32 @@ pub(crate) fn value_intrinsic_arity(name: &str) -> Option<RangeInclusive<usize>>
     }
 }
 
-pub(crate) fn lookup_has_status(name: &str, arg_count: usize) -> bool {
-    matches!(name, "arg" | "getenv") && arg_count == 1
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum IntrinsicVerdict {
+    Presence,
+    Match,
+    Creation,
+}
+
+impl IntrinsicVerdict {
+    pub(crate) fn required_use(self) -> Option<&'static str> {
+        match self {
+            Self::Presence => Some("lookup status"),
+            Self::Match => Some("boolean"),
+            Self::Creation => None,
+        }
+    }
+}
+
+/// Scalar-intrinsic verdicts, independent of value types and operational checks.
+/// Arity admission remains with each caller; absence says nothing about other results.
+pub(crate) fn intrinsic_verdict(name: &str, arg_count: usize) -> Option<IntrinsicVerdict> {
+    match name {
+        "arg" | "getenv" if arg_count == 1 => Some(IntrinsicVerdict::Presence),
+        "mkdtemp" => Some(IntrinsicVerdict::Creation),
+        _ if BuiltinCmd::from_name(name).is_regex_value() => Some(IntrinsicVerdict::Match),
+        _ => None,
+    }
 }
 
 impl VersionState {

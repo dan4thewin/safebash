@@ -155,6 +155,9 @@ binding maps do not yet supply every desired occurrence/signature fact.
 - [ ] Preserve result channels and consumption: value-only, status/boolean,
   text plus presence/match, captured stdout, explicit discard, ordinary
   checking, negation, and best-effort are not one `suppressed` bit.
+- [x] Share and retain presence/match/creation intrinsic verdicts beside
+  checked command operations. Link real statement/body/redirect origins
+  to AST nodes without replacing call-site diagnostic spans.
 - [ ] Retain the shared capture-path classification and its provenance.
   A compiler-managed buffer copy and a kernel-backed read have different
   taint meaning; the consumer cannot substitute one silently.
@@ -391,6 +394,25 @@ The 13722-check gate preserves every identity/status. Complete result and
 consumption facts, frontend output-owner witnesses, file/direct-value
 provenance and serialization remain open; the broad capture checkbox is
 not closed by storage-site retention.
+
+**Intrinsic verdicts and lowering-source joins retained, 2026-12-02:**
+[journal 048](../journal/048-intrinsic-verdicts-and-source-joins.md) records
+the shared presence/match/creation classifier and its retained answers on
+checked operations. Defaulted lookups remain text-only; creation does not
+inherit mandatory explicit lookup/regex consumption. Absence of this partial
+fact says nothing about other result channels.
+
+Actual statement, body-entry and redirect-proof origins retain AST metadata,
+separately from diagnostic spans and parent lowering occurrences. Body-entry
+records reuse that link. Two cross-pass assertions join checked verdicts and
+actual command checks to source structure, distinguishing explicit discard,
+handling, negation, repeated/template entries and an ERR best-effort call.
+Seven independent compiled loss/conflation mechanisms fail, including a
+call-site/body-span substitution. All mutations are restored; the final
+observer repeats the four origin controls after complexity flattening.
+Exact API/CLI fixtures preserve native/C behavior and artifact bytes.
+The 13722-check gate preserves every identity/status. Complete result/
+conversion/consumption and output-provenance export remain open.
 
 ## Proof
 

@@ -1024,13 +1024,15 @@ pub(super) fn lower_body(
     block: BlockId,
 ) -> BlockId {
     check_body_returns(body, state);
-    let parent = ssa.enter_source(state.stmt_span, None, false, block);
+    let parent = ssa.enter_source(state.stmt_span, Some(body.source), None, false, block);
     let origin = ssa
         .current_origin
         .expect("the body just entered its origin");
     ssa.origins[origin].body = Some(SourceBodyEntry {
         kind,
-        source: body.source,
+        source: ssa.origins[origin]
+            .node
+            .expect("body entries retain their source metadata"),
     });
     let inherited = initialize_body_locals(body, ssa, state, block, origin);
     let exit = lower_stmts(body, ssa, state, block);
