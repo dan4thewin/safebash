@@ -59,6 +59,7 @@ pub(crate) fn ir_to_ssa_typed(
     state.flush_expr_diagnostics();
     ssa.taint_predecessors = std::mem::take(&mut state.taint_predecessors);
     ssa.resolutions = std::mem::take(&mut state.resolutions);
+    ssa.capture_results = state.capture_results.into_inner();
 
     // Exact-dedup diagnostics, preserving first-seen order. A function body is
     // lowered both as a standalone template (lower_function_stmt) and at each

@@ -1878,6 +1878,83 @@ ERR { echo "${value:!}" 23>/dev/null }
     }
 
     #[test]
+    fn prepared_capture_results_keep_values_separate_from_stdout() {
+        use ir::VarType::{Int, String};
+        use ssa::CaptureResultKind::{Stdout, Value};
+        for (source, expected) in [
+            (
+                CAPTURE_PATHS,
+                vec![
+                    Stdout,
+                    Stdout,
+                    Stdout,
+                    Stdout,
+                    Stdout,
+                    Stdout,
+                    Stdout,
+                    Stdout,
+                    Stdout,
+                    Stdout,
+                    Value(String),
+                    Value(Int),
+                    Value(String),
+                ],
+            ),
+            (
+                INTRINSIC_RESULTS,
+                vec![
+                    Value(String),
+                    Value(String),
+                    Value(String),
+                    Value(String),
+                    Value(String),
+                    Value(String),
+                    Value(String),
+                    Value(String),
+                    Value(String),
+                    Value(String),
+                    Value(Int),
+                    Value(String),
+                    Value(String),
+                    Value(String),
+                    Value(String),
+                    Value(String),
+                ],
+            ),
+            (REPEATED_CAPTURE, vec![Stdout]),
+        ] {
+            let prepared = prepare_program("capture-results.sb", source, &[]);
+            let nodes = capture_nodes(&prepared.source.readable);
+            assert_eq!(nodes, capture_nodes(&prepared.source.bound));
+            assert_eq!(nodes.len(), expected.len());
+            assert_eq!(prepared.ssa.capture_results.len(), expected.len());
+            for (node, kind) in nodes.into_iter().zip(expected) {
+                let result = prepared.ssa.capture_results[&node.id.unwrap()];
+                assert_eq!(result.source, node);
+                assert_eq!(result.kind, kind, "{node:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn prepared_capture_results_exclude_key_iteration_and_keep_operand_values() {
+        use ssa::CaptureResultKind::{Stdout, Value};
+        let source = r#"map entries=([b]=two [a]=one)
+for key in $(keys entries) { _="$key" }
+str text=$(echo $(strlen word))
+echo "$text"
+"#;
+        let prepared = prepare_program("capture-positions.sb", source, &[]);
+        let nodes = capture_nodes(&prepared.source.bound);
+        assert_eq!(nodes.len(), 3);
+        let results = &prepared.ssa.capture_results;
+        assert_eq!(results.len(), 2);
+        assert!(!results.contains_key(&nodes[0].id.unwrap()));
+        assert_eq!(results[&nodes[1].id.unwrap()].kind, Stdout);
+        assert_eq!(results[&nodes[2].id.unwrap()].kind, Value(ir::VarType::Int));
+    }
+
+    #[test]
     fn prepared_input_classifications_keep_values_and_output_distinct() {
         use output_taint::AcquisitionKind::{Output, Value};
         let prepared = prepare_program("input-paths.sb", CAPTURE_PATHS, &[]);

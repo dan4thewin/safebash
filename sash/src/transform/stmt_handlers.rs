@@ -1916,6 +1916,7 @@ pub(super) fn capture_func_into(
         &state.function_int_typed,
     );
     let source = ssa.capture_source(capture_source);
+    state.record_capture_result(capture_source, CaptureResultKind::Stdout);
     ssa.block_mut(block).insts.push(SsaInst::CaptureStart {
         site,
         buffered,
@@ -1991,6 +1992,7 @@ pub(super) fn capture_body_into(
         &state.function_int_typed,
     );
     let source = ssa.capture_source(Some(body.source));
+    state.record_capture_result(Some(body.source), CaptureResultKind::Stdout);
     ssa.block_mut(block).insts.push(SsaInst::CaptureStart {
         site,
         buffered,

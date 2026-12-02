@@ -158,6 +158,9 @@ binding maps do not yet supply every desired occurrence/signature fact.
 - [x] Share and retain presence/match/creation intrinsic verdicts beside
   checked command operations. Link real statement/body/redirect origins
   to AST nodes without replacing call-site diagnostic spans.
+- [x] Retain the actual direct integer/string versus stdout capture selection
+  from lowering, independently of verdict use, taint and transport.
+  Optimized echo stays stdout; structural key iteration has no scalar result.
 - [ ] Retain the shared capture-path classification and its provenance.
   A compiler-managed buffer copy and a kernel-backed read have different
   taint meaning; the consumer cannot substitute one silently.
@@ -460,6 +463,33 @@ independently compiled metadata-loss/boundary mutations. All mutations are
 restored; the 13736-check gate adds exactly fourteen mode IDs and preserves
 all 13722 prior identities/statuses. Complete contextual output/reader,
 result/consumption, target and serialization joins remain open.
+
+**Capture value/stdout selections retained, 2026-12-02:**
+[journal 051](../journal/051-capture-results-and-regex-isolation.md) records
+`SsaProgram.capture_results`, keyed by existing source-body identities.
+Selection travels with the actual direct value or is recorded by the
+stdout-producing lowerer. Intrinsics reuse the shared `ArithDenotation`;
+integer functions retain their returned integer independently of stdout
+side effects. Optimized echo is still stdout, and `for ... $(keys ...)`
+is structural collection iteration rather than a scalar capture.
+
+Two preparation assertions reject five independently compiled loss/
+conflation controls. The optimized-echo mutation fails both assertions:
+the second fixture also uses optimized echo around its nested integer
+operand. Repeated/template lowerings share source-level result selection,
+not per-occurrence transport. Exact real-CLI fixtures preserve native/C
+behavior and all 24 compared artifact payloads.
+
+The ordinary unit phase exposed a real compiler-only C regex race. The
+global parser, error buffer and jump target now share one Rust mutex for
+the complete validation transaction. The new concurrent API regression
+crashes on the unfixed wrapper and under an early-unlock control; the
+restored repair passes without serializing tests or changing the runtime.
+The ordinary gate passes rows `8143082-8156817`, preserving all 13736
+identities/statuses with thirteen existing C skips; units pass 290/27/20.
+This does not complete result consumption, contextual output/reader facts,
+target qualification or serialization. The redirected integer-capture bug
+keeps its existing independent native owner.
 
 ## Proof
 

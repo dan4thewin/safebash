@@ -3,6 +3,10 @@
 
 use std::ffi::CString;
 use std::ptr::NonNull;
+use std::sync::Mutex;
+
+// The C parser, error buffer and longjmp target are process-global.
+static REGEX_COMPILER_LOCK: Mutex<()> = Mutex::new(());
 
 extern "C" {
     fn regcomp9(pattern: *const u8) -> *mut u8;
@@ -20,6 +24,9 @@ pub fn validate_regex(pattern: &str) -> Result<(), String> {
         Err(_) => return Err("pattern contains null byte".to_string()),
     };
 
+    let _guard = REGEX_COMPILER_LOCK
+        .lock()
+        .expect("regex validation lock poisoned");
     unsafe {
         regex_clear_error();
         let prog = regcomp9(c_pat.as_ptr() as *const u8);
@@ -53,6 +60,31 @@ fn successful_regex_program(raw: *mut u8) -> NonNull<u8> {
 
 #[cfg(test)]
 mod invariant_tests {
+    fn validate_repeatedly(start: &std::sync::Barrier) {
+        start.wait();
+        for _ in 0..128 {
+            assert_eq!(super::validate_regex("^a[0-9]+$"), Ok(()));
+            assert_eq!(
+                super::validate_regex("["),
+                Err("malformed '[]'".to_string())
+            );
+            assert_eq!(
+                super::validate_regex("("),
+                Err("missing operand for (".to_string())
+            );
+        }
+    }
+
+    #[test]
+    fn concurrent_validation_keeps_parser_and_error_state_together() {
+        let start = std::sync::Barrier::new(4);
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| validate_repeatedly(&start));
+            }
+        });
+    }
+
     #[test]
     #[should_panic(expected = "regcomp9 returned null without setting its error flag")]
     fn a_successful_regex_compilation_must_have_a_program() {

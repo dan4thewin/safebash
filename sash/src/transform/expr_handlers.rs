@@ -102,15 +102,19 @@ pub(super) fn capture_value(expr: &Expr, state: &VersionState) -> SsaValue {
     {
         return cmdsub_body_value(expr);
     }
-    if let Some(v) = resolve_single_cmdsubst(name, c, state, expr, Some(body.source)) {
-        return v;
-    }
-    let argv = build_argv(c, state);
-    SsaValue::CmdSubst {
-        argv,
-        suppressed: false,
-        capture_source: Some(body.source),
-    }
+    let (value, kind) = resolve_single_cmdsubst(&name, c, state, expr, Some(body.source))
+        .unwrap_or_else(|| {
+            (
+                SsaValue::CmdSubst {
+                    argv: build_argv(c, state),
+                    suppressed: false,
+                    capture_source: Some(body.source),
+                },
+                intrinsic_capture_result(&name),
+            )
+        });
+    state.record_capture_result(Some(body.source), kind);
+    value
 }
 
 /// A capture — a string function, `echo`, an external — evaluates its
@@ -258,21 +262,26 @@ fn is_statement_builtin(kind: BuiltinCmd) -> bool {
 /// record the external use (for the SB5041 collision) and return `None` so the
 /// caller emits a plain external `CmdSubst`.
 fn resolve_single_cmdsubst(
-    name: String,
+    name: &str,
     c: &Command,
     state: &VersionState,
     expr: &Expr,
     capture_source: Option<NodeSource>,
-) -> Option<SsaValue> {
-    require_intrinsic_arity(&name, c.args.len());
-    if state.function_bodies.contains_key(name.as_str()) {
-        return Some(func_call_capture(name, c, state, capture_source));
+) -> Option<(SsaValue, CaptureResultKind)> {
+    require_intrinsic_arity(name, c.args.len());
+    if state.function_bodies.contains_key(name) {
+        return Some(func_call_capture(
+            name.to_string(),
+            c,
+            state,
+            capture_source,
+        ));
     }
-    if let Some(v) = try_capture_intrinsic(&name, c, state, expr) {
+    if let Some(v) = try_capture_intrinsic(name, c, state, expr) {
         return Some(v);
     }
     if !state.lowering_fn_template {
-        state.externally_used.borrow_mut().insert(name);
+        state.externally_used.borrow_mut().insert(name.to_string());
     }
     None
 }
@@ -282,14 +291,26 @@ fn try_capture_intrinsic(
     c: &Command,
     state: &VersionState,
     expr: &Expr,
-) -> Option<SsaValue> {
+) -> Option<(SsaValue, CaptureResultKind)> {
     if let Some(var) = nullary_stateful_slot(name, c) {
-        return Some(SsaValue::Var(state.lookup(var)));
+        return Some((
+            SsaValue::Var(state.lookup(var)),
+            CaptureResultKind::Value(VarType::Int),
+        ));
     }
     if name == "echo" {
-        return Some(echo_concat(c, state, expr));
+        return Some((echo_concat(c, state, expr), CaptureResultKind::Stdout));
     }
-    try_native_intrinsic(name, c, state)
+    try_native_intrinsic(name, c, state).map(|value| (value, intrinsic_capture_result(name)))
+}
+
+fn intrinsic_capture_result(name: &str) -> CaptureResultKind {
+    use crate::resolve::ArithDenotation;
+    match crate::resolve::arith_denotation(name) {
+        Some(ArithDenotation::Int) => CaptureResultKind::Value(VarType::Int),
+        Some(ArithDenotation::Str) => CaptureResultKind::Value(VarType::String),
+        Some(ArithDenotation::Statement) | None => CaptureResultKind::Stdout,
+    }
 }
 
 /// The stateful-slot intrinsics (`$(status)`, `$(getcpid)`) resolve to a
@@ -340,21 +361,27 @@ fn func_call_capture(
     c: &Command,
     state: &VersionState,
     capture_source: Option<NodeSource>,
-) -> SsaValue {
+) -> (SsaValue, CaptureResultKind) {
     // DD#100: split the `=name` collection arguments out before lowering, as
     // `inline_function_call` does — they bind slots rather than contributing to
     // `args`. They ride on the value because the capture is materialized later.
     let (scalar_args, colls) = super::functions::split_call_args(&c.args);
     let args = scalar_args.iter().map(|a| arg_to_value(a, state)).collect();
     if state.function_int_typed.contains(name.as_str()) {
-        SsaValue::IntFuncCall { name, args, colls }
+        (
+            SsaValue::IntFuncCall { name, args, colls },
+            CaptureResultKind::Value(VarType::Int),
+        )
     } else {
-        SsaValue::FuncCall {
-            name,
-            args,
-            colls,
-            capture_source,
-        }
+        (
+            SsaValue::FuncCall {
+                name,
+                args,
+                colls,
+                capture_source,
+            },
+            CaptureResultKind::Stdout,
+        )
     }
 }
 
@@ -1331,7 +1358,7 @@ mod tests {
                     c.name.span,
                 );
                 let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    resolve_single_cmdsubst(name.to_string(), &c, &state(), &host, None)
+                    resolve_single_cmdsubst(name, &c, &state(), &host, None)
                 }));
                 let msg = ice_text(&caught.expect_err("malformed intrinsic count must ICE"));
                 assert!(

@@ -2018,6 +2018,18 @@ pub struct CaptureSource {
     pub origin: Option<usize>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CaptureResultKind {
+    Value(crate::ir::VarType),
+    Stdout,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CaptureResult {
+    pub(crate) source: crate::ir::NodeSource,
+    pub(crate) kind: CaptureResultKind,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SourceOrigin {
     pub(crate) span: crate::ir::Span,
@@ -2219,6 +2231,8 @@ pub struct SsaProgram {
     pub(crate) scratch_constructions: HashMap<usize, std::collections::HashSet<String>>,
     /// Actual meaningful-zero assignments, linked to their body-entry origins.
     pub(crate) private_initializations: HashMap<VarRef, usize>,
+    /// Actual value/stdout selections, not transport, verdict use or reachability.
+    pub(crate) capture_results: HashMap<crate::ir::NodeId, CaptureResult>,
     /// DD#56: signals with EXIT disposition (check points inserted)
     pub exiting_signals: std::collections::HashSet<i64>,
     /// DD#14: forked pipeline stages — each stage's entry block (run by a
@@ -2375,6 +2389,7 @@ impl SsaProgram {
             current_origin: None,
             scratch_constructions: HashMap::new(),
             private_initializations: HashMap::new(),
+            capture_results: HashMap::new(),
             exiting_signals: std::collections::HashSet::new(),
             compound_stages: CompoundStages::default(),
             external_deps: std::collections::BTreeSet::new(),
@@ -2729,6 +2744,7 @@ pub struct VersionState {
     /// for the same reason as `external_deps`; moved into `diagnostics` after
     /// each statement and at the end of `ir_to_ssa_typed`.
     pub expr_diagnostics: std::cell::RefCell<Vec<(crate::ir::Span, String)>>,
+    pub(crate) capture_results: std::cell::RefCell<HashMap<crate::ir::NodeId, CaptureResult>>,
     /// DD#75 §5: the unique array name backing the current function's `args`
     /// (e.g. `__args3`). Because `args` is compiler-managed, each inline gets a
     /// fresh name — nested/recursive calls never collide, so no SSA save/restore
@@ -2905,6 +2921,7 @@ impl VersionState {
             exiting_signals: std::collections::HashSet::new(),
             diagnostics: Vec::new(),
             expr_diagnostics: std::cell::RefCell::new(Vec::new()),
+            capture_results: std::cell::RefCell::new(HashMap::new()),
             current_args_name: String::new(),
             args_counter: 0,
             collection_slots: HashMap::new(),
@@ -2936,6 +2953,21 @@ impl VersionState {
     pub(crate) fn flush_expr_diagnostics(&mut self) {
         let raised = self.expr_diagnostics.get_mut().drain(..);
         self.diagnostics.extend(raised.map(|(_, d)| d));
+    }
+
+    pub(crate) fn record_capture_result(
+        &self,
+        source: Option<crate::ir::NodeSource>,
+        kind: CaptureResultKind,
+    ) {
+        let Some(source) = source else {
+            return;
+        };
+        if let Some(id) = source.id {
+            self.capture_results
+                .borrow_mut()
+                .insert(id, CaptureResult { source, kind });
+        }
     }
 
     /// DD#27/§5: make the body of `func`, entered at `header`, the target of

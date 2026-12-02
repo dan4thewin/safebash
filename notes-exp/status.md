@@ -1,6 +1,6 @@
 ## Focus: current-main alignment and a real generated C++ slice
 
-**2026-12-02: lexical loop destinations survive; counted body transfers are repaired.**
+**2026-12-02: capture result channels are retained; compiler regex validation is isolated.**
 DG accepted [DD#16](decisions/DD16-current-main-and-structured-json-ir.md)
 and publication of the revised producer draft and dependency-ordered
 [roadmap](tasks/cpp-current-main-roadmap.md), then authorized the linked-worktree
@@ -171,6 +171,20 @@ is closed on this integration branch, not adopted onto main.
 Lexical facts are not CFG reachability or update-block identities.
 Contextual output/reader, complete result/consumption and target joins remain
 open before canonical JSON and generated acceptance.
+
+Actual capture selections now retain direct integer/string versus stdout
+results alongside their source-body identities. Optimized echo stays stdout;
+structural key iteration is not a scalar capture. This does not conflate
+result kind with transport, taint or verdict consumption.
+[Journal 051](journal/051-capture-results-and-regex-isolation.md) records
+two preparation assertions, five compiled metadata controls and unchanged
+native/C behavior and artifact bytes. The ordinary unit phase exposed a
+compiler C regex race: one mutex now protects its complete parser/error/jump
+transaction. The new concurrent API regression crashes before the repair
+and under early unlock, then passes with ordinary test concurrency.
+The 13736-check gate preserves every identity/status, with thirteen existing
+C skips; compiler/companion units pass 290/27/20.
+The existing redirected integer-capture bug remains separately owned.
 
 This checkout now builds its own current-main compiler and companion runtime;
 its index, locks, databases and outputs are independent. The baseline
