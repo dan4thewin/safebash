@@ -723,6 +723,7 @@ pub enum SsaInst {
     CaptureStart {
         site: u32,
         buffered: bool,
+        source: CaptureSource,
     },
     /// End capturing, assign captured output to target. `site` matches the
     /// paired `CaptureStart`. DD#127: draining a kernel object introduces
@@ -841,7 +842,10 @@ pub enum PipelineCapture {
     /// Stream to this parent-reader site; its PipelineFinish closes and waits.
     ReadFd(u32),
     /// Drain the final pipe before waiting and define a tainted string value.
-    Value(VarRef),
+    Value {
+        target: VarRef,
+        source: CaptureSource,
+    },
 }
 
 impl PipelineCapture {
@@ -851,7 +855,7 @@ impl PipelineCapture {
 
     pub(crate) fn target(&self) -> Option<&VarRef> {
         match self {
-            Self::Value(target) => Some(target),
+            Self::Value { target, .. } => Some(target),
             Self::None | Self::ReadFd(_) => None,
         }
     }
@@ -1402,6 +1406,7 @@ pub enum SsaValue {
         name: String,
         args: Vec<SsaValue>,
         colls: Vec<String>,
+        capture_source: Option<crate::ir::NodeSource>,
     },
     /// DD#58: Call a -> int function in arithmetic context.
     /// Produces an integer return value, not stdout.
@@ -1426,6 +1431,7 @@ pub enum SsaValue {
     CmdSubst {
         argv: Vec<SsaValue>,
         suppressed: bool,
+        capture_source: Option<crate::ir::NodeSource>,
     },
     /// A **multi-statement / pipeline** command substitution body
     /// (`$(x=1; echo $x)`, `$(a | b)`). A transform-only intermediate: it is
@@ -2004,6 +2010,14 @@ pub(crate) struct SourceBodyEntry {
     pub(crate) source: crate::ir::NodeSource,
 }
 
+/// One lowered stdout capture, linked to its source body and enclosing
+/// lowering origin. A source body can have several distinct lowered sites.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CaptureSource {
+    pub node: Option<crate::ir::NodeSource>,
+    pub origin: Option<usize>,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SourceOrigin {
     pub(crate) span: crate::ir::Span,
@@ -2390,6 +2404,13 @@ impl SsaProgram {
         let id = self.new_block(label);
         self.checkpoint_blocks.insert(id);
         id
+    }
+
+    pub(crate) fn capture_source(&self, node: Option<crate::ir::NodeSource>) -> CaptureSource {
+        CaptureSource {
+            node,
+            origin: self.current_origin,
+        }
     }
 
     pub(crate) fn enter_source(
@@ -3321,6 +3342,7 @@ mod unlowerable_value_tests {
                     name: "f".into(),
                     args: vec![],
                     colls: vec![],
+                    capture_source: None,
                 },
                 "FuncCall (f) should have been lifted during transform",
             ),
@@ -3545,6 +3567,7 @@ mod value_walk_tests {
                 name: "f".into(),
                 args: vec![*word()],
                 colls: vec![],
+                capture_source: None,
             },
             SsaValue::IntFuncCall {
                 name: "f".into(),
@@ -3554,6 +3577,7 @@ mod value_walk_tests {
             SsaValue::CmdSubst {
                 argv: vec![*word()],
                 suppressed: false,
+                capture_source: None,
             },
             SsaValue::CmdSubstBody {
                 body: crate::ir::Body::default(),

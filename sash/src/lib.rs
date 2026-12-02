@@ -1301,6 +1301,53 @@ mod invariant_tests {
 mod prepared_program_tests {
     use super::*;
 
+    const CAPTURE_PATHS: &str = r#"fn named { echo "$1" }
+fn kernel { /bin/echo kernel }
+fn number -> int { echo integer-output; return 7 }
+str assigned=$(named assigned)
+echo "$assigned"
+echo "$(named argument)"
+str direct=$(- /bin/echo direct)
+attest direct [[ $direct == direct ]]
+echo "$direct"
+if handled=$(/bin/echo handled) {
+    attest handled [[ $handled == handled ]]
+    echo "$handled"
+}
+str nested=$(
+    str inner=$(- /bin/echo nested)
+    attest inner [[ $inner == nested ]]
+    echo "$inner"
+)
+echo "$nested"
+str body=$(str local=body; echo "$local")
+echo "$body"
+str redirected=$(- /bin/echo redirected 17>/dev/null)
+attest redirected [[ $redirected == redirected ]]
+echo "$redirected"
+str named_kernel=$(kernel)
+attest named_kernel [[ $named_kernel == kernel ]]
+echo "$named_kernel"
+str optimized=$(echo optimized)
+echo "$optimized"
+str upper=$(toupper mixed)
+int result=$(number)
+echo "$upper $result"
+str lookup=$(getenv SASH_CPP_CAPTURE_FALLBACK fallback)
+attest lookup [[ $lookup == fallback ]]
+echo "$lookup"
+"#;
+
+    const REPEATED_CAPTURE: &str = r#"fn early {
+    str captured=$(later; echo suffix)
+    attest captured [[ $captured == $'late\nsuffix' ]]
+    echo "$captured"
+}
+fn later { /bin/echo late }
+early
+early
+"#;
+
     const SOURCE: &str = r#"
 fn count -> int { return 7 }
 fn sum -> int { return $(( A[0] + (count) )) }
@@ -1316,6 +1363,135 @@ str value=global
 EXIT { echo "$value" >&1 }
 ERR { echo "${value:!}" 23>/dev/null }
 "#;
+
+    struct CaptureSite<'a> {
+        block: ssa::BlockId,
+        source: &'a ssa::CaptureSource,
+        route: &'static str,
+    }
+
+    fn capture_sites(program: &ssa::SsaProgram) -> Vec<CaptureSite<'_>> {
+        program
+            .blocks
+            .values()
+            .flat_map(|block| {
+                block.insts.iter().filter_map(|inst| {
+                    let (source, route) = match inst {
+                        ssa::SsaInst::CaptureStart {
+                            source,
+                            buffered: true,
+                            ..
+                        } => (source, "buffer"),
+                        ssa::SsaInst::CaptureStart {
+                            source,
+                            buffered: false,
+                            ..
+                        } => (source, "kernel"),
+                        ssa::SsaInst::Pipeline {
+                            capture: ssa::PipelineCapture::Value { source, .. },
+                            ..
+                        } => (source, "pipe"),
+                        _ => return None,
+                    };
+                    Some(CaptureSite {
+                        block: block.id,
+                        source,
+                        route,
+                    })
+                })
+            })
+            .collect()
+    }
+
+    fn capture_nodes(program: &ir::Program) -> Vec<ir::NodeSource> {
+        let mut nodes = Vec::new();
+        for stmt in program.bodies().flatten() {
+            ir::walk_all_exprs(stmt, &mut |expr| {
+                if let ir::ExprKind::CommandSubstitution(body) = &expr.kind {
+                    nodes.push(body.source);
+                }
+            });
+        }
+        nodes
+    }
+
+    fn capture_owner(program: &ssa::SsaProgram, site: &CaptureSite<'_>) -> Option<ir::NodeSource> {
+        let origin = site.source.origin.expect("actual lowering origin");
+        program
+            .source_body(Some(origin))
+            .map(|body| program.origins[body].body.unwrap().source)
+    }
+
+    #[test]
+    fn prepared_capture_sites_join_sources_to_actual_transport() {
+        let prepared = prepare_program("capture-paths.sb", CAPTURE_PATHS, &[]);
+        let nodes = capture_nodes(&prepared.source.readable);
+        assert_eq!(nodes, capture_nodes(&prepared.source.bound));
+        assert!(nodes.iter().all(|node| node.id.is_some()));
+        let sites = capture_sites(&prepared.ssa);
+        assert_eq!(sites.len(), 9);
+        let expected = [
+            "buffer", "buffer", "pipe", "pipe", "buffer", "pipe", "buffer", "kernel", "kernel", "",
+            "", "", "",
+        ];
+        assert_eq!(nodes.len(), expected.len());
+        for (index, (node, route)) in nodes.iter().zip(expected).enumerate() {
+            let matched: Vec<_> = sites
+                .iter()
+                .filter(|site| site.source.node == Some(*node))
+                .collect();
+            if route.is_empty() {
+                assert!(matched.is_empty(), "direct value is not a storage capture");
+                continue;
+            }
+            assert_eq!(matched.len(), 1, "source capture {index}");
+            let site = matched[0];
+            assert_eq!(site.route, route, "source capture {index}");
+            let owner = capture_owner(&prepared.ssa, site);
+            assert_eq!(owner, (index == 5).then_some(nodes[4]), "capture owner");
+        }
+    }
+
+    #[test]
+    fn prepared_capture_sites_distinguish_repeated_and_template_lowering() {
+        let prepared = prepare_program("repeated-capture.sb", REPEATED_CAPTURE, &[]);
+        let nodes = capture_nodes(&prepared.source.readable);
+        assert_eq!(nodes.len(), 1);
+        let sites = capture_sites(&prepared.ssa);
+        assert_eq!(sites.len(), 3);
+        let early = prepared.source.readable.function_defs().next().unwrap();
+        let live = prepared.ssa.reachable_from(&[prepared.ssa.entry]);
+        let templates = prepared
+            .ssa
+            .reachable_from(&prepared.ssa.function_templates);
+        let mut observations = Vec::new();
+        let mut origins = std::collections::HashSet::new();
+        let mut bodies = std::collections::HashSet::new();
+        for site in sites {
+            assert_eq!(site.source.node, Some(nodes[0]));
+            assert_eq!(capture_owner(&prepared.ssa, &site), Some(early.body.source));
+            assert!(
+                origins.insert(site.source.origin.unwrap()),
+                "distinct lowering origins"
+            );
+            let body = prepared.ssa.source_body(site.source.origin).unwrap();
+            assert!(bodies.insert(body), "distinct enclosing body instances");
+            observations.push((
+                site.route,
+                live.contains(&site.block),
+                templates.contains(&site.block),
+            ));
+        }
+        observations.sort_unstable();
+        assert_eq!(
+            observations,
+            [
+                ("buffer", false, true),
+                ("kernel", true, false),
+                ("kernel", true, false)
+            ]
+        );
+    }
 
     #[test]
     fn prepared_source_retains_checked_joins() {

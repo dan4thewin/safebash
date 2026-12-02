@@ -1,6 +1,6 @@
 ## Focus: current-main alignment and a real generated C++ slice
 
-**2026-12-02: checked source and final SSA retained in one driver handoff.**
+**2026-12-02: actual stdout-capture sites retain source and lowering links.**
 DG accepted [DD#16](decisions/DD16-current-main-and-structured-json-ir.md)
 and publication of the revised producer draft and dependency-ordered
 [roadmap](tasks/cpp-current-main-roadmap.md), then authorized the linked-worktree
@@ -129,6 +129,15 @@ API assertions, nine independently compiled loss controls and preserved
 real-CLI output paths and embedded artifacts. This does not complete other
 validation/target qualifications or change Janet schema 5; JSON and generated
 acceptance remain open.
+
+Actual buffered, kernel-backed and direct-pipe stdout captures now retain
+source-body and lowering-origin links. Repeated executable calls and unused
+templates remain distinct rather than collapsing onto one source-ID route.
+[Journal 047](journal/047-retained-capture-sites.md) records two cross-pass
+assertions, six independently compiled loss/conflation controls, unchanged
+native/C fixture behavior and artifact bytes, and the 13722-check preservation
+gate. Complete result/consumption, frontend output-owner witnesses and
+file/direct-value provenance remain open; this is not JSON delivery.
 
 This checkout now builds its own current-main compiler and companion runtime;
 its index, locks, databases and outputs are independent. The baseline

@@ -287,9 +287,14 @@ pub(super) fn lift_int_func_calls(
             let lifted = lift_int_func_args(args, ssa, state, block);
             inline_int_func(&name, &lifted, &colls, ssa, state, block)
         }
-        SsaValue::FuncCall { name, args, colls } => {
+        SsaValue::FuncCall {
+            name,
+            args,
+            colls,
+            capture_source,
+        } => {
             let lifted = lift_int_func_args(args, ssa, state, block);
-            lift_str_func_call(name, lifted, colls, ssa, state, block)
+            lift_str_func_call(name, lifted, colls, capture_source, ssa, state, block)
         }
         SsaValue::CmdSubstBody { body, .. } => {
             if let Some(value) = suppressed_capture_value(&body, state) {
@@ -314,7 +319,11 @@ pub(super) fn lift_int_func_calls(
         // ── collections ───────────────────────────────────────────────
         SsaValue::Concat(parts) => lift_concat(parts, ssa, state, block),
         SsaValue::IndexedArray(parts) => lift_glob_list(parts, ssa, state, block),
-        SsaValue::CmdSubst { argv, suppressed } => lift_cmdsub(argv, suppressed, ssa, state, block),
+        SsaValue::CmdSubst {
+            argv,
+            suppressed,
+            capture_source,
+        } => lift_cmdsub(argv, suppressed, capture_source, ssa, state, block),
         SsaValue::AssocArray(pairs) => SsaValue::AssocArray(
             pairs
                 .into_iter()
@@ -658,7 +667,11 @@ fn lift_suppressed_capture(
         *capture_status = false;
     }
     match value {
-        SsaValue::CmdSubst { argv, .. } => lift_cmdsub(argv, true, ssa, state, block),
+        SsaValue::CmdSubst {
+            argv,
+            capture_source,
+            ..
+        } => lift_cmdsub(argv, true, capture_source, ssa, state, block),
         body @ SsaValue::CmdSubstBody { .. } => {
             state.suppressed += 1;
             let lifted = lift_int_func_calls(body, ssa, state, block);
@@ -672,13 +685,14 @@ fn lift_suppressed_capture(
 fn lift_cmdsub(
     argv: Vec<SsaValue>,
     suppressed: bool,
+    capture_source: Option<NodeSource>,
     ssa: &mut SsaProgram,
     state: &mut VersionState,
     block: &mut BlockId,
 ) -> SsaValue {
     if defaulted_lookup(&argv) {
         return unsuppressed(state, |state| {
-            lift_input_lookup(argv, suppressed, ssa, state, block)
+            lift_input_lookup(argv, suppressed, capture_source, ssa, state, block)
         });
     }
     let mut argv = lift_int_func_args(argv, ssa, state, block);
@@ -690,21 +704,33 @@ fn lift_cmdsub(
         let target = state.define(&temp);
         ssa.block_mut(*block).insts.push(SsaInst::Assign {
             target: target.clone(),
-            value: SsaValue::CmdSubst { argv, suppressed },
+            value: SsaValue::CmdSubst {
+                argv,
+                suppressed,
+                capture_source,
+            },
         });
         return SsaValue::Var(target);
     }
     let Some(name) = external_capture_head(&argv).map(str::to_string) else {
-        return SsaValue::CmdSubst { argv, suppressed };
+        return SsaValue::CmdSubst {
+            argv,
+            suppressed,
+            capture_source,
+        };
     };
     let temp = state.reserve_temp_name(
         format!("__extcap_{}", ssa.blocks.len()),
         crate::ir::VarType::String,
     );
     let target = state.define(&temp);
+    let source = ssa.capture_source(capture_source);
     ssa.block_mut(*block).insts.push(SsaInst::Pipeline {
         stages: vec![(name, argv.into_iter().skip(1).collect(), vec![])],
-        capture: PipelineCapture::Value(target.clone()),
+        capture: PipelineCapture::Value {
+            target: target.clone(),
+            source,
+        },
         checked: !suppressed && state.suppressed == 0,
         suppressed: vec![],
         negated: vec![],
@@ -721,6 +747,7 @@ fn defaulted_lookup(argv: &[SsaValue]) -> bool {
 fn lift_input_lookup(
     argv: Vec<SsaValue>,
     suppressed: bool,
+    capture_source: Option<NodeSource>,
     ssa: &mut SsaProgram,
     state: &mut VersionState,
     block: &mut BlockId,
@@ -735,7 +762,16 @@ fn lift_input_lookup(
             retain_scalar(arg, ssa, state, *block)
         })
         .collect();
-    retain_scalar(SsaValue::CmdSubst { argv, suppressed }, ssa, state, *block)
+    retain_scalar(
+        SsaValue::CmdSubst {
+            argv,
+            suppressed,
+            capture_source,
+        },
+        ssa,
+        state,
+        *block,
+    )
 }
 
 /// The command an external `$( … )` capture runs: its head, once DD#23 has
@@ -836,13 +872,21 @@ fn lift_str_func_call(
     name: String,
     args: Vec<SsaValue>,
     colls: Vec<String>,
+    capture_source: Option<NodeSource>,
     ssa: &mut SsaProgram,
     state: &mut VersionState,
     block: &mut BlockId,
 ) -> SsaValue {
     let temp = state.reserve_temp_name(format!("__strcap_{name}"), VarType::String);
-    *block =
-        super::stmt_handlers::capture_func_into(&temp, &name, &args, &colls, state, ssa, *block);
+    *block = super::stmt_handlers::capture_func_into(
+        &temp,
+        &name,
+        (&args, &colls),
+        capture_source,
+        state,
+        ssa,
+        *block,
+    );
     SsaValue::Var(state.lookup(&temp))
 }
 
@@ -1263,6 +1307,7 @@ mod invariant_tests {
                 name: "missing".to_string(),
                 args: vec![],
                 colls: vec![],
+                capture_source: None,
             },
             &mut ssa,
             &mut state,

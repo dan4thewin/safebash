@@ -294,6 +294,7 @@ pub(super) fn lower_value(
         SsaValue::CmdSubst {
             argv: argv_values,
             suppressed,
+            ..
         } => handle_cmdsub(
             argv_values,
             *suppressed,
@@ -1847,6 +1848,7 @@ mod invariant_tests {
                 name: "f".into(),
                 args: vec![],
                 colls: vec![],
+                capture_source: None,
             },
             VarType::String,
         );
@@ -1907,6 +1909,7 @@ mod invariant_tests {
                 SsaValue::CmdSubst {
                     argv,
                     suppressed: false,
+                    capture_source: None,
                 },
                 VarType::String,
             );
@@ -1968,6 +1971,7 @@ mod invariant_tests {
                 SsaValue::CmdSubst {
                     argv,
                     suppressed: false,
+                    capture_source: None,
                 },
                 VarType::Int,
             );

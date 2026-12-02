@@ -212,6 +212,7 @@ pub(super) fn lower_for_argv_slice(
         value: SsaValue::CmdSubst {
             argv: vec![SsaValue::Literal("argc".to_string())],
             suppressed: false,
+            capture_source: None,
         },
     });
 

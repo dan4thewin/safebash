@@ -103,6 +103,17 @@ locals keep their existing lifetimes. This retains the existing producer's
 answer rather than introducing another lifetime analysis. Complete
 operation-specific types and public fact packaging remain open.
 
+Actual stdout-storage captures also retain source-body links and the
+enclosing lowering origin. `CaptureStart` keeps those links beside its
+selected buffer/kernel route; direct external captures retain them on the
+pipeline's value destination. Repeated calls and unused function templates
+can lower one source body differently, so these are occurrence facts, not
+one transport inferred from a source ID or lexical capture scope.
+Integer returns, intrinsic values and optimized echo substitutions do not
+gain fictitious storage-capture sites. This retains lowering's existing
+choice without changing transport, taint or completion; complete result/
+consumption and frontend output-provenance facts remain separate work.
+
 The shared `BindingFacts` record retains actual const declaration targets,
 scratch construction facts and contextual ERR imports. Lowering consumes
 the const/scratch identities instead of rescanning declarations. ERR checking

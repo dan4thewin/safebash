@@ -104,7 +104,7 @@ fn recoverable(inst: &SsaInst, in_condition: bool) -> Option<Failure> {
 fn unchecked_value_failure(value: &SsaValue) -> Option<Failure> {
     matches!(
         value,
-        SsaValue::CmdSubst { argv, suppressed: false }
+        SsaValue::CmdSubst { argv, suppressed: false, .. }
             if matches!(argv.first(), Some(SsaValue::Literal(name)) if name == "mkdtemp")
     )
     .then_some(Failure::Status)

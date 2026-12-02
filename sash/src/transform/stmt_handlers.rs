@@ -1662,11 +1662,16 @@ fn handle_plain_assign(
     if let Some(b) = maybe_capture_condition(a, &val, state, ssa, block) {
         return b;
     }
-    if let SsaValue::FuncCall { name: fname, .. } = &val {
+    if let SsaValue::FuncCall {
+        name: fname,
+        capture_source,
+        ..
+    } = &val
+    {
         // A string function's result is its stdout; inline-capture it.
         // (An `-> int` function is an IntFuncCall here, not a FuncCall — it
         // falls through to lift_int_func_calls, capturing the return value.)
-        return capture_inline(a, fname, state, ssa, block);
+        return capture_inline(a, fname, *capture_source, state, ssa, block);
     }
     // DD#58 / Option C: lift IntFuncCall (from `$(f)` / `$((f))`) into a temp.
     let val = lift_int_func_calls(val, ssa, state, &mut block);
@@ -1731,9 +1736,14 @@ fn try_capture_condition(
     block: BlockId,
 ) -> Option<BlockId> {
     let value = match val {
-        SsaValue::CmdSubst { argv, .. } => SsaValue::CmdSubst {
+        SsaValue::CmdSubst {
+            argv,
+            capture_source,
+            ..
+        } => SsaValue::CmdSubst {
             argv: argv.clone(),
             suppressed: true,
+            capture_source: *capture_source,
         },
         SsaValue::RegexReplace {
             capture_status: true,
@@ -1841,6 +1851,7 @@ fn peel_capture_wrappers(kind: &StmtKind) -> &StmtKind {
 fn capture_inline(
     a: &Assignment,
     fname: &str,
+    capture_source: Option<NodeSource>,
     state: &mut VersionState,
     ssa: &mut SsaProgram,
     block: BlockId,
@@ -1852,7 +1863,15 @@ fn capture_inline(
     // argument and `s=$(f =q)` left the slot unbound.
     let (scalar_args, coll_args) = super::functions::split_call_args(&func_args);
     let arg_values: Vec<SsaValue> = scalar_args.iter().map(|e| arg_to_value(e, state)).collect();
-    capture_func_into(&a.name, fname, &arg_values, &coll_args, state, ssa, block)
+    capture_func_into(
+        &a.name,
+        fname,
+        (&arg_values, &coll_args),
+        capture_source,
+        state,
+        ssa,
+        block,
+    )
 }
 
 /// Inline the body of function `fname` (with `func_args` bound to its
@@ -1865,8 +1884,8 @@ fn capture_inline(
 pub(super) fn capture_func_into(
     target_name: &str,
     fname: &str,
-    arg_values: &[SsaValue],
-    coll_args: &[String],
+    (arg_values, coll_args): (&[SsaValue], &[String]),
+    capture_source: Option<NodeSource>,
     state: &mut VersionState,
     ssa: &mut SsaProgram,
     block: BlockId,
@@ -1896,9 +1915,12 @@ pub(super) fn capture_func_into(
         &state.function_bodies,
         &state.function_int_typed,
     );
-    ssa.block_mut(block)
-        .insts
-        .push(SsaInst::CaptureStart { site, buffered });
+    let source = ssa.capture_source(capture_source);
+    ssa.block_mut(block).insts.push(SsaInst::CaptureStart {
+        site,
+        buffered,
+        source,
+    });
     // DD#81: capture uses the same args-array model as inline_function_call
     // (save_caller_args + setup_callee_args), not the old $1..$9 positional
     // model — so the callee body's `${args[i]}` / `$N` resolve to the passed
@@ -1968,9 +1990,12 @@ pub(super) fn capture_body_into(
         &state.function_bodies,
         &state.function_int_typed,
     );
-    ssa.block_mut(block)
-        .insts
-        .push(SsaInst::CaptureStart { site, buffered });
+    let source = ssa.capture_source(Some(body.source));
+    ssa.block_mut(block).insts.push(SsaInst::CaptureStart {
+        site,
+        buffered,
+        source,
+    });
 
     let call_block = ssa.new_block("cap_body");
     ssa.block_mut(block).terminator = Terminator::Goto(call_block);
@@ -2023,7 +2048,7 @@ pub(super) fn capture_body_into(
 /// `StmtKind::Redirected`, which the canonical test deliberately *declines*
 /// so a redirected capture falls to `CmdSubstBody` and keeps its redirect.
 fn extract_func_args(value: &Expr) -> Vec<Expr> {
-    let Some((_, _, c)) = super::expr_handlers::single_command_subst(value) else {
+    let Some((_, _, _, c)) = super::expr_handlers::single_command_subst(value) else {
         unreachable!(
             "capture_inline runs only when expr_to_value produced a FuncCall, \
              and single_command_subst is the only route to one"

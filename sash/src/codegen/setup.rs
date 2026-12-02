@@ -1487,7 +1487,7 @@ fn declare_inst_bases(
         SsaInst::ReadLine { target, .. }
         | SsaInst::CaptureEnd { target, .. }
         | SsaInst::Pipeline {
-            capture: PipelineCapture::Value(target),
+            capture: PipelineCapture::Value { target, .. },
             ..
         } => {
             base_vars
@@ -1576,7 +1576,7 @@ fn map_inst_versioned(
         | SsaInst::ReadLine { target, .. }
         | SsaInst::CaptureEnd { target, .. }
         | SsaInst::Pipeline {
-            capture: PipelineCapture::Value(target),
+            capture: PipelineCapture::Value { target, .. },
             ..
         }
         // The bulk fills define a real SSA version so the taint backstop can

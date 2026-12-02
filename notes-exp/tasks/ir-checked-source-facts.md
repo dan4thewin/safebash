@@ -158,6 +158,10 @@ binding maps do not yet supply every desired occurrence/signature fact.
 - [ ] Retain the shared capture-path classification and its provenance.
   A compiler-managed buffer copy and a kernel-backed read have different
   taint meaning; the consumer cannot substitute one silently.
+- [x] Link actual stdout-storage capture sites to source bodies and lowering
+  origins, beside the selected buffer/kernel/direct-pipe transport. Preserve
+  distinct repeated/template lowerings instead of assigning one route per
+  source ID.
 - [ ] Export the canonical `program_referenced_fds` result, including handlers
   and nested operands. Source numbers reserve runtime allocation space;
   private fd numbers remain runtime choices.
@@ -368,6 +372,25 @@ poll/deferral placement. The [regex owner](cpp-regex-target-alignment.md)
 owns target-consistent proof/admission. Their unavailable capabilities must
 be explicit in the initial contract; missing facts cannot look like empty
 plans or universal validity.
+
+**Actual stdout-capture sites retained, 2026-12-02:**
+[journal 047](../journal/047-retained-capture-sites.md) records `CaptureSource`
+on actual `CaptureStart` instructions and direct-pipe value destinations.
+Named/external carriers preserve source-body metadata through lifting,
+suppression and capture-condition reconstruction. The current lowering
+origin distinguishes repeated calls and unused function templates; source
+identity alone cannot select one transport. Runtime capture slots, transport
+selection, completion and checks are unchanged.
+
+Two cross-pass API assertions join source/bound bodies to nine storage
+sites and separately distinguish three lowerings of one source capture.
+Six independently compiled metadata-loss/conflation controls fail exactly
+as predicted and are restored. The identical API/CLI fixtures preserve
+native/C behavior and Janet/C/manifest bytes against the frozen compiler.
+The 13722-check gate preserves every identity/status. Complete result and
+consumption facts, frontend output-owner witnesses, file/direct-value
+provenance and serialization remain open; the broad capture checkbox is
+not closed by storage-site retention.
 
 ## Proof
 

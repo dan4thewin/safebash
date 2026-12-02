@@ -42,7 +42,7 @@ pub(super) fn handle_pipeline(
     let num_pipes = crate::ssa::pipeline_num_pipes(n, capture_read_fd);
     let pid_slot = match capture {
         PipelineCapture::ReadFd(site) => ctx.readers[site].pids,
-        PipelineCapture::None | PipelineCapture::Value(_) => builder.create_sized_stack_slot(
+        PipelineCapture::None | PipelineCapture::Value { .. } => builder.create_sized_stack_slot(
             StackSlotData::new(StackSlotKind::ExplicitSlot, (n * 8) as u32, 3),
         ),
     };
@@ -104,7 +104,7 @@ fn init_pipeline_capture(
                 .ins()
                 .stack_store(absent, ctx.readers[site].scope, 8);
         }
-        PipelineCapture::Value(target) => {
+        PipelineCapture::Value { target, .. } => {
             let (ptr, len) = super::values::lower_literal_value("", builder, module, ctx.literals);
             let slot = super::types::var_slot(ctx.vars, &target.display());
             slot.str_ptr().store(builder, ptr);
@@ -121,7 +121,7 @@ fn drain_pipeline_capture(
     module: &mut ObjectModule,
     ctx: &mut InstCtx,
 ) {
-    if let PipelineCapture::Value(target) = capture {
+    if let PipelineCapture::Value { target, .. } = capture {
         let pipe = *pipes.last().expect("a value capture has a final pipe");
         let fd = builder.ins().stack_load(I64, pipe, 0);
         let drain = module.declare_func_in_func(ctx.externs.capture_drain, builder.func);

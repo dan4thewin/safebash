@@ -1000,6 +1000,7 @@ fn emit_capture_inst(e: &mut Emit, inst: &SsaInst) -> bool {
         SsaInst::CaptureStart {
             site,
             buffered: true,
+            ..
         } => {
             // Pure site: a userspace buffer, no fd and no slot. See
             // `transform::capture_purity`.
@@ -1580,7 +1581,9 @@ fn lower_value_as_str(e: &mut Emit, value: &SsaValue, types: &VarTypes) -> CStr 
             operator,
             operand,
         } => emit_param_expansion(e, var, operator, operand, types),
-        SsaValue::CmdSubst { argv, suppressed } => emit_cmdsub(e, argv, *suppressed, types),
+        SsaValue::CmdSubst {
+            argv, suppressed, ..
+        } => emit_cmdsub(e, argv, *suppressed, types),
         // Concat in value position (assignment RHS, subscript-assign value):
         // left-fold the parts through sash_concat, mirroring native
         // lower_concat_value (codegen/values.rs:314).
@@ -3699,6 +3702,7 @@ mod capture_invariant_tests {
                 value: SsaValue::CmdSubst {
                     argv,
                     suppressed: false,
+                    capture_source: None,
                 },
             });
             let payload = std::panic::catch_unwind(|| emit_c(&ssa))
@@ -4174,7 +4178,7 @@ fn emit_pipeline(
 fn declare_pipeline_pids(e: &mut Emit, capture: &PipelineCapture, n: usize) -> String {
     match capture {
         PipelineCapture::ReadFd(site) => format!("__reader_{site}"),
-        PipelineCapture::None | PipelineCapture::Value(_) => {
+        PipelineCapture::None | PipelineCapture::Value { .. } => {
             let p = e.fresh();
             writeln!(e.out, "    i64 {p}_pids[{n}];").unwrap();
             p
@@ -4188,7 +4192,7 @@ fn init_pipeline_capture_c(e: &mut Emit, capture: &PipelineCapture) {
         PipelineCapture::ReadFd(site) => {
             writeln!(e.out, "    __reader_{site}[1] = -1;").unwrap();
         }
-        PipelineCapture::Value(target) => store_capture_c(e, target, "\"\"", "0"),
+        PipelineCapture::Value { target, .. } => store_capture_c(e, target, "\"\"", "0"),
     }
 }
 
@@ -4211,7 +4215,7 @@ fn prepare_capture_argv_c(
 }
 
 fn drain_pipeline_capture_c(e: &mut Emit, capture: &PipelineCapture, p: &str, num_pipes: usize) {
-    if let PipelineCapture::Value(target) = capture {
+    if let PipelineCapture::Value { target, .. } = capture {
         let i = num_pipes - 1;
         let t = e.fresh();
         writeln!(

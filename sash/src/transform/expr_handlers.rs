@@ -11,7 +11,7 @@ pub(super) fn handle_command_substitution(expr: &Expr, state: &VersionState) -> 
 }
 
 fn check_intrinsic_capture(expr: &Expr, state: &VersionState) {
-    let Some((stmt, name, c)) = single_command_subst(expr) else {
+    let Some((_, stmt, name, c)) = single_command_subst(expr) else {
         return;
     };
     let discarded = matches!(stmt.kind, StmtKind::Suppressed(_));
@@ -95,7 +95,7 @@ fn call_spelling(name: &str, c: &Command) -> String {
 /// Build a capture whose result use is already accounted for. Operand captures
 /// still go through `expr_to_value` and retain their own result obligations.
 pub(super) fn capture_value(expr: &Expr, state: &VersionState) -> SsaValue {
-    let Some((stmt, name, c)) = single_command_subst(expr) else {
+    let Some((body, stmt, name, c)) = single_command_subst(expr) else {
         // Multi-statement / pipeline body (`$(x=1; echo $x)`, `$(a | b)`):
         // carry the body as a `CmdSubstBody` to be lifted into a capture temp
         // by `lift_int_func_calls` (like `IntFuncCall`). Was a silent `$(...)`
@@ -108,13 +108,14 @@ pub(super) fn capture_value(expr: &Expr, state: &VersionState) -> SsaValue {
     {
         return cmdsub_body_value(expr);
     }
-    if let Some(v) = resolve_single_cmdsubst(name, c, state, expr) {
+    if let Some(v) = resolve_single_cmdsubst(name, c, state, expr, Some(body.source)) {
         return v;
     }
     let argv = build_argv(c, state);
     SsaValue::CmdSubst {
         argv,
         suppressed: false,
+        capture_source: Some(body.source),
     }
 }
 
@@ -267,10 +268,11 @@ fn resolve_single_cmdsubst(
     c: &Command,
     state: &VersionState,
     expr: &Expr,
+    capture_source: Option<NodeSource>,
 ) -> Option<SsaValue> {
     require_intrinsic_arity(&name, c.args.len());
     if state.function_bodies.contains_key(name.as_str()) {
-        return Some(func_call_capture(name, c, state));
+        return Some(func_call_capture(name, c, state, capture_source));
     }
     if let Some(v) = try_capture_intrinsic(&name, c, state, expr) {
         return Some(v);
@@ -339,7 +341,12 @@ fn require_intrinsic_arity(name: &str, count: usize) {
 /// *returns* its value, captured as an `IntFuncCall` (identical to `$((f))`,
 /// lifted into a temp downstream); any other function's result is its stdout
 /// (`FuncCall`).
-fn func_call_capture(name: String, c: &Command, state: &VersionState) -> SsaValue {
+fn func_call_capture(
+    name: String,
+    c: &Command,
+    state: &VersionState,
+    capture_source: Option<NodeSource>,
+) -> SsaValue {
     // DD#100: split the `=name` collection arguments out before lowering, as
     // `inline_function_call` does — they bind slots rather than contributing to
     // `args`. They ride on the value because the capture is materialized later.
@@ -348,20 +355,25 @@ fn func_call_capture(name: String, c: &Command, state: &VersionState) -> SsaValu
     if state.function_int_typed.contains(name.as_str()) {
         SsaValue::IntFuncCall { name, args, colls }
     } else {
-        SsaValue::FuncCall { name, args, colls }
+        SsaValue::FuncCall {
+            name,
+            args,
+            colls,
+            capture_source,
+        }
     }
 }
 
 /// Extract a single value command, retaining its outer suppression wrapper.
 /// Redirected commands instead require ordinary body capture.
-pub(super) fn single_command_subst(expr: &Expr) -> Option<(&Statement, String, &Command)> {
+pub(super) fn single_command_subst(expr: &Expr) -> Option<(&Body, &Statement, String, &Command)> {
     let ExprKind::CommandSubstitution(stmts) = &expr.kind else {
         return None;
     };
     let c = single_value_command(stmts)?;
     let stmt = &stmts[0];
     let name = literal_command_head(c).to_string();
-    Some((stmt, name, c))
+    Some((stmts, stmt, name, c))
 }
 
 /// A dynamic head must not escape as runtime exec argv; declining this value
@@ -409,6 +421,7 @@ fn wait_value(args: Vec<SsaValue>) -> SsaValue {
     SsaValue::CmdSubst {
         argv,
         suppressed: false,
+        capture_source: None,
     }
 }
 
@@ -1032,6 +1045,7 @@ fn resolve_nullary_sexpr(name: &str, args: &[ArithExpr], state: &VersionState) -
         | "waitstatus" => Some(SsaValue::CmdSubst {
             argv: vec![SsaValue::Literal(name.to_string())],
             suppressed: false,
+            capture_source: None,
         }),
         _ if crate::resolve::arith_denotation(name).is_some() => unreachable!(
             "nullary sexpr `({name})` names a compiler intrinsic with no arith \
@@ -1323,7 +1337,7 @@ mod tests {
                     c.name.span,
                 );
                 let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    resolve_single_cmdsubst(name.to_string(), &c, &state(), &host)
+                    resolve_single_cmdsubst(name.to_string(), &c, &state(), &host, None)
                 }));
                 let msg = ice_text(&caught.expect_err("malformed intrinsic count must ICE"));
                 assert!(

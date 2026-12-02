@@ -199,6 +199,7 @@ impl SsaInst {
             SsaInst::CaptureStart {
                 site,
                 buffered: true,
+                ..
             } => {
                 // Pure site: collect into a userspace buffer. No fd is
                 // created and no slot is used, so stdout is never redirected
