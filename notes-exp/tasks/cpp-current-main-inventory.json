@@ -41,9 +41,9 @@
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
     "binding": {
-      "available": "SourceNames retains canonical/source spellings and deterministic function, capture, and predicate ownership linked to preserved AST node identities; global_names includes implicit main-loop and reader targets. PATH resolution also retains the original command spelling without replacing its source node.",
-      "missing": "Context-owned args/slots, actual private entry initialization, scratch lifetimes and mutability, complete occurrence facts, and serialized owner links.",
-      "evidence": ["sash/src/bindings.rs#resolve", "sash/src/bindings.rs#global_names", "sash/src/bindings.rs#local", "sash/src/bindings.rs#child_owner", "sash/src/bindings.rs#predicate_scope", "sash/src/transform/functions.rs#initialize_body_locals"],
+      "available": "SourceNames retains canonical/source spellings, deterministic owners linked to AST nodes, and every identified source occurrence's lexical context. Named functions own args/A-E input contexts; captures and predicates inherit those inputs independently of private lexical ownership. global_names includes implicit main-loop and reader targets. PATH resolution retains original command spelling and head identity.",
+      "missing": "Explicit ordinary/contextual binding references and operand roles, actual private entry initialization, scratch lifetimes and mutability, complete occurrence types, and serialized links.",
+      "evidence": ["sash/src/bindings.rs#resolve", "sash/src/bindings.rs#global_names", "sash/src/bindings.rs#local", "sash/src/bindings.rs#child_owner", "sash/src/bindings.rs#predicate_scope", "sash/src/bindings.rs#add_scope", "sash/src/bindings.rs#own_node", "sash/src/transform/functions.rs#initialize_body_locals"],
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
     "type": {
@@ -101,9 +101,9 @@
       "owner": "notes-exp/tasks/emit-ir-json-for-c-transpiler.md"
     },
     "publication": {
-      "available": "Ordinary collection fillers accumulate complete batches; scratch is fresh and immutable. C++ append_batch preflights and transfers owned nodes without allocation; construct_fresh expires prior contents before building. Handler-visible globals preserve completed writes, not interrupted publication.",
-      "missing": "Retain construction/append/replacement and handler storage facts; generate the correct publication and private-entry behavior without moving fallible scratch initialization before expiry. Source immutability and alias legality remain producer checks.",
-      "evidence": ["sash/src/scratch.rs", "sash/src/transform/functions.rs#initialize_body_locals", "sash-cpp/include/sash/runtime.hpp"],
+      "available": "Ordinary collection fillers accumulate complete batches; scratch is fresh and immutable. Scratch construction facts retain the exact declarator or statement ID separately from the diagnostic span. C++ append_batch preflights and transfers owned nodes without allocation; construct_fresh expires prior contents before building. Handler-visible globals preserve completed writes, not interrupted publication.",
+      "missing": "Retain append/replacement, private-entry/lifetime and handler storage facts; generate the correct publication behavior without moving fallible scratch initialization before expiry. Source immutability and alias legality remain producer checks.",
+      "evidence": ["sash/src/scratch.rs#constructions", "sash/src/scratch.rs#record_constructions", "sash/src/transform/functions.rs#initialize_body_locals", "sash-cpp/include/sash/runtime.hpp"],
       "owner": "notes-exp/tasks/cpp-current-main-runtime-alignment.md"
     },
     "regex": {
@@ -138,11 +138,11 @@
     },
     {
       "id": "capture-bodies",
-      "rule": "Visit anonymous bodies nested in any operand without leaking caller positional/status/control context; inherited bindings retain identities.",
+      "rule": "Visit anonymous bodies nested in any operand. Preserve enclosing named-function args/slots and ordinary binding identities independently of the body's private lexical ownership; status/control boundaries retain their existing contract.",
       "facts": ["binding", "capture", "signature", "control", "validation"],
       "evidence": ["sash/src/ir.rs#cmdsub_bodies", "sash/src/ir.rs#walk_expr_tree"],
       "owner": "notes-exp/tasks/ir-checked-source-facts.md",
-      "acceptance": "Two sibling captures with identically spelled private locals get distinct IDs, and a nested unsupported operation is refused."
+      "acceptance": "Sibling captures have distinct private local IDs while nested captures retain the enclosing function's input context; a nested unsupported operation is refused."
     },
     {
       "id": "word-parts",

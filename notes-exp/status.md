@@ -1,6 +1,6 @@
 ## Focus: current-main alignment and a real generated C++ slice
 
-**2026-12-01: direct AST identities and honest origins are retained.**
+**2026-12-01: source contexts and exact scratch construction links are retained.**
 DG accepted [DD#16](decisions/DD16-current-main-and-structured-json-ir.md)
 and publication of the revised producer draft and dependency-ordered
 [roadmap](tasks/cpp-current-main-roadmap.md), then authorized the linked-worktree
@@ -25,6 +25,10 @@ Parser-assigned IDs now connect those owners to source/bound nodes, including
 bodies, declaration targets, arithmetic and tests. Exact, enclosing and
 generated origins stay distinct from diagnostics; PATH resolution retains
 both original spelling and command-head metadata.
+Every identified occurrence now retains its lexical context. Captures and
+predicate scopes inherit enclosing named-function inputs independently of
+private ownership, and scratch sites link to their exact declarator or
+constructing statement without changing diagnostic spans.
 The broader checked-fact/correspondence package remains open.
 
 This checkout now builds its own current-main compiler and companion runtime;
@@ -122,8 +126,16 @@ owner links, lost spellings and replaced command-head metadata. Two legal
 fixtures retain expected native/C results and identical Janet/C output.
 The ordinary gate passes all 13678 identities with unchanged statuses
 (13665 passing and thirteen existing skips).
-Context-owned args/slots, complete occurrence and lifetime facts, and a
-serialized interface remain open.
+That milestone left input contexts, complete occurrence/lifetime facts,
+and serialization open.
+[Journal 035](journal/035-contexts-and-construction-sites.md) records
+source-occurrence contexts, inherited named-function inputs through nested
+captures/predicates, and exact scratch construction links. Two new API
+tests reject five independent compiled loss mutations. Both legal fixtures
+preserve native/C behavior and identical Janet/C output. The ordinary
+13678-check gate preserves every identity and status. Explicit binding
+references, actual private-entry/lifetime facts, mutability, occurrence
+types, and serialization remain open.
 No fresh Apple measurement is claimed.
 
 The source-pair target now selects its runtime with `--runtime-lib`.
@@ -135,9 +147,9 @@ inside EXIT terminating directly rather than invoking ERR. The other
 pair migrations retain their named owners. This is not a fresh full pair
 pass or generated-code acceptance. Main adoption remains separate.
 
-The remaining shared checked facts are next: context-owned args/slots,
-occurrence types, scratch/lifetime links, call-slot mappings, operation roles
-and validation/capture provenance.
+The remaining shared checked facts are next: explicit ordinary/contextual
+binding references, occurrence types, actual private-entry/lifetime facts,
+mutability, call-slot mappings, operation roles and validation/capture provenance.
 Remaining runtime alignment, the JSON producer and the independent consumer
 remain open; these prerequisites do not constitute generated-code acceptance.
 

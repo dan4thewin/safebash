@@ -78,6 +78,21 @@ fixtures preserve native/C behavior and byte-identical Janet/C output against
 the frozen compiler. Context-owned arguments/slots, complete occurrence facts,
 scratch/mutability/lifetime metadata, and serialization remain open.
 
+**Occurrence contexts and scratch sites retained, 2026-12-01:**
+[journal 035](../journal/035-contexts-and-construction-sites.md) records
+every identified source node's lexical context, separately from the owner
+of a binding it references. Each named function owns its input context;
+nested captures and predicate scopes inherit that function's `args` and
+A-E context without sharing private names. Scratch facts retain the exact
+declarator or constructing statement ID and preserve the old diagnostic
+span. The resolver reuses canonical structural traversal rather than adding
+a private body walk. Two new cross-pass API tests and the extended source
+census reject five independently compiled loss mutations. Both legal
+fixtures preserve native/C behavior and byte-identical Janet/C artifacts;
+the 13678-check preservation gate passes. Explicit binding references,
+mutability, actual private-entry/lifetime facts, occurrence types and
+serialization remain open; the broad names/identity checkbox is not complete.
+
 ## Shared results, not a new inference layer
 
 The inspected main already returns `CheckedTypes`. Reuse it and extend the

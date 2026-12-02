@@ -326,7 +326,7 @@ impl Statement {
             .collect()
     }
 
-    fn structural_children_mut(&mut self) -> Vec<StructuralChildMut<'_>> {
+    pub(crate) fn structural_children_mut(&mut self) -> Vec<StructuralChildMut<'_>> {
         use StructuralChildMut::{Body, Inline};
         match &mut self.kind {
             StmtKind::If(i) => Self::if_child_bodies_mut(i).into_iter().map(Body).collect(),
@@ -529,7 +529,7 @@ fn push_cmdsub_bodies_mut<'a>(e: &'a mut Expr, bodies: &mut Vec<&'a mut [Stateme
     });
 }
 
-enum StructuralChildMut<'a> {
+pub(crate) enum StructuralChildMut<'a> {
     Body(&'a mut Body),
     Inline(&'a mut [Statement]),
 }
@@ -1310,10 +1310,7 @@ impl Program {
         &mut self,
         visit: &mut impl FnMut(SourceNodeKind, &mut NodeSource),
     ) {
-        for body in std::iter::once(&mut self.statements)
-            .chain(&mut self.exit_block)
-            .chain(&mut self.err_block)
-        {
+        for body in self.bodies_mut() {
             walk_body_sources(body, visit);
         }
     }
@@ -1324,10 +1321,10 @@ impl Program {
             .chain(self.err_block.iter().map(|body| body.as_slice()))
     }
 
-    pub(crate) fn bodies_mut(&mut self) -> impl Iterator<Item = &mut [Statement]> {
-        std::iter::once(self.statements.as_mut_slice())
-            .chain(self.exit_block.iter_mut().map(|body| body.as_mut_slice()))
-            .chain(self.err_block.iter_mut().map(|body| body.as_mut_slice()))
+    pub(crate) fn bodies_mut(&mut self) -> impl Iterator<Item = &mut Body> {
+        std::iter::once(&mut self.statements)
+            .chain(&mut self.exit_block)
+            .chain(&mut self.err_block)
     }
 
     pub(crate) fn handlers(&self) -> impl Iterator<Item = (HandlerKind, &[Statement])> {

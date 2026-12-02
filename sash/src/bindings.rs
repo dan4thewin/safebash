@@ -30,12 +30,15 @@ struct Binding {
 struct ScopeOwner {
     kind: ScopeKind,
     node: Option<NodeId>,
+    /// Named calls replace `args` and A-E; captures and predicates inherit them.
+    inputs: Option<ScopeId>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SourceNames {
     bindings: HashMap<String, Binding>,
     scopes: Vec<ScopeOwner>,
+    node_scopes: HashMap<NodeId, ScopeId>,
 }
 
 impl Default for SourceNames {
@@ -45,7 +48,9 @@ impl Default for SourceNames {
             scopes: vec![ScopeOwner {
                 kind: ScopeKind::Global,
                 node: None,
+                inputs: None,
             }],
+            node_scopes: HashMap::new(),
         }
     }
 }
@@ -57,7 +62,14 @@ impl SourceNames {
 
     fn add_scope(&mut self, kind: ScopeKind, node: Option<NodeId>) -> ScopeId {
         let id = ScopeId(self.scopes.len());
-        self.scopes.push(ScopeOwner { kind, node });
+        let inputs = match kind {
+            ScopeKind::Global => None,
+            ScopeKind::Function(_) => Some(id),
+            ScopeKind::Capture { parent, .. } | ScopeKind::Predicate { parent } => {
+                self.scopes[parent.0].inputs
+            }
+        };
+        self.scopes.push(ScopeOwner { kind, node, inputs });
         id
     }
 
@@ -114,7 +126,7 @@ pub(crate) fn resolve(program: &Program, source: &str) -> (Program, SourceNames)
     }
     let mut program = program.clone();
     for body in program.bodies_mut() {
-        resolver.statements(body, &globals, ScopeId::GLOBAL);
+        resolver.body(body, &globals, ScopeId::GLOBAL);
     }
     (program, resolver.names)
 }
@@ -171,7 +183,7 @@ impl Resolver {
         }
     }
 
-    fn scope(&mut self, body: &mut [Statement], parent: &Scope, owner: ScopeId) {
+    fn scope(&mut self, body: &mut Body, parent: &Scope, owner: ScopeId) {
         let mut introduced = HashSet::new();
         crate::validate::collect_scope_names(body, &mut introduced);
         let mut introduced: Vec<_> = introduced.into_iter().collect();
@@ -182,7 +194,21 @@ impl Resolver {
                 scope.insert(name.clone(), self.local(owner, &name));
             }
         }
-        self.statements(body, &scope, owner);
+        self.body(body, &scope, owner);
+    }
+
+    fn own_node(&mut self, source: NodeSource, owner: ScopeId) {
+        if let Some(node) = source.id {
+            assert!(
+                self.names.node_scopes.insert(node, owner).is_none(),
+                "each source occurrence has one lexical context"
+            );
+        }
+    }
+
+    fn body(&mut self, body: &mut Body, scope: &Scope, owner: ScopeId) {
+        self.own_node(body.source, owner);
+        self.statements(body, scope, owner);
     }
 
     fn statements(&mut self, body: &mut [Statement], scope: &Scope, owner: ScopeId) {
@@ -193,6 +219,7 @@ impl Resolver {
 
     /// Total over `StmtKind`; do not add a wildcard.
     fn statement(&mut self, stmt: &mut Statement, scope: &Scope, owner: ScopeId) {
+        self.own_node(stmt.source, owner);
         match &mut stmt.kind {
             StmtKind::Function(f) => {
                 self.function(f, stmt.source.id);
@@ -225,8 +252,15 @@ impl Resolver {
             | StmtKind::Negated(_)
             | StmtKind::ReturnProducer(_) => {}
         }
-        for body in stmt.structural_bodies_mut() {
-            self.statements(body, scope, owner);
+        self.structural_children(stmt, scope, owner);
+    }
+
+    fn structural_children(&mut self, stmt: &mut Statement, scope: &Scope, owner: ScopeId) {
+        for child in stmt.structural_children_mut() {
+            match child {
+                StructuralChildMut::Body(body) => self.body(body, scope, owner),
+                StructuralChildMut::Inline(stmts) => self.statements(stmts, scope, owner),
+            }
         }
     }
 
@@ -240,6 +274,7 @@ impl Resolver {
 
     fn declaration(&mut self, d: &mut Declaration, scope: &Scope, owner: ScopeId) {
         for a in &mut d.assignments {
+            self.own_node(a.source, owner);
             self.binder(&mut a.name, scope, owner);
             self.optional_expr(a.value.as_mut(), scope, owner);
         }
@@ -258,7 +293,7 @@ impl Resolver {
     }
 
     fn command(&mut self, c: &mut Command, scope: &Scope, owner: ScopeId, node: Option<NodeId>) {
-        let predicate_scope = self.predicate_scope(c, scope, owner, node);
+        let (predicate_scope, predicate_owner) = self.predicate_scope(c, scope, owner, node);
         let scope = &predicate_scope;
         let mut targets = HashSet::new();
         crate::validate::command_bound_names(c, &mut targets);
@@ -268,7 +303,7 @@ impl Resolver {
         }
         rename_command_operands(c, &target_scope, &self.functions);
         self.expr(&mut c.name, scope, owner);
-        self.exprs(&mut c.args, scope, owner);
+        self.exprs(&mut c.args, scope, predicate_owner);
     }
 
     fn predicate_scope(
@@ -277,12 +312,12 @@ impl Resolver {
         scope: &Scope,
         owner: ScopeId,
         node: Option<NodeId>,
-    ) -> Scope {
+    ) -> (Scope, ScopeId) {
         let mut scope = scope.clone();
         let Some((form, _)) = classify_attest(&c.args)
             .filter(|_| crate::type_check::expr_to_name(&c.name) == "attest")
         else {
-            return scope;
+            return (scope, owner);
         };
         let binders: Vec<_> = attest_binders(form)
             .into_iter()
@@ -297,7 +332,7 @@ impl Resolver {
         for binder in binders {
             scope.insert(binder.clone(), self.local(owner, &binder));
         }
-        scope
+        (scope, owner)
     }
 
     fn optional_expr(&mut self, expr: Option<&mut Expr>, scope: &Scope, owner: ScopeId) {
@@ -314,6 +349,7 @@ impl Resolver {
 
     /// Total over `ExprKind`; do not add a wildcard.
     fn expr(&mut self, expr: &mut Expr, scope: &Scope, owner: ScopeId) {
+        self.own_node(expr.source, owner);
         match &mut expr.kind {
             ExprKind::SimpleExpansion(name) => rename(name, scope),
             ExprKind::ParameterExpansion(pe) => {
@@ -348,6 +384,7 @@ impl Resolver {
 
     /// Total over `TestExpr`; do not add a wildcard.
     fn test(&mut self, test: &mut TestExpr, scope: &Scope, owner: ScopeId) {
+        self.own_node(test.source, owner);
         match test {
             TestExpr {
                 kind: TestExprKind::Unary { operand, .. },
@@ -380,6 +417,7 @@ impl Resolver {
 
     /// Total over `ArithExpr`; do not add a wildcard.
     fn arith(&mut self, a: &mut ArithExpr, scope: &Scope, owner: ScopeId) {
+        self.own_node(a.source, owner);
         match a {
             ArithExpr { kind: ArithExprKind::Var(name), .. }
             | ArithExpr { kind: ArithExprKind::DollarVar(name), .. }
@@ -541,13 +579,14 @@ ERR { if [[ $g == shared ]] { exit 3 } }
 "#;
 
     fn checked_owners() -> (Program, SourceNames, crate::type_check::CheckedTypes) {
-        let (source, diagnostics) = crate::parse::parse(OWNERS_SOURCE).unwrap();
+        checked_source(OWNERS_SOURCE)
+    }
+
+    fn checked_source(text: &str) -> (Program, SourceNames, crate::type_check::CheckedTypes) {
+        let (source, diagnostics) = crate::parse::parse(text).unwrap();
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
-        let (bound, names) = resolve(&source, OWNERS_SOURCE);
-        assert_eq!(
-            resolve(&source, OWNERS_SOURCE),
-            (bound.clone(), names.clone())
-        );
+        let (bound, names) = resolve(&source, text);
+        assert_eq!(resolve(&source, text), (bound.clone(), names.clone()));
         let types = crate::type_check::type_check(&bound).unwrap();
         (bound, names, types)
     }
@@ -673,6 +712,149 @@ ERR { if [[ $g == shared ]] { exit 3 } }
         nodes
     }
 
+    fn assert_contexts_cover_source(program: &Program, names: &SourceNames) {
+        let expected: std::collections::BTreeSet<_> = source_nodes(&mut program.clone())
+            .into_iter()
+            .map(|(_, source)| source.id.unwrap())
+            .collect();
+        assert_eq!(
+            names
+                .node_scopes
+                .keys()
+                .copied()
+                .collect::<std::collections::BTreeSet<_>>(),
+            expected
+        );
+    }
+
+    const CONTEXT_SOURCE: &str = r#"array labels=(red)
+int array counts=(7)
+fn alpha {
+    const marker=alpha
+    str first=$(echo "${args[0]} ${A[0]}")
+    str nested=$(str again=$(echo "${args[0]} ${A[0]}"); echo "$again")
+    attest item in A [[ -n "$item" ]]
+    for word in label { echo "$marker $word $first $nested" }
+    int i=0
+    for ((; i < 1; i += 1)) { echo "${args[0]} ${A[0]} $i" }
+}
+fn beta { echo "${args[0]} ${A[0]}" }
+alpha one =labels
+beta two =counts
+EXIT { echo done }
+ERR { exit 3 }
+"#;
+
+    #[test]
+    fn retained_contexts_keep_function_inputs_through_captures_and_predicates() {
+        let (bound, names, _) = checked_source(CONTEXT_SOURCE);
+        assert_contexts_cover_source(&bound, &names);
+        assert_eq!(names.scopes[ScopeId::GLOBAL.0].inputs, None);
+        for body in [
+            &bound.statements,
+            bound.exit_block.as_ref().unwrap(),
+            bound.err_block.as_ref().unwrap(),
+        ] {
+            assert_eq!(names.node_scopes[&body.source.id.unwrap()], ScopeId::GLOBAL);
+        }
+        for f in bound.function_defs() {
+            let owner = function_scope(&names, &f.name);
+            assert_eq!(names.node_scopes[&f.body.source.id.unwrap()], owner);
+            let mut body = Program {
+                statements: f.body.clone(),
+                exit_block: None,
+                err_block: None,
+            };
+            for (_, node) in source_nodes(&mut body) {
+                let context = names.node_scopes[&node.id.unwrap()];
+                assert_eq!(names.scopes[context.0].inputs, Some(owner), "{node:?}");
+            }
+        }
+        let alpha = bound.function_defs().find(|f| f.name == "alpha").unwrap();
+        let capture = declaration_capture(&alpha.body[1]);
+        let ExprKind::CommandSubstitution(body) = &capture.kind else {
+            unreachable!()
+        };
+        let context = names.node_scopes[&body.source.id.unwrap()];
+        assert_eq!(names.scopes[context.0].node, capture.source.id);
+        assert_eq!(
+            capture_parent(&names, context),
+            function_scope(&names, "alpha")
+        );
+        let StmtKind::Command(attest) = &alpha.body[3].kind else {
+            unreachable!()
+        };
+        let predicate = attest.args.last().unwrap().source.id.unwrap();
+        let item = bindings_named(&names, "item");
+        assert_eq!(names.node_scopes[&predicate], item[0].1.owner);
+        assert_eq!(
+            names.scopes[item[0].1.owner.0].node,
+            alpha.body[3].source.id
+        );
+    }
+
+    const SCRATCH_SOURCE: &str = r#"str _left=L _right=R
+_value=one
+for _word in two { echo "$_word" }
+str input=three
+read "$input" _parts
+fn show {
+    str plain=ordinary
+    str one=$(str _local=first; echo "$_local")
+    str two=$(str _local=second; echo "$_local")
+    echo "$plain $one $two"
+}
+show
+echo "$_left $_right $_value $(join _parts ,)"
+"#;
+
+    #[test]
+    fn retained_scratch_sites_join_exact_targets_and_private_bindings() {
+        let (bound, names, _) = checked_source(SCRATCH_SOURCE);
+        let (scratch, diagnostics) = crate::scratch::collect(&bound, &names);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(scratch, crate::scratch::collect(&bound, &names).0);
+        assert_eq!(scratch.sites.len(), 7);
+        let StmtKind::Declaration(d) = &bound.statements[0].kind else {
+            unreachable!()
+        };
+        for target in &d.assignments {
+            assert_eq!(scratch.sites[&target.name].node, target.source.id);
+        }
+        assert_ne!(scratch.sites["_left"].node, scratch.sites["_right"].node);
+        for (name, statement) in [("_value", 1), ("_word", 2), ("_parts", 4)] {
+            assert_eq!(
+                scratch.sites[name].node,
+                bound.statements[statement].source.id
+            );
+            assert_eq!(scratch.sites[name].span, bound.statements[statement].span);
+        }
+        let show = bound.function_defs().find(|f| f.name == "show").unwrap();
+        let mut private = Vec::new();
+        for statement in &show.body[1..3] {
+            let ExprKind::CommandSubstitution(body) = &declaration_capture(statement).kind else {
+                unreachable!()
+            };
+            let StmtKind::Declaration(d) = &body[0].kind else {
+                unreachable!()
+            };
+            let target = &d.assignments[0];
+            assert_eq!(names.original(&target.name), "_local");
+            let site = scratch.sites[&target.name];
+            assert!(site.node.is_some());
+            assert_eq!(site.node, target.source.id);
+            assert_eq!(
+                names.node_scopes[&site.node.unwrap()],
+                names.bindings[&target.name].owner
+            );
+            private.push(site.node);
+        }
+        assert_ne!(private[0], private[1]);
+        let plain = bindings_named(&names, "plain");
+        assert!(plain[0].0.starts_with('_'));
+        assert!(!scratch.contains(plain[0].0));
+    }
+
     #[test]
     fn source_correspondence_survives_command_and_lexical_resolution() {
         let text = format!("{OWNERS_SOURCE}printf '%s\\n' \"$g\"\n");
@@ -695,6 +877,7 @@ ERR { if [[ $g == shared ]] { exit 3 } }
         let head_source = command.name.source;
         let (mut bound, names) = resolve(&resolved, &text);
         crate::type_check::type_check(&bound).unwrap();
+        assert_contexts_cover_source(&bound, &names);
         assert_eq!(source_nodes(&mut resolved), before);
         assert_eq!(source_nodes(&mut bound), before);
         let StmtKind::Command(command) = &bound.statements.last().unwrap().kind else {

@@ -84,6 +84,14 @@ Structural bodies add no scope; main/EXIT/ERR share global identities.
 Owner records link to the corresponding main body, function definition,
 capture, or predicate node.
 
+Each identified source occurrence also records its lexical context, not
+necessarily the owner of the binding it references. A named function owns
+its `args`/A-E input context; captures and predicates inherit those inputs
+independently of their private-name ownership. Scratch facts link to the
+actual declarator or constructing statement, keeping diagnostic spans
+separate. Explicit binding references and actual private-entry facts remain
+work for the checked-fact interface.
+
 Parser-assigned node IDs travel directly with statements, bodies, declaration
 targets, expressions, arithmetic and tests through cloning and resolution.
 Their origins distinguish exact half-open line/byte-column ranges, enclosing

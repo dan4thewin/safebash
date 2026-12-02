@@ -5,9 +5,15 @@ use crate::diagnostic::Diagnostic;
 use crate::ir::*;
 use std::collections::{BTreeMap, HashSet};
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Bindings {
-    pub(crate) sites: BTreeMap<String, Span>,
+    pub(crate) sites: BTreeMap<String, ConstructionSite>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ConstructionSite {
+    pub(crate) span: Span,
+    pub(crate) node: Option<NodeId>,
 }
 
 impl Bindings {
@@ -22,6 +28,7 @@ pub(crate) fn source_name(name: &str) -> bool {
 
 pub(crate) struct Construction<'a> {
     pub(crate) name: String,
+    node: Option<NodeId>,
     initializer: Initializer<'a>,
 }
 
@@ -89,6 +96,7 @@ pub(crate) fn constructions(stmt: &Statement) -> Vec<Construction<'_>> {
             }
             vec![Construction {
                 name: a.name.clone(),
+                node: stmt.source.id,
                 initializer: Initializer::Value(Some(&a.value)),
             }]
         }
@@ -97,11 +105,13 @@ pub(crate) fn constructions(stmt: &Statement) -> Vec<Construction<'_>> {
             .iter()
             .map(|a| Construction {
                 name: a.name.clone(),
+                node: a.source.id,
                 initializer: Initializer::Value(a.value.as_ref()),
             })
             .collect(),
         StmtKind::For(f) => vec![Construction {
             name: f.variable.clone(),
+            node: stmt.source.id,
             initializer: Initializer::Words(&f.words),
         }],
         StmtKind::Command(c) => {
@@ -113,6 +123,7 @@ pub(crate) fn constructions(stmt: &Statement) -> Vec<Construction<'_>> {
                 .into_iter()
                 .map(|name| Construction {
                     name,
+                    node: stmt.source.id,
                     initializer: Initializer::Command(c),
                 })
                 .collect()
@@ -161,11 +172,17 @@ fn record_constructions(
                 format!(
                     "scratch `{}` already has a construction site at {}:{}; \
                      use a different name for a new immutable result",
-                    construction.name, first.line, first.col
+                    construction.name, first.span.line, first.span.col
                 ),
             ));
         } else {
-            bindings.sites.insert(construction.name, stmt.span);
+            bindings.sites.insert(
+                construction.name,
+                ConstructionSite {
+                    span: stmt.span,
+                    node: construction.node,
+                },
+            );
         }
     }
 }
