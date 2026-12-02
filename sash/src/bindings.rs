@@ -1970,8 +1970,9 @@ EXIT { int ending=$(integer); echo "$ending" }
             r#"fn sink {
     str element=${A[0]}
     str fallback=${A[0]:-fallback}
+    str required=${A[0]:?required}
     str rendered="${A[0]}"
-    echo "$element $fallback $rendered"
+    echo "$element $fallback $required $rendered"
 }
 fn dormant { sink =A }
 fn zero { : }
@@ -1982,6 +1983,7 @@ zero"#,
             [
                 ("element".to_string(), None),
                 ("fallback".to_string(), None),
+                ("required".to_string(), None),
                 ("rendered".to_string(), Some(VarType::String)),
             ]
             .into_iter()
@@ -2001,7 +2003,7 @@ zero"#,
                 unknowns += 1;
             }
         }
-        assert_eq!(unknowns, 3);
+        assert_eq!(unknowns, 4);
     }
 
     const BINDING_FACTS_SOURCE: &str = r#"const frozen=outer

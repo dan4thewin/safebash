@@ -769,8 +769,8 @@ fn parameter_expansion_type(pe: &ParameterExpansion, env: &TypeEnv) -> Expressio
         return binding_expression_type(&pe.name, env);
     };
     match op {
-        // `${var:-default}` / `${var-default}` preserve the variable's type.
-        ":-" | "-" => binding_expression_type(&pe.name, env),
+        // Default and require dispositions preserve the subject's type.
+        ":-" | "-" | ":?" => binding_expression_type(&pe.name, env),
         // All other strip ops (`%`, `#`, `/`, …) produce strings.
         _ => ExpressionType::Known(VarType::String),
     }

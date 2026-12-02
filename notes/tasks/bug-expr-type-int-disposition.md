@@ -1,5 +1,5 @@
 title: "BUG: `${n:?msg}` on an int is typed as a string, unlike `$n` and `${n:-…}`"
-status: open
+status: done
 priority: P2
 kind: bug
 depends: []
@@ -9,7 +9,36 @@ gates:
   - "x1 `int n=5` / `exit ${n:?bad}` compiles and exits 5"
   - "specs pin d1 and d6 in both backends"
 
-## What
+## Delivered, 2026-12-02
+
+The shared `parameter_expansion_type` classifier now preserves the subject's
+type for `:?`, using the same binding lookup as `:-`. This repairs both
+integer admission and string-context rejection, including cells, forwarded
+slots and nested captures. Truly unconstrained slots remain unknown rather
+than becoming strings in the retained metadata.
+
+`spec/types.sh` `intdisp.1`-`.5` pin typed and inferred assignments, zero,
+the exit sink, test rejection, collection initializers and slot/capture
+propagation. All five fail against the original compiler and an independently
+compiled final-tree reversion in both modes; the other 518 type checks pass
+in each control. The extended retained-type API assertion independently
+fails for an unconstrained required slot and passes after restoration.
+
+All named gates above were also executed through the real CLI in both modes:
+d1/e4/e5/e6/d4/d5 reject with SB4030; d6 prints `6`, k4 prints `[5]`, and
+x1 exits 5. The handled x3 integer return still returns 5.
+The predicted 13714-check ordinary gate passes with exactly ten new mode
+identities and no changed or retired prior results.
+
+Delivered on `cpp-current-main-integration`; native main is unchanged.
+[Experiment journal 042](../../notes-exp/journal/042-integer-require-types.md)
+records this coupled prerequisite of shared checked-fact retention.
+`bug-return-status-string-operand` remains open: no return exception,
+arithmetic-conversion policy, runtime require trigger or elision rule changed.
+
+## Original finding, 2026-10-25
+
+The observations and probe IDs below describe the pre-repair compiler.
 
 `expr_type` types `${n:-…}` as n's type but `${n:?msg}` as a string. So for
 an int `n`, the `:?` form slips past every check that asks whether an operand
@@ -36,7 +65,7 @@ The cause is one match arm in `type_check::parameter_expansion_type`:
 `":-" | "-" => env.var_type(&pe.name)`. `:?` falls through to String.
 The checker asks `expr_type` and now supplies lowering's type map directly
 (journal 565); the separate `infer_types` walker was deleted. This expression
-classification remains unchanged.
+classification remained unchanged until the repair above.
 
 The arm's `"-"` alternative is unreachable from source: `${n-0}` and
 `${n?bad}` (no colon) are SB4034 (e3, e2). `${n:~}` is SB5046 (e1).
@@ -49,13 +78,14 @@ Add `":?"` to that arm.
 `${n:?msg}` yields `$n` or aborts, so its type is n's type, as `${n:-…}`'s
 already is. This is a prerequisite for removing the return operand guard's
 string-disposition exception, not another language-policy question.
-Implementation remains pending.
+The repair above implements that correction.
 
 ## Related
 
 - DD#30's addendum of 2026-10-25 cites this task.
-- B5 in `batch-531-findings` is closed (journal 565): END receives the
-  same operand checks. This `:?` classification gap remains in both roots.
+- B5 in `batch-531-findings` is closed (journal 565): END received the
+  same operand checks. The `:?` classification gap remained in both roots
+  until the shared correction above.
 - The int sink (`a875d58`) asks `expr_type` too, so `int n=5` /
   `exit ${n:?bad}` is a false SB4030, "that operand is string-typed", in both
   backends, while `exit ${n:-0}` exits 5. Found 2026-10-27 in the F1+F4 port

@@ -1,6 +1,6 @@
 ## Focus: current-main alignment and a real generated C++ slice
 
-**2026-12-02: resolved invocation targets are retained.**
+**2026-12-02: integer require types repaired during shared-fact retention.**
 DG accepted [DD#16](decisions/DD16-current-main-and-structured-json-ir.md)
 and publication of the revised producer draft and dependency-ordered
 [roadmap](tasks/cpp-current-main-roadmap.md), then authorized the linked-worktree
@@ -82,6 +82,16 @@ cross-pass assertion, extended absent-ID preservation, five independently
 failing compiled mutations and unchanged real-CLI behavior/artifacts.
 The 13704-check gate preserves all identities/statuses. Target recognition
 is not admission, complete result classification or target support.
+
+The existing integer `:?` classifier bug is now repaired at the shared
+authority: known scalar/cell types survive, forwarded slots and captures
+agree, and unconstrained required slots remain unknown.
+[Journal 042](journal/042-integer-require-types.md) records five dual-mode
+source regressions, the unknown-slot API assertion, original/reversion
+controls and the 13714-check gate with exactly ten new mode identities.
+String-return conversion remains separately owned and unchanged.
+Complete element/arithmetic/conversion interpretation is still active;
+this prerequisite is not JSON or generated-code completion.
 
 This checkout now builds its own current-main compiler and companion runtime;
 its index, locks, databases and outputs are independent. The baseline

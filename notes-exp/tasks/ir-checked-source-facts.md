@@ -260,6 +260,18 @@ This closes invocation-target retention, not complete arithmetic/conversion
 interpretation, result/consumption channels, capture transport, admission
 provenance, or serialization. Recognition is not a capability claim.
 
+**Integer require classification repaired, 2026-12-02:**
+[journal 042](../journal/042-integer-require-types.md) records the existing
+native classifier defect reached while tracing conversion facts.
+The common `:?` arm now preserves the subject's actual type, including
+forwarded cells, while unconstrained slots stay unknown in retained scalar
+metadata. Five dual-mode source regressions and the extended unknown-slot
+API assertion fail against both the original and the compiled reversion.
+The 13714-check gate adds exactly ten identities without changing prior
+statuses. The native defect owner is closed on this branch; return-only
+string conversion remains separately owned. This prerequisite does not
+complete arithmetic/conversion retention or change the artifact schema.
+
 Package the source-shaped tree, bound correspondence, and retained facts
 through one driver result. Move body analyses out of lowering only where
 necessary to share their result; update existing callers rather than cloning
