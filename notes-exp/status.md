@@ -1,6 +1,6 @@
 ## Focus: current-main alignment and a real generated C++ slice
 
-**2026-12-02: capture result channels are retained; compiler regex validation is isolated.**
+**2026-12-02: lowering retains typed result contexts on actual statement origins.**
 DG accepted [DD#16](decisions/DD16-current-main-and-structured-json-ir.md)
 and publication of the revised producer draft and dependency-ordered
 [roadmap](tasks/cpp-current-main-roadmap.md), then authorized the linked-worktree
@@ -185,6 +185,16 @@ and under early unlock, then passes with ordinary test concurrency.
 The 13736-check gate preserves every identity/status, with thirteen existing
 C skips; compiler/companion units pass 290/27/20.
 The existing redirected integer-capture bug remains separately owned.
+
+`ResultContext` now replaces lowering's condition-depth counter and records
+ordinary statement, condition, logical-guard, negation and return contexts
+on actual statement-entry origins. Existing prefix/final and named/anonymous
+body barriers remain; result kind, source discard and checking are independent.
+[Journal 052](journal/052-typed-result-contexts.md) records eight compiled
+loss/boundary controls and unchanged native/C fixture behavior and artifacts.
+The 13736-check gate preserves every identity/status; units pass 291/27/20.
+Missing contexts stay absent. Complete consumption, contextual output/reader
+and target joins remain open before canonical JSON and generated acceptance.
 
 This checkout now builds its own current-main compiler and companion runtime;
 its index, locks, databases and outputs are independent. The baseline

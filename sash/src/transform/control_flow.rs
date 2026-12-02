@@ -123,7 +123,7 @@ pub(super) fn lower_attest_list(
     let usage = AttestUse::Logical {
         right_on_success: (list.op == ListOp::And) != negated,
         negated,
-        caught: state.in_condition > 0 || state.suppressed > 0,
+        caught: state.result_context.consumes_result() || state.suppressed > 0,
         is_or: list.op == ListOp::Or,
     };
     // Both outcomes need a block: a skipped right operand still returns the
@@ -404,9 +404,9 @@ pub(super) fn lower_if(
     }
 
     // Lower condition into current block
-    state.in_condition += 1;
+    let result_context = std::mem::replace(&mut state.result_context, ResultContext::Condition);
     let cond_block = lower_stmts(&i.condition, ssa, state, block);
-    state.in_condition -= 1;
+    state.result_context = result_context;
     let cond_str = "condition".to_string(); // placeholder
 
     let then_block = ssa.new_block("if.then");
@@ -540,9 +540,9 @@ pub(super) fn lower_loop(
     state.loop_stack.push((latch, exit_block));
 
     // Lower condition in header using post-phi state
-    state.in_condition += 1;
+    let result_context = std::mem::replace(&mut state.result_context, ResultContext::Condition);
     let cond_exit = lower_stmts(&w.condition, ssa, state, header);
-    state.in_condition -= 1;
+    state.result_context = result_context;
 
     // `until` = `while ! cond`: negate the condition's result once, in the
     // block where the condition FINISHES. That is `cond_exit`, not `header`.

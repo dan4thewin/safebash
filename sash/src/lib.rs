@@ -1430,6 +1430,19 @@ ERR { : cleanup; echo err; exit 9 }
 fail 0
 "#;
 
+    const RESULT_CONTEXTS: &str = r#"fn forwarded { /bin/true body; return /bin/false returned }
+if forwarded { echo wrong } else { echo condition }
+/bin/false logical || echo logical
+if ! /bin/false negated { echo negation }
+if /bin/true prefix; /bin/true condition { echo sequence }
+int n=0
+while /bin/false loop { n+=1 }
+for (( ; n < 1 ; n+=1 )) { echo iteration }
+if [[ "$(echo inside; echo operand)" == $'inside\noperand' ]] { echo operand }
+- forwarded
+echo $n
+"#;
+
     fn source_nodes(
         program: &ir::Program,
     ) -> std::collections::HashMap<ir::NodeId, (ir::SourceNodeKind, ir::NodeSource)> {
@@ -1614,6 +1627,7 @@ fail 0
             .filter_map(|origin| origin.body.map(|body| (origin, body)))
         {
             assert_eq!(origin.node, Some(body.source));
+            assert_eq!(origin.result_context, None);
             assert_eq!(
                 readable[&body.source.id.unwrap()].0,
                 ir::SourceNodeKind::Body
@@ -1622,6 +1636,7 @@ fail 0
         assert!(!prepared.ssa.redirect_targets.is_empty());
         for origin in prepared.ssa.redirect_targets.keys() {
             let node = prepared.ssa.origins[*origin].node.unwrap();
+            assert_eq!(prepared.ssa.origins[*origin].result_context, None);
             assert_eq!(
                 readable[&node.id.unwrap()].0,
                 ir::SourceNodeKind::Expression
@@ -1631,22 +1646,26 @@ fail 0
 
     #[test]
     fn prepared_result_uses_keep_distinct_source_and_lowering_origins() {
+        use ssa::ResultContext::{Condition, Negation, Statement};
         let prepared = prepare_program("result-uses.sb", RESULT_USES, &[]);
         assert_origin_sources(&prepared);
         let statements = source_statements(&prepared.source.bound);
         let checks = external_checks(&prepared.ssa, &statements);
-        for (label, checked, count) in [
-            ("ordinary", true, 1),
-            ("discarded", false, 1),
-            ("handled", false, 1),
-            ("negated", false, 1),
-            ("body", true, 3),
-            ("cleanup", true, 2),
-            ("redirect", true, 1),
+        for (label, context, checked, count) in [
+            ("ordinary", Statement, true, 1),
+            ("discarded", Statement, false, 1),
+            ("handled", Condition, false, 1),
+            ("negated", Negation, false, 1),
+            ("body", Statement, true, 3),
+            ("cleanup", Statement, true, 2),
+            ("redirect", Statement, true, 1),
         ] {
             let occurrences = &checks[label];
             assert_eq!(occurrences.len(), count, "{label}");
             assert!(occurrences.iter().all(|(_, actual)| *actual == checked));
+            assert!(occurrences
+                .iter()
+                .all(|(at, _)| prepared.ssa.origins[*at].result_context == Some(context)));
             let distinct: std::collections::HashSet<_> =
                 occurrences.iter().map(|(origin, _)| origin).collect();
             assert_eq!(distinct.len(), count);
@@ -1694,6 +1713,78 @@ fail 0
             .collect();
         spans.sort();
         assert_eq!(spans, vec![(4, 1), (7, 1), (8, 1)]);
+    }
+
+    fn result_contexts_at(
+        program: &ssa::SsaProgram,
+        source: ir::NodeSource,
+    ) -> Vec<ssa::ResultContext> {
+        program
+            .origins
+            .iter()
+            .filter(|origin| origin.node == Some(source))
+            .filter_map(|origin| origin.result_context)
+            .collect()
+    }
+
+    #[test]
+    fn prepared_result_contexts_retain_consumers_and_body_barriers() {
+        use ssa::ResultContext::{Condition, LogicalGuard, Negation, Return, Statement};
+        let prepared = prepare_program("result-contexts.sb", RESULT_CONTEXTS, &[]);
+        let statements = source_statements(&prepared.source.bound);
+        let checks = external_checks(&prepared.ssa, &statements);
+        for (label, context, checked) in [
+            ("body", Statement, true),
+            ("returned", Return, false),
+            ("logical", LogicalGuard, false),
+            ("negated", Negation, false),
+            ("prefix", Statement, true),
+            ("condition", Condition, false),
+            ("loop", Condition, false),
+        ] {
+            let sites = &checks[label];
+            assert!(!sites.is_empty(), "{label}");
+            assert!(sites.iter().all(|(at, check)| {
+                prepared.ssa.origins[*at].result_context == Some(context) && *check == checked
+            }));
+        }
+        let returned = prepared
+            .source
+            .bound
+            .function_defs()
+            .find(|f| f.name == "forwarded")
+            .unwrap()
+            .body
+            .last()
+            .unwrap();
+        assert_eq!(
+            result_contexts_at(&prepared.ssa, returned.source),
+            vec![Statement; 3]
+        );
+        let capture_contexts: Vec<_> = prepared
+            .ssa
+            .origins
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| {
+                prepared.ssa.source_body(Some(*at)).is_some_and(|body| {
+                    prepared.ssa.origins[body].body.unwrap().kind == ssa::SourceBody::Capture
+                })
+            })
+            .filter_map(|(_, origin)| origin.result_context)
+            .collect();
+        assert_eq!(capture_contexts, vec![Statement; 2]);
+        let condition = statements
+            .values()
+            .find_map(|stmt| match &stmt.kind {
+                ir::StmtKind::CFor(f) => Some(f.condition.last().unwrap()),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(
+            result_contexts_at(&prepared.ssa, condition.source),
+            vec![Condition]
+        );
     }
 
     const CAPTURE_PATHS: &str = r#"fn named { echo "$1" }

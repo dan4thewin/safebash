@@ -23,7 +23,7 @@ pub(super) fn handle_read(
     let scope = state.pending_redirect_scope.take().unwrap_or_default();
     super::statements::lower_redirect_scope(
         &scope,
-        state.in_condition == 0,
+        !state.result_context.consumes_result(),
         ssa,
         state,
         block,
@@ -64,7 +64,7 @@ fn lower_newread(
     });
     super::statements::lower_redirect_scope(
         &scope,
-        state.in_condition == 0,
+        !state.result_context.consumes_result(),
         ssa,
         state,
         block,
@@ -337,7 +337,8 @@ fn inline_function_body(
     check_callee_arity(name, &arg_values, state);
     let arg_values = lift_int_func_args(arg_values, ssa, state, &mut block);
     let args = super::functions::materialize_args(&arg_values, ssa, state, block);
-    let checked = state.in_condition == 0 || state.call_class(name) != Some(FnClass::Status);
+    let checked =
+        !state.result_context.consumes_result() || state.call_class(name) != Some(FnClass::Status);
     super::statements::lower_redirect_scope(
         &scope,
         checked,
@@ -620,10 +621,10 @@ pub(super) fn emit_prepared_command(
         return super::statements::lower_permanent_redirects(redirects, ssa, state, block);
     }
     let args = super::functions::retain_args(args, ssa, state, block);
-    let checked = state.suppressed == 0 && state.in_condition == 0;
+    let checked = state.suppressed == 0 && !state.result_context.consumes_result();
     super::statements::lower_redirect_scope(
         redirects,
-        state.in_condition == 0,
+        !state.result_context.consumes_result(),
         ssa,
         state,
         block,

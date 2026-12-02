@@ -20,11 +20,11 @@ pub(super) fn lower_stmts(
         return block;
     };
     // Only the last statement supplies the surrounding condition's result.
-    let in_condition = std::mem::replace(&mut state.in_condition, 0);
+    let result_context = std::mem::take(&mut state.result_context);
     for stmt in prefix {
         block = lower_one(stmt, ssa, state, block);
     }
-    state.in_condition = in_condition;
+    state.result_context = result_context;
     lower_one(last, ssa, state, block)
 }
 
@@ -39,27 +39,27 @@ pub(super) fn lower_one(
     block: BlockId,
 ) -> BlockId {
     let enclosing = std::mem::replace(&mut state.stmt_span, stmt.span);
-    let origin = ssa.enter_source(
+    let parent = ssa.enter_source(
         stmt.span,
         Some(stmt.source),
         source_attest_span(stmt),
         matches!(stmt.kind, StmtKind::For(_)),
         block,
     );
+    let origin = ssa
+        .current_origin
+        .expect("the statement just entered its source origin");
+    ssa.origins[origin].result_context = Some(state.result_context);
     let constructions: std::collections::HashSet<_> = crate::scratch::constructions(stmt)
         .into_iter()
         .map(|construction| construction.name)
         .filter(|name| state.scratch.contains(name))
         .collect();
     if !constructions.is_empty() {
-        ssa.scratch_constructions.insert(
-            ssa.current_origin
-                .expect("the statement just entered its source origin"),
-            constructions,
-        );
+        ssa.scratch_constructions.insert(origin, constructions);
     }
     let block = lower_stmt_kind(stmt, ssa, state, block);
-    ssa.leave_source(origin, block);
+    ssa.leave_source(parent, block);
     state.flush_expr_diagnostics();
     state.stmt_span = enclosing;
     block
@@ -226,12 +226,12 @@ fn lower_return_producer(
     if let Some(after) = try_producer_tail_call(inner, ssa, state, block) {
         return after;
     }
-    // The producer is consumed by the return (like a condition): bump
-    // in_condition so a `[[ … ]]`/`(( … ))` producer isn't flagged
+    // The producer is consumed by the return (like a condition), so a
+    // `[[ … ]]`/`(( … ))` producer isn't flagged
     // must-consume (SB4018), and uncheck its command so it doesn't abort.
-    state.in_condition += 1;
+    let result_context = std::mem::replace(&mut state.result_context, ResultContext::Return);
     let block = lower_one(inner, ssa, state, block);
-    state.in_condition -= 1;
+    state.result_context = result_context;
     super::entry::uncheck_last_condition_inst(&mut ssa.block_mut(block).insts);
     // The producer already left its status in $?/test_result; terminate the
     // function (Goto the return target when inlined, else Return).
@@ -518,7 +518,7 @@ pub(super) fn lower_permanent_redirects(
 ) -> BlockId {
     lower_redirects(
         redirects,
-        state.in_condition == 0,
+        !state.result_context.consumes_result(),
         RedirectClose::KeepAndBindOnSuccess,
         ssa,
         state,
@@ -1159,7 +1159,7 @@ fn lower_list_stmt(
         return done;
     }
     // DD#55: in a *caught* position — an `if`/`while` condition, or the left
-    // operand of an enclosing `&&`/`||` (both bump `in_condition`) — the whole
+    // operand of an enclosing `&&`/`||` — the whole
     // aggregate's status is consumed, so the RIGHT operand's failure is caught,
     // not aborted. The LEFT operand is always a guard: its block ends in the
     // short-circuit `Branch`, so `mark_unchecked_in_conditions` already unchecks
@@ -1170,7 +1170,7 @@ fn lower_list_stmt(
     // unchecked, so its completing says nothing about success, and `||`'s
     // top-level reset would turn a failed right side into status 0
     // (`- /bin/false || /bin/false` exited 0, B84).
-    let caught = state.in_condition > 0 || state.suppressed > 0;
+    let caught = state.result_context.consumes_result() || state.suppressed > 0;
     match l.op {
         ListOp::And | ListOp::Or => lower_short_circuit(l, ssa, state, block, caught),
         ListOp::Background => lower_background(l, ssa, state, block),
@@ -1190,9 +1190,9 @@ fn lower_short_circuit(
     let is_and = matches!(l.op, ListOp::And);
     let tag = if is_and { "and" } else { "or" };
 
-    state.in_condition += 1;
+    let result_context = std::mem::replace(&mut state.result_context, ResultContext::LogicalGuard);
     block = lower_one(&l.left, ssa, state, block);
-    state.in_condition -= 1;
+    state.result_context = result_context;
 
     let right_block = ssa.new_block(&format!("{tag}.right"));
     let merge_block = ssa.new_block(&format!("{tag}.merge"));

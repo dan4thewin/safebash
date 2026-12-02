@@ -161,6 +161,10 @@ binding maps do not yet supply every desired occurrence/signature fact.
 - [x] Retain the actual direct integer/string versus stdout capture selection
   from lowering, independently of verdict use, taint and transport.
   Optimized echo stays stdout; structural key iteration has no scalar result.
+- [x] Retain typed statement-entry result contexts from lowering's own
+  authority: ordinary statement, condition, logical guard, negation and
+  return forwarding. Preserve prefix/final and executable-body boundaries;
+  absent facts, result kinds, explicit discard and checking stay distinct.
 - [ ] Retain the shared capture-path classification and its provenance.
   A compiler-managed buffer copy and a kernel-backed read have different
   taint meaning; the consumer cannot substitute one silently.
@@ -490,6 +494,30 @@ identities/statuses with thirteen existing C skips; units pass 290/27/20.
 This does not complete result consumption, contextual output/reader facts,
 target qualification or serialization. The redirected integer-capture bug
 keeps its existing independent native owner.
+
+**Typed lowering result contexts retained, 2026-12-02:**
+[journal 052](../journal/052-typed-result-contexts.md) records the replacement
+of `VersionState.in_condition` with `ResultContext`. Every former zero/nonzero
+consumer reads the same typed authority; scoped save/restore retains the
+enclosing reason without changing behavior. Each actual `lower_one` entry
+annotates its own `SourceOrigin`, preserving repeated/template occurrences.
+Condition prefixes and named/anonymous bodies keep their existing barriers.
+
+An extended source-origin assertion and a new context-boundary assertion
+reject eight independently compiled controls, all restored. Fabricating an
+ordinary context on every origin fails both assertions, not only the one
+initially predicted: the anonymous body's entry becomes an extra context.
+Exact API/CLI fixtures preserve native/C behavior and all twelve artifact
+payloads, including the existing fixture's deliberate exit 9.
+The ordinary gate passes rows `8156818-8170553`, preserving every one of
+13736 identities/statuses; compiler/companion units pass 291/27/20.
+
+These are lowering-entry contexts, not complete source consumption facts.
+`Statement` does not mean that an operation has a result or is checked;
+explicit discard and best-effort remain separate. Body-entry, redirect-proof
+and paths that bypass statement lowering do not gain fabricated contexts.
+Full conversion/channel/check joins, contextual output/reader witnesses,
+target qualification and serialization remain open.
 
 ## Proof
 

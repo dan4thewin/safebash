@@ -1004,13 +1004,13 @@ pub(super) fn lower_inlined_body(
 ) -> BlockId {
     let saved_return_target = state.return_target.replace(restore_block);
     let saved_tail = state.enter_tail_loop(name, call_block);
-    let saved_condition = std::mem::take(&mut state.in_condition);
+    let saved_context = std::mem::take(&mut state.result_context);
     let saved_suppressed = std::mem::take(&mut state.suppressed);
     let failed_attests = std::mem::take(&mut state.failed_attests);
     let exit_block = lower_body(body, SourceBody::Function, ssa, state, call_block);
     state.failed_attests = failed_attests;
     state.suppressed = saved_suppressed;
-    state.in_condition = saved_condition;
+    state.result_context = saved_context;
     state.tail_loop = saved_tail;
     state.return_target = saved_return_target;
     ssa.block_mut(exit_block).terminator = Terminator::Goto(restore_block);

@@ -274,7 +274,7 @@ fn lower_test_operand(
 /// Same rule and same remedy as SB4016 on a `-> int` function — `- wait` is
 /// the "reap one, I don't care which" spelling.
 ///
-/// Unlike the function case there is no `in_condition` escape. A boolean
+/// Unlike the function case there is no consuming-context escape. A boolean
 /// context consumes a *status*, and `wait`'s value is a pid: `if wait { … }`
 /// would read "the pid was 0", which is never true. That is DD#74's reasoning
 /// for int functions, applied to the one int builtin.
@@ -299,7 +299,7 @@ fn check_non_void_bare_wait(kind: BuiltinCmd, stmt: &Statement, state: &mut Vers
 fn check_non_void_bare_call(name: &str, stmt: &Statement, state: &mut VersionState) {
     // DD#70 addendum: `- f` discards the returned value, like any other
     // result, and a condition handles it.
-    if state.suppressed > 0 || state.in_condition > 0 {
+    if state.suppressed > 0 || state.result_context.consumes_result() {
         return;
     }
     // DD#74: an `-> int` function is rejected in *every* boolean context
@@ -338,7 +338,7 @@ fn check_boolean_must_consume(kind: BuiltinCmd, stmt: &Statement, state: &mut Ve
         BuiltinCmd::Test => "[[ … ]]",
         _ => return,
     };
-    if state.in_condition > 0 || state.suppressed > 0 {
+    if state.result_context.consumes_result() || state.suppressed > 0 {
         return;
     }
     state.diagnostics.push(format!(
@@ -906,9 +906,9 @@ pub(super) fn handle_pipeline(
         return lower_pipeline_body(p, ssa, state, block);
     }
     check_negation_must_consume(stmt, state);
-    state.in_condition += 1;
+    let result_context = std::mem::replace(&mut state.result_context, ResultContext::Negation);
     let block = lower_pipeline_body(p, ssa, state, block);
-    state.in_condition -= 1;
+    state.result_context = result_context;
     ssa.block_mut(block).insts.push(SsaInst::internal(
         BuiltinCmd::NegateTestResult,
         vec![],
@@ -1044,7 +1044,7 @@ impl<'a> FinalStage<'a> {
 /// `-` scope (`- { ! cmd }`), which discards it; a bare result is SB4018.
 /// `- ! cmd` itself is SB4019 at parse, so the advice drops the `!`.
 fn check_negation_must_consume(stmt: &Statement, state: &mut VersionState) {
-    if state.in_condition > 0 || state.suppressed > 0 {
+    if state.result_context.consumes_result() || state.suppressed > 0 {
         return;
     }
     state.diagnostics.push(format!(
@@ -1098,7 +1098,7 @@ fn build_pipeline_inst(
     SsaInst::Pipeline {
         stages,
         capture: reader_site.map_or(PipelineCapture::None, PipelineCapture::ReadFd),
-        checked: state.in_condition == 0 && state.suppressed == 0,
+        checked: !state.result_context.consumes_result() && state.suppressed == 0,
         suppressed,
         negated,
     }
@@ -1228,7 +1228,7 @@ fn lower_pipe_consumer(
             .map(|(&id, _)| id)
             .filter(|&id| id != done)
             .collect(),
-        checked: state.in_condition == 0 && state.suppressed == 0,
+        checked: !state.result_context.consumes_result() && state.suppressed == 0,
         verdict_joins: stage.verdict_joins(),
     });
     done
@@ -1684,7 +1684,9 @@ fn handle_plain_assign(
 }
 
 fn assignment_value(a: &Assignment, state: &VersionState) -> SsaValue {
-    if state.in_condition > 0 && matches!(&a.value.kind, ExprKind::CommandSubstitution(_)) {
+    if state.result_context.consumes_result()
+        && matches!(&a.value.kind, ExprKind::CommandSubstitution(_))
+    {
         return super::expr_handlers::capture_value(&a.value, state);
     }
     expr_to_value(&a.value, state)
@@ -1696,7 +1698,7 @@ fn assignment_value(a: &Assignment, state: &VersionState) -> SsaValue {
 /// External stdout remains tainted; handling grants no validation. Returns
 /// `Some(block)` when it consumed the assignment. Guarded on a
 /// command-substitution source expr so an arithmetic mutation `x=1` inside
-/// `(( … ))` — also lowered via `handle_plain_assign` with `in_condition` set —
+/// `(( … ))` — also lowered via `handle_plain_assign` in a consuming context —
 /// is untouched. Rejected captures still lower their already-classified value,
 /// preserving independent recursion/arity errors without new handling advice.
 fn maybe_capture_condition(
@@ -1709,7 +1711,7 @@ fn maybe_capture_condition(
     let ExprKind::CommandSubstitution(body) = &a.value.kind else {
         return None;
     };
-    if state.in_condition == 0 {
+    if !state.result_context.consumes_result() {
         return None;
     }
     if super::AttemptSites::status_capture(body, |name| state.call_class(name)) {
@@ -2016,12 +2018,12 @@ pub(super) fn capture_body_into(
     // reason), so its failing pipeline must abort as it does elsewhere. A
     // capture *condition* consumes the status through `state.suppressed`,
     // which stays in force for the commands the body runs.
-    let saved_condition = std::mem::take(&mut state.in_condition);
+    let saved_context = std::mem::take(&mut state.result_context);
     let failed_attests = std::mem::take(&mut state.failed_attests);
     let exit_block =
         super::functions::lower_body(body, SourceBody::Capture, ssa, state, call_block);
     state.failed_attests = failed_attests;
-    state.in_condition = saved_condition;
+    state.result_context = saved_context;
     state.tail_loop = saved_tail;
     state.pipe_reader = pipe_reader;
     state.return_target = saved_return_target;
@@ -2094,7 +2096,7 @@ mod invariant_tests {
             let (mut ssa, mut state, block) = fixtures();
             match name {
                 "[[" => {
-                    state.in_condition = 1;
+                    state.result_context = ResultContext::Condition;
                     let stmt = Statement::command(c.name.clone(), c.args.clone(), Span::new(1, 1));
                     handle_command(&c, &stmt, &mut ssa, &mut state, block)
                 }

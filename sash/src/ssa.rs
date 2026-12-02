@@ -2030,6 +2030,25 @@ pub(crate) struct CaptureResult {
     pub(crate) kind: CaptureResultKind,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ResultContext {
+    #[default]
+    Statement,
+    Condition,
+    LogicalGuard,
+    Negation,
+    Return,
+}
+
+impl ResultContext {
+    pub(crate) fn consumes_result(self) -> bool {
+        match self {
+            Self::Statement => false,
+            Self::Condition | Self::LogicalGuard | Self::Negation | Self::Return => true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SourceOrigin {
     pub(crate) span: crate::ir::Span,
@@ -2040,6 +2059,8 @@ pub(crate) struct SourceOrigin {
     pub(crate) for_binding: bool,
     pub(crate) body: Option<SourceBodyEntry>,
     pub(crate) nonempty_test: bool,
+    /// Statement-entry consumer, not result kind, explicit discard or operational checking.
+    pub(crate) result_context: Option<ResultContext>,
 }
 
 /// How a basic block ends.
@@ -2448,6 +2469,7 @@ impl SsaProgram {
             for_binding,
             body: None,
             nonempty_test: false,
+            result_context: None,
         });
         self.current_origin = Some(id);
         self.block_mut(block)
@@ -2724,8 +2746,8 @@ pub struct VersionState {
     pub(crate) function_facts: std::rc::Rc<crate::function_facts::FunctionFacts>,
     /// Functions declared with `-> int` return type.
     pub function_int_typed: std::collections::HashSet<String>,
-    /// Depth counter for condition position (if/while condition, LHS of &&/||).
-    pub in_condition: u32,
+    /// The consumer of the current statement's result, cleared at body boundaries.
+    pub(crate) result_context: ResultContext,
     /// Depth counter for `-` suppression (DD#55). Raised while lowering the
     /// inner statement of `StmtKind::Suppressed`, a `-`-marked final pipe
     /// consumer, a `$(- cmd)` body and a capture condition. Each check reads
@@ -2908,7 +2930,7 @@ impl VersionState {
             class_in_force: HashMap::new(),
             function_facts: std::rc::Rc::default(),
             function_int_typed: std::collections::HashSet::new(),
-            in_condition: 0,
+            result_context: ResultContext::Statement,
             suppressed: 0,
             type_map,
             reserved_names,
