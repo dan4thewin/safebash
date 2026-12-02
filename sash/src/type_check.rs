@@ -28,7 +28,21 @@ pub struct CheckedTypes {
     /// Scalar word classifications by source node; None preserves an unknown slot.
     /// Structural literals/tests are absent. Operand roles remain independent.
     pub(crate) scalar_types: HashMap<NodeId, Option<VarType>>,
+    /// Assignment destinations and conversions, separate from the word's own type.
+    pub(crate) assignment_values: HashMap<NodeId, AssignmentValue>,
     pub(crate) operations: Vec<ResolvedOperation>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum AssignmentValue {
+    Scalar {
+        target: Option<VarType>,
+        integer_literal: Option<i64>,
+    },
+    Collection {
+        target: Option<CollectionType>,
+        from_array: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1271,6 +1285,7 @@ fn check_body_types(program: &Program, env: &mut TypeEnv, errors: &mut Vec<TypeE
     loop {
         let previous = env.clone();
         env.bound.clear();
+        env.types.assignment_values.clear();
         let mut pending = Vec::new();
         check_program_bodies(program, env, &mut pending);
         if *env == previous {
@@ -2304,16 +2319,43 @@ fn check_assign_type_match(
 ) {
     if a.index.is_none() && env.is_collection(&a.name) {
         let var_type = env.var_type(&a.name);
-        check_collection_value(&a.value, &a.name, var_type, span, env, errors);
+        let collection_type = CollectionType {
+            is_map: env.assoc_arrays.contains(&a.name),
+            element: var_type,
+        };
+        check_collection_value(&a.value, &a.name, collection_type, span, env, errors);
         env.declare(&a.name, var_type);
         return;
     }
-    if !env.bound.contains(&a.name) {
+    let var_type = if !env.bound.contains(&a.name) {
         let rtype = expr_type(&a.value, env);
         env.declare(&a.name, rtype);
+        rtype
+    } else {
+        let ltype = env.var_type(&a.name);
+        check_type_match(ltype, &a.value, &a.name, span, env, errors);
+        ltype
+    };
+    record_scalar_assignment(&a.value, &a.name, var_type, env);
+}
+
+fn record_scalar_assignment(value: &Expr, name: &str, var_type: VarType, env: &mut TypeEnv) {
+    let Some(node) = value.source.id else {
         return;
-    }
-    check_type_match(env.var_type(&a.name), &a.value, &a.name, span, env, errors);
+    };
+    let target = (!env.is_slot(name)).then_some(var_type);
+    let integer_literal = if target == Some(VarType::Int) {
+        numeric_literal_value(value)
+    } else {
+        None
+    };
+    env.types.assignment_values.insert(
+        node,
+        AssignmentValue::Scalar {
+            target,
+            integer_literal,
+        },
+    );
 }
 
 /// The single place a scalar string↔int mismatch is diagnosed.
@@ -2360,13 +2402,16 @@ fn type_mismatch(
 }
 
 fn check_declaration(d: &Declaration, span: Span, env: &mut TypeEnv, errors: &mut Vec<TypeError>) {
-    let is_collection = is_collection_decl(d);
+    let collection_type = declared_collection_kind(d).map(|is_map| CollectionType {
+        is_map,
+        element: d.var_type,
+    });
     env.note_declared_str(d);
     for a in &d.assignments {
-        check_one_decl_assignment(d, a, is_collection, span, env, errors);
+        check_one_decl_assignment(d, a, collection_type, span, env, errors);
         env.declare(&a.name, d.var_type);
     }
-    if is_collection {
+    if collection_type.is_some() {
         track_collection_names(d, env);
     }
 }
@@ -2379,19 +2424,20 @@ fn is_collection_decl(d: &Declaration) -> bool {
 fn check_one_decl_assignment(
     d: &Declaration,
     a: &crate::ir::DeclAssignment,
-    is_collection: bool,
+    collection_type: Option<CollectionType>,
     span: Span,
-    env: &TypeEnv,
+    env: &mut TypeEnv,
     errors: &mut Vec<TypeError>,
 ) {
     // A bare declaration has no initializer, so there is nothing to type.
     let Some(value) = &a.value else {
         return;
     };
-    if !is_collection {
-        check_type_match(d.var_type, value, &a.name, span, env, errors);
+    if let Some(collection_type) = collection_type {
+        check_collection_value(value, &a.name, collection_type, span, env, errors);
     } else {
-        check_collection_value(value, &a.name, d.var_type, span, env, errors);
+        check_type_match(d.var_type, value, &a.name, span, env, errors);
+        record_scalar_assignment(value, &a.name, d.var_type, env);
     }
 }
 
@@ -2409,16 +2455,23 @@ fn track_collection_names(d: &Declaration, env: &mut TypeEnv) {
 fn check_collection_value(
     value: &Expr,
     name: &str,
-    var_type: VarType,
+    collection_type: CollectionType,
     span: Span,
-    env: &TypeEnv,
+    env: &mut TypeEnv,
     errors: &mut Vec<TypeError>,
 ) {
-    if let Some(source) = crate::validate::any_splat_source(value) {
-        check_map_conversion_types(source, name, var_type, span, env, errors);
-        return;
+    let from_array = crate::validate::any_splat_source(value);
+    if let Some(node) = value.source.id {
+        env.types.assignment_values.insert(
+            node,
+            AssignmentValue::Collection {
+                target: (!env.is_slot(name)).then_some(collection_type),
+                from_array: from_array.map(str::to_string),
+            },
+        );
     }
-    if env.is_slot(name) {
+    if let Some(source) = from_array {
+        check_map_conversion_types(source, name, collection_type.element, span, env, errors);
         return;
     }
     let elems: Vec<&Expr> = match &value.kind {
@@ -2427,7 +2480,7 @@ fn check_collection_value(
         _ => return,
     };
     for e in elems {
-        check_collection_element(e, name, var_type, span, env, errors);
+        check_collection_element(e, name, collection_type.element, span, env, errors);
     }
 }
 
@@ -2436,9 +2489,13 @@ fn check_collection_element(
     name: &str,
     var_type: VarType,
     span: Span,
-    env: &TypeEnv,
+    env: &mut TypeEnv,
     errors: &mut Vec<TypeError>,
 ) {
+    record_scalar_assignment(value, name, var_type, env);
+    if env.is_slot(name) {
+        return;
+    }
     if var_type == VarType::String {
         check_type_match(var_type, value, name, value.span, env, errors);
     } else if !is_numeric_literal(value) && expr_type(value, env) != VarType::Int {
@@ -3051,9 +3108,17 @@ fn already_recorded(found: &[(Span, String)], span: Span, name: &str) -> bool {
 }
 
 fn is_numeric_literal(expr: &Expr) -> bool {
-    match &expr.kind {
-        ExprKind::Literal(s) => !s.starts_with('+') && s.parse::<i64>().is_ok(),
-        _ => false,
+    numeric_literal_value(expr).is_some()
+}
+
+fn numeric_literal_value(expr: &Expr) -> Option<i64> {
+    let ExprKind::Literal(s) = &expr.kind else {
+        return None;
+    };
+    if s.starts_with('+') {
+        None
+    } else {
+        s.parse().ok()
     }
 }
 

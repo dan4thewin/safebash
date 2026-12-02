@@ -272,6 +272,22 @@ statuses. The native defect owner is closed on this branch; return-only
 string conversion remains separately owned. This prerequisite does not
 complete arithmetic/conversion retention or change the artifact schema.
 
+**Assignment interpretations retained, 2026-12-02:**
+[journal 043](../journal/043-retained-assignment-interpretations.md) records
+`CheckedTypes.assignment_values` at the checker's existing assignment,
+declaration and collection-element decisions. Source words keep their own
+types: an admitted integer literal additionally retains its actual parsed
+value and destination type. Collection roots retain kind/element types and
+canonical array-conversion sources. Unconstrained destinations stay unknown;
+each typing iteration rebuilds the facts, and missing IDs remain missing.
+Two cross-pass API assertions join 39 known and six unconstrained facts to
+source/binding metadata. Eight independently compiled loss/wrong-fact
+controls fail as predicted. Both final legal fixtures preserve native/C
+behavior and byte-identical Janet/C artifacts. The 13714-check gate preserves
+every identity/status. Arithmetic/default/sink and binder interpretation,
+remaining result/channel/provenance joins, and the aggregate package remain
+open; this is not a second type checker or a serialized interface.
+
 Package the source-shaped tree, bound correspondence, and retained facts
 through one driver result. Move body analyses out of lowering only where
 necessary to share their result; update existing callers rather than cloning

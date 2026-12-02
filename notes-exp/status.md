@@ -1,6 +1,6 @@
 ## Focus: current-main alignment and a real generated C++ slice
 
-**2026-12-02: integer require types repaired during shared-fact retention.**
+**2026-12-02: checked assignment interpretations retained.**
 DG accepted [DD#16](decisions/DD16-current-main-and-structured-json-ir.md)
 and publication of the revised producer draft and dependency-ordered
 [roadmap](tasks/cpp-current-main-roadmap.md), then authorized the linked-worktree
@@ -90,7 +90,16 @@ agree, and unconstrained required slots remain unknown.
 source regressions, the unknown-slot API assertion, original/reversion
 controls and the 13714-check gate with exactly ten new mode identities.
 String-return conversion remains separately owned and unchanged.
-Complete element/arithmetic/conversion interpretation is still active;
+The checker now retains assignment/declaration and collection-element
+interpretations at its existing decisions. Destination types and admitted
+integer-literal values stay separate from the source word's type; collection
+roots retain kind/element types and canonical array-conversion sources.
+Unknown slots stay unknown, typing convergence replaces speculative facts,
+and no source identities are invented.
+[Journal 043](journal/043-retained-assignment-interpretations.md) records
+two cross-pass assertions, eight independently compiled controls, unchanged
+native/C fixture behavior and Janet/C bytes, and the 13714-check preservation
+gate. Remaining arithmetic/default/sink and binder interpretation is active;
 this prerequisite is not JSON or generated-code completion.
 
 This checkout now builds its own current-main compiler and companion runtime;

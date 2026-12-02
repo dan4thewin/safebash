@@ -1831,6 +1831,232 @@ show"#,
         assert_eq!(leaves, 1);
     }
 
+    const ASSIGNMENT_VALUES_SOURCE: &str = r#"fn fill {
+    A+=(31)
+    A[0]=32
+    B=([key]=33)
+    B[key]=34
+    C+=(word)
+    C[0]=text
+    D=([key]=label)
+    D[key]=tail
+    echo "${A[0]} ${B[key]} ${C[0]} ${D[key]}"
+}
+fn relay { fill =A =B =C =D }
+fn inspect {
+    int count=007
+    count=8
+    count+=9
+    str literal=010
+    word=016
+    word=kept
+    inferred=$count
+    inferred=11
+    int array numbers=(12 $inferred)
+    int map amounts=([key]=13)
+    array words=(key value)
+    map converted=@{words:?even}
+    map labels=([key]=original)
+    relay =numbers =amounts =words =labels
+    str capture=$(int inner=14; inner=15; echo "$inner")
+    echo "$count $literal $word $inferred ${numbers[0]} ${numbers[1]} ${amounts[key]} ${converted[key]} $capture"
+}
+inspect
+early=$late
+late=$((22))
+echo "$early $late"
+int global=18
+EXIT { int ending=19; ending=20; echo "$ending $global" }
+"#;
+
+    fn assignment_value_roots(
+        program: &Program,
+        names: &SourceNames,
+        types: &crate::type_check::CheckedTypes,
+    ) -> std::collections::BTreeMap<String, Vec<crate::type_check::AssignmentValue>> {
+        let mut roots = std::collections::BTreeMap::<_, Vec<_>>::new();
+        let mut record = |name: &str, value: &Expr| {
+            let interpretation = types.assignment_values[&value.source.id.unwrap()].clone();
+            roots
+                .entry(names.original(name).to_string())
+                .or_default()
+                .push(interpretation);
+        };
+        for body in program.bodies() {
+            walk_stmt_tree(body, &mut |stmt| match &stmt.kind {
+                StmtKind::Assignment(a) => record(&a.name, &a.value),
+                StmtKind::Declaration(d) => d
+                    .assignments
+                    .iter()
+                    .filter_map(|a| a.value.as_ref().map(|value| (&a.name, value)))
+                    .for_each(|(name, value)| record(name, value)),
+                _ => {}
+            });
+        }
+        roots
+    }
+
+    fn assignment_value_words(
+        program: &Program,
+        names: &SourceNames,
+        types: &crate::type_check::CheckedTypes,
+    ) -> std::collections::BTreeMap<String, (Option<VarType>, crate::type_check::AssignmentValue)>
+    {
+        let mut words = std::collections::BTreeMap::new();
+        for stmt in program.bodies().flatten() {
+            walk_all_exprs(stmt, &mut |expr| {
+                let id = expr.source.id.unwrap();
+                let Some(value) = types.assignment_values.get(&id) else {
+                    return;
+                };
+                let label = match &expr.kind {
+                    ExprKind::Literal(text) => text.clone(),
+                    ExprKind::SimpleExpansion(name) => format!("${}", names.original(name)),
+                    _ => return,
+                };
+                assert!(words
+                    .insert(label, (types.scalar_types[&id], value.clone()))
+                    .is_none());
+            });
+        }
+        words
+    }
+
+    #[test]
+    fn retained_assignment_values_join_destinations_and_source_types() {
+        use crate::type_check::{AssignmentValue, CollectionType};
+        let (bound, names, types) = checked_source(ASSIGNMENT_VALUES_SOURCE);
+        let int = |integer_literal| AssignmentValue::Scalar {
+            target: Some(VarType::Int),
+            integer_literal,
+        };
+        let string = AssignmentValue::Scalar {
+            target: Some(VarType::String),
+            integer_literal: None,
+        };
+        let collection = |is_map, element| AssignmentValue::Collection {
+            target: Some(CollectionType { is_map, element }),
+            from_array: None,
+        };
+        let int_array = collection(false, VarType::Int);
+        let int_map = collection(true, VarType::Int);
+        let str_array = collection(false, VarType::String);
+        let str_map = collection(true, VarType::String);
+        let converted = AssignmentValue::Collection {
+            target: Some(CollectionType {
+                is_map: true,
+                element: VarType::String,
+            }),
+            from_array: Some(bindings_named(&names, "words")[0].0.to_string()),
+        };
+        let expected = [
+            ("A", vec![int_array.clone(), int(Some(32))]),
+            ("B", vec![int_map.clone(), int(Some(34))]),
+            ("C", vec![str_array.clone(), string.clone()]),
+            ("D", vec![str_map.clone(), string.clone()]),
+            ("count", vec![int(Some(7)), int(Some(8)), int(Some(9))]),
+            ("literal", vec![string.clone()]),
+            ("word", vec![string.clone(), string.clone()]),
+            ("inferred", vec![int(None), int(Some(11))]),
+            ("numbers", vec![int_array]),
+            ("amounts", vec![int_map]),
+            ("words", vec![str_array]),
+            ("converted", vec![converted]),
+            ("labels", vec![str_map]),
+            ("capture", vec![string.clone()]),
+            ("inner", vec![int(Some(14)), int(Some(15))]),
+            ("early", vec![int(None)]),
+            ("late", vec![int(None)]),
+            ("global", vec![int(Some(18))]),
+            ("ending", vec![int(Some(19)), int(Some(20))]),
+        ]
+        .map(|(name, values)| (name.to_string(), values))
+        .into_iter()
+        .collect();
+        assert_eq!(assignment_value_roots(&bound, &names, &types), expected);
+
+        let mut expected = [
+            ("007", 7),
+            ("8", 8),
+            ("9", 9),
+            ("11", 11),
+            ("12", 12),
+            ("13", 13),
+            ("14", 14),
+            ("15", 15),
+            ("18", 18),
+            ("19", 19),
+            ("20", 20),
+            ("31", 31),
+            ("32", 32),
+            ("33", 33),
+            ("34", 34),
+        ]
+        .map(|(text, number)| (text.to_string(), (Some(VarType::String), int(Some(number)))))
+        .into_iter()
+        .collect::<std::collections::BTreeMap<_, _>>();
+        for text in [
+            "010", "016", "kept", "word", "text", "label", "tail", "original", "key", "value",
+        ] {
+            expected.insert(text.to_string(), (Some(VarType::String), string.clone()));
+        }
+        for name in ["count", "inferred", "late"] {
+            expected.insert(format!("${name}"), (Some(VarType::Int), int(None)));
+        }
+        assert_eq!(assignment_value_words(&bound, &names, &types), expected);
+        assert_eq!(types.assignment_values.len(), 39);
+
+        let mut unidentified = bound;
+        unidentified.walk_source_nodes_mut(&mut |_, source| source.id = None);
+        assert!(crate::type_check::type_check(&unidentified)
+            .unwrap()
+            .assignment_values
+            .is_empty());
+    }
+
+    const UNKNOWN_ASSIGNMENTS_SOURCE: &str = r#"fn sink {
+    A=(41)
+    A[0]=42
+    B=([key]=43)
+    B[key]=44
+    echo "${A[0]} ${B[key]}"
+}
+fn dormant { sink =A =B }
+echo ready
+"#;
+
+    #[test]
+    fn retained_assignment_values_preserve_unconstrained_destinations() {
+        use crate::type_check::AssignmentValue;
+        let (bound, names, types) = checked_source(UNKNOWN_ASSIGNMENTS_SOURCE);
+        let unknown_value = AssignmentValue::Scalar {
+            target: None,
+            integer_literal: None,
+        };
+        let unknown_collection = AssignmentValue::Collection {
+            target: None,
+            from_array: None,
+        };
+        let expected = ["A", "B"]
+            .map(|name| {
+                (
+                    name.to_string(),
+                    vec![unknown_collection.clone(), unknown_value.clone()],
+                )
+            })
+            .into_iter()
+            .collect();
+        assert_eq!(assignment_value_roots(&bound, &names, &types), expected);
+        let values = types.assignment_values.values();
+        assert_eq!(values.len(), 6);
+        assert_eq!(values.filter(|value| **value == unknown_value).count(), 4);
+        assert!(!types.slot_signatures.contains_key("dormant"));
+        assert_eq!(
+            types.slot_signatures["sink"].slots,
+            [None; MAX_COLLECTION_SLOTS]
+        );
+    }
+
     const TYPES_SOURCE: &str = r#"fn integer -> int { return 7 }
 fn inspect {
     int declared=5
