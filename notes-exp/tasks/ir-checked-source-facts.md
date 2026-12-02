@@ -176,6 +176,10 @@ binding maps do not yet supply every desired occurrence/signature fact.
   function stdout-owner summaries. Preserve direct-value/file-read origins,
   buffer eligibility versus allocated transport, symbolic stdin witnesses,
   and analysis/diagnostics under bypass. Missing site facts stay unavailable.
+- [x] Retain actual contextual output queries and reader-input selections
+  at their shared producers, with source/target identities and symbolic or
+  resolved ownership. Preserve unqueried sites as absent and keep analysis
+  observations distinct from runtime execution or complete value taint.
 - [x] Retain validated lexical break/continue destinations through the existing
   semantic walk. Preserve count clamping, C-for initializer placement and
   named/capture body barriers, including unused definitions and absent IDs.
@@ -518,6 +522,24 @@ explicit discard and best-effort remain separate. Body-entry, redirect-proof
 and paths that bypass statement lowering do not gain fabricated contexts.
 Full conversion/channel/check joins, contextual output/reader witnesses,
 target qualification and serialization remain open.
+
+**Contextual input observations retained, 2026-12-02:**
+[journal 053](../journal/053-contextual-input-observations.md) records
+`TaintAnalysis.input_observations`. Existing output queries retain their
+paths, supplied stdin context and resolved origins; reader transfers retain
+their actual argument/stdin/pipeline selection and canonical target.
+Equal visits are deduplicated without unioning or overwriting distinct
+observations. Missing source IDs stay absent. Summary/probe observations
+are not runtime states, transport selections or complete cleanliness facts.
+
+Three new preparation assertions and the extended bypass assertion reject
+eight independently compiled loss/conflation controls, all restored.
+The fixture explicitly distinguishes a buffered nested capture's acquisition
+from its absent output-ownership query while retaining its inner fd reader.
+Exact before/current native/C behavior and all six artifact payloads agree.
+The ordinary gate passes rows `8170554-8184289`, preserving every one of
+13736 identities/statuses; units pass 294/27/20. Complete result/conversion/
+check joins, target qualification and serialization remain open.
 
 ## Proof
 

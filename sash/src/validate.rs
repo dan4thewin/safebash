@@ -5074,6 +5074,7 @@ pub(crate) struct TaintAnalysis {
     pub(crate) signal_pairs: HashSet<(Span, Span)>,
     pub(crate) output: OutputTaint,
     pub(crate) function_summaries: HashMap<String, FnSummary>,
+    pub(crate) input_observations: InputObservations,
     exit_reads: std::collections::BTreeMap<String, Vec<Diagnostic>>,
     sources: HashMap<String, (Span, String)>,
 }
@@ -5103,6 +5104,44 @@ impl TaintAnalysis {
     }
 }
 
+/// Actual ownership queries, not complete value taint or runtime reachability.
+/// Keep distinct observed contexts instead of overwriting or unioning them.
+pub(crate) type InputObservations = RefCell<BTreeMap<NodeId, Vec<InputObservation>>>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct InputObservation {
+    pub(crate) source: NodeSource,
+    pub(crate) kind: InputObservationKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum InputObservationKind {
+    Output {
+        site: OutputQuerySite,
+        paths: OutputPaths,
+        stdin: Origins,
+        origins: Origins,
+    },
+    Reader {
+        input: ReaderInput,
+        target: String,
+        origins: Origins,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OutputQuerySite {
+    Capture,
+    PipelineStage,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReaderInput {
+    Arguments,
+    Stdin,
+    Pipeline,
+}
+
 pub(crate) fn check_taint(
     program: &Program,
     scratch_bindings: &crate::scratch::Bindings,
@@ -5129,6 +5168,7 @@ pub(crate) fn check_taint(
         interface: &interface,
         fns: &census.fns,
         output: &analysis.output,
+        input_observations: &analysis.input_observations,
         summaries: &empty,
         fname: "",
         body: &scratch,
@@ -5358,7 +5398,7 @@ impl JustTainted {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum TaintOrigin {
+pub(crate) enum TaintOrigin {
     Shared(String),
     AbandonedShared(String),
     Unrefreshed,
@@ -5366,7 +5406,7 @@ enum TaintOrigin {
     Stdin,
 }
 
-type Origins = BTreeSet<TaintOrigin>;
+pub(crate) type Origins = BTreeSet<TaintOrigin>;
 
 /// Read checks need only the name set. Mutations also maintain ownership;
 /// there is deliberately no mutable dereference to the underlying set.
@@ -8068,7 +8108,12 @@ fn taint_pipeline_stages(
         let in_parent = i + 1 == stages.len() && stage_runs_in_parent(s);
         let stage = pipe_stage_context(sx, &upstream, i, in_parent);
         taint_stage(s, in_parent, tainted, &stage, diags);
-        let output = output_origins(std::slice::from_ref(s), &stage);
+        let output = output_origins(
+            std::slice::from_ref(s),
+            s.source,
+            OutputQuerySite::PipelineStage,
+            &stage,
+        );
         upstream.extend(output);
     }
 }
@@ -8274,7 +8319,7 @@ fn taint_command(
     }
     taint_call(c, name, span, tainted, sx, diags);
     if let Some(target) = tainted_read_target(c) {
-        taint_reader_target(name, target, tainted, sx);
+        taint_reader_target(c, target, tainted, sx);
     }
 }
 
@@ -8330,8 +8375,17 @@ fn command_can_abort(name: &str, handled: bool) -> bool {
     }
 }
 
-fn taint_reader_target(name: &str, target: &str, tainted: &mut Tainted, sx: &SlotCx) {
-    let origins = reader_origins(name, sx);
+fn taint_reader_target(c: &Command, target: &str, tainted: &mut Tainted, sx: &SlotCx) {
+    let name = expr_literal_str(&c.name);
+    let (input, origins) = reader_origins(name, sx);
+    sx.record_input(
+        c.name.source,
+        InputObservationKind::Reader {
+            input,
+            target: target.to_string(),
+            origins: origins.clone(),
+        },
+    );
     if name == "readline" {
         tainted.replace(target, origins);
     } else {
@@ -8340,11 +8394,14 @@ fn taint_reader_target(name: &str, target: &str, tainted: &mut Tainted, sx: &Slo
     }
 }
 
-fn reader_origins(name: &str, cx: &SlotCx) -> Origins {
+fn reader_origins(name: &str, cx: &SlotCx) -> (ReaderInput, Origins) {
     if name == "argv" {
-        return Origins::new();
+        return (ReaderInput::Arguments, Origins::new());
     }
-    cx.pipe_reader.unwrap_or(cx.stdin).clone()
+    match cx.pipe_reader {
+        Some(origins) => (ReaderInput::Pipeline, origins.clone()),
+        None => (ReaderInput::Stdin, cx.stdin.clone()),
+    }
 }
 
 fn resolve_unset_replacement(c: &Command, tainted: &mut Tainted, sx: &SlotCx) {
@@ -8819,20 +8876,44 @@ fn source_origins(expr: &Expr, cx: &SlotCx) -> Origins {
             return;
         };
         if cx.output.capture(body) {
-            origins.extend(output_origins(body, cx));
+            origins.extend(output_origins(
+                body,
+                body.source,
+                OutputQuerySite::Capture,
+                cx,
+            ));
         }
     });
     origins
 }
 
-fn output_origins(body: &[Statement], cx: &SlotCx) -> Origins {
+fn output_origins(
+    body: &[Statement],
+    source: NodeSource,
+    site: OutputQuerySite,
+    cx: &SlotCx,
+) -> Origins {
     let paths = cx.output.paths(body, &|name| {
         cx.summaries.get(name).map(|summary| summary.stdout.clone())
     });
-    let mut origins: Origins = paths.owners.into_iter().map(TaintOrigin::Shared).collect();
+    let mut origins: Origins = paths
+        .owners
+        .iter()
+        .cloned()
+        .map(TaintOrigin::Shared)
+        .collect();
     if paths.stdin {
         origins.extend(cx.stdin.iter().cloned());
     }
+    cx.record_input(
+        source,
+        InputObservationKind::Output {
+            site,
+            paths,
+            stdin: cx.stdin.clone(),
+            origins: origins.clone(),
+        },
+    );
     origins
 }
 
@@ -10871,6 +10952,7 @@ struct SlotCx<'a> {
     interface: &'a HashSet<String>,
     fns: &'a HashMap<String, CallSites>,
     output: &'a crate::output_taint::OutputTaint,
+    input_observations: &'a InputObservations,
     summaries: &'a HashMap<String, FnSummary>,
     fname: &'a str,
     body: &'a BodyCx,
@@ -10892,6 +10974,18 @@ struct SlotCx<'a> {
 }
 
 impl SlotCx<'_> {
+    fn record_input(&self, source: NodeSource, kind: InputObservationKind) {
+        let Some(id) = source.id else {
+            return;
+        };
+        let observation = InputObservation { source, kind };
+        let mut sites = self.input_observations.borrow_mut();
+        let contexts = sites.entry(id).or_default();
+        if !contexts.contains(&observation) {
+            contexts.push(observation);
+        }
+    }
+
     fn record_abort(&self, tainted: &Tainted) {
         if self.flow_live {
             merge_abort(&mut self.body.aborts.borrow_mut(), tainted.clone());

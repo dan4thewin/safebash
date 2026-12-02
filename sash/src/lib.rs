@@ -1852,6 +1852,26 @@ echo "$one $two $relay_one $relay_two ${redirected:!} $opened"
 echo "[$empty] $argument"
 "#;
 
+    const INPUT_CONTEXTS: &str = r#"fn shared { /bin/echo owned }
+fn pass { /bin/cat }
+fn collect {
+    /bin/cat | while readline local { echo "${local:!}" }
+}
+array raw
+argv raw
+if [[ -n "${raw[0]:!}" ]] { echo args }
+str first=$(shared)
+echo "${first:!}"
+shared | pass | while readline piped {
+    str nested=$(if readline hidden { echo "${hidden:!}" })
+    if readline opened </dev/null { echo "${opened:!}" }
+    echo "${piped:!}[${nested:!}]"
+}
+str last=$(pass </dev/null)
+echo "[${last:!}]"
+collect </dev/null
+"#;
+
     const SOURCE: &str = r#"
 fn count -> int { return 7 }
 fn sum -> int { return $(( A[0] + (count) )) }
@@ -2135,6 +2155,173 @@ echo "$text"
         }
     }
 
+    fn assert_input_source_links(prepared: &PreparedProgram) {
+        use validate::{InputObservationKind, OutputQuerySite};
+        let nodes = source_nodes(&prepared.source.readable);
+        assert_eq!(nodes, source_nodes(&prepared.source.bound));
+        let observations = prepared.source.semantics.taint.input_observations.borrow();
+        assert_eq!(observations.len(), 12, "{observations:#?}");
+        for (id, observation) in observations
+            .iter()
+            .flat_map(|(id, contexts)| contexts.iter().map(move |observation| (id, observation)))
+        {
+            assert_eq!(nodes[id].1, observation.source);
+            let expected = match observation.kind {
+                InputObservationKind::Output {
+                    site: OutputQuerySite::Capture,
+                    ..
+                } => ir::SourceNodeKind::Body,
+                InputObservationKind::Output {
+                    site: OutputQuerySite::PipelineStage,
+                    ..
+                } => ir::SourceNodeKind::Statement,
+                InputObservationKind::Reader { .. } => ir::SourceNodeKind::Expression,
+            };
+            assert_eq!(nodes[id].0, expected);
+        }
+    }
+
+    fn expected_output_queries() -> Vec<validate::InputObservationKind> {
+        use output_taint::OutputPaths;
+        use validate::{InputObservationKind::Output, Origins, OutputQuerySite::*, TaintOrigin::*};
+        let stdin = Origins::from([Stdin]);
+        let shared = Origins::from([Shared("shared".into())]);
+        let pass = Origins::from([Shared("pass".into())]);
+        let both = Origins::from([Shared("pass".into()), Shared("shared".into())]);
+        let external = OutputPaths {
+            direct: true,
+            stdin: true,
+            ..OutputPaths::default()
+        };
+        let direct = OutputPaths {
+            direct: true,
+            ..OutputPaths::default()
+        };
+        let shared_paths = OutputPaths {
+            owners: ["shared".into()].into(),
+            stdin: true,
+            ..OutputPaths::default()
+        };
+        let pass_paths = OutputPaths {
+            owners: ["pass".into()].into(),
+            stdin: true,
+            ..OutputPaths::default()
+        };
+        let opened = OutputPaths {
+            direct: true,
+            owners: ["pass".into()].into(),
+            ..OutputPaths::default()
+        };
+        let query = |site, paths, stdin, origins| Output {
+            site,
+            paths,
+            stdin,
+            origins,
+        };
+        vec![
+            query(PipelineStage, external, stdin.clone(), stdin.clone()),
+            query(PipelineStage, direct.clone(), stdin, Origins::new()),
+            query(
+                Capture,
+                shared_paths.clone(),
+                Origins::new(),
+                shared.clone(),
+            ),
+            query(PipelineStage, shared_paths, Origins::new(), shared.clone()),
+            query(PipelineStage, pass_paths, shared, both),
+            query(PipelineStage, direct, Origins::new(), Origins::new()),
+            query(Capture, opened, Origins::new(), pass),
+        ]
+    }
+
+    #[test]
+    fn prepared_input_contexts_join_output_queries() {
+        for flags in [vec![], vec!["--no-taint-cst"], vec!["--no-taint"]] {
+            let prepared = prepare_program("input-contexts.sb", INPUT_CONTEXTS, &flags);
+            assert_input_source_links(&prepared);
+            let observations = prepared.source.semantics.taint.input_observations.borrow();
+            let captures = capture_nodes(&prepared.source.readable);
+            assert_eq!(captures.len(), 3);
+            let buffered = captures[1].id.unwrap();
+            assert!(!observations.contains_key(&buffered));
+            assert_eq!(
+                prepared.source.semantics.taint.output.acquisitions.borrow()[&buffered].kind,
+                output_taint::AcquisitionKind::Output {
+                    buffer_eligible: true,
+                }
+            );
+            let outputs: Vec<_> = observations
+                .values()
+                .flatten()
+                .filter(|observation| {
+                    matches!(
+                        observation.kind,
+                        validate::InputObservationKind::Output { .. }
+                    )
+                })
+                .map(|observation| observation.kind.clone())
+                .collect();
+            assert_eq!(outputs, expected_output_queries());
+        }
+    }
+
+    #[test]
+    fn prepared_input_contexts_keep_reader_sources() {
+        use validate::{InputObservationKind, Origins, ReaderInput::*, TaintOrigin};
+        for flags in [vec![], vec!["--no-taint-cst"], vec!["--no-taint"]] {
+            let prepared = prepare_program("input-contexts.sb", INPUT_CONTEXTS, &flags);
+            assert_input_source_links(&prepared);
+            let observations = prepared.source.semantics.taint.input_observations.borrow();
+            let readers: Vec<_> = observations
+                .values()
+                .flatten()
+                .filter_map(|observation| match &observation.kind {
+                    InputObservationKind::Reader {
+                        input,
+                        target,
+                        origins,
+                    } => Some((
+                        prepared.ssa.source_names.original(target).to_string(),
+                        *input,
+                        origins.clone(),
+                    )),
+                    InputObservationKind::Output { .. } => None,
+                })
+                .collect();
+            assert_eq!(
+                readers,
+                vec![
+                    (
+                        String::from("local"),
+                        Pipeline,
+                        Origins::from([TaintOrigin::Stdin]),
+                    ),
+                    (String::from("raw"), Arguments, Origins::new()),
+                    (
+                        String::from("piped"),
+                        Pipeline,
+                        Origins::from([
+                            TaintOrigin::Shared("pass".into()),
+                            TaintOrigin::Shared("shared".into()),
+                        ]),
+                    ),
+                    (String::from("hidden"), Stdin, Origins::new()),
+                    (String::from("opened"), Stdin, Origins::new()),
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn prepared_input_observations_require_real_source_identity() {
+        let prepared = prepare_program("input-contexts.sb", INPUT_CONTEXTS, &[]);
+        let mut bound = prepared.source.bound;
+        bound.walk_source_nodes_mut(&mut |_, source| source.id = None);
+        let analysis = validate::check_taint(&bound, &scratch::Bindings::default());
+        assert!(analysis.diagnostics.is_empty());
+        assert!(analysis.input_observations.borrow().is_empty());
+    }
+
     #[test]
     fn prepared_input_facts_do_not_hide_bypassed_diagnostics() {
         let prepared = prepare_program(
@@ -2159,6 +2346,23 @@ echo "$text"
             output_taint::AcquisitionKind::Output {
                 buffer_eligible: false,
             }
+        );
+        let observations = prepared.source.semantics.taint.input_observations.borrow();
+        assert_eq!(
+            observations[&source.id.unwrap()],
+            vec![validate::InputObservation {
+                source,
+                kind: validate::InputObservationKind::Output {
+                    site: validate::OutputQuerySite::Capture,
+                    paths: output_taint::OutputPaths {
+                        direct: true,
+                        stdin: true,
+                        ..output_taint::OutputPaths::default()
+                    },
+                    stdin: validate::Origins::new(),
+                    origins: validate::Origins::new(),
+                },
+            }]
         );
     }
 

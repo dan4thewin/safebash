@@ -1,6 +1,6 @@
 ## Focus: current-main alignment and a real generated C++ slice
 
-**2026-12-02: lowering retains typed result contexts on actual statement origins.**
+**2026-12-02: contextual output queries and reader inputs now survive analysis.**
 DG accepted [DD#16](decisions/DD16-current-main-and-structured-json-ir.md)
 and publication of the revised producer draft and dependency-ordered
 [roadmap](tasks/cpp-current-main-roadmap.md), then authorized the linked-worktree
@@ -195,6 +195,17 @@ loss/boundary controls and unchanged native/C fixture behavior and artifacts.
 The 13736-check gate preserves every identity/status; units pass 291/27/20.
 Missing contexts stay absent. Complete consumption, contextual output/reader
 and target joins remain open before canonical JSON and generated acceptance.
+
+The validator now also retains its actual contextual output paths, supplied
+stdin witnesses and resolved owners, plus reader input selections and
+canonical targets. Equal analysis visits are deduplicated; absent queries
+remain absent, including a buffered capture that itself contains a reader.
+[Journal 053](journal/053-contextual-input-observations.md) records the source
+joins, eight compiled controls and unchanged native/C behavior/artifacts.
+The 13736-check gate preserves every identity/status; units pass 294/27/20.
+These are frontend observations, not runtime states or complete value taint.
+Complete result/conversion/check joins, target qualification, JSON and
+generated C++ acceptance remain unfinished.
 
 This checkout now builds its own current-main compiler and companion runtime;
 its index, locks, databases and outputs are independent. The baseline
