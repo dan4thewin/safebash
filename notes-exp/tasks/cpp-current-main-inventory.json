@@ -41,9 +41,9 @@
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
     "binding": {
-      "available": "SourceNames retains canonical/source spellings, deterministic owners linked to AST nodes, lexical occurrence contexts, and explicit ordinary/argument-collection/slot references with operand roles. Named functions own args/A-E input contexts; captures and predicates inherit those inputs independently of private lexical ownership. global_names includes implicit main-loop and reader targets. PATH resolution retains original command spelling and head identity. Lowering preserves body roots and links actual meaningful-zero private assignments to their entry origins. BindingFacts retains actual const declaration targets and scratch constructions for lowering, plus canonical contextual ERR imports for terminal checking; absent imports are not an empty set.",
+      "available": "SourceNames retains canonical/source spellings, deterministic owners linked to AST nodes, lexical occurrence contexts, and explicit ordinary/argument-collection/slot references with operand roles. Named functions own args/A-E input contexts; captures and predicates inherit those inputs independently of private lexical ownership. global_names includes implicit main-loop and reader targets. PATH resolution retains original command spelling and head identity. Lowering preserves body roots and links actual meaningful-zero private assignments to their entry origins. BindingFacts retains actual const declaration targets and scratch constructions for lowering, plus canonical contextual ERR imports for terminal checking; absent imports are not an empty set. PreparedProgram keeps the readable/bound trees, checked types, shared function analyses and final SSA together; source names and completed binding facts remain with the SSA owner after the late ERR gate.",
       "missing": "Public initialization/lifetime and mutability packaging, complete occurrence types and resolved-operation joins, and serialized links. Contextual ERR readonly access must not be presented as universal global immutability.",
-      "evidence": ["sash/src/bindings.rs#resolve", "sash/src/bindings.rs#global_names", "sash/src/bindings.rs#local", "sash/src/bindings.rs#child_owner", "sash/src/bindings.rs#predicate_scope", "sash/src/bindings.rs#add_scope", "sash/src/bindings.rs#own_node", "sash/src/bindings.rs#binding_reference", "sash/src/bindings.rs#reference", "sash/src/bindings.rs#BindingFacts", "sash/src/validate.rs#check_binding_facts", "sash/src/validate.rs#err_imports", "sash/src/terminal.rs#check_err", "sash/src/transform/entry.rs#ir_to_ssa_typed", "sash/src/transform/functions.rs#initialize_body_locals", "sash/src/ssa.rs#SourceBodyEntry"],
+      "evidence": ["sash/src/bindings.rs#resolve", "sash/src/bindings.rs#global_names", "sash/src/bindings.rs#local", "sash/src/bindings.rs#child_owner", "sash/src/bindings.rs#predicate_scope", "sash/src/bindings.rs#add_scope", "sash/src/bindings.rs#own_node", "sash/src/bindings.rs#binding_reference", "sash/src/bindings.rs#reference", "sash/src/bindings.rs#BindingFacts", "sash/src/validate.rs#check_binding_facts", "sash/src/validate.rs#err_imports", "sash/src/terminal.rs#check_err", "sash/src/transform/entry.rs#ir_to_ssa_typed", "sash/src/transform/functions.rs#initialize_body_locals", "sash/src/ssa.rs#SourceBodyEntry", "sash/src/lib.rs#CheckedSource", "sash/src/lib.rs#PreparedProgram", "sash/src/lib.rs#prepare_program"],
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
     "type": {
@@ -89,15 +89,15 @@
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
     "fd": {
-      "available": "resolved_fd, validated_fd_number and program_referenced_fds provide canonical descriptor facts across every body.",
+      "available": "resolved_fd, validated_fd_number and program_referenced_fds provide canonical descriptor facts across every body. PreparedProgram retains the final SsaProgram.user_fds, including descriptors in unused functions, nested captures and handlers; no exporter-private scan is needed.",
       "missing": "Export source-FD reservations and redirect operands/order; generated private descriptors must not collide with source descriptors.",
-      "evidence": ["sash/src/ir.rs#resolved_fd", "sash/src/ir.rs#validated_fd_number", "sash/src/ir.rs#program_referenced_fds"],
+      "evidence": ["sash/src/ir.rs#resolved_fd", "sash/src/ir.rs#validated_fd_number", "sash/src/ir.rs#program_referenced_fds", "sash/src/ssa.rs#SsaProgram", "sash/src/lib.rs#PreparedProgram"],
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
     "validation": {
-      "available": "Normal source validation, binding, type checking and lowering precede artifact production; native/C additionally run the SSA taint backstop.",
-      "missing": "Record actual validation/profile switches and retained checked facts without claiming unrun passes. No consumer taint re-inference or implicit bypass.",
-      "evidence": ["sash/src/lib.rs#cli_main", "sash/src/lib.rs#run_ssa_taint_gate", "sash/src/validate.rs#check_taint", "spec/taint.sh#globintro.1"],
+      "available": "PreparedProgram retains actual source/SSA taint enforcement with the checked facts. Source enforcement is Enforced or Bypassed; source taint analysis is still computed under bypass. SSA enforcement is absent until its output gate is reached, then Enforced or Bypassed. IR/manifest remain before that gate; native/C enforce it unless --no-taint. --no-taint-cst bypasses source enforcement only. Structural, binding and type checks retain their existing boundaries.",
+      "missing": "Serialize actual enforcement and remaining profile/validation/target qualifications without claiming unrun passes. Reconcile one standalone/embedded artifact with output-specific gate provenance; no consumer taint re-inference, implicit bypass or silent admission change.",
+      "evidence": ["sash/src/lib.rs#cli_main", "sash/src/lib.rs#ValidationFacts", "sash/src/lib.rs#TaintEnforcement", "sash/src/lib.rs#run_ssa_taint_gate", "sash/src/validate.rs#check_taint", "spec/taint.sh#globintro.1"],
       "owner": "notes-exp/tasks/emit-ir-json-for-c-transpiler.md"
     },
     "publication": {

@@ -73,7 +73,7 @@ No new hand-written pair advances the generated-slice completion gate.
 | Iteration/cells | Sorted entry snapshots for map keys, runtime-key unset, ordinary-word keys, checked scalar/cell types | Runtime alignment, source facts |
 | Values | Lookup text/presence versus eager default values; present-empty; counted bytes and current cstring escapes | Source facts, language completion |
 | New operation families | DD137 slice; glob/rglob; mkdtemp directory argument; cpath?/redirect proofs | Runtime and language completion; regex for rglob |
-| Artifact seam | Schema 4 -> new JSON version; optional EXIT/ERR, exact numbers/strings, source FD set, validation provenance | JSON producer |
+| Artifact seam | Interim Janet schema 5 -> new JSON version; optional EXIT/ERR, exact numbers/strings, source FD set, validation provenance | JSON producer |
 | Signals | Whole-program relevance and every explicit/backend-emitted poll, including protected return/reader edges | Signal-plan bridge, checkpoint regression |
 
 The completed baseline owner expanded this table into the tracked

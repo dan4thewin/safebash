@@ -49,6 +49,15 @@ changes detailed in sections 2-4 below; this task owns their serialized
 contract, artifact integration, documentation, and source-driven assertions.
 These sections are interface requirements, not duplicate implementation owners.
 
+The prerequisite now supplies a retained `PreparedProgram` handoff
+([journal 046](../journal/046-retained-driver-handoff.md)). It contains the
+readable/bound trees, actual checked types, shared function analyses and final
+SSA-owned names/binding/descriptor facts. Source/SSA taint enforcement records
+explicit bypass and an unreached SSA gate. Complete semantic facts remain
+open, and this is not yet a prepared serialized artifact. Preserve the
+standalone/embedded identity requirement without pretending the current
+output paths have identical validation histories.
+
 This task does not implement the consumer, select C++ calling conventions,
 or change source-language policy. The C++17 runtime is already selected and
 substantially implemented; its current-main migration has a separate owner.
@@ -62,16 +71,16 @@ do not apply edits by historical line number.
 
 | Responsibility | Where to start | Recognizable behavior to find |
 |---|---|---|
-| Current IR serialization | `sash/src/emit_ir.rs`; currently `emit_ir` | Exhaustive matches over statements, expressions, tests, and arithmetic; main writes Janet schema 4 with statements and optional EXIT/ERR |
-| Compiler orchestration | `sash/src/lib.rs`; the `--emit-ir` branch and its callers | Holds a source-named program, a lexically bound copy, source-name restoration, and SSA; chooses stdout output or native compilation |
+| Current IR serialization | `sash/src/emit_ir.rs`; currently `emit_ir` | Exhaustive matches over statements, expressions, tests, and arithmetic; writes Janet schema 5 with source-shaped C-for and optional EXIT/ERR |
+| Compiler orchestration | `sash/src/lib.rs`; `prepare_program` and the output dispatch | Retains readable/bound trees, checked types/functions and final SSA facts in PreparedProgram; records actual taint enforcement without moving the output gates |
 | Lexical identity | `sash/src/bindings.rs`; currently `resolve` and `SourceNames` | Separates globals from function/capture locals, rewrites references and name operands, and remembers original spellings |
 | Type facts | `sash/src/type_check.rs`; `CheckedTypes` and the checking entry point | Main retains actual binding/element types and array/map kinds; retain remaining occurrence and signature facts at their shared producers |
 | Effective result kind | `FnClass` and its shared classification callers | Distinguishes void/status/int, including forwarding; declared `Function.return_type` alone cannot supply this |
-| Scalar argument signatures | Currently `sash/src/transform/functions.rs`; `analyze_arity` is one locator | Scans literal `args` indices, optional dispositions, dynamic indices, and whole-argument access; produces a fixed argument range or a variadic floor |
+| Scalar argument signatures | `sash/src/function_facts.rs`; `FunctionFacts` and `analyze_arity` | Shared analysis retains a fixed argument range or variadic floor and definition defects; lowering uses the same result |
 | Collection signatures | Currently in `sash/src/type_check.rs` | Propagates array/map and element types through collection-argument calls to a fixpoint |
 | Callee and intrinsic meaning | `sash/src/resolve.rs`, the builtin classification in `ssa.rs`, and their callers | Resolves external paths, recognizes compiler-owned names, and distinguishes integer producers, string producers, and statements |
 | High-level tree and shared walkers | `sash/src/ir.rs` | Statement/expression enums, body enumerators, scoped traversal, source locations, and helpers for builtin operand roles |
-| C-style loop parsing | `sash/src/parse/parser.rs` and `parse/arith.rs` | The `for` branch followed by `((`; splits initialization/test/update and currently constructs initialization plus a while whose body ends with the update |
+| C-style loop parsing | `sash/src/parse/parser.rs` and `parse/arith.rs` | The `for` branch followed by `((`; retains initialization, test, update and body in a first-class CFor |
 | Loop lowering | `sash/src/transform/`, particularly control-flow lowering | Creates loop condition/body/exit blocks and records break/continue destinations |
 | Re-lexed source positions | `sash/src/parse/`, especially scanner origins and span-building helpers | Translates positions inside captures, indices, and arithmetic back to the enclosing source |
 | Source descriptors | `ir::program_referenced_fds` and its callers | Canonical whole-program source-FD reservation inventory, distinct from private runtime allocation |
@@ -87,7 +96,7 @@ merely because this plan names it.
 
 - [ ] Publish the schema/operation vocabulary and a small real-source
   readable example before freezing the consumer contract. Allocate the next
-  unused version; do not relabel changed JSON as Janet schema 4.
+  unused version; do not relabel changed JSON as the existing Janet schema.
 - [ ] Use `serde_json` for JSON construction and escaping. Add only the
   direct dependencies needed by the chosen serialization approach.
 - [ ] Keep explicit, exhaustive matches over the compiler's IR enums.

@@ -121,9 +121,20 @@ correspondence is not yet a serialized fact interface; artifacts remain
 Janet schema 5.
 
 `CheckedTypes` is the type checker's result, not a hint to a second inference
-pass. Lowering uses it and builds one `SsaProgram`. Signal planning and
-handler checks operate on that program; native and C emission both run the
-SSA taint backstop on it, subject to the explicit taint switch.
+pass. The integration driver's `PreparedProgram` keeps the readable and
+bound trees, actual checked types, shared function analyses, and one final
+`SsaProgram` together. Lowering still uses the bound tree. The retained SSA
+owns source-name correspondence, canonical source-FD reservations and the
+binding facts completed by the late ERR gate, not an earlier partial copy.
+Signal planning and handler checks retain their existing order.
+
+The package records source-taint enforcement separately from the SSA gate:
+enforced, explicitly bypassed, or (for SSA) not reached. IR and manifest
+outputs still return before that gate; native and C reach it, with
+`--no-taint` recording bypass rather than successful verification.
+`--no-taint-cst` bypasses source enforcement only. Source taint analysis is
+still computed under bypass. This does not unify artifact admission or
+provide complete validation/target qualification; serialization is unchanged.
 
 On the integration branch, `CheckedTypes` also retains the checker's full
 collection signatures. Lowering borrows the result, copying its binding maps

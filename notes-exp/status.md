@@ -1,6 +1,6 @@
 ## Focus: current-main alignment and a real generated C++ slice
 
-**2026-12-02: arithmetic input types retained at their checked sources.**
+**2026-12-02: checked source and final SSA retained in one driver handoff.**
 DG accepted [DD#16](decisions/DD16-current-main-and-structured-json-ir.md)
 and publication of the revised producer draft and dependency-ordered
 [roadmap](tasks/cpp-current-main-roadmap.md), then authorized the linked-worktree
@@ -71,8 +71,8 @@ advice, including bare calls, indices, conditions and nested calls.
 [Journal 040](journal/040-retained-call-bindings.md) records the retained
 facts, original-compiler and independent compiled controls, and preserved
 real-CLI behavior/artifacts. Complete operation/element/conversion facts,
-result channels, capture provenance and the aggregate driver package remain
-open; the artifact is still Janet schema 5.
+result channels and capture provenance remain open; the artifact is still
+Janet schema 5.
 `CheckedTypes.operations` now retains source-linked command and arithmetic
 invocation targets using shared resolution, including actual builtin
 spellings and resolved external paths. Existing user-call discovery projects
@@ -118,8 +118,17 @@ preserves intrinsic words and quoted map keys while reaching their embedded
 arithmetic. [Journal 045](journal/045-retained-arithmetic-inputs.md) records
 two API assertions, eight independently compiled controls, unchanged
 native/C behavior and Janet/C artifacts, and the 13722-check preservation
-gate. Complete conversion/result/capture/provenance and driver packaging
-remain active; this prerequisite is not JSON or generated-code completion.
+gate. Complete conversion/result/capture/provenance remains active.
+The driver now retains readable/bound source, actual types and shared function
+analyses with its final SSA. Source names, canonical source-FD reservations
+and completed late-ERR binding facts keep their authoritative SSA owner.
+Source and SSA taint enforcement are recorded independently, including bypass
+and an unreached SSA gate. IR/manifest still precede that gate; native/C still
+reach it. [Journal 046](journal/046-retained-driver-handoff.md) records three
+API assertions, nine independently compiled loss controls and preserved
+real-CLI output paths and embedded artifacts. This does not complete other
+validation/target qualifications or change Janet schema 5; JSON and generated
+acceptance remain open.
 
 This checkout now builds its own current-main compiler and companion runtime;
 its index, locks, databases and outputs are independent. The baseline

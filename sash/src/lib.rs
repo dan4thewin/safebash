@@ -442,47 +442,102 @@ pub fn cli_main(args: Vec<String>) {
 
     apply_and_check_flags(&parsed.flags);
 
-    let program = parse_and_resolve(input, &source);
-    let (bound, names) = bindings::resolve(&program, &source);
-    let (type_map, taint_analysis, binding_facts) =
-        run_semantic_checks(input, &bound, &parsed.flags, &names);
+    let mut prepared = prepare_program(input, &source, &parsed.flags);
+    if maybe_emit_alt_output(input, &parsed.flags, &mut prepared) {
+        return;
+    }
+
+    compile_native(input, &source, &mut prepared, &parsed);
+}
+
+struct CheckedSource {
+    readable: ir::Program,
+    bound: ir::Program,
+    types: type_check::CheckedTypes,
+    functions: std::rc::Rc<function_facts::FunctionFacts>,
+}
+
+/// Shared preparation; output-specific SSA taint enforcement may not have run.
+struct PreparedProgram {
+    source: CheckedSource,
+    ssa: ssa::SsaProgram,
+    validation: ValidationFacts,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TaintEnforcement {
+    Enforced,
+    Bypassed,
+}
+
+struct ValidationFacts {
+    source_taint: TaintEnforcement,
+    /// None means not reached, not bypassed or successfully verified.
+    ssa_taint: Option<TaintEnforcement>,
+}
+
+fn prepare_program(input: &str, text: &str, flags: &[&str]) -> PreparedProgram {
+    let validation = ValidationFacts {
+        source_taint: if cst_taint_disabled(flags) {
+            TaintEnforcement::Bypassed
+        } else {
+            TaintEnforcement::Enforced
+        },
+        ssa_taint: None,
+    };
+    let readable = parse_and_resolve(input, text);
+    let (bound, names) = bindings::resolve(&readable, text);
+    let (types, taint_analysis, binding_facts) =
+        run_semantic_checks(input, &bound, validation.source_taint, &names);
     let functions = std::rc::Rc::new(function_facts::FunctionFacts::new(&bound));
+    let source = CheckedSource {
+        readable,
+        bound,
+        types,
+        functions,
+    };
 
     // Transform-time compile errors precede the dead-variable gate for every backend.
-    let mut ssa = transform_or_exit(input, &bound, &names, &type_map, &binding_facts, &functions);
-    ssa.source_names = names.clone();
+    let mut ssa = transform_or_exit(
+        input,
+        &source.bound,
+        &names,
+        &source.types,
+        &binding_facts,
+        &source.functions,
+    );
+    ssa.source_names = names;
     reject_bound_diagnostics(
         input,
-        &names,
+        &ssa.source_names,
         scratch::check_writes(&ssa, &binding_facts.scratch),
     );
     signals::prepare(&mut ssa, &taint_analysis.signal_pairs);
     reject_bound_diagnostics(
         input,
-        &names,
-        regex_proof::check(&ssa, !ssa_taint_disabled(&parsed.flags)),
+        &ssa.source_names,
+        regex_proof::check(&ssa, !ssa_taint_disabled(flags)),
     );
     check_terminal_or_exit(
         input,
-        &bound,
+        &source.bound,
         &mut ssa,
         &taint_analysis,
-        &parsed.flags,
-        &names,
+        validation.source_taint,
     );
 
     // DD#86: more-specific semantic/type/transform errors win over SB5050.
     reject_bound_diagnostics(
         input,
-        &names,
-        validate::check_dead_variables(&bound, &names),
+        &ssa.source_names,
+        validate::check_dead_variables(&source.bound, &ssa.source_names),
     );
 
-    if maybe_emit_alt_output(input, &parsed.flags, &program, &ssa) {
-        return;
+    PreparedProgram {
+        source,
+        ssa,
+        validation,
     }
-
-    compile_native(input, &source, &program, &ssa, &parsed);
 }
 
 fn reject_bound_diagnostics(
@@ -662,10 +717,12 @@ fn cst_taint_disabled(flags: &[&str]) -> bool {
 /// DD#82: run the SSA taint backstop unless `--no-taint` disabled it. Exits
 /// the process on a rejection. Kept as its own function so `compile_native`
 /// stays flat (complexity gate).
-fn run_ssa_taint_gate(input: &str, ssa: &crate::ssa::SsaProgram, flags: &[&str]) {
+fn run_ssa_taint_gate(input: &str, prepared: &mut PreparedProgram, flags: &[&str]) {
     if ssa_taint_disabled(flags) {
+        prepared.validation.ssa_taint = Some(TaintEnforcement::Bypassed);
         return;
     }
+    let ssa = &prepared.ssa;
     let taint_ices = ssa_taint::verify_ssa_taint(ssa);
     if !taint_ices.is_empty() {
         for ice in &taint_ices {
@@ -673,6 +730,7 @@ fn run_ssa_taint_gate(input: &str, ssa: &crate::ssa::SsaProgram, flags: &[&str])
         }
         std::process::exit(1);
     }
+    prepared.validation.ssa_taint = Some(TaintEnforcement::Enforced);
 }
 
 /// DD#82: `--no-taint` disables ALL taint checking (both the CST front-end
@@ -689,19 +747,18 @@ fn check_terminal_or_exit(
     bound: &ir::Program,
     ssa: &mut ssa::SsaProgram,
     analysis: &validate::TaintAnalysis,
-    flags: &[&str],
-    names: &bindings::SourceNames,
+    source_taint: TaintEnforcement,
 ) {
     ssa.binding_facts.err_imports = ssa
         .handlers
         .contains_key(&ir::HandlerKind::Err)
         .then(|| validate::err_imports(bound));
     let mut errors = terminal::check_err(ssa);
-    if !cst_taint_disabled(flags) {
+    if source_taint == TaintEnforcement::Enforced {
         errors.extend(analysis.check_signal_entries(&ssa_taint::signal_entries(ssa)));
     }
     if !errors.is_empty() {
-        restore_diagnostics(&mut errors, names);
+        restore_diagnostics(&mut errors, &ssa.source_names);
         print_diags(input, &errors);
         std::process::exit(1);
     }
@@ -710,7 +767,7 @@ fn check_terminal_or_exit(
 fn run_semantic_checks(
     input: &str,
     program: &crate::ir::Program,
-    flags: &[&str],
+    source_taint: TaintEnforcement,
     names: &bindings::SourceNames,
 ) -> (
     type_check::CheckedTypes,
@@ -722,7 +779,7 @@ fn run_semantic_checks(
     // `VersionState::define` asserts it never arrives.
     let (bindings, mut tdiags) = validate::check_binding_facts(program, names);
     let mut taint_analysis = validate::check_taint(program, &bindings.scratch);
-    if !cst_taint_disabled(flags) {
+    if source_taint == TaintEnforcement::Enforced {
         tdiags.append(&mut taint_analysis.diagnostics);
     }
     tdiags.extend(validate::check_positionals(program));
@@ -823,22 +880,17 @@ fn transform_or_exit(
 /// (`--emit-ir`, `--emit-c`, `--manifest`). Returns `true` if one
 /// fired (caller should return); `false` if none matched (caller
 /// proceeds to native codegen).
-fn maybe_emit_alt_output(
-    input: &str,
-    flags: &[&str],
-    program: &crate::ir::Program,
-    ssa: &crate::ssa::SsaProgram,
-) -> bool {
+fn maybe_emit_alt_output(input: &str, flags: &[&str], prepared: &mut PreparedProgram) -> bool {
     if flags.contains(&"--emit-ir") {
-        print!("{}", emit_ir::emit_ir(program));
+        print!("{}", emit_ir::emit_ir(&prepared.source.readable));
         return true;
     }
     if flags.contains(&"--emit-c") {
-        emit_c_to_stdout(input, flags, ssa);
+        emit_c_to_stdout(input, flags, prepared);
         return true;
     }
     if flags.contains(&"--manifest") {
-        emit_manifest(ssa);
+        emit_manifest(&prepared.ssa);
         return true;
     }
     false
@@ -849,7 +901,7 @@ fn maybe_emit_alt_output(
 /// linked against libsash_rt.a is a differential oracle against
 /// Cranelift-compiled output of the same SSA — any disagreement
 /// is a bug somewhere in the compiler.
-fn emit_c_to_stdout(input: &str, flags: &[&str], ssa: &crate::ssa::SsaProgram) {
+fn emit_c_to_stdout(input: &str, flags: &[&str], prepared: &mut PreparedProgram) {
     // DD#82: the SSA taint backstop runs here too. It is the *second* layer —
     // the CST pass normally rejects first — but `--no-taint-cst` disables that
     // one, and the backstop also covers documented CST gaps (see the note at
@@ -858,8 +910,8 @@ fn emit_c_to_stdout(input: &str, flags: &[&str], ssa: &crate::ssa::SsaProgram) {
     // compiled and printed the value, where native exits 1. The c backend is
     // also the differential oracle, so it has to run the same gates or the
     // comparison is between two different compilers.
-    run_ssa_taint_gate(input, ssa, flags);
-    print!("{}", emit_c::emit_c(ssa));
+    run_ssa_taint_gate(input, prepared, flags);
+    print!("{}", emit_c::emit_c(&prepared.ssa));
 }
 
 /// `--extract <binary> [source|ir|manifest]`: dump one embedded artifact
@@ -1084,8 +1136,7 @@ fn native_error<T>(message: String) -> T {
 fn compile_native(
     input: &str,
     source: &str,
-    program: &crate::ir::Program,
-    ssa: &crate::ssa::SsaProgram,
+    prepared: &mut PreparedProgram,
     parsed: &ParsedCli<'_>,
 ) {
     let output = native_output_path(input, parsed.output_path, parsed.inline_source.is_some());
@@ -1093,20 +1144,22 @@ fn compile_native(
         .native
         .as_ref()
         .expect("native mode has target options");
-    run_ssa_taint_gate(input, ssa, &parsed.flags);
+    run_ssa_taint_gate(input, prepared, &parsed.flags);
     let runtime = options.runtime_path().unwrap_or_else(native_error);
     let isa = options.target.isa().unwrap_or_else(native_error);
 
     let trace = parsed.flags.contains(&"--trace");
-    let obj_bytes = match codegen::compile_to_object(program, ssa, source, trace, isa) {
-        Ok(bytes) => bytes,
-        Err(diags) => {
-            for d in &diags {
-                eprintln!("{}:{}", input, ssa.source_names.restore(d));
+    let ssa = &prepared.ssa;
+    let obj_bytes =
+        match codegen::compile_to_object(&prepared.source.readable, ssa, source, trace, isa) {
+            Ok(bytes) => bytes,
+            Err(diags) => {
+                for d in &diags {
+                    eprintln!("{}:{}", input, ssa.source_names.restore(d));
+                }
+                std::process::exit(1);
             }
-            std::process::exit(1);
-        }
-    };
+        };
     options
         .link(&obj_bytes, &runtime, std::path::Path::new(&output))
         .unwrap_or_else(native_error);
@@ -1245,26 +1298,154 @@ mod invariant_tests {
 }
 
 #[cfg(test)]
+mod prepared_program_tests {
+    use super::*;
+
+    const SOURCE: &str = r#"
+fn count -> int { return 7 }
+fn sum -> int { return $(( A[0] + (count) )) }
+fn tell { str word=$1; echo "$word" 7>/dev/null }
+fn unused_descriptors { echo inert 19>&17; close 37 }
+int array numbers=(2)
+int total=$(sum =numbers)
+tell "$total"
+str captured=$(str inner=$(- /bin/echo nested 31>/dev/null); attest inner [[ $inner == nested ]]; echo "$inner")
+const frozen=stable
+echo "$captured $frozen"
+str value=global
+EXIT { echo "$value" >&1 }
+ERR { echo "${value:!}" 23>/dev/null }
+"#;
+
+    #[test]
+    fn prepared_source_retains_checked_joins() {
+        let prepared = prepare_program("prepared-source.sb", SOURCE, &[]);
+        let original = prepared
+            .source
+            .readable
+            .function_defs()
+            .find(|f| f.name == "tell")
+            .unwrap();
+        let bound = prepared
+            .source
+            .bound
+            .function_defs()
+            .find(|f| f.name == "tell")
+            .unwrap();
+        let ir::StmtKind::Declaration(original_decl) = &original.body[0].kind else {
+            panic!("source local declaration");
+        };
+        let ir::StmtKind::Declaration(bound_decl) = &bound.body[0].kind else {
+            panic!("bound local declaration");
+        };
+        let original_local = &original_decl.assignments[0];
+        let bound_local = &bound_decl.assignments[0];
+        assert_eq!(original_local.name, "word");
+        assert_ne!(bound_local.name, original_local.name);
+        assert!(original_local.source.id.is_some());
+        assert_eq!(original_local.source, bound_local.source);
+        assert_eq!(original.body.source, bound.body.source);
+        assert_eq!(
+            prepared.ssa.source_names.original(&bound_local.name),
+            original_local.name
+        );
+        assert_eq!(
+            prepared.source.types.vars.get(&bound_local.name),
+            Some(&ir::VarType::String)
+        );
+        assert_eq!(
+            prepared.source.types.slot_signatures["sum"],
+            type_check::CollectionSignature {
+                arity: 1,
+                slots: [
+                    Some(type_check::CollectionType {
+                        is_map: false,
+                        element: ir::VarType::Int,
+                    }),
+                    None,
+                    None,
+                    None,
+                    None,
+                ],
+            }
+        );
+        assert_eq!(
+            prepared.source.functions.classes["sum"],
+            function_facts::FnClass::Int
+        );
+        assert_eq!(
+            prepared.source.functions.classes["tell"],
+            function_facts::FnClass::Void
+        );
+        assert_eq!(
+            prepared.source.functions.scalars["tell"].arity,
+            function_facts::Arity::Fixed { min: 1, max: 1 }
+        );
+    }
+
+    #[test]
+    fn prepared_program_retains_final_ssa_facts() {
+        let prepared = prepare_program("prepared-facts.sb", SOURCE, &[]);
+        assert_eq!(prepared.ssa.user_fds, vec![1, 7, 17, 19, 23, 31, 37]);
+        assert_eq!(
+            prepared.ssa.binding_facts.err_imports,
+            Some(
+                ["numbers", "total", "captured", "frozen", "value"]
+                    .map(str::to_string)
+                    .into_iter()
+                    .collect()
+            )
+        );
+        assert!(prepared.ssa.binding_facts.consts["frozen"].id.is_some());
+        for (text, expected) in [("", None), ("ERR {}", Some(Default::default()))] {
+            let prepared = prepare_program("prepared-empty.sb", text, &[]);
+            assert_eq!(prepared.ssa.binding_facts.err_imports, expected);
+        }
+    }
+
+    #[test]
+    fn prepared_taint_provenance_matches_output_gates() {
+        use TaintEnforcement::{Bypassed, Enforced};
+        for (flags, source, ssa) in [
+            (vec![], Enforced, Enforced),
+            (vec!["--no-taint-cst"], Bypassed, Enforced),
+            (vec!["--no-taint"], Bypassed, Bypassed),
+        ] {
+            let mut prepared = prepare_program("prepared-gates.sb", "echo ready", &flags);
+            assert_eq!(prepared.validation.source_taint, source);
+            assert_eq!(prepared.validation.ssa_taint, None);
+            for mode in ["--emit-ir", "--manifest", "--emit-c"] {
+                let mut output_flags = flags.clone();
+                output_flags.push(mode);
+                assert!(maybe_emit_alt_output(
+                    "prepared-gates.sb",
+                    &output_flags,
+                    &mut prepared
+                ));
+                let expected = (mode == "--emit-c").then_some(ssa);
+                assert_eq!(prepared.validation.ssa_taint, expected);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 mod native_error_tests {
     #[test]
     fn codegen_errors_exit_with_annotated_diagnostics() {
         const CHILD: &str = "SASH_TEST_NATIVE_CODEGEN_ERROR_CHILD";
         if std::env::var_os(CHILD).is_some() {
-            let program = crate::ir::Program {
-                statements: (vec![]).into(),
-                exit_block: None,
-                err_block: None,
-            };
+            let mut prepared = super::prepare_program("native-codegen-fixture.sash", "", &[]);
             let mut ssa = crate::ssa::SsaProgram::new();
             let entry = ssa.new_block("entry");
             ssa.block_mut(entry)
                 .insts
                 .push(crate::ssa::SsaInst::command("join", vec![], vec![], false));
+            prepared.ssa = ssa;
             super::compile_native(
                 "native-codegen-fixture.sash",
                 "",
-                &program,
-                &ssa,
+                &mut prepared,
                 &super::ParsedCli {
                     flags: vec![],
                     output_path: Some("/dev/null/not-created"),

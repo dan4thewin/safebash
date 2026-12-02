@@ -164,6 +164,11 @@ binding maps do not yet supply every desired occurrence/signature fact.
 - [ ] Carry validation provenance and target qualification. Do not label IR
   fully checked merely because `--emit-ir` returned before a later shared
   SSA backstop. Record bypasses rather than erasing them.
+- [x] Package readable/bound source, actual checked types, shared function
+  analyses and final SSA-owned binding/descriptor facts in one driver result.
+  Preserve the existing preparation and output-gate order.
+- [x] Record actual source/SSA taint enforcement, including explicit bypass
+  and an unreached SSA gate. This is not complete target qualification.
 
 **Named-function analyses delivered, 2026-12-01:**
 [journal 031](../journal/031-shared-function-analyses.md) records the shared
@@ -335,8 +340,25 @@ and status, with no new or retired specs. Complete conversion/result joins,
 capture/provenance, descriptors, validation and the driver/export package
 remain open.
 
-Package the source-shaped tree, bound correspondence, and retained facts
-through one driver result. Move body analyses out of lowering only where
+**Checked-program handoff retained, 2026-12-02:**
+[journal 046](../journal/046-retained-driver-handoff.md) records
+`PreparedProgram`: readable/bound source, actual checked types, shared
+function analyses and the final SSA result. Source-name correspondence,
+canonical source descriptors and binding facts remain with that SSA owner;
+the late ERR imports are not replaced with the earlier partial binding
+record. Three API assertions pin source/bound/type/signature joins, final
+ERR/descriptor facts and actual alternate-output gate provenance.
+Nine independent compiled loss/corruption controls fail exactly as predicted.
+Frozen-original/current CLI controls preserve all four output paths, native/C
+execution and embedded source/IR/manifest bytes. Source and SSA taint
+enforcement are recorded independently: IR/manifest outputs leave the SSA
+gate unreached; source-only bypass still permits its enforcement in native/C;
+full bypass is not labeled verified.
+
+The driver package is delivered without changing admission or moving a
+validation boundary. Complete conversion/result/consumption and capture
+facts, other validation/target qualifications, control destinations and
+serialization remain open. Move body analyses out of lowering only where
 necessary to share their result; update existing callers rather than cloning
 them. Keep SSA construction on the bound program and preserve actual global
 storage and temporary-name reservation invariants.
