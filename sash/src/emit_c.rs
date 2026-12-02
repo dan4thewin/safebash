@@ -5157,10 +5157,10 @@ mod tests {
     fn a_missing_redirect_variable_must_not_become_an_empty_filename() {
         ir_expr_as_str(
             &mut Emit::new(),
-            &crate::ir::Expr {
-                kind: crate::ir::ExprKind::SimpleExpansion("missing".into()),
-                span: crate::ir::Span::default(),
-            },
+            &crate::ir::Expr::new(
+                crate::ir::ExprKind::SimpleExpansion("missing".into()),
+                crate::ir::Span::default(),
+            ),
             &HashMap::new(),
         );
     }
@@ -5175,10 +5175,7 @@ mod tests {
                 || {
                     ir_expr_as_str(
                         &mut Emit::new(),
-                        &crate::ir::Expr {
-                            kind,
-                            span: crate::ir::Span::default(),
-                        },
+                        &crate::ir::Expr::new(kind, crate::ir::Span::default()),
                         &HashMap::new(),
                     );
                 },
@@ -5292,16 +5289,13 @@ mod tests {
         for kind in [
             crate::ir::ExprKind::Array(vec![]),
             crate::ir::ExprKind::AssocArray(vec![]),
-            crate::ir::ExprKind::CommandSubstitution(vec![]),
+            crate::ir::ExprKind::CommandSubstitution((vec![]).into()),
         ] {
             assert_ice(
                 || {
                     ir_expr_as_str(
                         &mut Emit::new(),
-                        &crate::ir::Expr {
-                            kind,
-                            span: crate::ir::Span::default(),
-                        },
+                        &crate::ir::Expr::new(kind, crate::ir::Span::default()),
                         &HashMap::new(),
                     );
                 },

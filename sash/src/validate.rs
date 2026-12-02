@@ -980,27 +980,47 @@ fn const_arith_fault(op: IrArithOp, right: &ArithExpr) -> Option<(&'static str, 
 /// Invoke `f(op, right)` for each binary operator in an `ArithExpr` tree.
 fn walk_arith_binops(a: &ArithExpr, f: &mut impl FnMut(IrArithOp, &ArithExpr)) {
     match a {
-        ArithExpr::BinOp { left, op, right } => {
+        ArithExpr {
+            kind: ArithExprKind::BinOp { left, op, right },
+            ..
+        } => {
             f(*op, right);
             walk_arith_binops(left, f);
             walk_arith_binops(right, f);
         }
-        ArithExpr::UnaryOp { operand, .. } | ArithExpr::Paren(operand) => {
-            walk_arith_binops(operand, f)
+        ArithExpr {
+            kind: ArithExprKind::UnaryOp { operand, .. },
+            ..
         }
-        ArithExpr::Assign { value, .. } | ArithExpr::CompoundAssign { value, .. } => {
-            walk_arith_binops(value, f)
+        | ArithExpr {
+            kind: ArithExprKind::Paren(operand),
+            ..
+        } => walk_arith_binops(operand, f),
+        ArithExpr {
+            kind: ArithExprKind::Assign { value, .. },
+            ..
         }
-        ArithExpr::Ternary {
-            cond,
-            true_val,
-            false_val,
+        | ArithExpr {
+            kind: ArithExprKind::CompoundAssign { value, .. },
+            ..
+        } => walk_arith_binops(value, f),
+        ArithExpr {
+            kind:
+                ArithExprKind::Ternary {
+                    cond,
+                    true_val,
+                    false_val,
+                },
+            ..
         } => {
             walk_arith_binops(cond, f);
             walk_arith_binops(true_val, f);
             walk_arith_binops(false_val, f);
         }
-        ArithExpr::Comma(exprs) => {
+        ArithExpr {
+            kind: ArithExprKind::Comma(exprs),
+            ..
+        } => {
             for e in exprs {
                 walk_arith_binops(e, f);
             }
@@ -1021,9 +1041,18 @@ fn walk_arith_binops(a: &ArithExpr, f: &mut impl FnMut(IrArithOp, &ArithExpr)) {
 fn const_eval_arith(a: &ArithExpr) -> Option<i64> {
     use crate::transform::expr_handlers::{fold_arith_op, fold_unary_op, ir_op_to_ssa};
     match a {
-        ArithExpr::Literal(n) => Some(*n),
-        ArithExpr::Paren(inner) => const_eval_arith(inner),
-        ArithExpr::BinOp { left, op, right } => {
+        ArithExpr {
+            kind: ArithExprKind::Literal(n),
+            ..
+        } => Some(*n),
+        ArithExpr {
+            kind: ArithExprKind::Paren(inner),
+            ..
+        } => const_eval_arith(inner),
+        ArithExpr {
+            kind: ArithExprKind::BinOp { left, op, right },
+            ..
+        } => {
             let l = const_eval_arith(left)?;
             let r = const_eval_arith(right)?;
             fold_arith_op(l, r, ir_op_to_ssa(*op))
@@ -1033,7 +1062,10 @@ fn const_eval_arith(a: &ArithExpr) -> Option<i64> {
         // `$(( 5 / (2 - 2) ))` was SB5077. `UnaryOp` carries no side effect —
         // `x++`/`++x` are separate `PostIncDec`/`PreIncDec` variants, which
         // stay unevaluable here.
-        ArithExpr::UnaryOp { op, operand } => {
+        ArithExpr {
+            kind: ArithExprKind::UnaryOp { op, operand },
+            ..
+        } => {
             let v = const_eval_arith(operand)?;
             fold_unary_op(v, *op)
         }
@@ -2886,12 +2918,26 @@ fn expr_references_var(expr: &Expr, var: &str) -> bool {
 fn test_references_var(test: &TestExpr, var: &str) -> bool {
     match test {
         // For binary tests, variable MUST be the LHS
-        TestExpr::Binary { left, .. } => expr_references_var(left, var),
-        TestExpr::Unary { operand, .. } => expr_references_var(operand, var),
-        TestExpr::Not(inner) => test_references_var(inner, var),
-        TestExpr::And(l, r) | TestExpr::Or(l, r) => {
-            test_references_var(l, var) || test_references_var(r, var)
+        TestExpr {
+            kind: TestExprKind::Binary { left, .. },
+            ..
+        } => expr_references_var(left, var),
+        TestExpr {
+            kind: TestExprKind::Unary { operand, .. },
+            ..
+        } => expr_references_var(operand, var),
+        TestExpr {
+            kind: TestExprKind::Not(inner),
+            ..
+        } => test_references_var(inner, var),
+        TestExpr {
+            kind: TestExprKind::And(l, r),
+            ..
         }
+        | TestExpr {
+            kind: TestExprKind::Or(l, r),
+            ..
+        } => test_references_var(l, var) || test_references_var(r, var),
     }
 }
 
@@ -2903,14 +2949,30 @@ fn test_references_var(test: &TestExpr, var: &str) -> bool {
 /// compiled and died at runtime with `regexp error`.
 fn check_test_regex_patterns(test: &TestExpr, span: Span, diags: &mut Vec<Diagnostic>) {
     match test {
-        TestExpr::Binary { op, right, .. } => {
+        TestExpr {
+            kind: TestExprKind::Binary { op, right, .. },
+            ..
+        } => {
             if op == "=~" {
                 check_regex_pattern(right, "invalid regex pattern", span, diags);
             }
         }
-        TestExpr::Unary { .. } => {}
-        TestExpr::Not(inner) => check_test_regex_patterns(inner, span, diags),
-        TestExpr::And(l, r) | TestExpr::Or(l, r) => {
+        TestExpr {
+            kind: TestExprKind::Unary { .. },
+            ..
+        } => {}
+        TestExpr {
+            kind: TestExprKind::Not(inner),
+            ..
+        } => check_test_regex_patterns(inner, span, diags),
+        TestExpr {
+            kind: TestExprKind::And(l, r),
+            ..
+        }
+        | TestExpr {
+            kind: TestExprKind::Or(l, r),
+            ..
+        } => {
             check_test_regex_patterns(l, span, diags);
             check_test_regex_patterns(r, span, diags);
         }
@@ -3041,8 +3103,8 @@ fn unsupported_unary_test_hint(op: &str) -> Option<&'static str> {
 /// SB5019/SB5028: reject operators that are not supported in `[[ ]]`
 /// (numeric comparisons → `(( ))`; `-v`/`-o`/`-R` → no analogue).
 fn check_unsupported_test_ops(test: &TestExpr, diags: &mut Vec<Diagnostic>) {
-    match test {
-        TestExpr::Unary { op, operand } => {
+    match &test.kind {
+        TestExprKind::Unary { op, operand } => {
             if let Some(hint) = unsupported_unary_test_hint(op) {
                 diags.push(Diagnostic::error_span(
                     operand.span,
@@ -3051,20 +3113,28 @@ fn check_unsupported_test_ops(test: &TestExpr, diags: &mut Vec<Diagnostic>) {
                 ));
             }
         }
-        TestExpr::Binary { left, op, right: _ } => {
-            const NUMERIC_OPS: &[&str] = &["-gt", "-lt", "-ge", "-le", "-eq", "-ne"];
-            if NUMERIC_OPS.contains(&op.as_str()) {
-                let span = left.span;
-                diags.push(Diagnostic::error_span(span, "SB5019",
-                    format!("'{}' is a numeric operator — use (( )) for arithmetic comparisons, not [[ ]]", op),
-                ));
-            }
+        TestExprKind::Binary { left, op, .. } => {
+            check_numeric_test_op(op, left.span, diags);
         }
-        TestExpr::Not(inner) => check_unsupported_test_ops(inner, diags),
-        TestExpr::And(l, r) | TestExpr::Or(l, r) => {
+        TestExprKind::Not(inner) => check_unsupported_test_ops(inner, diags),
+        TestExprKind::And(l, r) | TestExprKind::Or(l, r) => {
             check_unsupported_test_ops(l, diags);
             check_unsupported_test_ops(r, diags);
         }
+    }
+}
+
+fn check_numeric_test_op(op: &str, span: Span, diags: &mut Vec<Diagnostic>) {
+    const NUMERIC_OPS: &[&str] = &["-gt", "-lt", "-ge", "-le", "-eq", "-ne"];
+    if NUMERIC_OPS.contains(&op) {
+        diags.push(Diagnostic::error_span(
+            span,
+            "SB5019",
+            format!(
+                "'{}' is a numeric operator — use (( )) for arithmetic comparisons, not [[ ]]",
+                op
+            ),
+        ));
     }
 }
 
@@ -3135,10 +3205,26 @@ fn vacuous_emptiness_answer(op: &str, operand: &Expr) -> Option<bool> {
 /// depends on the filesystem, not the source.
 fn check_vacuous_test(test: &TestExpr, diags: &mut Vec<Diagnostic>) {
     match test {
-        TestExpr::Unary { op, operand } => check_vacuous_unary(op, operand, diags),
-        TestExpr::Binary { left, op, right } => check_vacuous_binary(left, op, right, diags),
-        TestExpr::Not(inner) => check_vacuous_test(inner, diags),
-        TestExpr::And(l, r) | TestExpr::Or(l, r) => {
+        TestExpr {
+            kind: TestExprKind::Unary { op, operand },
+            ..
+        } => check_vacuous_unary(op, operand, diags),
+        TestExpr {
+            kind: TestExprKind::Binary { left, op, right },
+            ..
+        } => check_vacuous_binary(left, op, right, diags),
+        TestExpr {
+            kind: TestExprKind::Not(inner),
+            ..
+        } => check_vacuous_test(inner, diags),
+        TestExpr {
+            kind: TestExprKind::And(l, r),
+            ..
+        }
+        | TestExpr {
+            kind: TestExprKind::Or(l, r),
+            ..
+        } => {
             check_vacuous_test(l, diags);
             check_vacuous_test(r, diags);
         }
@@ -3233,7 +3319,11 @@ fn validate_arith_context(
 /// mutations and final part is a comparison. Outside that shape,
 /// any mutation — top-level or embedded — is rejected (SB5007).
 fn validate_arith_in_condition(expr: &ArithExpr, span: Span, diags: &mut Vec<Diagnostic>) {
-    if let ArithExpr::Comma(exprs) = expr {
+    if let ArithExpr {
+        kind: ArithExprKind::Comma(exprs),
+        ..
+    } = expr
+    {
         validate_arith_comma_in_condition(exprs, span, diags);
         return;
     }
@@ -3519,15 +3609,32 @@ fn arith_unhoistable_reason(a: &ArithExpr) -> Option<&'static str> {
 }
 
 fn arith_has_incdec(a: &ArithExpr) -> bool {
-    if matches!(a, ArithExpr::PreIncDec { .. }) {
+    if matches!(
+        a,
+        ArithExpr {
+            kind: ArithExprKind::PreIncDec { .. },
+            ..
+        }
+    ) {
         unreachable!("{}", crate::ir::PREFIX_INCDEC_INVARIANT);
     }
-    matches!(a, ArithExpr::PostIncDec { .. }) || a.children().into_iter().any(arith_has_incdec)
+    matches!(
+        a,
+        ArithExpr {
+            kind: ArithExprKind::PostIncDec { .. },
+            ..
+        }
+    ) || a.children().into_iter().any(arith_has_incdec)
 }
 
 fn arith_has_subscript_assign(a: &ArithExpr) -> bool {
-    matches!(a, ArithExpr::SubscriptAssign { .. })
-        || a.children().into_iter().any(arith_has_subscript_assign)
+    matches!(
+        a,
+        ArithExpr {
+            kind: ArithExprKind::SubscriptAssign { .. },
+            ..
+        }
+    ) || a.children().into_iter().any(arith_has_subscript_assign)
 }
 
 /// A mutation located under a short-circuit (`&&` / `||`) or a ternary branch,
@@ -3536,14 +3643,22 @@ fn arith_has_subscript_assign(a: &ArithExpr) -> bool {
 /// unconditional, so recurse into it for a deeper short-circuit.
 fn arith_mutation_under_cond(a: &ArithExpr) -> bool {
     match a {
-        ArithExpr::BinOp {
-            op: IrArithOp::And | IrArithOp::Or,
+        ArithExpr {
+            kind:
+                ArithExprKind::BinOp {
+                    op: IrArithOp::And | IrArithOp::Or,
+                    ..
+                },
             ..
         } => arith_has_mutation(a),
-        ArithExpr::Ternary {
-            cond,
-            true_val,
-            false_val,
+        ArithExpr {
+            kind:
+                ArithExprKind::Ternary {
+                    cond,
+                    true_val,
+                    false_val,
+                },
+            ..
         } => {
             arith_has_mutation(true_val)
                 || arith_has_mutation(false_val)
@@ -5693,13 +5808,29 @@ fn check_elide_pexp(
 
 fn check_elide_test(t: &TestExpr, diags: &mut Vec<Diagnostic>) {
     match t {
-        TestExpr::Unary { operand, .. } => check_elide_expr(operand, false, diags),
-        TestExpr::Binary { left, right, .. } => {
+        TestExpr {
+            kind: TestExprKind::Unary { operand, .. },
+            ..
+        } => check_elide_expr(operand, false, diags),
+        TestExpr {
+            kind: TestExprKind::Binary { left, right, .. },
+            ..
+        } => {
             check_elide_expr(left, false, diags);
             check_elide_expr(right, false, diags);
         }
-        TestExpr::Not(inner) => check_elide_test(inner, diags),
-        TestExpr::And(l, r) | TestExpr::Or(l, r) => {
+        TestExpr {
+            kind: TestExprKind::Not(inner),
+            ..
+        } => check_elide_test(inner, diags),
+        TestExpr {
+            kind: TestExprKind::And(l, r),
+            ..
+        }
+        | TestExpr {
+            kind: TestExprKind::Or(l, r),
+            ..
+        } => {
             check_elide_test(l, diags);
             check_elide_test(r, diags);
         }
@@ -5774,8 +5905,8 @@ fn check_positionals_expr(expr: &Expr, diags: &mut Vec<Diagnostic>) {
 /// are still function-local. Walk the arith tree and flag positional
 /// `DollarVar`s (bare `Var`/lvalue names are not positionals).
 fn check_positionals_arith(a: &crate::ir::ArithExpr, span: Span, diags: &mut Vec<Diagnostic>) {
-    use crate::ir::ArithExpr::*;
-    match a {
+    use crate::ir::ArithExprKind::*;
+    match &a.kind {
         PreIncDec { .. } => unreachable!("{}", crate::ir::PREFIX_INCDEC_INVARIANT),
         DollarVar(name) => flag_positional(name, span, diags),
         // The only child that is an `Expr` rather than an `ArithExpr`, so
@@ -5806,13 +5937,29 @@ fn check_positionals_opt(expr: Option<&Expr>, diags: &mut Vec<Diagnostic>) {
 
 fn check_positionals_test(t: &TestExpr, diags: &mut Vec<Diagnostic>) {
     match t {
-        TestExpr::Unary { operand, .. } => check_positionals_expr(operand, diags),
-        TestExpr::Binary { left, right, .. } => {
+        TestExpr {
+            kind: TestExprKind::Unary { operand, .. },
+            ..
+        } => check_positionals_expr(operand, diags),
+        TestExpr {
+            kind: TestExprKind::Binary { left, right, .. },
+            ..
+        } => {
             check_positionals_expr(left, diags);
             check_positionals_expr(right, diags);
         }
-        TestExpr::Not(inner) => check_positionals_test(inner, diags),
-        TestExpr::And(l, r) | TestExpr::Or(l, r) => {
+        TestExpr {
+            kind: TestExprKind::Not(inner),
+            ..
+        } => check_positionals_test(inner, diags),
+        TestExpr {
+            kind: TestExprKind::And(l, r),
+            ..
+        }
+        | TestExpr {
+            kind: TestExprKind::Or(l, r),
+            ..
+        } => {
             check_positionals_test(l, diags);
             check_positionals_test(r, diags);
         }
@@ -5935,8 +6082,8 @@ fn dollar_at_pexp(span: Span, pe: &ParameterExpansion, in_fn: bool, diags: &mut 
 /// an `ArithExpr::DollarVar`, so the `Expr` walk cannot surface it. Child
 /// operands are gathered by `ArithExpr::children` so this stays a three-way match.
 fn dollar_at_arith(a: &crate::ir::ArithExpr, span: Span, in_fn: bool, diags: &mut Vec<Diagnostic>) {
-    use crate::ir::ArithExpr::*;
-    match a {
+    use crate::ir::ArithExprKind::*;
+    match &a.kind {
         DollarVar(name) if name == "@" || name == "*" => dollar_at_diag(span, name, in_fn, diags),
         Expansion(inner) => dollar_at_expr(inner, in_fn, diags),
         _ => {
@@ -5949,13 +6096,29 @@ fn dollar_at_arith(a: &crate::ir::ArithExpr, span: Span, in_fn: bool, diags: &mu
 
 fn dollar_at_test(t: &TestExpr, in_fn: bool, diags: &mut Vec<Diagnostic>) {
     match t {
-        TestExpr::Unary { operand, .. } => dollar_at_expr(operand, in_fn, diags),
-        TestExpr::Binary { left, right, .. } => {
+        TestExpr {
+            kind: TestExprKind::Unary { operand, .. },
+            ..
+        } => dollar_at_expr(operand, in_fn, diags),
+        TestExpr {
+            kind: TestExprKind::Binary { left, right, .. },
+            ..
+        } => {
             dollar_at_expr(left, in_fn, diags);
             dollar_at_expr(right, in_fn, diags);
         }
-        TestExpr::Not(inner) => dollar_at_test(inner, in_fn, diags),
-        TestExpr::And(a, b) | TestExpr::Or(a, b) => {
+        TestExpr {
+            kind: TestExprKind::Not(inner),
+            ..
+        } => dollar_at_test(inner, in_fn, diags),
+        TestExpr {
+            kind: TestExprKind::And(a, b),
+            ..
+        }
+        | TestExpr {
+            kind: TestExprKind::Or(a, b),
+            ..
+        } => {
             dollar_at_test(a, in_fn, diags);
             dollar_at_test(b, in_fn, diags);
         }
@@ -6464,13 +6627,29 @@ fn check_scalar_position_splat(e: &Expr, diags: &mut Vec<Diagnostic>) {
 
 fn check_argv_splat_test(t: &TestExpr, diags: &mut Vec<Diagnostic>) {
     match t {
-        TestExpr::Unary { operand, .. } => check_scalar_position_splat(operand, diags),
-        TestExpr::Binary { left, right, .. } => {
+        TestExpr {
+            kind: TestExprKind::Unary { operand, .. },
+            ..
+        } => check_scalar_position_splat(operand, diags),
+        TestExpr {
+            kind: TestExprKind::Binary { left, right, .. },
+            ..
+        } => {
             check_scalar_position_splat(left, diags);
             check_scalar_position_splat(right, diags);
         }
-        TestExpr::Not(inner) => check_argv_splat_test(inner, diags),
-        TestExpr::And(l, r) | TestExpr::Or(l, r) => {
+        TestExpr {
+            kind: TestExprKind::Not(inner),
+            ..
+        } => check_argv_splat_test(inner, diags),
+        TestExpr {
+            kind: TestExprKind::And(l, r),
+            ..
+        }
+        | TestExpr {
+            kind: TestExprKind::Or(l, r),
+            ..
+        } => {
             check_argv_splat_test(l, diags);
             check_argv_splat_test(r, diags);
         }
@@ -8412,12 +8591,16 @@ fn arith_call(node: &ArithExpr, functions: &HashSet<&str>) -> Option<(String, bo
         // neither an intrinsic nor a function is grouping around a read
         // (`resolve_nullary_sexpr`, `ReadSink::is_sexpr_callee`), and one with
         // arguments that names neither is SB5011's.
-        ArithExpr::FuncCall { name, .. }
-            if crate::resolve::is_intrinsic(name) || functions.contains(name.as_str()) =>
-        {
+        ArithExpr {
+            kind: ArithExprKind::FuncCall { name, .. },
+            ..
+        } if crate::resolve::is_intrinsic(name) || functions.contains(name.as_str()) => {
             (name, false)
         }
-        ArithExpr::Var(name) if functions.contains(name.as_str()) => (name, true),
+        ArithExpr {
+            kind: ArithExprKind::Var(name),
+            ..
+        } if functions.contains(name.as_str()) => (name, true),
         _ => return None,
     };
     let what = if functions.contains(name.as_str()) {
@@ -10249,7 +10432,11 @@ fn flag_collection_arith_args(
 
 /// `name` when `arg` is `$name` and `name` is a collection.
 fn collection_dollar_var<'a>(arg: &'a ArithExpr, collections: &HashSet<String>) -> Option<&'a str> {
-    let ArithExpr::DollarVar(name) = arg else {
+    let ArithExpr {
+        kind: ArithExprKind::DollarVar(name),
+        ..
+    } = arg
+    else {
         return None;
     };
     collections.contains(name).then_some(name.as_str())
@@ -11304,11 +11491,22 @@ fn is_self_tail_return(c: &Command, cx: &SlotCx) -> bool {
 }
 
 fn arith_calls_self(mut arith: &ArithExpr, name: &str) -> bool {
-    while let ArithExpr::Paren(inner) = arith {
+    while let ArithExpr {
+        kind: ArithExprKind::Paren(inner),
+        ..
+    } = arith
+    {
         arith = inner;
     }
     match arith {
-        ArithExpr::FuncCall { name: callee, .. } | ArithExpr::Var(callee) => callee == name,
+        ArithExpr {
+            kind: ArithExprKind::FuncCall { name: callee, .. },
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::Var(callee),
+            ..
+        } => callee == name,
         _ => false,
     }
 }
@@ -12406,8 +12604,8 @@ fn check_arith_reads(
     known: &HashSet<String>,
     sink: &mut ReadSink,
 ) {
-    use crate::ir::ArithExpr::*;
-    match a {
+    use crate::ir::ArithExprKind::*;
+    match &a.kind {
         Var(name) | DollarVar(name) => sink.record(name, span, known),
         // A bare int-array cell read: the array name is read, and the index is
         // a read position too.
@@ -12443,20 +12641,30 @@ fn check_arith_reads(
         //   with args, neither           → unambiguously a call, to something
         //                                that is not callable → SB5011.
         FuncCall { name, args } => {
-            if sink.is_sexpr_callee(name) {
-                sink.collect_only(name);
-            } else if args.is_empty() {
-                sink.record(name, span, known);
-            } else {
-                sink.collect_only(name);
-                sink.flag_unknown_sexpr_callee(name, span);
-            }
-            check_sexpr_arg_reads(name, args, span, known, sink);
+            check_sexpr_reads(name, args, span, known, sink);
         }
         // `${…}` import — normal-parse rvalue, checked by the ordinary path.
         Expansion(inner) => check_expr_reads(inner, known, sink),
         _ => check_arith_compound(a, span, known, sink),
     }
+}
+
+fn check_sexpr_reads(
+    name: &str,
+    args: &[ArithExpr],
+    span: Span,
+    known: &HashSet<String>,
+    sink: &mut ReadSink,
+) {
+    if sink.is_sexpr_callee(name) {
+        sink.collect_only(name);
+    } else if args.is_empty() {
+        sink.record(name, span, known);
+    } else {
+        sink.collect_only(name);
+        sink.flag_unknown_sexpr_callee(name, span);
+    }
+    check_sexpr_arg_reads(name, args, span, known, sink);
 }
 
 /// The structural (non-leaf, non-name) arith arms: recurse into operands.
@@ -12466,8 +12674,8 @@ fn check_arith_compound(
     known: &HashSet<String>,
     sink: &mut ReadSink,
 ) {
-    use crate::ir::ArithExpr::*;
-    match a {
+    use crate::ir::ArithExprKind::*;
+    match &a.kind {
         BinOp { left, right, .. } => {
             check_arith_reads(left, span, known, sink);
             check_arith_reads(right, span, known, sink);
@@ -12548,13 +12756,29 @@ fn check_assoc_values(pairs: &[(String, Expr)], known: &HashSet<String>, sink: &
 
 fn check_test_reads(test: &TestExpr, known: &HashSet<String>, sink: &mut ReadSink) {
     match test {
-        TestExpr::Unary { operand, .. } => check_expr_reads(operand, known, sink),
-        TestExpr::Binary { left, right, .. } => {
+        TestExpr {
+            kind: TestExprKind::Unary { operand, .. },
+            ..
+        } => check_expr_reads(operand, known, sink),
+        TestExpr {
+            kind: TestExprKind::Binary { left, right, .. },
+            ..
+        } => {
             check_expr_reads(left, known, sink);
             check_expr_reads(right, known, sink);
         }
-        TestExpr::Not(inner) => check_test_reads(inner, known, sink),
-        TestExpr::And(l, r) | TestExpr::Or(l, r) => {
+        TestExpr {
+            kind: TestExprKind::Not(inner),
+            ..
+        } => check_test_reads(inner, known, sink),
+        TestExpr {
+            kind: TestExprKind::And(l, r),
+            ..
+        }
+        | TestExpr {
+            kind: TestExprKind::Or(l, r),
+            ..
+        } => {
             check_test_reads(l, known, sink);
             check_test_reads(r, known, sink);
         }
@@ -13706,17 +13930,14 @@ mod tests {
     use super::*;
 
     fn e(kind: ExprKind) -> Expr {
-        Expr {
-            kind,
-            span: Span::new(1, 1),
-        }
+        Expr::new(kind, Span::new(1, 1))
     }
 
     fn unary(var: &str) -> TestExpr {
-        TestExpr::Unary {
+        TestExpr::generated(TestExprKind::Unary {
             op: "-n".to_string(),
             operand: Box::new(e(ExprKind::SimpleExpansion(var.to_string()))),
-        }
+        })
     }
 
     // `expr_uses_tainted` must stay total over `ExprKind` — a `_ => {}` there
@@ -13748,10 +13969,10 @@ mod tests {
     /// arith walkers in this file directly with the node the parser would
     /// never hand them.
     fn prefix_incdec() -> crate::ir::ArithExpr {
-        crate::ir::ArithExpr::PreIncDec {
+        crate::ir::ArithExpr::generated(crate::ir::ArithExprKind::PreIncDec {
             var: "x".into(),
             inc: true,
-        }
+        })
     }
 
     #[test]
@@ -13761,10 +13982,11 @@ mod tests {
         // SB4014 on the missing name — so the only way in is to hand the
         // walker the node directly.
         let c = crate::ir::Command {
+            source_name: None,
             best_effort: false,
             name: e(ExprKind::Literal("attest".to_string())),
             args: vec![e(ExprKind::Arithmetic(Box::new(
-                crate::ir::ArithExpr::Literal(1),
+                crate::ir::ArithExpr::generated(crate::ir::ArithExprKind::Literal(1)),
             )))],
         };
         let _ = attest_arith_near_miss(&c);
@@ -13801,12 +14023,12 @@ mod tests {
             mode: SinkMode::Flag(&mut diags),
             funcs: &funcs,
         };
-        let a = ArithExpr::SubscriptAssign {
+        let a = ArithExpr::generated(ArithExprKind::SubscriptAssign {
             name: "a".to_string(),
-            index: Box::new(ArithExpr::Literal(0)),
-            value: Box::new(ArithExpr::Literal(7)),
+            index: Box::new(ArithExpr::generated(ArithExprKind::Literal(0))),
+            value: Box::new(ArithExpr::generated(ArithExprKind::Literal(7))),
             op: None,
-        };
+        });
         check_arith_reads(&a, Span::new(1, 1), &HashSet::new(), &mut sink);
     }
 

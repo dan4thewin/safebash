@@ -628,7 +628,7 @@ mod tests {
     #[test]
     fn codegen_ice_becomes_an_error_not_a_stacktrace() {
         let program = crate::ir::Program {
-            statements: Vec::new(),
+            statements: (Vec::new()).into(),
             exit_block: None,
             err_block: None,
         };
@@ -653,7 +653,7 @@ mod tests {
     #[test]
     fn a_reachable_function_template_is_an_invariant_violation() {
         let program = crate::ir::Program {
-            statements: Vec::new(),
+            statements: (Vec::new()).into(),
             exit_block: None,
             err_block: None,
         };

@@ -359,21 +359,70 @@ fn cmdsub_reads_whole_args(stmts: &[Statement]) -> bool {
 /// Total over `ArithExpr`; do not add a wildcard.
 fn sig_record_arith_names(a: &ArithExpr, sig: &mut ArgSig) {
     match a {
-        ArithExpr::Var(name) | ArithExpr::DollarVar(name) => sig_record_name(name, sig),
-        ArithExpr::Expansion(_)
-        | ArithExpr::Literal(_)
-        | ArithExpr::Assign { .. }
-        | ArithExpr::CompoundAssign { .. }
-        | ArithExpr::PostIncDec { .. }
-        | ArithExpr::PreIncDec { .. }
-        | ArithExpr::Subscript { .. }
-        | ArithExpr::SubscriptAssign { .. }
-        | ArithExpr::BinOp { .. }
-        | ArithExpr::UnaryOp { .. }
-        | ArithExpr::Ternary { .. }
-        | ArithExpr::Comma(_)
-        | ArithExpr::FuncCall { .. }
-        | ArithExpr::Paren(_) => {}
+        ArithExpr {
+            kind: ArithExprKind::Var(name),
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::DollarVar(name),
+            ..
+        } => sig_record_name(name, sig),
+        ArithExpr {
+            kind: ArithExprKind::Expansion(_),
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::Literal(_),
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::Assign { .. },
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::CompoundAssign { .. },
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::PostIncDec { .. },
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::PreIncDec { .. },
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::Subscript { .. },
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::SubscriptAssign { .. },
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::BinOp { .. },
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::UnaryOp { .. },
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::Ternary { .. },
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::Comma(_),
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::FuncCall { .. },
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::Paren(_),
+            ..
+        } => {}
     }
     for child in a.children() {
         sig_record_arith_names(child, sig);
@@ -698,32 +747,27 @@ mod invariant_tests {
     #[test]
     fn nested_function_arguments_and_returns_belong_to_the_nested_scope() {
         let span = Span::new(1, 1);
-        let nested = Statement {
-            kind: StmtKind::Function(Function {
+        let nested = Statement::new(
+            StmtKind::Function(Function {
                 name: "inner".to_string(),
                 return_type: VarType::String,
-                body: vec![
+                body: (vec![
                     Statement::command(
                         lit("echo"),
-                        vec![Expr {
-                            kind: ExprKind::SimpleExpansion("9".to_string()),
-                            span,
-                        }],
+                        vec![Expr::new(ExprKind::SimpleExpansion("9".to_string()), span)],
                         span,
                     ),
                     Statement::command(lit("return"), vec![lit("7")], span),
-                ],
+                ])
+                .into(),
             }),
             span,
-        };
+        );
         let body = vec![
             nested,
             Statement::command(
                 lit(":"),
-                vec![Expr {
-                    kind: ExprKind::SimpleExpansion("1".to_string()),
-                    span,
-                }],
+                vec![Expr::new(ExprKind::SimpleExpansion("1".to_string()), span)],
                 span,
             ),
             Statement::command(lit("return"), vec![lit("0")], span),
@@ -746,11 +790,9 @@ mod invariant_tests {
     fn nonliteral_command_head_is_not_a_literal_return() {
         let span = Span::new(1, 1);
         let command = Command {
+            source_name: None,
             best_effort: false,
-            name: Expr {
-                kind: ExprKind::SimpleExpansion("return_name".to_string()),
-                span,
-            },
+            name: Expr::new(ExprKind::SimpleExpansion("return_name".to_string()), span),
             args: vec![lit("7")],
         };
         let mut returns = Vec::new();

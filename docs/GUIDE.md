@@ -81,7 +81,17 @@ On the integration branch, `SourceNames` retains binding/source-name records
 and a deterministic function/capture/predicate ownership graph. Namespace
 generation uses that graph rather than decoding mangled identifiers.
 Structural bodies add no scope; main/EXIT/ERR share global identities.
-This is not yet source-node correspondence or a serialized fact interface.
+Owner records link to the corresponding main body, function definition,
+capture, or predicate node.
+
+Parser-assigned node IDs travel directly with statements, bodies, declaration
+targets, expressions, arithmetic and tests through cloning and resolution.
+Their origins distinguish exact half-open line/byte-column ranges, enclosing
+locations for reconstructed text, and generated nodes; diagnostic spans stay
+separate. PATH resolution also retains the original command spelling.
+IDs identify occurrences within one parse, not across source edits. This
+correspondence is not yet a serialized fact interface; artifacts remain
+Janet schema 5.
 
 `CheckedTypes` is the type checker's result, not a hint to a second inference
 pass. Lowering uses it and builds one `SsaProgram`. Signal planning and

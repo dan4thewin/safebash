@@ -333,7 +333,7 @@ fn st_if(f: &If, ln: usize, i: usize, out: &mut String) {
     seq_of(&f.elif_clauses, i + 8, out, elif_clause);
     nl(i, out);
     out.push_str(":else ");
-    opt_stmt_list(f.else_body.as_deref(), i + 6, out);
+    opt_stmt_list(f.else_body.as_ref().map(|body| body.as_slice()), i + 6, out);
     out.push('}');
 }
 
@@ -634,7 +634,10 @@ fn ex_test(t: &TestExpr, i: usize, out: &mut String) {
 fn test(t: &TestExpr, ind: usize, out: &mut String) {
     let i = ind + 1;
     match t {
-        TestExpr::Unary { op, operand } => {
+        TestExpr {
+            kind: TestExprKind::Unary { op, operand },
+            ..
+        } => {
             out.push_str("{:kind :unary :op ");
             jstr(op, out);
             nl(i, out);
@@ -642,7 +645,10 @@ fn test(t: &TestExpr, ind: usize, out: &mut String) {
             expr(operand, i + 9, out);
             out.push('}');
         }
-        TestExpr::Binary { left, op, right } => {
+        TestExpr {
+            kind: TestExprKind::Binary { left, op, right },
+            ..
+        } => {
             out.push_str("{:kind :binary :op ");
             jstr(op, out);
             nl(i, out);
@@ -653,13 +659,22 @@ fn test(t: &TestExpr, ind: usize, out: &mut String) {
             expr(right, i + 7, out);
             out.push('}');
         }
-        TestExpr::Not(inner) => {
+        TestExpr {
+            kind: TestExprKind::Not(inner),
+            ..
+        } => {
             out.push_str("{:kind :not :expr ");
             test(inner, i + 18, out);
             out.push('}');
         }
-        TestExpr::And(l, r) => test_pair(":and", l, r, i, out),
-        TestExpr::Or(l, r) => test_pair(":or", l, r, i, out),
+        TestExpr {
+            kind: TestExprKind::And(l, r),
+            ..
+        } => test_pair(":and", l, r, i, out),
+        TestExpr {
+            kind: TestExprKind::Or(l, r),
+            ..
+        } => test_pair(":or", l, r, i, out),
     }
 }
 
@@ -680,30 +695,79 @@ fn test_pair(tag: &str, l: &TestExpr, r: &TestExpr, i: usize, out: &mut String) 
 fn arith(a: &ArithExpr, ind: usize, out: &mut String) {
     let i = ind + 1;
     match a {
-        ArithExpr::Literal(n) => {
+        ArithExpr {
+            kind: ArithExprKind::Literal(n),
+            ..
+        } => {
             let _ = write!(out, "{{:kind :arith-literal :value {}}}", n);
         }
-        ArithExpr::Var(n) => ex_word(":arith-var", ":name", n, out),
-        ArithExpr::DollarVar(n) => ex_word(":arith-dollar-var", ":name", n, out),
-        ArithExpr::BinOp { left, op, right } => ar_binop(*op, left, right, i, out),
-        ArithExpr::UnaryOp { op, operand } => ar_unop(*op, operand, i, out),
-        ArithExpr::PostIncDec { .. } => {
+        ArithExpr {
+            kind: ArithExprKind::Var(n),
+            ..
+        } => ex_word(":arith-var", ":name", n, out),
+        ArithExpr {
+            kind: ArithExprKind::DollarVar(n),
+            ..
+        } => ex_word(":arith-dollar-var", ":name", n, out),
+        ArithExpr {
+            kind: ArithExprKind::BinOp { left, op, right },
+            ..
+        } => ar_binop(*op, left, right, i, out),
+        ArithExpr {
+            kind: ArithExprKind::UnaryOp { op, operand },
+            ..
+        } => ar_unop(*op, operand, i, out),
+        ArithExpr {
+            kind: ArithExprKind::PostIncDec { .. },
+            ..
+        } => {
             unreachable!("{}", crate::ir::ARITH_IR_MUTATION_INVARIANT)
         }
-        ArithExpr::PreIncDec { .. } => unreachable!("{}", crate::ir::PREFIX_INCDEC_INVARIANT),
-        ArithExpr::Assign { var, value } => ar_assign(var, None, value, i, out),
-        ArithExpr::CompoundAssign { var, op, value } => ar_assign(var, Some(*op), value, i, out),
-        ArithExpr::Ternary {
-            cond,
-            true_val,
-            false_val,
+        ArithExpr {
+            kind: ArithExprKind::PreIncDec { .. },
+            ..
+        } => unreachable!("{}", crate::ir::PREFIX_INCDEC_INVARIANT),
+        ArithExpr {
+            kind: ArithExprKind::Assign { var, value },
+            ..
+        } => ar_assign(var, None, value, i, out),
+        ArithExpr {
+            kind: ArithExprKind::CompoundAssign { var, op, value },
+            ..
+        } => ar_assign(var, Some(*op), value, i, out),
+        ArithExpr {
+            kind:
+                ArithExprKind::Ternary {
+                    cond,
+                    true_val,
+                    false_val,
+                },
+            ..
         } => ar_ternary(cond, true_val, false_val, i, out),
-        ArithExpr::Comma(items) => ar_comma(items, i, out),
-        ArithExpr::FuncCall { name, args } => ar_funcall(name, args, i, out),
-        ArithExpr::Paren(inner) => ar_paren(inner, i, out),
-        ArithExpr::Expansion(e) => ar_expansion(e, i, out),
-        ArithExpr::Subscript { name, index } => ar_subscript(name, index, i, out),
-        ArithExpr::SubscriptAssign { .. } => {
+        ArithExpr {
+            kind: ArithExprKind::Comma(items),
+            ..
+        } => ar_comma(items, i, out),
+        ArithExpr {
+            kind: ArithExprKind::FuncCall { name, args },
+            ..
+        } => ar_funcall(name, args, i, out),
+        ArithExpr {
+            kind: ArithExprKind::Paren(inner),
+            ..
+        } => ar_paren(inner, i, out),
+        ArithExpr {
+            kind: ArithExprKind::Expansion(e),
+            ..
+        } => ar_expansion(e, i, out),
+        ArithExpr {
+            kind: ArithExprKind::Subscript { name, index },
+            ..
+        } => ar_subscript(name, index, i, out),
+        ArithExpr {
+            kind: ArithExprKind::SubscriptAssign { .. },
+            ..
+        } => {
             unreachable!("{}", crate::ir::ARITH_IR_MUTATION_INVARIANT)
         }
     }
@@ -807,15 +871,16 @@ mod invariant_tests {
     #[test]
     fn export_and_multiple_flags_survive_whole_program_serialization() {
         let rendered = emit_ir(&Program {
-            statements: vec![Statement {
-                kind: StmtKind::Declaration(Declaration {
+            statements: (vec![Statement::new(
+                StmtKind::Declaration(Declaration {
                     keyword: DeclKeyword::Export,
                     var_type: VarType::String,
                     flags: vec!["-a".into(), "-r".into()],
                     assignments: vec![],
                 }),
-                span: crate::ir::Span::new(7, 1),
-            }],
+                crate::ir::Span::new(7, 1),
+            )])
+            .into(),
             exit_block: None,
             err_block: None,
         });
@@ -850,10 +915,10 @@ mod invariant_tests {
     fn arith_rejects_post_incdec() {
         let mut out = String::new();
         arith(
-            &ArithExpr::PostIncDec {
+            &ArithExpr::generated(ArithExprKind::PostIncDec {
                 var: "x".into(),
                 inc: true,
-            },
+            }),
             0,
             &mut out,
         );
@@ -864,12 +929,12 @@ mod invariant_tests {
     fn arith_rejects_subscript_assign() {
         let mut out = String::new();
         arith(
-            &ArithExpr::SubscriptAssign {
+            &ArithExpr::generated(ArithExprKind::SubscriptAssign {
                 name: "a".into(),
-                index: Box::new(ArithExpr::Literal(0)),
+                index: Box::new(ArithExpr::generated(ArithExprKind::Literal(0))),
                 op: None,
-                value: Box::new(ArithExpr::Literal(1)),
-            },
+                value: Box::new(ArithExpr::generated(ArithExprKind::Literal(1))),
+            }),
             0,
             &mut out,
         );
@@ -880,10 +945,10 @@ mod invariant_tests {
     fn arith_rejects_prefix_incdec() {
         let mut out = String::new();
         arith(
-            &ArithExpr::PreIncDec {
+            &ArithExpr::generated(ArithExprKind::PreIncDec {
                 var: "x".into(),
                 inc: true,
-            },
+            }),
             0,
             &mut out,
         );

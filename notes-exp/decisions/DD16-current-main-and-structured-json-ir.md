@@ -40,6 +40,10 @@ constitute an IR consumer.
    including first-class C-style loops. Keep source names and honest
    locations visible beside capture-local identities. Separate structural
    nodes from linked semantic facts; do not substitute SSA or runtime calls.
+   Carry node identities and origins directly on the shared AST, including
+   arithmetic and tests, rather than in a parallel structural-path index.
+   Assign identities before resolution and preserve them through cloning
+   and rewriting. Identity is separate from diagnostic location.
 8. The producer retains the shared compiler's checked identities, types,
    signatures, effective void/status/int results, operation roles, and
    source-FD inventory. The consumer must not rediscover those facts.
@@ -81,6 +85,13 @@ target dialect. DD#12's consumer translation includes computed replacement
 templates and literal dollars/backslashes, not only C++ string escaping.
 
 ## Readability and proof
+
+DG selected direct AST metadata on 2026-12-01. Giving arithmetic and test
+nodes the same metadata-bearing shape as statements and words requires a
+shared parser/walker/checker/lowering migration, but correspondence then
+travels with a node instead of depending on synchronized traversal paths.
+This is an internal representation choice, not a language change or an
+instruction to expose compiler-generated names in the document.
 
 A reader must be able to follow a function and its calls, identify binding
 names/types, and read a loop's four sections without decoding mangled names,

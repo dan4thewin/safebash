@@ -145,34 +145,39 @@ pub(super) fn expr_is_dynamic(expr: &Expr) -> bool {
 /// operand is a raw `Pattern` string (comptime-validatable); a **dynamic**
 /// one (interpolated) is a runtime `Value` built and handed to regcomp.
 pub(super) fn test_to_ssa(test: &TestExpr, state: &VersionState) -> SsaTest {
-    match test {
-        TestExpr::Unary { op, operand } => SsaTest::Unary {
+    match &test.kind {
+        TestExprKind::Unary { op, operand } => SsaTest::Unary {
             op: op.clone(),
             operand: expr_to_value(operand, state),
         },
-        TestExpr::Binary { left, op, right } => {
-            let rhs = if op == "=~" && !expr_is_dynamic(right) {
-                SsaTestRhs::Pattern(operand_pattern_string(right))
-            } else {
-                SsaTestRhs::Value(expr_to_value(right, state))
-            };
+        TestExprKind::Binary { left, op, right } => {
+            let rhs = test_rhs_to_ssa(op, right, state);
             SsaTest::Binary {
                 left: expr_to_value(left, state),
                 op: op.clone(),
                 right: rhs,
             }
         }
-        TestExpr::Not(inner) => SsaTest::Not(Box::new(test_to_ssa(inner, state))),
-        TestExpr::And(a, b) => SsaTest::And(
+        TestExprKind::Not(inner) => SsaTest::Not(Box::new(test_to_ssa(inner, state))),
+        TestExprKind::And(a, b) => SsaTest::And(
             Box::new(test_to_ssa(a, state)),
             Box::new(test_to_ssa(b, state)),
         ),
-        TestExpr::Or(a, b) => SsaTest::Or(
+        TestExprKind::Or(a, b) => SsaTest::Or(
             Box::new(test_to_ssa(a, state)),
             Box::new(test_to_ssa(b, state)),
         ),
     }
 }
+
+fn test_rhs_to_ssa(op: &str, right: &Expr, state: &VersionState) -> SsaTestRhs {
+    if op == "=~" && !expr_is_dynamic(right) {
+        SsaTestRhs::Pattern(operand_pattern_string(right))
+    } else {
+        SsaTestRhs::Value(expr_to_value(right, state))
+    }
+}
+
 fn simple_expansion_to_value(var: &str, state: &VersionState) -> SsaValue {
     if let Some(v) = positional_to_value(var, state) {
         return v;
@@ -513,10 +518,10 @@ mod tests {
     #[test]
     #[should_panic(expected = "every caller is a name position")]
     fn a_non_literal_in_a_name_position_is_a_loud_ice() {
-        literal_name_of(&Expr {
-            kind: ExprKind::SimpleExpansion("x".to_string()),
-            span: Span::new(1, 1),
-        });
+        literal_name_of(&Expr::new(
+            ExprKind::SimpleExpansion("x".to_string()),
+            Span::new(1, 1),
+        ));
     }
 
     /// Same shape on the value side: `composite_to_value` is total only over

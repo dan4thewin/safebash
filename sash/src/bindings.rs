@@ -27,16 +27,25 @@ struct Binding {
 }
 
 #[derive(Debug, Clone, PartialEq)]
+struct ScopeOwner {
+    kind: ScopeKind,
+    node: Option<NodeId>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SourceNames {
     bindings: HashMap<String, Binding>,
-    scopes: Vec<ScopeKind>,
+    scopes: Vec<ScopeOwner>,
 }
 
 impl Default for SourceNames {
     fn default() -> Self {
         Self {
             bindings: HashMap::new(),
-            scopes: vec![ScopeKind::Global],
+            scopes: vec![ScopeOwner {
+                kind: ScopeKind::Global,
+                node: None,
+            }],
         }
     }
 }
@@ -46,14 +55,14 @@ impl SourceNames {
         self.bindings.get(name).map_or(name, |b| b.name.as_str())
     }
 
-    fn add_scope(&mut self, kind: ScopeKind) -> ScopeId {
+    fn add_scope(&mut self, kind: ScopeKind, node: Option<NodeId>) -> ScopeId {
         let id = ScopeId(self.scopes.len());
-        self.scopes.push(kind);
+        self.scopes.push(ScopeOwner { kind, node });
         id
     }
 
     fn owner_prefix(&self, owner: ScopeId) -> String {
-        match &self.scopes[owner.0] {
+        match &self.scopes[owner.0].kind {
             ScopeKind::Global => "top".to_string(),
             ScopeKind::Function(name) => name.replace(|c: char| !c.is_ascii_alphanumeric(), "_"),
             ScopeKind::Capture { parent, ordinal } => {
@@ -93,6 +102,7 @@ pub(crate) fn resolve(program: &Program, source: &str) -> (Program, SourceNames)
         names: SourceNames::default(),
         next_capture: 0,
     };
+    resolver.names.scopes[ScopeId::GLOBAL.0].node = program.statements.source.id;
     for name in globals.keys().filter(|name| !is_discard_binder(name)) {
         resolver.names.bindings.insert(
             name.clone(),
@@ -146,10 +156,11 @@ impl Resolver {
         qualified
     }
 
-    fn child_owner(&mut self, parent: ScopeId) -> ScopeId {
+    fn child_owner(&mut self, parent: ScopeId, node: Option<NodeId>) -> ScopeId {
         let ordinal = self.next_capture;
         self.next_capture += 1;
-        self.names.add_scope(ScopeKind::Capture { parent, ordinal })
+        self.names
+            .add_scope(ScopeKind::Capture { parent, ordinal }, node)
     }
 
     fn binder(&mut self, name: &mut String, scope: &Scope, owner: ScopeId) {
@@ -184,7 +195,7 @@ impl Resolver {
     fn statement(&mut self, stmt: &mut Statement, scope: &Scope, owner: ScopeId) {
         match &mut stmt.kind {
             StmtKind::Function(f) => {
-                self.function(f);
+                self.function(f, stmt.source.id);
                 return;
             }
             StmtKind::Assignment(a) => {
@@ -193,7 +204,7 @@ impl Resolver {
                 self.expr(&mut a.value, scope, owner);
             }
             StmtKind::Declaration(d) => self.declaration(d, scope, owner),
-            StmtKind::Command(c) => self.command(c, scope, owner),
+            StmtKind::Command(c) => self.command(c, scope, owner, stmt.source.id),
             StmtKind::For(f) => {
                 self.binder(&mut f.variable, scope, owner);
                 self.exprs(&mut f.words, scope, owner);
@@ -219,9 +230,11 @@ impl Resolver {
         }
     }
 
-    fn function(&mut self, f: &mut Function) {
+    fn function(&mut self, f: &mut Function, node: Option<NodeId>) {
         let globals = self.globals.clone();
-        let owner = self.names.add_scope(ScopeKind::Function(f.name.clone()));
+        let owner = self
+            .names
+            .add_scope(ScopeKind::Function(f.name.clone()), node);
         self.scope(&mut f.body, &globals, owner);
     }
 
@@ -244,8 +257,8 @@ impl Resolver {
         }
     }
 
-    fn command(&mut self, c: &mut Command, scope: &Scope, owner: ScopeId) {
-        let predicate_scope = self.predicate_scope(c, scope, owner);
+    fn command(&mut self, c: &mut Command, scope: &Scope, owner: ScopeId, node: Option<NodeId>) {
+        let predicate_scope = self.predicate_scope(c, scope, owner, node);
         let scope = &predicate_scope;
         let mut targets = HashSet::new();
         crate::validate::command_bound_names(c, &mut targets);
@@ -258,7 +271,13 @@ impl Resolver {
         self.exprs(&mut c.args, scope, owner);
     }
 
-    fn predicate_scope(&mut self, c: &Command, scope: &Scope, owner: ScopeId) -> Scope {
+    fn predicate_scope(
+        &mut self,
+        c: &Command,
+        scope: &Scope,
+        owner: ScopeId,
+        node: Option<NodeId>,
+    ) -> Scope {
         let mut scope = scope.clone();
         let Some((form, _)) = classify_attest(&c.args)
             .filter(|_| crate::type_check::expr_to_name(&c.name) == "attest")
@@ -272,7 +291,8 @@ impl Resolver {
         let owner = if binders.is_empty() {
             owner
         } else {
-            self.names.add_scope(ScopeKind::Predicate { parent: owner })
+            self.names
+                .add_scope(ScopeKind::Predicate { parent: owner }, node)
         };
         for binder in binders {
             scope.insert(binder.clone(), self.local(owner, &binder));
@@ -306,7 +326,7 @@ impl Resolver {
                 self.expr(index, scope, owner);
             }
             ExprKind::CommandSubstitution(body) => {
-                let child = self.child_owner(owner);
+                let child = self.child_owner(owner, expr.source.id);
                 self.scope(body, scope, child);
             }
             ExprKind::DoubleQuoted(parts) | ExprKind::Concat(parts) | ExprKind::Array(parts) => {
@@ -329,13 +349,29 @@ impl Resolver {
     /// Total over `TestExpr`; do not add a wildcard.
     fn test(&mut self, test: &mut TestExpr, scope: &Scope, owner: ScopeId) {
         match test {
-            TestExpr::Unary { operand, .. } => self.expr(operand, scope, owner),
-            TestExpr::Binary { left, right, .. } => {
+            TestExpr {
+                kind: TestExprKind::Unary { operand, .. },
+                ..
+            } => self.expr(operand, scope, owner),
+            TestExpr {
+                kind: TestExprKind::Binary { left, right, .. },
+                ..
+            } => {
                 self.expr(left, scope, owner);
                 self.expr(right, scope, owner);
             }
-            TestExpr::Not(t) => self.test(t, scope, owner),
-            TestExpr::And(a, b) | TestExpr::Or(a, b) => {
+            TestExpr {
+                kind: TestExprKind::Not(t),
+                ..
+            } => self.test(t, scope, owner),
+            TestExpr {
+                kind: TestExprKind::And(a, b),
+                ..
+            }
+            | TestExpr {
+                kind: TestExprKind::Or(a, b),
+                ..
+            } => {
                 self.test(a, scope, owner);
                 self.test(b, scope, owner);
             }
@@ -345,42 +381,42 @@ impl Resolver {
     /// Total over `ArithExpr`; do not add a wildcard.
     fn arith(&mut self, a: &mut ArithExpr, scope: &Scope, owner: ScopeId) {
         match a {
-            ArithExpr::Var(name)
-            | ArithExpr::DollarVar(name)
-            | ArithExpr::PostIncDec { var: name, .. }
-            | ArithExpr::PreIncDec { var: name, .. } => rename(name, scope),
-            ArithExpr::Assign { var, value } | ArithExpr::CompoundAssign { var, value, .. } => {
+            ArithExpr { kind: ArithExprKind::Var(name), .. }
+            | ArithExpr { kind: ArithExprKind::DollarVar(name), .. }
+            | ArithExpr { kind: ArithExprKind::PostIncDec { var: name, .. }, .. }
+            | ArithExpr { kind: ArithExprKind::PreIncDec { var: name, .. }, .. } => rename(name, scope),
+            ArithExpr { kind: ArithExprKind::Assign { var, value }, .. } | ArithExpr { kind: ArithExprKind::CompoundAssign { var, value, .. }, .. } => {
                 self.binder(var, scope, owner);
                 self.arith(value, scope, owner);
             }
-            ArithExpr::Subscript { name, index } => {
+            ArithExpr { kind: ArithExprKind::Subscript { name, index }, .. } => {
                 rename(name, scope);
                 self.arith(index, scope, owner);
             }
-            ArithExpr::SubscriptAssign { .. } => unreachable!(
+            ArithExpr { kind: ArithExprKind::SubscriptAssign { .. }, .. } => unreachable!(
                 "arithmetic subscript mutation is lowered to a statement; nested/value mutations are rejected before binding resolution"
             ),
-            ArithExpr::BinOp { left, right, .. } => {
+            ArithExpr { kind: ArithExprKind::BinOp { left, right, .. }, .. } => {
                 self.arith(left, scope, owner);
                 self.arith(right, scope, owner);
             }
-            ArithExpr::UnaryOp { operand, .. } | ArithExpr::Paren(operand) => {
+            ArithExpr { kind: ArithExprKind::UnaryOp { operand, .. }, .. } | ArithExpr { kind: ArithExprKind::Paren(operand), .. } => {
                 self.arith(operand, scope, owner)
             }
-            ArithExpr::Ternary {
+            ArithExpr { kind: ArithExprKind::Ternary {
                 cond,
                 true_val,
                 false_val,
-            } => {
+            }, .. } => {
                 self.arith(cond, scope, owner);
                 self.arith(true_val, scope, owner);
                 self.arith(false_val, scope, owner);
             }
-            ArithExpr::Comma(parts) | ArithExpr::FuncCall { args: parts, .. } => {
+            ArithExpr { kind: ArithExprKind::Comma(parts), .. } | ArithExpr { kind: ArithExprKind::FuncCall { args: parts, .. }, .. } => {
                 self.arith_parts(parts, scope, owner);
             }
-            ArithExpr::Expansion(e) => self.expr(e, scope, owner),
-            ArithExpr::Literal(_) => {}
+            ArithExpr { kind: ArithExprKind::Expansion(e), .. } => self.expr(e, scope, owner),
+            ArithExpr { kind: ArithExprKind::Literal(_), .. } => {}
         }
     }
 
@@ -521,7 +557,7 @@ ERR { if [[ $g == shared ]] { exit 3 } }
             names
                 .scopes
                 .iter()
-                .position(|scope| scope == &ScopeKind::Function(name.to_string()))
+                .position(|scope| scope.kind == ScopeKind::Function(name.to_string()))
                 .unwrap(),
         )
     }
@@ -536,7 +572,7 @@ ERR { if [[ $g == shared ]] { exit 3 } }
     }
 
     fn capture_parent(names: &SourceNames, owner: ScopeId) -> ScopeId {
-        let ScopeKind::Capture { parent, .. } = names.scopes[owner.0] else {
+        let ScopeKind::Capture { parent, .. } = names.scopes[owner.0].kind else {
             panic!("expected capture owner");
         };
         parent
@@ -545,8 +581,19 @@ ERR { if [[ $g == shared ]] { exit 3 } }
     #[test]
     fn retained_owners_join_checked_bindings() {
         let (bound, names, types) = checked_owners();
+        assert_eq!(
+            names.scopes[ScopeId::GLOBAL.0].node,
+            bound.statements.source.id
+        );
         for (function, expected) in [("alpha", VarType::String), ("beta", VarType::Int)] {
             let owner = function_scope(&names, function);
+            let definition = bound
+                .statements
+                .iter()
+                .find(|stmt| matches!(&stmt.kind, StmtKind::Function(f) if f.name == function))
+                .unwrap();
+            assert_eq!(names.scopes[owner.0].node, definition.source.id);
+            assert!(definition.source.id.is_some());
             let f = bound.function_defs().find(|f| f.name == function).unwrap();
             let StmtKind::Declaration(d) = &f.body[0].kind else {
                 panic!("expected local declaration");
@@ -589,7 +636,7 @@ ERR { if [[ $g == shared ]] { exit 3 } }
         assert_ne!(values[0].1.owner, values[1].1.owner);
         for (_, binding) in &values {
             assert_eq!(
-                names.scopes[binding.owner.0],
+                names.scopes[binding.owner.0].kind,
                 ScopeKind::Predicate { parent: alpha }
             );
         }
@@ -611,19 +658,112 @@ ERR { if [[ $g == shared ]] { exit 3 } }
         assert_eq!(names.scopes.len(), 9);
     }
 
+    fn declaration_capture(stmt: &Statement) -> &Expr {
+        let StmtKind::Declaration(declaration) = &stmt.kind else {
+            panic!("expected declaration");
+        };
+        let expr = declaration.assignments[0].value.as_ref().unwrap();
+        assert!(matches!(expr.kind, ExprKind::CommandSubstitution(_)));
+        expr
+    }
+
+    fn source_nodes(program: &mut Program) -> Vec<(SourceNodeKind, NodeSource)> {
+        let mut nodes = Vec::new();
+        program.walk_source_nodes_mut(&mut |kind, source| nodes.push((kind, *source)));
+        nodes
+    }
+
+    #[test]
+    fn source_correspondence_survives_command_and_lexical_resolution() {
+        let text = format!("{OWNERS_SOURCE}printf '%s\\n' \"$g\"\n");
+        let (mut original, _) = crate::parse::parse(&text).unwrap();
+        let before = source_nodes(&mut original);
+        let (mut repeated, _) = crate::parse::parse(&text).unwrap();
+        assert_eq!(source_nodes(&mut repeated), before);
+
+        let mut resolved = original.clone();
+        let diagnostics = crate::resolve::resolve_commands(&mut resolved);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let StmtKind::Command(command) = &resolved.statements.last().unwrap().kind else {
+            panic!("expected external command");
+        };
+        assert_eq!(command.source_name.as_deref(), Some("printf"));
+        assert_eq!(
+            command.name.kind,
+            ExprKind::Literal(crate::resolve::resolve_command_path("printf").unwrap())
+        );
+        let head_source = command.name.source;
+        let (mut bound, names) = resolve(&resolved, &text);
+        crate::type_check::type_check(&bound).unwrap();
+        assert_eq!(source_nodes(&mut resolved), before);
+        assert_eq!(source_nodes(&mut bound), before);
+        let StmtKind::Command(command) = &bound.statements.last().unwrap().kind else {
+            panic!("expected bound external command");
+        };
+        assert_eq!(command.source_name.as_deref(), Some("printf"));
+        assert_eq!(command.name.source, head_source);
+        let StmtKind::Command(command) = &original.statements.last().unwrap().kind else {
+            panic!("expected original external command");
+        };
+        assert_eq!(command.name.kind, ExprKind::Literal("printf".into()));
+
+        let alpha = original
+            .function_defs()
+            .find(|f| f.name == "alpha")
+            .unwrap();
+        let first = declaration_capture(&alpha.body[3]);
+        let ExprKind::CommandSubstitution(first_body) = &first.kind else {
+            unreachable!();
+        };
+        let expected: std::collections::BTreeSet<_> = [
+            first,
+            declaration_capture(&first_body[1]),
+            declaration_capture(&alpha.body[4]),
+            declaration_capture(&original.exit_block.as_ref().unwrap()[0]),
+        ]
+        .into_iter()
+        .map(|expr| expr.source.id.unwrap())
+        .collect();
+        let actual: std::collections::BTreeSet<_> = names
+            .scopes
+            .iter()
+            .filter(|scope| matches!(scope.kind, ScopeKind::Capture { .. }))
+            .map(|scope| scope.node.unwrap())
+            .collect();
+        assert_eq!(actual, expected);
+        let predicates: std::collections::BTreeSet<_> = names
+            .scopes
+            .iter()
+            .filter(|scope| matches!(scope.kind, ScopeKind::Predicate { .. }))
+            .map(|scope| scope.node.unwrap())
+            .collect();
+        assert_eq!(
+            predicates,
+            [
+                alpha.body[5].source.id.unwrap(),
+                alpha.body[7].source.id.unwrap()
+            ]
+            .into_iter()
+            .collect()
+        );
+    }
+
     #[test]
     #[should_panic(expected = "arithmetic subscript mutation is lowered to a statement")]
     fn binding_resolution_refuses_unlowered_subscript_mutation() {
         let program = Program {
-            statements: vec![Statement {
-                kind: StmtKind::ArithTest(Box::new(ArithExpr::SubscriptAssign {
-                    name: "items".to_string(),
-                    index: Box::new(ArithExpr::Literal(0)),
-                    op: None,
-                    value: Box::new(ArithExpr::Literal(7)),
-                })),
-                span: Span::new(1, 1),
-            }],
+            statements: (vec![Statement::new(
+                StmtKind::ArithTest(Box::new(ArithExpr::generated(
+                    ArithExprKind::SubscriptAssign {
+                        name: "items".to_string(),
+                        index: Box::new(ArithExpr::generated(ArithExprKind::Literal(0))),
+                        op: None,
+                        value: Box::new(ArithExpr::generated(ArithExprKind::Literal(7))),
+                    },
+                ))),
+                Span::new(1, 1),
+            )])
+            .into(),
             exit_block: None,
             err_block: None,
         };

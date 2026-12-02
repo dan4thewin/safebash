@@ -33,13 +33,14 @@ requires both comprehensibility and a robust machine interface.
 - [x] Retain the resolver's structured ownership of ordinary globals,
   function/capture locals, predicate binders, and qualified discard targets.
   Loops create no new scope; main/EXIT/ERR share global identities.
-- [ ] Connect retained owners to deterministic identities on the readable
-  and bound trees, including functions, bodies, targets, expressions, and
-  arithmetic/test nodes, before lexical rewriting obscures correspondence.
+- [x] Connect retained owners to deterministic identities on the readable
+  and bound trees, including functions, bodies, declaration targets,
+  expressions, and arithmetic/test nodes, before lexical rewriting obscures
+  correspondence.
 - [ ] Preserve names on the readable tree as well as identity references.
   Track globals, locals, argument collections, collection slots, scratch
   construction sites, mutability, and private-lifetime ownership.
-- [ ] Preserve statement and expression locations and available byte spans.
+- [x] Preserve statement and expression locations and available byte spans.
   Re-lexed/synthetic origins explicitly say exact, enclosing, or generated;
   do not invent columns or source ranges that were discarded upstream.
 
@@ -64,6 +65,18 @@ fail as predicted. The exact fixture runs unchanged in native/C before and
 after, and the 13678-check preservation gate passes. Source-node links,
 context-owned `args`/A-E, scratch construction/mutability, and complete
 location/call correspondence remain open; the graph is not yet serialized.
+
+**Direct source correspondence retained, 2026-12-01:**
+[journal 034](../journal/034-direct-source-correspondence.md) records DG's
+direct-metadata choice and the shared AST migration. Parser-assigned IDs and
+honest exact/enclosing/generated origins survive command and lexical
+resolution; retained owners now link to their actual function, capture,
+predicate, or main-body node. PATH resolution keeps the original command
+spelling and head metadata. Three new API tests and extended owner assertions
+reject five independent metadata-loss/fabricated-range mutations. Two legal
+fixtures preserve native/C behavior and byte-identical Janet/C output against
+the frozen compiler. Context-owned arguments/slots, complete occurrence facts,
+scratch/mutability/lifetime metadata, and serialization remain open.
 
 ## Shared results, not a new inference layer
 

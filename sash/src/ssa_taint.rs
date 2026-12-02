@@ -1594,10 +1594,7 @@ mod tests {
     }
 
     fn e(kind: ExprKind) -> Expr {
-        Expr {
-            kind,
-            span: Span::new(1, 1),
-        }
+        Expr::new(kind, Span::new(1, 1))
     }
 
     fn names_read_by(kind: ExprKind) -> Vec<String> {

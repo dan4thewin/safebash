@@ -35,15 +35,9 @@ impl Construction<'_> {
     pub(crate) fn initializer(&self, span: Span) -> Option<Statement> {
         let value = match self.initializer {
             Initializer::Value(value) => value?.clone(),
-            Initializer::Words(words) => Expr {
-                kind: ExprKind::Array(words.to_vec()),
-                span,
-            },
+            Initializer::Words(words) => Expr::new(ExprKind::Array(words.to_vec()), span),
             Initializer::Command(command) => {
-                return Some(Statement {
-                    kind: StmtKind::Command(command.clone()),
-                    span,
-                });
+                return Some(Statement::new(StmtKind::Command(command.clone()), span));
             }
         };
         Some(value_initializer(value, span))
@@ -51,23 +45,23 @@ impl Construction<'_> {
 }
 
 fn value_initializer(value: Expr, span: Span) -> Statement {
-    Statement {
-        kind: StmtKind::Assignment(Assignment {
+    Statement::new(
+        StmtKind::Assignment(Assignment {
             name: "_".to_string(),
             index: None,
             op: AssignOp::Set,
             value,
         }),
         span,
-    }
+    )
 }
 
 pub(crate) fn redirect_initializer(r: &Redirected, span: Span) -> Statement {
     value_initializer(
-        Expr {
-            kind: ExprKind::Array(r.redirects.iter().map(|r| r.target.clone()).collect()),
+        Expr::new(
+            ExprKind::Array(r.redirects.iter().map(|r| r.target.clone()).collect()),
             span,
-        },
+        ),
         span,
     )
 }

@@ -148,9 +148,18 @@ fn lower_test_tree(
     block: BlockId,
 ) -> BlockId {
     match test {
-        TestExpr::And(left, right) => lower_test_junction(left, right, true, ssa, state, block),
-        TestExpr::Or(left, right) => lower_test_junction(left, right, false, ssa, state, block),
-        TestExpr::Not(inner) if test_has_junction(inner) => {
+        TestExpr {
+            kind: TestExprKind::And(left, right),
+            ..
+        } => lower_test_junction(left, right, true, ssa, state, block),
+        TestExpr {
+            kind: TestExprKind::Or(left, right),
+            ..
+        } => lower_test_junction(left, right, false, ssa, state, block),
+        TestExpr {
+            kind: TestExprKind::Not(inner),
+            ..
+        } if test_has_junction(inner) => {
             // DD#70's sigil follows the operand it negates and flips both the
             // result and `$?`, as `!` does for a pipeline.
             let end = lower_test_tree(inner, ssa, state, block);
@@ -161,17 +170,43 @@ fn lower_test_tree(
             ));
             end
         }
-        TestExpr::Not(_) | TestExpr::Unary { .. } | TestExpr::Binary { .. } => {
-            lower_test_operand(test, ssa, state, block)
+        TestExpr {
+            kind: TestExprKind::Not(_),
+            ..
         }
+        | TestExpr {
+            kind: TestExprKind::Unary { .. },
+            ..
+        }
+        | TestExpr {
+            kind: TestExprKind::Binary { .. },
+            ..
+        } => lower_test_operand(test, ssa, state, block),
     }
 }
 
 fn test_has_junction(test: &TestExpr) -> bool {
     match test {
-        TestExpr::And(..) | TestExpr::Or(..) => true,
-        TestExpr::Not(inner) => test_has_junction(inner),
-        TestExpr::Unary { .. } | TestExpr::Binary { .. } => false,
+        TestExpr {
+            kind: TestExprKind::And(..),
+            ..
+        }
+        | TestExpr {
+            kind: TestExprKind::Or(..),
+            ..
+        } => true,
+        TestExpr {
+            kind: TestExprKind::Not(inner),
+            ..
+        } => test_has_junction(inner),
+        TestExpr {
+            kind: TestExprKind::Unary { .. },
+            ..
+        }
+        | TestExpr {
+            kind: TestExprKind::Binary { .. },
+            ..
+        } => false,
     }
 }
 
@@ -361,10 +396,7 @@ pub(super) fn push_attest_convert_bind(
     span: crate::ir::Span,
 ) {
     let value = expr_to_value(
-        &Expr {
-            kind: ExprKind::Arithmetic(Box::new(value.clone())),
-            span,
-        },
+        &Expr::new(ExprKind::Arithmetic(Box::new(value.clone())), span),
         state,
     );
     let target = state.define(target_name);
@@ -2014,10 +2046,7 @@ mod invariant_tests {
     use std::collections::HashMap;
 
     fn lit(s: &str) -> Expr {
-        Expr {
-            kind: ExprKind::Literal(s.to_string()),
-            span: Span::new(1, 1),
-        }
+        Expr::new(ExprKind::Literal(s.to_string()), Span::new(1, 1))
     }
 
     fn fixtures() -> (SsaProgram, VersionState, BlockId) {
@@ -2029,6 +2058,7 @@ mod invariant_tests {
 
     fn ice_on(name: &str, args: Vec<Expr>, want: &str) {
         let c = Command {
+            source_name: None,
             best_effort: false,
             name: lit(name),
             args,
@@ -2072,13 +2102,13 @@ mod invariant_tests {
     fn a_compound_pipeline_stage_is_a_loud_ice() {
         let (mut ssa, mut state, mut block) = fixtures();
         let mut stages = vec![];
-        let stmt = Statement {
-            kind: StmtKind::Pipeline(Pipeline {
+        let stmt = Statement::new(
+            StmtKind::Pipeline(Pipeline {
                 commands: vec![],
                 negated: false,
             }),
-            span: Span::new(1, 1),
-        };
+            Span::new(1, 1),
+        );
         lower_one_pipeline_stage(&stmt, 0, &mut ssa, &mut state, &mut block, &mut stages);
     }
 
@@ -2094,21 +2124,18 @@ mod invariant_tests {
     fn a_negated_final_loop_stage_is_not_a_reader_loop() {
         let (mut ssa, mut state, block) = fixtures();
         let span = Span::new(1, 1);
-        let reader_loop = Statement {
-            kind: StmtKind::While(While {
-                condition: vec![],
-                body: vec![],
+        let reader_loop = Statement::new(
+            StmtKind::While(While {
+                condition: (vec![]).into(),
+                body: (vec![]).into(),
                 until: false,
             }),
             span,
-        };
+        );
         let p = Pipeline {
             commands: vec![
                 Statement::command(lit("/bin/echo"), vec![lit("x")], span),
-                Statement {
-                    kind: StmtKind::Negated(Box::new(reader_loop)),
-                    span,
-                },
+                Statement::new(StmtKind::Negated(Box::new(reader_loop)), span),
             ],
             negated: false,
         };
@@ -2122,13 +2149,13 @@ mod invariant_tests {
 
     #[test]
     fn a_malformed_test_cannot_fall_through_or_drop_arguments() {
-        let test = Expr {
-            kind: ExprKind::Test(TestExpr::Unary {
+        let test = Expr::new(
+            ExprKind::Test(TestExpr::generated(TestExprKind::Unary {
                 op: "-n".to_string(),
                 operand: Box::new(lit("word")),
-            }),
-            span: Span::new(1, 1),
-        };
+            })),
+            Span::new(1, 1),
+        );
         for args in [
             vec![],
             vec![lit("word")],
@@ -2173,25 +2200,28 @@ mod invariant_tests {
     /// from the original over `Redirected`.
     #[test]
     fn extract_func_args_rejects_every_shape_single_command_subst_declines() {
-        let cmd = Statement {
-            kind: StmtKind::Command(Command {
+        let cmd = Statement::new(
+            StmtKind::Command(Command {
+                source_name: None,
                 best_effort: false,
                 name: lit("f"),
                 args: vec![],
             }),
-            span: Span::new(1, 1),
+            Span::new(1, 1),
+        );
+        let subst = |stmts: Vec<Statement>| {
+            Expr::new(
+                ExprKind::CommandSubstitution((stmts).into()),
+                Span::new(1, 1),
+            )
         };
-        let subst = |stmts: Vec<Statement>| Expr {
-            kind: ExprKind::CommandSubstitution(stmts),
-            span: Span::new(1, 1),
-        };
-        let redirected = Statement {
-            kind: StmtKind::Redirected(crate::ir::Redirected {
+        let redirected = Statement::new(
+            StmtKind::Redirected(crate::ir::Redirected {
                 body: Box::new(cmd.clone()),
                 redirects: vec![],
             }),
-            span: Span::new(1, 1),
-        };
+            Span::new(1, 1),
+        );
         let shapes = [
             // not a command substitution at all
             lit("plain"),

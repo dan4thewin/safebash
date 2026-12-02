@@ -125,7 +125,8 @@ pub(super) fn scanner_fatal(scanner: &Scanner) -> Option<Diagnostic> {
 pub fn parse(source: &str) -> Result<(Program, Vec<Diagnostic>), Vec<Diagnostic>> {
     let mut scanner = Scanner::new(source);
     let mut program = Program {
-        statements: Vec::new(),
+        statements: Body::new(Vec::new(), Span::new(1, 1))
+            .with_origin(scanner.source_range(0, source.len())),
         exit_block: None,
         err_block: None,
     };
@@ -149,6 +150,7 @@ pub fn parse(source: &str) -> Result<(Program, Vec<Diagnostic>), Vec<Diagnostic>
     }
 
     assert_no_magic_sugar(&program);
+    program.identify_source_nodes();
     Ok((program, diags))
 }
 
@@ -255,6 +257,12 @@ fn recover(scanner: &mut Scanner) {
 /// list operand or pipeline stage, which can be missing, goes through
 /// [`parse_list_operand`].)
 pub(super) fn parse_statement_here(scanner: &mut Scanner) -> Result<Statement, Diagnostic> {
+    let start = scanner.peek().span.start;
+    let stmt = parse_statement_inner(scanner)?;
+    Ok(stmt.with_origin(scanner.source_since(start)))
+}
+
+fn parse_statement_inner(scanner: &mut Scanner) -> Result<Statement, Diagnostic> {
     // A statement-level `-` takes the whole statement, its own fold included
     // (`Reach::Statement`), so it is not folded a second time here. That
     // second fold took whatever followed a trailing `&` into the same
@@ -301,7 +309,7 @@ fn dispatch_statement(scanner: &mut Scanner, reach: Reach) -> Result<Statement, 
     let start = scanner.peek().span.start;
     let tok = scanner.peek().token.clone();
     let span = span_from(scanner, start);
-    match tok {
+    let stmt = match tok {
         Tok::If => parse_if(scanner),
         Tok::While | Tok::Until => parse_while(scanner),
         Tok::For => parse_for(scanner),
@@ -331,7 +339,8 @@ fn dispatch_statement(scanner: &mut Scanner, reach: Reach) -> Result<Statement, 
         Tok::Word(ref w) if w == "return" => parse_return(scanner),
         Tok::Word(_) if is_paren_function(scanner) => parse_paren_function(scanner),
         _ => parse_simple_or_assignment(scanner),
-    }
+    }?;
+    Ok(stmt.with_origin(scanner.source_since(start)))
 }
 
 /// SB4072: a token that can only close or continue a block — `}`, or a
@@ -543,19 +552,18 @@ fn reject_arith_comma_list_op(stmt: &Statement, scanner: &mut Scanner) -> Result
 }
 
 /// Parse a list of statements until a stop token.
-fn parse_body_until(scanner: &mut Scanner, stop: &[Tok]) -> Result<Vec<Statement>, Diagnostic> {
+fn parse_body_until(scanner: &mut Scanner, stop: &[Tok]) -> Result<Body, Diagnostic> {
+    let start = scanner.peek().span.start;
+    let span = span_from(scanner, start);
     let mut stmts = Vec::new();
     loop {
         skip_terminators(scanner);
-        if scanner.at_eof() {
-            break;
-        }
-        if stop.iter().any(|s| tok_eq(&scanner.peek().token, s)) {
+        if scanner.at_eof() || stop.iter().any(|s| tok_eq(&scanner.peek().token, s)) {
             break;
         }
         stmts.push(parse_statement_here(scanner)?);
     }
-    Ok(stmts)
+    Ok(Body::new(stmts, span).with_origin(scanner.source_since(start)))
 }
 
 fn tok_eq(a: &Tok, b: &Tok) -> bool {
@@ -578,7 +586,7 @@ fn tok_eq(a: &Tok, b: &Tok) -> bool {
 /// header and both spellings: there must be a condition
 /// ([`missing_condition_error`]), and no `{ }` group or dispatch anywhere in
 /// it ([`condition_shape_fault`]).
-fn parse_compound_list(scanner: &mut Scanner, stop: &[Tok]) -> Result<Vec<Statement>, Diagnostic> {
+fn parse_compound_list(scanner: &mut Scanner, stop: &[Tok]) -> Result<Body, Diagnostic> {
     scanner.enter_header();
     let result = parse_body_until(scanner, stop);
     scanner.exit_header();
@@ -703,7 +711,8 @@ fn background_status_error(span: Span, consumer: &str) -> Diagnostic {
 // ── if/elif/else/fi ──────────────────────────────────────────
 
 /// DD#68: parse a `{ … }` block body (the `{` is at the cursor).
-fn parse_brace_block(scanner: &mut Scanner, span: Span) -> Result<Vec<Statement>, Diagnostic> {
+fn parse_brace_block(scanner: &mut Scanner, span: Span) -> Result<Body, Diagnostic> {
+    let start = scanner.peek().span.start;
     expect(scanner, &Tok::LBrace, span, "expected '{' block body")?;
     let body = parse_body_until(scanner, &[Tok::RBrace])?;
     expect(
@@ -712,7 +721,7 @@ fn parse_brace_block(scanner: &mut Scanner, span: Span) -> Result<Vec<Statement>
         span,
         "expected '}' to close the block body",
     )?;
-    Ok(body)
+    Ok(body.with_origin(scanner.source_since(start)))
 }
 
 /// DD#68: a `{ … }` group cannot be a control-flow condition (it is
@@ -752,22 +761,19 @@ fn parse_if(scanner: &mut Scanner) -> Result<Statement, Diagnostic> {
 /// normalised at all.
 fn make_if(
     span: Span,
-    condition: Vec<Statement>,
-    then_body: Vec<Statement>,
+    condition: Body,
+    then_body: Body,
     elif_clauses: Vec<ElifClause>,
-    else_body: Option<Vec<Statement>>,
+    else_body: Option<Body>,
 ) -> Statement {
     let mut inner = If {
-        condition,
-        then_body,
+        condition: (condition),
+        then_body: (then_body),
         elif_clauses,
-        else_body,
+        else_body: (else_body),
     };
     flip_negated_attest(&mut inner);
-    Statement {
-        kind: StmtKind::If(inner),
-        span,
-    }
+    Statement::new(StmtKind::If(inner), span)
 }
 
 /// Test a condition for `if ! attest …` and, when it matches, replace the
@@ -830,20 +836,21 @@ fn flip_negated_attest(inner: &mut If) {
 /// the unnegated condition being false, so `if !C {A} elif C2 {B} else {D}`
 /// is `if C { if C2 {B} else {D} } else {A}`. The nested `if` is the first
 /// `elif`, so it carries that clause's position.
-fn negated_fall_through(inner: &mut If) -> Vec<Statement> {
+fn negated_fall_through(inner: &mut If) -> Body {
     let mut rest = std::mem::take(&mut inner.elif_clauses).into_iter();
     let Some(first) = rest.next() else {
         return inner.else_body.take().unwrap_or_default();
     };
-    vec![Statement {
-        kind: StmtKind::If(If {
-            condition: first.condition,
-            then_body: first.body,
+    vec![Statement::new(
+        StmtKind::If(If {
+            condition: (first.condition),
+            then_body: (first.body),
             elif_clauses: rest.collect(),
-            else_body: inner.else_body.take(),
+            else_body: (inner.else_body.take()),
         }),
-        span: first.span,
-    }]
+        first.span,
+    )]
+    .into()
 }
 
 /// Consume the `elif` or `else` at the cursor and return its position, so an
@@ -857,7 +864,7 @@ fn clause_keyword_span(scanner: &mut Scanner) -> Span {
 fn parse_if_keyword(
     scanner: &mut Scanner,
     span: Span,
-    condition: Vec<Statement>,
+    condition: Body,
 ) -> Result<Statement, Diagnostic> {
     expect(scanner, &Tok::Then, span, "expected 'then'")?;
     let then_body = parse_body_until(scanner, &[Tok::Elif, Tok::Else, Tok::Fi])?;
@@ -869,8 +876,8 @@ fn parse_if_keyword(
         expect(scanner, &Tok::Then, elif_span, "expected 'then' after elif")?;
         let body = parse_body_until(scanner, &[Tok::Elif, Tok::Else, Tok::Fi])?;
         elif_clauses.push(ElifClause {
-            condition: cond,
-            body,
+            condition: (cond),
+            body: (body),
             span: elif_span,
         });
     }
@@ -893,7 +900,7 @@ fn parse_if_keyword(
 fn parse_if_brace(
     scanner: &mut Scanner,
     span: Span,
-    condition: Vec<Statement>,
+    condition: Body,
 ) -> Result<Statement, Diagnostic> {
     let then_body = parse_brace_block(scanner, span)?;
     let mut elif_clauses = Vec::new();
@@ -934,8 +941,8 @@ fn parse_brace_elif(scanner: &mut Scanner, span: Span) -> Result<ElifClause, Dia
     let cond = parse_compound_list(scanner, &[Tok::LBrace])?;
     let body = parse_brace_block(scanner, span)?;
     Ok(ElifClause {
-        condition: cond,
-        body,
+        condition: (cond),
+        body: (body),
         span,
     })
 }
@@ -943,14 +950,15 @@ fn parse_brace_elif(scanner: &mut Scanner, span: Span) -> Result<ElifClause, Dia
 /// DD#68: the else clause of a brace `if` (the `else` is already
 /// consumed, and `span` is its position). `else if …` → a nested `if`
 /// statement; plain `else { … }` → a brace block.
-fn parse_brace_else(scanner: &mut Scanner, span: Span) -> Result<Vec<Statement>, Diagnostic> {
+fn parse_brace_else(scanner: &mut Scanner, span: Span) -> Result<Body, Diagnostic> {
     if matches!(scanner.peek().token, Tok::If) {
         // `parse_if` cannot answer "not an `if`" — every arm of its trailing
         // match is an `Err` or ends in a statement — so there is nothing to
         // handle here. This was an `SB4027 "expected \`if\`"` diagnostic for a
         // shape no source can produce.
-        let nested = parse_if(scanner)?;
-        Ok(vec![nested])
+        let start = scanner.peek().span.start;
+        let nested = parse_if(scanner)?.with_origin(scanner.source_since(start));
+        Ok(Body::new(vec![nested], span).with_origin(scanner.source_since(start)))
     } else {
         parse_brace_block(scanner, span)
     }
@@ -967,14 +975,14 @@ fn parse_while(scanner: &mut Scanner) -> Result<Statement, Diagnostic> {
     let condition = parse_compound_list(scanner, &[Tok::Do, Tok::LBrace])?;
     let body = parse_loop_body(scanner, span)?;
 
-    Ok(Statement {
-        kind: StmtKind::While(While {
-            condition,
-            body,
+    Ok(Statement::new(
+        StmtKind::While(While {
+            condition: (condition),
+            body: (body),
             until,
         }),
         span,
-    })
+    ))
 }
 
 // ── for ──────────────────────────────────────────────────────
@@ -994,14 +1002,14 @@ fn parse_for(scanner: &mut Scanner) -> Result<Statement, Diagnostic> {
     let words = parse_for_words(scanner)?;
     let body = parse_loop_body(scanner, span)?;
 
-    Ok(Statement {
-        kind: StmtKind::For(For {
+    Ok(Statement::new(
+        StmtKind::For(For {
             variable,
             words,
-            body,
+            body: (body),
         }),
         span,
-    })
+    ))
 }
 
 fn parse_for_words(scanner: &mut Scanner) -> Result<Vec<Expr>, Diagnostic> {
@@ -1051,8 +1059,8 @@ fn expect_for_in(scanner: &mut Scanner) -> Result<Span, Diagnostic> {
 }
 
 /// DD#68: parse a loop body — `{ … }` (brace form) or `do … done` (sugar).
-/// Both produce the same body `Vec<Statement>`.
-fn parse_loop_body(scanner: &mut Scanner, span: Span) -> Result<Vec<Statement>, Diagnostic> {
+/// Both produce the same source-body carrier.
+fn parse_loop_body(scanner: &mut Scanner, span: Span) -> Result<Body, Diagnostic> {
     if matches!(scanner.peek().token, Tok::LBrace) {
         parse_brace_block(scanner, span)
     } else {
@@ -1141,14 +1149,14 @@ fn finish_function_def(
     let body = parse_body_until(scanner, &[Tok::RBrace])?;
     expect(scanner, &Tok::RBrace, span, "expected '}'")?;
 
-    Ok(Statement {
-        kind: StmtKind::Function(Function {
+    Ok(Statement::new(
+        StmtKind::Function(Function {
             name,
             return_type,
-            body,
+            body: (body),
         }),
         span,
-    })
+    ))
 }
 
 /// Consume an optional `()` after the function name. Bash style:
@@ -1195,15 +1203,15 @@ fn parse_declaration(scanner: &mut Scanner, keyword: &str) -> Result<Statement, 
 
     let (decl_keyword, var_type, flags) = declaration_axes(scanner, keyword);
     let assignments = parse_declaration_assignments(scanner, span)?;
-    Ok(Statement {
-        kind: StmtKind::Declaration(Declaration {
+    Ok(Statement::new(
+        StmtKind::Declaration(Declaration {
             keyword: decl_keyword,
             var_type,
             flags,
             assignments,
         }),
         span,
-    })
+    ))
 }
 
 /// Resolve a declaration's (keyword, type, structure-flags) axes, consuming any
@@ -1330,7 +1338,12 @@ fn parse_one_decl_assignment(
     scanner: &mut Scanner,
     span: Span,
 ) -> Result<DeclAssignment, Diagnostic> {
+    let start = scanner.peek().span.start;
     let name = expect_identifier(scanner, span, "expected variable name in declaration")?;
+    let source = NodeSource {
+        id: None,
+        origin: scanner.source_since(start),
+    };
 
     if matches!(scanner.peek().token, Tok::Eq) {
         scanner.next(); // consume =
@@ -1338,12 +1351,14 @@ fn parse_one_decl_assignment(
             scanner.next();
             let arr = parse_array_literal(scanner, span)?;
             return Ok(DeclAssignment {
+                source,
                 name,
                 value: Some(arr),
             });
         }
         let value = parse_assignment_value(scanner)?;
         return Ok(DeclAssignment {
+            source,
             name,
             value: Some(value),
         });
@@ -1361,7 +1376,11 @@ fn parse_one_decl_assignment(
     }
 
     // Bare declaration: `int x` — no initializer at all.
-    Ok(DeclAssignment { name, value: None })
+    Ok(DeclAssignment {
+        source,
+        name,
+        value: None,
+    })
 }
 
 fn retired_end_error(span: Span) -> Diagnostic {
@@ -1375,10 +1394,7 @@ fn retired_end_error(span: Span) -> Diagnostic {
     )
 }
 
-fn parse_handler_body(
-    scanner: &mut Scanner,
-    kind: HandlerKind,
-) -> Result<Vec<Statement>, Diagnostic> {
+fn parse_handler_body(scanner: &mut Scanner, kind: HandlerKind) -> Result<Body, Diagnostic> {
     let sp = scanner.peek().span;
     let span = span_from(scanner, sp.start);
     scanner.next();
@@ -1405,13 +1421,13 @@ fn parse_group(scanner: &mut Scanner) -> Result<Statement, Diagnostic> {
     let body = parse_body_until(scanner, &[Tok::RBrace])?;
     expect(scanner, &Tok::RBrace, span, "expected '}'")?;
 
-    Ok(Statement {
-        kind: StmtKind::Group(Group {
-            body,
+    Ok(Statement::new(
+        StmtKind::Group(Group {
+            body: (body),
             origin: GroupOrigin::Braced,
         }),
         span,
-    })
+    ))
 }
 
 // ── arithmetic (( )) ─────────────────────────────────────────
@@ -1581,10 +1597,10 @@ fn parse_return(scanner: &mut Scanner) -> Result<Statement, Diagnostic> {
     if is_background_job(&folded) {
         return Err(background_status_error(span, "return"));
     }
-    Ok(Statement {
-        kind: StmtKind::ReturnProducer(Box::new(folded)),
+    Ok(Statement::new(
+        StmtKind::ReturnProducer(Box::new(folded)),
         span,
-    })
+    ))
 }
 
 fn parse_negated(scanner: &mut Scanner) -> Result<Statement, Diagnostic> {
@@ -1634,13 +1650,13 @@ fn parse_negated(scanner: &mut Scanner) -> Result<Statement, Diagnostic> {
         return Err(negate_pipeline_error(span));
     }
     // Wrap the single unit in a negated 1-command pipeline.
-    Ok(Statement {
-        kind: StmtKind::Pipeline(Pipeline {
+    Ok(Statement::new(
+        StmtKind::Pipeline(Pipeline {
             commands: vec![stmt],
             negated: true,
         }),
         span,
-    })
+    ))
 }
 
 /// SB4040: `!` may only negate the **terminal** segment of a pipeline (DD#70).
@@ -1784,10 +1800,7 @@ fn push_suppression_into_pipeline(stmt: Statement, span: Span) -> Statement {
             if l.op == ListOp::Background && matches!(&l.left.kind, StmtKind::Pipeline(_)) =>
         {
             l.left = Box::new(push_suppression_into_pipeline(*l.left, span));
-            Statement {
-                kind: StmtKind::List(l),
-                span: stmt_span,
-            }
+            Statement::new(StmtKind::List(l), stmt_span)
         }
         // `- !` is SB4019 before its body is parsed (`unsuppressible_error`),
         // so no body here starts with `!`. Neither answer is safe: pushing the
@@ -1801,23 +1814,14 @@ fn push_suppression_into_pipeline(stmt: Statement, span: Span) -> Statement {
             let fspan = first.span;
             p.commands.insert(
                 0,
-                Statement {
-                    kind: StmtKind::Suppressed(Box::new(first)),
-                    span: fspan,
-                },
+                Statement::new(StmtKind::Suppressed(Box::new(first)), fspan),
             );
-            Statement {
-                kind: StmtKind::Pipeline(p),
-                span: stmt_span,
-            }
+            Statement::new(StmtKind::Pipeline(p), stmt_span)
         }
-        other => Statement {
-            kind: StmtKind::Suppressed(Box::new(Statement {
-                kind: other,
-                span: stmt_span,
-            })),
+        other => Statement::new(
+            StmtKind::Suppressed(Box::new(Statement::new(other, stmt_span))),
             span,
-        },
+        ),
     }
 }
 
@@ -1839,20 +1843,15 @@ fn parse_test_command(scanner: &mut Scanner) -> Result<Statement, Diagnostic> {
 
     expect(scanner, &Tok::DblBracketClose, span, "expected ']]'")?;
 
-    Ok(Statement {
-        kind: StmtKind::Command(Command {
-            name: Expr {
-                kind: ExprKind::Literal("[[".to_string()),
-                span,
-            },
+    Ok(Statement::new(
+        StmtKind::Command(Command {
+            source_name: None,
+            name: Expr::new(ExprKind::Literal("[[".to_string()), span),
             best_effort: false,
-            args: vec![Expr {
-                kind: ExprKind::Test(test_expr),
-                span,
-            }],
+            args: vec![Expr::new(ExprKind::Test(test_expr), span)],
         }),
         span,
-    })
+    ))
 }
 
 /// DD#71: multi-exact dispatch signal — a bare word (another pattern)
@@ -1860,7 +1859,7 @@ fn parse_test_command(scanner: &mut Scanner) -> Result<Statement, Diagnostic> {
 /// any other op) require an explicit `{` to enter dispatch; a bare word
 /// after them is not a second pattern (a `=~` arm is a single regex).
 fn dispatch_multi_follows(test_expr: &TestExpr, scanner: &mut Scanner) -> bool {
-    matches!(test_expr, TestExpr::Binary { op, .. } if op == "==")
+    matches!(test_expr, TestExpr { kind: TestExprKind::Binary { op, .. }, .. } if op == "==")
         && scanner.peek().token.is_word_like()
 }
 
@@ -1920,7 +1919,7 @@ fn parse_dispatch_arms(
                 skip_test_newlines(scanner);
                 items.push(CaseItem {
                     patterns: vec![],
-                    body: parse_brace_block(scanner, span)?,
+                    body: (parse_brace_block(scanner, span)?),
                     is_default: true,
                 });
                 return Ok(());
@@ -1932,7 +1931,7 @@ fn parse_dispatch_arms(
                 skip_test_newlines(scanner);
                 items.push(CaseItem {
                     patterns: pats,
-                    body: parse_brace_block(scanner, span)?,
+                    body: (parse_brace_block(scanner, span)?),
                     is_default: false,
                 });
             }
@@ -1945,7 +1944,11 @@ fn parse_dispatch(
     span: Span,
     first: TestExpr,
 ) -> Result<Statement, Diagnostic> {
-    let TestExpr::Binary { left, op, right } = first else {
+    let TestExpr {
+        kind: TestExprKind::Binary { left, op, right },
+        ..
+    } = first
+    else {
         return Err(parse_error(
             span,
             "SB4028",
@@ -1965,7 +1968,7 @@ fn parse_dispatch(
     skip_test_newlines(scanner);
     let mut items = vec![CaseItem {
         patterns: first_pats,
-        body: parse_brace_block(scanner, span)?,
+        body: (parse_brace_block(scanner, span)?),
         is_default: false,
     }];
 
@@ -1973,10 +1976,10 @@ fn parse_dispatch(
 
     expect(scanner, &Tok::DblBracketClose, span, "expected ']]'")?;
 
-    Ok(Statement {
-        kind: StmtKind::Case(Case { value, items, op }),
+    Ok(Statement::new(
+        StmtKind::Case(Case { value, items, op }),
         span,
-    })
+    ))
 }
 
 /// Parse a test expression inside [[ ]].
@@ -1986,6 +1989,7 @@ fn parse_test_expr(scanner: &mut Scanner, span: Span) -> Result<TestExpr, Diagno
 }
 
 fn parse_test_or(scanner: &mut Scanner, span: Span) -> Result<TestExpr, Diagnostic> {
+    let start = scanner.peek().span.start;
     let (mut left, mut any_and) = parse_test_and_tracked(scanner, span)?;
     skip_test_newlines(scanner);
     let mut any_or = false;
@@ -1996,7 +2000,8 @@ fn parse_test_or(scanner: &mut Scanner, span: Span) -> Result<TestExpr, Diagnost
         let (right, right_and) = parse_test_and_tracked(scanner, span)?;
         any_and |= right_and;
         skip_test_newlines(scanner);
-        left = TestExpr::Or(Box::new(left), Box::new(right));
+        left = TestExpr::new(TestExprKind::Or(Box::new(left), Box::new(right)), span)
+            .with_origin(scanner.source_since(start));
     }
     // DD#95: `&&` and `||` in one test group differently inside and outside
     // `[[ ]]`, so sash refuses to choose — say which you meant with `( )`.
@@ -2021,6 +2026,7 @@ fn parse_test_and_tracked(
     scanner: &mut Scanner,
     span: Span,
 ) -> Result<(TestExpr, bool), Diagnostic> {
+    let start = scanner.peek().span.start;
     let mut left = parse_test_not(scanner, span)?;
     skip_test_newlines(scanner);
     let mut had_and = false;
@@ -2030,22 +2036,31 @@ fn parse_test_and_tracked(
         skip_test_newlines(scanner);
         let right = parse_test_not(scanner, span)?;
         skip_test_newlines(scanner);
-        left = TestExpr::And(Box::new(left), Box::new(right));
+        left = TestExpr::new(TestExprKind::And(Box::new(left), Box::new(right)), span)
+            .with_origin(scanner.source_since(start));
     }
     Ok((left, had_and))
 }
 
 fn parse_test_not(scanner: &mut Scanner, span: Span) -> Result<TestExpr, Diagnostic> {
+    let start = scanner.peek().span.start;
     if matches!(scanner.peek().token, Tok::Bang) {
         scanner.next();
         let inner = parse_test_primary(scanner, span)?;
-        Ok(TestExpr::Not(Box::new(inner)))
+        Ok(TestExpr::new(TestExprKind::Not(Box::new(inner)), span)
+            .with_origin(scanner.source_since(start)))
     } else {
         parse_test_primary(scanner, span)
     }
 }
 
 fn parse_test_primary(scanner: &mut Scanner, span: Span) -> Result<TestExpr, Diagnostic> {
+    let start = scanner.peek().span.start;
+    let test = parse_test_primary_inner(scanner, span)?;
+    Ok(test.with_origin(scanner.source_since(start)))
+}
+
+fn parse_test_primary_inner(scanner: &mut Scanner, span: Span) -> Result<TestExpr, Diagnostic> {
     if matches!(scanner.peek().token, Tok::LParen) {
         return parse_test_group(scanner, span);
     }
@@ -2072,29 +2087,33 @@ fn try_parse_leading_unary(
     scanner: &mut Scanner,
     span: Span,
 ) -> Result<Option<TestExpr>, Diagnostic> {
-    if let Tok::Word(ref w) = scanner.peek().token {
-        // Either a `-X` file/emptiness test, or a DD#93 content-shape test
-        // (`i?`/`p?`/`g?`) — those carry a `?` suffix instead of a `-` prefix,
-        // so the shape check has to admit both. `len() >= 2` keeps the bare
-        // `?` (implicit `-n`) out of this path.
-        let looks_like_op = w.len() >= 2 && (w.starts_with('-') || w.ends_with('?'));
-        if looks_like_op && is_unary_test_op(w) {
-            let op = w.clone();
-            scanner.next();
-            let operand = parse_test_operand(scanner, span)?;
-            return Ok(Some(TestExpr::Unary {
-                op,
-                operand: Box::new(operand),
-            }));
-        }
+    let Tok::Word(ref w) = scanner.peek().token else {
+        return Ok(None);
+    };
+    // Either a `-X` file/emptiness test, or a DD#93 content-shape test
+    // (`i?`/`p?`/`g?`) — those carry a `?` suffix instead of a `-` prefix,
+    // so the shape check has to admit both. `len() >= 2` keeps the bare
+    // `?` (implicit `-n`) out of this path.
+    let looks_like_op = w.len() >= 2 && (w.starts_with('-') || w.ends_with('?'));
+    if !looks_like_op || !is_unary_test_op(w) {
+        return Ok(None);
     }
-    Ok(None)
+    let op = w.clone();
+    scanner.next();
+    let operand = parse_test_operand(scanner, span)?;
+    Ok(Some(TestExpr::new(
+        TestExprKind::Unary {
+            op,
+            operand: Box::new(operand),
+        },
+        span,
+    )))
 }
 
 /// The outcome of looking for a glued (`$x==a`) operator in a test operand.
 pub(crate) enum CompactOp {
     /// A glued operator on a `$`-initial word: a real comparison.
-    Found(Expr, String, Expr),
+    Found(Box<Expr>, String, Box<Expr>),
     /// A glued operator on a word that starts with static text (`ab==$x`).
     /// DD#118 reserves the glued spelling for the `$`-initial template, so
     /// this is an error rather than a different answer than bash gives.
@@ -2143,7 +2162,7 @@ fn extract_from_concat(parts: &[Expr], span: Span) -> CompactOp {
     }
     let left = build_expr_from_parts(&parts[..i], span);
     let right = build_expr_from_parts(&parts[i + 1..], span);
-    CompactOp::Found(left, op, right)
+    CompactOp::Found(Box::new(left), op, Box::new(right))
 }
 
 /// Whether the word carries the `$` sigil that marks the glued template.
@@ -2196,10 +2215,7 @@ fn build_expr_from_parts(parts: &[Expr], span: Span) -> Expr {
     match parts {
         [] => unreachable!("compact operator is a middle part, so neither side is empty"),
         [single] => single.clone(),
-        _ => Expr {
-            kind: ExprKind::Concat(parts.to_vec()),
-            span,
-        },
+        _ => Expr::new(ExprKind::Concat(parts.to_vec()), span),
     }
 }
 
@@ -2242,38 +2258,47 @@ fn parse_test_binary_tail(
             scanner.next();
             parse_binary_rhs(left, ">".to_string(), scanner, span)
         }
-        _ => {
-            // Try to extract a compact `==` or `=~` operator from the left operand
-            // (e.g., `$x==a` in `[[ $x==a { ... } ]]`)
-            match extract_compact_operator(&left) {
-                CompactOp::Found(left_expr, op, right_expr) => {
-                    return Ok(TestExpr::Binary {
-                        left: Box::new(left_expr),
-                        op,
-                        right: Box::new(right_expr),
-                    });
-                }
-                CompactOp::LiteralInitial(op) => {
-                    return Err(parse_error(left.span, "SB4069", glued_operator_hint(&op)));
-                }
-                CompactOp::None => {}
-            }
-            // A word with no operator after it is a "bare word test" only when
-            // the test is otherwise complete. If some other token interrupted
-            // it, that token is the real fault and "expected `]]`" is the
-            // better diagnosis (e.g. `[[ a&b == x ]]`, where `&` ends the word).
-            if !at_test_end(scanner) {
-                return Err(parse_error(span, "SB4014", "expected ']]'".to_string()));
-            }
-            Err(parse_error(
-                left.span,
-                "SB4068",
-                "a bare word is not a test; write `-n WORD` to test that it is \
-                 non-empty, or `-z WORD` that it is empty"
-                    .to_string(),
-            ))
-        }
+        _ => parse_compact_test(left, scanner, span),
     }
+}
+
+fn parse_compact_test(
+    left: Expr,
+    scanner: &mut Scanner,
+    span: Span,
+) -> Result<TestExpr, Diagnostic> {
+    // Try to extract a compact `==` or `=~` operator from the left operand
+    // (e.g., `$x==a` in `[[ $x==a { ... } ]]`)
+    match extract_compact_operator(&left) {
+        CompactOp::Found(left_expr, op, right_expr) => {
+            return Ok(TestExpr::new(
+                TestExprKind::Binary {
+                    left: left_expr,
+                    op,
+                    right: right_expr,
+                },
+                span,
+            ));
+        }
+        CompactOp::LiteralInitial(op) => {
+            return Err(parse_error(left.span, "SB4069", glued_operator_hint(&op)));
+        }
+        CompactOp::None => {}
+    }
+    // A word with no operator after it is a "bare word test" only when
+    // the test is otherwise complete. If some other token interrupted
+    // it, that token is the real fault and "expected `]]`" is the
+    // better diagnosis (e.g. `[[ a&b == x ]]`, where `&` ends the word).
+    if !at_test_end(scanner) {
+        return Err(parse_error(span, "SB4014", "expected ']]'".to_string()));
+    }
+    Err(parse_error(
+        left.span,
+        "SB4068",
+        "a bare word is not a test; write `-n WORD` to test that it is \
+                 non-empty, or `-z WORD` that it is empty"
+            .to_string(),
+    ))
 }
 
 /// The tokens that can legally follow a complete test operand.
@@ -2324,11 +2349,14 @@ fn parse_binary_rhs(
     } else {
         parse_test_operand(scanner, span)?
     };
-    Ok(TestExpr::Binary {
-        left: Box::new(left),
-        op,
-        right: Box::new(right),
-    })
+    Ok(TestExpr::new(
+        TestExprKind::Binary {
+            left: Box::new(left),
+            op,
+            right: Box::new(right),
+        },
+        span,
+    ))
 }
 
 fn parse_test_operand(scanner: &mut Scanner, span: Span) -> Result<Expr, Diagnostic> {
@@ -2407,10 +2435,7 @@ fn parse_attest(scanner: &mut Scanner) -> Result<Statement, Diagnostic> {
     // First identifier: a scalar variable, or the first attest-all binder.
     let first = expect_word(scanner, span, "expected variable name after 'attest'")?;
 
-    let lit = |s: String| Expr {
-        kind: ExprKind::Literal(s),
-        span,
-    };
+    let lit = |s: String| Expr::new(ExprKind::Literal(s), span);
 
     // Scalar form `attest VAR [[…]]` is just the var; attest-all forms
     // (`attest BINDER… in ARRAY [[…]]`) collect binders then the array.
@@ -2430,17 +2455,15 @@ fn parse_attest(scanner: &mut Scanner) -> Result<Statement, Diagnostic> {
     // Part B bare-unary shorthand. Mandatory — see `parse_attest_predicate`.
     args.push(parse_attest_predicate(scanner, &args, span)?);
 
-    Ok(Statement {
-        kind: StmtKind::Command(Command {
-            name: Expr {
-                kind: ExprKind::Literal("attest".to_string()),
-                span,
-            },
+    Ok(Statement::new(
+        StmtKind::Command(Command {
+            source_name: None,
+            name: Expr::new(ExprKind::Literal("attest".to_string()), span),
             best_effort: false,
             args,
         }),
         span,
-    })
+    ))
 }
 
 /// The attest predicate, in its three spellings — and it is **mandatory**.
@@ -2468,27 +2491,21 @@ fn parse_attest_predicate(
             span,
             "expected ']]' in attest",
         )?;
-        Ok(Expr {
-            kind: ExprKind::Test(test_expr),
-            span,
-        })
+        Ok(Expr::new(ExprKind::Test(test_expr), span))
     } else if matches!(scanner.peek().token, Tok::DblParen) {
         // DD#93 Part D: the int-assignment is the predicate. Parsed as an
         // attest predicate, never as a free arithmetic statement — which is
         // why the bare source needs no DD#77 disposition here.
         scanner.next();
         let arith = parse_arith_command(scanner, span)?;
-        Ok(Expr {
-            kind: ExprKind::Arithmetic(Box::new(arith)),
-            span,
-        })
+        Ok(Expr::new(ExprKind::Arithmetic(Box::new(arith)), span))
     } else if let Some(op) = peek_unary_test_op(scanner) {
         // DD#93 Part B: `attest VAR OP` ≡ `attest VAR [[ OP $VAR ]]`.
         scanner.next();
-        Ok(Expr {
-            kind: ExprKind::Test(attest_shorthand_test(&op, args, span)),
+        Ok(Expr::new(
+            ExprKind::Test(attest_shorthand_test(&op, args, span)),
             span,
-        })
+        ))
     } else {
         // Reachable only from the attest-all lead (DD#113 keeps `(( … ))`
         // scalar-only, so `[[ … ]]` or a Part B operator is what can follow).
@@ -2519,12 +2536,14 @@ fn peek_unary_test_op(scanner: &mut Scanner) -> Option<String> {
 /// `lead` is the args collected so far — the same shapes `classify_attest`
 /// decodes: `[var]`, `[binder, array]`, `[key, val, map]`.
 fn attest_shorthand_test(op: &str, lead: &[Expr], span: Span) -> TestExpr {
-    let unary = |name: &str| TestExpr::Unary {
-        op: op.to_string(),
-        operand: Box::new(Expr {
-            kind: ExprKind::SimpleExpansion(name.to_string()),
+    let unary = |name: &str| {
+        TestExpr::new(
+            TestExprKind::Unary {
+                op: op.to_string(),
+                operand: Box::new(Expr::new(ExprKind::SimpleExpansion(name.to_string()), span)),
+            },
             span,
-        }),
+        )
     };
     let name_at = |i: usize| match lead.get(i).map(|e| &e.kind) {
         Some(ExprKind::Literal(s)) => s.clone(),
@@ -2533,7 +2552,10 @@ fn attest_shorthand_test(op: &str, lead: &[Expr], span: Span) -> TestExpr {
     match lead.len() {
         // `attest k v in m OP` — the map form's predicate must validate BOTH
         // binders (SB5020), so the operator applies to each (DG 2026-09-07).
-        3 => TestExpr::And(Box::new(unary(&name_at(0))), Box::new(unary(&name_at(1)))),
+        3 => TestExpr::new(
+            TestExprKind::And(Box::new(unary(&name_at(0))), Box::new(unary(&name_at(1)))),
+            span,
+        ),
         // `attest x OP` (scalar) and `attest e in a OP` (attest-all) both
         // bind the first name — the variable, or the element binder.
         _ => unary(&name_at(0)),
@@ -2576,10 +2598,7 @@ fn parse_attest_all_lead(
     binders.push(array);
     Ok(binders
         .into_iter()
-        .map(|s| Expr {
-            kind: ExprKind::Literal(s),
-            span,
-        })
+        .map(|s| Expr::new(ExprKind::Literal(s), span))
         .collect())
 }
 
@@ -2659,44 +2678,41 @@ fn parse_assignment(scanner: &mut Scanner, span: Span) -> Result<Statement, Diag
     if matches!(scanner.peek().token, Tok::LParen) {
         scanner.next();
         let arr = parse_array_literal(scanner, span)?;
-        return Ok(Statement {
-            kind: StmtKind::Assignment(Assignment {
+        return Ok(Statement::new(
+            StmtKind::Assignment(Assignment {
                 name,
                 index,
                 op,
                 value: arr,
             }),
             span,
-        });
+        ));
     }
 
     // Check for empty assignment (newline/semi/eof immediately)
     if scanner.at_eof() || matches!(scanner.peek().token, Tok::Newline | Tok::Semi) {
-        return Ok(Statement {
-            kind: StmtKind::Assignment(Assignment {
+        return Ok(Statement::new(
+            StmtKind::Assignment(Assignment {
                 name,
                 index,
                 op,
-                value: Expr {
-                    kind: ExprKind::Literal(String::new()),
-                    span,
-                },
+                value: Expr::new(ExprKind::Literal(String::new()), span),
             }),
             span,
-        });
+        ));
     }
 
     let value = parse_assignment_value(scanner)?;
 
-    Ok(Statement {
-        kind: StmtKind::Assignment(Assignment {
+    Ok(Statement::new(
+        StmtKind::Assignment(Assignment {
             name,
             index,
             op,
             value,
         }),
         span,
-    })
+    ))
 }
 
 /// Read and write keys share their bracket extent and operand-word parser.
@@ -2758,15 +2774,15 @@ fn parse_regex_mutation(
     let subject = quoted_var_subject(var_name, span);
     let value = super::expr::build_sed_sub(body, subject, span, origin.after("s/"))?
         .ok_or_else(|| sed_malformed_err(span))?;
-    Ok(Statement {
-        kind: StmtKind::Assignment(Assignment {
+    Ok(Statement::new(
+        StmtKind::Assignment(Assignment {
             name: var_name.to_string(),
             index: None,
             op: AssignOp::Set,
             value,
         }),
         span,
-    })
+    ))
 }
 
 fn sed_malformed_err(span: Span) -> Diagnostic {
@@ -2794,14 +2810,9 @@ pub(crate) fn strip_sed_prefix(raw: &str) -> &str {
 
 /// `"$var"` as a single interpolating substitution subject.
 fn quoted_var_subject(var_name: &str, span: Span) -> Expr {
-    let inner = super::expr::magic_sugar_expansion(var_name, span).unwrap_or_else(|| Expr {
-        kind: ExprKind::SimpleExpansion(var_name.to_string()),
-        span,
-    });
-    Expr {
-        kind: ExprKind::DoubleQuoted(vec![inner]),
-        span,
-    }
+    let inner = super::expr::magic_sugar_expansion(var_name, span)
+        .unwrap_or_else(|| Expr::new(ExprKind::SimpleExpansion(var_name.to_string()), span));
+    Expr::new(ExprKind::DoubleQuoted(vec![inner]), span)
 }
 
 /// A single-quoted command head denotes a literal command name.
@@ -2869,10 +2880,7 @@ fn normalize_literal_head(name: Expr, text: String) -> Result<Expr, Diagnostic> 
         ExprKind::SingleQuoted(text) | ExprKind::Literal(text) => text,
         _ => return Err(wrong_quoted_head_diag(&text, name.span)),
     };
-    Ok(Expr {
-        kind: ExprKind::Literal(text),
-        span: name.span,
-    })
+    Ok(Expr::new(ExprKind::Literal(text), name.span))
 }
 
 /// The compile-time text of a command head, or `None` when any part of it is
@@ -2982,19 +2990,16 @@ fn parse_command(scanner: &mut Scanner, span: Span) -> Result<Statement, Diagnos
         reject_redirect_on_no_output_builtin(&command.name, span)?;
     }
 
-    let mut stmt = Statement {
-        kind: StmtKind::Command(command),
-        span,
-    };
+    let mut stmt = Statement::new(StmtKind::Command(command), span);
 
     if !redirects.is_empty() {
-        stmt = Statement {
-            kind: StmtKind::Redirected(Redirected {
+        stmt = Statement::new(
+            StmtKind::Redirected(Redirected {
                 body: Box::new(stmt),
                 redirects,
             }),
             span,
-        };
+        );
     }
 
     Ok(stmt)
@@ -3014,6 +3019,7 @@ fn command_from_words(mut name: Expr, mut args: Vec<Expr>) -> Result<Command, Di
         }
     }
     Ok(Command {
+        source_name: None,
         name,
         args,
         best_effort,
@@ -3128,13 +3134,13 @@ fn parse_unset_arg(scanner: &mut Scanner) -> Result<Expr, Diagnostic> {
         .take_subscript(open)
         .ok_or_else(|| unset_target_error(span))?;
     let index = parse_subscript_index(&index, span, origin)?;
-    Ok(Expr {
-        kind: ExprKind::Subscript {
+    Ok(Expr::new(
+        ExprKind::Subscript {
             name: name.to_string(),
             index: Box::new(index),
         },
         span,
-    })
+    ))
 }
 
 fn unset_target_error(span: Span) -> Diagnostic {
@@ -3306,13 +3312,13 @@ fn parse_trailing_pipeline(
     // by construction and the stage checks are unconditional.
     reject_statement_form_pipeline_stage(&commands)?;
     reject_nonconsuming_final_stage(&commands)?;
-    Ok(Statement {
-        kind: StmtKind::Pipeline(Pipeline {
+    Ok(Statement::new(
+        StmtKind::Pipeline(Pipeline {
             commands,
             negated: false,
         }),
         span,
-    })
+    ))
 }
 
 /// Append a parsed `|`-stage, flattening a nested pipeline (right-associative
@@ -3340,7 +3346,7 @@ fn segment_form(stage: Statement) -> Statement {
         }
         other => other,
     };
-    Statement { kind, span }
+    Statement::new(kind, span)
 }
 
 /// Name the statement form a stage is, or `None` if it is an ordinary command.
@@ -3583,14 +3589,14 @@ fn parse_trailing_list_op(
         let right = parse_and_or_operand(scanner, spelling)?;
         pipeline_operand = plain_pipeline_span(&right);
         let span = left.span;
-        left = Statement {
-            kind: StmtKind::List(List {
+        left = Statement::new(
+            StmtKind::List(List {
                 op,
                 left: Box::new(left),
                 right: Box::new(right),
             }),
             span,
-        };
+        );
     }
 }
 
@@ -3912,14 +3918,14 @@ fn background_list_op(scanner: &mut Scanner, left: Statement) -> Result<Statemen
     }
     let span = left.span;
     scanner.next(); // consume '&'
-    Ok(Statement {
-        kind: StmtKind::List(List {
+    Ok(Statement::new(
+        StmtKind::List(List {
             op: ListOp::Background,
             left: Box::new(left),
             right: Box::new(Statement::true_cmd(span)),
         }),
         span,
-    })
+    ))
 }
 
 /// SB4024 for the statement in a background job whose effect would be lost
@@ -4488,10 +4494,7 @@ mod invariant_tests {
     #[should_panic(expected = "parse_attest builds each binder as a literal name")]
     fn attest_shorthand_rejects_a_nonliteral_binder() {
         let span = Span::new(1, 1);
-        let lead = [Expr {
-            kind: ExprKind::SimpleExpansion("x".into()),
-            span,
-        }];
+        let lead = [Expr::new(ExprKind::SimpleExpansion("x".into()), span)];
         let _ = attest_shorthand_test("-n", &lead, span);
     }
 
@@ -4510,10 +4513,7 @@ mod invariant_tests {
     #[should_panic(expected = "unrecognized parameter operator carries a literal remainder")]
     fn unrecognized_operator_rejects_a_nonliteral_remainder() {
         let span = Span::new(1, 1);
-        let operand = Expr {
-            kind: ExprKind::SimpleExpansion("y".into()),
-            span,
-        };
+        let operand = Expr::new(ExprKind::SimpleExpansion("y".into()), span);
         let expr = Expr::param("x", Some("unrecognized"), Some(Box::new(operand)), span);
         let ExprKind::ParameterExpansion(pe) = expr.kind else {
             unreachable!();
@@ -4524,10 +4524,10 @@ mod invariant_tests {
     #[test]
     fn nonword_heads_have_no_constant_text() {
         let span = Span::new(1, 1);
-        let test = TestExpr::Unary {
+        let test = TestExpr::generated(TestExprKind::Unary {
             op: "-n".into(),
             operand: Box::new(Expr::literal("x", span)),
-        };
+        });
         for kind in [
             ExprKind::Array(vec![Expr::literal("echo", span)]),
             ExprKind::AssocArray(vec![("key".into(), Expr::literal("echo", span))]),
@@ -4594,21 +4594,21 @@ mod invariant_tests {
     #[should_panic(expected = "parse_return folds the producer's own `&`")]
     fn background_fault_rejects_a_return_producer() {
         let span = Span::new(1, 1);
-        let ret = Statement {
-            kind: StmtKind::ReturnProducer(Box::new(Statement::true_cmd(span))),
+        let ret = Statement::new(
+            StmtKind::ReturnProducer(Box::new(Statement::true_cmd(span))),
             span,
-        };
+        );
         let _ = background_fault(&ret);
     }
 
     fn negated_true(span: Span) -> Statement {
-        Statement {
-            kind: StmtKind::Pipeline(Pipeline {
+        Statement::new(
+            StmtKind::Pipeline(Pipeline {
                 commands: vec![Statement::true_cmd(span)],
                 negated: true,
             }),
             span,
-        }
+        )
     }
 
     /// `- !` is SB4019 before the `-` body is parsed, so no body arrives
@@ -4628,14 +4628,14 @@ mod invariant_tests {
     #[should_panic(expected = "no `-` body is a negated pipeline")]
     fn suppression_rejects_a_negated_background_body() {
         let span = Span::new(1, 1);
-        let job = Statement {
-            kind: StmtKind::List(List {
+        let job = Statement::new(
+            StmtKind::List(List {
                 op: ListOp::Background,
                 left: Box::new(negated_true(span)),
                 right: Box::new(Statement::true_cmd(span)),
             }),
             span,
-        };
+        );
         let _ = push_suppression_into_pipeline(job, span);
     }
 
@@ -4646,13 +4646,13 @@ mod invariant_tests {
     #[should_panic(expected = "a compound reached wrap_pipeline_part")]
     fn pipeline_part_rejects_a_compound() {
         let span = Span::new(1, 1);
-        let group = Statement {
-            kind: StmtKind::Group(Group {
-                body: vec![],
+        let group = Statement::new(
+            StmtKind::Group(Group {
+                body: (vec![]).into(),
                 origin: GroupOrigin::Braced,
             }),
             span,
-        };
+        );
         let _ = wrap_pipeline_part(&mut Scanner::new(""), group);
     }
 }

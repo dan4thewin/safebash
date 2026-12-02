@@ -89,10 +89,7 @@ pub(super) fn lower_for_array(
     // Condition: __ai < ${#arr[@]}, on the (( )) arith path (see
     // emit_for_bound) — synthesized loop bounds are arithmetic, not [[ ]]
     // tests. Built once, re-emitted per pass.
-    let bound_left = Expr {
-        kind: ExprKind::SimpleExpansion(idx_name.clone()),
-        span: Span::default(),
-    };
+    let bound_left = Expr::new(ExprKind::SimpleExpansion(idx_name.clone()), Span::default());
     let bound_right = Expr::param(array_name, Some("arrlen"), None, Span::default());
     emit_for_bound(ssa, state, header, &bound_left, &bound_right);
     ssa.block_mut(header).terminator = Terminator::Loop {
@@ -226,14 +223,11 @@ pub(super) fn lower_for_argv_slice(
     // --- Pass 1: discover modified variables ---
     // Condition: __fi < __argc (C argc — includes the program name), on the
     // (( )) arith path (see emit_for_bound).
-    let bound_left = Expr {
-        kind: ExprKind::SimpleExpansion(idx_name.clone()),
-        span: Span::default(),
-    };
-    let bound_right = Expr {
-        kind: ExprKind::SimpleExpansion(argc_name.clone()),
-        span: Span::default(),
-    };
+    let bound_left = Expr::new(ExprKind::SimpleExpansion(idx_name.clone()), Span::default());
+    let bound_right = Expr::new(
+        ExprKind::SimpleExpansion(argc_name.clone()),
+        Span::default(),
+    );
     emit_for_bound(ssa, state, header, &bound_left, &bound_right);
     ssa.block_mut(header).terminator = Terminator::Loop {
         condition: "condition".to_string(),

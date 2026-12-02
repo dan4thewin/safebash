@@ -1238,7 +1238,7 @@ mod native_error_tests {
         const CHILD: &str = "SASH_TEST_NATIVE_CODEGEN_ERROR_CHILD";
         if std::env::var_os(CHILD).is_some() {
             let program = crate::ir::Program {
-                statements: vec![],
+                statements: (vec![]).into(),
                 exit_block: None,
                 err_block: None,
             };

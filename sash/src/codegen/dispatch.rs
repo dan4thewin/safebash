@@ -1619,10 +1619,7 @@ mod invariant_tests {
                 vec![crate::ir::Redirect {
                     fd: None,
                     op: crate::ir::RedirectOp::Write,
-                    target: crate::ir::Expr {
-                        kind,
-                        span: crate::ir::Span::default(),
-                    },
+                    target: crate::ir::Expr::new(kind, crate::ir::Span::default()),
                 }],
                 true,
             )]);

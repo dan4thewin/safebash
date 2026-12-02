@@ -160,17 +160,15 @@ mod api_contract_tests {
     use crate::ir::{Expr, ExprKind, Span};
 
     fn call(kind: ExprKind) -> Statement {
-        Statement {
-            kind: StmtKind::Command(Command {
+        Statement::new(
+            StmtKind::Command(Command {
+                source_name: None,
                 best_effort: false,
-                name: Expr {
-                    kind,
-                    span: Span::default(),
-                },
+                name: Expr::new(kind, Span::default()),
                 args: vec![],
             }),
-            span: Span::default(),
-        }
+            Span::default(),
+        )
     }
 
     #[test]
@@ -178,10 +176,10 @@ mod api_contract_tests {
         for kind in [
             ExprKind::SimpleExpansion("command".into()),
             ExprKind::SingleQuoted("echo".into()),
-            ExprKind::DoubleQuoted(vec![Expr {
-                kind: ExprKind::Literal("echo".into()),
-                span: Span::default(),
-            }]),
+            ExprKind::DoubleQuoted(vec![Expr::new(
+                ExprKind::Literal("echo".into()),
+                Span::default(),
+            )]),
         ] {
             assert!(!capture_body_is_pure(
                 &[call(kind)],
@@ -223,7 +221,7 @@ fn name { int n=$(( (strlen count) )) }";
         let (program, _) = crate::parse::parse(src).unwrap_or_else(|d| panic!("{d:?}"));
         let bodies: HashMap<String, Vec<Statement>> = program
             .function_defs()
-            .map(|f| (f.name.clone(), f.body.clone()))
+            .map(|f| (f.name.clone(), f.body.to_vec()))
             .collect();
         let value_fns = HashSet::from(["count".to_string()]);
         assert!(!capture_body_is_pure(&bodies["call"], &bodies, &value_fns));

@@ -413,6 +413,25 @@ impl Scanner {
         }
     }
 
+    pub fn source_range(&self, start: usize, end: usize) -> crate::ir::SourceOrigin {
+        use crate::ir::{SourceOrigin, Span};
+        match self.origin {
+            Origin::At(..) => {
+                let (line, col) = self.line_col(start);
+                let (end_line, end_col) = self.line_col(end);
+                SourceOrigin::Exact {
+                    start: Span::new(line, col),
+                    end: Span::new(end_line, end_col),
+                }
+            }
+            Origin::Within(line, col) => SourceOrigin::Enclosing(Span::new(line, col)),
+        }
+    }
+
+    pub fn source_since(&self, start: usize) -> crate::ir::SourceOrigin {
+        self.source_range(start, self.last_end.max(start))
+    }
+
     /// The source byte at `offset`, if there is one.
     pub fn byte_at(&self, offset: usize) -> Option<u8> {
         self.source.get(offset).copied()

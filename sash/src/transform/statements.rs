@@ -299,7 +299,9 @@ fn lower_function_stmt(
             stmt.span.line, stmt.span.col, f.name
         ));
     }
-    state.function_bodies.insert(f.name.clone(), f.body.clone());
+    state
+        .function_bodies
+        .insert(f.name.clone(), f.body.to_vec());
     let exits = state
         .function_facts
         .exits
@@ -622,10 +624,7 @@ fn spill_redirect_target(
     Redirect {
         fd: redir.fd,
         op: redir.op,
-        target: Expr {
-            kind: ExprKind::SimpleExpansion(name),
-            span: Span::default(),
-        },
+        target: Expr::new(ExprKind::SimpleExpansion(name), Span::default()),
     }
 }
 
@@ -746,10 +745,10 @@ fn lower_arith_test_stmt(
     } else {
         expr
     };
-    let ir_expr = crate::ir::Expr {
-        kind: crate::ir::ExprKind::Arithmetic(Box::new(expr.clone())),
-        span: stmt.span,
-    };
+    let ir_expr = crate::ir::Expr::new(
+        crate::ir::ExprKind::Arithmetic(Box::new(expr.clone())),
+        stmt.span,
+    );
     let val = expr_to_value(&ir_expr, state);
     // DD#55 2026-10-30: `- (( … ))` discards the test's status, not its operands'.
     let val =
@@ -782,32 +781,48 @@ fn hoist_arith_mutations(
         return residual;
     }
     match a {
-        ArithExpr::BinOp { left, op, right } => ArithExpr::BinOp {
+        ArithExpr {
+            kind: ArithExprKind::BinOp { left, op, right },
+            ..
+        } => ArithExpr::generated(ArithExprKind::BinOp {
             left: Box::new(hoist_arith_mutations(left, span, ssa, state, block)),
             op: *op,
             right: Box::new(hoist_arith_mutations(right, span, ssa, state, block)),
-        },
-        ArithExpr::UnaryOp { op, operand } => ArithExpr::UnaryOp {
+        }),
+        ArithExpr {
+            kind: ArithExprKind::UnaryOp { op, operand },
+            ..
+        } => ArithExpr::generated(ArithExprKind::UnaryOp {
             op: *op,
             operand: Box::new(hoist_arith_mutations(operand, span, ssa, state, block)),
-        },
-        ArithExpr::Ternary {
-            cond,
-            true_val,
-            false_val,
-        } => ArithExpr::Ternary {
+        }),
+        ArithExpr {
+            kind:
+                ArithExprKind::Ternary {
+                    cond,
+                    true_val,
+                    false_val,
+                },
+            ..
+        } => ArithExpr::generated(ArithExprKind::Ternary {
             cond: Box::new(hoist_arith_mutations(cond, span, ssa, state, block)),
             true_val: Box::new(hoist_arith_mutations(true_val, span, ssa, state, block)),
             false_val: Box::new(hoist_arith_mutations(false_val, span, ssa, state, block)),
-        },
-        ArithExpr::Paren(inner) => ArithExpr::Paren(Box::new(hoist_arith_mutations(
+        }),
+        ArithExpr {
+            kind: ArithExprKind::Paren(inner),
+            ..
+        } => ArithExpr::generated(ArithExprKind::Paren(Box::new(hoist_arith_mutations(
             inner, span, ssa, state, block,
-        ))),
-        ArithExpr::Comma(es) => ArithExpr::Comma(
+        )))),
+        ArithExpr {
+            kind: ArithExprKind::Comma(es),
+            ..
+        } => ArithExpr::generated(ArithExprKind::Comma(
             es.iter()
                 .map(|e| hoist_arith_mutations(e, span, ssa, state, block))
                 .collect(),
-        ),
+        )),
         other => other.clone(),
     }
 }
@@ -827,23 +842,39 @@ fn hoist_mutation_node(
     block: &mut BlockId,
 ) -> Option<ArithExpr> {
     match a {
-        ArithExpr::Assign { var, value } => {
+        ArithExpr {
+            kind: ArithExprKind::Assign { var, value },
+            ..
+        } => {
             let rhs = hoist_arith_mutations(value, span, ssa, state, block);
             emit_arith_store(var.clone(), None, rhs, span, ssa, state, block);
-            Some(ArithExpr::Var(var.clone()))
+            Some(ArithExpr::generated(ArithExprKind::Var(var.clone())))
         }
-        ArithExpr::CompoundAssign { var, op, value } => {
+        ArithExpr {
+            kind: ArithExprKind::CompoundAssign { var, op, value },
+            ..
+        } => {
             let rhs = hoist_arith_mutations(value, span, ssa, state, block);
-            let full = ArithExpr::BinOp {
-                left: Box::new(ArithExpr::Var(var.clone())),
+            let full = ArithExpr::generated(ArithExprKind::BinOp {
+                left: Box::new(ArithExpr::generated(ArithExprKind::Var(var.clone()))),
                 op: *op,
                 right: Box::new(rhs),
-            };
+            });
             emit_arith_store(var.clone(), None, full, span, ssa, state, block);
-            Some(ArithExpr::Var(var.clone()))
+            Some(ArithExpr::generated(ArithExprKind::Var(var.clone())))
         }
-        ArithExpr::PreIncDec { .. } => unreachable!("{}", crate::ir::PREFIX_INCDEC_INVARIANT),
-        ArithExpr::PostIncDec { .. } | ArithExpr::SubscriptAssign { .. } => {
+        ArithExpr {
+            kind: ArithExprKind::PreIncDec { .. },
+            ..
+        } => unreachable!("{}", crate::ir::PREFIX_INCDEC_INVARIANT),
+        ArithExpr {
+            kind: ArithExprKind::PostIncDec { .. },
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::SubscriptAssign { .. },
+            ..
+        } => {
             unreachable!("{}", crate::ir::ARITH_TEST_HOISTABLE_INVARIANT)
         }
         _ => None,
@@ -861,18 +892,15 @@ fn emit_arith_store(
     state: &mut VersionState,
     block: &mut BlockId,
 ) {
-    let stmt = Statement {
-        kind: StmtKind::Assignment(Assignment {
+    let stmt = Statement::new(
+        StmtKind::Assignment(Assignment {
             name,
             index,
             op: AssignOp::Set,
-            value: crate::ir::Expr {
-                kind: crate::ir::ExprKind::Arithmetic(Box::new(value)),
-                span,
-            },
+            value: crate::ir::Expr::new(crate::ir::ExprKind::Arithmetic(Box::new(value)), span),
         }),
         span,
-    };
+    );
     *block = lower_one(&stmt, ssa, state, *block);
 }
 
@@ -1036,10 +1064,7 @@ fn uninitialized_value(
 /// The empty-string initializer a bare scalar declaration (`str s`, `int n`)
 /// lowers to. `int` turns it into a zero via `int_literal_or_zero_init`.
 fn empty_literal() -> Expr {
-    Expr {
-        kind: ExprKind::Literal(String::new()),
-        span: Span { line: 0, col: 0 },
-    }
+    Expr::new(ExprKind::Literal(String::new()), Span { line: 0, col: 0 })
 }
 
 /// True for an explicit empty collection literal: `array arr=()` / `map m=()`.
@@ -1347,10 +1372,7 @@ mod invariant_tests {
     }
 
     fn stmt(kind: StmtKind) -> Statement {
-        Statement {
-            kind,
-            span: Span::new(1, 1),
-        }
+        Statement::new(kind, Span::new(1, 1))
     }
 
     #[test]
@@ -1360,11 +1382,9 @@ mod invariant_tests {
         // `StmtKind::Negated` is only ever a non-leading pipeline *stage*,
         // and `push_pipeline_stage` peels it there.
         let inner = stmt(StmtKind::Command(Command {
+            source_name: None,
             best_effort: false,
-            name: Expr {
-                kind: ExprKind::Literal("true".to_string()),
-                span: Span::new(1, 1),
-            },
+            name: Expr::new(ExprKind::Literal("true".to_string()), Span::new(1, 1)),
             args: vec![],
         }));
         let (mut ssa, mut state, block) = fixtures();
@@ -1376,26 +1396,26 @@ mod invariant_tests {
     #[should_panic(expected = "prefix ++/-- never survives the parser")]
     fn hoist_mutation_node_rejects_prefix_incdec() {
         let (mut ssa, mut state, mut block) = fixtures();
-        let a = ArithExpr::PreIncDec {
+        let a = ArithExpr::generated(ArithExprKind::PreIncDec {
             var: "x".to_string(),
             inc: true,
-        };
+        });
         hoist_mutation_node(&a, Span::new(1, 1), &mut ssa, &mut state, &mut block);
     }
 
     #[test]
     fn hoist_mutation_node_rejects_the_non_hoistable_mutations() {
         let cases = [
-            ArithExpr::PostIncDec {
+            ArithExpr::generated(ArithExprKind::PostIncDec {
                 var: "x".to_string(),
                 inc: true,
-            },
-            ArithExpr::SubscriptAssign {
+            }),
+            ArithExpr::generated(ArithExprKind::SubscriptAssign {
                 name: "a".to_string(),
-                index: Box::new(ArithExpr::Literal(0)),
+                index: Box::new(ArithExpr::generated(ArithExprKind::Literal(0))),
                 op: None,
-                value: Box::new(ArithExpr::Literal(1)),
-            },
+                value: Box::new(ArithExpr::generated(ArithExprKind::Literal(1))),
+            }),
         ];
         for a in cases {
             let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -1421,10 +1441,7 @@ mod redirect_attach_tests {
         vec![Redirect {
             fd: None,
             op: RedirectOp::Write,
-            target: Expr {
-                kind: ExprKind::Literal("/tmp/x".into()),
-                span: Span::new(1, 1),
-            },
+            target: Expr::new(ExprKind::Literal("/tmp/x".into()), Span::new(1, 1)),
         }]
     }
 

@@ -244,12 +244,18 @@ fn arith_value_calls(
     visit: &mut dyn FnMut(&str),
 ) {
     walk_arith_nodes_pruned(a, &mut |n| match n {
-        ArithExpr::FuncCall { name, .. }
-            if crate::transform::expr_handlers::is_arith_int_intrinsic(name) =>
-        {
-            false
+        ArithExpr {
+            kind: ArithExprKind::FuncCall { name, .. },
+            ..
+        } if crate::transform::expr_handlers::is_arith_int_intrinsic(name) => false,
+        ArithExpr {
+            kind: ArithExprKind::FuncCall { name, .. },
+            ..
         }
-        ArithExpr::FuncCall { name, .. } | ArithExpr::Var(name) if is_value_fn(name) => {
+        | ArithExpr {
+            kind: ArithExprKind::Var(name),
+            ..
+        } if is_value_fn(name) => {
             visit(name);
             true
         }
@@ -611,7 +617,10 @@ fn resolve_command(c: &mut Command, funcs: &HashSet<String>, diags: &mut Vec<Dia
     // file does not know. That is an orthogonal question to the one the unit
     // test asks, and reporting it is strictly better than crashing on it.
     match resolve_command_path(name) {
-        Some(abs) => c.name.kind = ExprKind::Literal(abs),
+        Some(abs) => {
+            c.source_name = Some(name.clone());
+            c.name.kind = ExprKind::Literal(abs);
+        }
         None => diags.push(Diagnostic::error_span(
             c.name.span,
             "SB5011",
@@ -708,11 +717,9 @@ mod shadowed_arm_tests {
 
     fn cmd(kind: ExprKind) -> Command {
         Command {
+            source_name: None,
             best_effort: false,
-            name: Expr {
-                kind,
-                span: Span::new(1, 1),
-            },
+            name: Expr::new(kind, Span::new(1, 1)),
             args: vec![],
         }
     }

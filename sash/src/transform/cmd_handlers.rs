@@ -694,24 +694,19 @@ mod invariant_tests {
     }
 
     fn lit(s: &str) -> Expr {
-        Expr {
-            kind: ExprKind::Literal(s.to_string()),
-            span: Span::new(1, 1),
-        }
+        Expr::new(ExprKind::Literal(s.to_string()), Span::new(1, 1))
     }
 
     #[test]
     #[should_panic(expected = "SB4062 validated the signal disposition")]
     fn handle_signal_rejects_an_unknown_disposition() {
         let c = Command {
+            source_name: None,
             best_effort: false,
             name: lit("signal"),
             args: vec![lit("15"), lit("BOGUS")],
         };
-        let stmt = Statement {
-            kind: StmtKind::Command(c.clone()),
-            span: Span::new(1, 1),
-        };
+        let stmt = Statement::new(StmtKind::Command(c.clone()), Span::new(1, 1));
         let mut ssa = SsaProgram::new();
         let block = ssa.new_block("entry");
         ssa.entry = block;
@@ -723,6 +718,7 @@ mod invariant_tests {
     #[should_panic(expected = "a malformed read must not disappear")]
     fn malformed_read_cannot_be_silently_dropped() {
         let c = Command {
+            source_name: None,
             best_effort: false,
             name: lit("read"),
             args: vec![],
@@ -764,6 +760,7 @@ mod invariant_tests {
         state.current_args_name = "args_7".to_string();
         state.pending_redirect_scope = Some(vec![]);
         let c = Command {
+            source_name: None,
             best_effort: false,
             name: lit("f"),
             args: vec![],

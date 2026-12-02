@@ -1,12 +1,9 @@
 //! safebash intermediate representation.
 //!
-//! This IR sits between the tree-sitter CST and SSA.  It strips
-//! syntactic noise (semicolons, keywords, braces) and models the
-//! semantic structure of a Bash script.
+//! The parser builds this source-shaped AST before validation and SSA.
 //!
 //! Design principles:
-//!   - Every CST construct that survives the safe-subset validator
-//!     has a corresponding IR node.
+//!   - Every accepted source construct has a corresponding node.
 //!   - The IR is a tree, not a graph (SSA adds edges later).
 //!   - String data is owned — the IR is independent of the source text.
 //!   - Spans are preserved for error reporting.
@@ -24,6 +21,74 @@ impl Span {
     }
 }
 
+/// Identity within one parsed program, independent of spelling or location.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct NodeId(pub usize);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceOrigin {
+    /// Half-open source extent; columns count bytes, as diagnostic spans do.
+    Exact {
+        start: Span,
+        end: Span,
+    },
+    Enclosing(Span),
+    Generated,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NodeSource {
+    pub id: Option<NodeId>,
+    pub origin: SourceOrigin,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SourceNodeKind {
+    Body,
+    Statement,
+    Expression,
+    Arithmetic,
+    Test,
+    DeclarationTarget,
+}
+
+#[derive(Debug, Clone)]
+pub struct Node<K> {
+    pub kind: K,
+    pub span: Span,
+    pub source: NodeSource,
+}
+
+// Source metadata does not participate in the carriers' structural equality.
+impl<K> Node<K> {
+    pub fn new(kind: K, span: Span) -> Self {
+        Self {
+            kind,
+            span,
+            source: NodeSource {
+                id: None,
+                origin: SourceOrigin::Enclosing(span),
+            },
+        }
+    }
+
+    pub fn generated(kind: K) -> Self {
+        Self {
+            kind,
+            span: Span::default(),
+            source: NodeSource {
+                id: None,
+                origin: SourceOrigin::Generated,
+            },
+        }
+    }
+
+    pub fn with_origin(mut self, origin: SourceOrigin) -> Self {
+        self.source.origin = origin;
+        self
+    }
+}
+
 impl Expr {
     pub(crate) fn literal_glob(&self) -> Option<&str> {
         match &self.kind {
@@ -34,10 +99,7 @@ impl Expr {
 
     /// Shorthand: literal string expression.
     pub fn literal(s: impl Into<String>, span: Span) -> Self {
-        Self {
-            kind: ExprKind::Literal(s.into()),
-            span,
-        }
+        Expr::new(ExprKind::Literal(s.into()), span)
     }
 
     /// Shorthand: parameter expansion with operator.
@@ -47,8 +109,8 @@ impl Expr {
         operand: Option<Box<Expr>>,
         span: Span,
     ) -> Self {
-        Self {
-            kind: ExprKind::ParameterExpansion(ParameterExpansion {
+        Expr::new(
+            ExprKind::ParameterExpansion(ParameterExpansion {
                 name: name.into(),
                 operator: operator.map(|s| s.to_string()),
                 operand,
@@ -56,7 +118,7 @@ impl Expr {
                 taint_off: false,
             }),
             span,
-        }
+        )
     }
 
     /// The command-substitution bodies this expression owns directly: the
@@ -85,14 +147,15 @@ pub(crate) fn splat_collection_name(kind: &ExprKind) -> Option<&str> {
 impl Statement {
     /// Shorthand: a simple command with name and args.
     pub fn command(name: Expr, args: Vec<Expr>, span: Span) -> Self {
-        Self {
-            kind: StmtKind::Command(Command {
+        Statement::new(
+            StmtKind::Command(Command {
+                source_name: None,
                 name,
                 args,
                 best_effort: false,
             }),
             span,
-        }
+        )
     }
 
     /// Shorthand: the `true` builtin (used as placeholder in list ops).
@@ -254,28 +317,44 @@ impl Statement {
     /// *value* and rewriting it in place is not the same operation as
     /// rewriting a loop body.
     pub fn structural_bodies_mut(&mut self) -> Vec<&mut [Statement]> {
+        self.structural_children_mut()
+            .into_iter()
+            .map(|child| match child {
+                StructuralChildMut::Body(body) => body.as_mut_slice(),
+                StructuralChildMut::Inline(stmts) => stmts,
+            })
+            .collect()
+    }
+
+    fn structural_children_mut(&mut self) -> Vec<StructuralChildMut<'_>> {
+        use StructuralChildMut::{Body, Inline};
         match &mut self.kind {
-            StmtKind::If(i) => Self::if_child_bodies_mut(i),
-            StmtKind::While(w) => vec![&mut w.condition, &mut w.body],
-            StmtKind::CFor(f) => vec![&mut f.init, &mut f.condition, &mut f.body, &mut f.update],
-            StmtKind::For(f) => vec![&mut f.body],
+            StmtKind::If(i) => Self::if_child_bodies_mut(i).into_iter().map(Body).collect(),
+            StmtKind::While(w) => vec![Body(&mut w.condition), Body(&mut w.body)],
+            StmtKind::CFor(f) => vec![
+                Body(&mut f.init),
+                Body(&mut f.condition),
+                Body(&mut f.body),
+                Body(&mut f.update),
+            ],
+            StmtKind::For(f) => vec![Body(&mut f.body)],
             StmtKind::Case(c) => c
                 .items
                 .iter_mut()
-                .map(|item| item.body.as_mut_slice())
+                .map(|item| Body(&mut item.body))
                 .collect(),
-            StmtKind::Function(f) => vec![&mut f.body],
-            StmtKind::Pipeline(p) => vec![&mut p.commands],
-            StmtKind::Redirected(r) => vec![std::slice::from_mut(r.body.as_mut())],
+            StmtKind::Function(f) => vec![Body(&mut f.body)],
+            StmtKind::Pipeline(p) => vec![Inline(&mut p.commands)],
+            StmtKind::Redirected(r) => vec![Inline(std::slice::from_mut(r.body.as_mut()))],
             StmtKind::List(l) => vec![
-                std::slice::from_mut(l.left.as_mut()),
-                std::slice::from_mut(l.right.as_mut()),
+                Inline(std::slice::from_mut(l.left.as_mut())),
+                Inline(std::slice::from_mut(l.right.as_mut())),
             ],
-            StmtKind::Group(g) => vec![&mut g.body],
+            StmtKind::Group(g) => vec![Body(&mut g.body)],
             StmtKind::Suppressed(inner)
             | StmtKind::ReturnProducer(inner)
             | StmtKind::Negated(inner) => {
-                vec![std::slice::from_mut(inner.as_mut())]
+                vec![Inline(std::slice::from_mut(inner.as_mut()))]
             }
             StmtKind::Assignment(_)
             | StmtKind::Declaration(_)
@@ -362,8 +441,8 @@ impl Statement {
         bodies
     }
 
-    fn if_child_bodies_mut(i: &mut If) -> Vec<&mut [Statement]> {
-        let mut bodies: Vec<&mut [Statement]> = vec![&mut i.condition, &mut i.then_body];
+    fn if_child_bodies_mut(i: &mut If) -> Vec<&mut Body> {
+        let mut bodies = vec![&mut i.condition, &mut i.then_body];
         for elif in &mut i.elif_clauses {
             bodies.push(&mut elif.condition);
             bodies.push(&mut elif.body);
@@ -438,43 +517,57 @@ fn push_cmdsub_body<'a>(e: &'a Expr, bodies: &mut Vec<&'a [Statement]>) {
 /// `walk_expr_tree_mut`. **Total over `ExprKind`, as that walk is — do not add
 /// a wildcard.**
 fn push_cmdsub_bodies_mut<'a>(e: &'a mut Expr, bodies: &mut Vec<&'a mut [Statement]>) {
+    walk_expr_children_mut(e, &mut |child| match child {
+        ExprChildMut::Body(body) => bodies.push(body.as_mut_slice()),
+        ExprChildMut::Expression(expr) => push_cmdsub_bodies_mut(expr, bodies),
+        ExprChildMut::Arithmetic(arith) => {
+            walk_arith_expansion_roots_mut(arith, &mut |root| push_cmdsub_bodies_mut(root, bodies))
+        }
+        ExprChildMut::Test(test) => {
+            walk_test_operands_mut(test, &mut |root| push_cmdsub_bodies_mut(root, bodies))
+        }
+    });
+}
+
+enum StructuralChildMut<'a> {
+    Body(&'a mut Body),
+    Inline(&'a mut [Statement]),
+}
+
+enum ExprChildMut<'a> {
+    Expression(&'a mut Expr),
+    Arithmetic(&'a mut ArithExpr),
+    Test(&'a mut TestExpr),
+    Body(&'a mut Body),
+}
+
+/// Immediate children, including non-word nodes. Total; do not add a wildcard.
+fn walk_expr_children_mut<'a>(e: &'a mut Expr, visit: &mut impl FnMut(ExprChildMut<'a>)) {
     match &mut e.kind {
-        ExprKind::CommandSubstitution(stmts) => bodies.push(stmts.as_mut_slice()),
+        ExprKind::CommandSubstitution(body) => visit(ExprChildMut::Body(body)),
         ExprKind::DoubleQuoted(parts) | ExprKind::Concat(parts) | ExprKind::Array(parts) => {
-            push_each_cmdsub_body_mut(parts.iter_mut(), bodies)
+            parts
+                .iter_mut()
+                .for_each(|part| visit(ExprChildMut::Expression(part)));
         }
         ExprKind::AssocArray(pairs) => {
-            push_each_cmdsub_body_mut(pairs.iter_mut().map(|(_, v)| v), bodies)
+            pairs
+                .iter_mut()
+                .for_each(|(_, value)| visit(ExprChildMut::Expression(value)));
         }
-        ExprKind::ParameterExpansion(pe) => push_each_cmdsub_body_mut(
+        ExprKind::ParameterExpansion(pe) => {
             pe.index
                 .as_deref_mut()
                 .into_iter()
-                .chain(pe.operand.as_deref_mut()),
-            bodies,
-        ),
-        ExprKind::Test(t) => {
-            walk_test_operands_mut(t, &mut |operand| push_cmdsub_bodies_mut(operand, bodies))
+                .chain(pe.operand.as_deref_mut())
+                .for_each(|expr| visit(ExprChildMut::Expression(expr)));
         }
+        ExprKind::Test(t) => visit(ExprChildMut::Test(t)),
         ExprKind::Subscript { index, .. } | ExprKind::SlurpFile(index) => {
-            push_cmdsub_bodies_mut(index, bodies)
+            visit(ExprChildMut::Expression(index))
         }
-        ExprKind::Arithmetic(arith) => {
-            walk_arith_expansion_roots_mut(arith, &mut |root| push_cmdsub_bodies_mut(root, bodies))
-        }
+        ExprKind::Arithmetic(arith) => visit(ExprChildMut::Arithmetic(arith)),
         ExprKind::Literal(_) | ExprKind::SingleQuoted(_) | ExprKind::SimpleExpansion(_) => {}
-    }
-}
-
-/// [`push_cmdsub_bodies_mut`] over each expression a form holds, whatever the
-/// shape of its container: a list, the values of a pair list, or a pair of
-/// options.
-fn push_each_cmdsub_body_mut<'a>(
-    exprs: impl Iterator<Item = &'a mut Expr>,
-    bodies: &mut Vec<&'a mut [Statement]>,
-) {
-    for e in exprs {
-        push_cmdsub_bodies_mut(e, bodies);
     }
 }
 
@@ -872,19 +965,19 @@ pub(crate) fn walk_arith_expansions<'a>(arith: &'a ArithExpr, f: &mut impl FnMut
 /// recursion and again from `walk_expr_tree`'s). Two entry points into one
 /// traversal, rather than a second copy of the structure that can drift.
 pub(crate) fn walk_arith_expansion_roots<'a>(arith: &'a ArithExpr, f: &mut impl FnMut(&'a Expr)) {
-    match arith {
-        ArithExpr::Expansion(inner) => f(inner),
-        ArithExpr::BinOp { left, right, .. } => {
+    match &arith.kind {
+        ArithExprKind::Expansion(inner) => f(inner),
+        ArithExprKind::BinOp { left, right, .. } => {
             walk_arith_expansion_roots(left, f);
             walk_arith_expansion_roots(right, f);
         }
-        ArithExpr::UnaryOp { operand, .. } | ArithExpr::Paren(operand) => {
+        ArithExprKind::UnaryOp { operand, .. } | ArithExprKind::Paren(operand) => {
             walk_arith_expansion_roots(operand, f)
         }
-        ArithExpr::Assign { value, .. } | ArithExpr::CompoundAssign { value, .. } => {
+        ArithExprKind::Assign { value, .. } | ArithExprKind::CompoundAssign { value, .. } => {
             walk_arith_expansion_roots(value, f)
         }
-        ArithExpr::Ternary {
+        ArithExprKind::Ternary {
             cond,
             true_val,
             false_val,
@@ -893,16 +986,16 @@ pub(crate) fn walk_arith_expansion_roots<'a>(arith: &'a ArithExpr, f: &mut impl 
             walk_arith_expansion_roots(true_val, f);
             walk_arith_expansion_roots(false_val, f);
         }
-        ArithExpr::Comma(items) | ArithExpr::FuncCall { args: items, .. } => {
-            for it in items {
-                walk_arith_expansion_roots(it, f);
-            }
+        ArithExprKind::Comma(items) | ArithExprKind::FuncCall { args: items, .. } => {
+            items
+                .iter()
+                .for_each(|item| walk_arith_expansion_roots(item, f));
         }
         // A subscript's index (and an assignment's value) are arithmetic
         // subtrees too — skipping them let every expr-level check inside
         // `a[…]` go unrun, e.g. `(( y = a[${x:~}] ))`.
-        ArithExpr::Subscript { index, .. } => walk_arith_expansion_roots(index, f),
-        ArithExpr::SubscriptAssign { index, value, .. } => {
+        ArithExprKind::Subscript { index, .. } => walk_arith_expansion_roots(index, f),
+        ArithExprKind::SubscriptAssign { index, value, .. } => {
             walk_arith_expansion_roots(index, f);
             walk_arith_expansion_roots(value, f);
         }
@@ -923,11 +1016,11 @@ pub(crate) fn walk_arith_expansion_roots<'a>(arith: &'a ArithExpr, f: &mut impl 
         // SB4020 in the *parser* (PREFIX_INCDEC_INVARIANT). It stays a no-op
         // rather than an ICE because the assertion belongs where the invariant
         // is load-bearing, and that is `children()`, which already has it.
-        ArithExpr::Literal(_)
-        | ArithExpr::Var(_)
-        | ArithExpr::DollarVar(_)
-        | ArithExpr::PostIncDec { .. }
-        | ArithExpr::PreIncDec { .. } => {}
+        ArithExprKind::Literal(_)
+        | ArithExprKind::Var(_)
+        | ArithExprKind::DollarVar(_)
+        | ArithExprKind::PostIncDec { .. }
+        | ArithExprKind::PreIncDec { .. } => {}
     }
 }
 
@@ -972,7 +1065,11 @@ pub(crate) fn walk_arith_nodes_pruned<'a>(
 /// already delegated to `children`.
 pub(crate) fn walk_arith_funccalls(a: &ArithExpr, f: &mut impl FnMut(&str, &[ArithExpr])) {
     walk_arith_nodes(a, &mut |n| {
-        if let ArithExpr::FuncCall { name, args } = n {
+        if let ArithExpr {
+            kind: ArithExprKind::FuncCall { name, args },
+            ..
+        } = n
+        {
             f(name, args);
         }
     });
@@ -982,40 +1079,58 @@ pub(crate) fn walk_arith_funccalls(a: &ArithExpr, f: &mut impl FnMut(&str, &[Ari
 /// order, for a rewriting pass. Total for the same reason — do not add a
 /// wildcard.
 fn walk_arith_expansion_roots_mut<'a>(arith: &'a mut ArithExpr, f: &mut impl FnMut(&'a mut Expr)) {
-    match arith {
-        ArithExpr::Expansion(inner) => f(inner),
-        ArithExpr::BinOp { left, right, .. } => {
-            walk_arith_expansion_roots_mut(left, f);
-            walk_arith_expansion_roots_mut(right, f);
+    walk_arith_parts_mut(arith, &mut |part| {
+        if let ValuePartMut::Expression(expr) = part {
+            f(expr);
         }
-        ArithExpr::UnaryOp { operand, .. } | ArithExpr::Paren(operand) => {
-            walk_arith_expansion_roots_mut(operand, f)
+    });
+}
+
+enum ValuePartMut<'a> {
+    Source(SourceNodeKind, &'a mut NodeSource),
+    Expression(&'a mut Expr),
+}
+
+/// Arithmetic nodes and imported word roots. Total; do not add a wildcard.
+fn walk_arith_parts_mut<'a>(arith: &'a mut ArithExpr, f: &mut impl FnMut(ValuePartMut<'a>)) {
+    f(ValuePartMut::Source(
+        SourceNodeKind::Arithmetic,
+        &mut arith.source,
+    ));
+    match &mut arith.kind {
+        ArithExprKind::Expansion(inner) => f(ValuePartMut::Expression(inner)),
+        ArithExprKind::BinOp { left, right, .. } => {
+            walk_arith_parts_mut(left, f);
+            walk_arith_parts_mut(right, f);
         }
-        ArithExpr::Assign { value, .. } | ArithExpr::CompoundAssign { value, .. } => {
-            walk_arith_expansion_roots_mut(value, f)
+        ArithExprKind::UnaryOp { operand, .. } | ArithExprKind::Paren(operand) => {
+            walk_arith_parts_mut(operand, f)
         }
-        ArithExpr::Ternary {
+        ArithExprKind::Assign { value, .. } | ArithExprKind::CompoundAssign { value, .. } => {
+            walk_arith_parts_mut(value, f)
+        }
+        ArithExprKind::Ternary {
             cond,
             true_val,
             false_val,
         } => {
-            walk_arith_expansion_roots_mut(cond, f);
-            walk_arith_expansion_roots_mut(true_val, f);
-            walk_arith_expansion_roots_mut(false_val, f);
+            walk_arith_parts_mut(cond, f);
+            walk_arith_parts_mut(true_val, f);
+            walk_arith_parts_mut(false_val, f);
         }
-        ArithExpr::Comma(items) | ArithExpr::FuncCall { args: items, .. } => items
-            .iter_mut()
-            .for_each(|it| walk_arith_expansion_roots_mut(it, f)),
-        ArithExpr::Subscript { index, .. } => walk_arith_expansion_roots_mut(index, f),
-        ArithExpr::SubscriptAssign { index, value, .. } => {
-            walk_arith_expansion_roots_mut(index, f);
-            walk_arith_expansion_roots_mut(value, f);
+        ArithExprKind::Comma(items) | ArithExprKind::FuncCall { args: items, .. } => {
+            items.iter_mut().for_each(|it| walk_arith_parts_mut(it, f))
         }
-        ArithExpr::Literal(_)
-        | ArithExpr::Var(_)
-        | ArithExpr::DollarVar(_)
-        | ArithExpr::PostIncDec { .. }
-        | ArithExpr::PreIncDec { .. } => {}
+        ArithExprKind::Subscript { index, .. } => walk_arith_parts_mut(index, f),
+        ArithExprKind::SubscriptAssign { index, value, .. } => {
+            walk_arith_parts_mut(index, f);
+            walk_arith_parts_mut(value, f);
+        }
+        ArithExprKind::Literal(_)
+        | ArithExprKind::Var(_)
+        | ArithExprKind::DollarVar(_)
+        | ArithExprKind::PostIncDec { .. }
+        | ArithExprKind::PreIncDec { .. } => {}
     }
 }
 
@@ -1025,13 +1140,29 @@ fn walk_arith_expansion_roots_mut<'a>(arith: &'a mut ArithExpr, f: &mut impl FnM
 /// a subtree to walk). It was hand-written four separate times before this.
 pub(crate) fn walk_test_operands<'a>(t: &'a TestExpr, f: &mut impl FnMut(&'a Expr)) {
     match t {
-        TestExpr::Unary { operand, .. } => f(operand),
-        TestExpr::Binary { left, right, .. } => {
+        TestExpr {
+            kind: TestExprKind::Unary { operand, .. },
+            ..
+        } => f(operand),
+        TestExpr {
+            kind: TestExprKind::Binary { left, right, .. },
+            ..
+        } => {
             f(left);
             f(right);
         }
-        TestExpr::Not(inner) => walk_test_operands(inner, f),
-        TestExpr::And(l, r) | TestExpr::Or(l, r) => {
+        TestExpr {
+            kind: TestExprKind::Not(inner),
+            ..
+        } => walk_test_operands(inner, f),
+        TestExpr {
+            kind: TestExprKind::And(l, r),
+            ..
+        }
+        | TestExpr {
+            kind: TestExprKind::Or(l, r),
+            ..
+        } => {
             walk_test_operands(l, f);
             walk_test_operands(r, f);
         }
@@ -1040,16 +1171,26 @@ pub(crate) fn walk_test_operands<'a>(t: &'a TestExpr, f: &mut impl FnMut(&'a Exp
 
 /// Mutable mirror of [`walk_test_operands`].
 fn walk_test_operands_mut<'a>(t: &'a mut TestExpr, f: &mut impl FnMut(&'a mut Expr)) {
-    match t {
-        TestExpr::Unary { operand, .. } => f(operand),
-        TestExpr::Binary { left, right, .. } => {
-            f(left);
-            f(right);
+    walk_test_parts_mut(t, &mut |part| {
+        if let ValuePartMut::Expression(expr) = part {
+            f(expr);
         }
-        TestExpr::Not(inner) => walk_test_operands_mut(inner, f),
-        TestExpr::And(l, r) | TestExpr::Or(l, r) => {
-            walk_test_operands_mut(l, f);
-            walk_test_operands_mut(r, f);
+    });
+}
+
+/// Test nodes and operand roots. Total; do not add a wildcard.
+fn walk_test_parts_mut<'a>(t: &'a mut TestExpr, f: &mut impl FnMut(ValuePartMut<'a>)) {
+    f(ValuePartMut::Source(SourceNodeKind::Test, &mut t.source));
+    match &mut t.kind {
+        TestExprKind::Unary { operand, .. } => f(ValuePartMut::Expression(operand)),
+        TestExprKind::Binary { left, right, .. } => {
+            f(ValuePartMut::Expression(left));
+            f(ValuePartMut::Expression(right));
+        }
+        TestExprKind::Not(inner) => walk_test_parts_mut(inner, f),
+        TestExprKind::And(l, r) | TestExprKind::Or(l, r) => {
+            walk_test_parts_mut(l, f);
+            walk_test_parts_mut(r, f);
         }
     }
 }
@@ -1062,9 +1203,70 @@ fn walk_test_exprs<'a>(t: &'a TestExpr, f: &mut impl FnMut(&'a Expr)) {
 /// A complete script — a sequence of statements.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Program {
-    pub statements: Vec<Statement>,
-    pub exit_block: Option<Vec<Statement>>,
-    pub err_block: Option<Vec<Statement>>,
+    pub statements: Body,
+    pub exit_block: Option<Body>,
+    pub err_block: Option<Body>,
+}
+
+pub type Body = Node<Vec<Statement>>;
+
+impl PartialEq for Body {
+    fn eq(&self, other: &Self) -> bool {
+        self.kind == other.kind
+    }
+}
+
+impl Default for Body {
+    fn default() -> Self {
+        Self::generated(Vec::new())
+    }
+}
+
+impl From<Vec<Statement>> for Body {
+    fn from(statements: Vec<Statement>) -> Self {
+        Self::generated(statements)
+    }
+}
+
+impl std::ops::Deref for Body {
+    type Target = Vec<Statement>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.kind
+    }
+}
+
+impl std::ops::DerefMut for Body {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.kind
+    }
+}
+
+impl IntoIterator for Body {
+    type Item = Statement;
+    type IntoIter = std::vec::IntoIter<Statement>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.kind.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a Body {
+    type Item = &'a Statement;
+    type IntoIter = std::slice::Iter<'a, Statement>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.kind.iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a mut Body {
+    type Item = &'a mut Statement;
+    type IntoIter = std::slice::IterMut<'a, Statement>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.kind.iter_mut()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -1090,27 +1292,53 @@ impl HandlerKind {
 }
 
 impl Program {
+    /// Assign once, before command and lexical resolution. Cloning preserves IDs;
+    /// later lowering-generated nodes deliberately have no source identity.
+    pub(crate) fn identify_source_nodes(&mut self) {
+        let mut next = 1;
+        self.walk_source_nodes_mut(&mut |_, source| {
+            assert!(
+                source.id.is_none(),
+                "source node identities are assigned once"
+            );
+            source.id = Some(NodeId(next));
+            next += 1;
+        });
+    }
+
+    pub(crate) fn walk_source_nodes_mut(
+        &mut self,
+        visit: &mut impl FnMut(SourceNodeKind, &mut NodeSource),
+    ) {
+        for body in std::iter::once(&mut self.statements)
+            .chain(&mut self.exit_block)
+            .chain(&mut self.err_block)
+        {
+            walk_body_sources(body, visit);
+        }
+    }
+
     pub(crate) fn bodies(&self) -> impl Iterator<Item = &[Statement]> {
         std::iter::once(self.statements.as_slice())
-            .chain(self.exit_block.as_deref())
-            .chain(self.err_block.as_deref())
+            .chain(self.exit_block.iter().map(|body| body.as_slice()))
+            .chain(self.err_block.iter().map(|body| body.as_slice()))
     }
 
     pub(crate) fn bodies_mut(&mut self) -> impl Iterator<Item = &mut [Statement]> {
         std::iter::once(self.statements.as_mut_slice())
-            .chain(self.exit_block.as_deref_mut())
-            .chain(self.err_block.as_deref_mut())
+            .chain(self.exit_block.iter_mut().map(|body| body.as_mut_slice()))
+            .chain(self.err_block.iter_mut().map(|body| body.as_mut_slice()))
     }
 
     pub(crate) fn handlers(&self) -> impl Iterator<Item = (HandlerKind, &[Statement])> {
         self.exit_block
-            .as_deref()
-            .map(|body| (HandlerKind::Exit, body))
+            .as_ref()
+            .map(|body| (HandlerKind::Exit, body.as_slice()))
             .into_iter()
             .chain(
                 self.err_block
-                    .as_deref()
-                    .map(|body| (HandlerKind::Err, body)),
+                    .as_ref()
+                    .map(|body| (HandlerKind::Err, body.as_slice())),
             )
     }
 
@@ -1127,11 +1355,83 @@ impl Program {
     }
 }
 
+fn walk_body_sources(body: &mut Body, visit: &mut impl FnMut(SourceNodeKind, &mut NodeSource)) {
+    visit(SourceNodeKind::Body, &mut body.source);
+    for stmt in body {
+        walk_statement_sources(stmt, visit);
+    }
+}
+
+fn walk_statement_sources(
+    stmt: &mut Statement,
+    visit: &mut impl FnMut(SourceNodeKind, &mut NodeSource),
+) {
+    visit(SourceNodeKind::Statement, &mut stmt.source);
+    if let StmtKind::Declaration(decl) = &mut stmt.kind {
+        decl.assignments.iter_mut().for_each(|target| {
+            visit(SourceNodeKind::DeclarationTarget, &mut target.source);
+        });
+    }
+    walk_statement_value_sources(stmt, visit);
+    for child in stmt.structural_children_mut() {
+        match child {
+            StructuralChildMut::Body(body) => walk_body_sources(body, visit),
+            StructuralChildMut::Inline(stmts) => {
+                stmts
+                    .iter_mut()
+                    .for_each(|stmt| walk_statement_sources(stmt, visit));
+            }
+        }
+    }
+}
+
+fn walk_statement_value_sources(
+    stmt: &mut Statement,
+    visit: &mut impl FnMut(SourceNodeKind, &mut NodeSource),
+) {
+    if let StmtKind::ArithTest(arith) = &mut stmt.kind {
+        walk_arith_parts_mut(arith, &mut |part| walk_value_source_part(part, visit));
+    } else {
+        for expr in stmt.own_expr_roots_mut() {
+            walk_expression_sources(expr, visit);
+        }
+    }
+}
+
+fn walk_expression_sources(
+    expr: &mut Expr,
+    visit: &mut impl FnMut(SourceNodeKind, &mut NodeSource),
+) {
+    visit(SourceNodeKind::Expression, &mut expr.source);
+    walk_expr_children_mut(expr, &mut |child| match child {
+        ExprChildMut::Body(body) => walk_body_sources(body, visit),
+        ExprChildMut::Expression(expr) => walk_expression_sources(expr, visit),
+        ExprChildMut::Arithmetic(arith) => {
+            walk_arith_parts_mut(arith, &mut |part| walk_value_source_part(part, visit));
+        }
+        ExprChildMut::Test(test) => {
+            walk_test_parts_mut(test, &mut |part| walk_value_source_part(part, visit));
+        }
+    });
+}
+
+fn walk_value_source_part(
+    part: ValuePartMut<'_>,
+    visit: &mut impl FnMut(SourceNodeKind, &mut NodeSource),
+) {
+    match part {
+        ValuePartMut::Source(kind, source) => visit(kind, source),
+        ValuePartMut::Expression(expr) => walk_expression_sources(expr, visit),
+    }
+}
+
 /// A statement in the script.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Statement {
-    pub kind: StmtKind,
-    pub span: Span,
+pub type Statement = Node<StmtKind>;
+
+impl PartialEq for Statement {
+    fn eq(&self, other: &Self) -> bool {
+        self.kind == other.kind && self.span == other.span
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1251,12 +1551,19 @@ fn decl_exprs<'a>(d: &'a Declaration, f: &mut impl FnMut(&'a Expr)) {
 /// * **`+=`** is rejected by the parser (SB4065): a declaration creates, it
 ///   cannot append.
 /// * **an index** (`array a[0]=x`) never parsed in the first place.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct DeclAssignment {
+    pub source: NodeSource,
     pub name: String,
     /// `None` for a bare declaration (`int x`), which has no initializer at
     /// all — as distinct from `Some(Literal(""))`, an explicit empty string.
     pub value: Option<Expr>,
+}
+
+impl PartialEq for DeclAssignment {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name && self.value == other.value
+    }
 }
 
 impl DeclAssignment {
@@ -1285,11 +1592,19 @@ pub enum DeclKeyword {
     Readonly,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub struct Command {
     pub name: Expr,
     pub args: Vec<Expr>,
     pub best_effort: bool,
+    /// Original literal head when PATH resolution replaces its spelling.
+    pub source_name: Option<String>,
+}
+
+impl PartialEq for Command {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name && self.args == other.args && self.best_effort == other.best_effort
+    }
 }
 
 impl Command {
@@ -1402,28 +1717,62 @@ enum ArithStep<'a> {
 /// **Total over `ArithExpr` on purpose — do not add a wildcard.**
 fn arith_int_operand_step(a: &ArithExpr) -> ArithStep<'_> {
     match a {
-        ArithExpr::Var(name) | ArithExpr::DollarVar(name) => {
-            ArithStep::Leaf(ArithOperand::Bare(name))
+        ArithExpr {
+            kind: ArithExprKind::Var(name),
+            ..
         }
-        ArithExpr::Expansion(inner) => ArithStep::Leaf(ArithOperand::Imported(inner)),
-        ArithExpr::BinOp { left, right, .. } => ArithStep::Children(vec![left, right]),
-        ArithExpr::UnaryOp { operand, .. } | ArithExpr::Paren(operand) => {
-            ArithStep::Children(vec![operand])
+        | ArithExpr {
+            kind: ArithExprKind::DollarVar(name),
+            ..
+        } => ArithStep::Leaf(ArithOperand::Bare(name)),
+        ArithExpr {
+            kind: ArithExprKind::Expansion(inner),
+            ..
+        } => ArithStep::Leaf(ArithOperand::Imported(inner)),
+        ArithExpr {
+            kind: ArithExprKind::BinOp { left, right, .. },
+            ..
+        } => ArithStep::Children(vec![left, right]),
+        ArithExpr {
+            kind: ArithExprKind::UnaryOp { operand, .. },
+            ..
         }
-        ArithExpr::Assign { value, .. } | ArithExpr::CompoundAssign { value, .. } => {
-            ArithStep::Children(vec![value])
+        | ArithExpr {
+            kind: ArithExprKind::Paren(operand),
+            ..
+        } => ArithStep::Children(vec![operand]),
+        ArithExpr {
+            kind: ArithExprKind::Assign { value, .. },
+            ..
         }
-        ArithExpr::Ternary {
-            cond,
-            true_val,
-            false_val,
+        | ArithExpr {
+            kind: ArithExprKind::CompoundAssign { value, .. },
+            ..
+        } => ArithStep::Children(vec![value]),
+        ArithExpr {
+            kind:
+                ArithExprKind::Ternary {
+                    cond,
+                    true_val,
+                    false_val,
+                },
+            ..
         } => ArithStep::Children(vec![cond, true_val, false_val]),
-        ArithExpr::Comma(exprs) => ArithStep::Children(exprs.iter().collect()),
+        ArithExpr {
+            kind: ArithExprKind::Comma(exprs),
+            ..
+        } => ArithStep::Children(exprs.iter().collect()),
         // A bare subscript's *index* is itself an arithmetic operand, so a bare
         // string used there (`a[s]`) is the same string→int crossing (DD#77 D1).
         // The array *name* is handled by the bare-subscript cell check, not here.
-        ArithExpr::Subscript { index, .. } => ArithStep::Children(vec![index]),
-        ArithExpr::SubscriptAssign { index, value, .. } => ArithStep::Children(vec![index, value]),
+        ArithExpr {
+            kind: ArithExprKind::Subscript { index, .. },
+            ..
+        } => ArithStep::Children(vec![index]),
+        ArithExpr {
+            kind: ArithExprKind::SubscriptAssign { index, value, .. },
+            ..
+        } => ArithStep::Children(vec![index, value]),
         // NOT descended: a sexpr argument is not an int operand. `(strlen
         // ${a[1]})` and `${#s}` = `len(s)` pass a *string*, and the intrinsic's
         // own signature is what types it — flagging either would be a false
@@ -1432,10 +1781,22 @@ fn arith_int_operand_step(a: &ArithExpr) -> ArithStep<'_> {
         //
         // Nothing to report either for a literal (no name) or an inc/dec target
         // (a mutation lvalue, tracked as an arith-native int).
-        ArithExpr::FuncCall { .. }
-        | ArithExpr::Literal(_)
-        | ArithExpr::PostIncDec { .. }
-        | ArithExpr::PreIncDec { .. } => ArithStep::Children(Vec::new()),
+        ArithExpr {
+            kind: ArithExprKind::FuncCall { .. },
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::Literal(_),
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::PostIncDec { .. },
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::PreIncDec { .. },
+            ..
+        } => ArithStep::Children(Vec::new()),
     }
 }
 
@@ -1507,12 +1868,27 @@ pub(crate) fn walk_arith_imported_operands<'a>(a: &'a ArithExpr, f: &mut impl Fn
 /// parser-eliminated prefix-mutation form remain explicit leaves.
 pub fn walk_arith_subscripts(a: &ArithExpr, f: &mut impl FnMut(&str, &ArithExpr)) {
     walk_arith_nodes_pruned(a, &mut |node| {
-        if let ArithExpr::Subscript { name, index }
-        | ArithExpr::SubscriptAssign { name, index, .. } = node
+        if let ArithExpr {
+            kind: ArithExprKind::Subscript { name, index },
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::SubscriptAssign { name, index, .. },
+            ..
+        } = node
         {
             f(name, index);
         }
-        !matches!(node, ArithExpr::Expansion(_) | ArithExpr::PreIncDec { .. })
+        !matches!(
+            node,
+            ArithExpr {
+                kind: ArithExprKind::Expansion(_),
+                ..
+            } | ArithExpr {
+                kind: ArithExprKind::PreIncDec { .. },
+                ..
+            }
+        )
     });
 }
 
@@ -1543,7 +1919,11 @@ pub enum AttestPredicate<'a> {
 /// An RHS that never mentions the attested name proves nothing about it, and is
 /// not this form; `validate` reports those (SB5054).
 fn attest_arith_convert<'a>(a: &'a ArithExpr, attested: &str) -> Option<(&'a str, &'a ArithExpr)> {
-    let ArithExpr::Assign { var, value } = a else {
+    let ArithExpr {
+        kind: ArithExprKind::Assign { var, value },
+        ..
+    } = a
+    else {
         return None;
     };
     arith_references_var(value, attested).then(|| (var.as_str(), value.as_ref()))
@@ -1556,20 +1936,20 @@ fn attest_arith_convert<'a>(a: &'a ArithExpr, attested: &str) -> Option<(&'a str
 /// Subscript writes (`a[i]=…`) are excluded on purpose — they write an element
 /// of a collection that must already exist, so they introduce no new name.
 pub fn walk_arith_var_writes(e: &ArithExpr, f: &mut impl FnMut(&str)) {
-    match e {
-        ArithExpr::Assign { var, value } | ArithExpr::CompoundAssign { var, value, .. } => {
+    match &e.kind {
+        ArithExprKind::Assign { var, value } | ArithExprKind::CompoundAssign { var, value, .. } => {
             f(var);
             walk_arith_var_writes(value, f);
         }
-        ArithExpr::PostIncDec { var, .. } | ArithExpr::PreIncDec { var, .. } => f(var),
-        ArithExpr::BinOp { left, right, .. } => {
+        ArithExprKind::PostIncDec { var, .. } | ArithExprKind::PreIncDec { var, .. } => f(var),
+        ArithExprKind::BinOp { left, right, .. } => {
             walk_arith_var_writes(left, f);
             walk_arith_var_writes(right, f);
         }
-        ArithExpr::UnaryOp { operand, .. } | ArithExpr::Paren(operand) => {
+        ArithExprKind::UnaryOp { operand, .. } | ArithExprKind::Paren(operand) => {
             walk_arith_var_writes(operand, f)
         }
-        ArithExpr::Ternary {
+        ArithExprKind::Ternary {
             cond,
             true_val,
             false_val,
@@ -1578,20 +1958,18 @@ pub fn walk_arith_var_writes(e: &ArithExpr, f: &mut impl FnMut(&str)) {
             walk_arith_var_writes(true_val, f);
             walk_arith_var_writes(false_val, f);
         }
-        ArithExpr::Comma(parts) | ArithExpr::FuncCall { args: parts, .. } => {
-            for p in parts {
-                walk_arith_var_writes(p, f);
-            }
+        ArithExprKind::Comma(parts) | ArithExprKind::FuncCall { args: parts, .. } => {
+            parts.iter().for_each(|part| walk_arith_var_writes(part, f));
         }
-        ArithExpr::SubscriptAssign { index, value, .. } => {
+        ArithExprKind::SubscriptAssign { index, value, .. } => {
             walk_arith_var_writes(index, f);
             walk_arith_var_writes(value, f);
         }
-        ArithExpr::Subscript { index, .. } => walk_arith_var_writes(index, f),
-        ArithExpr::Literal(_)
-        | ArithExpr::Var(_)
-        | ArithExpr::DollarVar(_)
-        | ArithExpr::Expansion(_) => {}
+        ArithExprKind::Subscript { index, .. } => walk_arith_var_writes(index, f),
+        ArithExprKind::Literal(_)
+        | ArithExprKind::Var(_)
+        | ArithExprKind::DollarVar(_)
+        | ArithExprKind::Expansion(_) => {}
     }
 }
 
@@ -1694,16 +2072,16 @@ pub struct Pipeline {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct If {
-    pub condition: Vec<Statement>,
-    pub then_body: Vec<Statement>,
+    pub condition: Body,
+    pub then_body: Body,
     pub elif_clauses: Vec<ElifClause>,
-    pub else_body: Option<Vec<Statement>>,
+    pub else_body: Option<Body>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ElifClause {
-    pub condition: Vec<Statement>,
-    pub body: Vec<Statement>,
+    pub condition: Body,
+    pub body: Body,
     /// The position of the `elif` keyword. An error about the clause reports
     /// it, and the `If` each clause becomes when the chain is nested carries it.
     pub span: Span,
@@ -1711,8 +2089,8 @@ pub struct ElifClause {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct While {
-    pub condition: Vec<Statement>,
-    pub body: Vec<Statement>,
+    pub condition: Body,
+    pub body: Body,
     pub until: bool, // true for `until` loops
 }
 
@@ -1740,10 +2118,10 @@ impl While {
 #[derive(Debug, Clone, PartialEq)]
 pub struct CFor {
     /// An empty clause records omission, not a synthesized command.
-    pub init: Vec<Statement>,
-    pub condition: Vec<Statement>,
-    pub update: Vec<Statement>,
-    pub body: Vec<Statement>,
+    pub init: Body,
+    pub condition: Body,
+    pub update: Body,
+    pub body: Body,
 }
 
 impl CFor {
@@ -1776,7 +2154,7 @@ pub(crate) struct LoopParts<'a> {
 pub struct For {
     pub variable: String,
     pub words: Vec<Expr>,
-    pub body: Vec<Statement>,
+    pub body: Body,
 }
 
 /// The **DD#66 dispatch form** `[[ value { pat) … } ]]` — *not* bash
@@ -1796,7 +2174,7 @@ pub struct Case {
 #[derive(Debug, Clone, PartialEq)]
 pub struct CaseItem {
     pub patterns: Vec<Expr>,
-    pub body: Vec<Statement>,
+    pub body: Body,
     /// DD#66/#71: the `|| { … }` default arm. `*` is an ordinary literal
     /// pattern (dispatch has no wildcards), so the default is flagged, not
     /// a synthetic `*` pattern.
@@ -1807,7 +2185,7 @@ pub struct CaseItem {
 pub struct Function {
     pub name: String,
     pub return_type: VarType,
-    pub body: Vec<Statement>,
+    pub body: Body,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -2049,10 +2427,10 @@ impl List {
         };
         Some((
             If {
-                condition: vec![caught.statement.clone()],
-                then_body,
+                condition: (vec![caught.statement.clone()]).into(),
+                then_body: (then_body).into(),
                 elif_clauses: vec![],
-                else_body,
+                else_body: (else_body).map(Into::into),
             },
             caught.negated,
         ))
@@ -2068,7 +2446,7 @@ pub enum ListOp {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Group {
-    pub body: Vec<Statement>,
+    pub body: Body,
     /// The spelling the group stands for. Arithmetic commas are parser-built,
     /// so a check that judges what the user wrote must ask this
     /// rather than read every group as a `{ }`.
@@ -2090,10 +2468,12 @@ pub enum GroupOrigin {
 
 /// An expression — anything that produces a value (word, string,
 /// variable expansion, command substitution, arithmetic, array).
-#[derive(Debug, Clone, PartialEq)]
-pub struct Expr {
-    pub kind: ExprKind,
-    pub span: Span,
+pub type Expr = Node<ExprKind>;
+
+impl PartialEq for Expr {
+    fn eq(&self, other: &Self) -> bool {
+        self.kind == other.kind && self.span == other.span
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -2116,7 +2496,7 @@ pub enum ExprKind {
     Subscript { name: String, index: Box<Expr> },
 
     /// $(command)
-    CommandSubstitution(Vec<Statement>),
+    CommandSubstitution(Body),
 
     /// `$(<file)` — the slurp form. A first-class node, NOT a desugar.
     ///
@@ -2164,8 +2544,16 @@ pub struct ParameterExpansion {
 }
 
 /// Test expression inside [[ ]] conditionals.
+pub type TestExpr = Node<TestExprKind>;
+
+impl PartialEq for TestExpr {
+    fn eq(&self, other: &Self) -> bool {
+        self.kind == other.kind
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
-pub enum TestExpr {
+pub enum TestExprKind {
     /// -f file, -n str, -z str, etc.
     Unary { op: String, operand: Box<Expr> },
     /// str = str, num -eq num, etc.
@@ -2185,8 +2573,16 @@ pub enum TestExpr {
 // ── Arithmetic expressions ─────────────────────────────────────────────
 
 /// Structured arithmetic expression produced by the Pratt parser.
+pub type ArithExpr = Node<ArithExprKind>;
+
+impl PartialEq for ArithExpr {
+    fn eq(&self, other: &Self) -> bool {
+        self.kind == other.kind
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
-pub enum ArithExpr {
+pub enum ArithExprKind {
     /// Integer literal: 0, 42, 0xFF, 0o17, 2#101
     Literal(i64),
     /// Variable reference: x, count (bare name in arithmetic context)
@@ -2322,11 +2718,13 @@ pub(crate) const ARITH_TEST_HOISTABLE_INVARIANT: &str =
 impl ArithExpr {
     pub(crate) fn quoted_subscript_key(&self) -> Option<&Expr> {
         match self {
-            ArithExpr::Expansion(expr)
-                if matches!(
-                    expr.kind,
-                    ExprKind::SingleQuoted(_) | ExprKind::DoubleQuoted(_)
-                ) =>
+            ArithExpr {
+                kind: ArithExprKind::Expansion(expr),
+                ..
+            } if matches!(
+                expr.kind,
+                ExprKind::SingleQuoted(_) | ExprKind::DoubleQuoted(_)
+            ) =>
             {
                 Some(expr)
             }
@@ -2348,25 +2746,75 @@ impl ArithExpr {
     /// rule has to be enforced *here* or it is enforced nowhere.
     pub(crate) fn children(&self) -> Vec<&ArithExpr> {
         match self {
-            ArithExpr::PreIncDec { .. } => unreachable!("{}", PREFIX_INCDEC_INVARIANT),
-            ArithExpr::BinOp { left, right, .. } => vec![&**left, &**right],
-            ArithExpr::SubscriptAssign { index, value, .. } => vec![&**index, &**value],
-            ArithExpr::Ternary {
-                cond,
-                true_val,
-                false_val,
+            ArithExpr {
+                kind: ArithExprKind::PreIncDec { .. },
+                ..
+            } => unreachable!("{}", PREFIX_INCDEC_INVARIANT),
+            ArithExpr {
+                kind: ArithExprKind::BinOp { left, right, .. },
+                ..
+            } => vec![&**left, &**right],
+            ArithExpr {
+                kind: ArithExprKind::SubscriptAssign { index, value, .. },
+                ..
+            } => vec![&**index, &**value],
+            ArithExpr {
+                kind:
+                    ArithExprKind::Ternary {
+                        cond,
+                        true_val,
+                        false_val,
+                    },
+                ..
             } => vec![&**cond, &**true_val, &**false_val],
-            ArithExpr::UnaryOp { operand: e, .. }
-            | ArithExpr::Paren(e)
-            | ArithExpr::Subscript { index: e, .. }
-            | ArithExpr::Assign { value: e, .. }
-            | ArithExpr::CompoundAssign { value: e, .. } => vec![&**e],
-            ArithExpr::Comma(es) | ArithExpr::FuncCall { args: es, .. } => es.iter().collect(),
-            ArithExpr::Literal(_)
-            | ArithExpr::Var(_)
-            | ArithExpr::DollarVar(_)
-            | ArithExpr::Expansion(_)
-            | ArithExpr::PostIncDec { .. } => Vec::new(),
+            ArithExpr {
+                kind: ArithExprKind::UnaryOp { operand: e, .. },
+                ..
+            }
+            | ArithExpr {
+                kind: ArithExprKind::Paren(e),
+                ..
+            }
+            | ArithExpr {
+                kind: ArithExprKind::Subscript { index: e, .. },
+                ..
+            }
+            | ArithExpr {
+                kind: ArithExprKind::Assign { value: e, .. },
+                ..
+            }
+            | ArithExpr {
+                kind: ArithExprKind::CompoundAssign { value: e, .. },
+                ..
+            } => vec![&**e],
+            ArithExpr {
+                kind: ArithExprKind::Comma(es),
+                ..
+            }
+            | ArithExpr {
+                kind: ArithExprKind::FuncCall { args: es, .. },
+                ..
+            } => es.iter().collect(),
+            ArithExpr {
+                kind: ArithExprKind::Literal(_),
+                ..
+            }
+            | ArithExpr {
+                kind: ArithExprKind::Var(_),
+                ..
+            }
+            | ArithExpr {
+                kind: ArithExprKind::DollarVar(_),
+                ..
+            }
+            | ArithExpr {
+                kind: ArithExprKind::Expansion(_),
+                ..
+            }
+            | ArithExpr {
+                kind: ArithExprKind::PostIncDec { .. },
+                ..
+            } => Vec::new(),
         }
     }
 }
@@ -2512,11 +2960,26 @@ pub fn mutation_target_brief(name: &str, subscripted: bool) -> String {
 /// and one target is enough to point at it.
 pub(crate) fn mutation_target_in(a: &ArithExpr) -> Option<String> {
     match a {
-        ArithExpr::PreIncDec { .. } => unreachable!("{}", PREFIX_INCDEC_INVARIANT),
-        ArithExpr::Assign { var, .. }
-        | ArithExpr::CompoundAssign { var, .. }
-        | ArithExpr::PostIncDec { var, .. } => Some(mutation_target_brief(var, false)),
-        ArithExpr::SubscriptAssign { name, .. } => Some(mutation_target_brief(name, true)),
+        ArithExpr {
+            kind: ArithExprKind::PreIncDec { .. },
+            ..
+        } => unreachable!("{}", PREFIX_INCDEC_INVARIANT),
+        ArithExpr {
+            kind: ArithExprKind::Assign { var, .. },
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::CompoundAssign { var, .. },
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::PostIncDec { var, .. },
+            ..
+        } => Some(mutation_target_brief(var, false)),
+        ArithExpr {
+            kind: ArithExprKind::SubscriptAssign { name, .. },
+            ..
+        } => Some(mutation_target_brief(name, true)),
         _ => a.children().into_iter().find_map(mutation_target_in),
     }
 }
@@ -2573,12 +3036,30 @@ pub(crate) fn mutation_target_in(a: &ArithExpr) -> Option<String> {
 pub fn arith_brief(expr: &ArithExpr) -> String {
     match expr {
         // Rendered faithfully.
-        ArithExpr::Literal(n) => n.to_string(),
-        ArithExpr::Var(name) => name.clone(),
-        ArithExpr::Assign { var, .. } => assign_brief(var),
-        ArithExpr::CompoundAssign { var, op, .. } => compound_assign_brief(var, *op),
-        ArithExpr::PostIncDec { var, inc } => incdec_brief(var, *inc),
-        ArithExpr::BinOp { left, op, right } => format!(
+        ArithExpr {
+            kind: ArithExprKind::Literal(n),
+            ..
+        } => n.to_string(),
+        ArithExpr {
+            kind: ArithExprKind::Var(name),
+            ..
+        } => name.clone(),
+        ArithExpr {
+            kind: ArithExprKind::Assign { var, .. },
+            ..
+        } => assign_brief(var),
+        ArithExpr {
+            kind: ArithExprKind::CompoundAssign { var, op, .. },
+            ..
+        } => compound_assign_brief(var, *op),
+        ArithExpr {
+            kind: ArithExprKind::PostIncDec { var, inc },
+            ..
+        } => incdec_brief(var, *inc),
+        ArithExpr {
+            kind: ArithExprKind::BinOp { left, op, right },
+            ..
+        } => format!(
             "{} {} {}",
             arith_brief(left),
             arith_op_str(*op),
@@ -2589,19 +3070,49 @@ pub fn arith_brief(expr: &ArithExpr) -> String {
         // two other renderers already ICEd here and this one alone fell
         // through to `...`; the invariant says every downstream arm is an ICE,
         // so the disagreement resolves that way rather than by softening it.
-        ArithExpr::PreIncDec { .. } => unreachable!("{}", PREFIX_INCDEC_INVARIANT),
+        ArithExpr {
+            kind: ArithExprKind::PreIncDec { .. },
+            ..
+        } => unreachable!("{}", PREFIX_INCDEC_INVARIANT),
 
         // Elided on purpose: a parenthesized non-mutation is quoted as `...`
         // by both statement and non-final comma diagnostics (irbrief.1–2).
-        ArithExpr::DollarVar(_)
-        | ArithExpr::UnaryOp { .. }
-        | ArithExpr::Ternary { .. }
-        | ArithExpr::Comma(_)
-        | ArithExpr::FuncCall { .. }
-        | ArithExpr::Paren(_)
-        | ArithExpr::Expansion(_)
-        | ArithExpr::Subscript { .. }
-        | ArithExpr::SubscriptAssign { .. } => "...".to_string(),
+        ArithExpr {
+            kind: ArithExprKind::DollarVar(_),
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::UnaryOp { .. },
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::Ternary { .. },
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::Comma(_),
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::FuncCall { .. },
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::Paren(_),
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::Expansion(_),
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::Subscript { .. },
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::SubscriptAssign { .. },
+            ..
+        } => "...".to_string(),
     }
 }
 
@@ -2624,24 +3135,21 @@ pub enum IrUnaryArithOp {
 #[cfg(test)]
 mod invariant_tests {
     use super::{
-        arith_brief, mutation_target_in, readline_target, validated_fd_number, ArithExpr, Expr,
-        ExprKind, Span,
+        arith_brief, mutation_target_in, readline_target, validated_fd_number, ArithExpr,
+        ArithExprKind, Expr, ExprKind, Span,
     };
 
     fn word(kind: ExprKind) -> Expr {
-        Expr {
-            kind,
-            span: Span::new(1, 1),
-        }
+        Expr::new(kind, Span::new(1, 1))
     }
 
     /// `++x`. The parser raises SB4020 at both arith entry points, so no
     /// walker can meet one — which is the claim each test below asserts.
     fn prefix_incdec() -> ArithExpr {
-        ArithExpr::PreIncDec {
+        ArithExpr::generated(ArithExprKind::PreIncDec {
             var: "x".into(),
             inc: true,
-        }
+        })
     }
 
     #[test]
@@ -2729,15 +3237,12 @@ mod shadowed_arm_tests {
 
     #[test]
     fn malformed_attest_shapes_are_not_recognized() {
-        let word = |kind| Expr {
-            kind,
-            span: Span::new(1, 1),
-        };
+        let word = |kind| Expr::new(kind, Span::new(1, 1));
         let name = || word(ExprKind::Literal("x".into()));
-        let predicate = word(ExprKind::Test(TestExpr::Unary {
+        let predicate = word(ExprKind::Test(TestExpr::generated(TestExprKind::Unary {
             op: "-n".into(),
             operand: Box::new(name()),
-        }));
+        })));
         for args in [
             vec![name(), name()],
             vec![
@@ -2765,18 +3270,18 @@ mod shadowed_arm_tests {
     #[test]
     fn subscript_assign_yields_its_subject_and_descends_both_sides() {
         // (( outer[inner[0]] = other[1] ))
-        let tree = ArithExpr::SubscriptAssign {
+        let tree = ArithExpr::generated(ArithExprKind::SubscriptAssign {
             name: "outer".into(),
-            index: Box::new(ArithExpr::Subscript {
+            index: Box::new(ArithExpr::generated(ArithExprKind::Subscript {
                 name: "inner".into(),
-                index: Box::new(ArithExpr::Literal(0)),
-            }),
+                index: Box::new(ArithExpr::generated(ArithExprKind::Literal(0))),
+            })),
             op: None,
-            value: Box::new(ArithExpr::Subscript {
+            value: Box::new(ArithExpr::generated(ArithExprKind::Subscript {
                 name: "other".into(),
-                index: Box::new(ArithExpr::Literal(1)),
-            }),
-        };
+                index: Box::new(ArithExpr::generated(ArithExprKind::Literal(1))),
+            })),
+        });
         let mut seen = Vec::new();
         walk_arith_subscripts(&tree, &mut |n, _| seen.push(n.to_string()));
         assert_eq!(
@@ -2795,7 +3300,8 @@ mod shadowed_arm_tests {
 #[cfg(test)]
 mod cmdsub_twin_tests {
     use super::{
-        ArithExpr, Command, Expr, ExprKind, ParameterExpansion, Span, Statement, StmtKind,
+        ArithExpr, ArithExprKind, Command, Expr, ExprKind, ParameterExpansion, Span, Statement,
+        StmtKind,
     };
 
     fn body_addresses(stmt: &mut Statement) -> (Vec<*const Statement>, Vec<*const Statement>) {
@@ -2889,28 +3395,25 @@ mod cmdsub_twin_tests {
     }
 
     fn word(kind: ExprKind) -> Expr {
-        Expr {
-            kind,
-            span: Span::new(1, 1),
-        }
+        Expr::new(kind, Span::new(1, 1))
     }
 
     fn command(name: &str, args: Vec<Expr>) -> Statement {
-        Statement {
-            kind: StmtKind::Command(Command {
+        Statement::new(
+            StmtKind::Command(Command {
+                source_name: None,
                 name: word(ExprKind::Literal(name.into())),
                 args,
                 best_effort: false,
             }),
-            span: Span::new(1, 1),
-        }
+            Span::new(1, 1),
+        )
     }
 
     fn capture(name: &str) -> Box<Expr> {
-        Box::new(word(ExprKind::CommandSubstitution(vec![command(
-            name,
-            vec![],
-        )])))
+        Box::new(word(ExprKind::CommandSubstitution(
+            (vec![command(name, vec![])]).into(),
+        )))
     }
 
     /// No parse puts a `$( … )` in a parameter expansion's operand: every
@@ -2944,8 +3447,8 @@ mod cmdsub_twin_tests {
             index: Some(capture(name)),
             taint_off: false,
         };
-        Box::new(ArithExpr::Expansion(Box::new(word(
-            ExprKind::ParameterExpansion(pe),
+        Box::new(ArithExpr::generated(ArithExprKind::Expansion(Box::new(
+            word(ExprKind::ParameterExpansion(pe)),
         ))))
     }
 
@@ -2958,12 +3461,12 @@ mod cmdsub_twin_tests {
     /// capture in each.
     #[test]
     fn cmdsub_bodies_mut_mirrors_a_subscript_assignment() {
-        let arith = ArithExpr::SubscriptAssign {
+        let arith = ArithExpr::generated(ArithExprKind::SubscriptAssign {
             name: "w".into(),
             index: defaulted_capture("a"),
             op: None,
             value: defaulted_capture("b"),
-        };
+        });
         let mut stmt = command("echo", vec![word(ExprKind::Arithmetic(Box::new(arith)))]);
         let (shared, unique) = body_addresses(&mut stmt);
         assert_eq!(shared.len(), 2, "cmdsub_bodies count");

@@ -141,6 +141,13 @@ lexical binding resolution → semantic validation (taint + positionals +
 argv-splat) → type check → transform (AST→SSA) → fold → codegen (Cranelift)
 → link → static ELF
 
+On the C++ integration branch, parser-created AST nodes carry IDs and origins
+in `NodeSource`, assigned once before resolution. Preserve that metadata
+through cloning and source-preserving rewrites; use the canonical source
+walker rather than a pass-local traversal. Diagnostic spans are separate,
+and reconstructed text keeps enclosing origins rather than invented exact
+ranges. Lowering-only nodes do not acquire a source identity.
+
 `bindings.rs` resolves lexical identities once for all semantic/type/SSA
 passes (DD#86). Do not reintroduce unqualified local-name maps or rebuild
 checked SSA from the original AST; that AST/source is retained for artifacts.

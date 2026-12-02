@@ -35,14 +35,14 @@
   ],
   "facts": {
     "location": {
-      "available": "Span carries line and column; relex Origin distinguishes exact and enclosing locations.",
-      "missing": "Retain deterministic occurrence identity and honest origin precision; byte ranges discarded by the parser cannot be invented.",
-      "evidence": ["sash/src/ir.rs#Span", "sash/src/parse/lexer.rs#Origin"],
+      "available": "Parser-assigned NodeIds and NodeSource travel with statements, bodies, declaration targets, expressions, arithmetic and tests through cloning and resolution. SourceOrigin distinguishes half-open exact line/byte-column ranges, enclosing locations and generated nodes, separately from diagnostic Span.",
+      "missing": "Serialize identity/origin links with the checked facts. Discarded sub-token ranges remain unavailable; reconstructed text must not acquire invented exact ranges.",
+      "evidence": ["sash/src/ir.rs#Span", "sash/src/ir.rs#NodeSource", "sash/src/ir.rs#SourceOrigin", "sash/src/ir.rs#identify_source_nodes", "sash/src/parse/lexer.rs#Origin", "sash/src/parse/lexer.rs#source_range"],
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
     "binding": {
-      "available": "SourceNames retains canonical/source spellings and deterministic function, capture, and predicate ownership at resolution; global_names includes implicit main-loop and reader targets.",
-      "missing": "Source/bound node and occurrence correspondence, context-owned args/slots, actual private entry initialization, scratch lifetimes and mutability, and serialized owner links.",
+      "available": "SourceNames retains canonical/source spellings and deterministic function, capture, and predicate ownership linked to preserved AST node identities; global_names includes implicit main-loop and reader targets. PATH resolution also retains the original command spelling without replacing its source node.",
+      "missing": "Context-owned args/slots, actual private entry initialization, scratch lifetimes and mutability, complete occurrence facts, and serialized owner links.",
       "evidence": ["sash/src/bindings.rs#resolve", "sash/src/bindings.rs#global_names", "sash/src/bindings.rs#local", "sash/src/bindings.rs#child_owner", "sash/src/bindings.rs#predicate_scope", "sash/src/transform/functions.rs#initialize_body_locals"],
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
@@ -358,7 +358,7 @@
       "cpp": "Checked arithmetic plus cell/set primitives exist.",
       "gap": "C-for clauses now retain the parser's ordinary normalized mutation nodes. JSON and generated execution must preserve them without serializing already-eliminated intermediates as admitted operations.",
       "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
-      "evidence": ["sash/src/parse/arith.rs", "sash/src/ir.rs#ArithExpr", "sash-cpp/include/sash/runtime.hpp"],
+      "evidence": ["sash/src/parse/arith.rs", "sash/src/ir.rs#ArithExprKind", "sash-cpp/include/sash/runtime.hpp"],
       "acceptance": "C-for update and cell compound assignment execute once, and a fault leaves the old target value visible."
     },
     {

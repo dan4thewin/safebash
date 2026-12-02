@@ -14,7 +14,7 @@ DEFAULT = ROOT / "notes-exp/tasks/cpp-current-main-inventory.json"
 ENUMS = {
     "stmt": "StmtKind",
     "expr": "ExprKind",
-    "arith": "ArithExpr",
+    "arith": "ArithExprKind",
     "arith-op": "IrArithOp",
     "unary-arith-op": "IrUnaryArithOp",
     "assign-op": "AssignOp",
@@ -25,7 +25,7 @@ ENUMS = {
     "group-origin": "GroupOrigin",
     "attest-form": "AttestForm",
     "attest-predicate": "AttestPredicate",
-    "test-expr": "TestExpr",
+    "test-expr": "TestExprKind",
 }
 FACTS = {
     "location", "binding", "type", "signature", "target", "operand", "result",

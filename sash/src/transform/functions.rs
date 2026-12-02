@@ -627,14 +627,17 @@ pub(super) fn suppressed_capture_value(
     let c = crate::ir::single_value_command(body)?;
     // The rebuilt capture drops the `-`, so it must not be checked again.
     Some(super::expr_handlers::capture_value(
-        &Expr {
-            kind: ExprKind::CommandSubstitution(vec![Statement::command(
-                c.name.clone(),
-                c.args.clone(),
-                stmt.span,
-            )]),
-            span: stmt.span,
-        },
+        &Expr::new(
+            ExprKind::CommandSubstitution(
+                (vec![Statement::command(
+                    c.name.clone(),
+                    c.args.clone(),
+                    stmt.span,
+                )])
+                .into(),
+            ),
+            stmt.span,
+        ),
         state,
     ))
 }

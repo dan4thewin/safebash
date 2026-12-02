@@ -17,21 +17,18 @@ pub(super) fn flatten_elif(i: &If) -> If {
     let mut else_body = i.else_body.clone();
     for elif in i.elif_clauses.iter().rev() {
         let nested = If {
-            condition: elif.condition.clone(),
-            then_body: elif.body.clone(),
+            condition: (elif.condition.clone()),
+            then_body: (elif.body.clone()),
             elif_clauses: vec![],
-            else_body,
+            else_body: (else_body),
         };
-        else_body = Some(vec![Statement {
-            kind: StmtKind::If(nested),
-            span: elif.span,
-        }]);
+        else_body = Some(vec![Statement::new(StmtKind::If(nested), elif.span)].into());
     }
     If {
-        condition: i.condition.clone(),
-        then_body: i.then_body.clone(),
+        condition: (i.condition.clone()),
+        then_body: (i.then_body.clone()),
         elif_clauses: vec![],
-        else_body,
+        else_body: (else_body),
     }
 }
 
@@ -200,7 +197,7 @@ fn lower_if_attest_convert(
 
     let then_state = state.snapshot();
     merge_attest_branches(
-        i.else_body.as_deref(),
+        i.else_body.as_ref().map(|body| body.as_slice()),
         usage,
         source_name,
         ssa,
@@ -297,7 +294,7 @@ fn lower_if_attest(
     // Scratch may retain unresolved taint on the false edge. Merge the real
     // reaching versions; lexical read permission is checked independently.
     merge_attest_branches(
-        i.else_body.as_deref(),
+        i.else_body.as_ref().map(|body| body.as_slice()),
         usage,
         kind.subject(),
         ssa,
@@ -1135,40 +1132,52 @@ mod invariant_tests {
     /// because every shape here is rejected before transform runs.
     #[test]
     fn a_for_head_cmdsub_that_is_not_keys_is_declined() {
-        let non_command = ExprKind::CommandSubstitution(vec![Statement {
-            kind: StmtKind::Suppressed(Box::new(Statement::true_cmd(sp()))),
-            span: sp(),
-        }]);
-        let non_literal_head = ExprKind::CommandSubstitution(vec![Statement::command(
-            Expr {
-                kind: ExprKind::SingleQuoted("keys".to_string()),
-                span: sp(),
-            },
-            vec![Expr::literal("m", sp())],
-            sp(),
-        )]);
-        let not_keys = ExprKind::CommandSubstitution(vec![Statement::command(
-            Expr::literal("cat", sp()),
-            vec![Expr::literal("f", sp())],
-            sp(),
-        )]);
-        let keys_no_args = ExprKind::CommandSubstitution(vec![Statement::command(
-            Expr::literal("keys", sp()),
-            vec![],
-            sp(),
-        )]);
-        let two_statements = ExprKind::CommandSubstitution(vec![
-            Statement::command(
+        let non_command = ExprKind::CommandSubstitution(
+            (vec![Statement::new(
+                StmtKind::Suppressed(Box::new(Statement::true_cmd(sp()))),
+                sp(),
+            )])
+            .into(),
+        );
+        let non_literal_head = ExprKind::CommandSubstitution(
+            (vec![Statement::command(
+                Expr::new(ExprKind::SingleQuoted("keys".to_string()), sp()),
+                vec![Expr::literal("m", sp())],
+                sp(),
+            )])
+            .into(),
+        );
+        let not_keys = ExprKind::CommandSubstitution(
+            (vec![Statement::command(
                 Expr::literal("cat", sp()),
                 vec![Expr::literal("f", sp())],
                 sp(),
-            ),
-            Statement::command(
+            )])
+            .into(),
+        );
+        let keys_no_args = ExprKind::CommandSubstitution(
+            (vec![Statement::command(
                 Expr::literal("keys", sp()),
-                vec![Expr::literal("m", sp())],
+                vec![],
                 sp(),
-            ),
-        ]);
+            )])
+            .into(),
+        );
+        let two_statements = ExprKind::CommandSubstitution(
+            (vec![
+                Statement::command(
+                    Expr::literal("cat", sp()),
+                    vec![Expr::literal("f", sp())],
+                    sp(),
+                ),
+                Statement::command(
+                    Expr::literal("keys", sp()),
+                    vec![Expr::literal("m", sp())],
+                    sp(),
+                ),
+            ])
+            .into(),
+        );
 
         for (what, kind) in [
             ("a non-command statement (SB5009)", non_command),
@@ -1196,8 +1205,8 @@ mod invariant_tests {
             sp(),
         );
         let i = If {
-            condition: vec![condition],
-            then_body: vec![Statement::true_cmd(sp())],
+            condition: (vec![condition]).into(),
+            then_body: (vec![Statement::true_cmd(sp())]).into(),
             elif_clauses: vec![],
             else_body: None,
         };
@@ -1224,27 +1233,21 @@ mod invariant_tests {
     #[test]
     fn an_argv_slice_does_not_discard_a_substitution_body_or_wrapper() {
         let argv = Statement::command(Expr::literal("argv", sp()), vec![], sp());
-        let suppressed = Statement {
-            kind: StmtKind::Suppressed(Box::new(argv.clone())),
-            span: sp(),
-        };
-        let redirected = Statement {
-            kind: StmtKind::Redirected(Redirected {
+        let suppressed = Statement::new(StmtKind::Suppressed(Box::new(argv.clone())), sp());
+        let redirected = Statement::new(
+            StmtKind::Redirected(Redirected {
                 body: Box::new(argv.clone()),
                 redirects: vec![],
             }),
-            span: sp(),
-        };
+            sp(),
+        );
         for stmts in [
             vec![],
             vec![argv, Statement::true_cmd(sp())],
             vec![suppressed],
             vec![redirected],
         ] {
-            let word = Expr {
-                kind: ExprKind::CommandSubstitution(stmts),
-                span: sp(),
-            };
+            let word = Expr::new(ExprKind::CommandSubstitution((stmts).into()), sp());
             assert_eq!(argv_splat_start(&word), None, "{word:?}");
         }
     }
@@ -1259,15 +1262,15 @@ mod invariant_tests {
     #[test]
     fn a_flattened_elif_keeps_its_keyword_position() {
         let clause = |line| ElifClause {
-            condition: vec![Statement::true_cmd(Span::new(line, 6))],
-            body: vec![Statement::true_cmd(Span::new(line + 1, 3))],
+            condition: (vec![Statement::true_cmd(Span::new(line, 6))]).into(),
+            body: (vec![Statement::true_cmd(Span::new(line + 1, 3))]).into(),
             span: Span::new(line, 3),
         };
         let i = If {
-            condition: vec![Statement::true_cmd(Span::new(1, 4))],
-            then_body: vec![Statement::true_cmd(Span::new(2, 3))],
+            condition: (vec![Statement::true_cmd(Span::new(1, 4))]).into(),
+            then_body: (vec![Statement::true_cmd(Span::new(2, 3))]).into(),
             elif_clauses: vec![clause(3), clause(5)],
-            else_body: Some(vec![Statement::true_cmd(Span::new(8, 3))]),
+            else_body: Some((vec![Statement::true_cmd(Span::new(8, 3))]).into()),
         };
         let flat = flatten_elif(&i);
         assert!(flat.elif_clauses.is_empty());
@@ -1278,6 +1281,7 @@ mod invariant_tests {
             if let [Statement {
                 kind: StmtKind::If(nested),
                 span,
+                ..
             }] = body.as_slice()
             {
                 nested_spans.push(*span);

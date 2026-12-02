@@ -603,13 +603,29 @@ fn walk_value_pairs(pairs: &[(String, Expr)], env: &TypeEnv, errors: &mut Vec<Ty
 /// Descend a `[[ … ]]` test tree into its operand expressions.
 fn walk_value_test(t: &TestExpr, env: &TypeEnv, errors: &mut Vec<TypeError>) {
     match t {
-        TestExpr::Unary { operand, .. } => walk_value_default(operand, env, errors),
-        TestExpr::Binary { left, right, .. } => {
+        TestExpr {
+            kind: TestExprKind::Unary { operand, .. },
+            ..
+        } => walk_value_default(operand, env, errors),
+        TestExpr {
+            kind: TestExprKind::Binary { left, right, .. },
+            ..
+        } => {
             walk_value_default(left, env, errors);
             walk_value_default(right, env, errors);
         }
-        TestExpr::Not(inner) => walk_value_test(inner, env, errors),
-        TestExpr::And(l, r) | TestExpr::Or(l, r) => {
+        TestExpr {
+            kind: TestExprKind::Not(inner),
+            ..
+        } => walk_value_test(inner, env, errors),
+        TestExpr {
+            kind: TestExprKind::And(l, r),
+            ..
+        }
+        | TestExpr {
+            kind: TestExprKind::Or(l, r),
+            ..
+        } => {
             walk_value_test(l, env, errors);
             walk_value_test(r, env, errors);
         }
@@ -2936,19 +2952,16 @@ mod tests {
 
     #[test]
     fn compound_values_are_not_simple_names() {
-        let value = Expr {
-            kind: ExprKind::Arithmetic(Box::new(ArithExpr::Literal(1))),
-            span: Span::new(1, 1),
-        };
+        let value = Expr::new(
+            ExprKind::Arithmetic(Box::new(ArithExpr::generated(ArithExprKind::Literal(1)))),
+            Span::new(1, 1),
+        );
         assert_eq!(expr_to_name(&value), "");
     }
 
     #[test]
     fn only_literal_nodes_are_arithmetic_defaults() {
-        let quoted = Expr {
-            kind: ExprKind::SingleQuoted("7".to_string()),
-            span: Span::new(1, 1),
-        };
+        let quoted = Expr::new(ExprKind::SingleQuoted("7".to_string()), Span::new(1, 1));
         assert!(!default_is_arith_literal(Some(&quoted)));
     }
 
@@ -2956,13 +2969,14 @@ mod tests {
     fn parser_shadowed_substring_operands_are_left_to_the_parser() {
         for operand in [
             None,
-            Some(Box::new(Expr {
-                kind: ExprKind::SimpleExpansion("offset".to_string()),
-                span: Span::new(1, 1),
-            })),
+            Some(Box::new(Expr::new(
+                ExprKind::SimpleExpansion("offset".to_string()),
+                Span::new(1, 1),
+            ))),
         ] {
-            let stmt = Statement {
-                kind: StmtKind::Command(Command {
+            let stmt = Statement::new(
+                StmtKind::Command(Command {
+                    source_name: None,
                     best_effort: false,
                     name: Expr::literal("echo", Span::new(1, 1)),
                     args: vec![Expr::param(
@@ -2972,8 +2986,8 @@ mod tests {
                         Span::new(1, 1),
                     )],
                 }),
-                span: Span::new(1, 1),
-            };
+                Span::new(1, 1),
+            );
             let mut errors = Vec::new();
             check_substring_operand(&stmt, &mut errors);
             assert!(errors.is_empty(), "{errors:?}");
@@ -2983,18 +2997,12 @@ mod tests {
     #[test]
     fn redirect_constant_proof_requires_a_nonempty_constant_part() {
         let span = Span::new(1, 1);
-        let variable = Expr {
-            kind: ExprKind::SimpleExpansion("fallback".to_string()),
+        let variable = Expr::new(ExprKind::SimpleExpansion("fallback".to_string()), span);
+        let quoted = Expr::new(
+            ExprKind::DoubleQuoted(vec![variable.clone(), Expr::literal("file", span)]),
             span,
-        };
-        let quoted = Expr {
-            kind: ExprKind::DoubleQuoted(vec![variable.clone(), Expr::literal("file", span)]),
-            span,
-        };
-        let concatenation = Expr {
-            kind: ExprKind::Concat(vec![quoted]),
-            span,
-        };
+        );
+        let concatenation = Expr::new(ExprKind::Concat(vec![quoted]), span);
         assert!(operand_is_nonempty_const(&concatenation));
         assert!(!operand_is_nonempty_const(&variable));
     }
@@ -3014,11 +3022,11 @@ mod tests {
     #[test]
     fn unreconstructible_sexpr_operands_do_not_invent_a_command() {
         let mut errors = Vec::new();
-        let operand = ArithExpr::BinOp {
-            left: Box::new(ArithExpr::Literal(1)),
+        let operand = ArithExpr::generated(ArithExprKind::BinOp {
+            left: Box::new(ArithExpr::generated(ArithExprKind::Literal(1))),
             op: IrArithOp::Add,
-            right: Box::new(ArithExpr::Literal(2)),
-        };
+            right: Box::new(ArithExpr::generated(ArithExprKind::Literal(2))),
+        });
         check_sexpr_intrinsic_operands(
             "len",
             &[operand],
