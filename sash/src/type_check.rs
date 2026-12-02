@@ -23,6 +23,8 @@ pub struct CheckedTypes {
     pub(crate) collections: HashMap<String, bool>,
     /// Missing entries are uncalled functions; missing slot types are unknown.
     pub(crate) slot_signatures: HashMap<String, CollectionSignature>,
+    /// Actual user-function occurrences used to infer and check those signatures.
+    pub(crate) collection_calls: Vec<CollectionCall>,
     /// Scalar word classifications by source node; None preserves an unknown slot.
     /// Structural literals/tests are absent. Operand roles remain independent.
     pub(crate) scalar_types: HashMap<NodeId, Option<VarType>>,
@@ -800,24 +802,42 @@ pub(crate) struct CollectionSignature {
     pub(crate) slots: [Option<CollectionType>; MAX_COLLECTION_SLOTS],
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SlotBinding {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SlotBinding {
     Collection(CollectionType),
     Forwarded(usize),
 }
 
-struct CollectionCall {
-    caller: String,
-    callee: String,
-    args: Vec<Option<SlotBinding>>,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CollectionArgument {
+    pub(crate) name: String,
+    pub(crate) source: NodeSource,
+    pub(crate) position: usize,
+    pub(crate) binding: Option<SlotBinding>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CollectionCall {
+    /// Named input owner; source-node ownership distinguishes nested captures.
+    pub(crate) caller: String,
+    pub(crate) callee: String,
+    pub(crate) source: NodeSource,
+    pub(crate) definition: NodeSource,
+    /// In callee-slot order, retaining the original scalar/collection position.
+    pub(crate) args: Vec<CollectionArgument>,
     span: Span,
+    /// Preserve one collection-type diagnostic per arithmetic callee/statement.
+    report: bool,
 }
 
 fn infer_collection_signatures(
     program: &Program,
     errors: &mut Vec<TypeError>,
-) -> HashMap<String, CollectionSignature> {
-    let functions: HashSet<_> = program.function_defs().map(|f| f.name.clone()).collect();
+) -> (HashMap<String, CollectionSignature>, Vec<CollectionCall>) {
+    let functions: HashMap<_, _> = program
+        .function_def_sites()
+        .map(|(f, _, source)| (f.name.clone(), (f.return_type, source)))
+        .collect();
     let mut globals = HashMap::new();
     for body in program.bodies() {
         globals = scope_collections(body, "", &globals);
@@ -827,10 +847,10 @@ fn infer_collection_signatures(
         collect_collection_calls(stmts, "", &globals, &functions, &mut calls);
     }
     let signatures = propagate_collection_signatures(&calls);
-    for call in &calls {
+    for call in calls.iter().filter(|call| call.report) {
         check_collection_call(call, &signatures, errors);
     }
-    signatures
+    (signatures, calls)
 }
 
 fn propagate_collection_signatures(
@@ -936,7 +956,7 @@ fn collect_collection_calls(
     stmts: &[Statement],
     owner: &str,
     inherited: &HashMap<String, SlotBinding>,
-    functions: &HashSet<String>,
+    functions: &HashMap<String, (VarType, NodeSource)>,
     out: &mut Vec<CollectionCall>,
 ) {
     let visible = scope_collections(stmts, owner, inherited);
@@ -954,7 +974,7 @@ fn collect_nested_collection_calls(
     stmt: &Statement,
     owner: &str,
     visible: &HashMap<String, SlotBinding>,
-    functions: &HashSet<String>,
+    functions: &HashMap<String, (VarType, NodeSource)>,
     out: &mut Vec<CollectionCall>,
 ) {
     if let StmtKind::Function(f) = &stmt.kind {
@@ -969,25 +989,38 @@ fn record_collection_call(
     stmt: &Statement,
     owner: &str,
     visible: &HashMap<String, SlotBinding>,
-    functions: &HashSet<String>,
+    functions: &HashMap<String, (VarType, NodeSource)>,
     out: &mut Vec<CollectionCall>,
 ) {
     let StmtKind::Command(c) = &stmt.kind else {
         return;
     };
     let callee = expr_to_name(&c.name);
-    if !functions.contains(&callee) {
+    let Some((_, definition)) = functions.get(&callee) else {
         return;
-    }
-    let args = collection_args(&c.args)
+    };
+    let args = c
+        .args
         .iter()
-        .map(|name| collection_binding(name, visible))
+        .enumerate()
+        .filter_map(|(position, arg)| {
+            let name = collection_arg_name(arg)?;
+            Some(CollectionArgument {
+                binding: collection_binding(&name, visible),
+                name,
+                source: arg.source,
+                position,
+            })
+        })
         .collect();
     out.push(CollectionCall {
         caller: owner.to_string(),
         callee,
+        source: stmt.source,
+        definition: *definition,
         args,
         span: stmt.span,
+        report: true,
     });
 }
 
@@ -1002,21 +1035,29 @@ fn collection_binding(name: &str, visible: &HashMap<String, SlotBinding>) -> Opt
 fn record_arith_collection_calls(
     stmt: &Statement,
     owner: &str,
-    functions: &HashSet<String>,
+    functions: &HashMap<String, (VarType, NodeSource)>,
     out: &mut Vec<CollectionCall>,
 ) {
     let mut seen = HashSet::new();
-    let mut record = |name: &str, _: &[ArithExpr]| {
-        if functions.contains(name) && seen.insert(name.to_string()) {
+    crate::resolve::walk_arith_call_sites(
+        stmt,
+        &|name| {
+            functions
+                .get(name)
+                .is_some_and(|(ty, _)| *ty == VarType::Int)
+        },
+        &mut |node, name| {
             out.push(CollectionCall {
                 caller: owner.to_string(),
                 callee: name.to_string(),
+                source: node.source,
+                definition: functions[name].1,
                 args: vec![],
                 span: stmt.span,
+                report: seen.insert(name.to_string()),
             });
-        }
-    };
-    walk_stmt_arith_calls(stmt, &mut record);
+        },
+    );
 }
 
 fn walk_stmt_arith_calls(stmt: &Statement, record: &mut impl FnMut(&str, &[ArithExpr])) {
@@ -1030,13 +1071,13 @@ fn walk_stmt_arith_calls(stmt: &Statement, record: &mut impl FnMut(&str, &[Arith
     }
 }
 
-fn collection_call_types(
+pub(crate) fn collection_call_types(
     call: &CollectionCall,
     signatures: &HashMap<String, CollectionSignature>,
 ) -> Vec<Option<CollectionType>> {
     call.args
         .iter()
-        .map(|binding| match binding {
+        .map(|arg| match &arg.binding {
             Some(SlotBinding::Collection(kind)) => Some(*kind),
             Some(SlotBinding::Forwarded(j)) => {
                 signatures.get(&call.caller).and_then(|s| s.slots[*j])
@@ -1156,7 +1197,8 @@ pub fn type_check(program: &Program) -> Result<CheckedTypes, Vec<Diagnostic>> {
 
     // DD#100: the full signature comes from the call sites, so infer it
     // before checking any body (a call may appear after the definition).
-    env.types.slot_signatures = infer_collection_signatures(program, &mut errors);
+    (env.types.slot_signatures, env.types.collection_calls) =
+        infer_collection_signatures(program, &mut errors);
 
     check_body_types(program, &mut env, &mut errors);
     run_stmt_pass(program, &env, &mut errors, check_subscript_keys);
@@ -3021,11 +3063,27 @@ mod tests {
 
     #[test]
     fn unknown_collection_bindings_do_not_invent_a_slot_type() {
+        let source = NodeSource {
+            id: None,
+            origin: SourceOrigin::Generated,
+        };
         let call = CollectionCall {
             caller: "uncalled".to_string(),
             callee: "forwarded".to_string(),
-            args: vec![None, Some(SlotBinding::Forwarded(0))],
+            source,
+            definition: source,
+            args: [("unknown", None), ("A", Some(SlotBinding::Forwarded(0)))]
+                .into_iter()
+                .enumerate()
+                .map(|(position, (name, binding))| CollectionArgument {
+                    name: name.to_string(),
+                    source,
+                    position,
+                    binding,
+                })
+                .collect(),
             span: Span::new(1, 1),
+            report: true,
         };
         let signatures = propagate_collection_signatures(std::slice::from_ref(&call));
         let signature = &signatures["forwarded"];
@@ -3034,6 +3092,27 @@ mod tests {
         let mut errors = Vec::new();
         check_collection_call(&call, &signatures, &mut errors);
         assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[test]
+    fn call_occurrences_preserve_signature_diagnostic_deduplication() {
+        let (program, diagnostics) = crate::parse::parse(
+            "fn size -> int { return $(len A) }\n\
+             array items=(one)\n\
+             int count=$(size =items)\n\
+             echo $count $(( (size) + (size) ))",
+        )
+        .unwrap();
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let mut errors = Vec::new();
+        let (_, calls) = infer_collection_signatures(&program, &mut errors);
+        assert_eq!(calls.len(), 3);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0]
+            .message
+            .contains("both 1 and 0 collection arguments"));
+        let sites: HashSet<_> = calls.iter().map(|call| call.source.id.unwrap()).collect();
+        assert_eq!(sites.len(), 3);
     }
 
     #[test]

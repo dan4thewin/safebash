@@ -17,7 +17,7 @@ set -eu
 . common.sh
 setup collparam
 set +e
-plan=178
+plan=186
 echo "1..$plan" >&3
 
 # ── Part A: binding and reading ───────────────────────────────────
@@ -1248,6 +1248,49 @@ array a
 fill =a
 echo ${a[0]}' rejected
 [[ $rc = 0 && $out = $'fallback\nfallback' && -z $err && -z $rerr ]]; chk slotassign.18
+
+# Arithmetic calls cannot supply collection identities, including bare calls
+# and calls in nested arithmetic operands. DD100 applies before lowering.
+run_sash 'fn need -> int { return $(len A) }
+echo $(( (need) ))'
+[[ $rc = 1 && $err == *SB5066* && $err == *'capture the call with its collection arguments'* \
+   && $err != *'pass it with `=name`'* ]]; chk callslot.1
+
+run_sash 'fn need -> int { return $(len A) }
+echo $(( need ))'
+[[ $rc = 1 && $err == *SB5066* && $err == *'`need` uses collection slot `A`'* ]]; chk callslot.2
+
+run_sash 'fn need -> int { return $(len A) }
+int array items=(17)
+echo $(( items[(need)] ))'
+[[ $rc = 1 && $err == *SB5066* && $err == *'`need` uses collection slot `A`'* ]]; chk callslot.3
+
+run_sash 'fn need -> int { return $(len A) }
+if (( (need) > 0 )) { echo yes }'
+[[ $rc = 1 && $err == *SB5066* && $err == *'`need` uses collection slot `A`'* ]]; chk callslot.4
+
+run_sash 'fn need -> int { return $(len A) }
+fn outer -> int { _="$(len A)"; return $(( (need) )) }
+array items=(one)
+int count=$(outer =items)
+echo $count'
+[[ $rc = 1 && $err == *SB5066* && $err == *'`need` uses collection slot `A`'* ]]; chk callslot.5
+
+run_sash 'fn need -> int { return $(len A) }
+fn plus -> int { return $(( ${1:?} + 1 )) }
+echo $(( (plus (need)) ))'
+[[ $rc = 1 && $err == *SB5066* && $err == *'`need` uses collection slot `A`'* ]]; chk callslot.6
+
+# Intrinsic word operands are data, not a nullary call of a same-spelled helper.
+run_sash 'fn need -> int { return $(len A) }
+echo $(( (strlen need) ))'
+[[ $rc = 0 && $out = 4 && -z $err && -z $rerr ]]; chk callslot.7
+
+run_sash 'fn need -> int { return $(len A) }
+array items=(one two)
+int count=$(need =items)
+echo $(( count + 1 ))'
+[[ $rc = 0 && $out = 3 && -z $err && -z $rerr ]]; chk callslot.8
 
 set -e
 tally

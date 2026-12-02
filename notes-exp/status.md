@@ -1,6 +1,6 @@
 ## Focus: current-main alignment and a real generated C++ slice
 
-**2026-12-02: checked binding properties are retained.**
+**2026-12-02: user-function call bindings are retained.**
 DG accepted [DD#16](decisions/DD16-current-main-and-structured-json-ir.md)
 and publication of the revised producer draft and dependency-ordered
 [roadmap](tasks/cpp-current-main-roadmap.md), then authorized the linked-worktree
@@ -59,8 +59,20 @@ rather than silently becoming an empty set.
 cross-pass assertions, five independently compiled loss/re-inference
 controls, identical before/current native/C fixture behavior and artifacts,
 and the 13688-check preservation gate. No language rule or artifact schema
-changed. Complete operation/call/channel/provenance joins and the aggregate
-driver package remain open.
+changed.
+The checker now retains actual user-function call occurrences and definition
+links. Collection actuals preserve canonical identities, original argument
+positions, callee-slot order and concrete/forwarded/unknown bindings.
+Arithmetic discovery shares the resolver's interpreted walk: repeated calls
+remain distinct without multiplying diagnostics or inventing calls in literal
+intrinsic operands. Missing source IDs remain missing.
+The coupled DD100 missing-slot bug is repaired with SB5066 and capture-first
+advice, including bare calls, indices, conditions and nested calls.
+[Journal 040](journal/040-retained-call-bindings.md) records the retained
+facts, original-compiler and independent compiled controls, and preserved
+real-CLI behavior/artifacts. Complete operation/element/conversion facts,
+result channels, capture provenance and the aggregate driver package remain
+open; the artifact is still Janet schema 5.
 
 This checkout now builds its own current-main compiler and companion runtime;
 its index, locks, databases and outputs are independent. The baseline

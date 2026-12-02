@@ -10501,6 +10501,11 @@ pub fn check_collection_args(program: &Program) -> Vec<Diagnostic> {
     let mut diags = Vec::new();
     let cx = CallArgCx {
         funcs: &funcs,
+        int_funcs: program
+            .function_defs()
+            .filter(|f| f.return_type == VarType::Int)
+            .map(|f| f.name.clone())
+            .collect(),
         colls: &colls,
         usage: &usage,
         global_uses: &global_uses,
@@ -10513,6 +10518,7 @@ pub fn check_collection_args(program: &Program) -> Vec<Diagnostic> {
 
 struct CallArgCx<'a> {
     funcs: &'a HashSet<String>,
+    int_funcs: HashSet<String>,
     colls: &'a HashSet<String>,
     usage: &'a HashMap<String, SlotUse>,
     global_uses: &'a CollectionGlobalUses,
@@ -10684,15 +10690,24 @@ fn collect_bulk_targets(stmts: &[Statement], set: &mut HashSet<String>) {
 
 fn check_call_args_in(stmts: &[Statement], cx: &CallArgCx, diags: &mut Vec<Diagnostic>) {
     for stmt in stmts {
-        if let StmtKind::Command(c) = &stmt.kind {
-            check_one_call_args(c, stmt.span, cx, diags);
-        }
+        check_stmt_call_args(stmt, cx, diags);
         // DD#100: a call inside `$( … )` is still a call — `child_bodies()`
         // yields a substitution body, so the ordinary recursion reaches it.
         for body in stmt.child_bodies() {
             check_call_args_in(body, cx, diags);
         }
     }
+}
+
+fn check_stmt_call_args(stmt: &Statement, cx: &CallArgCx, diags: &mut Vec<Diagnostic>) {
+    if let StmtKind::Command(c) = &stmt.kind {
+        check_one_call_args(c, stmt.span, cx, diags);
+    }
+    crate::resolve::walk_arith_call_sites(
+        stmt,
+        &|name| cx.int_funcs.contains(name),
+        &mut |node, name| check_slot_arity(name, 0, node.span, true, cx, diags),
+    );
 }
 
 fn check_one_call_args(c: &Command, span: Span, cx: &CallArgCx, diags: &mut Vec<Diagnostic>) {
@@ -10706,7 +10721,7 @@ fn check_one_call_args(c: &Command, span: Span, cx: &CallArgCx, diags: &mut Vec<
     for name in &passed {
         check_slot_operand(name, span, cx, diags);
     }
-    check_slot_arity(fname, passed.len(), span, cx, diags);
+    check_slot_arity(fname, passed.len(), span, false, cx, diags);
     check_distinct_slots(fname, &passed, span, diags);
     check_slot_global_overlap(fname, &passed, span, &cx.global_uses[fname], diags);
 }
@@ -10815,6 +10830,7 @@ fn check_slot_arity(
     fname: &str,
     passed: usize,
     span: Span,
+    arithmetic: bool,
     cx: &CallArgCx,
     diags: &mut Vec<Diagnostic>,
 ) {
@@ -10823,12 +10839,18 @@ fn check_slot_arity(
     if passed >= needed {
         return;
     }
+    let advice = if arithmetic {
+        "capture the call with its collection arguments in `$(...)` first, \
+         then use the integer in arithmetic"
+    } else {
+        "pass it with `=name`"
+    };
     diags.push(Diagnostic::error_span(
         span,
         "SB5066",
         format!(
             "`{fname}` uses collection slot `{}` but this call passes {passed} \
-             collection{} — pass it with `=name`",
+             collection{} — {advice}",
             collection_slot_name(needed - 1),
             if passed == 1 { "" } else { "s" }
         ),
@@ -13703,7 +13725,7 @@ pub enum ReservedScope {
 pub fn check_duplicate_function_definitions(program: &Program) -> Vec<Diagnostic> {
     let mut first_sites: HashMap<&str, Span> = HashMap::new();
     let mut diags = Vec::new();
-    for (function, span) in program.function_def_sites() {
+    for (function, span, _) in program.function_def_sites() {
         if let Some(first) = first_sites.get(function.name.as_str()) {
             diags.push(Diagnostic::error_span(
                 span,

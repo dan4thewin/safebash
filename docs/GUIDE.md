@@ -131,6 +131,16 @@ into the existing working state. The driver keeps the original facts: no
 call-site signature, known zero collection arguments, and unknown forwarded
 slot types are distinct.
 
+The checker also retains actual user-function call occurrences, linked to
+their source nodes and definitions. Collection actuals preserve canonical
+caller identities, original argument positions and callee-slot order, including
+forwarded input slots. Arithmetic discovery shares the resolver's interpreted
+walk: repeated calls remain distinct, while intrinsic literal operands and
+grouped local reads do not become phantom calls. Missing source IDs stay
+missing. Arithmetic calls cannot supply collections, so a callee requiring
+them receives SB5066 with capture-first guidance. These records are not yet
+the complete operation/result-channel or serialized interface.
+
 Scalar word classifications also link to source IDs. The checker records its
 shared classifier's answers in the final scoped environments; unconstrained
 slot reads/defaults stay explicitly unknown. Structural collection/test

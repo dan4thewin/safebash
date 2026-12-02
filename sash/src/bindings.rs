@@ -830,6 +830,143 @@ ERR { if [[ $g == shared ]] { exit 3 } }
         (bound, names, types)
     }
 
+    const CALL_FACTS_SOURCE: &str = r#"fn leaf {
+    echo "$1 $(len A) $(len B) $(len C) $(len D) $(len E)"
+}
+fn relay { leaf "$1" =E =D =C =B =A }
+fn number -> int { return 7 }
+fn host {
+    array words=(one two)
+    int array numbers=(3)
+    map labels=([key]=value)
+    int map codes=([key]=4)
+    array extras=(last)
+    relay direct =words =numbers =labels =codes =extras
+    str captured=$(leaf nested =extras =codes =labels =numbers =words)
+    int local=2
+    echo "$captured $(( number + (number) )) $(( (local) )) $(( (strlen number) ))"
+}
+array shared=(global)
+host =shared
+echo "$(len shared)"
+EXIT { echo $(( (number) )) }
+ERR { echo $(( number )) }
+"#;
+
+    fn assert_call_references(call: &crate::type_check::CollectionCall, names: &SourceNames) {
+        let context = names.node_scopes[&call.source.id.unwrap()];
+        for (slot, arg) in call.args.iter().enumerate() {
+            let reference = &names.references[&arg.source.id.unwrap()];
+            assert_eq!(reference.role, BindingRole::CollectionArgument { slot });
+            match arg.binding.unwrap() {
+                crate::type_check::SlotBinding::Collection(_) => {
+                    assert_eq!(reference.binding, BindingRef::Ordinary(arg.name.clone()));
+                }
+                crate::type_check::SlotBinding::Forwarded(index) => assert_eq!(
+                    reference.binding,
+                    BindingRef::Slot {
+                        owner: names.scopes[context.0].inputs.unwrap(),
+                        index,
+                    }
+                ),
+            }
+        }
+    }
+
+    #[test]
+    fn retained_collection_calls_join_sources_owners_and_types() {
+        use crate::type_check::{collection_call_types, CollectionType, SlotBinding};
+
+        let (bound, names, types) = checked_source(CALL_FACTS_SOURCE);
+        let functions = crate::function_facts::FunctionFacts::new(&bound);
+        let definitions: HashMap<_, _> = bound
+            .function_def_sites()
+            .map(|(f, _, source)| (f.name.as_str(), source))
+            .collect();
+        let calls = &types.collection_calls;
+        assert_eq!(calls.len(), 8);
+        let sources: HashSet<_> = calls.iter().map(|call| call.source.id.unwrap()).collect();
+        assert_eq!(sources.len(), calls.len());
+        for call in calls {
+            assert_eq!(call.definition, definitions[call.callee.as_str()]);
+            assert!(functions.classes.contains_key(&call.callee));
+            assert_call_references(call, &names);
+        }
+
+        let forwarded = calls.iter().find(|call| call.caller == "relay").unwrap();
+        assert_eq!(forwarded.callee, "leaf");
+        for (slot, arg) in forwarded.args.iter().enumerate() {
+            assert_eq!(arg.position, slot + 1);
+            assert_eq!(arg.binding, Some(SlotBinding::Forwarded(4 - slot)));
+        }
+        let expected = [
+            (false, VarType::String),
+            (true, VarType::Int),
+            (true, VarType::String),
+            (false, VarType::Int),
+            (false, VarType::String),
+        ]
+        .map(|(is_map, element)| Some(CollectionType { is_map, element }));
+        assert_eq!(
+            collection_call_types(forwarded, &types.slot_signatures),
+            expected
+        );
+        assert_eq!(types.slot_signatures["leaf"].slots, expected);
+
+        let captured = calls
+            .iter()
+            .find(|call| call.caller == "host" && call.callee == "leaf")
+            .unwrap();
+        let capture_owner = names.node_scopes[&captured.source.id.unwrap()];
+        assert!(matches!(
+            names.scopes[capture_owner.0].kind,
+            ScopeKind::Capture { .. }
+        ));
+        assert_eq!(
+            collection_call_types(captured, &types.slot_signatures),
+            expected
+        );
+        assert_eq!(
+            functions.classes["number"],
+            crate::function_facts::FnClass::Int
+        );
+        assert_eq!(
+            calls.iter().filter(|call| call.callee == "number").count(),
+            4
+        );
+        assert!(calls.iter().all(|call| call.callee != "local"));
+        assert_eq!(types.slot_signatures["number"].arity, 0);
+
+        let retained = types.clone();
+        private_entry_ssa(&bound, &types);
+        assert!(types == retained);
+    }
+
+    #[test]
+    fn retained_calls_preserve_missing_source_ids() {
+        let (bound, _, types) = checked_source(CALL_FACTS_SOURCE);
+        let mut unidentified = bound.clone();
+        unidentified.walk_source_nodes_mut(&mut |_, source| source.id = None);
+        let unidentified = crate::type_check::type_check(&unidentified).unwrap();
+        assert_eq!(unidentified.slot_signatures, types.slot_signatures);
+        assert_eq!(
+            unidentified.collection_calls.len(),
+            types.collection_calls.len()
+        );
+        for (original, call) in types
+            .collection_calls
+            .iter()
+            .zip(&unidentified.collection_calls)
+        {
+            assert_eq!(call.caller, original.caller);
+            assert_eq!(call.callee, original.callee);
+            assert_eq!(call.source.id, None);
+            assert_eq!(call.source.origin, original.source.origin);
+            assert_eq!(call.definition.id, None);
+            assert!(call.args.iter().all(|arg| arg.source.id.is_none()));
+        }
+    }
+
     const PRIVATE_ENTRY_SOURCE: &str = r#"str shared=global
 array external_items=(root)
 fn visit {

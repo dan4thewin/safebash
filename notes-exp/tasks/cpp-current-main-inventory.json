@@ -42,7 +42,7 @@
     },
     "binding": {
       "available": "SourceNames retains canonical/source spellings, deterministic owners linked to AST nodes, lexical occurrence contexts, and explicit ordinary/argument-collection/slot references with operand roles. Named functions own args/A-E input contexts; captures and predicates inherit those inputs independently of private lexical ownership. global_names includes implicit main-loop and reader targets. PATH resolution retains original command spelling and head identity. Lowering preserves body roots and links actual meaningful-zero private assignments to their entry origins. BindingFacts retains actual const declaration targets and scratch constructions for lowering, plus canonical contextual ERR imports for terminal checking; absent imports are not an empty set.",
-      "missing": "Public initialization/lifetime and mutability packaging, complete occurrence types, function/call joins, and serialized links. Contextual ERR readonly access must not be presented as universal global immutability.",
+      "missing": "Public initialization/lifetime and mutability packaging, complete occurrence types and resolved-operation joins, and serialized links. Contextual ERR readonly access must not be presented as universal global immutability.",
       "evidence": ["sash/src/bindings.rs#resolve", "sash/src/bindings.rs#global_names", "sash/src/bindings.rs#local", "sash/src/bindings.rs#child_owner", "sash/src/bindings.rs#predicate_scope", "sash/src/bindings.rs#add_scope", "sash/src/bindings.rs#own_node", "sash/src/bindings.rs#binding_reference", "sash/src/bindings.rs#reference", "sash/src/bindings.rs#BindingFacts", "sash/src/validate.rs#check_binding_facts", "sash/src/validate.rs#err_imports", "sash/src/terminal.rs#check_err", "sash/src/transform/entry.rs#ir_to_ssa_typed", "sash/src/transform/functions.rs#initialize_body_locals", "sash/src/ssa.rs#SourceBodyEntry"],
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
@@ -53,19 +53,19 @@
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
     "signature": {
-      "available": "CheckedTypes retains the checker's actual collection count/kind/element signatures, including forwarding and unknown facts; shared FunctionFacts retains fixed/variadic scalar requirements and definition defects for lowering.",
-      "missing": "Export call-slot mappings and connect retained signatures to source identities and the serialized contract.",
-      "evidence": ["sash/src/type_check.rs#CollectionSignature", "sash/src/type_check.rs#infer_collection_signatures", "sash/src/function_facts.rs#FunctionFacts", "sash/src/function_facts.rs#analyze_arity"],
+      "available": "CheckedTypes retains the checker's actual collection count/kind/element signatures and user-function call occurrences. Calls link to source occurrences and definitions; collection actuals retain canonical identities, original argument positions, callee-slot order, and concrete/forwarded/unknown bindings. Named input owners remain distinct from capture lexical scopes. Shared FunctionFacts retains fixed/variadic scalar requirements and definition defects for lowering.",
+      "missing": "Serialize the retained call/signature links and join remaining operation/result-channel facts without re-inferring collection types.",
+      "evidence": ["sash/src/type_check.rs#CollectionSignature", "sash/src/type_check.rs#CollectionCall", "sash/src/type_check.rs#CollectionArgument", "sash/src/type_check.rs#collection_call_types", "sash/src/type_check.rs#infer_collection_signatures", "sash/src/function_facts.rs#FunctionFacts", "sash/src/function_facts.rs#analyze_arity"],
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
     "target": {
-      "available": "Resolution distinguishes user functions, builtins, intrinsics and resolved external paths before binding and checking.",
-      "missing": "Export classified call targets with names/identities and explicit external command data; no consumer PATH re-resolution.",
-      "evidence": ["sash/src/resolve.rs#resolve_commands", "sash/src/resolve.rs#builtin_denotation", "sash/src/ssa.rs#BuiltinCmd::from_name"],
+      "available": "Resolution distinguishes user functions, builtins, intrinsics and resolved external paths before binding and checking. Retained user-function calls link actual source nodes and definitions, including repeated bare/explicit arithmetic calls. Canonical arithmetic discovery prunes intrinsic literal operands and does not mistake grouped locals for functions.",
+      "missing": "Retain complete source-linked builtin/intrinsic/external operation classification and serialize all classified targets; no consumer PATH re-resolution.",
+      "evidence": ["sash/src/resolve.rs#resolve_commands", "sash/src/resolve.rs#builtin_denotation", "sash/src/resolve.rs#walk_arith_call_sites", "sash/src/ir.rs#function_def_sites", "sash/src/ssa.rs#BuiltinCmd::from_name"],
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
     "operand": {
-      "available": "command_exprs/value_args, unset_targets, collection_args, classify_attest and slice_operands distinguish values from binding-valued operands. Existing resolver producers retain value/target/container/collection-argument/attest-subject/predicate-binder roles. Collection ordinals count identity arguments, not ordinary data; qualified literal fragments keep their source IDs. Arithmetic scalar literals share the validator's operand-denotation authority and are not binding references.",
+      "available": "command_exprs/value_args, unset_targets, collection_args, classify_attest and slice_operands distinguish values from binding-valued operands. Existing resolver producers retain value/target/container/collection-argument/attest-subject/predicate-binder roles. Collection ordinals count identity arguments, not ordinary data; retained call actuals also preserve original argument positions and concrete/forwarded binding types. Qualified literal fragments keep their source IDs. Arithmetic scalar literals share the validator's operand-denotation authority and are not binding references.",
       "missing": "Serialize retained roles and their identity links, not just argument arrays; join evaluated indices and literal defaults to actual type/channel facts. Operand roles alone are not complete read/write effects.",
       "evidence": ["sash/src/ir.rs#command_exprs", "sash/src/ir.rs#value_args", "sash/src/ir.rs#unset_targets", "sash/src/ir.rs#collection_args", "sash/src/ir.rs#classify_attest", "sash/src/ir.rs#slice_operands", "sash/src/bindings.rs#name_operand_roles", "sash/src/bindings.rs#rename_collection_args", "sash/src/bindings.rs#arith_call_args", "sash/src/validate.rs#sexpr_arg_is_literal_operand"],
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"

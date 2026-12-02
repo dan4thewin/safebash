@@ -200,9 +200,23 @@ pub(crate) fn walk_arith_value_calls(
     is_value_fn: &dyn Fn(&str) -> bool,
     visit: &mut dyn FnMut(&str),
 ) {
-    walk_own_exprs(stmt, &mut |e| arith_value_calls_at(e, is_value_fn, visit));
+    walk_arith_call_sites(stmt, is_value_fn, &mut |_, name| visit(name));
+}
+
+/// The source occurrences behind [`walk_arith_value_calls`], without name
+/// deduplication. Intrinsic literal/name operands are not calls.
+pub(crate) fn walk_arith_call_sites(
+    stmt: &Statement,
+    is_value_fn: &dyn Fn(&str) -> bool,
+    visit: &mut dyn FnMut(&ArithExpr, &str),
+) {
+    walk_own_exprs(stmt, &mut |e| {
+        if let ExprKind::Arithmetic(a) = &e.kind {
+            arith_call_sites(a, is_value_fn, visit);
+        }
+    });
     if let StmtKind::ArithTest(a) = &stmt.kind {
-        arith_value_calls(a, is_value_fn, visit);
+        arith_call_sites(a, is_value_fn, visit);
     }
 }
 
@@ -243,6 +257,14 @@ fn arith_value_calls(
     is_value_fn: &dyn Fn(&str) -> bool,
     visit: &mut dyn FnMut(&str),
 ) {
+    arith_call_sites(a, is_value_fn, &mut |_, name| visit(name));
+}
+
+fn arith_call_sites(
+    a: &ArithExpr,
+    is_value_fn: &dyn Fn(&str) -> bool,
+    visit: &mut dyn FnMut(&ArithExpr, &str),
+) {
     walk_arith_nodes_pruned(a, &mut |n| match n {
         ArithExpr {
             kind: ArithExprKind::FuncCall { name, .. },
@@ -256,7 +278,7 @@ fn arith_value_calls(
             kind: ArithExprKind::Var(name),
             ..
         } if is_value_fn(name) => {
-            visit(name);
+            visit(n, name);
             true
         }
         _ => true,

@@ -135,7 +135,7 @@ binding maps do not yet supply every desired occurrence/signature fact.
   including forwarded slots.
   Preserve explicit unknown facts for truly uncalled/unconstrained slots;
   never select string or array merely to make emission possible.
-- [ ] Map every call's collection arguments to caller identities and callee
+- [x] Map every call's collection arguments to caller identities and callee
   slots. Keep DD100's distinct identities and transitive global nonaliasing;
   duplicate collection arguments are rejection controls, not export examples.
 - [ ] Export resolved user-function, intrinsic, builtin, and external targets,
@@ -223,6 +223,24 @@ compiled mutations. Exact legal fixtures preserve native/C behavior and
 Janet/C bytes, and the 13688-check gate preserves every identity and status.
 Public lifetime/initialization packaging, complete type/operation and
 call/channel/provenance joins, and the aggregate driver result remain open.
+
+**User-function call bindings retained, 2026-12-02:**
+[journal 040](../journal/040-retained-call-bindings.md) records the actual
+checker-owned call occurrences, definition links and collection actuals.
+Canonical identities, original argument positions, callee-slot order and
+concrete/forwarded/unknown bindings survive with the signatures. The named
+input owner stays distinct from a nested capture's lexical scope.
+Arithmetic discovery shares the resolver's interpretation, retaining repeated
+calls without duplicating signature diagnostics or inventing calls in literal
+intrinsic operands. Missing source IDs remain missing.
+The coupled [native slot-arity bug](../../notes/tasks/bug-sexpr-call-slot-arity-unchecked.md)
+is repaired: arithmetic calls require the same minimum collection count,
+with SB5066 and legal capture-first advice. Source regressions cover explicit,
+bare, indexed, conditional, nested and enclosing-slot cases; valid captures
+and intrinsic literals remain controls. Five compiled API mutations and an
+independent guard reversion pin the new facts and repair. Builtin/external/
+intrinsic target facts, complete operation/element/conversion interpretations,
+result channels, capture provenance and aggregate packaging remain open.
 
 Package the source-shaped tree, bound correspondence, and retained facts
 through one driver result. Move body analyses out of lowering only where
