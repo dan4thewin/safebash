@@ -138,8 +138,15 @@ forwarded input slots. Arithmetic discovery shares the resolver's interpreted
 walk: repeated calls remain distinct, while intrinsic literal operands and
 grouped local reads do not become phantom calls. Missing source IDs stay
 missing. Arithmetic calls cannot supply collections, so a callee requiring
-them receives SB5066 with capture-first guidance. These records are not yet
-the complete operation/result-channel or serialized interface.
+them receives SB5066 with capture-first guidance.
+
+`CheckedTypes.operations` retains command and interpreted arithmetic
+invocation targets through the same resolver classification: builtin,
+intrinsic, user function or external. Records keep actual source occurrences,
+builtin spellings and resolved external paths; user calls join the retained
+definition/signature records. This is target identity, not proof of admission,
+complete result-channel classification or a target-capability guarantee.
+These records are not yet a serialized interface.
 
 Scalar word classifications also link to source IDs. The checker records its
 shared classifier's answers in the final scoped environments; unconstrained

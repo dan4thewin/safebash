@@ -965,6 +965,109 @@ ERR { echo $(( number )) }
             assert_eq!(call.definition.id, None);
             assert!(call.args.iter().all(|arg| arg.source.id.is_none()));
         }
+        assert_eq!(unidentified.operations.len(), types.operations.len());
+        for (original, operation) in types.operations.iter().zip(&unidentified.operations) {
+            assert_eq!(operation.name, original.name);
+            assert_eq!(operation.target, original.target);
+            assert_eq!(operation.source.id, None);
+            assert_eq!(operation.source.origin, original.source.origin);
+        }
+    }
+
+    fn operation_commands(bound: &Program) -> HashMap<NodeId, (NodeSource, String)> {
+        let mut commands = HashMap::new();
+        for body in bound.bodies() {
+            walk_scoped_stmts(body, "", &mut |stmt, _| {
+                if let StmtKind::Command(command) = &stmt.kind {
+                    commands.insert(
+                        stmt.source.id.unwrap(),
+                        (stmt.source, crate::type_check::expr_to_name(&command.name)),
+                    );
+                }
+            });
+        }
+        commands
+    }
+
+    fn assert_operation_target(
+        operation: &crate::type_check::ResolvedOperation,
+        names: &SourceNames,
+        commands: &HashMap<NodeId, (NodeSource, String)>,
+        printf: &str,
+    ) -> NodeId {
+        use crate::resolve::{ArithDenotation, CommandTarget};
+        use crate::ssa::BuiltinCmd;
+
+        let node = operation.source.id.unwrap();
+        assert!(names.node_scopes.contains_key(&node));
+        if let Some((source, name)) = commands.get(&node) {
+            assert_eq!(operation.source, *source);
+            assert_eq!(operation.name, *name);
+        }
+        let expected = match operation.name.as_str() {
+            "echo" => CommandTarget::Builtin(BuiltinCmd::Echo),
+            "return" => CommandTarget::Builtin(BuiltinCmd::Return),
+            "len" => CommandTarget::Builtin(BuiltinCmd::Len),
+            "strlen" => CommandTarget::Builtin(BuiltinCmd::Strlen),
+            "toupper" => CommandTarget::Builtin(BuiltinCmd::Toupper),
+            "getpid" => CommandTarget::Intrinsic(ArithDenotation::Int),
+            "leaf" | "relay" | "number" | "host" => CommandTarget::Function,
+            name if name == printf => CommandTarget::External,
+            name => panic!("unexpected operation {name}"),
+        };
+        assert_eq!(operation.target, expected);
+        node
+    }
+
+    #[test]
+    fn operation_facts_join_calls_words_and_lexical_contexts() {
+        use crate::resolve::CommandTarget;
+
+        let text = format!(
+            "{CALL_FACTS_SOURCE}\n\
+             int process=$(getpid)\n\
+             if (( process > 0 && (getpid) > 0 )) {{ printf '%s\\n' \"$(toupper value)\" }}\n"
+        );
+        let (mut source, diagnostics) = crate::parse::parse(&text).unwrap();
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let diagnostics = crate::resolve::resolve_commands(&mut source);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let (bound, names) = resolve(&source, &text);
+        let types = crate::type_check::type_check(&bound).unwrap();
+        let printf = crate::resolve::resolve_command_path("printf").unwrap();
+        let commands = operation_commands(&bound);
+        let mut nodes = HashSet::new();
+        for operation in &types.operations {
+            let node = assert_operation_target(operation, &names, &commands, &printf);
+            assert!(nodes.insert(node), "duplicate operation {operation:?}");
+        }
+        assert!(commands.keys().all(|node| nodes.contains(node)));
+        assert_eq!(nodes.len(), commands.len() + 6);
+        let calls: Vec<_> = types
+            .operations
+            .iter()
+            .filter(|operation| operation.target == CommandTarget::Function)
+            .collect();
+        assert_eq!(calls.len(), types.collection_calls.len());
+        for call in &types.collection_calls {
+            let operation = calls
+                .iter()
+                .find(|operation| operation.source == call.source)
+                .unwrap();
+            assert_eq!(operation.name, call.callee);
+        }
+        assert_eq!(calls.iter().filter(|call| call.name == "number").count(), 4);
+        assert_eq!(
+            types
+                .operations
+                .iter()
+                .filter(|operation| operation.name == "getpid")
+                .count(),
+            2
+        );
+        let retained = types.clone();
+        private_entry_ssa(&bound, &types);
+        assert!(types == retained);
     }
 
     const PRIVATE_ENTRY_SOURCE: &str = r#"str shared=global

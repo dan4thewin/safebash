@@ -59,9 +59,9 @@
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
     "target": {
-      "available": "Resolution distinguishes user functions, builtins, intrinsics and resolved external paths before binding and checking. Retained user-function calls link actual source nodes and definitions, including repeated bare/explicit arithmetic calls. Canonical arithmetic discovery prunes intrinsic literal operands and does not mistake grouped locals for functions.",
-      "missing": "Retain complete source-linked builtin/intrinsic/external operation classification and serialize all classified targets; no consumer PATH re-resolution.",
-      "evidence": ["sash/src/resolve.rs#resolve_commands", "sash/src/resolve.rs#builtin_denotation", "sash/src/resolve.rs#walk_arith_call_sites", "sash/src/ir.rs#function_def_sites", "sash/src/ssa.rs#BuiltinCmd::from_name"],
+      "available": "CheckedTypes.operations retains actual command and interpreted arithmetic invocation sources, names and builtin/intrinsic/function/external targets using the shared resolver classification. External names retain resolved paths; actual builtin spellings survive aliases. User-function operations join retained call/definition/signature records. Canonical arithmetic discovery preserves repeated bare/explicit calls, prunes intrinsic word operands and leaves grouped locals as reads. Missing source IDs remain missing.",
+      "missing": "Serialize the retained invocation targets and join remaining operation/conversion/result facts; no consumer PATH re-resolution. Recognition alone is not validation, complete result classification or a target-capability guarantee.",
+      "evidence": ["sash/src/resolve.rs#resolve_commands", "sash/src/resolve.rs#command_target", "sash/src/resolve.rs#CommandTarget", "sash/src/resolve.rs#builtin_denotation", "sash/src/resolve.rs#walk_arith_operation_sites", "sash/src/resolve.rs#walk_arith_call_sites", "sash/src/type_check.rs#ResolvedOperation", "sash/src/type_check.rs#record_statement_operations", "sash/src/ir.rs#function_def_sites", "sash/src/ssa.rs#BuiltinCmd::from_name"],
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
     "operand": {

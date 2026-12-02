@@ -1,6 +1,6 @@
 ## Focus: current-main alignment and a real generated C++ slice
 
-**2026-12-02: user-function call bindings are retained.**
+**2026-12-02: resolved invocation targets are retained.**
 DG accepted [DD#16](decisions/DD16-current-main-and-structured-json-ir.md)
 and publication of the revised producer draft and dependency-ordered
 [roadmap](tasks/cpp-current-main-roadmap.md), then authorized the linked-worktree
@@ -73,6 +73,15 @@ facts, original-compiler and independent compiled controls, and preserved
 real-CLI behavior/artifacts. Complete operation/element/conversion facts,
 result channels, capture provenance and the aggregate driver package remain
 open; the artifact is still Janet schema 5.
+`CheckedTypes.operations` now retains source-linked command and arithmetic
+invocation targets using shared resolution, including actual builtin
+spellings and resolved external paths. Existing user-call discovery projects
+the same interpreted walk; intrinsic word operands stay words.
+[Journal 041](journal/041-retained-operation-targets.md) records one new
+cross-pass assertion, extended absent-ID preservation, five independently
+failing compiled mutations and unchanged real-CLI behavior/artifacts.
+The 13704-check gate preserves all identities/statuses. Target recognition
+is not admission, complete result classification or target support.
 
 This checkout now builds its own current-main compiler and companion runtime;
 its index, locks, databases and outputs are independent. The baseline
@@ -203,9 +212,12 @@ inside EXIT terminating directly rather than invoking ERR. The other
 pair migrations retain their named owners. This is not a fresh full pair
 pass or generated-code acceptance. Main adoption remains separate.
 
-The remaining shared checked facts are next: occurrence types, actual
-private-entry/lifetime facts, mutability, function/call-slot mappings,
-complete operation/channel exports and validation/capture provenance.
+The remaining shared checked facts are next: full element/arithmetic/
+conversion interpretation, result channels and consumption, capture
+transport/provenance, source descriptors and validation qualification.
+Public lifetime/initialization packaging, the joined driver result and
+serialization remain; the retained ownership, binding properties, call-slot
+mappings and invocation targets must be reused rather than inferred again.
 Remaining runtime alignment, the JSON producer and the independent consumer
 remain open; these prerequisites do not constitute generated-code acceptance.
 

@@ -28,6 +28,14 @@ pub struct CheckedTypes {
     /// Scalar word classifications by source node; None preserves an unknown slot.
     /// Structural literals/tests are absent. Operand roles remain independent.
     pub(crate) scalar_types: HashMap<NodeId, Option<VarType>>,
+    pub(crate) operations: Vec<ResolvedOperation>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ResolvedOperation {
+    pub(crate) source: NodeSource,
+    pub(crate) name: String,
+    pub(crate) target: crate::resolve::CommandTarget,
 }
 
 /// Environment tracking variable and function types.
@@ -1238,6 +1246,9 @@ pub fn type_check(program: &Program) -> Result<CheckedTypes, Vec<Diagnostic>> {
 
     if diagnostics.is_empty() {
         env.types.scalar_types = checked_scalar_types(program, &env);
+        let mut operations = Vec::new();
+        run_stmt_pass(program, &env, &mut operations, record_statement_operations);
+        env.types.operations = operations;
         env.types.collections = env
             .collections
             .into_iter()
@@ -1313,6 +1324,33 @@ fn checked_scalar_types(program: &Program, env: &TypeEnv) -> HashMap<NodeId, Opt
         }
     }
     types
+}
+
+fn record_statement_operations(
+    stmt: &Statement,
+    env: &TypeEnv,
+    operations: &mut Vec<ResolvedOperation>,
+) {
+    if let StmtKind::Command(command) = &stmt.kind {
+        if let ExprKind::Literal(name) = &command.name.kind {
+            operations.push(ResolvedOperation {
+                source: stmt.source,
+                name: name.clone(),
+                target: crate::resolve::command_target(name, &|name| env.funcs.contains_key(name)),
+            });
+        }
+    }
+    crate::resolve::walk_arith_operation_sites(
+        stmt,
+        &|name| env.funcs.get(name) == Some(&VarType::Int),
+        &mut |node, name, target| {
+            operations.push(ResolvedOperation {
+                source: node.source,
+                name: name.to_string(),
+                target,
+            });
+        },
+    );
 }
 
 fn record_statement_scalar_types(

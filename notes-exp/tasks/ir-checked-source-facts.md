@@ -138,6 +138,9 @@ binding maps do not yet supply every desired occurrence/signature fact.
 - [x] Map every call's collection arguments to caller identities and callee
   slots. Keep DD100's distinct identities and transitive global nonaliasing;
   duplicate collection arguments are rejection controls, not export examples.
+- [x] Retain source-linked command and interpreted arithmetic invocation
+  targets, sharing the resolver's builtin/intrinsic/function/external
+  classification and preserving resolved paths.
 - [ ] Export resolved user-function, intrinsic, builtin, and external targets,
   including bare-name arithmetic calls. Retain resolved external paths.
 - [ ] Export binding-valued operand roles from the shared operation knowledge:
@@ -241,6 +244,21 @@ and intrinsic literals remain controls. Five compiled API mutations and an
 independent guard reversion pin the new facts and repair. Builtin/external/
 intrinsic target facts, complete operation/element/conversion interpretations,
 result channels, capture provenance and aggregate packaging remain open.
+
+**Resolved invocation targets retained, 2026-12-02:**
+[journal 041](../journal/041-retained-operation-targets.md) records
+`CheckedTypes.operations`, joining actual command/arithmetic occurrences
+to the shared resolver's target classification. Resolved external paths and
+actual builtin spellings survive; arithmetic discovery retains its existing
+bare-call interpretation and intrinsic-word pruning. Calls still join their
+definition/signature records, and missing IDs remain missing.
+One new cross-pass test and the extended absent-ID assertion reject five
+independently compiled mutations. The source fixture preserves native/C
+behavior and byte-identical Janet/C artifacts against the frozen compiler.
+The 13704-check gate preserves every identity and status.
+This closes invocation-target retention, not complete arithmetic/conversion
+interpretation, result/consumption channels, capture transport, admission
+provenance, or serialization. Recognition is not a capability claim.
 
 Package the source-shaped tree, bound correspondence, and retained facts
 through one driver result. Move body analyses out of lowering only where

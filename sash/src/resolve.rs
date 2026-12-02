@@ -46,6 +46,29 @@ pub(crate) enum ArithDenotation {
     Statement,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CommandTarget {
+    Builtin(BuiltinCmd),
+    Intrinsic(ArithDenotation),
+    Function,
+    External,
+}
+
+pub(crate) fn command_target(name: &str, is_function: &dyn Fn(&str) -> bool) -> CommandTarget {
+    let builtin = BuiltinCmd::from_name(name);
+    if builtin != BuiltinCmd::Other {
+        return CommandTarget::Builtin(builtin);
+    }
+    if let Some(denotation) = arith_denotation(name) {
+        return CommandTarget::Intrinsic(denotation);
+    }
+    if is_function(name) {
+        CommandTarget::Function
+    } else {
+        CommandTarget::External
+    }
+}
+
 /// Names that are NOT PATH-resolved externals even though `from_name`
 /// returns `Other` for them: compiler intrinsics that surface as command
 /// or command-substitution heads, each with what it denotes in arithmetic.
@@ -210,13 +233,27 @@ pub(crate) fn walk_arith_call_sites(
     is_value_fn: &dyn Fn(&str) -> bool,
     visit: &mut dyn FnMut(&ArithExpr, &str),
 ) {
+    walk_arith_operation_sites(stmt, is_value_fn, &mut |node, name, target| {
+        if target == CommandTarget::Function {
+            visit(node, name);
+        }
+    });
+}
+
+/// Interpreted arithmetic invocations, including compiler-owned operations.
+/// Grouped variables and intrinsic literal/name operands are not calls.
+pub(crate) fn walk_arith_operation_sites(
+    stmt: &Statement,
+    is_value_fn: &dyn Fn(&str) -> bool,
+    visit: &mut dyn FnMut(&ArithExpr, &str, CommandTarget),
+) {
     walk_own_exprs(stmt, &mut |e| {
         if let ExprKind::Arithmetic(a) = &e.kind {
-            arith_call_sites(a, is_value_fn, visit);
+            arith_operation_sites(a, is_value_fn, visit);
         }
     });
     if let StmtKind::ArithTest(a) = &stmt.kind {
-        arith_call_sites(a, is_value_fn, visit);
+        arith_operation_sites(a, is_value_fn, visit);
     }
 }
 
@@ -265,24 +302,38 @@ fn arith_call_sites(
     is_value_fn: &dyn Fn(&str) -> bool,
     visit: &mut dyn FnMut(&ArithExpr, &str),
 ) {
-    walk_arith_nodes_pruned(a, &mut |n| match n {
-        ArithExpr {
-            kind: ArithExprKind::FuncCall { name, .. },
-            ..
-        } if crate::transform::expr_handlers::is_arith_int_intrinsic(name) => false,
-        ArithExpr {
-            kind: ArithExprKind::FuncCall { name, .. },
-            ..
+    arith_operation_sites(a, is_value_fn, &mut |node, name, target| {
+        if target == CommandTarget::Function {
+            visit(node, name);
         }
-        | ArithExpr {
-            kind: ArithExprKind::Var(name),
-            ..
-        } if is_value_fn(name) => {
-            visit(n, name);
-            true
-        }
-        _ => true,
     });
+}
+
+fn arith_operation_sites(
+    a: &ArithExpr,
+    is_value_fn: &dyn Fn(&str) -> bool,
+    visit: &mut dyn FnMut(&ArithExpr, &str, CommandTarget),
+) {
+    walk_arith_nodes_pruned(a, &mut |node| {
+        if let Some((name, target)) = arith_operation_target(node, is_value_fn) {
+            visit(node, name, target);
+        }
+        !matches!(&node.kind, ArithExprKind::FuncCall { name, .. }
+            if crate::transform::expr_handlers::is_arith_int_intrinsic(name))
+    });
+}
+
+fn arith_operation_target<'a>(
+    node: &'a ArithExpr,
+    is_value_fn: &dyn Fn(&str) -> bool,
+) -> Option<(&'a str, CommandTarget)> {
+    let name = match &node.kind {
+        ArithExprKind::FuncCall { name, .. } => name,
+        ArithExprKind::Var(name) if is_value_fn(name) => name,
+        _ => return None,
+    };
+    let target = command_target(name, is_value_fn);
+    (target != CommandTarget::External).then_some((name, target))
 }
 
 /// One `$( … )`: a value command's calls — those in its arguments, which are
@@ -548,7 +599,7 @@ fn is_resolvable_external(name: &str, funcs: &HashSet<String>) -> bool {
     if name.contains('/') {
         return false;
     }
-    !is_intrinsic(name) && !funcs.contains(name)
+    command_target(name, &|name| funcs.contains(name)) == CommandTarget::External
 }
 
 /// A command head that is (or resolves to) an EXTERNAL program — i.e. NOT a
