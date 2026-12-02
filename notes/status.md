@@ -6,126 +6,25 @@ modified: 2026-12-02
 ## Focus
 
 **C++ integration is isolated on `cpp-current-main-integration`.**
-This linked checkout combines native main `85299be9` with the experiment,
-and now includes a frontend repair: function taint summaries reuse canonical
-lexical globals instead of omitting main-loop binders. The source-pair and
-checked operation/fact baseline is complete. C++ exit/fail routing now
-matches the cause-based contract, and fatal forks unwind before ERR instead
-of returning handled setup failures; native main itself is unchanged.
-Complete-batch append, fresh scratch construction, and key-snapshot runtime
-prerequisites are also delivered; no JSON producer or generated consumer yet.
-First-class C-style loops now preserve their headers, and both backends
-correctly run the update on targeted `continue`. The intermediate artifact
-is Janet schema 5. Named-function scalar signatures and result analyses
-now have a shared retained owner. The type checker's collection signatures
-also survive lowering without inventing types for unconstrained slots.
-The resolver now retains structured lexical ownership alongside source names,
-linked to parser-assigned AST identities. Direct node metadata preserves
-honest origins through resolution, including arithmetic and tests.
-Source occurrences now retain their lexical context; captures/predicates
-inherit named-function inputs, and scratch sites retain exact target links.
-Explicit binding references and operand roles now survive resolution too.
-Collection qualification preserves source fragments; literal intrinsic
-operands and grouped local arithmetic reads keep their correct meanings.
-The checker also retains source-linked scalar word classifications, keeping
-unconstrained slots unknown and structural carriers separate from scalars.
-Named and anonymous body roots now survive lowering, and actual private
-initializations link to their body-entry origins. A coupled C backend repair
-keeps integer collections in the same physical storage used by declarations.
-The independent capture-local `len` refusal is
-[backlogged](tasks/bug-len-capture-local-binding.md).
-Actual const declaration targets, scratch constructions and contextual ERR
-imports now survive in a shared binding-fact record consumed by lowering
-and terminal checking, without re-inference or absent-as-empty defaults.
-The checker now retains user-function call occurrences and definition links,
-including collection actual identities, original positions and forwarded slots.
-Arithmetic discovery shares the resolver's interpretation and preserves
-repeated source occurrences. The existing arithmetic missing-slot bug is
-repaired with SB5066 and capture-first advice; native main is unchanged.
-Resolved command and arithmetic invocation targets now survive in
-`CheckedTypes`, preserving source identities, intrinsic-word interpretation,
-actual builtin spellings and resolved external paths. This is target
-retention, not complete result/conversion facts or a serialized interface.
-The coupled integer `:?` classification defect is also repaired: the shared
-checker preserves subject types through required scalar/cell values and
-keeps unconstrained slots unknown. Five dual-mode source regressions and
-the retained-type API control pin the correction
-([experiment journal 042](../notes-exp/journal/042-integer-require-types.md)).
-The separate return-only string-conversion exception remains unchanged.
-Assignment/declaration and collection-element interpretations now also survive:
-checked destinations, admitted integer literals and collection-construction
-types remain separate from source word types. Converged facts retain unknown
-slots and canonical array-conversion sources without invented source IDs
-([experiment journal 043](../notes-exp/journal/043-retained-assignment-interpretations.md)).
-That retention preserved native/C behavior and the Janet schema.
-Integer operand admissions, checked default literal values and actual loop
-binder types now also survive, separately from source word types and the
-legacy return-only disposition. Two coupled DD72 defects are repaired:
-decimal minimum defaults and prefixed Int word defaults now retain their
-checked integer values in both backends; String default bytes stay unchanged
-([experiment journal 044](../notes-exp/journal/044-numeric-inputs-and-default-literals.md)).
-The ordinary gate passes with exactly eight new mode IDs; the artifact
-remains Janet schema 5 and pending binder/return policies remain separate.
-Arithmetic inputs now retain pre-conversion scalar/cell types in final
-scoped environments, including unknown slots and grouped variable reads.
-Shared traversal preserves intrinsic-word and quoted-map-key boundaries
-without losing their embedded arithmetic
-([experiment journal 045](../notes-exp/journal/045-retained-arithmetic-inputs.md)).
-This retention preserves native/C behavior, Janet/C artifacts and all 13722
-spec identities/statuses; complete conversion/result joins remain open.
-The driver now retains readable/bound source, actual checked types/functions
-and final SSA facts in one package, including late ERR imports and the
-canonical source-FD inventory. Source and SSA taint enforcement distinguish
-enforced, bypassed and unreached checks without changing output admission
-([experiment journal 046](../notes-exp/journal/046-retained-driver-handoff.md)).
-Native/C behavior and existing artifacts remain unchanged. Complete
-result/capture facts and the JSON producer/consumer remain in progress.
-Actual stdout-storage sites now retain source-body and lowering-origin links
-beside their selected buffer/kernel/direct-pipe routes. Repeated calls and
-unused templates stay distinct; direct values do not gain storage captures
-([experiment journal 047](../notes-exp/journal/047-retained-capture-sites.md)).
-Native/C behavior, artifact bytes and all 13722 spec identities/statuses are
-preserved. Full result/consumption and output-provenance joins remain open.
-Shared intrinsic presence/match/creation verdicts and actual
-statement/body/redirect source links are now retained too, without conflating
-source discard with unchecked lowering or body identity with diagnostic spans
-([experiment journal 048](../notes-exp/journal/048-intrinsic-verdicts-and-source-joins.md)).
-The checked package now retains actual frontend acquisition classifications
-and completed function output-owner summaries, including analysis under
-taint bypass. Buffer eligibility, actual transport and ownership stay distinct
-([experiment journal 049](../notes-exp/journal/049-retained-frontend-input-facts.md)).
-Native/C behavior, artifacts and all 13722 spec identities/statuses remain
-unchanged; contextual output/reader and complete result joins remain open.
-Lexical loop-transfer destinations now survive preparation too. The shared
-body entry repairs counted `break`/`continue` escaping from functions or
-captures into caller loops, including the resulting cleanup/taint-flow fault
-([experiment journal 050](../notes-exp/journal/050-loop-destinations-and-body-boundaries.md)).
-The [existing P1](tasks/bug-counted-jump-crosses-capture-boundary.md) is closed
-on this branch. Seven dual-mode regressions add fourteen passing identities;
-all 13722 retained statuses are unchanged. Native main remains untouched.
-Actual direct integer/string versus stdout capture selections now survive
-too, independently of transport, taint and verdict use; optimized echo stays
-stdout and structural key iteration has no scalar capture result.
-The gate exposed a compiler-only C regex race. One mutex now protects its
-complete parser/error/jump transaction without serializing the test harness
-or changing the runtime
-([experiment journal 051](../notes-exp/journal/051-capture-results-and-regex-isolation.md)).
-The ordinary gate preserves all 13736 identities/statuses. Canonical JSON
-and generated C++ acceptance remain unfinished.
-Lowering now retains typed statement-entry result contexts from its single
-authority, preserving existing consumer and executable-body boundaries.
-Result kind, explicit discard and operational checking remain separate
-([experiment journal 052](../notes-exp/journal/052-typed-result-contexts.md)).
-Native/C behavior, artifacts and all 13736 spec identities/statuses are
-preserved; complete consumption/export joins remain open.
-Actual contextual output-ownership queries and reader-input selections now
-survive too, with source/target identities and absent-query distinctions
-([experiment journal 053](../notes-exp/journal/053-contextual-input-observations.md)).
-Native/C behavior, artifacts and all 13736 spec identities/statuses remain
-unchanged. These are analysis observations, not complete taint or runtime
-states; the JSON producer and generated C++ slice remain unfinished.
-Continue via the
-[experiment status](../notes-exp/status.md); adoption onto main remains separate.
+This linked checkout combines protected native main `85299be9` with the
+experiment. First-class C-for, source identities/origins, lexical ownership,
+actual checked types/signatures and qualified lowering observations now feed
+one canonical JSON version 6 document. The shared SSA taint backstop precedes
+export; existing bypasses are reported explicitly. Stdout and native embedding
+use the same prepared bytes; extraction remains verbatim.
+
+The [wire reference](../docs/IR.md) describes the source-shaped tree, linked
+facts and explicitly unavailable portable signal/target-regex capabilities.
+[Experiment journal 054](../notes-exp/journal/054-structured-json-ir.md)
+records the implemented and gated producer milestone.
+The independent Rust consumer and generated C++ slice are not yet delivered.
+Cause-based terminal routing, fatal forks, complete-batch append, fresh
+scratch and sorted key snapshots are existing C++ prerequisites; remaining
+runtime alignment stays active. Continue via the
+[experiment status](../notes-exp/status.md) and its delivery owners rather
+than accumulating a second experiment journal here. Native main, the original
+experiment checkout and reference worktrees remain unchanged; adoption onto
+main is a separate decision.
 
 **The completed session work is now on `main`.** DG requested adoption on
 2026-12-01. The unattended batch, complete Linux ARM matrix and cstring
@@ -769,7 +668,7 @@ is the pre-commit HEAD under which the working-tree sweep ran.
 <!-- BEGIN: mk-status (regenerated by contrib/status-update.sh) -->
 ## Current branch: cpp-current-main-integration
 
-## Spec status: 13723 passing / 0 failing of 13736 (spec.db @ 780da578)
+## Spec status: 13732 passing / 0 failing of 13754 (spec.db @ fb0667aa)
 
 _Regenerated 2026-12-02 by `mk status`. Edits inside this block will be
 overwritten; edit outside the BEGIN/END markers._

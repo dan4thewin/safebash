@@ -36,6 +36,10 @@ constitute an IR consumer.
    representation. It remains inert data. The same prepared text is emitted
    by `--emit-ir` and embedded in native artifacts; extraction stays verbatim.
    Do not maintain a parallel legacy exporter or a lossy human-only format.
+   Run the shared SSA taint backstop before export. Preserve the existing
+   taint bypass switches and state which checks were enforced or bypassed;
+   never describe a bypassed or unreached check as passed. Native/C admission
+   and `--manifest` admission otherwise remain unchanged.
 7. Preserve recognizable functions, calls, branches, and loop headers,
    including first-class C-style loops. Keep source names and honest
    locations visible beside capture-local identities. Separate structural
@@ -73,16 +77,34 @@ The native implementation carried in this experiment stops at
 provenance points. Refresh the implementation base and record it per
 milestone without rewriting the preserved experiment history.
 
-Native DD104/DD109 still describe the currently shipped representation.
-Their coherent migration, CLI/docs, fixtures, and artifact assertions belong
-to the producer implementation task; this experiment decision does not
-claim that main already emits JSON.
+The protected native-main baseline still emits Janet. The integration branch
+now implements JSON version 6 and coherently updates DD104/DD109, CLI/docs,
+fixtures and artifact assertions. See the [wire reference](../../docs/IR.md)
+and [producer delivery](../journal/054-structured-json-ir.md). This does not
+claim that protected main already emits JSON or that a generated C++ program
+has been accepted.
 
 The retained regex differences require target-consistent validation.
 A Plan 9 validity result cannot certify ECMAScript execution. Literal
 admission, `r?`, immutable-value proof, and consumers must agree on the
 target dialect. DD#12's consumer translation includes computed replacement
 templates and literal dollars/backslashes, not only C++ string escaping.
+
+## Export validation boundary
+
+On 2026-12-02 DG selected **"use the backstop"** after comparing checked
+export with a pre-backstop inspection snapshot. `--emit-ir` must therefore
+reject a program that fails the shared SSA taint verifier, just as native
+and C emission do. The old early-return behavior is not retained as a second
+inspection dialect. Existing `--no-taint-cst` and `--no-taint` keep their
+actual scopes, with explicit provenance in the document.
+
+The driver prepares the capture after the required checks and gives those
+same bytes to stdout or native embedding. Code generation does not rerun
+serialization or reconstruct semantic facts. `--manifest` retains its
+dependency-inspection boundary; C stdout emission retains its own existing
+checks and has no ELF embedding obligation. Provenance describes the
+producer's work, not authentication of subsequently edited JSON.
 
 ## Readability and proof
 
@@ -107,5 +129,7 @@ Hand-written equivalents and JSON shape checks remain useful, but cannot
 replace this chain.
 
 DG also accepted publication of the revised producer draft and task set.
-No compiler/runtime implementation, branch integration, dependency addition,
-or new platform claim is authorized by this planning record.
+That initial planning approval did not authorize implementation. DG later
+approved the linked integration worktree and directed "start work on the
+plan"; implementation proceeds there under the roadmap, without implying
+adoption onto native main or an unverified platform claim.

@@ -233,7 +233,9 @@ preprocessor and global `ARITH_MAP` are gone.)
 - `emit_c.rs` — C backend (`--emit-c`), the differential oracle: the spec
   suite runs twice, `SASH_MODE=native` and `SASH_MODE=c`, and a divergence
   localises a bug to one backend
-- `emit_ir.rs` — `--emit-ir`, the IR as inert Janet data (DD#104)
+- `emit_ir.rs` / `emit_ir/` — `--emit-ir`, inert JSON source structure and
+  retained checked facts after the SSA backstop (DD#104; `docs/IR.md`).
+  One driver-prepared artifact also supplies native embedding.
 
 **Gone, despite what older notes say:** `emit_janet.rs` (the in-tree Janet
 backend, removed by DD#104 in favour of the `--emit-ir` seam),

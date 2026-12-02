@@ -56,8 +56,9 @@ safebash source (.sb)
     signal planning
     immutable regex / direct redirect proofs + caught-scratch read checks
     terminal/entry checks + dead-variable checks
-        +-- --emit-ir / --manifest: inspection output
+        +-- --manifest: dependency inspection
         `-- SSA taint verification
+              +-- --emit-ir -> prepared JSON source tree + linked facts
               +-- target Cranelift ISA -> object -> linker + sash-rt -> static ELF
               `-- --emit-c -> C source
 ```
@@ -100,8 +101,9 @@ carriers. Its existing origin records link actual meaningful-zero private
 initializations to the body entries that produced them, including repeated
 calls and self-tail entry. Globals, arguments, slots and live enclosing
 locals keep their existing lifetimes. This retains the existing producer's
-answer rather than introducing another lifetime analysis. Complete
-operation-specific types and public fact packaging remain open.
+answer rather than introducing another lifetime analysis. The
+[JSON artifact](IR.md) exposes these retained facts separately from its
+source-shaped tree.
 
 Statement, body-entry and redirect-proof origins now also retain their
 actual AST node metadata. Parent origin IDs identify lowering occurrences,
@@ -116,8 +118,9 @@ can lower one source body differently, so these are occurrence facts, not
 one transport inferred from a source ID or lexical capture scope.
 Integer returns, intrinsic values and optimized echo substitutions do not
 gain fictitious storage-capture sites. This retains lowering's existing
-choice without changing transport, taint or completion; complete result/
-consumption and contextual output-provenance joins remain separate work.
+choice without changing transport, taint or completion. Direct value/stdout
+selections, statement-entry result contexts and contextual output/reader
+observations remain separate facts, not one guessed capture classification.
 
 The retained frontend `TaintAnalysis` keeps its actual function summaries
 and output classifier. Existing capture/file classification queries record
@@ -153,9 +156,9 @@ targets, expressions, arithmetic and tests through cloning and resolution.
 Their origins distinguish exact half-open line/byte-column ranges, enclosing
 locations for reconstructed text, and generated nodes; diagnostic spans stay
 separate. PATH resolution also retains the original command spelling.
-IDs identify occurrences within one parse, not across source edits. This
-correspondence is not yet a serialized fact interface; artifacts remain
-Janet schema 5.
+IDs identify occurrences within one parse, not across source edits. JSON
+version 6 links these source occurrences to the retained checked facts;
+canonical binding IDs and lowering-origin IDs have distinct namespaces.
 
 `CheckedTypes` is the type checker's result, not a hint to a second inference
 pass. The integration driver's `PreparedProgram` keeps the readable and
@@ -166,13 +169,16 @@ source-FD reservations and the binding facts completed by the late ERR gate,
 not an earlier partial copy.
 Signal planning and handler checks retain their existing order.
 
-The package records source-taint enforcement separately from the SSA gate:
-enforced, explicitly bypassed, or (for SSA) not reached. IR and manifest
-outputs still return before that gate; native and C reach it, with
-`--no-taint` recording bypass rather than successful verification.
-`--no-taint-cst` bypasses source enforcement only. Source taint analysis is
-still computed under bypass. This does not unify artifact admission or
-provide complete validation/target qualification; serialization is unchanged.
+The package records source-taint enforcement separately from the SSA gate.
+IR, native and C output reach the shared backstop; `--no-taint` records
+bypass rather than successful verification. `--no-taint-cst` bypasses source
+enforcement only. Source taint analysis is still computed under bypass.
+Manifest retains its earlier admission boundary. One driver-prepared IR/
+manifest bundle supplies standalone IR output or native embedding; codegen
+does not serialize independently. JSON qualifies producer-filesystem command
+resolution and native Linux/Plan 9 observations, and explicitly marks portable
+signal plans and target regex proofs unavailable. None authenticates edited
+JSON or establishes independent target support.
 
 The existing loop-control validator also retains lexical `break`/`continue`
 destinations, linked to source nodes and kept beside taint analysis in
@@ -754,13 +760,15 @@ compiles and links it as a differential oracle. Agreement between backends
 cannot exclude a bug in their shared frontend, SSA or runtime.
 
 Native executables embed source, IR and command-manifest text.
-`--extract` retrieves these artifacts. `--emit-ir` renders the pre-binding
-AST as inert Janet data, not executable Janet code; `--manifest` reports
-external dependencies collected during lowering. These inspection exits
-follow the frontend checks but do not run the executable backends' SSA
-taint gate. Neither inspection output is a proof of executable acceptance.
-IR schema 4 includes an explicit `:best-effort` marker on every
-command; an older consumer must refuse it rather than erase recovery semantics.
+`--extract` retrieves their original bytes. `--emit-ir` renders inert
+[JSON version 6](IR.md): the pre-binding source-shaped tree plus linked
+compiler facts, after the shared SSA taint gate. It retains handlers,
+best-effort markers, compound updates and C-style loop sections.
+Consumers must refuse unknown versions and unsupported constructs rather
+than erase their semantics. `--manifest` reports dependencies collected
+during lowering and still exits before that final gate. Neither artifact
+establishes target-toolchain availability or authenticates externally edited
+content; successful JSON emission does not itself produce an executable.
 
 Both x86-64 and AArch64 Linux compilers emit either native target.
 All four host/target combinations have full native/C spec acceptance:

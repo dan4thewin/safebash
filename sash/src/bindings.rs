@@ -6,14 +6,14 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 type Scope = HashMap<String, String>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct ScopeId(usize);
+pub(crate) struct ScopeId(pub(crate) usize);
 
 impl ScopeId {
     const GLOBAL: Self = Self(0);
 }
 
 #[derive(Debug, Clone, PartialEq)]
-enum ScopeKind {
+pub(crate) enum ScopeKind {
     Global,
     Function(String),
     Capture { parent: ScopeId, ordinal: usize },
@@ -21,20 +21,20 @@ enum ScopeKind {
 }
 
 #[derive(Debug, Clone, PartialEq)]
-struct Binding {
-    name: String,
-    owner: ScopeId,
+pub(crate) struct Binding {
+    pub(crate) name: String,
+    pub(crate) owner: ScopeId,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum BindingRef {
+pub(crate) enum BindingRef {
     Ordinary(String),
     Arguments(ScopeId),
     Slot { owner: ScopeId, index: usize },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum BindingRole {
+pub(crate) enum BindingRole {
     Value,
     Target,
     Container,
@@ -44,25 +44,25 @@ enum BindingRole {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct BindingUse {
-    binding: BindingRef,
-    role: BindingRole,
+pub(crate) struct BindingUse {
+    pub(crate) binding: BindingRef,
+    pub(crate) role: BindingRole,
 }
 
 #[derive(Debug, Clone, PartialEq)]
-struct ScopeOwner {
-    kind: ScopeKind,
-    node: Option<NodeId>,
+pub(crate) struct ScopeOwner {
+    pub(crate) kind: ScopeKind,
+    pub(crate) node: Option<NodeId>,
     /// Named calls replace `args` and A-E; captures and predicates inherit them.
-    inputs: Option<ScopeId>,
+    pub(crate) inputs: Option<ScopeId>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct SourceNames {
-    bindings: HashMap<String, Binding>,
-    scopes: Vec<ScopeOwner>,
-    node_scopes: HashMap<NodeId, ScopeId>,
-    references: HashMap<NodeId, BindingUse>,
+    pub(crate) bindings: HashMap<String, Binding>,
+    pub(crate) scopes: Vec<ScopeOwner>,
+    pub(crate) node_scopes: HashMap<NodeId, ScopeId>,
+    pub(crate) references: HashMap<NodeId, BindingUse>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

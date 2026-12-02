@@ -22,3 +22,4 @@ pub(crate) use tests::file_test_op_code;
 
 pub use entry::compile_ssa;
 pub use entry::compile_to_object;
+pub use entry::Embedded;

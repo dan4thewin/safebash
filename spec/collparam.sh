@@ -15,6 +15,7 @@
 # diagnostics stay front-end checks.
 set -eu
 . common.sh
+ir_check=$PWD/ir-json.py
 setup collparam
 set +e
 plan=186
@@ -744,8 +745,8 @@ printf '%s\n' 'fn first { array items=(word); echo ${items[0]} }; first' > bindi
 embedded=$("${SASH:-sash}" --extract bindings-bin ir 2>>bindings.err); extract_rc=$?
 source=$("${SASH:-sash}" --extract bindings-bin source 2>>bindings.err); source_rc=$?
 [[ $flag_rc = 0 && $native_rc = 0 && $extract_rc = 0 && $source_rc = 0 \
-   && $(<bindings.ir) = "$embedded" && $embedded == *'"items"'* \
-   && $embedded != *'__first_items'* && $source = "$(<bindings.sash)" ]]; chk bindscope.24
+   && $(<bindings.ir) = "$embedded" && $source = "$(<bindings.sash)" ]] \
+   && python3 "$ir_check" source_names bindings.ir; chk jir.11
 
 # A subscript does not turn an unknown name or a scalar into a collection.
 run_sash 'unset missing[0]; echo done'

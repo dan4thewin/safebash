@@ -28,9 +28,9 @@ use super::types::InstCtx;
 ///
 /// TRUST: this is the only path from SSA to object code, and it is
 /// deliberately **not** a path from *source* to object code. It takes the
-/// program and SSA the caller already parsed, validated, resolved and
-/// transformed, so there is no second front-end run that could disagree with
-/// the one the gates ran on.
+/// SSA and verbatim artifacts the caller already prepared after validation.
+/// There is no second front-end or serialization run that could disagree
+/// with the checked capture.
 ///
 /// It used to take `&str` and re-parse, re-type-check and re-transform from
 /// scratch — a third full front-end pass per compile, whose result codegen
@@ -45,30 +45,13 @@ use super::types::InstCtx;
 /// rather than a stacktrace — codegen should never panic on validated input,
 /// so this is now the only way this function can fail.
 pub fn compile_to_object(
-    program: &crate::ir::Program,
     ssa: &crate::ssa::SsaProgram,
-    bash_source: &str,
+    embedded: Embedded<'_>,
     enable_trace: bool,
     isa: OwnedTargetIsa,
 ) -> Result<Vec<u8>, Vec<String>> {
-    // DD#109: every native compile carries its own IR and manifest. The IR
-    // emitter is exhaustive by construction, so running it on every build
-    // turns "a new IR variant does not render" into an immediate failure of
-    // every compile rather than a latent gap in a rarely-taken flag.
-    let ir_text = crate::emit_ir::emit_ir(program);
-    let manifest_text = manifest_text(ssa);
-
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        compile_ssa(
-            ssa,
-            Embedded {
-                source: bash_source,
-                ir: &ir_text,
-                manifest: &manifest_text,
-            },
-            enable_trace,
-            isa,
-        )
+        compile_ssa(ssa, embedded, enable_trace, isa)
     }));
     match result {
         Ok(obj) => Ok(obj),
@@ -94,18 +77,6 @@ pub struct Embedded<'a> {
     pub source: &'a str,
     pub ir: &'a str,
     pub manifest: &'a str,
-}
-
-/// The manifest body: one external dependency path per line. Byte-identical
-/// to what `--manifest` prints, so the embedded section and the flag cannot
-/// disagree.
-fn manifest_text(ssa: &SsaProgram) -> String {
-    let mut s = String::new();
-    for dep in &ssa.external_deps {
-        s.push_str(dep);
-        s.push('\n');
-    }
-    s
 }
 
 pub fn compile_ssa(
@@ -587,7 +558,7 @@ fn embed_artifacts(product: &mut cranelift_object::ObjectProduct, embedded: &Emb
 
 #[cfg(test)]
 mod tests {
-    use super::{compile_to_object, panic_payload_message};
+    use super::{compile_to_object, panic_payload_message, Embedded};
 
     // `panic_payload_message` decodes a caught codegen `catch_unwind` payload.
     // It only runs when a codegen ICE actually fires, which every guard is
@@ -627,10 +598,10 @@ mod tests {
     /// program reaches this and the spec suite never can.
     #[test]
     fn codegen_ice_becomes_an_error_not_a_stacktrace() {
-        let program = crate::ir::Program {
-            statements: (Vec::new()).into(),
-            exit_block: None,
-            err_block: None,
+        let embedded = Embedded {
+            source: "",
+            ir: "inert test artifact\n",
+            manifest: "",
         };
         let ssa = crate::ssa::SsaProgram::new();
         assert!(
@@ -643,7 +614,7 @@ mod tests {
         let prev = std::panic::take_hook();
         std::panic::set_hook(Box::new(|_| {}));
         let isa = crate::native::Target::host().unwrap().isa().unwrap();
-        let result = compile_to_object(&program, &ssa, "", false, isa);
+        let result = compile_to_object(&ssa, embedded, false, isa);
         std::panic::set_hook(prev);
 
         let diags = result.expect_err("codegen must not succeed on a dangling entry");
@@ -652,15 +623,15 @@ mod tests {
 
     #[test]
     fn a_reachable_function_template_is_an_invariant_violation() {
-        let program = crate::ir::Program {
-            statements: (Vec::new()).into(),
-            exit_block: None,
-            err_block: None,
+        let embedded = Embedded {
+            source: "",
+            ir: "inert test artifact\n",
+            manifest: "",
         };
         let mut ssa = crate::ssa::SsaProgram::new();
         ssa.new_block("fn_unbound");
         let isa = crate::native::Target::host().unwrap().isa().unwrap();
-        let diags = compile_to_object(&program, &ssa, "", false, isa)
+        let diags = compile_to_object(&ssa, embedded, false, isa)
             .expect_err("an unbound function template must not be emitted or silently skipped");
         assert_eq!(
             diags,

@@ -21,11 +21,13 @@ DD16 now governs current-main alignment and the first generated slice.
 The coordinator is `../notes-exp/tasks/cpp-current-main-roadmap.md`;
 the old runtime-task slug remains the whole-library completion owner.
 The selected consumer is an independent Rust CLI here, reading canonical
-JSON and emitting C++17 without importing compiler internals. That consumer
-and the richer producer are not delivered. Runtime alignment is partial:
-current exit/fail routing is implemented; collection/publication and capture
-alignment remain with the bounded owner. Do not treat the old native tree
-or hand-written pairs as current-main/generated-code evidence.
+JSON and emitting C++17 without importing compiler internals. The integration
+producer implements JSON version 6, documented in `../docs/IR.md`; the consumer
+is not yet delivered. Runtime alignment is partial: cause-based exit/fail,
+fatal forks, complete-batch append, fresh scratch and sorted key snapshots
+are implemented. Remaining value/reference/capture/driver obligations stay
+with the bounded owner. Do not treat the old native tree or hand-written
+pairs as current-main/generated-code evidence.
 
 Build and exercise changes with `mk -p 1 test` in this directory. Use distinct
 `BUILD` directories when changing compilers or sanitizer flags. `mk -p 1
@@ -66,7 +68,8 @@ has no fallback. Restore invoker stdio before EXIT or ERR and again on
 EXIT -> ERR. Keep source reservations allocation-free and independent of
 snapshot construction so startup ERR cannot lose them. The initializer list
 is borrowed through the full synchronous `run` call, including handlers.
-Persistent exec/rebinding and producer metadata export remain separate work.
+The JSON producer exports the canonical source-FD set. Generated-driver
+consumption of that set and persistent exec/rebinding remain separate work.
 
 Complete fallible private pipe relocation in named owners before returning
 an aggregate of noexcept moves. Invoker snapshots are directly initialized

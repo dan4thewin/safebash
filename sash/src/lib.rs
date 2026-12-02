@@ -386,7 +386,7 @@ Usage: sash [OPTION]... <script.sh>
   -o <output>         write the binary to OUTPUT
   -h, --help          print this help on stdout and exit 0
   --emit-c            emit C source on stdout instead of a binary
-  --emit-ir           emit the IR as inert janet data on stdout (DD#104)
+  --emit-ir           emit structured JSON IR and checked facts on stdout (DD#104)
   --manifest          print the program manifest on stdout
   --extract <binary> [section]
                       print an embedded section of BINARY: source
@@ -893,7 +893,7 @@ fn transform_or_exit(
 /// proceeds to native codegen).
 fn maybe_emit_alt_output(input: &str, flags: &[&str], prepared: &mut PreparedProgram) -> bool {
     if flags.contains(&"--emit-ir") {
-        print!("{}", emit_ir::emit_ir(&prepared.source.readable));
+        print!("{}", prepare_artifacts(input, flags, prepared).ir);
         return true;
     }
     if flags.contains(&"--emit-c") {
@@ -901,10 +901,27 @@ fn maybe_emit_alt_output(input: &str, flags: &[&str], prepared: &mut PreparedPro
         return true;
     }
     if flags.contains(&"--manifest") {
-        emit_manifest(&prepared.ssa);
+        print!("{}", manifest_text(&prepared.ssa));
         return true;
     }
     false
+}
+
+struct PreparedArtifacts {
+    ir: String,
+    manifest: String,
+}
+
+fn prepare_artifacts(
+    input: &str,
+    flags: &[&str],
+    prepared: &mut PreparedProgram,
+) -> PreparedArtifacts {
+    run_ssa_taint_gate(input, prepared, flags);
+    PreparedArtifacts {
+        ir: emit_ir::emit_ir(prepared),
+        manifest: manifest_text(&prepared.ssa),
+    }
 }
 
 /// `--emit-c`: lower to SSA, emit C source to stdout. The C oracle
@@ -1116,10 +1133,13 @@ fn restore_diagnostics(diags: &mut [diagnostic::Diagnostic], names: &bindings::S
 /// through that funnel, and only names that resolve to a real path (contain
 /// `/`) are recorded, the manifest can neither miss an external nor leak a
 /// builtin or compiler-internal sigil.
-fn emit_manifest(ssa: &crate::ssa::SsaProgram) {
+fn manifest_text(ssa: &crate::ssa::SsaProgram) -> String {
+    let mut text = String::new();
     for dep in &ssa.external_deps {
-        println!("{}", dep);
+        text.push_str(dep);
+        text.push('\n');
     }
+    text
 }
 
 /// Default path: type-check, taint-verify, codegen, and link a static ELF.
@@ -1155,22 +1175,26 @@ fn compile_native(
         .native
         .as_ref()
         .expect("native mode has target options");
-    run_ssa_taint_gate(input, prepared, &parsed.flags);
+    let artifacts = prepare_artifacts(input, &parsed.flags, prepared);
     let runtime = options.runtime_path().unwrap_or_else(native_error);
     let isa = options.target.isa().unwrap_or_else(native_error);
 
     let trace = parsed.flags.contains(&"--trace");
     let ssa = &prepared.ssa;
-    let obj_bytes =
-        match codegen::compile_to_object(&prepared.source.readable, ssa, source, trace, isa) {
-            Ok(bytes) => bytes,
-            Err(diags) => {
-                for d in &diags {
-                    eprintln!("{}:{}", input, ssa.source_names.restore(d));
-                }
-                std::process::exit(1);
+    let embedded = codegen::Embedded {
+        source,
+        ir: &artifacts.ir,
+        manifest: &artifacts.manifest,
+    };
+    let obj_bytes = match codegen::compile_to_object(ssa, embedded, trace, isa) {
+        Ok(bytes) => bytes,
+        Err(diags) => {
+            for d in &diags {
+                eprintln!("{}:{}", input, ssa.source_names.restore(d));
             }
-        };
+            std::process::exit(1);
+        }
+    };
     options
         .link(&obj_bytes, &runtime, std::path::Path::new(&output))
         .unwrap_or_else(native_error);
@@ -2501,10 +2525,10 @@ echo "$text"
             (vec!["--no-taint-cst"], Bypassed, Enforced),
             (vec!["--no-taint"], Bypassed, Bypassed),
         ] {
-            let mut prepared = prepare_program("prepared-gates.sb", "echo ready", &flags);
-            assert_eq!(prepared.validation.source_taint, source);
-            assert_eq!(prepared.validation.ssa_taint, None);
             for mode in ["--emit-ir", "--manifest", "--emit-c"] {
+                let mut prepared = prepare_program("prepared-gates.sb", "echo ready", &flags);
+                assert_eq!(prepared.validation.source_taint, source);
+                assert_eq!(prepared.validation.ssa_taint, None);
                 let mut output_flags = flags.clone();
                 output_flags.push(mode);
                 assert!(maybe_emit_alt_output(
@@ -2512,7 +2536,7 @@ echo "$text"
                     &output_flags,
                     &mut prepared
                 ));
-                let expected = (mode == "--emit-c").then_some(ssa);
+                let expected = (mode != "--manifest").then_some(ssa);
                 assert_eq!(prepared.validation.ssa_taint, expected);
             }
         }

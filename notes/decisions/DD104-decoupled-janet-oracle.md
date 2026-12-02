@@ -1,28 +1,40 @@
-title: DD#104 — the janet oracle is decoupled, and deferred to post-beta
+title: DD#104 — Decoupled, inert compiler capture
 status: accepted
 depends: [DD15]
 supersedes: DD15
 
-1. `--emit-ir` emits inert, versioned Janet data; an independent oracle consumes
-   that capture as a separate program without coupling compiler delivery to it.
-2. Emit every IR node exhaustively, without wildcard fallbacks or semantic
-   interpretation; tags name IR nodes.
-3. Consumers must refuse unsupported schema versions. The capture retains a
-   compound cell assignment's arithmetic operator, single index and unexpanded
-   right-hand side. DD136 adds each command's explicit `:best-effort` boolean.
-   Integration schema 5 retains C-style loop sections and omissions,
-   rather than disguising them as a group and while loop.
+1. `--emit-ir` emits inert, versioned JSON; an independent consumer reads
+   that capture as a separate program without importing compiler internals.
+   The integration format is version 6; Janet versions 1-5 are historical.
+2. Emit every source-shaped IR node exhaustively, without wildcard fallbacks.
+   Tags name structural nodes. A separate linked fact layer retains actual
+   compiler answers, not exporter-private inference or executable SSA.
+3. Consumers must refuse unsupported versions, unknown tags, missing required
+   facts and unsupported constructs. Preserve source identities, honest
+   origins, spelling/order, exact integers and absent/empty distinctions.
+   Compound updates keep one index and their operator/RHS; commands keep
+   explicit best-effort markers; C-style loops keep all four sections.
 4. Optional EXIT and ERR bodies have separate fields; absent differs from empty.
+5. IR export reaches the shared SSA taint backstop. Existing taint bypasses
+   retain their scopes and are recorded as bypasses, not successful checks.
+   `--manifest` retains its earlier admission boundary.
+6. Producer-filesystem resolution and native Linux/Plan 9 observations are
+   qualified. Unavailable signal plans and target regex proofs are explicit.
+   Provenance is not authentication of externally edited JSON.
+7. Standalone and embedded IR use one driver-prepared artifact; extraction
+   reads its original bytes rather than translating or regenerating it (DD109).
 
 ---
 
 Settled with DG 2026-09-12.
 
-The janet backend is **removed from the compiler**. The oracle idea is
-not abandoned — it is *decoupled*. `--emit-ir` writes the IR as an inert
-janet data literal; a future oracle is a **separate program** that reads
-that capture. That effort is **post-beta**, and nothing before beta
-waits on it.
+The Janet backend remains **removed from the compiler**. The oracle idea is
+not abandoned — it is *decoupled*. The September decision deferred the
+independent oracle to post-beta; it did not retain an in-tree backend.
+The current C++ integration instead consumes the inert capture through the
+separate [DD16 roadmap](../../notes-exp/tasks/cpp-current-main-roadmap.md).
+Its producer uses JSON plus checked facts; that does not make the consumer
+part of the native compiler.
 
 DD#15 is superseded. Its core claim — two independent implementations
 agreeing is epistemically stronger than one implementation matching a
@@ -75,9 +87,8 @@ takes the other side of.
 
 ## The capture
 
-`--emit-ir` emits **data, not a program**. That distinction is the whole
-mechanism, and it is easy to miss in a homoiconic language where the two
-look alike.
+`--emit-ir` emits **data, not a program**. The original Janet comparison
+explains why this boundary matters even when data resembles executable code.
 
 - `--janet` emitted *semantics* — "what the program does", idiomatic and
   readable beside the sash. Correct semantics for 34 node types is a
@@ -87,13 +98,14 @@ look alike.
   preamble must match the compiler's vocabulary exactly, or it breaks.
   It also still had semantics to defer, and so still emitted
   `(sash/TODO stmt:arith-test)` — it could not render a 7-line program.
-- `--emit-ir` emits the same structure as an **inert literal**. There is
-  nothing to execute and nothing to version-match, so a consumer weeks
-  behind the compiler can still read a capture.
+- `--emit-ir` emits structure as **inert data**, now JSON, with checked
+  interpretations in a separate fact layer. There is no executable preamble
+  to match. A consumer can decode the data without executing it, but must
+  explicitly understand its schema version before interpreting it.
 
-Inertness is what buys the decoupling. It is also why the capture was
-**complete on day one** — with no semantic decisions to make there is no
-staging, no `TODO`, and no partial coverage.
+Inertness buys the decoupling. The original structural capture was exhaustive
+without implementing another backend. Version 6 preserves that property;
+its explicit unavailable capabilities do not imply target execution support.
 
 Two properties are load-bearing, and a change that breaks either is a
 bug, not a refactor:
@@ -103,16 +115,19 @@ bug, not a refactor:
   an IR variant is a compile error at every site that must learn about
   it — never a silent omission. A capture that quietly drops a node is
   worse than no capture.
-- **Tags are IR node names, never an interpretation.** `attest` renders
-  as `{:kind :command :name "attest"}`. There is no `:attest` tag and no
-  run/ok? distinction, because that is position-based interpretation and
-  belongs to the consumer. (Note also that `bless` is dead vocabulary —
+- **Tags are IR node names, never an interpretation.** `attest` remains
+  a `command`, not an `attest` structural tag or a runtime-call template.
+  Resolved targets, operand roles and checked result contexts belong in
+  linked facts; the consumer need not infer those answers again.
+  (Note also that `bless` is dead vocabulary —
   zero source hits; DD#15's amendment text predates the rename. It
   should not be resurrected.) Keeping this layer judgement-free is
-  precisely what lets a consumer lag the compiler safely.
+  what separates source structure from its checked interpretation.
 
-`:ir-version` is stamped so a consumer can refuse a capture it does not
-understand, rather than mis-read it.
+`ir_version` is stamped so a consumer refuses a capture it does not
+understand, rather than misreading it.
+
+## Historical Janet schemas
 
 DD#128 introduced **`:ir-version 2`**: optional terminal bodies in
 `:exit-block` and `:err-block`, replacing `:end-block`. An empty declared
@@ -141,14 +156,37 @@ synthetic true used for execution is not source text. Clause arithmetic
 still uses the existing parsed and normalized nodes. DD68 defines the
 shared continuation semantics.
 
-Schema 5 retains the compound-update, handler and attempt fields. Both
-`--emit-ir` and the embedded/extracted IR use the same schema. The data
-remains inert; consumers must refuse versions they cannot interpret rather
-than silently dropping a handler, attempt marker, compound update or loop
-section. [Experiment DD16](../../notes-exp/decisions/DD16-current-main-and-structured-json-ir.md)
-separately authorizes replacing Janet with readable JSON and linked checked
-facts. That producer is not delivered by this interim shape change; its
-incompatible format must take a subsequent version.
+Schema 5 retained the compound-update, handler and attempt fields in both
+standalone and embedded artifacts. That interim structural milestone did not
+deliver the JSON producer.
+
+## JSON schema 6
+
+[Experiment DD16](../../notes-exp/decisions/DD16-current-main-and-structured-json-ir.md)
+selects one readable JSON format in place of Janet. The
+[wire reference](../../docs/IR.md) documents the full structural and fact
+vocabulary, joins, ordering, qualifications and an actual-source example.
+The producer uses `serde_json`, explicit total renderers, exact signed
+integers, deterministic pretty output and a final newline.
+
+The retained preparation package supplies readable/bound source, lexical
+owners/references, actual checked scalar/collection types and signatures,
+resolved operations, result kinds, acquisition/input observations and native
+lowering observations. Unknown or unqueried facts stay distinct from known
+empty answers. No exporter-private naming, typing or taint analysis substitutes
+for those shared producers.
+
+DG selected **"use the backstop"** on 2026-12-02. IR serialization follows
+the shared SSA taint verifier, retaining `--no-taint-cst` and `--no-taint`
+with truthful provenance. Native/C admission is otherwise unchanged;
+manifest remains on its earlier path. The driver prepares artifact text
+once for stdout or native embedding. Extraction remains a verbatim read.
+
+The supplemental lowering facts are not a complete CFG, portable signal plan,
+or target regex proof. Consumers must refuse missing required capabilities
+and unsupported nested constructs rather than treating recognized JSON as
+permission to execute. The independent generated C++ slice remains a
+separate acceptance obligation, not a consequence of a passing JSON producer.
 
 ## Where the old code went
 

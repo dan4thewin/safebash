@@ -3,8 +3,9 @@ status: implemented
 
 1. Every native compile carries source, inert IR and dependency manifest in
    the output artifact; extraction returns their original text.
-2. Emitted and embedded IR/manifest use the same representation. Extraction
-   defaults to source and does not translate IR schema versions.
+2. The driver prepares emitted/embedded IR and manifest text from the same
+   retained checked program. Codegen embeds that text without regeneration.
+   Extraction defaults to source and does not translate IR schema versions.
 3. An absent source or manifest section is empty only in an identified sash
    output. Missing IR, unreadable data and non-UTF-8 data are errors.
 4. Terminal stdout emission modes remain separate from native binary creation.
@@ -57,8 +58,9 @@ sidecars because:
 - note sections survive `ld --gc-sections --strip-debug`, which is why
   `.sash_source` has been readable since DD#45.
 
-The cost is binary size: the IR is roughly 8% of a small binary (2680 B of IR
-against a 35440 B binary for a 14-line program). Accepted.
+The original Janet measurement was 2680 B of IR in a 35440 B binary for a
+14-line program, roughly 8%. That historical cost was accepted; it is not a
+size estimate for the richer JSON/fact capture.
 
 ## The empty manifest is empty, not missing
 
@@ -79,8 +81,11 @@ present but unreadable or non-UTF-8 artifact reports its own error rather
 than returning an empty string or the placeholder `<binary data>`.
 
 The codegen artifact bundle requires all three texts, including legitimate
-empty bodies. The obsolete optional fields had no production omission
-caller and contradicted the always-on invariant.
+empty bodies. The driver runs the shared SSA taint gate and prepares the IR
+and manifest once from its retained program; codegen receives those exact
+strings beside the original source. It does not reconstruct the capture from
+SSA or invoke the serializer independently. The obsolete optional fields had
+no production omission caller and contradicted the always-on invariant.
 
 ## What did not change
 
@@ -91,14 +96,17 @@ caller and contradicted the always-on invariant.
 - `--emit-c` is out of scope: it writes C to stdout and produces no ELF, so
   there is nowhere to embed. Native compiles only, `-c` included.
 
-The embedded artifacts are byte-identical to what the flags print — the
-manifest section is built by the same one-path-per-line rule as
-`emit_manifest`, and specs 109.2/109.3 assert the equality directly, so the
-section and the flag cannot drift apart.
+The embedded artifacts are byte-identical to what the flags print, including
+the JSON's final newline. Specs 109.2/109.3 compare the actual files directly.
+The shared preparer supplies either output path; manifest retains its existing
+one-path-per-line representation and its earlier standalone admission boundary.
 
-DD#128's handler split advances both emitted and embedded IR to schema 2
-(DD#104), including programs without handlers. Extraction returns that
-capture unchanged; it does not translate back to schema 1.
+The integration's emitted and embedded IR use JSON version 6 (DD104).
+Older binaries keep their stored Janet capture; extraction does not translate
+it. [The wire reference](../../docs/IR.md) describes the current format.
+IR export now reaches the SSA taint backstop, with existing bypasses recorded
+explicitly. This does not imply that JSON proves target support or authenticates
+an edited artifact.
 
 ## Specs
 
@@ -107,6 +115,7 @@ sections equal their flag output byte-for-byte; an empty manifest extracts as
 empty at rc 0; the DD#45 no-argument spelling is preserved; an unknown section
 name is rejected; a non-sash binary still errors. Empty-source source and
 manifest extraction succeed, and all three artifact readers reject present
-but unreadable/non-UTF-8 section data. The two version assertions migrate
-from `109.1`/`.9` to `h128.109.1`/`.9` under DD128, retaining the nonempty
-structure and byte-equality checks while requiring schema 2.
+but unreadable/non-UTF-8 section data. The current version assertions are
+`jir.9` and `jir.10`; they structurally parse nonempty JSON, including the
+empty program. Historical version assertions retain their old identities
+only in spec history.

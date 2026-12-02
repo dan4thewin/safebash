@@ -8,6 +8,7 @@
 # rather than run_sash so the instrumented binary (under coverage) is exercised.
 set -eu
 . common.sh
+ir_check=$PWD/ir-json.py
 setup cli
 set +e
 plan=113
@@ -175,19 +176,20 @@ out=$($SASH --manifest m5.sash 2>/dev/null); rc=$?
 # every compile makes "a new IR variant does not render" a failure of every
 # build instead of a latent gap in a rarely-taken path.
 
-# A native binary carries its schema-five IR capture, retrievable by section name.
+# A native binary carries its checked JSON capture, retrievable by section name.
 $SASH -c 'int n=3
 if (( n > 2 )) { echo big }' -o irbin 2>/dev/null
-out=$($SASH --extract irbin ir 2>/dev/null); rc=$?
-[[ $rc = 0 && $out == *":ir-version 5"* && $out == *":kind :if"* ]]; chk errmig.50
+"$SASH" --extract irbin ir >ir.json 2>/dev/null; rc=$?
+[[ $rc = 0 ]] && python3 "$ir_check" embedded ir.json; chk jir.9
 
 # 109.2 the embedded IR is byte-identical to what --emit-ir prints for the
 # same source. The section and the flag cannot drift apart.
 printf 'int n=3\nif (( n > 2 )) { echo big }\n' > ir.sash
 $SASH ir.sash -o irbin2 >/dev/null 2>&1
-flag_ir=$($SASH --emit-ir ir.sash 2>/dev/null)
-sect_ir=$($SASH --extract irbin2 ir 2>/dev/null)
-[[ $flag_ir = "$sect_ir" ]]; chk 109.2
+"$SASH" --emit-ir ir.sash >flag-ir.json 2>art.err; flag_rc=$?
+"$SASH" --extract irbin2 ir >section-ir.json 2>>art.err; section_rc=$?
+[[ $flag_rc = 0 && $section_rc = 0 && ! -s art.err ]] \
+    && cmp -s flag-ir.json section-ir.json; chk 109.2
 
 # 109.3 likewise the manifest: the embedded section equals --manifest.
 printf 'date | cat\n' > mf.sash
@@ -239,8 +241,8 @@ timeout "$SPEC_TIMEOUT" ./emptyartifacts >empty-run.out 2>empty-run.err; run_rc=
 "$SASH" --extract emptyartifacts ir >empty-ir.out 2>art.err; ir_rc=$?
 "$SASH" --emit-ir -c '' >empty-flag-ir.out 2>art.err; flag_rc=$?
 [[ $manifest_rc = 0 && ! -s empty-manifest.out && $ir_rc = 0 && $flag_rc = 0 ]] \
-    && grep -q ':ir-version 5' empty-ir.out \
-    && cmp -s empty-ir.out empty-flag-ir.out; chk errmig.51
+    && python3 "$ir_check" empty empty-ir.out \
+    && cmp -s empty-ir.out empty-flag-ir.out; chk jir.10
 
 # 109.10 a valid ordinary ELF is not an empty sash program.
 out=$("$SASH" --extract /bin/true source 2>art.err); source_rc=$?

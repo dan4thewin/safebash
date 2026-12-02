@@ -1,0 +1,435 @@
+# JSON IR, version 6
+
+`sash --emit-ir FILE.sb` writes one UTF-8 JSON document, pretty-printed with
+two-space indentation and a final newline. Every native compile embeds the
+same prepared text; `sash --extract PROGRAM ir` returns it verbatim. Versions
+1-5 were Janet data, not this format. A consumer must recognize the version
+explicitly; extraction does not upgrade old artifacts.
+
+The document separates the source-shaped `program` from linked, retained
+compiler `facts`. It is inert data, not executable SSA or a C++ runtime-call
+recipe. A command remains a command even when its checked interpretation is
+an intrinsic or an attest. An independent consumer implements its own supported
+operation semantics, without importing compiler internals or rediscovering
+binding identities, inferred types, signatures, or operation targets.
+
+The structural renderer is [emit_ir.rs](../sash/src/emit_ir.rs); fact rendering
+is [facts.rs](../sash/src/emit_ir/facts.rs) and
+[lowering.rs](../sash/src/emit_ir/facts/lowering.rs). The
+[operation inventory](../notes-exp/tasks/cpp-current-main-inventory.json)
+maps source spellings and remaining target work. Structural tags and builtin
+classification tags below are wire vocabulary, not additional source syntax.
+
+## Envelope and admission
+
+Every document has these fields:
+
+| Field | Contents |
+|---|---|
+| `ir_version` | Integer `6` |
+| `producer` | `name: "sash"`, `version`: compiler package-version string |
+| `validation` | `structure`, `binding_resolution`, `types`: `"enforced"`; `source_taint`, `ssa_taint`: `"enforced"` or `"bypassed"` |
+| `qualifications` | `command_resolution: "producer_filesystem"`, `regex_dialect: "plan9"`, `lowering_observations: "native_linux"` |
+| `capabilities` | `signal_plan` and `target_regex_proofs`, each `{"status":"unavailable"}` |
+| `program` | `body`: body node; `exit`, `err`: nullable body nodes |
+| `facts` | The fact tables described below |
+
+IR emission now reaches the same SSA taint backstop as native/C output.
+`--no-taint-cst` bypasses source taint only; `--no-taint` bypasses both taint
+layers. Neither bypass disables structure, binding or type checks. Provenance
+records the checks that actually ran; it is **not authentication** of edited
+JSON or a promise of target support. `--manifest` retains its earlier admission
+boundary and is not an alias for this checked artifact.
+
+Resolved external paths describe the producer's filesystem. Native regex
+validation is not an ECMAScript proof. Native lowering observations are not
+a portable signal plan. In particular, unavailable capabilities must not be
+interpreted as empty, safe plans.
+
+Consumers must reject unknown versions, duplicate object keys, unknown tags,
+missing required facts, dangling identities, and unsupported constructs,
+including inside uncalled functions, handlers, operands and nested captures.
+Recognition of a tag does not imply support for its semantics. Do not recover
+from malformed input with an empty program, a default type or a dropped node.
+
+## Values, identity and ordering
+
+JSON strings contain decoded text, including embedded NUL, controls, quotes,
+backslashes and Unicode. They are counted UTF-8 data, not NUL-terminated
+strings. Arithmetic and checked integer values are exact signed 64-bit JSON
+integers; a decoder must not round them through floating point. Numeric-looking
+word literals remain strings unless a checked fact supplies integer admission.
+
+Every structural node has `id`, `kind`, its kind-specific fields, and `origin`.
+An ID is a document-local integer, or `null` for a genuinely unidentified
+node. It is not a source offset, stable cross-edit identity or SSA number.
+Source links in facts have the different shape `{"node": ID, "origin": ...}`.
+
+Origins are one of:
+
+| `kind` | Additional fields |
+|---|---|
+| `exact` | `start_line`, `start_column`, `end_line`, `end_column` |
+| `enclosing` | `line`, `column` |
+| `generated` | None |
+
+Lines and byte-columns are 1-based; exact ranges are half-open. An enclosing
+location is deliberately not a fabricated exact range. Diagnostic spans
+(`line`, `column`) are separate and may refer to a call site rather than the
+source body being lowered.
+
+Statements, words, associative entries, arguments and loop sections preserve
+their structural order. Associative literals are arrays of `{key, value}`
+entries, not JSON objects: order and repeated keys must survive. Optional
+fields are present as `null`; empty strings, arrays and declared empty handler
+bodies are real values. They are not interchangeable with absence.
+
+Unordered fact maps/sets are serialized deterministically. Named maps sort by
+name; node maps sort numerically; private initializations sort by name/version;
+scratch constructions sort by origin. Input visits sort by their rendered
+observation, independently of the outer node ordering. Native blocks,
+instructions, handler inputs and source-order vectors keep their existing
+deterministic order. Repeated export of the same prepared input is byte-stable.
+Object member ordering aids reading but is not a semantic ordering requirement.
+
+## Structural vocabulary
+
+In the tables, `B`, `S`, `E`, `A` and `T` mean body, statement, expression,
+arithmetic and test nodes. `?` means nullable; `[]` means an ordered array.
+Every row also has the common node fields above.
+
+| `kind` | Additional fields |
+|---|---|
+| `body` | `statements: S[]` |
+| `declaration_target` | `name: string`, `value: E?` |
+| `assignment` | `name`, `op`, `index: E?`, `value: E` |
+| `declaration` | `keyword`, `type`, `flags: string[]`, `assignments: declaration_target[]` |
+| `command` | `name: E`, `source_name: string?`, `args: E[]`, `best_effort: boolean` |
+| `pipeline` | `negated: boolean`, `commands: S[]` |
+| `if` | `condition: B`, `then: B`, `elifs: [{condition: B, body: B}]`, `else: B?` |
+| `while` | `until: boolean`, `condition: B`, `body: B` |
+| `c_for` | `init: B`, `condition: B`, `update: B`, `body: B` |
+| `for` | `variable`, `words: E[]`, `body: B` |
+| `case` | `op`, `value: E`, `items: [{default: boolean, patterns: E[], body: B}]` |
+| `function` | `name`, `return_annotation: "int" or null`, `body: B` |
+| `redirected` | `statement: S`, `redirects: [{fd: integer?, op, target: E}]` |
+| `list` | `op`, `left: S`, `right: S` |
+| `group` | `body: B` |
+| `suppressed`, `negated`, `return_producer` | `statement: S` |
+| `arith_test` | `expression: A` |
+
+A command's `name` contains its resolved head; `source_name` retains its
+original spelling when resolution replaced it. Source binding names remain
+human-readable, not canonical fact identifiers. Function result inference
+lives in `facts.functions`, not `return_annotation`.
+
+C-style omissions are empty section bodies, including an omitted condition;
+no synthetic true expression is presented as source. Continue destinations
+remain explicit facts. Indexed arithmetic updates retain one index, the
+operation and the original RHS, not a duplicated index inside a synthesized
+read. Parser-normalized increments use the corresponding mutation structure.
+
+Assignment `op` is `set`, `append`, or an arithmetic operation below.
+Declaration `keyword` is `declare`, `export` or `readonly`; `type` is `string`
+or `int`. These are normalized IR categories, not a promise that every
+historical spelling is accepted. Redirect `op` is `write`, `append`, `read`,
+`dup_output`, `dup_input` or `read_write`. List `op` is `and`, `or` or
+`background`; case `op` retains its parsed comparison spelling.
+An omitted redirect fd stays null; its operation supplies the default
+(stdout for output forms, stdin for input forms, including `read_write`).
+
+| Expression `kind` | Additional fields |
+|---|---|
+| `literal`, `single_quoted` | `value: string` |
+| `simple_expansion` | `name: string` |
+| `double_quoted`, `concat` | `parts: E[]` |
+| `array` | `items: E[]` |
+| `assoc_array` | `items: [{key: string, value: E}]` |
+| `parameter_expansion` | `name`, `operator: string?`, `taint_off: boolean`, `index: E?`, `operand: E?` |
+| `subscript` | `name`, `index: E` |
+| `command_substitution` | `body: B` |
+| `slurp_file` | `path: E` |
+| `arithmetic` | `expression: A` |
+| `test` | `expression: T` |
+
+Parameter operators retain the parser's vocabulary, not Bash semantics:
+
+| `operator` | Meaning and operand representation |
+|---|---|
+| `null` | Plain parameter value; trust may still be set independently |
+| `:-` | Scalar/cell default; a literal operand, or `null` for an empty default |
+| `:?` | Scalar/cell require; optional literal diagnostic text |
+| `:~` | Scalar/cell elision; no operand |
+| `substring` | Literal normalized offset/length text, such as `"1:2"` |
+| `arrvals` | Collection splat without an explicit disposition |
+| `arrvals_default` | Splat default with a literal operand; no operand means elision |
+| `arrvals_abort` | Required nonempty splat, with optional literal diagnostic text |
+
+In particular, `@{a:-}` has an **empty literal operand**, while `@{a:~}` has
+`operand: null`; these cannot be conflated. Scalar `${x:-}` uses `null`, so
+operand interpretation depends on the operator rather than a universal rule
+that null means elide. `taint_off` is independent of every disposition:
+`${x:!}` has no operator, while `@{a:!~}` has `arrvals_default`, a null
+operand and `taint_off: true`. Optional `index` retains cell expressions.
+Sed sugar is already represented by its constructed intrinsic expression;
+do not expect a raw `s/.../` parameter tag. Retired or malformed operator
+sentinels rejected by the parser are not accepted vocabulary.
+
+| Test `kind` | Additional fields |
+|---|---|
+| `test_unary` | `op`, `operand: E` |
+| `test_binary` | `op`, `left: E`, `right: E` |
+| `test_not` | `expression: T` |
+| `test_and`, `test_or` | `left: T`, `right: T` |
+
+Test operators retain their parsed spellings. A consumer must recognize
+supported operators explicitly, preserving lazy `and`/`or` evaluation.
+
+| Arithmetic `kind` | Additional fields |
+|---|---|
+| `arith_literal` | `value: i64` |
+| `arith_var`, `arith_dollar_var` | `name` |
+| `arith_binary` | `op`, `left: A`, `right: A` |
+| `arith_unary` | `op`, `operand: A` |
+| `arith_assign` | `name`, `value: A` |
+| `arith_compound_assign` | `name`, `op`, `value: A` |
+| `arith_ternary` | `condition: A`, `then: A`, `else: A` |
+| `arith_comma` | `items: A[]` |
+| `arith_call` | `name`, `args: A[]` |
+| `arith_paren` | `expression: A` |
+| `arith_expansion` | `expression: E` |
+| `arith_subscript` | `name`, `index: A` |
+
+Binary operations are `add sub mul div mod pow eq ne lt le gt ge and or shl
+shr bit_and bit_or bit_xor`; unary operations are `neg pos not bit_not`.
+A structural `arith_var` can denote a nullary function: use the resolved
+operation fact rather than guessing from its spelling.
+
+## Retained facts
+
+Unless stated otherwise, a node-keyed table is an array of
+`{"node": ID, "value": VALUE}`. A missing row means no retained answer, not
+an implicit default. A present null value can instead mean a queried but
+unknown type. Source links retain their own honest origin.
+
+### Names, contexts and types
+
+`scopes` contains `{id, owner, node, inputs}`. Scope IDs are distinct from node
+IDs. `node` is a nullable **integer identifying the carrier**, not a source-link
+object or necessarily its body. Nullable `inputs` identifies the inherited argument/
+slot context. Owner kinds are `global`, `function {name}`, `capture {parent,
+ordinal}` and `predicate {parent}`. Scope zero is global.
+
+`bindings` contains `{id, name, owner}`: an opaque canonical string ID, its
+source spelling, and owning scope. Do not parse a mangled name to recover
+ownership. `node_scopes` maps occurrences to lexical scopes. `references`
+maps occurrences to `{reference, role}`:
+
+| Part | Variants |
+|---|---|
+| `reference` | `ordinary {binding}`, `arguments {owner}`, `slot {owner, index}` |
+| `role` | `value`, `target`, `container`, `collection_argument {slot}`, `attest_subject`, `predicate_binder` |
+
+Each variant is an object with a `kind` field. Slot indices are zero-based;
+source A-E is not a collection type. A function/capture's shared globals
+remain the same bindings, while separate private `item` names have different
+owners and identities.
+
+`types` has seven tables:
+
+| Table | Row/value |
+|---|---|
+| `bindings` | `{binding, scalar_or_element: "int" or "string", collection: "array", "map" or null}` |
+| `scalar_words` | Node rows of `"int"`, `"string"` or null |
+| `arithmetic_inputs` | Node rows of the pre-conversion scalar/cell type, or null |
+| `assignment_values` | Node rows of the assignment interpretation below |
+| `integer_operands` | Node rows of `literal {value: i64}`, `typed_value`, or `legacy_return_disposition` |
+| `checked_defaults` | Node rows of exact checked integer default values |
+| `for_bindings` | Node rows of the actual checked binder type |
+
+A collection type is `{kind: "array" or "map", element: "int" or "string"}`.
+Assignment interpretation is either `scalar {target: scalar_type?,
+integer_literal: i64?}` or `collection {target: collection_type?,
+from_array: string?}`. `from_array` is the canonical conversion-source
+binding, not a boolean. Unknown target types stay null. Word type, admitted
+integer literal, converted value and collection element type are distinct.
+
+### Functions, calls and results
+
+`functions` contains `{name, result, exits, scalars, collections}`:
+
+| Field | Contents |
+|---|---|
+| `result` | `void`, `status` or `int` |
+| `exits` | `int`, `status`, or `returns {callees: string[]}`, each with `kind` |
+| `scalars` | `{arity, defects}` |
+| `arity` | `fixed {min, max}` or `variadic {floor}` |
+| `defects` | `hole {index}`, `mixed {index}`, `required_after_optional {index}` |
+| `collections` | Null, or `{arity, slots: [five nullable collection types]}` |
+
+An unavailable collection signature is different from zero arguments or a
+known count with unresolved slot types.
+
+`operations` contains `{source, name, target, intrinsic_verdict}`. Target kinds
+are `builtin {builtin}`, `intrinsic {denotation: "int", "string" or
+"statement"}`, `function`, and `external`. The retained `name` distinguishes
+actual spellings and resolved paths. `intrinsic_verdict` is `presence`,
+`match`, `creation` or null; null does not mean every operation is resultless.
+
+`collection_calls` contains `{caller, callee, source, definition, arguments}`.
+Arguments remain in callee-slot order and contain `{name, source, position,
+binding}`. `position` is the zero-based position among all arguments,
+excluding the command head, not the collection-only ordinal; `binding`
+is `collection {type}`, `forwarded {index}`, or null. Forwarded slot indices
+are zero-based too.
+
+The builtin classification vocabulary, also used by native observations, is:
+
+```text
+write negate_test_result set_test_from_status set_test_from_pipe let_exit
+test_value store_bg_pid trap_signal signal_flag signal_checkpoint table_delete
+table_delete_idx echo test noop exit fail exec cd wait close attest read mapfile
+argv glob rglob break continue return signal unset len strlen keys slice join
+sub gsub match match_all toupper tolower basename dirname other
+```
+
+These are compiler categories, including internal operations. For example,
+the historical `mapfile` classification is not permission to write a source
+`mapfile` command. Source names, structural tags, classification tags and
+supported target features must not be collapsed into one namespace.
+
+### Storage, acquisitions and control
+
+`binding_properties` contains `consts: [{binding, source}]`,
+`scratch: [{binding, node, diagnostic}]`, nullable `err_imports`, `immutable`
+and `global_storage: [{binding, storage}]`. Imports and immutable bindings
+are sorted name arrays; storage is `int`, `string` or `table`. ERR imports
+are the actual contextual analysis, not universal readonly/global-read
+classification; an empty ERR body can still have imports.
+
+`acquisitions` has node rows of `{source, classification}`. Classification is
+`value {introduces_taint}`, `output {buffer_eligible}`, `file_read` or
+`unresolved`. `function_outputs` contains `{name, paths}`, where paths has
+`direct`, sorted `owners` and `stdin`. Buffer eligibility is not effect
+freedom, actual capture transport or a complete value-taint answer.
+
+`input_observations` contains `{node, observations: [{source, observation}]}`.
+The observation is `reader {input, target, origins}` or
+`output {site, paths, stdin, origins}`. Reader input is `arguments`, `stdin`
+or `pipeline`; output site is `capture` or `pipeline_stage`. Origin sets use
+`shared {owner}`, `abandoned_shared {owner}`, `unrefreshed`, `incoming` and
+`stdin`. These are actual analysis visits, not runtime executions. Equal
+visits deduplicate; distinct contexts are not unioned. Missing visits and
+empty origin sets are not proof of clean input.
+
+`loop_transfers` has node rows of `{source, target, kind: "break" or "continue"}`.
+Targets identify the validator's lexical destination; never count loops
+across a function/capture body boundary.
+
+`source_fds` is the canonical source descriptor set; a runtime must also
+reserve standard descriptors. `external_dependencies` is the sorted resolved dependency list.
+Runtime private descriptor numbers are not source identities.
+
+## Supplemental native lowering observations
+
+`native_lowering` preserves actual native decisions, not a second executable
+program. It has `origins`, `private_initializations`, `scratch_constructions`,
+`capture_results`, `handler_inputs`, `observations` and `exiting_signals`.
+
+An origin has `id`, nullable `source`, `diagnostic`, nullable `parent`,
+nullable `attest` diagnostic span, boolean `for_binding` and `nonempty_test`,
+nullable `body`, and nullable `result_context`. `body` is
+`{kind: "function" or "capture", source}`. Context is `statement`, `condition`,
+`logical_guard`, `negation` or `return`. Origin IDs identify lowering
+occurrences; multiple occurrences can share a source node. Missing context
+is not statement context.
+
+A native variable reference is `{name, version, type}`. Its `type` is native
+storage typing (`int` or `string`), not necessarily the source collection's
+element type. Private initialization rows are `{target, body_origin}` and
+identify actual entry initializations, not their values. Join the owning
+scope's carrier to its structural `body.id`, then to the origin's body source;
+the carrier and body IDs are different. Scratch construction rows are
+`{origin, bindings}`.
+
+`capture_results` has node rows of `{source, result}`. A result is
+`value {type}` or `stdout`; optimized echo remains stdout. This is separate
+from presence/match results, transport and taint. `handler_inputs` contains
+`{handler: "exit" or "err", inputs: [{binding, value: native_variable_ref}]}`.
+Handler presence is independently represented in `program`.
+
+Each observation is `{block, instruction, origin, fact}`; instruction is null
+for a terminator. Source-origin instructions update the current origin; a
+block starts with its retained origin. Supported fact kinds and fields are:
+
+| `kind` | Other fields |
+|---|---|
+| `command` | `name`, `builtin`, `checked` |
+| `capture_start` | `site`, `transport`, `source` |
+| `capture_end` | `site`, `transport`, `target` |
+| `pipeline` | `capture`, `checked`, `suppressed`, `negated` |
+| `pipeline_finish` | `site`, `checked`, `preserve_status`, `verdict_joins` |
+| `redirect_push` | `site`, `checked` |
+| `redirect_pop` | `site`, `fds`, `close` |
+| `read_line`, `read_array` | `target`, `fd` |
+| `split_value` | `target` |
+| `argv_fill` | `target`, `start` |
+| `keys_fill`, `slice_fill` | `source`, `target` |
+| `match_into` | `target`, `all` |
+| `map_from_array` | `source`, `target`, `mode`, `taint_off` |
+| `glob_fill` | `target`, `checked` |
+| `lifetime_start` | `target`, `collection` |
+| `collection_publish` | `target`, `source`, `append_to` |
+| `attest`, `attest_retag` | `target`, `source` |
+| `attest_all` | `source`, `binders`, `is_map`, `if_form` |
+| `attempt_start` | `inputs` |
+| `attempt_end` | `failed` |
+| `recover_global` | `target`, `sources` |
+| `checked_completion` | `check_status` |
+| `fork`, `child_exit` | None |
+
+Capture transport is `buffer` or `memfd`; a direct value-pipeline capture uses
+`pipe`. A capture-source record is `{source: source_link?, origin: origin_id?}`.
+Pipeline capture is `none`, `reader {site}`, or
+`value {transport: "pipe", target, source}`, each with `kind`.
+Redirect close is `restore`, `keep_on_success` or `keep_and_bind_on_success`.
+Map-from-array mode is `0` (fallback key), `1` (abort) or `2` (discard);
+its trust flag remains independent.
+
+Ordinary assignments, tests, cell writes, array appends and full CFG
+terminators are deliberately not serialized as executable instructions.
+Origin presence does not prove runtime reachability; unused templates and
+repeated inlining can both leave observations. Native operational checks do
+not replace the source's explicit discard, attempt marker or result consumer.
+`exiting_signals` alone is not the unavailable portable signal plan.
+
+## A real-source example
+
+This complete source is accepted without taint bypass:
+
+```sash
+fn twice -> int { return $(( $1 * 2 )) }
+int answer=$(twice 3)
+echo "$answer"
+```
+
+Save it as `example.sb`; `sash --emit-ir example.sb >example.json` produces
+the full document. Its three top-level statement kinds are `function`,
+`declaration`, `command`; the function remains a definition and the
+initializer retains its call rather than an inlined execution template.
+The actual `facts.functions` entry is:
+
+```json
+{
+  "name": "twice",
+  "result": "int",
+  "exits": {"kind": "int"},
+  "scalars": {"arity": {"kind": "fixed", "min": 1, "max": 1}, "defects": []},
+  "collections": {"arity": 0, "slots": [null, null, null, null, null]}
+}
+```
+
+The capture's retained result is `{"kind":"value","type":"int"}`, not stdout.
+Its `twice` operation has `{"kind":"function"}` as target and no intrinsic
+verdict. Those are excerpts from actual output; the omitted source links,
+tree and other tables remain in the full artifact.

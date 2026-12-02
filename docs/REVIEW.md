@@ -28,8 +28,10 @@ free of defects.
 - [ ] Exercise the real CLI for source-level claims. Structural checks,
   resolution, bindings, semantic checks and typing must reach the exact
   SSA used by emission. `compile_to_object` is not a validation API.
-  Inspection exits (`--emit-ir`, `--manifest`) and executable backends
-  have different final gates; use the route the claim concerns.
+  IR, native and C emission reach the shared SSA taint gate; `--manifest`
+  retains its earlier boundary. Use the route the claim concerns.
+  Check JSON facts against their retained producers, not a second inference,
+  and preserve bypass provenance and unsupported-capability refusals.
 - [ ] Follow nested operands and bodies: defaults, subscripts, arithmetic
   calls, captures, wrappers, redirects, functions and EXIT/ERR. An earlier
   refusal of the outer form must not masquerade as proof of the inner rule.

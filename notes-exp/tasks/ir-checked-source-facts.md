@@ -1,6 +1,6 @@
 ---
 title: "Retain readable source structure and shared checked IR facts"
-status: open
+status: done
 priority: P1
 kind: feature
 depends:
@@ -16,6 +16,24 @@ This prerequisite supplies the semantic model used by the
 [JSON producer](emit-ir-json-for-c-transpiler.md). It is not a second
 checker or a consumer backend. [DD#16](../decisions/DD16-current-main-and-structured-json-ir.md)
 requires both comprehensibility and a robust machine interface.
+
+## Current delivery
+
+The retained source/fact package now feeds the canonical JSON version 6
+producer. The [wire reference](../../docs/IR.md) names the actual source,
+binding, type, signature, operation, input, control and lowering tables.
+Checks, result contexts, source discard, capture result/transport and
+frontend ownership observations remain separate; no exporter-private
+analysis fills absent facts. JSON export uses the shared SSA taint backstop,
+while existing bypasses remain explicit and manifest admission stays early.
+
+[Journal 054](../journal/054-structured-json-ir.md) records this final
+serialization/qualification join and accepted 13,754-check ordinary gate.
+The dated deliveries below describe their own historical boundaries, not
+today's missing work. Portable signal planning and target-regex proofs have
+separate owners and explicit unavailable capabilities. Independent consumer
+sufficiency is proved by the first generated slice, not by this producer
+milestone or by treating native observations as executable SSA.
 
 ## Structured source and correspondence
 
@@ -44,7 +62,7 @@ requires both comprehensibility and a robust machine interface.
 - [x] Retain the actual const declaration targets, scratch constructions and
   contextual ERR import identities. Lowering and ERR enforcement consume
   the retained facts; missing imports are distinct from an empty set.
-- [ ] Preserve names on the readable tree as well as identity references.
+- [x] Preserve names on the readable tree as well as identity references.
   Track globals, locals, argument collections, collection slots, scratch
   construction sites, mutability, and private-lifetime ownership.
 - [x] Preserve statement and expression locations and available byte spans.
@@ -119,11 +137,12 @@ checkboxes are not complete merely because these records now survive.
 
 ## Shared results, not a new inference layer
 
-The inspected main already returns `CheckedTypes`. Reuse it and extend the
-actual shared analyses where information is currently discarded. Its final
-binding maps do not yet supply every desired occurrence/signature fact.
+The inspected baseline already returned `CheckedTypes`. Its final binding
+maps alone did not supply the required occurrence/signature facts. The
+completed retention work extends the actual shared producers, not a second
+export-side inference pass.
 
-- [ ] Retain checked scalar and element types, array/map kinds, and actual
+- [x] Retain checked scalar and element types, array/map kinds, and actual
   expression types at their authoritative producers. Include implicit reader
   targets, loop binders, cells, slots, defaults, and nested value producers.
 - [x] Retain integer-sink and slice-bound admissions, checked DD72 default
@@ -147,12 +166,12 @@ binding maps do not yet supply every desired occurrence/signature fact.
 - [x] Retain source-linked command and interpreted arithmetic invocation
   targets, sharing the resolver's builtin/intrinsic/function/external
   classification and preserving resolved paths.
-- [ ] Export resolved user-function, intrinsic, builtin, and external targets,
+- [x] Export resolved user-function, intrinsic, builtin, and external targets,
   including bare-name arithmetic calls. Retain resolved external paths.
-- [ ] Export binding-valued operand roles from the shared operation knowledge:
+- [x] Export binding-valued operand roles from the shared operation knowledge:
   destinations, containers, slots, and ordinary string operands are not
   interchangeable. Document parameter-expansion/modifier vocabulary.
-- [ ] Preserve result channels and consumption: value-only, status/boolean,
+- [x] Preserve result channels and consumption: value-only, status/boolean,
   text plus presence/match, captured stdout, explicit discard, ordinary
   checking, negation, and best-effort are not one `suppressed` bit.
 - [x] Share and retain presence/match/creation intrinsic verdicts beside
@@ -165,7 +184,7 @@ binding maps do not yet supply every desired occurrence/signature fact.
   authority: ordinary statement, condition, logical guard, negation and
   return forwarding. Preserve prefix/final and executable-body boundaries;
   absent facts, result kinds, explicit discard and checking stay distinct.
-- [ ] Retain the shared capture-path classification and its provenance.
+- [x] Retain the shared capture-path classification and its provenance.
   A compiler-managed buffer copy and a kernel-backed read have different
   taint meaning; the consumer cannot substitute one silently.
 - [x] Link actual stdout-storage capture sites to source bodies and lowering
@@ -184,15 +203,16 @@ binding maps do not yet supply every desired occurrence/signature fact.
   semantic walk. Preserve count clamping, C-for initializer placement and
   named/capture body barriers, including unused definitions and absent IDs.
   Keep lexical source destinations distinct from executable CFG blocks.
-- [ ] Export the canonical `program_referenced_fds` result, including handlers
+- [x] Export the canonical `program_referenced_fds` result, including handlers
   and nested operands. Source numbers reserve runtime allocation space;
   private fd numbers remain runtime choices.
-- [ ] Carry validation provenance and target qualification. Do not label IR
+- [x] Carry validation provenance and target qualification. Do not label IR
   fully checked merely because `--emit-ir` returned before a later shared
   SSA backstop. Record bypasses rather than erasing them.
 - [x] Package readable/bound source, actual checked types, shared function
   analyses and final SSA-owned binding/descriptor facts in one driver result.
-  Preserve the existing preparation and output-gate order.
+  Preserve native/C and manifest admission; JSON's later SSA gate is the
+  explicitly selected DD16 change.
 - [x] Record actual source/SSA taint enforcement, including explicit bypass
   and an unreached SSA gate. This is not complete target qualification.
 

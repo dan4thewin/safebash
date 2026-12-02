@@ -104,9 +104,10 @@ compiled and linked against a matching
 It is not a standalone libc-based translation.
 .TP
 .B \-\-emit-ir
-Write the frontend IR as inert Janet data to standard output.
-This is the parsed program before internal lexical-name qualification,
-not lowered SSA or executable Janet code.
+Write versioned, inert JSON to standard output: the source-shaped frontend
+IR plus linked lexical, type, function and operation facts.
+This is not executable SSA. It reaches the shared SSA taint backstop and
+records any requested taint bypass.
 .TP
 .B \-\-manifest
 Write resolved external-command dependencies to standard output,
@@ -173,7 +174,7 @@ This explicitly disables taint checks; it does not validate external data.
 .TP
 .B \-\-no-taint-cst
 Testing switch: disable frontend/AST taint checking while retaining the
-SSA taint check for native and C emission.
+SSA taint check for IR, native and C emission.
 The spelling is historical; the compiler no longer has a CST.
 .TP
 .BR \-h ", " \-\-help
@@ -194,10 +195,10 @@ or
 instead of native compilation.
 Their payload goes to standard output; use shell redirection to save it.
 .PP
-IR and manifest output follow the frontend checks and lowering, but do
-not run the final SSA taint check used by native and C emission.
-Successful inspection is therefore not proof that executable emission
-will be accepted.
+IR, native and C emission reach the same final SSA taint check.
+Manifest output retains its earlier frontend/lowering admission boundary.
+JSON records check provenance and target qualifications; it does not
+authenticate edited data or prove an independent target supports the program.
 Extraction is a separate artifact-reading operation.
 .PP
 Native executables embed the source, IR and command manifest for
