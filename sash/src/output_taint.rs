@@ -3,13 +3,14 @@
 use crate::capture_purity::capture_body_is_pure;
 use crate::ir::*;
 use crate::ssa::BuiltinCmd;
+use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// Output paths not yet owned by a shared function, and the innermost shared
 /// owners of the other paths. This never changes the buffer/read classifier.
-#[derive(Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct OutputPaths {
-    direct: bool,
+    pub(crate) direct: bool,
     pub owners: BTreeSet<String>,
     pub stdin: bool,
 }
@@ -29,11 +30,38 @@ impl OutputPaths {
     }
 }
 
+/// Frontend source classification, not a lowered capture's actual transport
+/// or the complete taint of a value assembled from other operands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AcquisitionKind {
+    Value { introduces_taint: bool },
+    Output { buffer_eligible: bool },
+    FileRead,
+    Unresolved,
+}
+
+impl AcquisitionKind {
+    fn introduces_taint(self) -> bool {
+        match self {
+            Self::Value { introduces_taint } => introduces_taint,
+            Self::Output { buffer_eligible } => !buffer_eligible,
+            Self::FileRead | Self::Unresolved => true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Acquisition {
+    pub(crate) source: NodeSource,
+    pub(crate) kind: AcquisitionKind,
+}
+
 #[derive(Default)]
 pub(crate) struct OutputTaint {
     bodies: HashMap<String, Body>,
     value_fns: HashSet<String>,
     int_returns: HashSet<String>,
+    pub(crate) acquisitions: RefCell<HashMap<NodeId, Acquisition>>,
 }
 
 impl OutputTaint {
@@ -62,10 +90,25 @@ impl OutputTaint {
         output
     }
 
-    pub fn capture(&self, body: &[Statement]) -> bool {
-        single_value_command(body)
+    pub fn capture(&self, body: &Body) -> bool {
+        let kind = single_value_command(body)
             .and_then(|c| self.value_source(c))
-            .unwrap_or_else(|| !capture_body_is_pure(body, &self.bodies, &self.value_fns))
+            .unwrap_or_else(|| AcquisitionKind::Output {
+                buffer_eligible: capture_body_is_pure(body, &self.bodies, &self.value_fns),
+            });
+        self.record(body.source, kind)
+    }
+
+    pub fn file_read(&self, source: NodeSource) -> bool {
+        self.record(source, AcquisitionKind::FileRead)
+    }
+
+    fn record(&self, source: NodeSource, kind: AcquisitionKind) -> bool {
+        let acquisition = Acquisition { source, kind };
+        if let Some(id) = acquisition.source.id {
+            self.acquisitions.borrow_mut().insert(id, acquisition);
+        }
+        acquisition.kind.introduces_taint()
     }
 
     pub fn paths(
@@ -150,18 +193,23 @@ impl OutputTaint {
         paths
     }
 
-    fn value_source(&self, c: &Command) -> Option<bool> {
+    fn value_source(&self, c: &Command) -> Option<AcquisitionKind> {
         let name = match &c.name.kind {
             ExprKind::Literal(name) => name.as_str(),
-            _ => return Some(true),
+            _ => return Some(AcquisitionKind::Unresolved),
         };
         if matches!(name, "getenv" | "arg" | "argv") {
-            return Some(true);
+            return Some(AcquisitionKind::Value {
+                introduces_taint: true,
+            });
         }
         // Value calls return a value, not their stdout. Any input they use
         // is checked separately; stdout effects belong to the outer capture.
-        crate::resolve::evaluates_args_in_place(name, &|n| self.int_returns.contains(n))
-            .then_some(false)
+        crate::resolve::evaluates_args_in_place(name, &|n| self.int_returns.contains(n)).then_some(
+            AcquisitionKind::Value {
+                introduces_taint: false,
+            },
+        )
     }
 }
 

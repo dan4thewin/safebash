@@ -117,7 +117,19 @@ one transport inferred from a source ID or lexical capture scope.
 Integer returns, intrinsic values and optimized echo substitutions do not
 gain fictitious storage-capture sites. This retains lowering's existing
 choice without changing transport, taint or completion; complete result/
-consumption and frontend output-provenance facts remain separate work.
+consumption and contextual output-provenance joins remain separate work.
+
+The retained frontend `TaintAnalysis` keeps its actual function summaries
+and output classifier. Existing capture/file classification queries record
+their source IDs and origins: direct values distinguish new input taint,
+output bodies distinguish buffer eligibility, and file reads remain explicit.
+A classification that introduces no new taint does not prove its operands
+clean; buffer eligibility is not proof that lowering allocated a buffer.
+Missing records are unavailable facts, not clean defaults.
+Function stdout summaries retain unowned paths, innermost shared owners and
+symbolic stdin dependence. These are ownership witnesses, not transport or
+descriptor-isolation proofs. Analysis survives taint bypass, including its
+unenforced diagnostics, while enforcement remains separately recorded.
 
 The shared intrinsic classifier distinguishes presence (`arg`/`getenv`),
 match (`match`/`sub`/`gsub`) and creation (`mkdtemp`) verdicts. Checked command
@@ -148,9 +160,10 @@ Janet schema 5.
 `CheckedTypes` is the type checker's result, not a hint to a second inference
 pass. The integration driver's `PreparedProgram` keeps the readable and
 bound trees, actual checked types, shared function analyses, and one final
-`SsaProgram` together. Lowering still uses the bound tree. The retained SSA
-owns source-name correspondence, canonical source-FD reservations and the
-binding facts completed by the late ERR gate, not an earlier partial copy.
+`SsaProgram` together with the frontend taint analysis. Lowering still uses
+the bound tree. The retained SSA owns source-name correspondence, canonical
+source-FD reservations and the binding facts completed by the late ERR gate,
+not an earlier partial copy.
 Signal planning and handler checks retain their existing order.
 
 The package records source-taint enforcement separately from the SSA gate:

@@ -5072,6 +5072,8 @@ use std::collections::HashSet;
 pub(crate) struct TaintAnalysis {
     pub(crate) diagnostics: Vec<Diagnostic>,
     pub(crate) signal_pairs: HashSet<(Span, Span)>,
+    pub(crate) output: OutputTaint,
+    pub(crate) function_summaries: HashMap<String, FnSummary>,
     exit_reads: std::collections::BTreeMap<String, Vec<Diagnostic>>,
     sources: HashMap<String, (Span, String)>,
 }
@@ -5111,7 +5113,10 @@ pub(crate) fn check_taint(
     let mut interface = crate::bindings::global_names(program);
     interface.extend((0..MAX_COLLECTION_SLOTS).map(collection_slot_name));
     let census = take_census(program);
-    let output = OutputTaint::new(program);
+    let mut analysis = TaintAnalysis {
+        output: OutputTaint::new(program),
+        ..TaintAnalysis::default()
+    };
     let empty = HashMap::new();
     let input = Origins::new();
     let scratch = BodyCx::default();
@@ -5123,7 +5128,7 @@ pub(crate) fn check_taint(
         map_names: &map_names,
         interface: &interface,
         fns: &census.fns,
-        output: &output,
+        output: &analysis.output,
         summaries: &empty,
         fname: "",
         body: &scratch,
@@ -5139,9 +5144,9 @@ pub(crate) fn check_taint(
         flow_live: true,
         condition_abort: None,
     };
-    let summaries = build_summaries(program, &census, &base);
+    analysis.function_summaries = build_summaries(program, &census, &base);
     let cx = SlotCx {
-        summaries: &summaries,
+        summaries: &analysis.function_summaries,
         ..base
     };
     taint_block(
@@ -5166,12 +5171,11 @@ pub(crate) fn check_taint(
     for (f, span) in program.statements.iter().filter_map(as_function_def) {
         diags.extend(check_function_def(f, span, &cx));
     }
-    TaintAnalysis {
-        diagnostics: diags,
-        signal_pairs: signal_pairs.into_inner(),
-        exit_reads,
-        sources: terminals.sources,
-    }
+    analysis.diagnostics = diags;
+    analysis.signal_pairs = signal_pairs.into_inner();
+    analysis.exit_reads = exit_reads;
+    analysis.sources = terminals.sources;
+    analysis
 }
 
 struct HandlerRequirements {
@@ -8868,7 +8872,7 @@ fn is_taint_source(expr: &Expr, output: &OutputTaint) -> bool {
         // use site. Without it the value is still caught (the SSA backstop
         // fires) but only as an unspanned "SSA taint backstop" message, which
         // is a worse diagnostic for the same program.
-        ExprKind::SlurpFile(_) => true,
+        ExprKind::SlurpFile(_) => output.file_read(expr.source),
         // A source in the index or default remains a source here. Like
         // `pexp_uses_tainted`, this is used by `reject_tainted_into_array`;
         // both must visit the same children without extending the override flag.
@@ -8920,7 +8924,7 @@ fn arith_is_taint_source(arith: &ArithExpr, output: &OutputTaint) -> bool {
 /// a `attest` predicate. This covers `$(getenv …)`, `$(arg N)`, and
 /// external `$(/abs …)`. `$(argv …)` is deliberately excluded: it is an
 /// array splat governed by the splat-context check (SB5025), not a scalar.
-fn cmdsub_is_scalar_taint_source(stmts: &[Statement], output: &OutputTaint) -> bool {
+fn cmdsub_is_scalar_taint_source(stmts: &Body, output: &OutputTaint) -> bool {
     // A splat-spelled `argv` is an array splat (SB5025 elsewhere), not a
     // scalar source — don't double-diagnose it. `cmdsub_command_is(.., "argv")`
     // was the test and it matched the *name* on `stmts.first()`, so it also
@@ -9352,7 +9356,7 @@ fn check_collection_reader_taint(
 }
 
 fn check_bare_cmdsub_taint(
-    stmts: &[Statement],
+    stmts: &Body,
     span: Span,
     output: &OutputTaint,
     diags: &mut Vec<Diagnostic>,
@@ -11052,14 +11056,14 @@ fn merge_abort(target: &mut Option<Tainted>, state: Tainted) {
 }
 
 #[derive(Default)]
-struct FnSummary {
+pub(crate) struct FnSummary {
     returns: bool,
     normal: TaintEffects,
     aborted: Option<TaintEffects>,
     reads: HashMap<String, Vec<Diagnostic>>,
     origin_reads: HashMap<String, Vec<Diagnostic>>,
     stdin_reads: Vec<Diagnostic>,
-    stdout: OutputPaths,
+    pub(crate) stdout: OutputPaths,
     terminals: TerminalLog,
     exit_flows: HashMap<String, Vec<TerminalEntry>>,
 }

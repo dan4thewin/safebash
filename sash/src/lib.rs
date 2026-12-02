@@ -455,6 +455,7 @@ struct CheckedSource {
     bound: ir::Program,
     types: type_check::CheckedTypes,
     functions: std::rc::Rc<function_facts::FunctionFacts>,
+    taint: validate::TaintAnalysis,
 }
 
 /// Shared preparation; output-specific SSA taint enforcement may not have run.
@@ -495,6 +496,7 @@ fn prepare_program(input: &str, text: &str, flags: &[&str]) -> PreparedProgram {
         bound,
         types,
         functions,
+        taint: taint_analysis,
     };
 
     // Transform-time compile errors precede the dead-variable gate for every backend.
@@ -512,7 +514,7 @@ fn prepare_program(input: &str, text: &str, flags: &[&str]) -> PreparedProgram {
         &ssa.source_names,
         scratch::check_writes(&ssa, &binding_facts.scratch),
     );
-    signals::prepare(&mut ssa, &taint_analysis.signal_pairs);
+    signals::prepare(&mut ssa, &source.taint.signal_pairs);
     reject_bound_diagnostics(
         input,
         &ssa.source_names,
@@ -522,7 +524,7 @@ fn prepare_program(input: &str, text: &str, flags: &[&str]) -> PreparedProgram {
         input,
         &source.bound,
         &mut ssa,
-        &taint_analysis,
+        &source.taint,
         validation.source_taint,
     );
 
@@ -1595,6 +1597,24 @@ early
 early
 "#;
 
+    const OUTPUT_WITNESSES: &str = r#"fn buffered { echo buffer }
+fn relay { return buffered }
+fn file_source { /bin/echo from-file < /dev/null }
+str one=$(buffered)
+str two=$(buffered)
+str relay_one=$(relay)
+str relay_two=$(relay)
+str redirected=$(buffered 17>/dev/null)
+str opened=$(file_source)
+attest opened [[ $opened == from-file ]]
+str empty=$(</dev/null)
+attest empty [[ $empty == '' ]]
+str argument=$(arg 1 fallback)
+attest argument [[ $argument == fallback ]]
+echo "$one $two $relay_one $relay_two ${redirected:!} $opened"
+echo "[$empty] $argument"
+"#;
+
     const SOURCE: &str = r#"
 fn count -> int { return 7 }
 fn sum -> int { return $(( A[0] + (count) )) }
@@ -1669,6 +1689,18 @@ ERR { echo "${value:!}" 23>/dev/null }
             .map(|body| program.origins[body].body.unwrap().source)
     }
 
+    fn file_nodes(program: &ir::Program) -> Vec<ir::NodeSource> {
+        let mut nodes = Vec::new();
+        for stmt in program.bodies().flatten() {
+            ir::walk_all_exprs(stmt, &mut |expr| {
+                if matches!(expr.kind, ir::ExprKind::SlurpFile(_)) {
+                    nodes.push(expr.source);
+                }
+            });
+        }
+        nodes
+    }
+
     #[test]
     fn prepared_capture_sites_join_sources_to_actual_transport() {
         let prepared = prepare_program("capture-paths.sb", CAPTURE_PATHS, &[]);
@@ -1697,6 +1729,122 @@ ERR { echo "${value:!}" 23>/dev/null }
             let owner = capture_owner(&prepared.ssa, site);
             assert_eq!(owner, (index == 5).then_some(nodes[4]), "capture owner");
         }
+    }
+
+    #[test]
+    fn prepared_input_classifications_keep_values_and_output_distinct() {
+        use output_taint::AcquisitionKind::{Output, Value};
+        let prepared = prepare_program("input-paths.sb", CAPTURE_PATHS, &[]);
+        let nodes = capture_nodes(&prepared.source.readable);
+        assert_eq!(nodes, capture_nodes(&prepared.source.bound));
+        let acquisitions = prepared.source.taint.output.acquisitions.borrow();
+        let buffered = Output {
+            buffer_eligible: true,
+        };
+        let kernel = Output {
+            buffer_eligible: false,
+        };
+        let value = Value {
+            introduces_taint: false,
+        };
+        let expected = [
+            buffered,
+            buffered,
+            kernel,
+            kernel,
+            buffered,
+            kernel,
+            buffered,
+            kernel,
+            kernel,
+            buffered,
+            value,
+            value,
+            Value {
+                introduces_taint: true,
+            },
+        ];
+        assert_eq!(nodes.len(), expected.len());
+        assert_eq!(acquisitions.len(), nodes.len());
+        for (node, kind) in nodes.into_iter().zip(expected) {
+            let actual = acquisitions[&node.id.expect("parsed capture identity")];
+            assert_eq!(actual.source, node);
+            assert_eq!(actual.kind, kind);
+        }
+        let stdout = &prepared.source.taint.function_summaries["kernel"].stdout;
+        assert!(stdout.direct);
+        assert!(stdout.stdin);
+        assert!(stdout.owners.is_empty());
+    }
+
+    #[test]
+    fn prepared_input_owners_retain_innermost_witnesses_and_file_reads() {
+        use output_taint::{AcquisitionKind, OutputPaths};
+        for flags in [vec![], vec!["--no-taint-cst"], vec!["--no-taint"]] {
+            let prepared = prepare_program("output-witnesses.sb", OUTPUT_WITNESSES, &flags);
+            let summaries = &prepared.source.taint.function_summaries;
+            let names: std::collections::BTreeSet<_> =
+                summaries.keys().map(String::as_str).collect();
+            let definitions = prepared
+                .source
+                .bound
+                .function_defs()
+                .map(|f| f.name.as_str())
+                .collect();
+            assert_eq!(names, definitions);
+            let owned = OutputPaths {
+                owners: ["buffered".to_string()].into(),
+                ..OutputPaths::default()
+            };
+            assert_eq!(summaries["buffered"].stdout, owned);
+            assert_eq!(summaries["relay"].stdout, owned);
+            assert_eq!(
+                summaries["file_source"].stdout,
+                OutputPaths {
+                    direct: true,
+                    ..OutputPaths::default()
+                }
+            );
+            let acquisitions = prepared.source.taint.output.acquisitions.borrow();
+            let files = file_nodes(&prepared.source.readable);
+            assert_eq!(files.len(), 1);
+            let file = acquisitions[&files[0].id.expect("parsed file read identity")];
+            assert_eq!(file.source, files[0]);
+            assert_eq!(file.kind, AcquisitionKind::FileRead);
+            let input = capture_nodes(&prepared.source.readable).pop().unwrap();
+            assert_eq!(
+                acquisitions[&input.id.unwrap()].kind,
+                AcquisitionKind::Value {
+                    introduces_taint: true,
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn prepared_input_facts_do_not_hide_bypassed_diagnostics() {
+        let prepared = prepare_program(
+            "bypassed-input.sb",
+            "str value=$(/bin/echo external)\necho \"$value\"\n",
+            &["--no-taint"],
+        );
+        assert_eq!(prepared.validation.source_taint, TaintEnforcement::Bypassed);
+        assert_eq!(prepared.validation.ssa_taint, None);
+        assert!(prepared
+            .source
+            .taint
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "SB5020"));
+        let source = capture_nodes(&prepared.source.readable)[0];
+        let acquisitions = prepared.source.taint.output.acquisitions.borrow();
+        assert_eq!(acquisitions[&source.id.unwrap()].source, source);
+        assert_eq!(
+            acquisitions[&source.id.unwrap()].kind,
+            output_taint::AcquisitionKind::Output {
+                buffer_eligible: false,
+            }
+        );
     }
 
     #[test]

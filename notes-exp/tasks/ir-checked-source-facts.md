@@ -165,6 +165,10 @@ binding maps do not yet supply every desired occurrence/signature fact.
   origins, beside the selected buffer/kernel/direct-pipe transport. Preserve
   distinct repeated/template lowerings instead of assigning one route per
   source ID.
+- [x] Retain the frontend's actual acquisition classifications and completed
+  function stdout-owner summaries. Preserve direct-value/file-read origins,
+  buffer eligibility versus allocated transport, symbolic stdin witnesses,
+  and analysis/diagnostics under bypass. Missing site facts stay unavailable.
 - [ ] Export the canonical `program_referenced_fds` result, including handlers
   and nested operands. Source numbers reserve runtime allocation space;
   private fd numbers remain runtime choices.
@@ -413,6 +417,23 @@ observer repeats the four origin controls after complexity flattening.
 Exact API/CLI fixtures preserve native/C behavior and artifact bytes.
 The 13722-check gate preserves every identity/status. Complete result/
 conversion/consumption and output-provenance export remain open.
+
+**Frontend acquisition and output-owner facts retained, 2026-12-02:**
+[journal 049](../journal/049-retained-frontend-input-facts.md) records the
+actual `TaintAnalysis` in the checked package, including its classifier and
+completed function summaries. Existing queries retain source-linked direct
+values, buffer-eligible output and file reads; these are not allocated
+capture transports or operand-cleanliness proofs. Function stdout retains
+unowned paths, innermost shared owners and symbolic stdin dependence.
+Analysis and unenforced diagnostics survive bypass independently of the
+recorded enforcement state.
+
+Three cross-pass assertions reject eight independently compiled loss/
+conflation controls, all restored. Exact API/CLI fixtures preserve native/C
+behavior and artifact bytes; the 13722-check gate preserves every identity
+and status. Unqueried sites remain unavailable, not clean. Contextual
+per-site output witnesses, reader/control facts, complete result/consumption
+joins and serialization remain open.
 
 ## Proof
 

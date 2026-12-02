@@ -1,6 +1,6 @@
 ## Focus: current-main alignment and a real generated C++ slice
 
-**2026-12-02: actual stdout-capture sites retain source and lowering links.**
+**2026-12-02: frontend acquisition and output-owner facts now survive preparation.**
 DG accepted [DD#16](decisions/DD16-current-main-and-structured-json-ir.md)
 and publication of the revised producer draft and dependency-ordered
 [roadmap](tasks/cpp-current-main-roadmap.md), then authorized the linked-worktree
@@ -145,6 +145,16 @@ links, keeping call-site diagnostic spans and repeated lowering occurrences
 distinct. [Journal 048](journal/048-intrinsic-verdicts-and-source-joins.md)
 records the source/check joins and independent loss controls. Complete
 result-channel export and the generated slice remain active.
+
+The checked package also retains the actual frontend taint analysis,
+including completed function stdout summaries and source-linked acquisition
+classifications. Direct values, buffer-eligible output and file reads stay
+distinct from actual lowered storage routes. Shared-output ownership and
+symbolic stdin dependence are independent of new-source taint; bypass keeps
+analysis and its unenforced diagnostics. Missing site records are unavailable,
+not clean. [Journal 049](journal/049-retained-frontend-input-facts.md) records
+the bounded retention and its limits. Contextual output-witness, reader,
+result/consumption and serialization joins remain open.
 
 This checkout now builds its own current-main compiler and companion runtime;
 its index, locks, databases and outputs are independent. The baseline
