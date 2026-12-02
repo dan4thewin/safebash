@@ -1,6 +1,6 @@
 ## Focus: current-main alignment and a real generated C++ slice
 
-**2026-12-02: actual private-entry initialization facts are retained.**
+**2026-12-02: checked binding properties are retained.**
 DG accepted [DD#16](decisions/DD16-current-main-and-structured-json-ir.md)
 and publication of the revised producer draft and dependency-ordered
 [roadmap](tasks/cpp-current-main-roadmap.md), then authorized the linked-worktree
@@ -50,7 +50,17 @@ repair reversion, and the 13688-check gate with exactly two new mode IDs.
 The separate capture-local `len` refusal is
 [backlogged](../notes/tasks/bug-len-capture-local-binding.md), not disguised
 as a C storage failure.
-The broader checked-fact/correspondence package remains open.
+`BindingFacts` now retains actual const declaration targets and scratch
+constructions for lowering, plus canonical contextual ERR imports for the
+existing terminal gate. Const/scratch properties can overlap; ERR readonly
+access is not universal global immutability. Missing imports fail loudly
+rather than silently becoming an empty set.
+[Journal 039](journal/039-retained-binding-properties.md) records three
+cross-pass assertions, five independently compiled loss/re-inference
+controls, identical before/current native/C fixture behavior and artifacts,
+and the 13688-check preservation gate. No language rule or artifact schema
+changed. Complete operation/call/channel/provenance joins and the aggregate
+driver package remain open.
 
 This checkout now builds its own current-main compiler and companion runtime;
 its index, locks, databases and outputs are independent. The baseline

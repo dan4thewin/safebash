@@ -41,6 +41,9 @@ requires both comprehensibility and a robust machine interface.
   private initializations to lowering's existing body-entry origins.
   Preserve globals, inherited locals, arguments and slots without a second
   lifetime analysis.
+- [x] Retain the actual const declaration targets, scratch constructions and
+  contextual ERR import identities. Lowering and ERR enforcement consume
+  the retained facts; missing imports are distinct from an empty set.
 - [ ] Preserve names on the readable tree as well as identity references.
   Track globals, locals, argument collections, collection slots, scratch
   construction sites, mutability, and private-lifetime ownership.
@@ -206,6 +209,20 @@ two passing mode IDs and preserves all previous statuses. Mutability,
 remaining operation/call/channel/provenance joins and public packaging stay
 open. The independently discovered capture-local `len` refusal has a
 [native bug owner](../../notes/tasks/bug-len-capture-local-binding.md).
+
+**Binding properties retained, 2026-12-02:**
+[journal 039](../journal/039-retained-binding-properties.md) records the
+shared `BindingFacts` result. Const checking retains canonical declaration
+identities and complete target metadata, alongside the existing scratch
+construction record. Lowering uses those facts without a second const scan.
+The driver retains canonical ERR imports at the existing terminal-check
+phase; ERR checking consumes that set rather than rebuilding it. Contextual
+readonly imports are not universal immutability, and absent facts cannot
+silently become an empty set. Three API assertions reject five independently
+compiled mutations. Exact legal fixtures preserve native/C behavior and
+Janet/C bytes, and the 13688-check gate preserves every identity and status.
+Public lifetime/initialization packaging, complete type/operation and
+call/channel/provenance joins, and the aggregate driver result remain open.
 
 Package the source-shaped tree, bound correspondence, and retained facts
 through one driver result. Move body analyses out of lowering only where

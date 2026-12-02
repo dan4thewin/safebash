@@ -444,21 +444,32 @@ pub fn cli_main(args: Vec<String>) {
 
     let program = parse_and_resolve(input, &source);
     let (bound, names) = bindings::resolve(&program, &source);
-    let (type_map, taint_analysis, scratch) =
+    let (type_map, taint_analysis, binding_facts) =
         run_semantic_checks(input, &bound, &parsed.flags, &names);
     let functions = std::rc::Rc::new(function_facts::FunctionFacts::new(&bound));
 
     // Transform-time compile errors precede the dead-variable gate for every backend.
-    let mut ssa = transform_or_exit(input, &bound, &names, &type_map, &scratch, &functions);
+    let mut ssa = transform_or_exit(input, &bound, &names, &type_map, &binding_facts, &functions);
     ssa.source_names = names.clone();
-    reject_bound_diagnostics(input, &names, scratch::check_writes(&ssa, &scratch));
+    reject_bound_diagnostics(
+        input,
+        &names,
+        scratch::check_writes(&ssa, &binding_facts.scratch),
+    );
     signals::prepare(&mut ssa, &taint_analysis.signal_pairs);
     reject_bound_diagnostics(
         input,
         &names,
         regex_proof::check(&ssa, !ssa_taint_disabled(&parsed.flags)),
     );
-    check_terminal_or_exit(input, &bound, &ssa, &taint_analysis, &parsed.flags, &names);
+    check_terminal_or_exit(
+        input,
+        &bound,
+        &mut ssa,
+        &taint_analysis,
+        &parsed.flags,
+        &names,
+    );
 
     // DD#86: more-specific semantic/type/transform errors win over SB5050.
     reject_bound_diagnostics(
@@ -676,12 +687,16 @@ fn ssa_taint_disabled(flags: &[&str]) -> bool {
 fn check_terminal_or_exit(
     input: &str,
     bound: &ir::Program,
-    ssa: &ssa::SsaProgram,
+    ssa: &mut ssa::SsaProgram,
     analysis: &validate::TaintAnalysis,
     flags: &[&str],
     names: &bindings::SourceNames,
 ) {
-    let mut errors = terminal::check_err(ssa, bound);
+    ssa.binding_facts.err_imports = ssa
+        .handlers
+        .contains_key(&ir::HandlerKind::Err)
+        .then(|| validate::err_imports(bound));
+    let mut errors = terminal::check_err(ssa);
     if !cst_taint_disabled(flags) {
         errors.extend(analysis.check_signal_entries(&ssa_taint::signal_entries(ssa)));
     }
@@ -700,15 +715,13 @@ fn run_semantic_checks(
 ) -> (
     type_check::CheckedTypes,
     validate::TaintAnalysis,
-    scratch::Bindings,
+    bindings::BindingFacts,
 ) {
     // SB4044 sits outside the taint switch: a const write is no taint
     // question, and `--no-taint` must not carry one into lowering, where
     // `VersionState::define` asserts it never arrives.
-    let mut tdiags = validate::check_const_writes(program);
-    let (scratch, scratch_errors) = validate::check_scratch_bindings(program, names);
-    tdiags.extend(scratch_errors);
-    let mut taint_analysis = validate::check_taint(program, &scratch);
+    let (bindings, mut tdiags) = validate::check_binding_facts(program, names);
+    let mut taint_analysis = validate::check_taint(program, &bindings.scratch);
     if !cst_taint_disabled(flags) {
         tdiags.append(&mut taint_analysis.diagnostics);
     }
@@ -755,7 +768,7 @@ fn run_semantic_checks(
     (
         type_check_or_exit(input, program, names),
         taint_analysis,
-        scratch,
+        bindings,
     )
 }
 
@@ -793,10 +806,10 @@ fn transform_or_exit(
     program: &crate::ir::Program,
     names: &bindings::SourceNames,
     type_map: &type_check::CheckedTypes,
-    scratch: &scratch::Bindings,
+    bindings: &bindings::BindingFacts,
     functions: &std::rc::Rc<function_facts::FunctionFacts>,
 ) -> crate::ssa::SsaProgram {
-    let (ssa, diags) = transform::ir_to_ssa_typed(program, type_map, scratch, functions);
+    let (ssa, diags) = transform::ir_to_ssa_typed(program, type_map, bindings, functions);
     if !diags.is_empty() {
         for d in &diags {
             eprintln!("{}:{}", input, names.restore(d));

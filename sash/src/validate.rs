@@ -118,6 +118,23 @@ fn check_block_value_rules(
     }
 }
 
+pub(crate) fn check_binding_facts(
+    program: &Program,
+    names: &crate::bindings::SourceNames,
+) -> (crate::bindings::BindingFacts, Vec<Diagnostic>) {
+    let (consts, mut diagnostics) = check_const_writes(program);
+    let (scratch, scratch_errors) = check_scratch_bindings(program, names);
+    diagnostics.extend(scratch_errors);
+    (
+        crate::bindings::BindingFacts {
+            consts,
+            scratch,
+            err_imports: None,
+        },
+        diagnostics,
+    )
+}
+
 /// SB4044: a `const`/`readonly` variable cannot be reassigned, through any
 /// channel.
 ///
@@ -131,33 +148,38 @@ fn check_block_value_rules(
 ///
 /// `VersionState::define` asserts what this establishes; it is not a second
 /// way to report it.
-pub fn check_const_writes(program: &Program) -> Vec<Diagnostic> {
-    let mut consts = HashSet::new();
+fn check_const_writes(program: &Program) -> (BTreeMap<String, NodeSource>, Vec<Diagnostic>) {
+    let mut consts = BTreeMap::new();
     for block in program_blocks(program) {
-        walk_stmt_tree(block, &mut |s| collect_const_names(s, &mut consts));
+        walk_stmt_tree(block, &mut |s| collect_const_bindings(s, &mut consts));
     }
     let mut diags = Vec::new();
     for block in program_blocks(program) {
         walk_stmt_tree(block, &mut |s| flag_const_writes(s, &consts, &mut diags));
     }
-    diags
+    (consts, diags)
 }
 
-pub(crate) fn collect_const_names(stmt: &Statement, consts: &mut HashSet<String>) {
-    if let StmtKind::Declaration(d) = &stmt.kind {
-        if d.keyword == DeclKeyword::Readonly {
-            consts.extend(d.assignments.iter().map(|a| a.name.clone()));
-        }
+fn collect_const_bindings(stmt: &Statement, consts: &mut BTreeMap<String, NodeSource>) {
+    let StmtKind::Declaration(d) = &stmt.kind else {
+        return;
+    };
+    if d.keyword == DeclKeyword::Readonly {
+        consts.extend(d.assignments.iter().map(|a| (a.name.clone(), a.source)));
     }
 }
 
 /// One SB4044 per const that `stmt` writes, at `stmt` — the innermost
 /// statement that writes it. Sorted, so a statement that binds two reports
 /// them in a fixed order.
-fn flag_const_writes(stmt: &Statement, consts: &HashSet<String>, diags: &mut Vec<Diagnostic>) {
+fn flag_const_writes(
+    stmt: &Statement,
+    consts: &BTreeMap<String, NodeSource>,
+    diags: &mut Vec<Diagnostic>,
+) {
     let mut hits = std::collections::BTreeSet::new();
     stmt_written_names(stmt, &mut |name| {
-        if consts.contains(name) {
+        if consts.contains_key(name) {
             hits.insert(name.to_string());
         }
     });

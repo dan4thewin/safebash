@@ -2186,6 +2186,7 @@ pub(crate) struct HandlerEntry {
 #[derive(Debug)]
 pub struct SsaProgram {
     pub(crate) source_names: crate::bindings::SourceNames,
+    pub(crate) binding_facts: crate::bindings::BindingFacts,
     pub(crate) globals: BTreeMap<String, GlobalType>,
     pub(crate) source_bindings: std::collections::HashSet<String>,
     pub(crate) immutable_bindings: std::collections::HashSet<String>,
@@ -2342,6 +2343,7 @@ impl SsaProgram {
     pub fn new() -> Self {
         Self {
             source_names: crate::bindings::SourceNames::default(),
+            binding_facts: crate::bindings::BindingFacts::default(),
             globals: BTreeMap::new(),
             source_bindings: std::collections::HashSet::new(),
             immutable_bindings: std::collections::HashSet::new(),

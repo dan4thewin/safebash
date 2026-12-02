@@ -9,24 +9,26 @@ use std::collections::HashSet;
 pub(crate) fn ir_to_ssa_typed(
     program: &Program,
     types: &crate::type_check::CheckedTypes,
-    scratch: &crate::scratch::Bindings,
+    bindings: &crate::bindings::BindingFacts,
     functions: &std::rc::Rc<crate::function_facts::FunctionFacts>,
 ) -> (SsaProgram, Vec<String>) {
     let mut ssa = SsaProgram::new();
+    ssa.binding_facts = bindings.clone();
     ssa.globals = source_globals(program, types);
     ssa.user_fds = program_referenced_fds(program);
     ssa.source_bindings = types.vars.keys().cloned().collect();
-    ssa.immutable_bindings.extend(scratch.sites.keys().cloned());
-    for body in program.bodies() {
-        walk_stmt_tree(body, &mut |stmt| {
-            crate::validate::collect_const_names(stmt, &mut ssa.immutable_bindings)
-        });
-    }
+    ssa.immutable_bindings.extend(
+        ssa.binding_facts
+            .consts
+            .keys()
+            .chain(ssa.binding_facts.scratch.sites.keys())
+            .cloned(),
+    );
     let mut state = VersionState::with_types(types.vars.clone());
     state.function_facts = std::rc::Rc::clone(functions);
     state.attempt_calls =
         super::AttemptSites::with_classes(program, functions.classes.clone()).calls;
-    state.scratch = scratch.clone();
+    state.scratch = bindings.scratch.clone();
     state.checked_collections = types.collections.clone();
     seed_global_collections(program, &ssa, &mut state);
     reserve_source_names(program, &mut state.reserved_names);
@@ -245,7 +247,7 @@ mod invariant_tests {
         ir_to_ssa_typed(
             &program,
             &types,
-            &crate::scratch::Bindings::default(),
+            &crate::bindings::BindingFacts::default(),
             &std::rc::Rc::new(functions),
         )
         .1
@@ -300,7 +302,7 @@ start
         let (_, diagnostics) = ir_to_ssa_typed(
             &program,
             &types,
-            &crate::scratch::Bindings::default(),
+            &crate::bindings::BindingFacts::default(),
             &functions,
         );
         assert!(diagnostics.is_empty(), "{diagnostics:?}");

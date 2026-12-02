@@ -100,8 +100,16 @@ carriers. Its existing origin records link actual meaningful-zero private
 initializations to the body entries that produced them, including repeated
 calls and self-tail entry. Globals, arguments, slots and live enclosing
 locals keep their existing lifetimes. This retains the existing producer's
-answer rather than introducing another lifetime analysis. Mutability,
-complete operation-specific types and public fact packaging remain open.
+answer rather than introducing another lifetime analysis. Complete
+operation-specific types and public fact packaging remain open.
+
+The shared `BindingFacts` record retains actual const declaration targets,
+scratch construction facts and contextual ERR imports. Lowering consumes
+the const/scratch identities instead of rescanning declarations. ERR checking
+consumes the canonical import set retained at its existing late gate;
+missing facts are not an empty set. These are independent properties:
+const and scratch can overlap, while an ERR import is readonly only in that
+handler context, not universally immutable.
 
 Parser-assigned node IDs travel directly with statements, bodies, declaration
 targets, expressions, arithmetic and tests through cloning and resolution.

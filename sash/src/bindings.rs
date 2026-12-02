@@ -1,7 +1,7 @@
 //! DD#86: give each lexical local one identity before typing and lowering.
 
 use crate::ir::*;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 type Scope = HashMap<String, String>;
 
@@ -63,6 +63,14 @@ pub(crate) struct SourceNames {
     scopes: Vec<ScopeOwner>,
     node_scopes: HashMap<NodeId, ScopeId>,
     references: HashMap<NodeId, BindingUse>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct BindingFacts {
+    pub(crate) consts: BTreeMap<String, NodeSource>,
+    pub(crate) scratch: crate::scratch::Bindings,
+    /// Filled at the ERR gate, not a program-wide immutability property.
+    pub(crate) err_imports: Option<HashSet<String>>,
 }
 
 impl Default for SourceNames {
@@ -876,10 +884,18 @@ echo "$rewritten"
 "#;
 
     fn private_entry_ssa(program: &Program, types: &crate::type_check::CheckedTypes) -> SsaProgram {
+        binding_facts_ssa(program, types, &BindingFacts::default())
+    }
+
+    fn binding_facts_ssa(
+        program: &Program,
+        types: &crate::type_check::CheckedTypes,
+        facts: &BindingFacts,
+    ) -> SsaProgram {
         let (ssa, errors) = crate::transform::ir_to_ssa_typed(
             program,
             types,
-            &crate::scratch::Bindings::default(),
+            facts,
             &std::rc::Rc::new(crate::function_facts::FunctionFacts::new(program)),
         );
         assert!(errors.is_empty(), "{errors:?}");
@@ -1746,6 +1762,165 @@ zero"#,
             }
         }
         assert_eq!(unknowns, 3);
+    }
+
+    const BINDING_FACTS_SOURCE: &str = r#"const frozen=outer
+const _constant_scratch=both
+str shared=main
+array ordinary=(one)
+fn inspect {
+    const item=inner
+    array _items=(left right)
+    str nested=$(const deep=nested; str _value=word; echo "$deep $_value $1 $(len A)")
+    echo "$item $nested $(len _items) $(len A)"
+}
+fn peer { str item=mutable; item=changed; echo "$item" }
+inspect argument =ordinary
+peer
+shared=changed
+echo "$frozen $_constant_scratch $shared"
+EXIT { const at_exit=bye; shared=exit; echo "$at_exit $shared" }
+ERR { const at_err=err; str work=first; work=second; echo "${frozen:!} $at_err $work" }
+"#;
+
+    const ERR_BINDING_FACTS_SOURCE: &str = r#"str shared=main
+array ordinary=(one)
+fn update { shared=changed }
+fn append { A+=(two) }
+fn observe { echo "$later" }
+fn relay { observe }
+update
+append =ordinary
+relay
+EXIT { str departing=bye; echo "$departing $shared" }
+ERR {
+    str work=local
+    work=done
+    str later=err
+    update
+    append =ordinary
+    departing=changed
+    echo "$work $later"
+}
+echo "$shared $(len ordinary)"
+"#;
+
+    #[test]
+    fn retained_binding_facts_join_sources_and_drive_lowering() {
+        let (bound, names, types) = checked_source(BINDING_FACTS_SOURCE);
+        let (mut facts, diagnostics) = crate::validate::check_binding_facts(&bound, &names);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let inspect = bound.function_defs().find(|f| f.name == "inspect").unwrap();
+        let ExprKind::CommandSubstitution(nested) = &declaration_capture(&inspect.body[2]).kind
+        else {
+            panic!("expected nested capture");
+        };
+        let declarations = [
+            &bound.statements[0],
+            &bound.statements[1],
+            &inspect.body[0],
+            &nested[0],
+            &bound.exit_block.as_ref().unwrap()[0],
+            &bound.err_block.as_ref().unwrap()[0],
+        ];
+        let expected = declarations
+            .map(|stmt| {
+                let StmtKind::Declaration(d) = &stmt.kind else {
+                    panic!("expected const declaration");
+                };
+                let target = &d.assignments[0];
+                (target.name.clone(), target.source)
+            })
+            .into_iter()
+            .collect();
+        assert_eq!(facts.consts, expected);
+        assert_eq!(facts.scratch.sites.len(), 3);
+        assert!(facts.scratch.contains("_constant_scratch"));
+        let items = bindings_named(&names, "item");
+        assert_eq!(items.len(), 2);
+        assert_eq!(
+            items
+                .iter()
+                .filter(|(name, _)| facts.consts.contains_key(*name))
+                .count(),
+            1
+        );
+
+        // Contradict the AST: lowering must use the checked classification.
+        let source = facts.consts.remove("frozen").unwrap();
+        facts.consts.insert("shared".into(), source);
+        let ssa = binding_facts_ssa(&bound, &types, &facts);
+        assert_eq!(ssa.binding_facts, facts);
+        let immutable: HashSet<_> = ssa
+            .immutable_bindings
+            .intersection(&ssa.source_bindings)
+            .cloned()
+            .collect();
+        assert_eq!(
+            immutable,
+            facts
+                .consts
+                .keys()
+                .chain(facts.scratch.sites.keys())
+                .cloned()
+                .collect()
+        );
+
+        let mut unidentified = bound;
+        unidentified.walk_source_nodes_mut(&mut |_, source| source.id = None);
+        let (unidentified, diagnostics) =
+            crate::validate::check_binding_facts(&unidentified, &names);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        assert_eq!(unidentified.consts.len(), 6);
+        assert!(unidentified
+            .consts
+            .values()
+            .all(|source| source.id.is_none()));
+    }
+
+    #[test]
+    fn retained_err_imports_are_contextual_and_authoritative() {
+        let (bound, names, types) = checked_source(ERR_BINDING_FACTS_SOURCE);
+        let (facts, diagnostics) = crate::validate::check_binding_facts(&bound, &names);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let mut ssa = binding_facts_ssa(&bound, &types, &facts);
+        assert!(ssa.binding_facts.err_imports.is_none());
+        let imports = crate::validate::err_imports(&bound);
+        assert_eq!(
+            imports,
+            ["shared", "ordinary", "later", "departing"]
+                .map(str::to_string)
+                .into_iter()
+                .collect()
+        );
+        assert!(imports.is_disjoint(&ssa.immutable_bindings));
+        ssa.binding_facts.err_imports = Some(imports);
+        let errors = crate::terminal::check_err(&ssa);
+        assert_eq!(errors.len(), 4, "{errors:?}");
+        assert!(errors.iter().all(|error| error.code == "SB5102"));
+        assert!(errors
+            .iter()
+            .any(|error| error.message.contains("`shared`")));
+
+        ssa.binding_facts
+            .err_imports
+            .as_mut()
+            .unwrap()
+            .remove("shared");
+        let errors = crate::terminal::check_err(&ssa);
+        assert_eq!(errors.len(), 3, "{errors:?}");
+        assert!(errors
+            .iter()
+            .all(|error| !error.message.contains("`shared`")));
+        ssa.binding_facts.err_imports.as_mut().unwrap().clear();
+        assert!(crate::terminal::check_err(&ssa).is_empty());
+    }
+
+    #[test]
+    #[should_panic(expected = "ERR checking requires retained import identities")]
+    fn err_check_requires_retained_imports() {
+        let (bound, _, types) = checked_source(BINDING_FACTS_SOURCE);
+        crate::terminal::check_err(&private_entry_ssa(&bound, &types));
     }
 
     #[test]
