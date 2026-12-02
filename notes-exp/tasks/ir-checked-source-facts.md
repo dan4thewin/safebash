@@ -126,6 +126,9 @@ binding maps do not yet supply every desired occurrence/signature fact.
 - [ ] Retain checked scalar and element types, array/map kinds, and actual
   expression types at their authoritative producers. Include implicit reader
   targets, loop binders, cells, slots, defaults, and nested value producers.
+- [x] Retain integer-sink and slice-bound admissions, checked DD72 default
+  literal values and actual for-binder types. Keep word types, checked
+  literal admission and legacy return conversion distinct.
 - [x] Share effective void/status/int function classification and compatible
   forwarding with lowering. Declared `Function.return_type` is insufficient;
   stdout effects and process status are separate from an integer result.
@@ -287,6 +290,28 @@ behavior and byte-identical Janet/C artifacts. The 13714-check gate preserves
 every identity/status. Arithmetic/default/sink and binder interpretation,
 remaining result/channel/provenance joins, and the aggregate package remain
 open; this is not a second type checker or a serialized interface.
+
+**Numeric inputs and binder interpretations retained, 2026-12-02:**
+[journal 044](../journal/044-numeric-inputs-and-default-literals.md) records
+source-linked integer operand admissions, checked default literal values
+and actual for-binder types. Parsed literal values, typed inputs and the
+existing return-only legacy disposition remain distinct. The scoped default
+passes retain their own answers; body-produced maps rebuild at convergence,
+and unidentified nodes gain no invented IDs. A checked default inside an
+arithmetic intrinsic's String operand does not convert that word.
+Two cross-pass API assertions reject eight independently compiled corruptions.
+Real-CLI fixtures exposed two coupled DD72 defects: the signed decimal minimum
+was rejected, and prefixed Int word defaults reached native's decimal-only
+lowerer or C's runtime parser. The shared parser and typed-word construction
+now preserve the checked values, including high-bit radix literals.
+Four dual-mode specs, frozen-before evidence and three independent source
+controls pin the repairs and String preservation. Known C output changes
+intentionally; reverting only word canonicalization restores its original
+bytes. The ordinary 13722-check gate adds exactly eight mode identities and
+preserves every previous status. Pending DD134 binder typing and the separate
+return-only String conversion repair remain unchanged. Complete arithmetic,
+result/consumption, capture/provenance, descriptor, validation and driver
+packaging work remains open; the artifact is still Janet schema 5.
 
 Package the source-shaped tree, bound correspondence, and retained facts
 through one driver result. Move body analyses out of lowering only where

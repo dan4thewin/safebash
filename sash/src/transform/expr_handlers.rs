@@ -668,7 +668,7 @@ fn arith_to_ssa(arith: &ArithExpr, expr: &Expr, state: &VersionState) -> SsaValu
         ArithExpr {
             kind: ArithExprKind::Expansion(inner),
             ..
-        } => canonicalize_arith_default(expr_to_value(inner, state)),
+        } => canonicalize_numeric_default(expr_to_value(inner, state)),
         ArithExpr {
             kind: ArithExprKind::BinOp { left, op, right },
             ..
@@ -760,13 +760,9 @@ fn subscript_read_to_ssa(
     super::expressions::subscript_to_value(name, index, state)
 }
 
-/// DD#72: in arith context, a `${s:-LITERAL}` default is used as an int operand.
-/// The default is lowered by a decimal conversion at runtime, so rewrite a
-/// non-decimal DD#72 literal default (`0xff`, `0o17`, `0b101`) to its decimal
-/// form here — the type-check D4 pass accepts exactly these literals.
-/// Arith-scoped, so a *string*-context
-/// `${s:-0xff}` keeps its literal "0xff" (that path never calls this).
-fn canonicalize_arith_default(v: SsaValue) -> SsaValue {
+/// Normalize a checked DD#72 default for the decimal-only integer lowering.
+/// Arithmetic conversions and Int subjects use this; String word defaults do not.
+pub(super) fn canonicalize_numeric_default(v: SsaValue) -> SsaValue {
     let SsaValue::DefaultValue {
         source,
         default,
@@ -776,10 +772,10 @@ fn canonicalize_arith_default(v: SsaValue) -> SsaValue {
         return v;
     };
     let SsaValue::Literal(default) = *default else {
-        unreachable!("arithmetic default must lower to a literal value");
+        unreachable!("numeric default must lower to a literal value");
     };
     let default = crate::parse::parse_dd72_literal(&default)
-        .expect("arithmetic default must be a validated DD#72 integer literal");
+        .expect("numeric default must be a validated DD#72 integer literal");
     let default = Box::new(SsaValue::Literal(default.to_string()));
     SsaValue::DefaultValue {
         source,
@@ -1373,20 +1369,20 @@ mod tests {
     }
 
     #[test]
-    fn malformed_arithmetic_defaults_cannot_survive_canonicalization() {
+    fn malformed_numeric_defaults_cannot_survive_canonicalization() {
         for default in [
             SsaValue::Literal("word".to_string()),
             SsaValue::Expr("1".to_string()),
         ] {
             let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                canonicalize_arith_default(SsaValue::DefaultValue {
+                canonicalize_numeric_default(SsaValue::DefaultValue {
                     source: Box::new(SsaValue::Literal("2".to_string())),
                     default: Box::new(default),
                     is_integer: false,
                 })
             }));
-            let msg = ice_text(&caught.expect_err("malformed arithmetic default must ICE"));
-            assert!(msg.contains("arithmetic default"), "{msg}");
+            let msg = ice_text(&caught.expect_err("malformed numeric default must ICE"));
+            assert!(msg.contains("numeric default"), "{msg}");
         }
     }
 

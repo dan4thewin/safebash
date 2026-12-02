@@ -30,7 +30,24 @@ pub struct CheckedTypes {
     pub(crate) scalar_types: HashMap<NodeId, Option<VarType>>,
     /// Assignment destinations and conversions, separate from the word's own type.
     pub(crate) assignment_values: HashMap<NodeId, AssignmentValue>,
+    pub(crate) integer_operands: HashMap<NodeId, IntegerOperand>,
+    /// Literal admissions, not a conversion of every enclosing word to an integer.
+    pub(crate) checked_defaults: HashMap<NodeId, i64>,
+    pub(crate) for_bindings: HashMap<NodeId, VarType>,
     pub(crate) operations: Vec<ResolvedOperation>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum IntegerOperand {
+    Literal(i64),
+    TypedValue,
+    LegacyReturnDisposition,
+}
+
+#[derive(Default)]
+struct DefaultChecks {
+    errors: Vec<TypeError>,
+    literals: HashMap<NodeId, i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -243,12 +260,12 @@ fn command_substitution_type(parts: &[Statement], env: &TypeEnv) -> VarType {
 /// statement (and its nested bodies).
 /// Every `$(( … ))` expression in `stmt`, checked with the DD#93 Part D
 /// attest predicates exempted from the disposition rule.
-fn check_stmt_arith_exprs(stmt: &Statement, env: &TypeEnv, errors: &mut Vec<TypeError>) {
+fn check_stmt_arith_exprs(stmt: &Statement, env: &TypeEnv, checks: &mut DefaultChecks) {
     let attest_preds = crate::validate::attest_arith_predicates(stmt);
     walk_own_exprs(stmt, &mut |e| {
         if let ExprKind::Arithmetic(a) = &e.kind {
             let exempt = attest_preds.contains(&(e as *const Expr));
-            check_arith_expr_rules(a, e.span, exempt, env, errors);
+            check_arith_expr_rules(a, e.span, exempt, env, checks);
         }
     });
 }
@@ -264,31 +281,31 @@ fn check_arith_expr_rules(
     span: Span,
     disposition_exempt: bool,
     env: &TypeEnv,
-    errors: &mut Vec<TypeError>,
+    checks: &mut DefaultChecks,
 ) {
-    check_arith_sexpr(a, span, env, errors);
+    check_arith_sexpr(a, span, env, &mut checks.errors);
     if !disposition_exempt {
-        check_arith_string_operands(a, span, env, errors);
+        check_arith_string_operands(a, span, env, &mut checks.errors);
     }
-    check_arith_default_literals(a, errors);
-    check_arith_bare_map_subscript(a, span, env, errors);
-    check_arith_expansion_string_cell(a, span, env, errors);
+    check_arith_default_literals(a, checks);
+    check_arith_bare_map_subscript(a, span, env, &mut checks.errors);
+    check_arith_expansion_string_cell(a, span, env, &mut checks.errors);
 }
 
-fn check_sexpr_string_producers(stmt: &Statement, env: &TypeEnv, errors: &mut Vec<TypeError>) {
+fn check_sexpr_string_producers(stmt: &Statement, env: &TypeEnv, checks: &mut DefaultChecks) {
     // DD#93 Part D: an attest's `(( TARGET = SOURCE ))` predicate is exempt
     // from the DD#77 D1 disposition rule. The bare source needs no `${s:-N}` /
     // `${s:?msg}` precisely because the `attest` supplies the accountability —
     // that is the whole point of the form, and the conversion is gated on `i?`
     // so it cannot misread or overflow.
-    check_stmt_arith_exprs(stmt, env, errors);
+    check_stmt_arith_exprs(stmt, env, checks);
     if let StmtKind::ArithTest(a) = &stmt.kind {
-        check_arith_expr_rules(a, stmt.span, false, env, errors);
+        check_arith_expr_rules(a, stmt.span, false, env, checks);
     }
     // arith-subscript model B: `(( m[k] = … ))` lowers to an assignment with an
     // *arithmetic* index; a map target there is the bare-`m[k]` write form.
     if let StmtKind::Assignment(a) = &stmt.kind {
-        check_arith_indexed_map_assign(a, stmt.span, env, errors);
+        check_arith_indexed_map_assign(a, stmt.span, env, &mut checks.errors);
     }
 }
 
@@ -539,7 +556,7 @@ fn check_string_scalar_operand(name: &str, span: Span, env: &TypeEnv, errors: &m
 /// a non-decimal default (`hello`, `0xff`, `5+3`, an interpolation, or empty)
 /// silently became `0` — reject it instead (SB4030). `:?` carries a message,
 /// not a numeric default, so it is never checked here.
-fn check_arith_default_literals(a: &ArithExpr, errors: &mut Vec<TypeError>) {
+fn check_arith_default_literals(a: &ArithExpr, checks: &mut DefaultChecks) {
     // The canonical walker, not a local copy. This pass had its own, and that
     // copy's `_ => {}` dropped `Subscript`/`SubscriptAssign` — so a `:-`
     // default inside a subscript index (`$(( a[${n:-abc}] ))`) was never
@@ -555,9 +572,9 @@ fn check_arith_default_literals(a: &ArithExpr, errors: &mut Vec<TypeError>) {
         if pe.operator.as_deref() != Some(":-") {
             return;
         }
-        if !default_is_arith_literal(pe.operand.as_deref()) {
+        if !check_default_literal(pe.operand.as_deref(), checks) {
             let name = &pe.name;
-            errors.push(TypeError {
+            checks.errors.push(TypeError {
                 message: format!(
                     "arithmetic default for `{name}` must be an integer literal \
                      (decimal or `0x`/`0o`/`0b`, e.g. `${{{name}:-0}}` / `${{{name}:-0xff}}`) — \
@@ -582,14 +599,20 @@ fn check_arith_default_literals(a: &ArithExpr, errors: &mut Vec<TypeError>) {
 /// `ExprKind::Literal` unconditionally, and every other branch of
 /// `parse_disposition_operator` builds one directly, so no other kind can
 /// reach here. Confirmed cold by the coverage sweep before removal.
-fn default_is_arith_literal(operand: Option<&Expr>) -> bool {
+fn check_default_literal(operand: Option<&Expr>, checks: &mut DefaultChecks) -> bool {
     let Some(op) = operand else {
         return false;
     };
     let ExprKind::Literal(s) = &op.kind else {
         return false;
     };
-    crate::parse::parse_dd72_literal(s).is_some()
+    let Some(value) = crate::parse::parse_dd72_literal(s) else {
+        return false;
+    };
+    if let Some(id) = op.source.id {
+        checks.literals.insert(id, value);
+    }
+    true
 }
 
 /// DG (2026-08-29): a `${x:-D}` default in *value* context, where the subject
@@ -601,25 +624,25 @@ fn default_is_arith_literal(operand: Option<&Expr>) -> bool {
 /// empty default) would make the disposition mixed-type, so reject it (SB4030).
 /// Arithmetic-context PEs are owned by `check_arith_default_literals`, so this
 /// walk treats `$(( … ))` as opaque (no duplicate diagnostic).
-fn check_int_value_defaults(stmt: &Statement, env: &TypeEnv, errors: &mut Vec<TypeError>) {
-    stmt.direct_exprs(&mut |e| walk_value_default(e, env, errors));
+fn check_int_value_defaults(stmt: &Statement, env: &TypeEnv, checks: &mut DefaultChecks) {
+    stmt.direct_exprs(&mut |e| walk_value_default(e, env, checks));
 }
 
 /// Walk a value-context expression tree, flagging each int-subject `${x:-D}`
 /// with a non-literal default. Mirrors `walk_expr_tree` but stops at
 /// `ExprKind::Arithmetic` (owned by `check_arith_default_literals`). A thin
 /// dispatcher — each arm delegates so the traversal stays flat.
-fn walk_value_default(expr: &Expr, env: &TypeEnv, errors: &mut Vec<TypeError>) {
+fn walk_value_default(expr: &Expr, env: &TypeEnv, checks: &mut DefaultChecks) {
     match &expr.kind {
-        ExprKind::ParameterExpansion(pe) => walk_pe_default(pe, expr.span, env, errors),
+        ExprKind::ParameterExpansion(pe) => walk_pe_default(pe, expr.span, env, checks),
         ExprKind::DoubleQuoted(parts) | ExprKind::Concat(parts) | ExprKind::Array(parts) => {
-            walk_value_slice(parts, env, errors)
+            walk_value_slice(parts, env, checks)
         }
-        ExprKind::AssocArray(pairs) => walk_value_pairs(pairs, env, errors),
+        ExprKind::AssocArray(pairs) => walk_value_pairs(pairs, env, checks),
         // Statement recursion owns command substitutions and their slot scope.
         ExprKind::CommandSubstitution(_) => {}
-        ExprKind::Subscript { index, .. } => walk_value_default(index, env, errors),
-        ExprKind::Test(t) => walk_value_test(t, env, errors),
+        ExprKind::Subscript { index, .. } => walk_value_default(index, env, checks),
+        ExprKind::Test(t) => walk_value_test(t, env, checks),
         // `$(( … ))` defaults are owned by check_arith_default_literals.
         ExprKind::Arithmetic(_) => {}
         _ => {}
@@ -627,53 +650,48 @@ fn walk_value_default(expr: &Expr, env: &TypeEnv, errors: &mut Vec<TypeError>) {
 }
 
 /// Check a `${…}` node, then descend into its cell index and default operand.
-fn walk_pe_default(
-    pe: &ParameterExpansion,
-    span: Span,
-    env: &TypeEnv,
-    errors: &mut Vec<TypeError>,
-) {
-    check_int_pe_default(pe, span, env, errors);
+fn walk_pe_default(pe: &ParameterExpansion, span: Span, env: &TypeEnv, checks: &mut DefaultChecks) {
+    check_int_pe_default(pe, span, env, checks);
     if let Some(index) = pe.index.as_deref() {
-        walk_value_default(index, env, errors);
+        walk_value_default(index, env, checks);
     }
     if let Some(op) = pe.operand.as_deref() {
-        walk_value_default(op, env, errors);
+        walk_value_default(op, env, checks);
     }
 }
 
 /// Recurse into each expr of a slice (`DoubleQuoted` / `Concat` / `Array`).
-fn walk_value_slice(parts: &[Expr], env: &TypeEnv, errors: &mut Vec<TypeError>) {
+fn walk_value_slice(parts: &[Expr], env: &TypeEnv, checks: &mut DefaultChecks) {
     for p in parts {
-        walk_value_default(p, env, errors);
+        walk_value_default(p, env, checks);
     }
 }
 
 /// Recurse into each value of an assoc-array literal.
-fn walk_value_pairs(pairs: &[(String, Expr)], env: &TypeEnv, errors: &mut Vec<TypeError>) {
+fn walk_value_pairs(pairs: &[(String, Expr)], env: &TypeEnv, checks: &mut DefaultChecks) {
     for (_, v) in pairs {
-        walk_value_default(v, env, errors);
+        walk_value_default(v, env, checks);
     }
 }
 
 /// Descend a `[[ … ]]` test tree into its operand expressions.
-fn walk_value_test(t: &TestExpr, env: &TypeEnv, errors: &mut Vec<TypeError>) {
+fn walk_value_test(t: &TestExpr, env: &TypeEnv, checks: &mut DefaultChecks) {
     match t {
         TestExpr {
             kind: TestExprKind::Unary { operand, .. },
             ..
-        } => walk_value_default(operand, env, errors),
+        } => walk_value_default(operand, env, checks),
         TestExpr {
             kind: TestExprKind::Binary { left, right, .. },
             ..
         } => {
-            walk_value_default(left, env, errors);
-            walk_value_default(right, env, errors);
+            walk_value_default(left, env, checks);
+            walk_value_default(right, env, checks);
         }
         TestExpr {
             kind: TestExprKind::Not(inner),
             ..
-        } => walk_value_test(inner, env, errors),
+        } => walk_value_test(inner, env, checks),
         TestExpr {
             kind: TestExprKind::And(l, r),
             ..
@@ -682,8 +700,8 @@ fn walk_value_test(t: &TestExpr, env: &TypeEnv, errors: &mut Vec<TypeError>) {
             kind: TestExprKind::Or(l, r),
             ..
         } => {
-            walk_value_test(l, env, errors);
-            walk_value_test(r, env, errors);
+            walk_value_test(l, env, checks);
+            walk_value_test(r, env, checks);
         }
     }
 }
@@ -693,7 +711,7 @@ fn check_int_pe_default(
     pe: &ParameterExpansion,
     span: Span,
     env: &TypeEnv,
-    errors: &mut Vec<TypeError>,
+    checks: &mut DefaultChecks,
 ) {
     if pe.operator.as_deref() != Some(":-") {
         return;
@@ -701,11 +719,11 @@ fn check_int_pe_default(
     if env.var_type(&pe.name) != VarType::Int {
         return;
     }
-    if default_is_arith_literal(pe.operand.as_deref()) {
+    if check_default_literal(pe.operand.as_deref(), checks) {
         return;
     }
     let name = &pe.name;
-    errors.push(TypeError {
+    checks.errors.push(TypeError {
         message: format!(
             "default for int `{name}` must be an integer literal (decimal or \
              `0x`/`0o`/`0b`, e.g. `${{{name}:-0}}`) — an int `:-` default triggers on \
@@ -1230,12 +1248,14 @@ pub fn type_check(program: &Program) -> Result<CheckedTypes, Vec<Diagnostic>> {
     // `$(( ))`. Covers the string intrinsics + user string
     // functions; closes the getenv/arg validator-bypass (they silently compiled
     // to 0 in a sexpr, sidestepping SB5020). bug-arith-sexpr-intrinsics-zero.
-    run_stmt_pass(program, &env, &mut errors, check_sexpr_string_producers);
+    let mut defaults = DefaultChecks::default();
+    run_stmt_pass(program, &env, &mut defaults, check_sexpr_string_producers);
 
     // DG 2026-08-29: a value-context `${int_x:-D}` default must be
     // an int literal (SB4030) — see check_int_value_defaults. Separate from the
     // arith pass, which owns `$(( … ))` defaults.
-    run_stmt_pass(program, &env, &mut errors, check_int_value_defaults);
+    run_stmt_pass(program, &env, &mut defaults, check_int_value_defaults);
+    errors.extend(defaults.errors);
 
     // A string operation on an int variable. Codegen asks the slot
     // for a string pointer and panics on the Int arm (`codegen/types.rs:29`),
@@ -1259,6 +1279,7 @@ pub fn type_check(program: &Program) -> Result<CheckedTypes, Vec<Diagnostic>> {
     run_stmt_pass(program, &env, &mut diagnostics, check_assignment_shape);
 
     if diagnostics.is_empty() {
+        env.types.checked_defaults = defaults.literals;
         env.types.scalar_types = checked_scalar_types(program, &env);
         let mut operations = Vec::new();
         run_stmt_pass(program, &env, &mut operations, record_statement_operations);
@@ -1286,6 +1307,8 @@ fn check_body_types(program: &Program, env: &mut TypeEnv, errors: &mut Vec<TypeE
         let previous = env.clone();
         env.bound.clear();
         env.types.assignment_values.clear();
+        env.types.integer_operands.clear();
+        env.types.for_bindings.clear();
         let mut pending = Vec::new();
         check_program_bodies(program, env, &mut pending);
         if *env == previous {
@@ -1307,11 +1330,11 @@ fn check_program_bodies(program: &Program, env: &mut TypeEnv, errors: &mut Vec<T
 }
 
 /// Every pass uses the same function binding and visits each statement once.
-fn run_stmt_pass<E>(
+fn run_stmt_pass<T>(
     program: &Program,
     env: &TypeEnv,
-    errors: &mut Vec<E>,
-    pass: fn(&Statement, &TypeEnv, &mut Vec<E>),
+    output: &mut T,
+    pass: fn(&Statement, &TypeEnv, &mut T),
 ) {
     let mut scopes = HashMap::new();
     let mut visit = |stmt: &Statement, owner: &str| {
@@ -1322,7 +1345,7 @@ fn run_stmt_pass<E>(
             }
             scope
         });
-        pass(stmt, scope, errors);
+        pass(stmt, scope, output);
     };
     for body in program.bodies() {
         walk_scoped_stmts(body, "", &mut visit);
@@ -1668,21 +1691,27 @@ fn int_sink_slots(name: &str) -> Option<usize> {
 /// type system already calls Int. A quoted number does **not**: quoting is the
 /// int→string conversion everywhere else in sash, so `"1"` is a string here
 /// for the same reason it is a string in a map key.
-fn operand_satisfies_int_sink(arg: &Expr, env: &TypeEnv) -> bool {
+fn integer_operand(arg: &Expr, env: &TypeEnv) -> Option<IntegerOperand> {
     if let ExprKind::Literal(text) = &arg.kind {
-        return is_int_sink_literal(text);
+        return int_sink_literal_value(text).map(IntegerOperand::Literal);
     }
-    expr_type(arg, env) == VarType::Int
+    (expr_type(arg, env) == VarType::Int).then_some(IntegerOperand::TypedValue)
 }
 
 /// Reject non-int sink operands (SB4030), retaining return's legacy dispositions.
-fn check_int_sink_operands(c: &Command, span: Span, env: &TypeEnv, errors: &mut Vec<TypeError>) {
+fn check_int_sink_operands(
+    c: &Command,
+    span: Span,
+    env: &mut TypeEnv,
+    errors: &mut Vec<TypeError>,
+) {
     let name = expr_to_name(&c.name);
     let Some(slots) = int_sink_slots(&name) else {
         return;
     };
     for arg in c.args.iter().take(slots) {
-        if operand_satisfies_int_sink(arg, env) || legacy_return_disposition(&name, arg) {
+        if let Some(value) = int_sink_operand(&name, arg, env) {
+            record_integer_operand(arg, value, env);
             continue;
         }
         errors.push(TypeError {
@@ -1692,8 +1721,20 @@ fn check_int_sink_operands(c: &Command, span: Span, env: &TypeEnv, errors: &mut 
     }
 }
 
+fn int_sink_operand(name: &str, arg: &Expr, env: &TypeEnv) -> Option<IntegerOperand> {
+    integer_operand(arg, env).or_else(|| {
+        legacy_return_disposition(name, arg).then_some(IntegerOperand::LegacyReturnDisposition)
+    })
+}
+
+fn record_integer_operand(arg: &Expr, value: IntegerOperand, env: &mut TypeEnv) {
+    if let Some(id) = arg.source.id {
+        env.types.integer_operands.insert(id, value);
+    }
+}
+
 fn legacy_return_disposition(name: &str, arg: &Expr) -> bool {
-    // Preserve the conversion until bug-return-status-string-operand is settled.
+    // Preserve the conversion until bug-return-status-string-operand is implemented.
     name == "return"
         && matches!(&arg.kind, ExprKind::ParameterExpansion(pe)
             if matches!(pe.operator.as_deref(), Some(":-" | ":?")))
@@ -2187,7 +2228,7 @@ fn check_stmt(stmt: &Statement, env: &mut TypeEnv, errors: &mut Vec<TypeError>) 
         StmtKind::Declaration(d) => check_declaration(d, stmt.span, env, errors),
         StmtKind::Command(c) => check_command(c, stmt.span, env, errors),
         StmtKind::If(if_stmt) => check_if(if_stmt, env, errors),
-        StmtKind::For(f) => check_for(f, env, errors),
+        StmtKind::For(f) => check_for(f, stmt.source, env, errors),
         StmtKind::Function(f) => check_function(f, env, errors),
         // Default: descend into every nested statement body via
         // structural_bodies(). Covers For, While, Function, Case (no
@@ -2694,22 +2735,27 @@ fn collection_fill_element(
     Some(env.var_type(&name))
 }
 
-fn check_slice_bounds(c: &Command, env: &TypeEnv, errors: &mut Vec<TypeError>) {
+fn check_slice_bounds(c: &Command, env: &mut TypeEnv, errors: &mut Vec<TypeError>) {
     let Some((_, bounds, _)) = c.slice_operands() else {
         return;
     };
     for arg in bounds {
-        let negative = matches!(&arg.kind, ExprKind::Literal(text)
-            if text.parse::<i64>().is_ok_and(|n| n < 0));
-        if !operand_satisfies_int_sink(arg, env) || negative {
-            errors.push(TypeError {
-                message: "`slice` start and count must be nonnegative integers; \
-                          convert strings explicitly with `$(( ... ))`"
-                    .to_string(),
-                span: arg.span,
-            });
-        }
+        check_slice_bound(arg, env, errors);
     }
+}
+
+fn check_slice_bound(arg: &Expr, env: &mut TypeEnv, errors: &mut Vec<TypeError>) {
+    match integer_operand(arg, env) {
+        Some(IntegerOperand::Literal(n)) if n < 0 => {}
+        Some(value) => return record_integer_operand(arg, value, env),
+        None => {}
+    }
+    errors.push(TypeError {
+        message: "`slice` start and count must be nonnegative integers; \
+                  convert strings explicitly with `$(( ... ))`"
+            .to_string(),
+        span: arg.span,
+    });
 }
 
 fn collection_fill_error(
@@ -2920,10 +2966,27 @@ fn check_unset_target(name: &str, span: Span, env: &TypeEnv, errors: &mut Vec<Ty
     });
 }
 
-fn check_for(f: &For, env: &mut TypeEnv, errors: &mut Vec<TypeError>) {
+fn check_for(f: &For, source: NodeSource, env: &mut TypeEnv, errors: &mut Vec<TypeError>) {
     check_for_binding_type(f, env, errors);
+    record_for_binding(f, source, env);
     for s in &f.body {
         check_stmt(s, env, errors);
+    }
+}
+
+fn record_for_binding(f: &For, source: NodeSource, env: &mut TypeEnv) {
+    let binding_type = env.var_type(&f.variable);
+    if let Some(id) = source.id {
+        env.types.for_bindings.insert(id, binding_type);
+    }
+    if binding_type != VarType::Int {
+        return;
+    }
+    for word in &f.words {
+        let Some(value) = integer_operand(word, env) else {
+            continue;
+        };
+        record_integer_operand(word, value, env);
     }
 }
 
@@ -3230,7 +3293,10 @@ mod tests {
     #[test]
     fn only_literal_nodes_are_arithmetic_defaults() {
         let quoted = Expr::new(ExprKind::SingleQuoted("7".to_string()), Span::new(1, 1));
-        assert!(!default_is_arith_literal(Some(&quoted)));
+        assert!(!check_default_literal(
+            Some(&quoted),
+            &mut DefaultChecks::default()
+        ));
     }
 
     #[test]

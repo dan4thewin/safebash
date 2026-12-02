@@ -1,6 +1,6 @@
 ## Focus: current-main alignment and a real generated C++ slice
 
-**2026-12-02: checked assignment interpretations retained.**
+**2026-12-02: numeric inputs retained; DD72 default defects repaired.**
 DG accepted [DD#16](decisions/DD16-current-main-and-structured-json-ir.md)
 and publication of the revised producer draft and dependency-ordered
 [roadmap](tasks/cpp-current-main-roadmap.md), then authorized the linked-worktree
@@ -99,8 +99,20 @@ and no source identities are invented.
 [Journal 043](journal/043-retained-assignment-interpretations.md) records
 two cross-pass assertions, eight independently compiled controls, unchanged
 native/C fixture behavior and Janet/C bytes, and the 13714-check preservation
-gate. Remaining arithmetic/default/sink and binder interpretation is active;
-this prerequisite is not JSON or generated-code completion.
+gate.
+Integer-sink and slice-bound admissions, checked default literal values and
+actual for-binder types now also survive checking. Literal admission remains
+separate from String word meaning; the existing return-only disposition
+exception is explicitly distinguished from typed integer values.
+Two coupled DD72 defects are repaired: signed decimal minimum defaults were
+incorrectly rejected, and prefixed Int word defaults reached inconsistent
+backend conversions. Shared parsing/canonicalization preserves their checked
+values while String defaults retain their bytes.
+[Journal 044](journal/044-numeric-inputs-and-default-literals.md) records
+eight metadata controls, three independent source controls, the intentional
+known-C artifact change, and the 13722-check gate with eight new mode IDs.
+Complete arithmetic/result/capture/provenance and driver packaging remain
+active; this prerequisite is not JSON or generated-code completion.
 
 This checkout now builds its own current-main compiler and companion runtime;
 its index, locks, databases and outputs are independent. The baseline

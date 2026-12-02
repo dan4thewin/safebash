@@ -664,25 +664,23 @@ pub fn parse_dd72_literal(s: &str) -> Option<i64> {
         Some(rest) => (true, rest),
         None => (false, s),
     };
-    let mag = parse_dd72_unsigned(body)?;
+    let Some(radix) = radix_prefix(body.as_bytes()) else {
+        return parse_dd72_decimal(s, body);
+    };
+    let mag = parse_dd72_radix(&body[2..], radix)?;
     Some(if neg { mag.wrapping_neg() } else { mag })
 }
 
-fn parse_dd72_unsigned(body: &str) -> Option<i64> {
-    let bytes = body.as_bytes();
-    if let Some(radix) = radix_prefix(bytes) {
-        let digits = &body[2..];
-        if digits.is_empty() || !digits.bytes().all(|b| (b as char).is_digit(radix)) {
-            return None;
-        }
-        return u64::from_str_radix(digits, radix).ok().map(|v| v as i64);
+fn parse_dd72_radix(digits: &str, radix: u32) -> Option<i64> {
+    if digits.is_empty() || !digits.bytes().all(|b| (b as char).is_digit(radix)) {
+        return None;
     }
-    parse_dd72_decimal(body)
+    u64::from_str_radix(digits, radix).ok().map(|v| v as i64)
 }
 
-/// A plain DD#72 decimal magnitude: non-empty ASCII digits, no leading zero
-/// except a lone `0` (leading-zero octal is rejected). `None` otherwise.
-fn parse_dd72_decimal(body: &str) -> Option<i64> {
+/// Validate the unsigned spelling, but parse the sign with the digits:
+/// i64::MIN's positive magnitude is not itself representable.
+fn parse_dd72_decimal(literal: &str, body: &str) -> Option<i64> {
     let bytes = body.as_bytes();
     if body.is_empty() || !bytes.iter().all(|b| b.is_ascii_digit()) {
         return None;
@@ -690,7 +688,7 @@ fn parse_dd72_decimal(body: &str) -> Option<i64> {
     if body.len() > 1 && bytes[0] == b'0' {
         return None;
     }
-    body.parse::<i64>().ok()
+    literal.parse::<i64>().ok()
 }
 
 /// The radix for a `0x`/`0o`/`0b` prefix (case-insensitive), or `None`.

@@ -300,11 +300,17 @@ fn source_carrying_value(
 ) -> Option<SsaValue> {
     match op {
         ":-" => {
+            let is_integer = source_is_int(&source, pe, state);
             let default = pe_operand_value(pe, state);
-            Some(SsaValue::DefaultValue {
-                is_integer: source_is_int(&source, pe, state),
+            let value = SsaValue::DefaultValue {
+                is_integer,
                 source: Box::new(source),
                 default: Box::new(default),
+            };
+            Some(if is_integer {
+                super::expr_handlers::canonicalize_numeric_default(value)
+            } else {
+                value
             })
         }
         ":?" => Some(SsaValue::RequireValue {

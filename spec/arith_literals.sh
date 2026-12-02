@@ -6,7 +6,7 @@
 set -eu
 . common.sh
 setup arith_literals
-plan=38
+plan=42
 echo "1..$plan" >&3
 
 set +e
@@ -140,6 +140,45 @@ timeout "${SPEC_COMPILE_TIMEOUT:-$SPEC_TIMEOUT}" "${SASH:-sash}" --emit-c minimu
     && minimum_gcc_warnings=$(<minimum-gcc.err) \
     && [[ $minimum_gcc_warnings != *'integer constant'* ]] \
     && [[ $minimum_runtime = 0 && ! -s minimum-emit.err ]]; chk cmin.1
+
+# DD72 signed decimal defaults include the minimum, without widening the range.
+run_sash 'fn show { int value=${A[0]:--9223372036854775808}; echo "$value" }
+int zero=0
+int scalar=${zero:--9223372036854775808}
+int array values=(0)
+int map named=([key]=0)
+int cell=${named[key]:--9223372036854775808}
+echo "$scalar $cell"
+show =values'
+[[ $rc = 0 && $out = $'-9223372036854775808 -9223372036854775808\n-9223372036854775808' \
+   && -z $err && -z $rerr ]]; chk mindef.1
+run_sash 'str invalid=word valid=5 empty=""
+echo "$(( ${invalid:--9223372036854775808} ))" "$(( ${valid:--9223372036854775808} ))" \
+     "$(( (strlen ${empty:--9223372036854775808}) ))"'
+[[ $rc = 0 && $out = "-9223372036854775808 5 20" \
+   && -z $err && -z $rerr ]]; chk mindef.2
+run_sash 'int zero=0; echo "${zero:--9223372036854775809}"'
+[[ $rc != 0 && -z $out && $err == *SB4030* \
+   && $err == *'default for int `zero` must be an integer literal'* ]]; chk mindef.3
+
+# Numeric word defaults use DD72 too; String words retain their literal bytes.
+run_sash 'fn show {
+    int first=${A[0]:-0b10}
+    int second=${B[key]:-0x20}
+    echo "$first $second"
+}
+int zero=0 kept=7
+int value=${zero:-0b11}
+int retained=${kept:-0o10}
+int array numbers=(0)
+int map named=([key]=0)
+show =numbers =named
+echo "$value $retained" "${zero:!-0o11}" "${zero:--0xff}" \
+     "${zero:-0xffffffffffffffff}" "$(( ${zero:-0x8000000000000000} ))"
+str empty=""
+echo "${empty:-0xff}" "$(( (strlen ${empty:-0xff}) ))"'
+[[ $rc = 0 && $out = $'2 32\n3 7 9 -255 -1 -9223372036854775808\n0xff 4' \
+   && -z $err && -z $rerr ]]; chk mindef.4
 
 set -e
 tally

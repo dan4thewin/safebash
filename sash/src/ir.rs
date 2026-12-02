@@ -2272,7 +2272,11 @@ pub(crate) fn validated_fd_number(target: &Expr) -> i64 {
 /// `type_check` and `parse_return`'s value/producer split share it, so a
 /// `return` word is a status value exactly when a sink would accept it as one.
 pub(crate) fn is_int_sink_literal(text: &str) -> bool {
-    text.parse::<i64>().is_ok()
+    int_sink_literal_value(text).is_some()
+}
+
+pub(crate) fn int_sink_literal_value(text: &str) -> Option<i64> {
+    text.parse().ok()
 }
 
 /// The first invalid substring field in its original spelling. Decimal

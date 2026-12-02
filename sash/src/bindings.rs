@@ -2014,6 +2014,263 @@ EXIT { int ending=19; ending=20; echo "$ending $global" }
             .is_empty());
     }
 
+    const NUMERIC_INPUTS_SOURCE: &str = r#"fn number -> int {
+    int returned=0
+    return ${returned:-0x10}
+}
+fn old_status {
+    str legacy_text=0
+    return ${legacy_text:-03}
+}
+fn forward_status { return ${early:?required} }
+fn unused_sinks { - wait -0003; fail +0009 }
+fn convert {
+    int a=$(( ${A[0]:-0xff} ))
+    int b=${B[0]:-0b10}
+    int c=$(( ${C[key]:-0o10} ))
+    int d=${D[key]:-0x20}
+    echo "$a $b $c $d"
+}
+fn relay { convert =A =B =C =D }
+array words=(alpha beta)
+int array values=(0 6)
+map text=([key]=bad)
+int map counts=([key]=0)
+relay =words =values =text =counts
+int zero=0
+int picked=${zero:-0b11}
+int boundary=${zero:-9223372036854775807}
+int keep=${picked:?0x99}
+int result=$(number)
+str empty=""
+str nested=$(int local_default=0; echo "${local_default:-0o12}")
+echo "$keep $boundary $result $nested ${empty:-0o13}"
+echo "$(( (strlen ${empty:-0xff}) ))"
+slice words 0000 +0001 selected
+slice words $zero $picked typed_selected
+echo "$(join selected ,)" "$(join typed_selected ,)"
+int loopnum=0
+for loopnum in 007 -0002 003 { echo "$loopnum" }
+for rendered in 003 010 { echo "$rendered" }
+for integer_cell in @values { echo "$integer_cell" }
+str seventh=$(arg 0007 absent)
+attest seventh [[ $seventh == absent ]]
+echo "$seventh"
+early=$late
+late=$((0))
+if old_status { echo old-ok }
+if forward_status { echo forward-ok }
+EXIT { int final=0; echo "${final:-0b100}" }
+ERR { exit -0004 }
+exit 0
+"#;
+
+    type NumericValueFact = (
+        Option<VarType>,
+        Option<crate::type_check::IntegerOperand>,
+        Option<i64>,
+    );
+
+    fn numeric_word_label(expr: &Expr, names: &SourceNames) -> String {
+        match &expr.kind {
+            ExprKind::Literal(text) => text.clone(),
+            ExprKind::SimpleExpansion(name) => format!("${}", names.original(name)),
+            ExprKind::ParameterExpansion(pe) => format!("${{{}}}", names.original(&pe.name)),
+            _ => panic!("unexpected numeric fact carrier: {expr:?}"),
+        }
+    }
+
+    fn numeric_value_facts(
+        program: &Program,
+        names: &SourceNames,
+        types: &crate::type_check::CheckedTypes,
+    ) -> std::collections::BTreeMap<String, Vec<NumericValueFact>> {
+        let mut words = std::collections::BTreeMap::<_, Vec<_>>::new();
+        let mut seen = std::collections::HashSet::new();
+        for stmt in program.bodies().flatten() {
+            walk_all_exprs(stmt, &mut |expr| {
+                let id = expr.source.id.unwrap();
+                let integer = types.integer_operands.get(&id).copied();
+                let default = types.checked_defaults.get(&id).copied();
+                if let (None, None) = (integer, default) {
+                    return;
+                }
+                assert!(seen.insert(id));
+                words
+                    .entry(numeric_word_label(expr, names))
+                    .or_default()
+                    .push((types.scalar_types[&id], integer, default));
+            });
+        }
+        assert_eq!(
+            seen.len(),
+            types.integer_operands.len() + types.checked_defaults.len()
+        );
+        words
+    }
+
+    fn for_binding_facts(
+        program: &Program,
+        names: &SourceNames,
+        types: &crate::type_check::CheckedTypes,
+    ) -> std::collections::BTreeMap<String, (VarType, Vec<Option<VarType>>)> {
+        let mut bindings = std::collections::BTreeMap::new();
+        for body in program.bodies() {
+            walk_stmt_tree(body, &mut |stmt| {
+                let StmtKind::For(f) = &stmt.kind else {
+                    return;
+                };
+                let binding_type = types.for_bindings[&stmt.source.id.unwrap()];
+                assert_eq!(binding_type, types.vars[&f.variable]);
+                let word_types = f
+                    .words
+                    .iter()
+                    .map(|word| types.scalar_types[&word.source.id.unwrap()])
+                    .collect();
+                assert!(bindings
+                    .insert(
+                        names.original(&f.variable).to_string(),
+                        (binding_type, word_types)
+                    )
+                    .is_none());
+            });
+        }
+        assert_eq!(bindings.len(), types.for_bindings.len());
+        bindings
+    }
+
+    #[test]
+    fn retained_numeric_inputs_preserve_word_types_and_checked_admissions() {
+        use crate::type_check::IntegerOperand::{LegacyReturnDisposition, Literal, TypedValue};
+        let (bound, names, types) = checked_source(NUMERIC_INPUTS_SOURCE);
+        let literal = |value| vec![(Some(VarType::String), Some(Literal(value)), None)];
+        let default = |value| vec![(Some(VarType::String), None, Some(value))];
+        let integer = vec![(Some(VarType::Int), Some(TypedValue), None)];
+        let expected = [
+            ("${returned}", integer.clone()),
+            (
+                "${legacy_text}",
+                vec![(Some(VarType::String), Some(LegacyReturnDisposition), None)],
+            ),
+            ("${early}", integer.clone()),
+            ("-0003", literal(-3)),
+            ("+0009", literal(9)),
+            ("0x10", default(16)),
+            ("0xff", vec![(Some(VarType::String), None, Some(255)); 2]),
+            ("0b10", default(2)),
+            ("0o10", default(8)),
+            ("0x20", default(32)),
+            ("0b11", default(3)),
+            ("9223372036854775807", default(i64::MAX)),
+            ("0o12", default(10)),
+            ("0000", literal(0)),
+            ("+0001", literal(1)),
+            ("007", literal(7)),
+            ("-0002", literal(-2)),
+            ("003", literal(3)),
+            ("$zero", integer.clone()),
+            ("$picked", integer),
+            ("0007", literal(7)),
+            ("0b100", default(4)),
+            ("-0004", literal(-4)),
+            ("0", literal(0)),
+        ]
+        .map(|(label, facts)| (label.to_string(), facts))
+        .into_iter()
+        .collect();
+        assert_eq!(numeric_value_facts(&bound, &names, &types), expected);
+        assert_eq!(
+            for_binding_facts(&bound, &names, &types),
+            [
+                (
+                    "loopnum".to_string(),
+                    (
+                        VarType::Int,
+                        vec![
+                            Some(VarType::String),
+                            Some(VarType::String),
+                            Some(VarType::String)
+                        ]
+                    )
+                ),
+                (
+                    "rendered".to_string(),
+                    (
+                        VarType::String,
+                        vec![Some(VarType::String), Some(VarType::String)]
+                    )
+                ),
+                (
+                    "integer_cell".to_string(),
+                    (VarType::String, vec![Some(VarType::String)])
+                ),
+            ]
+            .into_iter()
+            .collect()
+        );
+
+        let mut unidentified = bound;
+        unidentified.walk_source_nodes_mut(&mut |_, source| source.id = None);
+        let unidentified = crate::type_check::type_check(&unidentified).unwrap();
+        assert!(unidentified.integer_operands.is_empty());
+        assert!(unidentified.checked_defaults.is_empty());
+        assert!(unidentified.for_bindings.is_empty());
+
+        let (bound, names, types) =
+            checked_source("int zero=0; echo \"${zero:--9223372036854775808}\"");
+        assert_eq!(
+            numeric_value_facts(&bound, &names, &types),
+            [("-9223372036854775808".to_string(), default(i64::MIN))]
+                .into_iter()
+                .collect()
+        );
+    }
+
+    const UNKNOWN_NUMERIC_INPUTS_SOURCE: &str = r#"fn sink {
+    int from_arith=$(( ${A[0]:-0x2a} ))
+    echo "$from_arith ${A[0]:-fallback}"
+    for cell in @A { echo "$cell" }
+    return ${A[0]:-7}
+}
+fn dormant { - sink =A }
+echo ready
+"#;
+
+    #[test]
+    fn retained_numeric_inputs_do_not_type_unconstrained_slots() {
+        use crate::type_check::IntegerOperand::LegacyReturnDisposition;
+        let (bound, names, types) = checked_source(UNKNOWN_NUMERIC_INPUTS_SOURCE);
+        assert_eq!(
+            numeric_value_facts(&bound, &names, &types),
+            [
+                (
+                    "0x2a".to_string(),
+                    vec![(Some(VarType::String), None, Some(42))]
+                ),
+                (
+                    "${A}".to_string(),
+                    vec![(None, Some(LegacyReturnDisposition), None)]
+                ),
+            ]
+            .into_iter()
+            .collect()
+        );
+        assert_eq!(
+            for_binding_facts(&bound, &names, &types),
+            [(
+                "cell".to_string(),
+                (VarType::String, vec![Some(VarType::String)])
+            )]
+            .into_iter()
+            .collect()
+        );
+        assert!(!types.slot_signatures.contains_key("dormant"));
+        assert_eq!(
+            types.slot_signatures["sink"].slots,
+            [None; MAX_COLLECTION_SLOTS]
+        );
+    }
+
     const UNKNOWN_ASSIGNMENTS_SOURCE: &str = r#"fn sink {
     A=(41)
     A[0]=42
