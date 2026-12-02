@@ -670,7 +670,10 @@ impl Checker<'_> {
                 return false;
             };
             let origin = &self.program.origins[id];
-            if origin.body != Some(SourceBody::Capture) {
+            if !origin
+                .body
+                .is_some_and(|entry| entry.kind == SourceBody::Capture)
+            {
                 return false;
             }
             scope = self.program.source_body(origin.parent);

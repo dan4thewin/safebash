@@ -31,7 +31,7 @@ impl OutputPaths {
 
 #[derive(Default)]
 pub(crate) struct OutputTaint {
-    bodies: HashMap<String, Vec<Statement>>,
+    bodies: HashMap<String, Body>,
     value_fns: HashSet<String>,
     int_returns: HashSet<String>,
 }

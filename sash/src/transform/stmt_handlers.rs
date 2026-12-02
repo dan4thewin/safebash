@@ -1766,7 +1766,7 @@ fn try_capture_condition(
 
 fn capture_condition_body(
     name: &str,
-    body: &[Statement],
+    body: &Body,
     state: &mut VersionState,
     ssa: &mut SsaProgram,
     block: BlockId,
@@ -1957,7 +1957,7 @@ pub(super) fn capture_func_into(
 /// survived a capture was decided by which statement form you used.
 pub(super) fn capture_body_into(
     target_name: &str,
-    body: &[Statement],
+    body: &Body,
     state: &mut VersionState,
     ssa: &mut SsaProgram,
     block: BlockId,

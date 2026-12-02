@@ -1,6 +1,6 @@
 ## Focus: current-main alignment and a real generated C++ slice
 
-**2026-12-02: checker-owned scalar word facts are retained.**
+**2026-12-02: actual private-entry initialization facts are retained.**
 DG accepted [DD#16](decisions/DD16-current-main-and-structured-json-ir.md)
 and publication of the revised producer draft and dependency-ordered
 [roadmap](tasks/cpp-current-main-roadmap.md), then authorized the linked-worktree
@@ -39,9 +39,17 @@ The checker now records source-linked scalar word classifications in its
 final scoped environments. Unconstrained slots remain unknown; structural
 collection/test carriers have no scalar entry. Shared arithmetic-operand
 reconstruction preserves identity and actual word meaning.
-[Journal 037](journal/037-retained-scalar-word-types.md) records the two
-API invariants, five compiled loss controls, unchanged native/C fixture
-behavior and artifacts, and the zero-change 13686-check preservation gate.
+Named and anonymous carriers now preserve complete source-body roots.
+Existing lowering origins link actual meaningful-zero private assignments
+to their body entries, without a second lifetime analysis. The acceptance
+fixture also exposed a C integer-collection storage mismatch: reads now use
+the same name-wide physical storage classification as declarations.
+[Journal 038](journal/038-private-entry-facts-and-c-storage.md) records
+the source/owner links, four metadata-loss controls, the independent C
+repair reversion, and the 13688-check gate with exactly two new mode IDs.
+The separate capture-local `len` refusal is
+[backlogged](../notes/tasks/bug-len-capture-local-binding.md), not disguised
+as a C storage failure.
 The broader checked-fact/correspondence package remains open.
 
 This checkout now builds its own current-main compiler and companion runtime;
@@ -157,6 +165,12 @@ The final native/C fixtures and Janet/C artifacts preserve their prior
 results. The ordinary gate passes 13686 checks: 13673 passing, thirteen
 existing skips, exactly eight additions and no flips or retirements.
 No fresh Apple measurement is claimed.
+
+[Journal 037](journal/037-retained-scalar-word-types.md) records checker-owned
+scalar word classifications, explicit unknown slots and source-preserving
+arithmetic operand reconstruction. Two API invariants and five compiled loss
+controls pass; both fixtures preserve native/C behavior and artifact bytes.
+The 13686-check gate preserves every prior identity and status.
 
 The source-pair target now selects its runtime with `--runtime-lib`.
 The original independent current-main runs found seven exact passes, three valid

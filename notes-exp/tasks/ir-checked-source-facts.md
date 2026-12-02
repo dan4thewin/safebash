@@ -37,6 +37,10 @@ requires both comprehensibility and a robust machine interface.
   and bound trees, including functions, bodies, declaration targets,
   expressions, and arithmetic/test nodes, before lexical rewriting obscures
   correspondence.
+- [x] Retain complete source-body roots and link actual meaningful-zero
+  private initializations to lowering's existing body-entry origins.
+  Preserve globals, inherited locals, arguments and slots without a second
+  lifetime analysis.
 - [ ] Preserve names on the readable tree as well as identity references.
   Track globals, locals, argument collections, collection slots, scratch
   construction sites, mutability, and private-lifetime ownership.
@@ -183,8 +187,25 @@ Both exact legal fixtures preserve native/C behavior and byte-identical
 Janet/C artifacts; the 13686-check gate preserves every identity/status.
 This is not every arithmetic-node type, a complete operation/conversion
 model, or typed collection-construction metadata. The broader type checkbox,
-mutability/private-entry facts, call/channel/provenance joins, and the
-driver/export package remain open.
+mutability, call/channel/provenance joins, and the driver/export package
+remain open.
+
+**Private-entry facts retained, 2026-12-02:**
+[journal 038](../journal/038-private-entry-facts-and-c-storage.md) records
+complete `Body` roots through named/anonymous carriers and suppressed
+reconstruction. Actual private assignments now link to their entry origins;
+their values, ownership exclusions and execution order are unchanged.
+Two cross-pass API tests join 39 initializations and 19 body entries to
+source/resolver metadata, preserve absent IDs, and reject four independent
+compiled loss controls. The real-CLI fixture exposed a pre-existing C
+integer-collection storage mismatch; declaration/read storage now agrees,
+with `cstore.1` pinned by the original compiler and compiled repair reversion.
+Both fixtures retain Janet bytes; their C artifacts also match the originals
+when only that storage repair is reverted. The 13688-check gate adds exactly
+two passing mode IDs and preserves all previous statuses. Mutability,
+remaining operation/call/channel/provenance joins and public packaging stay
+open. The independently discovered capture-local `len` refusal has a
+[native bug owner](../../notes/tasks/bug-len-capture-local-binding.md).
 
 Package the source-shaped tree, bound correspondence, and retained facts
 through one driver result. Move body analyses out of lowering only where

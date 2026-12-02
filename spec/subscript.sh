@@ -8,7 +8,7 @@
 set -eu
 . common.sh
 setup subscript
-plan=228
+plan=229
 echo "1..$plan" >&3
 
 set +e
@@ -1609,6 +1609,21 @@ fn key { write a }
 int n=0
 /bin/sh -c "exit 7" || echo $(( n || m["$?:$(key)"] ))'
 [[ $rc = 0 && $out = 1 && -z $err && -z $rerr ]]; chk keyeval.6
+
+# Private int collections retain table storage through branch merges and calls.
+run_sash 'fn sizes {
+    int array numbers
+    int map counts
+    int scalar=5
+    if [[ $1 == set ]] {
+        numbers=(7 8)
+        counts=([key]=9)
+    } else { scalar=6 }
+    echo "$(len numbers):$(join numbers ,):$(len counts):$(join counts ,):${scalar:?bad}"
+}
+sizes set
+sizes empty'
+[[ $rc = 0 && $out = $'2:7,8:1:9:5\n0::0::6' && -z $err && -z $rerr ]]; chk cstore.1
 
 set -e
 tally

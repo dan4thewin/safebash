@@ -299,9 +299,7 @@ fn lower_function_stmt(
             stmt.span.line, stmt.span.col, f.name
         ));
     }
-    state
-        .function_bodies
-        .insert(f.name.clone(), f.body.to_vec());
+    state.function_bodies.insert(f.name.clone(), f.body.clone());
     let exits = state
         .function_facts
         .exits
@@ -333,7 +331,7 @@ fn lower_function_stmt(
 /// those labels as function names.
 fn lower_fn_template(
     name: &str,
-    body: &[Statement],
+    body: &Body,
     ssa: &mut SsaProgram,
     state: &mut VersionState,
     fn_entry: BlockId,
@@ -1341,7 +1339,7 @@ mod invariant_tests {
     #[test]
     fn redirect_scope_classification_declines_non_commands() {
         let (_, mut state, _) = fixtures();
-        state.function_bodies.insert("f".into(), vec![]);
+        state.function_bodies.insert("f".into(), Body::default());
         let command =
             Statement::command(Expr::literal("f", Span::default()), vec![], Span::default());
         let wrapped = stmt(StmtKind::Negated(Box::new(command)));

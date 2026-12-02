@@ -511,7 +511,12 @@ fn collect_storage_types(ssa: &SsaProgram) -> VarTypes {
             *kind = global.var_type();
         }
     }
+    // Every SSA version uses the same physical slot declared for its binding.
+    let storage = variable_storage_types(&types);
     types
+        .keys()
+        .map(|key| (key.clone(), storage[key.0.as_str()]))
+        .collect()
 }
 
 fn emit_body(e: &mut Emit, ssa: &SsaProgram, kind: Option<crate::ir::HandlerKind>) {

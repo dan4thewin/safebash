@@ -164,7 +164,7 @@ fn cmdsub_body_value(expr: &Expr) -> SsaValue {
         unreachable!("{CMDSUB_BODY_IS_A_SUBSTITUTION}");
     };
     SsaValue::CmdSubstBody {
-        body: stmts.to_vec(),
+        body: stmts.clone(),
     }
 }
 

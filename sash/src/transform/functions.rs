@@ -614,11 +614,8 @@ fn lift_glob_list(
 /// Preserve a sole command's value while its prefix scopes that command's
 /// own status (see [`lift_suppressed_capture`]); nested argument captures
 /// stay checked. Redirects stay on ordinary body capture.
-pub(super) fn suppressed_capture_value(
-    body: &[Statement],
-    state: &VersionState,
-) -> Option<SsaValue> {
-    let [stmt] = body else {
+pub(super) fn suppressed_capture_value(body: &Body, state: &VersionState) -> Option<SsaValue> {
+    let [stmt] = body.as_slice() else {
         return None;
     };
     if !matches!(stmt.kind, StmtKind::Suppressed(_)) {
@@ -628,14 +625,15 @@ pub(super) fn suppressed_capture_value(
     // The rebuilt capture drops the `-`, so it must not be checked again.
     Some(super::expr_handlers::capture_value(
         &Expr::new(
-            ExprKind::CommandSubstitution(
-                (vec![Statement::command(
+            ExprKind::CommandSubstitution(Body {
+                kind: vec![Statement::command(
                     c.name.clone(),
                     c.args.clone(),
                     stmt.span,
-                )])
-                .into(),
-            ),
+                )],
+                span: body.span,
+                source: body.source,
+            }),
             stmt.span,
         ),
         state,
@@ -953,7 +951,7 @@ pub(super) fn reject_recursive_call(name: &str, state: &mut VersionState) -> boo
 /// 2026-10-30): `- h` discards only the value `h` returns, so the body runs checked.
 pub(super) fn lower_inlined_body(
     name: &str,
-    body: &[Statement],
+    body: &Body,
     call_block: BlockId,
     restore_block: BlockId,
     ssa: &mut SsaProgram,
@@ -975,7 +973,7 @@ pub(super) fn lower_inlined_body(
 }
 
 pub(super) fn lower_body(
-    body: &[Statement],
+    body: &Body,
     kind: SourceBody,
     ssa: &mut SsaProgram,
     state: &mut VersionState,
@@ -986,8 +984,11 @@ pub(super) fn lower_body(
     let origin = ssa
         .current_origin
         .expect("the body just entered its origin");
-    ssa.origins[origin].body = Some(kind);
-    let inherited = initialize_body_locals(body, ssa, state, block);
+    ssa.origins[origin].body = Some(SourceBodyEntry {
+        kind,
+        source: body.source,
+    });
+    let inherited = initialize_body_locals(body, ssa, state, block, origin);
     let exit = lower_stmts(body, ssa, state, block);
     state.live_locals = inherited;
     ssa.leave_source(parent, exit);
@@ -1101,6 +1102,7 @@ fn initialize_body_locals(
     ssa: &mut SsaProgram,
     state: &mut VersionState,
     block: BlockId,
+    origin: usize,
 ) -> std::collections::HashSet<String> {
     let mut locals = std::collections::HashSet::new();
     crate::validate::collect_scope_names(body, &mut locals);
@@ -1116,7 +1118,7 @@ fn initialize_body_locals(
         state.live_locals.insert(name.clone());
         let value = local_initial_value(&name, state);
         let target = state.define_initial(&name);
-        ssa.private_initializations.insert(target.clone());
+        ssa.private_initializations.insert(target.clone(), origin);
         ssa.block_mut(block)
             .insts
             .push(SsaInst::Assign { target, value });
@@ -1237,7 +1239,7 @@ pub(super) fn inline_int_func(
 
 /// DD#81: record a call before its definition so that the later definition
 /// reports SB5041. Whole-program return typing alone does not make it defined.
-fn defined_int_function_body(name: &str, state: &VersionState) -> Option<Vec<Statement>> {
+fn defined_int_function_body(name: &str, state: &VersionState) -> Option<Body> {
     let body = state.function_bodies.get(name).cloned();
     if body.is_none() && !state.lowering_fn_template {
         state.externally_used.borrow_mut().insert(name.to_string());

@@ -292,7 +292,7 @@ pub(super) fn handle_function_call_or_command(
 /// Also the body of a function pipeline stage, inside its forked child.
 pub(super) fn inline_function_call(
     name: &str,
-    body: &[Statement],
+    body: &Body,
     c: &Command,
     ssa: &mut SsaProgram,
     state: &mut VersionState,
@@ -305,7 +305,7 @@ pub(super) fn inline_function_call(
 
 fn inline_function_body(
     name: &str,
-    body: &[Statement],
+    body: &Body,
     c: &Command,
     ssa: &mut SsaProgram,
     state: &mut VersionState,
@@ -352,7 +352,7 @@ fn inline_function_body(
 
 fn inline_prepared_function(
     name: &str,
-    body: &[Statement],
+    body: &Body,
     args: VarRef,
     coll_args: &[String],
     ssa: &mut SsaProgram,
@@ -755,7 +755,9 @@ mod invariant_tests {
         let block = ssa.entry;
         let blocks_before = ssa.blocks.len();
         let mut state = VersionState::with_types(HashMap::new());
-        state.function_bodies.insert("f".to_string(), vec![]);
+        state
+            .function_bodies
+            .insert("f".to_string(), Body::default());
         state.inlining.push("f".to_string());
         state.current_args_name = "args_7".to_string();
         state.pending_redirect_scope = Some(vec![]);
@@ -766,7 +768,7 @@ mod invariant_tests {
             args: vec![],
         };
 
-        let got = inline_function_call("f", &[], &c, &mut ssa, &mut state, block);
+        let got = inline_function_call("f", &Body::default(), &c, &mut ssa, &mut state, block);
 
         assert_eq!(got, block, "a refused call lowers nothing");
         assert_eq!(ssa.blocks.len(), blocks_before, "and creates no block");

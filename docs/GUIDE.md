@@ -93,9 +93,15 @@ separate. Binding occurrences retain explicit ordinary, argument-collection
 or slot references and their operand roles. Name operands, collection
 arguments, targets and ordinary values stay distinct; a role is not a
 read/write-effect summary. Arithmetic literal operands share the validator's
-denotation rule instead of being mistaken for local names. Actual
-private-entry/lifetime and occurrence-type facts remain work for the
-checked-fact interface.
+denotation rule instead of being mistaken for local names.
+
+Lowering preserves source-body roots through named and anonymous body
+carriers. Its existing origin records link actual meaningful-zero private
+initializations to the body entries that produced them, including repeated
+calls and self-tail entry. Globals, arguments, slots and live enclosing
+locals keep their existing lifetimes. This retains the existing producer's
+answer rather than introducing another lifetime analysis. Mutability,
+complete operation-specific types and public fact packaging remain open.
 
 Parser-assigned node IDs travel directly with statements, bodies, declaration
 targets, expressions, arithmetic and tests through cloning and resolution.

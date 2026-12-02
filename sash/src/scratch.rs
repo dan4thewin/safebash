@@ -227,7 +227,7 @@ fn write_failure(
 ) -> Option<Diagnostic> {
     let name = crate::ssa::instruction_write(inst).filter(|name| bindings.contains(name))?;
     if crate::ssa::instruction_target(inst)
-        .is_some_and(|target| program.private_initializations.contains(target))
+        .is_some_and(|target| program.private_initializations.contains_key(target))
         || origin
             .and_then(|id| program.scratch_constructions.get(&id))
             .is_some_and(|names| names.contains(name))

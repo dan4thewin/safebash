@@ -778,6 +778,7 @@ fn rename_literal_operand(name: &mut String, scope: &Scope) {
 #[cfg(test)]
 mod invariant_tests {
     use super::*;
+    use crate::ssa::{SourceBody, SourceBodyEntry, SsaInst, SsaProgram, VarRef};
 
     const OWNERS_SOURCE: &str = r#"str g=shared
 str __alpha_item=reserved
@@ -819,6 +820,204 @@ ERR { if [[ $g == shared ]] { exit 3 } }
         assert_eq!(resolve(&source, text), (bound.clone(), names.clone()));
         let types = crate::type_check::type_check(&bound).unwrap();
         (bound, names, types)
+    }
+
+    const PRIVATE_ENTRY_SOURCE: &str = r#"str shared=global
+array external_items=(root)
+fn visit {
+    str word
+    int count
+    array items
+    int array numbers
+    map labels
+    int map counts
+    if [[ $1 == set ]] {
+        word=filled
+        count=4
+        items=(one)
+        numbers=(5)
+        labels=([key]=value)
+        counts=([key]=6)
+    }
+    str captured=$(
+        str inner
+        if [[ $1 == set ]] { inner=inside }
+        word=changed
+        shared=updated
+        A[0]=slot
+        str nested=$(str deeper=deep; echo "$deeper $inner $word ${A[0]}")
+        echo "[$inner] $nested"
+    )
+    echo "[$word] $count $(len items) $(len numbers) $(len labels) $(len counts) $captured"
+}
+fn step -> int {
+    int once
+    if [[ $1 == again ]] { once=9; return step done }
+    return $once
+}
+fn writer { str stage=stage; echo "$stage" }
+fn choose { str choice=chosen; echo "$choice"; return 0 }
+visit set =external_items
+visit empty =external_items
+int result=$(step again)
+writer | /bin/cat
+writer &
+- wait
+str written=$(writer)
+echo "$written"
+if selected=$(choose) { echo "$selected" }
+echo "$shared ${external_items[0]} $result"
+EXIT { str last=$(str local=bye; echo "$local"); echo "$last" }
+"#;
+
+    const REWRITTEN_ENTRY_SOURCE: &str = r#"fn number -> int { return 7 }
+str rewritten=$(- echo $(number))
+echo "$rewritten"
+"#;
+
+    fn private_entry_ssa(program: &Program, types: &crate::type_check::CheckedTypes) -> SsaProgram {
+        let (ssa, errors) = crate::transform::ir_to_ssa_typed(
+            program,
+            types,
+            &crate::scratch::Bindings::default(),
+            &std::rc::Rc::new(crate::function_facts::FunctionFacts::new(program)),
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        ssa
+    }
+
+    fn source_body_entries(program: &Program) -> HashMap<NodeId, (SourceBody, NodeSource)> {
+        let mut bodies: HashMap<_, _> = program
+            .function_defs()
+            .map(|f| {
+                (
+                    f.body.source.id.unwrap(),
+                    (SourceBody::Function, f.body.source),
+                )
+            })
+            .collect();
+        for stmt in program.bodies().flat_map(|body| body.iter()) {
+            walk_all_exprs(stmt, &mut |expr| {
+                if let ExprKind::CommandSubstitution(body) = &expr.kind {
+                    bodies.insert(body.source.id.unwrap(), (SourceBody::Capture, body.source));
+                }
+            });
+        }
+        bodies
+    }
+
+    fn assert_initialization_origin(ssa: &SsaProgram, target: &VarRef, origin: usize) {
+        let (block, position) = ssa
+            .blocks
+            .values()
+            .find_map(|block| {
+                block
+                    .insts
+                    .iter()
+                    .position(
+                        |inst| matches!(inst, SsaInst::Assign { target: t, .. } if t == target),
+                    )
+                    .map(|position| (block, position))
+            })
+            .unwrap();
+        let marker = block.insts[..position]
+            .iter()
+            .rev()
+            .find_map(|inst| match inst {
+                SsaInst::SourceOrigin(id, _) => Some(*id),
+                _ => None,
+            });
+        assert_eq!(marker, Some(Some(origin)));
+    }
+
+    #[test]
+    fn private_entries_join_source_bodies_and_owned_bindings() {
+        let (program, names, types) = checked_source(PRIVATE_ENTRY_SOURCE);
+        let bodies = source_body_entries(&program);
+        let ssa = private_entry_ssa(&program, &types);
+        assert_eq!(ssa.private_initializations.len(), 39);
+        // The predicate capture also enters an empty body around its callee.
+        assert_eq!(
+            ssa.origins
+                .iter()
+                .filter(|origin| origin.body.is_some())
+                .count(),
+            19
+        );
+        for (origin, entry) in ssa
+            .origins
+            .iter()
+            .enumerate()
+            .filter_map(|(id, origin)| origin.body.map(|entry| (id, entry)))
+        {
+            let id = entry.source.id.expect("source body lost its identity");
+            let (kind, source) = bodies[&id];
+            assert_eq!(entry, SourceBodyEntry { kind, source });
+            let owner = names.node_scopes[&id];
+            let expected: HashSet<_> = names
+                .bindings
+                .iter()
+                .filter(|(_, binding)| binding.owner == owner)
+                .map(|(name, _)| name.clone())
+                .collect();
+            let actual: HashSet<_> = ssa
+                .private_initializations
+                .iter()
+                .filter(|(_, entry)| **entry == origin)
+                .map(|(target, _)| target.name.clone())
+                .collect();
+            assert_eq!(actual, expected, "{:?}", names.scopes[owner.0]);
+        }
+        for (target, origin) in &ssa.private_initializations {
+            let body = ssa.origins[*origin].body.unwrap();
+            assert_eq!(
+                names.bindings[&target.name].owner,
+                names.node_scopes[&body.source.id.unwrap()]
+            );
+            assert_initialization_origin(&ssa, target, *origin);
+        }
+    }
+
+    #[test]
+    fn private_entries_preserve_rewritten_and_unidentified_bodies() {
+        let (mut program, _, types) = checked_source(REWRITTEN_ENTRY_SOURCE);
+        let StmtKind::Declaration(declaration) = &program.statements[1].kind else {
+            panic!("expected capture declaration");
+        };
+        let ExprKind::CommandSubstitution(body) =
+            &declaration.assignments[0].value.as_ref().unwrap().kind
+        else {
+            panic!("expected capture body");
+        };
+        let ssa = private_entry_ssa(&program, &types);
+        assert!(ssa.private_initializations.is_empty());
+        let captures: Vec<_> = ssa
+            .origins
+            .iter()
+            .filter_map(|origin| origin.body)
+            .filter(|entry| entry.kind == SourceBody::Capture)
+            .map(|entry| entry.source)
+            .collect();
+        assert_eq!(captures, [body.source]);
+        program.walk_source_nodes_mut(&mut |_, source| source.id = None);
+        let unidentified = private_entry_ssa(&program, &types);
+        let entries: Vec<_> = unidentified
+            .origins
+            .iter()
+            .filter_map(|origin| origin.body)
+            .collect();
+        assert!(entries.iter().all(|entry| entry.source.id.is_none()));
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| (entry.kind, entry.source.origin))
+                .collect::<Vec<_>>(),
+            ssa.origins
+                .iter()
+                .filter_map(|origin| origin.body)
+                .map(|entry| (entry.kind, entry.source.origin))
+                .collect::<Vec<_>>()
+        );
     }
 
     fn function_scope(names: &SourceNames, name: &str) -> ScopeId {

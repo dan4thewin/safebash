@@ -1722,7 +1722,13 @@ mod tests {
     // stays a deliberate answer rather than an accident of the lift ordering.
     #[test]
     fn a_cmdsub_body_reports_nothing_from_the_value_walk() {
-        assert!(errors_for(&SsaValue::CmdSubstBody { body: Vec::new() }, &tainted("v")).is_empty());
+        assert!(errors_for(
+            &SsaValue::CmdSubstBody {
+                body: crate::ir::Body::default(),
+            },
+            &tainted("v"),
+        )
+        .is_empty());
     }
 
     // Both guards in `cmd_subst_taint`'s head resolution. SB5011 rewrites or

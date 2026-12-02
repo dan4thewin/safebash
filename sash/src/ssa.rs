@@ -1436,7 +1436,7 @@ pub enum SsaValue {
     /// Any redirects live on the body's own statements, where both backends
     /// already lower them; this variant carries none of its own.
     CmdSubstBody {
-        body: Vec<crate::ir::Statement>,
+        body: crate::ir::Body,
     },
     /// `$(<file)` — slurp a file's contents. The inner value is the **path**.
     ///
@@ -1998,13 +1998,19 @@ pub(crate) enum SourceBody {
     Capture,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SourceBodyEntry {
+    pub(crate) kind: SourceBody,
+    pub(crate) source: crate::ir::NodeSource,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SourceOrigin {
     pub(crate) span: crate::ir::Span,
     pub(crate) parent: Option<usize>,
     pub(crate) attest: Option<crate::ir::Span>,
     pub(crate) for_binding: bool,
-    pub(crate) body: Option<SourceBody>,
+    pub(crate) body: Option<SourceBodyEntry>,
     pub(crate) nonempty_test: bool,
 }
 
@@ -2194,7 +2200,8 @@ pub struct SsaProgram {
     pub(crate) origins: Vec<SourceOrigin>,
     pub(crate) current_origin: Option<usize>,
     pub(crate) scratch_constructions: HashMap<usize, std::collections::HashSet<String>>,
-    pub(crate) private_initializations: std::collections::HashSet<VarRef>,
+    /// Actual meaningful-zero assignments, linked to their body-entry origins.
+    pub(crate) private_initializations: HashMap<VarRef, usize>,
     /// DD#56: signals with EXIT disposition (check points inserted)
     pub exiting_signals: std::collections::HashSet<i64>,
     /// DD#14: forked pipeline stages — each stage's entry block (run by a
@@ -2349,7 +2356,7 @@ impl SsaProgram {
             origins: Vec::new(),
             current_origin: None,
             scratch_constructions: HashMap::new(),
-            private_initializations: std::collections::HashSet::new(),
+            private_initializations: HashMap::new(),
             exiting_signals: std::collections::HashSet::new(),
             compound_stages: CompoundStages::default(),
             external_deps: std::collections::BTreeSet::new(),
@@ -2650,7 +2657,7 @@ pub struct VersionState {
     /// Functions known at this point in the program.
     pub known_functions: std::collections::HashSet<String>,
     /// Function IR bodies for inline expansion at call sites.
-    pub function_bodies: HashMap<String, Vec<crate::ir::Statement>>,
+    pub function_bodies: HashMap<String, crate::ir::Body>,
     /// Variable type map from type inference.
     pub type_map: HashMap<String, crate::ir::VarType>,
     /// Source names/literal operands and compiler temporaries already allocated.
@@ -3324,7 +3331,9 @@ mod unlowerable_value_tests {
                 "IntFuncCall (g) should have been lifted during transform",
             ),
             (
-                SsaValue::CmdSubstBody { body: vec![] },
+                SsaValue::CmdSubstBody {
+                    body: crate::ir::Body::default(),
+                },
                 "CmdSubstBody should have been lifted during transform",
             ),
             (
@@ -3544,7 +3553,9 @@ mod value_walk_tests {
                 argv: vec![*word()],
                 suppressed: false,
             },
-            SsaValue::CmdSubstBody { body: vec![] },
+            SsaValue::CmdSubstBody {
+                body: crate::ir::Body::default(),
+            },
             SsaValue::SlurpFile(word()),
             SsaValue::Concat(vec![*word(), *word()]),
             SsaValue::ArithExpr {

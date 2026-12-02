@@ -41,9 +41,9 @@
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
     "binding": {
-      "available": "SourceNames retains canonical/source spellings, deterministic owners linked to AST nodes, lexical occurrence contexts, and explicit ordinary/argument-collection/slot references with operand roles. Named functions own args/A-E input contexts; captures and predicates inherit those inputs independently of private lexical ownership. global_names includes implicit main-loop and reader targets. PATH resolution retains original command spelling and head identity.",
-      "missing": "Actual private entry initialization, scratch lifetimes and mutability, complete occurrence types, function/call joins, and serialized links.",
-      "evidence": ["sash/src/bindings.rs#resolve", "sash/src/bindings.rs#global_names", "sash/src/bindings.rs#local", "sash/src/bindings.rs#child_owner", "sash/src/bindings.rs#predicate_scope", "sash/src/bindings.rs#add_scope", "sash/src/bindings.rs#own_node", "sash/src/bindings.rs#binding_reference", "sash/src/bindings.rs#reference", "sash/src/transform/functions.rs#initialize_body_locals"],
+      "available": "SourceNames retains canonical/source spellings, deterministic owners linked to AST nodes, lexical occurrence contexts, and explicit ordinary/argument-collection/slot references with operand roles. Named functions own args/A-E input contexts; captures and predicates inherit those inputs independently of private lexical ownership. global_names includes implicit main-loop and reader targets. PATH resolution retains original command spelling and head identity. Lowering preserves body roots and links actual meaningful-zero private assignments to their entry origins.",
+      "missing": "Public initialization/lifetime packaging, scratch lifetimes and mutability, complete occurrence types, function/call joins, and serialized links.",
+      "evidence": ["sash/src/bindings.rs#resolve", "sash/src/bindings.rs#global_names", "sash/src/bindings.rs#local", "sash/src/bindings.rs#child_owner", "sash/src/bindings.rs#predicate_scope", "sash/src/bindings.rs#add_scope", "sash/src/bindings.rs#own_node", "sash/src/bindings.rs#binding_reference", "sash/src/bindings.rs#reference", "sash/src/transform/functions.rs#initialize_body_locals", "sash/src/ssa.rs#SourceBodyEntry"],
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
     "type": {
@@ -83,9 +83,9 @@
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
     "capture": {
-      "available": "single_value_command/value_command and capture_body_is_pure distinguish direct values from executable stdout bodies and buffer eligibility.",
-      "missing": "Retain result channel, body identity, transport and checked completion/publication facts; purity is buffer eligibility, not freedom from effects.",
-      "evidence": ["sash/src/ir.rs#single_value_command", "sash/src/ir.rs#value_command", "sash/src/capture_purity.rs#capture_body_is_pure"],
+      "available": "single_value_command/value_command and capture_body_is_pure distinguish direct values from executable stdout bodies and buffer eligibility. Executable body entries retain root identity/origin through named and anonymous carriers, including suppressed reconstruction.",
+      "missing": "Retain result channel, transport and checked completion/publication facts; publish body links without inventing executable entries for intrinsic fast paths. Purity is buffer eligibility, not freedom from effects.",
+      "evidence": ["sash/src/ir.rs#single_value_command", "sash/src/ir.rs#value_command", "sash/src/capture_purity.rs#capture_body_is_pure", "sash/src/transform/functions.rs#lower_body", "sash/src/transform/functions.rs#suppressed_capture_value", "sash/src/transform/expr_handlers.rs#cmdsub_body_value"],
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
     "fd": {
@@ -101,9 +101,9 @@
       "owner": "notes-exp/tasks/emit-ir-json-for-c-transpiler.md"
     },
     "publication": {
-      "available": "Ordinary collection fillers accumulate complete batches; scratch is fresh and immutable. Scratch construction facts retain the exact declarator or statement ID separately from the diagnostic span. C++ append_batch preflights and transfers owned nodes without allocation; construct_fresh expires prior contents before building. Handler-visible globals preserve completed writes, not interrupted publication.",
-      "missing": "Retain append/replacement, private-entry/lifetime and handler storage facts; generate the correct publication behavior without moving fallible scratch initialization before expiry. Source immutability and alias legality remain producer checks.",
-      "evidence": ["sash/src/scratch.rs#constructions", "sash/src/scratch.rs#record_constructions", "sash/src/transform/functions.rs#initialize_body_locals", "sash-cpp/include/sash/runtime.hpp"],
+      "available": "Ordinary collection fillers accumulate complete batches; scratch is fresh and immutable. Scratch construction facts retain the exact declarator or statement ID separately from the diagnostic span. Actual private-entry assignments retain their entry-origin and source-body links. C++ append_batch preflights and transfers owned nodes without allocation; construct_fresh expires prior contents before building. Handler-visible globals preserve completed writes, not interrupted publication.",
+      "missing": "Export retained private-entry/scratch construction facts with append/replacement and handler storage facts; generate the correct publication behavior without moving fallible scratch initialization before expiry. Source immutability and alias legality remain producer checks.",
+      "evidence": ["sash/src/scratch.rs#constructions", "sash/src/scratch.rs#record_constructions", "sash/src/transform/functions.rs#initialize_body_locals", "sash/src/ssa.rs#SsaProgram", "sash-cpp/include/sash/runtime.hpp"],
       "owner": "notes-exp/tasks/cpp-current-main-runtime-alignment.md"
     },
     "regex": {
