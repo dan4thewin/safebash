@@ -247,14 +247,11 @@ pub(crate) fn walk_arith_operation_sites(
     is_value_fn: &dyn Fn(&str) -> bool,
     visit: &mut dyn FnMut(&ArithExpr, &str, CommandTarget),
 ) {
-    walk_own_exprs(stmt, &mut |e| {
-        if let ExprKind::Arithmetic(a) = &e.kind {
-            arith_operation_sites(a, is_value_fn, visit);
+    walk_own_arith_values(stmt, &mut |node| {
+        if let Some((name, target)) = arith_operation_target(node, is_value_fn) {
+            visit(node, name, target);
         }
     });
-    if let StmtKind::ArithTest(a) = &stmt.kind {
-        arith_operation_sites(a, is_value_fn, visit);
-    }
 }
 
 /// [`walk_arith_value_calls`] for one expression.
@@ -314,16 +311,14 @@ fn arith_operation_sites(
     is_value_fn: &dyn Fn(&str) -> bool,
     visit: &mut dyn FnMut(&ArithExpr, &str, CommandTarget),
 ) {
-    walk_arith_nodes_pruned(a, &mut |node| {
+    walk_arith_value_nodes(a, &mut |node| {
         if let Some((name, target)) = arith_operation_target(node, is_value_fn) {
             visit(node, name, target);
         }
-        !matches!(&node.kind, ArithExprKind::FuncCall { name, .. }
-            if crate::transform::expr_handlers::is_arith_int_intrinsic(name))
     });
 }
 
-fn arith_operation_target<'a>(
+pub(crate) fn arith_operation_target<'a>(
     node: &'a ArithExpr,
     is_value_fn: &dyn Fn(&str) -> bool,
 ) -> Option<(&'a str, CommandTarget)> {

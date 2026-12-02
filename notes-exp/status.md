@@ -1,6 +1,6 @@
 ## Focus: current-main alignment and a real generated C++ slice
 
-**2026-12-02: numeric inputs retained; DD72 default defects repaired.**
+**2026-12-02: arithmetic input types retained at their checked sources.**
 DG accepted [DD#16](decisions/DD16-current-main-and-structured-json-ir.md)
 and publication of the revised producer draft and dependency-ordered
 [roadmap](tasks/cpp-current-main-roadmap.md), then authorized the linked-worktree
@@ -111,8 +111,15 @@ values while String defaults retain their bytes.
 [Journal 044](journal/044-numeric-inputs-and-default-literals.md) records
 eight metadata controls, three independent source controls, the intentional
 known-C artifact change, and the 13722-check gate with eight new mode IDs.
-Complete arithmetic/result/capture/provenance and driver packaging remain
-active; this prerequisite is not JSON or generated-code completion.
+Arithmetic inputs now retain their pre-conversion scalar/cell types from
+final scoped environments. Unknown slots and absent IDs stay unknown/absent;
+grouped reads remain distinct from invocations. Shared root/value traversal
+preserves intrinsic words and quoted map keys while reaching their embedded
+arithmetic. [Journal 045](journal/045-retained-arithmetic-inputs.md) records
+two API assertions, eight independently compiled controls, unchanged
+native/C behavior and Janet/C artifacts, and the 13722-check preservation
+gate. Complete conversion/result/capture/provenance and driver packaging
+remain active; this prerequisite is not JSON or generated-code completion.
 
 This checkout now builds its own current-main compiler and companion runtime;
 its index, locks, databases and outputs are independent. The baseline

@@ -1053,6 +1053,30 @@ pub(crate) fn walk_arith_nodes_pruned<'a>(
     }
 }
 
+/// Arithmetic evaluation excludes intrinsic word operands and quoted map keys.
+/// Embedded word expressions are reached separately by the expression walker.
+pub(crate) fn walk_arith_value_nodes<'a>(a: &'a ArithExpr, f: &mut impl FnMut(&'a ArithExpr)) {
+    f(a);
+    for child in a.value_children() {
+        walk_arith_value_nodes(child, f);
+    }
+}
+
+pub(crate) fn walk_own_arith_values<'a>(stmt: &'a Statement, f: &mut impl FnMut(&'a ArithExpr)) {
+    walk_own_arith_roots(stmt, &mut |a| walk_arith_value_nodes(a, f));
+}
+
+pub(crate) fn walk_own_arith_roots<'a>(stmt: &'a Statement, f: &mut impl FnMut(&'a ArithExpr)) {
+    walk_own_exprs(stmt, &mut |expr| {
+        if let ExprKind::Arithmetic(a) = &expr.kind {
+            f(a);
+        }
+    });
+    if let StmtKind::ArithTest(a) = &stmt.kind {
+        f(a);
+    }
+}
+
 /// Invoke `f(name, args)` for each sexpr `FuncCall` in an `ArithExpr` tree,
 /// outermost first, through [`walk_arith_nodes`].
 ///
@@ -2730,6 +2754,42 @@ impl ArithExpr {
                 Some(expr)
             }
             _ => None,
+        }
+    }
+
+    /// The arithmetic-valued view of `children`, using lowering's word boundaries.
+    /// Total over `ArithExprKind`; do not add a wildcard.
+    fn value_children(&self) -> Vec<&ArithExpr> {
+        match &self.kind {
+            ArithExprKind::FuncCall { name, .. }
+                if crate::transform::expr_handlers::is_arith_int_intrinsic(name) =>
+            {
+                Vec::new()
+            }
+            ArithExprKind::Subscript { index, .. } if index.quoted_subscript_key().is_some() => {
+                Vec::new()
+            }
+            ArithExprKind::SubscriptAssign { index, value, .. }
+                if index.quoted_subscript_key().is_some() =>
+            {
+                vec![value]
+            }
+            ArithExprKind::Literal(_)
+            | ArithExprKind::Var(_)
+            | ArithExprKind::DollarVar(_)
+            | ArithExprKind::BinOp { .. }
+            | ArithExprKind::UnaryOp { .. }
+            | ArithExprKind::PostIncDec { .. }
+            | ArithExprKind::PreIncDec { .. }
+            | ArithExprKind::Assign { .. }
+            | ArithExprKind::CompoundAssign { .. }
+            | ArithExprKind::Ternary { .. }
+            | ArithExprKind::Comma(_)
+            | ArithExprKind::FuncCall { .. }
+            | ArithExprKind::Paren(_)
+            | ArithExprKind::Expansion(_)
+            | ArithExprKind::Subscript { .. }
+            | ArithExprKind::SubscriptAssign { .. } => self.children(),
         }
     }
 

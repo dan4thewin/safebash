@@ -2271,6 +2271,151 @@ echo ready
         );
     }
 
+    const ARITHMETIC_INPUTS_SOURCE: &str = r#"fn unit -> int { return 3 }
+fn twice -> int { return $(( ${1:-0} * 2 )) }
+fn sum -> int {
+    int local=2
+    int grouped=$(( (local) + local + $local ))
+    int cells=$(( A[0] + B["key"] + B["$((local))"] + ${A[0]} + ${B[key]} + ${C[0]:-7} + ${D[key]:?missing} ))
+    int words=$(( (len A) + (strlen local) + (strlen ${C[0]:-9}) + (strlen (${D[key]:-9})) + (strlen ${C[$((local))]:-9}) ))
+    return $(( grouped + cells + words + unit + (unit) + (twice local) ))
+}
+fn relay -> int { return sum =A =B =C =D }
+fn early {
+    copy=$later
+    echo $((copy))
+    local_copy=$local_later
+    local_later=$((9))
+    echo $((local_copy))
+}
+int array ints=(3)
+int map codes=([key]=4 [2]=4)
+((codes['key'] += 1))
+array texts=(5)
+map labels=([key]=6)
+str input=10
+attest input ((converted=input+1))
+echo "$converted $(relay =ints =codes =texts =labels)"
+later=$((8))
+early
+int tick=0
+for ((tick=0; tick<2; tick+=1)) { echo $((tick)) }
+int selector=-1
+int reaped=$(( (wait selector) ))
+echo $reaped
+EXIT { echo $((converted)) }
+"#;
+
+    fn arithmetic_input_label(node: &ArithExpr, names: &SourceNames) -> String {
+        match &node.kind {
+            ArithExprKind::Var(name) => format!("bare {}", names.original(name)),
+            ArithExprKind::DollarVar(name) => format!("dollar {}", names.original(name)),
+            ArithExprKind::Subscript { name, .. } => format!("cell {}", names.original(name)),
+            ArithExprKind::FuncCall { name, .. } => format!("group {}", names.original(name)),
+            ArithExprKind::Expansion(expr) => match &expr.kind {
+                ExprKind::ParameterExpansion(pe) => format!("import {}", names.original(&pe.name)),
+                ExprKind::Subscript { name, .. } => format!("import {}", names.original(name)),
+                _ => panic!("unexpected arithmetic import fact: {expr:?}"),
+            },
+            _ => panic!("unexpected arithmetic input fact: {node:?}"),
+        }
+    }
+
+    fn arithmetic_input_facts(
+        program: &Program,
+        names: &SourceNames,
+        types: &crate::type_check::CheckedTypes,
+    ) -> std::collections::BTreeMap<String, Vec<Option<VarType>>> {
+        let mut inputs = std::collections::BTreeMap::<_, Vec<_>>::new();
+        let mut seen = std::collections::HashSet::new();
+        let mut visit = |node: &ArithExpr| {
+            let id = node.source.id.unwrap();
+            let Some(ty) = types.arithmetic_inputs.get(&id) else {
+                return;
+            };
+            assert!(seen.insert(id));
+            if let ArithExprKind::Expansion(expr) = &node.kind {
+                assert_eq!(types.scalar_types[&expr.source.id.unwrap()], *ty);
+            }
+            inputs
+                .entry(arithmetic_input_label(node, names))
+                .or_default()
+                .push(*ty);
+        };
+        for body in program.bodies() {
+            walk_stmt_tree(body, &mut |stmt| {
+                walk_own_arith_roots(stmt, &mut |a| {
+                    walk_arith_nodes(a, &mut visit);
+                });
+            });
+        }
+        assert_eq!(seen.len(), types.arithmetic_inputs.len());
+        inputs
+    }
+
+    #[test]
+    fn retained_arithmetic_inputs_preserve_crossings_and_word_boundaries() {
+        let (bound, names, types) = checked_source(ARITHMETIC_INPUTS_SOURCE);
+        let integer = Some(VarType::Int);
+        let string = Some(VarType::String);
+        let expected = [
+            ("bare local", vec![integer; 4]),
+            ("dollar local", vec![integer]),
+            ("group local", vec![integer]),
+            ("cell A", vec![integer]),
+            ("cell B", vec![integer; 2]),
+            ("import A", vec![integer]),
+            ("import B", vec![integer]),
+            ("import C", vec![string]),
+            ("import D", vec![string]),
+            ("import 1", vec![string]),
+            ("bare grouped", vec![integer]),
+            ("bare cells", vec![integer]),
+            ("bare words", vec![integer]),
+            ("bare copy", vec![integer]),
+            ("bare local_copy", vec![integer]),
+            ("bare input", vec![string]),
+            ("bare tick", vec![integer; 3]),
+            ("bare selector", vec![integer]),
+            ("bare converted", vec![integer]),
+        ]
+        .map(|(label, inputs)| (label.to_string(), inputs))
+        .into_iter()
+        .collect();
+        assert_eq!(arithmetic_input_facts(&bound, &names, &types), expected);
+
+        let mut unidentified = bound;
+        unidentified.walk_source_nodes_mut(&mut |_, source| source.id = None);
+        let unidentified = crate::type_check::type_check(&unidentified).unwrap();
+        assert!(unidentified.arithmetic_inputs.is_empty());
+    }
+
+    const UNKNOWN_ARITHMETIC_INPUTS_SOURCE: &str = r#"fn sink -> int {
+    return $(( A[0] + ${A[0]:-7} + (len A) + (strlen ${A[0]:-9}) ))
+}
+fn dormant { - sink =A }
+echo ready
+"#;
+
+    #[test]
+    fn retained_arithmetic_inputs_preserve_unconstrained_slots() {
+        let (bound, names, types) = checked_source(UNKNOWN_ARITHMETIC_INPUTS_SOURCE);
+        assert_eq!(
+            arithmetic_input_facts(&bound, &names, &types),
+            [
+                ("cell A".to_string(), vec![None]),
+                ("import A".to_string(), vec![None]),
+            ]
+            .into_iter()
+            .collect()
+        );
+        assert!(!types.slot_signatures.contains_key("dormant"));
+        assert_eq!(
+            types.slot_signatures["sink"].slots,
+            [None; MAX_COLLECTION_SLOTS]
+        );
+    }
+
     const UNKNOWN_ASSIGNMENTS_SOURCE: &str = r#"fn sink {
     A=(41)
     A[0]=42

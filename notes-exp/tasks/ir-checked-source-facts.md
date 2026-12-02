@@ -129,6 +129,9 @@ binding maps do not yet supply every desired occurrence/signature fact.
 - [x] Retain integer-sink and slice-bound admissions, checked DD72 default
   literal values and actual for-binder types. Keep word types, checked
   literal admission and legacy return conversion distinct.
+- [x] Retain arithmetic input types before conversion, using final scoped
+  environments and existing source IDs. Preserve unknown slots and distinguish
+  interpreted invocations, intrinsic words and quoted map keys from inputs.
 - [x] Share effective void/status/int function classification and compatible
   forwarding with lowering. Declared `Function.return_type` is insufficient;
   stdout effects and process status are separate from an integer result.
@@ -312,6 +315,25 @@ preserves every previous status. Pending DD134 binder typing and the separate
 return-only String conversion repair remain unchanged. Complete arithmetic,
 result/consumption, capture/provenance, descriptor, validation and driver
 packaging work remains open; the artifact is still Janet schema 5.
+
+**Arithmetic input types retained, 2026-12-02:**
+[journal 045](../journal/045-retained-arithmetic-inputs.md) records
+`CheckedTypes.arithmetic_inputs`, joining arithmetic source IDs to their
+actual scalar/cell input types before conversion. Collection signatures,
+grouped variable reads and forward-inferred private copies use the final
+scoped environment; unconstrained slots remain unknown and absent IDs stay
+absent. Invocation classification remains with the shared resolver.
+Canonical root discovery and interpreted value traversal preserve intrinsic
+word and quoted-map-key boundaries while still reaching arithmetic embedded
+inside those words. The API assertion independently uses structural descent.
+Two cross-pass assertions pin 25 known and two unknown inputs and reject
+eight independently compiled corruptions. Both legal fixtures preserve
+native/C behavior and byte-identical Janet/C artifacts. The initial quoted
+`strlen` operand was an existing parser refusal, not a new language allowance
+or a parser repair. The ordinary 13722-check gate preserves every identity
+and status, with no new or retired specs. Complete conversion/result joins,
+capture/provenance, descriptors, validation and the driver/export package
+remain open.
 
 Package the source-shaped tree, bound correspondence, and retained facts
 through one driver result. Move body analyses out of lowering only where

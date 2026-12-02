@@ -28,6 +28,9 @@ pub struct CheckedTypes {
     /// Scalar word classifications by source node; None preserves an unknown slot.
     /// Structural literals/tests are absent. Operand roles remain independent.
     pub(crate) scalar_types: HashMap<NodeId, Option<VarType>>,
+    /// Types read by arithmetic before conversion; word operands are excluded.
+    /// None preserves an unconstrained collection slot.
+    pub(crate) arithmetic_inputs: HashMap<NodeId, Option<VarType>>,
     /// Assignment destinations and conversions, separate from the word's own type.
     pub(crate) assignment_values: HashMap<NodeId, AssignmentValue>,
     pub(crate) integer_operands: HashMap<NodeId, IntegerOperand>,
@@ -1281,6 +1284,14 @@ pub fn type_check(program: &Program) -> Result<CheckedTypes, Vec<Diagnostic>> {
     if diagnostics.is_empty() {
         env.types.checked_defaults = defaults.literals;
         env.types.scalar_types = checked_scalar_types(program, &env);
+        let mut arithmetic_inputs = Vec::new();
+        run_stmt_pass(
+            program,
+            &env,
+            &mut arithmetic_inputs,
+            record_statement_arithmetic_inputs,
+        );
+        env.types.arithmetic_inputs = checked_node_types(arithmetic_inputs);
         let mut operations = Vec::new();
         run_stmt_pass(program, &env, &mut operations, record_statement_operations);
         env.types.operations = operations;
@@ -1355,6 +1366,10 @@ fn run_stmt_pass<T>(
 fn checked_scalar_types(program: &Program, env: &TypeEnv) -> HashMap<NodeId, Option<VarType>> {
     let mut entries = Vec::new();
     run_stmt_pass(program, env, &mut entries, record_statement_scalar_types);
+    checked_node_types(entries)
+}
+
+fn checked_node_types(entries: Vec<(NodeId, Option<VarType>)>) -> HashMap<NodeId, Option<VarType>> {
     let mut types = HashMap::new();
     for (node, ty) in entries {
         if let Some(previous) = types.insert(node, ty) {
@@ -1362,6 +1377,53 @@ fn checked_scalar_types(program: &Program, env: &TypeEnv) -> HashMap<NodeId, Opt
         }
     }
     types
+}
+
+fn record_statement_arithmetic_inputs(
+    stmt: &Statement,
+    env: &TypeEnv,
+    types: &mut Vec<(NodeId, Option<VarType>)>,
+) {
+    walk_own_arith_values(stmt, &mut |node| {
+        if crate::resolve::arith_operation_target(node, &|name| {
+            env.funcs.get(name) == Some(&VarType::Int)
+        })
+        .is_some()
+        {
+            return;
+        }
+        record_arithmetic_input(node, env, types);
+    });
+}
+
+/// Total over `ArithExprKind`; do not add a wildcard.
+fn record_arithmetic_input(
+    node: &ArithExpr,
+    env: &TypeEnv,
+    types: &mut Vec<(NodeId, Option<VarType>)>,
+) {
+    let ty = match &node.kind {
+        ArithExprKind::Var(name)
+        | ArithExprKind::DollarVar(name)
+        | ArithExprKind::Subscript { name, .. } => binding_expression_type(name, env),
+        ArithExprKind::FuncCall { name, args } if args.is_empty() => {
+            binding_expression_type(name, env)
+        }
+        ArithExprKind::Expansion(expr) => expression_type(expr, env),
+        ArithExprKind::Literal(_)
+        | ArithExprKind::BinOp { .. }
+        | ArithExprKind::UnaryOp { .. }
+        | ArithExprKind::PostIncDec { .. }
+        | ArithExprKind::PreIncDec { .. }
+        | ArithExprKind::Assign { .. }
+        | ArithExprKind::CompoundAssign { .. }
+        | ArithExprKind::Ternary { .. }
+        | ArithExprKind::Comma(_)
+        | ArithExprKind::FuncCall { .. }
+        | ArithExprKind::Paren(_)
+        | ArithExprKind::SubscriptAssign { .. } => return,
+    };
+    record_scalar_type_at(node.source, ty, types);
 }
 
 fn record_statement_operations(
@@ -1421,10 +1483,18 @@ fn record_intrinsic_operand_types(
 }
 
 fn record_scalar_type(expr: &Expr, env: &TypeEnv, types: &mut Vec<(NodeId, Option<VarType>)>) {
-    let Some(node) = expr.source.id else {
+    record_scalar_type_at(expr.source, expression_type(expr, env), types);
+}
+
+fn record_scalar_type_at(
+    source: NodeSource,
+    ty: ExpressionType,
+    types: &mut Vec<(NodeId, Option<VarType>)>,
+) {
+    let Some(node) = source.id else {
         return;
     };
-    let ty = match expression_type(expr, env) {
+    let ty = match ty {
         ExpressionType::Known(ty) => Some(ty),
         ExpressionType::UnconstrainedSlot(_) => None,
         ExpressionType::Structural => return,
