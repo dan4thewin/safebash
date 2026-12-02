@@ -117,6 +117,14 @@ into the existing working state. The driver keeps the original facts: no
 call-site signature, known zero collection arguments, and unknown forwarded
 slot types are distinct.
 
+Scalar word classifications also link to source IDs. The checker records its
+shared classifier's answers in the final scoped environments; unconstrained
+slot reads/defaults stay explicitly unknown. Structural collection/test
+carriers have no scalar entry. Arithmetic intrinsic arguments retain their
+source identity through the shared word reconstruction, so a numeric word
+is not mislabeled integer merely because its surrounding expression is
+arithmetic. Binding-valued operand roles remain separate from word types.
+
 On the integration branch, `FunctionFacts` retains scalar argument signatures,
 definition defects, exit summaries, and effective result classes. The driver
 and lowering share this immutable table instead of repeating named-function

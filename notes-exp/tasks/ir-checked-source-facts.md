@@ -169,6 +169,23 @@ reject table omission and fabricated slot-type/arity facts under three
 independent controls. Occurrence types, identities, locations, call-slot
 mappings, channels, provenance, and the complete driver package remain open.
 
+**Scalar word classifications retained, 2026-12-02:**
+[journal 037](../journal/037-retained-scalar-word-types.md) records
+`CheckedTypes.scalar_types`, keyed by source ID. The checker reuses its
+scalar classifier and final scoped traversal, including known forwarded
+slots and inherited capture inputs. Unconstrained slot reads/defaults are
+explicitly unknown; structural collection/test carriers are absent.
+Numeric words remain strings independently of integer destination types.
+Shared arithmetic intrinsic reconstruction preserves each operand root's
+identity and uses its word meaning, not a blanket integer classification.
+Two cross-pass API invariants reject five independent compiled mutations.
+Both exact legal fixtures preserve native/C behavior and byte-identical
+Janet/C artifacts; the 13686-check gate preserves every identity/status.
+This is not every arithmetic-node type, a complete operation/conversion
+model, or typed collection-construction metadata. The broader type checkbox,
+mutability/private-entry facts, call/channel/provenance joins, and the
+driver/export package remain open.
+
 Package the source-shaped tree, bound correspondence, and retained facts
 through one driver result. Move body analyses out of lowering only where
 necessary to share their result; update existing callers rather than cloning

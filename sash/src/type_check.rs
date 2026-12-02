@@ -23,6 +23,9 @@ pub struct CheckedTypes {
     pub(crate) collections: HashMap<String, bool>,
     /// Missing entries are uncalled functions; missing slot types are unknown.
     pub(crate) slot_signatures: HashMap<String, CollectionSignature>,
+    /// Scalar word classifications by source node; None preserves an unknown slot.
+    /// Structural literals/tests are absent. Operand roles remain independent.
+    pub(crate) scalar_types: HashMap<NodeId, Option<VarType>>,
 }
 
 /// Environment tracking variable and function types.
@@ -142,22 +145,51 @@ impl TypeEnv {
     }
 }
 
-/// Infer the type of an expression in context.
+enum ExpressionType {
+    Known(VarType),
+    UnconstrainedSlot(VarType),
+    Structural,
+}
+
+fn binding_expression_type(name: &str, env: &TypeEnv) -> ExpressionType {
+    let ty = env.var_type(name);
+    if env.is_slot(name) {
+        ExpressionType::UnconstrainedSlot(ty)
+    } else {
+        ExpressionType::Known(ty)
+    }
+}
+
+/// The existing checker's provisional answer is not an inferred slot signature.
 fn expr_type(expr: &Expr, env: &TypeEnv) -> VarType {
+    match expression_type(expr, env) {
+        ExpressionType::Known(ty) | ExpressionType::UnconstrainedSlot(ty) => ty,
+        ExpressionType::Structural => VarType::String,
+    }
+}
+
+/// Total over ExprKind: retain scalar knowledge without typing structural carriers.
+fn expression_type(expr: &Expr, env: &TypeEnv) -> ExpressionType {
     match &expr.kind {
-        ExprKind::Arithmetic(_) => VarType::Int,
-        ExprKind::SimpleExpansion(var) => env.var_type(var),
-        ExprKind::CommandSubstitution(parts) => command_substitution_type(parts, env),
+        ExprKind::Arithmetic(_) => ExpressionType::Known(VarType::Int),
+        ExprKind::SimpleExpansion(var) => binding_expression_type(var, env),
+        ExprKind::CommandSubstitution(parts) => {
+            ExpressionType::Known(command_substitution_type(parts, env))
+        }
         ExprKind::ParameterExpansion(pe) => parameter_expansion_type(pe, env),
         // DD#76: a subscript of an int-valued collection is an Int element
         // (`${a[i]}` / `${m[k]}` on an `int array`/`int map`). The collection
         // name carries the element type (int arrays declare name→Int); a
         // string collection's element stays String.
-        ExprKind::Subscript { name, .. } if env.var_type(name) == VarType::Int => VarType::Int,
-        // Literal / DoubleQuoted / SingleQuoted / everything else → String.
-        // Bash treats bare numeric literals as strings; only declare-int or
-        // $(()) makes a value int.
-        _ => VarType::String,
+        ExprKind::Subscript { name, .. } => binding_expression_type(name, env),
+        ExprKind::Literal(_)
+        | ExprKind::DoubleQuoted(_)
+        | ExprKind::SingleQuoted(_)
+        | ExprKind::SlurpFile(_)
+        | ExprKind::Concat(_) => ExpressionType::Known(VarType::String),
+        ExprKind::Array(_) | ExprKind::AssocArray(_) | ExprKind::Test(_) => {
+            ExpressionType::Structural
+        }
     }
 }
 
@@ -722,15 +754,15 @@ fn statement_callee_error(name: &str, span: Span) -> TypeError {
 /// is where that rule lives. No *parsed* program can carry either operator —
 /// `try_strlen_or_arrlen` emits `len_retired`, and the only AST producer of
 /// `arrlen` is `transform/pipelines.rs`, downstream of this pass.
-fn parameter_expansion_type(pe: &ParameterExpansion, env: &TypeEnv) -> VarType {
+fn parameter_expansion_type(pe: &ParameterExpansion, env: &TypeEnv) -> ExpressionType {
     let Some(op) = pe.operator.as_deref() else {
-        return env.var_type(&pe.name);
+        return binding_expression_type(&pe.name, env);
     };
     match op {
         // `${var:-default}` / `${var-default}` preserve the variable's type.
-        ":-" | "-" => env.var_type(&pe.name),
+        ":-" | "-" => binding_expression_type(&pe.name, env),
         // All other strip ops (`%`, `#`, `/`, …) produce strings.
-        _ => VarType::String,
+        _ => ExpressionType::Known(VarType::String),
     }
 }
 
@@ -1163,6 +1195,7 @@ pub fn type_check(program: &Program) -> Result<CheckedTypes, Vec<Diagnostic>> {
     run_stmt_pass(program, &env, &mut diagnostics, check_assignment_shape);
 
     if diagnostics.is_empty() {
+        env.types.scalar_types = checked_scalar_types(program, &env);
         env.types.collections = env
             .collections
             .into_iter()
@@ -1226,6 +1259,59 @@ fn run_stmt_pass<E>(
     for body in program.bodies() {
         walk_scoped_stmts(body, "", &mut visit);
     }
+}
+
+fn checked_scalar_types(program: &Program, env: &TypeEnv) -> HashMap<NodeId, Option<VarType>> {
+    let mut entries = Vec::new();
+    run_stmt_pass(program, env, &mut entries, record_statement_scalar_types);
+    let mut types = HashMap::new();
+    for (node, ty) in entries {
+        if let Some(previous) = types.insert(node, ty) {
+            assert_eq!(previous, ty, "source scalar type changed between visits");
+        }
+    }
+    types
+}
+
+fn record_statement_scalar_types(
+    stmt: &Statement,
+    env: &TypeEnv,
+    types: &mut Vec<(NodeId, Option<VarType>)>,
+) {
+    walk_own_exprs(stmt, &mut |expr| record_scalar_type(expr, env, types));
+    walk_stmt_arith_calls(stmt, &mut |name, args| {
+        record_intrinsic_operand_types(name, args, env, types);
+    });
+}
+
+fn record_intrinsic_operand_types(
+    name: &str,
+    args: &[ArithExpr],
+    env: &TypeEnv,
+    types: &mut Vec<(NodeId, Option<VarType>)>,
+) {
+    if !crate::transform::expr_handlers::is_arith_int_intrinsic(name) {
+        return;
+    }
+    let Some(command) = crate::transform::expr_handlers::reconstruct_intrinsic_command(name, args)
+    else {
+        return;
+    };
+    for arg in &command.args {
+        record_scalar_type(arg, env, types);
+    }
+}
+
+fn record_scalar_type(expr: &Expr, env: &TypeEnv, types: &mut Vec<(NodeId, Option<VarType>)>) {
+    let Some(node) = expr.source.id else {
+        return;
+    };
+    let ty = match expression_type(expr, env) {
+        ExpressionType::Known(ty) => Some(ty),
+        ExpressionType::UnconstrainedSlot(_) => None,
+        ExpressionType::Structural => return,
+    };
+    types.push((node, ty));
 }
 
 fn check_assignment_shape(stmt: &Statement, env: &TypeEnv, errors: &mut Vec<Diagnostic>) {

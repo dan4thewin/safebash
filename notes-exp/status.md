@@ -1,6 +1,6 @@
 ## Focus: current-main alignment and a real generated C++ slice
 
-**2026-12-02: binding references and operand roles are retained.**
+**2026-12-02: checker-owned scalar word facts are retained.**
 DG accepted [DD#16](decisions/DD16-current-main-and-structured-json-ir.md)
 and publication of the revised producer draft and dependency-ordered
 [roadmap](tasks/cpp-current-main-roadmap.md), then authorized the linked-worktree
@@ -35,6 +35,13 @@ containers, collection arguments and attest operands. Collection qualification
 keeps source-fragment identities. Two existing arithmetic resolver defects
 are repaired: literal intrinsic operands no longer become qualified local
 names, and grouped local-variable reads retain their lexical binding.
+The checker now records source-linked scalar word classifications in its
+final scoped environments. Unconstrained slots remain unknown; structural
+collection/test carriers have no scalar entry. Shared arithmetic-operand
+reconstruction preserves identity and actual word meaning.
+[Journal 037](journal/037-retained-scalar-word-types.md) records the two
+API invariants, five compiled loss controls, unchanged native/C fixture
+behavior and artifacts, and the zero-change 13686-check preservation gate.
 The broader checked-fact/correspondence package remains open.
 
 This checkout now builds its own current-main compiler and companion runtime;

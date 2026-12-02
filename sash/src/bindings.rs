@@ -1376,6 +1376,179 @@ show"#,
         assert_eq!(leaves, 1);
     }
 
+    const TYPES_SOURCE: &str = r#"fn integer -> int { return 7 }
+fn inspect {
+    int declared=5
+    str literal=6
+    int first=${A[0]}
+    int second=${B[key]}
+    str third=${C[0]}
+    str fourth=${D[key]}
+    int defaulted=${first:-9}
+    int produced=$(integer)
+    str quoted="$produced"
+    str buffered=$(echo "$quoted")
+    str nested=$(
+        int inside=${A[0]}
+        str other=${C[0]}
+        echo "$inside $other $# $1 ${args[0]}"
+    )
+    int computed=$(( (strlen 123) + (strlen ($third)) + (len A) ))
+    echo "$declared $literal $first $second $third $fourth $defaulted $produced $quoted $buffered $nested $computed"
+}
+fn relay { inspect data =A =B =C =D }
+int array integers=(8)
+int map amounts=([key]=9)
+array strings=(red)
+map descriptions=([key]=blue)
+relay =integers =amounts =strings =descriptions
+EXIT { int ending=$(integer); echo "$ending" }
+"#;
+
+    fn declaration_types(
+        program: &Program,
+        names: &SourceNames,
+        types: &crate::type_check::CheckedTypes,
+    ) -> std::collections::BTreeMap<String, Option<VarType>> {
+        let mut initializers = std::collections::BTreeMap::new();
+        for body in program.bodies() {
+            walk_stmt_tree(body, &mut |stmt| {
+                let StmtKind::Declaration(d) = &stmt.kind else {
+                    return;
+                };
+                initializers.extend(d.assignments.iter().filter_map(|target| {
+                    let value = target.value.as_ref()?;
+                    let ty = types.scalar_types.get(&value.source.id.unwrap())?;
+                    Some((names.original(&target.name).to_string(), *ty))
+                }));
+            });
+        }
+        initializers
+    }
+
+    fn assert_known_scalar_words(
+        program: &Program,
+        types: &crate::type_check::CheckedTypes,
+    ) -> usize {
+        let mut words = 0;
+        for stmt in program.bodies().flatten() {
+            walk_all_exprs(stmt, &mut |expr| {
+                let scalar = !matches!(
+                    expr.kind,
+                    ExprKind::Array(_) | ExprKind::AssocArray(_) | ExprKind::Test(_)
+                );
+                let ty = types.scalar_types.get(&expr.source.id.unwrap());
+                assert_eq!(ty.is_some(), scalar);
+                assert!(ty.is_none_or(Option::is_some));
+                words += usize::from(scalar);
+            });
+        }
+        words
+    }
+
+    fn intrinsic_operand_nodes(program: &Program) -> Vec<NodeId> {
+        let mut operands = Vec::new();
+        for arith in arithmetic_values(program) {
+            walk_arith_funccalls(arith, &mut |name, args| {
+                if matches!(name, "strlen" | "len") {
+                    operands.extend(args.iter().map(|arg| arg.source.id.unwrap()));
+                }
+            });
+        }
+        operands
+    }
+
+    #[test]
+    fn retained_scalar_types_join_scoped_source_and_intrinsic_operands() {
+        let (bound, names, types) = checked_source(TYPES_SOURCE);
+        let expected = [
+            ("declared", VarType::String),
+            ("literal", VarType::String),
+            ("first", VarType::Int),
+            ("second", VarType::Int),
+            ("third", VarType::String),
+            ("fourth", VarType::String),
+            ("defaulted", VarType::Int),
+            ("produced", VarType::Int),
+            ("quoted", VarType::String),
+            ("buffered", VarType::String),
+            ("nested", VarType::String),
+            ("inside", VarType::Int),
+            ("other", VarType::String),
+            ("computed", VarType::Int),
+            ("ending", VarType::Int),
+        ]
+        .map(|(name, ty)| (name.to_string(), Some(ty)))
+        .into_iter()
+        .collect();
+        assert_eq!(declaration_types(&bound, &names, &types), expected);
+        let declared = bindings_named(&names, "declared")[0].0;
+        assert_eq!(types.vars[declared], VarType::Int);
+
+        let words = assert_known_scalar_words(&bound, &types);
+        let intrinsic_operands = intrinsic_operand_nodes(&bound);
+        assert_eq!(intrinsic_operands.len(), 3);
+        assert!(intrinsic_operands
+            .iter()
+            .all(|node| types.scalar_types[node] == Some(VarType::String)));
+        assert_eq!(types.scalar_types.len(), words + intrinsic_operands.len());
+        let source_ids: HashSet<_> = source_nodes(&mut bound.clone())
+            .into_iter()
+            .map(|(_, source)| source.id.unwrap())
+            .collect();
+        assert!(types
+            .scalar_types
+            .keys()
+            .all(|node| source_ids.contains(node)));
+
+        let mut unidentified = bound;
+        unidentified.walk_source_nodes_mut(&mut |_, source| source.id = None);
+        assert!(crate::type_check::type_check(&unidentified)
+            .unwrap()
+            .scalar_types
+            .is_empty());
+    }
+
+    #[test]
+    fn retained_scalar_types_do_not_constrain_unknown_slots() {
+        let (bound, names, types) = checked_source(
+            r#"fn sink {
+    str element=${A[0]}
+    str fallback=${A[0]:-fallback}
+    str rendered="${A[0]}"
+    echo "$element $fallback $rendered"
+}
+fn dormant { sink =A }
+fn zero { : }
+zero"#,
+        );
+        assert_eq!(
+            declaration_types(&bound, &names, &types),
+            [
+                ("element".to_string(), None),
+                ("fallback".to_string(), None),
+                ("rendered".to_string(), Some(VarType::String)),
+            ]
+            .into_iter()
+            .collect()
+        );
+        assert!(!types.slot_signatures.contains_key("dormant"));
+        assert_eq!(
+            types.slot_signatures["sink"].slots,
+            [None; MAX_COLLECTION_SLOTS]
+        );
+        let mut unknowns = 0;
+        for (node, reference) in &names.references {
+            if matches!(reference.binding, BindingRef::Slot { .. })
+                && reference.role == BindingRole::Value
+            {
+                assert_eq!(types.scalar_types[node], None);
+                unknowns += 1;
+            }
+        }
+        assert_eq!(unknowns, 3);
+    }
+
     #[test]
     fn retained_scratch_sites_join_exact_targets_and_private_bindings() {
         let (bound, names, _) = checked_source(SCRATCH_SOURCE);

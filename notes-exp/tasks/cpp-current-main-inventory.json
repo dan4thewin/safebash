@@ -47,9 +47,9 @@
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
     "type": {
-      "available": "CheckedTypes contains the checker's scalar/element types and array/map kinds, including implicit targets.",
-      "missing": "Expose actual occurrence/operand types and typed empty collections; neither exporter nor consumer may default an unknown to string/array.",
-      "evidence": ["sash/src/type_check.rs#CheckedTypes"],
+      "available": "CheckedTypes contains scalar/element types and array/map kinds, including implicit targets. Source-linked scalar word classifications reuse the shared classifier in final scoped environments; unconstrained slot reads/defaults stay unknown and structural collection/test carriers are absent. Shared arithmetic intrinsic reconstruction preserves operand identity and word meaning.",
+      "missing": "Complete operation-specific operand/conversion and typed collection-construction facts; export the retained scalar facts without defaulting an unknown to string/array. Scalar word classification is not every arithmetic-node type or a replacement for binding-valued operand roles.",
+      "evidence": ["sash/src/type_check.rs#CheckedTypes", "sash/src/type_check.rs#expression_type", "sash/src/type_check.rs#checked_scalar_types", "sash/src/transform/expr_handlers.rs#reconstruct_intrinsic_command"],
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
     "signature": {

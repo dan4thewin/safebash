@@ -1116,7 +1116,11 @@ pub(crate) fn intrinsic_operand_kind(a: &ArithExpr) -> Option<ExprKind> {
 pub(crate) fn reconstruct_intrinsic_command(name: &str, args: &[ArithExpr]) -> Option<Command> {
     let mut cmd_args = Vec::with_capacity(args.len());
     for a in args {
-        cmd_args.push(Expr::new(intrinsic_operand_kind(a)?, Span::new(0, 0)));
+        cmd_args.push(Expr {
+            kind: intrinsic_operand_kind(a)?,
+            span: Span::new(0, 0),
+            source: a.source,
+        });
     }
     Some(Command {
         source_name: None,
