@@ -105,6 +105,15 @@ answer rather than introducing another lifetime analysis. The
 [JSON artifact](IR.md) exposes these retained facts separately from its
 source-shaped tree.
 
+The independent [`sash-to-cpp`](../sash-cpp/transpiler/README.md) Rust
+consumer reads that JSON contract without importing compiler internals or
+linking the native runtime. Its first signal-free slice emits real C++17
+functions, typed references, structured control and private EXIT/ERR callbacks
+over the separate C++ runtime. Strict wire/fact checks precede buffered output;
+unsupported subforms and taint-bypassed input refuse explicitly. The linked
+capability manifest, not the runtime's wider API inventory, defines admission.
+The same generated corpus runs on Linux GCC/Clang and Apple Clang/libc++.
+
 Statement, body-entry and redirect-proof origins now also retain their
 actual AST node metadata. Parent origin IDs identify lowering occurrences,
 not source nodes: repeated calls stay distinct. Body entries keep their

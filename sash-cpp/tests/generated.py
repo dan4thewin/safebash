@@ -1,0 +1,264 @@
+#!/usr/bin/env python3
+"""Real source -> checked JSON -> independent consumer -> untouched C++17."""
+
+import argparse
+import base64
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import shlex
+import subprocess
+import sys
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCES = ROOT / "tests" / "generated"
+EXPECTED = {
+    "functions": b"before\nafter\nleft\nright\n<kept>\n<>\nkeyword\nyes\nstatus=7\n"
+    b"integer-stdout\nanswer=42\ninteger-stdout\n",
+    "control": b"total=8 index=5\nremaining=2\nremaining=0\n",
+    "collections": b"changed 9 updated 12\nsizes=2,3,2,2\n"
+    b"absent=<>/0/<>/0\npresent=<>/0\nsizes=2,3,2,2\n"
+    b"b=new-b\nd=new-d\nf=\nvisits=3 size=4\nold:a=<>\nold:b=<>\n",
+    "exact": b"-9223372036854775808 9223372036854775807\nremainder=0\n"
+    b"left=-9223372036854775808 right=-1\nlazy=7\n<> bytes=4\nA\0\nBend\n",
+    "captures": b"before:old\nsuccess:<A\0B>\nfailure:7:<F\0G>\n",
+    "publication": b"",
+    "terminal": b"",
+    "absent-handlers": b"",
+    "empty-handlers": b"",
+    "descriptors": b"",
+    "inputs": b"<new>\n<>\ninternal argc=2 process=outside\n\xc3\xa9 bytes=2\n",
+    "operations": b"negated\nshort-and\nshort-or\nfallback\nlazy-test\nelif\n"
+    b"until=1\nuntil=2\n<one>\n<>\n<two>\nbits=2,7,5\nmath=2,216,-3\nlazy=0,1\n",
+    "redirects": b"body\nordered\nappend\nback\n",
+    "tail-write": b"",
+    "tail-capture": b"",
+    "tail-void": b"",
+}
+CASES = [
+    (name, [], 0, None)
+    for name in ("functions", "control", "collections", "exact", "captures")
+] + [
+    ("publication", [], 17, b"/bin/sh: command failed (exit 7)"),
+    ("terminal", [], 19, None),
+    ("terminal", ["fail-zero"], 23, None),
+    ("terminal", ["fail-default"], 24, None),
+    ("terminal", ["exit-failure"], 27, None),
+    ("absent-handlers", [], 7, None),
+    ("empty-handlers", [], 7, None),
+    ("descriptors", [], 31, b"Bad file descriptor"),
+    ("inputs", ["outside"], 0, None),
+    ("operations", [], 0, None),
+    ("redirects", [], 0, None),
+    ("tail-write", [], 7, None),
+    ("tail-capture", [], 42, None),
+    ("tail-void", [], 7, None),
+]
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def digest(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def save_json(path, value):
+    path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n")
+
+
+def run(command, prefix, *, data=None, limit=30, **options):
+    result = subprocess.run(
+        [str(arg) for arg in command], input=data, capture_output=True,
+        timeout=limit, **options
+    )
+    Path(str(prefix) + ".out").write_bytes(result.stdout)
+    Path(str(prefix) + ".err").write_bytes(result.stderr)
+    save_json(Path(str(prefix) + ".result.json"), {
+        "command": [str(arg) for arg in command],
+        "returncode": result.returncode,
+    })
+    return result
+
+
+def succeeded(result, label):
+    require(
+        result.returncode == 0,
+        f"{label}: exit {result.returncode}: {result.stderr.decode(errors='replace')}",
+    )
+
+
+def check_result(name, args, expected_status, diagnostic, result, *, native=False):
+    label = name + (":" + args[0] if args else "")
+    require(result.returncode == expected_status,
+            f"{label}: status {result.returncode}, expected {expected_status}")
+    output = result.stdout
+    if native and name == "collections":
+        lines = output.splitlines(keepends=True)
+        require(len(lines) == 11, f"{label}: incomplete native collection output")
+        lines[5:8] = sorted(lines[5:8])
+        lines[9:11] = sorted(lines[9:11])
+        output = b"".join(lines)
+    require(output == EXPECTED[name],
+            f"{label}: wrong stdout: {result.stdout!r}")
+    if diagnostic is None:
+        require(result.stderr == b"", f"{label}: unexpected stderr: {result.stderr!r}")
+    else:
+        require(
+            result.stderr.count(b"\n") == 1
+            and result.stderr.endswith(b"\n")
+            and diagnostic in result.stderr,
+            f"{label}: wrong diagnostic: {result.stderr!r}",
+        )
+
+
+def execute(binaries, *, native=False):
+    observations = []
+    for name, args, status, diagnostic in CASES:
+        label = name + ("-" + args[0] if args else "")
+        work = binaries / (label + ".work")
+        work.mkdir(exist_ok=True)
+        result = run([binaries / name, *args], binaries / (label + ".run"),
+                     limit=10, cwd=work)
+        check_result(name, args, status, diagnostic, result, native=native)
+        if name == "redirects":
+            require((work / "body.txt").read_bytes() == b"body\n", "redirected function output")
+            require((work / "ordered.txt").read_bytes() == b"ordered\nappend\n",
+                    "ordered and append redirect output")
+        observations.append({
+            "fixture": name, "args": args, "status": result.returncode,
+            "stdout_base64": base64.b64encode(result.stdout).decode(),
+            "stderr_base64": base64.b64encode(result.stderr).decode(),
+        })
+    save_json(binaries / "execution.json", observations)
+    print(f"{'native shared-contract' if native else 'generated C++'}: {len(observations)} cases")
+
+
+def runtime_sources():
+    return {
+        str(path.relative_to(ROOT)): digest(path)
+        for directory in (ROOT / "include", ROOT / "src")
+        for path in sorted(directory.rglob("*"))
+        if path.suffix in (".hpp", ".cpp")
+    }
+
+
+def generate(options):
+    corpus = options.corpus.resolve()
+    corpus.mkdir(parents=True, exist_ok=True)
+    save_json(corpus / "manifest.json", {"state": "generating"})
+    native = corpus / "native"
+    native.mkdir(exist_ok=True)
+    sources = {}
+    for name in EXPECTED:
+        source = SOURCES / (name + ".sb")
+        (corpus / (name + ".sb")).write_bytes(source.read_bytes())
+        ir = run([options.sash, source, "--emit-ir"], corpus / (name + ".produce"))
+        succeeded(ir, f"{name}: checked JSON producer")
+        document = json.loads(ir.stdout)
+        require(document["ir_version"] == 6, f"{name}: unexpected producer version")
+        require(
+            document["validation"]["source_taint"] == "enforced"
+            and document["validation"]["ssa_taint"] == "enforced",
+            f"{name}: validation was bypassed",
+        )
+        (corpus / (name + ".json")).write_bytes(ir.stdout)
+        checked = run([options.consumer, "--check", "-"], corpus / (name + ".check"),
+                      data=ir.stdout)
+        succeeded(checked, f"{name}: consumer check")
+        require(not checked.stdout and not checked.stderr, f"{name}: --check published output")
+        translated = run([options.consumer, "-"], corpus / (name + ".translate"),
+                         data=ir.stdout)
+        succeeded(translated, f"{name}: consumer")
+        require(translated.stdout and not translated.stderr, f"{name}: incomplete translation")
+        (corpus / (name + ".cpp")).write_bytes(translated.stdout)
+        compiled = run(
+            [options.sash, source, "--runtime-lib=" + str(options.native_runtime),
+             "-o", native / name],
+            corpus / (name + ".native-build"), limit=60,
+        )
+        succeeded(compiled, f"{name}: native preservation build")
+        sources[name] = {
+            suffix: digest(corpus / (name + "." + suffix))
+            for suffix in ("sb", "json", "cpp")
+        }
+    execute(native, native=True)
+    save_json(corpus / "manifest.json", {
+        "state": "complete", "wire_version": 6,
+        "compiler_sha256": digest(options.sash),
+        "native_runtime_sha256": digest(options.native_runtime),
+        "consumer_sha256": digest(options.consumer),
+        "harness_sha256": digest(__file__),
+        "runtime_sources": runtime_sources(),
+        "fixtures": sources,
+    })
+    print(f"frozen source/JSON/C++ corpus: {corpus}")
+
+
+def replay(options):
+    corpus = options.corpus.resolve()
+    manifest = json.loads((corpus / "manifest.json").read_text())
+    require(manifest["state"] == "complete", "generation did not finish")
+    require(manifest["harness_sha256"] == digest(__file__), "acceptance harness changed")
+    require(manifest["runtime_sources"] == runtime_sources(), "runtime source changed")
+    require(set(manifest["fixtures"]) == set(EXPECTED), "fixture inventory differs")
+    for name, hashes in manifest["fixtures"].items():
+        for suffix, expected in hashes.items():
+            require(digest(corpus / (name + "." + suffix)) == expected,
+                    f"{name}.{suffix}: frozen input changed")
+    binaries = options.build.resolve()
+    binaries.mkdir(parents=True, exist_ok=True)
+    command = shlex.split(options.cxx)
+    require(command, "CXX is empty")
+    version = run([*command, "--version"], binaries / "toolchain")
+    succeeded(version, "C++ toolchain identity")
+    for name in EXPECTED:
+        result = run([
+            *command, "-std=c++17", "-Wall", "-Wextra", "-Wpedantic", "-Werror",
+            *shlex.split(options.flags), "-I" + str(ROOT / "include"),
+            corpus / (name + ".cpp"), options.runtime, "-o", binaries / name,
+        ], binaries / (name + ".compile"), limit=60)
+        succeeded(result, f"{name}: C++17 compilation")
+    execute(binaries)
+    save_json(binaries / "acceptance.json", {
+        "platform": platform.platform(),
+        "toolchain": version.stdout.decode(errors="replace"),
+        "runtime_sha256": digest(options.runtime),
+        "manifest_sha256": digest(corpus / "manifest.json"),
+        "executables": {name: digest(binaries / name) for name in EXPECTED},
+        "cases": len(CASES),
+    })
+
+
+def arguments():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="action", required=True)
+    generation = commands.add_parser("generate")
+    generation.add_argument("--corpus", type=Path, required=True)
+    generation.add_argument("--sash", type=Path, required=True)
+    generation.add_argument("--native-runtime", type=Path, required=True)
+    generation.add_argument("--consumer", type=Path, required=True)
+    execution = commands.add_parser("replay")
+    execution.add_argument("--corpus", type=Path, required=True)
+    execution.add_argument("--build", type=Path, required=True)
+    execution.add_argument("--runtime", type=Path, required=True)
+    execution.add_argument("--cxx", default=os.environ.get("CXX", "c++"))
+    execution.add_argument("--flags", default="")
+    return parser.parse_args()
+
+
+if __name__ == "__main__":
+    try:
+        args = arguments()
+        if args.action == "generate":
+            generate(args)
+        else:
+            replay(args)
+    except (OSError, ValueError, subprocess.TimeoutExpired) as error:
+        print(f"generated acceptance: {error}", file=sys.stderr)
+        sys.exit(1)

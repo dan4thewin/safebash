@@ -1,0 +1,548 @@
+use super::*;
+
+impl Emitter<'_> {
+    pub(super) fn word(&mut self, expr: &Expr) -> Result<(String, Scalar), String> {
+        let scalar = self.checked.scalar(expr)?;
+        let value = match &expr.kind {
+            ExprKind::Literal { value } | ExprKind::SingleQuoted { value } => {
+                ensure(
+                    scalar == Scalar::String,
+                    "literal word has contradictory scalar type",
+                )?;
+                string(value)
+            }
+            ExprKind::SimpleExpansion { name } => self.expansion(expr, name)?,
+            ExprKind::DoubleQuoted { parts } | ExprKind::Concat { parts } => {
+                ensure(scalar == Scalar::String, "constructed word is not a string")?;
+                let value = self.temp("std::string{}");
+                for part in parts {
+                    let (part, ty) = self.word(part)?;
+                    self.line(&format!("{value} += {};", text(&part, ty)));
+                }
+                return Ok((value, scalar));
+            }
+            ExprKind::Subscript { index, .. } => self.cell_read(expr, index)?,
+            ExprKind::ParameterExpansion {
+                operator: None,
+                index,
+                ..
+            } => {
+                if let Some(index) = index {
+                    self.cell_read(expr, index)?
+                } else {
+                    let (value, ty) = self.reference(id(expr)?)?;
+                    ensure(
+                        ty.collection.is_none() && ty.scalar == scalar,
+                        "parameter binding/type disagreement",
+                    )?;
+                    value
+                }
+            }
+            ExprKind::CommandSubstitution { body } => {
+                return self.capture(expr, body, Use::Statement);
+            }
+            ExprKind::Arithmetic { expression } => {
+                ensure(
+                    scalar == Scalar::Int,
+                    "arithmetic word is not integer typed",
+                )?;
+                return Ok((self.arithmetic(expression)?, scalar));
+            }
+            ExprKind::ParameterExpansion { .. }
+            | ExprKind::Array { .. }
+            | ExprKind::AssocArray { .. }
+            | ExprKind::SlurpFile { .. }
+            | ExprKind::Test { .. } => return self.unsupported(expr, "scalar expression"),
+        };
+        Ok((self.temp(&value), scalar))
+    }
+
+    fn expansion(&self, expr: &Expr, name: &str) -> Result<String, String> {
+        let reference = &self.checked.reference(id(expr)?)?.reference;
+        if let BindingRef::Arguments { owner } = reference {
+            let current = self
+                .function
+                .ok_or("positional read outside a named function")?;
+            ensure(
+                matches!(&self.checked.scope(*owner)?.owner,
+                ScopeKind::Function { name } if name == current),
+                "positional input owner disagreement",
+            )?;
+            let index = name
+                .parse::<i64>()
+                .map_err(|_| "unsupported: nonnumeric positional expansion")?;
+            ensure(index > 0, "invalid function positional index")?;
+            return Ok(format!("argument(arguments, {})", number(index)));
+        }
+        let (value, ty) = self.reference(id(expr)?)?;
+        ensure(
+            ty.collection.is_none() && ty.scalar == self.checked.scalar(expr)?,
+            "scalar read disagrees with checked binding",
+        )?;
+        Ok(value)
+    }
+
+    fn cell_read(&mut self, expr: &Expr, index: &Expr) -> Result<String, String> {
+        let (collection, ty) = self.reference(id(expr)?)?;
+        ensure(
+            ty.scalar == self.checked.scalar(expr)?,
+            "cell element/type disagreement",
+        )?;
+        let index = self.index(index, ty.collection.ok_or("cell read from scalar binding")?)?;
+        Ok(format!("sash::cell({collection}, {index})"))
+    }
+
+    pub(super) fn index(&mut self, expr: &Expr, kind: CollectionKind) -> Result<String, String> {
+        match kind {
+            CollectionKind::Map => {
+                let (value, scalar) = self.word(expr)?;
+                ensure(scalar == Scalar::String, "map index is not string typed")?;
+                Ok(value)
+            }
+            CollectionKind::Array => {
+                if let ExprKind::Literal { value } = &expr.kind {
+                    let integer = value
+                        .parse::<i64>()
+                        .map_err(|_| "unsupported: compound textual array index")?;
+                    return Ok(number(integer));
+                }
+                let (value, scalar) = self.word(expr)?;
+                ensure(scalar == Scalar::Int, "array index is not integer typed")?;
+                Ok(value)
+            }
+        }
+    }
+
+    pub(super) fn assignment_value(
+        &mut self,
+        expr: &Expr,
+        target: Scalar,
+    ) -> Result<String, String> {
+        let fact =
+            self.checked.assignments.get(&id(expr)?).ok_or_else(|| {
+                format!("missing assignment interpretation at node {:?}", expr.id)
+            })?;
+        let AssignmentValue::Scalar {
+            target: checked,
+            integer_literal,
+        } = fact
+        else {
+            return Err("scalar assignment has a collection interpretation".into());
+        };
+        ensure(
+            *checked == Some(target),
+            "assignment target/interpretation disagreement",
+        )?;
+        if let Some(value) = integer_literal {
+            ensure(
+                target == Scalar::Int,
+                "integer literal assigned to a string",
+            )?;
+            return Ok(number(*value));
+        }
+        let (value, actual) = self.word(expr)?;
+        ensure(actual == target, "assignment expression/type disagreement")?;
+        Ok(value)
+    }
+
+    pub(super) fn integer_operand(&mut self, expr: &Expr) -> Result<String, String> {
+        match self.checked.integers.get(&id(expr)?) {
+            Some(IntegerOperand::Literal { value }) => Ok(number(*value)),
+            Some(IntegerOperand::TypedValue {}) => {
+                let (value, scalar) = self.word(expr)?;
+                ensure(
+                    scalar == Scalar::Int,
+                    "integer operand is not integer typed",
+                )?;
+                Ok(value)
+            }
+            Some(IntegerOperand::LegacyReturnDisposition {}) => {
+                self.unsupported(expr, "legacy implicit return conversion")
+            }
+            None => Err(format!(
+                "missing checked integer operand at node {:?}",
+                expr.id
+            )),
+        }
+    }
+
+    pub(super) fn collection_value(
+        &mut self,
+        expr: &Expr,
+        target: ValueType,
+    ) -> Result<String, String> {
+        let Some(AssignmentValue::Collection {
+            target: Some(checked),
+            from_array: None,
+        }) = self.checked.assignments.get(&id(expr)?)
+        else {
+            return self.unsupported(expr, "collection assignment interpretation");
+        };
+        ensure(
+            ValueType::from_collection(checked) == target,
+            "collection assignment/type disagreement",
+        )?;
+        let batch = self.temp(&format!("{}{{}}", cpp_type(target)));
+        match (&expr.kind, target.collection) {
+            (ExprKind::Array { items }, Some(CollectionKind::Array)) => {
+                for (index, item) in items.iter().enumerate() {
+                    let value = self.assignment_value(item, target.scalar)?;
+                    let index =
+                        i64::try_from(index).map_err(|_| "array literal exceeds i64 domain")?;
+                    self.line(&format!(
+                        "sash::set_cell({batch}, {}, {value});",
+                        number(index)
+                    ));
+                }
+            }
+            (ExprKind::AssocArray { items }, Some(CollectionKind::Map)) => {
+                for item in items {
+                    let value = self.assignment_value(&item.value, target.scalar)?;
+                    self.line(&format!(
+                        "sash::set_cell({batch}, {}, {value});",
+                        string(&item.key)
+                    ));
+                }
+            }
+            _ => return self.unsupported(expr, "collection constructor"),
+        }
+        Ok(batch)
+    }
+
+    pub(super) fn words(&mut self, args: &[Expr]) -> Result<String, String> {
+        let words = self.temp("std::vector<std::string>{}");
+        for expr in args {
+            let (value, scalar) = self.word(expr)?;
+            self.line(&format!("{words}.push_back({});", text(&value, scalar)));
+        }
+        Ok(words)
+    }
+
+    pub(super) fn capture(
+        &mut self,
+        expr: &Expr,
+        body: &Body,
+        usage: Use,
+    ) -> Result<(String, Scalar), String> {
+        let fact = self
+            .checked
+            .captures
+            .get(&id(body)?)
+            .ok_or("missing checked capture result")?;
+        let [statement] = body.statements() else {
+            return self.unsupported(expr, "general capture body");
+        };
+        let (statement, usage) = match &statement.kind {
+            StmtKind::Suppressed { statement } => (statement.as_ref(), Use::Discard),
+            _ => (statement, usage),
+        };
+        let StmtKind::Command { args, .. } = &statement.kind else {
+            return self.unsupported(expr, "capture producer");
+        };
+        let operation = self.checked.operation(id(statement)?)?;
+        match &fact.result {
+            CaptureKind::Value { r#type } => {
+                ensure(
+                    usage != Use::Discard,
+                    "unsupported: discarded direct-value capture",
+                )?;
+                let (value, scalar) = match &operation.target {
+                    CommandTarget::Function {} => {
+                        ensure(
+                            self.checked.function(&operation.name)?.result == ResultKind::Int,
+                            "direct function capture has no integer result",
+                        )?;
+                        let (value, result) = self.function_call(statement, args)?;
+                        ensure(
+                            result == ResultKind::Int,
+                            "captured function result disagrees",
+                        )?;
+                        (value.ok_or("integer call has no value")?, Scalar::Int)
+                    }
+                    CommandTarget::Builtin { .. } | CommandTarget::Intrinsic { .. } => {
+                        self.intrinsic(statement, &operation.name, args)?
+                    }
+                    CommandTarget::External {} => {
+                        return Err("external command classified as a direct value".into())
+                    }
+                };
+                ensure(
+                    scalar == *r#type && scalar == self.checked.scalar(expr)?,
+                    "capture value/type disagreement",
+                )?;
+                Ok((value, scalar))
+            }
+            CaptureKind::Stdout {} => {
+                ensure(
+                    matches!(operation.target, CommandTarget::External {}),
+                    "unsupported: buffer-backed or general stdout capture",
+                )?;
+                ensure(
+                    matches!(
+                        self.checked
+                            .acquisitions
+                            .get(&id(body)?)
+                            .map(|a| &a.classification),
+                        Some(AcquisitionKind::Output {
+                            buffer_eligible: false
+                        })
+                    ),
+                    "external capture acquisition disagrees",
+                )?;
+                let words = self.words(args)?;
+                let captured = self.temp(&format!(
+                    "sash::try_capture_pipeline({{{{{}, {words}}}}})",
+                    string(&operation.name)
+                ));
+                self.line(&format!(
+                    "last_status = sash::outcome_status({captured}.pipeline);"
+                ));
+                if usage == Use::Statement {
+                    self.line(&format!("sash::check({captured}.pipeline);"));
+                }
+                ensure(
+                    self.checked.scalar(expr)? == Scalar::String,
+                    "stdout capture is not string typed",
+                )?;
+                Ok((
+                    self.temp(&format!("source_capture(std::move({captured}.output))")),
+                    Scalar::String,
+                ))
+            }
+        }
+    }
+
+    fn intrinsic(
+        &mut self,
+        node: &Stmt,
+        name: &str,
+        args: &[Expr],
+    ) -> Result<(String, Scalar), String> {
+        let (expression, scalar) = match (name, args) {
+            ("status", []) => ("last_status".to_owned(), Scalar::Int),
+            ("argc", []) => (
+                "static_cast<std::int64_t>(program_argc)".into(),
+                Scalar::Int,
+            ),
+            ("arg", [index, fallback]) => {
+                let index = self.integer_operand(index)?;
+                let (fallback, ty) = self.word(fallback)?;
+                ensure(ty == Scalar::String, "argument default is not string typed")?;
+                (
+                    format!("sash::arg(program_argc, program_argv, {index}, {fallback})"),
+                    Scalar::String,
+                )
+            }
+            ("len", [collection]) => {
+                let (name, ty) = self.reference(id(collection)?)?;
+                ensure(ty.collection.is_some(), "len operand is not a collection")?;
+                (format!("sash::len({name})"), Scalar::Int)
+            }
+            ("strlen", [arg]) => {
+                let (value, ty) = self.word(arg)?;
+                ensure(ty == Scalar::String, "strlen operand is not string typed")?;
+                (format!("sash::strlen({value})"), Scalar::Int)
+            }
+            _ => {
+                return self.unsupported(
+                    node,
+                    &format!("intrinsic {name:?} with this argument shape"),
+                )
+            }
+        };
+        Ok((self.temp(&expression), scalar))
+    }
+
+    pub(super) fn test(&mut self, test: &Test) -> Result<String, String> {
+        match &test.kind {
+            TestKind::TestUnary { op, operand } => {
+                let (value, ty) = self.word(operand)?;
+                ensure(ty == Scalar::String, "test operand is not string typed")?;
+                let expression = match op.as_str() {
+                    "-n" => format!("!{value}.empty()"),
+                    "-z" => format!("{value}.empty()"),
+                    _ => return self.unsupported(test, "unary test"),
+                };
+                Ok(self.temp(&expression))
+            }
+            TestKind::TestBinary { op, left, right } => {
+                let (left, left_type) = self.word(left)?;
+                let (right, right_type) = self.word(right)?;
+                ensure(
+                    left_type == Scalar::String && right_type == Scalar::String,
+                    "test operands are not string typed",
+                )?;
+                let operator = match op.as_str() {
+                    "==" | "=" => "==",
+                    "!=" => "!=",
+                    "<" => "<",
+                    ">" => ">",
+                    _ => return self.unsupported(test, "binary test"),
+                };
+                Ok(self.temp(&format!("{left} {operator} {right}")))
+            }
+            TestKind::TestNot { expression } => {
+                let value = self.test(expression)?;
+                Ok(self.temp(&format!("!{value}")))
+            }
+            TestKind::TestAnd { left, right } | TestKind::TestOr { left, right } => {
+                let left = self.test(left)?;
+                let right = self.expression_block("bool", |this| this.test(right))?;
+                let op = if matches!(test.kind, TestKind::TestAnd { .. }) {
+                    "&&"
+                } else {
+                    "||"
+                };
+                Ok(self.temp(&format!("{left} {op} ({right})")))
+            }
+        }
+    }
+
+    pub(super) fn arithmetic(&mut self, arith: &Arith) -> Result<String, String> {
+        let expression = match &arith.kind {
+            ArithKind::ArithLiteral { value } => number(*value),
+            ArithKind::ArithVar { .. } | ArithKind::ArithDollarVar { .. } => {
+                ensure(
+                    self.checked.arithmetic_inputs.get(&id(arith)?).copied()
+                        == Some(&Some(Scalar::Int)),
+                    "missing or contradictory arithmetic input type",
+                )?;
+                let (name, ty) = self.reference(id(arith)?)?;
+                ensure(
+                    ty == ValueType::INT,
+                    "arithmetic binding is not integer typed",
+                )?;
+                name
+            }
+            ArithKind::ArithBinary { op, left, right } => {
+                let left = self.arithmetic(left)?;
+                if matches!(op, BinaryOp::And | BinaryOp::Or) {
+                    let right =
+                        self.expression_block("std::int64_t", |this| this.arithmetic(right))?;
+                    let op = if *op == BinaryOp::And { "&&" } else { "||" };
+                    format!("std::int64_t(({left} != 0) {op} (({right}) != 0))")
+                } else {
+                    let right = self.arithmetic(right)?;
+                    binary(*op, &left, &right)
+                }
+            }
+            ArithKind::ArithUnary { op, operand } => {
+                let value = self.arithmetic(operand)?;
+                match op {
+                    UnaryOp::Neg => format!("sash::neg({value})"),
+                    UnaryOp::Pos => value,
+                    UnaryOp::Not => format!("std::int64_t({value} == 0)"),
+                    UnaryOp::BitNot => format!("~{value}"),
+                }
+            }
+            ArithKind::ArithTernary {
+                condition,
+                then,
+                r#else,
+            } => {
+                let condition = self.arithmetic(condition)?;
+                let then = self.expression_block("std::int64_t", |this| this.arithmetic(then))?;
+                let other =
+                    self.expression_block("std::int64_t", |this| this.arithmetic(r#else))?;
+                format!("({condition} != 0) ? ({then}) : ({other})")
+            }
+            ArithKind::ArithParen { expression } => return self.arithmetic(expression),
+            ArithKind::ArithExpansion { expression } => {
+                let (value, ty) = self.word(expression)?;
+                ensure(
+                    ty == Scalar::Int,
+                    "unsupported: arithmetic string conversion",
+                )?;
+                return Ok(value);
+            }
+            ArithKind::ArithSubscript { index, .. } => {
+                let (name, ty) = self.reference(id(arith)?)?;
+                ensure(
+                    ty.scalar == Scalar::Int && ty.collection == Some(CollectionKind::Array),
+                    "unsupported: arithmetic collection kind",
+                )?;
+                let index = self.arithmetic(index)?;
+                format!("sash::cell({name}, {index})")
+            }
+            ArithKind::ArithAssign { value, .. } => {
+                let (name, ty) = self.reference(id(arith)?)?;
+                ensure(
+                    ty == ValueType::INT,
+                    "integer write has a non-integer binding",
+                )?;
+                let value = self.arithmetic(value)?;
+                self.line(&format!("{name} = {value};"));
+                name
+            }
+            ArithKind::ArithCompoundAssign { op, value, .. } => {
+                let (name, ty) = self.reference(id(arith)?)?;
+                ensure(
+                    ty == ValueType::INT,
+                    "integer write has a non-integer binding",
+                )?;
+                let left = self.temp(&name);
+                let value = self.arithmetic(value)?;
+                self.line(&format!("{name} = {};", binary(*op, &left, &value)));
+                name
+            }
+            ArithKind::ArithComma { items } => {
+                let mut last = None;
+                for item in items {
+                    last = Some(self.arithmetic(item)?);
+                }
+                return last.ok_or_else(|| "empty arithmetic comma".into());
+            }
+            ArithKind::ArithCall { .. } => return self.unsupported(arith, "arithmetic call"),
+        };
+        Ok(self.temp(&expression))
+    }
+}
+
+fn binary(op: BinaryOp, left: &str, right: &str) -> String {
+    let runtime = match op {
+        BinaryOp::Add => Some("add"),
+        BinaryOp::Sub => Some("sub"),
+        BinaryOp::Mul => Some("mul"),
+        BinaryOp::Div => Some("div"),
+        BinaryOp::Mod => Some("mod"),
+        BinaryOp::Pow => Some("pow"),
+        BinaryOp::Shl => Some("shl"),
+        BinaryOp::Shr => Some("shr"),
+        BinaryOp::Eq
+        | BinaryOp::Ne
+        | BinaryOp::Lt
+        | BinaryOp::Le
+        | BinaryOp::Gt
+        | BinaryOp::Ge
+        | BinaryOp::And
+        | BinaryOp::Or
+        | BinaryOp::BitAnd
+        | BinaryOp::BitOr
+        | BinaryOp::BitXor => None,
+    };
+    if let Some(name) = runtime {
+        return format!("sash::{name}({left}, {right})");
+    }
+    let operator = match op {
+        BinaryOp::Eq => "==",
+        BinaryOp::Ne => "!=",
+        BinaryOp::Lt => "<",
+        BinaryOp::Le => "<=",
+        BinaryOp::Gt => ">",
+        BinaryOp::Ge => ">=",
+        BinaryOp::And => "&&",
+        BinaryOp::Or => "||",
+        BinaryOp::BitAnd => "&",
+        BinaryOp::BitOr => "|",
+        BinaryOp::BitXor => "^",
+        BinaryOp::Add
+        | BinaryOp::Sub
+        | BinaryOp::Mul
+        | BinaryOp::Div
+        | BinaryOp::Mod
+        | BinaryOp::Pow
+        | BinaryOp::Shl
+        | BinaryOp::Shr => unreachable!(),
+    };
+    format!("std::int64_t({left} {operator} {right})")
+}

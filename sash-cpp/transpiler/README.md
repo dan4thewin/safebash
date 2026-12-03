@@ -1,0 +1,151 @@
+# sash-to-cpp
+
+An independent Rust consumer of [sash JSON IR version 6](../../docs/IR.md),
+emitting readable C++17 against [sash-cpp](../README.md). It imports neither
+the compiler crate nor its AST and does not link the native Rust runtime.
+This is the representative signal-free first slice, not the whole language
+or a replacement for `sash --emit-c`.
+
+## Build and use
+
+From the integration repository root:
+
+```sh
+mk -p 1 build &&
+cd sash-cpp &&
+mk -p 1 CXX=c++ consumer build &&
+../target/release/sash --emit-ir tests/generated/functions.sb > build/functions.json &&
+transpiler/target/release/sash-to-cpp --check build/functions.json &&
+transpiler/target/release/sash-to-cpp build/functions.json > build/functions.cpp &&
+c++ -std=c++17 -Wall -Wextra -Wpedantic -Werror -Iinclude \
+  build/functions.cpp build/libsash_cpp.a -o build/functions &&
+./build/functions
+```
+
+The native build supplies the producer and the native comparison tools. The
+consumer has its own Cargo workspace and tracked lockfile; it can also be
+built alone with `cargo build --release --locked` in this directory.
+Runtime-only `mk build` and `mk test` in `sash-cpp/` do not require Rust.
+Compilation of already generated C++ on another host needs only that host's
+C++17 compiler and matching sash-cpp runtime, not the producer or consumer.
+Resolved external command paths must also exist on the execution host.
+
+```text
+sash-to-cpp FILE
+sash-to-cpp --check FILE
+sash-to-cpp --help
+```
+
+`FILE=-` reads stdin. Ordinary translation writes C++ to stdout. `--check`
+performs the complete translation but discards the resulting C++; it does
+not compile or execute it. Errors return status 1. No C++ bytes are published
+until decoding, consistency checks, capability admission and rendering all
+succeed. Shell output redirection can still create or truncate its own file.
+Broken-pipe output is quiet with status 1, other output errors are reported
+with status 1, and deliberately closed stdout is accepted as discard.
+
+## Trust and semantic boundary
+
+Input is compiler-authored IR, with both source and SSA taint checks
+`enforced`. The consumer rejects bypassed input rather than implementing a
+second taint checker. Validation provenance describes the producer run; it
+does not authenticate hand-edited JSON. Wire consistency checking is not a
+replacement for source admission, alias checking, or source immutability.
+
+Decoding is strict: the version/profile, required nullable fields, exact i64
+values, unique object keys and node IDs, known fields/tags, identity joins,
+types, signatures, operation targets, result facts and source-FD inventory
+are checked. Missing is not empty, unknown is not string, and an unknown
+collection signature is not known zero arity. Every structural body and
+operand is visited, including unused definitions and handlers.
+
+Malformed or inconsistent documents are reported as `invalid IR: ...`.
+Unsupported versions, capabilities and operations are reported as
+`unsupported: ...`, with the operation/source location where available.
+There is no partial translator, dropped-node fallback, fabricated return
+zero, interpreter, or SSA program-counter switch.
+
+Names in the tree are readable source spellings. References use the retained
+binding identity and ownership, never a guess from a mangled name. Checked
+scalar-word interpretations can attach to either expression or arithmetic
+carriers; reconstruction retains the carrier's identity. Calls use retained
+targets, effective void/status/int results and typed collection-slot mappings.
+Status and integer results remain distinct even when both use C++ integers.
+
+Qualified native lowering observations are supplementary facts, not a
+portable execution plan. In particular, native dependency observations need
+not enumerate every source external operation. Resolved command paths still
+must be absolute and NUL-free; the consumer does not resolve PATH again.
+Native Plan 9 regex validation is not an ECMAScript proof, and absent portable
+signal planning cannot be interpreted as a safe empty plan.
+
+## Capability manifest
+
+These are JSON `kind` spellings, not new source syntax. A listed tag is
+admitted only in the positions and subforms described here; recognition by
+the decoder alone does not grant support. The complete wire vocabulary is
+larger than this manifest.
+
+| Tags or operation | Admitted subforms and limits |
+|---|---|
+| `body`, `declaration_target`, `declaration`, `assignment` | Checked string/int scalars and string/int arrays/maps. Ordinary declarations and `set` assignment only; no export/readonly declarations or append/compound source assignments. Fallible RHS work finishes before scalar or whole-collection publication. |
+| `literal`, `single_quoted`, `simple_expansion`, `double_quoted`, `concat` | Counted decoded UTF-8 bytes, including NUL, empty strings, scalar references and function positionals. Components and argument words are evaluated explicitly in source order. No splats. |
+| `parameter_expansion`, `subscript` | Operator-free scalar/cell references, including the retained explicit trusted-read flag. Map keys must be checked strings; array indexes must be checked integers or exact i64 literals. Compound textual array-index spellings refuse. No default, require, elision, slicing or substitution modifiers. |
+| `array`, `assoc_array` | Typed literal constructors for assignment/declaration; associative entries retain source order and last-write behavior. Construct privately and swap for replacement. No array/map conversions, append fillers or generated scratch construction yet. |
+| `function`, `command`, `return_producer` | Real named functions with meaningful-zero fresh locals, shared static globals, owned scalar arguments and typed collection references/forwarding. Void/status/int results and compatible forwarding remain distinct. Unknown collection signatures and self-tail calls refuse; constant results are legal. |
+| `if`, `while`, `c_for` | Ordinary branches, while/until and a four-section C-for. They are statement forms, not fabricated result producers. Continue executes the C-for update. |
+| `for` | String word lists and structural `keys MAP` iteration. Map loops use a sorted entry snapshot; body cell reads remain live. Array-key iteration and unsupported integer word-list binders refuse. |
+| `list`, `suppressed`, `negated`, `pipeline` | Lazy `and`/`or`, admitted result discard and condition negation. `pipeline` is accepted only as the one-command negated carrier, never a real multi-stage pipeline. No background lists or compound-discard shortcut. |
+| `arith_test`, `arithmetic` | Checked integer expression/condition evaluation and statement mutation. Scalar `arith_assign`/`arith_compound_assign` may occur only under statement parentheses/comma carriers, not as values. |
+| Arithmetic children | `arith_literal`, `arith_var`, `arith_dollar_var`, `arith_binary`, `arith_unary`, `arith_ternary`, `arith_comma`, `arith_paren`, `arith_expansion`, `arith_subscript`, plus the statement writes above. Checked arithmetic preserves i64 faults; lazy branches evaluate only reached operands. Direct arithmetic subscripts require int arrays. `arith_call`, arithmetic string conversion and legacy implicit return conversion refuse. |
+| `test`, `test_unary`, `test_binary`, `test_not`, `test_and`, `test_or` | Unary `-n`/`-z`; binary `==`, `!=`, `=`, `<`, `>`; lazy boolean composition. Comparisons are exact byte-string operations, not glob/regex matching. Tests are consumed conditions or explicit discard, not standalone/forwarded results. |
+| `echo`, `write`, `:` | Existing output formatting and operand effects; no-op still evaluates its words. No inferred success can hide a runtime failure. |
+| `exit`, `fail`, `return`, `break`, `continue` | Current cause-based terminal routes and matching named-function returns. Loop transfers require the retained destination to be the innermost emitted loop; unsupported outer destinations refuse rather than silently targeting the nearest loop. |
+| `attest`, `unset` | Standalone scalar test attest only; no caught, converting or collection attest. Cell unset only; scalar and whole-collection unset refuse. |
+| `command_substitution` | A sole command, optionally explicitly suppressed. Direct integer function values and the admitted value intrinsics are distinct from stdout. External stdout capture keeps bytes and outcome separately. Function/external captures must be a direct scalar declaration/assignment RHS, not an operand capture. General, redirected and buffer-backed stdout captures refuse. |
+| Value intrinsics | `arg INDEX LITERAL_DEFAULT`, `argc`, `status`, `len COLLECTION` and `strlen STRING`, using retained operand/value facts. Bare `arg`, every `getenv` form, arbitrary statement spellings and the remaining intrinsic families refuse. |
+| External `command`, `redirected` | Resolved external calls and temporary ordered redirects around admitted commands, including compatible forwarding. Arguments are retained before redirect setup. Source-FD reservations enter the driver before private allocation and survive handler dispatch. Persistent exec/rebinding refuses. |
+| Program `exit` / `err` fields | Absent and explicitly empty handlers remain distinct. Generated private callbacks read actual globals and full incoming status. Completed writes survive; an interrupted scalar RHS stays unpublished. No ERR attempt/recovery form. |
+
+Other operations are explicit refusals, including `case`/dispatch, `group`,
+`slurp_file`, regex and glob families, process pipelines, jobs/public wait,
+streaming readers, signal operations/relevance, and best-effort/ERR attempts.
+This is a capability limit, not a new native-language rejection. No clean
+buffer-backed capture is silently replaced with a taint-producing kernel read.
+
+## Repeatable acceptance
+
+After building the native compiler/runtime, run from `sash-cpp/`:
+
+```sh
+timeout 600 mk -p 1 CXX=g++ BUILD=build/gcc slice-test
+timeout 600 mk -p 1 CXX=clang++ BUILD=build/clang test generated-test
+```
+
+`slice-test` checks consumer formatting/strict Clippy, builds the locked
+consumer, and runs its boundary controls, the runtime suite, handwritten
+goldens and the generated corpus. `generate` invokes the real producer under
+normal taint admission, translates with the consumer, runs independent native
+expectations, and freezes each `.sb`, `.json` and `.cpp` with a complete
+manifest. A failed generation leaves the manifest incomplete.
+
+`generated-test` compiles and executes the frozen C++, without regeneration
+or hand edits. It rejects mismatched input/harness/runtime identities.
+`CORPUS`, `BUILD`, `CONSUMER`, `SASH` and `SASH_RT_LIB` select explicit products;
+the native comparison passes its runtime through `--runtime-lib`.
+
+The sixteen [source fixtures](../tests/generated/) have nineteen executions:
+fresh locals and typed calls, C-for continuation, four collection slot types,
+snapshot versus live lookup, exact counted values, capture/status handling,
+atomic target publication, source descriptors, ordered redirects, inputs,
+forwarding and EXIT/ERR. Assertions in [generated.py](../tests/generated.py)
+are independent expected bytes/status/file state, not regenerated goldens.
+Only native collection-order chunks are normalized; C++ order is asserted.
+
+Linux GCC, Clang and GNU ASan, and real arm64 Apple Clang/libc++, execute the
+same frozen generated corpus. Seventy-two boundary-control groups and eleven
+private compiled semantic reversions reject their intended losses. See
+[journal 055](../../notes-exp/journal/055-first-generated-cpp-slice.md) for
+toolchain identities, the Clang negation repair and precise control outcomes.
+Runtime support beyond this manifest remains independently owned by the
+[roadmap](../../notes-exp/tasks/cpp-current-main-roadmap.md).

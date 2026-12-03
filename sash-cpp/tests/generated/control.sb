@@ -1,0 +1,22 @@
+int total=0
+int index=0
+for (( index=0; index<9; index++ )) {
+    if (( index == 2 )) {
+        continue
+    }
+    if (( index == 5 )) {
+        break
+    }
+    (( total += index ))
+}
+echo "total=$total index=$index"
+
+int remaining=3
+while (( remaining > 0 )) {
+    (( remaining -= 1 ))
+    if (( remaining == 1 )) {
+        continue
+    }
+    echo "remaining=$remaining"
+}
+exit 0

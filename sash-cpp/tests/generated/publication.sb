@@ -1,0 +1,15 @@
+str target=old
+int completed=0
+ERR {
+    int entry_status=$?
+    if [[ ${target:!} == old ]] {
+        if (( completed == 9 && entry_status == 7 )) {
+            exit 17
+        }
+    }
+    exit 99
+}
+completed=9
+target=$(/bin/sh -c 'printf new; exit 7')
+attest target [[ -n $target ]]
+echo unreachable

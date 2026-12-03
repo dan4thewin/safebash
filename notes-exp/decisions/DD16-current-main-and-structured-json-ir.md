@@ -4,10 +4,11 @@ status: accepted
 ---
 
 DG accepted the recommendations on 2026-12-01 after a skeptical review of
-the producer draft and existing runtime. This records the selected direction,
-not delivered implementation. The [roadmap](../tasks/cpp-current-main-roadmap.md)
-owns delivery; the existing runtime and fifteen hand-written pairs do not
-constitute an IR consumer.
+the producer draft and existing runtime. This records the selected direction;
+the [roadmap](../tasks/cpp-current-main-roadmap.md) owns delivery. Its JSON
+producer and first generated slice are now implemented on the integration
+branch. The broader runtime and fifteen hand-written pairs are not evidence
+of consumer support beyond the delivered capability manifest.
 
 ## Current rules
 
@@ -80,9 +81,13 @@ milestone without rewriting the preserved experiment history.
 The protected native-main baseline still emits Janet. The integration branch
 now implements JSON version 6 and coherently updates DD104/DD109, CLI/docs,
 fixtures and artifact assertions. See the [wire reference](../../docs/IR.md)
-and [producer delivery](../journal/054-structured-json-ir.md). This does not
-claim that protected main already emits JSON or that a generated C++ program
-has been accepted.
+and [producer delivery](../journal/054-structured-json-ir.md). The independent
+consumer now compiles and executes the same frozen representative corpus on
+Linux GCC/Clang and real Apple Clang/libc++;
+[journal 055](../journal/055-first-generated-cpp-slice.md) records that
+separate result. The [capability manifest](../../sash-cpp/transpiler/README.md)
+limits admission to the actual implemented subforms. Protected main still
+does not emit JSON; no main adoption or full-language completion is implied.
 
 The retained regex differences require target-consistent validation.
 A Plan 9 validity result cannot certify ECMAScript execution. Literal

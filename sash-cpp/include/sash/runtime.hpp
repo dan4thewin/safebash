@@ -138,6 +138,8 @@ void checkpoint(bool deferred = false);
 void check(const CommandResult &result);
 void check(const ProcessResult &result);
 void check(const PipelineResult &result);
+[[nodiscard]] int outcome_status(const ProcessResult &result);
+[[nodiscard]] int outcome_status(const PipelineResult &result);
 [[nodiscard]] ProcessResult try_execute(std::string_view executable,
                                         const std::vector<std::string> &arguments = {});
 void execute(std::string_view executable, const std::vector<std::string> &arguments = {});

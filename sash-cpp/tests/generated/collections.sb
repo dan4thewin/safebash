@@ -1,0 +1,44 @@
+fn amend {
+    A[1]=changed
+    B[2]=9
+    C[label]=updated
+    D[count]=12
+}
+
+fn forward {
+    amend =A =B =C =D
+}
+
+array words=(first '')
+int array numbers=(0 7)
+map labels=([label]=old [empty]='')
+int map counts=([count]=3 [zero]=0)
+forward =words =numbers =labels =counts
+echo "${words[1]} ${numbers[2]} ${labels[label]} ${counts[count]}"
+echo "sizes=$(len words),$(len numbers),$(len labels),$(len counts)"
+echo "absent=<${words[9]}>/${numbers[9]}/<${labels[missing]}>/${counts[missing]}"
+echo "present=<${labels[empty]}>/${counts[zero]}"
+echo "sizes=$(len words),$(len numbers),$(len labels),$(len counts)"
+
+map live=([b]=old-b [d]=old-d [f]=old-f)
+int visits=0
+for key in $(keys live) {
+    (( visits += 1 ))
+    if (( visits == 1 )) {
+        live[a]=new-a
+        live[c]=new-c
+        unset live[d]
+        live[d]=new-d
+        live[b]=new-b
+        unset live[f]
+    }
+    echo "$key=${live[$key]}"
+}
+echo "visits=$visits size=$(len live)"
+
+map replaced=([a]=one [b]=two)
+for old in $(keys replaced) {
+    replaced=([z]=last)
+    echo "old:$old=<${replaced[$old]}>"
+}
+exit 0

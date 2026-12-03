@@ -1,1 +1,3 @@
 /build/
+!/transpiler/Cargo.lock
+/tests/__pycache__/

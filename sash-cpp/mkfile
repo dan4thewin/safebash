@@ -7,6 +7,8 @@ CPPFLAGS=-Iinclude
 CXXFLAGS=-std=c++17 -Wall -Wextra -Wpedantic -Werror -g
 SASH=../target/release/sash
 SASH_RT_LIB=../sash-rt/target/release/libsash_rt.a
+CONSUMER=transpiler/target/release/sash-to-cpp
+CORPUS=build/generated
 
 build:V:
 	case $PLATFORM in linux|darwin) ;; *) printf 'unsupported sash-cpp platform: %s\n' "$PLATFORM" >&2; exit 2;; esac &&
@@ -133,6 +135,25 @@ fault-test:V: test
 
 fmt:V:
 	clang-format --dry-run --Werror include/sash/runtime.hpp src/*.hpp src/*.cpp examples/*.cpp tests/*.cpp
+
+consumer:V:
+	cargo build --manifest-path transpiler/Cargo.toml --target-dir transpiler/target --release --locked
+
+consumer-check:V:
+	cargo fmt --manifest-path transpiler/Cargo.toml --check &&
+	cargo clippy --manifest-path transpiler/Cargo.toml --target-dir transpiler/target --all-targets --locked -- -D warnings
+
+generate:V: consumer
+	python3 tests/generated.py generate --corpus "$CORPUS" --sash "$SASH" --native-runtime "$SASH_RT_LIB" --consumer "$CONSUMER"
+
+consumer-test:V: generate
+	python3 tests/consumer.py --corpus "$CORPUS" --build "$BUILD/consumer-controls" --sash "$SASH" --consumer "$CONSUMER"
+
+generated-test:V: build
+	python3 tests/generated.py replay --corpus "$CORPUS" --build "$BUILD/generated" --runtime "$BUILD/libsash_cpp.a" --cxx "$CXX" --flags="$SANITIZE"
+
+slice-test:V: consumer-check consumer-test test
+	python3 tests/generated.py replay --corpus "$CORPUS" --build "$BUILD/generated" --runtime "$BUILD/libsash_cpp.a" --cxx "$CXX" --flags="$SANITIZE"
 
 sash-example:V:
 	mkdir -p $BUILD &&

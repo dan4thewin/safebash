@@ -1,0 +1,537 @@
+use crate::checked::{ensure, literal, Checked, ValueType};
+use crate::tree::{id, AnyNode};
+use crate::wire::ast::*;
+use crate::wire::facts::*;
+use crate::wire::TaintPolicy;
+use std::collections::BTreeMap;
+
+mod expressions;
+mod statements;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Use {
+    Statement,
+    Condition,
+    Discard,
+    Forward,
+}
+
+pub(crate) struct Emitter<'a> {
+    checked: Checked<'a>,
+    names: BTreeMap<&'a str, String>,
+    output: String,
+    indent: usize,
+    next_temp: usize,
+    function: Option<&'a str>,
+    loops: Vec<u64>,
+}
+
+impl<'a> Emitter<'a> {
+    pub fn new(checked: Checked<'a>) -> Self {
+        let names = checked
+            .bindings
+            .values()
+            .enumerate()
+            .map(|(index, binding)| {
+                (
+                    binding.id.as_str(),
+                    format!("v{index}_{}", identifier(&binding.name)),
+                )
+            })
+            .collect();
+        Self {
+            checked,
+            names,
+            output: String::new(),
+            indent: 0,
+            next_temp: 0,
+            function: None,
+            loops: Vec::new(),
+        }
+    }
+
+    pub fn render(mut self) -> Result<String, String> {
+        self.admit()?;
+        self.output.push_str(include_str!("support.cpp"));
+        self.line("");
+        for binding in self.checked.bindings.values().copied().collect::<Vec<_>>() {
+            if binding.owner == self.checked.global_scope {
+                self.line(&format!(
+                    "[[maybe_unused]] static {} {}{{}};",
+                    cpp_type(self.checked.binding_type(&binding.id)?),
+                    self.names[binding.id.as_str()]
+                ));
+            }
+        }
+        self.line("");
+        for name in self.checked.functions.keys().copied().collect::<Vec<_>>() {
+            self.line(&format!("{};", self.function_signature(name)?));
+        }
+        for (name, definition) in &self.checked.definitions.clone() {
+            let StmtKind::Function { body, .. } = &definition.kind else {
+                unreachable!()
+            };
+            self.function = Some(name);
+            self.line("");
+            self.open(&self.function_signature(name)?);
+            self.private_entry(body)?;
+            self.body(body)?;
+            if self.checked.function(name)?.result != ResultKind::Void {
+                self.line("throw std::logic_error(\"checked non-void function fell through\");");
+            }
+            self.close("");
+        }
+        self.function = None;
+        for (name, body) in [
+            (
+                "script_exit_handler",
+                self.checked.document.program.exit.as_ref(),
+            ),
+            (
+                "script_error_handler",
+                self.checked.document.program.err.as_ref(),
+            ),
+        ] {
+            if let Some(body) = body {
+                self.line("");
+                self.open(&format!(
+                    "static void {name}(const sash::Shutdown& shutdown)"
+                ));
+                self.line("last_status = shutdown.status;");
+                self.body(body)?;
+                self.close("");
+            }
+        }
+        self.line("");
+        self.open("int main(int argc, char** argv)");
+        self.line("program_argc = argc;");
+        self.line("program_argv = argv;");
+        let fds = self
+            .checked
+            .document
+            .facts
+            .source_fds
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        self.line(&format!(
+            "return sash::run(argc > 0 ? argv[0] : \"sash-generated\", {{{fds}}},"
+        ));
+        self.indent += 1;
+        self.open("[]() -> std::int64_t");
+        self.body(&self.checked.document.program.body)?;
+        self.line("return last_status;");
+        self.close(",");
+        self.line(&format!(
+            "{}, {});",
+            if self.checked.document.program.exit.is_some() {
+                "script_exit_handler"
+            } else {
+                "nullptr"
+            },
+            if self.checked.document.program.err.is_some() {
+                "script_error_handler"
+            } else {
+                "nullptr"
+            }
+        ));
+        self.indent -= 1;
+        self.close("");
+        Ok(self.output)
+    }
+
+    fn admit(&self) -> Result<(), String> {
+        let document = self.checked.document;
+        ensure(
+            document.validation.source_taint == TaintPolicy::Enforced
+                && document.validation.ssa_taint == TaintPolicy::Enforced,
+            "unsupported: bypassed taint admission",
+        )?;
+        for function in self.checked.functions.values() {
+            ensure(
+                function.scalars.defects.is_empty(),
+                "contradictory checked scalar signature",
+            )?;
+            self.checked.signature(&function.name).map_err(|error| {
+                self.locate(self.checked.definitions[function.name.as_str()], error)
+            })?;
+        }
+        for call in self.checked.calls.values() {
+            ensure(
+                call.caller.as_deref() != Some(call.callee.as_str()),
+                "unsupported: self-tail calls",
+            )?;
+        }
+        for node in self.checked.tree.nodes.values() {
+            match node {
+                AnyNode::Stmt(stmt) => self
+                    .admit_statement(stmt)
+                    .map_err(|error| self.locate(stmt, error))?,
+                AnyNode::Expr(expr) => match &expr.kind {
+                    ExprKind::CommandSubstitution { body } => self.admit_capture(expr, body)?,
+                    ExprKind::SlurpFile { .. } => {
+                        return self.unsupported(expr, "file-read capture")
+                    }
+                    ExprKind::ParameterExpansion {
+                        operator: Some(_), ..
+                    } => return self.unsupported(expr, "parameter operator"),
+                    _ => {}
+                },
+                AnyNode::Test(test) => match &test.kind {
+                    TestKind::TestUnary { op, .. } if !matches!(op.as_str(), "-n" | "-z") => {
+                        return self.unsupported(test, "test operator")
+                    }
+                    TestKind::TestBinary { op, .. }
+                        if !matches!(op.as_str(), "==" | "!=" | "=" | "<" | ">") =>
+                    {
+                        return self.unsupported(test, "test operator (including regex)")
+                    }
+                    _ => {}
+                },
+                AnyNode::Arith(arith) => {
+                    if self.checked.operations.contains_key(&id(arith)?) {
+                        return self.unsupported(arith, "arithmetic function/intrinsic calls");
+                    }
+                    if matches!(
+                        arith.kind,
+                        ArithKind::ArithAssign { .. } | ArithKind::ArithCompoundAssign { .. }
+                    ) {
+                        self.admit_write(arith)?;
+                    }
+                }
+                AnyNode::Body(_) | AnyNode::Target(_) => {}
+            }
+        }
+        ensure(
+            document.facts.native_lowering.exiting_signals.is_empty(),
+            "unsupported: signal handling needs a shared checkpoint plan",
+        )?;
+        for observation in &document.facts.native_lowering.observations {
+            ensure(
+                !matches!(
+                    observation.fact,
+                    ObservationKind::AttemptStart { .. } | ObservationKind::AttemptEnd { .. }
+                ),
+                "unsupported: ERR recovery attempts",
+            )?;
+        }
+        Ok(())
+    }
+
+    fn admit_statement(&self, stmt: &Stmt) -> Result<(), String> {
+        match &stmt.kind {
+            StmtKind::Pipeline {
+                negated: true,
+                commands,
+            } if commands.len() == 1 => Ok(()),
+            StmtKind::Pipeline { .. } => self.unsupported(stmt, "pipelines"),
+            StmtKind::List {
+                op: ListOp::Background,
+                ..
+            } => self.unsupported(stmt, "background jobs"),
+            StmtKind::Case { .. } => self.unsupported(stmt, "dispatch"),
+            StmtKind::Group { .. } => self.unsupported(stmt, "command groups"),
+            StmtKind::Command {
+                best_effort: true, ..
+            } => self.unsupported(stmt, "ERR recovery attempts"),
+            StmtKind::Declaration {
+                keyword: DeclKeyword::Export,
+                ..
+            } => self.unsupported(stmt, "environment export"),
+            StmtKind::Command { name, .. } => {
+                let operation = self.checked.operation(id(stmt)?)?;
+                match &operation.target {
+                    CommandTarget::Builtin { builtin } => {
+                        let spelling = match builtin {
+                            Builtin::Echo => "echo",
+                            Builtin::Write => "write",
+                            Builtin::Noop => ":",
+                            Builtin::Exit => "exit",
+                            Builtin::Fail => "fail",
+                            Builtin::Return => "return",
+                            Builtin::Break => "break",
+                            Builtin::Continue => "continue",
+                            Builtin::Test => "[[",
+                            Builtin::Attest => "attest",
+                            Builtin::Unset => "unset",
+                            Builtin::Len => "len",
+                            Builtin::Strlen => "strlen",
+                            Builtin::Keys => "keys",
+                            _ => return self.unsupported(stmt, &format!("builtin {:?}", builtin)),
+                        };
+                        ensure(
+                            operation.name == spelling,
+                            "builtin identity/spelling disagreement",
+                        )
+                    }
+                    CommandTarget::Intrinsic { denotation } => {
+                        let expected = match literal(name)? {
+                            "arg" => Denotation::String,
+                            "argc" | "status" => Denotation::Int,
+                            other => {
+                                return self.unsupported(stmt, &format!("intrinsic {other:?}"))
+                            }
+                        };
+                        ensure(
+                            *denotation == expected && operation.intrinsic_verdict.is_none(),
+                            "intrinsic denotation/result disagreement",
+                        )
+                    }
+                    CommandTarget::Function {} | CommandTarget::External {} => Ok(()),
+                }
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn function_signature(&self, name: &str) -> Result<String, String> {
+        let function = self.checked.function(name)?;
+        let result = if function.result == ResultKind::Void {
+            "void"
+        } else {
+            "std::int64_t"
+        };
+        let mut arguments =
+            vec!["[[maybe_unused]] const std::vector<std::string>& arguments".to_owned()];
+        for (index, slot) in self
+            .checked
+            .signature(name)?
+            .slots
+            .iter()
+            .take(self.checked.signature(name)?.arity)
+            .enumerate()
+        {
+            let ty = slot
+                .as_ref()
+                .ok_or_else(|| format!("unknown slot type in {name:?}"))?;
+            arguments.push(format!(
+                "[[maybe_unused]] {}& slot{index}",
+                cpp_type(ValueType::from_collection(ty))
+            ));
+        }
+        Ok(format!(
+            "[[maybe_unused]] static {result} {}({})",
+            self.function_name(name)?,
+            arguments.join(", ")
+        ))
+    }
+
+    fn function_name(&self, name: &str) -> Result<String, String> {
+        let definition = self
+            .checked
+            .definitions
+            .get(name)
+            .ok_or_else(|| format!("unknown function {name:?}"))?;
+        Ok(format!("f{}_{}", id(definition)?, identifier(name)))
+    }
+
+    fn private_entry(&mut self, body: &Body) -> Result<(), String> {
+        if let Some(bindings) = self.checked.entries.get(&id(body)?).cloned() {
+            for binding in bindings {
+                self.line(&format!(
+                    "[[maybe_unused]] {} {}{{}};",
+                    cpp_type(self.checked.binding_type(binding)?),
+                    self.names[binding]
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn reference(&self, node: u64) -> Result<(String, ValueType), String> {
+        let reference = &self.checked.reference(node)?.reference;
+        let ty = self.checked.reference_type(reference)?;
+        let name = match reference {
+            BindingRef::Ordinary { binding } => self.names[binding.as_str()].clone(),
+            BindingRef::Slot { index, .. } => format!("slot{index}"),
+            BindingRef::Arguments { .. } => {
+                return Err(format!(
+                    "unsupported: managed argument collection at node {node}"
+                ))
+            }
+        };
+        Ok((name, ty))
+    }
+
+    fn body(&mut self, body: &Body) -> Result<(), String> {
+        for stmt in body.statements() {
+            self.statement(stmt, Use::Statement)?;
+        }
+        Ok(())
+    }
+
+    fn line(&mut self, text: &str) {
+        for line in text.lines() {
+            self.output.push_str(&"    ".repeat(self.indent));
+            self.output.push_str(line);
+            self.output.push('\n');
+        }
+        if text.is_empty() {
+            self.output.push('\n');
+        }
+    }
+
+    fn open(&mut self, head: &str) {
+        self.line(&format!("{head} {{"));
+        self.indent += 1;
+    }
+    fn close(&mut self, suffix: &str) {
+        self.indent -= 1;
+        self.line(&format!("}}{suffix}"));
+    }
+
+    fn temp(&mut self, expression: &str) -> String {
+        let name = format!("temp{}", self.next_temp);
+        self.next_temp += 1;
+        self.line(&format!("[[maybe_unused]] auto {name} = {expression};"));
+        name
+    }
+
+    fn expression_block<F>(&mut self, result: &str, body: F) -> Result<String, String>
+    where
+        F: FnOnce(&mut Self) -> Result<String, String>,
+    {
+        let parent = std::mem::take(&mut self.output);
+        let indent = self.indent;
+        self.indent = 1;
+        let value = body(self)?;
+        self.line(&format!("return {value};"));
+        let inner = std::mem::replace(&mut self.output, parent);
+        self.indent = indent;
+        Ok(format!("[&]() -> {result} {{\n{inner}}}()"))
+    }
+
+    fn unsupported<K, T>(&self, node: &crate::wire::Node<K>, feature: &str) -> Result<T, String> {
+        Err(self.locate(node, format!("unsupported: {feature}")))
+    }
+
+    fn locate<K>(&self, node: &crate::wire::Node<K>, error: String) -> String {
+        if error.contains(", node ") {
+            return error;
+        }
+        let location = match &node.origin {
+            Origin::Exact {
+                start_line,
+                start_column,
+                ..
+            } => format!("{start_line}:{start_column}"),
+            Origin::Enclosing { line, column } => format!("{line}:{column} (enclosing)"),
+            Origin::Generated {} => "generated".to_owned(),
+        };
+        format!("{error} at {location}, node {:?}", node.id)
+    }
+
+    fn admit_capture(&self, expr: &Expr, body: &Body) -> Result<(), String> {
+        let [stmt] = body.statements() else {
+            return Ok(());
+        };
+        let stmt = match &stmt.kind {
+            StmtKind::Suppressed { statement } => statement,
+            _ => stmt,
+        };
+        if !matches!(stmt.kind, StmtKind::Command { .. }) {
+            return Ok(());
+        }
+        let operation = self.checked.operation(id(stmt)?)?;
+        if !matches!(
+            operation.target,
+            CommandTarget::Function {} | CommandTarget::External {}
+        ) {
+            return Ok(());
+        }
+        let parent = self.checked.tree.parents[&id(expr)?]
+            .map(|parent| self.checked.tree.get(parent))
+            .transpose()?;
+        let direct_binding = match parent {
+            Some(AnyNode::Target(target)) => {
+                let DeclTargetKind::DeclarationTarget { value, .. } = &target.kind;
+                value.as_ref().and_then(|value| value.id) == expr.id
+            }
+            Some(AnyNode::Stmt(Stmt {
+                kind:
+                    StmtKind::Assignment {
+                        index: None, value, ..
+                    },
+                ..
+            })) => value.id == expr.id,
+            _ => false,
+        };
+        if !direct_binding {
+            return self.unsupported(
+                expr,
+                "function/external operand capture; native evaluation-order work is pending",
+            );
+        }
+        Ok(())
+    }
+
+    fn admit_write(&self, arith: &Arith) -> Result<(), String> {
+        for parent in self.checked.tree.ancestors(id(arith)?) {
+            match self.checked.tree.get(parent)? {
+                AnyNode::Arith(Arith {
+                    kind: ArithKind::ArithParen { .. } | ArithKind::ArithComma { .. },
+                    ..
+                }) => {}
+                AnyNode::Stmt(Stmt {
+                    kind: StmtKind::ArithTest { .. },
+                    ..
+                }) => return Ok(()),
+                _ => break,
+            }
+        }
+        self.unsupported(arith, "arithmetic mutation used as a value")
+    }
+}
+
+fn identifier(text: &str) -> String {
+    text.bytes()
+        .map(|byte| {
+            if byte.is_ascii_alphanumeric() {
+                char::from(byte).to_string()
+            } else {
+                format!("x{byte:02x}")
+            }
+        })
+        .collect()
+}
+
+fn cpp_type(ty: ValueType) -> String {
+    let element = match ty.scalar {
+        Scalar::String => "std::string",
+        Scalar::Int => "std::int64_t",
+    };
+    match ty.collection {
+        None => element.into(),
+        Some(CollectionKind::Array) => format!("sash::Array<{element}>"),
+        Some(CollectionKind::Map) => format!("sash::Map<{element}>"),
+    }
+}
+
+fn number(value: i64) -> String {
+    if value == i64::MIN {
+        "(-INT64_C(9223372036854775807) - INT64_C(1))".into()
+    } else {
+        format!("INT64_C({value})")
+    }
+}
+
+fn string(value: &str) -> String {
+    let mut escaped = String::new();
+    for byte in value.bytes() {
+        match byte {
+            b'\\' => escaped.push_str("\\\\"),
+            b'"' => escaped.push_str("\\\""),
+            b' '..=b'~' => escaped.push(char::from(byte)),
+            _ => escaped.push_str(&format!("\\{byte:03o}")),
+        }
+    }
+    format!("std::string(\"{escaped}\", {})", value.len())
+}
+
+fn text(value: &str, scalar: Scalar) -> String {
+    match scalar {
+        Scalar::String => value.to_owned(),
+        Scalar::Int => format!("std::to_string({value})"),
+    }
+}

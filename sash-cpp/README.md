@@ -1,7 +1,10 @@
 # sash-cpp
 
-An independent C++17 runtime for a future source-shaped sash transpiler.
-There is no IR reader or emitter yet. The examples are hand-written:
+An independent C++17 runtime and source-shaped sash transpiler.
+The [Rust JSON consumer](transpiler/README.md) implements a bounded,
+signal-free first slice from real compiler output. Its capability manifest,
+build route and generated corpus are separate from the broader runtime API
+documented here. The following examples are hand-written:
 [greetings.cpp](examples/greetings.cpp) corresponds to
 [greetings.sash](examples/greetings.sash), retaining a function, sparse
 collection, loop, regex condition, and stdout capture.
@@ -179,7 +182,7 @@ mk -p 1 CXX=clang++ BUILD=build/apple-asan \
 ./build/apple/capture_report
 ```
 
-Both hosts run the same 73 fixture groups and fifteen expected C++ reports,
+Both hosts run the same 74 fixture groups and fifteen expected C++ reports,
 including large binary output, nested captures/readers, closed standard
 descriptors, partial setup, child/fd cleanup, typed exit, main-only EXIT/ERR,
 and signal delivery during foreground work and capture. Collection fixtures
@@ -404,7 +407,8 @@ metadata supply an empty explicit set; 0, 1, and 2 are always reserved.
 The synchronous driver borrows and validates the initializer list without
 allocation; its reservation scope outlives failed snapshot construction
 and both handlers. Duplicate/unsorted entries do not change membership.
-The future producer should export its already-computed source-fd set.
+JSON version 6 exports the compiler's canonical source-fd set; the generated
+driver passes it to `run` before private allocation, including through handlers.
 Private backup, capture, pipe, and diagnostic numbers are runtime/OS
 allocations, not compiler-assigned identities to encode in the IR.
 Undeclared redirect destinations/duplication sources and late reservations
@@ -509,7 +513,9 @@ These are publication primitives, not runtime immutability or alias checks.
 The checked producer must still enforce scratch introduction, initializer
 self-read restrictions, and immutability through forwarded slots. Ordinary
 whole-collection assignment remains replacement; map conversion does not
-become accumulation. Generated uses remain part of the unfinished consumer.
+become accumulation. The first consumer uses private literal batches for
+replacement; generated append fillers and scratch construction remain later
+work, not capabilities implied by these runtime APIs.
 
 `join(collection, separator)` joins sorted values,
 rendering integers and preserving counted binary bytes. Its default
@@ -548,7 +554,8 @@ Binary bytes are retained internally, but the existing exec boundary
 rejects NUL in executable/argument strings before any launch.
 There is no word splitting or inherited unchecked function mode.
 Program ingress and numeric conversion have separate helpers below; the
-remaining formatting and source-to-C++ emission are still future work.
+first consumer uses owned scalar arguments and typed collection references.
+Splats/elision and the remaining formatting operations are not yet emitted.
 
 ### Checked integer arithmetic
 
@@ -589,7 +596,8 @@ where their semantics fit. Keep fallible operands inside their lazy
 regions; ordinary function arguments do not impose source left-to-right
 order, so operands with observable effects or failures may need explicit
 temporaries.
-There is no checked-number wrapper, operator-overload layer, or IR consumer.
+There is no checked-number wrapper or operator-overload layer. The first
+consumer emits these checked helpers with explicit operand sequencing.
 Source diagnostics such as SB5077 and SB5084
 remain the producer's responsibility.
 
@@ -648,8 +656,9 @@ disposition concern, not `ArithmeticError`. In word context, ordinary
 Failed required conversion preserves the assignment target and follows
 ordinary unwinding and ERR routing from main or checked EXIT. ERR must
 explicitly handle this operational failure. Source taint, default admission,
-and the `i?` predicate's source syntax remain producer responsibilities. There is no
-IR consumer or bulk-read family in this unit.
+and the `i?` predicate's source syntax remain producer responsibilities.
+The first consumer supports defaulted positional/argc values, not bare lookup
+presence, environment, explicit string conversion or bulk-read families.
 
 ### Counted byte strings and ASCII operations
 
@@ -708,8 +717,8 @@ replaces the previous target with empty; matching/copying failure preserves
 the previous target. Building locally and swapping on completion is the
 simplest C++ implementation and also handles an input view borrowed from
 that target without an extra subject snapshot. False is a value, not an
-automatic exception; source statement-level checking belongs at the future
-emitter's call site. No helper adds checkpoints.
+automatic exception; source statement-level checking belongs at the
+not-yet-implemented regex emitter's call site. No helper adds checkpoints.
 
 **Target differences are deliberate, not fixes to native sash.**
 [DD#11](../notes-exp/decisions/DD11-regex-matching-and-extraction.md) separates
@@ -753,7 +762,7 @@ separately.
 Use compiled regexes from the helper for its admission/error policy; a
 caller-supplied precompiled regex no longer exposes its original pattern.
 No linear-time or resource-bound guarantee is made for `std::regex`.
-Bulk reads/splitting and IR consumption remain separate work.
+Generated bulk reads/splitting and regex consumption remain separate work.
 
 ### Regex replacement
 
@@ -789,7 +798,7 @@ Caller assignment happens only after successful evaluation, including
 destination-borrowed subject/template views. There are no hidden checkpoints
 or hidden lifecycle guards.
 
-The future IR consumer must translate native `\0`/`\1` notation, including
+The remaining regex consumer must translate native `\0`/`\1` notation, including
 evaluated templates and literal dollars/backslashes. That is separate from
 C++ source-string escaping and is not implemented by this runtime unit.
 
@@ -881,14 +890,16 @@ handling can redispatch; ordinary failure and explicit exit/fail keep their
 own routes even while a signal is pending.
 
 Polls belong before/after relevant commands, pipelines, functions, and
-loops, including return and reader false/completion edges. The future
-consumer must derive deferral through acquisition and its legal adjacent
-attest or direct failed-branch replacement, not simply poll after every
-statement. Command, reader, and capture APIs add no hidden checkpoints.
+loops, including return and reader false/completion edges. The remaining
+signal bridge must export the shared deferral plan through acquisition and
+its legal adjacent attest or direct failed-branch replacement; the consumer
+must not reconstruct that analysis or simply poll after every statement.
+Command, reader, and capture APIs add no hidden checkpoints.
 `run` has fixed body-entry and normal-completion checks; it installs no
 EXIT dispositions automatically. Signal-free generated code should add
 no polls. The [future regression task](../notes-exp/tasks/ir-signal-checkpoint-emission.md)
-pins both conditional emission and protected placement once a consumer exists.
+pins both conditional emission and protected placement when that bridge is
+implemented. The first consumer explicitly refuses signal-relevant input.
 
 Blocking reads and waits retry EINTR. Signal recording does not interrupt
 ownership cleanup or automatically kill children: shutdown waits for the

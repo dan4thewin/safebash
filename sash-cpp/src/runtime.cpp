@@ -76,9 +76,13 @@ bool PipelineResult::success() const noexcept {
                        [](const auto &stage) { return stage && stage->success(); });
 }
 
-void check(const PipelineResult &result) {
+namespace {
+
+using SelectedFailure = std::variant<std::monostate, const SetupError *, const ProcessResult *>;
+
+SelectedFailure select_failure(const PipelineResult &result) {
     if (!result.setup_errors.empty()) {
-        throw result.setup_errors.front().error;
+        return &result.setup_errors.front().error;
     }
     if (result.stages.empty()) {
         throw SetupError(std::make_error_code(std::errc::invalid_argument),
@@ -91,15 +95,49 @@ void check(const PipelineResult &result) {
                              "unstarted pipeline stage without a setup failure");
         }
         if (const auto *error = std::get_if<SetupError>(&stage->outcome)) {
-            throw *error;
+            return error;
         }
         if (!stage->success()) {
             failed = &*stage;
         }
     }
     if (failed != nullptr) {
-        check(*failed);
+        return failed;
     }
+    return std::monostate{};
+}
+
+} // namespace
+
+void check(const PipelineResult &result) {
+    const auto selected = select_failure(result);
+    if (const auto *error = std::get_if<const SetupError *>(&selected)) {
+        throw **error;
+    }
+    if (const auto *failed = std::get_if<const ProcessResult *>(&selected)) {
+        check(**failed);
+    }
+}
+
+int outcome_status(const ProcessResult &result) {
+    if (const auto *exit = std::get_if<ProcessExit>(&result.outcome)) {
+        return exit->status;
+    }
+    if (const auto *signal = std::get_if<ProcessSignal>(&result.outcome)) {
+        return 128 + signal->number;
+    }
+    return 2; // The driver's existing SetupError status; the cause remains in outcome.
+}
+
+int outcome_status(const PipelineResult &result) {
+    const auto selected = select_failure(result);
+    if (std::holds_alternative<const SetupError *>(selected)) {
+        return 2;
+    }
+    if (const auto *failed = std::get_if<const ProcessResult *>(&selected)) {
+        return outcome_status(**failed);
+    }
+    return 0;
 }
 
 namespace {

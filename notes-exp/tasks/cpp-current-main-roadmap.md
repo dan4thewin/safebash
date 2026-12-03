@@ -109,7 +109,11 @@ appropriate acceptance gate red.
 
 The planning commit did not implement the roadmap. DG subsequently approved
 the linked-worktree integration and directed "start work on the plan".
-Baseline preparation, shared facts and the gated JSON 6 producer are
-complete. Bounded runtime alignment and the independent generated slice
-remain active work. Later families keep the delivery owners above. Adoption
-onto main remains separate.
+Baseline preparation, shared facts, the gated JSON 6 producer, bounded runtime
+alignment and the independent first generated slice are complete. The same
+frozen C++ corpus executes on Linux GCC/Clang and real Apple Clang/libc++;
+[journal 055](../journal/055-first-generated-cpp-slice.md) and the
+[capability manifest](../../sash-cpp/transpiler/README.md) record its exact
+bounds. Regex target alignment and process/reader generation are the next
+owners; later families remain open. This coordinator is not complete, and
+adoption onto main remains separate.

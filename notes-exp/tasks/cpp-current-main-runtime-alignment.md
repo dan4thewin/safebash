@@ -1,6 +1,6 @@
 ---
 title: "Align the runtime contracts needed by the first generated slice"
-status: open
+status: done
 priority: P1
 kind: work
 depends:
@@ -43,9 +43,9 @@ the contract migration; the prior tests remain historical evidence.
   insertion, deletion, reinsertion, clear/replacement, and a body reading
   a current cell after the snapshot. Keep safe live ranges as library APIs
   if still useful; generated key loops must not select them. Runtime
-  prerequisites are covered; actual generated selection remains with the
-  first-slice owner.
-- [ ] Preserve ordinary collection identity through typed reference slots
+  prerequisites and actual generated selection are covered, the latter by
+  the completed first-slice owner.
+- [x] Preserve ordinary collection identity through typed reference slots
   and forwarding, without adding runtime alias admission in place of
   the producer's check. Cover globals and fresh per-call local state.
 - [x] Supply the common publication primitive needed for ordinary complete
@@ -55,13 +55,13 @@ the contract migration; the prior tests remain historical evidence.
   partial append or resurrect an expired scratch instance. `append_batch`
   and `construct_fresh` provide this; the producer still owns source
   immutability, introduction, and alias legality.
-- [ ] Reuse existing owned string/number/value helpers, distinguishing
+- [x] Reuse existing owned string/number/value helpers, distinguishing
   presence from present-empty and missing cells from stored empty/zero.
   Pin source-required counted bytes and checked i64 behavior.
-- [ ] Keep external capture bytes separate from command outcomes; drain
+- [x] Keep external capture bytes separate from command outcomes; drain
   before waiting and publish according to handled/unhandled source semantics.
   No fixed sentinel status or success-shaped text fallback.
-- [ ] Preserve source-FD reservations and invoker snapshots for generated
+- [x] Preserve source-FD reservations and invoker snapshots for generated
   driver entry, including initialization failure and terminal callbacks.
 
 Only runtime operations actually required by the agreed slice are on its
@@ -83,8 +83,8 @@ The terminal component is delivered in
 groups, original-runtime failures, four isolated compiled reversions, and
 the unchanged terminal source against current native all pin the migration.
 Linux GCC/Clang, supported GNU ASan, focused all-category lifecycle UBSan,
-and GCC fault gates pass. This does not claim a fresh Apple run or generated
-acceptance. The unchecked obligations above keep this owner open.
+and GCC fault gates pass. That component result did not claim a fresh Apple
+run or generated acceptance; the later closeout below supplies both.
 
 The fatal-fork component is delivered in
 [journal 028](../journal/028-fatal-fork-propagation.md). Nine first-fork
@@ -92,8 +92,8 @@ cases cover main/EXIT/ERR through inspectable command, reader, and capture
 forms; a later-stage fault proves close/reap before ERR. Final tests fail
 against the original archive and three independently reverted implementations.
 Both compiler fault gates, supported GNU ASan, focused all-category UBSan,
-and the 169-case error showcase pass. No fresh native sweep, Apple execution,
-or generated-code acceptance is claimed.
+and the 169-case error showcase pass. That component did not claim a fresh
+native sweep, Apple execution or generated-code acceptance.
 
 The collection component is delivered in
 [journal 029](../journal/029-collection-publication.md). The existing snapshot
@@ -111,6 +111,31 @@ refusal, not behavioral before-evidence. Native artifacts/history are unchanged.
 Use the existing C++ fixture/fault harness and independent expected outcomes.
 Controls must distinguish exit 0 from fail 0 and orderly 256 from failure
 256, snapshot from live iteration, and failed append from partial publication.
-Exercise actual generated equivalents when the consumer becomes available;
-this runtime gate alone does not close the first slice. Preserve compiler,
+Exercise actual generated equivalents as well as runtime fixtures;
+the runtime gate alone does not close the first slice. Preserve compiler,
 sanitizer, real-host, and fault-injection qualifications in the journal.
+
+## Bounded closeout, 2026-12-02
+
+The [first generated slice](cpp-first-generated-slice.md) now exercises typed
+references and forwarding, fresh private state and real globals, counted
+values/i64 boundaries, source key snapshots with live body reads, capture
+bytes plus outcome, publication, source-FD reservation and terminal callbacks.
+No new runtime alias/taint checker substitutes for the producer.
+
+This milestone adds `outcome_status` for process and pipeline
+results. It shares selection with checking: setup errors precede stage
+failures, otherwise the rightmost failed stage wins; empty/unexplained
+unstarted inventories are invalid. Exit status, `128 + signal`, setup status
+2 and success zero remain distinct. Generated external capture projects the
+outcome without erasing its bytes, then checks an unhandled result before
+publishing its target.
+
+All 74 runtime groups, fifteen handwritten goldens and nineteen generated
+executions pass on Linux GCC, Clang, supported GNU ASan and real arm64
+Apple Clang/libc++. The Linux fault target also passes. Eleven independent
+compiled semantic controls, including status projection, are restored.
+[Journal 055](../journal/055-first-generated-cpp-slice.md) records the exact
+evidence. This closes only the bounded prerequisite: generated append/scratch,
+general capture, regex, process/readers, signals and ERR attempts keep their
+later owners. Earlier focused UBSan evidence is not a fresh full UBSan pass.

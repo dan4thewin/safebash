@@ -910,6 +910,12 @@ void pipeline_outcomes(const std::string &helper) {
             checked = error.status() == rightmost;
         }
         require(checked, "checked pipeline must select the rightmost failure, not the maximum");
+        require(sash::outcome_status(result) == rightmost,
+                "nonchecking projection selects the same rightmost failure");
+        for (std::size_t i = 0; i < statuses.size(); ++i) {
+            require(sash::outcome_status(*result.stages[i]) == statuses[i],
+                    "nonchecking projection retains every full process outcome");
+        }
     }
     const auto signaled = sash::try_read_pipeline({{helper, {"exit", "0"}},
                                                    {helper, {"signal", std::to_string(SIGTERM)}},
@@ -925,6 +931,22 @@ void pipeline_outcomes(const std::string &helper) {
         checked = error.status() == 128 + SIGTERM;
     }
     require(checked, "encode pipeline signals only at the checked boundary");
+    require(sash::outcome_status(signaled) == 128 + SIGTERM &&
+                sash::outcome_status(*signaled.stages[1]) == 128 + SIGTERM,
+            "nonchecking projection uses the same signal encoding");
+    const auto successful = sash::try_capture_pipeline({{helper, {"exit", "0"}}});
+    require(sash::outcome_status(successful.pipeline) == 0,
+            "successful capture has a zero projected status");
+    for (const sash::PipelineResult &malformed :
+         {sash::PipelineResult{}, sash::PipelineResult{{std::nullopt}, {}}}) {
+        bool rejected = false;
+        try {
+            (void)sash::outcome_status(malformed);
+        } catch (const sash::SetupError &) {
+            rejected = true;
+        }
+        require(rejected, "projection must reject a missing outcome, not invent success");
+    }
     in_child([&] {
         require(std::signal(SIGCHLD, SIG_IGN) != SIG_ERR, "ignore pipeline child statuses");
         const auto result = sash::try_read_pipeline(
@@ -1193,6 +1215,8 @@ void pipeline_capture_outcomes(const std::string &helper) {
                 nul.pipeline.setup_errors[0].error.code() == std::errc::invalid_argument &&
                 !nul.pipeline.stages[0] && !nul.pipeline.stages[1],
             "invalid capture argv must leave all stages unstarted and output empty");
+    require(sash::outcome_status(nul.pipeline) == 2,
+            "setup errors retain the driver's existing setup status");
     in_child([&] {
         default_signal(SIGPIPE);
         const auto missing = sash::try_capture_pipeline(
@@ -1206,6 +1230,9 @@ void pipeline_capture_outcomes(const std::string &helper) {
                 std::get<sash::SetupError>(missing.pipeline.stages[1]->outcome).code().value() ==
                     ENOENT,
             "late capture setup failure must close pipes and retain started stages");
+        require(sash::outcome_status(missing.pipeline) == 2 &&
+                    sash::outcome_status(*missing.pipeline.stages[1]) == 2,
+                "setup status takes precedence over an earlier signaled producer");
         int status;
         require(::waitpid(-1, &status, WNOHANG) < 0 && errno == ECHILD,
                 "partial capture setup must reap every started child");

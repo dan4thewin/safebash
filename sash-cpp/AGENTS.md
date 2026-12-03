@@ -20,13 +20,13 @@ DG makes consequential design decisions; see `../notes-exp/decisions/`.
 DD16 now governs current-main alignment and the first generated slice.
 The coordinator is `../notes-exp/tasks/cpp-current-main-roadmap.md`;
 the old runtime-task slug remains the whole-library completion owner.
-The selected consumer is an independent Rust CLI here, reading canonical
+The consumer is an independent Rust CLI in `transpiler/`, reading canonical
 JSON and emitting C++17 without importing compiler internals. The integration
-producer implements JSON version 6, documented in `../docs/IR.md`; the consumer
-is not yet delivered. Runtime alignment is partial: cause-based exit/fail,
-fatal forks, complete-batch append, fresh scratch and sorted key snapshots
-are implemented. Remaining value/reference/capture/driver obligations stay
-with the bounded owner. Do not treat the old native tree or hand-written
+producer implements JSON version 6, documented in `../docs/IR.md`.
+`transpiler/README.md` is the exact first-slice capability manifest, not a
+whole-language claim. Bounded runtime alignment and actual generated
+acceptance are delivered; regex, process/readers, signals and ERR attempts
+retain their later owners. Do not treat the old native tree or hand-written
 pairs as current-main/generated-code evidence.
 
 Build and exercise changes with `mk -p 1 test` in this directory. Use distinct
@@ -44,6 +44,14 @@ native index. This developer census is not a dependency of runtime tests
 or the independent consumer, and does not replace semantic review.
 `mk -p 1 fault-test` adds Linux strace probes; run it without sanitizer
 instrumentation. The native command helper is deliberately unsanitized.
+
+After building the native compiler/runtime, `mk -p 1 slice-test` additionally
+builds/checks the independent consumer, generates the real source/JSON/C++
+corpus, and runs boundary and execution assertions. `generated-test` replays
+that frozen corpus without regeneration, including on Darwin. Keep distinct
+compiler/sanitizer `BUILD` directories; never hand-edit generated C++ or
+manifest hashes. A changed consumer/harness/runtime requires ordinary
+regeneration and affected acceptance, not a newly blessed old corpus.
 
 The build selects Linux or Darwin automatically. Shared POSIX launch,
 I/O, descriptor restoration, and child ownership stay in
@@ -68,8 +76,8 @@ has no fallback. Restore invoker stdio before EXIT or ERR and again on
 EXIT -> ERR. Keep source reservations allocation-free and independent of
 snapshot construction so startup ERR cannot lose them. The initializer list
 is borrowed through the full synchronous `run` call, including handlers.
-The JSON producer exports the canonical source-FD set. Generated-driver
-consumption of that set and persistent exec/rebinding remain separate work.
+The JSON producer exports the canonical source-FD set and the first generated
+driver consumes it. Persistent exec/rebinding remains separate work.
 
 Complete fallible private pipe relocation in named owners before returning
 an aggregate of noexcept moves. Invoker snapshots are directly initialized
@@ -237,7 +245,7 @@ convenience replacement overload truncated NUL-bearing formats.
 Preserve unmatched input and return owned unchanged input on a normal miss,
 never as an exception fallback. Destination-borrowed views remain valid
 until evaluation completes. Native-template translation belongs to the
-future IR consumer, not a runtime adapter (experiment DD#12).
+remaining regex consumer, not a runtime adapter (experiment DD#12).
 The consumer must also preserve the source text-plus-matched/no-match result
 without running replacement twice; the current string-only helpers do not
 yet supply the complete source result interface.
@@ -317,8 +325,9 @@ discard still does not reach into callees. The first generated slice refuses
 unimplemented ERR attempt forms rather than inventing a broad catch. Invalid
 unhandled operational host ERR exceptions escape the C++ caller, rather
 than receiving automatic cleanup policy. Source admission, incoming-taint
-rules and top-level placement belong to the future front end/consumer;
-do not add runtime taint checks or a temporary validator.
+rules and top-level placement belong to the checked producer; the first
+consumer refuses ERR attempts rather than approximating their semantics.
+Do not add runtime taint checks or a temporary validator.
 
 Signal handlers only store lock-free most-recent/pending-EXIT integers;
 do not conflate them or clear the pending request with `clear_signum`.
@@ -330,8 +339,8 @@ belongs in generated/hand-written code, not execute/read/capture helpers;
 signal-free IR must emit none. Blocking work retries EINTR, without
 automatic cancellation, a latency bound, or force-kill.
 
-The producer must export the canonical source-FD inventory and shared
-signal relevance/protection plan tied to source-shaped execution edges.
+The producer exports the canonical source-FD inventory. It must still export
+the shared signal relevance/protection plan tied to source-shaped execution edges.
 The consumer must not independently reconstruct those analyses or silently
 treat unavailable planning facts as an empty plan. The signal-free first
 slice precedes the separate signal bridge and checkpoint regression.

@@ -1,0 +1,726 @@
+use super::*;
+use std::collections::BTreeSet;
+
+impl Emitter<'_> {
+    pub(super) fn statement(&mut self, stmt: &Stmt, usage: Use) -> Result<Option<String>, String> {
+        self.statement_inner(stmt, usage)
+            .map_err(|error| self.locate(stmt, error))
+    }
+
+    fn statement_inner(&mut self, stmt: &Stmt, usage: Use) -> Result<Option<String>, String> {
+        match &stmt.kind {
+            StmtKind::Assignment {
+                op, index, value, ..
+            } => self.assign(id(stmt)?, *op, index.as_ref(), value, usage),
+            StmtKind::Declaration {
+                keyword,
+                r#type,
+                flags,
+                assignments,
+            } => {
+                ensure(
+                    usage == Use::Statement && *keyword == DeclKeyword::Declare,
+                    "unsupported: declaration context or modifier",
+                )?;
+                ensure(
+                    flags
+                        .iter()
+                        .all(|flag| matches!(flag.as_str(), "-a" | "-A")),
+                    "unsupported: declaration flags",
+                )?;
+                for target in assignments {
+                    let (_, ty) = self.reference(id(target)?)?;
+                    let expected = match flags.as_slice() {
+                        [] => None,
+                        [flag] if flag == "-a" => Some(CollectionKind::Array),
+                        [flag] if flag == "-A" => Some(CollectionKind::Map),
+                        _ => return Err("declaration has contradictory flags".into()),
+                    };
+                    ensure(
+                        ty.scalar == *r#type && ty.collection == expected,
+                        "declaration/type disagreement",
+                    )?;
+                    let DeclTargetKind::DeclarationTarget { value, .. } = &target.kind;
+                    if let Some(value) = value {
+                        self.assign(id(target)?, AssignOp::Set, None, value, Use::Statement)?;
+                    }
+                }
+                Ok(None)
+            }
+            StmtKind::Command { args, .. } => self.command(stmt, args, usage),
+            StmtKind::If {
+                condition,
+                then,
+                elifs,
+                r#else,
+            } => {
+                ensure(
+                    usage == Use::Statement,
+                    "unsupported: consumed compound statement",
+                )?;
+                let condition = self.condition(condition)?;
+                self.open(&format!("if ({condition})"));
+                self.body(then)?;
+                self.close("");
+                for clause in elifs {
+                    let condition = self.condition(&clause.condition)?;
+                    self.open(&format!("else if ({condition})"));
+                    self.body(&clause.body)?;
+                    self.close("");
+                }
+                if let Some(body) = r#else {
+                    self.open("else");
+                    self.body(body)?;
+                    self.close("");
+                }
+                self.line("last_status = 0;");
+                Ok(None)
+            }
+            StmtKind::While {
+                until,
+                condition,
+                body,
+            } => {
+                ensure(usage == Use::Statement, "unsupported: consumed loop")?;
+                let condition = self.condition(condition)?;
+                let not = if *until { "!" } else { "" };
+                self.open(&format!("while ({not}({condition}))"));
+                self.loop_body(id(stmt)?, body)?;
+                self.close("");
+                self.line("last_status = 0;");
+                Ok(None)
+            }
+            StmtKind::CFor {
+                init,
+                condition,
+                update,
+                body,
+            } => {
+                ensure(
+                    usage == Use::Statement,
+                    "unsupported: consumed C-style loop",
+                )?;
+                let init = self.effect_body(init)?;
+                let condition = if condition.statements().is_empty() {
+                    "true".into()
+                } else {
+                    self.condition(condition)?
+                };
+                let update = self.effect_body(update)?;
+                self.open(&format!("for ({init}; {condition}; {update})"));
+                self.loop_body(id(stmt)?, body)?;
+                self.close("");
+                self.line("last_status = 0;");
+                Ok(None)
+            }
+            StmtKind::For { words, body, .. } => {
+                ensure(usage == Use::Statement, "unsupported: consumed word loop")?;
+                self.for_loop(stmt, words, body)?;
+                Ok(None)
+            }
+            StmtKind::Suppressed { statement } => {
+                ensure(usage == Use::Statement, "discarded result has a consumer")?;
+                self.statement(statement, Use::Discard)?;
+                Ok(None)
+            }
+            StmtKind::Negated { statement } => self.negated(statement, usage),
+            StmtKind::Pipeline {
+                negated: true,
+                commands,
+            } if commands.len() == 1 => self.negated(&commands[0], usage),
+            StmtKind::ReturnProducer { statement } => {
+                ensure(
+                    usage == Use::Statement,
+                    "return forwarding in a consumed context",
+                )?;
+                let function = self
+                    .function
+                    .ok_or("return forwarding outside a function")?;
+                let expected = self.checked.function(function)?.result;
+                let value = self.statement(statement, Use::Forward)?;
+                ensure(
+                    value.is_some() == (expected != ResultKind::Void),
+                    "return forwarding result disagrees",
+                )?;
+                match value {
+                    Some(value) => self.line(&format!("return {value};")),
+                    None => self.line("return;"),
+                }
+                Ok(None)
+            }
+            StmtKind::ArithTest { expression } => {
+                let value = self.arithmetic(expression)?;
+                if usage == Use::Condition {
+                    let result = self.temp(&format!("{value} != 0"));
+                    self.line(&format!("last_status = {result} ? 0 : 1;"));
+                    Ok(Some(result))
+                } else {
+                    ensure(
+                        usage == Use::Statement,
+                        "unsupported: arithmetic result context",
+                    )?;
+                    Ok(None)
+                }
+            }
+            StmtKind::Redirected {
+                statement,
+                redirects,
+            } => self.redirected(stmt, statement, redirects, usage),
+            StmtKind::Function { .. } => {
+                ensure(usage == Use::Statement, "consumed function definition")?;
+                Ok(None)
+            }
+            StmtKind::List { op, left, right } => {
+                ensure(*op != ListOp::Background, "unsupported: background jobs")?;
+                let left = self
+                    .statement(left, Use::Condition)?
+                    .ok_or("logical guard has no result")?;
+                let result = self.temp(&left);
+                let condition = if *op == ListOp::And {
+                    left
+                } else {
+                    format!("!({left})")
+                };
+                self.open(&format!("if ({condition})"));
+                let right = self.statement(right, usage)?;
+                if usage == Use::Condition {
+                    self.line(&format!(
+                        "{result} = {};",
+                        right.ok_or("logical tail has no result")?
+                    ));
+                }
+                self.close("");
+                Ok((usage == Use::Condition).then_some(result))
+            }
+            StmtKind::Pipeline { .. } | StmtKind::Case { .. } | StmtKind::Group { .. } => {
+                self.unsupported(stmt, "statement")
+            }
+        }
+    }
+
+    fn negated(&mut self, statement: &Stmt, usage: Use) -> Result<Option<String>, String> {
+        ensure(usage == Use::Condition, "unsupported: unconsumed negation")?;
+        let condition = self
+            .statement(statement, Use::Condition)?
+            .ok_or("negated statement has no result")?;
+        let negated = self.temp(&format!("!({condition})"));
+        self.line(&format!("last_status = {negated} ? 0 : 1;"));
+        Ok(Some(negated))
+    }
+
+    fn assign(
+        &mut self,
+        node: u64,
+        op: AssignOp,
+        index: Option<&Expr>,
+        value: &Expr,
+        usage: Use,
+    ) -> Result<Option<String>, String> {
+        let (target, ty) = self.reference(node)?;
+        ensure(
+            op == AssignOp::Set,
+            "unsupported: compound source assignment",
+        )?;
+        if usage == Use::Condition {
+            ensure(
+                index.is_none() && ty == ValueType::STRING,
+                "unsupported: capture-condition target",
+            )?;
+            let ExprKind::CommandSubstitution { body } = &value.kind else {
+                return self.unsupported(value, "non-capture condition binding");
+            };
+            let (value, scalar) = self.capture(value, body, Use::Condition)?;
+            ensure(
+                scalar == Scalar::String,
+                "capture condition is not a stdout value",
+            )?;
+            self.line(&format!("{target} = std::move({value});"));
+            return Ok(Some(self.temp("last_status == 0")));
+        }
+        ensure(usage == Use::Statement, "assignment is resultless")?;
+        if let Some(index) = index {
+            let index = self.index(index, ty.collection.ok_or("indexed scalar assignment")?)?;
+            let value = self.assignment_value(value, ty.scalar)?;
+            self.line(&format!("sash::set_cell({target}, {index}, {value});"));
+        } else if ty.collection.is_some() {
+            let batch = self.collection_value(value, ty)?;
+            self.line(&format!("{target}.swap({batch});"));
+        } else {
+            let value = self.assignment_value(value, ty.scalar)?;
+            self.line(&format!("{target} = {value};"));
+        }
+        Ok(None)
+    }
+
+    fn condition(&mut self, body: &Body) -> Result<String, String> {
+        self.expression_block("bool", |this| {
+            let (last, prefix) = body
+                .statements()
+                .split_last()
+                .ok_or("empty condition body")?;
+            for stmt in prefix {
+                this.statement(stmt, Use::Statement)?;
+            }
+            this.statement(last, Use::Condition)?
+                .ok_or_else(|| "condition has no result".into())
+        })
+    }
+
+    fn effect_body(&mut self, body: &Body) -> Result<String, String> {
+        self.expression_block("void", |this| {
+            this.body(body)?;
+            Ok(String::new())
+        })
+    }
+
+    fn loop_body(&mut self, node: u64, body: &Body) -> Result<(), String> {
+        self.loops.push(node);
+        let result = self.body(body);
+        self.loops.pop();
+        result
+    }
+
+    fn for_loop(&mut self, stmt: &Stmt, words: &[Expr], body: &Body) -> Result<(), String> {
+        let (target, ty) = self.reference(id(stmt)?)?;
+        let checked = self
+            .checked
+            .for_bindings
+            .get(&id(stmt)?)
+            .ok_or("missing checked loop binding")?;
+        ensure(
+            ty.collection.is_none() && ty.scalar == **checked,
+            "loop binding/type disagreement",
+        )?;
+        let Some((collection, collection_type)) = self.key_loop(words)? else {
+            ensure(
+                ty.scalar == Scalar::String,
+                "unsupported: integer word-list binder",
+            )?;
+            let words = self.words(words)?;
+            self.open(&format!(
+                "for (const auto& loop_value{} : {words})",
+                id(stmt)?
+            ));
+            self.line(&format!("{target} = loop_value{};", id(stmt)?));
+            self.loop_body(id(stmt)?, body)?;
+            self.close("");
+            self.line("last_status = 0;");
+            return Ok(());
+        };
+        if collection_type.collection != Some(CollectionKind::Map) {
+            return self.unsupported(stmt, "array key iteration");
+        }
+        let snapshot = self.temp(&format!("sash::snapshot_keys({collection})"));
+        let entry = format!("loop_entry{}", id(stmt)?);
+        self.open(&format!("for (const auto& {entry} : {snapshot})"));
+        let key_type = match collection_type.collection {
+            Some(CollectionKind::Array) => Scalar::Int,
+            Some(CollectionKind::Map) => Scalar::String,
+            None => return Err("key loop over a scalar".into()),
+        };
+        let value = if ty.scalar == Scalar::String {
+            text(&format!("{entry}.second"), key_type)
+        } else {
+            ensure(key_type == Scalar::Int, "integer binder for string keys")?;
+            format!("{entry}.second")
+        };
+        self.line(&format!("{target} = {value};"));
+        self.loop_body(id(stmt)?, body)?;
+        self.close("");
+        self.line("last_status = 0;");
+        Ok(())
+    }
+
+    fn key_loop(&self, words: &[Expr]) -> Result<Option<(String, ValueType)>, String> {
+        let [Expr {
+            kind: ExprKind::CommandSubstitution { body },
+            ..
+        }] = words
+        else {
+            return Ok(None);
+        };
+        let [command] = body.statements() else {
+            return Ok(None);
+        };
+        let StmtKind::Command { args, .. } = &command.kind else {
+            return Ok(None);
+        };
+        if self.checked.operation(id(command)?)?.name != "keys" {
+            return Ok(None);
+        }
+        let [collection] = args.as_slice() else {
+            return Err("key loop has invalid arity".into());
+        };
+        Ok(Some(self.reference(id(collection)?)?))
+    }
+
+    fn command(
+        &mut self,
+        node: &Stmt,
+        args: &[Expr],
+        usage: Use,
+    ) -> Result<Option<String>, String> {
+        let operation = self.checked.operation(id(node)?)?;
+        match &operation.target {
+            CommandTarget::Function {} => {
+                let (value, kind) = self.function_call(node, args)?;
+                self.call_result(node, value, kind, usage)
+            }
+            CommandTarget::External {} => {
+                let words = self.words(args)?;
+                self.external(&operation.name, &words, usage)
+            }
+            CommandTarget::Builtin { builtin } => self.builtin(node, *builtin, args, usage),
+            CommandTarget::Intrinsic { .. } => {
+                self.unsupported(node, "intrinsic in statement position")
+            }
+        }
+    }
+
+    pub(super) fn function_call(
+        &mut self,
+        node: &Stmt,
+        args: &[Expr],
+    ) -> Result<(Option<String>, ResultKind), String> {
+        let call = *self
+            .checked
+            .calls
+            .get(&id(node)?)
+            .ok_or("missing checked function call")?;
+        let positions: BTreeSet<_> = call.arguments.iter().map(|arg| arg.position).collect();
+        ensure(
+            positions.len() == call.arguments.len() && positions.iter().all(|i| *i < args.len()),
+            "collection argument positions disagree with command",
+        )?;
+        let words = self.temp("std::vector<std::string>{}");
+        for (index, arg) in args.iter().enumerate() {
+            if positions.contains(&index) {
+                continue;
+            }
+            let (value, ty) = self.word(arg)?;
+            self.line(&format!("{words}.push_back({});", text(&value, ty)));
+        }
+        let scalar_count = args.len() - positions.len();
+        let function = self.checked.function(&call.callee)?;
+        match function.scalars.arity {
+            Arity::Fixed { min, max } => ensure(
+                (min..=max).contains(&scalar_count),
+                "scalar call arity disagrees",
+            )?,
+            Arity::Variadic { floor } => {
+                ensure(scalar_count >= floor, "variadic call arity disagrees")?
+            }
+        }
+        let mut arguments = vec![words];
+        for argument in &call.arguments {
+            arguments.push(
+                self.reference(
+                    argument
+                        .source
+                        .node
+                        .ok_or("collection operand has no source node")?,
+                )?
+                .0,
+            );
+        }
+        let invocation = format!(
+            "{}({})",
+            self.function_name(&call.callee)?,
+            arguments.join(", ")
+        );
+        let result = function.result;
+        if result == ResultKind::Void {
+            self.line(&format!("{invocation};"));
+            Ok((None, result))
+        } else {
+            let value = self.temp(&invocation);
+            self.line(&format!("last_status = {value};"));
+            Ok((Some(value), result))
+        }
+    }
+
+    fn call_result(
+        &self,
+        node: &Stmt,
+        value: Option<String>,
+        kind: ResultKind,
+        usage: Use,
+    ) -> Result<Option<String>, String> {
+        match usage {
+            Use::Statement => {
+                ensure(
+                    kind == ResultKind::Void,
+                    "unconsumed non-void function call",
+                )?;
+                Ok(None)
+            }
+            Use::Discard => {
+                ensure(kind != ResultKind::Void, "discard on a void call")?;
+                Ok(None)
+            }
+            Use::Condition => {
+                ensure(
+                    kind == ResultKind::Status,
+                    "condition requires a status function",
+                )?;
+                Ok(Some(format!(
+                    "{} == 0",
+                    value.ok_or("status function has no value")?
+                )))
+            }
+            Use::Forward => {
+                let function = self
+                    .function
+                    .ok_or("return forwarding outside a function")?;
+                if self.checked.function(function)?.result != kind {
+                    return self.unsupported(node, "mismatched return forwarding");
+                }
+                Ok(value)
+            }
+        }
+    }
+
+    fn external(&mut self, name: &str, words: &str, usage: Use) -> Result<Option<String>, String> {
+        let result = self.temp(&format!("sash::try_execute({}, {words})", string(name)));
+        self.line(&format!("last_status = sash::outcome_status({result});"));
+        if usage == Use::Statement {
+            self.line(&format!("sash::check({result});"));
+        }
+        Ok(match usage {
+            Use::Condition => Some(self.temp("last_status == 0")),
+            Use::Forward => Some(self.temp("last_status")),
+            Use::Statement | Use::Discard => None,
+        })
+    }
+
+    fn builtin(
+        &mut self,
+        node: &Stmt,
+        builtin: Builtin,
+        args: &[Expr],
+        usage: Use,
+    ) -> Result<Option<String>, String> {
+        match builtin {
+            Builtin::Echo | Builtin::Write | Builtin::Noop => {
+                let words = self.words(args)?;
+                self.output_command(builtin, &words, usage)
+            }
+            Builtin::Exit | Builtin::Fail => {
+                ensure(
+                    usage == Use::Statement,
+                    "unsupported: consumed terminal operation",
+                )?;
+                let value = match args {
+                    [] => number(if builtin == Builtin::Fail { 1 } else { 0 }),
+                    [arg] => self.integer_operand(arg)?,
+                    _ => return Err("terminal operation has invalid arity".into()),
+                };
+                self.line(&format!(
+                    "sash::{}_program({value});",
+                    if builtin == Builtin::Exit {
+                        "exit"
+                    } else {
+                        "fail"
+                    }
+                ));
+                Ok(None)
+            }
+            Builtin::Return => {
+                ensure(usage == Use::Statement, "unsupported: consumed return")?;
+                let function = self.function.ok_or("return outside a function")?;
+                let result = self.checked.function(function)?.result;
+                match args {
+                    [] => {
+                        ensure(
+                            result == ResultKind::Void,
+                            "bare return in non-void function",
+                        )?;
+                        self.line("last_status = 0;");
+                        self.line("return;");
+                    }
+                    [arg] => {
+                        ensure(result != ResultKind::Void, "value return in void function")?;
+                        let value = self.integer_operand(arg)?;
+                        self.line(&format!("last_status = {value};"));
+                        self.line("return last_status;");
+                    }
+                    _ => return Err("return has invalid arity".into()),
+                }
+                Ok(None)
+            }
+            Builtin::Break | Builtin::Continue => {
+                ensure(
+                    usage == Use::Statement,
+                    "unsupported: consumed loop transfer",
+                )?;
+                let transfer = self
+                    .checked
+                    .transfers
+                    .get(&id(node)?)
+                    .ok_or("missing checked loop destination")?;
+                ensure(
+                    transfer.target.node == self.loops.last().copied(),
+                    "unsupported: non-innermost loop transfer",
+                )?;
+                let kind = if builtin == Builtin::Break {
+                    TransferKind::Break
+                } else {
+                    TransferKind::Continue
+                };
+                ensure(transfer.kind == kind, "loop transfer kind disagrees")?;
+                self.line(if builtin == Builtin::Break {
+                    "break;"
+                } else {
+                    "continue;"
+                });
+                Ok(None)
+            }
+            Builtin::Test => {
+                let [Expr {
+                    kind: ExprKind::Test { expression },
+                    ..
+                }] = args
+                else {
+                    return Err("test command has invalid arguments".into());
+                };
+                let result = self.test(expression)?;
+                self.line(&format!("last_status = {result} ? 0 : 1;"));
+                match usage {
+                    Use::Condition => Ok(Some(result)),
+                    Use::Discard => Ok(None),
+                    Use::Statement | Use::Forward => {
+                        self.unsupported(node, "unconsumed or forwarded test")
+                    }
+                }
+            }
+            Builtin::Attest => {
+                ensure(
+                    usage == Use::Statement,
+                    "unsupported: caught or converting attest",
+                )?;
+                let [_, Expr {
+                    kind: ExprKind::Test { expression },
+                    ..
+                }] = args
+                else {
+                    return self.unsupported(node, "attest form");
+                };
+                let passed = self.test(expression)?;
+                self.open(&format!("if (!{passed})"));
+                self.line("throw sash::CommandError(1, \"attest failed the gate\");");
+                self.close("");
+                Ok(None)
+            }
+            Builtin::Unset => {
+                ensure(usage == Use::Statement, "unsupported: consumed unset")?;
+                for arg in args {
+                    let ExprKind::Subscript { index, .. } = &arg.kind else {
+                        return self.unsupported(arg, "non-cell unset");
+                    };
+                    let (name, ty) = self.reference(id(arg)?)?;
+                    let index = self.index(index, ty.collection.ok_or("unset cell in scalar")?)?;
+                    self.line(&format!("sash::unset({name}, {index});"));
+                }
+                Ok(None)
+            }
+            _ => self.unsupported(node, &format!("builtin {builtin:?} in statement position")),
+        }
+    }
+
+    fn output_command(
+        &mut self,
+        builtin: Builtin,
+        words: &str,
+        usage: Use,
+    ) -> Result<Option<String>, String> {
+        if builtin == Builtin::Noop {
+            self.line("last_status = 0;");
+        } else {
+            self.line(&format!(
+                "emit_words({words}, {}, {});",
+                builtin == Builtin::Echo,
+                usage == Use::Statement
+            ));
+        }
+        Ok(match usage {
+            Use::Condition => Some(self.temp("last_status == 0")),
+            Use::Forward => Some(self.temp("last_status")),
+            Use::Statement | Use::Discard => None,
+        })
+    }
+
+    fn redirected(
+        &mut self,
+        node: &Stmt,
+        inner: &Stmt,
+        redirects: &[Redirect],
+        usage: Use,
+    ) -> Result<Option<String>, String> {
+        ensure(
+            usage == Use::Statement,
+            "unsupported: handled or forwarding redirected command",
+        )?;
+        let StmtKind::Command { args, .. } = &inner.kind else {
+            return self.unsupported(node, "redirected compound");
+        };
+        let operation = self.checked.operation(id(inner)?)?;
+        let words = self.words(args)?;
+        for redirect in redirects {
+            let fd = redirect.fd.unwrap_or(match redirect.op {
+                RedirectOp::Read | RedirectOp::DupInput | RedirectOp::ReadWrite => 0,
+                RedirectOp::Write | RedirectOp::Append | RedirectOp::DupOutput => 1,
+            });
+            let value = match redirect.op {
+                RedirectOp::DupInput | RedirectOp::DupOutput => {
+                    let source = literal(&redirect.target)?
+                        .parse::<i32>()
+                        .map_err(|_| "unsupported: nonliteral descriptor duplication")?;
+                    ensure(source >= 0, "negative descriptor duplication")?;
+                    format!("sash::Redirect::duplicate({fd}, {source})")
+                }
+                RedirectOp::Read
+                | RedirectOp::Write
+                | RedirectOp::Append
+                | RedirectOp::ReadWrite => {
+                    let (path, ty) = self.word(&redirect.target)?;
+                    ensure(ty == Scalar::String, "redirect target is not string typed")?;
+                    let operation = match redirect.op {
+                        RedirectOp::Read => "read",
+                        RedirectOp::Write => "write",
+                        RedirectOp::Append => "append",
+                        RedirectOp::ReadWrite => "read_write",
+                        RedirectOp::DupInput | RedirectOp::DupOutput => unreachable!(),
+                    };
+                    format!("sash::Redirect::{operation}({path}, {fd})")
+                }
+            };
+            self.open(&format!("sash::redirected({{{value}}}, [&]()"));
+        }
+        match &operation.target {
+            CommandTarget::Builtin {
+                builtin: builtin @ (Builtin::Echo | Builtin::Write | Builtin::Noop),
+            } => {
+                self.output_command(*builtin, &words, Use::Statement)?;
+            }
+            CommandTarget::External {} => {
+                self.external(&operation.name, &words, Use::Statement)?;
+            }
+            CommandTarget::Function {} => {
+                ensure(
+                    self.checked.signature(&operation.name)?.arity == 0
+                        && self.checked.function(&operation.name)?.result == ResultKind::Void,
+                    "unsupported: redirected typed function result or collection slots",
+                )?;
+                self.line(&format!(
+                    "{}({words});",
+                    self.function_name(&operation.name)?
+                ));
+            }
+            _ => return self.unsupported(inner, "redirected builtin"),
+        }
+        for _ in redirects {
+            self.close(");");
+        }
+        Ok(None)
+    }
+}

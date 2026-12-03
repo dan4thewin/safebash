@@ -12,16 +12,23 @@ The protected native main (`85299be9`), original experiment checkout
 indexes, locks, databases and build products stay independent. Main adoption
 and removal of the old checkout are not part of this authorization.
 
-The canonical **JSON version 6 producer is implemented and gated**. It
-replaces Janet, retains a source-shaped tree
-plus linked actual compiler facts, and uses the shared SSA taint backstop
-before export. Existing bypasses are reported, not silently certified.
-One driver-prepared payload supplies stdout and native embedding;
-extraction is verbatim. See [the wire reference](../docs/IR.md),
-[the producer owner](tasks/emit-ir-json-for-c-transpiler.md) and
-[journal 054](journal/054-structured-json-ir.md).
-The ordinary gate has 13,732 passing checks and twenty-two skips, with
-exactly forty additions, twenty-two intended retirements and no status flips.
+**The first real source-to-JSON-to-C++ slice is delivered.** The independent
+Rust CLI emits readable C++17 functions and structured control from checked
+JSON 6, using retained identities/types/signatures rather than compiler
+internals or private inference. Sixteen source fixtures have nineteen
+executions on Linux GCC/Clang, GNU ASan and real arm64 Apple Clang/libc++,
+all from the same frozen generated corpus. Seventy-two boundary-control
+groups and eleven compiled semantic reversions pin refusals and behavior.
+See the [capability manifest and build route](../sash-cpp/transpiler/README.md)
+and [journal 055](journal/055-first-generated-cpp-slice.md).
+
+The [JSON producer](tasks/emit-ir-json-for-c-transpiler.md) replaces Janet
+and uses the shared SSA taint backstop before export. Existing bypasses are
+reported; the first consumer refuses bypassed input. One driver-prepared
+payload supplies stdout and native embedding; extraction is verbatim.
+[The wire reference](../docs/IR.md) and
+[journal 054](journal/054-structured-json-ir.md) document that separate
+producer milestone.
 
 The shared source/fact work includes C-style loop sections and continuation,
 honest source identities/origins, lexical ownership, checked scalar/collection
@@ -34,27 +41,22 @@ preceding milestones; journals 030-053 retain their detailed evidence.
 
 ## Next deliveries
 
-Finish [bounded runtime alignment](tasks/cpp-current-main-runtime-alignment.md):
-typed references/forwarding and fresh locals, owned counted values and
-absence distinctions, checked i64, capture outcome/publication and generated
-driver ownership. Cause-based exit/fail, fatal forks, complete-batch append,
-fresh scratch construction and sorted key snapshots are already delivered
-([journals 027](journal/027-cause-based-exit-and-fail.md),
-[028](journal/028-fatal-fork-propagation.md) and
-[029](journal/029-collection-publication.md)).
-
-Then deliver the [independent Rust reader/emitter and first generated slice](tasks/cpp-first-generated-slice.md).
-It must use real producer JSON, reject unsupported/malformed input throughout
-the document, emit readable C++17 functions/control flow, and execute the
-generated corpus with GCC and Clang. Apple Clang/libc++ requires its own
-actual result or a concrete access blocker. No JSON-only or hand-written-pair
-result completes this milestone.
+[Bounded runtime alignment](tasks/cpp-current-main-runtime-alignment.md)
+and the [first-slice owner](tasks/cpp-first-generated-slice.md) are complete:
+typed references/forwarding, fresh locals, counted values and checked i64,
+sorted entry snapshots with live cell reads, separate capture bytes/status,
+publication, cause-based handlers and source-FD driver ownership are exercised
+by generated programs. Existing append/scratch runtime primitives do not
+imply that those source filler forms are admitted by the consumer.
 
 Regex, pipelines/jobs/public wait, signals and ERR call attempts retain their
-later roadmap owners. Signal planning and target-regex proofs are explicitly
-unavailable in JSON 6; the first consumer must refuse those features.
+later roadmap owners. [Regex alignment](tasks/cpp-regex-target-alignment.md)
+and [process/reader generation](tasks/cpp-process-reader-emission.md) follow
+this milestone. Signal planning and target-regex proofs remain explicitly
+unavailable in JSON 6; the consumer refuses those features, along with general
+or buffer-backed captures and the other documented unsupported subforms.
 The source-operation/fact/owner [inventory](tasks/cpp-current-main-inventory.json)
-still has `consumer_implemented: false`.
+now records the bounded implementation, not whole-family support.
 
 ## Evidence and retained boundaries
 
