@@ -1,5 +1,5 @@
 title: C++ transpiler status
-modified: 2026-12-02
+modified: 2026-12-03
 
 # Current status
 
@@ -57,6 +57,16 @@ unavailable in JSON 6; the consumer refuses those features, along with general
 or buffer-backed captures and the other documented unsupported subforms.
 The source-operation/fact/owner [inventory](tasks/cpp-current-main-inventory.json)
 now records the bounded implementation, not whole-family support.
+
+## Backlogged experiments
+
+DG's [source/runtime tracing experiment](tasks/ir-driven-runtime-tracing.md)
+pairs an IR-driven source rewriter with an out-of-band builtin implemented
+by a debug runtime. Source log arrays are no longer part of the proposal;
+direct emission is a recommendation to evaluate. [Journal 056](journal/056-runtime-tracing-experiment.md)
+records the discussion and bounded evidence. Implementation, language adoption
+and retirement of existing `--trace` remain separate; this is not the next
+authorized C++ roadmap delivery.
 
 ## Evidence and retained boundaries
 
