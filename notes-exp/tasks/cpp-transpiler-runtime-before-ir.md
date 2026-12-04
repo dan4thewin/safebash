@@ -177,9 +177,11 @@ C-locale sort and uniq before a parent reader fills the caller's collection.
 The ten-line report retains real functions, while/for loops, captured
 labels, and an upstream-failure condition whose final stage succeeds.
 
-DG selected all-stage outcome retention, failure on any stage, and the
-rightmost failed stage for checked numeric status
-([DD#3](../decisions/DD03-external-pipeline-outcomes.md)).
+DG selected all-stage outcome retention and failure on any stage.
+The original rightmost-failure aggregate was replaced by the first failing
+stage in source order during current-main alignment
+([DD#3](../decisions/DD03-external-pipeline-outcomes.md),
+[journal 058](../journal/058-first-failure-pipeline-alignment.md)).
 `read_pipeline` and `try_read_pipeline` reuse launch and line-reader
 machinery. Unstarted stages are explicit; setup/cleanup errors are kept
 separately from known child exits/signals. Partial construction and
@@ -562,7 +564,7 @@ There is still no implemented IR reader, emitter, or producer migration.
 | Terminal handlers | DD16's current exit/fail and ERR-attempt rules; DD15's ownership/storage/deferral seam; migration pending |
 | General in-process stdout capture | Linux `memfd_create`, not a named temporary file or a synchronously filled pipe |
 | Failure propagation | Exceptions for uncaught failures; retain caught outcomes and explicit suppression rather than making every nonzero command exit throw |
-| External pipeline completion | Retain every stage; checked pipelines fail on any stage and use the rightmost failure, selected in DD#3 |
+| External pipeline completion | Retain every stage; checked pipelines fail on any stage and use the first failure in source order, aligned with native by DD#3/DD16 |
 | Generated-program shape | Free functions and ordinary C++ control flow, not a bytecode engine or an SSA dispatcher |
 
 These are external-target choices, not changes to native sash. In

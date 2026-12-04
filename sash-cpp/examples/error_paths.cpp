@@ -136,7 +136,7 @@ void scenario(const Demo &demo, std::string_view name) {
             }));
         });
     } else if (name == "pipeline" || name == "pipeline-empty-output" || name == "pipeline-empty" ||
-               name == "pipeline-upstream" || name == "pipeline-rightmost" ||
+               name == "pipeline-upstream" || name == "pipeline-first-failure" ||
                name == "pipeline-signal" || name == "pipeline-missing" || name == "pipeline-nul" ||
                name == "pipeline-early" || name == "pipeline-record") {
         demo.operation([&] {
@@ -151,9 +151,9 @@ void scenario(const Demo &demo, std::string_view name) {
                 if (name == "pipeline-signal") {
                     commands[1].arguments = {"signal", std::to_string(SIGTERM)};
                 }
-            } else if (name == "pipeline-upstream" || name == "pipeline-rightmost") {
+            } else if (name == "pipeline-upstream" || name == "pipeline-first-failure") {
                 commands[0].arguments[1] = "7";
-                if (name == "pipeline-rightmost") {
+                if (name == "pipeline-first-failure") {
                     commands[1].arguments[1] = "3";
                     commands[2].arguments[1] = "2";
                 }

@@ -32,7 +32,10 @@ of consumer support beyond the delivered capability manifest.
    every status, `fail [N]` selects ERR even for zero, and an exit from
    either handler terminates directly. Ordinary fillers accumulate complete
    batches; scratch is freshly constructed and immutable. The older runtime
-   contracts require migration, not merely new names in JSON.
+   contracts require migration, not merely new names in JSON. Pipeline
+   aggregation selects the first failing stage in source order; DG's
+   2026-12-04 alignment revises DD#3's former rightmost choice, not the
+   retained stage outcomes or setup-error precedence.
 6. Replace Janet output with one versioned, deterministic, pretty JSON
    representation. It remains inert data. The same prepared text is emitted
    by `--emit-ir` and embedded in native artifacts; extraction stays verbatim.

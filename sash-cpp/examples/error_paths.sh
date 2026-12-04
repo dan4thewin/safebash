@@ -345,14 +345,14 @@ for handling in caught discarded checked; do
         pattern='caught setup 10: wait for child: .*'
     fi
     basic "wait-no-status-$handling" process "$handling" "$status" "$pattern" no-child-status
-    for operation in pipeline-upstream pipeline-rightmost pipeline-signal \
+    for operation in pipeline-upstream pipeline-first-failure pipeline-signal \
         pipeline-missing pipeline-nul pipeline-empty; do
         case $operation in
             pipeline-upstream)
                 checked_status=7
                 caught=$'stage 0: exit 7\nstage 1: exit 0\nstage 2: exit 0' ;;
-            pipeline-rightmost)
-                checked_status=2
+            pipeline-first-failure)
+                checked_status=7
                 caught=$'stage 0: exit 7\nstage 1: exit 3\nstage 2: exit 2' ;;
             pipeline-signal)
                 checked_status=143

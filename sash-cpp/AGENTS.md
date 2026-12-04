@@ -128,8 +128,9 @@ and reap started children before ERR, and use status 1. Main/EXIT enter
 ERR once; a fork fault in ERR reports and terminates directly.
 
 Returned external pipeline results retain every stage outcome. Checking uses
-the rightmost failed stage, not the largest numeric status; setup/cleanup errors are
-recorded separately and the first takes precedence (experiment DD#3).
+the first failed stage in source order, matching native, not the largest numeric
+status; setup/cleanup errors are recorded separately and the first takes
+precedence (experiment DD#3).
 Unstarted stages have no invented exit status. Close every remaining parent
 endpoint before waiting for any child, including partial construction and
 consumer unwinding.

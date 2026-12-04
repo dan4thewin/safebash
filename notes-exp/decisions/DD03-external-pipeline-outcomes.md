@@ -3,21 +3,22 @@ title: "DD#3 - External pipeline outcomes and checked completion"
 status: accepted
 ---
 
-DG selected the completion policy for the next multi-stage milestone:
+1. Retain every stage's normal exit, signal, or setup error. Unstarted
+   stages have no invented outcome; only a fully successful pipeline succeeds.
+2. Select the first failing stage in source order for checking and numeric
+   status, matching the native compiler. A signal projects to 128 plus its
+   number; its identity remains available in the original stage result.
+3. Keep setup/cleanup errors separate from process verdicts. The first
+   recorded setup error takes precedence, including over an earlier stage's
+   nonzero exit or signal.
+4. Close remaining parent pipe endpoints before waiting for children.
+   Cleanup does not force-kill or impose a runtime timeout.
 
-> Retain every stage outcome; checked pipelines fail on any stage; use the
-> rightmost failure for numeric status.
-
-The alternatives presented were last-stage-only status, which can hide an
-upstream failure, and exposing individual results without selecting an
-aggregate yet. The accepted policy preserves each stage's normal exit,
-signal, or setup error. Only a fully successful pipeline succeeds.
-
-Checking a completed pipeline raises the rightmost nonzero exit or signal;
-signal-to-128-plus-number conversion occurs only at this checked boundary.
-Earlier failures remain inspectable. Exit numbers are not treated as a
-severity ranking. This is an external-target choice, not a change to the
-native compiler's aggregate.
+DG selected current-main aggregation on 2026-12-04 after confirming that
+the change is to our C++ runtime, not the C++ standard library. The shared
+runtime selection governs both `check` and `outcome_status`; generated source
+does not get a different adapter. Source order is not completion order, and
+exit numbers are not a severity ranking. Later failures remain inspectable.
 
 The first recoverable construction/setup failure remains distinct and takes
 precedence over process verdicts caused by its cleanup. Stages that were not started
@@ -43,7 +44,22 @@ then enters ERR with status 1; neither the consumer nor a continuation of
 the inspectable call runs. No partial `PipelineResult` or `PipelineCapture`
 is returned. A fork fault inside ERR reports and terminates without re-entry.
 This is implemented and pinned by [journal 028](../journal/028-fatal-fork-propagation.md);
-the separate aggregation policy for returned outcomes is unchanged.
+aggregation of returned outcomes does not change fatal-fork propagation.
 
-Stage/function suppression, negation, forked C++ stages, public wait, END,
-and signals beyond existing fork/exec inheritance are outside this slice.
+Stage/function suppression, negation, forked C++ stages, public wait and
+generated reader/capture ownership remain with the
+[process owner](../tasks/cpp-process-reader-emission.md).
+
+## History
+
+The original multi-stage decision selected:
+
+> ~~Retain every stage outcome; checked pipelines fail on any stage; use the
+> rightmost failure for numeric status.~~
+
+The alternatives were last-stage-only status, which can hide an upstream
+failure, and exposing individual results without an aggregate. DD16's
+current-main work subsequently demonstrated the concrete difference:
+stage exits 3 then 7 produce native status 3, not 7; reversing them produces
+7, not 3. DG directed alignment rather than retaining another target
+difference. Every-stage retention and setup precedence were not reconsidered.

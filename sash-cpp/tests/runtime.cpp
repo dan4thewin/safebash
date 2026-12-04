@@ -912,7 +912,9 @@ void pipeline_streaming(const std::string &helper) {
 }
 
 void pipeline_outcomes(const std::string &helper) {
-    for (const auto statuses : {std::array{7, 0, 0}, std::array{7, 3, 2}, std::array{0, 4, 0}}) {
+    for (const auto &[statuses, first_failure] :
+         {std::pair{std::array{7, 0, 0}, 7}, std::pair{std::array{7, 3, 2}, 7},
+          std::pair{std::array{0, 4, 0}, 4}, std::pair{std::array{3, 7, 9}, 3}}) {
         int consumed = 0;
         const auto result =
             sash::try_read_pipeline({{helper, {"records", std::to_string(statuses[0])}},
@@ -926,25 +928,21 @@ void pipeline_outcomes(const std::string &helper) {
                                     });
         require(!result.success() && result.setup_errors.empty() && consumed == 4,
                 "upstream failures count after consumer effects complete");
-        int rightmost = 0;
         for (std::size_t i = 0; i < statuses.size(); ++i) {
             require(result.stages[i] &&
                         std::get<sash::ProcessExit>(result.stages[i]->outcome).status ==
                             statuses[i],
                     "retain every stage's actual exit");
-            if (statuses[i] != 0) {
-                rightmost = statuses[i];
-            }
         }
         bool checked = false;
         try {
             sash::check(result);
         } catch (const sash::CommandError &error) {
-            checked = error.status() == rightmost;
+            checked = error.status() == first_failure;
         }
-        require(checked, "checked pipeline must select the rightmost failure, not the maximum");
-        require(sash::outcome_status(result) == rightmost,
-                "nonchecking projection selects the same rightmost failure");
+        require(checked, "checked pipeline must select the first failure in source order");
+        require(sash::outcome_status(result) == first_failure,
+                "nonchecking projection selects the same first failure, not the maximum");
         for (std::size_t i = 0; i < statuses.size(); ++i) {
             require(sash::outcome_status(*result.stages[i]) == statuses[i],
                     "nonchecking projection retains every full process outcome");
@@ -952,7 +950,7 @@ void pipeline_outcomes(const std::string &helper) {
     }
     const auto signaled = sash::try_read_pipeline({{helper, {"exit", "0"}},
                                                    {helper, {"signal", std::to_string(SIGTERM)}},
-                                                   {helper, {"relay"}}},
+                                                   {helper, {"relay", "7"}}},
                                                   [](sash::LineReader &) {});
     require(signaled.stages[1] &&
                 std::get<sash::ProcessSignal>(signaled.stages[1]->outcome).number == SIGTERM,
@@ -963,15 +961,30 @@ void pipeline_outcomes(const std::string &helper) {
     } catch (const sash::CommandError &error) {
         checked = error.status() == 128 + SIGTERM;
     }
-    require(checked, "encode pipeline signals only at the checked boundary");
+    require(checked, "the first failed stage's signal takes precedence over a later exit");
     require(sash::outcome_status(signaled) == 128 + SIGTERM &&
                 sash::outcome_status(*signaled.stages[1]) == 128 + SIGTERM,
             "nonchecking projection uses the same signal encoding");
     const auto successful = sash::try_capture_pipeline({{helper, {"exit", "0"}}});
     require(sash::outcome_status(successful.pipeline) == 0,
             "successful capture has a zero projected status");
+    const sash::PipelineResult late_setup{
+        {sash::ProcessResult{"first", sash::ProcessExit{7}},
+         sash::ProcessResult{
+             "second", sash::SetupError(std::make_error_code(std::errc::io_error), "late wait")}},
+        {}};
+    bool setup_checked = false;
+    try {
+        sash::check(late_setup);
+    } catch (const sash::SetupError &error) {
+        setup_checked = error.code() == std::errc::io_error;
+    }
+    require(setup_checked && sash::outcome_status(late_setup) == 2,
+            "a later stage's setup error takes precedence over the first failed exit");
     for (const sash::PipelineResult &malformed :
-         {sash::PipelineResult{}, sash::PipelineResult{{std::nullopt}, {}}}) {
+         {sash::PipelineResult{}, sash::PipelineResult{{std::nullopt}, {}},
+          sash::PipelineResult{{sash::ProcessResult{"first", sash::ProcessExit{7}}, std::nullopt},
+                               {}}}) {
         bool rejected = false;
         try {
             (void)sash::outcome_status(malformed);
@@ -1229,10 +1242,10 @@ void pipeline_capture_outcomes(const std::string &helper) {
     try {
         target = sash::capture_pipeline({{helper, {"records", "7"}}, {helper, {"relay", "3"}}});
     } catch (const sash::CommandError &error) {
-        checked = error.status() == 3;
+        checked = error.status() == 7;
     }
     require(checked && target == "unchanged",
-            "checking the rightmost failure must precede capture assignment");
+            "checking the first failure must precede capture assignment");
 
     bool empty = false;
     try {

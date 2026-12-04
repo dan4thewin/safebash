@@ -15,7 +15,21 @@ gates:
 This owner combines the missing process runtime mechanisms and their
 consumer mapping. It takes over the corresponding unchecked items in the
 [runtime roadmap](cpp-transpiler-runtime-before-ir.md); it does not wait
-for unrelated formatting/path helpers or duplicate the existing child registry.
+for unrelated formatting/path helpers.
+
+DG settled pipeline aggregation on 2026-12-04: align our C++ runtime with
+native's first failing stage in source order, not the former rightmost
+choice or the largest numeric status. Keep all stage outcomes and first
+setup-error precedence. The shared runtime selector and existing assertions
+now implement that choice; [journal 058](../journal/058-first-failure-pipeline-alignment.md)
+records the prerequisite. This does not by itself complete generated
+pipeline support.
+
+The current C++ launch/reader paths own local `Child` objects whose `wait`
+calls `waitpid` directly. They do not yet have the shared status retention
+needed when public wait reaps a producer before its reader finishes.
+Extend that ownership with one process-local source of retained outcomes;
+do not add independent public-wait and reader-reap paths.
 
 - [ ] Emit ordinary external and eligible builtin/function stages with the
   source stage's process boundary. Keep argument/setup/body/result handling

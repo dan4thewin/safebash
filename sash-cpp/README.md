@@ -296,7 +296,7 @@ cleanup. It assumes C and Unix experience rather than C++ familiarity.
 | Input and library errors | Interior NUL, missing or non-executable commands, ENOEXEC, invalid descriptors, malformed ECMAScript regex, string capacity, allocation exception |
 | Capture | Failed inspection, memfd creation, fd relocation/backup, installation, restoration and flags, rewind, read, and close; initially closed stdout |
 | Streaming input | Output/completion pipe allocation, partial launch cleanup, child stdout installation, reader errors/close, and interrupted reads |
-| External pipelines | Every stage's exit/signal, rightmost checked failure, unstarted stages, late setup failures, stdin wiring, endpoint ownership, and retained outcomes after parent errors |
+| External pipelines | Every stage's exit/signal, first checked failure in source order, unstarted stages, late setup failures, stdin wiring, endpoint ownership, and retained outcomes after parent errors |
 | Raw pipeline capture | Exact binary bytes, failed producer output retained with outcomes, unchanged checked targets, pipe allocation/read/wait errors, and first/second read recovery |
 | Launch and wait | Pipe and shared-status allocation, fork, child pre-exec close, completion reads/protocol, endpoint close, unavailable child status, wait failure |
 | Fatal cleanup and diagnostics | Restore, close, reap, and unmap failures during cleanup; stderr failures while reporting the original error |
@@ -1026,8 +1026,10 @@ fork failure closes remaining endpoints and reaps started children before
 ERR; it returns no partial pipeline result and never calls the consumer.
 
 Success requires every stage to succeed and no setup error. Checking first
-raises the earliest setup error, otherwise the rightmost failed stage's
-exit/signal. All started children are accounted for before ordinary
+raises the earliest setup error, otherwise the first failed stage's
+exit/signal in source order, matching native. `outcome_status` uses the
+same selection; exit numbers are not a severity ranking. All started children
+are accounted for before ordinary
 verdicts are checked; consumed parent state is not rolled back.
 [DD#3](../notes-exp/decisions/DD03-external-pipeline-outcomes.md) records
 DG's choice.

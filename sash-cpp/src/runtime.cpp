@@ -97,7 +97,7 @@ SelectedFailure select_failure(const PipelineResult &result) {
         if (const auto *error = std::get_if<SetupError>(&stage->outcome)) {
             return error;
         }
-        if (!stage->success()) {
+        if (failed == nullptr && !stage->success()) {
             failed = &*stage;
         }
     }

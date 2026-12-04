@@ -47,7 +47,9 @@ containment, not a timeout imposed by the runtime.
 
 The ordinary runtime/examples also build on macOS, sharing the POSIX
 ownership code below. This tour's strace faults and static subreaper remain
-Linux-only. Darwin's in-process capture uses an immediately unlinked
+Linux-only. Even `--basic` retains Linux-specific expectations, including
+the ignored-SIGCHLD wait case; it is not a complete macOS acceptance suite.
+Darwin's in-process capture uses an immediately unlinked
 regular file instead of memfd; its external-only capture still uses a pipe.
 See the [macOS build instructions](../README.md) and
 [platform decision](../../notes-exp/decisions/DD04-macos-posix-adapter.md).
@@ -728,19 +730,20 @@ alone would not prove which retry loop ran.
 ## Multiple stages: independent outcomes and close-before-wait
 
 ```sh
-bash examples/error_paths.sh --basic --case pipeline-rightmost-caught build
-bash examples/error_paths.sh --basic --case pipeline-rightmost-checked build
+bash examples/error_paths.sh --basic --case pipeline-first-failure-caught build
+bash examples/error_paths.sh --basic --case pipeline-first-failure-checked build
 bash examples/error_paths.sh --case pipeline-fork-later build
 bash examples/error_paths.sh --case pipeline-child-input-install build
 ```
 
 The first two use three external stages with exit statuses 7, 3, and 2.
 The reader drains their records before completion is checked. Caught mode
-shows all three exits, then `continued`; checked mode raises status **2**,
-not the largest status 7. An upstream exit 7 followed by two successful
-stages also fails. These are DG's choices in
+shows all three exits, then `continued`; checked mode raises the first
+stage's status **7**, while retaining the later failures. An upstream exit 7
+followed by two successful stages also fails. DG aligned this aggregation
+with native in
 [DD#3](../../notes-exp/decisions/DD03-external-pipeline-outcomes.md),
-not a new rule imposed on the native compiler.
+without changing the native compiler.
 
 The data path is:
 

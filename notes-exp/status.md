@@ -55,8 +55,14 @@ by generated programs. Regex values, dispatch, ordinary append fills and
 retained scratch construction now have their own generated acceptance.
 
 [Regex alignment](tasks/cpp-regex-target-alignment.md) is complete.
-[Process/reader generation](tasks/cpp-process-reader-emission.md) is next in
-dependency order. `glob` and `rglob` remain refused together under the
+[Process/reader generation](tasks/cpp-process-reader-emission.md) is active.
+Its first prerequisite aligns runtime pipeline aggregation with native:
+select the first failing stage in source order while retaining every outcome
+and setup-error precedence. The shared selector, capture publication and
+error-path showcase now agree; [journal 058](journal/058-first-failure-pipeline-alignment.md)
+records the delivery. Generated stages/readers, shared retained child status,
+jobs, general captures and real buffer transport remain open.
+`glob` and `rglob` remain refused together under the
 [remaining runtime's common-selector owner](tasks/cpp-transpiler-runtime-before-ir.md#remaining-directory-selectors).
 Signal planning remains explicitly unavailable; JSON7 removes the old regex
 proof placeholder. Signals, ERR attempts, general/buffer-backed captures

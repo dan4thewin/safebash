@@ -125,11 +125,16 @@ No new runtime alias/taint checker substitutes for the producer.
 
 This milestone adds `outcome_status` for process and pipeline
 results. It shares selection with checking: setup errors precede stage
-failures, otherwise the rightmost failed stage wins; empty/unexplained
+failures, otherwise the first failed stage in source order wins; empty/unexplained
 unstarted inventories are invalid. Exit status, `128 + signal`, setup status
 2 and success zero remain distinct. Generated external capture projects the
 outcome without erasing its bytes, then checks an unhandled result before
 publishing its target.
+
+The shared selector originally used the rightmost failure. DG's
+[2026-12-04 alignment](../journal/058-first-failure-pipeline-alignment.md)
+replaces that choice for both APIs; it does not change this bounded
+owner's generated-process scope.
 
 All 74 runtime groups, fifteen handwritten goldens and nineteen generated
 executions pass on Linux GCC, Clang, supported GNU ASan and real arm64
