@@ -20,8 +20,9 @@ checks remain. No regex certificates or consumer flow checker are added.
 Nineteen sources have 22 generated executions and 21 native common-contract
 comparisons. GCC, Clang and actual arm64 Apple Clang/libc++ each use their
 own helper for literal admission; GNU ASan replays the GCC corpus.
-The extension passes 93 boundary groups, four helper I/O cases, ten private
-C++ controls and two frontend reversions.
+The current harness passes 95 boundary groups, including selected-build
+helper routing, plus four helper I/O cases. The original regex extension
+also has ten private C++ controls and two frontend reversions.
 See the [capability manifest and build route](../sash-cpp/transpiler/README.md)
 and [journal 057](journal/057-target-regex-alignment.md).
 [Journal 055](journal/055-first-generated-cpp-slice.md) retains the original
@@ -60,8 +61,14 @@ Its first prerequisite aligns runtime pipeline aggregation with native:
 select the first failing stage in source order while retaining every outcome
 and setup-error precedence. The shared selector, capture publication and
 error-path showcase now agree; [journal 058](journal/058-first-failure-pipeline-alignment.md)
-records the delivery. Generated stages/readers, shared retained child status,
-jobs, general captures and real buffer transport remain open.
+records the delivery. Public runtime waits now share private child ownership
+and retain reaped outcomes for reader completion, without replay or inherited
+parent caches; [journal 059](journal/059-shared-child-wait-ownership.md)
+records that prerequisite. Generated stages/readers, jobs and source latches,
+general captures, and real buffer transport remain open.
+Its closeout also repairs the mkfile's eagerly resolved validator default;
+GCC/Clang corpora were regenerated with the selected build's actual helper,
+while explicit target-helper overrides remain supported.
 `glob` and `rglob` remain refused together under the
 [remaining runtime's common-selector owner](tasks/cpp-transpiler-runtime-before-ir.md#remaining-directory-selectors).
 Signal planning remains explicitly unavailable; JSON7 removes the old regex

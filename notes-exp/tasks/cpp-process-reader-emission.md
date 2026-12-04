@@ -25,11 +25,34 @@ now implement that choice; [journal 058](../journal/058-first-failure-pipeline-a
 records the prerequisite. This does not by itself complete generated
 pipeline support.
 
-The current C++ launch/reader paths own local `Child` objects whose `wait`
-calls `waitpid` directly. They do not yet have the shared status retention
-needed when public wait reaps a producer before its reader finishes.
-Extend that ownership with one process-local source of retained outcomes;
-do not add independent public-wait and reader-reap paths.
+## Delivered ownership prerequisite
+
+Public runtime `wait_child` and private completion now share one kernel-reap
+path. Existing process-local `Child` objects retain a successful public reap's
+terminal status without allocation. Private completion uses it; another
+public wait does not replay it. Raw exit zero, signals, nested/multi-stage
+owners, unwinding, and forked-cache isolation are pinned.
+[Journal 059](../journal/059-shared-child-wait-ownership.md) records the
+implementation and independent regression controls.
+
+This library API returns the actual PID plus a typed exit/signal/error;
+it has no source latches or implicit status check. Public EINTR is returned
+immediately, while private ownership waits retry. Explicit signed selectors
+have POSIX `waitpid` semantics and must fit `pid_t`. Current native still
+collapses nonpositive selectors to wait-any. Generated source waiting must
+explicitly account for that implementation boundary and DD126's selector
+rule; do not silently truncate or impose a positivity-only restriction.
+
+The ordinary background form was measured against both integration and
+protected-main compilers: one external job still uses a wrapper and two
+forks, with `$!`/`wait` naming that wrapper and its outcome retained.
+Explicit `exec cmd &` uses one fork and names the actual command, with no
+wrapper completion diagnostic. The accepted
+[direct-exec default and redundant-exec refusal](../../notes/tasks/background-external-direct-exec.md)
+remain pending native policy and must ship together; they are not current
+behavior to assume from DD55's desired contract.
+
+## Remaining generated support
 
 - [ ] Emit ordinary external and eligible builtin/function stages with the
   source stage's process boundary. Keep argument/setup/body/result handling
@@ -46,8 +69,8 @@ do not add independent public-wait and reader-reap paths.
   children or invokes its handlers.
 - [ ] Integrate public wait/status latches with reader completion and jobs
   without double reaping or inventing statuses for unstarted processes.
-  Use the verified current-main background-exec/PID contract; do not copy
-  an older wrapper model from historical pairs.
+  Use the measured current-main background-exec/PID contract above, not
+  historical pairs or an unimplemented pending policy.
 - [ ] Add persistent redirect/replacing-exec support with the same source-FD,
   invoker-channel, ordering, and cleanup rules as temporary redirects.
   Apply current source restrictions on exec in captures.

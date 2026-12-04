@@ -827,6 +827,172 @@ void reader_scopes(const std::string &helper) {
     });
 }
 
+std::int64_t reader_pid(sash::LineReader &input) {
+    std::string line;
+    require(input.readline(line), "producer must report its pid");
+    const auto pid = std::stoll(line);
+    require(pid > 0, "producer pid must be positive");
+    return pid;
+}
+
+void public_wait_outcomes(const std::string &helper) {
+    in_child([&] {
+        for (bool any : {false, true}) {
+            for (int status : {0, 7, 128 + SIGTERM}) {
+                const auto result = sash::try_read_from(
+                    helper, {"pid-exit", std::to_string(status)}, [&](sash::LineReader &input) {
+                        const auto pid = reader_pid(input);
+                        const auto waited = [&] {
+                            const AllocationFailure fault(1);
+                            return sash::wait_child(any ? std::nullopt : std::optional{pid});
+                        }();
+                        const auto *exit = std::get_if<sash::ProcessExit>(&waited.outcome);
+                        require(waited.pid == pid && exit != nullptr && exit->status == status &&
+                                    sash::outcome_status(waited) == status,
+                                "public wait must return the actual pid and full child exit");
+                        const auto repeated = sash::wait_child(pid);
+                        const auto *error = std::get_if<std::error_code>(&repeated.outcome);
+                        require(repeated.pid == -1 && error != nullptr &&
+                                    error->value() == ECHILD &&
+                                    sash::outcome_status(repeated) == -1,
+                                "public wait must not replay a retained completion");
+                    });
+                const auto *exit = std::get_if<sash::ProcessExit>(&result.outcome);
+                require(exit != nullptr && exit->status == status,
+                        "reader must reuse the publicly reaped exit, including zero");
+            }
+        }
+        const auto result = sash::try_read_from(
+            helper, {"pid-signal", std::to_string(SIGTERM)}, [&](sash::LineReader &input) {
+                const auto pid = reader_pid(input);
+                const auto waited = sash::wait_child(pid);
+                const auto *signal = std::get_if<sash::ProcessSignal>(&waited.outcome);
+                require(waited.pid == pid && signal != nullptr && signal->number == SIGTERM &&
+                            sash::outcome_status(waited) == 128 + SIGTERM,
+                        "public wait must distinguish a signal from the same numeric exit");
+            });
+        const auto *signal = std::get_if<sash::ProcessSignal>(&result.outcome);
+        require(signal != nullptr && signal->number == SIGTERM,
+                "reader must retain the actual signal outcome");
+        const auto missing = sash::wait_child();
+        const auto *error = std::get_if<std::error_code>(&missing.outcome);
+        require(missing.pid == -1 && error != nullptr && error->value() == ECHILD &&
+                    sash::outcome_status(missing) == -1,
+                "wait-any without children returns an explicit error and negative pid/status");
+        for (const auto selector :
+             {std::numeric_limits<std::int64_t>::min(), std::numeric_limits<std::int64_t>::max()}) {
+            const auto invalid = sash::wait_child(selector);
+            const auto *cause = std::get_if<std::error_code>(&invalid.outcome);
+            require(invalid.pid == -1 && cause != nullptr && *cause == std::errc::invalid_argument,
+                    "an unrepresentable wait selector must not select a different child");
+        }
+        const auto group =
+            sash::try_read_from(helper, {"group-exit", "13"}, [&](sash::LineReader &input) {
+                const auto pid = reader_pid(input);
+                const auto current_group = sash::wait_child(0);
+                const auto *cause = std::get_if<std::error_code>(&current_group.outcome);
+                require(current_group.pid == -1 && cause != nullptr && cause->value() == ECHILD,
+                        "explicit zero selects the caller's process group, not every child");
+                const auto selected_group = sash::wait_child(-pid);
+                require(selected_group.pid == pid && sash::outcome_status(selected_group) == 13,
+                        "a negative selector waits for a child in the named process group");
+            });
+        require(sash::outcome_status(group) == 13,
+                "group-selected public waits retain the producer's completion");
+        const auto child = ::fork();
+        require(child >= 0, "fork an unregistered child");
+        if (child == 0) {
+            std::_Exit(11);
+        }
+        const auto unregistered = sash::wait_child(child);
+        const auto *exit = std::get_if<sash::ProcessExit>(&unregistered.outcome);
+        require(unregistered.pid == child && exit != nullptr && exit->status == 11,
+                "public wait may reap an ordinary process-owned child without a job table");
+    });
+}
+
+void reader_public_waits(const std::string &helper) {
+    in_child([&] {
+        const auto pipeline = sash::try_read_pipeline(
+            {{helper, {"pid-exit", "7"}}, {helper, {"relay", "3"}}}, [&](sash::LineReader &input) {
+                const auto first = reader_pid(input);
+                const auto one = sash::wait_child(first);
+                const auto two = sash::wait_child();
+                require(one.pid == first && sash::outcome_status(one) == 7 && two.pid > 0 &&
+                            two.pid != first && sash::outcome_status(two) == 3,
+                        "public waits must identify both pipeline children separately");
+            });
+        require(pipeline.setup_errors.empty() && pipeline.stages.size() == 2 &&
+                    pipeline.stages[0] && pipeline.stages[1] &&
+                    sash::outcome_status(*pipeline.stages[0]) == 7 &&
+                    sash::outcome_status(*pipeline.stages[1]) == 3 &&
+                    sash::outcome_status(pipeline) == 7,
+                "completion must retain all publicly reaped stages in source order");
+        const auto outer =
+            sash::try_read_from(helper, {"pid-exit", "5"}, [&](sash::LineReader &input) {
+                const auto outer_pid = reader_pid(input);
+                const auto inner =
+                    sash::try_read_from(helper, {"pid-exit", "9"}, [&](sash::LineReader &nested) {
+                        const auto inner_pid = reader_pid(nested);
+                        const auto outer_wait = sash::wait_child(outer_pid);
+                        const auto inner_wait = sash::wait_child(inner_pid);
+                        require(outer_wait.pid == outer_pid &&
+                                    sash::outcome_status(outer_wait) == 5 &&
+                                    inner_wait.pid == inner_pid &&
+                                    sash::outcome_status(inner_wait) == 9,
+                                "a wait inside an inner reader may reap the outer producer");
+                    });
+                require(sash::outcome_status(inner) == 9,
+                        "inner completion must retain only its own outcome");
+            });
+        require(sash::outcome_status(outer) == 5,
+                "outer completion must retain its outcome after the inner scope ends");
+
+        struct Stop {};
+        bool stopped = false;
+        try {
+            sash::read_from(helper, {"pid-exit", "7"}, [&](sash::LineReader &input) {
+                const auto waited = sash::wait_child(reader_pid(input));
+                require(sash::outcome_status(waited) == 7, "reap before unwinding the reader");
+                throw Stop{};
+            });
+        } catch (const Stop &) {
+            stopped = true;
+        }
+        require(stopped, "reader cleanup must not reap again or replace an active transfer");
+
+        pid_t forked = -1;
+        const auto parent =
+            sash::try_read_from(helper, {"pid-exit", "7"}, [&](sash::LineReader &input) {
+                require(sash::outcome_status(sash::wait_child(reader_pid(input))) == 7,
+                        "retain a parent-owned outcome before a fork");
+                forked = ::fork();
+                require(forked >= 0, "fork with a retained parent completion");
+            });
+        if (forked == 0) {
+            const auto *error = std::get_if<sash::SetupError>(&parent.outcome);
+            std::_Exit(error != nullptr && error->code().value() == ECHILD ? 0 : 1);
+        }
+        require(sash::outcome_status(parent) == 7 &&
+                    sash::outcome_status(sash::wait_child(forked)) == 0,
+                "a forked child must not adopt a parent's cached completion");
+    });
+}
+
+void public_wait_interrupted(const std::string &helper) {
+    const auto result =
+        sash::try_read_from(helper, {"pid-exit", "7"}, [&](sash::LineReader &input) {
+            const auto waited = sash::wait_child(reader_pid(input));
+            const auto *error = std::get_if<std::error_code>(&waited.outcome);
+            require(waited.pid == -1 && error != nullptr && error->value() == EINTR &&
+                        sash::outcome_status(waited) == -1,
+                    "an interrupted public wait returns the error rather than retrying");
+        });
+    const auto *exit = std::get_if<sash::ProcessExit>(&result.outcome);
+    require(exit != nullptr && exit->status == 7,
+            "an interrupted public wait must leave the child for reader completion");
+}
+
 void reader_resources(const std::string &helper) {
     for (int fd = 0; fd < 3; ++fd) {
         in_child([&] {
@@ -4930,6 +5096,15 @@ int main(int argc, char **argv) {
         if (mode == "--capture-read-failure") {
             return run_test(argv[1], [&] { pipeline_capture_read_failure(helper); }) ? 0 : 1;
         }
+        if (mode == "--public-wait-outcomes") {
+            return run_test(argv[1], [&] { public_wait_outcomes(helper); }) ? 0 : 1;
+        }
+        if (mode == "--reader-public-waits") {
+            return run_test(argv[1], [&] { reader_public_waits(helper); }) ? 0 : 1;
+        }
+        if (mode == "--public-wait-interrupted") {
+            return run_test(argv[1], [&] { public_wait_interrupted(helper); }) ? 0 : 1;
+        }
         if (mode == "--capture-read-interrupted") {
             return run_test(argv[1], [&] { pipeline_capture_read_interrupted(helper); }) ? 0 : 1;
         }
@@ -4968,6 +5143,8 @@ int main(int argc, char **argv) {
         {"reader streaming handshake", [&] { reader_streaming(helper); }},
         {"reader outcomes and early completion", [&] { reader_outcomes(helper); }},
         {"nested reader and capture scopes", [&] { reader_scopes(helper); }},
+        {"public child wait outcomes", [&] { public_wait_outcomes(helper); }},
+        {"reader retention of public waits", [&] { reader_public_waits(helper); }},
         {"reader resources", [&] { reader_resources(helper); }},
         {"pipeline streaming and handshake", [&] { pipeline_streaming(helper); }},
         {"pipeline stage outcomes", [&] { pipeline_outcomes(helper); }},

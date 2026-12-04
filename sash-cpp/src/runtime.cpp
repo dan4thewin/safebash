@@ -119,14 +119,26 @@ void check(const PipelineResult &result) {
     }
 }
 
-int outcome_status(const ProcessResult &result) {
-    if (const auto *exit = std::get_if<ProcessExit>(&result.outcome)) {
+namespace {
+
+template <typename Outcome> int numeric_status(const Outcome &outcome, int error_status) noexcept {
+    if (const auto *exit = std::get_if<ProcessExit>(&outcome)) {
         return exit->status;
     }
-    if (const auto *signal = std::get_if<ProcessSignal>(&result.outcome)) {
+    if (const auto *signal = std::get_if<ProcessSignal>(&outcome)) {
         return 128 + signal->number;
     }
-    return 2; // The driver's existing SetupError status; the cause remains in outcome.
+    return error_status;
+}
+
+} // namespace
+
+int outcome_status(const ProcessResult &result) { return numeric_status(result.outcome, 2); }
+
+int outcome_status(const WaitResult &result) noexcept { return numeric_status(result.outcome, -1); }
+
+WaitResult wait_child(std::optional<std::int64_t> selector) noexcept {
+    return platform::wait_child(selector);
 }
 
 int outcome_status(const PipelineResult &result) {

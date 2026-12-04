@@ -42,7 +42,19 @@ int main(int argc, char **argv) {
     if (argc < 2) {
         return fail("expected a mode");
     }
-    const std::string_view mode(argv[1]);
+    std::string_view mode(argv[1]);
+    if (mode == "group-exit") {
+        if (::setpgid(0, 0) < 0) {
+            return fail("cannot create child process group");
+        }
+        mode = "pid-exit";
+    }
+    if (mode == "pid-exit" || mode == "pid-signal") {
+        if (std::printf("%ld\n", static_cast<long>(::getpid())) < 0 || flushed() != 0) {
+            return fail("cannot report child pid");
+        }
+        mode.remove_prefix(4);
+    }
     if (mode == "exit" && argc == 3) {
         int status;
         if (!number(argv[2], status) || status < 0 || status > 255) {

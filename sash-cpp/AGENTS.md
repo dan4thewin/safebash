@@ -146,6 +146,15 @@ Command-backed reader callbacks receive an explicit `LineReader &`; do not
 rebind parent stdin. Close their pipe before waiting for the producer,
 including during unwinding and partial launch failure.
 
+Public `wait_child` and private completion share one kernel-reap path.
+Retain a successful reap in the matching existing `Child`, without allocating;
+clear its pending PID so later PID reuse cannot overwrite the cached outcome.
+Only private completion consumes that cache; public waits never replay it.
+Public EINTR returns immediately, while private ownership waits retry.
+Forked children must not adopt parent owners or their cached statuses.
+This does not replace generated-child descriptor/handler isolation or add
+source status latches.
+
 Later-fork/read injection uses a live producer that cannot exit before the
 selected entry. strace counts restarted syscall entries too. Higher child
 close ordinals use the static supervisor's `--close-prelude`; injecting them

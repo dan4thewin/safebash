@@ -92,16 +92,36 @@ Pipe create_pipe(std::string_view operation) {
     return {std::move(reader), std::move(writer)};
 }
 
+struct ReapedChild {
+    pid_t pid;
+    int status;
+    std::error_code error;
+};
+
+ReapedChild reap_child(pid_t selector, bool retry_interrupted) noexcept;
+
 class Child {
   public:
-    explicit Child(pid_t pid) noexcept : pid_(pid) {}
+    explicit Child(pid_t pid) noexcept : pid_(pid), owner_(::getpid()) {
+        localize();
+        next_ = head_;
+        head_ = this;
+    }
     Child(const Child &) = delete;
     Child &operator=(const Child &) = delete;
 
     ~Child() noexcept {
+        if (owner_ != ::getpid()) {
+            return;
+        }
         if (pending()) {
             (void)finish();
         }
+        auto **entry = &head_;
+        while (*entry != this) {
+            entry = &(*entry)->next_;
+        }
+        *entry = next_;
     }
 
     int wait() {
@@ -112,7 +132,7 @@ class Child {
         return status;
     }
 
-    bool pending() const noexcept { return pid_ > 0; }
+    bool pending() const noexcept { return owner_ == ::getpid() && pid_ > 0; }
 
     int finish() noexcept {
         int status;
@@ -122,29 +142,85 @@ class Child {
         return status;
     }
 
-  private:
-    std::error_code reap(int &status) noexcept {
-        while (true) {
-            const auto waited = ::waitpid(pid_, &status, 0);
-            if (waited < 0) {
-                if (errno == EINTR) {
-                    continue;
-                }
-                const auto error = last_error();
-                if (error.value() == ECHILD) {
-                    pid_ = -1;
-                }
-                return error;
-            }
-            if (WIFEXITED(status) || WIFSIGNALED(status)) {
-                pid_ = -1;
-                return {};
+    static void remember(pid_t pid, int status) noexcept {
+        localize();
+        for (auto *entry = head_; entry != nullptr; entry = entry->next_) {
+            if (entry->pid_ == pid) {
+                entry->status_ = status;
+                entry->pid_ = -1;
+                return;
             }
         }
     }
 
+  private:
+    static void localize() noexcept {
+        const auto process = ::getpid();
+        if (process != registry_process_) {
+            head_ = nullptr;
+            registry_process_ = process;
+        }
+    }
+
+    std::error_code reap(int &status) noexcept {
+        if (owner_ != ::getpid()) {
+            return std::make_error_code(std::errc::no_child_process);
+        }
+        if (status_) {
+            status = *status_;
+            return {};
+        }
+        if (pid_ <= 0) {
+            return std::make_error_code(std::errc::no_child_process);
+        }
+        const auto result = reap_child(pid_, true);
+        if (result.error) {
+            if (result.error.value() == ECHILD) {
+                pid_ = -1;
+            }
+            return result.error;
+        }
+        status = result.status;
+        return {};
+    }
+
+    static Child *head_;
+    static pid_t registry_process_;
     pid_t pid_;
+    pid_t owner_;
+    Child *next_;
+    std::optional<int> status_;
 };
+
+Child *Child::head_ = nullptr;
+pid_t Child::registry_process_ = 0;
+
+ReapedChild reap_child(pid_t selector, bool retry_interrupted) noexcept {
+    while (true) {
+        int status = 0;
+        const auto pid = ::waitpid(selector, &status, 0);
+        if (pid < 0) {
+            if (errno == EINTR && retry_interrupted) {
+                continue;
+            }
+            return {-1, 0, last_error()};
+        }
+        if (pid == 0) {
+            return {-1, 0, std::make_error_code(std::errc::protocol_error)};
+        }
+        if (WIFEXITED(status) || WIFSIGNALED(status)) {
+            Child::remember(pid, status);
+            return {pid, status, {}};
+        }
+    }
+}
+
+std::variant<ProcessExit, ProcessSignal> terminal_outcome(int status) noexcept {
+    if (WIFEXITED(status)) {
+        return ProcessExit{WEXITSTATUS(status)};
+    }
+    return ProcessSignal{WTERMSIG(status)};
+}
 
 enum class ChildOperation : int {
     CloseReader,
@@ -457,10 +533,9 @@ class RedirectFrame {
 }
 
 ProcessResult completed(std::vector<std::string> &command, int status) {
-    if (WIFEXITED(status)) {
-        return {std::move(command[0]), ProcessExit{WEXITSTATUS(status)}};
-    }
-    return {std::move(command[0]), ProcessSignal{WTERMSIG(status)}};
+    return std::visit(
+        [&](const auto &outcome) -> ProcessResult { return {std::move(command[0]), outcome}; },
+        terminal_outcome(status));
 }
 
 ProcessResult completed(std::vector<std::string> &command, Child &child) {
@@ -468,6 +543,20 @@ ProcessResult completed(std::vector<std::string> &command, Child &child) {
 }
 
 } // namespace
+
+WaitResult wait_child(std::optional<std::int64_t> selector) noexcept {
+    const auto selected = selector.value_or(-1);
+    if (selected < std::numeric_limits<pid_t>::min() ||
+        selected > std::numeric_limits<pid_t>::max()) {
+        return {-1, std::make_error_code(std::errc::invalid_argument)};
+    }
+    const auto result = reap_child(static_cast<pid_t>(selected), false);
+    if (result.error) {
+        return {-1, result.error};
+    }
+    return std::visit([&](const auto &outcome) -> WaitResult { return {result.pid, outcome}; },
+                      terminal_outcome(result.status));
+}
 
 std::error_code write_all(int fd, std::string_view bytes) noexcept {
     do {

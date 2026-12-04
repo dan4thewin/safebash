@@ -64,6 +64,11 @@ struct ProcessSignal {
     int number = 0;
 };
 
+struct WaitResult {
+    std::int64_t pid;
+    std::variant<ProcessExit, ProcessSignal, std::error_code> outcome;
+};
+
 struct ProcessResult {
     std::string executable;
     std::variant<ProcessExit, ProcessSignal, SetupError> outcome;
@@ -140,6 +145,9 @@ void check(const ProcessResult &result);
 void check(const PipelineResult &result);
 [[nodiscard]] int outcome_status(const ProcessResult &result);
 [[nodiscard]] int outcome_status(const PipelineResult &result);
+[[nodiscard]] int outcome_status(const WaitResult &result) noexcept;
+// Omission waits for any child; an explicit selector has waitpid semantics.
+[[nodiscard]] WaitResult wait_child(std::optional<std::int64_t> selector = std::nullopt) noexcept;
 [[nodiscard]] ProcessResult try_execute(std::string_view executable,
                                         const std::vector<std::string> &arguments = {});
 void execute(std::string_view executable, const std::vector<std::string> &arguments = {});

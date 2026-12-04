@@ -153,6 +153,39 @@ def positive(suite, name, path):
     require(not result.stdout and not result.stderr, name + ": --check output")
 
 
+def build_helper_controls(suite):
+    directory = suite.build / "mk-helper-selection"
+    tools = directory / "tools"
+    tools.mkdir(parents=True, exist_ok=True)
+    (directory / "mkfile").write_bytes(Path("mkfile").read_bytes())
+    for name in ("cargo", "noop", "python3"):
+        path = tools / name
+        path.write_text("#!/bin/sh\n" + (
+            "printf '%s\\n' \"$@\"\n" if name == "python3" else "exit 0\n"
+        ))
+        path.chmod(0o755)
+    environment = dict(os.environ, PATH=str(tools) + os.pathsep + os.environ["PATH"])
+
+    def selected(override):
+        command = ["mk", "-p", "1", "-q", "BUILD=selected",
+                   "CXX=./tools/noop", "AR=./tools/noop"]
+        if override is not None:
+            command.append("REGEX_VALIDATOR=" + override)
+        name = "explicit" if override is not None else "default"
+        result = run([*command, "generate", "consumer-test"], directory / name,
+                     cwd=directory, env=environment)
+        succeeded(result, "mk helper selection")
+        words = result.stdout.decode().splitlines()
+        helpers = [words[i + 1] for i, word in enumerate(words)
+                   if word == "--regex-validator"]
+        expected = override if override is not None else "selected/sash-regex-check"
+        require(helpers == [expected, expected],
+                f"mk {name} validator: expected both recipes to use {expected!r}, got {helpers!r}")
+
+    suite.case("mk-selected-validator", lambda: selected(None))
+    suite.case("mk-explicit-validator", lambda: selected("target helper"))
+
+
 def cli_controls(suite, data):
     binary = suite.options.consumer
     source = suite.build / "input with spaces.json"
@@ -367,6 +400,7 @@ def main():
     suite.case("related-facts", lambda: related_controls(suite, documents))
     suite.case("regex-boundary", lambda: regex_controls(suite, documents))
     suite.case("cli-delivery", lambda: cli_controls(suite, data))
+    build_helper_controls(suite)
     suite.finish()
 
 

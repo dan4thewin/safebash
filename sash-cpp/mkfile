@@ -8,7 +8,8 @@ CXXFLAGS=-std=c++17 -Wall -Wextra -Wpedantic -Werror -g
 SASH=../target/release/sash
 SASH_RT_LIB=../sash-rt/target/release/libsash_rt.a
 CONSUMER=transpiler/target/release/sash-to-cpp
-REGEX_VALIDATOR=$BUILD/sash-regex-check
+# Resolve the default in recipes, after command-line BUILD overrides.
+REGEX_VALIDATOR=
 CORPUS=build/generated
 
 build:V:
@@ -96,6 +97,9 @@ fault-test:V: test
 	grep -qE 'wait4.*EIO.*INJECTED' $BUILD/pipeline-wait-failure.trace &&
 	timeout 10 strace -qq -e trace=wait4 -e inject=wait4:error=EINTR:when=1 -o $BUILD/wait-interrupted.trace $BUILD/runtime-tests --wait-interrupted $BUILD/command-helper &&
 	grep -qE 'wait4.*EINTR.*INJECTED' $BUILD/wait-interrupted.trace &&
+	timeout 10 strace -qq -e trace=wait4 -e inject=wait4:error=EINTR:when=1 -o $BUILD/public-wait-interrupted.trace $BUILD/runtime-tests --public-wait-interrupted $BUILD/command-helper &&
+	grep -qE 'wait4.*EINTR.*INJECTED' $BUILD/public-wait-interrupted.trace &&
+	grep -q 'WEXITSTATUS(s) == 7' $BUILD/public-wait-interrupted.trace &&
 	timeout 10 strace -qq -e trace=rt_sigaction -e inject=rt_sigaction:error=EIO:when=1 -o $BUILD/signal-install-failure.trace $BUILD/runtime-tests --signal-install-failure $BUILD/command-helper &&
 	grep -qE 'rt_sigaction\(SIGUSR1,.*EIO.*INJECTED' $BUILD/signal-install-failure.trace &&
 	timeout 10 strace -qq -e trace=rt_sigaction -e inject=rt_sigaction:error=EIO:when=1 -o $BUILD/signal-ERR-install-failure.trace $BUILD/runtime-tests --signal-ERR-install-failure $BUILD/command-helper &&
@@ -147,10 +151,10 @@ consumer-check:V:
 	cargo clippy --manifest-path transpiler/Cargo.toml --target-dir transpiler/target --all-targets --locked -- -D warnings
 
 generate:V: consumer build
-	python3 tests/generated.py generate --corpus "$CORPUS" --sash "$SASH" --native-runtime "$SASH_RT_LIB" --consumer "$CONSUMER" --regex-validator "$REGEX_VALIDATOR"
+	python3 tests/generated.py generate --corpus "$CORPUS" --sash "$SASH" --native-runtime "$SASH_RT_LIB" --consumer "$CONSUMER" --regex-validator "${REGEX_VALIDATOR:-$BUILD/sash-regex-check}"
 
 consumer-test:V: generate
-	python3 tests/consumer.py --corpus "$CORPUS" --build "$BUILD/consumer-controls" --sash "$SASH" --consumer "$CONSUMER" --regex-validator "$REGEX_VALIDATOR"
+	python3 tests/consumer.py --corpus "$CORPUS" --build "$BUILD/consumer-controls" --sash "$SASH" --consumer "$CONSUMER" --regex-validator "${REGEX_VALIDATOR:-$BUILD/sash-regex-check}"
 
 generated-test:V: build
 	python3 tests/generated.py replay --corpus "$CORPUS" --build "$BUILD/generated" --runtime "$BUILD/libsash_cpp.a" --cxx "$CXX" --flags="$SANITIZE"

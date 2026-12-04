@@ -912,8 +912,9 @@ no polls. The [future regression task](../notes-exp/tasks/ir-signal-checkpoint-e
 pins both conditional emission and protected placement when that bridge is
 implemented. The first consumer explicitly refuses signal-relevant input.
 
-Blocking reads and waits retry EINTR. Signal recording does not interrupt
-ownership cleanup or automatically kill children: shutdown waits for the
+Internal blocking reads and ownership waits retry EINTR; public `wait_child`
+returns it to the caller. Signal recording does not interrupt ownership
+cleanup or automatically kill children: shutdown waits for the
 next checkpoint, which can be delayed by foreground work or pipe EOF.
 The fixtures use finite helpers and a two-way pipeline handshake.
 Linux traces confirm interrupted reads/waits before ordinary-context shutdown;
@@ -962,6 +963,34 @@ producer ignores the closed pipe and keeps running.
 The `LineReader` is borrowed only for the callback's lifetime; a `return`
 in the callback ends that region, not its surrounding C++ function.
 The same explicit reader is also used by the multi-stage API below.
+
+### Public child waits
+
+`wait_child()` waits for any process-owned child. `wait_child(selector)`
+uses POSIX `waitpid` selection: a positive PID, zero for the caller's
+process group, -1 for any child, or a negative process-group ID.
+The signed 64-bit operand must fit `pid_t`; an out-of-range value returns
+`invalid_argument`, never a truncated selector.
+
+The allocation-free, `noexcept` call returns `WaitResult`: the actual
+reaped `pid` and a `ProcessExit`, `ProcessSignal`, or `std::error_code`.
+On error the PID is -1. `outcome_status(result)` projects exit/signal
+to the usual numeric status and errors to -1. Exit 7 is a successful reap,
+not a wait error; exit 143 remains distinguishable from SIGTERM.
+EINTR is returned immediately, not retried.
+
+Public and private waits share one reaping path. If a reader owns the child,
+its existing owner retains the terminal status without allocating, including
+exit zero. Reader completion then closes its input and uses that status
+instead of reaping twice. Public waits never replay retained outcomes:
+another wait for an already-reaped child gets the kernel's ECHILD.
+Nested readers retain their own children's results; forked children cannot
+adopt the parent's pending children or cached outcomes.
+
+This is a runtime API, not generated job/wait support. It changes no source
+status latch and adds no signal checkpoint. Source `wait`/`waitstatus`,
+background launch, and generated lexical reader regions remain with the
+[process owner](../notes-exp/tasks/cpp-process-reader-emission.md).
 
 ### Owned NUL record reads
 
@@ -1041,8 +1070,9 @@ remaining parent endpoints before waiting, and leaves unstarted stages
 explicit. Each endpoint is attempted even if another close fails.
 Consumer exceptions propagate unchanged after successful cleanup.
 
-This slice is external stages plus a terminal parent reader, not forked
-C++ stages, public wait, stage suppression, negation, or persistent redirects.
+This slice is external stages plus a terminal parent reader, with public
+waits sharing their retained outcomes. Forked C++ stages, generated jobs,
+stage suppression, negation, and persistent redirects remain separate work.
 
 ### Raw external-pipeline capture
 

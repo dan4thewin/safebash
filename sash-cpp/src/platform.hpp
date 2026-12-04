@@ -1,8 +1,10 @@
 #ifndef SASH_CPP_PLATFORM_HPP
 #define SASH_CPP_PLATFORM_HPP
 
+#include <cstdint>
 #include <functional>
 #include <initializer_list>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -11,6 +13,7 @@
 namespace sash {
 struct ProcessResult;
 struct PipelineResult;
+struct WaitResult;
 struct Redirect;
 } // namespace sash
 
@@ -24,6 +27,7 @@ class ForkError final : public std::system_error {
 [[noreturn]] void cleanup_failed(std::string_view operation, std::error_code error) noexcept;
 std::error_code write_all(int fd, std::string_view bytes) noexcept;
 int report_error(std::string_view program, std::string_view diagnostic, int status) noexcept;
+WaitResult wait_child(std::optional<std::int64_t> selector) noexcept;
 ProcessResult execute(std::vector<std::string> &command);
 ProcessResult read_from(std::vector<std::string> &command, const std::function<void(int)> &body);
 PipelineResult read_pipeline(std::vector<std::vector<std::string>> &commands,

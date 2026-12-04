@@ -46,8 +46,12 @@ is returned. A fork fault inside ERR reports and terminates without re-entry.
 This is implemented and pinned by [journal 028](../journal/028-fatal-fork-propagation.md);
 aggregation of returned outcomes does not change fatal-fork propagation.
 
-Stage/function suppression, negation, forked C++ stages, public wait and
-generated reader/capture ownership remain with the
+Public runtime waits now share the private owners' reaping path and retain
+terminal outcomes for later reader completion. Public calls never replay
+that cache; forked children cannot adopt parent ownership.
+[Journal 059](../journal/059-shared-child-wait-ownership.md) records this
+bounded prerequisite. Generated wait/status latches, stage/function
+suppression, negation, forked C++ stages, and reader/capture ownership remain with the
 [process owner](../tasks/cpp-process-reader-emission.md).
 
 ## History

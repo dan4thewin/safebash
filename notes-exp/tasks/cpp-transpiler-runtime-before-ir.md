@@ -37,6 +37,12 @@ is the next prerequisite, not another runtime-before-IR embargo.
 Hand-written fixtures remain independent runtime tests, not evidence that
 an IR reader or generated slice exists.
 
+The process owner's shared wait prerequisite is delivered:
+public runtime waits retain terminal outcomes in existing private child
+owners, so later reader completion does not reap twice. It does not yet
+provide generated jobs, source status latches, or forked C++ stage bodies.
+See [journal 059](../journal/059-shared-child-wait-ownership.md).
+
 Implementation lives under `sash-cpp/`, not inside `sash-rt` or the existing
 SSA-based C backend. Its journal, tasks, decisions, and status live under
 `notes-exp/`, separate from the native compiler's `notes/`.
