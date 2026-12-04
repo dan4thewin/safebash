@@ -12,19 +12,21 @@ The protected native main (`85299be9`), original experiment checkout
 indexes, locks, databases and build products stay independent. Main adoption
 and removal of the old checkout are not part of this authorization.
 
-**The generated slice now includes regex.** The independent Rust CLI emits
+**The generated slice includes regex and unmarked pipelines.** The independent
+Rust CLI emits
 readable C++17 from checked JSON7, using retained identities/types/signatures.
 `--emit-ir --skip-regex-validation` delegates literal syntax to the selected
 C++ engine; shared frontend language, immutable-value `r?` proof and taint
 checks remain. No regex certificates or consumer flow checker are added.
-Nineteen sources have 22 generated executions and 21 native common-contract
+Twenty-three sources have 26 generated executions and 25 native common-contract
 comparisons. GCC, Clang and actual arm64 Apple Clang/libc++ each use their
 own helper for literal admission; GNU ASan replays the GCC corpus.
-The current harness passes 95 boundary groups, including selected-build
+The current harness passes 103 boundary groups, including selected-build
 helper routing, plus four helper I/O cases. The original regex extension
 also has ten private C++ controls and two frontend reversions.
 See the [capability manifest and build route](../sash-cpp/transpiler/README.md)
-and [journal 057](journal/057-target-regex-alignment.md).
+and [journal 060](journal/060-concurrent-generated-stages.md).
+[Journal 057](journal/057-target-regex-alignment.md) records regex admission.
 [Journal 055](journal/055-first-generated-cpp-slice.md) retains the original
 first-slice evidence.
 
@@ -64,11 +66,15 @@ error-path showcase now agree; [journal 058](journal/058-first-failure-pipeline-
 records the delivery. Public runtime waits now share private child ownership
 and retain reaped outcomes for reader completion, without replay or inherited
 parent caches; [journal 059](journal/059-shared-child-wait-ownership.md)
-records that prerequisite. Generated stages/readers, jobs and source latches,
-general captures, and real buffer transport remain open.
-Its closeout also repairs the mkfile's eagerly resolved validator default;
-GCC/Clang corpora were regenerated with the selected build's actual helper,
-while explicit target-helper overrides remain supported.
+records that prerequisite. Concurrent callbacks now keep arguments and bodies
+inside isolated stage children, exec external stages directly, and preserve
+typed setup errors. Direct scalar pipeline captures retain kernel acquisition,
+counted bytes and independent outcomes. [Journal 060](journal/060-concurrent-generated-stages.md)
+records the 80-group runtime and generated acceptance on Linux and actual
+Apple, including descriptor/reader isolation and independent mechanism controls.
+Stage marks/redirects, parent-reader emission and transfers, jobs/source latches,
+general captures and real buffer transport remain open. The ordinary native
+preservation gate retains all 13,774 identities/statuses, including 22 C skips.
 `glob` and `rglob` remain refused together under the
 [remaining runtime's common-selector owner](tasks/cpp-transpiler-runtime-before-ir.md#remaining-directory-selectors).
 Signal planning remains explicitly unavailable; JSON7 removes the old regex

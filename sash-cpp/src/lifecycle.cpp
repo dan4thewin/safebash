@@ -255,6 +255,13 @@ void checkpoint(bool deferred) {
 
 namespace detail {
 
+[[noreturn]] void run_stage(const Stage &stage, StageState &state) noexcept {
+    const StageContext context(state);
+    const auto shutdown = checked(
+        stage.name, [&] { return Shutdown{ShutdownReason::Completed, stage.body(context), 0}; });
+    ::_exit(exit_byte(shutdown.status));
+}
+
 int run_program(std::string_view program, std::initializer_list<int> source_fds,
                 const std::function<std::int64_t()> &body,
                 const std::function<void(const Shutdown &)> &on_exit,

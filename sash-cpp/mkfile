@@ -95,6 +95,13 @@ fault-test:V: test
 	grep -qE 'clone.*EAGAIN.*INJECTED' $BUILD/pipeline-fork-failure.trace &&
 	timeout 10 strace -qq -e trace=wait4 -e inject=wait4:error=EIO:when=1 -o $BUILD/pipeline-wait-failure.trace $BUILD/runtime-tests --pipeline-wait-failure $BUILD/command-helper &&
 	grep -qE 'wait4.*EIO.*INJECTED' $BUILD/pipeline-wait-failure.trace &&
+	timeout 10 strace -qq -e trace=clone,close,wait4 -e inject=clone:error=EAGAIN:when=2 -o $BUILD/stage-fork-failure.trace $BUILD/runtime-tests --stage-fork-failure $BUILD/command-helper &&
+	grep -qE 'clone.*EAGAIN.*INJECTED' $BUILD/stage-fork-failure.trace &&
+	timeout 10 strace -qq -e trace=wait4 -e inject=wait4:error=EIO:when=1 -o $BUILD/stage-wait-failure.trace $BUILD/runtime-tests --stage-wait-failure $BUILD/command-helper &&
+	grep -qE 'wait4.*EIO.*INJECTED' $BUILD/stage-wait-failure.trace &&
+	timeout 10 strace -f -qq -e trace=execve,write -o $BUILD/stage-exec-failure.trace $BUILD/runtime-tests --stage-exec-failure $BUILD/command-helper &&
+	grep -qE 'execve\(.*command-helper[.]missing.*ENOENT' $BUILD/stage-exec-failure.trace &&
+	! grep -qE 'write\(([013-9]|[0-9]{2,}),' $BUILD/stage-exec-failure.trace &&
 	timeout 10 strace -qq -e trace=wait4 -e inject=wait4:error=EINTR:when=1 -o $BUILD/wait-interrupted.trace $BUILD/runtime-tests --wait-interrupted $BUILD/command-helper &&
 	grep -qE 'wait4.*EINTR.*INJECTED' $BUILD/wait-interrupted.trace &&
 	timeout 10 strace -qq -e trace=wait4 -e inject=wait4:error=EINTR:when=1 -o $BUILD/public-wait-interrupted.trace $BUILD/runtime-tests --public-wait-interrupted $BUILD/command-helper &&

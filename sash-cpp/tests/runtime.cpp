@@ -11,6 +11,7 @@
 #include <fstream>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <stdexcept>
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -1296,7 +1297,213 @@ void pipeline_scopes(const std::string &helper) {
     });
 }
 
-void pipeline_fork_failure(const std::string &helper) {
+sash::Stage command_stage(std::string executable, std::vector<std::string> arguments) {
+    return {executable,
+            [executable, arguments = std::move(arguments)](const sash::StageContext &stage)
+                -> std::int64_t { stage.exec(executable, arguments); }};
+}
+
+void generated_stage_streaming(const std::string &helper) {
+    in_child([&] {
+        int control[2];
+        require(::pipe(control) == 0, "create generated-stage handshake");
+        bool parent_changed = false;
+        const auto result = sash::try_read_stages(
+            {{"generated",
+              [&](const sash::StageContext &stage) -> std::int64_t {
+                  parent_changed = true;
+                  sash::write(std::to_string(::getpid()) + "\nready\n");
+                  char reply = 0;
+                  ssize_t count;
+                  do {
+                      count = ::read(control[0], &reply, 1);
+                  } while (count < 0 && errno == EINTR);
+                  if (count != 1 || reply != 'Y') {
+                      return 29;
+                  }
+                  stage.exec(helper, {"pid-exit", "7"});
+              }},
+             command_stage(helper, {"relay"})},
+            [&, reads = std::make_unique<int>(0)](sash::LineReader &input) {
+                std::string pid, line;
+                require(input.readline(pid) && input.readline(line) && line == "ready",
+                        "stage evaluation must run concurrently with later stages and reader");
+                ++*reads;
+                sash::write("Y", control[1]);
+                require(input.readline(line) && line == pid && std::stoll(pid) != ::getpid(),
+                        "direct stage exec must preserve the generated child's pid");
+                const auto waited = sash::wait_child(std::stoll(pid));
+                require(waited.pid == std::stoll(pid) && sash::outcome_status(waited) == 7 &&
+                            !input.readline(line) && *reads == 1,
+                        "public wait must reap the direct exec child before private completion");
+            });
+        require(!parent_changed && result.setup_errors.empty() && result.stages.size() == 2 &&
+                    result.stages[0] && result.stages[1] &&
+                    sash::outcome_status(*result.stages[0]) == 7 && result.stages[1]->success() &&
+                    sash::outcome_status(result) == 7,
+                "retain reaped stage outcome without publishing child writes to parent");
+        require(::close(control[0]) == 0 && ::close(control[1]) == 0,
+                "close generated-stage handshake");
+    });
+}
+
+void generated_stage_exec_failure(const std::string &helper) {
+    const auto result = sash::try_run_stages({command_stage(helper + ".missing", {})});
+    require(result.setup_errors.size() == 1 && result.setup_errors[0].stage == 0 &&
+                result.setup_errors[0].error.code() == std::errc::no_such_file_or_directory &&
+                result.stages[0] &&
+                std::holds_alternative<sash::SetupError>(result.stages[0]->outcome),
+            "generated exec failure must remain typed, never ordinary exit 127");
+}
+
+void generated_stage_outcomes(const std::string &helper) {
+    const auto first = sash::try_run_stages(
+        {{"first", [](const sash::StageContext &) -> std::int64_t { return 3; }},
+         {"last", [](const sash::StageContext &) -> std::int64_t { return 7; }}});
+    require(sash::outcome_status(first) == 3 && first.stages[1] &&
+                sash::outcome_status(*first.stages[1]) == 7,
+            "generated pipeline selects the first failure without losing later outcomes");
+    generated_stage_exec_failure(helper);
+    in_child([&] {
+        int control[2];
+        require(::pipe(control) == 0, "create late-exec handshake");
+        const auto result = sash::try_run_stages(
+            {{"first", [](const sash::StageContext &) -> std::int64_t { return 3; }},
+             {"late-exec",
+              [&](const sash::StageContext &stage) -> std::int64_t {
+                  char reply;
+                  if (::read(control[0], &reply, 1) != 1 || reply != 'Y') {
+                      return 29;
+                  }
+                  stage.exec(helper + ".missing");
+              }},
+             {"last", [&](const sash::StageContext &) -> std::int64_t {
+                  sash::write("Y", control[1]);
+                  return 9;
+              }}});
+        require(result.setup_errors.size() == 1 && result.setup_errors[0].stage == 1 &&
+                    result.setup_errors[0].error.code() == std::errc::no_such_file_or_directory &&
+                    sash::outcome_status(*result.stages[0]) == 3 &&
+                    sash::outcome_status(*result.stages[2]) == 9 &&
+                    sash::outcome_status(result) == 2,
+                "late exec failure precedes process failures without erasing completed stages");
+        bool typed = false;
+        try {
+            sash::check(result);
+        } catch (const sash::SetupError &error) {
+            typed = error.code() == std::errc::no_such_file_or_directory;
+        }
+        require(typed && ::close(control[0]) == 0 && ::close(control[1]) == 0,
+                "checking late stage setup retains errno");
+    });
+    const auto invalid =
+        sash::try_capture_stages({command_stage(helper, {"args", std::string("bad\0word", 8)})});
+    require(invalid.output.empty() && invalid.pipeline.setup_errors.size() == 1 &&
+                invalid.pipeline.setup_errors[0].error.code() == std::errc::invalid_argument,
+            "generated exec must refuse NUL arguments rather than run truncated words");
+}
+
+void generated_stage_scopes(const std::string &helper) {
+    in_child([&] {
+        const auto output = sash::try_capture_stages(
+            {{"nested",
+              [&](const sash::StageContext &) -> std::int64_t {
+                  const auto inner = sash::try_capture_stages(
+                      {command_stage(helper, {"binary"}), command_stage(helper, {"relay"})});
+                  sash::check(inner.pipeline);
+                  sash::write(inner.output);
+                  return 0;
+              }},
+             command_stage(helper, {"relay"})});
+        sash::check(output.pipeline);
+        require(output.output == std::string(256 * 1024, 'x') + std::string("\0end\n\n", 6),
+                "nested generated captures retain large counted output and raw trailing newlines");
+        default_signal(SIGPIPE);
+        const std::vector<sash::Stage> flood{{"generated-flood",
+                                              [](const sash::StageContext &) -> std::int64_t {
+                                                  const std::string block(8192, 'x');
+                                                  for (;;) {
+                                                      sash::write(block);
+                                                  }
+                                              }},
+                                             command_stage(helper, {"relay"}),
+                                             command_stage(helper, {"relay"})};
+        const auto closed = sash::try_read_stages(flood, [](sash::LineReader &) {});
+        require(closed.setup_errors.empty() && sash::outcome_status(closed) == 128 + SIGPIPE,
+                "generated children cannot retain a reader that prevents early-close SIGPIPE");
+        bool preserved = false;
+        try {
+            (void)sash::try_read_stages(flood, [](sash::LineReader &) {
+                throw sash::CommandError(23, "generated reader marker");
+            });
+        } catch (const sash::CommandError &error) {
+            preserved = error.status() == 23;
+        }
+        int status;
+        require(preserved && ::waitpid(-1, &status, WNOHANG) < 0 && errno == ECHILD,
+                "consumer unwind closes every endpoint before accounting for generated children");
+    });
+}
+
+void generated_stage_isolation(const std::string &helper) {
+    in_child([&] {
+        sash::read_from(helper, {"records", "0"}, [&](sash::LineReader &outer) {
+            std::string line;
+            require(outer.readline(line) && line == "alpha", "prime parent reader buffer");
+            const auto result = sash::try_run_stages(
+                {{"borrowed-reader", [&](const sash::StageContext &) -> std::int64_t {
+                      int refused = 0;
+                      try {
+                          std::string value;
+                          (void)outer.readline(value);
+                      } catch (const sash::SetupError &error) {
+                          refused += error.code() == std::errc::operation_not_permitted;
+                      }
+                      try {
+                          (void)outer.read();
+                      } catch (const sash::SetupError &error) {
+                          refused += error.code() == std::errc::operation_not_permitted;
+                      }
+                      return refused == 2 ? 0 : 19;
+                  }}});
+            sash::check(result);
+            require(outer.readline(line) && line.empty() && outer.readline(line) &&
+                        line == std::string("nul\0inside\r", 11) && outer.readline(line) &&
+                        line == "last" && !outer.readline(line),
+                    "child reader refusal must not consume the parent's buffered input");
+        });
+    });
+    const auto terminal = run_child([&] {
+        int exits = 0, errors = 0, child_writes = 0;
+        const int status = sash::run(
+            "stage-parent",
+            [&] {
+                const auto result = sash::try_run_stages(
+                    {{"child-exit",
+                      [&](const sash::StageContext &) -> std::int64_t {
+                          ++child_writes;
+                          sash::exit_program(7);
+                      }},
+                     {"child-fail",
+                      [](const sash::StageContext &) -> std::int64_t { sash::fail_program(0); }},
+                     {"child-error", [](const sash::StageContext &) -> std::int64_t {
+                          throw sash::CommandError(13, "child marker");
+                      }}});
+                require(child_writes == 0 && exits == 0 && errors == 0 &&
+                            sash::outcome_status(*result.stages[0]) == 7 &&
+                            sash::outcome_status(*result.stages[1]) == 0 &&
+                            sash::outcome_status(*result.stages[2]) == 13,
+                        "stage exits and failures must neither unwind nor invoke parent handlers");
+            },
+            [&](const sash::Shutdown &) { ++exits; }, [&](const sash::Shutdown &) { ++errors; });
+        require(status == 0 && exits == 1 && errors == 0, "only the parent dispatches its EXIT");
+        return 0;
+    });
+    require(terminal.status == 0 && terminal.diagnostic == "child-error: child marker\n",
+            "generated child diagnostics use the inherited invoker channel");
+}
+
+void pipeline_fork_failure(const std::string &helper, bool generated = false) {
     require(
         sash::run(
             "pipeline-fork-fixture",
@@ -1312,9 +1519,18 @@ void pipeline_fork_failure(const std::string &helper) {
                         status = sash::run(
                             "pipeline-fork",
                             [&] {
-                                (void)sash::try_read_pipeline(
-                                    {{helper, {"flood"}}, {helper, {"relay"}}, {helper, {"relay"}}},
-                                    [&](sash::LineReader &) { called = true; });
+                                const auto body = [&](sash::LineReader &) { called = true; };
+                                if (generated) {
+                                    (void)sash::try_read_stages({command_stage(helper, {"flood"}),
+                                                                 command_stage(helper, {"relay"}),
+                                                                 command_stage(helper, {"relay"})},
+                                                                body);
+                                } else {
+                                    (void)sash::try_read_pipeline({{helper, {"flood"}},
+                                                                   {helper, {"relay"}},
+                                                                   {helper, {"relay"}}},
+                                                                  body);
+                                }
                                 continued = true;
                             },
                             [](const sash::Shutdown &) {
@@ -1343,13 +1559,18 @@ void pipeline_fork_failure(const std::string &helper) {
         "pipeline fork fixture completes");
 }
 
-void pipeline_wait_failure(const std::string &helper) {
-    const auto result = sash::try_read_pipeline(
-        {{helper, {"exit", "0"}}, {helper, {"relay"}}, {helper, {"relay"}}},
-        [](sash::LineReader &input) {
-            std::string line;
-            require(!input.readline(line), "consume the empty pipeline before the wait fault");
-        });
+void pipeline_wait_failure(const std::string &helper, bool generated = false) {
+    const auto body = [](sash::LineReader &input) {
+        std::string line;
+        require(!input.readline(line), "consume the empty pipeline before the wait fault");
+    };
+    const auto result =
+        generated ? sash::try_read_stages({command_stage(helper, {"exit", "0"}),
+                                           command_stage(helper, {"relay"}),
+                                           command_stage(helper, {"relay"})},
+                                          body)
+                  : sash::try_read_pipeline(
+                        {{helper, {"exit", "0"}}, {helper, {"relay"}}, {helper, {"relay"}}}, body);
     require(result.setup_errors.size() == 1 && result.setup_errors[0].stage == 0 &&
                 result.setup_errors[0].error.code().value() == EIO && !result.success(),
             "retain the first wait error separately from recovered stage outcomes");
@@ -5081,6 +5302,26 @@ int main(int argc, char **argv) {
         if (mode == "--pipeline-wait-failure") {
             return run_test(argv[1], [&] { pipeline_wait_failure(helper); }) ? 0 : 1;
         }
+        if (mode == "--generated-stages") {
+            return run_test(argv[1],
+                            [&] {
+                                generated_stage_streaming(helper);
+                                generated_stage_outcomes(helper);
+                                generated_stage_scopes(helper);
+                                generated_stage_isolation(helper);
+                            })
+                       ? 0
+                       : 1;
+        }
+        if (mode == "--stage-fork-failure") {
+            return run_test(argv[1], [&] { pipeline_fork_failure(helper, true); }) ? 0 : 1;
+        }
+        if (mode == "--stage-wait-failure") {
+            return run_test(argv[1], [&] { pipeline_wait_failure(helper, true); }) ? 0 : 1;
+        }
+        if (mode == "--stage-exec-failure") {
+            return run_test(argv[1], [&] { generated_stage_exec_failure(helper); }) ? 0 : 1;
+        }
         if (mode == "--capture-no-memfd" || mode == "--capture-bytes") {
             return run_test(argv[1], [&] { pipeline_capture_bytes(helper); }) ? 0 : 1;
         }
@@ -5150,6 +5391,10 @@ int main(int argc, char **argv) {
         {"pipeline stage outcomes", [&] { pipeline_outcomes(helper); }},
         {"pipeline construction failures", [&] { pipeline_construction(helper); }},
         {"pipeline scopes and resources", [&] { pipeline_scopes(helper); }},
+        {"generated stage evaluation and direct exec", [&] { generated_stage_streaming(helper); }},
+        {"generated stage outcomes and late setup", [&] { generated_stage_outcomes(helper); }},
+        {"generated nested captures and early closure", [&] { generated_stage_scopes(helper); }},
+        {"generated child ownership and handlers", [&] { generated_stage_isolation(helper); }},
         {"pipeline capture bytes", [&] { pipeline_capture_bytes(helper); }},
         {"pipeline capture outcomes", [&] { pipeline_capture_outcomes(helper); }},
         {"pipeline capture scopes", [&] { pipeline_capture_scopes(helper); }},

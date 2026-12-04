@@ -15,6 +15,12 @@ struct ProcessResult;
 struct PipelineResult;
 struct WaitResult;
 struct Redirect;
+struct Stage;
+namespace detail {
+struct StageState;
+std::vector<std::string> command_words(std::string_view executable,
+                                       const std::vector<std::string> &arguments);
+} // namespace detail
 } // namespace sash
 
 namespace sash::platform {
@@ -32,6 +38,11 @@ ProcessResult execute(std::vector<std::string> &command);
 ProcessResult read_from(std::vector<std::string> &command, const std::function<void(int)> &body);
 PipelineResult read_pipeline(std::vector<std::vector<std::string>> &commands,
                              const std::function<void(int)> &body);
+PipelineResult run_stages(const std::vector<Stage> &stages,
+                          const std::function<void(int)> &body = {});
+[[noreturn]] void exec_stage(detail::StageState &state, std::string_view executable,
+                             const std::vector<std::string> &arguments);
+std::int64_t process_id() noexcept;
 std::size_t read_some(int fd, char *buffer, std::size_t capacity,
                       std::string_view operation = "read command output");
 
@@ -46,6 +57,7 @@ class FileDescriptor {
 
     [[nodiscard]] int get() const noexcept { return fd_; }
     [[nodiscard]] static bool owns(int fd) noexcept;
+    [[nodiscard]] static std::error_code close_inherited(int preserved) noexcept;
     void close();
 
   private:

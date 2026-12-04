@@ -591,8 +591,8 @@
       "covers": [],
       "rule": "DD23/DD55: resolved absolute commands execute with explicit argv/status; source result handling does not reach into operands.",
       "facts": ["target", "operand", "result", "fd", "validation"],
-      "cpp": "Generated external calls use retained absolute paths, prepared owned arguments and actual result consumers. Runtime fork failure remains fatal after cleanup.",
-      "gap": "No PATH re-resolution, arbitrary dynamic command, persistent exec or process-stage emission; pre-exec children still neither allocate nor unwind parent ownership.",
+      "cpp": "Generated external calls use retained absolute paths, owned arguments and actual result consumers. Unmarked pipeline stages prepare arguments after fork/plumbing and exec directly; standalone prepared-external launches keep their minimal child path. Fork failure remains fatal after cleanup.",
+      "gap": "No PATH re-resolution, arbitrary dynamic command or persistent exec. Generated stages may allocate, but never unwind inherited parent ownership; stage marks/redirects remain refused.",
       "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
       "evidence": ["sash/src/resolve.rs", "sash-cpp/src/runtime.cpp", "sash-cpp/src/platform_posix.cpp", "notes-exp/journal/028-fatal-fork-propagation.md"],
       "acceptance": "A handled nonzero external status is distinct from exec setup failure; argv rejects NUL instead of truncating it."
@@ -613,8 +613,8 @@
       "covers": [],
       "rule": "DD88/DD127: stdout bytes and the command status are separate; handled failure publishes this attempt's bytes, and kernel acquisition is tainted.",
       "facts": ["capture", "target", "operand", "result", "fd", "publication", "validation"],
-      "cpp": "Generated sole-external captures use PipelineCapture plus shared outcome_status, retain this attempt's counted bytes and strip trailing newlines; unhandled results are checked before target publication.",
-      "gap": "Only direct scalar binding RHSs with kernel-backed Output acquisition are admitted. General, redirected and buffer-eligible stdout captures refuse rather than silently changing transport.",
+      "cpp": "Generated sole-external and unmarked pipeline captures use PipelineCapture plus shared outcome_status, retain this attempt's counted bytes and strip trailing newlines; unhandled results are checked before target publication.",
+      "gap": "Only direct scalar binding RHSs with kernel-backed Output acquisition are admitted. Pipeline stage marks, operand, general, redirected and buffer-eligible stdout captures refuse rather than silently changing transport.",
       "first_slice": "required", "owner": "notes-exp/tasks/cpp-current-main-runtime-alignment.md",
       "evidence": ["sash/src/transform/stmt_handlers.rs", "sash-cpp/include/sash/runtime.hpp", "sash-cpp/src/runtime.cpp"],
       "acceptance": "A command prints bytes then exits nonzero; the false branch sees those exact bytes and the real status, not stale data or empty success."
@@ -646,8 +646,8 @@
       "covers": ["builtin:read", "builtin:readline"],
       "rule": "DD99/DD122/DD127: scalar line read versus array fill, explicit EOF/data result, kernel taint and lexical reader ownership.",
       "facts": ["binding", "type", "operand", "result", "publication", "fd", "validation"],
-      "cpp": "LineReader and read wrappers exist.",
-      "gap": "Migrate stale reader globals and preserve final EOF acquisition, complete-batch accumulation and process-owned cleanup.",
+      "cpp": "LineReader and read wrappers exist; try_read_stages consumes concurrently from generated callbacks and closes before waiting. Readers reject use outside their creating process.",
+      "gap": "Reader emission/transfers remain refused. Migrate stale reader globals and preserve final EOF acquisition, complete-batch accumulation and lexical process-owned cleanup.",
       "first_slice": "refuse", "owner": "notes-exp/tasks/cpp-process-reader-emission.md",
       "evidence": ["sash/src/ir.rs#readline_target", "sash/src/transform/reader_cleanup.rs", "sash-cpp/include/sash/runtime.hpp", "spec/taint.sh#globintro.1"],
       "acceptance": "Reader EOF does not erase unresolved global taint; nested/early-exit readers close their own input and wait only for their own producers."
@@ -668,19 +668,19 @@
       "covers": ["stmt:Pipeline", "list-op:Background"],
       "rule": "DD55/DD122: stage status/setup outcomes, process-owned effects and final parent readers remain distinct; standalone negation may use a one-command Pipeline carrier.",
       "facts": ["control", "result", "target", "operand", "fd", "capture", "validation"],
-      "cpp": "External pipeline execution/capture and job primitives exist; source function stages and reader emission do not.",
-      "gap": "Refuse real multi-stage/background process forms in the first slice without accidentally refusing the standalone-negation carrier.",
+      "cpp": "Unmarked external, echo/write/no-op and void/status function pipelines emit concurrent Stage callbacks with child-local argument/body evaluation and direct external exec. Direct scalar kernel-backed pipeline captures are also emitted.",
+      "gap": "Stage marks/redirects, parent-reader emission, jobs and source latches remain refused. Preserve the standalone-negation carrier independently; integer functions are not status stages.",
       "first_slice": "refuse", "owner": "notes-exp/tasks/cpp-process-reader-emission.md",
       "evidence": ["sash/src/ir.rs#Pipeline", "sash/src/transform/pipelines.rs", "sash-cpp/src/runtime.cpp"],
-      "acceptance": "A nested real pipeline refuses before output creation; later execution keeps per-stage outcomes and setup failure separate and never runs parent handlers in children."
+      "acceptance": "Generated nested pipelines keep child effects isolated, retain large binary captures and first-source-order failure; child argument/body failures never run parent handlers. Unsupported stage forms refuse before C++ publication."
     },
     {
       "id": "wait-and-process-latches",
       "covers": ["builtin:wait", "intrinsic:getcpid", "intrinsic:waitstatus"],
       "rule": "DD126: wait returns a pid value; waitstatus and last-child latches have their own permissions and process ownership.",
       "facts": ["result", "binding", "control", "validation"],
-      "cpp": "Job/wait helpers exist in the handwritten process path.",
-      "gap": "No status/int conflation, unconditional latch inheritance, or implicit wait-for-all at shutdown.",
+      "cpp": "Public wait_child shares private child reaping, retaining outcomes for later reader completion without replaying them publicly or adopting parent owners after fork.",
+      "gap": "Generated jobs/waits/latches remain refused. Map measured current-main selectors and background PIDs explicitly; no status/int conflation, unconditional latch inheritance or implicit wait-for-all at shutdown.",
       "first_slice": "refuse", "owner": "notes-exp/tasks/cpp-process-reader-emission.md",
       "evidence": ["sash/src/resolve.rs#INTRINSICS", "sash/src/ssa.rs#BuiltinCmd", "sash-cpp/examples/job_report.cpp"],
       "acceptance": "The returned pid and reaped outcome remain distinct; a fresh body cannot borrow a caller's ungranted latch permission."

@@ -37,8 +37,9 @@ exit codes are preserved; signal-to-128-plus-number conversion happens
 when the outcome is checked for propagation. The raw result keeps the
 signal number. An exec error is not an ordinary exit 127.
 
-All strings and argument pointers are prepared before fork. Executables
-are explicit paths: no PATH search, shell quoting, command-string
+For this prepared-external API, all strings and argument pointers are
+prepared before fork. Executables are explicit paths: no PATH search,
+shell quoting, command-string
 interpreter, or ENOEXEC shell fallback. The environment and non-private
 descriptors are inherited. Until the signal lifecycle is implemented,
 signal disposition and mask inheritance follow fork/exec itself.
@@ -59,7 +60,9 @@ The foreground caller owns its child and reaps it on success or setup
 failure; cleanup does not force-kill or impose a runtime timeout.
 
 Background handles, public wait, replacing exec, forked C++ stages,
-script-fd reservation, signal policy, and END remain separate work.
+script-fd reservation, signal policy, and the historical END surface were
+outside this initial milestone. Later delivery does not weaken the
+prepared-external API's minimal-child constraint.
 
 ## Streaming-reader extension
 
@@ -99,3 +102,34 @@ read/allocation errors propagate instead of becoming stage outcomes.
 The low-level collector preserves NUL and final newlines. Source-level
 newline treatment, background writers, and call-context suppression remain
 separate choices, not decisions made by this implementation extension.
+
+## Concurrent generated-stage extension
+
+Generated stages must evaluate source arguments and bodies inside their own
+process, after pipeline plumbing. Unlike the prepared-external API, this
+route intentionally executes C++ and may allocate after fork. It must not
+wait for exec confirmation before launching a later stage or starting the
+parent reader: the generated computation may depend on either.
+
+`Stage` callbacks and `StageContext::exec` share the existing child owners,
+typed setup-error publication and pipeline completion machinery. A stage's
+external operation calls `execve` directly, retaining the stage PID rather
+than introducing a wrapper child. The parent inspects the shared setup
+cell after completion, preserving setup failures separately from ordinary
+exit/signal outcomes.
+
+Before entering a callback, the child closes inherited private descriptors
+and invalidates their copied owners, preserving the invoker diagnostic
+channel. Both actions matter when nested operations reuse descriptor
+numbers. Inherited parent readers cannot be used from the child. Callback
+return, exit, fail and exceptions end at a child-only boundary using `_exit`;
+they never dispatch inherited handlers or unwind parent ownership.
+
+Parent endpoints still close before waiting, including exception unwinding.
+Detected parent setup failure skips pending actions only as an optimization,
+not a preflight guarantee; completed effects remain. No automatic child
+killing or runtime timeout is introduced. [DD#3](DD03-external-pipeline-outcomes.md)
+retains setup-error precedence and first-failed-stage aggregation.
+[Journal 060](../journal/060-concurrent-generated-stages.md) records the
+bounded runtime and generated-code delivery; remaining source process
+forms stay with the [process owner](../tasks/cpp-process-reader-emission.md).

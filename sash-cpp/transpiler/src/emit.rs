@@ -226,11 +226,6 @@ impl<'a> Emitter<'a> {
 
     fn admit_statement(&self, stmt: &Stmt) -> Result<(), String> {
         match &stmt.kind {
-            StmtKind::Pipeline {
-                negated: true,
-                commands,
-            } if commands.len() == 1 => Ok(()),
-            StmtKind::Pipeline { .. } => self.unsupported(stmt, "pipelines"),
             StmtKind::List {
                 op: ListOp::Background,
                 ..
@@ -438,16 +433,20 @@ impl<'a> Emitter<'a> {
             StmtKind::Suppressed { statement } => statement,
             _ => stmt,
         };
-        if !matches!(stmt.kind, StmtKind::Command { .. }) {
-            return Ok(());
-        }
-        let operation = self.checked.operation(id(stmt)?)?;
-        if !matches!(
-            operation.target,
-            CommandTarget::Function {} | CommandTarget::External {}
-        ) {
-            return Ok(());
-        }
+        let producer = match &stmt.kind {
+            StmtKind::Pipeline { .. } => "pipeline",
+            StmtKind::Command { .. } => {
+                let operation = self.checked.operation(id(stmt)?)?;
+                if !matches!(
+                    operation.target,
+                    CommandTarget::Function {} | CommandTarget::External {}
+                ) {
+                    return Ok(());
+                }
+                "function/external"
+            }
+            _ => return Ok(()),
+        };
         let parent = self.checked.tree.parents[&id(expr)?]
             .map(|parent| self.checked.tree.get(parent))
             .transpose()?;
@@ -468,7 +467,7 @@ impl<'a> Emitter<'a> {
         if !direct_binding {
             return self.unsupported(
                 expr,
-                "function/external operand capture; native evaluation-order work is pending",
+                &format!("{producer} operand capture; native evaluation-order work is pending"),
             );
         }
         Ok(())

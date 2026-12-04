@@ -138,6 +138,12 @@ impl Emitter<'_> {
                 negated: true,
                 commands,
             } if commands.len() == 1 => self.negated(&commands[0], usage),
+            StmtKind::Pipeline { negated, commands } => {
+                ensure(!negated, "unsupported: whole-pipeline negation")?;
+                let stages = self.pipeline_stages(commands)?;
+                let result = self.temp(&format!("sash::try_run_stages({stages})"));
+                self.process_result(&result, usage)
+            }
             StmtKind::ReturnProducer { statement } => {
                 ensure(
                     usage == Use::Statement,
@@ -202,9 +208,7 @@ impl Emitter<'_> {
                 self.close("");
                 Ok((usage == Use::Condition).then_some(result))
             }
-            StmtKind::Pipeline { .. } | StmtKind::Group { .. } => {
-                self.unsupported(stmt, "statement")
-            }
+            StmtKind::Group { .. } => self.unsupported(stmt, "statement"),
         }
     }
 
@@ -493,6 +497,10 @@ impl Emitter<'_> {
 
     fn external(&mut self, name: &str, words: &str, usage: Use) -> Result<Option<String>, String> {
         let result = self.temp(&format!("sash::try_execute({}, {words})", string(name)));
+        self.process_result(&result, usage)
+    }
+
+    fn process_result(&mut self, result: &str, usage: Use) -> Result<Option<String>, String> {
         self.line(&format!("last_status = sash::outcome_status({result});"));
         if usage == Use::Statement {
             self.line(&format!("sash::check({result});"));
@@ -502,6 +510,67 @@ impl Emitter<'_> {
             Use::Forward => Some(self.temp("last_status")),
             Use::Statement | Use::Discard => None,
         })
+    }
+
+    pub(super) fn pipeline_stages(&mut self, commands: &[Stmt]) -> Result<String, String> {
+        ensure(commands.len() >= 2, "unsupported: degenerate pipeline")?;
+        let stages = self.temp("std::vector<sash::Stage>{}");
+        for command in commands {
+            let StmtKind::Command { args, .. } = &command.kind else {
+                return self.unsupported(
+                    command,
+                    "marked, redirected, or parent-reader pipeline stage",
+                );
+            };
+            let operation = self.checked.operation(id(command)?)?;
+            self.line(&format!(
+                "{stages}.push_back({{{}, [&](\
+                 [[maybe_unused]] const sash::StageContext& stage) -> std::int64_t {{",
+                string(&operation.name)
+            ));
+            self.indent += 1;
+            self.pipeline_stage(command, args)
+                .map_err(|error| self.locate(command, error))?;
+            self.indent -= 1;
+            self.line("}});");
+        }
+        Ok(stages)
+    }
+
+    fn pipeline_stage(&mut self, node: &Stmt, args: &[Expr]) -> Result<(), String> {
+        let operation = self.checked.operation(id(node)?)?;
+        match operation.target {
+            CommandTarget::External {} => {
+                let words = self.words(args)?;
+                self.line(&format!(
+                    "stage.exec({}, {words});",
+                    string(&operation.name)
+                ));
+            }
+            CommandTarget::Function {} => {
+                let (value, kind) = self.function_call(node, args)?;
+                match kind {
+                    ResultKind::Void => self.line("return 0;"),
+                    ResultKind::Status => {
+                        self.line(&format!("return {};", value.ok_or("stage has no status")?))
+                    }
+                    ResultKind::Int => {
+                        return Err("integer function cannot supply a stage status".into())
+                    }
+                }
+            }
+            CommandTarget::Builtin {
+                builtin: builtin @ (Builtin::Echo | Builtin::Write | Builtin::Noop),
+            } => {
+                let words = self.words(args)?;
+                self.output_command(builtin, &words, Use::Discard)?;
+                self.line("return last_status;");
+            }
+            CommandTarget::Builtin { .. } | CommandTarget::Intrinsic { .. } => {
+                return self.unsupported(node, "builtin or parent-reader pipeline stage")
+            }
+        }
+        Ok(())
     }
 
     fn builtin(

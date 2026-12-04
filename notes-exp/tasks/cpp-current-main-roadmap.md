@@ -117,7 +117,11 @@ frozen C++ corpus executes on Linux GCC/Clang and real Apple Clang/libc++;
 [capability manifest](../../sash-cpp/transpiler/README.md) record its exact
 bounds. [Journal 057](../journal/057-target-regex-alignment.md) delivers JSON7
 and regex with frontend-owned flow checks and actual selected-engine literal
-admission, including Apple. Process/reader generation is next in dependency
-order. `glob`/`rglob` stay with the remaining runtime's common-selector work;
+admission, including Apple. [Journal 060](../journal/060-concurrent-generated-stages.md)
+adds concurrent unmarked generated pipelines and direct scalar kernel-backed
+pipeline captures. Process/reader generation remains active in dependency
+order: stage marks/redirects, parent readers/transfers, jobs/latches and
+general/buffer captures are still open. `glob`/`rglob` stay with the remaining
+runtime's common-selector work;
 signals, ERR attempts and remaining emitter families are still open.
 This coordinator is not complete; adoption onto main remains separate.

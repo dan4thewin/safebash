@@ -1,0 +1,13 @@
+EXIT { echo EXIT }
+ERR { exit 31 }
+fn broken {
+    /usr/bin/false
+    echo leaked
+    return 7
+}
+if broken | /bin/cat {
+    echo wrong
+} else {
+    echo "body:$?"
+}
+echo done

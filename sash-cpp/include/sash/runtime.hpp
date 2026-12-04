@@ -84,6 +84,28 @@ struct Command {
     std::vector<std::string> arguments;
 };
 
+struct Stage;
+namespace detail {
+struct StageState;
+[[noreturn]] void run_stage(const Stage &stage, StageState &state) noexcept;
+} // namespace detail
+
+class StageContext {
+  public:
+    [[noreturn]] void exec(std::string_view executable,
+                           const std::vector<std::string> &arguments = {}) const;
+
+  private:
+    friend void detail::run_stage(const Stage &, detail::StageState &) noexcept;
+    explicit StageContext(detail::StageState &state) noexcept : state_(state) {}
+    detail::StageState &state_;
+};
+
+struct Stage {
+    std::string name;
+    std::function<std::int64_t(const StageContext &)> body;
+};
+
 enum class RedirectOp { Read, Write, Append, ReadWrite, Duplicate };
 
 struct Redirect {
@@ -153,6 +175,8 @@ void check(const PipelineResult &result);
 void execute(std::string_view executable, const std::vector<std::string> &arguments = {});
 [[nodiscard]] PipelineCapture try_capture_pipeline(const std::vector<Command> &commands);
 [[nodiscard]] std::string capture_pipeline(const std::vector<Command> &commands);
+[[nodiscard]] PipelineResult try_run_stages(const std::vector<Stage> &stages);
+[[nodiscard]] PipelineCapture try_capture_stages(const std::vector<Stage> &stages);
 [[nodiscard]] CommandResult try_write(std::string_view bytes, int fd = 1);
 void write(std::string_view bytes, int fd = 1);
 [[nodiscard]] CommandResult try_echo(std::initializer_list<std::string_view> words);
@@ -496,6 +520,8 @@ ProcessResult read_from(std::string_view executable, const std::vector<std::stri
                         const std::function<void(LineReader &)> &body);
 PipelineResult read_pipeline(const std::vector<Command> &commands,
                              const std::function<void(LineReader &)> &body);
+PipelineResult read_stages(const std::vector<Stage> &stages,
+                           const std::function<void(LineReader &)> &body);
 std::string capture_stdout(const std::function<void()> &body);
 void redirected(std::initializer_list<Redirect> redirects, const std::function<void()> &body);
 int report_error(std::string_view program, std::string_view diagnostic, int status) noexcept;
@@ -525,10 +551,12 @@ class LineReader {
   private:
     friend void detail::consume_lines(int, const std::function<void(LineReader &)> &);
     friend Array<std::string> read(int);
-    explicit LineReader(int fd) noexcept : fd_(fd) {}
+    explicit LineReader(int fd) noexcept;
+    void require_owner() const;
     void refill(std::string_view operation);
 
     int fd_;
+    std::int64_t owner_;
     std::array<char, 8192> buffer_{};
     std::size_t begin_ = 0;
     std::size_t end_ = 0;
@@ -558,6 +586,13 @@ template <typename Body>
 
 template <typename Body> void read_pipeline(const std::vector<Command> &commands, Body &&body) {
     check(try_read_pipeline(commands, std::forward<Body>(body)));
+}
+
+template <typename Body>
+[[nodiscard]] PipelineResult try_read_stages(const std::vector<Stage> &stages, Body &&body) {
+    static_assert(std::is_same_v<std::invoke_result_t<Body &, LineReader &>, void>,
+                  "the reader body must return void");
+    return detail::read_stages(stages, std::ref(body));
 }
 
 template <typename Body> [[nodiscard]] std::string capture_stdout(Body &&body) {

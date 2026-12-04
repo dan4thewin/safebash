@@ -249,6 +249,10 @@ const char *argument_pointer(int count, const char *const *arguments, std::int64
     return arguments[index];
 }
 
+} // namespace
+
+namespace detail {
+
 std::vector<std::string> command_words(std::string_view executable,
                                        const std::vector<std::string> &arguments) {
     std::vector<std::string> command;
@@ -266,6 +270,10 @@ std::vector<std::string> command_words(std::string_view executable,
     return command;
 }
 
+} // namespace detail
+
+namespace {
+
 PipelineResult consume_pipeline(const std::vector<Command> &stages,
                                 const std::function<void(int)> &body) {
     if (stages.empty()) {
@@ -276,7 +284,7 @@ PipelineResult consume_pipeline(const std::vector<Command> &stages,
     commands.reserve(stages.size());
     for (std::size_t i = 0; i < stages.size(); ++i) {
         try {
-            commands.push_back(command_words(stages[i].executable, stages[i].arguments));
+            commands.push_back(detail::command_words(stages[i].executable, stages[i].arguments));
         } catch (const SetupError &error) {
             PipelineResult result;
             result.stages.resize(stages.size());
@@ -287,11 +295,9 @@ PipelineResult consume_pipeline(const std::vector<Command> &stages,
     return platform::read_pipeline(commands, body);
 }
 
-} // namespace
-
-PipelineCapture try_capture_pipeline(const std::vector<Command> &commands) {
+template <typename Consume> PipelineCapture capture_output(Consume &&consume) {
     PipelineCapture captured;
-    captured.pipeline = consume_pipeline(commands, [&](int fd) {
+    captured.pipeline = consume([&](int fd) {
         std::array<char, 8192> buffer{};
         while (true) {
             const auto count = platform::read_some(fd, buffer.data(), buffer.size());
@@ -304,6 +310,25 @@ PipelineCapture try_capture_pipeline(const std::vector<Command> &commands) {
     return captured;
 }
 
+} // namespace
+
+PipelineCapture try_capture_pipeline(const std::vector<Command> &commands) {
+    return capture_output([&](const auto &body) { return consume_pipeline(commands, body); });
+}
+
+PipelineResult try_run_stages(const std::vector<Stage> &stages) {
+    return platform::run_stages(stages);
+}
+
+PipelineCapture try_capture_stages(const std::vector<Stage> &stages) {
+    return capture_output([&](const auto &body) { return platform::run_stages(stages, body); });
+}
+
+[[noreturn]] void StageContext::exec(std::string_view executable,
+                                     const std::vector<std::string> &arguments) const {
+    platform::exec_stage(state_, executable, arguments);
+}
+
 std::string capture_pipeline(const std::vector<Command> &commands) {
     auto captured = try_capture_pipeline(commands);
     check(captured.pipeline);
@@ -312,7 +337,7 @@ std::string capture_pipeline(const std::vector<Command> &commands) {
 
 ProcessResult try_execute(std::string_view executable, const std::vector<std::string> &arguments) {
     try {
-        auto command = command_words(executable, arguments);
+        auto command = detail::command_words(executable, arguments);
         return platform::execute(command);
     } catch (const SetupError &error) {
         return {std::string(executable), error};
@@ -690,6 +715,15 @@ Array<std::string> read(int fd) {
     return reader.read();
 }
 
+LineReader::LineReader(int fd) noexcept : fd_(fd), owner_(platform::process_id()) {}
+
+void LineReader::require_owner() const {
+    if (owner_ != platform::process_id()) {
+        throw SetupError(std::make_error_code(std::errc::operation_not_permitted),
+                         "reader belongs to another process");
+    }
+}
+
 void LineReader::refill(std::string_view operation) {
     end_ = platform::read_some(fd_, buffer_.data(), buffer_.size(), operation);
     begin_ = 0;
@@ -697,6 +731,7 @@ void LineReader::refill(std::string_view operation) {
 }
 
 bool LineReader::readline(std::string &target) {
+    require_owner();
     std::string line;
     while (true) {
         const auto *begin = buffer_.data() + begin_;
@@ -719,6 +754,7 @@ bool LineReader::readline(std::string &target) {
 }
 
 Array<std::string> LineReader::read() {
+    require_owner();
     std::string bytes;
     while (true) {
         bytes.append(buffer_.data() + begin_, end_ - begin_);
@@ -776,6 +812,11 @@ ProcessResult read_from(std::string_view executable, const std::vector<std::stri
 PipelineResult read_pipeline(const std::vector<Command> &stages,
                              const std::function<void(LineReader &)> &body) {
     return consume_pipeline(stages, [&](int fd) { consume_lines(fd, body); });
+}
+
+PipelineResult read_stages(const std::vector<Stage> &stages,
+                           const std::function<void(LineReader &)> &body) {
+    return platform::run_stages(stages, [&](int fd) { consume_lines(fd, body); });
 }
 
 std::string capture_stdout(const std::function<void()> &body) {

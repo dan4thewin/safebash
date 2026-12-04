@@ -166,7 +166,7 @@ impl<'a> Checked<'a> {
 
     fn checked_var(&self, value: &VarRef) -> Result<(), String> {
         ensure(!value.name.is_empty(), "empty lowered variable name")?;
-        if self.bindings.contains_key(value.name.as_str()) {
+        if self.types.contains_key(value.name.as_str()) {
             let storage = self.binding_type(&value.name)?.storage();
             let expected = if storage == Storage::Int {
                 Scalar::Int
@@ -231,8 +231,9 @@ impl<'a> Checked<'a> {
             ObservationKind::ReadLine { target, fd }
             | ObservationKind::ReadArray { target, fd } => {
                 self.checked_var(target)?;
+                // Negative native handles encode a u32 reader site as -1 - site.
                 ensure(
-                    *fd >= 0 && *fd <= i64::from(i32::MAX),
+                    (-1 - i64::from(u32::MAX)..=i64::from(i32::MAX)).contains(fd),
                     "invalid reader descriptor",
                 )?;
             }

@@ -44,13 +44,20 @@ EXPECTED = {
     b"computed:a0:$&:$$:a:\\\nalias:$&\nsugar:aXaX\nchain:A!A!\nN\0L\n"
     b"literal:\\q\\$`$&$1$99$'\\\nsplit:a\nbytes:\xc3\xa9\n",
     "regex-target": b"lookahead\nbackreference\ncounted\nzero:3\n",
+    "pipelines": b"hello\nchild\nparent:parent:parent\nnested\ndata\nstatus=3\n"
+    b"forwarded\nsuccess\nfinaltail\n",
+    "pipeline-captures": b"captured:<A\0B>\nbytes=266239\nfailed:7:<data>\n",
+    "pipeline-body-failure": b"body:1\ndone\nEXIT\n",
+    "pipeline-argument-failure": b"argument:2\ndone\n",
 }
 NATIVE_REFUSALS = {"regex-target": b"SB5023"}
 CASES = [
     (name, [], 0, None)
     for name in ("functions", "control", "collections", "exact", "captures",
-                 "regex", "regex-templates", "regex-target")
+                 "regex", "regex-templates", "regex-target", "pipelines", "pipeline-captures")
 ] + [
+    ("pipeline-body-failure", [], 0, b"/usr/bin/false: command failed (exit 1)"),
+    ("pipeline-argument-failure", [], 0, b"division by zero"),
     ("publication", [], 17, b"/bin/sh: command failed (exit 7)"),
     ("terminal", [], 19, None),
     ("terminal", ["fail-zero"], 23, None),

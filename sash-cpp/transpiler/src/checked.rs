@@ -353,12 +353,18 @@ impl<'a> Checked<'a> {
 
     fn validate_bindings(&self) -> Result<(), String> {
         ensure(
-            self.bindings.keys().eq(self.types.keys()),
+            self.types.keys().all(|id| self.bindings.contains_key(id)),
             "binding/type inventories disagree",
         )?;
         let mut names = BTreeSet::new();
         for binding in self.bindings.values() {
-            self.scope(binding.owner)?;
+            let scope = self.scope(binding.owner)?;
+            // Native checked types omit temporary predicate binders.
+            ensure(
+                self.types.contains_key(binding.id.as_str())
+                    || matches!(scope.owner, ScopeKind::Predicate { .. }),
+                "binding/type inventories disagree",
+            )?;
             ensure(
                 !binding.id.is_empty() && !binding.name.is_empty(),
                 "empty binding identity",

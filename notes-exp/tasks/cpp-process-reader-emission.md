@@ -25,6 +25,13 @@ now implement that choice; [journal 058](../journal/058-first-failure-pipeline-a
 records the prerequisite. This does not by itself complete generated
 pipeline support.
 
+DG also clarified that parent setup failure skips still-pending pipeline
+actions as an optimization, not a guarantee that no stage or consumer has
+run. Generated evaluation must remain concurrent; a synchronous exec
+confirmation cannot hold up stages or readers that evaluation depends on.
+Preserve typed child setup errors and completed effects rather than
+introducing a new preflight contract.
+
 ## Delivered ownership prerequisite
 
 Public runtime `wait_child` and private completion now share one kernel-reap
@@ -51,6 +58,34 @@ wrapper completion diagnostic. The accepted
 [direct-exec default and redundant-exec refusal](../../notes/tasks/background-external-direct-exec.md)
 remain pending native policy and must ship together; they are not current
 behavior to assume from DD55's desired contract.
+
+## Delivered concurrent-stage increment
+
+Unmarked external, echo/write/no-op and void/status function pipelines now
+emit source-shaped `Stage` callbacks. Argument/body evaluation stays inside
+the isolated child after plumbing; an external stage execs directly without
+a wrapper fork. The runtime launches callbacks and parent consumption
+concurrently, retains typed setup failures and all outcomes, and closes
+parent endpoints before waiting. Inherited private descriptors are closed
+and their owners invalidated; inherited readers and parent handlers cannot
+be adopted by a generated child.
+
+Direct scalar declaration/assignment pipeline captures use that machinery
+with the producer's retained kernel-backed acquisition. Raw bytes/status
+remain separate; the source adapter strips trailing newlines, and ordinary
+checking precedes publication.
+
+The consumer also accepts the producer's existing negative reader-site
+handles and temporary predicate bindings without checked-type rows.
+Neither correction fabricates a type/descriptor or admits reader emission.
+
+[Journal 060](../journal/060-concurrent-generated-stages.md) records 80 runtime
+groups, 23 generated sources/26 executions, 25 native common-contract
+comparisons, 103 boundary groups, independent runtime/emitter/metadata controls,
+and Linux GCC/Clang, GNU ASan and actual Apple acceptance. All nine broad
+obligations below remain open: stage marks/redirects, parent readers/transfers,
+jobs/latches, persistent descriptors, replacing exec, general captures and
+real buffer transport are not delivered by this increment.
 
 ## Remaining generated support
 

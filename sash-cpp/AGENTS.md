@@ -24,9 +24,10 @@ The consumer is an independent Rust CLI in `transpiler/`, reading canonical
 JSON and emitting C++17 without importing compiler internals. The integration
 producer implements JSON version 7, documented in `../docs/IR.md`.
 `transpiler/README.md` is the exact delivered capability manifest, not a
-whole-language claim. Bounded runtime alignment, the first generated slice
-and regex are delivered; process/readers, selectors, signals and ERR attempts
-retain their owners. Do not treat the old native tree or hand-written
+whole-language claim. Bounded runtime alignment, the first generated slice,
+regex and unmarked generated pipelines are delivered; remaining process/
+reader forms, selectors, signals and ERR attempts retain their owners.
+Do not treat the old native tree or hand-written
 pairs as current-main/generated-code evidence.
 
 Build and exercise changes with `mk -p 1 test` in this directory. Use distinct
@@ -119,8 +120,17 @@ subreaper so fatal cleanup examples cannot orphan their helper children.
 Calibrate fault sites from baseline traces after the entry marker, verify
 the actual injected syscall, and keep negative controls capable of failing.
 
-Use the selected single-threaded fork/exec model. Prepare argument storage
-before fork; the pre-exec child must not allocate or unwind parent objects.
+Use the selected single-threaded fork/exec model. Prepared external launches
+prepare argument storage before fork; their minimal pre-exec child must not
+allocate or unwind parent objects. Generated `Stage` callbacks instead evaluate
+arguments/bodies after fork and plumbing, and may allocate there.
+Launch them concurrently without awaiting exec confirmation; a stage may
+depend on later stages or its parent reader. `StageContext::exec` replaces
+that child directly, without another fork.
+Close inherited private descriptors and invalidate their copied owners before
+generated evaluation, preserving invoker diagnostics. A borrowed `LineReader`
+belongs to its creating process. Child completion uses the dedicated lifecycle
+boundary and `_exit`, never inherited handlers or parent-frame unwinding.
 Keep normal exit, signal termination, and setup failure distinguishable.
 Fork failure is fatal under DD16/native DD130, never a returned `SetupError`.
 The private launch exception must bypass inspectable wrappers, close pipes
@@ -134,8 +144,12 @@ precedence (experiment DD#3).
 Unstarted stages have no invented exit status. Close every remaining parent
 endpoint before waiting for any child, including partial construction and
 consumer unwinding.
+Detected parent setup failure skips pending actions as an optimization, not
+a promise that no generated evaluation or reader has run. Retain completed
+effects and typed child setup errors.
 
-External-only capture drains a pipe into exact counted bytes and returns
+External/generated-stage capture drains a pipe into exact counted bytes and
+returns
 them separately from pipeline outcomes; it does not rebind parent stdio
 or depend on in-process capture storage. General in-process capture uses
 memfd on Linux and unlinked regular files on Darwin. Checking
@@ -193,8 +207,10 @@ deletion through an alias is safe. Do not accept a temporary in a borrowed
 live range. Completed argument vectors remain independent values.
 Keep scalar/cell dispositions shared and lazy, and preserve empty splat
 cells unless the source explicitly elides the entire empty collection.
-Prepare owned arguments before launch; NUL is rejected at the existing
-exec boundary, not silently removed by collection helpers.
+Prepare owned arguments before executing the command: before fork on the
+prepared-external route, inside the child for a generated stage. NUL is
+rejected at the existing exec boundary, not silently removed by collection
+helpers.
 
 Keep source integers as `std::int64_t`. Use the checked `add`, `sub`, `mul`,
 `neg`, `div`, `mod`, `pow`, `shl`, and `shr` functions for fallible arithmetic,

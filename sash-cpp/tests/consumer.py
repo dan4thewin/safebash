@@ -53,9 +53,13 @@ MUTATIONS = [
 ]
 
 UNSUPPORTED = {
-    "unused-pipeline": "fn unused { /bin/echo x | /bin/cat }\n"
-                       "if /bin/false { unused }\necho safe\n",
-    "handler-pipeline": "EXIT { /bin/echo x | /bin/cat }\necho safe\n",
+    "unused-stage-mark": "fn unused { - /bin/echo x | /bin/cat }\n"
+                         "if /bin/false { unused }\necho safe\n",
+    "handler-stage-mark": "EXIT { /bin/echo x | - /bin/cat }\necho safe\n",
+    "stage-redirect": "/bin/echo x >/dev/null | /bin/cat\n",
+    "parent-reader": "/bin/echo x | readline text\nattest text [[ -n $text ]]\necho \"$text\"\n",
+    "pipeline-operand": "str text=\"prefix$(echo x | /bin/cat)\"\n"
+                        "attest text [[ -n $text ]]\necho \"$text\"\n",
     "nested-body": "str text=$(echo inside; /bin/echo outside)\n"
                    "attest text [[ -n $text ]]\necho \"$text\"\n",
     "unused-default": "fn unused { str text=x; echo \"${text:-fallback}\" }\n"
@@ -362,6 +366,30 @@ if text=$(sub "$x" x y) { echo "$text" }
     suite.refuse("regex-missing-result", json.dumps(document).encode(), "invalid IR:", located=True)
 
 
+def reader_observation_controls(suite):
+    data = suite.source_ir("reader-observations", """\
+/bin/echo x | readline text
+attest text [[ -n $text ]]
+echo "$text"
+/bin/echo y | read values
+attest item in values [[ -n $item ]]
+echo "$(join values)"
+""")
+    document = json.loads(data)
+    observations = document["facts"]["native_lowering"]["observations"]
+    readers = [(i, item["fact"]) for i, item in enumerate(observations)
+               if item["fact"]["kind"] in ("read_line", "read_array")]
+    require(len(readers) == 2 and {fact["fd"] for _, fact in readers} == {-1, -2},
+            "reader fixture did not retain both native reader sites")
+    suite.refuse("reader-observations", data, "unsupported:", located=True)
+    for index, fact in readers:
+        for label, fd in (("handle-underflow", -(2**32) - 1), ("fd-overflow", 2**31)):
+            changed = copy.deepcopy(document)
+            changed["facts"]["native_lowering"]["observations"][index]["fact"]["fd"] = fd
+            suite.refuse(f'{fact["kind"]}-{label}', json.dumps(changed).encode(),
+                         "invalid IR: invalid reader descriptor")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--corpus", type=Path, required=True)
@@ -398,6 +426,7 @@ def main():
     for name, source in UNSUPPORTED.items():
         suite.case(name, lambda: suite.source_refusal(name, source))
     suite.case("related-facts", lambda: related_controls(suite, documents))
+    suite.case("reader-observations", lambda: reader_observation_controls(suite))
     suite.case("regex-boundary", lambda: regex_controls(suite, documents))
     suite.case("cli-delivery", lambda: cli_controls(suite, data))
     build_helper_controls(suite)

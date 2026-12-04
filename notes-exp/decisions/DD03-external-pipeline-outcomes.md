@@ -21,10 +21,18 @@ does not get a different adapter. Source order is not completion order, and
 exit numbers are not a severity ranking. Later failures remain inspectable.
 
 The first recoverable construction/setup failure remains distinct and takes
-precedence over process verdicts caused by its cleanup. Stages that were not started
-have no invented success or exit status. Failed setup skips the consumer,
-closes all parent pipe endpoints, and accounts for children already started.
-Cleanup does not force-kill or impose a runtime timeout.
+precedence over process verdicts caused by its cleanup. Stages that were not
+started have no invented success or exit status. A detected parent setup
+failure skips still-pending pipeline actions as an optimization, not as a
+promise that no stage or consumer has run. Close remaining parent pipe
+endpoints and account for children already started. Cleanup does not
+force-kill or impose a runtime timeout.
+
+DG clarified this boundary on 2026-12-04: skipping pending actions is not a
+language contract. Generated argument and body evaluation must not delay
+launch of later stages or concurrent consumption merely to preserve that
+optimization. Child setup/exec errors remain distinguishable from ordinary
+process outcomes; already-performed effects are not rolled back.
 
 Setup and cleanup errors are recorded separately from known stage outcomes,
 in encounter order. They cannot overwrite a child's exit or signal; checking
@@ -51,8 +59,17 @@ terminal outcomes for later reader completion. Public calls never replay
 that cache; forked children cannot adopt parent ownership.
 [Journal 059](../journal/059-shared-child-wait-ownership.md) records this
 bounded prerequisite. Generated wait/status latches, stage/function
-suppression, negation, forked C++ stages, and reader/capture ownership remain with the
+suppression, negation and parent-reader emission remain with the
 [process owner](../tasks/cpp-process-reader-emission.md).
+
+Concurrent generated callbacks now use the same completion authority as
+prepared externals. Unmarked external, eligible builtin and void/status
+function pipelines are emitted, including kernel-backed captures at direct
+scalar binding sites. Child-local argument/body evaluation, direct exec,
+inherited descriptor isolation and child-only termination are implemented;
+[journal 060](../journal/060-concurrent-generated-stages.md) records their
+execution and independent controls. Stage redirects, jobs/latches, general
+captures and real buffer transport remain outside this bounded delivery.
 
 ## History
 

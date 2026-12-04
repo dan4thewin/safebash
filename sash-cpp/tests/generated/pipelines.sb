@@ -1,0 +1,39 @@
+str state=parent
+array values=(parent)
+fn produce {
+    state=child
+    echo "$1"
+}
+fn annotate {
+    A[0]=child
+    echo "${A[0]}"
+}
+fn forward_slot {
+    annotate =A
+}
+fn relay {
+    /bin/cat | /bin/cat
+}
+fn first_status {
+    /bin/cat
+    return 3
+}
+fn later_status {
+    /bin/cat
+    return 7
+}
+fn forward_result {
+    return /bin/echo forwarded | /bin/cat
+}
+produce hello | /bin/cat
+forward_slot =values | /bin/cat
+echo "parent:$state:${values[0]}"
+echo nested | relay | /bin/cat
+if /bin/echo data | first_status | later_status {
+    echo wrong
+} else {
+    echo "status=$?"
+}
+if forward_result { echo success }
+write final | /bin/cat
+echo tail

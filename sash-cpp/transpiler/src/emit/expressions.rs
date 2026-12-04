@@ -236,6 +236,19 @@ impl Emitter<'_> {
             StmtKind::Suppressed { statement } => (statement.as_ref(), Use::Discard),
             _ => (statement, usage),
         };
+        if let StmtKind::Pipeline { negated, commands } = &statement.kind {
+            ensure(
+                !negated && matches!(fact.result, CaptureKind::Stdout {}),
+                "unsupported: negated or direct-value pipeline capture",
+            )?;
+            let stages = self.pipeline_stages(commands)?;
+            return self.kernel_capture(
+                expr,
+                body,
+                usage,
+                &format!("sash::try_capture_stages({stages})"),
+            );
+        }
         let StmtKind::Command { args, .. } = &statement.kind else {
             return self.unsupported(expr, "capture producer");
         };
@@ -286,39 +299,54 @@ impl Emitter<'_> {
                     matches!(operation.target, CommandTarget::External {}),
                     "unsupported: buffer-backed or general stdout capture",
                 )?;
-                ensure(
-                    matches!(
-                        self.checked
-                            .acquisitions
-                            .get(&id(body)?)
-                            .map(|a| &a.classification),
-                        Some(AcquisitionKind::Output {
-                            buffer_eligible: false
-                        })
-                    ),
-                    "external capture acquisition disagrees",
-                )?;
                 let words = self.words(args)?;
-                let captured = self.temp(&format!(
-                    "sash::try_capture_pipeline({{{{{}, {words}}}}})",
-                    string(&operation.name)
-                ));
-                self.line(&format!(
-                    "last_status = sash::outcome_status({captured}.pipeline);"
-                ));
-                if usage == Use::Statement {
-                    self.line(&format!("sash::check({captured}.pipeline);"));
-                }
-                ensure(
-                    self.checked.scalar(expr)? == Scalar::String,
-                    "stdout capture is not string typed",
-                )?;
-                Ok((
-                    self.temp(&format!("source_capture(std::move({captured}.output))")),
-                    Scalar::String,
-                ))
+                self.kernel_capture(
+                    expr,
+                    body,
+                    usage,
+                    &format!(
+                        "sash::try_capture_pipeline({{{{{}, {words}}}}})",
+                        string(&operation.name)
+                    ),
+                )
             }
         }
+    }
+
+    fn kernel_capture(
+        &mut self,
+        expr: &Expr,
+        body: &Body,
+        usage: Use,
+        invocation: &str,
+    ) -> Result<(String, Scalar), String> {
+        ensure(
+            matches!(
+                self.checked
+                    .acquisitions
+                    .get(&id(body)?)
+                    .map(|a| &a.classification),
+                Some(AcquisitionKind::Output {
+                    buffer_eligible: false
+                })
+            ),
+            "kernel capture acquisition disagrees",
+        )?;
+        let captured = self.temp(invocation);
+        self.line(&format!(
+            "last_status = sash::outcome_status({captured}.pipeline);"
+        ));
+        if usage == Use::Statement {
+            self.line(&format!("sash::check({captured}.pipeline);"));
+        }
+        ensure(
+            self.checked.scalar(expr)? == Scalar::String,
+            "stdout capture is not string typed",
+        )?;
+        Ok((
+            self.temp(&format!("source_capture(std::move({captured}.output))")),
+            Scalar::String,
+        ))
     }
 
     fn intrinsic(

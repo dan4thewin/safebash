@@ -17,6 +17,27 @@
 #include <unistd.h>
 #include <utility>
 
+namespace sash::detail {
+
+struct StageState {
+    enum class Operation : int {
+        CloseReader,
+        CloseOutputReader,
+        InstallOutput,
+        CloseOutputWriter,
+        InstallInput,
+        CloseInput,
+        CloseInherited,
+        Arguments,
+        Exec
+    };
+
+    Operation operation = Operation::Exec;
+    std::atomic<int> error{0};
+};
+
+} // namespace sash::detail
+
 namespace sash::platform {
 
 [[noreturn]] void cleanup_failed(std::string_view operation, std::error_code error) noexcept {
@@ -222,25 +243,13 @@ std::variant<ProcessExit, ProcessSignal> terminal_outcome(int status) noexcept {
     return ProcessSignal{WTERMSIG(status)};
 }
 
-enum class ChildOperation : int {
-    CloseReader,
-    CloseOutputReader,
-    InstallOutput,
-    CloseOutputWriter,
-    InstallInput,
-    CloseInput,
-    Exec
-};
-
-struct ChildFailure {
-    ChildOperation operation = ChildOperation::Exec;
-    std::atomic<int> error{0};
-};
+using ChildFailure = detail::StageState;
+using ChildOperation = ChildFailure::Operation;
 
 static_assert(std::atomic<int>::is_always_lock_free,
               "child setup reporting must not acquire an inherited lock");
 
-// EOF detects exec; shared storage reports setup errors without a fallible child write.
+// Read after exec confirmation or child completion, without a fallible child write.
 class SharedChildFailure {
   public:
     SharedChildFailure() {
@@ -445,15 +454,54 @@ class RedirectFrame {
     bool active_ = false;
 };
 
-[[nodiscard]] std::optional<SetupError> launch(std::vector<std::string> &command,
-                                               std::optional<Child> &child, Pipe *output = nullptr,
-                                               int input = -1) {
+std::vector<char *> argument_pointers(std::vector<std::string> &command) {
     std::vector<char *> arguments;
     arguments.reserve(command.size() + 1);
     for (auto &word : command) {
         arguments.push_back(word.data());
     }
     arguments.push_back(nullptr);
+    return arguments;
+}
+
+std::optional<SetupError> setup_result(const ChildFailure &failure, const std::string &name) {
+    const int error = failure.error.load(std::memory_order_acquire);
+    if (error == 0) {
+        return std::nullopt;
+    }
+    if (error < 0) {
+        return SetupError(std::make_error_code(std::errc::protocol_error),
+                          "invalid child setup failure");
+    }
+    const std::error_code code(error, std::generic_category());
+    switch (failure.operation) {
+    case ChildOperation::CloseReader:
+        return SetupError(code, "close child exec error reader");
+    case ChildOperation::CloseOutputReader:
+        return SetupError(code, "close child output reader");
+    case ChildOperation::InstallOutput:
+        return SetupError(code, "connect child stdout");
+    case ChildOperation::CloseOutputWriter:
+        return SetupError(code, "close child output writer");
+    case ChildOperation::InstallInput:
+        return SetupError(code, "connect child stdin");
+    case ChildOperation::CloseInput:
+        return SetupError(code, "close child input reader");
+    case ChildOperation::CloseInherited:
+        return SetupError(code, "close inherited private descriptors");
+    case ChildOperation::Arguments:
+        return SetupError(code, "prepare exec arguments for " + name);
+    case ChildOperation::Exec:
+        return SetupError(code, "exec " + name);
+    }
+    return SetupError(std::make_error_code(std::errc::protocol_error),
+                      "unknown child setup operation");
+}
+
+[[nodiscard]] std::optional<SetupError> launch(std::vector<std::string> &command,
+                                               std::optional<Child> &child, Pipe *output = nullptr,
+                                               int input = -1) {
+    auto arguments = argument_pointers(command);
     const auto *executable = command[0].c_str();
     auto *const *argv = arguments.data();
     char *empty_environment[] = {nullptr};
@@ -504,45 +552,128 @@ class RedirectFrame {
     channel.writer.close();
     wait_for_exec(channel.reader.get());
     channel.reader.close();
-    const int error = failure->error.load(std::memory_order_acquire);
-    if (error != 0) {
-        if (error < 0) {
-            throw SetupError(std::make_error_code(std::errc::protocol_error),
-                             "invalid child setup failure");
-        }
-        switch (failure->operation) {
-        case ChildOperation::CloseReader:
-            return SetupError({error, std::generic_category()}, "close child exec error reader");
-        case ChildOperation::CloseOutputReader:
-            return SetupError({error, std::generic_category()}, "close child output reader");
-        case ChildOperation::InstallOutput:
-            return SetupError({error, std::generic_category()}, "connect child stdout");
-        case ChildOperation::CloseOutputWriter:
-            return SetupError({error, std::generic_category()}, "close child output writer");
-        case ChildOperation::InstallInput:
-            return SetupError({error, std::generic_category()}, "connect child stdin");
-        case ChildOperation::CloseInput:
-            return SetupError({error, std::generic_category()}, "close child input reader");
-        case ChildOperation::Exec:
-            return SetupError({error, std::generic_category()}, "exec " + command[0]);
-        }
-        return SetupError(std::make_error_code(std::errc::protocol_error),
-                          "unknown child setup operation");
-    }
-    return std::nullopt;
+    return setup_result(*failure, command[0]);
 }
 
-ProcessResult completed(std::vector<std::string> &command, int status) {
+void launch_stage(const Stage &stage, ChildFailure &failure, std::optional<Child> &child,
+                  Pipe *output, int input) {
+    const auto pid = ::fork();
+    if (pid < 0) {
+        throw ForkError(last_error(), "fork " + stage.name);
+    }
+    if (pid == 0) {
+        if (output != nullptr) {
+            if (const auto error = replace_descriptor(output->writer.get(), 1)) {
+                child_failed(&failure, ChildOperation::InstallOutput, error.value());
+            }
+        }
+        if (input >= 0) {
+            if (const auto error = replace_descriptor(input, 0)) {
+                child_failed(&failure, ChildOperation::InstallInput, error.value());
+            }
+        }
+        if (const auto error = FileDescriptor::close_inherited(ProgramChannels::diagnostic_fd())) {
+            child_failed(&failure, ChildOperation::CloseInherited, error.value());
+        }
+        detail::run_stage(stage, failure);
+    }
+    child.emplace(pid);
+    if (output != nullptr) {
+        output->writer.close();
+    }
+}
+
+ProcessResult completed(std::string name, int status) {
     return std::visit(
-        [&](const auto &outcome) -> ProcessResult { return {std::move(command[0]), outcome}; },
+        [&](const auto &outcome) -> ProcessResult { return {std::move(name), outcome}; },
         terminal_outcome(status));
 }
 
 ProcessResult completed(std::vector<std::string> &command, Child &child) {
-    return completed(command, child.wait());
+    const int status = child.wait();
+    return completed(std::move(command[0]), status);
+}
+
+template <typename Name, typename Launch, typename Finish>
+PipelineResult run_pipeline(std::size_t count, Name &&name, Launch &&start, Finish &&finish,
+                            const std::function<void(int)> &body) {
+    PipelineResult result;
+    result.stages.resize(count);
+    // All parent endpoints must close before any child owner waits.
+    std::vector<std::optional<Child>> children(count);
+    std::vector<Pipe> pipes;
+    const auto pipe_count = count - (body ? 0 : 1);
+    pipes.reserve(pipe_count);
+    const auto failure = [&](std::size_t stage, const SetupError &error) {
+        result.setup_errors.push_back({stage, error});
+    };
+    const auto retain = [&](std::size_t stage, ProcessResult outcome) {
+        if (!result.stages[stage]) {
+            result.stages[stage] = std::move(outcome);
+        }
+    };
+    std::size_t stage = 0;
+    bool ready = false;
+    try {
+        for (; stage < pipe_count; ++stage) {
+            pipes.push_back(create_pipe("create pipeline pipe"));
+        }
+        for (stage = 0; stage < count; ++stage) {
+            const int input = stage > 0 ? pipes[stage - 1].reader.get() : -1;
+            auto *output = stage < pipes.size() ? &pipes[stage] : nullptr;
+            if (const auto error = start(stage, children[stage], output, input)) {
+                retain(stage, {name(stage), *error});
+                throw *error;
+            }
+            if (stage > 0) {
+                pipes[stage - 1].reader.close();
+            }
+        }
+        ready = true;
+    } catch (const SetupError &error) {
+        failure(stage, error);
+    }
+    if (ready && body) {
+        body(pipes.back().reader.get());
+    }
+    const auto close = [&](FileDescriptor &fd, std::size_t index) {
+        try {
+            fd.close();
+        } catch (const SetupError &error) {
+            failure(index, error);
+        }
+    };
+    for (std::size_t i = 0; i < pipes.size(); ++i) {
+        close(pipes[i].reader, i);
+        close(pipes[i].writer, i);
+    }
+    for (std::size_t i = 0; i < children.size(); ++i) {
+        if (children[i]) {
+            std::optional<int> status;
+            try {
+                status = children[i]->wait();
+            } catch (const SetupError &error) {
+                failure(i, error);
+                if (children[i]->pending()) {
+                    status = children[i]->finish();
+                } else {
+                    retain(i, {name(i), error});
+                }
+            }
+            if (const auto error = finish(i)) {
+                failure(i, *error);
+                retain(i, {name(i), *error});
+            } else if (status) {
+                retain(i, completed(name(i), *status));
+            }
+        }
+    }
+    return result;
 }
 
 } // namespace
+
+std::int64_t process_id() noexcept { return ::getpid(); }
 
 WaitResult wait_child(std::optional<std::int64_t> selector) noexcept {
     const auto selected = selector.value_or(-1);
@@ -617,69 +748,50 @@ ProcessResult read_from(std::vector<std::string> &command, const std::function<v
 
 PipelineResult read_pipeline(std::vector<std::vector<std::string>> &commands,
                              const std::function<void(int)> &body) {
-    PipelineResult result;
-    result.stages.resize(commands.size());
-    // All parent endpoints must close before any child owner waits.
-    std::vector<std::optional<Child>> children(commands.size());
-    std::vector<Pipe> pipes;
-    pipes.reserve(commands.size());
-    const auto failure = [&](std::size_t stage, const SetupError &error) {
-        result.setup_errors.push_back({stage, error});
-    };
-    const auto retain = [&](std::size_t stage, ProcessResult outcome) {
-        if (!result.stages[stage]) {
-            result.stages[stage] = std::move(outcome);
+    return run_pipeline(
+        commands.size(), [&](std::size_t i) -> const std::string & { return commands[i][0]; },
+        [&](std::size_t i, std::optional<Child> &child, Pipe *output, int input) {
+            return launch(commands[i], child, output, input);
+        },
+        [](std::size_t) -> std::optional<SetupError> { return std::nullopt; }, body);
+}
+
+PipelineResult run_stages(const std::vector<Stage> &stages, const std::function<void(int)> &body) {
+    if (stages.empty()) {
+        throw SetupError(std::make_error_code(std::errc::invalid_argument),
+                         "pipeline requires at least one stage");
+    }
+    for (const auto &stage : stages) {
+        if (!stage.body) {
+            throw SetupError(std::make_error_code(std::errc::invalid_argument),
+                             "pipeline stage requires a body");
         }
-    };
-    std::size_t stage = 0;
-    bool ready = false;
+    }
+    std::vector<std::optional<SharedChildFailure>> failures(stages.size());
+    return run_pipeline(
+        stages.size(), [&](std::size_t i) -> const std::string & { return stages[i].name; },
+        [&](std::size_t i, std::optional<Child> &child, Pipe *output,
+            int input) -> std::optional<SetupError> {
+            failures[i].emplace();
+            launch_stage(stages[i], *failures[i]->get(), child, output, input);
+            return std::nullopt;
+        },
+        [&](std::size_t i) { return setup_result(*failures[i]->get(), stages[i].name); }, body);
+}
+
+[[noreturn]] void exec_stage(detail::StageState &state, std::string_view executable,
+                             const std::vector<std::string> &arguments) {
+    std::vector<std::string> command;
     try {
-        for (; stage < commands.size(); ++stage) {
-            pipes.push_back(create_pipe("create pipeline pipe"));
-        }
-        for (stage = 0; stage < commands.size(); ++stage) {
-            const int input = stage > 0 ? pipes[stage - 1].reader.get() : -1;
-            if (const auto error = launch(commands[stage], children[stage], &pipes[stage], input)) {
-                retain(stage, {commands[stage][0], *error});
-                throw *error;
-            }
-            if (stage > 0) {
-                pipes[stage - 1].reader.close();
-            }
-        }
-        ready = true;
+        command = detail::command_words(executable, arguments);
     } catch (const SetupError &error) {
-        failure(stage, error);
+        child_failed(&state, ChildOperation::Arguments, error.code().value());
     }
-    if (ready) {
-        body(pipes.back().reader.get());
-    }
-    const auto close = [&](FileDescriptor &fd, std::size_t index) {
-        try {
-            fd.close();
-        } catch (const SetupError &error) {
-            failure(index, error);
-        }
-    };
-    for (std::size_t i = 0; i < pipes.size(); ++i) {
-        close(pipes[i].reader, i);
-        close(pipes[i].writer, i);
-    }
-    for (std::size_t i = 0; i < children.size(); ++i) {
-        if (children[i]) {
-            try {
-                retain(i, completed(commands[i], *children[i]));
-            } catch (const SetupError &error) {
-                failure(i, error);
-                if (children[i]->pending()) {
-                    retain(i, completed(commands[i], children[i]->finish()));
-                } else {
-                    retain(i, {commands[i][0], error});
-                }
-            }
-        }
-    }
-    return result;
+    auto pointers = argument_pointers(command);
+    char *empty[] = {nullptr};
+    auto *const *environment = os::environment();
+    ::execve(command[0].c_str(), pointers.data(), environment != nullptr ? environment : empty);
+    child_failed(&state, ChildOperation::Exec, errno);
 }
 
 std::size_t read_some(int fd, char *buffer, std::size_t capacity, std::string_view operation) {
@@ -718,6 +830,20 @@ bool FileDescriptor::owns(int fd) noexcept {
         }
     }
     return false;
+}
+
+std::error_code FileDescriptor::close_inherited(int preserved) noexcept {
+    std::error_code first;
+    for (auto *entry = head_; entry != nullptr; entry = entry->next_) {
+        if (entry->fd_ == preserved) {
+            continue;
+        }
+        const int fd = std::exchange(entry->fd_, -1);
+        if (fd >= 0 && ::close(fd) < 0 && !first) {
+            first = last_error();
+        }
+    }
+    return first;
 }
 
 void FileDescriptor::close() {

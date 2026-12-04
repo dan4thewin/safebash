@@ -264,6 +264,9 @@ owners and identities.
 | `checked_defaults` | Node rows of exact checked integer default values |
 | `for_bindings` | Node rows of the actual checked binder type |
 
+Temporary predicate-scope binders can lack a row in `types.bindings`.
+Their lexical identity remains present; the missing row is not a default type.
+
 A collection type is `{kind: "array" or "map", element: "int" or "string"}`.
 Assignment interpretation is either `scalar {target: scalar_type?,
 integer_literal: i64?}` or `collection {target: collection_type?,
@@ -409,6 +412,9 @@ Capture transport is `buffer` or `memfd`; a direct value-pipeline capture uses
 `pipe`. A capture-source record is `{source: source_link?, origin: origin_id?}`.
 Pipeline capture is `none`, `reader {site}`, or
 `value {transport: "pipe", target, source}`, each with `kind`.
+Reader `fd` observations use a nonnegative OS descriptor or the negative
+native handle `-1 - site`, where `site` is a u32 reader-site identity.
+That handle is not an OS descriptor or a portable reader allocation.
 Redirect close is `restore`, `keep_on_success` or `keep_and_bind_on_success`.
 Map-from-array mode is `0` (fallback key), `1` (abort) or `2` (discard);
 its trust flag remains independent.

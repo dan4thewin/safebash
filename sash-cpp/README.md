@@ -2,7 +2,8 @@
 
 An independent C++17 runtime and source-shaped sash transpiler.
 The [Rust JSON consumer](transpiler/README.md) implements a bounded,
-signal-free first slice from real compiler output. Its capability manifest,
+signal-free first slice with regex and bounded generated pipelines from real
+compiler output. Its capability manifest,
 build route and generated corpus are separate from the broader runtime API
 documented here. The following examples are hand-written:
 [greetings.cpp](examples/greetings.cpp) corresponds to
@@ -182,7 +183,7 @@ mk -p 1 CXX=clang++ BUILD=build/apple-asan \
 ./build/apple/capture_report
 ```
 
-Both hosts run the same 74 fixture groups and fifteen expected C++ reports,
+Both hosts run the same 80 fixture groups and fifteen expected C++ reports,
 including large binary output, nested captures/readers, closed standard
 descriptors, partial setup, child/fd cleanup, typed exit, main-only EXIT/ERR,
 and signal delivery during foreground work and capture. Collection fixtures
@@ -215,6 +216,9 @@ handlers, checked EXIT failures, one-shot arithmetic/heap dispatch, actual
 completed globals, interrupted captures, and protected signal windows.
 They also pin allocation-free startup ERR with surviving source reservations,
 a second invoker restoration, and no parent handlers in raw fork children.
+Generated-stage fixtures pin concurrent launch/consumption, direct-exec PID
+identity, separate setup errors, nested binary captures, public-reap retention,
+early close and inherited-reader refusal.
 The Darwin build has been
 exercised on Apple Silicon; this is not a claim of testing every Mac SDK
 or architecture. Tests need GNU `timeout`, which is not a stock macOS tool.
@@ -373,7 +377,7 @@ calls cannot resume it. It unwinds to the lifecycle boundary, which reports
 the errno/context diagnostic and enters ERR with status 1. A fork fault
 during ERR terminates directly without re-entry.
 
-Launch uses single-threaded fork/exec with prebuilt argument storage:
+Prepared external launch uses single-threaded fork/exec with prebuilt argument storage:
 no PATH lookup, shell parsing, or ENOEXEC shell fallback. The child does
 not allocate or unwind parent objects. Private capture and completion
 descriptors are close-on-exec and avoid standard and declared source
@@ -387,6 +391,35 @@ argument evaluation keep their own checks, including under conditions
 (DG's 2026-10-29/30 native DD#55 ruling). No inherited unchecked mode is
 needed for this. Per-stage result suppression, background launch, and
 replacing `exec` are not implemented yet.
+
+### Generated stages
+
+`Stage` holds a diagnostic name and a callback returning a full integer
+status. `try_run_stages` launches the callbacks concurrently; `try_read_stages`
+gives the parent an explicit `LineReader &`; `try_capture_stages` drains
+counted output and returns it separately from pipeline outcomes.
+
+Each child installs pipeline stdin/stdout before evaluating source arguments
+or its body. Unlike prepared externals, generated callbacks may allocate and
+perform nested runtime operations. `StageContext::exec` prepares its arguments
+in that child and replaces it directly, preserving the PID. The parent does
+not wait for exec confirmation before launching later stages or consuming:
+the source computation may depend on that concurrency.
+
+Inherited private descriptors are both closed and invalidated in their copied
+owners before callback entry; the saved invoker diagnostic channel survives.
+Readers reject use from another process. Return, exit, fail and exceptions
+terminate at the child-only lifecycle boundary, never inherited EXIT/ERR or
+parent-frame unwinding. Parent cleanup closes pipes before waiting and retains
+typed setup errors, every stage outcome and first-in-source-order failure.
+No child killing or runtime timeout is added.
+
+The consumer currently emits unmarked external, echo/write/no-op and
+void/status function stages, plus their kernel-backed captures at direct
+scalar binding sites. Stage marks, stage redirects, parent-reader emission,
+jobs/latches and general/buffer-backed captures remain explicit capability
+refusals. [Journal 060](../notes-exp/journal/060-concurrent-generated-stages.md)
+records this bounded delivery; library APIs do not imply source support.
 
 ### Temporary redirections and invoker channels
 
@@ -443,8 +476,9 @@ after valid source metadata is installed attempts ERR with those
 reservations still active, even if invoker snapshot construction failed.
 The output helpers use raw writes; buffered stdio/iostream flushing
 remains the caller's responsibility at descriptor boundaries.
-Persistent `exec` redirects, channel rebinding, and IR consumption remain
-separate work. [DD#14](../notes-exp/decisions/DD14-temporary-redirections.md)
+Persistent `exec` redirects and channel rebinding remain separate work.
+The consumer emits the admitted temporary forms described in its capability
+manifest. [DD#14](../notes-exp/decisions/DD14-temporary-redirections.md)
 records this contract.
 
 ### Collections and owned arguments
