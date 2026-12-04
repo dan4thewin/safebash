@@ -47,11 +47,11 @@ same artifacts remain serialized.
 | [JSON producer](emit-ir-json-for-c-transpiler.md) | Exhaustive readable schema, one prepared artifact, documented consumer contract | Source structure/facts |
 | [Bounded runtime alignment](cpp-current-main-runtime-alignment.md) | Current terminal routing and collection/value contracts needed by the slice | Baseline |
 | [First generated slice](cpp-first-generated-slice.md) | Independent Rust reader/emitter and real executable acceptance | JSON producer + bounded runtime alignment |
-| [Regex target alignment](cpp-regex-target-alignment.md) | Target-consistent admission/proofs/results and computed-template translation | First slice |
+| [Regex target alignment](cpp-regex-target-alignment.md) | Selected-engine literal syntax, shared frontend proof, results and evaluated-template translation | First slice |
 | [Process/reader generation](cpp-process-reader-emission.md) | Remaining process runtime support and source-shaped emission | First slice |
 | [Signal-plan bridge](ir-signal-plan-export.md) | Shared compiler plan mapped onto generated execution edges | Process/reader generation |
 | [Checkpoint regression](ir-signal-checkpoint-emission.md) | Presence and actual protected-placement proof | Signal-plan bridge |
-| [Remaining runtime](cpp-transpiler-runtime-before-ir.md) | Other value/OS helpers and complete library ownership gates | Bounded alignment + process/reader + regex owners |
+| [Remaining runtime](cpp-transpiler-runtime-before-ir.md) | Common glob/rglob selector, other value/OS helpers and complete library ownership gates | Bounded alignment + process/reader + regex owners |
 | [Language completion](cpp-language-completion.md) | Remaining emitter families, ERR attempts, complete admitted-surface accounting | Runtime + regex + checkpoint owners |
 
 The two immediately actionable implementation tracks after baseline
@@ -72,8 +72,8 @@ No new hand-written pair advances the generated-slice completion gate.
 | Collection publication | Accumulating ordinary fillers, fresh immutable scratch, unchanged target on failed batch, ordinary replacement, map identity | Runtime alignment; regex/process for their producers |
 | Iteration/cells | Sorted entry snapshots for map keys, runtime-key unset, ordinary-word keys, checked scalar/cell types | Runtime alignment, source facts |
 | Values | Lookup text/presence versus eager default values; present-empty; counted bytes and current cstring escapes | Source facts, language completion |
-| New operation families | DD137 slice; glob/rglob; mkdtemp directory argument; cpath?/redirect proofs | Runtime and language completion; regex for rglob |
-| Artifact seam | JSON version 6; optional EXIT/ERR, exact numbers/strings, source FD set, shared SSA admission and explicit validation/target provenance | JSON producer |
+| New operation families | DD137 slice; common glob/rglob selector; mkdtemp directory argument; cpath?/redirect proofs | Runtime and language completion; regex primitives reused by selectors |
+| Artifact seam | JSON version 7; optional EXIT/ERR, exact numbers/strings, source FD set and shared SSA admission; no regex certificate/check-history protocol | JSON producer |
 | Signals | Whole-program relevance and every explicit/backend-emitted poll, including protected return/reader edges | Signal-plan bridge, checkpoint regression |
 
 The completed baseline owner expanded this table into the tracked
@@ -97,9 +97,10 @@ real bugs that must be resolved rather than copied.
 C++ work uses its existing compiler/sanitizer/fault fixtures plus generated
 source acceptance. Record producer commit, schema/profile, consumer/runtime
 commits, compiler/stdlib, and exact fixture inputs for each result. A Linux
-GCC/Clang result does not imply Apple libc++ or AArch64 execution. Carry the
-same generated corpus to the real Mac promptly after the first Linux slice;
-retain existing Darwin and sanitizer task limits.
+GCC/Clang result does not imply Apple libc++ or AArch64 execution. Carry
+generated programs to the real Mac promptly. For regex, first admit literals
+with that target's actual helper and freeze its distinct corpus; replay alone
+cannot establish target syntax admission. Retain Darwin and sanitizer limits.
 
 Each milestone updates its owner, experiment journal, and current status.
 Keep historical hand-written runtime results under their original baselines.
@@ -109,11 +110,14 @@ appropriate acceptance gate red.
 
 The planning commit did not implement the roadmap. DG subsequently approved
 the linked-worktree integration and directed "start work on the plan".
-Baseline preparation, shared facts, the gated JSON 6 producer, bounded runtime
-alignment and the independent first generated slice are complete. The same
+Baseline preparation, shared facts, the JSON producer, bounded runtime
+alignment and the independent first generated slice are complete. Its
 frozen C++ corpus executes on Linux GCC/Clang and real Apple Clang/libc++;
 [journal 055](../journal/055-first-generated-cpp-slice.md) and the
 [capability manifest](../../sash-cpp/transpiler/README.md) record its exact
-bounds. Regex target alignment and process/reader generation are the next
-owners; later families remain open. This coordinator is not complete, and
-adoption onto main remains separate.
+bounds. [Journal 057](../journal/057-target-regex-alignment.md) delivers JSON7
+and regex with frontend-owned flow checks and actual selected-engine literal
+admission, including Apple. Process/reader generation is next in dependency
+order. `glob`/`rglob` stay with the remaining runtime's common-selector work;
+signals, ERR attempts and remaining emitter families are still open.
+This coordinator is not complete; adoption onto main remains separate.

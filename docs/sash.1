@@ -109,6 +109,20 @@ IR plus linked lexical, type, function and operation facts.
 This is not executable SSA. It reaches the shared SSA taint backstop and
 records any requested taint bypass.
 .TP
+.B \-\-skip-regex-validation
+Defer literal regex syntax validation to the IR consumer's selected engine.
+Requires
+.B \-\-emit-ir
+without
+.B \-\-emit-c
+or
+.BR \-\-manifest .
+Language, immutable-pattern proof and taint checks remain.
+This export route requires actual successful
+.B r?
+proof for parameter patterns; literal caller arguments alone do not certify
+them. Ordinary native/C compilation and default IR export remain unchanged.
+.TP
 .B \-\-manifest
 Write resolved external-command dependencies to standard output,
 one absolute path per line.

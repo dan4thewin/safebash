@@ -145,7 +145,21 @@ namespace {
 using RegexMatches = std::match_results<const char *>;
 
 [[noreturn]] void regex_failure(const std::regex_error &error) {
-    throw CommandError(2, std::string("regex: ") + error.what());
+    switch (error.code()) {
+    case std::regex_constants::error_collate:
+    case std::regex_constants::error_ctype:
+    case std::regex_constants::error_escape:
+    case std::regex_constants::error_backref:
+    case std::regex_constants::error_brack:
+    case std::regex_constants::error_paren:
+    case std::regex_constants::error_brace:
+    case std::regex_constants::error_badbrace:
+    case std::regex_constants::error_range:
+    case std::regex_constants::error_badrepeat:
+        throw CommandError(2, std::string("regex: ") + error.what());
+    default:
+        throw;
+    }
 }
 
 const char *regex_begin(std::string_view subject) noexcept {
@@ -169,26 +183,27 @@ void append_captures(Array<std::string> &target, const RegexMatches &matches, st
     }
 }
 
-std::string replace_regex(std::string_view subject, const std::regex &pattern,
-                          std::string_view replacement, bool first_only) {
+RegexText replace_regex(std::string_view subject, const std::regex &pattern,
+                        std::string_view replacement, bool first_only) {
     const auto *begin = regex_begin(subject);
     const auto *last = begin + subject.size();
     const auto *format = regex_begin(replacement);
     const auto *unmatched = begin;
-    std::string result;
+    RegexText result{{}, false};
     try {
         const std::regex_iterator<const char *> end;
         for (std::regex_iterator<const char *> it(begin, last, pattern); it != end; ++it) {
             const auto &matches = *it;
-            result.append(unmatched, matches[0].first);
+            result.matched = true;
+            result.text.append(unmatched, matches[0].first);
             // regex_replace's string-format overload can truncate embedded NULs.
-            matches.format(std::back_inserter(result), format, format + replacement.size());
+            matches.format(std::back_inserter(result.text), format, format + replacement.size());
             unmatched = matches[0].second;
             if (first_only) {
                 break;
             }
         }
-        result.append(unmatched, last);
+        result.text.append(unmatched, last);
     } catch (const std::regex_error &error) {
         regex_failure(error);
     }
@@ -341,13 +356,26 @@ std::regex compile_regex(std::string_view pattern) {
     }
 }
 
+bool is_regex(std::string_view pattern) {
+    try {
+        static_cast<void>(compile_regex(pattern));
+        return true;
+    } catch (const CommandError &) {
+        return false;
+    }
+}
+
 bool match(std::string_view subject, const std::regex &pattern) {
     return !search_regex(subject, pattern).empty();
 }
 
 std::string match_text(std::string_view subject, const std::regex &pattern) {
+    return match_result(subject, pattern).text;
+}
+
+RegexText match_result(std::string_view subject, const std::regex &pattern) {
     const auto matches = search_regex(subject, pattern);
-    return matches.empty() ? std::string{} : matches[0].str();
+    return {matches.empty() ? std::string{} : matches[0].str(), !matches.empty()};
 }
 
 bool match(std::string_view subject, const std::regex &pattern, Array<std::string> &target) {
@@ -377,11 +405,21 @@ bool matchall(std::string_view subject, const std::regex &pattern, Array<std::st
 }
 
 std::string sub(std::string_view subject, const std::regex &pattern, std::string_view replacement) {
-    return replace_regex(subject, pattern, replacement, true);
+    return sub_result(subject, pattern, replacement).text;
 }
 
 std::string gsub(std::string_view subject, const std::regex &pattern,
                  std::string_view replacement) {
+    return gsub_result(subject, pattern, replacement).text;
+}
+
+RegexText sub_result(std::string_view subject, const std::regex &pattern,
+                     std::string_view replacement) {
+    return replace_regex(subject, pattern, replacement, true);
+}
+
+RegexText gsub_result(std::string_view subject, const std::regex &pattern,
+                      std::string_view replacement) {
     return replace_regex(subject, pattern, replacement, false);
 }
 

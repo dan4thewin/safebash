@@ -1,5 +1,5 @@
 title: C++ transpiler status
-modified: 2026-12-03
+modified: 2026-12-04
 
 # Current status
 
@@ -12,15 +12,20 @@ The protected native main (`85299be9`), original experiment checkout
 indexes, locks, databases and build products stay independent. Main adoption
 and removal of the old checkout are not part of this authorization.
 
-**The first real source-to-JSON-to-C++ slice is delivered.** The independent
-Rust CLI emits readable C++17 functions and structured control from checked
-JSON 6, using retained identities/types/signatures rather than compiler
-internals or private inference. Sixteen source fixtures have nineteen
-executions on Linux GCC/Clang, GNU ASan and real arm64 Apple Clang/libc++,
-all from the same frozen generated corpus. Seventy-two boundary-control
-groups and eleven compiled semantic reversions pin refusals and behavior.
+**The generated slice now includes regex.** The independent Rust CLI emits
+readable C++17 from checked JSON7, using retained identities/types/signatures.
+`--emit-ir --skip-regex-validation` delegates literal syntax to the selected
+C++ engine; shared frontend language, immutable-value `r?` proof and taint
+checks remain. No regex certificates or consumer flow checker are added.
+Nineteen sources have 22 generated executions and 21 native common-contract
+comparisons. GCC, Clang and actual arm64 Apple Clang/libc++ each use their
+own helper for literal admission; GNU ASan replays the GCC corpus.
+The extension passes 93 boundary groups, four helper I/O cases, ten private
+C++ controls and two frontend reversions.
 See the [capability manifest and build route](../sash-cpp/transpiler/README.md)
-and [journal 055](journal/055-first-generated-cpp-slice.md).
+and [journal 057](journal/057-target-regex-alignment.md).
+[Journal 055](journal/055-first-generated-cpp-slice.md) retains the original
+first-slice evidence.
 
 The [JSON producer](tasks/emit-ir-json-for-c-transpiler.md) replaces Janet
 and uses the shared SSA taint backstop before export. Existing bypasses are
@@ -46,17 +51,22 @@ and the [first-slice owner](tasks/cpp-first-generated-slice.md) are complete:
 typed references/forwarding, fresh locals, counted values and checked i64,
 sorted entry snapshots with live cell reads, separate capture bytes/status,
 publication, cause-based handlers and source-FD driver ownership are exercised
-by generated programs. Existing append/scratch runtime primitives do not
-imply that those source filler forms are admitted by the consumer.
+by generated programs. Regex values, dispatch, ordinary append fills and
+retained scratch construction now have their own generated acceptance.
 
-Regex, pipelines/jobs/public wait, signals and ERR call attempts retain their
-later roadmap owners. [Regex alignment](tasks/cpp-regex-target-alignment.md)
-and [process/reader generation](tasks/cpp-process-reader-emission.md) follow
-this milestone. Signal planning and target-regex proofs remain explicitly
-unavailable in JSON 6; the consumer refuses those features, along with general
-or buffer-backed captures and the other documented unsupported subforms.
+[Regex alignment](tasks/cpp-regex-target-alignment.md) is complete.
+[Process/reader generation](tasks/cpp-process-reader-emission.md) is next in
+dependency order. `glob` and `rglob` remain refused together under the
+[remaining runtime's common-selector owner](tasks/cpp-transpiler-runtime-before-ir.md#remaining-directory-selectors).
+Signal planning remains explicitly unavailable; JSON7 removes the old regex
+proof placeholder. Signals, ERR attempts, general/buffer-backed captures
+and other documented unsupported subforms retain their owners.
 The source-operation/fact/owner [inventory](tasks/cpp-current-main-inventory.json)
 now records the bounded implementation, not whole-family support.
+
+DG's [ordinary-native argument-certification change](../notes/tasks/regex-literal-argument-validation.md)
+remains backlogged. The C++ export route already applies the intended stricter
+parameter rule without changing ordinary native/C admission.
 
 ## Backlogged experiments
 

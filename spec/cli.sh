@@ -11,7 +11,7 @@ set -eu
 ir_check=$PWD/ir-json.py
 setup cli
 set +e
-plan=113
+plan=123
 echo "1..$plan" >&3
 
 SASH=$(command -v "${SASH:-sash}")
@@ -1036,5 +1036,108 @@ mkdir missing-entry
 [[ $rc = 1 && ! -s native.out \
    && $(<native.err) == *'linker output missing-entry/program has no entry point'* \
    && -z $(find missing-entry -mindepth 1 -maxdepth 1) ]]; chk cli.81
+# Deferring syntax is an IR-only route, never a native/C admission bypass.
+ok=1
+for mode in native c manifest; do
+    flags=()
+    case $mode in
+        c) flags=(--emit-ir --emit-c) ;;
+        manifest) flags=(--emit-ir --manifest) ;;
+    esac
+    "$SASH" --skip-regex-validation "${flags[@]}" -c 'echo unused' \
+        >regex-ir.out 2>regex-ir.err; rc=$?
+    [[ $rc = 1 && ! -s regex-ir.out &&
+       $(<regex-ir.err) == *'--skip-regex-validation requires --emit-ir'* ]] || ok=0
+done
+[[ $ok = 1 ]]; chk irregex.1
+
+# Every direct static-pattern position defers syntax, not the surrounding checks.
+ok=1
+for source in \
+    'str x=x; if [[ $x =~ "[" ]] { echo yes }' \
+    'if match x "[" { echo yes }' \
+    'if matchall x "[" _hits { echo "$(len _hits)" }' \
+    'if text=$(sub x "[" y) { echo "$text" }' \
+    'if text=$(gsub x "[" y) { echo "$text" }' \
+    'str x=x; x =~ s/[/y/; echo "$x"' \
+    'str x=x; [[ $x =~ "[" { echo yes } ]]' \
+    'rglob _paths . "["; echo "$(len _paths)"'
+do
+    "$SASH" --emit-ir -c "$source" >regex-ir.out 2>regex-ir.err; rc=$?
+    [[ $rc = 1 && ! -s regex-ir.out && $(<regex-ir.err) == *SB5023* ]] || ok=0
+    "$SASH" --emit-ir --skip-regex-validation -c "$source" \
+        >regex-ir.out 2>regex-ir.err; rc=$?
+    [[ $rc = 0 && ! -s regex-ir.err ]] &&
+        python3 "$ir_check" envelope regex-ir.out || ok=0
+done
+[[ $ok = 1 ]]; chk irregex.2
+
+# Literal argument bytes are not a regex certificate, even with taint bypassed.
+ok=1
+for source in \
+    'fn f { if [[ abc =~ $1 ]] { echo yes } }; f "^a"' \
+    'fn f { if [[ abc =~ $1 ]] { echo yes } }; f "["'
+do
+    for mode in checked --no-taint --no-taint-cst; do
+        flags=()
+        [[ $mode = checked ]] || flags=("$mode")
+        "$SASH" --emit-ir --skip-regex-validation "${flags[@]}" -c "$source" \
+            >regex-ir.out 2>regex-ir.err; rc=$?
+        [[ $rc = 1 && ! -s regex-ir.out && $(<regex-ir.err) == *SB5106* ]] || ok=0
+    done
+done
+[[ $ok = 1 ]]; chk irregex.3
+
+"$SASH" --emit-ir --skip-regex-validation -c '
+fn f {
+    if [[ r? $1 ]] { if [[ abc =~ $1 ]] { echo yes } }
+    else { echo invalid }
+}
+f "^a"; f "["
+' >regex-ir.out 2>regex-ir.err; rc=$?
+[[ $rc = 0 && ! -s regex-ir.err ]] &&
+    python3 "$ir_check" envelope regex-ir.out; chk irregex.4
+
+"$SASH" --emit-ir --skip-regex-validation -c 'fn print { echo "$1" }; print "["' \
+    >regex-ir.out 2>regex-ir.err; rc=$?
+[[ $rc = 0 && ! -s regex-ir.err ]] &&
+    python3 "$ir_check" envelope regex-ir.out; chk irregex.5
+
+# Real proof survives unchanged aliases and argument forwarding.
+"$SASH" --emit-ir --skip-regex-validation -c '
+fn f { if [[ abc =~ $1 ]] { echo yes } }
+fn relay { f "$1" }
+const pattern="^a"
+if [[ r? $pattern ]] { const alias=$pattern; relay "$alias" }
+' >regex-ir.out 2>regex-ir.err; rc=$?
+[[ $rc = 0 && ! -s regex-ir.err ]] &&
+    python3 "$ir_check" envelope regex-ir.out; chk irregex.6
+
+ok=1
+for source in \
+    'const p="^a"; if [[ r? $p ]] { if [[ abc =~ "x$p" ]] { echo yes } }' \
+    'const p="^a"; if [[ r? $p ]] { echo yes } else { if [[ abc =~ $p ]] { echo no } }' \
+    'str p="^a"; if [[ r? $p ]] { if [[ abc =~ $p ]] { echo yes } }'
+do
+    "$SASH" --emit-ir --skip-regex-validation -c "$source" \
+        >regex-ir.out 2>regex-ir.err; rc=$?
+    [[ $rc = 1 && ! -s regex-ir.out && $(<regex-ir.err) == *SB5106* ]] || ok=0
+done
+[[ $ok = 1 ]]; chk irregex.7
+
+"$SASH" --emit-ir --skip-regex-validation --no-taint -c \
+    'const p="^a"; if [[ abc =~ ${p:!} ]] { echo yes }' \
+    >regex-ir.out 2>regex-ir.err; rc=$?
+[[ $rc = 1 && ! -s regex-ir.out && $(<regex-ir.err) == *SB5105* ]]; chk irregex.8
+
+"$SASH" --emit-ir --skip-regex-validation -c \
+    'const p=$(- getenv PATTERN); if [[ r? $p ]] { if [[ abc =~ $p ]] { echo yes } }' \
+    >regex-ir.out 2>regex-ir.err; rc=$?
+[[ $rc = 1 && ! -s regex-ir.out && $(<regex-ir.err) == *SB5020* ]]; chk irregex.9
+
+"$SASH" --emit-ir --skip-regex-validation -c \
+    'if text=$(sub x x "\q") { echo "$text" }' \
+    >regex-ir.out 2>regex-ir.err; rc=$?
+[[ $rc = 1 && ! -s regex-ir.out && $(<regex-ir.err) == *SB4033* ]]; chk irregex.10
 set -e
 tally

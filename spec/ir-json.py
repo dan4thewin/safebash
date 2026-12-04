@@ -23,15 +23,13 @@ def load(path):
     raw = pathlib.Path(path).read_bytes()
     assert raw.endswith(b"\n")
     data = json.loads(raw)
-    assert data["ir_version"] == 6
+    assert data["ir_version"] == 7
     assert data["producer"]["name"] == "sash"
     assert data["capabilities"] == {
         "signal_plan": {"status": "unavailable"},
-        "target_regex_proofs": {"status": "unavailable"},
     }
     assert data["qualifications"] == {
         "command_resolution": "producer_filesystem",
-        "regex_dialect": "plan9",
         "lowering_observations": "native_linux",
     }
     tree = [node for node in objects(data["program"]) if "id" in node]

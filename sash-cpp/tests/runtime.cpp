@@ -383,6 +383,39 @@ void ecmascript_regex() {
         failed = error.status() == 2;
     }
     require(failed, "invalid regex must not become a non-match");
+    require(sash::is_regex("") && sash::is_regex(R"(^([a-z]+)-\1$)") && !sash::is_regex("[") &&
+                !sash::is_regex(std::string_view("a\0b", 3)) && sash::is_regex(R"(a\x00b)"),
+            "r? distinguishes malformed/NUL candidates from valid actual-engine patterns");
+
+    bool allocation_failed = false;
+    const auto before = rejected_allocations;
+    try {
+        AllocationFailure failure(1);
+        (void)sash::is_regex("abc");
+    } catch (const std::bad_alloc &) {
+        allocation_failed = true;
+    }
+    require(allocation_failed && rejected_allocations > before,
+            "r? must propagate allocation failure rather than answer false");
+
+#ifdef _GLIBCXX_REGEX_STATE_LIMIT
+    bool resource_failed = false;
+    try {
+        (void)sash::is_regex("a{" + std::to_string(_GLIBCXX_REGEX_STATE_LIMIT) + "}");
+    } catch (const std::regex_error &error) {
+        resource_failed = error.code() == std::regex_constants::error_space;
+    }
+    require(resource_failed, "r? must propagate the engine's resource-limit failure");
+#endif
+
+    const auto removed = sash::sub_result("a", sash::compile_regex("a"), "");
+    const auto missed = sash::gsub_result("abc", sash::compile_regex("z"), "");
+    const auto empty_match = sash::match_result("", empty);
+    const auto no_match = sash::match_result("a", sash::compile_regex("z"));
+    require(removed.matched && removed.text.empty() && !missed.matched && missed.text == "abc" &&
+                empty_match.matched && empty_match.text.empty() && !no_match.matched &&
+                no_match.text.empty(),
+            "regex text and verdict are independent, including empty success and unchanged miss");
 }
 
 void process_outcomes(const std::string &helper) {
@@ -4796,6 +4829,7 @@ int main(int argc, char **argv) {
         if (mode == "--regex") {
             return run_test(argv[1],
                             [] {
+                                ecmascript_regex();
                                 regex_values();
                                 regex_captures();
                                 regex_repeated();

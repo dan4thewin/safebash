@@ -5,7 +5,7 @@ supersedes: DD15
 
 1. `--emit-ir` emits inert, versioned JSON; an independent consumer reads
    that capture as a separate program without importing compiler internals.
-   The integration format is version 6; Janet versions 1-5 are historical.
+   The integration format is version 7; Janet versions 1-5 are historical.
 2. Emit every source-shaped IR node exhaustively, without wildcard fallbacks.
    Tags name structural nodes. A separate linked fact layer retains actual
    compiler answers, not exporter-private inference or executable SSA.
@@ -18,9 +18,12 @@ supersedes: DD15
 5. IR export reaches the shared SSA taint backstop. Existing taint bypasses
    retain their scopes and are recorded as bypasses, not successful checks.
    `--manifest` retains its earlier admission boundary.
-6. Producer-filesystem resolution and native Linux/Plan 9 observations are
-   qualified. Unavailable signal plans and target regex proofs are explicit.
-   Provenance is not authentication of externally edited JSON.
+6. Producer-filesystem resolution and native Linux lowering observations are
+   qualified; unavailable signal planning is explicit. Regex syntax may be
+   deferred through the IR-only `--skip-regex-validation` route, with actual
+   literal validation in the consumer's selected engine and shared `r?`
+   proof remaining in the frontend. No regex certificate or check-history
+   protocol is required. Existing provenance does not authenticate edited JSON.
 7. Standalone and embedded IR use one driver-prepared artifact; extraction
    reads its original bytes rather than translating or regenerating it (DD109).
 
@@ -160,7 +163,7 @@ Schema 5 retained the compound-update, handler and attempt fields in both
 standalone and embedded artifacts. That interim structural milestone did not
 deliver the JSON producer.
 
-## JSON schema 6
+## JSON schema 7
 
 [Experiment DD16](../../notes-exp/decisions/DD16-current-main-and-structured-json-ir.md)
 selects one readable JSON format in place of Janet. The
@@ -182,8 +185,12 @@ with truthful provenance. Native/C admission is otherwise unchanged;
 manifest remains on its earlier path. The driver prepares artifact text
 once for stdout or native embedding. Extraction remains a verbatim read.
 
-The supplemental lowering facts are not a complete CFG, portable signal plan,
-or target regex proof. Consumers must refuse missing required capabilities
+The supplemental lowering facts are not a complete CFG or portable signal
+plan. JSON7 removes the former regex dialect/proof placeholders: DG's
+2026-12-04 boundary keeps source proof checking in the frontend and delegates
+literal syntax through `--emit-ir --skip-regex-validation` to the consumer's
+selected engine. Ordinary native/C and default export remain unchanged.
+Consumers must refuse missing required capabilities
 and unsupported nested constructs rather than treating recognized JSON as
 permission to execute. The independent generated C++ slice remains a
 separate acceptance obligation, not a consequence of a passing JSON producer.

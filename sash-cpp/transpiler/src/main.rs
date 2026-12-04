@@ -1,8 +1,9 @@
 use std::io::{self, Read, Write};
 
-const USAGE: &str = "usage: sash-to-cpp [--check] FILE\n\
-    Reads checked JSON IR version 6 and writes C++17 to stdout.\n\
-    Use - for stdin; --check validates the supported slice without output.\n";
+const USAGE: &str = "usage: sash-to-cpp [--regex-validator PROGRAM] [--check] FILE\n\
+    Reads checked JSON IR version 7 and writes C++17 to stdout.\n\
+    Use - for stdin; --check validates the supported slice without output.\n\
+    Literal patterns require sash-regex-check on PATH, or PROGRAM built for the target library.\n";
 
 fn main() -> std::process::ExitCode {
     match run() {
@@ -19,7 +20,13 @@ fn run() -> Result<(), String> {
     if args.len() == 1 && args[0] == "--help" {
         return output(USAGE);
     }
-    let (check, file) = match args.as_slice() {
+    let (validator, args) = match args.as_slice() {
+        [flag, validator, rest @ ..] if flag == "--regex-validator" => {
+            (validator.as_os_str(), rest)
+        }
+        args => (std::ffi::OsStr::new("sash-regex-check"), args),
+    };
+    let (check, file) = match args {
         [file] if file == "-" || !file.to_string_lossy().starts_with('-') => (false, file),
         [flag, file] if flag == "--check" => (true, file),
         _ => return Err(USAGE.trim_end().into()),
@@ -33,10 +40,11 @@ fn run() -> Result<(), String> {
     } else {
         std::fs::read(file).map_err(|error| format!("{file:?}: {error}"))?
     };
+    let translated = sash_to_cpp::translate_with_validator(&bytes, validator)?;
     if check {
-        sash_to_cpp::check_ir(&bytes)
+        Ok(())
     } else {
-        output(&sash_to_cpp::translate(&bytes)?)
+        output(&translated)
     }
 }
 

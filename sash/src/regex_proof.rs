@@ -322,12 +322,17 @@ struct Checker<'a> {
     diagnostics: Vec<Diagnostic>,
     reporting: bool,
     check_reads: bool,
+    syntax: crate::regex_validate::Syntax,
     main_blocks: BTreeSet<BlockId>,
     exit_blocks: BTreeSet<BlockId>,
     executable: std::collections::HashSet<BlockId>,
 }
 
-pub(crate) fn check(program: &SsaProgram, check_reads: bool) -> Vec<Diagnostic> {
+pub(crate) fn check(
+    program: &SsaProgram,
+    check_reads: bool,
+    syntax: crate::regex_validate::Syntax,
+) -> Vec<Diagnostic> {
     let mut checker = Checker {
         program,
         inputs: BTreeMap::new(),
@@ -336,6 +341,7 @@ pub(crate) fn check(program: &SsaProgram, check_reads: bool) -> Vec<Diagnostic> 
         diagnostics: Vec::new(),
         reporting: false,
         check_reads,
+        syntax,
         executable: program.reachable(),
         main_blocks: program
             .process_blocks(&[program.entry])
@@ -945,7 +951,8 @@ impl Checker<'_> {
     }
 
     fn array(&self, name: &str, values: &[SsaValue], before: &Facts, after: &mut Facts) {
-        let literals = self.program.immutable_bindings.contains(name)
+        let literals = self.syntax == crate::regex_validate::Syntax::Plan9
+            && self.program.immutable_bindings.contains(name)
             && !self.program.source_bindings.contains(name);
         let mut index = Some(0usize);
         let mut all = unconditional();
@@ -1078,7 +1085,7 @@ impl Checker<'_> {
     }
 
     fn element_certificate(&self, value: &SsaValue, literals: bool, facts: &Facts) -> Certificates {
-        if literals && static_pattern(value) {
+        if literals && static_pattern(value, self.syntax) {
             unconditional()
         } else {
             self.certificate(value, facts, false)
@@ -1176,7 +1183,7 @@ impl Checker<'_> {
 
     fn pattern(&mut self, value: &SsaValue, origin: Option<usize>, facts: &Facts) {
         if !self.reporting
-            || static_pattern(value)
+            || static_pattern(value, self.syntax)
             || !self.certificate(value, facts, false).is_empty()
         {
             return;
@@ -1251,10 +1258,10 @@ fn splat_default(disposition: Option<&crate::ssa::ArraySplatDisposition>) -> Opt
         .map(|d| d.word.as_ref())
 }
 
-fn static_pattern(value: &SsaValue) -> bool {
+fn static_pattern(value: &SsaValue, syntax: crate::regex_validate::Syntax) -> bool {
     value
         .literal_text()
-        .is_some_and(|s| crate::regex_validate::validate_regex(&s).is_ok())
+        .is_some_and(|s| syntax.validate(&s).is_ok())
 }
 
 /// Calls and external reads can change without a write to an indexed binding.
@@ -1339,7 +1346,7 @@ mod invariant_tests {
         program.enter_source(span, None, None, false, block);
         program.redirect_targets.insert(1, source.name.clone());
         program.leave_source(None, block);
-        assert!(check(&program, true).is_empty());
+        assert!(check(&program, true, crate::regex_validate::Syntax::Plan9).is_empty());
 
         // Source loop merges also lose this fact; isolate the lifetime boundary.
         program.block_mut(block).insts.insert(
@@ -1353,7 +1360,7 @@ mod invariant_tests {
             },
         );
         assert_eq!(
-            check(&program, true),
+            check(&program, true, crate::regex_validate::Syntax::Plan9),
             vec![Diagnostic::error_span(
                 span,
                 "SB4030",

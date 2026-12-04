@@ -3,6 +3,9 @@ use std::collections::BTreeSet;
 
 impl Emitter<'_> {
     pub(super) fn statement(&mut self, stmt: &Stmt, usage: Use) -> Result<Option<String>, String> {
+        if matches!(stmt.kind, StmtKind::Command { .. }) {
+            self.begin_construction(id(stmt)?)?;
+        }
         self.statement_inner(stmt, usage)
             .map_err(|error| self.locate(stmt, error))
     }
@@ -19,19 +22,21 @@ impl Emitter<'_> {
                 assignments,
             } => {
                 ensure(
-                    usage == Use::Statement && *keyword == DeclKeyword::Declare,
+                    usage == Use::Statement
+                        && matches!(keyword, DeclKeyword::Declare | DeclKeyword::Readonly),
                     "unsupported: declaration context or modifier",
                 )?;
                 ensure(
                     flags
                         .iter()
-                        .all(|flag| matches!(flag.as_str(), "-a" | "-A")),
+                        .all(|flag| matches!(flag.as_str(), "-a" | "-A" | "-r")),
                     "unsupported: declaration flags",
                 )?;
                 for target in assignments {
                     let (_, ty) = self.reference(id(target)?)?;
                     let expected = match flags.as_slice() {
                         [] => None,
+                        [flag] if flag == "-r" && *keyword == DeclKeyword::Readonly => None,
                         [flag] if flag == "-a" => Some(CollectionKind::Array),
                         [flag] if flag == "-A" => Some(CollectionKind::Map),
                         _ => return Err("declaration has contradictory flags".into()),
@@ -118,6 +123,11 @@ impl Emitter<'_> {
                 self.for_loop(stmt, words, body)?;
                 Ok(None)
             }
+            StmtKind::Case { op, value, items } => {
+                ensure(usage == Use::Statement, "consumed dispatch")?;
+                self.dispatch(op, value, items)?;
+                Ok(None)
+            }
             StmtKind::Suppressed { statement } => {
                 ensure(usage == Use::Statement, "discarded result has a consumer")?;
                 self.statement(statement, Use::Discard)?;
@@ -192,7 +202,7 @@ impl Emitter<'_> {
                 self.close("");
                 Ok((usage == Use::Condition).then_some(result))
             }
-            StmtKind::Pipeline { .. } | StmtKind::Case { .. } | StmtKind::Group { .. } => {
+            StmtKind::Pipeline { .. } | StmtKind::Group { .. } => {
                 self.unsupported(stmt, "statement")
             }
         }
@@ -216,6 +226,7 @@ impl Emitter<'_> {
         value: &Expr,
         usage: Use,
     ) -> Result<Option<String>, String> {
+        self.begin_construction(node)?;
         let (target, ty) = self.reference(node)?;
         ensure(
             op == AssignOp::Set,
@@ -505,6 +516,7 @@ impl Emitter<'_> {
                 let words = self.words(args)?;
                 self.output_command(builtin, &words, usage)
             }
+            Builtin::Match | Builtin::MatchAll => self.regex_command(node, builtin, args, usage),
             Builtin::Exit | Builtin::Fail => {
                 ensure(
                     usage == Use::Statement,

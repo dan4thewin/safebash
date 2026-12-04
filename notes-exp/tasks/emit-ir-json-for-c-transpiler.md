@@ -50,8 +50,8 @@ contract, artifact integration, documentation, and source-driven assertions.
 These sections are interface requirements, not duplicate implementation owners.
 
 The prerequisite supplies the retained `PreparedProgram` handoff and its
-actual shared source/type/function/lowering facts. JSON version 6 now
-serializes that package after the shared SSA taint backstop, under DG's
+actual shared source/type/function/lowering facts. JSON version 6 first
+serialized that package after the shared SSA taint backstop, under DG's
 DD16 ruling. `PreparedArtifacts` supplies the exact same text to stdout or
 native embedding. Manifest inspection retains its earlier boundary.
 [The wire reference](../../docs/IR.md) documents the vocabulary, joins,
@@ -60,7 +60,14 @@ qualifications and unavailable capabilities;
 and controls. The ordinary gate accepts rows `8184290-8198043`: exactly
 forty additions, twenty-two intended retirements, no flips, 13,754 checks
 and twenty-two skips. All 13,714 retained statuses are unchanged. This
-closes the producer, not independent generated-C++ acceptance.
+closed the producer, not independent generated-C++ acceptance.
+
+[Regex alignment](cpp-regex-target-alignment.md) subsequently delivers JSON7,
+removing the old regex dialect/proof placeholders rather than exporting
+certificates. Frontend proof stays shared; selected-engine literal syntax
+validation belongs to the consumer. Independent generated acceptance is
+recorded in journals [055](../journal/055-first-generated-cpp-slice.md) and
+[057](../journal/057-target-regex-alignment.md).
 
 This task does not implement the consumer, select C++ calling conventions,
 or change source-language policy. The C++17 runtime is already selected and
@@ -75,7 +82,7 @@ do not apply edits by historical line number.
 
 | Responsibility | Where to start | Recognizable behavior to find |
 |---|---|---|
-| Current IR serialization | `sash/src/emit_ir.rs` and `emit_ir/facts/` | Exhaustive JSON 6 source rendering plus separately linked retained facts; source-shaped C-for and optional EXIT/ERR |
+| Current IR serialization | `sash/src/emit_ir.rs` and `emit_ir/facts/` | Exhaustive JSON7 source rendering plus separately linked retained facts; source-shaped C-for and optional EXIT/ERR |
 | Compiler orchestration | `sash/src/lib.rs`; `prepare_program`, `run_ssa_taint_gate`, `prepare_artifacts` | Retains PreparedProgram, checks SSA before JSON export, and builds one PreparedArtifacts payload |
 | Lexical identity | `sash/src/bindings.rs`; currently `resolve` and `SourceNames` | Separates globals from function/capture locals, rewrites references and name operands, and remembers original spellings |
 | Type facts | `sash/src/type_check.rs`; `CheckedTypes` and the checking entry point | Retains actual binding/element, occurrence, assignment, arithmetic-input, sink/default, loop-binder and signature facts at their shared producers |
@@ -305,12 +312,12 @@ backend into the producer or select a C++ representation for every operation.
   Preserve the existing bypass scopes and `--manifest` admission; do not
   mark an unreached or bypassed check as passed. The old early-return
   `--emit-ir` behavior is the baseline to replace, not an open policy choice.
-- [x] Define the extension points for shared
-  [signal planning](ir-signal-plan-export.md) and
-  [target regex proofs](cpp-regex-target-alignment.md). Initial unavailable
-  capabilities remain explicit; refusal of those features belongs to the
-  first consumer. Do not advertise missing signal metadata as an empty safe plan
-  or a native-engine proof as target-independent validity.
+- [x] Keep unavailable shared [signal planning](ir-signal-plan-export.md)
+  explicit; do not advertise missing metadata as an empty safe plan.
+  The original JSON6 regex capability placeholder was subsequently removed
+  by [regex alignment](cpp-regex-target-alignment.md): shared frontend flow
+  proof is not an exported certificate, and the selected consumer engine
+  validates literal syntax itself.
 
 ## 5. Carry the same capture through both output paths
 

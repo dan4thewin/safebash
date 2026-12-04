@@ -150,6 +150,7 @@ void write(std::string_view bytes, int fd = 1);
 [[nodiscard]] CommandResult try_echo(std::initializer_list<std::string_view> words);
 void echo(std::initializer_list<std::string_view> words);
 [[nodiscard]] std::regex compile_regex(std::string_view pattern);
+[[nodiscard]] bool is_regex(std::string_view pattern);
 
 [[nodiscard]] std::int64_t add(std::int64_t left, std::int64_t right);
 [[nodiscard]] std::int64_t sub(std::int64_t left, std::int64_t right);
@@ -176,6 +177,11 @@ template <typename T> using Array = std::map<std::int64_t, T>;
 template <typename T> using Map = std::map<std::string, T>;
 
 [[nodiscard]] bool match(std::string_view subject, const std::regex &pattern);
+struct RegexText {
+    std::string text;
+    bool matched;
+};
+[[nodiscard]] RegexText match_result(std::string_view subject, const std::regex &pattern);
 [[nodiscard]] std::string match_text(std::string_view subject, const std::regex &pattern);
 [[nodiscard]] bool match(std::string_view subject, const std::regex &pattern,
                          Array<std::string> &target);
@@ -185,6 +191,10 @@ template <typename T> using Map = std::map<std::string, T>;
                               std::string_view replacement);
 [[nodiscard]] std::string gsub(std::string_view subject, const std::regex &pattern,
                                std::string_view replacement);
+[[nodiscard]] RegexText sub_result(std::string_view subject, const std::regex &pattern,
+                                   std::string_view replacement);
+[[nodiscard]] RegexText gsub_result(std::string_view subject, const std::regex &pattern,
+                                    std::string_view replacement);
 
 [[nodiscard]] Array<std::string> argv(int count, const char *const *arguments,
                                       std::int64_t start = 0);

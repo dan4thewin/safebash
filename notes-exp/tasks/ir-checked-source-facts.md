@@ -19,7 +19,7 @@ requires both comprehensibility and a robust machine interface.
 
 ## Current delivery
 
-The retained source/fact package now feeds the canonical JSON version 6
+The retained source/fact package now feeds the canonical JSON version 7
 producer. The [wire reference](../../docs/IR.md) names the actual source,
 binding, type, signature, operation, input, control and lowering tables.
 Checks, result contexts, source discard, capture result/transport and
@@ -30,10 +30,13 @@ while existing bypasses remain explicit and manifest admission stays early.
 [Journal 054](../journal/054-structured-json-ir.md) records this final
 serialization/qualification join and accepted 13,754-check ordinary gate.
 The dated deliveries below describe their own historical boundaries, not
-today's missing work. Portable signal planning and target-regex proofs have
-separate owners and explicit unavailable capabilities. Independent consumer
-sufficiency is proved by the first generated slice, not by this producer
-milestone or by treating native observations as executable SSA.
+today's missing work. Portable signal planning remains explicitly unavailable
+under its own owner. [Regex alignment](cpp-regex-target-alignment.md) now
+retains shared frontend proof and delegates literal syntax to the selected
+engine, without exporting certificates; JSON7 removes the earlier regex
+placeholder. Independent consumer sufficiency is proved by the generated
+slice, not by this producer milestone or by treating native observations
+as executable SSA.
 
 ## Structured source and correspondence
 

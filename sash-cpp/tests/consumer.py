@@ -15,10 +15,10 @@ from generated import digest, require, run, save_json, succeeded
 
 REMOVE = object()
 MUTATIONS = [
-    ("future-version", "functions", ("ir_version",), 7, "unsupported: ir_version"),
+    ("future-version", "functions", ("ir_version",), 8, "unsupported: ir_version"),
     ("missing-version", "functions", ("ir_version",), REMOVE, "invalid IR:"),
     ("missing-nullable-handler", "functions", ("program", "err"), REMOVE, "invalid IR:"),
-    ("unknown-profile", "functions", ("qualifications", "regex_dialect"), "future", "invalid IR:"),
+    ("unknown-profile", "functions", ("qualifications", "lowering_observations"), "future", "invalid IR:"),
     ("bypassed-source", "functions", ("validation", "source_taint"), "bypassed", "unsupported:"),
     ("bypassed-ssa", "functions", ("validation", "ssa_taint"), "bypassed", "unsupported:"),
     ("unidentified-node", "functions", ("program", "body", "id"), None, "invalid IR:"),
@@ -63,7 +63,7 @@ UNSUPPORTED = {
     "redirect-operand": "str path=output\necho safe >\"${path:-fallback}\"\n",
     "function-operand": "fn number -> int { return 9 }\necho \"$(number)\"\n",
     "buffer-capture": "fn text { echo x }\nstr value=$(text)\necho \"$value\"\n",
-    "regex": "str text=x\nif [[ $text =~ x ]] { echo yes }\n",
+    "directory-regex": "rglob _paths . x\necho \"$(len _paths)\"\n",
     "arithmetic-call": "echo \"$(( (strlen x) ))\"\n",
     "slurp": "str text=$(<missing)\nattest text [[ -n $text ]]\necho \"$text\"\n",
     "jobs": "/bin/true &\n",
@@ -79,6 +79,7 @@ class Suite:
         self.build = options.build.resolve()
         self.build.mkdir(parents=True, exist_ok=True)
         self.results = []
+        self.consumer = [options.consumer, "--regex-validator", options.regex_validator]
 
     def case(self, name, action):
         try:
@@ -87,10 +88,12 @@ class Suite:
         except ValueError as error:
             self.results.append({"case": name, "result": "fail", "error": str(error)})
 
-    def refuse(self, name, data, message, located=False):
+    def refuse(self, name, data, message, located=False, validator=None):
         errors = []
+        validator = self.options.regex_validator if validator is None else validator
         for check in (False, True):
-            command = [self.options.consumer, *(["--check"] if check else []), "-"]
+            command = [self.options.consumer, "--regex-validator", validator,
+                       *(["--check"] if check else []), "-"]
             result = run(command, self.build / (name + ("-check" if check else "")), data=data)
             require(result.returncode == 1, f"{name}: refusal status {result.returncode}")
             require(not result.stdout, f"{name}: published partial output")
@@ -102,18 +105,23 @@ class Suite:
             errors.append(result.stderr)
         require(errors[0] == errors[1], f"{name}: --check has different admission")
 
-    def source_refusal(self, name, source):
+    def source_ir(self, name, source):
         path = self.build / (name + ".sb")
         path.write_text(source)
-        result = run([self.options.sash, path, "--emit-ir"], self.build / (name + "-producer"))
+        result = run([self.options.sash, path, "--emit-ir", "--skip-regex-validation"],
+                     self.build / (name + "-producer"))
         succeeded(result, name + ": real producer")
         (self.build / (name + ".json")).write_bytes(result.stdout)
-        self.refuse(name, result.stdout, "unsupported:", located=True)
+        return result.stdout
+
+    def source_refusal(self, name, source, message="unsupported:"):
+        self.refuse(name, self.source_ir(name, source), message, located=True)
 
     def finish(self):
         save_json(self.build / "results.json", {
             "consumer_sha256": digest(self.options.consumer),
             "producer_sha256": digest(self.options.sash),
+            "regex_validator_sha256": digest(self.options.regex_validator),
             "cases": self.results,
         })
         failures = [item for item in self.results if item["result"] == "fail"]
@@ -136,10 +144,10 @@ def mutated(document, path, value):
 
 def positive(suite, name, path):
     expected = path.with_suffix(".cpp").read_bytes()
-    result = run([suite.options.consumer, path], suite.build / (name + "-path"))
+    result = run([*suite.consumer, path], suite.build / (name + "-path"))
     succeeded(result, name)
     require(result.stdout == expected and not result.stderr, name + ": translation changed")
-    result = run([suite.options.consumer, "--check", "-"], suite.build / (name + "-stdin"),
+    result = run([*suite.consumer, "--check", "-"], suite.build / (name + "-stdin"),
                  data=path.read_bytes())
     succeeded(result, name + ": --check")
     require(not result.stdout and not result.stderr, name + ": --check output")
@@ -223,15 +231,115 @@ def related_controls(suite, documents):
     suite.refuse("duplicate-reference-fact", json.dumps(document).encode(), "invalid IR:")
 
 
+def regex_controls(suite, documents):
+    invalid = {
+        "test": 'str x=x; if [[ $x =~ "[" ]] { echo yes }',
+        "lazy-test": 'str x=x; if [[ $x =~ x || $x =~ "[" ]] { echo yes }',
+        "dispatch": 'str x=x; [[ $x =~ "[" { echo yes } ]]',
+        "match": 'if match x "[" { echo yes }',
+        "match-array": 'if match x "[" _hits { echo "$(len _hits)" }',
+        "matchall": 'if matchall x "[" _hits { echo "$(len _hits)" }',
+        "sub": 'if text=$(sub x "[" y) { echo "$text" }',
+        "gsub": 'if text=$(gsub x "[" y) { echo "$text" }',
+        "sugar": 'str x=x; x =~ s/[/y/; echo "$x"',
+        "chain": 'str x=x; echo "${x:s/x/y/,s/[/z/}"',
+        "concat": """str x=x; if [[ $x =~ "["'' ]] { echo yes }""",
+        "nul": r"""str x=x; if [[ $x =~ $'\@' ]] { echo yes }""",
+    }
+    for name, source in invalid.items():
+        name = "regex-invalid-" + name
+        suite.case(name, lambda: suite.source_refusal(name, source, "invalid target regex"))
+
+    source = 'str x=x; if [[ $x =~ x ]] { echo yes }'
+    data = suite.source_ir("regex-valid", source)
+    missing = suite.build / "absent-regex-validator"
+    require(not missing.exists(), "missing-validator control already exists")
+    suite.case("regex-missing-validator",
+               lambda: suite.refuse("regex-missing-validator", data, "regex validator",
+                                    located=True, validator=missing))
+    for name, body in (
+        ("failure", 'sys.stdin.buffer.read(); sys.stderr.write("resource failure\\n"); sys.exit(2)'),
+        ("silent-invalid", 'sys.stdin.buffer.read(); sys.exit(1)'),
+        ("noisy-success", 'sys.stdin.buffer.read(); sys.stderr.write("warning\\n")'),
+    ):
+        helper = suite.build / ("validator " + name)
+        helper.write_text("#!/usr/bin/env python3\nimport sys\n" + body + "\n")
+        helper.chmod(0o755)
+        suite.case("regex-validator-" + name,
+                   lambda: suite.refuse("regex-validator-" + name, data, "regex validator failed",
+                                        located=True, validator=helper))
+
+    large = suite.source_ir("regex-incomplete-input",
+                            'str x=x; if [[ $x =~ "' + "a" * 200000 + '" ]] { echo yes }')
+    helper = suite.build / "validator closes input"
+    helper.write_text('#!/usr/bin/env python3\nimport sys\n'
+                      'sys.stderr.write("invalid\\n")\nsys.exit(1)\n')
+    helper.chmod(0o755)
+    suite.case("regex-validator-incomplete-input",
+               lambda: suite.refuse("regex-validator-incomplete-input", large,
+                                    "regex validator input:", located=True, validator=helper))
+
+    ordinary = suite.source_ir("regex-ordinary-data", """
+fn f {
+    if [[ r? $1 ]] { if [[ abc =~ $1 ]] { echo yes } }
+    else { echo invalid }
+}
+f "["
+if [[ r? "[" ]] { echo unexpected }
+fn print { echo "$1" }; print "["
+""")
+    result = run([suite.options.consumer, "--regex-validator", missing, "--check", "-"],
+                 suite.build / "regex-no-literal-patterns", data=ordinary)
+    succeeded(result, "ordinary strings and r? candidates need no static validator")
+    require(not result.stdout and not result.stderr, "ordinary regex data produced diagnostics")
+
+    counter = suite.build / "validator-calls"
+    counter.write_bytes(b"")
+    helper = suite.build / "validator counts calls"
+    helper.write_text("#!/usr/bin/env python3\nimport os\n"
+                      f"with open({str(counter)!r}, 'ab') as out: out.write(b'x')\n"
+                      f"os.execv({str(suite.options.regex_validator)!r}, "
+                      f"[{str(suite.options.regex_validator)!r}])\n")
+    helper.chmod(0o755)
+    repeated = suite.source_ir("regex-repeated-pattern", """
+str x=x
+if [[ $x =~ x ]] { echo test }
+if match "$x" x { echo match }
+if text=$(sub "$x" x y) { echo "$text" }
+""")
+    for mode in ([], ["--check"]):
+        result = run([suite.options.consumer, "--regex-validator", helper, *mode, "-"],
+                     suite.build / ("regex-dedup-check" if mode else "regex-dedup"),
+                     data=repeated)
+        succeeded(result, "repeated regex validation")
+        require(not result.stderr, "repeated regex validation produced diagnostics")
+    require(counter.read_bytes() == b"xx", "literal regexes were not deduplicated per translation")
+
+    for field, value in (("regex_dialect", "plan9"), ("target_regex_proofs", {"status": "unavailable"})):
+        document = copy.deepcopy(documents["functions"])
+        parent = document["qualifications" if field == "regex_dialect" else "capabilities"]
+        require(field not in parent, "obsolete regex field is still produced")
+        parent[field] = value
+        suite.refuse("obsolete-" + field, json.dumps(document).encode(), "invalid IR:")
+    document = copy.deepcopy(documents["regex-templates"])
+    operations = document["facts"]["operations"]
+    operation = next(item for item in operations if item["name"] == "sub")
+    require(operation["intrinsic_verdict"] == "match", "missing substitution fixture verdict")
+    operation["intrinsic_verdict"] = None
+    suite.refuse("regex-missing-result", json.dumps(document).encode(), "invalid IR:", located=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--corpus", type=Path, required=True)
     parser.add_argument("--build", type=Path, required=True)
     parser.add_argument("--sash", type=Path, required=True)
     parser.add_argument("--consumer", type=Path, required=True)
+    parser.add_argument("--regex-validator", type=Path, required=True)
     options = parser.parse_args()
     options.sash = options.sash.resolve()
     options.consumer = options.consumer.resolve()
+    options.regex_validator = options.regex_validator.resolve()
     suite = Suite(options)
     manifest = json.loads((options.corpus / "manifest.json").read_text())
     require(manifest["state"] == "complete", "positive corpus is incomplete")
@@ -248,7 +356,7 @@ def main():
     for name, bad in (
         ("invalid-json", b"{"),
         ("trailing-json", data + b"{}"),
-        ("duplicate-root-field", data.replace(b'"ir_version": 6', b'"ir_version": 6, "ir_version": 6', 1)),
+        ("duplicate-root-field", data.replace(b'"ir_version": 7', b'"ir_version": 7, "ir_version": 7', 1)),
         ("duplicate-nested-field", data.replace(b'"id": 1', b'"id": 1, "id": 1', 1)),
         ("unknown-field", data[:-1] + b', "future": true}'),
     ):
@@ -257,6 +365,7 @@ def main():
     for name, source in UNSUPPORTED.items():
         suite.case(name, lambda: suite.source_refusal(name, source))
     suite.case("related-facts", lambda: related_controls(suite, documents))
+    suite.case("regex-boundary", lambda: regex_controls(suite, documents))
     suite.case("cli-delivery", lambda: cli_controls(suite, data))
     suite.finish()
 

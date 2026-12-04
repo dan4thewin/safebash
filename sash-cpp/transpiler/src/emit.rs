@@ -6,6 +6,7 @@ use crate::wire::TaintPolicy;
 use std::collections::BTreeMap;
 
 mod expressions;
+mod regex;
 mod statements;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -24,10 +25,11 @@ pub(crate) struct Emitter<'a> {
     next_temp: usize,
     function: Option<&'a str>,
     loops: Vec<u64>,
+    regex: crate::regex::Validator,
 }
 
 impl<'a> Emitter<'a> {
-    pub fn new(checked: Checked<'a>) -> Self {
+    pub fn new(checked: Checked<'a>, validator: &std::ffi::OsStr) -> Self {
         let names = checked
             .bindings
             .values()
@@ -47,6 +49,7 @@ impl<'a> Emitter<'a> {
             next_temp: 0,
             function: None,
             loops: Vec::new(),
+            regex: crate::regex::Validator::new(validator),
         }
     }
 
@@ -179,13 +182,15 @@ impl<'a> Emitter<'a> {
                     _ => {}
                 },
                 AnyNode::Test(test) => match &test.kind {
-                    TestKind::TestUnary { op, .. } if !matches!(op.as_str(), "-n" | "-z") => {
+                    TestKind::TestUnary { op, .. }
+                        if !matches!(op.as_str(), "-n" | "-z" | "r?") =>
+                    {
                         return self.unsupported(test, "test operator")
                     }
                     TestKind::TestBinary { op, .. }
-                        if !matches!(op.as_str(), "==" | "!=" | "=" | "<" | ">") =>
+                        if !matches!(op.as_str(), "==" | "!=" | "=" | "<" | ">" | "=~") =>
                     {
-                        return self.unsupported(test, "test operator (including regex)")
+                        return self.unsupported(test, "test operator")
                     }
                     _ => {}
                 },
@@ -230,7 +235,6 @@ impl<'a> Emitter<'a> {
                 op: ListOp::Background,
                 ..
             } => self.unsupported(stmt, "background jobs"),
-            StmtKind::Case { .. } => self.unsupported(stmt, "dispatch"),
             StmtKind::Group { .. } => self.unsupported(stmt, "command groups"),
             StmtKind::Command {
                 best_effort: true, ..
@@ -258,6 +262,10 @@ impl<'a> Emitter<'a> {
                             Builtin::Len => "len",
                             Builtin::Strlen => "strlen",
                             Builtin::Keys => "keys",
+                            Builtin::Match => "match",
+                            Builtin::MatchAll => "matchall",
+                            Builtin::Sub => "sub",
+                            Builtin::Gsub => "gsub",
                             _ => return self.unsupported(stmt, &format!("builtin {:?}", builtin)),
                         };
                         ensure(

@@ -32,6 +32,8 @@ The bounded alignment, process/reader, and regex tasks own their coupled
 runtime migrations and generated proofs. Their dependency edges here make
 this task an honest whole-library completion owner. Remaining formatting,
 path/OS helpers, and library-wide ownership/platform work stay here.
+The first slice and regex extension are delivered; process/reader generation
+is the next prerequisite, not another runtime-before-IR embargo.
 Hand-written fixtures remain independent runtime tests, not evidence that
 an IR reader or generated slice exists.
 
@@ -42,6 +44,23 @@ SSA-based C backend. Its journal, tasks, decisions, and status live under
 The front end is undergoing active fixes. Runtime development must not
 freeze its current accepted forms, reproduce its bugs, or depend on a
 particular arrangement of its passes.
+
+## Remaining directory selectors
+
+The completed [regex owner](cpp-regex-target-alignment.md) hands its conditional
+`rglob` integration to this owner alongside `glob`. Implement one shared
+directory enumeration, error and complete-batch publication path, then its
+coupled source-to-JSON-to-generated acceptance. Reuse the delivered regex
+syntax helper, runtime matching and frontend `r?` proof; do not add another
+walker or reinterpret regex as glob syntax.
+
+Both selectors still refuse in the consumer. Preserve DD131/DD132's distinct
+pattern/dotfile rules, basename matching, lexical absolute output paths,
+per-expansion sorting, ordinary accumulation and scratch expiry. A failed
+enumeration must not become a successful empty or partial batch.
+The AI assigned this handoff to the existing path/OS owner so common selector
+delivery has one home and the dependency graph stays acyclic; it is not a
+new language choice or a claim that `rglob` already works.
 
 ## Historical delivery record
 
@@ -964,9 +983,10 @@ of most process work. Keep ordinary C++ representations visible.
 - [x] Exercise matching/extraction and replacement with libstdc++ and
   real Apple libc++. There is no linear-time/backtracking-cost guarantee
   or hidden timeout.
-- [ ] Complete the regex owner's target-qualified `r?`/proof, text-plus-
-  boolean result, current publication, and computed-template translation.
-  The old helpers' green fixtures do not establish these source contracts.
+- [x] Complete the regex owner's shared frontend proof, selected-engine
+  syntax, text-plus-boolean result, current publication and computed-template
+  translation. [Journal 057](../journal/057-target-regex-alignment.md) records
+  generated acceptance, not merely the old helpers' green fixtures.
 
 ### Paths and other OS values
 

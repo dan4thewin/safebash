@@ -117,7 +117,7 @@ application ERR, with explicit loss/truncation reporting where possible.
   delivery, resource bounds, long-record framing and logging-failure policy.
 - Initial supported source/backend/platform slice and source-location mapping.
   The native runtime and separate C++ runtime are not interchangeable, and
-  JSON 6's unavailable portable signal plan is not an empty safe plan.
+  The IR's unavailable portable signal plan is not an empty safe plan.
 - The exact observation contract for failed attestation, pending stores,
   early termination and incomplete background execution.
 

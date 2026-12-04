@@ -387,6 +387,8 @@ Usage: sash [OPTION]... <script.sh>
   -h, --help          print this help on stdout and exit 0
   --emit-c            emit C source on stdout instead of a binary
   --emit-ir           emit structured JSON IR and checked facts on stdout (DD#104)
+  --skip-regex-validation
+                      leave regex syntax validation to the IR consumer (requires --emit-ir)
   --manifest          print the program manifest on stdout
   --extract <binary> [section]
                       print an embedded section of BINARY: source
@@ -407,6 +409,7 @@ Usage: sash [OPTION]... <script.sh>
 const KNOWN_FLAGS: &[&str] = &[
     "--emit-c",
     "--emit-ir",
+    "--skip-regex-validation",
     "--manifest",
     "--no-taint",
     "--no-taint-cst",
@@ -483,6 +486,11 @@ struct ValidationFacts {
 }
 
 fn prepare_program(input: &str, text: &str, flags: &[&str]) -> PreparedProgram {
+    let regex_syntax = if flags.contains(&"--skip-regex-validation") {
+        regex_validate::Syntax::Consumer
+    } else {
+        regex_validate::Syntax::Plan9
+    };
     let validation = ValidationFacts {
         source_taint: if cst_taint_disabled(flags) {
             TaintEnforcement::Bypassed
@@ -491,7 +499,7 @@ fn prepare_program(input: &str, text: &str, flags: &[&str]) -> PreparedProgram {
         },
         ssa_taint: None,
     };
-    let readable = parse_and_resolve(input, text);
+    let readable = parse_and_resolve(input, text, regex_syntax);
     let (bound, names) = bindings::resolve(&readable, text);
     let (types, semantics, binding_facts) =
         run_semantic_checks(input, &bound, validation.source_taint, &names);
@@ -523,7 +531,7 @@ fn prepare_program(input: &str, text: &str, flags: &[&str]) -> PreparedProgram {
     reject_bound_diagnostics(
         input,
         &ssa.source_names,
-        regex_proof::check(&ssa, !ssa_taint_disabled(flags)),
+        regex_proof::check(&ssa, !ssa_taint_disabled(flags), regex_syntax),
     );
     check_terminal_or_exit(
         input,
@@ -560,7 +568,11 @@ fn reject_bound_diagnostics(
     std::process::exit(1);
 }
 
-fn parse_and_resolve(input: &str, source: &str) -> ir::Program {
+fn parse_and_resolve(
+    input: &str,
+    source: &str,
+    regex_syntax: regex_validate::Syntax,
+) -> ir::Program {
     let (program, parse_diags) = match parse::parse(source) {
         Ok(result) => result,
         Err(diags) => {
@@ -576,7 +588,7 @@ fn parse_and_resolve(input: &str, source: &str) -> ir::Program {
     // FIRST, before resolution: an unsupported construct must surface its
     // own diagnostic, not a spurious SB4032 on the tokens it leaves behind
     // (e.g. a rejected heredoc leaks its body lines as bare commands).
-    run_structural_checks(input, &program);
+    run_structural_checks(input, &program, regex_syntax);
 
     // DD#23: resolve external command heads to absolute paths BEFORE the
     // taint/type checks, so they see the real exec form (`/usr/bin/cat`,
@@ -655,6 +667,7 @@ fn check_flags(flags: &[&str]) {
         std::process::exit(1);
     }
     native::check_mode_flags(flags).unwrap_or_else(native_error);
+    check_regex_mode_flags(flags);
     if let Some(f) = flags.iter().find(|f| !is_known_flag(f)) {
         eprintln!("sash: unrecognized option '{f}'");
         eprintln!("{USAGE}");
@@ -665,6 +678,19 @@ fn check_flags(flags: &[&str]) {
     }
 }
 
+fn check_regex_mode_flags(flags: &[&str]) {
+    if flags.contains(&"--skip-regex-validation")
+        && (!flags.contains(&"--emit-ir")
+            || flags.contains(&"--emit-c")
+            || flags.contains(&"--manifest"))
+    {
+        eprintln!(
+            "sash: --skip-regex-validation requires --emit-ir without --emit-c or --manifest"
+        );
+        std::process::exit(1);
+    }
+}
+
 /// Run the front-end diagnostic gates that apply to every backend:
 /// structural validation, taint analysis, and type checking (incl. the
 /// DD#61 attest-form rules). Exits the process on the first failing gate.
@@ -672,7 +698,11 @@ fn check_flags(flags: &[&str]) {
 /// constructs: heredocs, export/declare, flat map literals, …). Runs
 /// before command resolution so a rejected construct surfaces its own
 /// diagnostic rather than a spurious SB4032 on the tokens it leaves behind.
-fn run_structural_checks(input: &str, program: &crate::ir::Program) {
+fn run_structural_checks(
+    input: &str,
+    program: &crate::ir::Program,
+    regex_syntax: regex_validate::Syntax,
+) {
     // Naming guards precede checks that assume each name has one meaning.
     // A naming violation is logically prior to every semantic check: once a
     // program binds `status`, the DD#125 desugar reads a bare `status` in
@@ -689,7 +719,7 @@ fn run_structural_checks(input: &str, program: &crate::ir::Program) {
         print_diags(input, &reserved);
         std::process::exit(1);
     }
-    let mut vdiags = validate::validate(program);
+    let mut vdiags = validate::validate(program, regex_syntax);
     vdiags.extend(validate::check_malformed_sed(program));
     vdiags.extend(validate::check_subscript_index(program));
     // DD#99: a source-level `echo -n` is retired. This is a language-surface

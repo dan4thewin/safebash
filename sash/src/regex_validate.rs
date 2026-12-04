@@ -8,6 +8,21 @@ use std::sync::Mutex;
 // The C parser, error buffer and longjmp target are process-global.
 static REGEX_COMPILER_LOCK: Mutex<()> = Mutex::new(());
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Syntax {
+    Plan9,
+    Consumer,
+}
+
+impl Syntax {
+    pub(crate) fn validate(self, pattern: &str) -> Result<(), String> {
+        match self {
+            Self::Plan9 => validate_regex(pattern),
+            Self::Consumer => Ok(()),
+        }
+    }
+}
+
 extern "C" {
     fn regcomp9(pattern: *const u8) -> *mut u8;
     fn regex_get_error_flag() -> i32;

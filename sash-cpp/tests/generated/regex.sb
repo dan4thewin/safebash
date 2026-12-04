@@ -1,0 +1,49 @@
+fn parameter {
+    if [[ r? $1 ]] {
+        if [[ abc =~ $1 ]] { echo parameter:match } else { echo parameter:miss }
+    } else {
+        echo parameter:invalid
+    }
+}
+parameter '^a'
+parameter '['
+parameter z
+
+fn proved {
+    if [[ abc =~ $1 ]] { echo caller:proved }
+}
+fn relay { proved "$1" }
+const pattern='^a'
+if [[ r? $pattern ]] { const alias=$pattern; relay "$alias" }
+
+array hits=(keep)
+if match ab '(a)(b?)' hits {
+    echo "groups:$(len hits):${hits[0]}:${hits[1]}:${hits[2]}:${hits[3]}"
+}
+if match z '(a)' hits { echo wrong } else { echo "miss:$(len hits):${hits[0]}" }
+for subject in ab z {
+    if match "$subject" 'a*' _fresh { echo "fresh:$(len _fresh):${_fresh[0]}" }
+}
+array repeated=(keep)
+if matchall aba '(a)' repeated {
+    echo "repeated:$(len repeated):${repeated[1]}:${repeated[2]}"
+}
+str dispatch=abc
+[[ $dispatch =~ '^z' { echo wrong } '^a' { echo dispatch } || { echo wrong } ]]
+[[ $dispatch == z q { echo wrong } || { echo default } ]]
+int zero=0
+[[ $dispatch == abc { echo lazy-dispatch } "$((1 / zero))" { echo wrong } ]]
+[[ $dispatch == abc "$((1 / zero))" { echo lazy-pattern } ]]
+array aliased=(ab)
+if match "${aliased[0]}" '(a)' aliased {
+    echo "alias:${aliased[0]}:${aliased[1]}:${aliased[2]}"
+}
+fn fill {
+    if match "$1" '(a)' A { echo "slot:$(len A)" }
+}
+fill "${aliased[0]}" =aliased
+echo "appended:${aliased[3]}:${aliased[4]}"
+for subject in a z {
+    if _text=$(match "$subject" '^a') { echo "text:<$_text>" }
+    else { echo "absent:<$_text>" }
+}

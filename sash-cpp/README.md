@@ -407,7 +407,7 @@ metadata supply an empty explicit set; 0, 1, and 2 are always reserved.
 The synchronous driver borrows and validates the initializer list without
 allocation; its reservation scope outlives failed snapshot construction
 and both handlers. Duplicate/unsorted entries do not change membership.
-JSON version 6 exports the compiler's canonical source-fd set; the generated
+JSON version 7 exports the compiler's canonical source-fd set; the generated
 driver passes it to `run` before private allocation, including through handlers.
 Private backup, capture, pipe, and diagnostic numbers are runtime/OS
 allocations, not compiler-assigned identities to encode in the IR.
@@ -702,8 +702,10 @@ is unanchored unless the pattern supplies anchors:
 
 | Helper | Result |
 |---|---|
+| `is_regex(pattern)` | Quiet validity predicate using the selected engine; resource failures still throw |
 | `match(subject, regex)` | Boolean search result; ordinary no-match is false |
 | `match_text(subject, regex)` | Owned whole match, or empty on no match |
+| `match_result(subject, regex)` | `RegexText { text, matched }`, distinguishing empty success from a miss |
 | `match(subject, regex, target)` | Boolean result; dense array `[whole, g1..gN]` |
 | `matchall(subject, regex, target)` | Boolean result; flattened groups per match, or whole matches when there are no groups |
 
@@ -717,8 +719,11 @@ replaces the previous target with empty; matching/copying failure preserves
 the previous target. Building locally and swapping on completion is the
 simplest C++ implementation and also handles an input view borrowed from
 that target without an extra subject snapshot. False is a value, not an
-automatic exception; source statement-level checking belongs at the
-not-yet-implemented regex emitter's call site. No helper adds checkpoints.
+automatic exception. The generated consumer supplies a private helper target,
+then appends the completed batch to the source destination; a miss does not
+clear ordinary source data. Retained scratch sites expire their previous
+instance before new construction. Source result use comes from the frontend.
+No helper adds checkpoints.
 
 **Target differences are deliberate, not fixes to native sash.**
 [DD#11](../notes-exp/decisions/DD11-regex-matching-and-extraction.md) separates
@@ -731,11 +736,8 @@ repeatedly extracts three one-byte values here, including NUL; native
 extracts only `a`. This target keeps its strings byte-transparent.
 
 `matchall` uses standard `std::regex_iterator`, not repeated fresh suffix
-searches. The impact is visible even with a pattern both engines accept:
-
-| Subject / pattern | This target | Native suffix iteration |
-|---|---|---|
-| `ab` / `^` | One empty span at the original beginning | Three empty spans, as each suffix becomes a beginning |
+searches: anchors and boundaries retain the original subject context.
+The old native suffix-anchor bug is not a current target difference.
 
 Standard iteration also tries a nonempty match at the same position after
 an empty match. Under the same ECMAScript engine, `a` / `(|a)` yields
@@ -743,11 +745,12 @@ an empty match. Under the same ECMAScript engine, `a` / `(|a)` yields
 The latter comparison isolates the iteration policy, not Plan 9's different
 alternative ordering. End-of-input empty matches are emitted only once.
 
-Invalid patterns and standard regex errors become catchable
-`CommandError(2)` with a `regex: ` diagnostic. Allocation failures escape.
-Native dynamic `regcomp9` failure instead aborts status 2: an `if`/`||`
-does not resume in that process. C++ catching is its existing exception model,
-not a claim that native offers equivalent continuation.
+Malformed patterns become catchable `CommandError(2)` with a `regex: `
+diagnostic. `is_regex` catches only that invalid-data result and returns
+quiet false. Allocation failures and engine resource errors such as
+`error_space`, `error_complexity` and `error_stack` propagate instead.
+Source `r?` and literal-use validation share this actual selected engine;
+taint and successful same-value/all-path proof stay frontend responsibilities.
 
 Literal NUL bytes in a counted **pattern** are rejected explicitly:
 `compile_regex(std::string_view("a\0b", 3))` throws and directs callers to
@@ -762,7 +765,8 @@ separately.
 Use compiled regexes from the helper for its admission/error policy; a
 caller-supplied precompiled regex no longer exposes its original pattern.
 No linear-time or resource-bound guarantee is made for `std::regex`.
-Generated bulk reads/splitting and regex consumption remain separate work.
+Generated bulk reads/splitting remain separate work; regex consumption is
+described in the [consumer manifest](transpiler/README.md).
 
 ### Regex replacement
 
@@ -773,6 +777,8 @@ DG's selection of standard C++ replacement notation:
 |---|---|
 | `sub(subject, regex, replacement)` | Owned subject with only its first match replaced |
 | `gsub(subject, regex, replacement)` | Owned subject with all standard-iteration matches replaced |
+| `sub_result(subject, regex, replacement)` | First replacement as `RegexText { text, matched }` |
+| `gsub_result(subject, regex, replacement)` | Global replacement as `RegexText { text, matched }` |
 
 Both preserve unmatched input; a normal miss returns an owned unchanged
 subject. Empty replacements delete matches. Empty matches retain DD#11's
@@ -782,8 +788,9 @@ standard progression, including the final boundary and nonempty retry;
 Use `$&` for the whole match, `$1` through `$99` for numbered groups, `$$`
 for a literal dollar, and the standard per-match prefix/suffix expansions.
 Backslashes are ordinary bytes: `\1` is not a group reference here.
-Computed templates follow the same format rules as literals; no native
-backslash validator or runtime rewriting adapter is added.
+Computed templates follow the same library format rules as literals.
+Generic library APIs do not interpret native backslash notation; generated
+source adapts it separately as described below.
 
 Subjects and templates are fully counted through NUL/high bytes, including
 partial views. Standard iterator matches feed `match_results::format` with
@@ -792,15 +799,19 @@ overload truncated a NUL-bearing template on this host. The formatter
 borrows its template; results own their bytes without a subject/format
 snapshot. Scalars and string-cell reads share the helpers.
 
-Regex errors retain the existing status-2 exception; allocation/length
-failures escape rather than return partial, empty, or unchanged success.
+Malformed-pattern errors retain the status-2 exception; engine-resource,
+allocation and length failures escape rather than return partial, empty,
+or unchanged success.
 Caller assignment happens only after successful evaluation, including
 destination-borrowed subject/template views. There are no hidden checkpoints
 or hidden lifecycle guards.
 
-The remaining regex consumer must translate native `\0`/`\1` notation, including
-evaluated templates and literal dollars/backslashes. That is separate from
-C++ source-string escaping and is not implemented by this runtime unit.
+The consumer now translates evaluated native `\0`/`\1` notation and literal
+dollars/backslashes before calling these APIs. That adapter is separate from
+C++ source-string escaping and does not change the generic library notation
+above. The result APIs supply text and matched truth without repeating the
+operation; a miss retains the subject with false, and empty successful output
+is still true.
 
 ### Program lifecycle, EXIT, and ERR
 

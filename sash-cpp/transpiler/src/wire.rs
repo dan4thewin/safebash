@@ -72,15 +72,12 @@ record!(Validation {
 });
 record!(Qualifications {
     command_resolution: CommandResolution,
-    regex_dialect: RegexDialect,
     lowering_observations: LoweringTarget,
 });
 choices!(CommandResolution { ProducerFilesystem });
-choices!(RegexDialect { Plan9 });
 choices!(LoweringTarget { NativeLinux });
 record!(Capabilities {
     signal_plan: UnavailableCapability,
-    target_regex_proofs: UnavailableCapability,
 });
 record!(UnavailableCapability {
     status: Availability
@@ -190,8 +187,8 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Document, String> {
         .get("ir_version")
         .and_then(Value::as_u64)
         .ok_or("missing or non-integer ir_version")?;
-    if version != 6 {
-        return Err(format!("unsupported: ir_version {version}; expected 6"));
+    if version != 7 {
+        return Err(format!("unsupported: ir_version {version}; expected 7"));
     }
     serde_json::from_value(value).map_err(|error| error.to_string())
 }

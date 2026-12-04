@@ -242,6 +242,15 @@ impl Emitter<'_> {
         let operation = self.checked.operation(id(statement)?)?;
         match &fact.result {
             CaptureKind::Value { r#type } => {
+                if matches!(operation.name.as_str(), "match" | "sub" | "gsub")
+                    && matches!(operation.target, CommandTarget::Builtin { .. })
+                {
+                    ensure(
+                        *r#type == Scalar::String && self.checked.scalar(expr)? == Scalar::String,
+                        "regex capture value/type disagreement",
+                    )?;
+                    return self.regex_value(statement, &operation.name, args, usage);
+                }
                 ensure(
                     usage != Use::Discard,
                     "unsupported: discarded direct-value capture",
@@ -361,25 +370,18 @@ impl Emitter<'_> {
                 let expression = match op.as_str() {
                     "-n" => format!("!{value}.empty()"),
                     "-z" => format!("{value}.empty()"),
+                    "r?" => format!("sash::is_regex({value})"),
                     _ => return self.unsupported(test, "unary test"),
                 };
                 Ok(self.temp(&expression))
             }
             TestKind::TestBinary { op, left, right } => {
                 let (left, left_type) = self.word(left)?;
-                let (right, right_type) = self.word(right)?;
                 ensure(
-                    left_type == Scalar::String && right_type == Scalar::String,
-                    "test operands are not string typed",
+                    left_type == Scalar::String,
+                    "test subject is not string typed",
                 )?;
-                let operator = match op.as_str() {
-                    "==" | "=" => "==",
-                    "!=" => "!=",
-                    "<" => "<",
-                    ">" => ">",
-                    _ => return self.unsupported(test, "binary test"),
-                };
-                Ok(self.temp(&format!("{left} {operator} {right}")))
+                self.comparison(op, &left, right)
             }
             TestKind::TestNot { expression } => {
                 let value = self.test(expression)?;

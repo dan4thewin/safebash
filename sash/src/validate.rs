@@ -24,6 +24,7 @@
 
 use crate::diagnostic::Diagnostic;
 use crate::ir::*;
+use crate::regex_validate::Syntax;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::RangeInclusive;
 
@@ -39,9 +40,10 @@ fn validate_block(
     index: usize,
     functions: &HashSet<String>,
     diags: &mut Vec<Diagnostic>,
+    syntax: Syntax,
 ) {
     for stmt in block {
-        validate_stmt(stmt, diags);
+        validate_stmt_ctx(stmt, diags, false, syntax);
     }
     check_commands(block, functions, diags); // SB5011: command resolution
 
@@ -57,7 +59,7 @@ fn validate_block(
     check_regex_replacements(block, diags); // SB4033: sub/gsub replacement escape
 }
 
-pub fn validate(program: &Program) -> Vec<Diagnostic> {
+pub(crate) fn validate(program: &Program, syntax: Syntax) -> Vec<Diagnostic> {
     let mut diags = crate::transform::AttemptSites::new(program).diagnostics;
 
     // Only `statements` admits definitions.
@@ -70,7 +72,7 @@ pub fn validate(program: &Program) -> Vec<Diagnostic> {
     }
 
     for (i, &block) in blocks.iter().enumerate() {
-        validate_block(block, i, &functions, &mut diags);
+        validate_block(block, i, &functions, &mut diags, syntax);
     }
     // SB4037 (DD#74): a function used as a predicate must `return` on every path
     check_predicate_definite_return(program, &functions, &mut diags);
@@ -1378,33 +1380,34 @@ fn report_non_returning_predicates(
 
 // ── Statement-level validation ─────────────────────────────────────
 
-fn validate_stmt(stmt: &Statement, diags: &mut Vec<Diagnostic>) {
-    validate_stmt_ctx(stmt, diags, false);
-}
-
-fn validate_stmt_ctx(stmt: &Statement, diags: &mut Vec<Diagnostic>, in_condition: bool) {
+fn validate_stmt_ctx(
+    stmt: &Statement,
+    diags: &mut Vec<Diagnostic>,
+    in_condition: bool,
+    syntax: Syntax,
+) {
     check_slice_result_use(stmt, in_condition, diags);
     match &stmt.kind {
-        StmtKind::Command(c) => validate_command(c, stmt.span, diags),
+        StmtKind::Command(c) => validate_command(c, stmt.span, diags, syntax),
         StmtKind::Declaration(d) => validate_declaration_stmt(d, stmt.span, in_condition, diags),
         StmtKind::Assignment(a) => validate_assignment_stmt(a, stmt.span, in_condition, diags),
-        StmtKind::If(i) => validate_if(i, diags),
-        StmtKind::While(w) => validate_loop(w.loop_parts(), diags),
-        StmtKind::CFor(f) => validate_loop(f.loop_parts(stmt.span), diags),
-        StmtKind::For(f) => validate_for(f, diags),
-        StmtKind::Group(g) => validate_group(g, in_condition, diags),
+        StmtKind::If(i) => validate_if(i, diags, syntax),
+        StmtKind::While(w) => validate_loop(w.loop_parts(), diags, syntax),
+        StmtKind::CFor(f) => validate_loop(f.loop_parts(stmt.span), diags, syntax),
+        StmtKind::For(f) => validate_for(f, diags, syntax),
+        StmtKind::Group(g) => validate_group(g, in_condition, diags, syntax),
         StmtKind::ArithTest(expr) => {
             // SB5007: check arithmetic in context
             validate_arith_context(expr, stmt.span, in_condition, diags);
         }
         StmtKind::Case(c) => {
             check_vacuous_dispatch(c, diags);
-            check_dispatch_regex_patterns(c, diags);
-            validate_nested(stmt, in_condition, diags);
+            check_dispatch_regex_patterns(c, diags, syntax);
+            validate_nested(stmt, in_condition, diags, syntax);
         }
         // Wrappers (List, Pipeline, Subshell, Suppressed, Redirected) and
         // reset-context constructs (Function, Case) — see `validate_nested`.
-        _ => validate_nested(stmt, in_condition, diags),
+        _ => validate_nested(stmt, in_condition, diags, syntax),
     }
     // Validate the expressions this statement owns. The walk is deliberately
     // NON-recursive: this function already visits every nested statement (via
@@ -1420,7 +1423,7 @@ fn validate_stmt_ctx(stmt: &Statement, diags: &mut Vec<Diagnostic>, in_condition
     // `in_condition` resets to false: a body is a function body, and the
     // condition context does not cross that boundary.
     for body in stmt.cmdsub_bodies() {
-        validate_children(body, false, diags);
+        validate_children(body, false, diags, syntax);
     }
 }
 
@@ -1470,23 +1473,28 @@ fn validate_declaration_stmt(
 /// context. DD#70/#71: the left operand of `&&`/`||` and the operand of `!`
 /// are boolean contexts; other wrappers forward `in_condition`; resetters
 /// (Function, Case) drop it (via `forwards_condition`).
-fn validate_nested(stmt: &Statement, in_condition: bool, diags: &mut Vec<Diagnostic>) {
+fn validate_nested(
+    stmt: &Statement,
+    in_condition: bool,
+    diags: &mut Vec<Diagnostic>,
+    syntax: Syntax,
+) {
     check_lookup_binding_suppression(stmt, diags);
     match &stmt.kind {
         StmtKind::List(l) => {
             let left_cond = matches!(l.op, ListOp::And | ListOp::Or) || in_condition;
-            validate_stmt_ctx(&l.left, diags, left_cond);
-            validate_stmt_ctx(&l.right, diags, in_condition);
+            validate_stmt_ctx(&l.left, diags, left_cond, syntax);
+            validate_stmt_ctx(&l.right, diags, in_condition, syntax);
             return;
         }
         StmtKind::Pipeline(p) if p.negated => {
-            validate_children(&p.commands, true, diags);
+            validate_children(&p.commands, true, diags, syntax);
             return;
         }
         // DD#74: `return <producer>` — validate the producer as a condition
         // (a `[[ ]]`/`(( ))`/command status producer, consumed by the return).
         StmtKind::ReturnProducer(inner) => {
-            validate_stmt_ctx(inner, diags, true);
+            validate_stmt_ctx(inner, diags, true, syntax);
             return;
         }
         _ => {}
@@ -1497,13 +1505,18 @@ fn validate_nested(stmt: &Statement, in_condition: bool, diags: &mut Vec<Diagnos
     // Taking them here too would validate a wrapper's substitution
     // twice and print each of its diagnostics twice.
     for body in stmt.structural_bodies() {
-        validate_children(body, inner, diags);
+        validate_children(body, inner, diags, syntax);
     }
 }
 
-fn validate_children(stmts: &[Statement], in_condition: bool, diags: &mut Vec<Diagnostic>) {
+fn validate_children(
+    stmts: &[Statement],
+    in_condition: bool,
+    diags: &mut Vec<Diagnostic>,
+    syntax: Syntax,
+) {
     for s in stmts {
-        validate_stmt_ctx(s, diags, in_condition);
+        validate_stmt_ctx(s, diags, in_condition, syntax);
     }
 }
 
@@ -1735,29 +1748,19 @@ fn value_is_capture(expr: &Expr) -> bool {
     found
 }
 
-fn validate_if(i: &If, diags: &mut Vec<Diagnostic>) {
-    for s in &i.condition {
-        validate_stmt_ctx(s, diags, true);
-    }
-    for s in &i.then_body {
-        validate_stmt_ctx(s, diags, false);
-    }
+fn validate_if(i: &If, diags: &mut Vec<Diagnostic>, syntax: Syntax) {
+    validate_children(&i.condition, true, diags, syntax);
+    validate_children(&i.then_body, false, diags, syntax);
     for elif in &i.elif_clauses {
-        for s in &elif.condition {
-            validate_stmt_ctx(s, diags, true);
-        }
-        for s in &elif.body {
-            validate_stmt_ctx(s, diags, false);
-        }
+        validate_children(&elif.condition, true, diags, syntax);
+        validate_children(&elif.body, false, diags, syntax);
     }
     if let Some(ref else_body) = i.else_body {
-        for s in else_body {
-            validate_stmt_ctx(s, diags, false);
-        }
+        validate_children(else_body, false, diags, syntax);
     }
 }
 
-fn validate_loop(w: LoopParts<'_>, diags: &mut Vec<Diagnostic>) {
+fn validate_loop(w: LoopParts<'_>, diags: &mut Vec<Diagnostic>, syntax: Syntax) {
     check_loop_read_condition(&w.condition, w.until, diags);
     for (body, in_condition) in [
         (w.init, false),
@@ -1766,7 +1769,7 @@ fn validate_loop(w: LoopParts<'_>, diags: &mut Vec<Diagnostic>) {
         (w.update, false),
     ] {
         for s in body {
-            validate_stmt_ctx(s, diags, in_condition);
+            validate_stmt_ctx(s, diags, in_condition, syntax);
         }
     }
 }
@@ -1818,14 +1821,14 @@ fn is_read_command(stmt: &Statement) -> bool {
     matches!(&c.name.kind, ExprKind::Literal(n) if n == "read")
 }
 
-fn validate_for(f: &For, diags: &mut Vec<Diagnostic>) {
+fn validate_for(f: &For, diags: &mut Vec<Diagnostic>, syntax: Syntax) {
     // Check glob patterns and unquoted expansions in for-loop words
     for w in &f.words {
         check_glob_list_word(w, diags);
         check_for_word(w, diags);
     }
     for s in &f.body {
-        validate_stmt_ctx(s, diags, false);
+        validate_stmt_ctx(s, diags, false, syntax);
     }
 }
 
@@ -1994,26 +1997,24 @@ fn stmt_is_collection_intrinsic(stmt: &Statement) -> bool {
 /// trailing ArithTest validates as condition. Outside that
 /// shape, forward `in_condition` unchanged to every body
 /// statement.
-fn validate_group(g: &Group, in_condition: bool, diags: &mut Vec<Diagnostic>) {
+fn validate_group(g: &Group, in_condition: bool, diags: &mut Vec<Diagnostic>, syntax: Syntax) {
     let is_comma_pattern = in_condition
         && g.body
             .last()
             .is_some_and(|s| matches!(s.kind, StmtKind::ArithTest(_)));
     if !is_comma_pattern {
-        for s in &g.body {
-            validate_stmt_ctx(s, diags, in_condition);
-        }
+        validate_children(&g.body, in_condition, diags, syntax);
         return;
     }
     let last = g.body.len() - 1;
     for (i, s) in g.body.iter().enumerate() {
-        validate_stmt_ctx(s, diags, i == last);
+        validate_stmt_ctx(s, diags, i == last, syntax);
     }
 }
 
 // ── SB5001/SB5002/SB4001: command-level rejections ─────────────
 
-fn validate_command(c: &Command, span: Span, diags: &mut Vec<Diagnostic>) {
+fn validate_command(c: &Command, span: Span, diags: &mut Vec<Diagnostic>, syntax: Syntax) {
     let name = expr_literal_str(&c.name);
 
     if check_heredoc(name, c, span, diags) {
@@ -2021,9 +2022,9 @@ fn validate_command(c: &Command, span: Span, diags: &mut Vec<Diagnostic>) {
     }
     check_trap(name, span, diags);
     check_signal(name, c, span, diags);
-    check_test_constructs(name, c, span, diags);
+    check_test_constructs(name, c, span, diags, syntax);
     check_attest_convert_names(name, c, span, diags);
-    check_regex_operand(name, c, diags);
+    check_regex_operand(name, c, diags, syntax);
     check_inline_glob(c, diags);
     check_glob_command(name, c, span, diags);
 }
@@ -2315,7 +2316,13 @@ fn check_disposition_arg(arg: &Expr, diags: &mut Vec<Diagnostic>) {
 }
 
 /// SB5019/SB5023: numeric test ops + literal regex validation inside `[[ ]]`.
-fn check_test_constructs(name: &str, c: &Command, span: Span, diags: &mut Vec<Diagnostic>) {
+fn check_test_constructs(
+    name: &str,
+    c: &Command,
+    span: Span,
+    diags: &mut Vec<Diagnostic>,
+    syntax: Syntax,
+) {
     // `attest` carries its predicate as a `Test` arg exactly like `[[ ]]`, so
     // the same operator rules have to apply to both. Without `attest` here,
     // `attest x [[ -v $x ]]` (and the DD#93 Part B shorthand `attest x -v`)
@@ -2330,7 +2337,7 @@ fn check_test_constructs(name: &str, c: &Command, span: Span, diags: &mut Vec<Di
         };
         check_unsupported_test_ops(test, diags);
         check_vacuous_test(test, diags);
-        check_test_regex_patterns(test, span, diags);
+        check_test_regex_patterns(test, span, diags, syntax);
     }
 }
 
@@ -2968,14 +2975,19 @@ fn test_references_var(test: &TestExpr, var: &str) -> bool {
 /// Every `=~` in the test is checked, not just a lone top-level one: under
 /// `&&`, `||` or `!` the check used to be skipped, so `[[ $x =~ a && $x =~ ( ]]`
 /// compiled and died at runtime with `regexp error`.
-fn check_test_regex_patterns(test: &TestExpr, span: Span, diags: &mut Vec<Diagnostic>) {
+fn check_test_regex_patterns(
+    test: &TestExpr,
+    span: Span,
+    diags: &mut Vec<Diagnostic>,
+    syntax: Syntax,
+) {
     match test {
         TestExpr {
             kind: TestExprKind::Binary { op, right, .. },
             ..
         } => {
             if op == "=~" {
-                check_regex_pattern(right, "invalid regex pattern", span, diags);
+                check_regex_pattern(right, "invalid regex pattern", span, diags, syntax);
             }
         }
         TestExpr {
@@ -2985,7 +2997,7 @@ fn check_test_regex_patterns(test: &TestExpr, span: Span, diags: &mut Vec<Diagno
         TestExpr {
             kind: TestExprKind::Not(inner),
             ..
-        } => check_test_regex_patterns(inner, span, diags),
+        } => check_test_regex_patterns(inner, span, diags, syntax),
         TestExpr {
             kind: TestExprKind::And(l, r),
             ..
@@ -2994,8 +3006,8 @@ fn check_test_regex_patterns(test: &TestExpr, span: Span, diags: &mut Vec<Diagno
             kind: TestExprKind::Or(l, r),
             ..
         } => {
-            check_test_regex_patterns(l, span, diags);
-            check_test_regex_patterns(r, span, diags);
+            check_test_regex_patterns(l, span, diags, syntax);
+            check_test_regex_patterns(r, span, diags, syntax);
         }
     }
 }
@@ -3006,7 +3018,7 @@ fn check_test_regex_patterns(test: &TestExpr, span: Span, diags: &mut Vec<Diagno
 /// compile and die at runtime with `regexp error`. The `${x:s/…}` sugar, every
 /// edit of a `,` chain, and the `x =~ s/…` statement all desugar to `sub`/
 /// `gsub` and reach this through their capture bodies.
-fn check_regex_operand(name: &str, c: &Command, diags: &mut Vec<Diagnostic>) {
+fn check_regex_operand(name: &str, c: &Command, diags: &mut Vec<Diagnostic>, syntax: Syntax) {
     let (patterns, what) = match name {
         "rglob" => (c.args.get(2..), "invalid regex pattern"),
         "sub" | "gsub" => (c.args.get(1..2), "invalid regex in substitution"),
@@ -3014,21 +3026,27 @@ fn check_regex_operand(name: &str, c: &Command, diags: &mut Vec<Diagnostic>) {
         _ => return,
     };
     for re in patterns.unwrap_or_default() {
-        check_regex_pattern(re, what, re.span, diags);
+        check_regex_pattern(re, what, re.span, diags, syntax);
     }
 }
 
 /// A regex dispatch's patterns obey the same rules as `[[ =~ ]]` operands.
-fn check_dispatch_regex_patterns(c: &Case, diags: &mut Vec<Diagnostic>) {
+fn check_dispatch_regex_patterns(c: &Case, diags: &mut Vec<Diagnostic>, syntax: Syntax) {
     if c.op != "=~" {
         return;
     }
     for p in c.items.iter().flat_map(|it| &it.patterns) {
-        check_regex_pattern(p, "invalid regex pattern", p.span, diags);
+        check_regex_pattern(p, "invalid regex pattern", p.span, diags, syntax);
     }
 }
 
-fn check_regex_pattern(expr: &Expr, what: &str, span: Span, diags: &mut Vec<Diagnostic>) {
+fn check_regex_pattern(
+    expr: &Expr,
+    what: &str,
+    span: Span,
+    diags: &mut Vec<Diagnostic>,
+    syntax: Syntax,
+) {
     if let Some(at) = trusted_pattern_read(expr) {
         diags.push(Diagnostic::error_span(
             at,
@@ -3042,7 +3060,7 @@ fn check_regex_pattern(expr: &Expr, what: &str, span: Span, diags: &mut Vec<Diag
     let Some(pattern) = static_pattern_text(expr) else {
         return;
     };
-    if let Err(msg) = crate::regex_validate::validate_regex(&pattern) {
+    if let Err(msg) = syntax.validate(&pattern) {
         diags.push(Diagnostic::error_span(
             span,
             "SB5023",

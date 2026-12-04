@@ -37,10 +37,19 @@ EXPECTED = {
     "tail-write": b"",
     "tail-capture": b"",
     "tail-void": b"",
+    "regex": b"parameter:match\nparameter:invalid\nparameter:miss\ncaller:proved\n"
+    b"groups:4:keep:ab:a:b\nmiss:4:keep\nfresh:1:a\nfresh:1:\nrepeated:3:a:a\ndispatch\ndefault\n"
+    b"lazy-dispatch\nlazy-pattern\nalias:ab:a:a\nslot:5\nappended:a:a\ntext:<a>\nabsent:<>\n",
+    "regex-templates": b"groups:12-ab-ab12\nmiss:abc\nempty:<>\n"
+    b"computed:a0:$&:$$:a:\\\nalias:$&\nsugar:aXaX\nchain:A!A!\nN\0L\n"
+    b"literal:\\q\\$`$&$1$99$'\\\nsplit:a\nbytes:\xc3\xa9\n",
+    "regex-target": b"lookahead\nbackreference\ncounted\nzero:3\n",
 }
+NATIVE_REFUSALS = {"regex-target": b"SB5023"}
 CASES = [
     (name, [], 0, None)
-    for name in ("functions", "control", "collections", "exact", "captures")
+    for name in ("functions", "control", "collections", "exact", "captures",
+                 "regex", "regex-templates", "regex-target")
 ] + [
     ("publication", [], 17, b"/bin/sh: command failed (exit 7)"),
     ("terminal", [], 19, None),
@@ -120,6 +129,8 @@ def check_result(name, args, expected_status, diagnostic, result, *, native=Fals
 def execute(binaries, *, native=False):
     observations = []
     for name, args, status, diagnostic in CASES:
+        if native and name in NATIVE_REFUSALS:
+            continue
         label = name + ("-" + args[0] if args else "")
         work = binaries / (label + ".work")
         work.mkdir(exist_ok=True)
@@ -158,21 +169,23 @@ def generate(options):
     for name in EXPECTED:
         source = SOURCES / (name + ".sb")
         (corpus / (name + ".sb")).write_bytes(source.read_bytes())
-        ir = run([options.sash, source, "--emit-ir"], corpus / (name + ".produce"))
+        ir = run([options.sash, source, "--emit-ir", "--skip-regex-validation"],
+                 corpus / (name + ".produce"))
         succeeded(ir, f"{name}: checked JSON producer")
         document = json.loads(ir.stdout)
-        require(document["ir_version"] == 6, f"{name}: unexpected producer version")
+        require(document["ir_version"] == 7, f"{name}: unexpected producer version")
         require(
             document["validation"]["source_taint"] == "enforced"
             and document["validation"]["ssa_taint"] == "enforced",
             f"{name}: validation was bypassed",
         )
         (corpus / (name + ".json")).write_bytes(ir.stdout)
-        checked = run([options.consumer, "--check", "-"], corpus / (name + ".check"),
+        consumer = [options.consumer, "--regex-validator", options.regex_validator]
+        checked = run([*consumer, "--check", "-"], corpus / (name + ".check"),
                       data=ir.stdout)
         succeeded(checked, f"{name}: consumer check")
         require(not checked.stdout and not checked.stderr, f"{name}: --check published output")
-        translated = run([options.consumer, "-"], corpus / (name + ".translate"),
+        translated = run([*consumer, "-"], corpus / (name + ".translate"),
                          data=ir.stdout)
         succeeded(translated, f"{name}: consumer")
         require(translated.stdout and not translated.stderr, f"{name}: incomplete translation")
@@ -182,17 +195,23 @@ def generate(options):
              "-o", native / name],
             corpus / (name + ".native-build"), limit=60,
         )
-        succeeded(compiled, f"{name}: native preservation build")
+        if name in NATIVE_REFUSALS:
+            require(compiled.returncode != 0 and NATIVE_REFUSALS[name] in compiled.stderr,
+                    f"{name}: expected native dialect refusal: {compiled.stderr!r}")
+        else:
+            succeeded(compiled, f"{name}: native preservation build")
         sources[name] = {
             suffix: digest(corpus / (name + "." + suffix))
             for suffix in ("sb", "json", "cpp")
         }
     execute(native, native=True)
     save_json(corpus / "manifest.json", {
-        "state": "complete", "wire_version": 6,
+        "state": "complete", "wire_version": 7,
         "compiler_sha256": digest(options.sash),
         "native_runtime_sha256": digest(options.native_runtime),
         "consumer_sha256": digest(options.consumer),
+        "regex_validator_sha256": digest(options.regex_validator),
+        "native_dialect_refusals": {name: code.decode() for name, code in NATIVE_REFUSALS.items()},
         "harness_sha256": digest(__file__),
         "runtime_sources": runtime_sources(),
         "fixtures": sources,
@@ -235,6 +254,30 @@ def replay(options):
     })
 
 
+def validator(options):
+    build = options.build.resolve()
+    build.mkdir(parents=True, exist_ok=True)
+    for name, data, status in (
+        ("empty", b"", 0),
+        ("malformed", b"[", 1),
+        ("complete-input", b"a" * 4096 + b"[", 1),
+    ):
+        result = run([options.helper], build / name, data=data)
+        require(result.returncode == status and not result.stdout
+                and bool(result.stderr) == (status != 0),
+                f"validator {name}: unexpected result {result.returncode}: {result.stderr!r}")
+    with open(os.devnull, "wb") as unreadable:
+        result = run([options.helper], build / "read-error", stdin=unreadable)
+    require(result.returncode == 2 and not result.stdout
+            and result.stderr == b"regex validator: failed to read pattern\n",
+            f"validator read error: unexpected result {result.returncode}: {result.stderr!r}")
+    save_json(build / "acceptance.json", {
+        "helper_sha256": digest(options.helper),
+        "cases": 4,
+    })
+    print("regex validator I/O: 4 cases")
+
+
 def arguments():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
@@ -243,12 +286,16 @@ def arguments():
     generation.add_argument("--sash", type=Path, required=True)
     generation.add_argument("--native-runtime", type=Path, required=True)
     generation.add_argument("--consumer", type=Path, required=True)
+    generation.add_argument("--regex-validator", type=Path, required=True)
     execution = commands.add_parser("replay")
     execution.add_argument("--corpus", type=Path, required=True)
     execution.add_argument("--build", type=Path, required=True)
     execution.add_argument("--runtime", type=Path, required=True)
     execution.add_argument("--cxx", default=os.environ.get("CXX", "c++"))
     execution.add_argument("--flags", default="")
+    helper = commands.add_parser("validator")
+    helper.add_argument("--build", type=Path, required=True)
+    helper.add_argument("--helper", type=Path, required=True)
     return parser.parse_args()
 
 
@@ -257,6 +304,8 @@ if __name__ == "__main__":
         args = arguments()
         if args.action == "generate":
             generate(args)
+        elif args.action == "validator":
+            validator(args)
         else:
             replay(args)
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:

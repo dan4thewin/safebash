@@ -1,4 +1,4 @@
-// Generated from checked sash JSON IR version 6.
+// Generated from checked sash JSON IR version 7.
 #include "sash/runtime.hpp"
 #include <limits>
 
@@ -12,6 +12,34 @@ const char* const* program_argv = nullptr;
         value.pop_back();
     }
     return value;
+}
+
+[[maybe_unused]] std::string source_replacement(std::string_view value) {
+    std::string result;
+    for (std::size_t i = 0; i < value.size(); ++i) {
+        if (value[i] == '\\' && i + 1 < value.size()) {
+            const auto next = value[i + 1];
+            if (next >= '0' && next <= '9') {
+                if (next == '0') {
+                    result += "$&";
+                } else {
+                    // Two digits keep a following literal digit out of the group number.
+                    result += "$0";
+                    result += next;
+                }
+                ++i;
+                continue;
+            }
+            if (next == '\\') {
+                result += '\\';
+                ++i;
+                continue;
+            }
+        }
+        if (value[i] == '$') result += '$';
+        result += value[i];
+    }
+    return result;
 }
 
 [[maybe_unused]] std::string argument(const std::vector<std::string>& values,

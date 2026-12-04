@@ -22,11 +22,11 @@ The coordinator is `../notes-exp/tasks/cpp-current-main-roadmap.md`;
 the old runtime-task slug remains the whole-library completion owner.
 The consumer is an independent Rust CLI in `transpiler/`, reading canonical
 JSON and emitting C++17 without importing compiler internals. The integration
-producer implements JSON version 6, documented in `../docs/IR.md`.
-`transpiler/README.md` is the exact first-slice capability manifest, not a
-whole-language claim. Bounded runtime alignment and actual generated
-acceptance are delivered; regex, process/readers, signals and ERR attempts
-retain their later owners. Do not treat the old native tree or hand-written
+producer implements JSON version 7, documented in `../docs/IR.md`.
+`transpiler/README.md` is the exact delivered capability manifest, not a
+whole-language claim. Bounded runtime alignment, the first generated slice
+and regex are delivered; process/readers, selectors, signals and ERR attempts
+retain their owners. Do not treat the old native tree or hand-written
 pairs as current-main/generated-code evidence.
 
 Build and exercise changes with `mk -p 1 test` in this directory. Use distinct
@@ -52,6 +52,17 @@ that frozen corpus without regeneration, including on Darwin. Keep distinct
 compiler/sanitizer `BUILD` directories; never hand-edit generated C++ or
 manifest hashes. A changed consumer/harness/runtime requires ordinary
 regeneration and affected acceptance, not a newly blessed old corpus.
+
+Generate C++ inputs with `sash --emit-ir --skip-regex-validation`. The
+frontend retains language, immutability, `r?` flow and taint checking; the
+consumer always checks direct literal uses with `sash-regex-check`, built
+with the selected C++ toolchain. `REGEX_VALIDATOR` selects an explicit
+executable or wrapper for generation/boundary checks; standalone translation
+uses `--regex-validator PROGRAM` or finds `sash-regex-check` on PATH.
+When the target library differs, run that target's actual helper during
+generation, not only during replay. Keep a distinct corpus and record both
+wrapper and target-helper identities. No regex proof protocol or duplicate
+consumer flow analysis is needed.
 
 The build selects Linux or Darwin automatically. Shared POSIX launch,
 I/O, descriptor restoration, and child ownership stay in
@@ -222,12 +233,13 @@ Existing helper out-arrays build owned captures locally and swap once;
 no-match clears that helper target and exceptions preserve it. Current
 source fillers instead require a private batch followed by ordinary
 accumulation or fresh immutable scratch publication; no-match must not
-clear an ordinary source destination. That integration is pending.
-Current source r? must give quiet false for malformed candidates using the
-actual target dialect, with resource faults kept distinct. Shared immutable-
-value/all-reaching-path proof is not a Plan 9 certificate for ECMAScript
-and cannot be replaced by a taint exemption. The existing status-2 exception
-API alone does not implement that contract. Reject literal NUL in patterns
+clear an ordinary source destination. Generated regex fills now use that
+private-batch/append path and expire scratch at its retained construction site.
+`is_regex` supplies quiet false for malformed candidates using the actual
+target dialect, while allocation and engine-resource faults propagate.
+Shared immutable-value/all-reaching-path proof remains in the frontend;
+literal function arguments alone are not proof on the C++ export route.
+Reject literal NUL in patterns
 with an explicit diagnostic directing to `\x00`; do not silently truncate
 or rewrite them.
 Copy-allocation faults use the host string capacity's exact allocation
@@ -244,11 +256,11 @@ standard iterator and explicit-range match formatter: this host's
 convenience replacement overload truncated NUL-bearing formats.
 Preserve unmatched input and return owned unchanged input on a normal miss,
 never as an exception fallback. Destination-borrowed views remain valid
-until evaluation completes. Native-template translation belongs to the
-remaining regex consumer, not a runtime adapter (experiment DD#12).
-The consumer must also preserve the source text-plus-matched/no-match result
-without running replacement twice; the current string-only helpers do not
-yet supply the complete source result interface.
+until evaluation completes. The consumer's `source_replacement` adapts
+evaluated native templates, not the generic runtime APIs (experiment DD#12).
+Use `match_result`/`sub_result`/`gsub_result` for separate text and matched
+truth without repeating the operation; successful empty text is not a miss.
+The existing string-only APIs remain available to C++ library callers.
 Replacement allocation faults derive their exact size from the completed
 output capacity, not the borrowed template's capacity. First prove the
 search/complete iterator walk succeeds under that same fault.

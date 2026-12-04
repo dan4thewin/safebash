@@ -7,7 +7,7 @@ use crate::{PreparedProgram, TaintEnforcement};
 
 mod facts;
 
-pub(crate) const IR_VERSION: u64 = 6;
+pub(crate) const IR_VERSION: u64 = 7;
 
 pub(crate) fn emit_ir(prepared: &PreparedProgram) -> String {
     let ssa_taint = prepared
@@ -29,12 +29,10 @@ pub(crate) fn emit_ir(prepared: &PreparedProgram) -> String {
         },
         "qualifications": {
             "command_resolution": "producer_filesystem",
-            "regex_dialect": "plan9",
             "lowering_observations": "native_linux",
         },
         "capabilities": {
             "signal_plan": {"status": "unavailable"},
-            "target_regex_proofs": {"status": "unavailable"},
         },
         "program": program(&prepared.source.readable),
         "facts": facts::emit(prepared),

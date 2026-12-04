@@ -1,10 +1,12 @@
-# JSON IR, version 6
+# JSON IR, version 7
 
 `sash --emit-ir FILE.sb` writes one UTF-8 JSON document, pretty-printed with
 two-space indentation and a final newline. Every native compile embeds the
 same prepared text; `sash --extract PROGRAM ir` returns it verbatim. Versions
-1-5 were Janet data, not this format. A consumer must recognize the version
-explicitly; extraction does not upgrade old artifacts.
+1-5 were Janet data; version 6 introduced JSON. Version 7 removes the
+`regex_dialect` qualification and `target_regex_proofs` placeholder. A
+consumer must recognize the version explicitly; extraction does not upgrade
+old artifacts.
 
 The document separates the source-shaped `program` from linked, retained
 compiler `facts`. It is inert data, not executable SSA or a C++ runtime-call
@@ -26,11 +28,11 @@ Every document has these fields:
 
 | Field | Contents |
 |---|---|
-| `ir_version` | Integer `6` |
+| `ir_version` | Integer `7` |
 | `producer` | `name: "sash"`, `version`: compiler package-version string |
 | `validation` | `structure`, `binding_resolution`, `types`: `"enforced"`; `source_taint`, `ssa_taint`: `"enforced"` or `"bypassed"` |
-| `qualifications` | `command_resolution: "producer_filesystem"`, `regex_dialect: "plan9"`, `lowering_observations: "native_linux"` |
-| `capabilities` | `signal_plan` and `target_regex_proofs`, each `{"status":"unavailable"}` |
+| `qualifications` | `command_resolution: "producer_filesystem"`, `lowering_observations: "native_linux"` |
+| `capabilities` | `signal_plan: {"status":"unavailable"}` |
 | `program` | `body`: body node; `exit`, `err`: nullable body nodes |
 | `facts` | The fact tables described below |
 
@@ -41,10 +43,25 @@ records the checks that actually ran; it is **not authentication** of edited
 JSON or a promise of target support. `--manifest` retains its earlier admission
 boundary and is not an alias for this checked artifact.
 
-Resolved external paths describe the producer's filesystem. Native regex
-validation is not an ECMAScript proof. Native lowering observations are not
-a portable signal plan. In particular, unavailable capabilities must not be
-interpreted as empty, safe plans.
+Resolved external paths describe the producer's filesystem. Native lowering
+observations are not a portable signal plan. In particular, an unavailable
+plan must not be interpreted as an empty, safe plan.
+
+For the C++ consumer, produce IR with
+`sash --emit-ir --skip-regex-validation FILE.sb`. This explicitly defers
+engine-specific literal pattern syntax while keeping shared language,
+immutability, same-value/all-reaching-path `r?` proof and taint checking.
+It is restricted to IR export, without `--emit-c` or `--manifest`. Ordinary
+native/C compilation and default IR export retain Plan 9 syntax validation.
+
+The consumer always validates direct literal pattern uses with its selected
+engine, including those in unused definitions and unreached alternatives.
+Literal `r?` candidates and ordinary strings remain data, not static pattern
+uses. Dynamic pattern uses retain the frontend's proof requirement; this
+export route does not certify them merely because a caller supplied literal
+bytes. Genuine caller-side `r?` proof for an unchanged immutable value still
+propagates. No regex certificates, syntax-skip marker or deferred-check ledger
+are exported, and the consumer does not repeat the frontend's proof analysis.
 
 Consumers must reject unknown versions, duplicate object keys, unknown tags,
 missing required facts, dangling identities, and unsupported constructs,

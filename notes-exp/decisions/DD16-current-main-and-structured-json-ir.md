@@ -38,8 +38,8 @@ of consumer support beyond the delivered capability manifest.
    by `--emit-ir` and embedded in native artifacts; extraction stays verbatim.
    Do not maintain a parallel legacy exporter or a lossy human-only format.
    Run the shared SSA taint backstop before export. Preserve the existing
-   taint bypass switches and state which checks were enforced or bypassed;
-   never describe a bypassed or unreached check as passed. Native/C admission
+   taint bypass switches. The IR carries semantic inputs, not a history of
+   checks applied or a producer/consumer trust protocol. Native/C admission
    and `--manifest` admission otherwise remain unchanged.
 7. Preserve recognizable functions, calls, branches, and loop headers,
    including first-class C-style loops. Keep source names and honest
@@ -52,8 +52,9 @@ of consumer support beyond the delivered capability manifest.
 8. The producer retains the shared compiler's checked identities, types,
    signatures, effective void/status/int results, operation roles, and
    source-FD inventory. The consumer must not rediscover those facts.
-   Compiler-owned signal planning and target-qualified regex proofs need
-   explicit contracts, not consumer-private taint or control analyses.
+   Compiler-owned signal planning needs an explicit contract. Regex proof
+   stays in the shared frontend; target syntax validation belongs to the
+   consumer, not a second source taint or control analysis.
 9. Implement the independent JSON reader/C++17 emitter as a standalone
    Rust CLI under `sash-cpp/`. It imports no compiler crate or internal AST.
    Its input contract is the serialized document, not a private Rust API.
@@ -61,7 +62,8 @@ of consumer support beyond the delivered capability manifest.
     runtime family: functions/typed results, branches, C-style continuation,
     collection passing, external stdout capture with separate status, and
     current EXIT/ERR routing. Refuse unsupported features explicitly.
-    Regex, pipelines/jobs, signals, and ERR call attempts have later owners.
+    Regex is a delivered extension; pipelines/jobs, signals, directory
+    selectors and ERR call attempts retain their later owners.
 
 ## Baseline and authority
 
@@ -79,21 +81,26 @@ provenance points. Refresh the implementation base and record it per
 milestone without rewriting the preserved experiment history.
 
 The protected native-main baseline still emits Janet. The integration branch
-now implements JSON version 6 and coherently updates DD104/DD109, CLI/docs,
+now implements JSON version 7 and coherently updates DD104/DD109, CLI/docs,
 fixtures and artifact assertions. See the [wire reference](../../docs/IR.md)
 and [producer delivery](../journal/054-structured-json-ir.md). The independent
 consumer now compiles and executes the same frozen representative corpus on
 Linux GCC/Clang and real Apple Clang/libc++;
 [journal 055](../journal/055-first-generated-cpp-slice.md) records that
-separate result. The [capability manifest](../../sash-cpp/transpiler/README.md)
+separate first-slice result; [journal 057](../journal/057-target-regex-alignment.md)
+records the regex extension. The [capability manifest](../../sash-cpp/transpiler/README.md)
 limits admission to the actual implemented subforms. Protected main still
 does not emit JSON; no main adoption or full-language completion is implied.
 
 The retained regex differences require target-consistent validation.
 A Plan 9 validity result cannot certify ECMAScript execution. Literal
 admission, `r?`, immutable-value proof, and consumers must agree on the
-target dialect. DD#12's consumer translation includes computed replacement
-templates and literal dollars/backslashes, not only C++ string escaping.
+target dialect. The frontend may skip engine-specific syntax validation for
+IR export; the consumer always validates direct literal pattern operands
+with its actual C++ engine. It does not need serialized proof certificates
+or a list of deferred checking obligations. DD#12's consumer translation
+includes computed replacement templates and literal dollars/backslashes,
+not only C++ string escaping.
 
 ## Export validation boundary
 
@@ -102,14 +109,46 @@ export with a pre-backstop inspection snapshot. `--emit-ir` must therefore
 reject a program that fails the shared SSA taint verifier, just as native
 and C emission do. The old early-return behavior is not retained as a second
 inspection dialect. Existing `--no-taint-cst` and `--no-taint` keep their
-actual scopes, with explicit provenance in the document.
+actual scopes. DG subsequently clarified on 2026-12-04 that the consumer
+does not need the producer's check history. That changes the wire-record
+requirement, not which shared checks the producer runs.
 
 The driver prepares the capture after the required checks and gives those
 same bytes to stdout or native embedding. Code generation does not rerun
 serialization or reconstruct semantic facts. `--manifest` retains its
 dependency-inspection boundary; C stdout emission retains its own existing
-checks and has no ELF embedding obligation. Provenance describes the
-producer's work, not authentication of subsequently edited JSON.
+checks and has no ELF embedding obligation.
+
+### Regex separation (2026-12-04)
+
+DG selected syntax skipping in the native producer and unconditional literal
+regex validation in the transpiler, rather than coupling the producer to a
+C++ validator. Shared language, immutability, same-value/all-reaching-path
+`r?` proof, forced-pattern refusal and the SSA taint backstop remain in the
+producer. Only engine-specific syntax admission moves to the target.
+Literal `r?` candidates and ordinary strings are data, not static pattern
+uses. Failed target validation must not publish C++.
+
+DG also directed removal of automatic literal-argument certification to the
+[native backlog](../../notes/tasks/regex-literal-argument-validation.md), with
+the transpiler proceeding under that stricter rule now. Actual caller-side
+`r?` proof for an unchanged immutable argument still propagates. Ordinary
+native/C admission is not changed by this experiment implementation.
+
+The AI's reversible implementation choices are an IR-only
+`--skip-regex-validation` switch and a consumer-side validator executable
+built with the selected C++ toolchain. The latter can run through an explicit
+executable wrapper when the target's standard library differs from the
+consumer host's. This does not select a producer target profile, new regex
+grammar, cache or cryptographic identity mechanism.
+
+The delivered regex milestone removes the old wire dialect/proof placeholders
+in JSON7 rather than replacing them with a target-certificate protocol. JSON6's existing
+taint-bypass provenance and the first consumer's bypass refusal are otherwise
+preserved; simplifying those is not a prerequisite or an implicit admission
+change in this milestone. The same-value/all-path analysis is not copied into
+the consumer. `rglob` remains refused until the remaining-runtime owner
+provides the shared directory selector and its generated acceptance.
 
 ## Readability and proof
 

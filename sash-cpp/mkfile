@@ -8,6 +8,7 @@ CXXFLAGS=-std=c++17 -Wall -Wextra -Wpedantic -Werror -g
 SASH=../target/release/sash
 SASH_RT_LIB=../sash-rt/target/release/libsash_rt.a
 CONSUMER=transpiler/target/release/sash-to-cpp
+REGEX_VALIDATOR=$BUILD/sash-regex-check
 CORPUS=build/generated
 
 build:V:
@@ -20,6 +21,7 @@ build:V:
 	$CXX $CPPFLAGS $CXXFLAGS $SANITIZE -c src/platform_$PLATFORM.cpp -o $BUILD/platform.o &&
 	rm -f $BUILD/libsash_cpp.a &&
 	$AR rcs $BUILD/libsash_cpp.a $BUILD/runtime.o $BUILD/lifecycle.o $BUILD/platform_posix.o $BUILD/platform.o &&
+	$CXX $CPPFLAGS $CXXFLAGS $SANITIZE src/regex_check.cpp $BUILD/libsash_cpp.a -o $BUILD/sash-regex-check &&
 	$CXX $CPPFLAGS $CXXFLAGS $SANITIZE examples/greetings.cpp $BUILD/libsash_cpp.a -o $BUILD/greetings &&
 	$CXX $CPPFLAGS $CXXFLAGS $SANITIZE examples/job_report.cpp $BUILD/libsash_cpp.a -o $BUILD/job_report &&
 	$CXX $CPPFLAGS $CXXFLAGS $SANITIZE examples/stream_report.cpp $BUILD/libsash_cpp.a -o $BUILD/stream_report &&
@@ -45,6 +47,7 @@ fixtures:V: build
 	chmod 755 $BUILD/no-shebang
 
 test:V: fixtures
+	python3 tests/generated.py validator --build $BUILD/validator-checks --helper $BUILD/sash-regex-check &&
 	$CXX $CPPFLAGS $CXXFLAGS $SANITIZE tests/runtime.cpp $BUILD/libsash_cpp.a -o $BUILD/runtime-tests &&
 	timeout 30 $BUILD/runtime-tests $BUILD/command-helper &&
 	timeout 10 $BUILD/greetings > $BUILD/greetings.actual &&
@@ -143,11 +146,11 @@ consumer-check:V:
 	cargo fmt --manifest-path transpiler/Cargo.toml --check &&
 	cargo clippy --manifest-path transpiler/Cargo.toml --target-dir transpiler/target --all-targets --locked -- -D warnings
 
-generate:V: consumer
-	python3 tests/generated.py generate --corpus "$CORPUS" --sash "$SASH" --native-runtime "$SASH_RT_LIB" --consumer "$CONSUMER"
+generate:V: consumer build
+	python3 tests/generated.py generate --corpus "$CORPUS" --sash "$SASH" --native-runtime "$SASH_RT_LIB" --consumer "$CONSUMER" --regex-validator "$REGEX_VALIDATOR"
 
 consumer-test:V: generate
-	python3 tests/consumer.py --corpus "$CORPUS" --build "$BUILD/consumer-controls" --sash "$SASH" --consumer "$CONSUMER"
+	python3 tests/consumer.py --corpus "$CORPUS" --build "$BUILD/consumer-controls" --sash "$SASH" --consumer "$CONSUMER" --regex-validator "$REGEX_VALIDATOR"
 
 generated-test:V: build
 	python3 tests/generated.py replay --corpus "$CORPUS" --build "$BUILD/generated" --runtime "$BUILD/libsash_cpp.a" --cxx "$CXX" --flags="$SANITIZE"

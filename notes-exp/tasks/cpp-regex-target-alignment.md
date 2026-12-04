@@ -1,6 +1,6 @@
 ---
 title: "Align target regex validation, proofs, results, and replacement translation"
-status: open
+status: done
 priority: P2
 kind: feature
 depends:
@@ -21,53 +21,64 @@ Those choices do not preserve obsolete publication or result contracts.
 
 ## Validation and proof
 
-- [ ] Reconcile the current shared frontend with
+- [x] Reconcile the current shared frontend with
   [native DD132](https://github.com/dan4thewin/safebash/blob/85299be94d072227b63c53cdc0bff3f57b4a3b41/notes/decisions/DD132-validated-regex-immutable-scratch.md).
   Pattern validity is target-qualified, separate from taint, and attached
   to the same immutable value on every reaching path.
-- [ ] Make literal validation and quiet `r?` use the actual consumer
+- [x] Make literal validation and quiet `r?` use the actual consumer
   dialect. Neither a Plan 9 proof nor a generic Rust regex parser certifies
   ECMAScript. Preserve the target's explicit literal-NUL pattern rule.
-- [ ] Malformed candidates yield quiet false where `r?` requires it.
+- [x] Malformed candidates yield quiet false where `r?` requires it.
   Allocation/resource/invariant failures remain failures, not invalid-pattern
   or no-match results. Do not blanket-catch `std::regex_error` categories
   that represent resource failures as malformed input.
-- [ ] Preserve proof through unchanged values and fresh immutable instances,
+- [x] Preserve proof through unchanged values and fresh immutable instances,
   not byte-changing composition or an expired scratch lifetime. `:!` and
   taint bypasses cannot establish validity.
-- [ ] Use shared source proof/ownership analysis. The consumer may validate
+- [x] Use shared source proof/ownership analysis. The consumer may validate
   its wire data and target engine, but must not grow another independent
   source taint, binding, or all-path proof checker.
 
-**Decision gate before implementation:** present the concrete producer/target
-validation boundary and its compiler-host/deployment implications. A
-producer target profile with access to the actual C++ validator and a
-carefully separated target-validation phase have different packaging costs.
-Choose an approach that preserves shared source proof checking and actual
-ECMAScript admission; do not silently narrow the language to the intersection
-of Plan 9 and ECMAScript or add a new public CLI/profile switch by accident.
-The semantic policy is settled; the public interface/validator deployment
-mechanism is not. This does not block the regex-free first slice.
+**Boundary settled, implementation authorized (2026-12-04):** DG selected
+an explicit producer syntax-skip route and consumer-owned literal validation.
+Keep shared language/proof checking in the frontend. Do not require a C++
+validator in the native producer, restrict patterns to the dialect
+intersection, or export check histories/deferred-proof obligations.
+
+DG directed automatic literal-function-argument certification to the
+[native backlog](../../notes/tasks/regex-literal-argument-validation.md).
+The C++ export route adopts the intended stricter rule now; ordinary native/C
+enforcement remains deferred. Preserve genuine caller-side `r?` proof on
+unchanged immutable values rather than requiring redundant checks in callees.
+
+The AI chose `--skip-regex-validation`, restricted to IR export, and a small
+consumer-side validator built with the selected C++ compiler. Explicit
+validator executables/wrappers keep target-library selection outside the
+producer. These are implementation choices, not a new proof protocol.
 
 ## Results, templates, and publication
 
-- [ ] Carry text and matched/no-match separately for substitutions. A normal
+- [x] Carry text and matched/no-match separately for substitutions. A normal
   miss retains the subject text and false; capture consumption/discard uses
   the producer's result facts, not whether the text happens to be empty.
-- [ ] Translate evaluated native replacement values to DD12's C++ notation.
+- [x] Translate evaluated native replacement values to DD12's C++ notation.
   Preserve literal dollar/backslash bytes, numbered/whole-match references,
   NUL and non-ASCII data. Do not let native literal text accidentally become
   C++ prefix/suffix/group syntax, or evaluate an operand twice.
-- [ ] Keep source replacements, C++ literal encoding, and runtime template
+- [x] Keep source replacements, C++ literal encoding, and runtime template
   translation as distinct stages. Cover literals, computed values, cells,
   substitution sugar/chains, and aliases of the destination.
-- [ ] Build capture batches privately, then use the shared ordinary-append
+- [x] Build capture batches privately, then use the shared ordinary-append
   or scratch-construction publication path. Normal miss does not clear an
   ordinary destination. Preserve empty groups, zero-length matches, and
   unchanged destination on failure.
-- [ ] Include `rglob` pattern proof/target matching when the common directory
-  selector becomes available. Do not implement another directory walker
-  or reinterpret regex syntax as glob syntax.
+
+The conditional `rglob` integration moves with `glob` to the
+[remaining runtime's common-selector delivery](cpp-transpiler-runtime-before-ir.md#remaining-directory-selectors).
+Both remain refused. That owner reuses the delivered regex machinery rather
+than implementing another directory walker or interpreting regex as glob.
+This explicit handoff closes this milestone without claiming selector support
+or creating a dependency cycle.
 
 ## Evidence
 
@@ -82,3 +93,26 @@ Run the target behavior on both libstdc++ and real Apple libc++, with focused
 allocation/error controls. Reversions must distinguish validation from taint,
 text from boolean, template translation from source escaping, and publication
 from matching. Do not claim a cache or linear-time regex guarantee.
+
+## Delivered, 2026-12-04
+
+JSON7 removes the obsolete regex dialect/proof placeholders. The producer's
+IR-only flag preserves shared checks and stops implicit literal-argument
+certification on that route. `sash-regex-check`, the consumer's explicit
+validator selection, quiet runtime validity and text-plus-match APIs are
+implemented. So are regex tests/dispatch, values, append/scratch fills and
+evaluated-template translation.
+
+GCC and Clang pass 74 runtime groups, four actual-helper I/O controls,
+93 consumer boundary groups and 22 generated executions from 19 sources;
+21 common-contract executions also run natively. Actual Apple Clang/libc++
+supplies its own helper for admission and executes its target-approved
+corpus. GNU ASan and GCC fault acceptance pass. Ten private C++ mechanism
+reversions and two compiled frontend reversions fail as intended and are
+restored. The helper's unreadable-stdin bug is fixed and permanently pinned.
+
+The ordinary native/C gate passes exactly 13,774 checks, 13,752 passing and
+22 existing skips, with 20 first-ever IDs and no flips or retirements
+(rows `8211798-8225571`). [Journal 057](../journal/057-target-regex-alignment.md)
+records the controls, platform identities and limits. Process/reader work is
+next; the ordinary-native argument-certification backlog stays open.

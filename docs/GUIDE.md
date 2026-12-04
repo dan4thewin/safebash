@@ -166,7 +166,7 @@ Their origins distinguish exact half-open line/byte-column ranges, enclosing
 locations for reconstructed text, and generated nodes; diagnostic spans stay
 separate. PATH resolution also retains the original command spelling.
 IDs identify occurrences within one parse, not across source edits. JSON
-version 6 links these source occurrences to the retained checked facts;
+version 7 links these source occurrences to the retained checked facts;
 canonical binding IDs and lowering-origin IDs have distinct namespaces.
 
 `CheckedTypes` is the type checker's result, not a hint to a second inference
@@ -185,9 +185,10 @@ enforcement only. Source taint analysis is still computed under bypass.
 Manifest retains its earlier admission boundary. One driver-prepared IR/
 manifest bundle supplies standalone IR output or native embedding; codegen
 does not serialize independently. JSON qualifies producer-filesystem command
-resolution and native Linux/Plan 9 observations, and explicitly marks portable
-signal plans and target regex proofs unavailable. None authenticates edited
-JSON or establishes independent target support.
+resolution and native Linux lowering observations, and explicitly marks
+portable signal plans unavailable. Regex syntax belongs to the selected
+consumer engine; JSON carries no regex certificate or check-history protocol.
+None of these records authenticates edited JSON or establishes target support.
 
 The existing loop-control validator also retains lexical `break`/`continue`
 destinations, linked to source nodes and kept beside taint analysis in
@@ -627,6 +628,13 @@ The Plan 9 regex engine is built into the compiler for literal-pattern
 validation and into the runtime for matching and substitution; both build
 scripts must track its shared C sources and headers.
 
+The C++ route uses `sash --emit-ir --skip-regex-validation`: the shared
+frontend retains language, immutability, `r?` flow and taint checks, while the
+independent consumer validates direct literal uses with a helper built by
+its selected C++ toolchain. The flag is IR-only, without `--emit-c` or
+`--manifest`. Runtime `r?` uses that same target engine. No target-proof
+records or second consumer-side flow checker are needed.
+
 `r?` uses that same engine through a quiet
 compilation entry. The runtime rejects counted interior NUL, copies
 exactly the candidate's bytes into a terminated buffer, and releases both
@@ -645,6 +653,14 @@ logical storage identities, copy equality, indexed-read dependencies, present
 elements and alternative lexical proof scopes. Writes and lifetime starts
 invalidate dependent facts; complete scalar quoting preserves identity, while
 byte-changing composition requires validation of the finished value.
+
+The syntax-skip export route also refuses automatic certification of literal
+function arguments: a parameter used as a pattern needs actual `r?` proof,
+even when the caller supplied a valid literal. A malformed literal candidate
+may therefore reach an authored `r?` false path. Genuine caller-side proof
+still propagates through unchanged immutable values. Ordinary native/C and
+default export retain their old automatic argument certification until the
+[native follow-up](../notes/tasks/regex-literal-argument-validation.md).
 
 Inlined helper and capture control flow carries these facts without adding
 source-level regex types. Background/pipeline children inherit at their actual
@@ -770,7 +786,7 @@ cannot exclude a bug in their shared frontend, SSA or runtime.
 
 Native executables embed source, IR and command-manifest text.
 `--extract` retrieves their original bytes. `--emit-ir` renders inert
-[JSON version 6](IR.md): the pre-binding source-shaped tree plus linked
+[JSON version 7](IR.md): the pre-binding source-shaped tree plus linked
 compiler facts, after the shared SSA taint gate. It retains handlers,
 best-effort markers, compound updates and C-style loop sections.
 Consumers must refuse unknown versions and unsupported constructs rather
