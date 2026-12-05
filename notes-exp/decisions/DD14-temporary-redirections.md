@@ -6,12 +6,13 @@ status: accepted
 DG authorized the temporary-redirection trial after clarifying compiler
 ownership of descriptor metadata: mirror semantic source descriptors and
 channel setup, and expose compiler choices in the IR where necessary.
-The AI implemented this runtime-first slice without changing the producer
-or its protected proposal.
+The AI implemented the original runtime-first slice without changing the
+producer or its protected proposal. Subsequent generated support follows
+DD16; the persistent-descriptor increment is recorded below.
 
 ## Compiler/runtime seam
 
-The native producer already records redirect `:fd`, `:op`, and `:target`.
+The native producer retains each redirect's descriptor, operator and target.
 Its compiler also computes script-referenced descriptor numbers from
 redirect destinations, duplication sources, and `close` operands, including
 references in functions, captures, and terminal handlers, and supplies that set to its
@@ -40,9 +41,9 @@ skips every active reserved number, including originally closed ones.
 A late reservation conflicting with a still-owned private descriptor is
 an explicit setup error rather than permission to overwrite it.
 
-The future producer should export its already-computed set so that the
-consumer does not duplicate compiler analysis. No metadata field spelling,
-IR reader, emitter, or producer implementation is introduced here.
+JSON8 now exports this already-computed set; the generated driver passes it
+to `run` without duplicating compiler analysis. The original runtime trial
+introduced no producer or consumer implementation.
 
 ## Temporary scope API
 
@@ -111,5 +112,42 @@ DD#15 adds an allocation-free attempt at ERR on heap failure after source
 metadata is ready, without losing the descriptor reservations.
 Its checked EXIT/explicit ERR routing replaces the old END contract.
 
-Persistent `exec` redirects/channel rebinding, public wait, forked-C++ or
-background ownership, source admission, and IR consumption remain separate.
+## Persistent descriptors and source close
+
+The current-main process increment adds checked `redirect_permanently` and
+inspectable `try_redirect_permanently` over the same owned `Redirect` values.
+A nonempty list requires active program channels. Snapshot every destination,
+apply the whole ordered list, construct all three replacement invoker
+snapshots, then publish them and keep the new descriptor bindings.
+Replacement construction is fallible; publication uses only noexcept swaps
+of stored fd values, preserving intrusive ownership nodes.
+
+Failure restores the prior descriptors, closed state and flags, not earlier
+file effects. A successful nonempty list rebinds saved stdin/stdout/stderr,
+including later diagnostics, EXIT/ERR restoration and final driver cleanup.
+Rebinding after a prior restoration invalidates that completed-restoration
+state. Enclosing temporary scopes still restore their own descriptors without
+undoing the invoker rebinding.
+
+`try_close` returns operational status 0/1 with a labelled diagnostic;
+`close` checks it. A source fd must be reserved, including when closed.
+Close performs one OS close without retry and leaves saved invoker channels
+unchanged. Empty persistent exec likewise succeeds without rebinding.
+
+Generated `close` retains checked, condition, discard and status-forwarding
+contexts. Generated persistent setup failure is status 1; source `- exec`
+still checks setup, unlike `- close`. Conditions and negation can handle it.
+This preserves current native behavior rather than adopting the separately
+pending general file-recovery policy.
+
+JSON8 does not yet retain ordinary-command redirect timing. The consumer
+therefore admits only non-executing persistent targets, recursively refusing
+captures, slurps and arithmetic even inside indexes. General replacing exec
+remains separate from this descriptor operation.
+[Journal 065](../journal/065-persistent-descriptors.md) records execution,
+resource and independent regression evidence.
+
+Public wait, generated stages and jobs are already delivered by the
+[process owner](../tasks/cpp-process-reader-emission.md). That owner remains
+open for executable persistent targets, general replacement and captures;
+runtime APIs alone do not grant wider source admission.

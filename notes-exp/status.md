@@ -12,20 +12,20 @@ The protected native main (`85299be9`), original experiment checkout
 indexes, locks, databases and build products stay independent. Main adoption
 and removal of the old checkout are not part of this authorization.
 
-**The generated slice includes regex, pipelines, parent readers and jobs.**
+**The generated slice now includes close and persistent descriptors.**
 The independent Rust CLI emits readable C++17 from checked JSON8, using
 retained identities/types/signatures and actual stage-redirect placement.
 `--emit-ir --skip-regex-validation` delegates literal syntax to the selected
 C++ engine; shared frontend language, immutable-value `r?` proof and taint
 checks remain. No regex certificates or consumer flow checker are added.
-Fifty-nine sources have 62 generated executions and 61 native common-contract
+Sixty-six sources have 69 generated executions and 68 native common-contract
 comparisons. GCC, Clang and actual arm64 Apple Clang/libc++ each use their
 own helper for literal admission; GNU ASan replays the GCC corpus.
-The current harness passes 148 boundary groups, including selected-build
+The current harness passes 157 boundary groups, including selected-build
 helper routing, plus four helper I/O cases. The original regex extension
 also has ten private C++ controls and two frontend reversions.
 See the [capability manifest and build route](../sash-cpp/transpiler/README.md)
-and [journal 064](journal/064-generated-jobs-and-wait-latches.md).
+and [journal 065](journal/065-persistent-descriptors.md).
 [Journal 057](journal/057-target-regex-alignment.md) records regex admission.
 [Journal 055](journal/055-first-generated-cpp-slice.md) retains the original
 first-slice evidence.
@@ -110,9 +110,18 @@ changing public stage errors or failed exec. Native
 [handling-branch latch loss](../notes/tasks/bug-handling-branch-drops-latch.md)
 remain independently owned findings.
 
-Persistent descriptors, general replacing exec, general captures and real
-buffer transport remain open. The ordinary native
-preservation gate retains all 13,774 identities/statuses, including 22 C skips.
+Close and non-executing fd-only exec now preserve source result handling,
+whole-list descriptor rollback and atomic invoker-channel rebinding.
+Diagnostics, handlers and final driver cleanup use the new snapshots;
+close and empty exec do not rebind them. Persistent setup still checks under
+`- exec`, matching current native rather than pending file-recovery policy.
+[Journal 065](journal/065-persistent-descriptors.md) records eleven compiled
+controls, 90 runtime groups and actual Apple admission/execution.
+Executable persistent targets need retained ordinary-command timing;
+general replacement needs the resolved exec-target handoff. Those precede
+general captures and real buffer transport in the remaining process work.
+The ordinary native preservation gate retains all 13,774 identities/statuses,
+including 22 C skips.
 `glob` and `rglob` remain refused together under the
 [remaining runtime's common-selector owner](tasks/cpp-transpiler-runtime-before-ir.md#remaining-directory-selectors).
 Signal planning remains explicitly unavailable; JSON7 removed the old regex

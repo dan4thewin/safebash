@@ -2,8 +2,9 @@
 
 An independent C++17 runtime and source-shaped sash transpiler.
 The [Rust JSON consumer](transpiler/README.md) implements a bounded,
-signal-free first slice with regex, bounded pipelines, parent readers and jobs
-from real compiler output. Its capability manifest,
+signal-free first slice with regex, bounded pipelines, parent readers, jobs,
+close and non-executing persistent redirects from real compiler output.
+Its capability manifest,
 build route and generated corpus are separate from the broader runtime API
 documented here. The following examples are hand-written:
 [greetings.cpp](examples/greetings.cpp) corresponds to
@@ -183,7 +184,7 @@ mk -p 1 CXX=clang++ BUILD=build/apple-asan \
 ./build/apple/capture_report
 ```
 
-Both hosts run the same 86 fixture groups and fifteen expected C++ reports,
+Both hosts run the same 90 fixture groups and fifteen expected C++ reports,
 including large binary output, nested captures/readers, closed standard
 descriptors, partial setup, child/fd cleanup, typed exit, main-only EXIT/ERR,
 and signal delivery during foreground work and capture. Collection fixtures
@@ -213,6 +214,9 @@ Redirection fixtures cover ordered/nested scopes, file flags and umask,
 source-fd reservations, private-fd inheritance, originally closed targets,
 partial construction, caught-body restoration before the main boundary,
 invoker diagnostics, terminal channels, and bounded descriptor lifetime.
+Persistent fixtures additionally pin whole-list rollback, unchanged earlier
+file effects, atomic invoker rebinding, close failures, EXIT/ERR and final
+driver restoration, and release of retired snapshots under fd limits.
 Inspectable redirect fixtures distinguish setup failure from callback errors
 and preserve earlier file effects without running a body after failed setup.
 Terminal fixtures cover full-i64 cause-based routing, missing versus empty
@@ -516,10 +520,40 @@ after valid source metadata is installed attempts ERR with those
 reservations still active, even if invoker snapshot construction failed.
 The output helpers use raw writes; buffered stdio/iostream flushing
 remains the caller's responsibility at descriptor boundaries.
-Persistent `exec` redirects and channel rebinding remain separate work.
 The consumer emits the admitted temporary forms described in its capability
 manifest. [DD#14](../notes-exp/decisions/DD14-temporary-redirections.md)
 records this contract.
+
+### Persistent descriptors
+
+`redirect_permanently({specifications...})` installs an ordered list without
+restoring it on ordinary return. `try_redirect_permanently` returns an optional
+`SetupError` instead of throwing that setup failure. A nonempty list requires
+active `run` channel setup and the same source-FD metadata as temporary
+redirects.
+
+The whole list is one descriptor transaction: save every destination, apply
+the list, atomically replace all three invoker-channel snapshots, then commit.
+An application or replacement-snapshot failure restores prior descriptor
+bindings, closed state and flags. Earlier truncation/writes remain; later
+redirects do not run. Successful rebinding changes subsequent diagnostics,
+handler entry and final driver restoration. Enclosing temporary scopes still
+restore their own saved descriptors; they do not undo the invoker rebinding.
+An empty list does nothing, including no channel rebinding.
+
+`try_close(fd)` returns a `CommandResult` with status 0 or 1 and a labelled
+diagnostic on failure; `close(fd)` checks it. The fd must be a reserved source
+descriptor. Close performs one OS call, without an EINTR retry, and does not
+rebind saved invoker channels.
+
+The source consumer emits `close` and fd-only `exec`, including inside
+functions and handlers. Persistent target expressions must be non-executing:
+captures, slurps and arithmetic, including nested indexes, still refuse until
+ordinary-command timing is exported. Generated setup failures project to
+native status 1 rather than generic runtime status 2. Unlike `- close`,
+`- exec` still checks redirect setup. General process replacement remains
+separate. [Journal 065](../notes-exp/journal/065-persistent-descriptors.md)
+records this bounded increment.
 
 ### Collections and owned arguments
 
@@ -1101,8 +1135,9 @@ It also preserves the physical pre-fork last-child PID; frontend facts,
 not the consumer, determine which latch reads are legal.
 Ordinary external jobs retain native's wrapper PID. A literal absolute
 `exec COMMAND &`, emitted directly inside the job callback, replaces that
-child and retains its PID. General replacing/fd-only exec and attached
-redirects on this bounded exec form remain unsupported. The accepted pending
+child and retains its PID. General replacement and attached redirects on this
+bounded replacing-exec form remain unsupported; fd-only exec is supported
+separately as described above. The accepted pending
 native direct-exec default and redundant-exec refusal are a different task.
 
 Ordinary source temporary redirects now project setup/restoration errors
@@ -1196,8 +1231,8 @@ Consumer exceptions propagate unchanged after successful cleanup.
 
 This library API supports external stages plus a terminal parent reader,
 with public waits sharing retained outcomes. Generated marked C++ stages
-are described above. Source reader emission, jobs and persistent redirects
-remain separate work.
+and source reader emission, jobs and bounded persistent redirects are
+described above. Their capability manifest retains the remaining restrictions.
 
 ### Raw external-pipeline capture
 
@@ -1256,8 +1291,8 @@ See [DD#4](../notes-exp/decisions/DD04-macos-posix-adapter.md).
 The runtime is initially single-threaded and its output helpers use raw
 descriptor writes. Captured code must not mix in buffered stdio/iostream
 output or retain background writers. Temporary redirections and source-fd
-reservation are implemented above; persistent redirects and further
-pipeline forms remain later work.
+reservation and bounded persistent redirects are implemented above. General
+captures and the remaining process forms stay with the process owner.
 Failure to restore descriptor state during unwinding is diagnosed
 and terminates rather than continuing on the wrong stdout.
 

@@ -1,0 +1,6 @@
+ERR {
+    echo "ERR:$?"
+    exit 31
+}
+- exec >prefix.out <missing/file >later.out
+echo wrong

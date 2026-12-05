@@ -47,6 +47,14 @@ void source_redirect(std::initializer_list<sash::Redirect> redirects, Body &&bod
     }
 }
 
+[[maybe_unused]] sash::CommandResult
+source_persistent_redirect(std::initializer_list<sash::Redirect> redirects) {
+    if (const auto error = sash::try_redirect_permanently(redirects)) {
+        return {1, error->what()};
+    }
+    return {};
+}
+
 [[maybe_unused]] std::string source_capture(std::string value) {
     while (!value.empty() && value.back() == '\n') {
         value.pop_back();

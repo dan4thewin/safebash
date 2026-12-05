@@ -128,8 +128,12 @@ through reader cleanup.
 [Journal 064](../journal/064-generated-jobs-and-wait-latches.md) adds background
 jobs, separate wait/ordinary statuses, inherited lexical inputs and bounded
 direct job exec, preserving current native's wrapper-PID contract.
-Process/reader generation remains active in dependency order: persistent
-descriptors, general replacing exec and general/buffer captures are still
-open. `glob`/`rglob` stay with the remaining runtime's common-selector work;
+[Journal 065](../journal/065-persistent-descriptors.md) adds close and
+non-executing persistent redirects, with whole-list rollback and atomic
+invoker-channel rebinding.
+Process/reader generation remains active in dependency order: retain ordinary
+redirect timing for executable persistent targets, retain resolved targets
+for general replacing exec, then complete general/buffer captures.
+`glob`/`rglob` stay with the remaining runtime's common-selector work;
 signals, ERR attempts and remaining emitter families are still open.
 This coordinator is not complete; adoption onto main remains separate.

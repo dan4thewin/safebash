@@ -59,6 +59,7 @@ MUTATIONS = [
     ("unknown-stage-redirect-timing", "pipeline-redirects", ("facts", "native_lowering", "stage_redirects", 0, "value", "timing"), "later", "invalid IR:"),
     ("nonboolean-stage-redirect-target", "pipeline-redirects", ("facts", "native_lowering", "stage_redirects", 0, "value", "parent_targets"), ["yes"], "invalid IR:"),
     ("late-stage-parent-target", "pipeline-redirect-executing-target", ("facts", "native_lowering", "stage_redirects", 0, "value", "parent_targets"), [True, False], "invalid IR:"),
+    ("omitted-close-fd", "persistent-descriptors", ("facts", "source_fds"), [0, 1, 2, 3, 9], "invalid IR:"),
 ]
 
 UNSUPPORTED = {
@@ -79,6 +80,7 @@ UNSUPPORTED = {
     "arithmetic-default": "str value=\"\"\necho \"$(( ${value:-3} + 1 ))\"\n",
     "slurp": "str text=$(<missing)\nattest text [[ -n $text ]]\necho \"$text\"\n",
     "unresolved-job-exec": "exec true &\n",
+    "executing-persistent-target": "array paths=(out)\nexec >${paths[$((0))]:-unused}\n",
     "signals": "signal 2 EXIT\necho safe\n",
     "err-attempt": "fn attempt { /bin/false }\nERR { : attempt }\nfail\n",
     "unknown-signature": "fn unused { echo safe }\necho ready\n",

@@ -4,7 +4,7 @@
   "integration_base": "14ff2b6c7b3ea7d95454a2f170d29db0c4979a75",
   "frontend_repair": "8e26925a73068425e891dd30e951d9a6cd51947b",
   "consumer_implemented": true,
-  "scope": "A source-operation and retained-fact inventory, not the JSON wire schema or a whole-language completion claim. required names a delivered family/subform, not automatic admission of every shape in that family; sash-cpp/transpiler/README.md is its exact capability manifest. Journals 055, 057 and 060-063 record the first slice, regex, marked/redirected pipelines and parent readers with destination-specific transfers. refuse means explicit capability rejection until its owner delivers it. Enum recognition alone does not establish source admission.",
+  "scope": "A source-operation and retained-fact inventory, not the JSON wire schema or a whole-language completion claim. required names a delivered family/subform, not automatic admission of every shape in that family; sash-cpp/transpiler/README.md is its exact capability manifest. Journals 055, 057 and 060-065 record the first slice, regex, marked/redirected pipelines, parent readers, jobs/latches and bounded persistent descriptors. refuse means explicit capability rejection until its owner delivers it. Enum recognition alone does not establish source admission.",
   "pair_record": "notes-exp/tasks/cpp-current-main-baseline.md",
   "target_differences": [
     "DD16: C++ collections use sorted std::map order. Source key loops take one owned sorted snapshot; body lookups remain live. Native also snapshots keys (DD75), but does not promise C++ sorted collection order.",
@@ -65,7 +65,7 @@
     },
     "target": {
       "available": "CheckedTypes.operations retains actual command and interpreted arithmetic invocation sources, names and builtin/intrinsic/function/external targets using the shared resolver classification. External names retain resolved paths; actual builtin spellings survive aliases. User-function operations join retained call/definition/signature records. Canonical arithmetic discovery preserves repeated bare/explicit calls, prunes intrinsic word operands and quoted map-key carriers, and leaves grouped locals as reads. Shared expression traversal still reaches arithmetic embedded in those words. Missing source IDs remain missing.",
-      "missing": "The consumer uses retained invocation targets and absolute NUL-free producer-filesystem paths, without resolving PATH again. Target-host path availability is an execution requirement; recognized but unsupported operations still refuse.",
+      "missing": "The consumer uses retained invocation targets and absolute NUL-free producer-filesystem paths, without resolving PATH again. Target-host path availability is an execution requirement; recognized but unsupported operations still refuse. The builtin exec operation does not yet retain its resolved replacement-target operand separately, so general replacement remains refused.",
       "evidence": ["sash/src/resolve.rs#resolve_commands", "sash/src/resolve.rs#command_target", "sash/src/resolve.rs#CommandTarget", "sash/src/resolve.rs#builtin_denotation", "sash/src/resolve.rs#walk_arith_operation_sites", "sash/src/resolve.rs#walk_arith_call_sites", "sash/src/type_check.rs#ResolvedOperation", "sash/src/type_check.rs#record_statement_operations", "sash/src/ir.rs#walk_own_arith_roots", "sash/src/ir.rs#walk_own_arith_values", "sash/src/ir.rs#walk_arith_value_nodes", "sash/src/ir.rs#value_children", "sash/src/ir.rs#function_def_sites", "sash/src/ssa.rs#BuiltinCmd::from_name"],
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
@@ -95,7 +95,7 @@
     },
     "fd": {
       "available": "resolved_fd, validated_fd_number and program_referenced_fds provide canonical descriptor facts across every body. PreparedProgram retains the final SsaProgram.user_fds, including descriptors in unused functions, nested captures and handlers; no exporter-private scan is needed. Actual stage preparation also retains source-linked before/after-arguments timing and one parent-snapshot flag per redirect, exported by JSON8.",
-      "missing": "The generated driver consumes canonical source-FD reservations before private allocation and through handlers; standalone redirects retain ordered operands and stage redirects consume the native placement facts. Attached reader redirects suspend lexical pipe input and distinguish inspected setup failure from callback/body errors. Persistent exec/rebinding remains unsupported, not approximated by private descriptor identities.",
+      "missing": "The generated driver consumes canonical source-FD reservations before private allocation and through handlers; close operands must occur in that set. Standalone redirects retain ordered operands and stage redirects consume the native placement facts. Attached reader redirects suspend lexical pipe input and distinguish inspected setup failure from callback/body errors. Non-executing fd-only exec now commits whole-list bindings and invoker snapshots atomically. Executable persistent targets still need actual ordinary-command timing retained at its producer; private descriptor identities remain runtime-owned.",
       "evidence": ["sash/src/ir.rs#resolved_fd", "sash/src/ir.rs#validated_fd_number", "sash/src/ir.rs#program_referenced_fds", "sash/src/ssa.rs#SsaProgram", "sash/src/ssa.rs#StageRedirects", "sash/src/transform/stmt_handlers.rs#prepare_stage_redirects", "sash/src/transform/statements.rs#spill_scalar_redirect_targets", "sash/src/lib.rs#PreparedProgram", "sash/src/emit_ir/facts.rs#emit"],
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
@@ -592,7 +592,7 @@
       "rule": "DD23/DD55: resolved absolute commands execute with explicit argv/status; source result handling does not reach into operands.",
       "facts": ["target", "operand", "result", "fd", "validation"],
       "cpp": "Generated external calls use retained absolute paths, owned arguments and actual result consumers. Marked pipeline stages prepare arguments after fork/plumbing and exec directly; standalone prepared-external launches keep their minimal child path. Failed exec retains typed errno and projects to 127. Fork failure remains fatal after cleanup.",
-      "gap": "No PATH re-resolution, arbitrary dynamic command or persistent exec. Generated stages may allocate, but never unwind inherited parent ownership; attached stage redirects remain refused.",
+      "gap": "No PATH re-resolution, arbitrary dynamic command or general replacing exec. Generated stages may allocate, but never unwind inherited parent ownership; attached redirects consume retained native timing. Fd-only exec is covered by the process-local and redirect entries.",
       "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
       "evidence": ["sash/src/resolve.rs", "sash-cpp/src/runtime.cpp", "sash-cpp/src/platform_posix.cpp", "notes-exp/journal/028-fatal-fork-propagation.md"],
       "acceptance": "A handled nonzero external status is distinct from exec setup failure; argv rejects NUL instead of truncating it."
@@ -691,7 +691,7 @@
       "rule": "DD119/DD130: explicit ordered redirect operands, source descriptor reservations and failure ownership; arguments-first policy has its own pending native owner.",
       "facts": ["fd", "operand", "result", "capture", "control"],
       "cpp": "Generated standalone redirects use ordered operands after retained arguments and project setup/restoration errors to native's status 1, without catching body failures. Attached-stage redirects use the actual native before/after plan and selective parent snapshots; target evaluation/application stops at the first failure. Child redirect failures retain typed errno/public status 2 and are quiet when handled. Attached readers inspect setup separately from body errors, temporarily suspending lexical pipe input. Their source adapter preserves the measured status-1 setup projection without changing stage errors. Canonical source-FD reservations enter run before private allocation and survive handlers.",
-      "gap": "Only redirects around admitted command/reader/forwarding/stage forms are supported, including stages inside admitted pipeline captures. Persistent exec/rebinding and general/sole redirected-command captures refuse. The universal arguments-first stage policy remains pending in native.",
+      "gap": "Only redirects around admitted command/reader/forwarding/stage forms and non-executing fd-only exec are supported. Persistent exec commits bindings and invoker snapshots atomically; failure rolls descriptors back, not earlier file effects. Executable persistent targets need ordinary-command timing facts. General/sole redirected-command captures refuse. The universal arguments-first stage policy remains pending in native.",
       "first_slice": "required", "owner": "notes-exp/tasks/cpp-language-completion.md",
       "evidence": ["sash/src/ir.rs#Redirect", "sash/src/ir.rs#program_referenced_fds", "sash-cpp/src/platform_posix.cpp"],
       "acceptance": "A failing open cannot run the command on the old fd; reservations survive handler entry and failed invoker setup."
@@ -701,9 +701,9 @@
       "covers": ["builtin:exec", "builtin:cd", "builtin:close"],
       "rule": "DD55/DD86: process replacement, cwd mutation and fd close have distinct source roles and process restrictions.",
       "facts": ["target", "operand", "fd", "result", "control"],
-      "cpp": "Platform process/cwd/fd operations exist. A literal absolute NUL-free exec target emitted directly inside a job callback replaces that child without another fork.",
-      "gap": "General replacing/fd-only exec, attached redirects on the bounded exec form, exec in separately rendered functions/handlers, cwd mutation and close remain refused. Do not infer legality from an available platform helper.",
-      "first_slice": "refuse", "owner": "notes-exp/tasks/cpp-language-completion.md",
+      "cpp": "Close validates its literal fd against retained source inventory and preserves operational status 0/1 across checking, conditions, discard and forwarding. Non-executing fd-only exec commits an ordered descriptor transaction and atomically rebinds invoker channels; its source setup failure is status 1 and remains checked under discard. Close and empty exec do not rebind. A literal absolute NUL-free command-bearing exec emitted directly inside a job callback replaces that child without another fork.",
+      "gap": "Executable persistent targets need retained ordinary-command timing. General replacing exec, attached redirects on the bounded replacing-exec form, replacement in separately rendered functions/handlers and cwd mutation remain refused. Do not infer legality from an available platform helper.",
+      "first_slice": "required", "owner": "notes-exp/tasks/cpp-language-completion.md",
       "evidence": ["sash/src/ssa.rs#acts_on_its_process", "sash/src/validate.rs", "sash-cpp/src/platform_posix.cpp"],
       "acceptance": "Rejected exec-in-capture source stays rejected; an ordinary external capture still executes normally."
     },

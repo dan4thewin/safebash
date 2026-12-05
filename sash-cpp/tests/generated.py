@@ -90,6 +90,13 @@ EXPECTED = {
     "job-argument-failure": b"argument:1:2\nEXIT\n",
     "job-redirect-failure": b"redirect:1:1\n",
     "redirect-failure": b"ERR:1\n",
+    "persistent-descriptors": b"closed:1\nreserved:1\nforwarded:1\nread:input\nrestored\n",
+    "persistent-rollback": b"restored\n",
+    "persistent-exit": b"",
+    "persistent-error": b"",
+    "persistent-failure": b"ERR:1\n",
+    "persistent-discard-failure": b"ERR:1\n",
+    "persistent-nested": b"outside\n",
 }
 INPUTS = {
     "readers": b"helper-one\nhelper-two\none\0",
@@ -121,6 +128,23 @@ FILES = {
     },
     "reader-streaming": {"ack": b"acknowledged\n"},
     "job-pids": {"argument": b"argument\n"},
+    "persistent-descriptors": {
+        "input.txt": b"input\n", "descriptor.out": b"descriptor\n",
+        "permanent.out": b"first\nerror\nsecond\n", "temporary.out": b"temporary\n",
+        "fallback.out": None,
+    },
+    "persistent-rollback": {
+        "prefix.out": b"", "discarded.out": b"", "later.out": None, "never.out": None,
+        "kept.out": b"failed:1\nclosed:1\nnegated:0\ncontinued\ndiscard-closed:1\n",
+    },
+    "persistent-exit": {
+        "permanent.out": b"body\nEXIT:7\n", "permanent.err": b"handler-error\n",
+        "temporary.out": b"temporary\n",
+    },
+    "persistent-error": {"permanent.out": b"body\nERR:1\n"},
+    "persistent-failure": {"prefix.out": b"", "later.out": None},
+    "persistent-discard-failure": {"prefix.out": b"", "later.out": None},
+    "persistent-nested": {"inner.out": b"inner\nEXIT\n", "outer.out": b""},
 }
 PID_FILES = {
     "job-pids": [
@@ -139,8 +163,13 @@ CASES = [
                  "pipeline-redirect-parent-targets", "pipeline-redirect-capture",
                  "readers", "reader-stdin", "reader-forward", "reader-redirects",
                  "reader-transfers", "reader-streaming", "jobs", "job-pids",
-                 "job-nested", "job-handler", "job-reader-wait")
+                 "job-nested", "job-handler", "job-reader-wait",
+                 "persistent-descriptors", "persistent-rollback", "persistent-nested")
 ] + [
+    ("persistent-exit", [], 7, None),
+    ("persistent-error", [], 31, None),
+    ("persistent-failure", [], 31, b"missing/file: No such file or directory"),
+    ("persistent-discard-failure", [], 31, b"missing/file: No such file or directory"),
     ("job-body-failure", [], 0, b"/usr/bin/false: command failed (exit 1)"),
     ("job-argument-failure", [], 0, b"division by zero"),
     ("job-redirect-failure", [], 0, b"missing/file: No such file or directory"),
@@ -257,6 +286,12 @@ def execute(binaries, *, native=False):
                 require(not path.exists(), f"{label}: unexpected file {filename}")
             else:
                 require(path.read_bytes() == contents, f"{label}: wrong file {filename}")
+        if name == "persistent-error":
+            errors = (work / "permanent.err").read_bytes().splitlines()
+            require(len(errors) == 2 and b"close: 100" in errors[0]
+                    and errors[0].endswith(b"Bad file descriptor")
+                    and errors[1] == b"restored-error",
+                    f"{label}: diagnostics/ERR did not follow persistent stderr: {errors!r}")
         for command, owner, equal in PID_FILES.get(name, []):
             command_pid = int((work / command).read_text())
             owner_pid = int((work / owner).read_text())

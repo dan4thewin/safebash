@@ -1,0 +1,10 @@
+ERR {
+    echo "ERR:$?"
+    echo restored-error >&2
+    exit 31
+}
+exec >permanent.out 2>permanent.err
+echo body
+close 2
+close 100
+echo wrong

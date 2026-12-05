@@ -12,6 +12,7 @@
 
 namespace sash {
 class SetupError;
+struct CommandResult;
 struct ProcessResult;
 struct PipelineResult;
 struct WaitResult;
@@ -33,6 +34,7 @@ class ForkError final : public std::system_error {
 
 [[noreturn]] void cleanup_failed(std::string_view operation, std::error_code error) noexcept;
 std::error_code write_all(int fd, std::string_view bytes) noexcept;
+CommandResult close_source(int fd);
 int report_error(std::string_view program, std::string_view diagnostic, int status) noexcept;
 WaitResult wait_child(std::optional<std::int64_t> selector) noexcept;
 std::int64_t spawn(const Stage &job);
@@ -62,6 +64,7 @@ class FileDescriptor {
     [[nodiscard]] static bool owns(int fd) noexcept;
     [[nodiscard]] static std::error_code close_inherited(int preserved) noexcept;
     void close();
+    void swap(FileDescriptor &other) noexcept;
 
   private:
     static FileDescriptor *head_;
@@ -86,6 +89,7 @@ class SourceFds {
 struct SavedDescriptor {
     explicit SavedDescriptor(int fd);
     std::error_code restore() noexcept;
+    void swap(SavedDescriptor &other) noexcept;
 
     int fd;
     int flags;
@@ -99,6 +103,7 @@ class ProgramChannels {
     ProgramChannels(const ProgramChannels &) = delete;
     ProgramChannels &operator=(const ProgramChannels &) = delete;
     void restore();
+    static void bind();
     [[nodiscard]] static int diagnostic_fd() noexcept;
     [[nodiscard]] static bool active() noexcept;
 
@@ -115,6 +120,7 @@ class ProgramChannels {
 void redirected(std::initializer_list<Redirect> redirects, const std::function<void()> &body);
 std::optional<SetupError> try_redirected(std::initializer_list<Redirect> redirects,
                                          const std::function<void()> &body);
+std::optional<SetupError> redirect_permanently(std::initializer_list<Redirect> redirects);
 
 struct Pipe {
     FileDescriptor reader;

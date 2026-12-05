@@ -25,9 +25,10 @@ JSON and emitting C++17 without importing compiler internals. The integration
 producer implements JSON version 8, documented in `../docs/IR.md`.
 `transpiler/README.md` is the exact delivered capability manifest, not a
 whole-language claim. Bounded runtime alignment, the first generated slice,
-regex, marked/redirected generated pipelines, parent readers and jobs/latches
-are delivered; persistent descriptors, general replacing exec, general/buffer
-captures, selectors, signals and ERR attempts retain their owners.
+regex, marked/redirected generated pipelines, parent readers, jobs/latches,
+close and non-executing persistent redirects are delivered. Executable
+persistent targets, general replacing exec, general/buffer captures, selectors,
+signals and ERR attempts retain their owners.
 Do not treat the old native tree or hand-written
 pairs as current-main/generated-code evidence.
 
@@ -92,8 +93,21 @@ has no fallback. Restore invoker stdio before EXIT or ERR and again on
 EXIT -> ERR. Keep source reservations allocation-free and independent of
 snapshot construction so startup ERR cannot lose them. The initializer list
 is borrowed through the full synchronous `run` call, including handlers.
-The JSON producer exports the canonical source-FD set and the first generated
-driver consumes it. Persistent exec/rebinding remains separate work.
+The JSON producer exports the canonical source-FD set and the generated
+driver consumes it.
+
+Persistent redirects snapshot the whole destination set, apply the ordered
+list, replace all three invoker snapshots atomically, then commit the bindings.
+Failure restores descriptors and flags, not earlier file effects. Construct
+all replacement snapshots in named owners before any swap; exchange fd values,
+not intrusive ownership-list nodes. Rebinding after handler entry must also
+invalidate the restored flag so final driver cleanup restores the new channels.
+Source `close` requires a reserved literal fd and returns operational status
+0/1; neither close nor empty exec rebinds invoker channels.
+The generated adapter preserves native's status-1 persistent setup failure,
+which remains checked under `- exec`; do not copy close's discard behavior
+onto redirect setup. Executable persistent targets remain refused until
+ordinary-command timing is retained at its actual producer.
 
 Complete fallible private pipe relocation in named owners before returning
 an aggregate of noexcept moves. Invoker snapshots are directly initialized

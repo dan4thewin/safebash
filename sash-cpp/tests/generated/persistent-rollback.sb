@@ -1,0 +1,15 @@
+echo old >prefix.out
+exec 9>&1
+exec >kept.out
+if exec >prefix.out 4<missing/file >later.out {
+    echo wrong
+} else {
+    echo "failed:$?"
+}
+if close 4 { echo wrong } else { echo "closed:$?" }
+if ! exec 5>discarded.out <missing/file >never.out { echo "negated:$?" }
+echo continued
+if close 5 { echo wrong } else { echo "discard-closed:$?" }
+exec 1>&9
+close 9
+echo restored

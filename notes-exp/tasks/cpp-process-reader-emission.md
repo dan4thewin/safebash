@@ -214,9 +214,10 @@ private completion or replaying it on another public wait.
 The bounded `exec` route requires a literal absolute, NUL-free command target
 emitted directly in a job callback, without attached redirects. It replaces
 that child. Ordinary external jobs still retain native's wrapper PID.
-General replacing/fd-only exec and exec in separately rendered functions or
-handlers remain refusals, including unused bodies. The pending native
-direct-exec default/refusal package remains separate.
+Other command-bearing exec forms, including replacement in separately
+rendered functions or handlers, remain refusals even in unused bodies.
+Fd-only exec is delivered by the subsequent increment below. The pending
+native direct-exec default/refusal package remains separate.
 
 A coupled generated-source mismatch is also repaired: ordinary temporary
 redirect setup/restoration now projects to status 1, not generic status 2.
@@ -231,6 +232,33 @@ target pass. The native preservation gate retains all 13,774 identities/statuses
 Independent native [PID truncation](../../notes/tasks/bug-wait-pid-selector-truncation.md)
 and [handling-branch latch loss](../../notes/tasks/bug-handling-branch-drops-latch.md)
 remain backlogged, not copied or silently repaired here.
+
+## Delivered close and non-executing persistent redirects
+
+Source `close` now uses the retained literal descriptor inventory and preserves
+checked, conditional, discarded and status-forwarded results. It returns 0/1
+without changing saved invoker channels. Empty exec succeeds without rebinding.
+
+Fd-only exec snapshots the whole destination set, applies the ordered list,
+atomically replaces all three invoker-channel snapshots and only then commits
+descriptor bindings. Failure restores prior bindings, flags and closed state;
+earlier file effects remain and later redirects do not run. Temporary scopes
+restore their own descriptors without undoing invoker rebinding. Diagnostics,
+EXIT/ERR and final driver cleanup use the new snapshots.
+
+The generated setup adapter preserves native status 1 and checks even
+`- exec` setup; conditions and negation can handle failure. This does not
+implement pending general file recovery. Target values are prepared in
+named owners before submitting the list. Only non-executing targets are
+admitted: captures, slurps and arithmetic recursively refuse until actual
+ordinary-command timing is retained at its producer.
+
+[Journal 065](../journal/065-persistent-descriptors.md) records seven new
+fixtures, 66 sources/69 generated executions, 68 native comparisons,
+157 boundary groups, 90 runtime groups and eleven compiled mechanism controls.
+Linux GCC/Clang, GNU ASan, actual Apple admission/execution and the Linux fault
+target pass. The independent final-cleanup mutation exposed a gap in the
+initial assertion; the corrected normal-completion case now detects it.
 
 ## Remaining generated support
 
@@ -254,9 +282,13 @@ remain backlogged, not copied or silently repaired here.
   without double reaping or inventing statuses for unstarted processes.
   Use the measured current-main background-exec/PID contract above, not
   historical pairs or an unimplemented pending policy.
-- [ ] Add persistent redirect/replacing-exec support with the same source-FD,
-  invoker-channel, ordering, and cleanup rules as temporary redirects.
-  Apply current source restrictions on exec in captures.
+- [x] Emit close and non-executing fd-only exec with source-FD inventory,
+  whole-list rollback, atomic invoker rebinding and current result handling.
+- [ ] Retain actual ordinary-command redirect timing before admitting
+  executable persistent targets; stage-only facts cannot stand in for it.
+- [ ] Retain resolved exec targets and emit general process replacement,
+  sharing argv/NUL preparation and terminal status-127 failures. Preserve
+  current source restrictions on exec in captures and process-owned handlers.
 - [ ] Support structured general captures, including nested/later writers
   and terminal exits, with source-correct completion and publication.
   Preserve raw capture bytes versus source trailing-newline treatment.

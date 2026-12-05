@@ -4,8 +4,9 @@ An independent Rust consumer of [sash JSON IR version 8](../../docs/IR.md),
 emitting readable C++17 against [sash-cpp](../README.md). It imports neither
 the compiler crate nor its AST and does not link the native Rust runtime.
 This is the signal-free first slice plus regex, bounded generated pipelines
-and parent readers, plus background jobs and wait latches. This is not the
-whole language or a replacement for `sash --emit-c`.
+and parent readers, background jobs and wait latches, plus close and
+non-executing persistent redirects. This is not the whole language or a
+replacement for `sash --emit-c`.
 
 ## Build and use
 
@@ -142,12 +143,13 @@ larger than this manifest.
 | `read`, `readline` | `readline TARGET` fills a string scalar; `read TARGET` fills a string array from its retained stdin/pipeline input; `read VALUE TARGET` splits an admitted counted string on NUL. Bulk results append complete private batches or publish after retained scratch expiry. EOF truth is independent of numeric status and survives named-function forwarding. Attached reader redirects temporarily suspend the lexical pipe reader. Unsupported value operands and target types refuse. |
 | `echo`, `write`, `:` | Existing output formatting and operand effects; no-op still evaluates its words. No inferred success can hide a runtime failure. |
 | `wait`, `getcpid`, `waitstatus` | Wait supplies an integer PID, not an ordinary command status, through admitted value/arithmetic forms or explicit statement discard. Its separate wait-status latch retains the reaped outcome. Omitted/nonpositive source selectors use native's current wait-any behavior; positive selectors retain runtime range checking. Public wait can reap a reader's producer without losing its private completion or replaying the result publicly. |
-| `exec` | Only a literal absolute, NUL-free command target emitted directly inside a job callback, without attached redirects. It replaces that child and preserves its PID. General replacing exec, fd-only exec, unresolved targets and exec in separately rendered functions/handlers refuse, including unused bodies. |
+| `close` | One literal nonnegative i32 fd present in the retained source-FD inventory. Bare failure checks status 1; conditions, explicit discard and status forwarding preserve the result. Closing does not rebind saved invoker channels. |
+| `exec` | Fd-only redirects and empty exec, including in functions and handlers. Persistent target expressions must be non-executing: captures, slurps and arithmetic anywhere in the target refuse. The whole ordered list commits descriptor bindings and invoker channels only after successful setup; earlier file effects are not rolled back. Command-bearing exec remains limited to a literal absolute, NUL-free target emitted directly inside a job callback, without attached redirects. It replaces that child and preserves its PID. Other replacing-exec forms refuse, including unused bodies. |
 | `exit`, `fail`, `return`, `break`, `continue` | Current cause-based terminal routes and matching named-function returns. Counted loop transfers use retained destinations within the executable body, including across nested reader callbacks. Readers close/wait and check producer outcomes before resuming pending return/break/continue; C-for continue executes the destination's update once. Unresolved or body-external destinations refuse, never target the nearest loop implicitly. |
 | `attest`, `unset` | Standalone scalar test attest only; no caught, converting or collection attest. Cell unset only; scalar and whole-collection unset refuse. |
 | `command_substitution` | A sole admitted command or pipeline, including per-stage marks and attached pipeline-stage redirects. Direct integer function values and the admitted value intrinsics are distinct from stdout. Regex values and parser-normalized substitution sugar/chains are admitted. External/pipeline stdout capture keeps bytes and outcome separately and requires retained kernel-backed acquisition. Function/external/pipeline captures must be a direct scalar declaration/assignment RHS, not an operand capture. Sole-command explicit discard remains supported; general, sole redirected-command and buffer-backed stdout captures refuse. |
 | Value intrinsics | `arg INDEX LITERAL_DEFAULT`, `argc`, `status`, `getcpid`, `waitstatus`, `len COLLECTION`, `strlen STRING` and the regex values above, using retained operand/value facts. Bare `arg`, every `getenv` form, arbitrary statement spellings and the remaining intrinsic families refuse. |
-| External `command`, `redirected` | Resolved external calls and temporary ordered redirects around admitted commands/readers, including compatible forwarding. Standalone arguments are retained before redirect setup. Attached pipeline-stage redirects use the producer's actual before/after-arguments plan and parent snapshots; each target is evaluated/applied before advancing. Handled stage-redirect failures retain typed errno/public status 2 without a diagnostic leak. Reader setup attempts are separate from callback/body errors. Source-FD reservations enter the driver before private allocation and survive handler dispatch. Persistent exec/rebinding refuses. |
+| External `command`, `redirected` | Resolved external calls and temporary ordered redirects around admitted commands/readers, including compatible forwarding. Standalone arguments are retained before redirect setup. Attached pipeline-stage redirects use the producer's actual before/after-arguments plan and parent snapshots; each target is evaluated/applied before advancing. Handled stage-redirect failures retain typed errno/public status 2 without a diagnostic leak. Reader setup attempts are separate from callback/body errors. Source-FD reservations enter the driver before private allocation and survive handler dispatch. The bounded persistent-exec form is listed above. |
 | Program `exit` / `err` fields | Absent and explicitly empty handlers remain distinct. Generated private callbacks read actual globals and full incoming status. Completed writes survive; an interrupted scalar RHS stays unpublished. No ERR attempt/recovery form. |
 
 Other operations are explicit refusals, including `group`, `slurp_file`,
@@ -169,6 +171,16 @@ status 1, matching measured native behavior. Explicit discard does not
 suppress attached reader setup failure. Handled reader setup failure
 has false truth/status 1; callback read errors are not mistaken for failed
 redirect setup. Stage redirects retain status 2 and failed exec retains 127.
+Persistent fd-only exec also projects setup failure to status 1. Its source
+discard does not suppress setup failure; conditions/negation can handle it.
+This follows measured current native behavior, not the pending general
+file-recovery policy. Success atomically rebinds saved invoker stdio, including
+diagnostics and EXIT/ERR; close and empty exec leave those snapshots unchanged.
+Enclosing temporary scopes restore their descriptors without reverting the
+new invoker snapshots. General replacing exec and executable persistent
+targets remain separate. JSON8 retains stage timing but not the corresponding
+ordinary-command plan, so even literal arithmetic inside a target is refused
+rather than assigned invented timing.
 Two native defects remain separate: [value-read literal redirects panic
 before IR export](../../notes/tasks/bug-read-value-literal-redirect-ice.md),
 and [scalar readline can report a real error as EOF](../../notes/tasks/bug-readline-error-reported-as-eof.md).
@@ -215,7 +227,7 @@ select explicit products; the native comparison passes its runtime through
 validator selection is not overwritten. Ordinary runtime tests also pin
 empty, malformed, long and unreadable input against that actual local helper.
 
-The 59 [source fixtures](../tests/generated/) have 62 C++ executions:
+The 66 [source fixtures](../tests/generated/) have 69 C++ executions:
 fresh locals and typed calls, C-for continuation, four collection slot types,
 snapshot versus live lookup, exact counted values, capture/status handling,
 atomic target publication, source descriptors, ordered redirects, inputs,
@@ -228,10 +240,12 @@ redirect errors, counted string defaults, exact standalone reads, nested
 streaming readers, reader truth/status forwarding, complete-batch publication,
 counted transfers, producer-before-return failure checks, terminal cleanup,
 job/PID ownership, inherited lexical inputs, distinct wait/ordinary statuses,
-public wait before reader completion, and job/foreground redirect failures.
+public wait before reader completion, job/foreground redirect failures,
+persistent descriptor transactions, close handling/forwarding, saved-channel
+rebinding, nested temporary scopes and checked persistent setup under discard.
 A producer/consumer handshake distinguishes streaming from eager spooling;
 large output and early-close SIGPIPE are also asserted.
-Sixty-one common-contract executions
+Sixty-eight common-contract executions
 also run natively; the target-specific regex fixture has independent C++
 expectations instead. Assertions in [generated.py](../tests/generated.py)
 are independent expected bytes/status/file state, not regenerated goldens.
@@ -241,8 +255,13 @@ Linux GCC, Clang and real arm64 Apple Clang/libc++ each admit literals with
 their actual helper, then execute their frozen corpus. GNU ASan also replays
 the GCC corpus. External fixture paths must exist on each execution host;
 the reader fixtures use shared `/usr/bin/printf` and `/usr/bin/true` paths.
-The current harness has 148 boundary-control groups and four
-actual-helper I/O controls. Eight independently compiled controls pin jobs,
+The current harness has 157 boundary-control groups and four
+actual-helper I/O controls. Eleven independently compiled controls pin the
+persistent transaction, atomic channel replacement, final handler cleanup,
+close checking/inventory, setup status and executable-target refusal;
+[journal 065](../../notes-exp/journal/065-persistent-descriptors.md)
+records the corrected controls and frozen-before refusals.
+Eight earlier independently compiled controls pin jobs,
 wait state, inherited inputs/PIDs and ordinary redirect error projection;
 [journal 064](../../notes-exp/journal/064-generated-jobs-and-wait-latches.md)
 records their evidence. Ten earlier compiled controls pin the

@@ -5295,6 +5295,188 @@ void redirect_resources() {
             "repeated resources close and metadata conflicts are explicitly diagnosed");
 }
 
+void persistent_redirect_values() {
+    RedirectFiles files;
+    files.put("input", "record\n");
+    const auto result = run_child([&] {
+        return sash::run(
+            "./persistent", {3, 100},
+            [&] {
+                sash::redirect_permanently({sash::Redirect::read(files.path("input")),
+                                            sash::Redirect::write(files.path("descriptor"), 3)});
+                std::string line;
+                require(sash::readline(line) && line == "record",
+                        "persistent stdin reaches readers");
+                sash::write("descriptor", 3);
+                require(sash::try_close(3).success() && sash::try_close(3).status == 1 &&
+                            sash::try_close(100).status == 1,
+                        "close distinguishes success, EBADF and reserved-but-closed descriptors");
+                sash::redirect_permanently(
+                    {sash::Redirect::write(files.path("output")), sash::Redirect::duplicate(2, 1)});
+                sash::write("first");
+                sash::write("error", 2);
+                sash::redirected({sash::Redirect::write(files.path("temporary"))},
+                                 [] { sash::write("temporary"); });
+                sash::redirect_permanently({sash::Redirect::append(files.path("output"))});
+                sash::write("last");
+            },
+            [](const sash::Shutdown &) { sash::write("EXIT"); });
+    });
+    require(result.status == 0 && result.diagnostic.empty() &&
+                files.get("descriptor") == "descriptor" &&
+                files.get("output") == "firsterrorlastEXIT" &&
+                files.get("temporary") == "temporary",
+            "persistent descriptors survive calls, temporary frames and EXIT");
+}
+
+void persistent_redirect_rollback() {
+    RedirectFiles files;
+    files.put("prefix", "old");
+    const auto result = run_child([&] {
+        const int opened = ::open(files.path("original").c_str(), O_WRONLY | O_CREAT, 0600);
+        require(opened >= 0 && ::dup2(opened, 6) == 6, "install rollback descriptor");
+        if (opened != 6)
+            require(::close(opened) == 0, "close rollback fixture duplicate");
+        require(::fcntl(6, F_SETFD, FD_CLOEXEC) == 0, "set original descriptor flags");
+        require(::fcntl(4, F_GETFD) < 0 && errno == EBADF, "rollback fixture starts closed");
+        return sash::run("./rollback", {4, 6}, [&] {
+            const auto error =
+                sash::try_redirect_permanently({sash::Redirect::write(files.path("prefix"), 6),
+                                                sash::Redirect::write(files.path("opened"), 4),
+                                                sash::Redirect::read(files.path("missing")),
+                                                sash::Redirect::write(files.path("never"))});
+            require(error && error->code() == std::errc::no_such_file_or_directory,
+                    "persistent setup exposes its actual failure");
+            require(::fcntl(6, F_GETFD) == FD_CLOEXEC && ::fcntl(4, F_GETFD) < 0 && errno == EBADF,
+                    "a failed list restores descriptor flags and originally closed destinations");
+            sash::write("original", 6);
+            sash::close(6);
+        });
+    });
+    require(result.status == 0 && result.diagnostic.empty() &&
+                files.get("original") == "original" && files.get("prefix").empty() &&
+                files.get("opened").empty() && !std::filesystem::exists(files.path("never")),
+            "whole-list rollback retains completed file effects but commits no prefix");
+}
+
+void persistent_redirect_channels() {
+    RedirectFiles files;
+    const auto result = run_child([&] {
+        return sash::run(
+            "./persistent-errors", {100},
+            [&] {
+                sash::redirect_permanently({sash::Redirect::write(files.path("output")),
+                                            sash::Redirect::write(files.path("errors"), 2)});
+                sash::close(2);
+                sash::redirect_permanently({});
+                sash::close(100);
+            },
+            nullptr,
+            [](const sash::Shutdown &shutdown) {
+                require(shutdown.status == 1, "failed close has operational status one");
+                sash::write("ERR");
+                sash::write("restored", 2);
+            });
+    });
+    const auto bad_fd = std::error_code(EBADF, std::generic_category()).message();
+    require(result.status == 1 && result.diagnostic.empty() && files.get("output") == "ERR" &&
+                files.get("errors") == "./persistent-errors: close: 100: " + bad_fd + "\nrestored",
+            "close and an empty exec do not rebind diagnostic or handler channels");
+    const auto nested = run_child([&] {
+        return sash::run(
+            "./nested",
+            [&] {
+                sash::redirected({sash::Redirect::write(files.path("outer"))}, [&] {
+                    sash::redirect_permanently({sash::Redirect::write(files.path("inner"))});
+                    sash::write("inner");
+                });
+            },
+            [](const sash::Shutdown &) { sash::write("EXIT"); });
+    });
+    require(nested.status == 0 && nested.diagnostic.empty() && files.get("outer").empty() &&
+                files.get("inner") == "innerEXIT",
+            "temporary restoration does not undo invoker rebinding");
+    const auto handlers = run_child([&] {
+        return sash::run(
+            "./handler-rebind", [] {},
+            [&](const sash::Shutdown &) {
+                sash::redirect_permanently(
+                    {sash::Redirect::write(files.path("handler-output")),
+                     sash::Redirect::write(files.path("handler-errors"), 2)});
+                sash::close(1);
+                sash::close(2);
+                sash::fail_program(9);
+            },
+            [](const sash::Shutdown &shutdown) {
+                require(shutdown.status == 9, "EXIT failure retains its status");
+                sash::write("ERR");
+                sash::write("restored", 2);
+            });
+    });
+    require(handlers.status == 9 && handlers.diagnostic.empty() &&
+                files.get("handler-output") == "ERR" && files.get("handler-errors") == "restored",
+            "rebinding after EXIT entry requires a fresh restoration before ERR");
+    const auto completed = run_child([&] {
+        const auto status = sash::run(
+            "./completed-rebind", [] {},
+            [&](const sash::Shutdown &) {
+                sash::redirect_permanently(
+                    {sash::Redirect::write(files.path("completed-output")),
+                     sash::Redirect::write(files.path("completed-errors"), 2)});
+                sash::close(1);
+                sash::close(2);
+            });
+        sash::write("after");
+        sash::write("restored", 2);
+        return status;
+    });
+    require(completed.status == 0 && completed.diagnostic.empty() &&
+                files.get("completed-output") == "after" &&
+                files.get("completed-errors") == "restored",
+            "run completion restores descriptors rebound by EXIT");
+}
+
+void persistent_redirect_resources() {
+    RedirectFiles files;
+    const auto failed = run_child([&] {
+        prepare_fd_limit_fixture();
+        struct rlimit original{};
+        require(::getrlimit(RLIMIT_NOFILE, &original) == 0, "get persistent descriptor limit");
+        auto limited = original;
+        limited.rlim_cur = 9;
+        require(::setrlimit(RLIMIT_NOFILE, &limited) == 0, "limit persistent snapshot descriptors");
+        return sash::run(
+            "./snapshot",
+            [&] {
+                const auto error =
+                    sash::try_redirect_permanently({sash::Redirect::write(files.path("failed"))});
+                require(::setrlimit(RLIMIT_NOFILE, &original) == 0, "restore snapshot limit");
+                require(error && error->code() == std::errc::too_many_files_open,
+                        "replacement channel snapshot can fail after file installation");
+            },
+            [](const sash::Shutdown &) { sash::write("original EXIT"); });
+    });
+    require(failed.status == 0 && failed.diagnostic == "original EXIT" &&
+                files.get("failed").empty(),
+            "failed channel rebinding preserves all previous invoker snapshots");
+    const auto repeated = run_child([&] {
+        struct rlimit original{};
+        require(::getrlimit(RLIMIT_NOFILE, &original) == 0, "get repeated descriptor limit");
+        auto limited = original;
+        limited.rlim_cur = 32;
+        require(::setrlimit(RLIMIT_NOFILE, &limited) == 0, "limit repeated persistent descriptors");
+        return sash::run("./repeated", {3, 4, 5, 6, 7, 8, 100}, [&] {
+            for (int i = 0; i < 100; ++i) {
+                sash::redirect_permanently({sash::Redirect::write(files.path("repeated"))});
+                sash::write("current");
+            }
+        });
+    });
+    require(repeated.status == 0 && repeated.diagnostic.empty() &&
+                files.get("repeated") == "current",
+            "repeated persistent rebinding releases every retired private descriptor");
+}
+
 int redirect_fault_probe(const std::string &directory, bool unwind) {
     const auto finished = [](const sash::Shutdown &) {
         (void)sash::try_write("terminal\n");
@@ -5541,6 +5723,17 @@ int main(int argc, char **argv) {
                                 redirect_failures();
                                 redirect_channels();
                                 redirect_resources();
+                            })
+                       ? 0
+                       : 1;
+        }
+        if (mode == "--persistent-descriptors") {
+            return run_test(argv[1],
+                            [] {
+                                persistent_redirect_values();
+                                persistent_redirect_rollback();
+                                persistent_redirect_channels();
+                                persistent_redirect_resources();
                             })
                        ? 0
                        : 1;
@@ -5826,6 +6019,10 @@ int main(int argc, char **argv) {
         {"handled redirect setup and body isolation", redirect_attempts},
         {"invoker diagnostic and ERR channels", redirect_channels},
         {"redirect resource lifetime", redirect_resources},
+        {"persistent descriptor values and close", persistent_redirect_values},
+        {"persistent whole-list rollback", persistent_redirect_rollback},
+        {"persistent invoker channel rebinding", persistent_redirect_channels},
+        {"persistent descriptor resources", persistent_redirect_resources},
     };
     for (const auto &test : tests) {
         if (!run_test(test.first, test.second)) {

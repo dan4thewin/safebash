@@ -440,6 +440,8 @@ class RedirectFrame {
         }
     }
 
+    void keep() noexcept { active_ = false; }
+
   private:
     std::error_code restore() noexcept {
         if (!active_) {
@@ -878,6 +880,8 @@ FileDescriptor::~FileDescriptor() noexcept {
 FileDescriptor::FileDescriptor(FileDescriptor &&other) noexcept
     : FileDescriptor(std::exchange(other.fd_, -1)) {}
 
+void FileDescriptor::swap(FileDescriptor &other) noexcept { std::swap(fd_, other.fd_); }
+
 bool FileDescriptor::owns(int fd) noexcept {
     for (auto *entry = head_; entry != nullptr; entry = entry->next_) {
         if (entry->fd_ == fd) {
@@ -939,12 +943,30 @@ bool SourceFds::reserved(int fd) noexcept {
     return false;
 }
 
+CommandResult close_source(int fd) {
+    if (!SourceFds::reserved(fd)) {
+        throw SetupError(std::make_error_code(std::errc::invalid_argument),
+                         "close requires a reserved source descriptor");
+    }
+    if (::close(fd) < 0) {
+        const auto error = last_error();
+        return {1, "close: " + std::to_string(fd) + ": " + error.message()};
+    }
+    return {};
+}
+
 SavedDescriptor::SavedDescriptor(int target)
     : fd(target), flags(checked_descriptor_flags(target, "inspect redirect descriptor")),
       saved(flags < 0 ? FileDescriptor{} : duplicate(target)) {}
 
 std::error_code SavedDescriptor::restore() noexcept {
     return restore_descriptor(fd, flags, saved.get());
+}
+
+void SavedDescriptor::swap(SavedDescriptor &other) noexcept {
+    std::swap(fd, other.fd);
+    std::swap(flags, other.flags);
+    saved.swap(other.saved);
 }
 
 ProgramChannels *ProgramChannels::active_ = nullptr;
@@ -963,6 +985,20 @@ ProgramChannels::~ProgramChannels() noexcept {
 }
 
 bool ProgramChannels::active() noexcept { return active_ != nullptr; }
+
+void ProgramChannels::bind() {
+    if (!active()) {
+        throw SetupError(std::make_error_code(std::errc::operation_not_permitted),
+                         "persistent redirection requires program channel setup");
+    }
+    SavedDescriptor input(0);
+    SavedDescriptor output(1);
+    SavedDescriptor error(2);
+    active_->input_.swap(input);
+    active_->output_.swap(output);
+    active_->error_.swap(error);
+    active_->restored_ = false;
+}
 
 int ProgramChannels::diagnostic_fd() noexcept {
     return active_ != nullptr ? active_->error_.saved.get() : 2;
@@ -1005,6 +1041,21 @@ std::optional<SetupError> try_redirected(std::initializer_list<Redirect> redirec
     body();
     try {
         frame->finish();
+    } catch (const SetupError &error) {
+        return error;
+    }
+    return std::nullopt;
+}
+
+std::optional<SetupError> redirect_permanently(std::initializer_list<Redirect> redirects) {
+    if (redirects.size() == 0) {
+        return std::nullopt;
+    }
+    try {
+        RedirectFrame frame(redirects);
+        frame.apply(redirects);
+        ProgramChannels::bind();
+        frame.keep();
     } catch (const SetupError &error) {
         return error;
     }

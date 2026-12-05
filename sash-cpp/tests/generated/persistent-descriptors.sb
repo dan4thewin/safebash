@@ -1,0 +1,21 @@
+fn close_missing { return close 100 }
+/usr/bin/printf 'input\n' > input.txt
+exec 9>&1 3>descriptor.out
+echo descriptor >&3
+close 3
+close 3 || echo "closed:$?"
+if close 100 { echo wrong } else { echo "reserved:$?" }
+if close_missing { echo wrong } else { echo "forwarded:$?" }
+- close 100
+exec <input.txt
+if readline line { echo "read:${line:!}" }
+str path=permanent.out
+exec >${path:-fallback.out} 2>&1
+echo first
+echo error >&2
+echo temporary >temporary.out
+exec >>${path:-fallback.out}
+echo second
+exec 1>&9 2>&9
+close 9
+echo restored

@@ -261,6 +261,7 @@ impl<'a> Emitter<'a> {
                             Builtin::Continue => "continue",
                             Builtin::Wait => "wait",
                             Builtin::Exec => "exec",
+                            Builtin::Close => "close",
                             Builtin::Test => "[[",
                             Builtin::Attest => "attest",
                             Builtin::Unset => "unset",

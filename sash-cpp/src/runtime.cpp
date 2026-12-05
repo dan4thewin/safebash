@@ -396,6 +396,20 @@ void execute(std::string_view executable, const std::vector<std::string> &argume
     check(try_execute(executable, arguments));
 }
 
+CommandResult try_close(int fd) { return platform::close_source(fd); }
+
+void close(int fd) { check(try_close(fd)); }
+
+std::optional<SetupError> try_redirect_permanently(std::initializer_list<Redirect> redirects) {
+    return platform::redirect_permanently(redirects);
+}
+
+void redirect_permanently(std::initializer_list<Redirect> redirects) {
+    if (const auto error = try_redirect_permanently(redirects)) {
+        throw *error;
+    }
+}
+
 namespace {
 
 CommandResult output(std::string_view bytes, int fd, std::string_view operation) {

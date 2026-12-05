@@ -16,6 +16,23 @@ struct PreparedStage<'a> {
     targets: Vec<Option<String>>,
 }
 
+fn nonexecuting_redirect_target(node: AnyNode<'_>) -> bool {
+    if matches!(
+        node,
+        AnyNode::Expr(Expr {
+            kind: ExprKind::CommandSubstitution { .. }
+                | ExprKind::SlurpFile { .. }
+                | ExprKind::Arithmetic { .. },
+            ..
+        })
+    ) {
+        return false;
+    }
+    node.children()
+        .into_iter()
+        .all(nonexecuting_redirect_target)
+}
+
 impl Emitter<'_> {
     pub(super) fn statement(&mut self, stmt: &Stmt, usage: Use) -> Result<Option<String>, String> {
         if matches!(stmt.kind, StmtKind::Command { .. }) {
@@ -509,7 +526,16 @@ impl Emitter<'_> {
         result: &str,
         usage: Use,
     ) -> Result<Option<String>, String> {
-        self.line(&format!("last_status = sash::outcome_status({result});"));
+        self.checked_result(result, &format!("sash::outcome_status({result})"), usage)
+    }
+
+    fn checked_result(
+        &mut self,
+        result: &str,
+        status: &str,
+        usage: Use,
+    ) -> Result<Option<String>, String> {
+        self.line(&format!("last_status = {status};"));
         if usage == Use::Statement {
             self.line(&format!("sash::check({result});"));
         }
@@ -699,6 +725,22 @@ impl Emitter<'_> {
                 let value = self.wait_word(args)?;
                 self.call_result(node, Some(value), ResultKind::Int, usage)
             }
+            Builtin::Close => {
+                let [fd] = args else {
+                    return Err("close requires one descriptor".into());
+                };
+                let fd = literal(fd)?
+                    .parse::<i32>()
+                    .map_err(|_| "close requires a literal descriptor")?;
+                ensure(fd >= 0, "negative close descriptor")?;
+                ensure(
+                    self.checked.document.facts.source_fds.contains(&fd),
+                    "close operand is absent from source descriptor inventory",
+                )?;
+                let result = self.temp(&format!("sash::try_close({fd})"));
+                self.checked_result(&result, &format!("{result}.status"), usage)
+            }
+            Builtin::Exec if args.is_empty() => self.persistent_redirects(&[], usage),
             Builtin::Exec => {
                 ensure(self.job, "unsupported: replacing exec outside a direct job")?;
                 ensure(
@@ -854,15 +896,18 @@ impl Emitter<'_> {
         redirects: &[Redirect],
         usage: Use,
     ) -> Result<Option<String>, String> {
-        if matches!(inner.kind, StmtKind::Command { .. })
-            && matches!(
-                self.checked.operation(id(inner)?)?.target,
+        if let StmtKind::Command { args, .. } = &inner.kind {
+            match self.checked.operation(id(inner)?)?.target {
                 CommandTarget::Builtin {
-                    builtin: Builtin::Read
+                    builtin: Builtin::Read,
+                } => return self.redirected_reader(inner, redirects, usage),
+                CommandTarget::Builtin {
+                    builtin: Builtin::Exec,
+                } if args.is_empty() => {
+                    return self.persistent_redirects(redirects, usage);
                 }
-            )
-        {
-            return self.redirected_reader(inner, redirects, usage);
+                _ => {}
+            }
         }
         ensure(
             usage == Use::Statement,
@@ -903,6 +948,33 @@ impl Emitter<'_> {
             self.close(");");
         }
         Ok(None)
+    }
+
+    fn persistent_redirects(
+        &mut self,
+        redirects: &[Redirect],
+        usage: Use,
+    ) -> Result<Option<String>, String> {
+        let mut values = Vec::new();
+        for redirect in redirects {
+            ensure(
+                nonexecuting_redirect_target(AnyNode::Expr(&redirect.target)),
+                "unsupported: executable persistent redirect target needs retained timing",
+            )?;
+            let value = self.redirect_value(redirect, None)?;
+            values.push(self.temp(&value));
+        }
+        let result = self.temp(&format!(
+            "source_persistent_redirect({{{}}})",
+            values.join(", ")
+        ));
+        // Native redirect setup remains checked under source discard.
+        let setup_use = if usage == Use::Discard {
+            Use::Statement
+        } else {
+            usage
+        };
+        self.checked_result(&result, &format!("{result}.status"), setup_use)
     }
 
     pub(super) fn redirect_value(

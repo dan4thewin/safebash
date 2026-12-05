@@ -196,6 +196,11 @@ void execute(std::string_view executable, const std::vector<std::string> &argume
 [[nodiscard]] PipelineCapture try_capture_stages(const std::vector<Stage> &stages);
 [[nodiscard]] CommandResult try_write(std::string_view bytes, int fd = 1);
 void write(std::string_view bytes, int fd = 1);
+[[nodiscard]] CommandResult try_close(int fd);
+void close(int fd);
+[[nodiscard]] std::optional<SetupError>
+try_redirect_permanently(std::initializer_list<Redirect> redirects);
+void redirect_permanently(std::initializer_list<Redirect> redirects);
 [[nodiscard]] CommandResult try_echo(std::initializer_list<std::string_view> words);
 void echo(std::initializer_list<std::string_view> words);
 [[nodiscard]] std::regex compile_regex(std::string_view pattern);
