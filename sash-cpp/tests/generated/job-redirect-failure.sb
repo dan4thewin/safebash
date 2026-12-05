@@ -1,0 +1,5 @@
+echo leaked >missing/file &
+int child=$!
+int reaped=$(wait $child)
+int outcome=$(waitstatus)
+echo "redirect:$((reaped == child)):$outcome"

@@ -12,20 +12,20 @@ The protected native main (`85299be9`), original experiment checkout
 indexes, locks, databases and build products stay independent. Main adoption
 and removal of the old checkout are not part of this authorization.
 
-**The generated slice includes regex, marked/redirected pipelines and parent readers.**
+**The generated slice includes regex, pipelines, parent readers and jobs.**
 The independent Rust CLI emits readable C++17 from checked JSON8, using
 retained identities/types/signatures and actual stage-redirect placement.
 `--emit-ir --skip-regex-validation` delegates literal syntax to the selected
 C++ engine; shared frontend language, immutable-value `r?` proof and taint
 checks remain. No regex certificates or consumer flow checker are added.
-Fifty sources have 53 generated executions and 52 native common-contract
+Fifty-nine sources have 62 generated executions and 61 native common-contract
 comparisons. GCC, Clang and actual arm64 Apple Clang/libc++ each use their
 own helper for literal admission; GNU ASan replays the GCC corpus.
-The current harness passes 139 boundary groups, including selected-build
+The current harness passes 148 boundary groups, including selected-build
 helper routing, plus four helper I/O cases. The original regex extension
 also has ten private C++ controls and two frontend reversions.
 See the [capability manifest and build route](../sash-cpp/transpiler/README.md)
-and [journal 063](journal/063-generated-parent-readers.md).
+and [journal 064](journal/064-generated-jobs-and-wait-latches.md).
 [Journal 057](journal/057-target-regex-alignment.md) records regex admission.
 [Journal 055](journal/055-first-generated-cpp-slice.md) retains the original
 first-slice evidence.
@@ -96,8 +96,22 @@ Two independent native [value-read redirect](../notes/tasks/bug-read-value-liter
 and [scalar-read error](../notes/tasks/bug-readline-error-reported-as-eof.md)
 defects remain backlogged, not target differences.
 
-Jobs/source latches, persistent descriptors, general captures and real buffer
-transport remain open. The ordinary native
+Jobs now retain inherited lexical inputs and the pre-fork child-PID state,
+while keeping parent handlers/control/reader destinations isolated.
+Waiting preserves ordinary status and supplies its own PID/outcome channels,
+including public reaping before reader completion. Bounded direct job exec
+preserves the current wrapper-versus-command PID distinction; the pending
+native direct-exec default is not adopted.
+[Journal 064](journal/064-generated-jobs-and-wait-latches.md) records eight
+compiled controls, 86 runtime groups and actual Apple admission/execution.
+Ordinary temporary-redirect failures now retain native's status 1 without
+changing public stage errors or failed exec. Native
+[PID truncation](../notes/tasks/bug-wait-pid-selector-truncation.md) and
+[handling-branch latch loss](../notes/tasks/bug-handling-branch-drops-latch.md)
+remain independently owned findings.
+
+Persistent descriptors, general replacing exec, general captures and real
+buffer transport remain open. The ordinary native
 preservation gate retains all 13,774 identities/statuses, including 22 C skips.
 `glob` and `rglob` remain refused together under the
 [remaining runtime's common-selector owner](tasks/cpp-transpiler-runtime-before-ir.md#remaining-directory-selectors).

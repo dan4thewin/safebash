@@ -154,6 +154,10 @@ impl Emitter<'_> {
             }
             StmtKind::ReturnProducer { statement } => {
                 ensure(
+                    !self.job,
+                    "unsupported: return across a background boundary",
+                )?;
+                ensure(
                     usage == Use::Statement,
                     "return forwarding in a consumed context",
                 )?;
@@ -192,7 +196,9 @@ impl Emitter<'_> {
                 Ok(None)
             }
             StmtKind::List { op, left, right } => {
-                ensure(*op != ListOp::Background, "unsupported: background jobs")?;
+                if *op == ListOp::Background {
+                    return self.background(left, usage);
+                }
                 let left = self
                     .statement(left, Use::Condition)?
                     .ok_or("logical guard has no result")?;
@@ -514,6 +520,33 @@ impl Emitter<'_> {
         })
     }
 
+    fn background(&mut self, statement: &Stmt, usage: Use) -> Result<Option<String>, String> {
+        ensure(
+            matches!(usage, Use::Statement | Use::Discard),
+            "unsupported: consumed background job",
+        )?;
+        self.line(
+            "last_child_pid = sash::spawn({\"background\", [&](\
+                   [[maybe_unused]] const sash::StageContext& job) -> std::int64_t {",
+        );
+        self.indent += 1;
+        self.line("SourceTransfer pending;");
+        let parent_loops = std::mem::take(&mut self.loops);
+        let parent_reader = self.reader.take();
+        let parent_depth = std::mem::take(&mut self.reader_depth);
+        let parent_job = std::mem::replace(&mut self.job, true);
+        let result = self.statement(statement, usage);
+        self.loops = parent_loops;
+        self.reader = parent_reader;
+        self.reader_depth = parent_depth;
+        self.job = parent_job;
+        result?;
+        self.line("return last_status;");
+        self.indent -= 1;
+        self.line("}});");
+        Ok(None)
+    }
+
     pub(super) fn pipeline_stages(&mut self, commands: &[Stmt]) -> Result<String, String> {
         ensure(!commands.is_empty(), "pipeline has no producer")?;
         let stages = self.temp("std::vector<sash::Stage>{}");
@@ -662,6 +695,28 @@ impl Emitter<'_> {
             }
             Builtin::Match | Builtin::MatchAll => self.regex_command(node, builtin, args, usage),
             Builtin::Read => self.reader_command(node, args, usage),
+            Builtin::Wait => {
+                let value = self.wait_word(args)?;
+                self.call_result(node, Some(value), ResultKind::Int, usage)
+            }
+            Builtin::Exec => {
+                ensure(self.job, "unsupported: replacing exec outside a direct job")?;
+                ensure(
+                    matches!(usage, Use::Statement | Use::Discard),
+                    "unsupported: consumed replacing exec",
+                )?;
+                let (program, args) = args
+                    .split_first()
+                    .ok_or("unsupported: persistent descriptor exec")?;
+                let program = literal(program)?;
+                ensure(
+                    program.starts_with('/') && !program.contains('\0'),
+                    "unsupported: exec target needs a retained resolved absolute path",
+                )?;
+                let words = self.words(args)?;
+                self.line(&format!("job.exec({}, {words});", string(program)));
+                Ok(None)
+            }
             Builtin::Exit | Builtin::Fail => {
                 ensure(
                     usage == Use::Statement,
@@ -683,6 +738,10 @@ impl Emitter<'_> {
                 Ok(None)
             }
             Builtin::Return => {
+                ensure(
+                    !self.job,
+                    "unsupported: return across a background boundary",
+                )?;
                 ensure(usage == Use::Statement, "unsupported: consumed return")?;
                 let function = self.function.ok_or("return outside a function")?;
                 let result = self.checked.function(function)?.result;
@@ -816,7 +875,7 @@ impl Emitter<'_> {
         let words = self.words(args)?;
         for redirect in redirects {
             let value = self.redirect_value(redirect, None)?;
-            self.open(&format!("sash::redirected({{{value}}}, [&]()"));
+            self.open(&format!("source_redirect({{{value}}}, [&]()"));
         }
         match &operation.target {
             CommandTarget::Builtin {

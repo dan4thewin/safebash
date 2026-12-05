@@ -1,0 +1,2 @@
+ERR { echo "ERR:$?"; exit 31 }
+echo leaked >missing/file

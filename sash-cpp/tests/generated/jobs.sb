@@ -1,0 +1,48 @@
+str state=parent
+fn work {
+    state=child
+    echo worker
+}
+work &
+int child=$!
+int reaped=$(wait $child)
+int outcome=$(waitstatus)
+echo "$state:$((reaped == child)):$outcome"
+
+fn result { return 7 }
+- result &
+int answer=$(wait $!)
+int returned=$(waitstatus)
+echo "$((answer > 0)):$returned"
+
+/usr/bin/true &
+int next=$(( getcpid ))
+int taken=$(( (wait next) ))
+int code=$(( (waitstatus) ))
+echo "$((taken == next)):$code"
+
+int count=0
+/usr/bin/true &
+while (( wait > 0 )) {
+    int observed=$(( waitstatus ))
+    echo "drained:$observed"
+    (( count += 1 ))
+}
+echo "$count"
+
+/usr/bin/true &
+int selected=$(wait -2147483648)
+int selected_status=$(waitstatus)
+echo "selector:$((selected > 0)):$selected_status"
+
+/usr/bin/true &
+int last=$!
+if /bin/sh -c 'exit 7' {
+    echo unreachable
+} else {
+    int sum=$(( status * 100 + (wait last) - last + status ))
+    echo "$sum"
+}
+- wait
+int absent=$(waitstatus)
+echo "$absent"

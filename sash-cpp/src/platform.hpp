@@ -35,6 +35,7 @@ class ForkError final : public std::system_error {
 std::error_code write_all(int fd, std::string_view bytes) noexcept;
 int report_error(std::string_view program, std::string_view diagnostic, int status) noexcept;
 WaitResult wait_child(std::optional<std::int64_t> selector) noexcept;
+std::int64_t spawn(const Stage &job);
 ProcessResult execute(std::vector<std::string> &command);
 ProcessResult read_from(std::vector<std::string> &command, const std::function<void(int)> &body);
 PipelineResult read_pipeline(std::vector<std::vector<std::string>> &commands,

@@ -182,6 +182,8 @@ WaitResult wait_child(std::optional<std::int64_t> selector) noexcept {
     return platform::wait_child(selector);
 }
 
+std::int64_t spawn(const Stage &job) { return platform::spawn(job); }
+
 int outcome_status(const PipelineResult &result) {
     const auto selected = select_failure(result);
     check_shape(selected);

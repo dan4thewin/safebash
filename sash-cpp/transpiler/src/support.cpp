@@ -4,8 +4,17 @@
 
 namespace {
 std::int64_t last_status = 0;
+[[maybe_unused]] std::int64_t last_child_pid = 0;
+std::int64_t last_wait_status = -1;
 int program_argc = 0;
 const char *const *program_argv = nullptr;
+
+[[maybe_unused]] std::int64_t source_wait(std::int64_t selector = 0) noexcept {
+    // Current native source semantics collapse nonpositive selectors to wait-any.
+    const auto result = sash::wait_child(selector > 0 ? std::optional{selector} : std::nullopt);
+    last_wait_status = sash::outcome_status(result);
+    return result.pid;
+}
 
 enum class TransferKind { None, Return, Break, Continue };
 
@@ -28,6 +37,13 @@ template <typename Read> auto source_read(Read &&read) {
         return read();
     } catch (const sash::SetupError &error) {
         throw sash::SetupError(error, 1);
+    }
+}
+
+template <typename Body>
+void source_redirect(std::initializer_list<sash::Redirect> redirects, Body &&body) {
+    if (const auto error = sash::try_redirected(redirects, std::forward<Body>(body))) {
+        throw sash::SetupError(*error, 1);
     }
 }
 

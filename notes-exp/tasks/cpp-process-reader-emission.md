@@ -190,6 +190,48 @@ literal redirects panic](../../notes/tasks/bug-read-value-literal-redirect-ice.m
 and [scalar readline conflates read errors with EOF](../../notes/tasks/bug-readline-error-reported-as-eof.md).
 Neither is an intentional C++ difference or a claimed native repair.
 
+## Delivered jobs and wait latches
+
+`spawn` now launches an unjoined `Stage` callback and returns its PID, without
+a completion owner or implicit wait at main completion. It reuses the child
+descriptor/reader invalidation and terminal boundary; no inherited parent
+handler runs. Fork failures retain fatal routing. Unjoined jobs report their
+own unhandled setup errors because there is no pipeline completion owner.
+
+The consumer retains the enclosing lexical function input context while
+clearing parent loop/reader/return destinations. Positionals, locals and
+collection slots remain accessible in the copied process. The child's
+physical last-child PID is the pre-fork one, not zero or its new PID.
+Frontend latch permissions remain authoritative.
+
+Source wait returns an integer PID and updates a separate outcome latch;
+ordinary command status is unchanged. Word and arithmetic forms consume
+retained operation facts. Omitted/nonpositive selectors deliberately map to
+current native wait-any behavior, while positive operands keep the runtime's
+range check. Public waits can reap a reader producer without losing its
+private completion or replaying it on another public wait.
+
+The bounded `exec` route requires a literal absolute, NUL-free command target
+emitted directly in a job callback, without attached redirects. It replaces
+that child. Ordinary external jobs still retain native's wrapper PID.
+General replacing/fd-only exec and exec in separately rendered functions or
+handlers remain refusals, including unused bodies. The pending native
+direct-exec default/refusal package remains separate.
+
+A coupled generated-source mismatch is also repaired: ordinary temporary
+redirect setup/restoration now projects to status 1, not generic status 2.
+The callback runs outside that catch. Generic runtime/public stage setup
+errors remain 2 and failed exec remains 127.
+
+[Journal 064](../journal/064-generated-jobs-and-wait-latches.md) records nine
+new fixtures, 59 sources/62 generated executions, 61 native comparisons,
+148 boundary groups, 86 runtime groups and eight compiled mechanism controls.
+Linux GCC/Clang, GNU ASan, actual Apple admission/execution and the Linux fault
+target pass. The native preservation gate retains all 13,774 identities/statuses.
+Independent native [PID truncation](../../notes/tasks/bug-wait-pid-selector-truncation.md)
+and [handling-branch latch loss](../../notes/tasks/bug-handling-branch-drops-latch.md)
+remain backlogged, not copied or silently repaired here.
+
 ## Remaining generated support
 
 - [x] Emit ordinary external and eligible builtin/function stages with the
@@ -208,7 +250,7 @@ Neither is an intentional C++ difference or a claimed native repair.
 - [x] Preserve lexical reader ownership across admitted functions, redirects
   and forked children. A child never adopts the parent's pending children or
   invokes its handlers. General/buffer captures retain their separate items.
-- [ ] Integrate public wait/status latches with reader completion and jobs
+- [x] Integrate public wait/status latches with reader completion and jobs
   without double reaping or inventing statuses for unstarted processes.
   Use the measured current-main background-exec/PID contract above, not
   historical pairs or an unimplemented pending policy.

@@ -29,6 +29,7 @@ pub(crate) struct Emitter<'a> {
     loops: Vec<(u64, usize)>,
     reader: Option<String>,
     reader_depth: usize,
+    job: bool,
     regex: crate::regex::Validator,
 }
 
@@ -55,6 +56,7 @@ impl<'a> Emitter<'a> {
             loops: Vec::new(),
             reader: None,
             reader_depth: 0,
+            job: false,
             regex: crate::regex::Validator::new(validator),
         }
     }
@@ -205,8 +207,8 @@ impl<'a> Emitter<'a> {
                     _ => {}
                 },
                 AnyNode::Arith(arith) => {
-                    if self.checked.operations.contains_key(&id(arith)?) {
-                        return self.unsupported(arith, "arithmetic function/intrinsic calls");
+                    if let Some(operation) = self.checked.operations.get(&id(arith)?) {
+                        self.admit_state_operation(arith, operation)?;
                     }
                     if matches!(
                         arith.kind,
@@ -236,10 +238,6 @@ impl<'a> Emitter<'a> {
 
     fn admit_statement(&self, stmt: &Stmt) -> Result<(), String> {
         match &stmt.kind {
-            StmtKind::List {
-                op: ListOp::Background,
-                ..
-            } => self.unsupported(stmt, "background jobs"),
             StmtKind::Group { .. } => self.unsupported(stmt, "command groups"),
             StmtKind::Command {
                 best_effort: true, ..
@@ -261,6 +259,8 @@ impl<'a> Emitter<'a> {
                             Builtin::Return => "return",
                             Builtin::Break => "break",
                             Builtin::Continue => "continue",
+                            Builtin::Wait => "wait",
+                            Builtin::Exec => "exec",
                             Builtin::Test => "[[",
                             Builtin::Attest => "attest",
                             Builtin::Unset => "unset",
@@ -286,7 +286,7 @@ impl<'a> Emitter<'a> {
                     CommandTarget::Intrinsic { denotation } => {
                         let expected = match literal(name)? {
                             "arg" => Denotation::String,
-                            "argc" | "status" => Denotation::Int,
+                            "argc" | "status" | "getcpid" | "waitstatus" => Denotation::Int,
                             other => {
                                 return self.unsupported(stmt, &format!("intrinsic {other:?}"))
                             }

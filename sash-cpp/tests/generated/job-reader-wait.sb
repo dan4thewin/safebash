@@ -1,0 +1,8 @@
+/usr/bin/printf 'record\n' | while readline item {
+    attest item [[ $item == record ]]
+    int reaped=$(wait)
+    echo "$item:$((reaped > 0))"
+    int absent=$(wait)
+    echo "$absent"
+}
+echo finished

@@ -124,8 +124,12 @@ pipeline captures. Journals [061](../journal/061-generated-stage-marks.md) and
 with JSON8 retaining actual native placement.
 [Journal 063](../journal/063-generated-parent-readers.md) adds parent streaming
 readers, separate truth/status forwarding and destination-specific transfers
-through reader cleanup. Process/reader generation remains active in dependency
-order: jobs/latches, persistent descriptors and general/buffer captures are
-still open. `glob`/`rglob` stay with the remaining runtime's common-selector work;
+through reader cleanup.
+[Journal 064](../journal/064-generated-jobs-and-wait-latches.md) adds background
+jobs, separate wait/ordinary statuses, inherited lexical inputs and bounded
+direct job exec, preserving current native's wrapper-PID contract.
+Process/reader generation remains active in dependency order: persistent
+descriptors, general replacing exec and general/buffer captures are still
+open. `glob`/`rglob` stay with the remaining runtime's common-selector work;
 signals, ERR attempts and remaining emitter families are still open.
 This coordinator is not complete; adoption onto main remains separate.

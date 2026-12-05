@@ -12,6 +12,7 @@
 #include <functional>
 #include <limits>
 #include <memory>
+#include <poll.h>
 #include <stdexcept>
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -870,6 +871,119 @@ std::int64_t reader_pid(sash::LineReader &input) {
     const auto pid = std::stoll(line);
     require(pid > 0, "producer pid must be positive");
     return pid;
+}
+
+std::int64_t await_job_release(int reader, int writer) {
+    if (::close(writer) < 0) {
+        return 78;
+    }
+    pollfd input{reader, POLLIN, 0};
+    int ready;
+    do {
+        ready = ::poll(&input, 1, 2000);
+    } while (ready < 0 && errno == EINTR);
+    char reply = 0;
+    return ready > 0 && ::read(reader, &reply, 1) == 1 && reply == 'Y' ? 7 : 79;
+}
+
+void generated_job_lifetime() {
+    in_child([] {
+        int control[2];
+        require(::pipe(control) == 0, "create job completion handshake");
+        std::int64_t pid = -1;
+        int changed = 0, exits = 0, errors = 0;
+        const auto status = sash::run(
+            "job-parent",
+            [&] {
+                pid = sash::spawn({"job", [&](const sash::StageContext &) -> std::int64_t {
+                                       changed = 1;
+                                       return await_job_release(control[0], control[1]);
+                                   }});
+            },
+            [&](const sash::Shutdown &) { ++exits; }, [&](const sash::Shutdown &) { ++errors; });
+        require(::write(control[1], "Y", 1) == 1, "release job after parent run completed");
+        require(::close(control[0]) == 0 && ::close(control[1]) == 0, "close job handshake");
+        const auto waited = sash::wait_child(pid);
+        require(
+            status == 0 && changed == 0 && exits == 1 && errors == 0 && waited.pid == pid &&
+                sash::outcome_status(waited) == 7,
+            "launch and parent completion must not await the job or inherit its writes/handlers");
+        require(sash::wait_child(pid).pid == -1, "a completed job is reaped only once");
+    });
+}
+
+void generated_job_isolation(const std::string &helper) {
+    in_child([&] {
+        default_signal(SIGPIPE);
+        int control[2];
+        require(::pipe(control) == 0, "create reader/job handshake");
+        std::int64_t pid = -1;
+        const auto producer =
+            sash::try_read_from(helper, {"flood-records"}, [&](sash::LineReader &input) {
+                std::string first;
+                require(input.readline(first), "start reader producer before launching job");
+                pid = sash::spawn({"isolated-job", [&](const sash::StageContext &) -> std::int64_t {
+                                       bool refused = false;
+                                       try {
+                                           std::string inherited;
+                                           (void)input.readline(inherited);
+                                       } catch (const sash::SetupError &error) {
+                                           refused =
+                                               error.code() == std::errc::operation_not_permitted;
+                                       }
+                                       const auto released =
+                                           await_job_release(control[0], control[1]);
+                                       return refused ? released : 80;
+                                   }});
+            });
+        require(::write(control[1], "Y", 1) == 1, "release job after producer completion");
+        require(::close(control[0]) == 0 && ::close(control[1]) == 0, "close reader/job handshake");
+        const auto waited = sash::wait_child(pid);
+        require(sash::outcome_status(producer) == 128 + SIGPIPE && waited.pid == pid &&
+                    sash::outcome_status(waited) == 7,
+                "a live job must close inherited private reader fds and reject copied readers");
+    });
+}
+
+void generated_job_failures(const std::string &helper) {
+    RedirectFiles files;
+    for (int kind : {0, 1, 2}) {
+        const auto result = run_child([&] {
+            return sash::run("job-parent", [&] {
+                const auto pid = sash::spawn(
+                    {"job", [&](const sash::StageContext &context) -> std::int64_t {
+                         if (kind == 0) {
+                             context.redirect(sash::Redirect::write(files.path("missing/file")));
+                         }
+                         if (kind == 1) {
+                             context.exec(helper + ".missing", {});
+                         }
+                         throw sash::CommandError(17, "job body marker");
+                     }});
+                const auto waited = sash::wait_child(pid);
+                require(waited.pid == pid && sash::outcome_status(waited) == (kind == 0   ? 2
+                                                                              : kind == 1 ? 127
+                                                                                          : 17),
+                        "job failures must retain their own terminal status");
+            });
+        });
+        const auto marker = kind == 2 ? "job body marker" : "No such file or directory";
+        require(result.status == 0 && result.diagnostic.find(marker) != std::string::npos &&
+                    std::count(result.diagnostic.begin(), result.diagnostic.end(), '\n') == 1,
+                "a job without a completion owner must report its failure exactly once");
+    }
+    for (const sash::Stage &job :
+         {sash::Stage{"empty", {}},
+          sash::Stage{"marked", [](const sash::StageContext &) -> std::int64_t { return 0; },
+                      sash::StageMark::Discard}}) {
+        bool refused = false;
+        try {
+            (void)sash::spawn(job);
+        } catch (const sash::SetupError &error) {
+            refused = error.code() == std::errc::invalid_argument;
+        }
+        require(refused, "job launch requires an unmarked callback");
+    }
 }
 
 void public_wait_outcomes(const std::string &helper) {
@@ -2047,9 +2161,10 @@ void fork_failure(const std::string &helper) {
             "fork-fixture",
             [&] {
                 enum class Phase { Main, Exit, Error };
-                enum class Form { Command, Reader, Capture };
+                enum class Form { Command, Reader, Capture, Job };
                 for (const auto phase : {Phase::Main, Phase::Exit, Phase::Error}) {
-                    for (const auto form : {Form::Command, Form::Reader, Form::Capture}) {
+                    for (const auto form :
+                         {Form::Command, Form::Reader, Form::Capture, Form::Job}) {
                         bool continued = false;
                         bool consumed = false;
                         bool escaped = false;
@@ -2072,6 +2187,13 @@ void fork_failure(const std::string &helper) {
                                 target =
                                     sash::try_capture_pipeline({{helper, {"args", "must not run"}}})
                                         .output;
+                                break;
+                            case Form::Job:
+                                (void)sash::spawn(
+                                    {helper, [&](const sash::StageContext &) -> std::int64_t {
+                                         consumed = true;
+                                         return 0;
+                                     }});
                                 break;
                             }
                             continued = true;
@@ -5583,6 +5705,16 @@ int main(int argc, char **argv) {
         if (mode == "--public-wait-outcomes") {
             return run_test(argv[1], [&] { public_wait_outcomes(helper); }) ? 0 : 1;
         }
+        if (mode == "--generated-jobs") {
+            return run_test(argv[1],
+                            [&] {
+                                generated_job_lifetime();
+                                generated_job_isolation(helper);
+                                generated_job_failures(helper);
+                            })
+                       ? 0
+                       : 1;
+        }
         if (mode == "--reader-public-waits") {
             return run_test(argv[1], [&] { reader_public_waits(helper); }) ? 0 : 1;
         }
@@ -5629,6 +5761,9 @@ int main(int argc, char **argv) {
         {"reader outcomes and early completion", [&] { reader_outcomes(helper); }},
         {"nested reader and capture scopes", [&] { reader_scopes(helper); }},
         {"public child wait outcomes", [&] { public_wait_outcomes(helper); }},
+        {"nonblocking jobs and parent completion", generated_job_lifetime},
+        {"job descriptor and reader isolation", [&] { generated_job_isolation(helper); }},
+        {"job failure boundary", [&] { generated_job_failures(helper); }},
         {"reader retention of public waits", [&] { reader_public_waits(helper); }},
         {"reader resources", [&] { reader_resources(helper); }},
         {"pipeline streaming and handshake", [&] { pipeline_streaming(helper); }},

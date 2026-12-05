@@ -2,8 +2,8 @@
 
 An independent C++17 runtime and source-shaped sash transpiler.
 The [Rust JSON consumer](transpiler/README.md) implements a bounded,
-signal-free first slice with regex, bounded pipelines and parent readers from real
-compiler output. Its capability manifest,
+signal-free first slice with regex, bounded pipelines, parent readers and jobs
+from real compiler output. Its capability manifest,
 build route and generated corpus are separate from the broader runtime API
 documented here. The following examples are hand-written:
 [greetings.cpp](examples/greetings.cpp) corresponds to
@@ -183,7 +183,7 @@ mk -p 1 CXX=clang++ BUILD=build/apple-asan \
 ./build/apple/capture_report
 ```
 
-Both hosts run the same 83 fixture groups and fifteen expected C++ reports,
+Both hosts run the same 86 fixture groups and fifteen expected C++ reports,
 including large binary output, nested captures/readers, closed standard
 descriptors, partial setup, child/fd cleanup, typed exit, main-only EXIT/ERR,
 and signal delivery during foreground work and capture. Collection fixtures
@@ -395,8 +395,8 @@ Discard a function's returned int/status at the call site; do not catch its
 body failures merely because its answer is ignored. Function bodies and
 argument evaluation keep their own checks, including under conditions
 (DG's 2026-10-29/30 native DD#55 ruling). No inherited unchecked mode is
-needed for this. Per-stage discard/negation is implemented below;
-background launch and replacing `exec` remain separate work.
+needed for this. Per-stage discard/negation and background launch are
+implemented below; general replacing `exec` remains separate work.
 
 ### Generated stages
 
@@ -446,9 +446,9 @@ while executing targets follow retained arguments. Evaluate/apply each
 target in order and stop at the first failure. This does not implement the
 pending universal arguments-first native policy.
 
-Parent-reader emission, jobs/latches and general/buffer-backed captures
-remain explicit capability
-refusals. [Journal 060](../notes-exp/journal/060-concurrent-generated-stages.md)
+Parent readers and jobs/latches are also emitted. General/buffer-backed
+captures remain explicit capability refusals.
+[Journal 060](../notes-exp/journal/060-concurrent-generated-stages.md)
 records concurrent stages;
 [journal 061](../notes-exp/journal/061-generated-stage-marks.md) records marks
 and typed-error handling;
@@ -1076,10 +1076,42 @@ another wait for an already-reaped child gets the kernel's ECHILD.
 Nested readers retain their own children's results; forked children cannot
 adopt the parent's pending children or cached outcomes.
 
-This is a runtime API, not generated job/wait support. It changes no source
-status latch and adds no signal checkpoint. Source `wait`/`waitstatus`,
-background launch, and their integration with generated readers remain with the
-[process owner](../notes-exp/tasks/cpp-process-reader-emission.md).
+The runtime API itself changes no source latch and adds no signal checkpoint.
+The generated adapter now retains separate last-child and wait-outcome state;
+waiting does not overwrite ordinary command status. It deliberately maps
+omitted/nonpositive source selectors to wait-any, matching current native,
+without changing the public runtime's POSIX selectors or range checks.
+The native [positive-selector truncation](../notes/tasks/bug-wait-pid-selector-truncation.md)
+is backlogged, not copied into C++.
+
+### Background jobs
+
+`spawn(Stage)` launches an unmarked callback and returns its PID immediately.
+There is no completion-owning `Child` whose destructor would wait implicitly,
+and main completion does not join jobs. Fork failure follows the existing
+fatal lifecycle route. The child closes inherited private descriptors and
+invalidates their copied owners/readers, preserving diagnostics, then enters
+the same child-only evaluation/termination boundary as generated stages. A job has
+no joined pipeline owner to receive quiet setup errors, so unhandled child
+errors are reported there instead of silently disappearing.
+
+The source adapter preserves inherited lexical positionals, locals and
+collection slots while clearing parent loop/reader/return destinations.
+It also preserves the physical pre-fork last-child PID; frontend facts,
+not the consumer, determine which latch reads are legal.
+Ordinary external jobs retain native's wrapper PID. A literal absolute
+`exec COMMAND &`, emitted directly inside the job callback, replaces that
+child and retains its PID. General replacing/fd-only exec and attached
+redirects on this bounded exec form remain unsupported. The accepted pending
+native direct-exec default and redundant-exec refusal are a different task.
+
+Ordinary source temporary redirects now project setup/restoration errors
+to status 1. Their callback runs outside that catch: body failures retain
+their own cause/status. Generic runtime SetupError and public stage redirects
+remain status 2; failed exec remains 127.
+[Journal 064](../notes-exp/journal/064-generated-jobs-and-wait-latches.md)
+records the generated and runtime evidence; the broader
+[process owner](../notes-exp/tasks/cpp-process-reader-emission.md) stays open.
 
 ### Owned NUL record reads
 

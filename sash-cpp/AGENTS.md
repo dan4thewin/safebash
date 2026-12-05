@@ -25,9 +25,9 @@ JSON and emitting C++17 without importing compiler internals. The integration
 producer implements JSON version 8, documented in `../docs/IR.md`.
 `transpiler/README.md` is the exact delivered capability manifest, not a
 whole-language claim. Bounded runtime alignment, the first generated slice,
-regex, marked/redirected generated pipelines and parent readers are delivered;
-jobs/latches, persistent descriptors, general/buffer captures, selectors,
-signals and ERR attempts retain their owners.
+regex, marked/redirected generated pipelines, parent readers and jobs/latches
+are delivered; persistent descriptors, general replacing exec, general/buffer
+captures, selectors, signals and ERR attempts retain their owners.
 Do not treat the old native tree or hand-written
 pairs as current-main/generated-code evidence.
 
@@ -131,6 +131,8 @@ arguments/bodies after fork and plumbing, and may allocate there.
 Launch them concurrently without awaiting exec confirmation; a stage may
 depend on later stages or its parent reader. `StageContext::exec` replaces
 that child directly, without another fork.
+`spawn` instead starts an unjoined, unmarked job and returns its PID without
+owning completion. Never add an implicit wait at launch or main shutdown.
 Close inherited private descriptors and invalidate their copied owners before
 generated evaluation, preserving invoker diagnostics. A borrowed `LineReader`
 belongs to its creating process. Child completion uses the dedicated lifecycle
@@ -190,10 +192,11 @@ Standalone `readline` must not read ahead; build the record privately so an
 I/O/allocation error preserves its target. Persistent `LineReader` buffering
 stays, and bulk read drains its prefetched data. Generated bulk fills append
 private batches or publish after retained scratch expiry.
-The source adapter's status-1 projection is limited to fd-backed bulk reads
-and unhandled attached-reader setup errors; do not change generic SetupError,
-stage-redirect or exec statuses. `try_redirected` must invoke its callback
-outside the setup catch so body read failures cannot become handled opens.
+The source adapter projects ordinary temporary-redirect setup/restoration,
+fd-backed bulk reads and unhandled attached-reader setup errors to status 1;
+do not change generic SetupError, stage-redirect or exec statuses.
+`try_redirected` must invoke its callback outside the setup catch so body
+read failures cannot become handled opens.
 
 Public `wait_child` and private completion share one kernel-reap path.
 Retain a successful reap in the matching existing `Child`, without allocating;
@@ -201,8 +204,20 @@ clear its pending PID so later PID reuse cannot overwrite the cached outcome.
 Only private completion consumes that cache; public waits never replay it.
 Public EINTR returns immediately, while private ownership waits retry.
 Forked children must not adopt parent owners or their cached statuses.
-This does not replace generated-child descriptor/handler isolation or add
-source status latches.
+This does not replace generated-child descriptor/handler isolation.
+Generated source waiting updates only its wait-outcome latch, never ordinary
+command status. Its omitted/nonpositive selector maps to native's current
+wait-any behavior; positive selectors keep the runtime's range check.
+Do not copy native's unchecked PID narrowing.
+
+Generated jobs clear parent control/reader destinations, not inherited
+lexical positionals, locals or collection slots. Preserve the physical
+pre-fork last-child PID: the parent's new PID assignment occurs after fork.
+Latch permissions remain frontend-owned. Ordinary external jobs retain the
+current native wrapper; only the bounded directly emitted absolute `exec`
+replaces it. Unjoined jobs have no pipeline outcome owner, so their unhandled
+setup failures must report locally. Neither an outer discard nor job
+completion may suppress body/argument checks or invoke parent handlers.
 
 Later-fork/read injection uses a live producer that cannot exit before the
 selected entry. strace counts restarted syscall entries too. Higher child

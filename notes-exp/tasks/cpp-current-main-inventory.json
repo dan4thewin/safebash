@@ -471,7 +471,7 @@
       "rule": "DD55/DD70/DD74: handling, negation and explicit result discard are distinct; no mark reaches operand captures or called bodies.",
       "facts": ["result", "operand", "control", "capture", "validation"],
       "cpp": "Generated lazy and/or, explicit result discard and condition negation preserve actual result use. Both negation sites group comparison expressions. Real pipelines retain per-stage discard/negation through the shared first-effective-failure selector.",
-      "gap": "Background lists and unsupported pipeline subforms refuse. Best-effort/ERR attempts remain separate.",
+      "gap": "Unsupported pipeline subforms refuse. Background jobs preserve ordinary no-reach boundaries. Best-effort/ERR attempts remain separate.",
       "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
       "evidence": ["sash/src/ir.rs#StmtKind", "sash/src/transform/stmt_handlers.rs", "sash/src/transform/functions.rs"],
       "acceptance": "Handled external failure reaches the correct arm; discarded call status does not suppress an internal failure or an argument capture."
@@ -668,29 +668,29 @@
       "covers": ["stmt:Pipeline", "list-op:Background"],
       "rule": "DD55/DD122: stage status/setup outcomes, process-owned effects and final parent readers remain distinct; standalone negation may use a one-command Pipeline carrier.",
       "facts": ["control", "result", "target", "operand", "fd", "capture", "validation"],
-      "cpp": "External, echo/write/no-op and void/status function pipelines emit concurrent Stage callbacks with child-local argument/body evaluation and direct external exec. Per-stage discard/negation preserves execution and raw outcomes, selecting the first effective failure after parent-error precedence. Child errors do not stop later launches. Attached redirects consume retained native timing/parent snapshots and publish quiet typed child failures. Direct scalar kernel-backed captures and final parent readers/reader loops are emitted; retained completion facts select reader-verdict participation.",
-      "gap": "Jobs and source latches remain refused. Preserve the standalone-negation carrier independently; integer functions are not status stages.",
+      "cpp": "External, echo/write/no-op and void/status function pipelines emit concurrent Stage callbacks with child-local argument/body evaluation and direct external exec. Per-stage discard/negation preserves execution and raw outcomes, selecting the first effective failure after parent-error precedence. Child errors do not stop later launches. Attached redirects consume retained native timing/parent snapshots and publish quiet typed child failures. Direct scalar kernel-backed captures and final parent readers/reader loops are emitted; retained completion facts select reader-verdict participation. Background jobs use unjoined callbacks without implicit launch/shutdown waits, preserving lexical inputs and pre-fork PID state while isolating parent handlers/control/reader destinations.",
+      "gap": "General captures and unsupported process subforms remain. Preserve current native wrapper PIDs rather than the pending direct-exec default; integer functions are not status stages.",
       "first_slice": "required", "owner": "notes-exp/tasks/cpp-process-reader-emission.md",
       "evidence": ["sash/src/ir.rs#Pipeline", "sash/src/transform/pipelines.rs", "sash-cpp/src/runtime.cpp"],
-      "acceptance": "Generated nested pipelines keep child effects isolated, retain large binary captures and first-source-order failure; child argument/body failures never run parent handlers. Unsupported stage forms refuse before C++ publication."
+      "acceptance": "Generated nested pipelines/jobs keep child effects isolated, retain large binary captures and first-source-order failure; child argument/body failures never run parent handlers. Job handshakes pin no implicit wait and inherited-fd closure; source PID relationships pin wrappers versus direct exec. Unsupported stage forms refuse before C++ publication."
     },
     {
       "id": "wait-and-process-latches",
       "covers": ["builtin:wait", "intrinsic:getcpid", "intrinsic:waitstatus"],
       "rule": "DD126: wait returns a pid value; waitstatus and last-child latches have their own permissions and process ownership.",
       "facts": ["result", "binding", "control", "validation"],
-      "cpp": "Public wait_child shares private child reaping, retaining outcomes for later reader completion without replaying them publicly or adopting parent owners after fork.",
-      "gap": "Generated jobs/waits/latches remain refused. Map measured current-main selectors and background PIDs explicitly; no status/int conflation, unconditional latch inheritance or implicit wait-for-all at shutdown.",
+      "cpp": "Public wait_child shares private child reaping, retaining outcomes for later reader completion without replaying them publicly or adopting parent owners after fork. Generated word/arithmetic wait returns the PID and updates only its outcome latch, not ordinary status. Getters use retained operation facts; source nonpositive selectors explicitly adapt to native wait-any behavior while positive selectors remain range checked.",
+      "gap": "Frontend latch-permission checks remain frontend-owned. Native handling-branch latch loss and positive-selector truncation have independent bug owners; neither is reimplemented as consumer policy.",
       "first_slice": "refuse", "owner": "notes-exp/tasks/cpp-process-reader-emission.md",
       "evidence": ["sash/src/resolve.rs#INTRINSICS", "sash/src/ssa.rs#BuiltinCmd", "sash-cpp/examples/job_report.cpp"],
-      "acceptance": "The returned pid and reaped outcome remain distinct; a fresh body cannot borrow a caller's ungranted latch permission."
+      "acceptance": "The returned pid, reaped outcome and ordinary status remain distinct. Generated waits preserve reader completion without public replay, nonpositive-selector adaptation and inherited physical PID state. Frontend admission still governs latch permission."
     },
     {
       "id": "redirects",
       "covers": ["stmt:Redirected", "redirect:Write", "redirect:Append", "redirect:Read", "redirect:DupOutput", "redirect:DupInput", "redirect:ReadWrite"],
       "rule": "DD119/DD130: explicit ordered redirect operands, source descriptor reservations and failure ownership; arguments-first policy has its own pending native owner.",
       "facts": ["fd", "operand", "result", "capture", "control"],
-      "cpp": "Generated standalone redirects use ordered operands after retained arguments. Attached-stage redirects use the actual native before/after plan and selective parent snapshots; target evaluation/application stops at the first failure. Child redirect failures retain typed errno/public status 2 and are quiet when handled. Attached readers inspect setup separately from body errors, temporarily suspending lexical pipe input. Their source adapter preserves the measured status-1 setup projection without changing stage errors. Canonical source-FD reservations enter run before private allocation and survive handlers.",
+      "cpp": "Generated standalone redirects use ordered operands after retained arguments and project setup/restoration errors to native's status 1, without catching body failures. Attached-stage redirects use the actual native before/after plan and selective parent snapshots; target evaluation/application stops at the first failure. Child redirect failures retain typed errno/public status 2 and are quiet when handled. Attached readers inspect setup separately from body errors, temporarily suspending lexical pipe input. Their source adapter preserves the measured status-1 setup projection without changing stage errors. Canonical source-FD reservations enter run before private allocation and survive handlers.",
       "gap": "Only redirects around admitted command/reader/forwarding/stage forms are supported, including stages inside admitted pipeline captures. Persistent exec/rebinding and general/sole redirected-command captures refuse. The universal arguments-first stage policy remains pending in native.",
       "first_slice": "required", "owner": "notes-exp/tasks/cpp-language-completion.md",
       "evidence": ["sash/src/ir.rs#Redirect", "sash/src/ir.rs#program_referenced_fds", "sash-cpp/src/platform_posix.cpp"],
@@ -701,8 +701,8 @@
       "covers": ["builtin:exec", "builtin:cd", "builtin:close"],
       "rule": "DD55/DD86: process replacement, cwd mutation and fd close have distinct source roles and process restrictions.",
       "facts": ["target", "operand", "fd", "result", "control"],
-      "cpp": "Platform process/cwd/fd operations exist.",
-      "gap": "Source exec restrictions and fd-only exec differ from ordinary external execution; don't infer legality from an available platform helper.",
+      "cpp": "Platform process/cwd/fd operations exist. A literal absolute NUL-free exec target emitted directly inside a job callback replaces that child without another fork.",
+      "gap": "General replacing/fd-only exec, attached redirects on the bounded exec form, exec in separately rendered functions/handlers, cwd mutation and close remain refused. Do not infer legality from an available platform helper.",
       "first_slice": "refuse", "owner": "notes-exp/tasks/cpp-language-completion.md",
       "evidence": ["sash/src/ssa.rs#acts_on_its_process", "sash/src/validate.rs", "sash-cpp/src/platform_posix.cpp"],
       "acceptance": "Rejected exec-in-capture source stays rejected; an ordinary external capture still executes normally."

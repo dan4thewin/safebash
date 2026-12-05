@@ -386,8 +386,13 @@ impl Emitter<'_> {
         name: &str,
         args: &[Expr],
     ) -> Result<(String, Scalar), String> {
+        if args.is_empty() {
+            if let Some(slot) = Self::state_slot(name) {
+                return Ok((self.temp(slot), Scalar::Int));
+            }
+        }
         let (expression, scalar) = match (name, args) {
-            ("status", []) => ("last_status".to_owned(), Scalar::Int),
+            ("wait", args) => return Ok((self.wait_word(args)?, Scalar::Int)),
             ("argc", []) => (
                 "static_cast<std::int64_t>(program_argc)".into(),
                 Scalar::Int,
@@ -419,6 +424,65 @@ impl Emitter<'_> {
             }
         };
         Ok((self.temp(&expression), scalar))
+    }
+
+    pub(super) fn state_slot(name: &str) -> Option<&'static str> {
+        match name {
+            "status" => Some("last_status"),
+            "getcpid" => Some("last_child_pid"),
+            "waitstatus" => Some("last_wait_status"),
+            _ => None,
+        }
+    }
+
+    pub(super) fn wait_word(&mut self, args: &[Expr]) -> Result<String, String> {
+        let selector = match args {
+            [] => number(0),
+            [arg] => self.integer_operand(arg)?,
+            _ => return Err("wait has invalid arity".into()),
+        };
+        Ok(self.temp(&format!("source_wait({selector})")))
+    }
+
+    pub(super) fn admit_state_operation(
+        &self,
+        arith: &Arith,
+        operation: &Operation,
+    ) -> Result<(), String> {
+        let count = match &arith.kind {
+            ArithKind::ArithCall { args, .. } => args.len(),
+            ArithKind::ArithVar { .. } => 0,
+            _ => return Err("state operation has an invalid arithmetic carrier".into()),
+        };
+        match &operation.target {
+            CommandTarget::Builtin {
+                builtin: Builtin::Wait,
+            } if operation.name == "wait" => {
+                ensure(count <= 1, "wait has invalid arithmetic arity")
+            }
+            CommandTarget::Intrinsic {
+                denotation: Denotation::Int,
+            } if Self::state_slot(&operation.name).is_some() => {
+                ensure(count == 0, "state getter has invalid arithmetic arity")
+            }
+            _ => self.unsupported(arith, "arithmetic function/intrinsic call"),
+        }
+    }
+
+    fn state_operation(&mut self, arith: &Arith, operation: &Operation) -> Result<String, String> {
+        self.admit_state_operation(arith, operation)?;
+        if operation.name == "wait" {
+            let selector = match &arith.kind {
+                ArithKind::ArithCall { args, .. } if args.len() == 1 => {
+                    self.arithmetic(&args[0])?
+                }
+                _ => number(0),
+            };
+            Ok(self.temp(&format!("source_wait({selector})")))
+        } else {
+            let slot = Self::state_slot(&operation.name).ok_or("missing state getter")?;
+            Ok(self.temp(slot))
+        }
     }
 
     pub(super) fn test(&mut self, test: &Test) -> Result<String, String> {
@@ -460,6 +524,9 @@ impl Emitter<'_> {
     }
 
     pub(super) fn arithmetic(&mut self, arith: &Arith) -> Result<String, String> {
+        if let Some(operation) = self.checked.operations.get(&id(arith)?) {
+            return self.state_operation(arith, operation);
+        }
         let expression = match &arith.kind {
             ArithKind::ArithLiteral { value } => number(*value),
             ArithKind::ArithVar { .. } | ArithKind::ArithDollarVar { .. } => {

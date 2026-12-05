@@ -185,6 +185,8 @@ void check(const PipelineResult &result);
 [[nodiscard]] int outcome_status(const WaitResult &result) noexcept;
 // Omission waits for any child; an explicit selector has waitpid semantics.
 [[nodiscard]] WaitResult wait_child(std::optional<std::int64_t> selector = std::nullopt) noexcept;
+// Returns the child PID without a completion owner or implicit wait.
+[[nodiscard]] std::int64_t spawn(const Stage &job);
 [[nodiscard]] ProcessResult try_execute(std::string_view executable,
                                         const std::vector<std::string> &arguments = {});
 void execute(std::string_view executable, const std::vector<std::string> &arguments = {});

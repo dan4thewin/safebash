@@ -81,6 +81,15 @@ EXPECTED = {
     "reader-terminal": b"seen:one\nEXIT:9\n",
     "reader-discard-redirect": b"ERR:1:kept\n",
     "reader-read-error": b"ERR:1:kept\n",
+    "jobs": b"worker\nparent:1:0\n1:7\n1:0\ndrained:0\n1\nselector:1:0\n707\n-1\n",
+    "job-pids": b"1:7\n1:9\n",
+    "job-nested": b"argument:local:slot\nchild:1\nparent:1:0\n",
+    "job-handler": b"main\nchild\nEXIT:1:7\n",
+    "job-reader-wait": b"record:1\n-1\nfinished\n",
+    "job-body-failure": b"body:1:1\nEXIT\n",
+    "job-argument-failure": b"argument:1:2\nEXIT\n",
+    "job-redirect-failure": b"redirect:1:1\n",
+    "redirect-failure": b"ERR:1\n",
 }
 INPUTS = {
     "readers": b"helper-one\nhelper-two\none\0",
@@ -111,6 +120,15 @@ FILES = {
         "fields.bin": b"split\0",
     },
     "reader-streaming": {"ack": b"acknowledged\n"},
+    "job-pids": {"argument": b"argument\n"},
+}
+PID_FILES = {
+    "job-pids": [
+        ("wrapper-command", "wrapper-owner", False),
+        ("direct-command", "direct-owner", True),
+        ("prior-command", "inherited-prior", True),
+        ("inherited-command", "inherited-owner", True),
+    ],
 }
 NATIVE_REFUSALS = {"regex-target": b"SB5023"}
 CASES = [
@@ -120,8 +138,13 @@ CASES = [
                  "pipeline-marks", "pipeline-mark-captures", "pipeline-redirects",
                  "pipeline-redirect-parent-targets", "pipeline-redirect-capture",
                  "readers", "reader-stdin", "reader-forward", "reader-redirects",
-                 "reader-transfers", "reader-streaming")
+                 "reader-transfers", "reader-streaming", "jobs", "job-pids",
+                 "job-nested", "job-handler", "job-reader-wait")
 ] + [
+    ("job-body-failure", [], 0, b"/usr/bin/false: command failed (exit 1)"),
+    ("job-argument-failure", [], 0, b"division by zero"),
+    ("job-redirect-failure", [], 0, b"missing/file: No such file or directory"),
+    ("redirect-failure", [], 31, b"missing/file: No such file or directory"),
     ("reader-return-failure", [], 7, b"/bin/sh: command failed (exit 7)"),
     ("reader-terminal", [], 9, None),
     ("reader-discard-redirect", [], 1, b"missing/file: No such file or directory"),
@@ -234,6 +257,12 @@ def execute(binaries, *, native=False):
                 require(not path.exists(), f"{label}: unexpected file {filename}")
             else:
                 require(path.read_bytes() == contents, f"{label}: wrong file {filename}")
+        for command, owner, equal in PID_FILES.get(name, []):
+            command_pid = int((work / command).read_text())
+            owner_pid = int((work / owner).read_text())
+            require(command_pid > 0 and owner_pid > 0 and
+                    (command_pid == owner_pid) == equal,
+                    f"{label}: wrong PID relationship for {command}/{owner}")
         observations.append({
             "fixture": name, "args": args, "status": result.returncode,
             "stdout_base64": base64.b64encode(result.stdout).decode(),

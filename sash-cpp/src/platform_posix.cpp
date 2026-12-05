@@ -35,6 +35,7 @@ struct StageState {
 
     Operation operation = Operation::Exec;
     std::atomic<int> error{0};
+    bool joined = true;
 };
 
 } // namespace sash::detail
@@ -769,6 +770,26 @@ PipelineResult read_pipeline(std::vector<std::vector<std::string>> &commands,
         [](std::size_t) -> std::optional<SetupError> { return std::nullopt; }, body);
 }
 
+std::int64_t spawn(const Stage &job) {
+    if (!job.body || job.mark != StageMark::None) {
+        throw SetupError(std::make_error_code(std::errc::invalid_argument),
+                         "background job requires an unmarked body");
+    }
+    const auto pid = ::fork();
+    if (pid < 0) {
+        throw ForkError(last_error(), "fork " + job.name);
+    }
+    if (pid == 0) {
+        if (const auto error = FileDescriptor::close_inherited(ProgramChannels::diagnostic_fd())) {
+            cleanup_failed("close inherited job descriptors", error);
+        }
+        detail::StageState state;
+        state.joined = false;
+        detail::run_stage(job, state);
+    }
+    return pid;
+}
+
 PipelineResult run_stages(const std::vector<Stage> &stages, const std::function<void(int)> &body) {
     if (stages.empty()) {
         throw SetupError(std::make_error_code(std::errc::invalid_argument),
@@ -803,6 +824,9 @@ void redirect_stage(detail::StageState &state, const Redirect &redirect) {
         validate_redirect(redirect);
         apply_redirect(redirect);
     } catch (const SetupError &error) {
+        if (!state.joined) {
+            throw;
+        }
         child_failed(&state, ChildOperation::Redirect, error.code().value());
     }
 }

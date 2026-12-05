@@ -62,9 +62,9 @@ MUTATIONS = [
 ]
 
 UNSUPPORTED = {
-    "unused-job": "fn unused { /bin/true & }\n"
+    "unused-exec": "fn unused { exec /bin/true }\n"
                   "if /bin/false { unused }\necho safe\n",
-    "handler-job": "EXIT { /bin/true & }\necho safe\n",
+    "handler-exec": "EXIT { exec /bin/true }\necho safe\n",
     "pipeline-operand": "str text=\"prefix$(echo x | /bin/cat)\"\n"
                         "attest text [[ -n $text ]]\necho \"$text\"\n",
     "nested-body": "str text=$(echo inside; /bin/echo outside)\n"
@@ -78,7 +78,7 @@ UNSUPPORTED = {
     "arithmetic-call": "echo \"$(( (strlen x) ))\"\n",
     "arithmetic-default": "str value=\"\"\necho \"$(( ${value:-3} + 1 ))\"\n",
     "slurp": "str text=$(<missing)\nattest text [[ -n $text ]]\necho \"$text\"\n",
-    "jobs": "/bin/true &\n",
+    "unresolved-job-exec": "exec true &\n",
     "signals": "signal 2 EXIT\necho safe\n",
     "err-attempt": "fn attempt { /bin/false }\nERR { : attempt }\nfail\n",
     "unknown-signature": "fn unused { echo safe }\necho ready\n",
