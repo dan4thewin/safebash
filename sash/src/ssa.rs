@@ -2030,6 +2030,19 @@ pub(crate) struct CaptureResult {
     pub(crate) kind: CaptureResultKind,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StageRedirectTiming {
+    BeforeArguments,
+    AfterArguments,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StageRedirects {
+    pub(crate) source: crate::ir::NodeSource,
+    pub(crate) timing: StageRedirectTiming,
+    pub(crate) parent_targets: Vec<bool>,
+}
+
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ResultContext {
     #[default]
@@ -2254,6 +2267,7 @@ pub struct SsaProgram {
     pub(crate) private_initializations: HashMap<VarRef, usize>,
     /// Actual value/stdout selections, not transport, verdict use or reachability.
     pub(crate) capture_results: HashMap<crate::ir::NodeId, CaptureResult>,
+    pub(crate) stage_redirects: HashMap<crate::ir::NodeId, StageRedirects>,
     /// DD#56: signals with EXIT disposition (check points inserted)
     pub exiting_signals: std::collections::HashSet<i64>,
     /// DD#14: forked pipeline stages — each stage's entry block (run by a
@@ -2411,6 +2425,7 @@ impl SsaProgram {
             scratch_constructions: HashMap::new(),
             private_initializations: HashMap::new(),
             capture_results: HashMap::new(),
+            stage_redirects: HashMap::new(),
             exiting_signals: std::collections::HashSet::new(),
             compound_stages: CompoundStages::default(),
             external_deps: std::collections::BTreeSet::new(),
@@ -2436,6 +2451,30 @@ impl SsaProgram {
             },
         );
         id
+    }
+
+    pub(crate) fn record_stage_redirects(
+        &mut self,
+        source: crate::ir::NodeSource,
+        timing: StageRedirectTiming,
+        parent_targets: Vec<bool>,
+    ) {
+        if parent_targets.is_empty() {
+            return;
+        }
+        if let Some(id) = source.id {
+            let fact = StageRedirects {
+                source,
+                timing,
+                parent_targets,
+            };
+            if let Some(previous) = self.stage_redirects.insert(id, fact.clone()) {
+                assert_eq!(
+                    previous, fact,
+                    "source stage redirect placement changed between lowerings"
+                );
+            }
+        }
     }
 
     pub(crate) fn new_checkpoint_block(&mut self, label: &str) -> BlockId {

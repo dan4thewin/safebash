@@ -2043,6 +2043,43 @@ ERR { echo "${value:!}" 23>/dev/null }
     }
 
     #[test]
+    fn prepared_stage_redirects_retain_actual_timing_and_parent_spills() {
+        use ssa::StageRedirectTiming::{AfterArguments, BeforeArguments};
+        let source = r#"str path=""
+const stable=global.out
+array paths=(late.out)
+: | /bin/echo early >literal.out 2>&1
+: | /bin/echo scalar >${path:-scalar.out}
+: | /bin/echo late >${paths[$((0))]:-late.out}
+if [[ -n $stable ]] { : | /bin/echo proof >$stable }
+fn repeated { : | /bin/echo repeated >${path:-repeat.out} }
+repeated
+repeated
+echo standalone >standalone.out
+"#;
+        let prepared = prepare_program("stage-redirects.sb", source, &[]);
+        let readable = source_statements(&prepared.source.readable);
+        let bound = source_statements(&prepared.source.bound);
+        let mut plans: Vec<_> = prepared.ssa.stage_redirects.iter().collect();
+        plans.sort_unstable_by_key(|(id, _)| **id);
+        let expected = [
+            (BeforeArguments, vec![false, false]),
+            (BeforeArguments, vec![true]),
+            (AfterArguments, vec![false]),
+            (BeforeArguments, vec![true]),
+            (BeforeArguments, vec![true]),
+        ];
+        assert_eq!(plans.len(), expected.len());
+        for ((id, plan), (timing, targets)) in plans.into_iter().zip(expected) {
+            assert_eq!(plan.source, readable[id].source);
+            assert_eq!(plan.source, bound[id].source);
+            assert!(matches!(readable[id].kind, ir::StmtKind::Redirected(_)));
+            assert_eq!(plan.timing, timing);
+            assert_eq!(plan.parent_targets, targets);
+        }
+    }
+
+    #[test]
     fn prepared_capture_results_keep_values_separate_from_stdout() {
         use ir::VarType::{Int, String};
         use ssa::CaptureResultKind::{Stdout, Value};

@@ -1112,14 +1112,13 @@ fn build_pipeline_inst(
 /// builders.
 fn push_command_stage(
     c: &Command,
-    redirects: Vec<Redirect>,
+    redirects: (Vec<Redirect>, Vec<Redirect>),
     idx: usize,
     ssa: &mut SsaProgram,
     state: &mut VersionState,
-    block: &mut BlockId,
     stages: &mut Vec<(String, Vec<SsaValue>, Vec<Redirect>)>,
 ) {
-    let (redirects, scoped) = prepare_stage_redirects(redirects, ssa, state, block);
+    let (redirects, scoped) = redirects;
     let name = literal_name_of(&c.name);
     if state.known_functions.contains(name) {
         if let Some(stage) = build_function_pipeline_stage(name, c, &scoped, ssa, state, idx) {
@@ -1150,18 +1149,23 @@ fn push_command_stage(
 }
 
 fn prepare_stage_redirects(
+    source: NodeSource,
     redirects: Vec<Redirect>,
     ssa: &mut SsaProgram,
     state: &mut VersionState,
     block: &mut BlockId,
 ) -> (Vec<Redirect>, Vec<Redirect>) {
     if super::statements::redirect_targets_execute(&redirects) {
+        ssa.record_stage_redirects(
+            source,
+            StageRedirectTiming::AfterArguments,
+            vec![false; redirects.len()],
+        );
         (vec![], redirects)
     } else {
-        (
-            spill_scalar_redirect_targets(&redirects, ssa, state, block),
-            vec![],
-        )
+        let (redirects, spilled) = spill_scalar_redirect_targets(&redirects, ssa, state, block);
+        ssa.record_stage_redirects(source, StageRedirectTiming::BeforeArguments, spilled);
+        (redirects, vec![])
     }
 }
 
@@ -1324,7 +1328,8 @@ fn lower_one_pipeline_stage(
     let StmtKind::Command(c) = inner else {
         unreachable!("{COMPOUND_STAGE_IS_REJECTED_AT_PARSE}");
     };
-    push_command_stage(c, redirects, idx, ssa, state, block, stages);
+    let redirects = prepare_stage_redirects(stmt.source, redirects, ssa, state, block);
+    push_command_stage(c, redirects, idx, ssa, state, stages);
 }
 
 /// Every pipeline stage is a `Command`, because the *parser* says so — this is

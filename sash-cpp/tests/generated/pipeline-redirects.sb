@@ -1,0 +1,20 @@
+fn emit { echo function }
+fn seven { echo status; return 7 }
+: | /bin/echo external >external.txt
+: | echo builtin >builtin.txt
+: | emit >function.txt
+if : | seven >status.txt {
+    echo wrong
+} else {
+    echo "status:$?"
+}
+: | /bin/cat <external.txt >read.txt
+: | write append >>read.txt
+: | echo descriptor 3>descriptor.txt >&3
+: | /bin/sh -c 'printf stdout; printf stderr >&2' >ordered.txt 2>&1
+: | /bin/echo read-write 4<>read-write.txt >&4
+array paths=(late-function.txt late-builtin.txt late-external.txt)
+: | emit >${paths[$((0))]:-unused}
+: | echo builtin-late >${paths[$((1))]:-unused}
+: | /bin/echo external-late >${paths[$((2))]:-unused}
+echo parent

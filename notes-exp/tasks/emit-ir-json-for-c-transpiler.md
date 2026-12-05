@@ -68,6 +68,8 @@ certificates. Frontend proof stays shared; selected-engine literal syntax
 validation belongs to the consumer. Independent generated acceptance is
 recorded in journals [055](../journal/055-first-generated-cpp-slice.md) and
 [057](../journal/057-target-regex-alignment.md).
+[Journal 062](../journal/062-generated-stage-redirects.md) adds JSON8's retained
+stage-redirect timing and selective parent snapshots without re-inferring them.
 
 This task does not implement the consumer, select C++ calling conventions,
 or change source-language policy. The C++17 runtime is already selected and
@@ -82,7 +84,7 @@ do not apply edits by historical line number.
 
 | Responsibility | Where to start | Recognizable behavior to find |
 |---|---|---|
-| Current IR serialization | `sash/src/emit_ir.rs` and `emit_ir/facts/` | Exhaustive JSON7 source rendering plus separately linked retained facts; source-shaped C-for and optional EXIT/ERR |
+| Current IR serialization | `sash/src/emit_ir.rs` and `emit_ir/facts/` | Exhaustive JSON8 source rendering plus separately linked retained facts; source-shaped C-for and optional EXIT/ERR |
 | Compiler orchestration | `sash/src/lib.rs`; `prepare_program`, `run_ssa_taint_gate`, `prepare_artifacts` | Retains PreparedProgram, checks SSA before JSON export, and builds one PreparedArtifacts payload |
 | Lexical identity | `sash/src/bindings.rs`; currently `resolve` and `SourceNames` | Separates globals from function/capture locals, rewrites references and name operands, and remembers original spellings |
 | Type facts | `sash/src/type_check.rs`; `CheckedTypes` and the checking entry point | Retains actual binding/element, occurrence, assignment, arithmetic-input, sink/default, loop-binder and signature facts at their shared producers |

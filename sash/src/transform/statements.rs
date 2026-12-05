@@ -412,7 +412,7 @@ fn lower_redirected_stmt(
         (r.redirects.clone(), true)
     } else {
         (
-            spill_scalar_redirect_targets(&r.redirects, ssa, state, &mut block),
+            spill_scalar_redirect_targets(&r.redirects, ssa, state, &mut block).0,
             body_calls_user_function(&r.body, state),
         )
     };
@@ -479,7 +479,7 @@ fn lower_redirects(
         return body(ssa, state, block);
     };
     let redirects =
-        spill_scalar_redirect_targets(std::slice::from_ref(redirect), ssa, state, &mut block);
+        spill_scalar_redirect_targets(std::slice::from_ref(redirect), ssa, state, &mut block).0;
     let site = state.alloc_redirect_site();
     let fds = vec![redirect.resolved_fd()];
     ssa.block_mut(block).insts.push(SsaInst::RedirectPush {
@@ -588,18 +588,21 @@ pub(super) fn spill_scalar_redirect_targets(
     ssa: &mut SsaProgram,
     state: &mut VersionState,
     block: &mut BlockId,
-) -> Vec<Redirect> {
+) -> (Vec<Redirect>, Vec<bool>) {
     let mut out = Vec::with_capacity(redirects.len());
+    let mut spilled = Vec::with_capacity(redirects.len());
     for redir in redirects {
         let needs_proof = crate::redirect_proof::record_target(&redir.target, ssa, state, *block);
         // Bare proof-carrying reads also need their actual reaching taint version.
-        if !needs_proof && !target_needs_spill(&redir.target.kind) {
+        let spill = needs_proof || target_needs_spill(&redir.target.kind);
+        spilled.push(spill);
+        if !spill {
             out.push(redir.clone());
             continue;
         }
         out.push(spill_redirect_target(redir, ssa, state, block, out.len()));
     }
-    out
+    (out, spilled)
 }
 
 fn spill_redirect_target(

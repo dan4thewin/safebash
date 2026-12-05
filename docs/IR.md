@@ -1,10 +1,11 @@
-# JSON IR, version 7
+# JSON IR, version 8
 
 `sash --emit-ir FILE.sb` writes one UTF-8 JSON document, pretty-printed with
 two-space indentation and a final newline. Every native compile embeds the
 same prepared text; `sash --extract PROGRAM ir` returns it verbatim. Versions
-1-5 were Janet data; version 6 introduced JSON. Version 7 removes the
-`regex_dialect` qualification and `target_regex_proofs` placeholder. A
+1-5 were Janet data; version 6 introduced JSON. Version 7 removed the
+`regex_dialect` qualification and `target_regex_proofs` placeholder.
+Version 8 adds retained stage-redirect timing and parent-target snapshots. A
 consumer must recognize the version explicitly; extraction does not upgrade
 old artifacts.
 
@@ -28,7 +29,7 @@ Every document has these fields:
 
 | Field | Contents |
 |---|---|
-| `ir_version` | Integer `7` |
+| `ir_version` | Integer `8` |
 | `producer` | `name: "sash"`, `version`: compiler package-version string |
 | `validation` | `structure`, `binding_resolution`, `types`: `"enforced"`; `source_taint`, `ssa_taint`: `"enforced"` or `"bypassed"` |
 | `qualifications` | `command_resolution: "producer_filesystem"`, `lowering_observations: "native_linux"` |
@@ -354,7 +355,8 @@ Runtime private descriptor numbers are not source identities.
 
 `native_lowering` preserves actual native decisions, not a second executable
 program. It has `origins`, `private_initializations`, `scratch_constructions`,
-`capture_results`, `handler_inputs`, `observations` and `exiting_signals`.
+`capture_results`, `stage_redirects`, `handler_inputs`, `observations` and
+`exiting_signals`.
 
 An origin has `id`, nullable `source`, `diagnostic`, nullable `parent`,
 nullable `attest` diagnostic span, boolean `for_binding` and `nonempty_test`,
@@ -377,6 +379,37 @@ the carrier and body IDs are different. Scratch construction rows are
 from presence/match results, transport and taint. `handler_inputs` contains
 `{handler: "exit" or "err", inputs: [{binding, value: native_variable_ref}]}`.
 Handler presence is independently represented in `program`.
+
+`stage_redirects` has node rows of `{source, timing, parent_targets}`:
+
+```json
+{
+  "node": 18,
+  "value": {
+    "source": {
+      "node": 18,
+      "origin": {"kind": "enclosing", "line": 3, "column": 5}
+    },
+    "timing": "before_arguments",
+    "parent_targets": [false]
+  }
+}
+```
+
+The node identifies the source `redirected` stage. `timing` is
+`before_arguments` or `after_arguments`, relative to child argument
+evaluation after pipeline plumbing. Each boolean corresponds to one redirect
+in source order: true means native lowering snapshots that target in the
+parent. An `after_arguments` row has only false flags. After those parent
+snapshots, child-side target evaluation and redirect application proceed one
+at a time; an earlier failure prevents later child target evaluation and
+command execution. Standalone redirects have no stage row. Repeated lowerings
+of one source stage must agree.
+
+These are actual native lowering decisions, not a reconstruction from the
+target's apparent syntax. The consumer checks source/shape/count consistency
+and requires the row for an admitted redirected stage. It does not impose
+the still-pending native arguments-first policy or re-run frontend validation.
 
 Each observation is `{block, instruction, origin, fact}`; instruction is null
 for a terminator. Source-origin instructions update the current origin; a

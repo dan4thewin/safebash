@@ -73,7 +73,7 @@ No new hand-written pair advances the generated-slice completion gate.
 | Iteration/cells | Sorted entry snapshots for map keys, runtime-key unset, ordinary-word keys, checked scalar/cell types | Runtime alignment, source facts |
 | Values | Lookup text/presence versus eager default values; present-empty; counted bytes and current cstring escapes | Source facts, language completion |
 | New operation families | DD137 slice; common glob/rglob selector; mkdtemp directory argument; cpath?/redirect proofs | Runtime and language completion; regex primitives reused by selectors |
-| Artifact seam | JSON version 7; optional EXIT/ERR, exact numbers/strings, source FD set and shared SSA admission; no regex certificate/check-history protocol | JSON producer |
+| Artifact seam | JSON version 8; optional EXIT/ERR, exact numbers/strings, source FD set, actual stage-redirect placement and shared SSA admission; no regex certificate/check-history protocol | JSON producer |
 | Signals | Whole-program relevance and every explicit/backend-emitted poll, including protected return/reader edges | Signal-plan bridge, checkpoint regression |
 
 The completed baseline owner expanded this table into the tracked
@@ -119,8 +119,10 @@ bounds. [Journal 057](../journal/057-target-regex-alignment.md) delivers JSON7
 and regex with frontend-owned flow checks and actual selected-engine literal
 admission, including Apple. [Journal 060](../journal/060-concurrent-generated-stages.md)
 adds concurrent unmarked generated pipelines and direct scalar kernel-backed
-pipeline captures. Process/reader generation remains active in dependency
-order: stage marks/redirects, parent readers/transfers, jobs/latches and
+pipeline captures. Journals [061](../journal/061-generated-stage-marks.md) and
+[062](../journal/062-generated-stage-redirects.md) add stage marks and redirects,
+with JSON8 retaining actual native placement. Process/reader generation remains
+active in dependency order: parent readers/transfers, jobs/latches and
 general/buffer captures are still open. `glob`/`rglob` stay with the remaining
 runtime's common-selector work;
 signals, ERR attempts and remaining emitter families are still open.

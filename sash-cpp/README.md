@@ -183,7 +183,7 @@ mk -p 1 CXX=clang++ BUILD=build/apple-asan \
 ./build/apple/capture_report
 ```
 
-Both hosts run the same 80 fixture groups and fifteen expected C++ reports,
+Both hosts run the same 81 fixture groups and fifteen expected C++ reports,
 including large binary output, nested captures/readers, closed standard
 descriptors, partial setup, child/fd cleanup, typed exit, main-only EXIT/ERR,
 and signal delivery during foreground work and capture. Collection fixtures
@@ -218,7 +218,7 @@ They also pin allocation-free startup ERR with surviving source reservations,
 a second invoker restoration, and no parent handlers in raw fork children.
 Generated-stage fixtures pin concurrent launch/consumption, direct-exec PID
 identity, separate setup errors, nested binary captures, public-reap retention,
-early close and inherited-reader refusal.
+early close, inherited-reader refusal and quiet typed stage-redirect failures.
 The Darwin build has been
 exercised on Apple Silicon; this is not a claim of testing every Mac SDK
 or architecture. Tests need GNU `timeout`, which is not a stock macOS tool.
@@ -427,14 +427,29 @@ Discarded stages still execute, and argument/body failures still abort that
 child before its outcome is handled. Generated exec errors retain their errno
 diagnostic even under discard/negation.
 
+`StageContext::redirect` applies one redirect in the generated child.
+Validation/application failures retain the `Redirect` operation and errno,
+project to public status 2, and participate in stage marks without an
+uncaught diagnostic when handled. The private transport exit is not the
+public status. Target/argument evaluation and body checks stay outside that
+setup catch; failed exec still has its separate status-127 diagnostic.
+
 The consumer currently emits marked external, echo/write/no-op and
 void/status function stages, plus their kernel-backed captures at direct
-scalar binding sites. Stage redirects, parent-reader emission,
-jobs/latches and general/buffer-backed captures remain explicit capability
+scalar binding sites. Attached redirects consume the producer's actual
+timing and parent-snapshot flags: legacy redirects precede child arguments,
+while executing targets follow retained arguments. Evaluate/apply each
+target in order and stop at the first failure. This does not implement the
+pending universal arguments-first native policy.
+
+Parent-reader emission, jobs/latches and general/buffer-backed captures
+remain explicit capability
 refusals. [Journal 060](../notes-exp/journal/060-concurrent-generated-stages.md)
 records concurrent stages;
 [journal 061](../notes-exp/journal/061-generated-stage-marks.md) records marks
-and typed-error handling. Library APIs do not imply broader source support.
+and typed-error handling;
+[journal 062](../notes-exp/journal/062-generated-stage-redirects.md) records
+attached redirects. Library APIs do not imply broader source support.
 
 ### Temporary redirections and invoker channels
 
@@ -455,7 +470,7 @@ metadata supply an empty explicit set; 0, 1, and 2 are always reserved.
 The synchronous driver borrows and validates the initializer list without
 allocation; its reservation scope outlives failed snapshot construction
 and both handlers. Duplicate/unsorted entries do not change membership.
-JSON version 7 exports the compiler's canonical source-fd set; the generated
+JSON version 8 exports the compiler's canonical source-fd set; the generated
 driver passes it to `run` before private allocation, including through handlers.
 Private backup, capture, pipe, and diagnostic numbers are runtime/OS
 allocations, not compiler-assigned identities to encode in the IR.

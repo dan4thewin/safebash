@@ -7,7 +7,7 @@ use crate::{PreparedProgram, TaintEnforcement};
 
 mod facts;
 
-pub(crate) const IR_VERSION: u64 = 7;
+pub(crate) const IR_VERSION: u64 = 8;
 
 pub(crate) fn emit_ir(prepared: &PreparedProgram) -> String {
     let ssa_taint = prepared

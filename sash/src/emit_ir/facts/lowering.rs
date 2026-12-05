@@ -2,7 +2,8 @@ use serde_json::{json, Value};
 
 use crate::ir::HandlerKind;
 use crate::ssa::{
-    BasicBlock, CaptureSource, PipelineCapture, RedirectClose, SsaInst, SsaProgram, Terminator,
+    BasicBlock, CaptureSource, PipelineCapture, RedirectClose, SsaInst, SsaProgram,
+    StageRedirectTiming, Terminator,
 };
 
 use super::{builtin, capture_result, lowering_origin, names, node_rows, source, var_ref};
@@ -14,6 +15,14 @@ pub(super) fn emit(ssa: &SsaProgram) -> Value {
         "scratch_constructions": scratch_constructions(ssa),
         "capture_results": node_rows(&ssa.capture_results, |result| json!({
             "source": source(result.source), "result": capture_result(result.kind),
+        })),
+        "stage_redirects": node_rows(&ssa.stage_redirects, |redirects| json!({
+            "source": source(redirects.source),
+            "timing": match redirects.timing {
+                StageRedirectTiming::BeforeArguments => "before_arguments",
+                StageRedirectTiming::AfterArguments => "after_arguments",
+            },
+            "parent_targets": redirects.parent_targets,
         })),
         "handler_inputs": ssa.handlers.iter().map(|(kind, entry)| json!({
             "handler": handler(*kind),

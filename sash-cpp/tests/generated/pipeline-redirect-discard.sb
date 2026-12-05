@@ -1,0 +1,2 @@
+: | - echo wrong >missing/out | /bin/sh -c 'cat; printf "last\n"'
+echo done

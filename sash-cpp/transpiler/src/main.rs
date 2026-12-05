@@ -1,7 +1,7 @@
 use std::io::{self, Read, Write};
 
 const USAGE: &str = "usage: sash-to-cpp [--regex-validator PROGRAM] [--check] FILE\n\
-    Reads checked JSON IR version 7 and writes C++17 to stdout.\n\
+    Reads checked JSON IR version 8 and writes C++17 to stdout.\n\
     Use - for stdin; --check validates the supported slice without output.\n\
     Literal patterns require sash-regex-check on PATH, or PROGRAM built for the target library.\n";
 

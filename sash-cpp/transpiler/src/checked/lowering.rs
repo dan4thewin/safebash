@@ -5,6 +5,32 @@ use crate::wire::facts::*;
 use std::collections::{BTreeMap, BTreeSet};
 
 impl<'a> Checked<'a> {
+    pub(super) fn validate_stage_redirects(&self) -> Result<(), String> {
+        for (&node, plan) in &self.stage_redirects {
+            self.tree.source(&plan.source)?;
+            ensure(
+                source_id(&plan.source)? == node,
+                "stage redirect source disagrees",
+            )?;
+            let AnyNode::Stmt(stmt) = self.tree.get(node)? else {
+                return Err("stage redirect source is not a statement".into());
+            };
+            let StmtKind::Redirected { redirects, .. } = &stmt.kind else {
+                return Err("stage redirect source is not redirected".into());
+            };
+            ensure(
+                plan.parent_targets.len() == redirects.len() && !redirects.is_empty(),
+                "stage redirect target count disagrees",
+            )?;
+            ensure(
+                plan.timing != StageRedirectTiming::AfterArguments
+                    || !plan.parent_targets.iter().any(|parent| *parent),
+                "after-argument stage redirect has a parent target",
+            )?;
+        }
+        Ok(())
+    }
+
     pub(super) fn validate_lowering(&mut self) -> Result<(), String> {
         let lowering = &self.document.facts.native_lowering;
         let origins = unique(

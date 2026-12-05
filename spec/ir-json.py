@@ -23,7 +23,7 @@ def load(path):
     raw = pathlib.Path(path).read_bytes()
     assert raw.endswith(b"\n")
     data = json.loads(raw)
-    assert data["ir_version"] == 7
+    assert data["ir_version"] == 8
     assert data["producer"]["name"] == "sash"
     assert data["capabilities"] == {
         "signal_plan": {"status": "unavailable"},

@@ -41,7 +41,7 @@ status-127 projection, without flattening errors into ordinary exits or
 changing unrelated setup-error projections. Argument/body checks and fatal
 fork handling are unchanged. [DD#3](../decisions/DD03-external-pipeline-outcomes.md)
 is the current authority. The implementation and independent controls are
-delivered below; attached-stage redirect emission is next.
+delivered below, including attached-stage redirect emission.
 
 ## Delivered ownership prerequisite
 
@@ -112,11 +112,39 @@ comparisons, 111 boundary groups and eight compiled mechanism controls.
 Linux GCC/Clang, GNU ASan and actual Apple acceptance pass; the native
 preservation gate retains all 13,774 identities/statuses.
 
-Attached-stage redirects are next. Follow actual current native timing:
-simple scalar targets spill in the parent and apply in the child before
-arguments; executing targets retain their distinct child-scoped path.
+## Delivered attached-stage redirects
+
+JSON8 retains source-joined stage timing and per-target parent-snapshot flags
+from the actual native preparation path. The consumer uses those observations,
+not a second syntax classifier. Legacy redirects apply in the child before
+arguments; executing targets follow retained child arguments. Child-side
+target evaluation and application proceed in order, stopping at the first
+failed redirect.
+
+Parent snapshots are selective, not every simple scalar target: the canonical
+spill helper handles parameter/subscript forms and selected nested words;
+slotless `$`/`!` and the existing redirect proof can also require a snapshot.
+Executing-target plans have no parent snapshots. Repeated lowerings must
+agree on one source stage's plan.
 The [general arguments-first policy](../../notes/tasks/q-stage-capture-redirect-order.md)
 is still pending in native and must not be silently adopted here.
+
+`StageContext::redirect` publishes quiet typed redirect failures with errno
+and public status 2. Stage marks consume only that outcome; target/argument
+evaluation and body checks remain outside the setup catch. Failed exec retains
+its distinct status-127 diagnostic.
+
+Literal String scalar/cell `:-` in word contexts supports the required target
+forms, including empty fallbacks and counted NUL data. Other modifiers,
+integer defaults, arithmetic String conversion and operand captures remain
+explicit refusals. The independently observed native
+[quoted integer-cell target refusal](../../notes/tasks/bug-quoted-int-cell-redirect-target.md)
+has its own repair owner, not a C++ target-difference exemption.
+
+[Journal 062](../journal/062-generated-stage-redirects.md) records nine new
+fixtures, 40 sources/43 generated executions, 42 native comparisons,
+130 boundary groups, 81 runtime groups and eight compiled mechanism controls.
+Linux GCC/Clang, GNU ASan and actual Apple admission/execution pass.
 
 ## Remaining generated support
 
@@ -127,7 +155,7 @@ is still pending in native and must not be silently adopted here.
   admitted pipelines. Follow
   the current failure taxonomy, not an assumption that all setup errors
   are catchable or all nonzero statuses are fatal.
-- [ ] Emit attached-stage redirects with current native evaluation timing,
+- [x] Emit attached-stage redirects with current native evaluation timing,
   ordered application, source-FD reservations and retained child errors.
 - [ ] Emit parent-side streaming readers using explicit owned fd/child
   regions. Start producers, consume concurrently, close before waiting.

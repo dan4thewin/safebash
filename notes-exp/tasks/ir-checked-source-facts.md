@@ -19,7 +19,7 @@ requires both comprehensibility and a robust machine interface.
 
 ## Current delivery
 
-The retained source/fact package now feeds the canonical JSON version 7
+The retained source/fact package now feeds the canonical JSON version 8
 producer. The [wire reference](../../docs/IR.md) names the actual source,
 binding, type, signature, operation, input, control and lowering tables.
 Checks, result contexts, source discard, capture result/transport and
@@ -33,10 +33,11 @@ The dated deliveries below describe their own historical boundaries, not
 today's missing work. Portable signal planning remains explicitly unavailable
 under its own owner. [Regex alignment](cpp-regex-target-alignment.md) now
 retains shared frontend proof and delegates literal syntax to the selected
-engine, without exporting certificates; JSON7 removes the earlier regex
+engine, without exporting certificates; JSON7 removed the earlier regex
 placeholder. Independent consumer sufficiency is proved by the generated
 slice, not by this producer milestone or by treating native observations
-as executable SSA.
+as executable SSA. [Journal 062](../journal/062-generated-stage-redirects.md)
+adds actual stage-redirect placement from the native preparation path.
 
 ## Structured source and correspondence
 

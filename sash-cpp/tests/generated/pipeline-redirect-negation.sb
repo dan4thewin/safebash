@@ -1,0 +1,6 @@
+if : | ! echo wrong >missing/out {
+    echo handled
+} else {
+    echo wrong
+}
+echo done

@@ -15,7 +15,7 @@ from generated import digest, require, run, save_json, succeeded
 
 REMOVE = object()
 MUTATIONS = [
-    ("future-version", "functions", ("ir_version",), 8, "unsupported: ir_version"),
+    ("future-version", "functions", ("ir_version",), 9, "unsupported: ir_version"),
     ("missing-version", "functions", ("ir_version",), REMOVE, "invalid IR:"),
     ("missing-nullable-handler", "functions", ("program", "err"), REMOVE, "invalid IR:"),
     ("unknown-profile", "functions", ("qualifications", "lowering_observations"), "future", "invalid IR:"),
@@ -50,25 +50,34 @@ MUTATIONS = [
     ("source-not-bound-name", "inputs", ("facts", "collection_calls", 0, "arguments", 0, "name"), "local_values", "invalid IR:"),
     ("wrong-call-type", "inputs", ("facts", "collection_calls", 0, "arguments", 0, "binding", "type", "element"), "int", "invalid IR:"),
     ("missing-loop-transfer", "control", ("facts", "loop_transfers", 0), REMOVE, "invalid IR:"),
+    ("missing-stage-redirects", "pipeline-redirects", ("facts", "native_lowering", "stage_redirects"), REMOVE, "invalid IR:"),
+    ("missing-stage-redirect-plan", "pipeline-redirects", ("facts", "native_lowering", "stage_redirects", 0), REMOVE, "invalid IR:"),
+    ("dangling-stage-redirect", "pipeline-redirects", ("facts", "native_lowering", "stage_redirects", 0, "node"), 999999, "invalid IR:"),
+    ("wrong-stage-redirect-source", "pipeline-redirects", ("facts", "native_lowering", "stage_redirects", 0, "value", "source", "node"), 999999, "invalid IR:"),
+    ("wrong-stage-redirect-origin", "pipeline-redirects", ("facts", "native_lowering", "stage_redirects", 0, "value", "source", "origin", "column"), 999999, "invalid IR:"),
+    ("wrong-stage-redirect-count", "pipeline-redirects", ("facts", "native_lowering", "stage_redirects", 0, "value", "parent_targets"), [], "invalid IR:"),
+    ("unknown-stage-redirect-timing", "pipeline-redirects", ("facts", "native_lowering", "stage_redirects", 0, "value", "timing"), "later", "invalid IR:"),
+    ("nonboolean-stage-redirect-target", "pipeline-redirects", ("facts", "native_lowering", "stage_redirects", 0, "value", "parent_targets"), ["yes"], "invalid IR:"),
+    ("late-stage-parent-target", "pipeline-redirect-executing-target", ("facts", "native_lowering", "stage_redirects", 0, "value", "parent_targets"), [True, False], "invalid IR:"),
 ]
 
 UNSUPPORTED = {
-    "unused-stage-redirect": "fn unused { /bin/echo x >/dev/null | /bin/cat }\n"
-                             "if /bin/false { unused }\necho safe\n",
-    "handler-stage-redirect": "EXIT { /bin/echo x | /bin/cat >/dev/null }\necho safe\n",
-    "stage-redirect": "/bin/echo x >/dev/null | /bin/cat\n",
+    "unused-job": "fn unused { /bin/true & }\n"
+                  "if /bin/false { unused }\necho safe\n",
+    "handler-job": "EXIT { /bin/true & }\necho safe\n",
     "parent-reader": "/bin/echo x | readline text\nattest text [[ -n $text ]]\necho \"$text\"\n",
     "pipeline-operand": "str text=\"prefix$(echo x | /bin/cat)\"\n"
                         "attest text [[ -n $text ]]\necho \"$text\"\n",
     "nested-body": "str text=$(echo inside; /bin/echo outside)\n"
                    "attest text [[ -n $text ]]\necho \"$text\"\n",
-    "unused-default": "fn unused { str text=x; echo \"${text:-fallback}\" }\n"
+    "unused-require": "fn unused { str text=x; echo \"${text:?required}\" }\n"
                       "if /bin/false { unused }\necho safe\n",
-    "redirect-operand": "str path=output\necho safe >\"${path:-fallback}\"\n",
+    "redirect-require": "str path=output\necho safe >\"${path:?required}\"\n",
     "function-operand": "fn number -> int { return 9 }\necho \"$(number)\"\n",
     "buffer-capture": "fn text { echo x }\nstr value=$(text)\necho \"$value\"\n",
     "directory-regex": "rglob _paths . x\necho \"$(len _paths)\"\n",
     "arithmetic-call": "echo \"$(( (strlen x) ))\"\n",
+    "arithmetic-default": "str value=\"\"\necho \"$(( ${value:-3} + 1 ))\"\n",
     "slurp": "str text=$(<missing)\nattest text [[ -n $text ]]\necho \"$text\"\n",
     "jobs": "/bin/true &\n",
     "signals": "signal 2 EXIT\necho safe\n",
@@ -268,6 +277,30 @@ def related_controls(suite, documents):
     suite.refuse("duplicate-reference-fact", json.dumps(document).encode(), "invalid IR:")
 
 
+def stage_redirect_controls(suite, documents):
+    document = copy.deepcopy(documents["pipeline-redirects"])
+    plans = document["facts"]["native_lowering"]["stage_redirects"]
+    plans.append(copy.deepcopy(plans[0]))
+    suite.refuse("duplicate-stage-redirect-plan", json.dumps(document).encode(), "invalid IR:")
+
+    for kind in ("literal", "command"):
+        document = copy.deepcopy(documents["pipeline-redirects"])
+        node = next(node for node in objects(document["program"]) if node.get("kind") == kind)
+        plan = document["facts"]["native_lowering"]["stage_redirects"][0]
+        plan["node"] = node["id"]
+        plan["value"]["source"] = {"node": node["id"], "origin": node["origin"]}
+        suite.refuse("stage-redirect-source-" + kind, json.dumps(document).encode(), "invalid IR:")
+
+    document = copy.deepcopy(documents["pipeline-redirect-parent-targets"])
+    parameter = next(node for node in objects(document["program"])
+                     if node.get("kind") == "parameter_expansion" and node.get("operator") == ":-")
+    operand = parameter["operand"]
+    require(operand["kind"] == "literal", "default operand control shape changed")
+    del operand["value"]
+    operand.update(kind="double_quoted", parts=[])
+    suite.refuse("nonliteral-default-operand", json.dumps(document).encode(), "invalid IR:")
+
+
 def regex_controls(suite, documents):
     invalid = {
         "test": 'str x=x; if [[ $x =~ "[" ]] { echo yes }',
@@ -417,7 +450,7 @@ def main():
     for name, bad in (
         ("invalid-json", b"{"),
         ("trailing-json", data + b"{}"),
-        ("duplicate-root-field", data.replace(b'"ir_version": 7', b'"ir_version": 7, "ir_version": 7', 1)),
+        ("duplicate-root-field", data.replace(b'"ir_version": 8', b'"ir_version": 8, "ir_version": 8', 1)),
         ("duplicate-nested-field", data.replace(b'"id": 1', b'"id": 1, "id": 1', 1)),
         ("unknown-field", data[:-1] + b', "future": true}'),
     ):
@@ -426,6 +459,7 @@ def main():
     for name, source in UNSUPPORTED.items():
         suite.case(name, lambda: suite.source_refusal(name, source))
     suite.case("related-facts", lambda: related_controls(suite, documents))
+    suite.case("stage-redirect-facts", lambda: stage_redirect_controls(suite, documents))
     suite.case("reader-observations", lambda: reader_observation_controls(suite))
     suite.case("regex-boundary", lambda: regex_controls(suite, documents))
     suite.case("cli-delivery", lambda: cli_controls(suite, data))

@@ -89,6 +89,7 @@ struct Command {
 };
 
 struct Stage;
+struct Redirect;
 namespace detail {
 struct StageState;
 [[noreturn]] void run_stage(const Stage &stage, StageState &state) noexcept;
@@ -96,6 +97,7 @@ struct StageState;
 
 class StageContext {
   public:
+    void redirect(const Redirect &redirect) const;
     [[noreturn]] void exec(std::string_view executable,
                            const std::vector<std::string> &arguments = {}) const;
 

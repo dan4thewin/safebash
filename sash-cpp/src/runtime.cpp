@@ -363,6 +363,10 @@ PipelineCapture try_capture_stages(const std::vector<Stage> &stages) {
     return capture_output([&](const auto &body) { return platform::run_stages(stages, body); });
 }
 
+void StageContext::redirect(const Redirect &redirect) const {
+    platform::redirect_stage(state_, redirect);
+}
+
 [[noreturn]] void StageContext::exec(std::string_view executable,
                                      const std::vector<std::string> &arguments) const {
     platform::exec_stage(state_, executable, arguments);

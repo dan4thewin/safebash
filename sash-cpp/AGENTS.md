@@ -22,11 +22,11 @@ The coordinator is `../notes-exp/tasks/cpp-current-main-roadmap.md`;
 the old runtime-task slug remains the whole-library completion owner.
 The consumer is an independent Rust CLI in `transpiler/`, reading canonical
 JSON and emitting C++17 without importing compiler internals. The integration
-producer implements JSON version 7, documented in `../docs/IR.md`.
+producer implements JSON version 8, documented in `../docs/IR.md`.
 `transpiler/README.md` is the exact delivered capability manifest, not a
 whole-language claim. Bounded runtime alignment, the first generated slice,
-regex and marked generated pipelines are delivered; remaining process/
-reader forms, selectors, signals and ERR attempts retain their owners.
+regex and marked/redirected generated pipelines are delivered; remaining
+process/reader forms, selectors, signals and ERR attempts retain their owners.
 Do not treat the old native tree or hand-written
 pairs as current-main/generated-code evidence.
 
@@ -146,6 +146,11 @@ the first takes precedence outside marks (experiment DD#3).
 Record error origin at its producer. Preserve typed errno evidence and exec's
 status-127 projection/diagnostic; do not make all setup errors ordinary exits.
 Marks do not reach into argument or function-body checks.
+`StageContext::redirect` transports quiet typed redirect failures with public
+status 2; argument/target evaluation stays outside that setup catch.
+Consume retained stage timing and per-target parent snapshots from JSON8.
+Apply targets sequentially, stopping at failure; do not substitute the pending
+universal arguments-first policy for the producer's actual choices.
 Unstarted stages have no invented exit status. Close every remaining parent
 endpoint before waiting for any child, including partial construction and
 consumer unwinding.

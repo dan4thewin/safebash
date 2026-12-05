@@ -1,0 +1,6 @@
+str hidden=$(: | echo hidden >hidden.out | /bin/cat)
+attest hidden [[ -z $hidden ]]
+echo "hidden:<$hidden>"
+str merged=$(: | /bin/sh -c 'printf out; printf err >&2' 2>&1 | /bin/cat)
+attest merged [[ $merged == outerr ]]
+echo "merged:<$merged>"

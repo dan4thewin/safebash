@@ -177,8 +177,9 @@ impl<'a> Emitter<'a> {
                         return self.unsupported(expr, "file-read capture")
                     }
                     ExprKind::ParameterExpansion {
-                        operator: Some(_), ..
-                    } => return self.unsupported(expr, "parameter operator"),
+                        operator: Some(operator),
+                        ..
+                    } if operator != ":-" => return self.unsupported(expr, "parameter operator"),
                     _ => {}
                 },
                 AnyNode::Test(test) => match &test.kind {

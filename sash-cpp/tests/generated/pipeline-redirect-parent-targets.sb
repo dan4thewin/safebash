@@ -1,0 +1,13 @@
+const destination=parent.out
+if [[ -n $destination ]] {
+    : | echo parent-target >$destination
+    : | echo quoted-target >"prefix-${destination}"
+}
+str empty="" full=kept
+: | echo default-target >${empty:-default.out}
+array cells=("" cell)
+map entries=([key]=mapped)
+echo "${empty:-fallback}" "${full:-wrong}" "${cells[0]:-empty}" "${cells[1]:-wrong}" "${cells[9]:-absent}" "${entries[key]:-wrong}" "${entries[missing]:-missing}"
+str nul=$'\x00'
+echo "empty:<${empty:-}> nul:<${nul:-wrong}>"
+echo done

@@ -1,0 +1,8 @@
+array paths=(later.out)
+int zero=0
+if : | echo value >first.out >missing/second >${paths[$((1 / zero))]:-unused} {
+    echo wrong
+} else {
+    echo caught
+}
+echo done

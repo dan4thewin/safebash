@@ -1381,6 +1381,77 @@ void generated_stage_exec_failure(const std::string &helper) {
     }
 }
 
+void generated_stage_redirects(const std::string &helper) {
+    const auto failures = run_child([&] {
+        for (const auto mark :
+             {sash::StageMark::None, sash::StageMark::Discard, sash::StageMark::Negate}) {
+            const auto captured = sash::try_capture_stages(
+                {{"redirected",
+                  [&](const sash::StageContext &stage) -> std::int64_t {
+                      stage.redirect(sash::Redirect::read(helper + ".missing"));
+                      sash::write("body ran");
+                      return 0;
+                  },
+                  mark}});
+            const auto &result = captured.pipeline;
+            require(captured.output.empty() && result.setup_errors.size() == 1 &&
+                        result.setup_errors[0].stage == 0 &&
+                        result.setup_errors[0].origin == sash::PipelineErrorOrigin::Child &&
+                        result.setup_errors[0].error.code() ==
+                            std::errc::no_such_file_or_directory &&
+                        result.stages[0] &&
+                        std::holds_alternative<sash::SetupError>(result.stages[0]->outcome) &&
+                        sash::outcome_status(*result.stages[0]) == 2,
+                    "failed stage redirect retains typed child errno and never runs the body");
+            const bool handled = mark != sash::StageMark::None;
+            require(result.success() == handled &&
+                        sash::outcome_status(result) == (handled ? 0 : 2),
+                    "redirect marks change only the failure's contribution");
+            bool typed = false;
+            try {
+                sash::check(result);
+            } catch (const sash::SetupError &error) {
+                typed = error.code() == std::errc::no_such_file_or_directory && error.status() == 2;
+            }
+            require(typed != handled, "checking a redirect retains its typed error unless handled");
+        }
+        return 0;
+    });
+    require(failures.status == 0 && failures.diagnostic.empty(),
+            "handled stage redirects do not report an uncaught diagnostic");
+
+    for (const bool body_error : {false, true}) {
+        const auto failure = run_child([&] {
+            const auto result = sash::try_run_stages(
+                {{"operand-or-body",
+                  [&](const sash::StageContext &stage) -> std::int64_t {
+                      const auto target = [&] {
+                          if (!body_error) {
+                              throw sash::SetupError(
+                                  std::make_error_code(std::errc::invalid_argument),
+                                  "target expression");
+                          }
+                          return sash::Redirect::read("/dev/null");
+                      };
+                      stage.redirect(target());
+                      throw sash::SetupError(std::make_error_code(std::errc::invalid_argument),
+                                             "ordinary body");
+                  },
+                  sash::StageMark::Discard}});
+            require(result.success() && result.setup_errors.empty() && result.stages[0] &&
+                        std::holds_alternative<sash::ProcessExit>(result.stages[0]->outcome) &&
+                        sash::outcome_status(*result.stages[0]) == 2,
+                    "target and body exceptions are not transported as redirect setup errors");
+            return 0;
+        });
+        require(failure.status == 0 &&
+                    failure.diagnostic.find(body_error ? "ordinary body" : "target expression") !=
+                        std::string::npos &&
+                    std::count(failure.diagnostic.begin(), failure.diagnostic.end(), '\n') == 1,
+                "operand and body checks still run inside a marked stage");
+    }
+}
+
 void generated_stage_outcomes(const std::string &helper) {
     const auto first = sash::try_run_stages(
         {{"first", [](const sash::StageContext &) -> std::int64_t { return 3; }},
@@ -5403,6 +5474,7 @@ int main(int argc, char **argv) {
                             [&] {
                                 generated_stage_streaming(helper);
                                 generated_stage_outcomes(helper);
+                                generated_stage_redirects(helper);
                                 generated_stage_scopes(helper);
                                 generated_stage_isolation(helper);
                             })
@@ -5489,6 +5561,7 @@ int main(int argc, char **argv) {
         {"pipeline scopes and resources", [&] { pipeline_scopes(helper); }},
         {"generated stage evaluation and direct exec", [&] { generated_stage_streaming(helper); }},
         {"generated stage outcomes and late setup", [&] { generated_stage_outcomes(helper); }},
+        {"generated stage redirects and typed setup", [&] { generated_stage_redirects(helper); }},
         {"generated nested captures and early closure", [&] { generated_stage_scopes(helper); }},
         {"generated child ownership and handlers", [&] { generated_stage_isolation(helper); }},
         {"pipeline capture bytes", [&] { pipeline_capture_bytes(helper); }},

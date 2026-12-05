@@ -29,7 +29,8 @@ struct StageState {
         CloseInput,
         CloseInherited,
         Arguments,
-        Exec
+        Exec,
+        Redirect
     };
 
     Operation operation = Operation::Exec;
@@ -497,6 +498,8 @@ std::optional<SetupError> setup_result(const ChildFailure &failure, const std::s
         return SetupError(code, "prepare exec arguments for " + name);
     case ChildOperation::Exec:
         return SetupError(code, "exec " + name, 127);
+    case ChildOperation::Redirect:
+        return SetupError(code, "redirect stage " + name);
     }
     return SetupError(std::make_error_code(std::errc::protocol_error),
                       "unknown child setup operation");
@@ -793,6 +796,15 @@ PipelineResult run_stages(const std::vector<Stage> &stages, const std::function<
             return std::nullopt;
         },
         [&](std::size_t i) { return setup_result(*failures[i]->get(), stages[i].name); }, body);
+}
+
+void redirect_stage(detail::StageState &state, const Redirect &redirect) {
+    try {
+        validate_redirect(redirect);
+        apply_redirect(redirect);
+    } catch (const SetupError &error) {
+        child_failed(&state, ChildOperation::Redirect, error.code().value());
+    }
 }
 
 [[noreturn]] void exec_stage(detail::StageState &state, std::string_view executable,

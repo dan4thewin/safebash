@@ -40,6 +40,7 @@ PipelineResult read_pipeline(std::vector<std::vector<std::string>> &commands,
                              const std::function<void(int)> &body);
 PipelineResult run_stages(const std::vector<Stage> &stages,
                           const std::function<void(int)> &body = {});
+void redirect_stage(detail::StageState &state, const Redirect &redirect);
 [[noreturn]] void exec_stage(detail::StageState &state, std::string_view executable,
                              const std::vector<std::string> &arguments);
 std::int64_t process_id() noexcept;

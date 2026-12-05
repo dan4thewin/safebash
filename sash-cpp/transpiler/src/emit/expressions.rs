@@ -23,21 +23,16 @@ impl Emitter<'_> {
             }
             ExprKind::Subscript { index, .. } => self.cell_read(expr, index)?,
             ExprKind::ParameterExpansion {
-                operator: None,
+                operator,
                 index,
+                operand,
                 ..
-            } => {
-                if let Some(index) = index {
-                    self.cell_read(expr, index)?
-                } else {
-                    let (value, ty) = self.reference(id(expr)?)?;
-                    ensure(
-                        ty.collection.is_none() && ty.scalar == scalar,
-                        "parameter binding/type disagreement",
-                    )?;
-                    value
-                }
-            }
+            } => self.parameter(
+                expr,
+                index.as_deref(),
+                operator.as_deref(),
+                operand.as_deref(),
+            )?,
             ExprKind::CommandSubstitution { body } => {
                 return self.capture(expr, body, Use::Statement);
             }
@@ -48,13 +43,49 @@ impl Emitter<'_> {
                 )?;
                 return Ok((self.arithmetic(expression)?, scalar));
             }
-            ExprKind::ParameterExpansion { .. }
-            | ExprKind::Array { .. }
+            ExprKind::Array { .. }
             | ExprKind::AssocArray { .. }
             | ExprKind::SlurpFile { .. }
             | ExprKind::Test { .. } => return self.unsupported(expr, "scalar expression"),
         };
         Ok((self.temp(&value), scalar))
+    }
+
+    fn parameter(
+        &mut self,
+        expr: &Expr,
+        index: Option<&Expr>,
+        operator: Option<&str>,
+        operand: Option<&Expr>,
+    ) -> Result<String, String> {
+        let (binding, ty) = self.reference(id(expr)?)?;
+        if operator.is_some() && ty.scalar != Scalar::String {
+            return self.unsupported(expr, "integer parameter operator");
+        }
+        let value = if let Some(index) = index {
+            self.cell_read(expr, index)?
+        } else {
+            ensure(
+                ty.collection.is_none() && ty.scalar == self.checked.scalar(expr)?,
+                "parameter binding/type disagreement",
+            )?;
+            binding
+        };
+        match operator {
+            None => Ok(value),
+            Some(":-") => {
+                let fallback = match operand {
+                    Some(operand) => literal(operand)?,
+                    None => "",
+                };
+                let value = self.temp(&value);
+                Ok(format!(
+                    "({value}.empty() ? {} : {value})",
+                    string(fallback)
+                ))
+            }
+            Some(_) => self.unsupported(expr, "parameter operator"),
+        }
     }
 
     fn expansion(&self, expr: &Expr, name: &str) -> Result<String, String> {

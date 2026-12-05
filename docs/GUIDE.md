@@ -166,7 +166,7 @@ Their origins distinguish exact half-open line/byte-column ranges, enclosing
 locations for reconstructed text, and generated nodes; diagnostic spans stay
 separate. PATH resolution also retains the original command spelling.
 IDs identify occurrences within one parse, not across source edits. JSON
-version 7 links these source occurrences to the retained checked facts;
+version 8 links these source occurrences to the retained checked facts;
 canonical binding IDs and lowering-origin IDs have distinct namespaces.
 
 `CheckedTypes` is the type checker's result, not a hint to a second inference
@@ -786,7 +786,7 @@ cannot exclude a bug in their shared frontend, SSA or runtime.
 
 Native executables embed source, IR and command-manifest text.
 `--extract` retrieves their original bytes. `--emit-ir` renders inert
-[JSON version 7](IR.md): the pre-binding source-shaped tree plus linked
+[JSON version 8](IR.md): the pre-binding source-shaped tree plus linked
 compiler facts, after the shared SSA taint gate. It retains handlers,
 best-effort markers, compound updates and C-style loop sections.
 Consumers must refuse unknown versions and unsupported constructs rather

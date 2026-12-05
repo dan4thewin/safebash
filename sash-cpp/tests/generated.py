@@ -16,6 +16,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / "tests" / "generated"
+WIRE_VERSION = 8
 EXPECTED = {
     "functions": b"before\nafter\nleft\nright\n<kept>\n<>\nkeyword\nyes\nstatus=7\n"
     b"integer-stdout\nanswer=42\ninteger-stdout\n",
@@ -58,13 +59,43 @@ EXPECTED = {
     "pipeline-exec-discard": b"discarded:0\n",
     "pipeline-exec-negation": b"negated:0\n",
     "pipeline-exec-order": b"first:3\n",
+    "pipeline-redirects": b"status:7\nparent\n",
+    "pipeline-redirect-before-arguments": b"argument:2\ndone\n",
+    "pipeline-redirect-executing-target": b"argument:2\ndone\n",
+    "pipeline-redirect-function-arguments": b"argument:2\ndone\n",
+    "pipeline-redirect-parent-targets": b"fallback kept empty cell absent mapped missing\nempty:<> nul:<\0>\ndone\n",
+    "pipeline-redirect-order": b"caught\ndone\n",
+    "pipeline-redirect-discard": b"last\ndone\n",
+    "pipeline-redirect-negation": b"handled\ndone\n",
+    "pipeline-redirect-capture": b"hidden:<>\nmerged:<outerr>\n",
+}
+FILES = {
+    "redirects": {"body.txt": b"body\n", "ordered.txt": b"ordered\nappend\n"},
+    "pipeline-redirects": {
+        "external.txt": b"external\n", "builtin.txt": b"builtin\n",
+        "function.txt": b"function\n", "status.txt": b"status\n",
+        "read.txt": b"external\nappend", "descriptor.txt": b"descriptor\n",
+        "ordered.txt": b"stdoutstderr", "read-write.txt": b"read-write\n",
+        "late-function.txt": b"function\n", "late-builtin.txt": b"builtin-late\n",
+        "late-external.txt": b"external-late\n",
+    },
+    "pipeline-redirect-before-arguments": {"early.err": b"", "early.out": b""},
+    "pipeline-redirect-executing-target": {"late.err": None, "late.out": None},
+    "pipeline-redirect-function-arguments": {"late.err": None, "late.out": None},
+    "pipeline-redirect-parent-targets": {
+        "parent.out": b"parent-target\n", "prefix-parent.out": b"quoted-target\n",
+        "default.out": b"default-target\n",
+    },
+    "pipeline-redirect-order": {"first.out": b"", "later.out": None},
+    "pipeline-redirect-capture": {"hidden.out": b"hidden\n"},
 }
 NATIVE_REFUSALS = {"regex-target": b"SB5023"}
 CASES = [
     (name, [], 0, None)
     for name in ("functions", "control", "collections", "exact", "captures",
                  "regex", "regex-templates", "regex-target", "pipelines", "pipeline-captures",
-                 "pipeline-marks", "pipeline-mark-captures")
+                 "pipeline-marks", "pipeline-mark-captures", "pipeline-redirects",
+                 "pipeline-redirect-parent-targets", "pipeline-redirect-capture")
 ] + [
     ("pipeline-body-failure", [], 0, b"/usr/bin/false: command failed (exit 1)"),
     ("pipeline-argument-failure", [], 0, b"division by zero"),
@@ -74,6 +105,12 @@ CASES = [
     ("pipeline-exec-discard", [], 0, b"No such file or directory"),
     ("pipeline-exec-negation", [], 0, b"No such file or directory"),
     ("pipeline-exec-order", [], 0, b"No such file or directory"),
+    ("pipeline-redirect-before-arguments", [], 0, b"division by zero"),
+    ("pipeline-redirect-executing-target", [], 0, b"division by zero"),
+    ("pipeline-redirect-function-arguments", [], 0, b"division by zero"),
+    ("pipeline-redirect-order", [], 0, None),
+    ("pipeline-redirect-discard", [], 0, None),
+    ("pipeline-redirect-negation", [], 0, None),
     ("publication", [], 17, b"/bin/sh: command failed (exit 7)"),
     ("terminal", [], 19, None),
     ("terminal", ["fail-zero"], 23, None),
@@ -160,10 +197,12 @@ def execute(binaries, *, native=False):
         result = run([binaries / name, *args], binaries / (label + ".run"),
                      limit=10, cwd=work)
         check_result(name, args, status, diagnostic, result, native=native)
-        if name == "redirects":
-            require((work / "body.txt").read_bytes() == b"body\n", "redirected function output")
-            require((work / "ordered.txt").read_bytes() == b"ordered\nappend\n",
-                    "ordered and append redirect output")
+        for filename, contents in FILES.get(name, {}).items():
+            path = work / filename
+            if contents is None:
+                require(not path.exists(), f"{label}: unexpected file {filename}")
+            else:
+                require(path.read_bytes() == contents, f"{label}: wrong file {filename}")
         observations.append({
             "fixture": name, "args": args, "status": result.returncode,
             "stdout_base64": base64.b64encode(result.stdout).decode(),
@@ -203,7 +242,7 @@ def generate(options):
                      corpus / (name + ".produce"))
             succeeded(ir, f"{name}: checked JSON producer")
             document = json.loads(ir.stdout)
-            require(document["ir_version"] == 7, f"{name}: unexpected producer version")
+            require(document["ir_version"] == WIRE_VERSION, f"{name}: unexpected producer version")
             require(
                 document["validation"]["source_taint"] == "enforced"
                 and document["validation"]["ssa_taint"] == "enforced",
@@ -236,7 +275,7 @@ def generate(options):
             }
     execute(native, native=True)
     save_json(corpus / "manifest.json", {
-        "state": "complete", "wire_version": 7,
+        "state": "complete", "wire_version": WIRE_VERSION,
         "compiler_sha256": digest(options.sash),
         "native_runtime_sha256": digest(options.native_runtime),
         "consumer_sha256": digest(options.consumer),
