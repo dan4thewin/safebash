@@ -5436,6 +5436,106 @@ void persistent_redirect_channels() {
             "run completion restores descriptors rebound by EXIT");
 }
 
+void persistent_redirect_steps() {
+    RedirectFiles files;
+    const auto result = run_child([&] {
+        return sash::run(
+            "./ordered-persistent", {},
+            [&] {
+                int turn = 0;
+                const auto error = sash::try_redirect_permanently(std::vector<sash::RedirectStep>{
+                    {1,
+                     [&] {
+                         require(turn++ == 0, "evaluate first persistent target once");
+                         return sash::Redirect::write(files.path("output"));
+                     }},
+                    {2,
+                     [&] {
+                         require(turn++ == 1, "evaluate second persistent target once");
+                         sash::write("prefix");
+                         return sash::Redirect::duplicate(2, 1);
+                     }},
+                });
+                require(!error && turn == 2, "ordered persistent list commits");
+                sash::write("committed", 2);
+            },
+            [](const sash::Shutdown &) { sash::write("EXIT"); });
+    });
+    require(result.status == 0 && result.diagnostic.empty() &&
+                files.get("output") == "prefixcommittedEXIT",
+            "target evaluation sees earlier redirects and commits invoker channels once");
+}
+
+void persistent_redirect_step_failures() {
+    RedirectFiles files;
+    const auto result = run_child([&] {
+        const int opened = ::open(files.path("original").c_str(), O_WRONLY | O_CREAT, 0600);
+        require(opened >= 0 && ::dup2(opened, 6) == 6, "install ordered rollback descriptor");
+        if (opened != 6)
+            require(::close(opened) == 0, "close ordered rollback fixture duplicate");
+        require(::fcntl(6, F_SETFD, FD_CLOEXEC) == 0, "set ordered rollback flags");
+        return sash::run("./ordered-rollback", {4, 6}, [&] {
+            int turn = 0;
+            const auto error = sash::try_redirect_permanently(std::vector<sash::RedirectStep>{
+                {6,
+                 [&] {
+                     require(turn++ == 0, "first target runs before setup failure");
+                     return sash::Redirect::write(files.path("prefix"), 6);
+                 }},
+                {4,
+                 [&] {
+                     require(turn++ == 1, "second target follows first application");
+                     sash::write("retained", 6);
+                     return sash::Redirect::read(files.path("missing"), 4);
+                 }},
+                {1,
+                 [&] {
+                     ++turn;
+                     return sash::Redirect::write(files.path("never"));
+                 }},
+            });
+            require(error && error->code() == std::errc::no_such_file_or_directory && turn == 2,
+                    "setup failure skips later target evaluation");
+            require(::fcntl(6, F_GETFD) == FD_CLOEXEC && ::fcntl(4, F_GETFD) < 0 && errno == EBADF,
+                    "ordered failure restores flags and closed destinations");
+            sash::write("restored", 6);
+
+            bool escaped = false;
+            try {
+                (void)sash::try_redirect_permanently(std::vector<sash::RedirectStep>{
+                    {2, [&] { return sash::Redirect::write(files.path("operand"), 2); }},
+                    {4,
+                     []() -> sash::Redirect {
+                         throw sash::SetupError(std::make_error_code(std::errc::permission_denied),
+                                                "target operand");
+                     }},
+                    {1,
+                     [&] {
+                         ++turn;
+                         return sash::Redirect::write(files.path("never"));
+                     }},
+                });
+            } catch (const sash::SetupError &failure) {
+                escaped = failure.code() == std::errc::permission_denied;
+            }
+            require(escaped && turn == 2,
+                    "target SetupError escapes rather than becoming a result");
+            sash::write("invoker", 2);
+            const auto mismatch = sash::try_redirect_permanently(std::vector<sash::RedirectStep>{
+                {4, [&] { return sash::Redirect::write(files.path("wrong"), 6); }},
+            });
+            require(mismatch && mismatch->code() == std::errc::invalid_argument,
+                    "evaluated destination must match its saved descriptor");
+            sash::close(6);
+        });
+    });
+    require(result.status == 0 && result.diagnostic == "invoker" &&
+                files.get("original") == "restored" && files.get("prefix") == "retained" &&
+                files.get("operand").empty() && !std::filesystem::exists(files.path("never")) &&
+                !std::filesystem::exists(files.path("wrong")),
+            "setup and operand failures roll back descriptors, not completed file effects");
+}
+
 void persistent_redirect_resources() {
     RedirectFiles files;
     const auto failed = run_child([&] {
@@ -5734,6 +5834,8 @@ int main(int argc, char **argv) {
                                 persistent_redirect_rollback();
                                 persistent_redirect_channels();
                                 persistent_redirect_resources();
+                                persistent_redirect_steps();
+                                persistent_redirect_step_failures();
                             })
                        ? 0
                        : 1;
@@ -6023,6 +6125,8 @@ int main(int argc, char **argv) {
         {"persistent whole-list rollback", persistent_redirect_rollback},
         {"persistent invoker channel rebinding", persistent_redirect_channels},
         {"persistent descriptor resources", persistent_redirect_resources},
+        {"ordered persistent target evaluation", persistent_redirect_steps},
+        {"ordered persistent failure boundaries", persistent_redirect_step_failures},
     };
     for (const auto &test : tests) {
         if (!run_test(test.first, test.second)) {

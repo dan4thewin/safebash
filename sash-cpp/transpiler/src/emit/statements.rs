@@ -9,28 +9,11 @@ pub(super) fn stage_parts(command: &Stmt) -> (&Stmt, &'static str) {
     }
 }
 
-struct PreparedStage<'a> {
-    command: &'a Stmt,
-    redirects: &'a [Redirect],
-    timing: StageRedirectTiming,
-    targets: Vec<Option<String>>,
-}
-
-fn nonexecuting_redirect_target(node: AnyNode<'_>) -> bool {
-    if matches!(
-        node,
-        AnyNode::Expr(Expr {
-            kind: ExprKind::CommandSubstitution { .. }
-                | ExprKind::SlurpFile { .. }
-                | ExprKind::Arithmetic { .. },
-            ..
-        })
-    ) {
-        return false;
-    }
-    node.children()
-        .into_iter()
-        .all(nonexecuting_redirect_target)
+fn redirect_fd(redirect: &Redirect) -> u32 {
+    redirect.fd.unwrap_or(match redirect.op {
+        RedirectOp::Read | RedirectOp::DupInput | RedirectOp::ReadWrite => 0,
+        RedirectOp::Write | RedirectOp::Append | RedirectOp::DupOutput => 1,
+    })
 }
 
 impl Emitter<'_> {
@@ -578,12 +561,13 @@ impl Emitter<'_> {
         let stages = self.temp("std::vector<sash::Stage>{}");
         for command in commands {
             let (command, mark) = stage_parts(command);
-            let PreparedStage {
-                command,
-                redirects,
-                timing,
-                targets,
-            } = self.prepare_stage_redirects(command)?;
+            let (command, redirects) = match &command.kind {
+                StmtKind::Redirected {
+                    statement,
+                    redirects,
+                } => (statement.as_ref(), redirects.as_slice()),
+                _ => (command, &[][..]),
+            };
             let StmtKind::Command { args, .. } = &command.kind else {
                 return self.unsupported(command, "parent-reader pipeline stage");
             };
@@ -594,13 +578,7 @@ impl Emitter<'_> {
                 string(&operation.name)
             ));
             self.indent += 1;
-            let (redirects, targets) = if timing == StageRedirectTiming::BeforeArguments {
-                self.apply_stage_redirects(redirects, &targets)?;
-                (&[][..], &[][..])
-            } else {
-                (redirects, targets.as_slice())
-            };
-            self.pipeline_stage(command, args, redirects, targets)
+            self.pipeline_stage(command, args, redirects)
                 .map_err(|error| self.locate(command, error))?;
             self.indent -= 1;
             self.line(&format!("}}, sash::StageMark::{mark}}});"));
@@ -608,53 +586,9 @@ impl Emitter<'_> {
         Ok(stages)
     }
 
-    fn prepare_stage_redirects<'s>(&mut self, node: &'s Stmt) -> Result<PreparedStage<'s>, String> {
-        let StmtKind::Redirected {
-            statement,
-            redirects,
-        } = &node.kind
-        else {
-            return Ok(PreparedStage {
-                command: node,
-                redirects: &[],
-                timing: StageRedirectTiming::BeforeArguments,
-                targets: vec![],
-            });
-        };
-        let plan = *self
-            .checked
-            .stage_redirects
-            .get(&id(node)?)
-            .ok_or("missing native stage redirect placement")?;
-        let mut targets = Vec::with_capacity(redirects.len());
-        for (redirect, parent) in redirects.iter().zip(&plan.parent_targets) {
-            targets.push(if *parent {
-                let (value, ty) = self.word(&redirect.target)?;
-                ensure(ty == Scalar::String, "redirect target is not string typed")?;
-                Some(self.temp(&value))
-            } else {
-                None
-            });
-        }
-        Ok(PreparedStage {
-            command: statement,
-            redirects,
-            timing: plan.timing,
-            targets,
-        })
-    }
-
-    fn apply_stage_redirects(
-        &mut self,
-        redirects: &[Redirect],
-        targets: &[Option<String>],
-    ) -> Result<(), String> {
-        ensure(
-            redirects.len() == targets.len(),
-            "stage redirect targets disagree",
-        )?;
-        for (redirect, target) in redirects.iter().zip(targets) {
-            let value = self.redirect_value(redirect, target.as_deref())?;
+    fn apply_stage_redirects(&mut self, redirects: &[Redirect]) -> Result<(), String> {
+        for redirect in redirects {
+            let value = self.redirect_value(redirect)?;
             self.line(&format!("stage.redirect({value});"));
         }
         Ok(())
@@ -665,13 +599,12 @@ impl Emitter<'_> {
         node: &Stmt,
         args: &[Expr],
         redirects: &[Redirect],
-        targets: &[Option<String>],
     ) -> Result<(), String> {
         let operation = self.checked.operation(id(node)?)?;
         match operation.target {
             CommandTarget::External {} => {
                 let words = self.words(args)?;
-                self.apply_stage_redirects(redirects, targets)?;
+                self.apply_stage_redirects(redirects)?;
                 self.line(&format!(
                     "stage.exec({}, {words});",
                     string(&operation.name)
@@ -679,7 +612,7 @@ impl Emitter<'_> {
             }
             CommandTarget::Function {} => {
                 let (invocation, kind) = self.prepare_function_call(node, args)?;
-                self.apply_stage_redirects(redirects, targets)?;
+                self.apply_stage_redirects(redirects)?;
                 let (value, kind) = self.invoke_function_call(&invocation, kind);
                 match kind {
                     ResultKind::Void => self.line("return 0;"),
@@ -696,7 +629,7 @@ impl Emitter<'_> {
                 builtin: builtin @ (Builtin::Echo | Builtin::Write | Builtin::Noop),
             } => {
                 let words = self.words(args)?;
-                self.apply_stage_redirects(redirects, targets)?;
+                self.apply_stage_redirects(redirects)?;
                 self.output_command(builtin, &words, Use::Discard)?;
                 self.line("return last_status;");
             }
@@ -747,10 +680,15 @@ impl Emitter<'_> {
                     matches!(usage, Use::Statement | Use::Discard),
                     "unsupported: consumed replacing exec",
                 )?;
-                let (program, args) = args
+                let (_, args) = args
                     .split_first()
                     .ok_or("unsupported: persistent descriptor exec")?;
-                let program = literal(program)?;
+                let program = &self
+                    .checked
+                    .exec_targets
+                    .get(&id(node)?)
+                    .ok_or("missing retained exec target")?
+                    .path;
                 ensure(
                     program.starts_with('/') && !program.contains('\0'),
                     "unsupported: exec target needs a retained resolved absolute path",
@@ -896,6 +834,9 @@ impl Emitter<'_> {
         redirects: &[Redirect],
         usage: Use,
     ) -> Result<Option<String>, String> {
+        if matches!(inner.kind, StmtKind::Command { .. }) {
+            self.begin_construction(id(inner)?)?;
+        }
         if let StmtKind::Command { args, .. } = &inner.kind {
             match self.checked.operation(id(inner)?)?.target {
                 CommandTarget::Builtin {
@@ -919,7 +860,7 @@ impl Emitter<'_> {
         let operation = self.checked.operation(id(inner)?)?;
         let words = self.words(args)?;
         for redirect in redirects {
-            let value = self.redirect_value(redirect, None)?;
+            let value = self.redirect_value(redirect)?;
             self.open(&format!("source_redirect({{{value}}}, [&]()"));
         }
         match &operation.target {
@@ -955,19 +896,17 @@ impl Emitter<'_> {
         redirects: &[Redirect],
         usage: Use,
     ) -> Result<Option<String>, String> {
-        let mut values = Vec::new();
+        let steps = self.temp("std::vector<sash::RedirectStep>{}");
         for redirect in redirects {
-            ensure(
-                nonexecuting_redirect_target(AnyNode::Expr(&redirect.target)),
-                "unsupported: executable persistent redirect target needs retained timing",
-            )?;
-            let value = self.redirect_value(redirect, None)?;
-            values.push(self.temp(&value));
+            let fd = redirect_fd(redirect);
+            self.open(&format!(
+                "{steps}.push_back({{{fd}, [&]() -> sash::Redirect"
+            ));
+            let value = self.redirect_value(redirect)?;
+            self.line(&format!("return {value};"));
+            self.close("});");
         }
-        let result = self.temp(&format!(
-            "source_persistent_redirect({{{}}})",
-            values.join(", ")
-        ));
+        let result = self.temp(&format!("source_persistent_redirect({steps})"));
         // Native redirect setup remains checked under source discard.
         let setup_use = if usage == Use::Discard {
             Use::Statement
@@ -977,21 +916,10 @@ impl Emitter<'_> {
         self.checked_result(&result, &format!("{result}.status"), setup_use)
     }
 
-    pub(super) fn redirect_value(
-        &mut self,
-        redirect: &Redirect,
-        target: Option<&str>,
-    ) -> Result<String, String> {
-        let fd = redirect.fd.unwrap_or(match redirect.op {
-            RedirectOp::Read | RedirectOp::DupInput | RedirectOp::ReadWrite => 0,
-            RedirectOp::Write | RedirectOp::Append | RedirectOp::DupOutput => 1,
-        });
+    pub(super) fn redirect_value(&mut self, redirect: &Redirect) -> Result<String, String> {
+        let fd = redirect_fd(redirect);
         match redirect.op {
             RedirectOp::DupInput | RedirectOp::DupOutput => {
-                ensure(
-                    target.is_none(),
-                    "descriptor duplication has a parent target",
-                )?;
                 let source = literal(&redirect.target)?
                     .parse::<i32>()
                     .map_err(|_| "unsupported: nonliteral descriptor duplication")?;
@@ -999,13 +927,8 @@ impl Emitter<'_> {
                 Ok(format!("sash::Redirect::duplicate({fd}, {source})"))
             }
             RedirectOp::Read | RedirectOp::Write | RedirectOp::Append | RedirectOp::ReadWrite => {
-                let path = if let Some(target) = target {
-                    target.to_owned()
-                } else {
-                    let (path, ty) = self.word(&redirect.target)?;
-                    ensure(ty == Scalar::String, "redirect target is not string typed")?;
-                    path
-                };
+                let (path, ty) = self.word(&redirect.target)?;
+                ensure(ty == Scalar::String, "redirect target is not string typed")?;
                 let operation = match redirect.op {
                     RedirectOp::Read => "read",
                     RedirectOp::Write => "write",

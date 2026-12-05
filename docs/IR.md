@@ -1,13 +1,13 @@
-# JSON IR, version 8
+# JSON IR, version 9
 
 `sash --emit-ir FILE.sb` writes one UTF-8 JSON document, pretty-printed with
 two-space indentation and a final newline. Every native compile embeds the
 same prepared text; `sash --extract PROGRAM ir` returns it verbatim. Versions
 1-5 were Janet data; version 6 introduced JSON. Version 7 removed the
 `regex_dialect` qualification and `target_regex_proofs` placeholder.
-Version 8 adds retained stage-redirect timing and parent-target snapshots. A
-consumer must recognize the version explicitly; extraction does not upgrade
-old artifacts.
+Version 8 adds retained stage-redirect timing and parent-target snapshots.
+Version 9 adds resolved command-bearing exec targets. A consumer must
+recognize the version explicitly; extraction does not upgrade old artifacts.
 
 The document separates the source-shaped `program` from linked, retained
 compiler `facts`. It is inert data, not executable SSA or a C++ runtime-call
@@ -29,7 +29,7 @@ Every document has these fields:
 
 | Field | Contents |
 |---|---|
-| `ir_version` | Integer `8` |
+| `ir_version` | Integer `9` |
 | `producer` | `name: "sash"`, `version`: compiler package-version string |
 | `validation` | `structure`, `binding_resolution`, `types`: `"enforced"`; `source_taint`, `ssa_taint`: `"enforced"` or `"bypassed"` |
 | `qualifications` | `command_resolution: "producer_filesystem"`, `lowering_observations: "native_linux"` |
@@ -355,8 +355,8 @@ Runtime private descriptor numbers are not source identities.
 
 `native_lowering` preserves actual native decisions, not a second executable
 program. It has `origins`, `private_initializations`, `scratch_constructions`,
-`capture_results`, `stage_redirects`, `handler_inputs`, `observations` and
-`exiting_signals`.
+`capture_results`, `exec_targets`, `stage_redirects`, `handler_inputs`,
+`observations` and `exiting_signals`.
 
 An origin has `id`, nullable `source`, `diagnostic`, nullable `parent`,
 nullable `attest` diagnostic span, boolean `for_binding` and `nonempty_test`,
@@ -379,6 +379,31 @@ the carrier and body IDs are different. Scratch construction rows are
 from presence/match results, transport and taint. `handler_inputs` contains
 `{handler: "exit" or "err", inputs: [{binding, value: native_variable_ref}]}`.
 Handler presence is independently represented in `program`.
+
+`exec_targets` has node rows of `{source, path}`, for example:
+
+```json
+{
+  "node": 22,
+  "value": {
+    "source": {
+      "node": 22,
+      "origin": {"kind": "enclosing", "line": 4, "column": 1}
+    },
+    "path": "/usr/bin/echo"
+  }
+}
+```
+
+The source identifies the command-bearing exec, not a rewritten target word.
+The path is retained immediately after native exec-target resolution: bare
+names use the producer's PATH, including external names such as `echo`;
+slash-containing targets remain verbatim and are not necessarily absolute.
+Readable source words remain unchanged. Fd-only exec has no row. Equal
+repeated lowerings deduplicate; conflicting targets are an invariant failure.
+The consumer does not resolve PATH again. Its bounded direct-job replacement
+requires a retained absolute, NUL-free path; this fact alone does not admit
+general replacement.
 
 `stage_redirects` has node rows of `{source, timing, parent_targets}`:
 
@@ -406,10 +431,15 @@ at a time; an earlier failure prevents later child target evaluation and
 command execution. Standalone redirects have no stage row. Repeated lowerings
 of one source stage must agree.
 
-These are actual native lowering decisions, not a reconstruction from the
-target's apparent syntax. The consumer checks source/shape/count consistency
-and requires the row for an admitted redirected stage. It does not impose
-the still-pending native arguments-first policy or re-run frontend validation.
+These remain actual native observations, not a portable ordering requirement.
+Under DG's explicit DD16 ruling, C++ evaluates and retains command/stage/reader
+arguments first, then evaluates and applies each attached redirect in order.
+Stage evaluation remains in the child after plumbing. The consumer validates
+the table's schema and the consistency of any rows present, but does not
+require a timing row for translation or use its timing/snapshot choices.
+Removing the rows or changing valid timing/masks leaves generated C++
+unchanged. No ordinary-command timing table is introduced to reproduce native
+partial-lifting behavior; the native ordering repair remains separately owned.
 
 Each observation is `{block, instruction, origin, fact}`; instruction is null
 for a terminator. Source-origin instructions update the current origin; a

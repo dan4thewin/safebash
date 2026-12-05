@@ -2043,6 +2043,12 @@ pub(crate) struct StageRedirects {
     pub(crate) parent_targets: Vec<bool>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ExecTarget {
+    pub(crate) source: crate::ir::NodeSource,
+    pub(crate) path: String,
+}
+
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ResultContext {
     #[default]
@@ -2268,6 +2274,7 @@ pub struct SsaProgram {
     /// Actual value/stdout selections, not transport, verdict use or reachability.
     pub(crate) capture_results: HashMap<crate::ir::NodeId, CaptureResult>,
     pub(crate) stage_redirects: HashMap<crate::ir::NodeId, StageRedirects>,
+    pub(crate) exec_targets: HashMap<crate::ir::NodeId, ExecTarget>,
     /// DD#56: signals with EXIT disposition (check points inserted)
     pub exiting_signals: std::collections::HashSet<i64>,
     /// DD#14: forked pipeline stages — each stage's entry block (run by a
@@ -2426,6 +2433,7 @@ impl SsaProgram {
             private_initializations: HashMap::new(),
             capture_results: HashMap::new(),
             stage_redirects: HashMap::new(),
+            exec_targets: HashMap::new(),
             exiting_signals: std::collections::HashSet::new(),
             compound_stages: CompoundStages::default(),
             external_deps: std::collections::BTreeSet::new(),
@@ -2472,6 +2480,27 @@ impl SsaProgram {
                 assert_eq!(
                     previous, fact,
                     "source stage redirect placement changed between lowerings"
+                );
+            }
+        }
+    }
+
+    pub(crate) fn record_exec_target(&mut self, args: &[SsaValue]) {
+        let Some(SsaValue::Literal(path)) = args.first() else {
+            return;
+        };
+        let Some(source) = self.current_origin.and_then(|id| self.origins[id].node) else {
+            return;
+        };
+        if let Some(id) = source.id {
+            let fact = ExecTarget {
+                source,
+                path: path.clone(),
+            };
+            if let Some(previous) = self.exec_targets.insert(id, fact.clone()) {
+                assert_eq!(
+                    previous, fact,
+                    "source exec target changed between lowerings"
                 );
             }
         }

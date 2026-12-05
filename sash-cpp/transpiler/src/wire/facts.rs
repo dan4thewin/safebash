@@ -236,6 +236,7 @@ record!(NativeLowering {
     scratch_constructions: Vec<ScratchConstruction>,
     capture_results: Vec<NodeFact<CaptureResult>>,
     stage_redirects: Vec<NodeFact<StageRedirects>>,
+    exec_targets: Vec<NodeFact<ExecTarget>>,
     handler_inputs: Vec<HandlerInputs>,
     observations: Vec<Observation>,
     exiting_signals: Vec<i32>,
@@ -286,6 +287,10 @@ record!(StageRedirects {
 choices!(StageRedirectTiming {
     BeforeArguments,
     AfterArguments
+});
+record!(ExecTarget {
+    source: Source,
+    path: String,
 });
 record!(HandlerInputs { handler: Handler, inputs: Vec<HandlerInput> });
 record!(HandlerInput {

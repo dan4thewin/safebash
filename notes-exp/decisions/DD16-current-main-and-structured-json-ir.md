@@ -39,6 +39,11 @@ of consumer support beyond the delivered capability manifest.
    marks to handle recoverable child setup/exec failures. Parent
    setup/cleanup errors keep precedence and remain outside stage marks;
    argument/body checks and fatal-fork propagation are unchanged.
+   DG's 2026-12-05 ruling applies arguments-first consistently in C++,
+   ahead of the native repair: retain arguments, then evaluate and apply
+   each attached redirect in source order, stopping at failure, then run
+   the body. Stages remain child-local after pipeline plumbing. Do not
+   reproduce native partial-lifting quirks through a timing table.
 6. Replace Janet output with one versioned, deterministic, pretty JSON
    representation. It remains inert data. The same prepared text is emitted
    by `--emit-ir` and embedded in native artifacts; extraction stays verbatim.
@@ -68,8 +73,9 @@ of consumer support beyond the delivered capability manifest.
     runtime family: functions/typed results, branches, C-style continuation,
     collection passing, external stdout capture with separate status, and
     current EXIT/ERR routing. Refuse unsupported features explicitly.
-    Regex is a delivered extension; pipelines/jobs, signals, directory
-    selectors and ERR call attempts retain their later owners.
+    Regex, bounded pipelines/readers/jobs, close and persistent redirects
+    are delivered extensions. General replacement/captures, signals,
+    directory selectors and ERR call attempts retain their later owners.
 
 ## Baseline and authority
 
@@ -87,7 +93,7 @@ provenance points. Refresh the implementation base and record it per
 milestone without rewriting the preserved experiment history.
 
 The protected native-main baseline still emits Janet. The integration branch
-now implements JSON version 7 and coherently updates DD104/DD109, CLI/docs,
+now implements JSON version 9 and coherently updates DD104/DD109, CLI/docs,
 fixtures and artifact assertions. See the [wire reference](../../docs/IR.md)
 and [producer delivery](../journal/054-structured-json-ir.md). The independent
 consumer now compiles and executes the same frozen representative corpus on
@@ -155,6 +161,29 @@ preserved; simplifying those is not a prerequisite or an implicit admission
 change in this milestone. The same-value/all-path analysis is not copied into
 the consumer. `rglob` remains refused until the remaining-runtime owner
 provides the shared directory selector and its generated acceptance.
+
+### Argument and redirect order (2026-12-05)
+
+DG directed: **"Apply the settled arguments-first rule consistently in C++;
+backlog later"**. This explicitly selects native DD86's accepted rule rather
+than the current native compiler's partial implementation. It applies to
+ordinary commands, stages, function calls and readers, not only the persistent
+target form that prompted the question.
+
+Evaluate and retain arguments before attached targets. Evaluate one target,
+apply its redirect, then advance. Earlier failures stop later work; operand
+failures retain their own checks, and failed setup does not undo completed
+argument effects or earlier file effects. Preserve enclosing redirects,
+capture routing, child-after-plumbing evaluation and lexical reader ownership.
+
+The [native ordering owner](../../notes/tasks/q-stage-capture-redirect-order.md)
+retains the repair and its broader ordinary-command evidence. Native stage
+timing/snapshot rows remain qualified observations in JSON9, not instructions
+for C++ translation. No ordinary-command timing table is required.
+JSON9 separately retains resolved command-bearing exec targets at the actual
+producer handoff; this semantic fact does not select new replacement contexts.
+[Journal 066](../journal/066-ordered-redirects-and-exec-targets.md) records the
+bounded implementation and explicit native file-state differences.
 
 ## Readability and proof
 

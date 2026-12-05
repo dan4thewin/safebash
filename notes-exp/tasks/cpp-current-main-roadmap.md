@@ -73,7 +73,7 @@ No new hand-written pair advances the generated-slice completion gate.
 | Iteration/cells | Sorted entry snapshots for map keys, runtime-key unset, ordinary-word keys, checked scalar/cell types | Runtime alignment, source facts |
 | Values | Lookup text/presence versus eager default values; present-empty; counted bytes and current cstring escapes | Source facts, language completion |
 | New operation families | DD137 slice; common glob/rglob selector; mkdtemp directory argument; cpath?/redirect proofs | Runtime and language completion; regex primitives reused by selectors |
-| Artifact seam | JSON version 8; optional EXIT/ERR, exact numbers/strings, source FD set, actual stage-redirect placement and shared SSA admission; no regex certificate/check-history protocol | JSON producer |
+| Artifact seam | JSON version 9; optional EXIT/ERR, exact numbers/strings, source FD set, retained exec targets, qualified native stage observations and shared SSA admission; no regex certificate/check-history protocol | JSON producer |
 | Signals | Whole-program relevance and every explicit/backend-emitted poll, including protected return/reader edges | Signal-plan bridge, checkpoint regression |
 
 The completed baseline owner expanded this table into the tracked
@@ -84,7 +84,9 @@ For example, DD134's element-typed loop binder is accepted but still pending
 on the inspected main; the emitter must use the actual checked binder type,
 not implement a different inference from that DD's desired future rule.
 Broader evaluation-order and file-recovery tasks also remain distinct from
-what current main has delivered.
+what current main has delivered. DG explicitly selected arguments-first
+attached redirects throughout C++ ahead of the native repair; that named
+exception is not permission to adopt other pending policies implicitly.
 
 ## Evidence and rollout
 
@@ -131,9 +133,14 @@ direct job exec, preserving current native's wrapper-PID contract.
 [Journal 065](../journal/065-persistent-descriptors.md) adds close and
 non-executing persistent redirects, with whole-list rollback and atomic
 invoker-channel rebinding.
-Process/reader generation remains active in dependency order: retain ordinary
-redirect timing for executable persistent targets, retain resolved targets
-for general replacing exec, then complete general/buffer captures.
+[Journal 066](../journal/066-ordered-redirects-and-exec-targets.md) adds lazy
+persistent targets, consistent arguments-first C++ ordering under DG's ruling,
+and JSON9 resolved exec-target retention used by direct jobs. Native timing
+observations are no longer C++ placement instructions; an ordinary timing
+table is not a prerequisite.
+Process/reader generation remains active in dependency order: general process
+replacement using retained targets, then general captures and real buffer
+transport.
 `glob`/`rglob` stay with the remaining runtime's common-selector work;
 signals, ERR attempts and remaining emitter families are still open.
 This coordinator is not complete; adoption onto main remains separate.

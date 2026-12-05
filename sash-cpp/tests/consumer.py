@@ -10,12 +10,13 @@ import re
 import subprocess
 import sys
 
-from generated import digest, require, run, save_json, succeeded
+from generated import WIRE_VERSION, digest, require, run, save_json, succeeded
 
 
 REMOVE = object()
 MUTATIONS = [
-    ("future-version", "functions", ("ir_version",), 9, "unsupported: ir_version"),
+    ("future-version", "functions", ("ir_version",), WIRE_VERSION + 1, "unsupported: ir_version"),
+    ("previous-version", "functions", ("ir_version",), WIRE_VERSION - 1, "unsupported: ir_version"),
     ("missing-version", "functions", ("ir_version",), REMOVE, "invalid IR:"),
     ("missing-nullable-handler", "functions", ("program", "err"), REMOVE, "invalid IR:"),
     ("unknown-profile", "functions", ("qualifications", "lowering_observations"), "future", "invalid IR:"),
@@ -51,7 +52,6 @@ MUTATIONS = [
     ("wrong-call-type", "inputs", ("facts", "collection_calls", 0, "arguments", 0, "binding", "type", "element"), "int", "invalid IR:"),
     ("missing-loop-transfer", "control", ("facts", "loop_transfers", 0), REMOVE, "invalid IR:"),
     ("missing-stage-redirects", "pipeline-redirects", ("facts", "native_lowering", "stage_redirects"), REMOVE, "invalid IR:"),
-    ("missing-stage-redirect-plan", "pipeline-redirects", ("facts", "native_lowering", "stage_redirects", 0), REMOVE, "invalid IR:"),
     ("dangling-stage-redirect", "pipeline-redirects", ("facts", "native_lowering", "stage_redirects", 0, "node"), 999999, "invalid IR:"),
     ("wrong-stage-redirect-source", "pipeline-redirects", ("facts", "native_lowering", "stage_redirects", 0, "value", "source", "node"), 999999, "invalid IR:"),
     ("wrong-stage-redirect-origin", "pipeline-redirects", ("facts", "native_lowering", "stage_redirects", 0, "value", "source", "origin", "column"), 999999, "invalid IR:"),
@@ -59,6 +59,11 @@ MUTATIONS = [
     ("unknown-stage-redirect-timing", "pipeline-redirects", ("facts", "native_lowering", "stage_redirects", 0, "value", "timing"), "later", "invalid IR:"),
     ("nonboolean-stage-redirect-target", "pipeline-redirects", ("facts", "native_lowering", "stage_redirects", 0, "value", "parent_targets"), ["yes"], "invalid IR:"),
     ("late-stage-parent-target", "pipeline-redirect-executing-target", ("facts", "native_lowering", "stage_redirects", 0, "value", "parent_targets"), [True, False], "invalid IR:"),
+    ("missing-exec-targets", "job-resolved-exec", ("facts", "native_lowering", "exec_targets"), REMOVE, "invalid IR:"),
+    ("missing-exec-target", "job-resolved-exec", ("facts", "native_lowering", "exec_targets", 0), REMOVE, "invalid IR:"),
+    ("wrong-exec-target-source", "job-resolved-exec", ("facts", "native_lowering", "exec_targets", 0, "value", "source", "node"), 999999, "invalid IR:"),
+    ("empty-exec-target", "job-resolved-exec", ("facts", "native_lowering", "exec_targets", 0, "value", "path"), "", "invalid IR:"),
+    ("nul-exec-target", "job-resolved-exec", ("facts", "native_lowering", "exec_targets", 0, "value", "path"), "/bin/true\0ignored", "invalid IR:"),
     ("omitted-close-fd", "persistent-descriptors", ("facts", "source_fds"), [0, 1, 2, 3, 9], "invalid IR:"),
 ]
 
@@ -79,8 +84,6 @@ UNSUPPORTED = {
     "arithmetic-call": "echo \"$(( (strlen x) ))\"\n",
     "arithmetic-default": "str value=\"\"\necho \"$(( ${value:-3} + 1 ))\"\n",
     "slurp": "str text=$(<missing)\nattest text [[ -n $text ]]\necho \"$text\"\n",
-    "unresolved-job-exec": "exec true &\n",
-    "executing-persistent-target": "array paths=(out)\nexec >${paths[$((0))]:-unused}\n",
     "signals": "signal 2 EXIT\necho safe\n",
     "err-attempt": "fn attempt { /bin/false }\nERR { : attempt }\nfail\n",
     "unknown-signature": "fn unused { echo safe }\necho ready\n",
@@ -279,6 +282,28 @@ def related_controls(suite, documents):
 
 
 def stage_redirect_controls(suite, documents):
+    original = documents["pipeline-redirects"]
+    expected = run([*suite.consumer, "-"], suite.build / "stage-observations-original",
+                   data=json.dumps(original).encode())
+    succeeded(expected, "original stage observations")
+    for mode in ("absent", "changed"):
+        document = copy.deepcopy(original)
+        plans = document["facts"]["native_lowering"]["stage_redirects"]
+        if mode == "absent":
+            plans.clear()
+        else:
+            for plan in plans:
+                plan["value"]["timing"] = "after_arguments"
+                plan["value"]["parent_targets"] = [False] * len(plan["value"]["parent_targets"])
+        data = json.dumps(document).encode()
+        result = run([*suite.consumer, "-"], suite.build / ("stage-observations-" + mode),
+                     data=data)
+        succeeded(result, "native stage observations do not select C++ ordering")
+        require(result.stdout == expected.stdout, "native timing changed generated C++")
+        succeeded(run([*suite.consumer, "--check", "-"],
+                      suite.build / ("stage-observations-" + mode + "-check"), data=data),
+                  "stage observation check admission")
+
     document = copy.deepcopy(documents["pipeline-redirects"])
     plans = document["facts"]["native_lowering"]["stage_redirects"]
     plans.append(copy.deepcopy(plans[0]))
@@ -524,10 +549,11 @@ def main():
         data = mutated(documents[fixture], path, value)
         suite.case(name, lambda: suite.refuse(name, data, message))
     data = json.dumps(documents["functions"]).encode()
+    version = f'"ir_version": {WIRE_VERSION}'.encode()
     for name, bad in (
         ("invalid-json", b"{"),
         ("trailing-json", data + b"{}"),
-        ("duplicate-root-field", data.replace(b'"ir_version": 8', b'"ir_version": 8, "ir_version": 8', 1)),
+        ("duplicate-root-field", data.replace(version, version + b", " + version, 1)),
         ("duplicate-nested-field", data.replace(b'"id": 1', b'"id": 1, "id": 1', 1)),
         ("unknown-field", data[:-1] + b', "future": true}'),
     ):

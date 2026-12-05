@@ -1,0 +1,6 @@
+array lines=(kept)
+int divisor=0
+array paths=(reader.out)
+ERR { echo "ERR:$?"; exit 31 }
+read "$((1 / divisor))" lines >${paths[$((0))]:-unused}
+echo "${lines[0]:!}"

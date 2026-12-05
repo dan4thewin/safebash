@@ -187,8 +187,8 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Document, String> {
         .get("ir_version")
         .and_then(Value::as_u64)
         .ok_or("missing or non-integer ir_version")?;
-    if version != 8 {
-        return Err(format!("unsupported: ir_version {version}; expected 8"));
+    if version != 9 {
+        return Err(format!("unsupported: ir_version {version}; expected 9"));
     }
     serde_json::from_value(value).map_err(|error| error.to_string())
 }

@@ -404,6 +404,10 @@ std::optional<SetupError> try_redirect_permanently(std::initializer_list<Redirec
     return platform::redirect_permanently(redirects);
 }
 
+std::optional<SetupError> try_redirect_permanently(const std::vector<RedirectStep> &steps) {
+    return platform::redirect_permanently(steps);
+}
+
 void redirect_permanently(std::initializer_list<Redirect> redirects) {
     if (const auto error = try_redirect_permanently(redirects)) {
         throw *error;

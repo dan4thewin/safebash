@@ -48,8 +48,8 @@ void source_redirect(std::initializer_list<sash::Redirect> redirects, Body &&bod
 }
 
 [[maybe_unused]] sash::CommandResult
-source_persistent_redirect(std::initializer_list<sash::Redirect> redirects) {
-    if (const auto error = sash::try_redirect_permanently(redirects)) {
+source_persistent_redirect(const std::vector<sash::RedirectStep> &steps) {
+    if (const auto error = sash::try_redirect_permanently(steps)) {
         return {1, error->what()};
     }
     return {};

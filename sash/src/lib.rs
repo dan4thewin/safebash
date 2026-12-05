@@ -2080,6 +2080,33 @@ echo standalone >standalone.out
     }
 
     #[test]
+    fn prepared_exec_targets_keep_resolved_operands_and_source_identity() {
+        let source = r#"fn replace { exec echo named }
+if /bin/false { replace }
+if /bin/false { replace }
+exec /bin/echo direct &
+exec >/dev/null
+"#;
+        let prepared = prepare_program("exec-targets.sb", source, &[]);
+        let readable = source_statements(&prepared.source.readable);
+        let bound = source_statements(&prepared.source.bound);
+        let mut targets: Vec<_> = prepared.ssa.exec_targets.iter().collect();
+        targets.sort_unstable_by_key(|(id, _)| **id);
+        let external_echo = resolve::resolve_command_path("echo").unwrap();
+        let expected = [("echo", external_echo.as_str()), ("/bin/echo", "/bin/echo")];
+        assert_eq!(targets.len(), expected.len());
+        for ((id, target), (authored, resolved)) in targets.into_iter().zip(expected) {
+            assert_eq!(target.source, readable[id].source);
+            assert_eq!(target.source, bound[id].source);
+            assert_eq!(target.path, resolved);
+            let ir::StmtKind::Command(command) = &readable[id].kind else {
+                panic!("replacing exec lost its source command");
+            };
+            assert_eq!(command.args[0].kind, ir::ExprKind::Literal(authored.into()));
+        }
+    }
+
+    #[test]
     fn prepared_capture_results_keep_values_separate_from_stdout() {
         use ir::VarType::{Int, String};
         use ssa::CaptureResultKind::{Stdout, Value};

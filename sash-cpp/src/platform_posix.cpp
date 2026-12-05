@@ -357,6 +357,14 @@ void validate_redirect(const Redirect &redirect) {
     }
 }
 
+void validate_redirect(const RedirectStep &step) {
+    validate_redirect(Redirect::duplicate(step.fd, step.fd));
+    if (!step.evaluate) {
+        throw SetupError(std::make_error_code(std::errc::invalid_argument),
+                         "redirect step has no target evaluator");
+    }
+}
+
 void apply_redirect(const Redirect &redirect) {
     if (redirect.op == RedirectOp::Duplicate) {
         if (const auto error = replace_descriptor(redirect.source, redirect.fd)) {
@@ -397,7 +405,7 @@ void apply_redirect(const Redirect &redirect) {
 
 class RedirectFrame {
   public:
-    explicit RedirectFrame(std::initializer_list<Redirect> redirects) {
+    template <typename Redirects> explicit RedirectFrame(const Redirects &redirects) {
         if (!ProgramChannels::active()) {
             throw SetupError(std::make_error_code(std::errc::operation_not_permitted),
                              "redirection requires program channel setup");
@@ -1056,6 +1064,38 @@ std::optional<SetupError> redirect_permanently(std::initializer_list<Redirect> r
         frame.apply(redirects);
         ProgramChannels::bind();
         frame.keep();
+    } catch (const SetupError &error) {
+        return error;
+    }
+    return std::nullopt;
+}
+
+std::optional<SetupError> redirect_permanently(const std::vector<RedirectStep> &steps) {
+    if (steps.empty()) {
+        return std::nullopt;
+    }
+    std::optional<RedirectFrame> frame;
+    try {
+        frame.emplace(steps);
+    } catch (const SetupError &error) {
+        return error;
+    }
+    for (const auto &step : steps) {
+        const auto redirect = step.evaluate();
+        try {
+            if (redirect.fd != step.fd) {
+                throw SetupError(std::make_error_code(std::errc::invalid_argument),
+                                 "evaluated redirect destination changed");
+            }
+            validate_redirect(redirect);
+            frame->apply({redirect});
+        } catch (const SetupError &error) {
+            return error;
+        }
+    }
+    try {
+        ProgramChannels::bind();
+        frame->keep();
     } catch (const SetupError &error) {
         return error;
     }

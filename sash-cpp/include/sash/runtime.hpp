@@ -131,6 +131,11 @@ struct Redirect {
     [[nodiscard]] static Redirect duplicate(int destination, int source);
 };
 
+struct RedirectStep {
+    int fd;
+    std::function<Redirect()> evaluate;
+};
+
 enum class PipelineErrorOrigin { Parent, Child };
 
 struct PipelineSetupError {
@@ -200,6 +205,9 @@ void write(std::string_view bytes, int fd = 1);
 void close(int fd);
 [[nodiscard]] std::optional<SetupError>
 try_redirect_permanently(std::initializer_list<Redirect> redirects);
+// Evaluate each target only after preceding redirects succeed; operand failures escape.
+[[nodiscard]] std::optional<SetupError>
+try_redirect_permanently(const std::vector<RedirectStep> &steps);
 void redirect_permanently(std::initializer_list<Redirect> redirects);
 [[nodiscard]] CommandResult try_echo(std::initializer_list<std::string_view> words);
 void echo(std::initializer_list<std::string_view> words);

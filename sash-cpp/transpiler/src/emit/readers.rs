@@ -99,7 +99,6 @@ impl Emitter<'_> {
         let StmtKind::Command { args, .. } = &node.kind else {
             return Err("redirected reader is not a command".into());
         };
-        self.begin_construction(id(node)?)?;
         let source = if let [source, _] = args.as_slice() {
             let (value, ty) = self.word(source)?;
             ensure(ty == Scalar::String, "read source is not string typed")?;
@@ -111,7 +110,7 @@ impl Emitter<'_> {
         let error = self.temp("std::optional<sash::SetupError>{}");
         let mut attempts = Vec::new();
         for redirect in redirects {
-            let value = self.redirect_value(redirect, None)?;
+            let value = self.redirect_value(redirect)?;
             let attempt = self.temp("std::optional<sash::SetupError>{}");
             self.open(&format!(
                 "{attempt} = sash::try_redirected({{{value}}}, [&]()"

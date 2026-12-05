@@ -1,0 +1,6 @@
+int divisor=0
+int choose=1
+ERR { echo "ERR:$?"; exit 31 }
+echo keep >argument.out
+echo "$((choose ? 1 / divisor : 7))" >argument.out
+echo wrong

@@ -593,7 +593,9 @@ fn emit_external_command(
     // must not keep `echo`/`:` inline; it runs the external program. The
     // fd-only form (`exec > file`) has no args and is unaffected.
     let args = if name == "exec" {
-        resolve_exec_target_arg(args, state)
+        let args = resolve_exec_target_arg(args, state);
+        ssa.record_exec_target(&args);
+        args
     } else {
         args
     };

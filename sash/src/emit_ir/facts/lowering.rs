@@ -24,6 +24,9 @@ pub(super) fn emit(ssa: &SsaProgram) -> Value {
             },
             "parent_targets": redirects.parent_targets,
         })),
+        "exec_targets": node_rows(&ssa.exec_targets, |target| json!({
+            "source": source(target.source), "path": target.path,
+        })),
         "handler_inputs": ssa.handlers.iter().map(|(kind, entry)| json!({
             "handler": handler(*kind),
             "inputs": entry.inputs.iter().map(|(name, value)| json!({

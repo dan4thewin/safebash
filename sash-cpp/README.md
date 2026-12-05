@@ -3,7 +3,8 @@
 An independent C++17 runtime and source-shaped sash transpiler.
 The [Rust JSON consumer](transpiler/README.md) implements a bounded,
 signal-free first slice with regex, bounded pipelines, parent readers, jobs,
-close and non-executing persistent redirects from real compiler output.
+close, lazy persistent redirects and resolved direct-job exec from real
+compiler output.
 Its capability manifest,
 build route and generated corpus are separate from the broader runtime API
 documented here. The following examples are hand-written:
@@ -478,7 +479,7 @@ metadata supply an empty explicit set; 0, 1, and 2 are always reserved.
 The synchronous driver borrows and validates the initializer list without
 allocation; its reservation scope outlives failed snapshot construction
 and both handlers. Duplicate/unsorted entries do not change membership.
-JSON version 8 exports the compiler's canonical source-fd set; the generated
+JSON version 9 exports the compiler's canonical source-fd set; the generated
 driver passes it to `run` before private allocation, including through handlers.
 Private backup, capture, pipe, and diagnostic numbers are runtime/OS
 allocations, not compiler-assigned identities to encode in the IR.
@@ -541,19 +542,32 @@ handler entry and final driver restoration. Enclosing temporary scopes still
 restore their own saved descriptors; they do not undo the invoker rebinding.
 An empty list does nothing, including no channel rebinding.
 
+The lazy overload takes `const std::vector<RedirectStep>&`, where a step is
+`{int fd, std::function<Redirect()> evaluate}`. It validates declared
+destinations and callbacks and snapshots all destinations before effects.
+Each callback then evaluates its target immediately before that redirect
+is applied; later callbacks do not run after failure. The returned redirect
+must use the declared fd. Callback exceptions propagate outside the setup
+catch while descriptors roll back, so an operand fault is not a handled
+setup failure. Only complete success rebinds invoker channels and commits.
+The eager initializer-list API remains available.
+
 `try_close(fd)` returns a `CommandResult` with status 0 or 1 and a labelled
 diagnostic on failure; `close(fd)` checks it. The fd must be a reserved source
 descriptor. Close performs one OS call, without an EINTR retry, and does not
 rebind saved invoker channels.
 
 The source consumer emits `close` and fd-only `exec`, including inside
-functions and handlers. Persistent target expressions must be non-executing:
-captures, slurps and arithmetic, including nested indexes, still refuse until
-ordinary-command timing is exported. Generated setup failures project to
-native status 1 rather than generic runtime status 2. Unlike `- close`,
-`- exec` still checks redirect setup. General process replacement remains
-separate. [Journal 065](../notes-exp/journal/065-persistent-descriptors.md)
-records this bounded increment.
+functions and handlers. Admitted target expressions, including arithmetic
+inside indexes, use the lazy overload. The consumer's other expression
+limits still apply; this does not admit general captures or slurps.
+DG's arguments-first rule applies consistently to ordinary commands, stages,
+function calls and readers, before sequential target evaluation/application.
+Generated setup failures project to native status 1 rather than generic
+runtime status 2. Unlike `- close`, `- exec` still checks redirect setup.
+General process replacement remains separate.
+[Journal 066](../notes-exp/journal/066-ordered-redirects-and-exec-targets.md)
+records the ordering and resolved-target increment.
 
 ### Collections and owned arguments
 

@@ -42,9 +42,11 @@ public runtime waits retain terminal outcomes in existing private child
 owners, so later reader completion does not reap twice.
 Generated stages, parent readers, jobs and source wait latches are now
 delivered too; see the [process owner](cpp-process-reader-emission.md).
-Its latest [persistent-descriptor increment](../journal/065-persistent-descriptors.md)
+Its [persistent-descriptor increment](../journal/065-persistent-descriptors.md)
 adds close, whole-list descriptor transactions and atomic invoker rebinding.
-Executable persistent targets, general replacing exec and general/buffer
+The latest [ordering and target increment](../journal/066-ordered-redirects-and-exec-targets.md)
+adds lazy persistent targets, consistent arguments-first C++ ordering and
+retained resolved exec targets. General replacing exec and general/buffer
 captures remain open, not prerequisites to using the delivered library forms.
 
 Implementation lives under `sash-cpp/`, not inside `sash-rt` or the existing

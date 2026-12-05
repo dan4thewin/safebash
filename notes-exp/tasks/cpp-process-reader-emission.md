@@ -114,20 +114,12 @@ preservation gate retains all 13,774 identities/statuses.
 
 ## Delivered attached-stage redirects
 
-JSON8 retains source-joined stage timing and per-target parent-snapshot flags
-from the actual native preparation path. The consumer uses those observations,
-not a second syntax classifier. Legacy redirects apply in the child before
-arguments; executing targets follow retained child arguments. Child-side
-target evaluation and application proceed in order, stopping at the first
-failed redirect.
-
-Parent snapshots are selective, not every simple scalar target: the canonical
-spill helper handles parameter/subscript forms and selected nested words;
-slotless `$`/`!` and the existing redirect proof can also require a snapshot.
-Executing-target plans have no parent snapshots. Repeated lowerings must
-agree on one source stage's plan.
-The [general arguments-first policy](../../notes/tasks/q-stage-capture-redirect-order.md)
-is still pending in native and must not be silently adopted here.
+The initial JSON8 delivery retained source-joined stage timing and per-target
+parent-snapshot flags from native preparation, and translated those choices.
+The arguments-first increment below supersedes that C++ ordering implementation
+under DG's explicit ruling. JSON9 keeps the native observations, including
+selective snapshots and consistent repeated visits, but C++ no longer uses
+them to select evaluation placement.
 
 `StageContext::redirect` publishes quiet typed redirect failures with errno
 and public status 2. Stage marks consume only that outcome; target/argument
@@ -149,7 +141,7 @@ Linux GCC/Clang, GNU ASan and actual Apple admission/execution pass.
 ## Delivered parent readers and transfers
 
 The consumer now emits standalone stdin/value readers and parent streaming
-pipeline readers from the existing JSON8 facts. Input observations join the
+pipeline readers from retained input/ownership facts. Input observations join the
 actual ordinary/slot target reference; native launch sites require their own
 normal completion, even when several lowerings share one source node.
 Repeated verdict joins must agree. Orphan completions from discarded native
@@ -211,8 +203,9 @@ current native wait-any behavior, while positive operands keep the runtime's
 range check. Public waits can reap a reader producer without losing its
 private completion or replaying it on another public wait.
 
-The bounded `exec` route requires a literal absolute, NUL-free command target
-emitted directly in a job callback, without attached redirects. It replaces
+The bounded `exec` route now uses JSON9's retained resolved absolute, NUL-free
+command target, emitted directly in a job callback without attached redirects.
+Authored bare names use the producer's resolved external path. It replaces
 that child. Ordinary external jobs still retain native's wrapper PID.
 Other command-bearing exec forms, including replacement in separately
 rendered functions or handlers, remain refusals even in unused bodies.
@@ -233,7 +226,7 @@ Independent native [PID truncation](../../notes/tasks/bug-wait-pid-selector-trun
 and [handling-branch latch loss](../../notes/tasks/bug-handling-branch-drops-latch.md)
 remain backlogged, not copied or silently repaired here.
 
-## Delivered close and non-executing persistent redirects
+## Delivered close and persistent descriptor transaction
 
 Source `close` now uses the retained literal descriptor inventory and preserves
 checked, conditional, discarded and status-forwarded results. It returns 0/1
@@ -248,10 +241,9 @@ EXIT/ERR and final driver cleanup use the new snapshots.
 
 The generated setup adapter preserves native status 1 and checks even
 `- exec` setup; conditions and negation can handle failure. This does not
-implement pending general file recovery. Target values are prepared in
-named owners before submitting the list. Only non-executing targets are
-admitted: captures, slurps and arithmetic recursively refuse until actual
-ordinary-command timing is retained at its producer.
+implement pending general file recovery. The initial delivery prepared
+non-executing targets before submitting the list; the lazy-target extension
+below preserves the transaction while adding admitted executing targets.
 
 [Journal 065](../journal/065-persistent-descriptors.md) records seven new
 fixtures, 66 sources/69 generated executions, 68 native comparisons,
@@ -259,6 +251,42 @@ fixtures, 66 sources/69 generated executions, 68 native comparisons,
 Linux GCC/Clang, GNU ASan, actual Apple admission/execution and the Linux fault
 target pass. The independent final-cleanup mutation exposed a gap in the
 initial assertion; the corrected normal-completion case now detects it.
+
+## Delivered arguments-first ordering and resolved exec targets
+
+DG directed **"Apply the settled arguments-first rule consistently in C++;
+backlog later"**. Every admitted ordinary command, stage, function call and
+reader retains its arguments before attached targets. Each target is then
+evaluated immediately before applying its redirect, with no later work after
+failure. Stage evaluation remains in the child after plumbing. Native timing
+rows stay schema-checked observations, not translation inputs; no ordinary
+timing table is added.
+
+Lazy persistent `RedirectStep` callbacks declare destinations so the runtime
+can snapshot all of them before effects. Callback evaluation stays outside
+the setup catch; an operand exception rolls descriptors back but cannot become
+a handled setup failure. Returned destinations must match their declarations.
+Successful completion alone commits descriptors and invoker snapshots;
+earlier file effects remain on failure. Arithmetic targets are admitted
+within the existing expression capability limits; general captures/slurps
+are not newly supported.
+
+JSON9 retains `native_lowering.exec_targets` after actual exec-target
+resolution, joined to source identity and deduplicated across equal visits.
+Bare names resolve externally; slash-containing paths remain verbatim.
+The bounded direct-job replacement requires an absolute NUL-free retained
+path, without resolving it again. This closes the target-handoff prerequisite,
+not general replacement.
+
+[Journal 066](../journal/066-ordered-redirects-and-exec-targets.md) records
+75 sources, 78 C++ executions, 77 native comparisons, 169 boundary groups,
+92 runtime groups and nine compiled mechanism controls. Linux GCC/Clang,
+supported GNU ASan, actual Apple admission/execution and Linux fault checks
+pass. Four explicit native-only file expectations expose its pending ordering
+repair; the existing [native owner](../../notes/tasks/q-stage-capture-redirect-order.md)
+now includes ordinary partial-lifting failures. The value-read redirect owner
+also records nonliteral but non-executing targets reaching the same SplitValue
+invariant. Neither native defect is repaired or canonized here.
 
 ## Remaining generated support
 
@@ -269,7 +297,7 @@ initial assertion; the corrected normal-completion case now detects it.
   admitted pipelines. Follow
   the current failure taxonomy, not an assumption that all setup errors
   are catchable or all nonzero statuses are fatal.
-- [x] Emit attached-stage redirects with current native evaluation timing,
+- [x] Emit attached-stage redirects with DG's arguments-first rule,
   ordered application, source-FD reservations and retained child errors.
 - [x] Emit parent-side streaming readers using explicit owned fd/child
   regions. Start producers, consume concurrently, close before waiting.
@@ -282,11 +310,13 @@ initial assertion; the corrected normal-completion case now detects it.
   without double reaping or inventing statuses for unstarted processes.
   Use the measured current-main background-exec/PID contract above, not
   historical pairs or an unimplemented pending policy.
-- [x] Emit close and non-executing fd-only exec with source-FD inventory,
+- [x] Emit close and fd-only exec with source-FD inventory,
   whole-list rollback, atomic invoker rebinding and current result handling.
-- [ ] Retain actual ordinary-command redirect timing before admitting
-  executable persistent targets; stage-only facts cannot stand in for it.
-- [ ] Retain resolved exec targets and emit general process replacement,
+- [x] Admit supported executing persistent targets through lazy evaluation,
+  preserving operand/setup separation and sequential application.
+- [x] Retain resolved exec targets at the producer handoff and use them for
+  bounded direct-job replacement, including authored bare target names.
+- [ ] Emit general process replacement from those retained targets,
   sharing argv/NUL preparation and terminal status-127 failures. Preserve
   current source restrictions on exec in captures and process-owned handlers.
 - [ ] Support structured general captures, including nested/later writers
@@ -303,8 +333,9 @@ initial assertion; the corrected normal-completion case now detects it.
 Coordinate ordinary/scratch filler publication with the common runtime
 alignment primitive, and use the actual checked source binder types.
 The source/fact and JSON owners retain the shared compiler analyses.
-Do not implement speculative pending-native policies as an implicit part of
-process generation; classify discrepancies through the baseline inventory.
+Do not adopt other pending-native policies implicitly; the explicit DD16
+arguments-first ruling is the selected exception. Classify discrepancies
+through the baseline inventory.
 
 Generated tests must include a handshake that fails under eager spooling,
 large output, early closure/SIGPIPE, nested scopes, source/private fd

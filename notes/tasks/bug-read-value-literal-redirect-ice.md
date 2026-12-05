@@ -1,10 +1,10 @@
-title: "Literal redirects on value-splitting read reach the native SplitValue invariant"
+title: "Non-executing redirects on value-splitting read reach the native SplitValue invariant"
 status: open
 priority: P2
 kind: bug
 depends: []
 gates:
-  - "The real CLI handles attached literal redirects on read SOURCE TARGET without a panic, including condition and ordinary statement positions."
+  - "The real CLI handles attached literal and nonliteral non-executing redirects on read SOURCE TARGET without a panic, including condition and ordinary statement positions."
   - "Preserve source-value evaluation before redirect targets, ordered setup, body failure boundaries, and ordinary/scratch publication."
   - "Add focused native/C source regressions and prove them against the before compiler and a repair reversion."
 
@@ -48,3 +48,18 @@ Source, diagnostic, and immutable-before evidence are retained in the session
 cohort `files/cpp-parent-readers-20261205/`. No native repair is included in
 the C++ reader increment, and no generated common-contract assertion claims
 that this crashing source form was admitted.
+
+## Broader target shape, 2026-12-05
+
+The subsequent ordering increment at `7ff1d48b` also reaches the same
+SplitValue invariant with a nonliteral, non-executing `${path:-reader.out}`
+target. Thus the title's former literal-only description was too narrow;
+the stable task slug is retained. The scoped route used by an executing
+array-index target works, but choosing it in a C++ acceptance fixture is not
+a native repair or proof that every value-read redirect is admitted.
+
+The rejected source and diagnostic are retained under session
+`files/cpp-command-redirect-facts-after-7ff1d48b/ordered-new-sources/reader-argument-order/source-rejected.sb`.
+Cover both literal and parameter/default targets when repairing the shared
+routing; keep source evaluation before setup and operand failures outside the
+recoverable setup boundary.

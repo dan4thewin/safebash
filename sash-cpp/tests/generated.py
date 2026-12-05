@@ -16,7 +16,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / "tests" / "generated"
-WIRE_VERSION = 8
+WIRE_VERSION = 9
 EXPECTED = {
     "functions": b"before\nafter\nleft\nright\n<kept>\n<>\nkeyword\nyes\nstatus=7\n"
     b"integer-stdout\nanswer=42\ninteger-stdout\n",
@@ -36,6 +36,9 @@ EXPECTED = {
     "operations": b"negated\nshort-and\nshort-or\nfallback\nlazy-test\nelif\n"
     b"until=1\nuntil=2\n<one>\n<>\n<two>\nbits=2,7,5\nmath=2,216,-3\nlazy=0,1\n",
     "redirects": b"body\nordered\nappend\nback\n",
+    "redirect-argument-order": b"ERR:2\n",
+    "redirect-conditional-order": b"ERR:2\n",
+    "redirect-partial-order": b"ERR:2\n",
     "tail-write": b"",
     "tail-capture": b"",
     "tail-void": b"",
@@ -61,6 +64,7 @@ EXPECTED = {
     "pipeline-exec-order": b"first:3\n",
     "pipeline-redirects": b"status:7\nparent\n",
     "pipeline-redirect-before-arguments": b"argument:2\ndone\n",
+    "pipeline-redirect-builtin-arguments": b"argument:2\ndone\n",
     "pipeline-redirect-executing-target": b"argument:2\ndone\n",
     "pipeline-redirect-function-arguments": b"argument:2\ndone\n",
     "pipeline-redirect-parent-targets": b"fallback kept empty cell absent mapped missing\nempty:<> nul:<\0>\ndone\n",
@@ -81,8 +85,10 @@ EXPECTED = {
     "reader-terminal": b"seen:one\nEXIT:9\n",
     "reader-discard-redirect": b"ERR:1:kept\n",
     "reader-read-error": b"ERR:1:kept\n",
+    "reader-argument-order": b"ERR:2\n",
     "jobs": b"worker\nparent:1:0\n1:7\n1:0\ndrained:0\n1\nselector:1:0\n707\n-1\n",
     "job-pids": b"1:7\n1:9\n",
+    "job-resolved-exec": b"resolved:target\n1:0\n",
     "job-nested": b"argument:local:slot\nchild:1\nparent:1:0\n",
     "job-handler": b"main\nchild\nEXIT:1:7\n",
     "job-reader-wait": b"record:1\n-1\nfinished\n",
@@ -97,6 +103,9 @@ EXPECTED = {
     "persistent-failure": b"ERR:1\n",
     "persistent-discard-failure": b"ERR:1\n",
     "persistent-nested": b"outside\n",
+    "persistent-targets": b"outside\n",
+    "persistent-target-failure": b"failed:1\ndone\n",
+    "persistent-target-operand": b"ERR:2\n",
 }
 INPUTS = {
     "readers": b"helper-one\nhelper-two\none\0",
@@ -105,6 +114,9 @@ INPUTS = {
 }
 FILES = {
     "redirects": {"body.txt": b"body\n", "ordered.txt": b"ordered\nappend\n"},
+    "redirect-argument-order": {"argument.out": b"keep\n"},
+    "redirect-conditional-order": {"argument.out": b"keep\n"},
+    "redirect-partial-order": {"argument.out": b"keep\n"},
     "pipeline-redirects": {
         "external.txt": b"external\n", "builtin.txt": b"builtin\n",
         "function.txt": b"function\n", "status.txt": b"status\n",
@@ -113,7 +125,8 @@ FILES = {
         "late-function.txt": b"function\n", "late-builtin.txt": b"builtin-late\n",
         "late-external.txt": b"external-late\n",
     },
-    "pipeline-redirect-before-arguments": {"early.err": b"", "early.out": b""},
+    "pipeline-redirect-before-arguments": {"early.err": None, "early.out": None},
+    "pipeline-redirect-builtin-arguments": {"early.err": None, "early.out": None},
     "pipeline-redirect-executing-target": {"late.err": None, "late.out": None},
     "pipeline-redirect-function-arguments": {"late.err": None, "late.out": None},
     "pipeline-redirect-parent-targets": {
@@ -127,6 +140,7 @@ FILES = {
         "fields.bin": b"split\0",
     },
     "reader-streaming": {"ack": b"acknowledged\n"},
+    "reader-argument-order": {"reader.out": None},
     "job-pids": {"argument": b"argument\n"},
     "persistent-descriptors": {
         "input.txt": b"input\n", "descriptor.out": b"descriptor\n",
@@ -145,6 +159,15 @@ FILES = {
     "persistent-failure": {"prefix.out": b"", "later.out": None},
     "persistent-discard-failure": {"prefix.out": b"", "later.out": None},
     "persistent-nested": {"inner.out": b"inner\nEXIT\n", "outer.out": b""},
+    "persistent-targets": {"permanent.out": b"inside\n", "unused": None},
+    "persistent-target-failure": {"prefix.out": b"", "later.out": None, "unused": None},
+    "persistent-target-operand": {"prefix.out": b"", "later.out": None, "unused": None},
+}
+NATIVE_FILES = {
+    "redirect-argument-order": {"argument.out": b""},
+    "redirect-partial-order": {"argument.out": b""},
+    "pipeline-redirect-before-arguments": {"early.err": b"", "early.out": b""},
+    "pipeline-redirect-builtin-arguments": {"early.err": b"", "early.out": b""},
 }
 PID_FILES = {
     "job-pids": [
@@ -162,14 +185,19 @@ CASES = [
                  "pipeline-marks", "pipeline-mark-captures", "pipeline-redirects",
                  "pipeline-redirect-parent-targets", "pipeline-redirect-capture",
                  "readers", "reader-stdin", "reader-forward", "reader-redirects",
-                 "reader-transfers", "reader-streaming", "jobs", "job-pids",
+                 "reader-transfers", "reader-streaming", "jobs", "job-pids", "job-resolved-exec",
                  "job-nested", "job-handler", "job-reader-wait",
-                 "persistent-descriptors", "persistent-rollback", "persistent-nested")
+                 "persistent-descriptors", "persistent-rollback", "persistent-nested",
+                 "persistent-targets", "persistent-target-failure")
 ] + [
     ("persistent-exit", [], 7, None),
     ("persistent-error", [], 31, None),
     ("persistent-failure", [], 31, b"missing/file: No such file or directory"),
     ("persistent-discard-failure", [], 31, b"missing/file: No such file or directory"),
+    ("persistent-target-operand", [], 31, b"division by zero"),
+    ("redirect-argument-order", [], 31, b"division by zero"),
+    ("redirect-conditional-order", [], 31, b"division by zero"),
+    ("redirect-partial-order", [], 31, b"arithmetic overflow"),
     ("job-body-failure", [], 0, b"/usr/bin/false: command failed (exit 1)"),
     ("job-argument-failure", [], 0, b"division by zero"),
     ("job-redirect-failure", [], 0, b"missing/file: No such file or directory"),
@@ -178,6 +206,7 @@ CASES = [
     ("reader-terminal", [], 9, None),
     ("reader-discard-redirect", [], 1, b"missing/file: No such file or directory"),
     ("reader-read-error", [], 1, b"read NUL records: Bad file descriptor"),
+    ("reader-argument-order", [], 31, b"division by zero"),
     ("pipeline-body-failure", [], 0, b"/usr/bin/false: command failed (exit 1)"),
     ("pipeline-argument-failure", [], 0, b"division by zero"),
     ("pipeline-mark-body-failure", [], 0, b"/usr/bin/false: command failed (exit 1)"),
@@ -187,6 +216,7 @@ CASES = [
     ("pipeline-exec-negation", [], 0, b"No such file or directory"),
     ("pipeline-exec-order", [], 0, b"No such file or directory"),
     ("pipeline-redirect-before-arguments", [], 0, b"division by zero"),
+    ("pipeline-redirect-builtin-arguments", [], 0, b"division by zero"),
     ("pipeline-redirect-executing-target", [], 0, b"division by zero"),
     ("pipeline-redirect-function-arguments", [], 0, b"division by zero"),
     ("pipeline-redirect-order", [], 0, None),
@@ -270,6 +300,8 @@ def check_result(name, args, expected_status, diagnostic, result, *, native=Fals
 
 
 def execute(binaries, *, native=False):
+    require(set(EXPECTED) == {name for name, *_ in CASES},
+            "generated source/execution inventories disagree")
     observations = []
     for name, args, status, diagnostic in CASES:
         if native and name in NATIVE_REFUSALS:
@@ -280,7 +312,8 @@ def execute(binaries, *, native=False):
         result = run([binaries / name, *args], binaries / (label + ".run"),
                      limit=10, cwd=work, data=INPUTS.get(name, b""))
         check_result(name, args, status, diagnostic, result, native=native)
-        for filename, contents in FILES.get(name, {}).items():
+        files = NATIVE_FILES.get(name, FILES.get(name, {})) if native else FILES.get(name, {})
+        for filename, contents in files.items():
             path = work / filename
             if contents is None:
                 require(not path.exists(), f"{label}: unexpected file {filename}")

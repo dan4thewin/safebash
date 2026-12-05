@@ -59,6 +59,7 @@ pub(crate) struct Checked<'a> {
     pub for_bindings: BTreeMap<u64, &'a Scalar>,
     pub captures: BTreeMap<u64, &'a CaptureResult>,
     pub stage_redirects: BTreeMap<u64, &'a StageRedirects>,
+    pub exec_targets: BTreeMap<u64, &'a ExecTarget>,
     pub acquisitions: BTreeMap<u64, &'a Acquisition>,
     pub transfers: BTreeMap<u64, &'a LoopTransfer>,
     pub entries: BTreeMap<u64, BTreeSet<&'a str>>,
@@ -147,6 +148,7 @@ impl<'a> Checked<'a> {
                 &tree,
                 "stage redirects",
             )?,
+            exec_targets: rows(&facts.native_lowering.exec_targets, &tree, "exec target")?,
             acquisitions: rows(&facts.acquisitions, &tree, "acquisition")?,
             transfers: rows(&facts.loop_transfers, &tree, "loop transfer")?,
             tree,
@@ -168,6 +170,7 @@ impl<'a> Checked<'a> {
         self.validate_transfers()?;
         self.validate_lowering()?;
         self.validate_stage_redirects()?;
+        self.validate_exec_targets()?;
         self.validate_descriptors()?;
         Ok(self)
     }

@@ -12,6 +12,11 @@ compiler/runtime outputs, and C++ build directories independent. Serialize
 spec sweeps across worktrees. Retain the old clone and refs until their
 removal is explicitly authorized.
 
+Private mutation/checkouts also need their own Cargo `--target-dir`, even
+when builds are serialized. Sharing the live target can reuse test artifacts
+from another source tree, including its embedded manifest path or mutation.
+Restore and verify ordinary product identities before the native gate.
+
 Use C++17, `std::map`, ECMAScript `std::regex`, and Linux memfd capture.
 Darwin uses private mkstemp files unlinked before the in-process body;
 shared-memory fds cannot service that byte-write contract. Linux has no
@@ -22,12 +27,12 @@ The coordinator is `../notes-exp/tasks/cpp-current-main-roadmap.md`;
 the old runtime-task slug remains the whole-library completion owner.
 The consumer is an independent Rust CLI in `transpiler/`, reading canonical
 JSON and emitting C++17 without importing compiler internals. The integration
-producer implements JSON version 8, documented in `../docs/IR.md`.
+producer implements JSON version 9, documented in `../docs/IR.md`.
 `transpiler/README.md` is the exact delivered capability manifest, not a
 whole-language claim. Bounded runtime alignment, the first generated slice,
 regex, marked/redirected generated pipelines, parent readers, jobs/latches,
-close and non-executing persistent redirects are delivered. Executable
-persistent targets, general replacing exec, general/buffer captures, selectors,
+close, lazy persistent targets and retained direct-job exec targets are
+delivered. General replacing exec, general/buffer captures, selectors,
 signals and ERR attempts retain their owners.
 Do not treat the old native tree or hand-written
 pairs as current-main/generated-code evidence.
@@ -106,8 +111,11 @@ Source `close` requires a reserved literal fd and returns operational status
 0/1; neither close nor empty exec rebinds invoker channels.
 The generated adapter preserves native's status-1 persistent setup failure,
 which remains checked under `- exec`; do not copy close's discard behavior
-onto redirect setup. Executable persistent targets remain refused until
-ordinary-command timing is retained at its actual producer.
+onto redirect setup. Lazy `RedirectStep` callbacks declare their destination
+before effects. Snapshot the full destination set first, then evaluate and
+apply one target at a time. Evaluate callbacks outside the setup-error catch;
+operand exceptions restore descriptors but must not become handled setup
+failure. Require each returned redirect to match its declared destination.
 
 Complete fallible private pipe relocation in named owners before returning
 an aggregate of noexcept moves. Invoker snapshots are directly initialized
@@ -168,9 +176,16 @@ status-127 projection/diagnostic; do not make all setup errors ordinary exits.
 Marks do not reach into argument or function-body checks.
 `StageContext::redirect` transports quiet typed redirect failures with public
 status 2; argument/target evaluation stays outside that setup catch.
-Consume retained stage timing and per-target parent snapshots from JSON8.
-Apply targets sequentially, stopping at failure; do not substitute the pending
-universal arguments-first policy for the producer's actual choices.
+DG explicitly selected arguments-first throughout C++: retain all arguments,
+then evaluate and apply each attached target in order, stopping at failure.
+This includes ordinary commands, stages, function calls and readers; stages
+stay in their child after plumbing. Native timing/snapshot rows remain
+schema-checked observations, not translation inputs. Do not add an ordinary
+timing table or preserve native partial-lifting bugs. Keep measured native
+differences explicit in the corpus and the existing native repair owner.
+Command-bearing exec uses JSON9's retained resolved target, never a second
+PATH lookup or the authored bare word; a retained path is not necessarily
+absolute, so enforce the consumer's admitted-path requirement separately.
 Unstarted stages have no invented exit status. Close every remaining parent
 endpoint before waiting for any child, including partial construction and
 consumer unwinding.

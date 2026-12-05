@@ -17,6 +17,7 @@ struct ProcessResult;
 struct PipelineResult;
 struct WaitResult;
 struct Redirect;
+struct RedirectStep;
 struct Stage;
 namespace detail {
 struct StageState;
@@ -121,6 +122,7 @@ void redirected(std::initializer_list<Redirect> redirects, const std::function<v
 std::optional<SetupError> try_redirected(std::initializer_list<Redirect> redirects,
                                          const std::function<void()> &body);
 std::optional<SetupError> redirect_permanently(std::initializer_list<Redirect> redirects);
+std::optional<SetupError> redirect_permanently(const std::vector<RedirectStep> &steps);
 
 struct Pipe {
     FileDescriptor reader;
