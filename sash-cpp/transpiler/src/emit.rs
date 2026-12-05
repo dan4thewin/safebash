@@ -5,7 +5,9 @@ use crate::wire::facts::*;
 use crate::wire::TaintPolicy;
 use std::collections::BTreeMap;
 
+mod control;
 mod expressions;
+mod readers;
 mod regex;
 mod statements;
 
@@ -24,7 +26,9 @@ pub(crate) struct Emitter<'a> {
     indent: usize,
     next_temp: usize,
     function: Option<&'a str>,
-    loops: Vec<u64>,
+    loops: Vec<(u64, usize)>,
+    reader: Option<String>,
+    reader_depth: usize,
     regex: crate::regex::Validator,
 }
 
@@ -49,6 +53,8 @@ impl<'a> Emitter<'a> {
             next_temp: 0,
             function: None,
             loops: Vec::new(),
+            reader: None,
+            reader_depth: 0,
             regex: crate::regex::Validator::new(validator),
         }
     }
@@ -77,6 +83,7 @@ impl<'a> Emitter<'a> {
             self.function = Some(name);
             self.line("");
             self.open(&self.function_signature(name)?);
+            self.line("[[maybe_unused]] SourceTransfer pending;");
             self.private_entry(body)?;
             self.body(body)?;
             if self.checked.function(name)?.result != ResultKind::Void {
@@ -101,6 +108,7 @@ impl<'a> Emitter<'a> {
                     "static void {name}(const sash::Shutdown& shutdown)"
                 ));
                 self.line("last_status = shutdown.status;");
+                self.line("[[maybe_unused]] SourceTransfer pending;");
                 self.body(body)?;
                 self.close("");
             }
@@ -123,6 +131,7 @@ impl<'a> Emitter<'a> {
         ));
         self.indent += 1;
         self.open("[]() -> std::int64_t");
+        self.line("[[maybe_unused]] SourceTransfer pending;");
         self.body(&self.checked.document.program.body)?;
         self.line("return last_status;");
         self.close(",");
@@ -260,6 +269,11 @@ impl<'a> Emitter<'a> {
                             Builtin::Keys => "keys",
                             Builtin::Match => "match",
                             Builtin::MatchAll => "matchall",
+                            Builtin::Read => match operation.name.as_str() {
+                                "read" => "read",
+                                "readline" => "readline",
+                                _ => return Err("reader identity/spelling disagreement".into()),
+                            },
                             Builtin::Sub => "sub",
                             Builtin::Gsub => "gsub",
                             _ => return self.unsupported(stmt, &format!("builtin {:?}", builtin)),
@@ -291,10 +305,10 @@ impl<'a> Emitter<'a> {
 
     fn function_signature(&self, name: &str) -> Result<String, String> {
         let function = self.checked.function(name)?;
-        let result = if function.result == ResultKind::Void {
-            "void"
-        } else {
-            "std::int64_t"
+        let result = match function.result {
+            ResultKind::Void => "void",
+            ResultKind::Status => "SourceStatus",
+            ResultKind::Int => "std::int64_t",
         };
         let mut arguments =
             vec!["[[maybe_unused]] const std::vector<std::string>& arguments".to_owned()];

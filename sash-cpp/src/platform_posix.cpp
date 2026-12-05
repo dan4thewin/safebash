@@ -969,6 +969,24 @@ void redirected(std::initializer_list<Redirect> redirects, const std::function<v
     frame.finish();
 }
 
+std::optional<SetupError> try_redirected(std::initializer_list<Redirect> redirects,
+                                         const std::function<void()> &body) {
+    std::optional<RedirectFrame> frame;
+    try {
+        frame.emplace(redirects);
+        frame->apply(redirects);
+    } catch (const SetupError &error) {
+        return error;
+    }
+    body();
+    try {
+        frame->finish();
+    } catch (const SetupError &error) {
+        return error;
+    }
+    return std::nullopt;
+}
+
 StdoutCapture::StdoutCapture()
     : original_flags_(checked_descriptor_flags(1, "inspect stdout")), storage_(capture_storage()),
       saved_stdout_(original_flags_ < 0 ? FileDescriptor{} : duplicate(1)) {

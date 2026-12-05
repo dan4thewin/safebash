@@ -1,6 +1,6 @@
 use super::{ensure, source_id, unique, Checked};
 use crate::tree::{id, AnyNode};
-use crate::wire::ast::{ExprKind, Scalar, StmtKind};
+use crate::wire::ast::{ExprKind, Scalar, Stmt, StmtKind};
 use crate::wire::facts::*;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -179,6 +179,7 @@ impl<'a> Checked<'a> {
             }
             self.validate_observation(&observation.fact, &origins)?;
         }
+        self.index_reader_pipelines(&origins)?;
         unique(
             lowering.exiting_signals.iter().map(|signal| (signal, ())),
             "exiting signal",
@@ -188,6 +189,63 @@ impl<'a> Checked<'a> {
             "invalid exiting signal",
         )?;
         Ok(())
+    }
+
+    fn index_reader_pipelines(
+        &mut self,
+        origins: &BTreeMap<u64, &'a LoweringOrigin>,
+    ) -> Result<(), String> {
+        let mut sites = BTreeMap::new();
+        for observation in &self.document.facts.native_lowering.observations {
+            let ObservationKind::Pipeline {
+                capture: PipelineCapture::Reader { site },
+                ..
+            } = &observation.fact
+            else {
+                continue;
+            };
+            let origin =
+                lowering_origin(origins, observation.origin.ok_or("reader has no origin")?)?;
+            let source = origin.source.as_ref().ok_or("reader has no source")?;
+            let node = source_id(source)?;
+            ensure(
+                matches!(
+                    self.tree.get(node)?,
+                    AnyNode::Stmt(Stmt {
+                        kind: StmtKind::Pipeline { .. },
+                        ..
+                    })
+                ),
+                "reader origin is not a source pipeline",
+            )?;
+            ensure(sites.insert(*site, node).is_none(), "duplicate reader site")?;
+        }
+        let mut completed = BTreeSet::new();
+        for observation in &self.document.facts.native_lowering.observations {
+            if let ObservationKind::PipelineFinish {
+                site,
+                verdict_joins,
+                preserve_status: false,
+                ..
+            } = &observation.fact
+            {
+                // Discarded loop probes can retain completions without their launch.
+                let Some(node) = sites.get(site) else {
+                    continue;
+                };
+                completed.insert(*site);
+                if let Some(previous) = self.reader_pipelines.insert(*node, *verdict_joins) {
+                    ensure(
+                        previous == *verdict_joins,
+                        "conflicting reader verdict joins",
+                    )?;
+                }
+            }
+        }
+        ensure(
+            sites.keys().all(|site| completed.contains(site)),
+            "reader has no completion",
+        )
     }
 
     fn checked_var(&self, value: &VarRef) -> Result<(), String> {

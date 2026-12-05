@@ -1,0 +1,9 @@
+fn take {
+    /bin/sh -c 'printf "one\n"; exit 7' | while readline row {
+        echo "seen:${row:!}"
+        exit 9
+    }
+}
+EXIT { echo "EXIT:$?" }
+ERR { echo "ERR:$?" }
+take

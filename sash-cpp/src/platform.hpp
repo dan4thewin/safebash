@@ -11,6 +11,7 @@
 #include <vector>
 
 namespace sash {
+class SetupError;
 struct ProcessResult;
 struct PipelineResult;
 struct WaitResult;
@@ -111,6 +112,8 @@ class ProgramChannels {
 };
 
 void redirected(std::initializer_list<Redirect> redirects, const std::function<void()> &body);
+std::optional<SetupError> try_redirected(std::initializer_list<Redirect> redirects,
+                                         const std::function<void()> &body);
 
 struct Pipe {
     FileDescriptor reader;

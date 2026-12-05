@@ -1,6 +1,14 @@
 use super::*;
 use std::collections::BTreeSet;
 
+pub(super) fn stage_parts(command: &Stmt) -> (&Stmt, &'static str) {
+    match &command.kind {
+        StmtKind::Suppressed { statement } => (statement, "Discard"),
+        StmtKind::Negated { statement } => (statement, "Negate"),
+        _ => (command, "None"),
+    }
+}
+
 struct PreparedStage<'a> {
     command: &'a Stmt,
     redirects: &'a [Redirect],
@@ -75,14 +83,18 @@ impl Emitter<'_> {
                 self.body(then)?;
                 self.close("");
                 for clause in elifs {
+                    self.open("else");
                     let condition = self.condition(&clause.condition)?;
-                    self.open(&format!("else if ({condition})"));
+                    self.open(&format!("if ({condition})"));
                     self.body(&clause.body)?;
                     self.close("");
                 }
                 if let Some(body) = r#else {
                     self.open("else");
                     self.body(body)?;
+                    self.close("");
+                }
+                for _ in elifs {
                     self.close("");
                 }
                 self.line("last_status = 0;");
@@ -94,12 +106,7 @@ impl Emitter<'_> {
                 body,
             } => {
                 ensure(usage == Use::Statement, "unsupported: consumed loop")?;
-                let condition = self.condition(condition)?;
-                let not = if *until { "!" } else { "" };
-                self.open(&format!("while ({not}({condition}))"));
-                self.loop_body(id(stmt)?, body)?;
-                self.close("");
-                self.line("last_status = 0;");
+                self.while_loop(id(stmt)?, *until, condition, body)?;
                 Ok(None)
             }
             StmtKind::CFor {
@@ -112,17 +119,7 @@ impl Emitter<'_> {
                     usage == Use::Statement,
                     "unsupported: consumed C-style loop",
                 )?;
-                let init = self.effect_body(init)?;
-                let condition = if condition.statements().is_empty() {
-                    "true".into()
-                } else {
-                    self.condition(condition)?
-                };
-                let update = self.effect_body(update)?;
-                self.open(&format!("for ({init}; {condition}; {update})"));
-                self.loop_body(id(stmt)?, body)?;
-                self.close("");
-                self.line("last_status = 0;");
+                self.c_for_loop(id(stmt)?, init, condition, update, body)?;
                 Ok(None)
             }
             StmtKind::For { words, body, .. } => {
@@ -147,6 +144,10 @@ impl Emitter<'_> {
             } if commands.len() == 1 => self.negated(&commands[0], usage),
             StmtKind::Pipeline { negated, commands } => {
                 ensure(!negated, "unsupported: whole-pipeline negation")?;
+                ensure(commands.len() >= 2, "unsupported: degenerate pipeline")?;
+                if let Some(verdict_joins) = self.checked.reader_pipelines.get(&id(stmt)?) {
+                    return self.reader_pipeline(stmt, commands, *verdict_joins, usage);
+                }
                 let stages = self.pipeline_stages(commands)?;
                 let result = self.temp(&format!("sash::try_run_stages({stages})"));
                 self.process_result(&result, usage)
@@ -165,10 +166,7 @@ impl Emitter<'_> {
                     value.is_some() == (expected != ResultKind::Void),
                     "return forwarding result disagrees",
                 )?;
-                match value {
-                    Some(value) => self.line(&format!("return {value};")),
-                    None => self.line("return;"),
-                }
+                self.source_return(value.as_deref());
                 Ok(None)
             }
             StmtKind::ArithTest { expression } => {
@@ -274,34 +272,6 @@ impl Emitter<'_> {
         Ok(None)
     }
 
-    fn condition(&mut self, body: &Body) -> Result<String, String> {
-        self.expression_block("bool", |this| {
-            let (last, prefix) = body
-                .statements()
-                .split_last()
-                .ok_or("empty condition body")?;
-            for stmt in prefix {
-                this.statement(stmt, Use::Statement)?;
-            }
-            this.statement(last, Use::Condition)?
-                .ok_or_else(|| "condition has no result".into())
-        })
-    }
-
-    fn effect_body(&mut self, body: &Body) -> Result<String, String> {
-        self.expression_block("void", |this| {
-            this.body(body)?;
-            Ok(String::new())
-        })
-    }
-
-    fn loop_body(&mut self, node: u64, body: &Body) -> Result<(), String> {
-        self.loops.push(node);
-        let result = self.body(body);
-        self.loops.pop();
-        result
-    }
-
     fn for_loop(&mut self, stmt: &Stmt, words: &[Expr], body: &Body) -> Result<(), String> {
         let (target, ty) = self.reference(id(stmt)?)?;
         let checked = self
@@ -326,7 +296,7 @@ impl Emitter<'_> {
             self.line(&format!("{target} = loop_value{};", id(stmt)?));
             self.loop_body(id(stmt)?, body)?;
             self.close("");
-            self.line("last_status = 0;");
+            self.finish_loop(id(stmt)?);
             return Ok(());
         };
         if collection_type.collection != Some(CollectionKind::Map) {
@@ -349,7 +319,7 @@ impl Emitter<'_> {
         self.line(&format!("{target} = {value};"));
         self.loop_body(id(stmt)?, body)?;
         self.close("");
-        self.line("last_status = 0;");
+        self.finish_loop(id(stmt)?);
         Ok(())
     }
 
@@ -472,7 +442,12 @@ impl Emitter<'_> {
             (None, result)
         } else {
             let value = self.temp(invocation);
-            self.line(&format!("last_status = {value};"));
+            let status = if result == ResultKind::Status {
+                format!("{value}.status")
+            } else {
+                value.clone()
+            };
+            self.line(&format!("last_status = {status};"));
             (Some(value), result)
         }
     }
@@ -502,7 +477,7 @@ impl Emitter<'_> {
                     "condition requires a status function",
                 )?;
                 Ok(Some(format!(
-                    "{} == 0",
+                    "{}.truth",
                     value.ok_or("status function has no value")?
                 )))
             }
@@ -523,7 +498,11 @@ impl Emitter<'_> {
         self.process_result(&result, usage)
     }
 
-    fn process_result(&mut self, result: &str, usage: Use) -> Result<Option<String>, String> {
+    pub(super) fn process_result(
+        &mut self,
+        result: &str,
+        usage: Use,
+    ) -> Result<Option<String>, String> {
         self.line(&format!("last_status = sash::outcome_status({result});"));
         if usage == Use::Statement {
             self.line(&format!("sash::check({result});"));
@@ -536,14 +515,10 @@ impl Emitter<'_> {
     }
 
     pub(super) fn pipeline_stages(&mut self, commands: &[Stmt]) -> Result<String, String> {
-        ensure(commands.len() >= 2, "unsupported: degenerate pipeline")?;
+        ensure(!commands.is_empty(), "pipeline has no producer")?;
         let stages = self.temp("std::vector<sash::Stage>{}");
         for command in commands {
-            let (command, mark) = match &command.kind {
-                StmtKind::Suppressed { statement } => (statement.as_ref(), "Discard"),
-                StmtKind::Negated { statement } => (statement.as_ref(), "Negate"),
-                _ => (command, "None"),
-            };
+            let (command, mark) = stage_parts(command);
             let PreparedStage {
                 command,
                 redirects,
@@ -649,9 +624,10 @@ impl Emitter<'_> {
                 let (value, kind) = self.invoke_function_call(&invocation, kind);
                 match kind {
                     ResultKind::Void => self.line("return 0;"),
-                    ResultKind::Status => {
-                        self.line(&format!("return {};", value.ok_or("stage has no status")?))
-                    }
+                    ResultKind::Status => self.line(&format!(
+                        "return {}.status;",
+                        value.ok_or("stage has no status")?
+                    )),
                     ResultKind::Int => {
                         return Err("integer function cannot supply a stage status".into())
                     }
@@ -685,6 +661,7 @@ impl Emitter<'_> {
                 self.output_command(builtin, &words, usage)
             }
             Builtin::Match | Builtin::MatchAll => self.regex_command(node, builtin, args, usage),
+            Builtin::Read => self.reader_command(node, args, usage),
             Builtin::Exit | Builtin::Fail => {
                 ensure(
                     usage == Use::Statement,
@@ -716,13 +693,13 @@ impl Emitter<'_> {
                             "bare return in non-void function",
                         )?;
                         self.line("last_status = 0;");
-                        self.line("return;");
+                        self.source_return(None);
                     }
                     [arg] => {
                         ensure(result != ResultKind::Void, "value return in void function")?;
                         let value = self.integer_operand(arg)?;
                         self.line(&format!("last_status = {value};"));
-                        self.line("return last_status;");
+                        self.source_return(Some("last_status"));
                     }
                     _ => return Err("return has invalid arity".into()),
                 }
@@ -733,28 +710,10 @@ impl Emitter<'_> {
                     usage == Use::Statement,
                     "unsupported: consumed loop transfer",
                 )?;
-                let transfer = self
-                    .checked
-                    .transfers
-                    .get(&id(node)?)
-                    .ok_or("missing checked loop destination")?;
-                ensure(
-                    transfer.target.node == self.loops.last().copied(),
-                    "unsupported: non-innermost loop transfer",
-                )?;
-                let kind = if builtin == Builtin::Break {
-                    TransferKind::Break
-                } else {
-                    TransferKind::Continue
-                };
-                ensure(transfer.kind == kind, "loop transfer kind disagrees")?;
-                self.line(if builtin == Builtin::Break {
-                    "break;"
-                } else {
-                    "continue;"
-                });
+                self.loop_transfer(node, builtin)?;
                 Ok(None)
             }
+
             Builtin::Test => {
                 let [Expr {
                     kind: ExprKind::Test { expression },
@@ -836,6 +795,16 @@ impl Emitter<'_> {
         redirects: &[Redirect],
         usage: Use,
     ) -> Result<Option<String>, String> {
+        if matches!(inner.kind, StmtKind::Command { .. })
+            && matches!(
+                self.checked.operation(id(inner)?)?.target,
+                CommandTarget::Builtin {
+                    builtin: Builtin::Read
+                }
+            )
+        {
+            return self.redirected_reader(inner, redirects, usage);
+        }
         ensure(
             usage == Use::Statement,
             "unsupported: handled or forwarding redirected command",
@@ -877,7 +846,7 @@ impl Emitter<'_> {
         Ok(None)
     }
 
-    fn redirect_value(
+    pub(super) fn redirect_value(
         &mut self,
         redirect: &Redirect,
         target: Option<&str>,

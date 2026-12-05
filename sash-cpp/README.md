@@ -2,7 +2,7 @@
 
 An independent C++17 runtime and source-shaped sash transpiler.
 The [Rust JSON consumer](transpiler/README.md) implements a bounded,
-signal-free first slice with regex and bounded generated pipelines from real
+signal-free first slice with regex, bounded pipelines and parent readers from real
 compiler output. Its capability manifest,
 build route and generated corpus are separate from the broader runtime API
 documented here. The following examples are hand-written:
@@ -183,7 +183,7 @@ mk -p 1 CXX=clang++ BUILD=build/apple-asan \
 ./build/apple/capture_report
 ```
 
-Both hosts run the same 81 fixture groups and fifteen expected C++ reports,
+Both hosts run the same 83 fixture groups and fifteen expected C++ reports,
 including large binary output, nested captures/readers, closed standard
 descriptors, partial setup, child/fd cleanup, typed exit, main-only EXIT/ERR,
 and signal delivery during foreground work and capture. Collection fixtures
@@ -207,10 +207,14 @@ owned miss results, and allocation failures before caller assignment.
 NUL-read fixtures cover real empty records, final terminators and tails,
 buffered line-to-bulk handoff, borrowed stdin/fds, binary data beyond pipe
 capacity, post-prefix I/O failure, allocation failure, and producer cleanup.
+Standalone line-read fixtures additionally pin exact consumption and private
+publication on I/O/allocation failure.
 Redirection fixtures cover ordered/nested scopes, file flags and umask,
 source-fd reservations, private-fd inheritance, originally closed targets,
 partial construction, caught-body restoration before the main boundary,
 invoker diagnostics, terminal channels, and bounded descriptor lifetime.
+Inspectable redirect fixtures distinguish setup failure from callback errors
+and preserve earlier file effects without running a body after failed setup.
 Terminal fixtures cover full-i64 cause-based routing, missing versus empty
 handlers, checked EXIT failures, one-shot arithmetic/heap dispatch, actual
 completed globals, interrupted captures, and protected signal windows.
@@ -495,6 +499,12 @@ flags, including within nested captures/functions.
 Setup failure runs no body; earlier truncation or writes are not undone.
 Ordinary completion errors throw `SetupError`; failed unwind restoration
 retains the existing fatal cleanup policy.
+
+`try_redirected` instead returns an optional `SetupError` for setup or
+ordinary completion failure. The callback remains outside those catches:
+its exceptions propagate after restoration, even if they are themselves
+`SetupError`. This lets generated readers inspect a failed attached open
+without silently catching a later read failure. Earlier truncation remains.
 
 `run` saves invoker stdin/stdout/stderr after installing the reservation
 set. Runtime diagnostics and fatal cleanup use the saved invoker stderr,
@@ -1028,6 +1038,21 @@ The `LineReader` is borrowed only for the callback's lifetime; a `return`
 in the callback ends that region, not its surrounding C++ function.
 The same explicit reader is also used by the multi-stage API below.
 
+`readline(std::string &target, int fd = 0)` supplies the standalone borrowed-fd
+form. It reads only through this record's newline/EOF, with no temporary
+read-ahead buffer that could consume a later operation's input. The record
+is assembled privately before publication; read/allocation errors preserve
+the old target. A persistent command-backed `LineReader` remains buffered,
+and its `read()` drains any prefetched bytes.
+
+The generated source adapter now emits lexical parent reader regions and
+explicit pending return/break/continue destinations. It checks producer
+completion before resuming those transfers, while explicit terminal
+exceptions retain the ordinary lifecycle route. Reader truth is not rebuilt
+from numeric status: EOF can be false with status zero.
+See the [capability manifest](transpiler/README.md) for the admitted forms
+and the two independently backlogged native reader defects.
+
 ### Public child waits
 
 `wait_child()` waits for any process-owned child. `wait_child(selector)`
@@ -1053,7 +1078,7 @@ adopt the parent's pending children or cached outcomes.
 
 This is a runtime API, not generated job/wait support. It changes no source
 status latch and adds no signal checkpoint. Source `wait`/`waitstatus`,
-background launch, and generated lexical reader regions remain with the
+background launch, and their integration with generated readers remain with the
 [process owner](../notes-exp/tasks/cpp-process-reader-emission.md).
 
 ### Owned NUL record reads

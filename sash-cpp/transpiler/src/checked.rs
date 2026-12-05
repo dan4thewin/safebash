@@ -63,6 +63,8 @@ pub(crate) struct Checked<'a> {
     pub transfers: BTreeMap<u64, &'a LoopTransfer>,
     pub entries: BTreeMap<u64, BTreeSet<&'a str>>,
     pub contexts: BTreeMap<u64, BTreeSet<ResultContext>>,
+    pub reader_inputs: BTreeMap<u64, (ReaderInput, &'a BindingRef)>,
+    pub reader_pipelines: BTreeMap<u64, bool>,
     pub global_scope: u64,
 }
 
@@ -150,6 +152,8 @@ impl<'a> Checked<'a> {
             tree,
             entries: BTreeMap::new(),
             contexts: BTreeMap::new(),
+            reader_inputs: BTreeMap::new(),
+            reader_pipelines: BTreeMap::new(),
         };
         checked.validate()
     }
@@ -783,7 +787,7 @@ impl<'a> Checked<'a> {
         Ok(())
     }
 
-    fn validate_inputs(&self) -> Result<(), String> {
+    fn validate_inputs(&mut self) -> Result<(), String> {
         for (node, acquisition) in &self.acquisitions {
             self.tree.source(&acquisition.source)?;
             ensure(
@@ -834,10 +838,16 @@ impl<'a> Checked<'a> {
                         self.taint_origins(origins)?;
                     }
                     InputKind::Reader {
-                        target, origins, ..
+                        input,
+                        target,
+                        origins,
                     } => {
-                        self.binding(target)?;
+                        let reference = self.reader_target(visits.node, target)?;
                         self.taint_origins(origins)?;
+                        let choice = (*input, reference);
+                        if let Some(previous) = self.reader_inputs.insert(visits.node, choice) {
+                            ensure(previous == choice, "conflicting reader input observations")?;
+                        }
                     }
                 }
             }

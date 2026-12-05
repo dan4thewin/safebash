@@ -16,6 +16,9 @@ CommandError::CommandError(int status, std::string diagnostic)
 SetupError::SetupError(std::error_code error, std::string_view operation, int status)
     : std::system_error(error, std::string(operation)), status_(status) {}
 
+SetupError::SetupError(const SetupError &error, int status) noexcept
+    : std::system_error(error), status_(status) {}
+
 Redirect Redirect::read(std::string_view path, int fd) {
     return {fd, RedirectOp::Read, std::string(path)};
 }
@@ -758,6 +761,20 @@ Array<std::string> read(int fd) {
     return reader.read();
 }
 
+bool readline(std::string &target, int fd) {
+    std::string line;
+    while (true) {
+        char byte = 0;
+        const auto count = platform::read_some(fd, &byte, 1, "read line");
+        if (count == 0 || byte == '\n') {
+            const bool found = count != 0 || !line.empty();
+            target = std::move(line);
+            return found;
+        }
+        line += byte;
+    }
+}
+
 LineReader::LineReader(int fd) noexcept : fd_(fd), owner_(platform::process_id()) {}
 
 void LineReader::require_owner() const {
@@ -870,6 +887,11 @@ std::string capture_stdout(const std::function<void()> &body) {
 
 void redirected(std::initializer_list<Redirect> redirects, const std::function<void()> &body) {
     platform::redirected(redirects, body);
+}
+
+std::optional<SetupError> try_redirected(std::initializer_list<Redirect> redirects,
+                                         const std::function<void()> &body) {
+    return platform::try_redirected(redirects, body);
 }
 
 int report_error(std::string_view program, std::string_view diagnostic, int status) noexcept {

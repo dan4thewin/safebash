@@ -25,8 +25,9 @@ JSON and emitting C++17 without importing compiler internals. The integration
 producer implements JSON version 8, documented in `../docs/IR.md`.
 `transpiler/README.md` is the exact delivered capability manifest, not a
 whole-language claim. Bounded runtime alignment, the first generated slice,
-regex and marked/redirected generated pipelines are delivered; remaining
-process/reader forms, selectors, signals and ERR attempts retain their owners.
+regex, marked/redirected generated pipelines and parent readers are delivered;
+jobs/latches, persistent descriptors, general/buffer captures, selectors,
+signals and ERR attempts retain their owners.
 Do not treat the old native tree or hand-written
 pairs as current-main/generated-code evidence.
 
@@ -53,6 +54,9 @@ that frozen corpus without regeneration, including on Darwin. Keep distinct
 compiler/sanitizer `BUILD` directories; never hand-edit generated C++ or
 manifest hashes. A changed consumer/harness/runtime requires ordinary
 regeneration and affected acceptance, not a newly blessed old corpus.
+Authored external paths must exist on every execution host; correct a
+nonportable fixture at its source, never by rewriting emitted C++ or installing
+target aliases.
 
 Generate C++ inputs with `sash --emit-ir --skip-regex-validation`. The
 frontend retains language, immutability, `r?` flow and taint checking; the
@@ -169,6 +173,27 @@ the inspectable form instead of becoming EOF or a child verdict.
 Command-backed reader callbacks receive an explicit `LineReader &`; do not
 rebind parent stdin. Close their pipe before waiting for the producer,
 including during unwinding and partial launch failure.
+
+Generated readers use retained stdin/pipeline observations joined to the
+actual target reference, including A-E slots. Require normal completion for
+every retained launch site, not merely one completion per source node.
+Discarded lowering probes may leave orphan completions; repeated real
+lowerings must agree on verdict participation.
+
+Keep reader condition truth separate from numeric status through forwarding.
+Pending return/break/continue crosses callbacks only after close/wait and
+producer checking, using the retained destination rather than the nearest
+loop. C-for continue reaches that loop's update exactly once. Explicit
+exit/fail still use terminal unwinding.
+
+Standalone `readline` must not read ahead; build the record privately so an
+I/O/allocation error preserves its target. Persistent `LineReader` buffering
+stays, and bulk read drains its prefetched data. Generated bulk fills append
+private batches or publish after retained scratch expiry.
+The source adapter's status-1 projection is limited to fd-backed bulk reads
+and unhandled attached-reader setup errors; do not change generic SetupError,
+stage-redirect or exec statuses. `try_redirected` must invoke its callback
+outside the setup catch so body read failures cannot become handled opens.
 
 Public `wait_child` and private completion share one kernel-reap path.
 Retain a successful reap in the matching existing `Child`, without allocating;

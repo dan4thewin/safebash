@@ -12,20 +12,20 @@ The protected native main (`85299be9`), original experiment checkout
 indexes, locks, databases and build products stay independent. Main adoption
 and removal of the old checkout are not part of this authorization.
 
-**The generated slice includes regex and marked/redirected pipelines.**
+**The generated slice includes regex, marked/redirected pipelines and parent readers.**
 The independent Rust CLI emits readable C++17 from checked JSON8, using
 retained identities/types/signatures and actual stage-redirect placement.
 `--emit-ir --skip-regex-validation` delegates literal syntax to the selected
 C++ engine; shared frontend language, immutable-value `r?` proof and taint
 checks remain. No regex certificates or consumer flow checker are added.
-Forty sources have 43 generated executions and 42 native common-contract
+Fifty sources have 53 generated executions and 52 native common-contract
 comparisons. GCC, Clang and actual arm64 Apple Clang/libc++ each use their
 own helper for literal admission; GNU ASan replays the GCC corpus.
-The current harness passes 130 boundary groups, including selected-build
+The current harness passes 139 boundary groups, including selected-build
 helper routing, plus four helper I/O cases. The original regex extension
 also has ten private C++ controls and two frontend reversions.
 See the [capability manifest and build route](../sash-cpp/transpiler/README.md)
-and [journal 062](journal/062-generated-stage-redirects.md).
+and [journal 063](journal/063-generated-parent-readers.md).
 [Journal 057](journal/057-target-regex-alignment.md) records regex admission.
 [Journal 055](journal/055-first-generated-cpp-slice.md) retains the original
 first-slice evidence.
@@ -83,8 +83,21 @@ arguments-first policy. Quiet handled failures retain typed errno/public
 status 2; argument/body checks remain independent.
 [Journal 062](journal/062-generated-stage-redirects.md) records eight compiled
 controls, the JSON8 facts and the bounded literal String `:-` extension.
-Parent-reader emission and transfers are next; jobs/source latches, general
-captures and real buffer transport remain open. The ordinary native
+Parent readers now stream concurrently with explicit lexical input/target
+joins, exact standalone record consumption and complete-batch publication.
+Truth remains separate from numeric status through forwarding; counted
+break/continue and returns cross reader cleanup by retained destination.
+Producer checking precedes resumed transfers, and C-for updates run once.
+[Journal 063](journal/063-generated-parent-readers.md) records ten compiled
+controls, 83 runtime groups and the final portable-fixture acceptance.
+The first Apple run exposed Linux-only external fixture paths; four sources
+now use shared `/usr/bin` paths, with no runtime/emitter workaround.
+Two independent native [value-read redirect](../notes/tasks/bug-read-value-literal-redirect-ice.md)
+and [scalar-read error](../notes/tasks/bug-readline-error-reported-as-eof.md)
+defects remain backlogged, not target differences.
+
+Jobs/source latches, persistent descriptors, general captures and real buffer
+transport remain open. The ordinary native
 preservation gate retains all 13,774 identities/statuses, including 22 C skips.
 `glob` and `rglob` remain refused together under the
 [remaining runtime's common-selector owner](tasks/cpp-transpiler-runtime-before-ir.md#remaining-directory-selectors).

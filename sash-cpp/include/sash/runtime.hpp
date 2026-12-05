@@ -42,6 +42,7 @@ class CommandError final : public std::runtime_error {
 class SetupError final : public std::system_error {
   public:
     SetupError(std::error_code error, std::string_view operation, int status = 2);
+    SetupError(const SetupError &error, int status) noexcept;
     [[nodiscard]] int status() const noexcept { return status_; }
 
   private:
@@ -249,6 +250,7 @@ struct RegexText {
                               std::string_view fallback);
 [[nodiscard]] Array<std::string> read(std::string_view source);
 [[nodiscard]] Array<std::string> read(int fd = 0);
+[[nodiscard]] bool readline(std::string &target, int fd = 0);
 
 namespace detail {
 void check_key(std::int64_t index);
@@ -538,6 +540,8 @@ PipelineResult read_stages(const std::vector<Stage> &stages,
                            const std::function<void(LineReader &)> &body);
 std::string capture_stdout(const std::function<void()> &body);
 void redirected(std::initializer_list<Redirect> redirects, const std::function<void()> &body);
+std::optional<SetupError> try_redirected(std::initializer_list<Redirect> redirects,
+                                         const std::function<void()> &body);
 int report_error(std::string_view program, std::string_view diagnostic, int status) noexcept;
 int run_program(std::string_view program, std::initializer_list<int> source_fds,
                 const std::function<std::int64_t()> &body,
@@ -619,6 +623,14 @@ template <typename Body> void redirected(std::initializer_list<Redirect> redirec
     static_assert(std::is_same_v<std::invoke_result_t<Body &>, void>,
                   "the redirected body must return void");
     detail::redirected(redirects, std::ref(body));
+}
+
+template <typename Body>
+[[nodiscard]] std::optional<SetupError> try_redirected(std::initializer_list<Redirect> redirects,
+                                                       Body &&body) {
+    static_assert(std::is_same_v<std::invoke_result_t<Body &>, void>,
+                  "the redirected body must return void");
+    return detail::try_redirected(redirects, std::ref(body));
 }
 
 template <typename Body, typename OnExit, typename OnError>

@@ -68,6 +68,24 @@ EXPECTED = {
     "pipeline-redirect-discard": b"last\ndone\n",
     "pipeline-redirect-negation": b"handled\ndone\n",
     "pipeline-redirect-capture": b"hidden:<>\nmerged:<outerr>\n",
+    "readers": b"2\nstdin=helper-one\none:inner\nstdin=helper-two\ntwo:inner\n"
+    b"eof:0:\nslot:2:kept:one\nhead:3:one::tail\ninverted:0::\n",
+    "reader-stdin": b"first\nblank:\nread:3:nul:inside\r\nlast\neof:0:3\nfresh:2\nfresh:0\n",
+    "reader-forward": b"not:1:inverted\ndata:yes:0:one\neof:no:0:\npipe:0:\n",
+    "reader-redirects": b"outer-one:file\nouter-two:file\nfailed:1:file\n"
+    b"read-failed:1:1\nread:2:split\nfresh:1\nfresh-failed:1:0\n",
+    "reader-transfers": b"returned:9\nfirst\nreader-return:7\n"
+    b"0:one:two\n1:one:two\n2:one:two\ndone:2\n",
+    "reader-streaming": b"records:20000\nready\ndone\nearly:packet\nclosed:141\n",
+    "reader-return-failure": b"seen:one\n",
+    "reader-terminal": b"seen:one\nEXIT:9\n",
+    "reader-discard-redirect": b"ERR:1:kept\n",
+    "reader-read-error": b"ERR:1:kept\n",
+}
+INPUTS = {
+    "readers": b"helper-one\nhelper-two\none\0",
+    "reader-stdin": b"first\n\nnul\0inside\r\nlast",
+    "reader-forward": b"inverted\none\n",
 }
 FILES = {
     "redirects": {"body.txt": b"body\n", "ordered.txt": b"ordered\nappend\n"},
@@ -88,6 +106,11 @@ FILES = {
     },
     "pipeline-redirect-order": {"first.out": b"", "later.out": None},
     "pipeline-redirect-capture": {"hidden.out": b"hidden\n"},
+    "reader-redirects": {
+        "input.txt": b"file\nsecond\n", "first.out": b"", "later.out": None,
+        "fields.bin": b"split\0",
+    },
+    "reader-streaming": {"ack": b"acknowledged\n"},
 }
 NATIVE_REFUSALS = {"regex-target": b"SB5023"}
 CASES = [
@@ -95,8 +118,14 @@ CASES = [
     for name in ("functions", "control", "collections", "exact", "captures",
                  "regex", "regex-templates", "regex-target", "pipelines", "pipeline-captures",
                  "pipeline-marks", "pipeline-mark-captures", "pipeline-redirects",
-                 "pipeline-redirect-parent-targets", "pipeline-redirect-capture")
+                 "pipeline-redirect-parent-targets", "pipeline-redirect-capture",
+                 "readers", "reader-stdin", "reader-forward", "reader-redirects",
+                 "reader-transfers", "reader-streaming")
 ] + [
+    ("reader-return-failure", [], 7, b"/bin/sh: command failed (exit 7)"),
+    ("reader-terminal", [], 9, None),
+    ("reader-discard-redirect", [], 1, b"missing/file: No such file or directory"),
+    ("reader-read-error", [], 1, b"read NUL records: Bad file descriptor"),
     ("pipeline-body-failure", [], 0, b"/usr/bin/false: command failed (exit 1)"),
     ("pipeline-argument-failure", [], 0, b"division by zero"),
     ("pipeline-mark-body-failure", [], 0, b"/usr/bin/false: command failed (exit 1)"),
@@ -175,6 +204,8 @@ def check_result(name, args, expected_status, diagnostic, result, *, native=Fals
         output = b"".join(lines)
     require(output == EXPECTED[name],
             f"{label}: wrong stdout: {result.stdout!r}")
+    if native and name == "reader-read-error":
+        diagnostic = b"sash: read failed"
     if diagnostic is None:
         require(result.stderr == b"", f"{label}: unexpected stderr: {result.stderr!r}")
     else:
@@ -195,7 +226,7 @@ def execute(binaries, *, native=False):
         work = binaries / (label + ".work")
         work.mkdir(exist_ok=True)
         result = run([binaries / name, *args], binaries / (label + ".run"),
-                     limit=10, cwd=work)
+                     limit=10, cwd=work, data=INPUTS.get(name, b""))
         check_result(name, args, status, diagnostic, result, native=native)
         for filename, contents in FILES.get(name, {}).items():
             path = work / filename

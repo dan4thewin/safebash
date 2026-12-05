@@ -1,0 +1,30 @@
+str line=old
+/usr/bin/printf 'file\nsecond\n' > input.txt
+/usr/bin/printf 'outer-one\nouter-two\n' | while readline outer {
+    if readline line 3<input.txt <&3 {
+        echo "${outer:!}:${line:!}"
+    }
+}
+if readline line > first.out < missing/file > later.out {
+    echo unexpected
+} else {
+    echo "failed:$?:${line:!}"
+}
+array records=(kept)
+if read records < missing/file {
+    echo unexpected
+} else {
+    echo "read-failed:$?:$(len records)"
+}
+/usr/bin/printf 'split\0' > fields.bin
+read records < fields.bin
+echo "read:$(len records):${records[1]:!}"
+for _path in fields.bin missing/file {
+    if [[ -n $_path ]] {
+        if read _fresh < $_path {
+            echo "fresh:$(len _fresh)"
+        } else {
+            echo "fresh-failed:$?:$(len _fresh)"
+        }
+    }
+}

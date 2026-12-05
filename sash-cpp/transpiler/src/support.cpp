@@ -1,11 +1,35 @@
-// Generated from checked sash JSON IR version 7.
+// Generated from checked sash JSON IR version 8.
 #include "sash/runtime.hpp"
 #include <limits>
 
 namespace {
 std::int64_t last_status = 0;
 int program_argc = 0;
-const char* const* program_argv = nullptr;
+const char *const *program_argv = nullptr;
+
+enum class TransferKind { None, Return, Break, Continue };
+
+struct SourceStatus {
+    std::int64_t status;
+    bool truth;
+
+    SourceStatus(std::int64_t value = 0) : status(value), truth(value == 0) {}
+    SourceStatus(std::int64_t value, bool result) : status(value), truth(result) {}
+};
+
+struct SourceTransfer {
+    TransferKind kind = TransferKind::None;
+    std::uint64_t target = 0;
+    SourceStatus value;
+};
+
+template <typename Read> auto source_read(Read &&read) {
+    try {
+        return read();
+    } catch (const sash::SetupError &error) {
+        throw sash::SetupError(error, 1);
+    }
+}
 
 [[maybe_unused]] std::string source_capture(std::string value) {
     while (!value.empty() && value.back() == '\n') {
@@ -36,29 +60,33 @@ const char* const* program_argv = nullptr;
                 continue;
             }
         }
-        if (value[i] == '$') result += '$';
+        if (value[i] == '$')
+            result += '$';
         result += value[i];
     }
     return result;
 }
 
-[[maybe_unused]] std::string argument(const std::vector<std::string>& values,
-                                     std::int64_t index) {
+[[maybe_unused]] std::string argument(const std::vector<std::string> &values, std::int64_t index) {
     if (index < 1 || static_cast<std::uint64_t>(index) > values.size()) {
         throw sash::CommandError(1, "function argument is absent");
     }
     return values[static_cast<std::size_t>(index - 1)];
 }
 
-[[maybe_unused]] void emit_words(const std::vector<std::string>& words, bool newline, bool checked) {
+[[maybe_unused]] void emit_words(const std::vector<std::string> &words, bool newline,
+                                 bool checked) {
     std::string output;
     for (std::size_t i = 0; i < words.size(); ++i) {
-        if (i != 0) output += ' ';
+        if (i != 0)
+            output += ' ';
         output += words[i];
     }
-    if (newline) output += '\n';
+    if (newline)
+        output += '\n';
     const auto result = sash::try_write(output);
     last_status = result.status;
-    if (checked) sash::check(result);
+    if (checked)
+        sash::check(result);
 }
 } // namespace

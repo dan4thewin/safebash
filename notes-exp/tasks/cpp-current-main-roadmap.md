@@ -121,9 +121,11 @@ admission, including Apple. [Journal 060](../journal/060-concurrent-generated-st
 adds concurrent unmarked generated pipelines and direct scalar kernel-backed
 pipeline captures. Journals [061](../journal/061-generated-stage-marks.md) and
 [062](../journal/062-generated-stage-redirects.md) add stage marks and redirects,
-with JSON8 retaining actual native placement. Process/reader generation remains
-active in dependency order: parent readers/transfers, jobs/latches and
-general/buffer captures are still open. `glob`/`rglob` stay with the remaining
-runtime's common-selector work;
+with JSON8 retaining actual native placement.
+[Journal 063](../journal/063-generated-parent-readers.md) adds parent streaming
+readers, separate truth/status forwarding and destination-specific transfers
+through reader cleanup. Process/reader generation remains active in dependency
+order: jobs/latches, persistent descriptors and general/buffer captures are
+still open. `glob`/`rglob` stay with the remaining runtime's common-selector work;
 signals, ERR attempts and remaining emitter families are still open.
 This coordinator is not complete; adoption onto main remains separate.

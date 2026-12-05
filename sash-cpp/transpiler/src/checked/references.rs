@@ -1,6 +1,38 @@
 use super::*;
 
-impl Checked<'_> {
+impl<'a> Checked<'a> {
+    pub(super) fn reader_target(&self, node: u64, target: &str) -> Result<&'a BindingRef, String> {
+        let parent = self.tree.parents[&node].ok_or("reader head has no command")?;
+        let AnyNode::Stmt(stmt) = self.tree.get(parent)? else {
+            return Err("reader head is not in a command".into());
+        };
+        let StmtKind::Command { name, args, .. } = &stmt.kind else {
+            return Err("reader head is not in a command".into());
+        };
+        ensure(
+            name.id == Some(node),
+            "reader observation is not at command head",
+        )?;
+        let mut targets = args
+            .iter()
+            .filter_map(|arg| arg.id.and_then(|id| self.references.get(&id)).copied())
+            .filter(|value| value.role == BindingRole::Target {});
+        let reference = &targets
+            .next()
+            .ok_or("reader has no target reference")?
+            .reference;
+        ensure(
+            targets.next().is_none(),
+            "reader has multiple target references",
+        )?;
+        let expected = match reference {
+            BindingRef::Ordinary { binding } => binding.as_str(),
+            _ => self.reference_name(reference)?,
+        };
+        ensure(target == expected, "reader target/reference disagreement")?;
+        Ok(reference)
+    }
+
     pub(super) fn reference_name(&self, reference: &BindingRef) -> Result<&str, String> {
         match reference {
             BindingRef::Ordinary { binding } => Ok(&self.binding(binding)?.name),

@@ -3,8 +3,8 @@
 An independent Rust consumer of [sash JSON IR version 8](../../docs/IR.md),
 emitting readable C++17 against [sash-cpp](../README.md). It imports neither
 the compiler crate nor its AST and does not link the native Rust runtime.
-This is the signal-free first slice plus regex and bounded generated
-pipelines, not the whole language or a replacement for `sash --emit-c`.
+This is the signal-free first slice plus regex, bounded generated pipelines
+and parent readers, not the whole language or a replacement for `sash --emit-c`.
 
 ## Build and use
 
@@ -71,7 +71,8 @@ binding identity and ownership, never a guess from a mangled name. Checked
 scalar-word interpretations can attach to either expression or arithmetic
 carriers; reconstruction retains the carrier's identity. Calls use retained
 targets, effective void/status/int results and typed collection-slot mappings.
-Status and integer results remain distinct even when both use C++ integers.
+Status results retain numeric status separately from condition truth;
+integer results remain distinct checked i64 values.
 
 Qualified native lowering observations are supplementary facts, not a
 portable execution plan. In particular, native dependency observations need
@@ -127,29 +128,48 @@ larger than this manifest.
 | `body`, `declaration_target`, `declaration`, `assignment` | Checked string/int scalars and string/int arrays/maps, including const and retained scratch construction. Ordinary `set` assignment only; no export declarations or append/compound source assignments. Fallible RHS work finishes before publication; scratch expires its preceding instance before that work. |
 | `literal`, `single_quoted`, `simple_expansion`, `double_quoted`, `concat` | Counted decoded UTF-8 bytes, including NUL, empty strings, scalar references and function positionals. Components and argument words are evaluated explicitly in source order. No splats. |
 | `parameter_expansion`, `subscript` | Scalar/cell references, including the retained explicit trusted-read flag. String scalar/cell `:-` accepts a literal fallback in word contexts, including an omitted/empty operand; counted emptiness does not mistake NUL for empty. Map keys must be checked strings; array indexes must be checked integers or exact i64 literals. Compound textual array indexes, integer modifiers, managed-argument modifiers, operand captures, arithmetic string conversion, require, elision and slicing refuse. |
-| `array`, `assoc_array` | Typed literal constructors for assignment/declaration; associative entries retain source order and last-write behavior. Construct privately and swap for replacement. No array/map conversions or non-regex fillers yet. |
+| `array`, `assoc_array` | Typed literal constructors for assignment/declaration; associative entries retain source order and last-write behavior. Construct privately and swap for replacement. Reader/regex fills are listed separately; array/map conversions and other filler families refuse. |
 | `function`, `command`, `return_producer` | Real named functions with meaningful-zero fresh locals, shared static globals, owned scalar arguments and typed collection references/forwarding. Void/status/int results and compatible forwarding remain distinct. Unknown collection signatures and self-tail calls refuse; constant results are legal. |
 | `if`, `while`, `c_for` | Ordinary branches, while/until and a four-section C-for. They are statement forms, not fabricated result producers. Continue executes the C-for update. |
 | `for` | String word lists and structural `keys MAP` iteration. Map loops use a sorted entry snapshot; body cell reads remain live. Array-key iteration and unsupported integer word-list binders refuse. |
-| `list`, `suppressed`, `negated`, `pipeline` | Lazy `and`/`or`, admitted result discard and one-command condition negation. Real pipelines admit external, echo/write/no-op and void/status function stages with per-stage discard/negation and attached redirects. Arguments run inside each child after plumbing; redirects follow retained native timing and parent-snapshot flags. Marks affect contributions, not execution or raw outcomes. Aggregate status selects the first effective failure in source order; parent setup/cleanup errors take precedence outside marks, while recoverable child errors participate. Parent readers, integer stages and background lists refuse; no compound-discard shortcut. |
+| `list`, `suppressed`, `negated`, `pipeline` | Lazy `and`/`or`, admitted result discard and one-command condition negation. Real pipelines admit external, echo/write/no-op and void/status function stages with per-stage discard/negation and attached redirects, plus final parent `read`/`readline` or reader-loop consumers. Arguments run inside each child after plumbing; redirects follow retained native timing and parent-snapshot flags. Marks affect contributions, not execution or raw outcomes. Aggregate status selects the first effective failure in source order; parent setup/cleanup errors take precedence outside marks, while recoverable child errors participate. Reader verdict participation comes from retained completion facts. Integer stages and background lists refuse; no compound-discard shortcut. |
 | `arith_test`, `arithmetic` | Checked integer expression/condition evaluation and statement mutation. Scalar `arith_assign`/`arith_compound_assign` may occur only under statement parentheses/comma carriers, not as values. |
 | Arithmetic children | `arith_literal`, `arith_var`, `arith_dollar_var`, `arith_binary`, `arith_unary`, `arith_ternary`, `arith_comma`, `arith_paren`, `arith_expansion`, `arith_subscript`, plus the statement writes above. Checked arithmetic preserves i64 faults; lazy branches evaluate only reached operands. Direct arithmetic subscripts require int arrays. `arith_call`, arithmetic string conversion and legacy implicit return conversion refuse. |
 | `test`, `test_unary`, `test_binary`, `test_not`, `test_and`, `test_or` | Unary `-n`/`-z`/`r?`; binary `==`, `!=`, `=`, `<`, `>`, `=~`; lazy boolean composition. Only `=~` is regex matching; the others compare exact byte strings. Tests are consumed conditions or explicit discard, not standalone/forwarded results. |
 | `case` | Source dispatch with `==` or `=~`, not Bash case/esac. Retain the subject once, evaluate only reached patterns, execute only the first matched arm, and preserve explicit default. Unsupported operand captures still refuse. |
 | `match`, `matchall`, `sub`, `gsub` | Scalar captures of match/sub/gsub retain text and matched truth. Command match optionally fills a string array; matchall requires one. Private capture batches append to ordinary targets or publish after fresh scratch construction. Misses preserve ordinary targets. Conditions, legal explicit discard and compatible forwarding retain their result kind. |
+| `read`, `readline` | `readline TARGET` fills a string scalar; `read TARGET` fills a string array from its retained stdin/pipeline input; `read VALUE TARGET` splits an admitted counted string on NUL. Bulk results append complete private batches or publish after retained scratch expiry. EOF truth is independent of numeric status and survives named-function forwarding. Attached reader redirects temporarily suspend the lexical pipe reader. Unsupported value operands and target types refuse. |
 | `echo`, `write`, `:` | Existing output formatting and operand effects; no-op still evaluates its words. No inferred success can hide a runtime failure. |
-| `exit`, `fail`, `return`, `break`, `continue` | Current cause-based terminal routes and matching named-function returns. Loop transfers require the retained destination to be the innermost emitted loop; unsupported outer destinations refuse rather than silently targeting the nearest loop. |
+| `exit`, `fail`, `return`, `break`, `continue` | Current cause-based terminal routes and matching named-function returns. Counted loop transfers use retained destinations within the executable body, including across nested reader callbacks. Readers close/wait and check producer outcomes before resuming pending return/break/continue; C-for continue executes the destination's update once. Unresolved or body-external destinations refuse, never target the nearest loop implicitly. |
 | `attest`, `unset` | Standalone scalar test attest only; no caught, converting or collection attest. Cell unset only; scalar and whole-collection unset refuse. |
 | `command_substitution` | A sole admitted command or pipeline, including per-stage marks and attached pipeline-stage redirects. Direct integer function values and the admitted value intrinsics are distinct from stdout. Regex values and parser-normalized substitution sugar/chains are admitted. External/pipeline stdout capture keeps bytes and outcome separately and requires retained kernel-backed acquisition. Function/external/pipeline captures must be a direct scalar declaration/assignment RHS, not an operand capture. Sole-command explicit discard remains supported; general, sole redirected-command and buffer-backed stdout captures refuse. |
 | Value intrinsics | `arg INDEX LITERAL_DEFAULT`, `argc`, `status`, `len COLLECTION`, `strlen STRING` and the regex values above, using retained operand/value facts. Bare `arg`, every `getenv` form, arbitrary statement spellings and the remaining intrinsic families refuse. |
-| External `command`, `redirected` | Resolved external calls and temporary ordered redirects around admitted commands, including compatible forwarding. Standalone arguments are retained before redirect setup. Attached pipeline-stage redirects use the producer's actual before/after-arguments plan and parent snapshots; each target is evaluated/applied before advancing. Handled stage-redirect failures retain typed errno/public status 2 without a diagnostic leak. Source-FD reservations enter the driver before private allocation and survive handler dispatch. Persistent exec/rebinding refuses. |
+| External `command`, `redirected` | Resolved external calls and temporary ordered redirects around admitted commands/readers, including compatible forwarding. Standalone arguments are retained before redirect setup. Attached pipeline-stage redirects use the producer's actual before/after-arguments plan and parent snapshots; each target is evaluated/applied before advancing. Handled stage-redirect failures retain typed errno/public status 2 without a diagnostic leak. Reader setup attempts are separate from callback/body errors. Source-FD reservations enter the driver before private allocation and survive handler dispatch. Persistent exec/rebinding refuses. |
 | Program `exit` / `err` fields | Absent and explicitly empty handlers remain distinct. Generated private callbacks read actual globals and full incoming status. Completed writes survive; an interrupted scalar RHS stays unpublished. No ERR attempt/recovery form. |
 
 Other operations are explicit refusals, including `group`, `slurp_file`,
 `glob`/`rglob`, remaining pipeline subforms, jobs/public wait,
-streaming readers, signal operations/relevance, and best-effort/ERR attempts.
+signal operations/relevance, and best-effort/ERR attempts.
 This is a capability limit, not a new native-language rejection. No clean
 buffer-backed capture is silently replaced with a taint-producing kernel read.
+
+Parent readers stream concurrently rather than spool complete producer output.
+Retained input observations join the actual target reference, including A-E
+slots; a nearby pipe is not authority for a helper's input. Nested readers
+restore the outer buffered reader, and bulk reads drain its prefetched bytes.
+Standalone `readline` consumes exactly one record without read-ahead and
+preserves the prior scalar on read/allocation failure.
+
+The source adapter projects fd-backed bulk-read errors and unhandled attached
+reader setup errors to status 1, matching measured native behavior. Explicit
+discard does not suppress that attached setup failure. Handled setup failure
+has false truth/status 1; callback read errors are not mistaken for failed
+redirect setup. Stage redirects retain status 2 and failed exec retains 127.
+Two native defects remain separate: [value-read literal redirects panic
+before IR export](../../notes/tasks/bug-read-value-literal-redirect-ice.md),
+and [scalar readline can report a real error as EOF](../../notes/tasks/bug-readline-error-reported-as-eof.md).
+The consumer neither claims common-contract acceptance of the crashing form
+nor copies the silent EOF error.
 
 ## Repeatable acceptance
 
@@ -176,7 +196,7 @@ select explicit products; the native comparison passes its runtime through
 validator selection is not overwritten. Ordinary runtime tests also pin
 empty, malformed, long and unreadable input against that actual local helper.
 
-The forty [source fixtures](../tests/generated/) have forty-three C++ executions:
+The fifty [source fixtures](../tests/generated/) have fifty-three C++ executions:
 fresh locals and typed calls, C-for continuation, four collection slot types,
 snapshot versus live lookup, exact counted values, capture/status handling,
 atomic target publication, source descriptors, ordered redirects, inputs,
@@ -185,8 +205,12 @@ publication, evaluated templates, generated pipeline stages, isolated child
 effects, large binary pipeline captures, per-stage marks, typed failed exec,
 source-order selection, child-local argument/body failures, both stage-redirect
 timings, parent target snapshots, sequential target/open failure, handled
-redirect errors, and counted string defaults.
-Forty-two common-contract executions
+redirect errors, counted string defaults, exact standalone reads, nested
+streaming readers, reader truth/status forwarding, complete-batch publication,
+counted transfers, producer-before-return failure checks and terminal cleanup.
+A producer/consumer handshake distinguishes streaming from eager spooling;
+large output and early-close SIGPIPE are also asserted.
+Fifty-two common-contract executions
 also run natively; the target-specific regex fixture has independent C++
 expectations instead. Assertions in [generated.py](../tests/generated.py)
 are independent expected bytes/status/file state, not regenerated goldens.
@@ -194,8 +218,13 @@ Only native collection-order chunks are normalized; C++ order is asserted.
 
 Linux GCC, Clang and real arm64 Apple Clang/libc++ each admit literals with
 their actual helper, then execute their frozen corpus. GNU ASan also replays
-the GCC corpus. The current harness has 130 boundary-control groups and four
-actual-helper I/O controls. Four compiled consumer controls, two runtime
+the GCC corpus. External fixture paths must exist on each execution host;
+the reader fixtures use shared `/usr/bin/printf` and `/usr/bin/true` paths.
+The current harness has 139 boundary-control groups and four
+actual-helper I/O controls. Ten independently compiled controls pin the
+reader increment; [journal 063](../../notes-exp/journal/063-generated-parent-readers.md)
+records their original frozen-input provenance and the final portable-fixture
+acceptance. Four earlier compiled consumer controls, two runtime
 controls and two native metadata controls pin the redirect extension; see
 [journal 062](../../notes-exp/journal/062-generated-stage-redirects.md).
 Eight earlier compiled runtime mutations, six frozen-before

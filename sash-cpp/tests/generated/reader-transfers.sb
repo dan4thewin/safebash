@@ -1,0 +1,41 @@
+fn early {
+    if return 9; /usr/bin/true {
+        echo unreachable
+    }
+    return 0
+}
+fn returning {
+    /usr/bin/printf 'first\nsecond\n' | while readline row {
+        echo "${row:!}"
+        return 7
+    }
+    return 0
+}
+if early {
+    echo wrong
+} else {
+    echo "returned:$?"
+}
+while break; /usr/bin/true {
+    echo unreachable
+}
+if returning {
+    echo wrong
+} else {
+    echo "reader-return:$?"
+}
+int round=0
+for (( round=0; round<3; round+=1 )) {
+    /usr/bin/printf 'one\n' | while readline outer {
+        /usr/bin/printf 'two\n' | while readline inner {
+            echo "$round:${outer:!}:${inner:!}"
+            if (( round<2 )) {
+                continue 3
+            } else {
+                break 3
+            }
+        }
+    }
+    echo unreachable
+}
+echo "done:$round"

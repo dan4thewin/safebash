@@ -788,6 +788,42 @@ void install_stdin(std::string_view bytes) {
     }
 }
 
+void standalone_reader() {
+    in_child([] {
+        install_stdin(std::string("first\n\nnul\0inside\r\nlast", 23));
+        std::string line = "old";
+        require(sash::readline(line) && line == "first", "standalone first line");
+        char next = 0;
+        require(::read(0, &next, 1) == 1 && next == '\n',
+                "standalone readline must not consume another reader's bytes");
+        require(sash::readline(line) && line == std::string("nul\0inside\r", 11),
+                "standalone readline preserves NUL and carriage return");
+        require(sash::readline(line) && line == "last", "standalone unterminated tail");
+        require(!sash::readline(line) && line.empty(), "standalone EOF publishes an empty value");
+        line = "kept";
+        require(::close(0) == 0, "close standalone reader input");
+        bool failed = false;
+        try {
+            (void)sash::readline(line);
+        } catch (const sash::SetupError &error) {
+            failed = error.code() == std::errc::bad_file_descriptor;
+        }
+        require(failed && line == "kept", "failed standalone read preserves the ordinary target");
+    });
+    in_child([] {
+        install_stdin(std::string(64, 'x') + "\n");
+        std::string line = "kept";
+        bool failed = false;
+        try {
+            const AllocationFailure fault(31);
+            (void)sash::readline(line);
+        } catch (const std::bad_alloc &) {
+            failed = true;
+        }
+        require(failed && line == "kept", "failed line construction publishes no partial value");
+    });
+}
+
 void reader_scopes(const std::string &helper) {
     in_child([&] {
         install_stdin("program stdin");
@@ -5002,6 +5038,45 @@ void redirect_failures() {
             "valid source metadata remains available without heap allocation");
 }
 
+void redirect_attempts() {
+    RedirectFiles files;
+    files.put("input", "line\n");
+    const auto result = run_child([&] {
+        return sash::run("./attempts", {}, [&] {
+            bool called = false;
+            const auto failed = sash::try_redirected({sash::Redirect::write(files.path("prefix")),
+                                                      sash::Redirect::read(files.path("missing"))},
+                                                     [&] { called = true; });
+            require(failed && failed->code() == std::errc::no_such_file_or_directory && !called &&
+                        files.get("prefix").empty(),
+                    "redirect attempts retain setup errors and earlier file effects");
+            std::string line = "old";
+            bool present = false;
+            const auto success = sash::try_redirected({sash::Redirect::read(files.path("input"))},
+                                                      [&] { present = sash::readline(line); });
+            require(!success && present && line == "line",
+                    "redirect attempts preserve independent body results");
+            bool escaped = false;
+            try {
+                (void)sash::try_redirected({sash::Redirect::write(files.path("body"))}, [] {
+                    sash::write("before failure");
+                    throw sash::SetupError(std::make_error_code(std::errc::permission_denied),
+                                           "reader body marker");
+                });
+            } catch (const sash::SetupError &error) {
+                escaped = error.code() == std::errc::permission_denied &&
+                          std::string(error.what()).find("reader body marker") != std::string::npos;
+            }
+            require(escaped && files.get("body") == "before failure",
+                    "body failure must escape a handled redirect setup boundary");
+            require(sash::capture_stdout([] { sash::write("restored"); }) == "restored",
+                    "redirect attempt failure restores stdout before propagation");
+        });
+    });
+    require(result.status == 0 && result.diagnostic.empty(),
+            "handled redirect attempts do not print diagnostics");
+}
+
 void redirect_channels() {
     RedirectFiles files;
     const auto result = run_child([&] {
@@ -5549,6 +5624,7 @@ int main(int argc, char **argv) {
         {"process descriptors", [&] { process_descriptors(helper); }},
         {"process resources", [&] { process_resources(helper); }},
         {"reader records", [&] { reader_records(helper); }},
+        {"standalone reader publication and exact consumption", standalone_reader},
         {"reader streaming handshake", [&] { reader_streaming(helper); }},
         {"reader outcomes and early completion", [&] { reader_outcomes(helper); }},
         {"nested reader and capture scopes", [&] { reader_scopes(helper); }},
@@ -5612,6 +5688,7 @@ int main(int argc, char **argv) {
         {"ordered nested fd redirects", redirect_order},
         {"source and private fd ownership", [&] { redirect_ownership(helper); }},
         {"redirect failure restoration", redirect_failures},
+        {"handled redirect setup and body isolation", redirect_attempts},
         {"invoker diagnostic and ERR channels", redirect_channels},
         {"redirect resource lifetime", redirect_resources},
     };

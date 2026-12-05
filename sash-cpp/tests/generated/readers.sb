@@ -1,0 +1,32 @@
+fn stdin_line {
+    if readline local_line {
+        echo "stdin=${local_line:!}"
+    }
+}
+fn fill {
+    read A
+}
+str fields=$'a\@b'
+read $fields pieces
+echo "$(len pieces)"
+/usr/bin/printf 'one\ntwo\n' | while readline outer {
+    stdin_line
+    /usr/bin/printf 'inner\n' | readline inner
+    echo "${outer:!}:${inner:!}"
+}
+if /usr/bin/true | readline empty {
+    echo unexpected
+} else {
+    echo "eof:$?:${empty:!}"
+}
+array records=(kept)
+fill =records
+echo "slot:$(len records):${records[0]:!}:${records[1]:!}"
+/usr/bin/printf 'head\none\0\0tail\0' | while readline head {
+    read remainder
+    echo "${head:!}:$(len remainder):${remainder[0]:!}:${remainder[1]:!}:${remainder[2]:!}"
+}
+/usr/bin/true | - readline discarded
+if /usr/bin/true | ! readline inverted {
+    echo "inverted:$?:${inverted:!}:${discarded:!}"
+}

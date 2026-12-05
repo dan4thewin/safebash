@@ -65,7 +65,6 @@ UNSUPPORTED = {
     "unused-job": "fn unused { /bin/true & }\n"
                   "if /bin/false { unused }\necho safe\n",
     "handler-job": "EXIT { /bin/true & }\necho safe\n",
-    "parent-reader": "/bin/echo x | readline text\nattest text [[ -n $text ]]\necho \"$text\"\n",
     "pipeline-operand": "str text=\"prefix$(echo x | /bin/cat)\"\n"
                         "attest text [[ -n $text ]]\necho \"$text\"\n",
     "nested-body": "str text=$(echo inside; /bin/echo outside)\n"
@@ -399,14 +398,12 @@ if text=$(sub "$x" x y) { echo "$text" }
     suite.refuse("regex-missing-result", json.dumps(document).encode(), "invalid IR:", located=True)
 
 
-def reader_observation_controls(suite):
+def reader_observation_controls(suite, documents):
     data = suite.source_ir("reader-observations", """\
 /bin/echo x | readline text
-attest text [[ -n $text ]]
-echo "$text"
+echo "${text:!}"
 /bin/echo y | read values
-attest item in values [[ -n $item ]]
-echo "$(join values)"
+echo "${values[0]:!}"
 """)
     document = json.loads(data)
     observations = document["facts"]["native_lowering"]["observations"]
@@ -414,13 +411,91 @@ echo "$(join values)"
                if item["fact"]["kind"] in ("read_line", "read_array")]
     require(len(readers) == 2 and {fact["fd"] for _, fact in readers} == {-1, -2},
             "reader fixture did not retain both native reader sites")
-    suite.refuse("reader-observations", data, "unsupported:", located=True)
+    translated = run([*suite.consumer, "-"], suite.build / "reader-observations", data=data)
+    succeeded(translated, "reader observations")
+    require(translated.stdout and not translated.stderr, "reader observations were not emitted")
+    checked = run([*suite.consumer, "--check", "-"], suite.build / "reader-observations-check",
+                  data=data)
+    succeeded(checked, "reader observations check")
+    require(not checked.stdout and not checked.stderr, "reader check published output")
     for index, fact in readers:
         for label, fd in (("handle-underflow", -(2**32) - 1), ("fd-overflow", 2**31)):
             changed = copy.deepcopy(document)
             changed["facts"]["native_lowering"]["observations"][index]["fact"]["fd"] = fd
             suite.refuse(f'{fact["kind"]}-{label}', json.dumps(changed).encode(),
                          "invalid IR: invalid reader descriptor")
+    inputs = document["facts"]["input_observations"]
+    reader_input = next(i for i, item in enumerate(inputs)
+                        if item["observations"][0]["observation"]["kind"] == "reader")
+    changed = copy.deepcopy(document)
+    del changed["facts"]["input_observations"][reader_input]
+    suite.refuse("reader-missing-input", json.dumps(changed).encode(),
+                 "invalid IR: missing reader input observation", located=True)
+    changed = copy.deepcopy(document)
+    conflict = copy.deepcopy(inputs[reader_input]["observations"][0])
+    require(conflict["observation"]["input"] == "pipeline", "reader input is not a pipeline")
+    conflict["observation"]["input"] = "stdin"
+    changed["facts"]["input_observations"][reader_input]["observations"].append(conflict)
+    suite.refuse("reader-conflicting-input", json.dumps(changed).encode(),
+                 "invalid IR: conflicting reader input observations")
+    changed = copy.deepcopy(document)
+    changed["facts"]["input_observations"][reader_input]["observations"][0][
+        "observation"]["target"] = "values"
+    suite.refuse("reader-mismatched-target", json.dumps(changed).encode(),
+                 "invalid IR: reader target/reference disagreement")
+    changed = copy.deepcopy(documents["readers"])
+    slot = next(observation["observation"]
+                for item in changed["facts"]["input_observations"]
+                for observation in item["observations"]
+                if observation["observation"].get("target") == "A")
+    slot["target"] = "B"
+    suite.refuse("reader-mismatched-slot", json.dumps(changed).encode(),
+                 "invalid IR: reader target/reference disagreement")
+    head = inputs[reader_input]["node"]
+    command = next(item for item in document["program"]["body"]["statements"][0]["commands"]
+                   if item["kind"] == "command" and item["name"]["id"] == head)
+    target = command["args"][0]["id"]
+    changed = copy.deepcopy(document)
+    changed["facts"]["references"] = [
+        item for item in changed["facts"]["references"] if item["node"] != target]
+    suite.refuse("reader-missing-target", json.dumps(changed).encode(),
+                 "invalid IR: reader has no target reference")
+    finish = next(item for item in observations if item["fact"]["kind"] == "pipeline_finish")
+    site = finish["fact"]["site"]
+    changed = copy.deepcopy(document)
+    changed["facts"]["native_lowering"]["observations"] = [
+        item for item in observations
+        if not (item["fact"]["kind"] == "pipeline_finish" and item["fact"]["site"] == site)]
+    suite.refuse("reader-missing-completion", json.dumps(changed).encode(),
+                 "invalid IR: reader has no completion")
+    changed = copy.deepcopy(document)
+    conflict = copy.deepcopy(finish)
+    conflict["instruction"] += len(observations)
+    conflict["fact"]["verdict_joins"] = not conflict["fact"]["verdict_joins"]
+    changed["facts"]["native_lowering"]["observations"].append(conflict)
+    suite.refuse("reader-conflicting-completion", json.dumps(changed).encode(),
+                 "invalid IR: conflicting reader verdict joins")
+    changed = copy.deepcopy(documents["reader-transfers"])
+    lowering = changed["facts"]["native_lowering"]
+    origins = {item["id"]: item for item in lowering["origins"]}
+    sites = {}
+    for item in lowering["observations"]:
+        fact = item["fact"]
+        if fact["kind"] == "pipeline" and fact["capture"]["kind"] == "reader":
+            node = origins[item["origin"]]["source"]["node"]
+            sites.setdefault(node, []).append(fact["capture"]["site"])
+    retained = {site for group in sites.values() for site in group}
+    require(any(item["fact"]["kind"] == "pipeline_finish" and item["fact"]["site"] not in retained
+                for item in lowering["observations"]),
+            "reader transfer fixture lost discarded-probe completions")
+    repeated = next(group for group in sites.values() if len(group) > 1)
+    site = repeated[0]
+    lowering["observations"] = [
+        item for item in lowering["observations"]
+        if not (item["fact"]["kind"] == "pipeline_finish" and item["fact"]["site"] == site
+                and not item["fact"]["preserve_status"])]
+    suite.refuse("reader-missing-repeated-site-completion", json.dumps(changed).encode(),
+                 "invalid IR: reader has no completion")
 
 
 def main():
@@ -460,7 +535,7 @@ def main():
         suite.case(name, lambda: suite.source_refusal(name, source))
     suite.case("related-facts", lambda: related_controls(suite, documents))
     suite.case("stage-redirect-facts", lambda: stage_redirect_controls(suite, documents))
-    suite.case("reader-observations", lambda: reader_observation_controls(suite))
+    suite.case("reader-observations", lambda: reader_observation_controls(suite, documents))
     suite.case("regex-boundary", lambda: regex_controls(suite, documents))
     suite.case("cli-delivery", lambda: cli_controls(suite, data))
     build_helper_controls(suite)

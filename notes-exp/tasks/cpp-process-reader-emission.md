@@ -146,6 +146,50 @@ fixtures, 40 sources/43 generated executions, 42 native comparisons,
 130 boundary groups, 81 runtime groups and eight compiled mechanism controls.
 Linux GCC/Clang, GNU ASan and actual Apple admission/execution pass.
 
+## Delivered parent readers and transfers
+
+The consumer now emits standalone stdin/value readers and parent streaming
+pipeline readers from the existing JSON8 facts. Input observations join the
+actual ordinary/slot target reference; native launch sites require their own
+normal completion, even when several lowerings share one source node.
+Repeated verdict joins must agree. Orphan completions from discarded native
+loop probes are not invented launches.
+
+Status-returning functions preserve numeric status and Boolean truth
+separately: reader EOF can be false with status zero. Explicit pending
+return/break/continue carries the retained destination across nested
+callbacks. Close/wait and producer checking precede resumed transfers;
+C-for continue executes its destination's update once. Explicit exit/fail
+keeps terminal unwinding rather than becoming an ordinary pending return.
+
+Nested readers restore the enclosing buffered input. Helper calls use their
+retained stdin choice, not whichever pipe surrounds the call. Redirected
+readers temporarily suspend lexical pipeline input. Complete bulk batches
+append to ordinary arrays or publish after scratch expiry, and bulk reads
+inside a callback retain prefetched bytes. Standalone borrowed-fd `readline`
+consumes exactly one record without read-ahead; I/O/allocation failures
+preserve the old scalar.
+
+Inspectable redirect setup is separate from the callback/body exception
+boundary. The generated adapter matches native's status-1 projection for
+fd-backed bulk-read failures and unhandled attached-reader setup failures,
+including the discarded reader form. Handled setup failure is false/status 1.
+Generic runtime SetupError and stage redirects retain status 2; exec retains
+127. This does not implement pending general recoverable-file policy.
+
+[Journal 063](../journal/063-generated-parent-readers.md) records ten new
+fixtures, 50 sources/53 generated executions, 52 native comparisons,
+139 boundary groups, 83 runtime groups and ten compiled mechanism controls.
+Linux GCC/Clang, GNU ASan and actual Apple acceptance pass. The initial Apple
+execution exposed Linux-only fixture paths, corrected in four authored
+sources and regenerated normally; the original failure and control freezes
+remain distinct from the final portable corpora.
+
+Two native findings retain separate repair owners: [value-read attached
+literal redirects panic](../../notes/tasks/bug-read-value-literal-redirect-ice.md),
+and [scalar readline conflates read errors with EOF](../../notes/tasks/bug-readline-error-reported-as-eof.md).
+Neither is an intentional C++ difference or a claimed native repair.
+
 ## Remaining generated support
 
 - [x] Emit ordinary external and eligible builtin/function stages with the
@@ -157,13 +201,13 @@ Linux GCC/Clang, GNU ASan and actual Apple admission/execution pass.
   are catchable or all nonzero statuses are fatal.
 - [x] Emit attached-stage redirects with current native evaluation timing,
   ordered application, source-FD reservations and retained child errors.
-- [ ] Emit parent-side streaming readers using explicit owned fd/child
+- [x] Emit parent-side streaming readers using explicit owned fd/child
   regions. Start producers, consume concurrently, close before waiting.
   Cover nesting, early EOF, false conditions, break, counted continue,
   return, terminal transfer, and failing cleanup.
-- [ ] Preserve lexical reader ownership across functions, captures,
-  redirects, and forked children. A child never adopts the parent's pending
-  children or invokes its handlers.
+- [x] Preserve lexical reader ownership across admitted functions, redirects
+  and forked children. A child never adopts the parent's pending children or
+  invokes its handlers. General/buffer captures retain their separate items.
 - [ ] Integrate public wait/status latches with reader completion and jobs
   without double reaping or inventing statuses for unstarted processes.
   Use the measured current-main background-exec/PID contract above, not
@@ -178,7 +222,7 @@ Linux GCC/Clang, GNU ASan and actual Apple admission/execution pass.
   capture that the shared producer classifies as a clean buffer copy.
   Memfd/file/pipe reads are kernel acquisitions even when all writers are
   generated C++; neither writer identity nor a pathname makes them clean.
-- [ ] Keep source functions/control flow visible, with narrow ownership
+- [x] Keep admitted source functions/control flow visible, with narrow ownership
   scopes and explicit transfer results where needed. No hidden interpreter
   or eager spool substituted for a streaming reader.
 
