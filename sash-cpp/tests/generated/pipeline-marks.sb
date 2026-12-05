@@ -1,0 +1,27 @@
+EXIT { echo EXIT | - /bin/cat }
+fn hidden { - /bin/echo hidden | /bin/cat }
+fn seven { echo seven; return 7 }
+fn three { return 3 }
+fn zero { return 0 }
+if /usr/bin/false { hidden }
+if - seven | /bin/cat {
+    echo "discarded:$?"
+} else {
+    echo wrong
+}
+if three | ! zero {
+    echo wrong
+} else {
+    echo "first:$?"
+}
+if : | ! zero {
+    echo wrong
+} else {
+    echo "inverted:$?"
+}
+- echo all-discarded | - /bin/cat
+if : | ! /bin/sh -c 'kill -TERM $$' {
+    echo "signal:$?"
+} else {
+    echo wrong
+}

@@ -11,6 +11,7 @@ import platform
 import shlex
 import subprocess
 import sys
+import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,15 +50,30 @@ EXPECTED = {
     "pipeline-captures": b"captured:<A\0B>\nbytes=266239\nfailed:7:<data>\n",
     "pipeline-body-failure": b"body:1\ndone\nEXIT\n",
     "pipeline-argument-failure": b"argument:2\ndone\n",
+    "pipeline-marks": b"seven\ndiscarded:0\nfirst:3\ninverted:1\nall-discarded\nsignal:0\nEXIT\n",
+    "pipeline-mark-captures": b"captured:<A\0B>\nfailed:1:<data>\n",
+    "pipeline-mark-body-failure": b"body:0\ndone\nEXIT\n",
+    "pipeline-mark-argument-failure": b"argument:0\ndone\n",
+    "pipeline-exec-failure": b"exec:127\n",
+    "pipeline-exec-discard": b"discarded:0\n",
+    "pipeline-exec-negation": b"negated:0\n",
+    "pipeline-exec-order": b"first:3\n",
 }
 NATIVE_REFUSALS = {"regex-target": b"SB5023"}
 CASES = [
     (name, [], 0, None)
     for name in ("functions", "control", "collections", "exact", "captures",
-                 "regex", "regex-templates", "regex-target", "pipelines", "pipeline-captures")
+                 "regex", "regex-templates", "regex-target", "pipelines", "pipeline-captures",
+                 "pipeline-marks", "pipeline-mark-captures")
 ] + [
     ("pipeline-body-failure", [], 0, b"/usr/bin/false: command failed (exit 1)"),
     ("pipeline-argument-failure", [], 0, b"division by zero"),
+    ("pipeline-mark-body-failure", [], 0, b"/usr/bin/false: command failed (exit 1)"),
+    ("pipeline-mark-argument-failure", [], 0, b"division by zero"),
+    ("pipeline-exec-failure", [], 0, b"No such file or directory"),
+    ("pipeline-exec-discard", [], 0, b"No such file or directory"),
+    ("pipeline-exec-negation", [], 0, b"No such file or directory"),
+    ("pipeline-exec-order", [], 0, b"No such file or directory"),
     ("publication", [], 17, b"/bin/sh: command failed (exit 7)"),
     ("terminal", [], 19, None),
     ("terminal", ["fail-zero"], 23, None),
@@ -173,44 +189,51 @@ def generate(options):
     native = corpus / "native"
     native.mkdir(exist_ok=True)
     sources = {}
-    for name in EXPECTED:
-        source = SOURCES / (name + ".sb")
-        (corpus / (name + ".sb")).write_bytes(source.read_bytes())
-        ir = run([options.sash, source, "--emit-ir", "--skip-regex-validation"],
-                 corpus / (name + ".produce"))
-        succeeded(ir, f"{name}: checked JSON producer")
-        document = json.loads(ir.stdout)
-        require(document["ir_version"] == 7, f"{name}: unexpected producer version")
-        require(
-            document["validation"]["source_taint"] == "enforced"
-            and document["validation"]["ssa_taint"] == "enforced",
-            f"{name}: validation was bypassed",
-        )
-        (corpus / (name + ".json")).write_bytes(ir.stdout)
-        consumer = [options.consumer, "--regex-validator", options.regex_validator]
-        checked = run([*consumer, "--check", "-"], corpus / (name + ".check"),
-                      data=ir.stdout)
-        succeeded(checked, f"{name}: consumer check")
-        require(not checked.stdout and not checked.stderr, f"{name}: --check published output")
-        translated = run([*consumer, "-"], corpus / (name + ".translate"),
-                         data=ir.stdout)
-        succeeded(translated, f"{name}: consumer")
-        require(translated.stdout and not translated.stderr, f"{name}: incomplete translation")
-        (corpus / (name + ".cpp")).write_bytes(translated.stdout)
-        compiled = run(
-            [options.sash, source, "--runtime-lib=" + str(options.native_runtime),
-             "-o", native / name],
-            corpus / (name + ".native-build"), limit=60,
-        )
-        if name in NATIVE_REFUSALS:
-            require(compiled.returncode != 0 and NATIVE_REFUSALS[name] in compiled.stderr,
-                    f"{name}: expected native dialect refusal: {compiled.stderr!r}")
-        else:
-            succeeded(compiled, f"{name}: native preservation build")
-        sources[name] = {
-            suffix: digest(corpus / (name + "." + suffix))
-            for suffix in ("sb", "json", "cpp")
-        }
+    with tempfile.TemporaryDirectory(prefix="exec-", dir=corpus) as temporary:
+        executable = Path(temporary) / "command with space"
+        executable.write_bytes(b"#!/bin/sh\nexit 0\n")
+        executable.chmod(0o700)
+        # Resolve a real owned executable, then remove it before either backend runs.
+        word = "$'" + "".join(f"\\x{byte:02x}" for byte in os.fsencode(executable)) + "'"
+        for name in EXPECTED:
+            source = corpus / (name + ".sb")
+            source.write_bytes((SOURCES / (name + ".sb")).read_bytes().replace(
+                b"@EXEC_TARGET@", word.encode("ascii")))
+            ir = run([options.sash, source, "--emit-ir", "--skip-regex-validation"],
+                     corpus / (name + ".produce"))
+            succeeded(ir, f"{name}: checked JSON producer")
+            document = json.loads(ir.stdout)
+            require(document["ir_version"] == 7, f"{name}: unexpected producer version")
+            require(
+                document["validation"]["source_taint"] == "enforced"
+                and document["validation"]["ssa_taint"] == "enforced",
+                f"{name}: validation was bypassed",
+            )
+            (corpus / (name + ".json")).write_bytes(ir.stdout)
+            consumer = [options.consumer, "--regex-validator", options.regex_validator]
+            checked = run([*consumer, "--check", "-"], corpus / (name + ".check"),
+                          data=ir.stdout)
+            succeeded(checked, f"{name}: consumer check")
+            require(not checked.stdout and not checked.stderr, f"{name}: --check published output")
+            translated = run([*consumer, "-"], corpus / (name + ".translate"),
+                             data=ir.stdout)
+            succeeded(translated, f"{name}: consumer")
+            require(translated.stdout and not translated.stderr, f"{name}: incomplete translation")
+            (corpus / (name + ".cpp")).write_bytes(translated.stdout)
+            compiled = run(
+                [options.sash, source, "--runtime-lib=" + str(options.native_runtime),
+                 "-o", native / name],
+                corpus / (name + ".native-build"), limit=60,
+            )
+            if name in NATIVE_REFUSALS:
+                require(compiled.returncode != 0 and NATIVE_REFUSALS[name] in compiled.stderr,
+                        f"{name}: expected native dialect refusal: {compiled.stderr!r}")
+            else:
+                succeeded(compiled, f"{name}: native preservation build")
+            sources[name] = {
+                suffix: digest(corpus / (name + "." + suffix))
+                for suffix in ("sb", "json", "cpp")
+            }
     execute(native, native=True)
     save_json(corpus / "manifest.json", {
         "state": "complete", "wire_version": 7,

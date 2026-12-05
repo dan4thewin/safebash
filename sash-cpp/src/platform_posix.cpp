@@ -277,10 +277,14 @@ class SharedChildFailure {
     ChildFailure *failure_;
 };
 
-[[noreturn]] void child_failed(ChildFailure *failure, ChildOperation operation,
-                               int error) noexcept {
+void publish_failure(ChildFailure *failure, ChildOperation operation, int error) noexcept {
     failure->operation = operation;
     failure->error.store(error, std::memory_order_release);
+}
+
+[[noreturn]] void child_failed(ChildFailure *failure, ChildOperation operation,
+                               int error) noexcept {
+    publish_failure(failure, operation, error);
     ::_exit(127);
 }
 
@@ -492,7 +496,7 @@ std::optional<SetupError> setup_result(const ChildFailure &failure, const std::s
     case ChildOperation::Arguments:
         return SetupError(code, "prepare exec arguments for " + name);
     case ChildOperation::Exec:
-        return SetupError(code, "exec " + name);
+        return SetupError(code, "exec " + name, 127);
     }
     return SetupError(std::make_error_code(std::errc::protocol_error),
                       "unknown child setup operation");
@@ -594,18 +598,23 @@ ProcessResult completed(std::vector<std::string> &command, Child &child) {
     return completed(std::move(command[0]), status);
 }
 
-template <typename Name, typename Launch, typename Finish>
-PipelineResult run_pipeline(std::size_t count, Name &&name, Launch &&start, Finish &&finish,
-                            const std::function<void(int)> &body) {
+template <typename Name, typename Mark, typename Launch, typename Finish>
+PipelineResult run_pipeline(std::size_t count, Name &&name, Mark &&mark, Launch &&start,
+                            Finish &&finish, const std::function<void(int)> &body) {
     PipelineResult result;
     result.stages.resize(count);
+    result.marks.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        result.marks.push_back(mark(i));
+    }
     // All parent endpoints must close before any child owner waits.
     std::vector<std::optional<Child>> children(count);
     std::vector<Pipe> pipes;
     const auto pipe_count = count - (body ? 0 : 1);
     pipes.reserve(pipe_count);
-    const auto failure = [&](std::size_t stage, const SetupError &error) {
-        result.setup_errors.push_back({stage, error});
+    const auto failure = [&](std::size_t stage, const SetupError &error,
+                             PipelineErrorOrigin origin = PipelineErrorOrigin::Parent) {
+        result.setup_errors.push_back({stage, error, origin});
     };
     const auto retain = [&](std::size_t stage, ProcessResult outcome) {
         if (!result.stages[stage]) {
@@ -623,7 +632,7 @@ PipelineResult run_pipeline(std::size_t count, Name &&name, Launch &&start, Fini
             auto *output = stage < pipes.size() ? &pipes[stage] : nullptr;
             if (const auto error = start(stage, children[stage], output, input)) {
                 retain(stage, {name(stage), *error});
-                throw *error;
+                failure(stage, *error, PipelineErrorOrigin::Child);
             }
             if (stage > 0) {
                 pipes[stage - 1].reader.close();
@@ -661,7 +670,7 @@ PipelineResult run_pipeline(std::size_t count, Name &&name, Launch &&start, Fini
                 }
             }
             if (const auto error = finish(i)) {
-                failure(i, *error);
+                failure(i, *error, PipelineErrorOrigin::Child);
                 retain(i, {name(i), *error});
             } else if (status) {
                 retain(i, completed(name(i), *status));
@@ -750,6 +759,7 @@ PipelineResult read_pipeline(std::vector<std::vector<std::string>> &commands,
                              const std::function<void(int)> &body) {
     return run_pipeline(
         commands.size(), [&](std::size_t i) -> const std::string & { return commands[i][0]; },
+        [](std::size_t) { return StageMark::None; },
         [&](std::size_t i, std::optional<Child> &child, Pipe *output, int input) {
             return launch(commands[i], child, output, input);
         },
@@ -766,10 +776,16 @@ PipelineResult run_stages(const std::vector<Stage> &stages, const std::function<
             throw SetupError(std::make_error_code(std::errc::invalid_argument),
                              "pipeline stage requires a body");
         }
+        if (stage.mark != StageMark::None && stage.mark != StageMark::Discard &&
+            stage.mark != StageMark::Negate) {
+            throw SetupError(std::make_error_code(std::errc::invalid_argument),
+                             "invalid pipeline stage mark");
+        }
     }
     std::vector<std::optional<SharedChildFailure>> failures(stages.size());
     return run_pipeline(
         stages.size(), [&](std::size_t i) -> const std::string & { return stages[i].name; },
+        [&](std::size_t i) { return stages[i].mark; },
         [&](std::size_t i, std::optional<Child> &child, Pipe *output,
             int input) -> std::optional<SetupError> {
             failures[i].emplace();
@@ -785,13 +801,16 @@ PipelineResult run_stages(const std::vector<Stage> &stages, const std::function<
     try {
         command = detail::command_words(executable, arguments);
     } catch (const SetupError &error) {
-        child_failed(&state, ChildOperation::Arguments, error.code().value());
+        publish_failure(&state, ChildOperation::Arguments, error.code().value());
+        throw;
     }
     auto pointers = argument_pointers(command);
     char *empty[] = {nullptr};
     auto *const *environment = os::environment();
     ::execve(command[0].c_str(), pointers.data(), environment != nullptr ? environment : empty);
-    child_failed(&state, ChildOperation::Exec, errno);
+    const auto error = last_error();
+    publish_failure(&state, ChildOperation::Exec, error.value());
+    throw SetupError(error, "exec " + command[0], 127);
 }
 
 std::size_t read_some(int fd, char *buffer, std::size_t capacity, std::string_view operation) {

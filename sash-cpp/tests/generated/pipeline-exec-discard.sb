@@ -1,0 +1,5 @@
+if - @EXEC_TARGET@ | : {
+    echo "discarded:$?"
+} else {
+    echo wrong
+}

@@ -19,9 +19,10 @@ for unrelated formatting/path helpers.
 
 DG settled pipeline aggregation on 2026-12-04: align our C++ runtime with
 native's first failing stage in source order, not the former rightmost
-choice or the largest numeric status. Keep all stage outcomes and first
-setup-error precedence. The shared runtime selector and existing assertions
-now implement that choice; [journal 058](../journal/058-first-failure-pipeline-alignment.md)
+choice or the largest numeric status. That increment kept all stage outcomes
+and first setup-error precedence, narrowed to parent errors by the marked-stage
+extension below. The shared runtime selector and existing assertions implement
+that initial choice; [journal 058](../journal/058-first-failure-pipeline-alignment.md)
 records the prerequisite. This does not by itself complete generated
 pipeline support.
 
@@ -31,6 +32,16 @@ run. Generated evaluation must remain concurrent; a synchronous exec
 confirmation cannot hold up stages or readers that evaluation depends on.
 Preserve typed child setup errors and completed effects rather than
 introducing a new preflight contract.
+
+The subsequent stage-mark decision is also settled: DG approved allowing
+discard/negation to handle recoverable child exec/redirect failures while
+retaining their typed raw errors. Parent setup/cleanup failures remain
+outside those marks. Keep the failed-exec errno diagnostic and native
+status-127 projection, without flattening errors into ordinary exits or
+changing unrelated setup-error projections. Argument/body checks and fatal
+fork handling are unchanged. [DD#3](../decisions/DD03-external-pipeline-outcomes.md)
+is the current authority. The implementation and independent controls are
+delivered below; attached-stage redirect emission is next.
 
 ## Delivered ownership prerequisite
 
@@ -82,19 +93,42 @@ Neither correction fabricates a type/descriptor or admits reader emission.
 [Journal 060](../journal/060-concurrent-generated-stages.md) records 80 runtime
 groups, 23 generated sources/26 executions, 25 native common-contract
 comparisons, 103 boundary groups, independent runtime/emitter/metadata controls,
-and Linux GCC/Clang, GNU ASan and actual Apple acceptance. All nine broad
-obligations below remain open: stage marks/redirects, parent readers/transfers,
-jobs/latches, persistent descriptors, replacing exec, general captures and
-real buffer transport are not delivered by this increment.
+and Linux GCC/Clang, GNU ASan and actual Apple acceptance. Those figures
+describe the unmarked increment, not the subsequent extension below.
+
+## Delivered stage marks
+
+Per-stage discard/negation now changes only each contribution, retaining
+raw exits, signals and typed child errors. Shared selection keeps the first
+effective failure in source order and gives parent setup/cleanup errors
+precedence outside marks. Failed exec retains errno, projects to 127 and
+reports from a generated child even when handled. Child errors no longer
+prevent later launches or consumption. Marks never skip stage evaluation
+or remove argument/body checks.
+
+[Journal 061](../journal/061-generated-stage-marks.md) records eight new
+source fixtures, 34 generated executions, 33 native common-contract
+comparisons, 111 boundary groups and eight compiled mechanism controls.
+Linux GCC/Clang, GNU ASan and actual Apple acceptance pass; the native
+preservation gate retains all 13,774 identities/statuses.
+
+Attached-stage redirects are next. Follow actual current native timing:
+simple scalar targets spill in the parent and apply in the child before
+arguments; executing targets retain their distinct child-scoped path.
+The [general arguments-first policy](../../notes/tasks/q-stage-capture-redirect-order.md)
+is still pending in native and must not be silently adopted here.
 
 ## Remaining generated support
 
-- [ ] Emit ordinary external and eligible builtin/function stages with the
+- [x] Emit ordinary external and eligible builtin/function stages with the
   source stage's process boundary. Keep argument/setup/body/result handling
   distinct, including per-stage negation/discard and aggregate status.
-- [ ] Preserve separate setup/cleanup failures and stage outcomes. Follow
+- [x] Preserve separate setup/cleanup failures and stage outcomes for these
+  admitted pipelines. Follow
   the current failure taxonomy, not an assumption that all setup errors
   are catchable or all nonzero statuses are fatal.
+- [ ] Emit attached-stage redirects with current native evaluation timing,
+  ordered application, source-FD reservations and retained child errors.
 - [ ] Emit parent-side streaming readers using explicit owned fd/child
   regions. Start producers, consume concurrently, close before waiting.
   Cover nesting, early EOF, false conditions, break, counted continue,

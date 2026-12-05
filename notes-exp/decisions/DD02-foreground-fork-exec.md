@@ -36,6 +36,9 @@ Checked calls turn failure into the corresponding exception. Normal
 exit codes are preserved; signal-to-128-plus-number conversion happens
 when the outcome is checked for propagation. The raw result keeps the
 signal number. An exec error is not an ordinary exit 127.
+DD#3's later stage-handling alignment gives that typed exec error a numeric
+projection of 127 without erasing its errno or changing unrelated setup-error
+projections.
 
 For this prepared-external API, all strings and argument pointers are
 prepared before fork. Executables are explicit paths: no PATH search,
@@ -129,7 +132,8 @@ Parent endpoints still close before waiting, including exception unwinding.
 Detected parent setup failure skips pending actions only as an optimization,
 not a preflight guarantee; completed effects remain. No automatic child
 killing or runtime timeout is introduced. [DD#3](DD03-external-pipeline-outcomes.md)
-retains setup-error precedence and first-failed-stage aggregation.
+gives parent setup/cleanup failures precedence, while recoverable child
+failures participate in first-effective-stage aggregation and source marks.
 [Journal 060](../journal/060-concurrent-generated-stages.md) records the
 bounded runtime and generated-code delivery; remaining source process
 forms stay with the [process owner](../tasks/cpp-process-reader-emission.md).

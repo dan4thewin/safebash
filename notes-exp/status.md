@@ -12,20 +12,20 @@ The protected native main (`85299be9`), original experiment checkout
 indexes, locks, databases and build products stay independent. Main adoption
 and removal of the old checkout are not part of this authorization.
 
-**The generated slice includes regex and unmarked pipelines.** The independent
+**The generated slice includes regex and marked pipelines.** The independent
 Rust CLI emits
 readable C++17 from checked JSON7, using retained identities/types/signatures.
 `--emit-ir --skip-regex-validation` delegates literal syntax to the selected
 C++ engine; shared frontend language, immutable-value `r?` proof and taint
 checks remain. No regex certificates or consumer flow checker are added.
-Twenty-three sources have 26 generated executions and 25 native common-contract
+Thirty-one sources have 34 generated executions and 33 native common-contract
 comparisons. GCC, Clang and actual arm64 Apple Clang/libc++ each use their
 own helper for literal admission; GNU ASan replays the GCC corpus.
-The current harness passes 103 boundary groups, including selected-build
+The current harness passes 111 boundary groups, including selected-build
 helper routing, plus four helper I/O cases. The original regex extension
 also has ten private C++ controls and two frontend reversions.
 See the [capability manifest and build route](../sash-cpp/transpiler/README.md)
-and [journal 060](journal/060-concurrent-generated-stages.md).
+and [journal 061](journal/061-generated-stage-marks.md).
 [Journal 057](journal/057-target-regex-alignment.md) records regex admission.
 [Journal 055](journal/055-first-generated-cpp-slice.md) retains the original
 first-slice evidence.
@@ -60,8 +60,8 @@ retained scratch construction now have their own generated acceptance.
 [Regex alignment](tasks/cpp-regex-target-alignment.md) is complete.
 [Process/reader generation](tasks/cpp-process-reader-emission.md) is active.
 Its first prerequisite aligns runtime pipeline aggregation with native:
-select the first failing stage in source order while retaining every outcome
-and setup-error precedence. The shared selector, capture publication and
+select the first failing stage in source order while retaining every outcome.
+The shared selector, capture publication and
 error-path showcase now agree; [journal 058](journal/058-first-failure-pipeline-alignment.md)
 records the delivery. Public runtime waits now share private child ownership
 and retain reaped outcomes for reader completion, without replay or inherited
@@ -72,8 +72,15 @@ typed setup errors. Direct scalar pipeline captures retain kernel acquisition,
 counted bytes and independent outcomes. [Journal 060](journal/060-concurrent-generated-stages.md)
 records the 80-group runtime and generated acceptance on Linux and actual
 Apple, including descriptor/reader isolation and independent mechanism controls.
-Stage marks/redirects, parent-reader emission and transfers, jobs/source latches,
-general captures and real buffer transport remain open. The ordinary native
+Per-stage discard/negation now preserves raw outcomes and execution while
+selecting the first effective failure. Recoverable child setup/exec errors
+participate; parent setup/cleanup errors take precedence outside marks.
+Failed exec retains its errno and diagnostic while projecting to 127.
+[Journal 061](journal/061-generated-stage-marks.md) records eight compiled
+controls and the expanded generated acceptance. Attached-stage redirects are
+next, following actual native timing rather than the pending arguments-first
+policy. Parent-reader emission and transfers, jobs/source latches, general
+captures and real buffer transport remain open. The ordinary native
 preservation gate retains all 13,774 identities/statuses, including 22 C skips.
 `glob` and `rglob` remain refused together under the
 [remaining runtime's common-selector owner](tasks/cpp-transpiler-runtime-before-ir.md#remaining-directory-selectors).

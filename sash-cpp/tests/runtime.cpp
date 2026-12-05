@@ -477,9 +477,9 @@ void process_program_boundary(const std::string &helper) {
         });
     });
     const auto reason = std::error_code(ENOENT, std::generic_category()).message();
-    require(setup.status == 2 &&
+    require(setup.status == 127 &&
                 setup.diagnostic == "./demo: exec " + helper + ".missing: " + reason + "\n",
-            "an uncaught exec error must retain its OS reason");
+            "an uncaught exec error projects status 127 and retains its OS reason");
 }
 
 void external_output(const std::string &helper) {
@@ -1135,11 +1135,10 @@ void pipeline_outcomes(const std::string &helper) {
     const auto successful = sash::try_capture_pipeline({{helper, {"exit", "0"}}});
     require(sash::outcome_status(successful.pipeline) == 0,
             "successful capture has a zero projected status");
-    const sash::PipelineResult late_setup{
-        {sash::ProcessResult{"first", sash::ProcessExit{7}},
-         sash::ProcessResult{
-             "second", sash::SetupError(std::make_error_code(std::errc::io_error), "late wait")}},
-        {}};
+    const sash::SetupError wait_error(std::make_error_code(std::errc::io_error), "late wait");
+    const sash::PipelineResult late_setup{{sash::ProcessResult{"first", sash::ProcessExit{7}},
+                                           sash::ProcessResult{"second", wait_error}},
+                                          {{1, wait_error}}};
     bool setup_checked = false;
     try {
         sash::check(late_setup);
@@ -1147,18 +1146,23 @@ void pipeline_outcomes(const std::string &helper) {
         setup_checked = error.code() == std::errc::io_error;
     }
     require(setup_checked && sash::outcome_status(late_setup) == 2,
-            "a later stage's setup error takes precedence over the first failed exit");
+            "a later parent wait error takes precedence over the first failed exit");
     for (const sash::PipelineResult &malformed :
          {sash::PipelineResult{}, sash::PipelineResult{{std::nullopt}, {}},
           sash::PipelineResult{{sash::ProcessResult{"first", sash::ProcessExit{7}}, std::nullopt},
-                               {}}}) {
+                               {}},
+          sash::PipelineResult{{std::nullopt}, {}, {sash::StageMark::Discard}},
+          sash::PipelineResult{{sash::ProcessResult{"first", sash::ProcessExit{0}}},
+                               {},
+                               {sash::StageMark::None, sash::StageMark::Discard}}}) {
+        require(!malformed.success(), "malformed or unstarted pipelines cannot succeed");
         bool rejected = false;
         try {
             (void)sash::outcome_status(malformed);
         } catch (const sash::SetupError &) {
             rejected = true;
         }
-        require(rejected, "projection must reject a missing outcome, not invent success");
+        require(rejected, "projection must reject malformed outcomes and marks");
     }
     in_child([&] {
         require(std::signal(SIGCHLD, SIG_IGN) != SIG_ERR, "ignore pipeline child statuses");
@@ -1194,25 +1198,29 @@ void pipeline_construction(const std::string &helper) {
                 nul.setup_errors[0].error.code() == std::errc::invalid_argument,
             "prepare every argv before launching any stage");
     in_child([&] {
-        default_signal(SIGPIPE);
         std::string target = "unchanged";
         const auto missing =
-            sash::try_read_pipeline({{helper, {"flood"}},
-                                     {helper, {"relay"}},
+            sash::try_read_pipeline({{helper, {"exit", "7"}},
+                                     {helper, {"exit", "0"}},
                                      {helper + ".missing", {}},
                                      {helper, {"relay"}}},
                                     [&](sash::LineReader &input) { (void)input.readline(target); });
         require(missing.setup_errors.size() == 1 && missing.setup_errors[0].stage == 2 &&
+                    missing.setup_errors[0].origin == sash::PipelineErrorOrigin::Child &&
                     missing.stages[0] && missing.stages[1] && missing.stages[2] &&
-                    !missing.stages[3] && target == "unchanged",
-                "late failed exec must skip the consumer and leave later stages unstarted");
+                    missing.stages[3] && target.empty() &&
+                    std::get<sash::SetupError>(missing.stages[2]->outcome).code().value() ==
+                        ENOENT &&
+                    sash::outcome_status(*missing.stages[2]) == 127,
+                "child exec failure must retain errno without skipping later stages or consumer");
         bool checked = false;
         try {
             sash::check(missing);
-        } catch (const sash::SetupError &error) {
-            checked = error.code().value() == ENOENT;
+        } catch (const sash::CommandError &error) {
+            checked = error.status() == 7;
         }
-        require(checked, "the original setup failure wins over cleanup SIGPIPE");
+        require(checked && sash::outcome_status(missing) == 7,
+                "earlier effective stage failure precedes a later child exec failure");
         int status;
         require(::waitpid(-1, &status, WNOHANG) < 0 && errno == ECHILD,
                 "partial pipeline construction must reap every started child");
@@ -1297,10 +1305,12 @@ void pipeline_scopes(const std::string &helper) {
     });
 }
 
-sash::Stage command_stage(std::string executable, std::vector<std::string> arguments) {
+sash::Stage command_stage(std::string executable, std::vector<std::string> arguments,
+                          sash::StageMark mark = sash::StageMark::None) {
     return {executable,
             [executable, arguments = std::move(arguments)](const sash::StageContext &stage)
-                -> std::int64_t { stage.exec(executable, arguments); }};
+                -> std::int64_t { stage.exec(executable, arguments); },
+            mark};
 }
 
 void generated_stage_streaming(const std::string &helper) {
@@ -1348,12 +1358,27 @@ void generated_stage_streaming(const std::string &helper) {
 }
 
 void generated_stage_exec_failure(const std::string &helper) {
-    const auto result = sash::try_run_stages({command_stage(helper + ".missing", {})});
-    require(result.setup_errors.size() == 1 && result.setup_errors[0].stage == 0 &&
-                result.setup_errors[0].error.code() == std::errc::no_such_file_or_directory &&
-                result.stages[0] &&
-                std::holds_alternative<sash::SetupError>(result.stages[0]->outcome),
-            "generated exec failure must remain typed, never ordinary exit 127");
+    for (const auto mark :
+         {sash::StageMark::None, sash::StageMark::Discard, sash::StageMark::Negate}) {
+        const auto result = sash::try_run_stages({command_stage(helper + ".missing", {}, mark)});
+        require(result.setup_errors.size() == 1 && result.setup_errors[0].stage == 0 &&
+                    result.setup_errors[0].origin == sash::PipelineErrorOrigin::Child &&
+                    result.setup_errors[0].error.code() == std::errc::no_such_file_or_directory &&
+                    result.stages[0] &&
+                    std::holds_alternative<sash::SetupError>(result.stages[0]->outcome) &&
+                    sash::outcome_status(*result.stages[0]) == 127,
+                "marked exec failure retains typed errno and its raw status-127 projection");
+        const bool handled = mark != sash::StageMark::None;
+        require(result.success() == handled && sash::outcome_status(result) == (handled ? 0 : 127),
+                "stage marks handle a recoverable child exec failure");
+        bool typed = false;
+        try {
+            sash::check(result);
+        } catch (const sash::SetupError &error) {
+            typed = error.code() == std::errc::no_such_file_or_directory && error.status() == 127;
+        }
+        require(typed != handled, "checking agrees with marked selection and retains errno");
+    }
 }
 
 void generated_stage_outcomes(const std::string &helper) {
@@ -1384,23 +1409,88 @@ void generated_stage_outcomes(const std::string &helper) {
         require(result.setup_errors.size() == 1 && result.setup_errors[0].stage == 1 &&
                     result.setup_errors[0].error.code() == std::errc::no_such_file_or_directory &&
                     sash::outcome_status(*result.stages[0]) == 3 &&
+                    sash::outcome_status(*result.stages[1]) == 127 &&
                     sash::outcome_status(*result.stages[2]) == 9 &&
-                    sash::outcome_status(result) == 2,
-                "late exec failure precedes process failures without erasing completed stages");
-        bool typed = false;
+                    sash::outcome_status(result) == 3,
+                "late typed exec failure cannot override an earlier effective stage failure");
+        bool checked = false;
         try {
             sash::check(result);
-        } catch (const sash::SetupError &error) {
-            typed = error.code() == std::errc::no_such_file_or_directory;
+        } catch (const sash::CommandError &error) {
+            checked = error.status() == 3;
         }
-        require(typed && ::close(control[0]) == 0 && ::close(control[1]) == 0,
-                "checking late stage setup retains errno");
+        require(checked && ::close(control[0]) == 0 && ::close(control[1]) == 0,
+                "checking uses the same source-order selection after concurrent completion");
     });
     const auto invalid =
         sash::try_capture_stages({command_stage(helper, {"args", std::string("bad\0word", 8)})});
     require(invalid.output.empty() && invalid.pipeline.setup_errors.size() == 1 &&
                 invalid.pipeline.setup_errors[0].error.code() == std::errc::invalid_argument,
             "generated exec must refuse NUL arguments rather than run truncated words");
+    for (const auto mark :
+         {sash::StageMark::None, sash::StageMark::Discard, sash::StageMark::Negate}) {
+        for (const int status : {0, 7}) {
+            const auto captured =
+                sash::try_capture_stages({{"marked",
+                                           [status](const sash::StageContext &) -> std::int64_t {
+                                               sash::write("executed\n");
+                                               return status;
+                                           },
+                                           mark},
+                                          command_stage(helper, {"relay"})});
+            const int effective = mark == sash::StageMark::Discard  ? 0
+                                  : mark == sash::StageMark::Negate ? (status == 0 ? 1 : 0)
+                                                                    : status;
+            require(captured.output == "executed\n" &&
+                        sash::outcome_status(*captured.pipeline.stages[0]) == status &&
+                        sash::outcome_status(captured.pipeline) == effective &&
+                        captured.pipeline.success() == (effective == 0),
+                    "marks change only the contribution, never execution, bytes or raw exit");
+            int checked_status = 0;
+            try {
+                sash::check(captured.pipeline);
+            } catch (const sash::CommandError &error) {
+                checked_status = error.status();
+            }
+            require(checked_status == effective, "checking and marked projection agree");
+        }
+        const auto signaled =
+            sash::try_run_stages({command_stage(helper, {"signal", std::to_string(SIGTERM)}, mark),
+                                  command_stage(helper, {"exit", "0"})});
+        require(std::get<sash::ProcessSignal>(signaled.stages[0]->outcome).number == SIGTERM &&
+                    sash::outcome_status(signaled) ==
+                        (mark == sash::StageMark::None ? 128 + SIGTERM : 0),
+                "discard and negation handle a signal without erasing its identity");
+    }
+    const auto ordered = sash::try_run_stages(
+        {{"first", [](const sash::StageContext &) -> std::int64_t { return 3; }},
+         {"last", [](const sash::StageContext &) -> std::int64_t { return 0; },
+          sash::StageMark::Negate}});
+    require(sash::outcome_status(ordered) == 3 && sash::outcome_status(*ordered.stages[1]) == 0,
+            "an earlier failure precedes a later negated success");
+    in_child([&] {
+        struct rlimit original{};
+        require(::getrlimit(RLIMIT_NOFILE, &original) == 0, "get stage fd limit");
+        auto none = original;
+        none.rlim_cur = 0;
+        require(::setrlimit(RLIMIT_NOFILE, &none) == 0, "exhaust stage descriptors");
+        const auto result =
+            sash::try_run_stages({command_stage(helper, {"exit", "0"}, sash::StageMark::Discard),
+                                  command_stage(helper, {"exit", "0"}, sash::StageMark::Negate)});
+        require(::setrlimit(RLIMIT_NOFILE, &original) == 0, "restore stage fd limit");
+        require(!result.success() && sash::outcome_status(result) == 2 && !result.stages[0] &&
+                    !result.stages[1] && result.setup_errors.size() == 1 &&
+                    result.setup_errors[0].origin == sash::PipelineErrorOrigin::Parent &&
+                    result.setup_errors[0].error.code().value() == EMFILE,
+                "stage marks cannot hide parent construction failure or invent child outcomes");
+        bool checked = false;
+        try {
+            sash::check(result);
+        } catch (const sash::SetupError &error) {
+            checked = error.code().value() == EMFILE;
+        }
+        require(checked, "parent construction failure remains checked outside marks");
+    });
 }
 
 void generated_stage_scopes(const std::string &helper) {
@@ -1521,10 +1611,12 @@ void pipeline_fork_failure(const std::string &helper, bool generated = false) {
                             [&] {
                                 const auto body = [&](sash::LineReader &) { called = true; };
                                 if (generated) {
-                                    (void)sash::try_read_stages({command_stage(helper, {"flood"}),
-                                                                 command_stage(helper, {"relay"}),
-                                                                 command_stage(helper, {"relay"})},
-                                                                body);
+                                    (void)sash::try_read_stages(
+                                        {command_stage(helper, {"flood"}, sash::StageMark::Discard),
+                                         command_stage(helper, {"relay"}, sash::StageMark::Negate),
+                                         command_stage(helper, {"relay"},
+                                                       sash::StageMark::Discard)},
+                                        body);
                                 } else {
                                     (void)sash::try_read_pipeline({{helper, {"flood"}},
                                                                    {helper, {"relay"}},
@@ -1565,13 +1657,15 @@ void pipeline_wait_failure(const std::string &helper, bool generated = false) {
         require(!input.readline(line), "consume the empty pipeline before the wait fault");
     };
     const auto result =
-        generated ? sash::try_read_stages({command_stage(helper, {"exit", "0"}),
-                                           command_stage(helper, {"relay"}),
-                                           command_stage(helper, {"relay"})},
-                                          body)
-                  : sash::try_read_pipeline(
-                        {{helper, {"exit", "0"}}, {helper, {"relay"}}, {helper, {"relay"}}}, body);
+        generated
+            ? sash::try_read_stages({command_stage(helper, {"exit", "0"}, sash::StageMark::Discard),
+                                     command_stage(helper, {"relay"}, sash::StageMark::Discard),
+                                     command_stage(helper, {"relay"}, sash::StageMark::Discard)},
+                                    body)
+            : sash::try_read_pipeline(
+                  {{helper, {"exit", "0"}}, {helper, {"relay"}}, {helper, {"relay"}}}, body);
     require(result.setup_errors.size() == 1 && result.setup_errors[0].stage == 0 &&
+                result.setup_errors[0].origin == sash::PipelineErrorOrigin::Parent &&
                 result.setup_errors[0].error.code().value() == EIO && !result.success(),
             "retain the first wait error separately from recovered stage outcomes");
     for (const auto &stage : result.stages) {
@@ -1657,18 +1751,19 @@ void pipeline_capture_outcomes(const std::string &helper) {
         require(
             missing.output.empty() && missing.pipeline.setup_errors.size() == 1 &&
                 missing.pipeline.setup_errors[0].stage == 1 && missing.pipeline.stages[0] &&
-                missing.pipeline.stages[1] && !missing.pipeline.stages[2] &&
+                missing.pipeline.setup_errors[0].origin == sash::PipelineErrorOrigin::Child &&
+                missing.pipeline.stages[1] && missing.pipeline.stages[2] &&
                 std::get<sash::ProcessSignal>(missing.pipeline.stages[0]->outcome).number ==
                     SIGPIPE &&
                 std::get<sash::SetupError>(missing.pipeline.stages[1]->outcome).code().value() ==
                     ENOENT,
-            "late capture setup failure must close pipes and retain started stages");
-        require(sash::outcome_status(missing.pipeline) == 2 &&
-                    sash::outcome_status(*missing.pipeline.stages[1]) == 2,
-                "setup status takes precedence over an earlier signaled producer");
+            "child capture setup failure must close pipes and retain every stage");
+        require(sash::outcome_status(missing.pipeline) == 128 + SIGPIPE &&
+                    sash::outcome_status(*missing.pipeline.stages[1]) == 127,
+                "an earlier signaled producer precedes a later child exec failure");
         int status;
         require(::waitpid(-1, &status, WNOHANG) < 0 && errno == ECHILD,
-                "partial capture setup must reap every started child");
+                "failed capture execution must reap every started child");
     });
     in_child([&] {
         require(std::signal(SIGCHLD, SIG_IGN) != SIG_ERR, "ignore captured child status");
@@ -2397,47 +2492,48 @@ void lifecycle_foreground_signals(const std::string &helper) {
                 closed_output.diagnostic ==
                     "command-helper: signal output closed before acknowledgement\n",
             "ready/read/close must detect pipe closure without acknowledgement or scheduling luck");
-    const auto before_consumer = run_child([&] {
-        default_signal(SIGPIPE);
+    const auto child_exec_failure = run_child([&] {
+        require(std::signal(SIGPIPE, SIG_IGN) != SIG_ERR,
+                "make an unacknowledged producer's failed write return exit 2");
         int ack[2];
         require(::pipe(ack) == 0 && ::fcntl(ack[1], F_SETFD, FD_CLOEXEC) == 0,
-                "prepare a partial-pipeline acknowledgement channel");
+                "prepare a failed-stage acknowledgement channel");
         bool called = false;
         int ends = 0;
         const int status = sash::run(
-            "before-consumer",
+            "child-exec-failure",
             [&] {
-                try {
-                    sash::read_pipeline(
-                        {{helper,
-                          {"signal-handshake", std::to_string(SIGUSR1), std::to_string(ack[0])}},
-                         {helper + ".missing", {}}},
-                        [&](sash::LineReader &) {
-                            HandshakeWriter writer{ack[1]};
-                            called = true;
-                        });
-                } catch (const sash::SetupError &error) {
-                    require(error.code().value() == ENOENT, "the second stage must fail exec");
-                    throw;
-                }
+                sash::read_pipeline(
+                    {{helper,
+                      {"signal-handshake", std::to_string(SIGUSR1), std::to_string(ack[0])}},
+                     {helper + ".missing", {}}},
+                    [&](sash::LineReader &) {
+                        HandshakeWriter writer{ack[1]};
+                        called = true;
+                    });
             },
             nullptr,
             [&](const sash::Shutdown &shutdown) {
                 ++ends;
-                require(!called && shutdown.reason == sash::ShutdownReason::Failure &&
-                            shutdown.status == 2,
-                        "partial setup must skip the consumer and enter ERR");
+                require(
+                    called && shutdown.reason == sash::ShutdownReason::Failure &&
+                        shutdown.status == 2,
+                    "child exec failure must allow the consumer and retain the earlier failure");
                 int child_status;
                 require(::waitpid(-1, &child_status, WNOHANG) < 0 && errno == ECHILD,
                         "closed output must release the unacknowledged producer");
             });
-        require(::close(ack[0]) == 0 && ::close(ack[1]) == 0 && ends == 1,
-                "close acknowledgement channel when no consumer adopted its writer");
+        require(::close(ack[0]) == 0 && ack[1] == -1 && ends == 1,
+                "the consumer must adopt its writer and ERR must run once after cleanup");
         return status;
     });
-    require(before_consumer.status == 2 &&
-                before_consumer.diagnostic.find("exec " + helper + ".missing") != std::string::npos,
-            "pre-consumer setup failure must complete without timeout or force-kill");
+    require(child_exec_failure.status == 2 &&
+                child_exec_failure.diagnostic.find("child-exec-failure: " + helper +
+                                                   ": command failed (exit 2)\n") !=
+                    std::string::npos,
+            ("child exec failure must complete without timeout or force-kill: status " +
+             std::to_string(child_exec_failure.status) + ", " + child_exec_failure.diagnostic)
+                .c_str());
 }
 
 void lifecycle_main_only() {

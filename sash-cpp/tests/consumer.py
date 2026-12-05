@@ -53,9 +53,9 @@ MUTATIONS = [
 ]
 
 UNSUPPORTED = {
-    "unused-stage-mark": "fn unused { - /bin/echo x | /bin/cat }\n"
-                         "if /bin/false { unused }\necho safe\n",
-    "handler-stage-mark": "EXIT { /bin/echo x | - /bin/cat }\necho safe\n",
+    "unused-stage-redirect": "fn unused { /bin/echo x >/dev/null | /bin/cat }\n"
+                             "if /bin/false { unused }\necho safe\n",
+    "handler-stage-redirect": "EXIT { /bin/echo x | /bin/cat >/dev/null }\necho safe\n",
     "stage-redirect": "/bin/echo x >/dev/null | /bin/cat\n",
     "parent-reader": "/bin/echo x | readline text\nattest text [[ -n $text ]]\necho \"$text\"\n",
     "pipeline-operand": "str text=\"prefix$(echo x | /bin/cat)\"\n"

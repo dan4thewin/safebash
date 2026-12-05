@@ -13,8 +13,8 @@ namespace sash {
 CommandError::CommandError(int status, std::string diagnostic)
     : std::runtime_error(std::move(diagnostic)), status_(status) {}
 
-SetupError::SetupError(std::error_code error, std::string_view operation)
-    : std::system_error(error, std::string(operation)) {}
+SetupError::SetupError(std::error_code error, std::string_view operation, int status)
+    : std::system_error(error, std::string(operation)), status_(status) {}
 
 Redirect Redirect::read(std::string_view path, int fd) {
     return {fd, RedirectOp::Read, std::string(path)};
@@ -70,52 +70,85 @@ void check(const ProcessResult &result) {
     }
 }
 
-bool PipelineResult::success() const noexcept {
-    return setup_errors.empty() && !stages.empty() &&
-           std::all_of(stages.begin(), stages.end(),
-                       [](const auto &stage) { return stage && stage->success(); });
-}
-
 namespace {
 
-using SelectedFailure = std::variant<std::monostate, const SetupError *, const ProcessResult *>;
+enum class InvalidPipeline { Empty, MissingOutcome, Marks };
 
-SelectedFailure select_failure(const PipelineResult &result) {
-    if (!result.setup_errors.empty()) {
-        return &result.setup_errors.front().error;
+struct StageFailure {
+    const ProcessResult *result;
+    bool negated;
+};
+
+using SelectedFailure =
+    std::variant<std::monostate, InvalidPipeline, const SetupError *, StageFailure>;
+
+SelectedFailure select_failure(const PipelineResult &result) noexcept {
+    for (const auto &error : result.setup_errors) {
+        if (error.origin == PipelineErrorOrigin::Parent) {
+            return &error.error;
+        }
     }
     if (result.stages.empty()) {
+        return InvalidPipeline::Empty;
+    }
+    if (!result.marks.empty() && result.marks.size() != result.stages.size()) {
+        return InvalidPipeline::Marks;
+    }
+    SelectedFailure failed;
+    for (std::size_t i = 0; i < result.stages.size(); ++i) {
+        const auto &stage = result.stages[i];
+        if (!stage) {
+            return InvalidPipeline::MissingOutcome;
+        }
+        const auto mark = result.marks.empty() ? StageMark::None : result.marks[i];
+        if (mark != StageMark::None && mark != StageMark::Discard && mark != StageMark::Negate) {
+            return InvalidPipeline::Marks;
+        }
+        const bool negated = mark == StageMark::Negate;
+        if (mark != StageMark::Discard && stage->success() == negated &&
+            std::holds_alternative<std::monostate>(failed)) {
+            failed = StageFailure{&*stage, negated};
+        }
+    }
+    return failed;
+}
+
+void check_shape(const SelectedFailure &selected) {
+    const auto *invalid = std::get_if<InvalidPipeline>(&selected);
+    if (invalid == nullptr) {
+        return;
+    }
+    switch (*invalid) {
+    case InvalidPipeline::Empty:
         throw SetupError(std::make_error_code(std::errc::invalid_argument),
                          "pipeline requires at least one stage");
+    case InvalidPipeline::MissingOutcome:
+        throw SetupError(std::make_error_code(std::errc::protocol_error),
+                         "unstarted pipeline stage without a parent setup failure");
+    case InvalidPipeline::Marks:
+        throw SetupError(std::make_error_code(std::errc::invalid_argument),
+                         "invalid pipeline stage marks");
     }
-    const ProcessResult *failed = nullptr;
-    for (const auto &stage : result.stages) {
-        if (!stage) {
-            throw SetupError(std::make_error_code(std::errc::protocol_error),
-                             "unstarted pipeline stage without a setup failure");
-        }
-        if (const auto *error = std::get_if<SetupError>(&stage->outcome)) {
-            return error;
-        }
-        if (failed == nullptr && !stage->success()) {
-            failed = &*stage;
-        }
-    }
-    if (failed != nullptr) {
-        return failed;
-    }
-    return std::monostate{};
 }
 
 } // namespace
 
+bool PipelineResult::success() const noexcept {
+    return std::holds_alternative<std::monostate>(select_failure(*this));
+}
+
 void check(const PipelineResult &result) {
     const auto selected = select_failure(result);
+    check_shape(selected);
     if (const auto *error = std::get_if<const SetupError *>(&selected)) {
         throw **error;
     }
-    if (const auto *failed = std::get_if<const ProcessResult *>(&selected)) {
-        check(**failed);
+    if (const auto *failed = std::get_if<StageFailure>(&selected)) {
+        if (failed->negated) {
+            check(ProcessResult{failed->result->executable, ProcessExit{1}});
+        } else {
+            check(*failed->result);
+        }
     }
 }
 
@@ -133,7 +166,12 @@ template <typename Outcome> int numeric_status(const Outcome &outcome, int error
 
 } // namespace
 
-int outcome_status(const ProcessResult &result) { return numeric_status(result.outcome, 2); }
+int outcome_status(const ProcessResult &result) {
+    if (const auto *error = std::get_if<SetupError>(&result.outcome)) {
+        return error->status();
+    }
+    return numeric_status(result.outcome, 2);
+}
 
 int outcome_status(const WaitResult &result) noexcept { return numeric_status(result.outcome, -1); }
 
@@ -143,11 +181,12 @@ WaitResult wait_child(std::optional<std::int64_t> selector) noexcept {
 
 int outcome_status(const PipelineResult &result) {
     const auto selected = select_failure(result);
-    if (std::holds_alternative<const SetupError *>(selected)) {
-        return 2;
+    check_shape(selected);
+    if (const auto *error = std::get_if<const SetupError *>(&selected)) {
+        return (*error)->status();
     }
-    if (const auto *failed = std::get_if<const ProcessResult *>(&selected)) {
-        return outcome_status(**failed);
+    if (const auto *failed = std::get_if<StageFailure>(&selected)) {
+        return failed->negated ? 1 : outcome_status(*failed->result);
     }
     return 0;
 }

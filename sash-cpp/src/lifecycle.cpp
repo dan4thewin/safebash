@@ -155,7 +155,7 @@ template <typename Body> Shutdown checked(std::string_view program, Body &&body)
     } catch (const platform::ForkError &error) {
         return failed(program, error.what(), 1);
     } catch (const SetupError &error) {
-        return failed(program, error.what());
+        return failed(program, error.what(), error.status());
     } catch (const std::regex_error &error) {
         return failed(program, error.what());
     } catch (const std::bad_alloc &) {

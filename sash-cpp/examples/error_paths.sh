@@ -302,9 +302,9 @@ for handling in caught discarded checked; do
         'exit7|exit7|7|caught exit: 7' \
         'exit127|exit127|127|caught exit: 127' \
         'signal|signal|143|caught signal: 15' \
-        'missing|missing|2|caught setup 2: .*' \
-        'permission|permission|2|caught setup 13: .*' \
-        'format|format|2|caught setup 8: .*' \
+        'missing|missing|127|caught setup 2: .*' \
+        'permission|permission|127|caught setup 13: .*' \
+        'format|format|127|caught setup 8: .*' \
         'nul-path|nul-path|2|caught setup 22: .*' \
         'nul-argument|nul-argument|2|caught setup 22: .*' \
         'bad-write|bad-write|2|caught command 2: write: .*' \
@@ -358,8 +358,8 @@ for handling in caught discarded checked; do
                 checked_status=143
                 caught=$'stage 0: exit 0\nstage 1: signal 15\nstage 2: exit 0' ;;
             pipeline-missing)
-                checked_status=2
-                caught=$'pipeline setup at stage 1: 2: .*\nstage 0: signal 13\nstage 1: setup 2: .*\nstage 2: not started' ;;
+                checked_status=141
+                caught=$'pipeline setup at stage 1: 2: .*\nstage 0: signal 13\nstage 1: setup 2: .*\nstage 2: exit 0' ;;
             pipeline-nul)
                 checked_status=2
                 caught=$'pipeline setup at stage 1: 22: .*\nstage 0: not started\nstage 1: not started\nstage 2: not started' ;;
@@ -383,8 +383,8 @@ for handling in caught discarded checked; do
                 checked_status=7
                 caught=$'stage 0: exit 7\nstage 1: exit 0\nstage 2: exit 0\ncaptured bytes: 23' ;;
             pipeline-capture-missing)
-                checked_status=2
-                caught=$'pipeline setup at stage 1: 2: .*\nstage 0: signal 13\nstage 1: setup 2: .*\nstage 2: not started\ncaptured bytes: 0' ;;
+                checked_status=141
+                caught=$'pipeline setup at stage 1: 2: .*\nstage 0: signal 13\nstage 1: setup 2: .*\nstage 2: exit 0\ncaptured bytes: 0' ;;
             pipeline-capture-checked)
                 checked_status=7
                 caught='caught command 7: .*' ;;
@@ -458,8 +458,8 @@ fault capture-pipeline-read-first pipeline-capture-read read capture-data 1 erro
 fault capture-pipeline-read-second pipeline-capture-read read capture-data 2 error=EIO '^error_paths: read command output: '
 child_fault pipeline-child-output-reader pipeline close '^error_paths: close child output reader: ' 2
 child_fault pipeline-child-output-writer pipeline close '^error_paths: close child output writer: ' 3
-child_fault pipeline-child-input-install pipeline dup2 '^error_paths: connect child stdin: ' 2
-child_fault pipeline-child-input-close pipeline close '^error_paths: close child input reader: ' 4
+child_fault pipeline-child-input-install pipeline-empty-output dup2 '^error_paths: connect child stdin: ' 2
+child_fault pipeline-child-input-close pipeline-empty-output close '^error_paths: close child input reader: ' 4
 fault cleanup-restore capture-command dup2 '^dup2[(]' 2 error=EIO '^sash-cpp: cleanup failed: restore stdout '
 fault cleanup-restore-flags capture-command fcntl '^fcntl[(]1, F_SETFD' 1 error=EIO '^sash-cpp: cleanup failed: restore stdout '
 fault cleanup-restore-closed capture-command-closed close '^close[(]1[)]' 2 error=EIO '^sash-cpp: cleanup failed: restore stdout ' stdout-closed

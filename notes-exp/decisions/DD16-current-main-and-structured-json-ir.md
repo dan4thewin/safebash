@@ -33,9 +33,12 @@ of consumer support beyond the delivered capability manifest.
    either handler terminates directly. Ordinary fillers accumulate complete
    batches; scratch is freshly constructed and immutable. The older runtime
    contracts require migration, not merely new names in JSON. Pipeline
-   aggregation selects the first failing stage in source order; DG's
-   2026-12-04 alignment revises DD#3's former rightmost choice, not the
-   retained stage outcomes or setup-error precedence.
+   aggregation selects the first effective failing stage in source order,
+   after per-stage discard/negation, while retaining every raw outcome.
+   DG's 2026-12-04 rulings revise DD#3's former rightmost choice and allow
+   marks to handle recoverable child setup/exec failures. Parent
+   setup/cleanup errors keep precedence and remain outside stage marks;
+   argument/body checks and fatal-fork propagation are unchanged.
 6. Replace Janet output with one versioned, deterministic, pretty JSON
    representation. It remains inert data. The same prepared text is emitted
    by `--emit-ir` and embedded in native artifacts; extraction stays verbatim.

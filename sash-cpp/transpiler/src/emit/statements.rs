@@ -516,11 +516,13 @@ impl Emitter<'_> {
         ensure(commands.len() >= 2, "unsupported: degenerate pipeline")?;
         let stages = self.temp("std::vector<sash::Stage>{}");
         for command in commands {
+            let (command, mark) = match &command.kind {
+                StmtKind::Suppressed { statement } => (statement.as_ref(), "Discard"),
+                StmtKind::Negated { statement } => (statement.as_ref(), "Negate"),
+                _ => (command, "None"),
+            };
             let StmtKind::Command { args, .. } = &command.kind else {
-                return self.unsupported(
-                    command,
-                    "marked, redirected, or parent-reader pipeline stage",
-                );
+                return self.unsupported(command, "redirected or parent-reader pipeline stage");
             };
             let operation = self.checked.operation(id(command)?)?;
             self.line(&format!(
@@ -532,7 +534,7 @@ impl Emitter<'_> {
             self.pipeline_stage(command, args)
                 .map_err(|error| self.locate(command, error))?;
             self.indent -= 1;
-            self.line("}});");
+            self.line(&format!("}}, sash::StageMark::{mark}}});"));
         }
         Ok(stages)
     }

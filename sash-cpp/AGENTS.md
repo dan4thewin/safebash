@@ -25,7 +25,7 @@ JSON and emitting C++17 without importing compiler internals. The integration
 producer implements JSON version 7, documented in `../docs/IR.md`.
 `transpiler/README.md` is the exact delivered capability manifest, not a
 whole-language claim. Bounded runtime alignment, the first generated slice,
-regex and unmarked generated pipelines are delivered; remaining process/
+regex and marked generated pipelines are delivered; remaining process/
 reader forms, selectors, signals and ERR attempts retain their owners.
 Do not treat the old native tree or hand-written
 pairs as current-main/generated-code evidence.
@@ -138,9 +138,14 @@ and reap started children before ERR, and use status 1. Main/EXIT enter
 ERR once; a fork fault in ERR reports and terminates directly.
 
 Returned external pipeline results retain every stage outcome. Checking uses
-the first failed stage in source order, matching native, not the largest numeric
-status; setup/cleanup errors are recorded separately and the first takes
-precedence (experiment DD#3).
+the first effective failed stage in source order, matching native, not the
+largest numeric status. Stage discard/negation affects selection, never the
+raw outcome or evaluation. Recoverable child setup/exec errors participate
+in that selection; parent setup/cleanup errors are recorded separately and
+the first takes precedence outside marks (experiment DD#3).
+Record error origin at its producer. Preserve typed errno evidence and exec's
+status-127 projection/diagnostic; do not make all setup errors ordinary exits.
+Marks do not reach into argument or function-body checks.
 Unstarted stages have no invented exit status. Close every remaining parent
 endpoint before waiting for any child, including partial construction and
 consumer unwinding.

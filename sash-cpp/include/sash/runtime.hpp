@@ -41,7 +41,11 @@ class CommandError final : public std::runtime_error {
 
 class SetupError final : public std::system_error {
   public:
-    SetupError(std::error_code error, std::string_view operation);
+    SetupError(std::error_code error, std::string_view operation, int status = 2);
+    [[nodiscard]] int status() const noexcept { return status_; }
+
+  private:
+    int status_;
 };
 
 enum class ArithmeticFault { Overflow, DivisionByZero, NegativeShiftCount };
@@ -101,9 +105,12 @@ class StageContext {
     detail::StageState &state_;
 };
 
+enum class StageMark { None, Discard, Negate };
+
 struct Stage {
     std::string name;
     std::function<std::int64_t(const StageContext &)> body;
+    StageMark mark = StageMark::None;
 };
 
 enum class RedirectOp { Read, Write, Append, ReadWrite, Duplicate };
@@ -121,15 +128,20 @@ struct Redirect {
     [[nodiscard]] static Redirect duplicate(int destination, int source);
 };
 
+enum class PipelineErrorOrigin { Parent, Child };
+
 struct PipelineSetupError {
     std::size_t stage;
     SetupError error;
+    PipelineErrorOrigin origin = PipelineErrorOrigin::Parent;
 };
 
 struct PipelineResult {
     // Empty slots are unstarted stages, not successful exits.
     std::vector<std::optional<ProcessResult>> stages;
     std::vector<PipelineSetupError> setup_errors;
+    // An empty mark vector denotes an unmarked pipeline.
+    std::vector<StageMark> marks{};
 
     [[nodiscard]] bool success() const noexcept;
 };

@@ -369,9 +369,11 @@ sash::echo({"checked"});                // Uncaught failure aborts through run()
 `ProcessExit`, `ProcessSignal`, and `SetupError` alternatives. Only a
 normal exit zero succeeds. `execute` and `check` raise the corresponding
 exception; checking a signal result encodes it as `128 + signal`, while
-the raw outcome retains the actual signal. Failed exec is not exit 127.
-Caught setup failures do not print runtime diagnostics, and a child's own
-stderr is still inherited.
+the raw outcome retains the actual signal. Failed exec retains a typed
+`SetupError` with its errno, projecting to 127 rather than becoming an
+ordinary exit. Other setup errors retain status 2.
+Caught prepared-launch setup failures do not print runtime diagnostics, and
+a child's own stderr is still inherited.
 Fork failure is fatal, not one of those returned setup outcomes: inspectable
 calls cannot resume it. It unwinds to the lifecycle boundary, which reports
 the errno/context diagnostic and enters ERR with status 1. A fork fault
@@ -389,13 +391,14 @@ Discard a function's returned int/status at the call site; do not catch its
 body failures merely because its answer is ignored. Function bodies and
 argument evaluation keep their own checks, including under conditions
 (DG's 2026-10-29/30 native DD#55 ruling). No inherited unchecked mode is
-needed for this. Per-stage result suppression, background launch, and
-replacing `exec` are not implemented yet.
+needed for this. Per-stage discard/negation is implemented below;
+background launch and replacing `exec` remain separate work.
 
 ### Generated stages
 
-`Stage` holds a diagnostic name and a callback returning a full integer
-status. `try_run_stages` launches the callbacks concurrently; `try_read_stages`
+`Stage` holds a diagnostic name, a callback returning a full integer
+status, and a `StageMark` (`None`, `Discard`, or `Negate`).
+`try_run_stages` launches the callbacks concurrently; `try_read_stages`
 gives the parent an explicit `LineReader &`; `try_capture_stages` drains
 counted output and returns it separately from pipeline outcomes.
 
@@ -411,15 +414,27 @@ owners before callback entry; the saved invoker diagnostic channel survives.
 Readers reject use from another process. Return, exit, fail and exceptions
 terminate at the child-only lifecycle boundary, never inherited EXIT/ERR or
 parent-frame unwinding. Parent cleanup closes pipes before waiting and retains
-typed setup errors, every stage outcome and first-in-source-order failure.
+typed setup errors and every stage outcome.
 No child killing or runtime timeout is added.
 
-The consumer currently emits unmarked external, echo/write/no-op and
+Marks affect only a stage's contribution: discard excludes it, while
+negation turns raw success into status 1 and raw failure into success.
+Checking and numeric projection select the first effective failure in source
+order. Raw exits, signals and typed errors remain unchanged. Child setup/exec
+errors participate in that selection; parent setup/cleanup errors take
+precedence outside marks. A missing stage outcome is never invented success.
+Discarded stages still execute, and argument/body failures still abort that
+child before its outcome is handled. Generated exec errors retain their errno
+diagnostic even under discard/negation.
+
+The consumer currently emits marked external, echo/write/no-op and
 void/status function stages, plus their kernel-backed captures at direct
-scalar binding sites. Stage marks, stage redirects, parent-reader emission,
+scalar binding sites. Stage redirects, parent-reader emission,
 jobs/latches and general/buffer-backed captures remain explicit capability
 refusals. [Journal 060](../notes-exp/journal/060-concurrent-generated-stages.md)
-records this bounded delivery; library APIs do not imply source support.
+records concurrent stages;
+[journal 061](../notes-exp/journal/061-generated-stage-marks.md) records marks
+and typed-error handling. Library APIs do not imply broader source support.
 
 ### Temporary redirections and invoker channels
 
@@ -1078,9 +1093,10 @@ sash::read_pipeline(
 `try_read_pipeline` instead returns a `PipelineResult`. Its `stages` vector
 has one optional `ProcessResult` per command; empty slots mean unstarted
 stages, never invented exit zero. Observed pre-exec failures stay setup
-outcomes rather than ordinary exit 127. `setup_errors` separately records
-setup/cleanup errors with zero-based stage indices, in encounter order,
-without overwriting known child exits or signals.
+outcomes rather than ordinary exits, with failed exec projecting to 127.
+`setup_errors` separately records errors with zero-based stage indices,
+explicit `Parent`/`Child` origin and encounter order, without overwriting
+known child exits or signals.
 
 An empty command list is an invalid API request and raises `SetupError`,
 including in the inspectable form. Allocation failures and consumer
@@ -1088,25 +1104,28 @@ exceptions may also escape rather than becoming stage outcomes. Fatal
 fork failure closes remaining endpoints and reaps started children before
 ERR; it returns no partial pipeline result and never calls the consumer.
 
-Success requires every stage to succeed and no setup error. Checking first
-raises the earliest setup error, otherwise the first failed stage's
-exit/signal in source order, matching native. `outcome_status` uses the
-same selection; exit numbers are not a severity ranking. All started children
-are accounted for before ordinary
-verdicts are checked; consumed parent state is not rolled back.
+This command-vector API is unmarked: success requires every stage to
+succeed and no parent error. Checking first raises the earliest parent
+setup/cleanup error, otherwise the first failed stage's exit/signal/typed
+child error in source order. `outcome_status` and marked generated stages
+use the same selection; exit numbers are not a severity ranking.
+All started children are accounted for before ordinary verdicts are checked;
+consumed parent state is not rolled back.
 [DD#3](../notes-exp/decisions/DD03-external-pipeline-outcomes.md) records
 DG's choice.
 
 Command strings are checked before any fork. All data pipes are allocated
 before launch, and each later child's stdin comes from the preceding pipe.
-Parent stdin is never rebound. Setup failure skips the consumer, closes all
-remaining parent endpoints before waiting, and leaves unstarted stages
-explicit. Each endpoint is attempted even if another close fails.
+Parent stdin is never rebound. A detected parent setup failure skips
+still-pending work, closes remaining parent endpoints before waiting, and
+leaves unstarted stages explicit. A child setup/exec failure does not prevent
+later launches or consumption. Each endpoint is attempted even if another close fails.
 Consumer exceptions propagate unchanged after successful cleanup.
 
-This slice is external stages plus a terminal parent reader, with public
-waits sharing their retained outcomes. Forked C++ stages, generated jobs,
-stage suppression, negation, and persistent redirects remain separate work.
+This library API supports external stages plus a terminal parent reader,
+with public waits sharing retained outcomes. Generated marked C++ stages
+are described above. Source reader emission, jobs and persistent redirects
+remain separate work.
 
 ### Raw external-pipeline capture
 
@@ -1130,7 +1149,7 @@ and completion with the line-reader pipeline. The terminal command observes
 a FIFO on stdout. Raw capture can run inside an in-process capture body or a parent-reader
 loop without adopting their channels.
 
-Command validation and recoverable setup failure before consumption leave
+Command validation and parent setup failure before consumption leave
 output empty and retain unstarted stages. Fatal fork failure unwinds without
 returning a `PipelineCapture`. An empty command list throws `SetupError`.
 Consumer read errors, allocation failures, and string-capacity errors also
