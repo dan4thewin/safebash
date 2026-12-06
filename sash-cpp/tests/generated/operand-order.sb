@@ -1,0 +1,39 @@
+str word=old
+int count=0
+int number_calls=0
+fn text {
+    (( count += 1 ))
+    word=new
+    echo "T$count"
+}
+fn show {
+    echo "$1/$2/$3"
+}
+fn number -> int {
+    echo integer
+    (( number_calls += 1 ))
+    return $number_calls
+}
+echo "$word" "$(text)" "$word"
+word=old
+echo "$word:$(text):$word"
+word=old
+show "$word" "$(text)" "$word"
+word=old
+/usr/bin/printf '%s/%s/%s\n' "$word" "$(text)" "$word"
+word=old
+_="$word:$(text):$word"
+echo "discard:$count:$word"
+write "$(echo left):$(echo right)"
+echo :
+echo "$number_calls:$(number):$number_calls"
+word=old
+array items=("$word" "$(text)" "$word")
+echo "${items[0]}/${items[1]}/${items[2]}"
+map cells=([fixed]=old)
+fn key {
+    word=changed
+    echo fixed
+}
+cells[$(key)]="$(echo kept)"
+echo "cell:${cells[$(echo fixed)]}:$word"

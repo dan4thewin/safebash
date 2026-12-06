@@ -152,8 +152,14 @@ compiler-managed buffer transport selected from retained acquisitions, with
 mixed nested captures, child detachment and parent-reader ownership. Its
 native single-echo repair restores ordinary trailing-LF completion rather
 than copying that defect into C++.
+[Journal 070](../journal/070-ordered-operand-captures.md) removes the capture
+binding-RHS restriction. Existing owned temporaries, lazy evaluation and
+capture/publication paths now serve otherwise-admitted operand positions;
+outer handling does not reach into those operands. Native's word-order
+discrepancy remains an explicit independent expectation and backlog owner.
 Process/reader generation remains active in dependency order: unsupported
-operand/general-condition captures and result subforms remain explicit limits.
+general capture conditions, anonymous results and file slurps remain explicit
+limits.
 `glob`/`rglob` stay with the remaining runtime's common-selector work;
 signals, ERR attempts and remaining emitter families are still open.
 This coordinator is not complete; adoption onto main remains separate.

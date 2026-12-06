@@ -47,6 +47,14 @@ EXPECTED = {
     "buffer-readers": b"returned:prefix:row\nanswer:23\n"
     b"outer-one:stdin-one\nouter-two:stdin-two\n",
     "buffer-publication": b"",
+    "operand-order": b"old T1 new\nold:T2:new\nold/T3/new\nold/T4/new\n"
+    b"discard:5:new\nleft:right:\ninteger\n0:1:1\nold/T6/new\ncell:kept:changed\n",
+    "operand-lazy": b"or:0\nand:1\nsecond:2\nhits:2\n",
+    "operand-kernel": b"pipeline:[prefixA\0Bsuffix]\ngeneral:[prefixinside\noutsidesuffix]\n"
+    b"nested:[prefixnumber:v7suffix]\nignored:[prefixignoredsuffix]\n",
+    "operand-contexts": b"scope:word:word:slot:word\nfresh:[set]\nfresh:[]\nchild\n"
+    b"after-stage:parent\nchild\nafter-job:parent\nrow:stdin\n",
+    "operand-publication": b"ERR:2:9:old:old:old\n",
     "publication": b"",
     "terminal": b"",
     "absent-handlers": b"",
@@ -140,6 +148,7 @@ EXPECTED = {
 INPUTS = {
     "capture-readers": b"stdin-one\nstdin-two\n",
     "buffer-readers": b"row\nstdin-one\nstdin-two\n",
+    "operand-contexts": b"stdin\n",
     "readers": b"helper-one\nhelper-two\none\0",
     "reader-stdin": b"first\n\nnul\0inside\r\nlast",
     "reader-forward": b"inverted\none\n",
@@ -208,6 +217,8 @@ NATIVE_FILES = {
 }
 NATIVE_EXPECTED = {
     "exec-setup": b"handled:1\nnegated:0\nERR:1\n",
+    "operand-order": b"new T1 new\nold:T2:new\nnew/T3/new\nnew/T4/new\n"
+    b"discard:5:new\nleft:right:\ninteger\n0:1:1\nnew/T6/new\ncell:kept:changed\n",
 }
 PID_FILES = {
     "job-pids": [
@@ -232,6 +243,7 @@ CASES = [
                  "capture-bodies", "capture-scopes", "capture-readers",
                  "capture-jobs", "capture-descriptors",
                  "buffer-bodies", "buffer-nesting", "buffer-scopes", "buffer-readers",
+                 "operand-order", "operand-lazy", "operand-kernel", "operand-contexts",
                  "regex", "regex-templates", "regex-target", "pipelines", "pipeline-captures",
                  "pipeline-marks", "pipeline-mark-captures", "pipeline-redirects",
                  "pipeline-redirect-parent-targets", "pipeline-redirect-capture",
@@ -314,6 +326,14 @@ CASES = [
     ("buffer-publication", ["exit"], 7, None),
     ("buffer-publication", ["fail"], 31, None),
     ("buffer-publication", ["complete"], 0, None),
+] + [
+    ("operand-publication", [route], 31, b"division by zero")
+    for route in ("scalar", "cell", "array")
+] + [
+    ("operand-publication", [route], 31, b"/usr/bin/false: command failed (exit 1)")
+    for route in ("condition", "discard", "logical")
+] + [
+    ("operand-publication", ["kernel"], 31, b"/bin/sh: command failed (exit 7)"),
 ]
 
 
@@ -371,6 +391,11 @@ def check_result(name, args, expected_status, diagnostic, result, *, native=Fals
             "complete": b"published:unpublished\nEXIT:0:9:unpublished\n",
             "redirect": b"ERR:1:9:old\n",
         }[args[0]]
+    if name == "operand-publication":
+        if args[0] == "kernel":
+            expected_output = b"ERR:7:0:old:old:old\n"
+        elif args[0] in ("condition", "discard", "logical"):
+            expected_output = b"ERR:1:9:old:old:old\n"
     require(output == expected_output,
             f"{label}: wrong stdout: {result.stdout!r}")
     if native and name == "reader-read-error":

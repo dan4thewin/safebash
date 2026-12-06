@@ -1,0 +1,20 @@
+int hits=0
+str selection=no
+fn hit {
+    (( hits += 1 ))
+    echo yes
+}
+if [[ $selection == yes && $(hit) == yes ]] {
+    echo unreachable-and
+}
+selection=yes
+if [[ $selection == yes || $(hit) == yes ]] {
+    echo "or:$hits"
+}
+if [[ $(hit) == yes && "$(echo yes)" == yes ]] {
+    echo "and:$hits"
+}
+if [[ $(echo no) == yes || $(hit) == yes ]] {
+    echo "second:$hits"
+}
+echo "hits:$hits"

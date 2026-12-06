@@ -465,15 +465,16 @@ public status. Target/argument evaluation and body checks stay outside that
 setup catch; failed exec still has its separate status-127 diagnostic.
 
 The consumer currently emits marked external, echo/write/no-op and
-void/status function stages, plus their kernel-backed captures at direct
-scalar binding sites. DG's arguments-first rule applies consistently:
+void/status function stages, plus their kernel-backed captures in admitted
+word positions. DG's arguments-first rule applies consistently:
 retain child arguments after plumbing, then evaluate/apply each attached
 target in order and stop at the first failure. Native timing and snapshot
 rows remain observations, not C++ placement instructions. The native
 ordering repair remains pending.
 
-Parent readers and jobs/latches are also emitted. General/buffer-backed
-captures remain explicit capability refusals.
+Parent readers and jobs/latches are also emitted. Structured kernel/buffer
+captures and their operand forms are delivered; general capture conditions
+and anonymous status results remain explicit capability refusals.
 [Journal 060](../notes-exp/journal/060-concurrent-generated-stages.md)
 records concurrent stages;
 [journal 061](../notes-exp/journal/061-generated-stage-marks.md) records marks
@@ -581,7 +582,8 @@ rebind saved invoker channels.
 The source consumer emits `close` and fd-only `exec`, including inside
 functions and handlers. Admitted target expressions, including arithmetic
 inside indexes, use the lazy overload. The consumer's other expression
-limits still apply; operand captures and slurps remain unsupported.
+limits still apply; admitting capture operands does not relax frontend
+redirect-target restrictions, and slurps remain unsupported.
 DG's arguments-first rule applies consistently to ordinary commands, stages,
 function calls and readers, before sequential target evaluation/application.
 Generated setup failures project to native status 1 rather than generic
@@ -1335,6 +1337,12 @@ ordinary locals, arguments and collection slots remain accessible. Completed
 global mutations survive a later failure or exit, but an interrupted RHS
 does not replace its receiving scalar.
 
+The same paths serve admitted word/argument/interpolation/test operands,
+including typed collection keys/indexes. Owning temporaries retain earlier
+values across later effects, lazy alternatives execute only when reached,
+and outer result handling does not suppress an operand failure. Complete
+RHS publication also applies to cell and collection replacement.
+
 Producer-classified buffer bodies instead use `capture_buffer`, which diverts
 runtime fd-1 output into an owned counted string. It neither rebinds stdout nor
 allocates capture descriptors, and works with stdout closed or descriptors
@@ -1360,8 +1368,8 @@ writes unless a memory destination is active. Captured code must not mix in
 buffered stdio/iostream output. Capture completion does not wait for background writers: source must
 wait explicitly before leaving the body when their later bytes are required.
 Temporary redirections, source-fd reservation and bounded persistent redirects
-are implemented above. Operand/general-condition captures and remaining
-process subforms stay with the process owner.
+are implemented above. General capture conditions, anonymous status results
+and remaining process subforms stay with the process owner.
 Failure to restore descriptor state during unwinding is diagnosed
 and terminates rather than continuing on the wrong stdout.
 

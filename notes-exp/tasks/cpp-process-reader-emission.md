@@ -351,8 +351,9 @@ negative controls discriminate the relevant failures.
 The capture-local `$!` false refusal remains with the native
 [nested-body latch owner](../../notes/tasks/bug-sb5012-sb5094-nested-body-flow.md);
 the job fixture uses explicit wait-any, not a claim that the producer is fixed.
-Result-bearing anonymous returns/forwarding and operand/general-condition
-captures remain unsupported. Structural map-key iteration is not a scalar
+Result-bearing anonymous returns/forwarding and general capture conditions
+remain unsupported; operand support is delivered below.
+Structural map-key iteration is not a scalar
 capture and correctly needs no selected scalar-result fact.
 
 The [buffer increment](../journal/069-compiler-managed-buffer-captures.md)
@@ -364,7 +365,7 @@ state, while parent-reader callbacks retain their parent's destination.
 Existing private-entry, lexical isolation and complete-publication rules apply
 unchanged. Buffer eligibility is still frontend-owned, not a new consumer walk.
 
-Five fixtures add eight executions: the complete corpus is now
+Five fixtures added eight executions: that increment's complete corpus was
 97 sources/119 C++ executions/118 native comparisons, 193 boundary groups
 and 98 runtime groups. Linux GCC/Clang, supported GNU ASan and actual
 Apple target-engine admission/execution pass. Five compiled runtime mutations
@@ -373,6 +374,26 @@ assertions. The Linux fault target proves the actual generated and native
 buffer programs make no memfd calls under armed capture-storage failure.
 The coupled native/C single-echo fix uses ordinary anonymous-body completion;
 four new dual-mode specs fail before and under its compiled reversion.
+
+The [operand increment](../journal/070-ordered-operand-captures.md) removes
+the binding-RHS-only admission guard without changing runtime transport,
+checked facts or the JSON schema. Existing owning temporaries retain earlier
+word values across later capture effects, and test/dispatch alternatives
+remain lazy. Admitted function/intrinsic values keep their selected result
+kind; stdout bodies keep their retained buffer/kernel route and lexical
+isolation. An outer condition/discard does not catch operand/body failures.
+Only complete scalar/cell/collection RHSs publish; completed global effects
+are not rolled back.
+
+Five fixtures add eleven execution routes: the current corpus has
+102 sources/130 C++ executions/129 native comparisons, 194 boundary groups
+and the unchanged 98 runtime groups. Final portable sources pass GCC, Clang,
+supported GNU ASan and actual Apple target-engine admission/execution.
+Four independently compiled controls fail permanent assertions for reversed
+arguments, eager test junctions, unchecked kernel outcomes and early scalar
+publication. Native's different word-order output is asserted separately,
+not normalized or copied; its repair remains backlogged. The ordinary
+13,782-check gate preserves every preceding identity/status with no additions.
 
 - [x] Emit ordinary external and eligible builtin/function stages with the
   source stage's process boundary. Keep argument/setup/body/result handling
@@ -416,7 +437,10 @@ four new dual-mode specs fail before and under its compiled reversion.
 - [x] Keep admitted source functions/control flow visible, with narrow ownership
   scopes and explicit transfer results where needed. No hidden interpreter
   or eager spool substituted for a streaming reader.
-- [ ] Complete otherwise-legal operand and general-condition capture subforms,
+- [x] Complete otherwise-legal capture operands in supported word positions,
+  retaining source-order owned values, lazy reachability, selected result kinds,
+  body checks, lexical ownership and complete publication.
+- [ ] Complete general-condition capture subforms and file slurps,
   preserving selected result kinds, body checks, lexical ownership and
   publication. Keep native language-policy gaps distinct from consumer limits;
   the delivered transport alone does not close this owner.

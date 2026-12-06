@@ -62,7 +62,11 @@ errors to status 1.
 now use genuine memory transport without rebinding stdout or allocating
 capture descriptors. Scoped routing, mixed kernel nesting, generated-child
 detachment and parent-reader ownership preserve the same body/publication
-contract. Operand/general-condition captures remain with the process owner.
+contract. [Operand captures](../journal/070-ordered-operand-captures.md) now
+reuse those paths in otherwise-supported word positions, preserving ordered
+values, lazy reachability and complete publication without a runtime change.
+General capture conditions, anonymous status results and file slurps remain
+with the process owner.
 
 Implementation lives under `sash-cpp/`, not inside `sash-rt` or the existing
 SSA-based C backend. Its journal, tasks, decisions, and status live under

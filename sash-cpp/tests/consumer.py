@@ -68,13 +68,9 @@ MUTATIONS = [
 ]
 
 UNSUPPORTED = {
-    "pipeline-operand": "str text=\"prefix$(echo x | /bin/cat)\"\n"
-                        "attest text [[ -n $text ]]\necho \"$text\"\n",
-    "general-capture-operand": "str text=\"prefix$(echo inside; /bin/echo outside)\"\n"
-                               "attest text [[ -n $text ]]\necho \"$text\"\n",
-    "builtin-capture-operand": "fn number -> int { /bin/echo inside; return 7 }\n"
-                               "str text=\"prefix$(echo $(( (number) )))\"\n"
-                               "attest text [[ -n $text ]]\necho \"$text\"\n",
+    "arithmetic-call-in-capture": "fn number -> int { /bin/echo inside; return 7 }\n"
+                                  "str text=\"prefix$(echo $(( (number) )))\"\n"
+                                  "attest text [[ -n $text ]]\necho \"$text\"\n",
     "anonymous-status-return": "str text=$(/bin/echo inside; return 7)\n"
                                "attest text [[ -n $text ]]\necho \"$text\"\n",
     "anonymous-status-forward": "fn answer { return 7 }\n"
@@ -83,9 +79,6 @@ UNSUPPORTED = {
     "unused-require": "fn unused { str text=x; echo \"${text:?required}\" }\n"
                       "if /bin/false { unused }\necho safe\n",
     "redirect-require": "str path=output\necho safe >\"${path:?required}\"\n",
-    "function-operand": "fn number -> int { return 9 }\necho \"$(number)\"\n",
-    "buffer-capture-operand": "fn text { echo x }\n"
-                              "str value=\"prefix$(text)\"\necho \"$value\"\n",
     "buffer-status-return": "str text=$(echo inside; return 7)\necho \"$text\"\n",
     "directory-regex": "rglob _paths . x\necho \"$(len _paths)\"\n",
     "arithmetic-call": "echo \"$(( (strlen x) ))\"\n",
@@ -567,8 +560,8 @@ def main():
         require(bad != data, name + ": mutation did not apply")
         suite.case(name, lambda: suite.refuse(name, bad, "invalid IR:"))
     for name, source in UNSUPPORTED.items():
-        message = ("unsupported: general operand capture"
-                   if name in ("general-capture-operand", "builtin-capture-operand")
+        message = ("unsupported: arithmetic function/intrinsic call"
+                   if name == "arithmetic-call-in-capture"
                    else "unsupported:")
         suite.case(name, lambda: suite.source_refusal(name, source, message))
     suite.case("related-facts", lambda: related_controls(suite, documents))

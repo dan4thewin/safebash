@@ -193,7 +193,6 @@ impl<'a> Emitter<'a> {
                     .admit_statement(stmt)
                     .map_err(|error| self.locate(stmt, error))?,
                 AnyNode::Expr(expr) => match &expr.kind {
-                    ExprKind::CommandSubstitution { body } => self.admit_capture(expr, body)?,
                     ExprKind::SlurpFile { .. } => {
                         return self.unsupported(expr, "file-read capture")
                     }
@@ -465,66 +464,6 @@ impl<'a> Emitter<'a> {
             Origin::Generated {} => "generated".to_owned(),
         };
         format!("{error} at {location}, node {:?}", node.id)
-    }
-
-    fn admit_capture(&self, expr: &Expr, body: &Body) -> Result<(), String> {
-        let producer = match body.statements() {
-            [stmt] => {
-                let stmt = match &stmt.kind {
-                    StmtKind::Suppressed { statement } => statement,
-                    _ => stmt,
-                };
-                match &stmt.kind {
-                    StmtKind::Pipeline { .. } => "pipeline",
-                    StmtKind::Command { .. } => {
-                        let operation = self.checked.operation(id(stmt)?)?;
-                        if !matches!(
-                            operation.target,
-                            CommandTarget::Function {} | CommandTarget::External {}
-                        ) {
-                            // Structural keys iteration has no scalar capture selection.
-                            // Actual scalar emission requires one in capture().
-                            let stdout =
-                                self.checked.captures.get(&id(body)?).is_some_and(|fact| {
-                                    matches!(fact.result, CaptureKind::Stdout {})
-                                });
-                            if !stdout {
-                                return Ok(());
-                            }
-                            "general"
-                        } else {
-                            "function/external"
-                        }
-                    }
-                    _ => "general",
-                }
-            }
-            _ => "general",
-        };
-        let parent = self.checked.tree.parents[&id(expr)?]
-            .map(|parent| self.checked.tree.get(parent))
-            .transpose()?;
-        let direct_binding = match parent {
-            Some(AnyNode::Target(target)) => {
-                let DeclTargetKind::DeclarationTarget { value, .. } = &target.kind;
-                value.as_ref().and_then(|value| value.id) == expr.id
-            }
-            Some(AnyNode::Stmt(Stmt {
-                kind:
-                    StmtKind::Assignment {
-                        index: None, value, ..
-                    },
-                ..
-            })) => value.id == expr.id,
-            _ => false,
-        };
-        if !direct_binding {
-            return self.unsupported(
-                expr,
-                &format!("{producer} operand capture; native evaluation-order work is pending"),
-            );
-        }
-        Ok(())
     }
 
     fn admit_write(&self, arith: &Arith) -> Result<(), String> {
