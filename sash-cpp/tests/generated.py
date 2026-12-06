@@ -106,6 +106,16 @@ EXPECTED = {
     "persistent-targets": b"outside\n",
     "persistent-target-failure": b"failed:1\ndone\n",
     "persistent-target-operand": b"ERR:2\n",
+    "exec-contexts": b"before\nreplaced\n",
+    "exec-failure": b"ERR:127\n",
+    "exec-redirect": b"",
+    "exec-setup": b"handled:1\nnegated:0\nforwarded:1\nlogical:1\nERR:1\n",
+    "exec-redirect-failure": b"ERR:127\n",
+    "exec-nul": b"ERR:1\n",
+    "exec-children": b"job:1:7\nstage:7\nEXIT\n",
+    "exec-argument-order": b"ERR:2\n",
+    "err-operation": b"ERR:5\n",
+    "err-exec-setup": b"ERR:5\n",
 }
 INPUTS = {
     "readers": b"helper-one\nhelper-two\none\0",
@@ -162,12 +172,20 @@ FILES = {
     "persistent-targets": {"permanent.out": b"inside\n", "unused": None},
     "persistent-target-failure": {"prefix.out": b"", "later.out": None, "unused": None},
     "persistent-target-operand": {"prefix.out": b"", "later.out": None, "unused": None},
+    "exec-redirect": {"command.out": b"out\nerror\n"},
+    "exec-setup": {"first.out": b"", "later.out": None, "unused": None},
+    "exec-redirect-failure": {"replacement.err": b""},
+    "exec-argument-order": {"argument.out": b"keep\n"},
 }
 NATIVE_FILES = {
     "redirect-argument-order": {"argument.out": b""},
     "redirect-partial-order": {"argument.out": b""},
     "pipeline-redirect-before-arguments": {"early.err": b"", "early.out": b""},
     "pipeline-redirect-builtin-arguments": {"early.err": b"", "early.out": b""},
+    "exec-argument-order": {"argument.out": b""},
+}
+NATIVE_EXPECTED = {
+    "exec-setup": b"handled:1\nnegated:0\nERR:1\n",
 }
 PID_FILES = {
     "job-pids": [
@@ -175,6 +193,14 @@ PID_FILES = {
         ("direct-command", "direct-owner", True),
         ("prior-command", "inherited-prior", True),
         ("inherited-command", "inherited-owner", True),
+    ],
+    "exec-contexts": [("exec-before", "exec-after", True)],
+    "exec-children": [
+        ("job-before", "job-after", True),
+        ("job-owner", "job-after", True),
+        ("stage-before", "stage-after", True),
+        ("parent", "job-after", False),
+        ("parent", "stage-after", False),
     ],
 }
 NATIVE_REFUSALS = {"regex-target": b"SB5023"}
@@ -236,6 +262,23 @@ CASES = [
     ("tail-write", [], 7, None),
     ("tail-capture", [], 42, None),
     ("tail-void", [], 7, None),
+] + [
+    ("exec-contexts", [route], 7, None)
+    for route in ("main", "function", "integer", "exit", "err")
+] + [
+    ("exec-failure", [route], 127 if route == "err" else 31, b"No such file or directory")
+    for route in ("main", "function", "integer", "exit", "err", "condition", "discard")
+] + [
+    ("exec-nul", [route], 31, b"contains NUL")
+    for route in ("main", "stage", "job")
+] + [
+    ("exec-redirect", [], 7, None),
+    ("exec-setup", [], 31, b"missing/file: No such file or directory"),
+    ("exec-redirect-failure", [], 31, b"No such file or directory"),
+    ("exec-children", [], 0, None),
+    ("exec-argument-order", [], 31, b"division by zero"),
+    ("err-operation", [], 1, b"/usr/bin/false: command failed (exit 1)"),
+    ("err-exec-setup", [], 1, b"missing/file: No such file or directory"),
 ]
 
 
@@ -284,10 +327,13 @@ def check_result(name, args, expected_status, diagnostic, result, *, native=Fals
         lines[5:8] = sorted(lines[5:8])
         lines[9:11] = sorted(lines[9:11])
         output = b"".join(lines)
-    require(output == EXPECTED[name],
+    expected_output = NATIVE_EXPECTED.get(name, EXPECTED[name]) if native else EXPECTED[name]
+    require(output == expected_output,
             f"{label}: wrong stdout: {result.stdout!r}")
     if native and name == "reader-read-error":
         diagnostic = b"sash: read failed"
+    if native and name == "exec-nul":
+        diagnostic = b"contains a NUL byte"
     if diagnostic is None:
         require(result.stderr == b"", f"{label}: unexpected stderr: {result.stderr!r}")
     else:
@@ -356,16 +402,20 @@ def generate(options):
     native = corpus / "native"
     native.mkdir(exist_ok=True)
     sources = {}
-    with tempfile.TemporaryDirectory(prefix="exec-", dir=corpus) as temporary:
+    with tempfile.TemporaryDirectory(prefix="sash-cpp-exec-", dir="/tmp") as temporary:
         executable = Path(temporary) / "command with space"
-        executable.write_bytes(b"#!/bin/sh\nexit 0\n")
-        executable.chmod(0o700)
+        # Current native exec targets must be bare literals, not quoted words.
+        replacement = Path(temporary) / "replacement"
+        for target in (executable, replacement):
+            target.write_bytes(b"#!/bin/sh\nexit 0\n")
+            target.chmod(0o700)
         # Resolve a real owned executable, then remove it before either backend runs.
         word = "$'" + "".join(f"\\x{byte:02x}" for byte in os.fsencode(executable)) + "'"
         for name in EXPECTED:
             source = corpus / (name + ".sb")
-            source.write_bytes((SOURCES / (name + ".sb")).read_bytes().replace(
-                b"@EXEC_TARGET@", word.encode("ascii")))
+            source.write_bytes((SOURCES / (name + ".sb")).read_bytes()
+                               .replace(b"@EXEC_TARGET@", word.encode("ascii"))
+                               .replace(b"@EXEC_PROGRAM@", os.fsencode(replacement)))
             ir = run([options.sash, source, "--emit-ir", "--skip-regex-validation"],
                      corpus / (name + ".produce"))
             succeeded(ir, f"{name}: checked JSON producer")

@@ -55,11 +55,16 @@ struct SignalRegistration {
 
 class ProgramScope;
 ProgramScope *active_program = nullptr;
+detail::StageState *active_stage = nullptr;
 
 enum class TerminalPhase { Main, Exit, Error };
 
 struct FailRequest {
     std::int64_t status;
+};
+
+struct ExecFailure {
+    SetupError error;
 };
 
 class ProgramScope {
@@ -148,6 +153,8 @@ template <typename Body> Shutdown checked(std::string_view program, Body &&body)
                 request.status, request.signal};
     } catch (const FailRequest &request) {
         return {ShutdownReason::Failure, request.status, 0};
+    } catch (const ExecFailure &failure) {
+        return failed(program, failure.error.what(), failure.error.status());
     } catch (const CommandError &error) {
         return failed(program, error.what(), error.status());
     } catch (const ArithmeticError &error) {
@@ -182,6 +189,8 @@ std::int64_t finish_error(std::string_view program,
         return request.status;
     } catch (const FailRequest &request) {
         return request.status;
+    } catch (const ExecFailure &failure) {
+        return detail::report_error(program, failure.error.what(), failure.error.status());
     } catch (const ArithmeticError &error) {
         return detail::report_error(program, error.what(), 2);
     } catch (const platform::ForkError &error) {
@@ -205,6 +214,16 @@ std::int64_t finish_error(std::string_view program,
         ::_exit(exit_byte(status));
     }
     throw FailRequest{status};
+}
+
+[[noreturn]] void exec_program(std::string_view executable,
+                               const std::vector<std::string> &arguments) {
+    try {
+        platform::exec_process(active_stage, executable, arguments, 1);
+    } catch (const SetupError &error) {
+        // Replacement failure is terminal, not a catchable command/setup result.
+        throw ExecFailure{error};
+    }
 }
 
 void signal(int number, SignalDisposition disposition) {
@@ -256,6 +275,7 @@ void checkpoint(bool deferred) {
 namespace detail {
 
 [[noreturn]] void run_stage(const Stage &stage, StageState &state) noexcept {
+    active_stage = &state;
     const StageContext context(state);
     const auto shutdown = checked(
         stage.name, [&] { return Shutdown{ShutdownReason::Completed, stage.body(context), 0}; });

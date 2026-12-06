@@ -1,0 +1,17 @@
+fn replace {
+    /bin/sh -c 'echo $PPID >"$1"' sh "$1"
+    exec /bin/sh -c 'echo $$ >"$1"; exit 7' sh "$2"
+    echo wrong-function
+}
+EXIT { echo EXIT }
+ERR { echo wrong-ERR }
+/bin/sh -c 'echo $PPID >parent'
+replace job-before job-after &
+int child=$!
+echo "$child" >job-owner
+int reaped=$(wait $child)
+int result=$(waitstatus)
+echo "job:$((child == reaped)):$result"
+if replace stage-before stage-after | /bin/cat {
+    echo wrong
+} else { echo "stage:$?" }

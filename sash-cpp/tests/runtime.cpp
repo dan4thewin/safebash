@@ -567,6 +567,89 @@ void exec_failures(const std::string &helper) {
     require(output.empty(), "invalid arguments must not run a truncated command");
 }
 
+void process_replacement_failures(const std::string &helper) {
+    const auto directory = std::filesystem::path(helper).parent_path();
+    for (const auto &fixture : {std::pair{helper + ".missing", ENOENT},
+                                std::pair{(directory / "not-executable").string(), EACCES},
+                                std::pair{(directory / "no-shebang").string(), ENOEXEC}}) {
+        const auto result = run_child([&] {
+            bool caught = false;
+            int errors = 0;
+            const auto status = sash::run(
+                "replacement",
+                [&] {
+                    try {
+                        sash::exec_program(fixture.first);
+                    } catch (const sash::SetupError &) {
+                        caught = true;
+                    }
+                },
+                [](const sash::Shutdown &) {
+                    throw std::runtime_error("replacement entered EXIT");
+                },
+                [&](const sash::Shutdown &shutdown) {
+                    ++errors;
+                    require(shutdown.reason == sash::ShutdownReason::Failure &&
+                                shutdown.status == 127,
+                            "exec syscall failure enters ERR with status 127");
+                });
+            require(!caught && errors == 1,
+                    "replacement failure is terminal, not inspectable setup");
+            return status;
+        });
+        require(result.status == 127 &&
+                    result.diagnostic.find("exec " + fixture.first) != std::string::npos &&
+                    result.diagnostic.find(
+                        std::error_code(fixture.second, std::generic_category()).message()) !=
+                        std::string::npos &&
+                    std::count(result.diagnostic.begin(), result.diagnostic.end(), '\n') == 1,
+                "replacement retains one errno diagnostic and never falls back to a shell");
+    }
+    for (const bool bad_path : {false, true}) {
+        const auto result = run_child([&] {
+            return sash::run(
+                "nul-replacement",
+                [&] {
+                    sash::exec_program(bad_path ? helper + std::string("\0ignored", 8) : helper,
+                                       {"args", std::string("one\0two", 7)});
+                },
+                nullptr,
+                [](const sash::Shutdown &shutdown) {
+                    require(shutdown.status == 1, "replacement argv guards use terminal status 1");
+                });
+        });
+        require(result.status == 1 && result.diagnostic.find("NUL") != std::string::npos &&
+                    std::count(result.diagnostic.begin(), result.diagnostic.end(), '\n') == 1,
+                "replacement rejects NUL without executing a truncated command");
+    }
+    for (const bool from_err : {false, true}) {
+        const auto result = run_child([&] {
+            int errors = 0;
+            const auto status = sash::run(
+                "handler-replacement",
+                [&] {
+                    if (from_err) {
+                        sash::fail_program(7);
+                    }
+                    sash::exit_program(7);
+                },
+                [&](const sash::Shutdown &) { sash::exec_program(helper + ".missing"); },
+                [&](const sash::Shutdown &shutdown) {
+                    ++errors;
+                    if (from_err) {
+                        sash::exec_program(helper + ".missing");
+                    }
+                    require(shutdown.status == 127, "failed EXIT replacement enters ERR");
+                });
+            require(errors == 1, "failed ERR replacement must not reenter the handler");
+            return status;
+        });
+        require(result.status == 127 &&
+                    std::count(result.diagnostic.begin(), result.diagnostic.end(), '\n') == 1,
+                "handler replacement failure reports once and terminates");
+    }
+}
+
 std::vector<std::string> descriptor_probe_arguments() {
     std::vector<std::string> arguments{"fds"};
     for (int fd = 3; fd < 128; ++fd) {
@@ -1529,6 +1612,46 @@ void generated_stage_exec_failure(const std::string &helper) {
         }
         require(typed != handled, "checking agrees with marked selection and retains errno");
     }
+}
+
+void process_replacement_stage_failures(const std::string &helper) {
+    for (const bool bad_argument : {false, true}) {
+        for (const auto mark :
+             {sash::StageMark::None, sash::StageMark::Discard, sash::StageMark::Negate}) {
+            const auto result = sash::try_run_stages(
+                {{"replace",
+                  [&](const sash::StageContext &) -> std::int64_t {
+                      sash::exec_program(bad_argument ? helper : helper + ".missing",
+                                         {"args", std::string("one\0two", bad_argument ? 7 : 3)});
+                  },
+                  mark}});
+            const auto status = bad_argument ? 1 : 127;
+            const auto code =
+                bad_argument ? std::errc::invalid_argument : std::errc::no_such_file_or_directory;
+            require(result.setup_errors.size() == 1 && result.setup_errors[0].stage == 0 &&
+                        result.setup_errors[0].origin == sash::PipelineErrorOrigin::Child &&
+                        result.setup_errors[0].error.code() == code &&
+                        result.setup_errors[0].error.status() == status && result.stages[0] &&
+                        std::holds_alternative<sash::SetupError>(result.stages[0]->outcome) &&
+                        sash::outcome_status(*result.stages[0]) == status,
+                    "callee replacement preserves typed child failure and its actual status");
+            const bool handled = mark != sash::StageMark::None;
+            require(result.success() == handled &&
+                        sash::outcome_status(result) == (handled ? 0 : status),
+                    "stage marks affect replacement selection, not its raw failure");
+            bool typed = false;
+            try {
+                sash::check(result);
+            } catch (const sash::SetupError &error) {
+                typed = error.code() == code && error.status() == status;
+            }
+            require(typed != handled, "checked replacement retains typed child provenance");
+        }
+    }
+    const auto ordinary =
+        sash::try_run_stages({command_stage(helper, {"args", std::string("one\0two", 7)})});
+    require(ordinary.setup_errors.size() == 1 && ordinary.setup_errors[0].error.status() == 2,
+            "StageContext retains its existing public argv setup status");
 }
 
 void generated_stage_redirects(const std::string &helper) {
@@ -5913,6 +6036,15 @@ int main(int argc, char **argv) {
         if (mode == "--process-descriptors") {
             return run_test(argv[1], [&] { process_descriptors(helper); }) ? 0 : 1;
         }
+        if (mode == "--process-replacement") {
+            return run_test(argv[1],
+                            [&] {
+                                process_replacement_failures(helper);
+                                process_replacement_stage_failures(helper);
+                            })
+                       ? 0
+                       : 1;
+        }
         if (mode == "--fork-failure") {
             return run_test(argv[1], [&] { fork_failure(helper); }) ? 0 : 1;
         }
@@ -6048,6 +6180,8 @@ int main(int argc, char **argv) {
         {"process program boundary", [&] { process_program_boundary(helper); }},
         {"external output and arguments", [&] { external_output(helper); }},
         {"exec failures", [&] { exec_failures(helper); }},
+        {"terminal process replacement", [&] { process_replacement_failures(helper); }},
+        {"replacement child provenance", [&] { process_replacement_stage_failures(helper); }},
         {"process descriptors", [&] { process_descriptors(helper); }},
         {"process resources", [&] { process_resources(helper); }},
         {"reader records", [&] { reader_records(helper); }},

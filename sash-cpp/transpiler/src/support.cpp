@@ -1,4 +1,4 @@
-// Generated from checked sash JSON IR version 8.
+// Generated from checked sash JSON IR version 9.
 #include "sash/runtime.hpp"
 #include <limits>
 
@@ -8,6 +8,25 @@ std::int64_t last_status = 0;
 std::int64_t last_wait_status = -1;
 int program_argc = 0;
 const char *const *program_argv = nullptr;
+
+[[maybe_unused, noreturn]] void source_failure(std::string_view message, int status) {
+    const auto *program = program_argc > 0 ? program_argv[0] : "sash-generated";
+    sash::fail_program(sash::detail::report_error(program, message, status));
+}
+
+template <typename Body> void source_error_handler(Body &&body) {
+    try {
+        body();
+    } catch (const sash::CommandError &error) {
+        source_failure(error.what(), error.status());
+    } catch (const sash::SetupError &error) {
+        source_failure(error.what(), error.status());
+    } catch (const std::regex_error &error) {
+        source_failure(error.what(), 2);
+    } catch (const std::length_error &) {
+        source_failure("value exceeds string capacity", 2);
+    }
+}
 
 [[maybe_unused]] std::int64_t source_wait(std::int64_t selector = 0) noexcept {
     // Current native source semantics collapse nonpositive selectors to wait-any.
@@ -45,6 +64,15 @@ void source_redirect(std::initializer_list<sash::Redirect> redirects, Body &&bod
     if (const auto error = sash::try_redirected(redirects, std::forward<Body>(body))) {
         throw sash::SetupError(*error, 1);
     }
+}
+
+template <typename Body>
+sash::CommandResult source_exec_redirect(const sash::Redirect &redirect, Body &&body) {
+    sash::CommandResult result;
+    if (const auto error = sash::try_redirected({redirect}, [&] { result = body(); })) {
+        return {1, error->what()};
+    }
+    return result;
 }
 
 [[maybe_unused]] sash::CommandResult

@@ -3,7 +3,7 @@
 An independent C++17 runtime and source-shaped sash transpiler.
 The [Rust JSON consumer](transpiler/README.md) implements a bounded,
 signal-free first slice with regex, bounded pipelines, parent readers, jobs,
-close, lazy persistent redirects and resolved direct-job exec from real
+close, lazy persistent redirects and general process replacement from real
 compiler output.
 Its capability manifest,
 build route and generated corpus are separate from the broader runtime API
@@ -401,7 +401,28 @@ body failures merely because its answer is ignored. Function bodies and
 argument evaluation keep their own checks, including under conditions
 (DG's 2026-10-29/30 native DD#55 ruling). No inherited unchecked mode is
 needed for this. Per-stage discard/negation and background launch are
-implemented below; general replacing `exec` remains separate work.
+implemented below.
+
+### Process replacement
+
+`exec_program(path, arguments)` replaces the current process without another
+fork, PATH lookup or ENOEXEC shell fallback. Success preserves its PID and does
+not return. Source argument/NUL failures are terminal status 1; exec syscall
+failures retain errno and terminate with 127. They bypass inspectable command
+wrappers, enter the ordinary failure route, and terminate directly if already
+inside ERR. Saved invoker diagnostics survive temporary redirection.
+
+The generated consumer uses the retained JSON9 target from main, named/integer
+functions, handlers and child bodies. Process-local stage state preserves typed
+child error publication even through separately rendered functions. Public
+`StageContext::exec` still uses argument-error status 2.
+Attached redirects use temporary scopes: retain arguments first, then evaluate
+and apply one target at a time. Failed redirect setup is independently
+handleable status 1, including through compatible forwarding; source discard
+still checks setup. It neither runs the replacement nor rebinds invoker
+channels. Earlier file effects remain, later targets do not run.
+[Journal 067](../notes-exp/journal/067-process-replacement-and-generated-err.md)
+records the generated and runtime evidence.
 
 ### Generated stages
 
@@ -445,11 +466,11 @@ setup catch; failed exec still has its separate status-127 diagnostic.
 
 The consumer currently emits marked external, echo/write/no-op and
 void/status function stages, plus their kernel-backed captures at direct
-scalar binding sites. Attached redirects consume the producer's actual
-timing and parent-snapshot flags: legacy redirects precede child arguments,
-while executing targets follow retained arguments. Evaluate/apply each
-target in order and stop at the first failure. This does not implement the
-pending universal arguments-first native policy.
+scalar binding sites. DG's arguments-first rule applies consistently:
+retain child arguments after plumbing, then evaluate/apply each attached
+target in order and stop at the first failure. Native timing and snapshot
+rows remain observations, not C++ placement instructions. The native
+ordering repair remains pending.
 
 Parent readers and jobs/latches are also emitted. General/buffer-backed
 captures remain explicit capability refusals.
@@ -565,7 +586,8 @@ DG's arguments-first rule applies consistently to ordinary commands, stages,
 function calls and readers, before sequential target evaluation/application.
 Generated setup failures project to native status 1 rather than generic
 runtime status 2. Unlike `- close`, `- exec` still checks redirect setup.
-General process replacement remains separate.
+Command-bearing exec instead uses the temporary replacement scopes described
+above; it does not commit a persistent invoker-channel transaction.
 [Journal 066](../notes-exp/journal/066-ordered-redirects-and-exec-targets.md)
 records the ordering and resolved-target increment.
 
@@ -971,13 +993,17 @@ Successful callback completion preserves its incoming status.
 First fatal arithmetic/heap/fork failure in main or EXIT also attempts ERR;
 a fault in ERR reports and terminates without another entry or allocation.
 
-ERR's source operations need explicit handling; discarding a function's
-returned value does not suppress its body. An unhandled operational
-exception in a hand-written host ERR callback escapes the C++ caller,
-rather than receiving implicit catch-and-continue. Future source admission
-must enforce explicit handling, conservative incoming-taint use through
-`:!`, and the distinct adjacent opportunity for genuinely fresh ERR input.
-There is no temporary validator or runtime taint machinery.
+Discarding a function's returned value does not suppress its body.
+Generated ERR callbacks wrap source operational failures in a narrow terminal
+adapter: report once and terminate with the actual failure status, without
+re-entry or continuation. Command/SetupError, regex and string-capacity errors
+cannot leak into `main` as unhandled C++ exceptions. This is not ERR-owned
+attempt/recovery support, which the consumer still refuses.
+An unhandled operational exception in a hand-written host ERR callback
+continues to escape the C++ caller; that library boundary has not changed.
+The shared frontend owns explicit result handling, conservative incoming-taint
+use through `:!` and the adjacent opportunity for genuinely fresh ERR input.
+There is no second validator or runtime taint machinery.
 
 Source function definitions are directly top-level only, never in either
 handler or another nested scope. Generated handler functions read actual
@@ -997,7 +1023,8 @@ restoration prevents invoking a callback on known-wrong channels.
 The lifecycle checks its owning PID before handlers and driver return.
 External pre-exec children never unwind inherited C++ objects; explicit
 program exit or fail in a forked child uses `_exit`, not parent handlers.
-This does not solve future forked-C++/job inherited-reader ownership.
+Generated stages and jobs close inherited private descriptors and invalidate
+their copied owners/readers before evaluating source bodies.
 Broken descriptor, reap, signal-restoration, or lifecycle-handoff guarantees
 retain the existing nonallocating fatal-cleanup policy.
 
@@ -1147,11 +1174,11 @@ The source adapter preserves inherited lexical positionals, locals and
 collection slots while clearing parent loop/reader/return destinations.
 It also preserves the physical pre-fork last-child PID; frontend facts,
 not the consumer, determine which latch reads are legal.
-Ordinary external jobs retain native's wrapper PID. A literal absolute
-`exec COMMAND &`, emitted directly inside the job callback, replaces that
-child and retains its PID. General replacement and attached redirects on this
-bounded replacing-exec form remain unsupported; fd-only exec is supported
-separately as described above. The accepted pending
+Ordinary external jobs retain native's wrapper PID. Command-bearing exec uses
+the retained resolved absolute target and replaces the child, including from a
+named callee and with admitted attached redirects. Its PID remains the one
+returned by spawn. Fd-only exec retains its separate descriptor transaction.
+The accepted pending
 native direct-exec default and redundant-exec refusal are a different task.
 
 Ordinary source temporary redirects now project setup/restoration errors

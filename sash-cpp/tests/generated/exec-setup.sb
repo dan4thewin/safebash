@@ -1,0 +1,14 @@
+int divisor=0
+array paths=(later.out)
+fn forward { return exec /bin/echo wrong >missing/file }
+EXIT { echo wrong-EXIT }
+ERR { echo "ERR:$?"; exit 31 }
+echo keep >first.out
+if exec /bin/echo wrong >first.out >missing/file >${paths[$((1 / divisor))]:-unused} {
+    echo wrong
+} else { echo "handled:$?" }
+if ! exec /bin/echo wrong >missing/file { echo "negated:$?" }
+if forward { echo wrong } else { echo "forwarded:$?" }
+exec /bin/echo wrong >missing/file || echo "logical:$?"
+- exec /bin/echo wrong >missing/file
+echo wrong-continuation

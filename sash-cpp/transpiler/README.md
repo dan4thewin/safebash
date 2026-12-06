@@ -5,7 +5,7 @@ emitting readable C++17 against [sash-cpp](../README.md). It imports neither
 the compiler crate nor its AST and does not link the native Rust runtime.
 This is the signal-free first slice plus regex, bounded generated pipelines
 and parent readers, background jobs and wait latches, plus close, lazy
-persistent redirects and resolved direct-job exec. This is not the whole language or a
+persistent redirects and general process replacement. This is not the whole language or a
 replacement for `sash --emit-c`.
 
 ## Build and use
@@ -157,16 +157,16 @@ larger than this manifest.
 | `echo`, `write`, `:` | Existing output formatting and operand effects; no-op still evaluates its words. No inferred success can hide a runtime failure. |
 | `wait`, `getcpid`, `waitstatus` | Wait supplies an integer PID, not an ordinary command status, through admitted value/arithmetic forms or explicit statement discard. Its separate wait-status latch retains the reaped outcome. Omitted/nonpositive source selectors use native's current wait-any behavior; positive selectors retain runtime range checking. Public wait can reap a reader's producer without losing its private completion or replaying the result publicly. |
 | `close` | One literal nonnegative i32 fd present in the retained source-FD inventory. Bare failure checks status 1; conditions, explicit discard and status forwarding preserve the result. Closing does not rebind saved invoker channels. |
-| `exec` | Fd-only redirects and empty exec, including in functions and handlers. Admitted persistent targets, including arithmetic, evaluate lazily immediately before application. Operand failures propagate independently of setup handling; the whole list commits descriptor bindings and invoker channels only after successful setup, without rolling back earlier file effects. Command-bearing exec uses the retained JSON9 resolved target, which must be absolute and NUL-free, directly inside a job callback without attached redirects. Authored bare names such as `echo` use that retained external path. It replaces the child and preserves its PID. Other replacing-exec forms refuse, including unused bodies. |
+| `exec` | Fd-only redirects and empty exec, including in functions and handlers. Admitted persistent targets, including arithmetic, evaluate lazily immediately before application. Operand failures propagate independently of setup handling; the whole list commits descriptor bindings and invoker channels only after successful setup, without rolling back earlier file effects. Command-bearing exec uses the retained absolute, NUL-free JSON9 target in main, named/integer functions, handlers, jobs and function-stage bodies. Authored bare names use that retained external path. Replacement preserves the current PID without another fork. Its attached redirects are temporary, arguments-first and applied one target at a time. Recoverable setup is status 1 and supports compatible handling/forwarding; discard still checks it. Source argv/NUL errors (1) and exec syscall failures (127) are terminal, not inspectable results. |
 | `exit`, `fail`, `return`, `break`, `continue` | Current cause-based terminal routes and matching named-function returns. Counted loop transfers use retained destinations within the executable body, including across nested reader callbacks. Readers close/wait and check producer outcomes before resuming pending return/break/continue; C-for continue executes the destination's update once. Unresolved or body-external destinations refuse, never target the nearest loop implicitly. |
 | `attest`, `unset` | Standalone scalar test attest only; no caught, converting or collection attest. Cell unset only; scalar and whole-collection unset refuse. |
 | `command_substitution` | A sole admitted command or pipeline, including per-stage marks and attached pipeline-stage redirects. Direct integer function values and the admitted value intrinsics are distinct from stdout. Regex values and parser-normalized substitution sugar/chains are admitted. External/pipeline stdout capture keeps bytes and outcome separately and requires retained kernel-backed acquisition. Function/external/pipeline captures must be a direct scalar declaration/assignment RHS, not an operand capture. Sole-command explicit discard remains supported; general, sole redirected-command and buffer-backed stdout captures refuse. |
 | Value intrinsics | `arg INDEX LITERAL_DEFAULT`, `argc`, `status`, `getcpid`, `waitstatus`, `len COLLECTION`, `strlen STRING` and the regex values above, using retained operand/value facts. Bare `arg`, every `getenv` form, arbitrary statement spellings and the remaining intrinsic families refuse. |
 | External `command`, `redirected` | Resolved external calls and temporary ordered redirects around admitted commands/readers, including compatible forwarding. Arguments are retained before attached target evaluation/setup in every admitted form; each target is evaluated/applied before advancing. Handled stage-redirect failures retain typed errno/public status 2 without a diagnostic leak. Reader setup attempts are separate from callback/body errors. Source-FD reservations enter the driver before private allocation and survive handler dispatch. The bounded persistent-exec form is listed above. |
-| Program `exit` / `err` fields | Absent and explicitly empty handlers remain distinct. Generated private callbacks read actual globals and full incoming status. Completed writes survive; an interrupted scalar RHS stays unpublished. No ERR attempt/recovery form. |
+| Program `exit` / `err` fields | Absent and explicitly empty handlers remain distinct. Generated private callbacks read actual globals and full incoming status. Completed writes survive; an interrupted scalar RHS stays unpublished. Uncaught operational errors in generated ERR terminate once without re-entry, continuation or an escaping host exception. No ERR attempt/recovery form. |
 
 Other operations are explicit refusals, including `group`, `slurp_file`,
-`glob`/`rglob`, remaining pipeline subforms, general replacing exec,
+`glob`/`rglob`, remaining pipeline subforms,
 signal operations/relevance, and best-effort/ERR attempts.
 This is a capability limit, not a new native-language rejection. No clean
 buffer-backed capture is silently replaced with a taint-producing kernel read.
@@ -190,9 +190,23 @@ This follows measured current native behavior, not the pending general
 file-recovery policy. Success atomically rebinds saved invoker stdio, including
 diagnostics and EXIT/ERR; close and empty exec leave those snapshots unchanged.
 Enclosing temporary scopes restore their descriptors without reverting the
-new invoker snapshots. General replacing exec remains separate. Persistent
+new invoker snapshots. Persistent
 targets use declared-destination callbacks so all destination snapshots precede
 effects without eagerly evaluating later targets.
+
+Command-bearing exec instead uses temporary attached redirects without
+rebinding invoker channels. Conditions, negation, logical handling and
+compatible return forwarding can consume failed redirect setup; they do not
+catch failed replacement. Source argv/NUL errors terminate with 1 and exec
+syscall failures with 127, including under discard and inside ERR. Named
+functions retain their enclosing child's typed error publication. The public
+runtime `StageContext::exec` argument-error status remains 2.
+Native's [forwarded exec setup defect](../../notes/tasks/bug-return-exec-redirect-setup-aborts.md)
+is explicitly backlogged: DG directed keeping the correct C++ forwarding.
+This does not implement the pending native exec-in-stdout-capture rejection;
+general stdout captures remain unsupported, and direct integer calls are not
+stdout captures.
+
 Two native defects remain separate: [non-executing value-read redirects panic
 before IR export](../../notes/tasks/bug-read-value-literal-redirect-ice.md),
 and [scalar readline can report a real error as EOF](../../notes/tasks/bug-readline-error-reported-as-eof.md).
@@ -200,8 +214,9 @@ The consumer neither claims common-contract acceptance of the crashing form
 nor copies the silent EOF error.
 
 Ordinary external jobs retain current native's wrapper process; `$!` names
-that wrapper. The bounded direct `exec COMMAND &` form names the actual
-command instead. The pending direct-exec default and redundant-exec refusal
+that wrapper. Command-bearing exec replaces its current process, including
+inside a job's named callee; `$!` then names the replacement. The pending
+direct-exec default and redundant-exec refusal
 are not implemented here. Jobs do not inherit parent cleanup destinations
 or run parent handlers, but they retain actual lexical positionals, locals,
 collection slots and the physical pre-fork last-child PID. Permission to
@@ -239,7 +254,7 @@ select explicit products; the native comparison passes its runtime through
 validator selection is not overwritten. Ordinary runtime tests also pin
 empty, malformed, long and unreadable input against that actual local helper.
 
-The 75 [source fixtures](../tests/generated/) have 78 C++ executions:
+The 85 [source fixtures](../tests/generated/) have 100 C++ executions:
 fresh locals and typed calls, C-for continuation, four collection slot types,
 snapshot versus live lookup, exact counted values, capture/status handling,
 atomic target publication, source descriptors, ordered redirects, inputs,
@@ -255,30 +270,41 @@ job/PID ownership, inherited lexical inputs, distinct wait/ordinary statuses,
 public wait before reader completion, job/foreground redirect failures,
 persistent descriptor transactions, close handling/forwarding, saved-channel
 rebinding, nested temporary scopes, checked persistent setup under discard,
-lazy target failures and resolved bare-name exec.
+lazy target failures, resolved bare-name exec, general replacement and actual
+main/job/stage PID preservation, attached setup forwarding, terminal NUL/exec
+failures and operational failure inside generated ERR.
 A producer/consumer handshake distinguishes streaming from eager spooling;
 large output and early-close SIGPIPE are also asserted.
-Seventy-seven executions also run natively; the target-specific regex fixture
+Ninety-nine executions also run natively; the target-specific regex fixture
 has independent C++ expectations instead. Assertions in [generated.py](../tests/generated.py)
 are independent expected bytes/status/file state, not regenerated goldens.
 Only native collection-order chunks are normalized; C++ order is asserted.
-Four fixtures have explicit native-only file-state expectations for its
+Five fixtures have explicit native-only file-state expectations for its
 pending ordering repair: `redirect-argument-order`, `redirect-partial-order`,
 `pipeline-redirect-before-arguments` and
-`pipeline-redirect-builtin-arguments`. Their C++ expectations enforce DG's
-rule; no blanket ordering skip or output normalization conceals the difference.
+`pipeline-redirect-builtin-arguments`, plus `exec-argument-order`. Their C++
+expectations enforce DG's rule. `exec-setup` separately asserts native's
+premature ERR entry at forwarded setup failure and C++'s required continuation.
+These known-defect expectations are not common-contract agreement; no blanket
+skip or output normalization conceals the differences.
 
 Linux GCC, Clang and real arm64 Apple Clang/libc++ each admit literals with
 their actual helper, then execute their frozen corpus. GNU ASan also replays
 the GCC corpus. External fixture paths must exist on each execution host;
 the reader fixtures use shared `/usr/bin/printf` and `/usr/bin/true` paths.
-The current harness has 169 boundary-control groups and four
-actual-helper I/O controls. Nine independently compiled controls pin lazy
+The current harness has 177 boundary-control groups and four
+actual-helper I/O controls. Seven runtime and four emitter compiled mutations
+pin replacement's terminality, typed child publication, actual PID preservation,
+argument/target ordering, forwarded setup and generated ERR failure handling.
+[Journal 067](../../notes-exp/journal/067-process-replacement-and-generated-err.md)
+records those controls, the matched frozen-before refusals and ERR abort,
+the strengthened NUL assertion and 94-group runtime acceptance.
+Nine earlier independently compiled controls pin lazy
 runtime evaluation/failure boundaries, command/stage/reader emission order
 and resolved exec-target retention/source joins.
 [Journal 066](../../notes-exp/journal/066-ordered-redirects-and-exec-targets.md)
-records these controls, the matched-header frozen-before results and the
-92-group runtime acceptance. Eleven earlier compiled controls pin the
+records those controls and their original 92-group runtime acceptance.
+Eleven earlier compiled controls pin the
 persistent transaction, atomic channel replacement, final handler cleanup,
 close checking/inventory, setup status and the then-current target refusal;
 [journal 065](../../notes-exp/journal/065-persistent-descriptors.md)

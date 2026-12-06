@@ -208,7 +208,8 @@ command target, emitted directly in a job callback without attached redirects.
 Authored bare names use the producer's resolved external path. It replaces
 that child. Ordinary external jobs still retain native's wrapper PID.
 Other command-bearing exec forms, including replacement in separately
-rendered functions or handlers, remain refusals even in unused bodies.
+rendered functions or handlers, remained refusals in that increment.
+The general-replacement delivery below supersedes that admission limit.
 Fd-only exec is delivered by the subsequent increment below. The pending
 native direct-exec default/refusal package remains separate.
 
@@ -275,8 +276,8 @@ JSON9 retains `native_lowering.exec_targets` after actual exec-target
 resolution, joined to source identity and deduplicated across equal visits.
 Bare names resolve externally; slash-containing paths remain verbatim.
 The bounded direct-job replacement requires an absolute NUL-free retained
-path, without resolving it again. This closes the target-handoff prerequisite,
-not general replacement.
+path, without resolving it again. That delivery closed the target-handoff
+prerequisite; the general-replacement increment below uses it.
 
 [Journal 066](../journal/066-ordered-redirects-and-exec-targets.md) records
 75 sources, 78 C++ executions, 77 native comparisons, 169 boundary groups,
@@ -287,6 +288,42 @@ repair; the existing [native owner](../../notes/tasks/q-stage-capture-redirect-o
 now includes ordinary partial-lifting failures. The value-read redirect owner
 also records nonliteral but non-executing targets reaching the same SplitValue
 invariant. Neither native defect is repaired or canonized here.
+
+## Delivered general process replacement
+
+`exec_program` replaces the current process without another fork, including
+main, named/integer functions, EXIT/ERR and named functions in job/stage
+children. Success preserves the actual PID and never returns. Source argv/NUL
+errors are terminal status 1; exec syscall failures retain errno and terminate
+with 127. A condition or discard cannot turn either into a returning result.
+Public `StageContext::exec` keeps argument-error status 2. Process-local stage
+state preserves typed error publication through separately rendered calls.
+
+Attached redirects use temporary nested scopes, not persistent invoker
+rebinding. Arguments precede sequential target evaluation/application.
+Recoverable setup failure returns status 1 to compatible condition, negation,
+logical and forwarding consumers; source discard still checks it. Earlier
+file effects remain and later targets/body work do not run.
+Native's forwarded attached-exec setup incorrectly enters ERR instead of
+returning 1. DG directed **"Keep the C++ behavior, backlog the native fix,
+and continue."** The [native owner](../../notes/tasks/bug-return-exec-redirect-setup-aborts.md)
+records the reduced case and boundary; the corpus explicitly pins both results.
+
+A coupled generated-ERR mismatch is repaired with a narrow source adapter.
+Uncaught CommandError, SetupError, regex and string-capacity errors report
+once and terminate, rather than escape into `main` and abort with SIGABRT.
+There is no ERR re-entry, interrupted-code continuation or best-effort
+recovery. Hand-written host ERR callbacks keep their separate exception
+contract; ERR attempt support remains open.
+
+[Journal 067](../journal/067-process-replacement-and-generated-err.md) records
+ten new fixtures, 85 sources/100 C++ executions/99 native comparisons,
+177 boundary groups, 94 runtime groups and eleven compiled mechanism
+controls. GCC, Clang, supported GNU ASan, actual Apple admission/execution
+and Linux fault checks pass. The fifth ordering file difference is
+`exec-argument-order`; `exec-setup` separately records the native forwarding
+defect. The strengthened NUL assertion also rejects a child-assertion failure
+that previously could masquerade as the expected status 1.
 
 ## Remaining generated support
 
@@ -316,9 +353,12 @@ invariant. Neither native defect is repaired or canonized here.
   preserving operand/setup separation and sequential application.
 - [x] Retain resolved exec targets at the producer handoff and use them for
   bounded direct-job replacement, including authored bare target names.
-- [ ] Emit general process replacement from those retained targets,
+- [x] Emit general process replacement from those retained targets,
   sharing argv/NUL preparation and terminal status-127 failures. Preserve
-  current source restrictions on exec in captures and process-owned handlers.
+  frontend placement, consumer capture limits and process-owned handlers.
+  Direct integer-value calls are not stdout captures. Native's accepted
+  [exec-in-stdout-capture rejection](../../notes/tasks/q-exec-in-capture.md)
+  remains separately pending, not implemented by this consumer increment.
 - [ ] Support structured general captures, including nested/later writers
   and terminal exits, with source-correct completion and publication.
   Preserve raw capture bytes versus source trailing-newline treatment.

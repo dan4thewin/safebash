@@ -68,9 +68,6 @@ MUTATIONS = [
 ]
 
 UNSUPPORTED = {
-    "unused-exec": "fn unused { exec /bin/true }\n"
-                  "if /bin/false { unused }\necho safe\n",
-    "handler-exec": "EXIT { exec /bin/true }\necho safe\n",
     "pipeline-operand": "str text=\"prefix$(echo x | /bin/cat)\"\n"
                         "attest text [[ -n $text ]]\necho \"$text\"\n",
     "nested-body": "str text=$(echo inside; /bin/echo outside)\n"

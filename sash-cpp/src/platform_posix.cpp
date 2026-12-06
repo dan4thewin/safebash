@@ -34,6 +34,7 @@ struct StageState {
     };
 
     Operation operation = Operation::Exec;
+    int argument_status = 2;
     std::atomic<int> error{0};
     bool joined = true;
 };
@@ -279,8 +280,10 @@ class SharedChildFailure {
     ChildFailure *failure_;
 };
 
-void publish_failure(ChildFailure *failure, ChildOperation operation, int error) noexcept {
+void publish_failure(ChildFailure *failure, ChildOperation operation, int error,
+                     int argument_status = 2) noexcept {
     failure->operation = operation;
+    failure->argument_status = argument_status;
     failure->error.store(error, std::memory_order_release);
 }
 
@@ -506,7 +509,7 @@ std::optional<SetupError> setup_result(const ChildFailure &failure, const std::s
     case ChildOperation::CloseInherited:
         return SetupError(code, "close inherited private descriptors");
     case ChildOperation::Arguments:
-        return SetupError(code, "prepare exec arguments for " + name);
+        return SetupError(code, "prepare exec arguments for " + name, failure.argument_status);
     case ChildOperation::Exec:
         return SetupError(code, "exec " + name, 127);
     case ChildOperation::Redirect:
@@ -841,21 +844,26 @@ void redirect_stage(detail::StageState &state, const Redirect &redirect) {
     }
 }
 
-[[noreturn]] void exec_stage(detail::StageState &state, std::string_view executable,
-                             const std::vector<std::string> &arguments) {
+[[noreturn]] void exec_process(detail::StageState *state, std::string_view executable,
+                               const std::vector<std::string> &arguments, int argument_status) {
     std::vector<std::string> command;
     try {
         command = detail::command_words(executable, arguments);
     } catch (const SetupError &error) {
-        publish_failure(&state, ChildOperation::Arguments, error.code().value());
-        throw;
+        if (state != nullptr) {
+            publish_failure(state, ChildOperation::Arguments, error.code().value(),
+                            argument_status);
+        }
+        throw SetupError(error, argument_status);
     }
     auto pointers = argument_pointers(command);
     char *empty[] = {nullptr};
     auto *const *environment = os::environment();
     ::execve(command[0].c_str(), pointers.data(), environment != nullptr ? environment : empty);
     const auto error = last_error();
-    publish_failure(&state, ChildOperation::Exec, error.value());
+    if (state != nullptr) {
+        publish_failure(state, ChildOperation::Exec, error.value());
+    }
     throw SetupError(error, "exec " + command[0], 127);
 }
 

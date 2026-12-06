@@ -18,10 +18,12 @@ and pinned by [journal 028](../journal/028-fatal-fork-propagation.md).
 The November 5 routing in
 [journal 022](../journal/022-checked-exit-explicit-err.md) is historical.
 The [bounded migration](../tasks/cpp-current-main-runtime-alignment.md)
-still owns remaining first-slice runtime alignment;
-[language completion](../tasks/cpp-language-completion.md) owns ERR call
-attempts. Generated-code admission and the consumer obligations below are
-not yet implemented.
+records the completed first-slice runtime alignment.
+Generated handlers and globals are delivered; the narrow generated-ERR
+operational-error adapter is recorded in
+[journal 067](../journal/067-process-replacement-and-generated-err.md).
+[Language completion](../tasks/cpp-language-completion.md) still owns ERR call
+attempts; compiler-owned signal planning remains separately pending.
 
 ## Causes, status, and progression
 
@@ -82,7 +84,10 @@ dispatch. Consequently a handler cannot reuse the interrupted capture's
 borrowed frame. There is no need to port native's linked capture stacks or
 nonlocal dispatch. Invoker stdio is restored before each handler, including
 a second restoration for EXIT -> ERR. External/raw fork children do not
-run their parent's handlers. Future forked-C++/job ownership is still open.
+run their parent's handlers. Generated stages and jobs additionally close
+inherited private descriptors and invalidate their copied owners/readers
+before source evaluation. Child completion uses `_exit`, never inherited
+parent-frame unwinding.
 
 ## Bootstrap and descriptor invariants
 
@@ -130,16 +135,22 @@ ERR-owned recovery attempt is a distinct boundary, including the operation's
 applicable operands/callees/setup. Incoming bindings potentially tainted
 anywhere in main/EXIT require `:!`; they cannot be blessed by a late attest
 or unrelated overwrite. Genuinely fresh ERR input retains its adjacent caught-attest
-opportunity. These are future front-end/consumer obligations, not runtime
-taint checks or a temporary source validator.
+opportunity. The shared frontend already owns those source checks. The consumer
+translates its admitted subset and refuses ERR attempt/best-effort markers;
+it does not duplicate the frontend's taint or flow analysis.
 
-An unhandled operational exception in a hand-written host ERR callback is
-invalid under that source contract and escapes the C++ caller, rather than
-receiving implicit catch-and-continue. Fatal arithmetic/heap/fork faults remain
-the explicit terminal exceptions.
+An unhandled operational exception in a hand-written host ERR callback still
+escapes the C++ caller, rather than receiving implicit catch-and-continue.
+Generated ERR bodies instead use a narrow source adapter for CommandError,
+SetupError, regex errors and string-capacity errors. It reports once and
+terminates with the failure status; it neither re-enters ERR nor resumes
+interrupted code. Private terminal/fatal requests remain lifecycle-owned.
+Source process-replacement errors also terminate directly from ERR.
+This adapter fixes an escaping-exception/SIGABRT mismatch, not an ERR-owned
+recovery attempt or a change to the hand-written callback API.
 
-Current-main Janet schema 4 has optional `:exit-block` and `:err-block`, with
-an empty handler distinct from absence, and no `:end-block`. The planned
-JSON schema preserves that distinction. No IR reader, emitter, or producer
-change is implemented by this record; the first generated slice is now the
-next delivery goal rather than finishing every runtime operation first.
+The integration producer's JSON9 has nullable `exit` and `err` bodies,
+preserving the distinction between an empty handler and absence. The
+independent consumer emits both as private callbacks over actual globals.
+The first generated slice is delivered; general captures, signal planning
+and ERR recovery attempts retain their respective later owners.

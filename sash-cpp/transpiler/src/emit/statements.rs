@@ -674,29 +674,7 @@ impl Emitter<'_> {
                 self.checked_result(&result, &format!("{result}.status"), usage)
             }
             Builtin::Exec if args.is_empty() => self.persistent_redirects(&[], usage),
-            Builtin::Exec => {
-                ensure(self.job, "unsupported: replacing exec outside a direct job")?;
-                ensure(
-                    matches!(usage, Use::Statement | Use::Discard),
-                    "unsupported: consumed replacing exec",
-                )?;
-                let (_, args) = args
-                    .split_first()
-                    .ok_or("unsupported: persistent descriptor exec")?;
-                let program = &self
-                    .checked
-                    .exec_targets
-                    .get(&id(node)?)
-                    .ok_or("missing retained exec target")?
-                    .path;
-                ensure(
-                    program.starts_with('/') && !program.contains('\0'),
-                    "unsupported: exec target needs a retained resolved absolute path",
-                )?;
-                let words = self.words(args)?;
-                self.line(&format!("job.exec({}, {words});", string(program)));
-                Ok(None)
-            }
+            Builtin::Exec => self.replacing_exec(node, args, &[], usage),
             Builtin::Exit | Builtin::Fail => {
                 ensure(
                     usage == Use::Statement,
@@ -847,6 +825,9 @@ impl Emitter<'_> {
                 } if args.is_empty() => {
                     return self.persistent_redirects(redirects, usage);
                 }
+                CommandTarget::Builtin {
+                    builtin: Builtin::Exec,
+                } => return self.replacing_exec(inner, args, redirects, usage),
                 _ => {}
             }
         }
@@ -889,6 +870,53 @@ impl Emitter<'_> {
             self.close(");");
         }
         Ok(None)
+    }
+
+    fn replacing_exec(
+        &mut self,
+        node: &Stmt,
+        args: &[Expr],
+        redirects: &[Redirect],
+        usage: Use,
+    ) -> Result<Option<String>, String> {
+        let (_, args) = args
+            .split_first()
+            .ok_or("replacing exec without a target")?;
+        let program = &self
+            .checked
+            .exec_targets
+            .get(&id(node)?)
+            .ok_or("missing retained exec target")?
+            .path;
+        ensure(
+            program.starts_with('/') && !program.contains('\0'),
+            "unsupported: exec target needs a retained resolved absolute path",
+        )?;
+        let words = self.words(args)?;
+        let result = self.temp_name();
+        self.open(&format!(
+            "const auto {result} = [&]() -> sash::CommandResult"
+        ));
+        for redirect in redirects {
+            let value = self.redirect_value(redirect)?;
+            self.open(&format!(
+                "return source_exec_redirect({value}, [&]() -> sash::CommandResult"
+            ));
+        }
+        self.line(&format!(
+            "sash::exec_program({}, {words});",
+            string(program)
+        ));
+        for _ in redirects {
+            self.close(");");
+        }
+        self.close("();");
+        let setup_use = if usage == Use::Discard {
+            Use::Statement
+        } else {
+            usage
+        };
+        self.checked_result(&result, &format!("{result}.status"), setup_use)
     }
 
     fn persistent_redirects(

@@ -1,5 +1,5 @@
 title: C++ transpiler status
-modified: 2026-12-05
+modified: 2026-12-06
 
 # Current status
 
@@ -12,37 +12,44 @@ The protected native main (`85299be9`), original experiment checkout
 indexes, locks, databases and build products stay independent. Main adoption
 and removal of the old checkout are not part of this authorization.
 
-**Arguments-first ordering and lazy persistent targets are delivered.**
+**General process replacement and generated ERR failure handling are delivered.**
 The independent Rust CLI emits readable C++17 from checked JSON9, including
-retained resolved exec targets. DG explicitly selected arguments-first for
-all admitted commands, stages, function calls and readers, ahead of the native
-repair. Native timing rows remain observations, not C++ placement instructions.
-Persistent targets evaluate immediately before application; operand failures
-remain separate from setup handling, and whole-list descriptor rollback and
-atomic invoker rebinding remain intact.
+retained resolved exec targets. Replacement preserves its actual PID in main,
+functions, handlers and children without another fork. Its arguments precede
+sequential temporary redirects; setup can be handled/forwarded, but argv/NUL
+and exec syscall failures stay terminal. Generated ERR operational failures
+report once and terminate without re-entry, continuation or escaping host
+exceptions. This is not ERR attempt/recovery support.
+
+DG's arguments-first rule applies throughout the admitted consumer, ahead of
+the native repair. Native timing rows remain observations, not C++ placement
+instructions. Persistent descriptor transactions and invoker rebinding retain
+their separate semantics.
 
 `--emit-ir --skip-regex-validation` delegates literal syntax to the selected
 C++ engine; shared frontend language, immutable-value `r?` proof and taint
 checks remain. No regex certificates or consumer flow checker are added.
-The corpus has 75 sources, 78 C++ executions and 77 native comparisons, with
-four explicit native-only file expectations for the pending ordering repair.
+The corpus has 85 sources, 100 C++ executions and 99 native comparisons, with
+five explicit native-only file expectations for the pending ordering repair.
+The separate forwarded-exec setup defect has its own expected native output;
+DG directed keeping correct C++ forwarding and backlogging the native fix.
 Linux GCC/Clang and actual arm64 Apple Clang/libc++ each admit their own corpus
-and pass 169 consumer boundary groups. Runtime/generated execution passes on
-all three and supported GNU ASan, with 92 runtime groups and four helper I/O
+and pass 177 consumer boundary groups. Runtime/generated execution passes on
+all three and supported GNU ASan, with 94 runtime groups and four helper I/O
 cases; ASan replays the GCC corpus.
 The native preservation gate retains all 13,774 identities/statuses, including
 the same 22 C skips. See the
 [capability manifest](../sash-cpp/transpiler/README.md),
 [wire reference](../docs/IR.md) and
-[journal 066](journal/066-ordered-redirects-and-exec-targets.md) for scope,
-independent controls, platform provenance and the corrected private-build
-cache collision.
+[journal 067](journal/067-process-replacement-and-generated-err.md) for scope,
+frozen-before evidence, eleven compiled mechanism controls, the repaired
+NUL assertion and byte-verified Apple source/corpus provenance.
 
 ## Next deliveries
 
 [Process/reader generation](tasks/cpp-process-reader-emission.md) is active.
-Resolved-target retention is complete; next is general process replacement,
-then general captures and real compiler-managed buffer transport. Existing
+Resolved-target retention and general replacement are complete; next are
+general captures and real compiler-managed buffer transport. Existing
 bounded jobs preserve native's wrapper/PID contract, and persistent setup
 still checks under discard; no other pending native policies are adopted.
 `glob` and `rglob` remain refused together under the
@@ -57,7 +64,8 @@ their journals retain historical evidence.
 DG's [ordinary-native argument-certification change](../notes/tasks/regex-literal-argument-validation.md)
 remains backlogged. The C++ export route already applies the intended stricter
 parameter rule without changing ordinary native/C admission.
-Native ordering, [value-read redirects](../notes/tasks/bug-read-value-literal-redirect-ice.md),
+Native ordering, [exec setup forwarding](../notes/tasks/bug-return-exec-redirect-setup-aborts.md),
+[value-read redirects](../notes/tasks/bug-read-value-literal-redirect-ice.md),
 [scalar-read errors](../notes/tasks/bug-readline-error-reported-as-eof.md),
 [PID narrowing](../notes/tasks/bug-wait-pid-selector-truncation.md) and
 [latch loss](../notes/tasks/bug-handling-branch-drops-latch.md) retain their own

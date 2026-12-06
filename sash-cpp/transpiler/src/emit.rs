@@ -94,14 +94,16 @@ impl<'a> Emitter<'a> {
             self.close("");
         }
         self.function = None;
-        for (name, body) in [
+        for (name, body, error_handler) in [
             (
                 "script_exit_handler",
                 self.checked.document.program.exit.as_ref(),
+                false,
             ),
             (
                 "script_error_handler",
                 self.checked.document.program.err.as_ref(),
+                true,
             ),
         ] {
             if let Some(body) = body {
@@ -111,7 +113,13 @@ impl<'a> Emitter<'a> {
                 ));
                 self.line("last_status = shutdown.status;");
                 self.line("[[maybe_unused]] SourceTransfer pending;");
+                if error_handler {
+                    self.open("source_error_handler([&]()");
+                }
                 self.body(body)?;
+                if error_handler {
+                    self.close(");");
+                }
                 self.close("");
             }
         }
@@ -400,9 +408,14 @@ impl<'a> Emitter<'a> {
         self.line(&format!("}}{suffix}"));
     }
 
-    fn temp(&mut self, expression: &str) -> String {
+    fn temp_name(&mut self) -> String {
         let name = format!("temp{}", self.next_temp);
         self.next_temp += 1;
+        name
+    }
+
+    fn temp(&mut self, expression: &str) -> String {
+        let name = self.temp_name();
         self.line(&format!("[[maybe_unused]] auto {name} = {expression};"));
         name
     }

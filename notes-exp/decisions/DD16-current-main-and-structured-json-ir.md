@@ -73,8 +73,8 @@ of consumer support beyond the delivered capability manifest.
     runtime family: functions/typed results, branches, C-style continuation,
     collection passing, external stdout capture with separate status, and
     current EXIT/ERR routing. Refuse unsupported features explicitly.
-    Regex, bounded pipelines/readers/jobs, close and persistent redirects
-    are delivered extensions. General replacement/captures, signals,
+    Regex, bounded pipelines/readers/jobs, close, persistent redirects and
+    general process replacement are delivered extensions. General captures, signals,
     directory selectors and ERR call attempts retain their later owners.
 
 ## Baseline and authority
@@ -184,6 +184,13 @@ JSON9 separately retains resolved command-bearing exec targets at the actual
 producer handoff; this semantic fact does not select new replacement contexts.
 [Journal 066](../journal/066-ordered-redirects-and-exec-targets.md) records the
 bounded implementation and explicit native file-state differences.
+The subsequent [replacement increment](../journal/067-process-replacement-and-generated-err.md)
+uses those targets in the remaining admitted process contexts and applies
+the same ordering rule. A fifth file-state difference pins replacement
+argument ordering. Native's separate forwarded-exec setup defect is
+[backlogged](../../notes/tasks/bug-return-exec-redirect-setup-aborts.md)
+under DG's direction to retain the correct C++ forwarding, not redefine
+the language around that defect.
 
 ## Readability and proof
 

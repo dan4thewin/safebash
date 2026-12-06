@@ -46,8 +46,8 @@ PipelineResult read_pipeline(std::vector<std::vector<std::string>> &commands,
 PipelineResult run_stages(const std::vector<Stage> &stages,
                           const std::function<void(int)> &body = {});
 void redirect_stage(detail::StageState &state, const Redirect &redirect);
-[[noreturn]] void exec_stage(detail::StageState &state, std::string_view executable,
-                             const std::vector<std::string> &arguments);
+[[noreturn]] void exec_process(detail::StageState *state, std::string_view executable,
+                               const std::vector<std::string> &arguments, int argument_status);
 std::int64_t process_id() noexcept;
 std::size_t read_some(int fd, char *buffer, std::size_t capacity,
                       std::string_view operation = "read command output");

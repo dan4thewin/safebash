@@ -8,7 +8,8 @@ ownership of descriptor metadata: mirror semantic source descriptors and
 channel setup, and expose compiler choices in the IR where necessary.
 The AI implemented the original runtime-first slice without changing the
 producer or its protected proposal. Subsequent generated support follows
-DD16; the persistent-descriptor increment is recorded below.
+DD16; persistent descriptors, lazy targets and process replacement are
+recorded below.
 
 ## Compiler/runtime seam
 
@@ -41,7 +42,7 @@ skips every active reserved number, including originally closed ones.
 A late reservation conflicting with a still-owned private descriptor is
 an explicit setup error rather than permission to overwrite it.
 
-JSON8 now exports this already-computed set; the generated driver passes it
+JSON9 exports this already-computed set; the generated driver passes it
 to `run` without duplicating compiler analysis. The original runtime trial
 introduced no producer or consumer implementation.
 
@@ -65,8 +66,9 @@ resolved. Paths retain counted bytes until the OS boundary.
 or ordinary C++ block temporary descriptor bindings. Results remain
 ordinary caller-owned variables, as in the existing capture/reader APIs.
 The callback introduces no source function, persistent redirect, or hidden
-checkpoint. A future consumer sequences path evaluation according to its
-IR; this runtime receives already-owned paths.
+checkpoint. The consumer follows DD16's arguments-first rule, then evaluates
+and applies one attached target at a time. The runtime receives already-owned
+paths; native timing observations are not translation instructions.
 
 Specifications apply left to right: output then `2>&1` merges stderr into
 the new output, while `2>&1` then output preserves stderr's earlier channel.
@@ -140,14 +142,39 @@ still checks setup, unlike `- close`. Conditions and negation can handle it.
 This preserves current native behavior rather than adopting the separately
 pending general file-recovery policy.
 
-JSON8 does not yet retain ordinary-command redirect timing. The consumer
-therefore admits only non-executing persistent targets, recursively refusing
-captures, slurps and arithmetic even inside indexes. General replacing exec
-remains separate from this descriptor operation.
 [Journal 065](../journal/065-persistent-descriptors.md) records execution,
-resource and independent regression evidence.
+resource and independent regression evidence for the original transaction.
+
+The lazy `RedirectStep` overload declares each destination before effects,
+allowing every destination to be snapshotted first. Each callback then
+evaluates its target immediately before application. Require its returned
+destination to match the declaration. Callback exceptions remain outside the
+setup catch: they restore descriptors but cannot become handled setup errors.
+Supported arithmetic targets are admitted; general captures/slurps still
+refuse. No ordinary-command timing table is needed.
+[Journal 066](../journal/066-ordered-redirects-and-exec-targets.md) records
+this extension and JSON9's resolved exec-target handoff.
+
+## Command-bearing replacement
+
+General replacement uses the retained absolute, NUL-free target and preserves
+the current PID, including through separately rendered functions and child
+bodies. It does not commit a persistent descriptor transaction. Its attached
+redirects nest temporary single-step scopes, retaining arguments before
+sequential target evaluation/application. Failed setup restores descriptors,
+preserves earlier file effects and skips later targets and the replacement.
+
+Compatible conditions, negation, logical handling and return forwarding can
+consume setup status 1; source discard still checks it. Native's forwarded
+setup failure incorrectly enters ERR. DG directed keeping C++ forwarding and
+[backlogging the native repair](../../notes/tasks/bug-return-exec-redirect-setup-aborts.md).
+Actual replacement failure remains terminal: source argv/NUL errors use 1,
+exec syscall errors use 127. Neither can become a returned command result.
+Replacement does not rebind saved invoker channels.
+[Journal 067](../journal/067-process-replacement-and-generated-err.md)
+records the implementation and independent controls.
 
 Public wait, generated stages and jobs are already delivered by the
 [process owner](../tasks/cpp-process-reader-emission.md). That owner remains
-open for executable persistent targets, general replacement and captures;
+open for general captures and real compiler-managed buffer transport;
 runtime APIs alone do not grant wider source admission.

@@ -177,6 +177,8 @@ enum class SignalDisposition { Ignore, Default, Flag, Exit };
 
 [[noreturn]] void exit_program(std::int64_t status = 0);
 [[noreturn]] void fail_program(std::int64_t status = 1);
+[[noreturn]] void exec_program(std::string_view executable,
+                               const std::vector<std::string> &arguments = {});
 void signal(int number, SignalDisposition disposition);
 [[nodiscard]] int signum() noexcept;
 void clear_signum() noexcept;

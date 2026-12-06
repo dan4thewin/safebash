@@ -374,7 +374,7 @@ void StageContext::redirect(const Redirect &redirect) const {
 
 [[noreturn]] void StageContext::exec(std::string_view executable,
                                      const std::vector<std::string> &arguments) const {
-    platform::exec_stage(state_, executable, arguments);
+    platform::exec_process(&state_, executable, arguments, 2);
 }
 
 std::string capture_pipeline(const std::vector<Command> &commands) {

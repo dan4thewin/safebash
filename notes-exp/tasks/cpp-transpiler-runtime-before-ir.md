@@ -19,9 +19,9 @@ gates:
 
 The 2026-12-01 [current-main roadmap](cpp-current-main-roadmap.md) and
 [DD#16](../decisions/DD16-current-main-and-structured-json-ir.md) supersede
-the original runtime-before-IR delivery order. The next delivery goal is
-the [first generated slice](cpp-first-generated-slice.md), which depends
-only on the bounded runtime alignment, not completion of this task.
+the original runtime-before-IR delivery order. The
+[first generated slice](cpp-first-generated-slice.md) is delivered; it needed
+only the bounded runtime alignment, not completion of this task.
 
 Retain the standalone C++17 library and useful hand-written runtime controls.
 The producer draft is now approved for revision/publication and the consumer
@@ -44,10 +44,17 @@ Generated stages, parent readers, jobs and source wait latches are now
 delivered too; see the [process owner](cpp-process-reader-emission.md).
 Its [persistent-descriptor increment](../journal/065-persistent-descriptors.md)
 adds close, whole-list descriptor transactions and atomic invoker rebinding.
-The latest [ordering and target increment](../journal/066-ordered-redirects-and-exec-targets.md)
+The [ordering and target increment](../journal/066-ordered-redirects-and-exec-targets.md)
 adds lazy persistent targets, consistent arguments-first C++ ordering and
-retained resolved exec targets. General replacing exec and general/buffer
-captures remain open, not prerequisites to using the delivered library forms.
+retained resolved exec targets.
+[General replacement](../journal/067-process-replacement-and-generated-err.md)
+now uses those targets without an extra fork, including through named
+functions and child/handler bodies. Its temporary setup is independently
+handleable; actual replacement failures stay terminal. The same increment
+adds the generated-ERR terminal operational-error adapter, without changing
+hand-written host callbacks or implementing ERR attempts.
+General/buffer captures remain open, not prerequisites to using the
+delivered library forms.
 
 Implementation lives under `sash-cpp/`, not inside `sash-rt` or the existing
 SSA-based C backend. Its journal, tasks, decisions, and status live under
@@ -757,24 +764,25 @@ such failures into success.
 
 - [x] Launch explicit executable paths with argument vectors and inherited
   environment data, without a shell or command-string quoting layer.
-- [ ] Finish argument construction before the child path. Reject interior
+- [ ] Complete argument construction before fork on prepared external routes,
+  or after plumbing in a generated child, always before execution. Reject interior
   NUL at executable, argument, environment, and path boundaries rather
   than truncating.
 - [x] Distinguish child-creation, fd-setup, and exec failures from a program
   that successfully starts and exits nonzero. A close-on-exec completion
   pipe plus shared setup status preserves that distinction even if a
   reporting write would fail.
-- [ ] Support foreground execution, background launch, and replacing
+- [x] Support foreground execution, background launch, and replacing
   `exec`. Define signal dispositions and inherited descriptors explicitly.
-- [ ] Implement wait-for-pid and wait-for-any with one child-status owner.
+- [x] Implement wait-for-pid and wait-for-any with one child-status owner.
   Preserve the distinction between pid, child status, and wait error.
-- [ ] Keep a status reaped by an authored wait available to its owning
+- [x] Keep a status reaped by an authored wait available to its owning
   pipeline. Do not wait twice or invent an `ECHILD` failure after a
   successful public reap.
-- [ ] Distinguish owned foreground work from background jobs allowed to
+- [x] Distinguish owned foreground work from background jobs allowed to
   outlive the program. A blanket runtime destructor must not wait for
   every background process.
-- [ ] Give forked C++ function stages an explicit child entry/exit
+- [x] Give forked C++ function stages an explicit child entry/exit
   boundary. They must not unwind through inherited parent ownership or
   run the parent's terminal handlers by accident.
 
@@ -871,7 +879,7 @@ Source admission belongs to the future consumer, not a temporary parser.
   document that all nested source scopes, including both handlers, reject them.
 - [x] Retain ordinary checking in EXIT, including called bodies and setup;
   demonstrate explicit handling in ERR without an inherited unchecked mode.
-- [ ] Migrate the implemented cause/status machinery to orderly exit at
+- [x] Migrate the implemented cause/status machinery to orderly exit at
   every status and explicit fail including zero. The bounded alignment owner
   replaces the historical explicit-256-to-ERR rule, preserving full i64
   until the process boundary.
@@ -885,7 +893,7 @@ Source admission belongs to the future consumer, not a temporary parser.
   of invoker snapshots, including heap failure during bootstrap.
 - [x] Pin completed global writes, unpublished interrupted assignments,
   isolated ERR captures, and allocation-free terminal entry.
-- [ ] Keep cleanup ownership separate in forked children. Discard
+- [x] Keep cleanup ownership separate in forked children. Discard
   inherited reader ownership rather than adopting the parent's children.
 - [x] Record signals using signal-safe state only. Perform C++ cleanup,
   diagnostics, and terminal callbacks in ordinary execution context.
@@ -902,11 +910,11 @@ Source admission belongs to the future consumer, not a temporary parser.
   failure, through the selected program-level policy. The final
   diagnostic path must not depend on allocating another large string.
 
-The remaining unchecked child-ownership item is for future forked C++
-stages/jobs. Existing external pre-exec children never unwind inherited
-C++ owners; the lifecycle prevents parent handlers in children, but is not a
-new implementation of inherited-reader disposal. Persistent redirects and
-public wait remain their own roadmap items.
+Generated stages/jobs now dispose of inherited readers and private descriptor
+owners before evaluating their bodies; they neither adopt parent children nor
+unwind inherited parent frames. Persistent redirects and public wait are
+delivered too. Compiler-owned signal placement, general captures and ERR
+attempts retain their separate generated-support owners.
 
 Do not use `std::exit` or a generic process destructor as a substitute for
 the lifecycle: automatic C++ objects, terminal handlers, foreground children, and

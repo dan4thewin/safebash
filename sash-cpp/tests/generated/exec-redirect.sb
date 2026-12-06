@@ -1,0 +1,4 @@
+EXIT { echo wrong-EXIT }
+ERR { echo wrong-ERR }
+exec /bin/sh -c 'echo out; echo error >&2; exit 7' >command.out 2>&1
+echo wrong-continuation

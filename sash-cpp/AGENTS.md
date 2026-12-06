@@ -31,9 +31,9 @@ producer implements JSON version 9, documented in `../docs/IR.md`.
 `transpiler/README.md` is the exact delivered capability manifest, not a
 whole-language claim. Bounded runtime alignment, the first generated slice,
 regex, marked/redirected generated pipelines, parent readers, jobs/latches,
-close, lazy persistent targets and retained direct-job exec targets are
-delivered. General replacing exec, general/buffer captures, selectors,
-signals and ERR attempts retain their owners.
+close, lazy persistent targets and general process replacement are delivered.
+General/buffer captures, selectors, signals and ERR attempts retain their
+owners.
 Do not treat the old native tree or hand-written
 pairs as current-main/generated-code evidence.
 
@@ -52,6 +52,10 @@ native index. This developer census is not a dependency of runtime tests
 or the independent consumer, and does not replace semantic review.
 `mk -p 1 fault-test` adds Linux strace probes; run it without sanitizer
 instrumentation. The native command helper is deliberately unsanitized.
+Runtime child fixtures catch `std::exception` and exit 1. An inner assertion
+failure can therefore masquerade as the expected failure status, even after
+the operation printed a matching diagnostic substring. Assert the expected
+diagnostic count/bytes or another independent observation too.
 
 After building the native compiler/runtime, `mk -p 1 slice-test` additionally
 builds/checks the independent consumer, generates the real source/JSON/C++
@@ -186,6 +190,14 @@ differences explicit in the corpus and the existing native repair owner.
 Command-bearing exec uses JSON9's retained resolved target, never a second
 PATH lookup or the authored bare word; a retained path is not necessarily
 absolute, so enforce the consumer's admitted-path requirement separately.
+`exec_program` replaces the current process without another fork, including
+from separately rendered functions. Keep the active child's typed failure
+publication across those calls. Source argv/NUL failures are terminal status 1;
+exec syscall failures are terminal 127. Public `StageContext::exec` retains
+argument-error status 2. Do not make replacement failures catchable command
+results. Attached redirect setup is separate: temporary scopes return status 1
+to a compatible consumer, including forwarding, but source discard still
+checks it. Replacement does not rebind saved invoker channels.
 Unstarted stages have no invented exit status. Close every remaining parent
 endpoint before waiting for any child, including partial construction and
 consumer unwinding.
@@ -243,8 +255,8 @@ Generated jobs clear parent control/reader destinations, not inherited
 lexical positionals, locals or collection slots. Preserve the physical
 pre-fork last-child PID: the parent's new PID assignment occurs after fork.
 Latch permissions remain frontend-owned. Ordinary external jobs retain the
-current native wrapper; only the bounded directly emitted absolute `exec`
-replaces it. Unjoined jobs have no pipeline outcome owner, so their unhandled
+current native wrapper; command-bearing exec, including through a named
+callee, replaces that child. Unjoined jobs have no pipeline outcome owner, so their unhandled
 setup failures must report locally. Neither an outer discard nor job
 completion may suppress body/argument checks or invoke parent handlers.
 
@@ -304,8 +316,11 @@ when their effects or failures make order observable.
 strings and string cells. Keep DD#77's complete, signed-i64 grammar and
 allocation-free parsing. Invalid or out-of-range input follows disposition,
 not ArithmeticError; valid zero must not default. Required messages are
-lazy and use the existing status-2 renderer. EXIT remains checked; ERR
-must explicitly handle operational failures.
+lazy and use the existing status-2 renderer. EXIT remains checked. Generated
+ERR wraps operational failures in a terminal source adapter: report once,
+terminate without re-entry or continuation, and do not leak an exception into
+the host. This is not ERR attempt/recovery support. Hand-written host ERR
+callbacks retain their separate escaping-exception contract.
 
 Pass ordinary C argc/argv explicitly to `arg`/`argv`; snapshots own their
 strings, include argv0 by default, and reindex slices from zero. Optional

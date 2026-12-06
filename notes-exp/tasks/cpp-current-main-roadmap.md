@@ -138,9 +138,14 @@ persistent targets, consistent arguments-first C++ ordering under DG's ruling,
 and JSON9 resolved exec-target retention used by direct jobs. Native timing
 observations are no longer C++ placement instructions; an ordinary timing
 table is not a prerequisite.
-Process/reader generation remains active in dependency order: general process
-replacement using retained targets, then general captures and real buffer
-transport.
+[Journal 067](../journal/067-process-replacement-and-generated-err.md) delivers
+general replacement using retained targets, temporary attached setup and
+actual PID preservation across main/functions/handlers/children. Generated
+ERR operational failures terminate once instead of escaping as host exceptions;
+this does not implement ERR attempts. DG kept correct C++ setup forwarding
+and backlogged the native defect.
+Process/reader generation remains active in dependency order: general
+captures, then real compiler-managed buffer transport.
 `glob`/`rglob` stay with the remaining runtime's common-selector work;
 signals, ERR attempts and remaining emitter families are still open.
 This coordinator is not complete; adoption onto main remains separate.

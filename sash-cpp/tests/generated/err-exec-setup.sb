@@ -1,0 +1,2 @@
+ERR { echo "ERR:$?"; exec /bin/true >missing/file; echo wrong-continuation }
+fail 5
