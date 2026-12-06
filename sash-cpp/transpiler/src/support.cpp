@@ -60,10 +60,15 @@ template <typename Read> auto source_read(Read &&read) {
 }
 
 template <typename Body>
-void source_redirect(std::initializer_list<sash::Redirect> redirects, Body &&body) {
+bool source_redirect(std::initializer_list<sash::Redirect> redirects, Body &&body, bool handled) {
     if (const auto error = sash::try_redirected(redirects, std::forward<Body>(body))) {
+        if (handled) {
+            last_status = 1;
+            return false;
+        }
         throw sash::SetupError(*error, 1);
     }
+    return true;
 }
 
 template <typename Body>

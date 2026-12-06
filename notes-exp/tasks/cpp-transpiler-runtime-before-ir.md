@@ -75,6 +75,12 @@ close-before-return, with source-only LF/status projection. Filename NUL
 rejects in C++ and the coupled native runtime repair. Remaining anonymous-result
 subforms stay with the process owner; direct slurp conditions retain the
 native recoverable-file policy boundary.
+[Redirected results](../journal/073-redirected-results.md) now retain generic
+discard and compatible void/status/int forwarding across descriptor restoration.
+Handled attached setup/restoration returns false/status 1, replacing a completed
+result without undoing effects. Operand/body errors remain outside redirect
+catches; capture-I/O remains a separate publication barrier. No runtime-library
+change or general file-recovery migration was needed for this increment.
 
 Implementation lives under `sash-cpp/`, not inside `sash-rt` or the existing
 SSA-based C backend. Its journal, tasks, decisions, and status live under

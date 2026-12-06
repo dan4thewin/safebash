@@ -1,0 +1,54 @@
+int calls=0
+fn number -> int {
+    (( calls += 1 ))
+    echo "integer:$1"
+    return 257
+}
+fn predicate {
+    (( calls += 1 ))
+    echo "status:$1"
+    return -257
+}
+fn action { (( calls += 1 )); echo void }
+fn forward_int -> int { return number value >integer.out }
+fn forward_status { return predicate value >status.out }
+fn forward_void { return action >void.out }
+fn forward_external { return /bin/sh -c 'printf external; exit 9' >external.out }
+fn forward_echo { return echo builtin >echo.out }
+fn forward_write { return write joined >write.out }
+fn forward_noop { return : >noop.out }
+fn store { A[0]=changed; echo "$1"; return 257 }
+fn forward_slot { return store "$1" =A >slot.out }
+fn read_result { echo output; return readline _ }
+fn forward_read { return read_result 2>reader.err }
+fn from_reader {
+    /usr/bin/printf 'x\n' | while readline _ {
+        return predicate reader >reader.out
+    }
+    return 1
+}
+- predicate discard >discard-status.out
+- number discard >discard-int.out
+- /bin/sh -c 'echo discarded; exit 4' >discard-external.out
+- echo discarded-builtin >discard-echo.out
+if forward_status { echo wrong } else { echo "status:$?" }
+int value=$(forward_int)
+echo "integer:$value"
+forward_void
+if forward_external { echo wrong } else { echo "external:$?" }
+if forward_echo { echo "echo:$?" }
+if forward_write { echo "write:$?" }
+if forward_noop { echo "noop:$?" }
+array values=(old)
+if forward_slot token =values { echo wrong } else { echo "slot:$?:${values[0]}" }
+for label in data eof {
+    if forward_read { echo "$label:true:$?" } else { echo "$label:false:$?" }
+}
+if captured=$(forward_read 2>capture.err) {
+    echo wrong
+} else {
+    echo "capture:false:$?:${captured:!}"
+}
+if from_reader { echo wrong } else { echo "reader:$?" }
+str text=$(echo start; return forward_void >again.out)
+echo "void-capture:${text:!}:calls:$calls"

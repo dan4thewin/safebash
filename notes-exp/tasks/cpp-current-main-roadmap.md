@@ -166,6 +166,11 @@ arguments; interrupted attempts leave the target unchanged. The coupled
 file slurps through in-process counted reads, once-only ordered filenames,
 source LF completion and checked publication. The coupled native runtime
 repair rejects embedded filename NUL rather than opening its prefix.
+[Journal 073](../journal/073-redirected-results.md) delivers generic redirected
+discard and compatible void/status/int forwarding. Results survive descriptor
+restoration; handled setup/restoration failure becomes false/status 1 without
+catching operand/body failures or rolling back effects. Captured predicates
+apply that same attached-redirect rule; native discrepancies retain named owners.
 Process/reader generation remains active in dependency order. Direct slurp
 conditions retain the native policy owner; unsupported anonymous results and
 other subforms remain explicit limits.

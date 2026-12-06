@@ -402,6 +402,9 @@ full signed numeric status independently, including false-with-zero reader
 EOF through forwarding. Both true and false completion publish this attempt's
 bytes, including empty output; interrupted body/operand/setup/terminal paths
 preserve the old receiving scalar and already-completed global effects.
+The redirect-result increment below supersedes that setup assertion:
+handled attached setup/restoration is a completed false result, not an
+interrupted capture.
 Generic redirected conditions retain their result outside descriptor callbacks,
 and named calls prepare canonical scalar/collection arguments before redirects.
 The coupled `until` repair uses the shared condition-negation projection,
@@ -447,6 +450,46 @@ capture. Its unreachable assertion was removed, not used to justify a
 public API change. The corrected runtime test source was recompiled and run
 on all four platforms; unchanged producer/runtime/generated campaigns remain
 the same accepted cohort.
+
+## Delivered redirected results and completion failures
+
+[Journal 073](../journal/073-redirected-results.md) extends generic temporary
+redirects to legal discard and compatible void/status/int forwarding around
+external, named, echo/write/no-op commands. Owning result temporaries survive
+descriptor callbacks and preserve full signed integers and independent
+status/truth, including reader EOF false with numeric zero. Canonical typed
+collection arguments and arguments-first target ordering remain.
+
+Conditions and status forwarding handle returned attached-redirect failures
+as false/status 1. A restoration error can follow a completed body, so it
+must replace any saved success without rolling back completed global or I/O
+effects. The runtime callback remains outside setup/restoration catches:
+operand/body errors and terminal transfers never become handled redirects.
+Discard and void/int forwarding keep checked setup; no fabricated integer or
+pending general file-recovery policy is introduced.
+
+DD88's existing named-predicate rule also applies to attached redirects:
+failed setup completes false and publishes empty output, not the previous
+scalar. Capture construction/completion I/O remains an independent publication
+barrier. Native's ERR/old-target result is recorded with the
+[file-failure owner](../../notes/tasks/recoverable-file-failures.md).
+The [external/exec return owner](../../notes/tasks/bug-return-exec-redirect-setup-aborts.md)
+now includes the ordinary-external failure measured in both native/C, with a
+working named-predicate forwarding control. Direct redirected integer captures
+still fail producer SB4075 under their
+[existing owner](../../notes/tasks/bug-int-capture-redirect-switches-kind.md);
+forwarding inside a named function is a distinct supported form.
+
+Four new fixtures add thirteen executions. The complete cohort has 115 sources,
+162 generated executions, 161 native comparisons, 206 boundary groups and the
+unchanged 100 runtime groups/four helper I/O cases. Fresh GCC, Clang,
+independently generated GNU ASan and actual Apple admission/execution pass.
+Four frozen-before capability refusals, the old captured-setup runtime failure
+and six independently compiled mutation mechanisms fail permanent assertions.
+Actual calibrated restoration EIO covers both condition and forwarding;
+the fail-fast negative control observes the condition route only.
+The ordinary native gate preserves all 13,786 prior identities/statuses and
+the same 22 skips.
 
 ## Delivery checklist
 
@@ -501,6 +544,10 @@ the same accepted cohort.
 - [x] Emit ordinary checked file slurps, preserving byte/newline treatment,
   filename evaluation, taint and complete publication. Direct slurp conditions
   retain the native [recoverable-file owner](../../notes/tasks/recoverable-file-failures.md).
+- [x] Emit generic redirected discard and compatible forwarding, retaining
+  void/status/int kinds, full status/truth and results across restoration.
+  Handle attached condition/status failures without catching operands/bodies
+  or erasing completed effects; preserve independent capture publication.
 - [ ] Complete remaining supported-language capture/result subforms without
   inventing a result for an anonymous body or adopting pending native policy.
   Delivered transport and predicate conditions alone do not close this owner.

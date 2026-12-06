@@ -166,7 +166,7 @@ larger than this manifest.
 | `command_substitution` | Admitted sole commands/pipelines and structured general stdout bodies, including nested captures and attached redirects, in otherwise-supported word positions: binding RHSs, arguments, interpolation, collection elements, keys/indexes and test/dispatch operands. Direct integer function values and admitted value intrinsics are distinct from stdout; regex values and parser-normalized substitution sugar/chains remain admitted. Retained acquisition facts select real memory buffering or kernel storage; the consumer does not infer eligibility. Reached operands evaluate once in source order into owned values; outer condition/discard does not handle their failures. General bodies run in-process with fresh private entry, inherited lexical arguments/slots and independent loop/reader/return destinations. Eligible single-producer named-predicate conditions, including redirected calls, preserve bytes, full status and actual truth independently. Completed true/false attempts publish their bytes, even when empty. Bare return and compatible void forwarding are supported; result-bearing anonymous returns/forwarding and multi-statement capture conditions refuse. |
 | `slurp_file` | Ordinary checked `$(<file)` in otherwise-admitted word positions. Evaluate the filename once in source order, render admitted integer filenames, read in-process, close successfully, then strip trailing LF and publish the owning string. Empty input succeeds; counted NUL/CR data survives. Filename NUL rejects. File-I/O errors project to source status 1 without catching operand/allocation failures or replacing the receiving value. Direct slurp capture conditions remain outside this slice. |
 | Value intrinsics | `arg INDEX LITERAL_DEFAULT`, `argc`, `status`, `getcpid`, `waitstatus`, `len COLLECTION`, `strlen STRING` and the regex values above, using retained operand/value facts. Bare `arg`, every `getenv` form, arbitrary statement spellings and the remaining intrinsic families refuse. |
-| External `command`, `redirected` | Resolved external calls and temporary ordered redirects around admitted commands/readers. Generic external/named command conditions preserve truth outside redirect callbacks; named calls retain canonical typed collection arguments. Generic discarded/forwarded redirected commands refuse; the existing reader/exec paths retain their own handling and compatible forwarding. Arguments are retained before attached target evaluation/setup in every admitted form; each target is evaluated/applied before advancing. Handled stage-redirect failures retain typed errno/public status 2 without a diagnostic leak. Reader setup attempts are separate from callback/body errors. Source-FD reservations enter the driver before private allocation and survive handler dispatch. The bounded persistent-exec form is listed above. |
+| External `command`, `redirected` | Resolved external calls and temporary ordered redirects around admitted commands/readers. External, named, echo/write/no-op calls support legal discard and compatible void/status/int forwarding. Saved results survive descriptor callbacks; status retains its actual truth independently. Conditions and status forwarding handle returned setup/restoration failures as false/status 1, replacing any completed result without rolling back effects. Discard and void/int forwarding still check attached setup. Named calls retain canonical typed collection arguments. Arguments precede ordered target evaluation/application; operand/body failures remain outside redirect handling. Other redirected builtin/compound forms refuse. Stage redirects retain typed errno/public status 2; existing reader/exec paths retain their own handling. Source-FD reservations precede private allocation and survive handlers. |
 | Program `exit` / `err` fields | Absent and explicitly empty handlers remain distinct. Generated private callbacks read actual globals and full incoming status. Completed writes survive; an interrupted scalar RHS stays unpublished. Uncaught operational errors in generated ERR terminate once without re-entry, continuation or an escaping host exception. No ERR attempt/recovery form. |
 
 Other operations are explicit refusals, including `group`, direct slurp conditions,
@@ -202,12 +202,24 @@ Named-predicate capture conditions carry captured bytes, full signed status
 and actual Boolean truth separately. A forwarded reader can return false at
 EOF with numeric status zero; neither that truth nor a status such as 257 or
 -257 is narrowed to a process exit byte. Completed true and false attempts
-publish their own output, including empty bytes. Body, operand, setup and
-terminal failures still interrupt publication rather than becoming an authored
-false result. Generic redirected conditions retain truth outside descriptor
-callbacks, and named calls prepare canonical scalar/collection arguments
-before applying redirects. Reading fd input does not itself force kernel
-stdout capture: the retained output-acquisition fact selects transport.
+publish their own output, including empty bytes. A handled attached redirect
+failure completes false/status 1: failed setup binds empty output, while a
+restoration failure preserves completed effects and replaces any saved success.
+Capture construction/completion I/O, operand, body and terminal failures still
+interrupt publication. Generic redirected conditions and compatible forwarding
+retain their result outside descriptor callbacks; named calls prepare canonical
+scalar/collection arguments before applying redirects. Reading fd input does
+not itself force kernel stdout capture: the retained output-acquisition fact
+selects transport.
+
+Redirected integer forwarding preserves the integer, never its process-byte
+projection; void forwarding creates no result. Failed setup for either remains
+checked rather than fabricating an integer or status. Legal source discard
+discards the command's result, not its attached setup. This bounded delivery
+does not implement the pending general file-recovery policy.
+Direct redirected integer-value captures remain refused at the producer's
+[capture-kind defect](../../notes/tasks/bug-int-capture-redirect-switches-kind.md);
+forwarding a redirected integer inside a function is a distinct admitted form.
 
 Ordinary file slurps use `sash::read_file`, not an external command or a
 stdout-capture body. Filename storage remains owned through the read. The
@@ -247,8 +259,11 @@ catch failed replacement. Source argv/NUL errors terminate with 1 and exec
 syscall failures with 127, including under discard and inside ERR. Named
 functions retain their enclosing child's typed error publication. The public
 runtime `StageContext::exec` argument-error status remains 2.
-Native's [forwarded exec setup defect](../../notes/tasks/bug-return-exec-redirect-setup-aborts.md)
+Native's [forwarded external/exec setup defect](../../notes/tasks/bug-return-exec-redirect-setup-aborts.md)
 is explicitly backlogged: DG directed keeping the correct C++ forwarding.
+Native captured-predicate attached setup also still enters ERR without
+publishing this attempt; the [file-failure owner](../../notes/tasks/recoverable-file-failures.md)
+records that discrepancy. The corpus asserts both native differences separately.
 This does not implement the pending native exec-in-stdout-capture rejection
 or add a transitive consumer analysis; direct integer calls are not stdout
 captures.

@@ -837,10 +837,6 @@ impl Emitter<'_> {
                 _ => {}
             }
         }
-        ensure(
-            matches!(usage, Use::Statement | Use::Condition),
-            "unsupported: discarded or forwarding redirected command",
-        )?;
         let StmtKind::Command { args, .. } = &inner.kind else {
             return self.unsupported(node, "redirected compound");
         };
@@ -868,20 +864,45 @@ impl Emitter<'_> {
         usage: Use,
         emit: impl FnOnce(&mut Self) -> Result<Option<String>, String>,
     ) -> Result<Option<String>, String> {
-        let verdict = (usage == Use::Condition).then(|| self.temp("false"));
+        let forwarded_kind = (usage == Use::Forward)
+            .then(|| self.return_kind())
+            .transpose()?;
+        let initial = match (usage, forwarded_kind) {
+            (Use::Condition, _) => Some("false"),
+            (_, Some(ResultKind::Status)) => Some("SourceStatus{1}"),
+            (_, Some(ResultKind::Int)) => Some("std::int64_t{0}"),
+            _ => None,
+        };
+        let saved = initial.map(|value| self.temp(value));
+        let handled = usage == Use::Condition || forwarded_kind == Some(ResultKind::Status);
+        let mut completions = Vec::new();
         for redirect in redirects {
             let value = self.redirect_value(redirect)?;
-            self.open(&format!("source_redirect({{{value}}}, [&]()"));
+            let completion = handled.then(|| self.temp_name());
+            let prefix = completion
+                .as_ref()
+                .map(|name| format!("const auto {name} = "))
+                .unwrap_or_default();
+            self.open(&format!("{prefix}source_redirect({{{value}}}, [&]()"));
+            completions.push(completion);
         }
         let result = emit(self)?;
-        if let Some(verdict) = &verdict {
-            let result = result.ok_or("redirected command has no condition result")?;
-            self.line(&format!("{verdict} = {result};"));
+        if let Some(saved) = &saved {
+            let result = result.ok_or("redirected command has no required result")?;
+            self.line(&format!("{saved} = {result};"));
         }
-        for _ in redirects {
-            self.close(");");
+        for completion in completions.into_iter().rev() {
+            self.close(&format!(", {handled});"));
+            if let Some(completion) = completion {
+                // Restoration can fail after the body has supplied its result.
+                let saved = saved.as_ref().expect("handled redirect has a saved result");
+                let initial = initial.expect("handled redirect has a failure result");
+                self.open(&format!("if (!{completion})"));
+                self.line(&format!("{saved} = {initial};"));
+                self.close("");
+            }
         }
-        Ok(verdict)
+        Ok(saved)
     }
 
     fn replacing_exec(

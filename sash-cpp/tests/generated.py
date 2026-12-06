@@ -18,6 +18,12 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / "tests" / "generated"
 WIRE_VERSION = 9
 EXPECTED = {
+    "redirected-results": b"status:-257\ninteger:257\nexternal:9\necho:0\nwrite:0\nnoop:0\n"
+    b"slot:257:changed\noutput\ndata:true:0\noutput\neof:false:0\n"
+    b"capture:false:0:output\nreader:-257\nvoid-capture:start:calls:7\n",
+    "redirected-setup": b"ERR:1:0\n",
+    "redirected-barriers": b"ERR:1:9\n",
+    "redirected-restoration": b"inside\nhandled:true:0:9\n",
     "slurp-values": b"empty:[][]\nbytes:[A\0B\r]\ninteger:[integer-path]\nlarge:["
     + b"x" * 16384 + b"\0tail\r]\nstatus:257:integer-path:257\n",
     "slurp-contexts": b"one:first\ntwo:first\nouter:inner:first\norder:first:first:second:1\n",
@@ -163,6 +169,7 @@ EXPECTED = {
     "err-exec-setup": b"ERR:5\n",
 }
 INPUTS = {
+    "redirected-results": b"record\n",
     "capture-readers": b"stdin-one\nstdin-two\n",
     "buffer-readers": b"row\nstdin-one\nstdin-two\n",
     "operand-contexts": b"stdin\n",
@@ -173,6 +180,17 @@ INPUTS = {
     "reader-forward": b"inverted\none\n",
 }
 FILES = {
+    "redirected-results": {
+        "integer.out": b"integer:value\n", "status.out": b"status:value\n",
+        "void.out": b"void\n", "external.out": b"external", "echo.out": b"builtin\n",
+        "write.out": b"joined", "noop.out": b"", "slot.out": b"token\n",
+        "reader.err": b"", "capture.err": b"", "reader.out": b"status:reader\n",
+        "discard-status.out": b"status:discard\n", "discard-int.out": b"integer:discard\n",
+        "discard-external.out": b"discarded\n", "discard-echo.out": b"discarded-builtin\n",
+        "again.out": b"",
+    },
+    "redirected-setup": {"early.out": b"", "late.out": None, "missing": None},
+    "redirected-restoration": {"redirected.err": b""},
     "predicate-capture-redirects": {"capture.err": b"body\n", "plain.err": b"body\n"},
     "predicate-capture-publication": {"missing": None},
     "redirects": {"body.txt": b"body\n", "ordered.txt": b"ordered\nappend\n"},
@@ -262,7 +280,7 @@ PID_FILES = {
 NATIVE_REFUSALS = {"regex-target": b"SB5023"}
 CASES = [
     (name, [], 0, None)
-    for name in ("functions", "control", "collections", "exact", "captures",
+    for name in ("redirected-results", "functions", "control", "collections", "exact", "captures",
                  "capture-bodies", "capture-scopes", "capture-readers",
                  "capture-jobs", "capture-descriptors",
                  "buffer-bodies", "buffer-nesting", "buffer-scopes", "buffer-readers",
@@ -280,6 +298,18 @@ CASES = [
                  "persistent-descriptors", "persistent-rollback", "persistent-nested",
                  "persistent-targets", "persistent-target-failure")
 ] + [
+    ("redirected-setup", ["condition"], 0, None),
+    ("redirected-setup", ["forward-function"], 0, None),
+    ("redirected-setup", ["forward-external"], 0, None),
+    ("redirected-setup", ["discard-function"], 31, b"missing/file: No such file or directory"),
+    ("redirected-setup", ["discard-external"], 31, b"missing/file: No such file or directory"),
+    ("redirected-setup", ["discard-int"], 31, b"missing/file: No such file or directory"),
+    ("redirected-setup", ["forward-int"], 31, b"missing/file: No such file or directory"),
+    ("redirected-setup", ["forward-void"], 31, b"missing/file: No such file or directory"),
+    ("redirected-barriers", ["body"], 31, b"/usr/bin/false: command failed (exit 1)"),
+    ("redirected-barriers", ["operand"], 31, b"division by zero"),
+    ("redirected-restoration", ["condition"], 0, None),
+    ("redirected-restoration", ["forward"], 0, None),
     ("slurp-publication", ["complete"], 0, None),
     ("slurp-publication", ["missing"], 31, b"cannot read file"),
     ("slurp-publication", ["directory"], 31, b"Is a directory"),
@@ -370,7 +400,7 @@ CASES = [
     ("operand-publication", ["kernel"], 31, b"/bin/sh: command failed (exit 7)"),
     ("predicate-capture-publication", ["body"], 31, b"/usr/bin/false: command failed (exit 1)"),
     ("predicate-capture-publication", ["operand"], 31, b"division by zero"),
-    ("predicate-capture-publication", ["setup"], 31, b"missing/file: No such file or directory"),
+    ("predicate-capture-publication", ["setup"], 0, None),
     ("predicate-capture-publication", ["fail"], 31, None),
     ("predicate-capture-publication", ["complete"], 0, None),
 ]
@@ -412,6 +442,12 @@ def succeeded(result, label):
 
 def check_result(name, args, expected_status, diagnostic, result, *, native=False):
     label = name + (":" + args[0] if args else "")
+    native_redirect_gap = native and (
+        (name == "redirected-setup" and args == ["forward-external"])
+        or (name == "predicate-capture-publication" and args == ["setup"]))
+    if native_redirect_gap:
+        expected_status = 31
+        diagnostic = b"missing/file: No such file or directory"
     require(result.returncode == expected_status,
             f"{label}: status {result.returncode}, expected {expected_status}")
     output = result.stdout
@@ -422,6 +458,13 @@ def check_result(name, args, expected_status, diagnostic, result, *, native=Fals
         lines[9:11] = sorted(lines[9:11])
         output = b"".join(lines)
     expected_output = NATIVE_EXPECTED.get(name, EXPECTED[name]) if native else EXPECTED[name]
+    if name == "redirected-setup":
+        if args == ["condition"]:
+            expected_output = b"external:1:0\npredicate:1:0\nnegated:0:0\n"
+        elif args[0].startswith("forward-") and expected_status == 0:
+            expected_output = b"handled:1:0\n"
+    if name == "redirected-barriers" and args == ["operand"]:
+        expected_output = b"ERR:2:5\n"
     if name in ("capture-publication", "buffer-publication"):
         expected_output = {
             "abort": b"ERR:2:9:old\n" if name == "buffer-publication" else b"ERR:1:9:old\n",
@@ -439,7 +482,7 @@ def check_result(name, args, expected_status, diagnostic, result, *, native=Fals
         expected_output = {
             "body": b"ERR:1:9:old\n",
             "operand": b"ERR:2:5:old\n",
-            "setup": b"ERR:1:0:old\n",
+            "setup": b"ERR:1:0:old\n" if native else b"setup:false:1::0\ndone\n",
             "fail": b"ERR:0:9:old\n",
             "complete": b"false:257:unpublished:9\ndone\n",
         }[args[0]]
@@ -479,6 +522,8 @@ def execute(binaries, *, native=False):
                      limit=10, cwd=work, data=INPUTS.get(name, b""))
         check_result(name, args, status, diagnostic, result, native=native)
         files = NATIVE_FILES.get(name, FILES.get(name, {})) if native else FILES.get(name, {})
+        if name == "redirected-barriers":
+            files = {"called.out": None if args == ["operand"] else b"inside:plain\n"}
         for filename, contents in files.items():
             path = work / filename
             if contents is None:
@@ -780,6 +825,45 @@ def slurp_faults(options):
     print(f"generated whole-file I/O faults: {len(cases)} cases; no-process guard: 1")
 
 
+def redirect_faults(options):
+    require(platform.system() == "Linux", "redirect faults require Linux strace injection")
+    build = options.build.resolve()
+    build.mkdir(parents=True, exist_ok=True)
+    program = options.program.resolve()
+    trace = ["strace", "-qq", "-yy", "-e", "trace=dup2"]
+    cases = []
+    for route in ("condition", "forward"):
+        baseline_trace = build / (route + ".baseline.trace")
+        baseline = run([*trace, "-o", baseline_trace, program, route],
+                       build / (route + ".baseline"), cwd=build)
+        check_result("redirected-restoration", [route], 0, None, baseline)
+        calls = [line for line in baseline_trace.read_text().splitlines()
+                 if line.startswith("dup2(")]
+        sites = [number for number, line in enumerate(calls, 1)
+                 if ", 2<" in line and line.split(", 2<", 1)[1].startswith(
+                     str(build / "redirected.err") + ">")]
+        require(len(sites) == 1, f"{route}: expected exactly one stderr restoration")
+        injected_trace = build / (route + ".trace")
+        result = run([
+            *trace, "-e", f"inject=dup2:error=EIO:when={sites[0]}",
+            "-o", injected_trace, program, route,
+        ], build / route, cwd=build)
+        injected = [line for line in injected_trace.read_text().splitlines()
+                    if "(INJECTED)" in line]
+        require(len(injected) == 1 and "EIO" in injected[0]
+                and f", 2<{build / 'redirected.err'}>" in injected[0],
+                f"{route}: injection missed the actual redirect restoration")
+        require(result.returncode == 0 and not result.stderr
+                and result.stdout == b"inside\nhandled:false:1:9\n",
+                f"{route}: restoration failure did not replace the completed result: "
+                f"{result.returncode}, {result.stdout!r}, {result.stderr!r}")
+        require((build / "redirected.err").read_bytes() == b"",
+                f"{route}: a handled restoration failure emitted a diagnostic")
+        cases.append({"route": route, "occurrence": sites[0]})
+    save_json(build / "acceptance.json", {"program_sha256": digest(program), "cases": cases})
+    print(f"generated redirect restoration faults: {len(cases)} cases")
+
+
 def arguments():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
@@ -806,6 +890,9 @@ def arguments():
     slurp = commands.add_parser("slurp-faults")
     slurp.add_argument("--build", type=Path, required=True)
     slurp.add_argument("--program", type=Path, required=True)
+    redirects = commands.add_parser("redirect-faults")
+    redirects.add_argument("--build", type=Path, required=True)
+    redirects.add_argument("--program", type=Path, required=True)
     return parser.parse_args()
 
 
@@ -820,6 +907,8 @@ if __name__ == "__main__":
             capture_faults(args)
         elif args.action == "slurp-faults":
             slurp_faults(args)
+        elif args.action == "redirect-faults":
+            redirect_faults(args)
         else:
             replay(args)
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:

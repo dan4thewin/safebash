@@ -1,0 +1,39 @@
+str route=$(arg 1 condition)
+attest route [[ $route == condition || $route == forward-function ||
+               $route == forward-external || $route == discard-function ||
+               $route == discard-external || $route == discard-int ||
+               $route == forward-int || $route == forward-void ]]
+int completed=0
+fn predicate { completed=9; echo wrong; return 257 }
+fn number -> int { completed=9; echo wrong; return 257 }
+fn action { completed=9; echo wrong }
+fn forward_function { return predicate >early.out 2>missing/file >late.out }
+fn forward_external { return /bin/echo wrong >early.out 2>missing/file >late.out }
+fn forward_int -> int { return number >early.out 2>missing/file >late.out }
+fn forward_void { return action >early.out 2>missing/file >late.out }
+ERR { echo "ERR:$?:$completed"; exit 31 }
+if [[ $route == condition ]] {
+    if /bin/echo wrong >early.out 2>missing/file >late.out {
+        echo wrong
+    } else { echo "external:$?:$completed" }
+    if predicate >early.out 2>missing/file >late.out {
+        echo wrong
+    } else { echo "predicate:$?:$completed" }
+    if ! echo wrong >early.out 2>missing/file >late.out {
+        echo "negated:$?:$completed"
+    }
+} elif [[ $route == forward-function ]] {
+    if forward_function { echo wrong } else { echo "handled:$?:$completed" }
+} elif [[ $route == forward-external ]] {
+    if forward_external { echo wrong } else { echo "handled:$?:$completed" }
+} elif [[ $route == discard-function ]] {
+    - predicate >early.out 2>missing/file >late.out
+} elif [[ $route == discard-external ]] {
+    - /bin/echo wrong >early.out 2>missing/file >late.out
+} elif [[ $route == discard-int ]] {
+    - number >early.out 2>missing/file >late.out
+} elif [[ $route == forward-int ]] {
+    echo "$(forward_int)"
+} else {
+    forward_void
+}

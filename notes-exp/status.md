@@ -12,7 +12,7 @@ The protected native main (`85299be9`), original experiment checkout
 indexes, locks, databases and build products stay independent. Main adoption
 and removal of the old checkout are not part of this authorization.
 
-**Ordinary checked file slurps are delivered.**
+**Redirected discard and compatible return forwarding are delivered.**
 The independent Rust CLI emits readable C++17 from checked JSON9, selecting
 real memory or kernel transport from retained acquisition facts. Memory output
 uses counted string copies without capture descriptors or stdout rebinding.
@@ -32,8 +32,9 @@ attempt's output, true or false, including empty bytes. Captured text, Boolean
 truth and full signed numeric status remain distinct: forwarded reader EOF
 is false even when its status is zero. Redirected calls preserve that truth,
 prepare scalar/collection arguments before redirects and retain the same
-publication boundary. Body, operand, setup and terminal failures still
-interrupt the attempt without replacing the receiving scalar. C++ `until`
+publication boundary. Handled attached setup failure completes false/status 1
+and publishes empty output; capture-I/O, body, operand and terminal failures
+still interrupt the attempt without replacing the receiving scalar. C++ `until`
 now uses the established `while ! COND` truth/status projection rather than
 leaving the producer's unnegated status in the body.
 
@@ -44,6 +45,16 @@ filenames are rendered, and embedded filename NUL rejects. File-I/O errors
 project to source status 1 without catching operand/allocation failures or
 replacing the receiving value. The read itself creates no command status.
 Direct slurp conditions and anonymous status results remain explicit limits.
+
+Generic external, named, echo/write/no-op redirects now support legal discard
+and compatible void/status/int forwarding. Results survive descriptor
+callbacks without narrowing integers or conflating truth and status.
+Returned setup/restoration failure is false/status 1 for conditions/status
+forwarding; restoration can replace a result after the body has completed.
+Completed global/I/O effects remain. Operand/body failures stay outside that
+handling; discard and void/int forwarding retain checked setup. This does not
+adopt the pending general file-recovery policy or fix producer refusal of
+direct redirected integer captures.
 
 Capture construction/completion I/O errors project to source status 1 without
 catching callback failures. Raw runtime bytes retain NUL/CR/final LF; source
@@ -61,30 +72,33 @@ their separate semantics.
 `--emit-ir --skip-regex-validation` delegates literal syntax to the selected
 C++ engine; shared frontend language, immutable-value `r?` proof and taint
 checks remain. No regex certificates or consumer flow checker are added.
-The corpus has 111 sources, 149 C++ executions and 148 native comparisons, with
+The corpus has 115 sources, 162 C++ executions and 161 native comparisons, with
 five explicit native-only file expectations for the pending ordering repair.
 `operand-order` separately asserts native's existing hoisted-word output and
 C++'s required preservation of earlier values.
 `predicate-capture-redirects` likewise has an explicit native stdout expectation
 for the pending argument-order repair.
-The separate forwarded-exec setup defect has its own expected native output;
-DG directed keeping correct C++ forwarding and backlogging the native fix.
+Forwarded external/exec setup and captured-predicate setup also have explicit
+native expectations and repair owners. DG's existing direction keeps correct
+C++ forwarding instead of copying the native defect; DD88 already settles
+the captured-predicate attached-redirect rule.
 Linux GCC/Clang and actual arm64 Apple Clang/libc++ each admit their own corpus
-and pass 202 consumer boundary groups. Runtime/generated execution passes on
+and pass 206 consumer boundary groups. Runtime/generated execution passes on
 all three and supported GNU ASan, with 100 runtime groups and four helper I/O
 cases; the current ASan campaign independently generates its own corpus.
-The native gate adds only native/C `sl.15` and `sl.16`, preserving all 13,782
-preceding identities/statuses unchanged, with no retirements or flips.
+The native gate preserves all 13,786 preceding identities/statuses unchanged,
+with no additions, retirements or flips.
 The same 22 C skips remain. See the
 [capability manifest](../sash-cpp/transpiler/README.md),
 [wire reference](../docs/IR.md) and
-[journal 072](journal/072-ordinary-file-slurps.md) for three frozen-before
-consumer refusals, five runtime and three consumer mutations that fail
-permanent assertions, native guard-reversion proof and seven calibrated
-file-I/O faults. A proposed partial-pipeline assertion was unreachable after
-a throwing read; it was removed without changing the API contract. The final
-runtime test source passes the same 100 groups on all four platforms, with
-the unchanged accepted production/corpus cohorts preserved.
+[journal 073](journal/073-redirected-results.md) for four frozen-before
+consumer refusals, the old captured-setup runtime failure, six compiled
+mutation mechanisms and actual restoration faults on both condition and
+forwarding routes. Fresh acceptance directories avoid stale case files;
+the original stale-directory failure and malformed first status-loss control
+are retained as corrected test-procedure errors, not product defects.
+Slurp and native filename-NUL evidence remains in
+[journal 072](journal/072-ordinary-file-slurps.md).
 Named-predicate evidence remains in
 [journal 071](journal/071-predicate-capture-conditions.md).
 Earlier operand, buffer/capture mechanism and calibrated fault evidence remains
@@ -96,8 +110,9 @@ with journals [070](journal/070-ordered-operand-captures.md),
 
 [Process/reader generation](tasks/cpp-process-reader-emission.md) is active.
 Resolved-target retention, general replacement and kernel/buffer transport are
-complete, including admitted operand positions, named-predicate conditions
-and ordinary checked file slurps. Direct slurp conditions retain the native
+complete, including admitted operand positions, named-predicate conditions,
+ordinary checked file slurps and generic redirected discard/forwarding.
+Direct slurp conditions retain the native
 recoverable-file policy owner, and unsupported anonymous results remain explicit.
 Existing bounded jobs preserve native's wrapper/PID contract, and persistent setup
 still checks under discard; no other pending native policies are adopted.
@@ -113,7 +128,9 @@ their journals retain historical evidence.
 DG's [ordinary-native argument-certification change](../notes/tasks/regex-literal-argument-validation.md)
 remains backlogged. The C++ export route already applies the intended stricter
 parameter rule without changing ordinary native/C admission.
-Native ordering, [exec setup forwarding](../notes/tasks/bug-return-exec-redirect-setup-aborts.md),
+Native ordering, [external/exec setup forwarding](../notes/tasks/bug-return-exec-redirect-setup-aborts.md),
+[captured-predicate setup](../notes/tasks/recoverable-file-failures.md),
+[direct redirected integer captures](../notes/tasks/bug-int-capture-redirect-switches-kind.md),
 [value-read redirects](../notes/tasks/bug-read-value-literal-redirect-ice.md),
 [scalar-read errors](../notes/tasks/bug-readline-error-reported-as-eof.md),
 [PID narrowing](../notes/tasks/bug-wait-pid-selector-truncation.md) and

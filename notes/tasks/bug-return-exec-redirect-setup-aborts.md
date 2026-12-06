@@ -1,10 +1,10 @@
-title: "BUG: forwarded exec redirect setup aborts instead of returning its status"
+title: "BUG: forwarded external/exec redirect setup aborts instead of returning its status"
 status: open
 priority: P2
 kind: bug
 depends: []
 gates:
-  - "return exec PROGRAM with a recoverable attached-redirect failure returns that failure to its caller without executing PROGRAM"
+  - "return EXTERNAL and return exec PROGRAM with a recoverable attached-redirect failure return that failure to the caller without executing the command"
   - "DD74 composite forwarding and DD130 setup handling agree in native and C, without extending handling into operand or callee-body failures"
   - "actual replacement failures remain terminal: exec syscall errors use 127 and argv NUL failures use 1"
   - "temporary descriptors are restored, earlier file effects remain, later targets are not evaluated, and ERR is neither duplicated nor resumed"
@@ -52,3 +52,24 @@ Evidence: session `50f05e21-e838-4197-bd58-4b355f8ff3c5`,
 under that directory, and the reduced `forward-setup.sb`.
 Coordinate with [recoverable file failures](recoverable-file-failures.md)
 and the separately owned [arguments-first repair](q-stage-capture-redirect-order.md).
+
+## Ordinary external forwarding: 2026-12-06 measurement
+
+The redirected-result increment at integration baseline `6087d80e` measured
+the same defect without `exec`: `return /bin/echo wrong >missing/file`
+enters ERR with status 1 in both native and C, exiting 31 in the fixture,
+instead of returning false/status 1 to its caller. Direct external and named
+predicate conditions handle that failure normally, as does redirected
+named-predicate forwarding. Discarded external and predicate setup remains
+checked in both modes, separately owned by the broader file-recovery task.
+
+These are fresh ordinary-external measurements, not a fresh C measurement
+of the older exec example above. They reinforce the existing cross-producer
+repair scope rather than an exec-only exception. C++ now implements the
+ordinary forwarded form and asserts native's divergent outcome separately.
+No native implementation or new language ruling is claimed.
+
+Evidence: the same session's
+`files/cpp-redirected-results-after-6087d80e/probes/results.json`, `setup.sb`
+under `probes/`, and permanent
+`sash-cpp/tests/generated/redirected-setup.sb` (`forward-external`).

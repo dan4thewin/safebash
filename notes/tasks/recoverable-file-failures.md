@@ -11,6 +11,7 @@ gates:
   - "actual failing paths, ordered earlier side effects, diagnostics, captures and saved handler status remain correct"
   - "function result kinds and no-reach into helpers/operand captures remain intact; ERR analysis agrees with the actual handling"
   - "DD88 direct file-read capture-conditions consume real read status: empty completed reads succeed, handled errors bind this attempt's bytes, and unhandled reads remain checked before assignment"
+  - "eligible named-predicate capture conditions handle attached redirect failures like ordinary conditions, publishing this attempt's bytes without catching operand/body or capture-I/O failures"
   - "focused native/C specs fail on the original behavior or targeted reversions, and the predicted ordinary gate passes"
 
 ## Decision
@@ -107,6 +108,34 @@ Acceptance must distinguish the independent mechanisms:
 The initial native evidence is in `dollar-lt-file-policy`. It demonstrates
 the current SB4025 refusal and unchecked abort, with a working external
 capture control; it is not proof of C behavior or mid-read publication.
+
+## Captured predicate redirects: 2026-12-06 measurement
+
+At integration baseline `6087d80e`, the `setup` route of
+`sash-cpp/tests/generated/predicate-capture-publication.sb` compiles normally.
+Its `if target=$(predicate 2>missing/file)` enters native ERR with
+`ERR:1:0:old\n` and exits 31: the body never ran, but handling was lost and
+the old target survived. The frozen C++ consumer had the same defect.
+This paragraph reports native execution, not a fresh C execution.
+
+DD88's existing named-predicate rule makes attached redirects behave as in
+the ordinary condition. C++ now returns false/status 1 and publishes empty
+output, producing `setup:false:1::0\ndone\n` with exit 0 and no diagnostic.
+The native discrepancy remains an explicit independent corpus expectation,
+not a claimed common-contract pass. No new DG ruling was needed or received.
+
+Capture construction/completion I/O, operands, called-body errors and terminal
+transfers still interrupt publication; handling an attached redirect must not
+catch them. Restoration can fail after a body completes: replace the saved
+result while preserving completed effects, rather than treating prior success
+as the final result. C++ has calibrated restoration-failure evidence; no native
+restoration-fault measurement is claimed here.
+
+Evidence: session `50f05e21-e838-4197-bd58-4b355f8ff3c5`,
+`files/cpp-redirected-results-after-6087d80e/`, including frozen-before
+runtime controls and the final generated corpus.
+The [forwarded external/exec defect](bug-return-exec-redirect-setup-aborts.md)
+retains its narrower result-context owner.
 
 ## Related accepted work
 

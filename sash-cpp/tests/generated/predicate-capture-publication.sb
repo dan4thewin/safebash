@@ -33,7 +33,7 @@ if [[ $route == operand ]] {
     if target=$(predicate 2>missing/file) {
         echo unexpected
     } else {
-        echo unexpected
+        echo "setup:false:$?:${target:!}:$completed"
     }
 } else {
     if target=$(predicate) {

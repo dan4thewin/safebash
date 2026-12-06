@@ -32,8 +32,9 @@ producer implements JSON version 9, documented in `../docs/IR.md`.
 whole-language claim. Bounded runtime alignment, the first generated slice,
 regex, marked/redirected generated pipelines, parent readers, jobs/latches,
 close, lazy persistent targets, general process replacement and kernel-backed
-or compiler-managed buffer captures in admitted word positions, and eligible
-named-predicate capture conditions and ordinary checked file slurps are delivered.
+or compiler-managed buffer captures in admitted word positions, eligible
+named-predicate capture conditions, ordinary checked file slurps and generic
+redirected discard/compatible forwarding are delivered.
 Captured bytes, full signed status and Boolean truth remain distinct,
 including false-with-zero reader EOF. Slurps read in-process, preserve counted
 bytes and apply source LF trimming
@@ -69,6 +70,9 @@ that frozen corpus without regeneration, including on Darwin. Keep distinct
 compiler/sanitizer `BUILD` directories; never hand-edit generated C++ or
 manifest hashes. A changed consumer/harness/runtime requires ordinary
 regeneration and affected acceptance, not a newly blessed old corpus.
+Use genuinely unused `BUILD` and `CORPUS` paths for each acceptance cohort:
+generated execution preserves existing case work directories, so stale files
+can falsely fail absence assertions. Preserve the failed cohort as evidence.
 Authored external paths must exist on every execution host; correct a
 nonportable fixture at its source, never by rewriting emitted C++ or installing
 target aliases.
@@ -262,8 +266,16 @@ private batches or publish after retained scratch expiry.
 The source adapter projects ordinary temporary-redirect setup/restoration,
 fd-backed bulk reads and unhandled attached-reader setup errors to status 1;
 do not change generic SetupError, stage-redirect or exec statuses.
-`try_redirected` must invoke its callback outside the setup catch so body
-read failures cannot become handled opens.
+`try_redirected` must invoke its callback outside both setup and restoration
+catches so body failures cannot become handled redirects. Its returned error
+can follow a completed body. Generated conditions/status forwarding must then
+replace the saved result with false/status 1, without rolling back completed
+effects; success retains the full status/truth pair or integer.
+Discard and void/int forwarding still check attached setup. Named-predicate
+capture conditions publish completed handled failures, including empty bytes
+after failed setup. Capture-I/O, operand, body and terminal failures remain
+separate publication barriers. Do not copy the native captured-setup or
+external-return setup defects into generated code.
 
 Public `wait_child` and private completion share one kernel-reap path.
 Retain a successful reap in the matching existing `Child`, without allocating;

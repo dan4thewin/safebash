@@ -174,7 +174,8 @@ generated-fault-test:V: slice-test
 	if test -n "$SANITIZE"; then printf '%s\n' 'generated-fault-test requires an unsanitized BUILD' >&2; exit 2; fi &&
 	python3 tests/generated.py capture-faults --build "$BUILD/capture-faults-generated" --program "$BUILD/generated/capture-publication" --buffer-program "$BUILD/generated/buffer-bodies" &&
 	python3 tests/generated.py capture-faults --build "$BUILD/capture-faults-native" --program "$CORPUS/native/capture-publication" --buffer-program "$CORPUS/native/buffer-bodies" --native &&
-	python3 tests/generated.py slurp-faults --build "$BUILD/slurp-faults-generated" --program "$BUILD/generated/slurp-publication"
+	python3 tests/generated.py slurp-faults --build "$BUILD/slurp-faults-generated" --program "$BUILD/generated/slurp-publication" &&
+	python3 tests/generated.py redirect-faults --build "$BUILD/redirect-faults-generated" --program "$BUILD/generated/redirected-restoration"
 
 sash-example:V:
 	mkdir -p $BUILD &&

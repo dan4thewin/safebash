@@ -4,8 +4,9 @@ An independent C++17 runtime and source-shaped sash transpiler.
 The [Rust JSON consumer](transpiler/README.md) implements a bounded,
 signal-free first slice with regex, bounded pipelines, parent readers, jobs,
 close, lazy persistent redirects, general process replacement, kernel-backed
-or compiler-managed buffer captures, eligible named-predicate conditions
-and ordinary checked file slurps, from real compiler output.
+or compiler-managed buffer captures, eligible named-predicate conditions,
+ordinary checked file slurps and redirected discard/compatible forwarding,
+from real compiler output.
 Its capability manifest, build route and generated corpus are separate from the broader runtime API
 documented here. The following examples are hand-written:
 [greetings.cpp](examples/greetings.cpp) corresponds to
