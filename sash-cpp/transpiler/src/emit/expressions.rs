@@ -1,5 +1,11 @@
 use super::*;
 
+pub(super) struct CapturedValue {
+    pub(super) value: String,
+    pub(super) scalar: Scalar,
+    pub(super) condition: Option<String>,
+}
+
 impl Emitter<'_> {
     pub(super) fn word(&mut self, expr: &Expr) -> Result<(String, Scalar), String> {
         let scalar = self.checked.scalar(expr)?;
@@ -34,7 +40,8 @@ impl Emitter<'_> {
                 operand.as_deref(),
             )?,
             ExprKind::CommandSubstitution { body } => {
-                return self.capture(expr, body, Use::Statement);
+                let captured = self.capture(expr, body, Use::Statement)?;
+                return Ok((captured.value, captured.scalar));
             }
             ExprKind::Arithmetic { expression } => {
                 ensure(
@@ -254,7 +261,7 @@ impl Emitter<'_> {
         expr: &Expr,
         body: &Body,
         usage: Use,
-    ) -> Result<(String, Scalar), String> {
+    ) -> Result<CapturedValue, String> {
         let fact = self
             .checked
             .captures
@@ -300,7 +307,8 @@ impl Emitter<'_> {
                         *r#type == Scalar::String && self.checked.scalar(expr)? == Scalar::String,
                         "regex capture value/type disagreement",
                     )?;
-                    return self.regex_value(statement, &operation.name, args, usage);
+                    let value = self.regex_value(statement, &operation.name, args, usage)?;
+                    return Ok(self.capture_result(value, usage));
                 }
                 ensure(
                     usage != Use::Discard,
@@ -330,7 +338,7 @@ impl Emitter<'_> {
                     scalar == *r#type && scalar == self.checked.scalar(expr)?,
                     "capture value/type disagreement",
                 )?;
-                Ok((value, scalar))
+                Ok(self.capture_result((value, scalar), usage))
             }
             CaptureKind::Stdout {} => {
                 if !matches!(operation.target, CommandTarget::External {}) {
@@ -350,12 +358,20 @@ impl Emitter<'_> {
         }
     }
 
+    fn capture_result(&mut self, (value, scalar): (String, Scalar), usage: Use) -> CapturedValue {
+        CapturedValue {
+            value,
+            scalar,
+            condition: (usage == Use::Condition).then(|| self.temp("last_status == 0")),
+        }
+    }
+
     fn stdout_body(
         &mut self,
         expr: &Expr,
         body: &Body,
         usage: Use,
-    ) -> Result<(String, Scalar), String> {
+    ) -> Result<CapturedValue, String> {
         let Some(AcquisitionKind::Output { buffer_eligible }) = self
             .checked
             .acquisitions
@@ -370,13 +386,14 @@ impl Emitter<'_> {
             "source_stdout_capture"
         };
         ensure(
-            usage == Use::Statement,
+            usage == Use::Statement || (usage == Use::Condition && body.statements().len() == 1),
             "unsupported: general capture condition",
         )?;
         ensure(
             self.checked.scalar(expr)? == Scalar::String,
             "stdout capture is not string typed",
         )?;
+        let outcome = (usage == Use::Condition).then(|| self.temp("SourceStatus{}"));
         let captured = self.temp_name();
         self.open(&format!("auto {captured} = {capture}([&]()"));
         self.line("[[maybe_unused]] SourceTransfer pending;");
@@ -385,7 +402,17 @@ impl Emitter<'_> {
         let parent_depth = std::mem::take(&mut self.reader_depth);
         let parent_job = std::mem::replace(&mut self.job, false);
         let parent_body = std::mem::replace(&mut self.anonymous_body, true);
-        let result = self.private_entry(body).and_then(|()| self.body(body));
+        let result = self.private_entry(body).and_then(|()| {
+            if let Some(outcome) = &outcome {
+                let condition = self.condition(body)?;
+                self.line(&format!(
+                    "{outcome} = SourceStatus{{last_status, {condition}}};"
+                ));
+                Ok(())
+            } else {
+                self.body(body)
+            }
+        });
         self.loops = parent_loops;
         self.reader = parent_reader;
         self.reader_depth = parent_depth;
@@ -393,10 +420,15 @@ impl Emitter<'_> {
         self.anonymous_body = parent_body;
         result?;
         self.close(");");
-        Ok((
-            self.temp(&format!("source_capture(std::move({captured}))")),
-            Scalar::String,
-        ))
+        let condition = outcome.map(|outcome| {
+            self.line(&format!("last_status = {outcome}.status;"));
+            format!("{outcome}.truth")
+        });
+        Ok(CapturedValue {
+            value: self.temp(&format!("source_capture(std::move({captured}))")),
+            scalar: Scalar::String,
+            condition,
+        })
     }
 
     fn kernel_acquisition(&self, body: &Body) -> Result<(), String> {
@@ -420,7 +452,7 @@ impl Emitter<'_> {
         body: &Body,
         usage: Use,
         invocation: &str,
-    ) -> Result<(String, Scalar), String> {
+    ) -> Result<CapturedValue, String> {
         self.kernel_acquisition(body)?;
         let captured = self.temp(invocation);
         self.line(&format!(
@@ -433,10 +465,8 @@ impl Emitter<'_> {
             self.checked.scalar(expr)? == Scalar::String,
             "stdout capture is not string typed",
         )?;
-        Ok((
-            self.temp(&format!("source_capture(std::move({captured}.output))")),
-            Scalar::String,
-        ))
+        let value = self.temp(&format!("source_capture(std::move({captured}.output))"));
+        Ok(self.capture_result((value, Scalar::String), usage))
     }
 
     fn intrinsic(

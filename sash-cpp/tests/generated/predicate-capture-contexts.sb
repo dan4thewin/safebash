@@ -1,0 +1,61 @@
+fn part {
+    str local=$1
+    echo "$local:${A[0]}"
+    A[0]=changed
+    return 7
+}
+fn context {
+    str outer=$1
+    if captured=$(part "$outer" =A) {
+        echo unexpected
+    } else {
+        echo "scope:$?:$captured:${A[0]}"
+    }
+}
+array values=(slot)
+context argument =values
+str nested=$(
+    if inner=$(part nested =values) {
+        echo unexpected
+    } else {
+        echo "$?:$inner"
+    }
+    echo complete
+)
+echo "nested:[$nested]"
+str state=parent
+fn change {
+    state=child
+    echo "$state"
+    return 11
+}
+fn output {
+    if captured=$(change) {
+        echo unexpected
+    } else {
+        echo "$?:$captured"
+    }
+}
+output | /bin/cat
+echo "after-stage:$state"
+output &
+- wait
+echo "after-job:$state"
+fn input {
+    str data
+    if readline data {
+        attest data [[ -n $data ]]
+        echo "$data"
+        return 0
+    }
+    echo empty
+    return 7
+}
+echo row | while readline row {
+    attest row [[ -n $row ]]
+    if captured=$(input) {
+        echo "$row:$?:$captured"
+    } else {
+        echo unexpected
+    }
+}

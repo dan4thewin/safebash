@@ -228,9 +228,13 @@ impl Emitter<'_> {
         let condition = self
             .statement(statement, Use::Condition)?
             .ok_or("negated statement has no result")?;
+        Ok(Some(self.negate_condition(&condition)))
+    }
+
+    pub(super) fn negate_condition(&mut self, condition: &str) -> String {
         let negated = self.temp(&format!("!({condition})"));
         self.line(&format!("last_status = {negated} ? 0 : 1;"));
-        Ok(Some(negated))
+        negated
     }
 
     fn assign(
@@ -255,13 +259,16 @@ impl Emitter<'_> {
             let ExprKind::CommandSubstitution { body } = &value.kind else {
                 return self.unsupported(value, "non-capture condition binding");
             };
-            let (value, scalar) = self.capture(value, body, Use::Condition)?;
+            let captured = self.capture(value, body, Use::Condition)?;
             ensure(
-                scalar == Scalar::String,
+                captured.scalar == Scalar::String,
                 "capture condition is not a stdout value",
             )?;
-            self.line(&format!("{target} = std::move({value});"));
-            return Ok(Some(self.temp("last_status == 0")));
+            let condition = captured
+                .condition
+                .ok_or("capture has no condition result")?;
+            self.line(&format!("{target} = std::move({});", captured.value));
+            return Ok(Some(condition));
         }
         ensure(usage == Use::Statement, "assignment is resultless")?;
         if let Some(index) = index {
@@ -831,44 +838,50 @@ impl Emitter<'_> {
             }
         }
         ensure(
-            usage == Use::Statement,
-            "unsupported: handled or forwarding redirected command",
+            matches!(usage, Use::Statement | Use::Condition),
+            "unsupported: discarded or forwarding redirected command",
         )?;
         let StmtKind::Command { args, .. } = &inner.kind else {
             return self.unsupported(node, "redirected compound");
         };
         let operation = self.checked.operation(id(inner)?)?;
+        if matches!(operation.target, CommandTarget::Function {}) {
+            let (invocation, result) = self.prepare_function_call(inner, args)?;
+            return self.redirected_result(redirects, usage, |this| {
+                let (value, kind) = this.invoke_function_call(&invocation, result);
+                this.call_result(inner, value, kind, usage)
+            });
+        }
         let words = self.words(args)?;
+        self.redirected_result(redirects, usage, |this| match &operation.target {
+            CommandTarget::Builtin {
+                builtin: builtin @ (Builtin::Echo | Builtin::Write | Builtin::Noop),
+            } => this.output_command(*builtin, &words, usage),
+            CommandTarget::External {} => this.external(&operation.name, &words, usage),
+            _ => this.unsupported(inner, "redirected builtin"),
+        })
+    }
+
+    fn redirected_result(
+        &mut self,
+        redirects: &[Redirect],
+        usage: Use,
+        emit: impl FnOnce(&mut Self) -> Result<Option<String>, String>,
+    ) -> Result<Option<String>, String> {
+        let verdict = (usage == Use::Condition).then(|| self.temp("false"));
         for redirect in redirects {
             let value = self.redirect_value(redirect)?;
             self.open(&format!("source_redirect({{{value}}}, [&]()"));
         }
-        match &operation.target {
-            CommandTarget::Builtin {
-                builtin: builtin @ (Builtin::Echo | Builtin::Write | Builtin::Noop),
-            } => {
-                self.output_command(*builtin, &words, Use::Statement)?;
-            }
-            CommandTarget::External {} => {
-                self.external(&operation.name, &words, Use::Statement)?;
-            }
-            CommandTarget::Function {} => {
-                ensure(
-                    self.checked.signature(&operation.name)?.arity == 0
-                        && self.checked.function(&operation.name)?.result == ResultKind::Void,
-                    "unsupported: redirected typed function result or collection slots",
-                )?;
-                self.line(&format!(
-                    "{}({words});",
-                    self.function_name(&operation.name)?
-                ));
-            }
-            _ => return self.unsupported(inner, "redirected builtin"),
+        let result = emit(self)?;
+        if let Some(verdict) = &verdict {
+            let result = result.ok_or("redirected command has no condition result")?;
+            self.line(&format!("{verdict} = {result};"));
         }
         for _ in redirects {
             self.close(");");
         }
-        Ok(None)
+        Ok(verdict)
     }
 
     fn replacing_exec(

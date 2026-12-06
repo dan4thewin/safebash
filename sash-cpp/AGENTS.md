@@ -32,9 +32,11 @@ producer implements JSON version 9, documented in `../docs/IR.md`.
 whole-language claim. Bounded runtime alignment, the first generated slice,
 regex, marked/redirected generated pipelines, parent readers, jobs/latches,
 close, lazy persistent targets, general process replacement and kernel-backed
-or compiler-managed buffer captures in admitted word positions are delivered.
-General capture conditions, anonymous status results, selectors, signals and
-ERR attempts retain their owners.
+or compiler-managed buffer captures in admitted word positions, and eligible
+named-predicate capture conditions are delivered. Captured bytes, full signed
+status and Boolean truth remain distinct, including false-with-zero reader
+EOF. File slurps, anonymous status results, selectors, signals and ERR attempts
+retain their owners.
 Do not treat the old native tree or hand-written
 pairs as current-main/generated-code evidence.
 

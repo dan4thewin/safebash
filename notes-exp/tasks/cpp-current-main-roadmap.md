@@ -157,9 +157,14 @@ binding-RHS restriction. Existing owned temporaries, lazy evaluation and
 capture/publication paths now serve otherwise-admitted operand positions;
 outer handling does not reach into those operands. Native's word-order
 discrepancy remains an explicit independent expectation and backlog owner.
-Process/reader generation remains active in dependency order: unsupported
-general capture conditions, anonymous results and file slurps remain explicit
-limits.
+[Journal 071](../journal/071-predicate-capture-conditions.md) delivers eligible
+named-predicate capture conditions with independent bytes, Boolean truth and
+full signed status. Redirected calls preserve truth and ordered collection
+arguments; interrupted attempts leave the target unchanged. The coupled
+`until` repair uses the existing condition-negation status projection.
+Process/reader generation remains active in dependency order: ordinary checked
+file slurps are next, while direct slurp conditions retain the native policy
+owner. Unsupported anonymous results and other subforms remain explicit limits.
 `glob`/`rglob` stay with the remaining runtime's common-selector work;
 signals, ERR attempts and remaining emitter families are still open.
 This coordinator is not complete; adoption onto main remains separate.

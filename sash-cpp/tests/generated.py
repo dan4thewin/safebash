@@ -55,6 +55,19 @@ EXPECTED = {
     "operand-contexts": b"scope:word:word:slot:word\nfresh:[set]\nfresh:[]\nchild\n"
     b"after-stage:parent\nchild\nafter-job:parent\nrow:stdin\n",
     "operand-publication": b"ERR:2:9:old:old:old\n",
+    "predicate-capture-values": b"yes:0:1:[yes]\nno:257:2:[A\0B\r]\n"
+    b"empty:257:3:[]\nnegative:-257:[negative]\n",
+    "predicate-capture-flow": b"while:0:1\nwhile:0:2\nstopped:3:3\n"
+    b"until:0:u1\nuntil:0:u2\nready:3:u3\nor:19:4\nand:0:good\n"
+    b"not:0:5\nshort:good:5\n",
+    "predicate-capture-readers": b"data:true:0:output\neof:false:0:output\n"
+    b"redirected:false:0:output\nuntil:false:0:output\n",
+    "predicate-capture-contexts": b"scope:7:argument:slot:changed\n"
+    b"nested:[7:nested:changed\ncomplete]\n11:child\nafter-stage:parent\n"
+    b"11:child\nafter-job:parent\nrow:0:stdin\n",
+    "predicate-capture-redirects": b"capture:257:old:7:new:slot:changed:new\n"
+    b"external:9:external\nplain:middle:last:changed\nplain:257\ntrue:0\n",
+    "predicate-capture-publication": b"",
     "publication": b"",
     "terminal": b"",
     "absent-handlers": b"",
@@ -149,11 +162,15 @@ INPUTS = {
     "capture-readers": b"stdin-one\nstdin-two\n",
     "buffer-readers": b"row\nstdin-one\nstdin-two\n",
     "operand-contexts": b"stdin\n",
+    "predicate-capture-readers": b"record\n",
+    "predicate-capture-contexts": b"stdin\n",
     "readers": b"helper-one\nhelper-two\none\0",
     "reader-stdin": b"first\n\nnul\0inside\r\nlast",
     "reader-forward": b"inverted\none\n",
 }
 FILES = {
+    "predicate-capture-redirects": {"capture.err": b"body\n", "plain.err": b"body\n"},
+    "predicate-capture-publication": {"missing": None},
     "redirects": {"body.txt": b"body\n", "ordered.txt": b"ordered\nappend\n"},
     "redirect-argument-order": {"argument.out": b"keep\n"},
     "redirect-conditional-order": {"argument.out": b"keep\n"},
@@ -216,6 +233,8 @@ NATIVE_FILES = {
     "exec-argument-order": {"argument.out": b""},
 }
 NATIVE_EXPECTED = {
+    "predicate-capture-redirects": b"capture:257:new:7:new:slot:changed:new\n"
+    b"external:9:external\nplain:middle:last:changed\nplain:257\ntrue:0\n",
     "exec-setup": b"handled:1\nnegated:0\nERR:1\n",
     "operand-order": b"new T1 new\nold:T2:new\nnew/T3/new\nnew/T4/new\n"
     b"discard:5:new\nleft:right:\ninteger\n0:1:1\nnew/T6/new\ncell:kept:changed\n",
@@ -244,6 +263,9 @@ CASES = [
                  "capture-jobs", "capture-descriptors",
                  "buffer-bodies", "buffer-nesting", "buffer-scopes", "buffer-readers",
                  "operand-order", "operand-lazy", "operand-kernel", "operand-contexts",
+                 "predicate-capture-values", "predicate-capture-flow",
+                 "predicate-capture-readers", "predicate-capture-contexts",
+                 "predicate-capture-redirects",
                  "regex", "regex-templates", "regex-target", "pipelines", "pipeline-captures",
                  "pipeline-marks", "pipeline-mark-captures", "pipeline-redirects",
                  "pipeline-redirect-parent-targets", "pipeline-redirect-capture",
@@ -334,6 +356,11 @@ CASES = [
     for route in ("condition", "discard", "logical")
 ] + [
     ("operand-publication", ["kernel"], 31, b"/bin/sh: command failed (exit 7)"),
+    ("predicate-capture-publication", ["body"], 31, b"/usr/bin/false: command failed (exit 1)"),
+    ("predicate-capture-publication", ["operand"], 31, b"division by zero"),
+    ("predicate-capture-publication", ["setup"], 31, b"missing/file: No such file or directory"),
+    ("predicate-capture-publication", ["fail"], 31, None),
+    ("predicate-capture-publication", ["complete"], 0, None),
 ]
 
 
@@ -396,6 +423,14 @@ def check_result(name, args, expected_status, diagnostic, result, *, native=Fals
             expected_output = b"ERR:7:0:old:old:old\n"
         elif args[0] in ("condition", "discard", "logical"):
             expected_output = b"ERR:1:9:old:old:old\n"
+    if name == "predicate-capture-publication":
+        expected_output = {
+            "body": b"ERR:1:9:old\n",
+            "operand": b"ERR:2:5:old\n",
+            "setup": b"ERR:1:0:old\n",
+            "fail": b"ERR:0:9:old\n",
+            "complete": b"false:257:unpublished:9\ndone\n",
+        }[args[0]]
     require(output == expected_output,
             f"{label}: wrong stdout: {result.stdout!r}")
     if native and name == "reader-read-error":

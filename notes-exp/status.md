@@ -12,7 +12,7 @@ The protected native main (`85299be9`), original experiment checkout
 indexes, locks, databases and build products stay independent. Main adoption
 and removal of the old checkout are not part of this authorization.
 
-**Ordered capture operands are delivered.**
+**Named-predicate capture conditions are delivered.**
 The independent Rust CLI emits readable C++17 from checked JSON9, selecting
 real memory or kernel transport from retained acquisition facts. Memory output
 uses counted string copies without capture descriptors or stdout rebinding.
@@ -25,15 +25,25 @@ word positions, including arguments, interpolation, collection elements,
 keys/indexes and test operands. Owning temporaries retain earlier values
 across later effects; lazy alternatives execute only when reached. Outer
 conditions/discard do not handle operand failures, and scalar/cell/collection
-RHSs publish only on completion. General capture conditions, anonymous status
-results and file slurps remain explicit limits.
+RHSs publish only on completion.
+
+An eligible single-producer predicate capture now binds each completed
+attempt's output, true or false, including empty bytes. Captured text, Boolean
+truth and full signed numeric status remain distinct: forwarded reader EOF
+is false even when its status is zero. Redirected calls preserve that truth,
+prepare scalar/collection arguments before redirects and retain the same
+publication boundary. Body, operand, setup and terminal failures still
+interrupt the attempt without replacing the receiving scalar. C++ `until`
+now uses the established `while ! COND` truth/status projection rather than
+leaving the producer's unnegated status in the body.
+Anonymous status results and file slurps remain explicit limits.
 
 Capture construction/completion I/O errors project to source status 1 without
 catching callback failures. Raw runtime bytes retain NUL/CR/final LF; source
 captures remove trailing LF. Existing process replacement and generated ERR
 terminal handling remain, without introducing ERR attempts.
 The preceding native/C single-echo repair remains in the integration branch,
-not protected main. This operand increment changes no native source, runtime,
+not protected main. This predicate increment changes no native source, runtime,
 checked fact or JSON schema.
 
 DG's arguments-first rule applies throughout the admitted consumer, ahead of
@@ -44,25 +54,30 @@ their separate semantics.
 `--emit-ir --skip-regex-validation` delegates literal syntax to the selected
 C++ engine; shared frontend language, immutable-value `r?` proof and taint
 checks remain. No regex certificates or consumer flow checker are added.
-The corpus has 102 sources, 130 C++ executions and 129 native comparisons, with
+The corpus has 108 sources, 140 C++ executions and 139 native comparisons, with
 five explicit native-only file expectations for the pending ordering repair.
 `operand-order` separately asserts native's existing hoisted-word output and
 C++'s required preservation of earlier values.
+`predicate-capture-redirects` likewise has an explicit native stdout expectation
+for the pending argument-order repair.
 The separate forwarded-exec setup defect has its own expected native output;
 DG directed keeping correct C++ forwarding and backlogging the native fix.
 Linux GCC/Clang and actual arm64 Apple Clang/libc++ each admit their own corpus
-and pass 194 consumer boundary groups. Runtime/generated execution passes on
+and pass 200 consumer boundary groups. Runtime/generated execution passes on
 all three and supported GNU ASan, with 98 runtime groups and four helper I/O
-cases; ASan replays the GCC corpus.
+cases; the current ASan campaign independently generates its own corpus.
 The native gate preserves all 13,782 preceding identities/statuses unchanged,
 with no additions, retirements or flips.
 The same 22 C skips remain. See the
 [capability manifest](../sash-cpp/transpiler/README.md),
 [wire reference](../docs/IR.md) and
-[journal 070](journal/070-ordered-operand-captures.md) for the five final
-frozen-before fixture refusals, four compiled consumer controls, portable-path
-correction and byte-verified Apple provenance. Earlier buffer/capture
-mechanism and calibrated fault evidence remains with journals
+[journal 071](journal/071-predicate-capture-conditions.md) for six final
+frozen-before fixture refusals, six compiled consumer mechanisms that fail nine
+permanent assertions, and byte-verified Apple provenance. The final cohort adds
+a successful redirected condition to the first positive's fixture/oracle;
+all four platform campaigns and all six controls use those final bytes.
+Earlier operand, buffer/capture mechanism and calibrated fault evidence remains
+with journals [070](journal/070-ordered-operand-captures.md),
 [069](journal/069-compiler-managed-buffer-captures.md) and
 [068](journal/068-general-kernel-captures.md).
 
@@ -70,8 +85,9 @@ mechanism and calibrated fault evidence remains with journals
 
 [Process/reader generation](tasks/cpp-process-reader-emission.md) is active.
 Resolved-target retention, general replacement and kernel/buffer transport are
-complete, including admitted operand positions. General capture conditions
-and file slurps are next; unsupported anonymous results remain explicit. Existing
+complete, including admitted operand positions and named-predicate conditions.
+Ordinary checked file slurps are next; direct slurp conditions retain the native
+recoverable-file policy owner, and unsupported anonymous results remain explicit. Existing
 bounded jobs preserve native's wrapper/PID contract, and persistent setup
 still checks under discard; no other pending native policies are adopted.
 `glob` and `rglob` remain refused together under the

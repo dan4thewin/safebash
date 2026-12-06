@@ -65,8 +65,12 @@ detachment and parent-reader ownership preserve the same body/publication
 contract. [Operand captures](../journal/070-ordered-operand-captures.md) now
 reuse those paths in otherwise-supported word positions, preserving ordered
 values, lazy reachability and complete publication without a runtime change.
-General capture conditions, anonymous status results and file slurps remain
-with the process owner.
+[Named-predicate capture conditions](../journal/071-predicate-capture-conditions.md)
+now retain completed bytes, full signed status and actual Boolean truth,
+including forwarded reader EOF and redirected calls. Interrupted attempts
+remain unpublished. This also needs no runtime change.
+File slurps and remaining anonymous-result subforms stay with the process owner;
+direct slurp conditions retain the native recoverable-file policy boundary.
 
 Implementation lives under `sash-cpp/`, not inside `sash-rt` or the existing
 SSA-based C backend. Its journal, tasks, decisions, and status live under

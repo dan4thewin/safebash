@@ -1,0 +1,45 @@
+str route=$(arg 1 body)
+attest route [[ $route == body || $route == operand || $route == setup ||
+               $route == fail || $route == complete ]]
+int completed=0
+int divisor=0
+str target=old
+ERR {
+    echo "ERR:$?:$completed:${target:!}"
+    exit 31
+}
+fn predicate {
+    completed=9
+    echo unpublished
+    if [[ $route == body ]] { /usr/bin/false }
+    if [[ $route == fail ]] { fail 0 }
+    return 257
+}
+fn argument -> int {
+    completed=5
+    return $((1 / divisor))
+}
+fn with_argument {
+    echo "$1"
+    return 7
+}
+if [[ $route == operand ]] {
+    if target=$(with_argument "$(argument)") {
+        echo unexpected
+    } else {
+        echo unexpected
+    }
+} elif [[ $route == setup ]] {
+    if target=$(predicate 2>missing/file) {
+        echo unexpected
+    } else {
+        echo unexpected
+    }
+} else {
+    if target=$(predicate) {
+        echo unexpected
+    } else {
+        echo "false:$?:${target:!}:$completed"
+    }
+}
+echo done

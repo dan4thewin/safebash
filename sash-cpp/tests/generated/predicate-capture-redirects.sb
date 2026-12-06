@@ -1,0 +1,32 @@
+str state=old
+array values=(slot)
+fn change -> int {
+    state=new
+    return 7
+}
+fn render {
+    echo "$1:$2:$3:${A[0]}"
+    A[0]=changed
+    echo body >&2
+    return 257
+}
+if text=$(render "$state" "$(change)" "$state" =values 2>capture.err) {
+    echo unexpected
+} else {
+    echo "capture:$?:${text:!}:${values[0]}:$state"
+}
+if external=$(/bin/sh -c 'printf "external\n"; exit 9' 2>&1) {
+    echo unexpected
+} else {
+    echo "external:$?:${external:!}"
+}
+if render plain middle last =values 2>plain.err {
+    echo unexpected
+} else {
+    echo "plain:$?"
+}
+if /usr/bin/true 2>&1 {
+    echo "true:$?"
+} else {
+    echo unexpected
+}

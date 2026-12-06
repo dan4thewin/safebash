@@ -4,7 +4,8 @@ An independent C++17 runtime and source-shaped sash transpiler.
 The [Rust JSON consumer](transpiler/README.md) implements a bounded,
 signal-free first slice with regex, bounded pipelines, parent readers, jobs,
 close, lazy persistent redirects, general process replacement and kernel-backed
-capture bodies from real compiler output.
+or compiler-managed buffer captures, including eligible named-predicate
+conditions, from real compiler output.
 Its capability manifest,
 build route and generated corpus are separate from the broader runtime API
 documented here. The following examples are hand-written:
@@ -473,8 +474,9 @@ rows remain observations, not C++ placement instructions. The native
 ordering repair remains pending.
 
 Parent readers and jobs/latches are also emitted. Structured kernel/buffer
-captures and their operand forms are delivered; general capture conditions
-and anonymous status results remain explicit capability refusals.
+captures, their operand forms and eligible named-predicate conditions are
+delivered. Anonymous status results and file slurps remain explicit capability
+refusals.
 [Journal 060](../notes-exp/journal/060-concurrent-generated-stages.md)
 records concurrent stages;
 [journal 061](../notes-exp/journal/061-generated-stage-marks.md) records marks
@@ -1343,6 +1345,15 @@ values across later effects, lazy alternatives execute only when reached,
 and outer result handling does not suppress an operand failure. Complete
 RHS publication also applies to cell and collection replacement.
 
+Eligible single-producer named-predicate conditions retain three independent
+results: captured bytes, full signed numeric status and actual Boolean truth.
+The latter cannot be reconstructed from numeric zero: forwarded reader EOF
+can be false with status zero. Completed true and false attempts bind their
+own output, including empty bytes; interrupted attempts retain the old scalar.
+Generic redirected conditions carry truth out of their descriptor callbacks,
+with canonical scalar/collection arguments prepared before redirects.
+This is generated-code result handling, not a new runtime capture API.
+
 Producer-classified buffer bodies instead use `capture_buffer`, which diverts
 runtime fd-1 output into an owned counted string. It neither rebinds stdout nor
 allocates capture descriptors, and works with stdout closed or descriptors
@@ -1368,8 +1379,8 @@ writes unless a memory destination is active. Captured code must not mix in
 buffered stdio/iostream output. Capture completion does not wait for background writers: source must
 wait explicitly before leaving the body when their later bytes are required.
 Temporary redirections, source-fd reservation and bounded persistent redirects
-are implemented above. General capture conditions, anonymous status results
-and remaining process subforms stay with the process owner.
+are implemented above. File slurps, anonymous status results and remaining
+process subforms stay with the process owner.
 Failure to restore descriptor state during unwinding is diagnosed
 and terminates rather than continuing on the wrong stdout.
 

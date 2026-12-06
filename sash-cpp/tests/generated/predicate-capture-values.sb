@@ -1,0 +1,32 @@
+int calls=0
+fn produce {
+    (( calls += 1 ))
+    echo "$1"
+    if [[ $1 == yes ]] { return 0 }
+    return 257
+}
+str text=old
+if text=$(produce yes) {
+    echo "yes:$?:$calls:[$text]"
+} else {
+    echo unexpected
+}
+if text=$(produce $'A\@B\r\n\n') {
+    echo unexpected
+} else {
+    echo "no:$?:$calls:[$text]"
+}
+if text=$(produce "") {
+    echo unexpected
+} else {
+    echo "empty:$?:$calls:[$text]"
+}
+fn negative {
+    echo negative
+    return -257
+}
+if text=$(negative) {
+    echo unexpected
+} else {
+    echo "negative:$?:[$text]"
+}

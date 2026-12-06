@@ -351,8 +351,8 @@ negative controls discriminate the relevant failures.
 The capture-local `$!` false refusal remains with the native
 [nested-body latch owner](../../notes/tasks/bug-sb5012-sb5094-nested-body-flow.md);
 the job fixture uses explicit wait-any, not a claim that the producer is fixed.
-Result-bearing anonymous returns/forwarding and general capture conditions
-remain unsupported; operand support is delivered below.
+Result-bearing anonymous returns/forwarding remain unsupported; operand and
+named-predicate condition support are delivered below.
 Structural map-key iteration is not a scalar
 capture and correctly needs no selected scalar-result fact.
 
@@ -385,7 +385,7 @@ isolation. An outer condition/discard does not catch operand/body failures.
 Only complete scalar/cell/collection RHSs publish; completed global effects
 are not rolled back.
 
-Five fixtures add eleven execution routes: the current corpus has
+Five fixtures added eleven execution routes: that increment's corpus had
 102 sources/130 C++ executions/129 native comparisons, 194 boundary groups
 and the unchanged 98 runtime groups. Final portable sources pass GCC, Clang,
 supported GNU ASan and actual Apple target-engine admission/execution.
@@ -394,6 +394,31 @@ arguments, eager test junctions, unchecked kernel outcomes and early scalar
 publication. Native's different word-order output is asserted separately,
 not normalized or copied; its repair remains backlogged. The ordinary
 13,782-check gate preserves every preceding identity/status with no additions.
+
+The [predicate increment](../journal/071-predicate-capture-conditions.md) admits
+single-producer named-predicate capture conditions through the existing
+buffer/kernel body paths. It retains captured bytes, actual Boolean truth and
+full signed numeric status independently, including false-with-zero reader
+EOF through forwarding. Both true and false completion publish this attempt's
+bytes, including empty output; interrupted body/operand/setup/terminal paths
+preserve the old receiving scalar and already-completed global effects.
+Generic redirected conditions retain their result outside descriptor callbacks,
+and named calls prepare canonical scalar/collection arguments before redirects.
+The coupled `until` repair uses the shared condition-negation projection,
+matching native's established `while ! COND` contract.
+
+Six fixtures add ten routes: the current corpus has 108 sources/140 C++
+executions/139 native comparisons and 200 boundary groups, with 98 runtime
+groups and four helper I/O cases. Final sources pass GCC, Clang, independently
+generated GNU ASan and actual Apple target-engine admission/execution.
+Six compiled mechanisms fail nine permanent assertions: deriving truth from
+numeric zero, narrowing full status, conflating redirected truth with zero
+status, early publication on four interrupted routes, omitting until's status
+projection, and losing a redirected true result. The old consumer refuses
+all six final fixtures at its general-capture-condition barrier.
+Native's differing redirected-argument output has its own explicit expectation;
+the ordering repair remains open. The native gate preserves all preceding
+13,782 identities/statuses and the same 22 skips.
 
 - [x] Emit ordinary external and eligible builtin/function stages with the
   source stage's process boundary. Keep argument/setup/body/result handling
@@ -440,10 +465,15 @@ not normalized or copied; its repair remains backlogged. The ordinary
 - [x] Complete otherwise-legal capture operands in supported word positions,
   retaining source-order owned values, lazy reachability, selected result kinds,
   body checks, lexical ownership and complete publication.
-- [ ] Complete general-condition capture subforms and file slurps,
-  preserving selected result kinds, body checks, lexical ownership and
-  publication. Keep native language-policy gaps distinct from consumer limits;
-  the delivered transport alone does not close this owner.
+- [x] Emit eligible single-producer named-predicate capture conditions,
+  retaining bytes, full status and actual truth separately through forwarding
+  and redirects. Publish completed true/false attempts, not interrupted ones.
+- [ ] Emit ordinary checked file slurps, preserving byte/newline treatment,
+  filename evaluation, taint and complete publication. Direct slurp conditions
+  retain the native [recoverable-file owner](../../notes/tasks/recoverable-file-failures.md).
+- [ ] Complete remaining supported-language capture/result subforms without
+  inventing a result for an anonymous body or adopting pending native policy.
+  Delivered transport and predicate conditions alone do not close this owner.
 
 Coordinate ordinary/scratch filler publication with the common runtime
 alignment primitive, and use the actual checked source binder types.

@@ -1,0 +1,33 @@
+int attempts=0
+int rounds=0
+fn step {
+    (( attempts += 1 ))
+    echo "$attempts"
+    if (( attempts < 3 )) { return 0 }
+    return 19
+}
+fn ready {
+    (( rounds += 1 ))
+    echo "u$rounds"
+    if (( rounds < 3 )) { return 23 }
+    return 0
+}
+fn good {
+    echo good
+    return 0
+}
+while text=$(step) {
+    echo "while:$?:$text"
+}
+echo "stopped:$attempts:$text"
+until text=$(ready) {
+    echo "until:$?:$text"
+}
+echo "ready:$rounds:$text"
+left=$(step) || echo "or:$?:$left"
+right=$(good) && echo "and:$?:$right"
+if ! inverted=$(step) {
+    echo "not:$?:$inverted"
+}
+short=$(good) || echo unreachable
+echo "short:$short:$attempts"

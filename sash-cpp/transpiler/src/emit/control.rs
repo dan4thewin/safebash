@@ -24,8 +24,12 @@ impl Emitter<'_> {
         self.open("while (true)");
         self.open("");
         let condition = self.condition(condition)?;
-        let not = if until { "" } else { "!" };
-        self.line(&format!("if ({not}({condition})) break;"));
+        let condition = if until {
+            self.negate_condition(&condition)
+        } else {
+            condition
+        };
+        self.line(&format!("if (!({condition})) break;"));
         self.body(body)?;
         self.close("");
         self.loop_label(node, TransferKind::Continue);
