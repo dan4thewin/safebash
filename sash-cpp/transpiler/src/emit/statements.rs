@@ -21,8 +21,21 @@ impl Emitter<'_> {
         if matches!(stmt.kind, StmtKind::Command { .. }) {
             self.begin_construction(id(stmt)?)?;
         }
-        self.statement_inner(stmt, usage)
-            .map_err(|error| self.locate(stmt, error))
+        let result = if usage == Use::Forward && self.return_kind()? == ResultKind::Status {
+            self.forward_status(stmt)
+        } else {
+            self.statement_inner(stmt, usage)
+        };
+        result.map_err(|error| self.locate(stmt, error))
+    }
+
+    fn forward_status(&mut self, stmt: &Stmt) -> Result<Option<String>, String> {
+        let truth = self
+            .statement_inner(stmt, Use::Condition)?
+            .ok_or("forwarded status has no condition")?;
+        Ok(Some(
+            self.temp(&format!("SourceStatus{{last_status, {truth}}}")),
+        ))
     }
 
     fn statement_inner(&mut self, stmt: &Stmt, usage: Use) -> Result<Option<String>, String> {
@@ -199,6 +212,10 @@ impl Emitter<'_> {
                 if *op == ListOp::Background {
                     return self.background(left, usage);
                 }
+                ensure(
+                    usage != Use::Forward,
+                    "unsupported: logical forwarding outside a status function",
+                )?;
                 let left = self
                     .statement(left, Use::Condition)?
                     .ok_or("logical guard has no result")?;

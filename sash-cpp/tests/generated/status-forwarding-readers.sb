@@ -1,0 +1,22 @@
+str text=old
+fn negate_read { return ! readline _ }
+fn eof { return readline _ }
+fn left_eof { return eof && /usr/bin/true }
+fn right_eof { return /usr/bin/false || eof }
+fn redirected_eof { return eof 2>reader.err || eof 2>second.err }
+fn captured_eof { echo payload; return eof && /usr/bin/true }
+fn capture_result { return text=$(captured_eof) }
+fn from_reader {
+    /bin/echo record | while readline _ {
+        return eof || eof
+    }
+    return 2
+}
+for label in data eof {
+    if negate_read { echo "$label:true:$?" } else { echo "$label:false:$?" }
+}
+if left_eof { echo wrong } else { echo "left:false:$?" }
+if right_eof { echo wrong } else { echo "right:false:$?" }
+if redirected_eof { echo wrong } else { echo "redirected:false:$?" }
+if capture_result { echo wrong } else { echo "capture:false:$?:${text:!}" }
+if from_reader { echo wrong } else { echo "reader:false:$?" }

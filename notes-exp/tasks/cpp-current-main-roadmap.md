@@ -171,6 +171,12 @@ discard and compatible void/status/int forwarding. Results survive descriptor
 restoration; handled setup/restoration failure becomes false/status 1 without
 catching operand/body failures or rolling back effects. Captured predicates
 apply that same attached-redirect rule; native discrepancies retain named owners.
+[Journal 074](../journal/074-status-producer-forwarding.md) extends compatible
+named-status forwarding to admitted tests, arithmetic predicates, negation,
+lazy lists and capture conditions through shared condition emission. Full
+numeric status and Boolean truth remain independent, including EOF retaining
+a preceding nonzero status. Logical forwarding outside a checked status body
+now refuses explicitly instead of silently losing an anonymous body's result.
 Process/reader generation remains active in dependency order. Direct slurp
 conditions retain the native policy owner; unsupported anonymous results and
 other subforms remain explicit limits.

@@ -34,7 +34,9 @@ regex, marked/redirected generated pipelines, parent readers, jobs/latches,
 close, lazy persistent targets, general process replacement and kernel-backed
 or compiler-managed buffer captures in admitted word positions, eligible
 named-predicate capture conditions, ordinary checked file slurps and generic
-redirected discard/compatible forwarding are delivered.
+redirected discard/compatible forwarding are delivered. Named status forwarding
+also covers admitted tests, arithmetic predicates, negation, lazy lists and
+capture conditions through the shared condition emitter.
 Captured bytes, full signed status and Boolean truth remain distinct,
 including false-with-zero reader EOF. Slurps read in-process, preserve counted
 bytes and apply source LF trimming
@@ -254,6 +256,9 @@ Discarded lowering probes may leave orphan completions; repeated real
 lowerings must agree on verdict participation.
 
 Keep reader condition truth separate from numeric status through forwarding.
+EOF falsehood does not imply numeric zero; retain the preceding command status
+where the reader leaves it unchanged. Logical forwarding outside a checked
+status body must refuse, not silently become a resultless anonymous return.
 Pending return/break/continue crosses callbacks only after close/wait and
 producer checking, using the retained destination rather than the nearest
 loop. C-for continue reaches that loop's update exactly once. Explicit

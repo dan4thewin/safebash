@@ -6,7 +6,8 @@ signal-free first slice with regex, bounded pipelines, parent readers, jobs,
 close, lazy persistent redirects, general process replacement, kernel-backed
 or compiler-managed buffer captures, eligible named-predicate conditions,
 ordinary checked file slurps and redirected discard/compatible forwarding,
-from real compiler output.
+including returned tests, arithmetic predicates, negation, lazy lists and
+capture conditions, from real compiler output.
 Its capability manifest, build route and generated corpus are separate from the broader runtime API
 documented here. The following examples are hand-written:
 [greetings.cpp](examples/greetings.cpp) corresponds to

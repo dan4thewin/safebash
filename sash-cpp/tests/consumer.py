@@ -76,6 +76,8 @@ UNSUPPORTED = {
     "anonymous-status-forward": "fn answer { return 7 }\n"
                                 "str text=$(/bin/echo inside; return answer)\n"
                                 "attest text [[ -n $text ]]\necho \"$text\"\n",
+    "anonymous-logical-forward": "str text=$(echo inside; return /bin/true && /bin/false)\n"
+                                "attest text -n\necho \"$text\"\n",
     "unused-require": "fn unused { str text=x; echo \"${text:?required}\" }\n"
                       "if /bin/false { unused }\necho safe\n",
     "redirect-require": "str path=output\necho safe >\"${path:?required}\"\n",

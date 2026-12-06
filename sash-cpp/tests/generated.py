@@ -18,6 +18,12 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / "tests" / "generated"
 WIRE_VERSION = 9
 EXPECTED = {
+    "status-forwarding-values": b"and-skip:-257:1\nor-skip:0:101\nand-run:257:211\n"
+    b"or-run:257:222\nnegated:0:223\nyes:true:0:test\nno:false:1:test\n"
+    b"zero:false:1:arithmetic\nnonzero:true:0:arithmetic\ncapture:7:captured\npipeline:1:pipeline\n",
+    "status-forwarding-readers": b"data:false:1\neof:true:0\nleft:false:0\nright:false:1\n"
+    b"redirected:false:0\ncapture:false:0:payload\nreader:false:0\n",
+    "status-forwarding-barriers": b"ERR:1:9:old\n",
     "redirected-results": b"status:-257\ninteger:257\nexternal:9\necho:0\nwrite:0\nnoop:0\n"
     b"slot:257:changed\noutput\ndata:true:0\noutput\neof:false:0\n"
     b"capture:false:0:output\nreader:-257\nvoid-capture:start:calls:7\n",
@@ -169,6 +175,7 @@ EXPECTED = {
     "err-exec-setup": b"ERR:5\n",
 }
 INPUTS = {
+    "status-forwarding-readers": b"record\n",
     "redirected-results": b"record\n",
     "capture-readers": b"stdin-one\nstdin-two\n",
     "buffer-readers": b"row\nstdin-one\nstdin-two\n",
@@ -180,6 +187,7 @@ INPUTS = {
     "reader-forward": b"inverted\none\n",
 }
 FILES = {
+    "status-forwarding-readers": {"reader.err": b"", "second.err": b""},
     "redirected-results": {
         "integer.out": b"integer:value\n", "status.out": b"status:value\n",
         "void.out": b"void\n", "external.out": b"external", "echo.out": b"builtin\n",
@@ -280,7 +288,8 @@ PID_FILES = {
 NATIVE_REFUSALS = {"regex-target": b"SB5023"}
 CASES = [
     (name, [], 0, None)
-    for name in ("redirected-results", "functions", "control", "collections", "exact", "captures",
+    for name in ("status-forwarding-values", "status-forwarding-readers",
+                 "redirected-results", "functions", "control", "collections", "exact", "captures",
                  "capture-bodies", "capture-scopes", "capture-readers",
                  "capture-jobs", "capture-descriptors",
                  "buffer-bodies", "buffer-nesting", "buffer-scopes", "buffer-readers",
@@ -298,6 +307,9 @@ CASES = [
                  "persistent-descriptors", "persistent-rollback", "persistent-nested",
                  "persistent-targets", "persistent-target-failure")
 ] + [
+    ("status-forwarding-barriers", ["body"], 31, b"/usr/bin/false: command failed (exit 1)"),
+    ("status-forwarding-barriers", ["operand"], 31, b"division by zero"),
+    ("status-forwarding-barriers", ["capture"], 31, b"/usr/bin/false: command failed (exit 1)"),
     ("redirected-setup", ["condition"], 0, None),
     ("redirected-setup", ["forward-function"], 0, None),
     ("redirected-setup", ["forward-external"], 0, None),
@@ -465,6 +477,8 @@ def check_result(name, args, expected_status, diagnostic, result, *, native=Fals
             expected_output = b"handled:1:0\n"
     if name == "redirected-barriers" and args == ["operand"]:
         expected_output = b"ERR:2:5\n"
+    if name == "status-forwarding-barriers" and args == ["operand"]:
+        expected_output = b"ERR:2:7:old\n"
     if name in ("capture-publication", "buffer-publication"):
         expected_output = {
             "abort": b"ERR:2:9:old\n" if name == "buffer-publication" else b"ERR:1:9:old\n",

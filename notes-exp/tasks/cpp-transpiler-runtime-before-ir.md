@@ -81,6 +81,12 @@ Handled attached setup/restoration returns false/status 1, replacing a completed
 result without undoing effects. Operand/body errors remain outside redirect
 catches; capture-I/O remains a separate publication barrier. No runtime-library
 change or general file-recovery migration was needed for this increment.
+[Shared status-producer forwarding](../journal/074-status-producer-forwarding.md)
+now covers admitted returned tests, arithmetic predicates, negation, lazy lists
+and capture conditions through the existing condition emitter. It retains
+numeric status separately from truth before cleanup, including EOF with a
+preceding nonzero status. Anonymous logical results explicitly refuse instead
+of disappearing. This consumer-only increment needs no new runtime API.
 
 Implementation lives under `sash-cpp/`, not inside `sash-rt` or the existing
 SSA-based C backend. Its journal, tasks, decisions, and status live under

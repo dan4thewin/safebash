@@ -1,0 +1,41 @@
+int calls=0
+int number=0
+str published=old
+fn first { (( calls += 1 )); return -257 }
+fn last { (( calls += 10 )); return 257 }
+fn good { (( calls += 100 )); return 0 }
+fn and_skip { return first && last }
+fn or_skip { return good || last }
+fn and_run { return good && last }
+fn or_run { return first || last }
+fn negated { return ! first }
+fn test_result { echo test; return [[ $1 == yes ]] }
+fn arithmetic_result { echo arithmetic; return (( number )) }
+fn capture_result { return published=$(/bin/sh -c 'printf captured; exit 7') }
+fn pipeline_result { return /bin/echo pipeline | - /bin/cat | ! /bin/cat }
+if and_skip { echo wrong } else { echo "and-skip:$?:$calls" }
+if or_skip { echo "or-skip:$?:$calls" } else { echo wrong }
+if and_run { echo wrong } else { echo "and-run:$?:$calls" }
+if or_run { echo wrong } else { echo "or-run:$?:$calls" }
+if negated { echo "negated:$?:$calls" } else { echo wrong }
+for label in yes no {
+    if text=$(test_result $label) {
+        echo "$label:true:$?:${text:!}"
+    } else {
+        echo "$label:false:$?:${text:!}"
+    }
+}
+for label in zero nonzero {
+    if text=$(arithmetic_result) {
+        echo "$label:true:$?:${text:!}"
+    } else {
+        echo "$label:false:$?:${text:!}"
+    }
+    (( number = -7 ))
+}
+if capture_result { echo wrong } else { echo "capture:$?:${published:!}" }
+if text=$(pipeline_result) {
+    echo wrong
+} else {
+    echo "pipeline:$?:${text:!}"
+}

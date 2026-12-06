@@ -12,7 +12,7 @@ The protected native main (`85299be9`), original experiment checkout
 indexes, locks, databases and build products stay independent. Main adoption
 and removal of the old checkout are not part of this authorization.
 
-**Redirected discard and compatible return forwarding are delivered.**
+**Named status-producer forwarding is delivered.**
 The independent Rust CLI emits readable C++17 from checked JSON9, selecting
 real memory or kernel transport from retained acquisition facts. Memory output
 uses counted string copies without capture descriptors or stdout rebinding.
@@ -56,6 +56,14 @@ handling; discard and void/int forwarding retain checked setup. This does not
 adopt the pending general file-recovery policy or fix producer refusal of
 direct redirected integer captures.
 
+Admitted returned tests, arithmetic predicates, negation, lazy lists and
+capture conditions now share ordinary condition emission inside checked
+status functions. An owning result preserves full numeric status and Boolean
+truth before cleanup. EOF can retain a preceding nonzero command status;
+false does not imply zero. Operand/body failures still interrupt instead of
+selecting a fallback. Logical forwarding outside a status body now refuses,
+closing the anonymous-capture path that previously dropped its result.
+
 Capture construction/completion I/O errors project to source status 1 without
 catching callback failures. Raw runtime bytes retain NUL/CR/final LF; source
 captures remove trailing LF. Existing process replacement and generated ERR
@@ -72,7 +80,7 @@ their separate semantics.
 `--emit-ir --skip-regex-validation` delegates literal syntax to the selected
 C++ engine; shared frontend language, immutable-value `r?` proof and taint
 checks remain. No regex certificates or consumer flow checker are added.
-The corpus has 115 sources, 162 C++ executions and 161 native comparisons, with
+The corpus has 118 sources, 167 C++ executions and 166 native comparisons, with
 five explicit native-only file expectations for the pending ordering repair.
 `operand-order` separately asserts native's existing hoisted-word output and
 C++'s required preservation of earlier values.
@@ -83,20 +91,24 @@ native expectations and repair owners. DG's existing direction keeps correct
 C++ forwarding instead of copying the native defect; DD88 already settles
 the captured-predicate attached-redirect rule.
 Linux GCC/Clang and actual arm64 Apple Clang/libc++ each admit their own corpus
-and pass 206 consumer boundary groups. Runtime/generated execution passes on
+and pass 210 consumer boundary groups. Runtime/generated execution passes on
 all three and supported GNU ASan, with 100 runtime groups and four helper I/O
 cases; the current ASan campaign independently generates its own corpus.
+Final portable fixture bytes have focused native/GCC/Clang/ASan acceptance
+and a fresh complete Apple admission/execution campaign.
 The native gate preserves all 13,786 preceding identities/statuses unchanged,
 with no additions, retirements or flips.
 The same 22 C skips remain. See the
 [capability manifest](../sash-cpp/transpiler/README.md),
 [wire reference](../docs/IR.md) and
-[journal 073](journal/073-redirected-results.md) for four frozen-before
-consumer refusals, the old captured-setup runtime failure, six compiled
-mutation mechanisms and actual restoration faults on both condition and
-forwarding routes. Fresh acceptance directories avoid stale case files;
-the original stale-directory failure and malformed first status-loss control
-are retained as corrected test-procedure errors, not product defects.
+[journal 074](journal/074-status-producer-forwarding.md) for three frozen-before
+capability refusals, the former anonymous false admission and four independently
+compiled mutation mechanisms. The initial reader oracle wrongly equated EOF
+with status zero; the first Apple replay exposed authored `/bin/false` paths
+absent there. Corrected sources use `/usr/bin/true` and `/usr/bin/false`;
+neither issue required an emitter/runtime workaround.
+Redirected-result and restoration-fault evidence remains in
+[journal 073](journal/073-redirected-results.md).
 Slurp and native filename-NUL evidence remains in
 [journal 072](journal/072-ordinary-file-slurps.md).
 Named-predicate evidence remains in
@@ -112,6 +124,7 @@ with journals [070](journal/070-ordered-operand-captures.md),
 Resolved-target retention, general replacement and kernel/buffer transport are
 complete, including admitted operand positions, named-predicate conditions,
 ordinary checked file slurps and generic redirected discard/forwarding.
+Admitted status-producer forms now use shared condition forwarding.
 Direct slurp conditions retain the native
 recoverable-file policy owner, and unsupported anonymous results remain explicit.
 Existing bounded jobs preserve native's wrapper/PID contract, and persistent setup

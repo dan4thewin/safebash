@@ -491,6 +491,37 @@ the fail-fast negative control observes the condition route only.
 The ordinary native gate preserves all 13,786 prior identities/statuses and
 the same 22 skips.
 
+## Delivered shared status-producer forwarding
+
+[Journal 074](../journal/074-status-producer-forwarding.md) completes the
+consumer's condition-to-return path for admitted tests, arithmetic predicates,
+negation, lazy logical lists and capture conditions inside checked status
+functions. It reuses condition emission rather than inferring another result
+kind or duplicating handling logic. An owning `SourceStatus` retains full
+numeric status and actual truth before redirect/reader cleanup.
+
+EOF is false but does not necessarily have numeric zero: it can preserve a
+preceding command's nonzero status. Lazy tails, capture publication, once-only
+effects and operand/body barriers retain their condition semantics. Explicit
+numeric returns and void/int forwarding keep their existing paths.
+Logical forwarding outside a status body now refuses, including anonymous
+captures; the previous admission silently lost that result.
+
+Three fixtures add five executions: the complete corpus has 118 sources,
+167 generated executions, 166 native comparisons and 210 consumer boundary
+groups. Four independently compiled mutations pin truth/status separation,
+full signed status, lazy tails and the anonymous refusal. Frozen-before
+normal/check-only controls expose all three former capability gaps and the
+false anonymous admission.
+
+Full Linux GCC, Clang and independent GNU ASan campaigns pass; after correcting
+authored external paths, all four affected routes are regenerated and pass
+native and all three Linux C++ configurations. Fresh complete actual-Apple
+target admission/execution uses the final sources. Runtime groups remain 100,
+helper I/O cases four, and the unsanitized runtime/generated fault targets pass.
+The native gate again preserves all 13,786 preceding identities/statuses and
+22 skips. No native source, runtime API or JSON schema changes.
+
 ## Delivery checklist
 
 - [x] Emit ordinary external and eligible builtin/function stages with the
@@ -548,9 +579,13 @@ the same 22 skips.
   void/status/int kinds, full status/truth and results across restoration.
   Handle attached condition/status failures without catching operands/bodies
   or erasing completed effects; preserve independent capture publication.
+- [x] Forward admitted tests, arithmetic predicates, negation, lazy lists and
+  capture conditions through the existing status-function condition path.
+  Preserve both result channels and refuse anonymous logical result loss.
 - [ ] Complete remaining supported-language capture/result subforms without
   inventing a result for an anonymous body or adopting pending native policy.
-  Delivered transport and predicate conditions alone do not close this owner.
+  Delivered transport, predicate conditions and forwarding alone do not close
+  this owner.
 
 Coordinate ordinary/scratch filler publication with the common runtime
 alignment primitive, and use the actual checked source binder types.

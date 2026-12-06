@@ -1,0 +1,22 @@
+int phase=0
+str target=old
+fn broken { (( phase = 9 )); /usr/bin/false; return 0 }
+fn operand -> int {
+    (( phase = 7 ))
+    int zero=0
+    return $(( 1 / zero ))
+}
+fn writer { echo unpublished; return broken }
+fn body_result { return broken || /usr/bin/true }
+fn operand_result { return [[ "$(operand)" == 0 ]] || /usr/bin/true }
+fn capture_result { return target=$(writer) }
+ERR { echo "ERR:$?:$phase:${target:!}"; exit 31 }
+str route=$(arg 1 body)
+attest route -n
+if [[ $route == operand ]] {
+    if operand_result { echo wrong } else { echo wrong }
+} elif [[ $route == capture ]] {
+    if capture_result { echo wrong } else { echo wrong }
+} else {
+    if body_result { echo wrong } else { echo wrong }
+}
