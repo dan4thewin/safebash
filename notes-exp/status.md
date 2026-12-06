@@ -12,7 +12,7 @@ The protected native main (`85299be9`), original experiment checkout
 indexes, locks, databases and build products stay independent. Main adoption
 and removal of the old checkout are not part of this authorization.
 
-**Named-predicate capture conditions are delivered.**
+**Ordinary checked file slurps are delivered.**
 The independent Rust CLI emits readable C++17 from checked JSON9, selecting
 real memory or kernel transport from retained acquisition facts. Memory output
 uses counted string copies without capture descriptors or stdout rebinding.
@@ -36,15 +36,22 @@ publication boundary. Body, operand, setup and terminal failures still
 interrupt the attempt without replacing the receiving scalar. C++ `until`
 now uses the established `while ! COND` truth/status projection rather than
 leaving the producer's unnegated status in the body.
-Anonymous status results and file slurps remain explicit limits.
+
+Ordinary `$(<file)` now evaluates its filename once in source order and reads
+in-process, without a `cat` child. Counted bytes survive; successful close
+precedes source LF trimming and publication. Empty input succeeds, integer
+filenames are rendered, and embedded filename NUL rejects. File-I/O errors
+project to source status 1 without catching operand/allocation failures or
+replacing the receiving value. The read itself creates no command status.
+Direct slurp conditions and anonymous status results remain explicit limits.
 
 Capture construction/completion I/O errors project to source status 1 without
 catching callback failures. Raw runtime bytes retain NUL/CR/final LF; source
 captures remove trailing LF. Existing process replacement and generated ERR
 terminal handling remain, without introducing ERR attempts.
-The preceding native/C single-echo repair remains in the integration branch,
-not protected main. This predicate increment changes no native source, runtime,
-checked fact or JSON schema.
+The coupled native runtime repair rejects filename NUL instead of opening
+its prefix. It and the preceding single-echo repair remain in the integration
+branch, not protected main. No checked fact or JSON schema change was needed.
 
 DG's arguments-first rule applies throughout the admitted consumer, ahead of
 the native repair. Native timing rows remain observations, not C++ placement
@@ -54,7 +61,7 @@ their separate semantics.
 `--emit-ir --skip-regex-validation` delegates literal syntax to the selected
 C++ engine; shared frontend language, immutable-value `r?` proof and taint
 checks remain. No regex certificates or consumer flow checker are added.
-The corpus has 108 sources, 140 C++ executions and 139 native comparisons, with
+The corpus has 111 sources, 149 C++ executions and 148 native comparisons, with
 five explicit native-only file expectations for the pending ordering repair.
 `operand-order` separately asserts native's existing hoisted-word output and
 C++'s required preservation of earlier values.
@@ -63,19 +70,23 @@ for the pending argument-order repair.
 The separate forwarded-exec setup defect has its own expected native output;
 DG directed keeping correct C++ forwarding and backlogging the native fix.
 Linux GCC/Clang and actual arm64 Apple Clang/libc++ each admit their own corpus
-and pass 200 consumer boundary groups. Runtime/generated execution passes on
-all three and supported GNU ASan, with 98 runtime groups and four helper I/O
+and pass 202 consumer boundary groups. Runtime/generated execution passes on
+all three and supported GNU ASan, with 100 runtime groups and four helper I/O
 cases; the current ASan campaign independently generates its own corpus.
-The native gate preserves all 13,782 preceding identities/statuses unchanged,
-with no additions, retirements or flips.
+The native gate adds only native/C `sl.15` and `sl.16`, preserving all 13,782
+preceding identities/statuses unchanged, with no retirements or flips.
 The same 22 C skips remain. See the
 [capability manifest](../sash-cpp/transpiler/README.md),
 [wire reference](../docs/IR.md) and
-[journal 071](journal/071-predicate-capture-conditions.md) for six final
-frozen-before fixture refusals, six compiled consumer mechanisms that fail nine
-permanent assertions, and byte-verified Apple provenance. The final cohort adds
-a successful redirected condition to the first positive's fixture/oracle;
-all four platform campaigns and all six controls use those final bytes.
+[journal 072](journal/072-ordinary-file-slurps.md) for three frozen-before
+consumer refusals, five runtime and three consumer mutations that fail
+permanent assertions, native guard-reversion proof and seven calibrated
+file-I/O faults. A proposed partial-pipeline assertion was unreachable after
+a throwing read; it was removed without changing the API contract. The final
+runtime test source passes the same 100 groups on all four platforms, with
+the unchanged accepted production/corpus cohorts preserved.
+Named-predicate evidence remains in
+[journal 071](journal/071-predicate-capture-conditions.md).
 Earlier operand, buffer/capture mechanism and calibrated fault evidence remains
 with journals [070](journal/070-ordered-operand-captures.md),
 [069](journal/069-compiler-managed-buffer-captures.md) and
@@ -85,10 +96,10 @@ with journals [070](journal/070-ordered-operand-captures.md),
 
 [Process/reader generation](tasks/cpp-process-reader-emission.md) is active.
 Resolved-target retention, general replacement and kernel/buffer transport are
-complete, including admitted operand positions and named-predicate conditions.
-Ordinary checked file slurps are next; direct slurp conditions retain the native
-recoverable-file policy owner, and unsupported anonymous results remain explicit. Existing
-bounded jobs preserve native's wrapper/PID contract, and persistent setup
+complete, including admitted operand positions, named-predicate conditions
+and ordinary checked file slurps. Direct slurp conditions retain the native
+recoverable-file policy owner, and unsupported anonymous results remain explicit.
+Existing bounded jobs preserve native's wrapper/PID contract, and persistent setup
 still checks under discard; no other pending native policies are adopted.
 `glob` and `rglob` remain refused together under the
 [remaining runtime's common-selector owner](tasks/cpp-transpiler-runtime-before-ir.md#remaining-directory-selectors).

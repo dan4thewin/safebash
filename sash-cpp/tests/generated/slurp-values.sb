@@ -1,0 +1,29 @@
+write "" > empty
+write $'\n\n' > newlines
+write $'A\@B\r\n\n' > bytes
+write integer-path > 7
+str empty=$(<empty)
+attest empty [[ -z $empty ]]
+str lines=$(<newlines)
+attest lines [[ -z $lines ]]
+str bytes=$(<bytes)
+attest bytes [[ -n $bytes ]]
+int path=7
+str numbered=$(<$path)
+attest numbered [[ -n $numbered ]]
+echo "empty:[$empty][$lines]"
+echo "bytes:[$bytes]"
+echo "integer:[$numbered]"
+str large=x
+int round=0
+for (( round=0; round<14; round++ )) { large="$large$large" }
+write "$large"$'\@tail\r\n\n' > large
+str whole=$(<large)
+attest whole [[ -n $whole ]]
+echo "large:[$whole]"
+fn predicate { return 257 }
+if predicate { echo unexpected } else {
+    str preserved="$?:$(<7):$?"
+    attest preserved [[ -n $preserved ]]
+    echo "status:$preserved"
+}

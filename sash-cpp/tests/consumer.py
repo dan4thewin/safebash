@@ -83,7 +83,6 @@ UNSUPPORTED = {
     "directory-regex": "rglob _paths . x\necho \"$(len _paths)\"\n",
     "arithmetic-call": "echo \"$(( (strlen x) ))\"\n",
     "arithmetic-default": "str value=\"\"\necho \"$(( ${value:-3} + 1 ))\"\n",
-    "slurp": "str text=$(<missing)\nattest text [[ -n $text ]]\necho \"$text\"\n",
     "signals": "signal 2 EXIT\necho safe\n",
     "err-attempt": "fn attempt { /bin/false }\nERR { : attempt }\nfail\n",
     "unknown-signature": "fn unused { echo safe }\necho ready\n",

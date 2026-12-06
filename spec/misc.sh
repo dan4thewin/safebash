@@ -4,7 +4,7 @@ set -eu
 . common.sh
 ir_check=$PWD/ir-json.py
 setup misc
-plan=152
+plan=154
 echo "1..$plan" >&3
 
 set +e
@@ -1112,6 +1112,28 @@ echo "$s"'
 run_sash 'x=$(< a b)
 echo "$x"'
 [[ $rc != 0 && $err == *"SB4014"* && $err == *"expected ')'"* ]]; chk sl.14
+
+# Counted filenames must not select the prefix before an interior NUL.
+printf 'wrong-file\n' > slurp-nul
+run_sash 'str text=old
+text=$(<$'"'"'slurp-nul\@suffix'"'"')
+attest text -n
+echo unexpected
+ERR { - echo "ERR:$?:${text:!}" }'
+[[ $rc = 1 && $out = ERR:1:old && -z $err &&
+   $rerr == *"cannot read file"*"Invalid argument"* ]]; chk sl.15
+
+printf 'slurp-nul\0suffix\n' > slurp-nul-name
+run_sash 'str text=old
+if readline path <slurp-nul-name {
+    attest path -n
+    text=$(<$path)
+    attest text -n
+    echo unexpected
+}
+ERR { - echo "ERR:$?:${text:!}" }'
+[[ $rc = 1 && $out = ERR:1:old && -z $err &&
+   $rerr == *"cannot read file"*"Invalid argument"* ]]; chk sl.16
 
 # ---- non-ASCII source bytes round-trip (mojibake bug) ----------------------
 # Every byte-at-a-time literal scanner built its String with

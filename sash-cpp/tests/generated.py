@@ -18,6 +18,10 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / "tests" / "generated"
 WIRE_VERSION = 9
 EXPECTED = {
+    "slurp-values": b"empty:[][]\nbytes:[A\0B\r]\ninteger:[integer-path]\nlarge:["
+    + b"x" * 16384 + b"\0tail\r]\nstatus:257:integer-path:257\n",
+    "slurp-contexts": b"one:first\ntwo:first\nouter:inner:first\norder:first:first:second:1\n",
+    "slurp-publication": b"ERR:1:1:old\n",
     "functions": b"before\nafter\nleft\nright\n<kept>\n<>\nkeyword\nyes\nstatus=7\n"
     b"integer-stdout\nanswer=42\ninteger-stdout\n",
     "control": b"total=8 index=5\nremaining=2\nremaining=0\n",
@@ -266,6 +270,7 @@ CASES = [
                  "predicate-capture-values", "predicate-capture-flow",
                  "predicate-capture-readers", "predicate-capture-contexts",
                  "predicate-capture-redirects",
+                 "slurp-values", "slurp-contexts",
                  "regex", "regex-templates", "regex-target", "pipelines", "pipeline-captures",
                  "pipeline-marks", "pipeline-mark-captures", "pipeline-redirects",
                  "pipeline-redirect-parent-targets", "pipeline-redirect-capture",
@@ -275,6 +280,13 @@ CASES = [
                  "persistent-descriptors", "persistent-rollback", "persistent-nested",
                  "persistent-targets", "persistent-target-failure")
 ] + [
+    ("slurp-publication", ["complete"], 0, None),
+    ("slurp-publication", ["missing"], 31, b"cannot read file"),
+    ("slurp-publication", ["directory"], 31, b"Is a directory"),
+    ("slurp-publication", ["nul"], 31, b"Invalid argument"),
+    ("slurp-publication", ["condition"], 31, b"cannot read file"),
+    ("slurp-publication", ["discard"], 31, b"cannot read file"),
+    ("slurp-publication", ["operand"], 31, b"division by zero"),
     ("persistent-exit", [], 7, None),
     ("persistent-error", [], 31, None),
     ("persistent-failure", [], 31, b"missing/file: No such file or directory"),
@@ -431,6 +443,11 @@ def check_result(name, args, expected_status, diagnostic, result, *, native=Fals
             "fail": b"ERR:0:9:old\n",
             "complete": b"false:257:unpublished:9\ndone\n",
         }[args[0]]
+    if name == "slurp-publication":
+        if args[0] == "complete":
+            expected_output = b"published:1:data\0tail\r\n"
+        elif args[0] == "operand":
+            expected_output = b"ERR:2:1:old\n"
     require(output == expected_output,
             f"{label}: wrong stdout: {result.stdout!r}")
     if native and name == "reader-read-error":
@@ -698,6 +715,71 @@ def capture_faults(options):
     print(f"generated capture I/O faults: {len(cases)} cases; buffer storage guard: 1")
 
 
+def slurp_file_call(syscall, line):
+    if syscall == "openat":
+        return '"content", O_RDONLY|O_CLOEXEC)' in line
+    return "/content>" in line
+
+
+def slurp_faults(options):
+    require(platform.system() == "Linux", "file-read faults require Linux strace injection")
+    build = options.build.resolve()
+    build.mkdir(parents=True, exist_ok=True)
+    program = options.program.resolve()
+    baseline_trace = build / "baseline.trace"
+    trace = ["strace", "-qq", "-yy", "-e",
+             "trace=openat,read,close,clone,fork,vfork,execve,pipe,pipe2"]
+    baseline = run([*trace, "-o", baseline_trace, program, "complete"],
+                   build / "baseline", cwd=build)
+    check_result("slurp-publication", ["complete"], 0, None, baseline)
+    lines = baseline_trace.read_text().splitlines()
+    require(sum(line.startswith("execve(") for line in lines) == 1
+            and not any(line.startswith(("clone(", "fork(", "vfork(", "pipe(", "pipe2("))
+                        for line in lines),
+            "whole-file reads must not launch a command or construct a pipeline")
+    cases = []
+    for syscall, effect, occurrence in (
+        ("openat", "EIO", 0), ("openat", "EINTR", 0),
+        ("read", "EIO", 0), ("read", "EIO", 1),
+        ("read", "EINTR", 0), ("read", "EINTR", 1),
+        ("close", "EIO", 0),
+    ):
+        calls = [line for line in lines if line.startswith(syscall + "(")]
+        sites = [(number, line) for number, line in enumerate(calls, 1)
+                 if slurp_file_call(syscall, line)]
+        require(len(sites) > occurrence, f"{syscall}: missing whole-file operation")
+        number, _ = sites[-1 if syscall == "close" else occurrence]
+        name = f"{syscall}-{occurrence}-{effect}"
+        injected_trace = build / (name + ".trace")
+        result = run([
+            *trace, "-e", f"inject={syscall}:error={effect}:when={number}",
+            "-o", injected_trace, program, "complete",
+        ], build / name, cwd=build)
+        actual = injected_trace.read_text().splitlines()
+        injected = [line for line in actual if "(INJECTED)" in line]
+        require(len(injected) == 1 and injected[0].startswith(syscall + "(")
+                and effect in injected[0] and slurp_file_call(syscall, injected[0]),
+                f"{name}: injection missed the whole-file operation")
+        if effect == "EINTR":
+            check_result("slurp-publication", ["complete"], 0, None, result)
+        else:
+            check_result("slurp-publication", ["missing"], 31, b"Input/output error", result)
+        if syscall == "close":
+            opened = next(index for index, line in enumerate(actual)
+                          if line.startswith("openat(") and slurp_file_call("openat", line))
+            require(sum(line.startswith("close(") and slurp_file_call("close", line)
+                        for line in actual[opened:]) == 1,
+                    "a failed close must neither publish nor retry the released descriptor")
+        if syscall == "read" and occurrence == 1:
+            earlier = actual[:actual.index(injected[0])]
+            require(any(line.startswith("read(") and slurp_file_call("read", line)
+                        and line.endswith(" = 12") for line in earlier),
+                    "late read fault did not follow the complete data prefix")
+        cases.append({"syscall": syscall, "effect": effect, "occurrence": number})
+    save_json(build / "acceptance.json", {"program_sha256": digest(program), "cases": cases})
+    print(f"generated whole-file I/O faults: {len(cases)} cases; no-process guard: 1")
+
+
 def arguments():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
@@ -721,6 +803,9 @@ def arguments():
     faults.add_argument("--program", type=Path, required=True)
     faults.add_argument("--buffer-program", type=Path, required=True)
     faults.add_argument("--native", action="store_true")
+    slurp = commands.add_parser("slurp-faults")
+    slurp.add_argument("--build", type=Path, required=True)
+    slurp.add_argument("--program", type=Path, required=True)
     return parser.parse_args()
 
 
@@ -733,6 +818,8 @@ if __name__ == "__main__":
             validator(args)
         elif args.action == "capture-faults":
             capture_faults(args)
+        elif args.action == "slurp-faults":
+            slurp_faults(args)
         else:
             replay(args)
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:

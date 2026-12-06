@@ -33,10 +33,12 @@ whole-language claim. Bounded runtime alignment, the first generated slice,
 regex, marked/redirected generated pipelines, parent readers, jobs/latches,
 close, lazy persistent targets, general process replacement and kernel-backed
 or compiler-managed buffer captures in admitted word positions, and eligible
-named-predicate capture conditions are delivered. Captured bytes, full signed
-status and Boolean truth remain distinct, including false-with-zero reader
-EOF. File slurps, anonymous status results, selectors, signals and ERR attempts
-retain their owners.
+named-predicate capture conditions and ordinary checked file slurps are delivered.
+Captured bytes, full signed status and Boolean truth remain distinct,
+including false-with-zero reader EOF. Slurps read in-process, preserve counted
+bytes and apply source LF trimming
+only after complete read/close; filename NUL is rejected. Direct slurp conditions,
+anonymous status results, selectors, signals and ERR attempts retain their owners.
 Do not treat the old native tree or hand-written
 pairs as current-main/generated-code evidence.
 

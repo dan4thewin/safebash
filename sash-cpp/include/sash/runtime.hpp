@@ -268,6 +268,7 @@ struct RegexText {
 [[nodiscard]] Array<std::string> read(std::string_view source);
 [[nodiscard]] Array<std::string> read(int fd = 0);
 [[nodiscard]] bool readline(std::string &target, int fd = 0);
+[[nodiscard]] std::string read_file(std::string_view path);
 
 namespace detail {
 void check_key(std::int64_t index);

@@ -4172,6 +4172,10 @@ pub extern "C" fn sash_slurp_file(
     if path_ptr.is_null() || len >= 4095 {
         sash_panic_slurp(path_ptr, path_len);
     }
+    if unsafe { sash_has_nul(path_ptr, path_len) } != 0 {
+        set_last_errno(rustix::io::Errno::INVAL);
+        sash_panic_slurp(path_ptr, path_len);
+    }
     let mut buf: [u8; 4096] = [0; 4096];
     unsafe { core::ptr::copy_nonoverlapping(path_ptr, buf.as_mut_ptr(), len) };
     buf[len] = 0;

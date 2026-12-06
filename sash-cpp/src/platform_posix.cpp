@@ -878,6 +878,38 @@ std::size_t read_some(int fd, char *buffer, std::size_t capacity, std::string_vi
     return static_cast<std::size_t>(count);
 }
 
+void read_all(int fd, std::string &output, std::string_view operation) {
+    std::array<char, 8192> buffer{};
+    while (true) {
+        const auto count = read_some(fd, buffer.data(), buffer.size(), operation);
+        if (count == 0) {
+            return;
+        }
+        output.append(buffer.data(), count);
+    }
+}
+
+std::string read_file(std::string_view path) {
+    if (path.find('\0') != std::string_view::npos) {
+        throw SetupError(std::make_error_code(std::errc::invalid_argument),
+                         "file path contains NUL");
+    }
+    const std::string name(path);
+    const auto operation = name + ": cannot read file";
+    int raw;
+    do {
+        raw = ::open(name.c_str(), O_RDONLY | O_CLOEXEC);
+    } while (raw < 0 && errno == EINTR);
+    if (raw < 0) {
+        throw SetupError(last_error(), operation);
+    }
+    auto file = private_descriptor(FileDescriptor(raw));
+    std::string output;
+    read_all(file.get(), output, operation);
+    file.close();
+    return output;
+}
+
 FileDescriptor *FileDescriptor::head_ = nullptr;
 
 FileDescriptor::FileDescriptor(int fd) noexcept : fd_(fd), next_(head_) { head_ = this; }
@@ -1149,20 +1181,7 @@ std::string StdoutCapture::finish() {
         throw SetupError(last_error(), "rewind capture");
     }
     std::string output;
-    std::array<char, 8192> buffer{};
-    while (true) {
-        const auto count = ::read(storage_.get(), buffer.data(), buffer.size());
-        if (count < 0) {
-            if (errno == EINTR) {
-                continue;
-            }
-            throw SetupError(last_error(), "read capture");
-        }
-        if (count == 0) {
-            break;
-        }
-        output.append(buffer.data(), static_cast<std::size_t>(count));
-    }
+    read_all(storage_.get(), output, "read capture");
     storage_.close();
     return output;
 }

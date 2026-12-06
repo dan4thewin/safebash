@@ -7,7 +7,8 @@ This is the signal-free first slice plus regex, bounded generated pipelines
 and parent readers, background jobs and wait latches, plus close, lazy
 persistent redirects, general process replacement and kernel-backed or
 compiler-managed buffer captures in admitted word positions and eligible
-named-predicate capture conditions. This is not the whole language or a
+named-predicate capture conditions and ordinary checked file slurps.
+This is not the whole language or a
 replacement for `sash --emit-c`.
 
 ## Build and use
@@ -163,11 +164,12 @@ larger than this manifest.
 | `exit`, `fail`, `return`, `break`, `continue` | Current cause-based terminal routes, matching named-function returns and resultless anonymous-capture returns/void forwarding. Counted loop transfers use retained destinations within the executable body, including across nested reader callbacks. Readers close/wait and check producer outcomes before resuming pending return/break/continue; C-for continue executes the destination's update once. Unresolved or body-external destinations refuse, never target the nearest loop implicitly. |
 | `attest`, `unset` | Standalone scalar test attest only; no caught, converting or collection attest. Cell unset only; scalar and whole-collection unset refuse. |
 | `command_substitution` | Admitted sole commands/pipelines and structured general stdout bodies, including nested captures and attached redirects, in otherwise-supported word positions: binding RHSs, arguments, interpolation, collection elements, keys/indexes and test/dispatch operands. Direct integer function values and admitted value intrinsics are distinct from stdout; regex values and parser-normalized substitution sugar/chains remain admitted. Retained acquisition facts select real memory buffering or kernel storage; the consumer does not infer eligibility. Reached operands evaluate once in source order into owned values; outer condition/discard does not handle their failures. General bodies run in-process with fresh private entry, inherited lexical arguments/slots and independent loop/reader/return destinations. Eligible single-producer named-predicate conditions, including redirected calls, preserve bytes, full status and actual truth independently. Completed true/false attempts publish their bytes, even when empty. Bare return and compatible void forwarding are supported; result-bearing anonymous returns/forwarding and multi-statement capture conditions refuse. |
+| `slurp_file` | Ordinary checked `$(<file)` in otherwise-admitted word positions. Evaluate the filename once in source order, render admitted integer filenames, read in-process, close successfully, then strip trailing LF and publish the owning string. Empty input succeeds; counted NUL/CR data survives. Filename NUL rejects. File-I/O errors project to source status 1 without catching operand/allocation failures or replacing the receiving value. Direct slurp capture conditions remain outside this slice. |
 | Value intrinsics | `arg INDEX LITERAL_DEFAULT`, `argc`, `status`, `getcpid`, `waitstatus`, `len COLLECTION`, `strlen STRING` and the regex values above, using retained operand/value facts. Bare `arg`, every `getenv` form, arbitrary statement spellings and the remaining intrinsic families refuse. |
 | External `command`, `redirected` | Resolved external calls and temporary ordered redirects around admitted commands/readers. Generic external/named command conditions preserve truth outside redirect callbacks; named calls retain canonical typed collection arguments. Generic discarded/forwarded redirected commands refuse; the existing reader/exec paths retain their own handling and compatible forwarding. Arguments are retained before attached target evaluation/setup in every admitted form; each target is evaluated/applied before advancing. Handled stage-redirect failures retain typed errno/public status 2 without a diagnostic leak. Reader setup attempts are separate from callback/body errors. Source-FD reservations enter the driver before private allocation and survive handler dispatch. The bounded persistent-exec form is listed above. |
 | Program `exit` / `err` fields | Absent and explicitly empty handlers remain distinct. Generated private callbacks read actual globals and full incoming status. Completed writes survive; an interrupted scalar RHS stays unpublished. Uncaught operational errors in generated ERR terminate once without re-entry, continuation or an escaping host exception. No ERR attempt/recovery form. |
 
-Other operations are explicit refusals, including `group`, `slurp_file`,
+Other operations are explicit refusals, including `group`, direct slurp conditions,
 `glob`/`rglob`, remaining pipeline subforms,
 signal operations/relevance, and best-effort/ERR attempts.
 This is a capability limit, not a new native-language rejection. No clean
@@ -206,6 +208,14 @@ false result. Generic redirected conditions retain truth outside descriptor
 callbacks, and named calls prepare canonical scalar/collection arguments
 before applying redirects. Reading fd input does not itself force kernel
 stdout capture: the retained output-acquisition fact selects transport.
+
+Ordinary file slurps use `sash::read_file`, not an external command or a
+stdout-capture body. Filename storage remains owned through the read. The
+read itself leaves command status unchanged, and outer handling/discard
+does not turn file or operand failure into successful empty output.
+Source taint/attest rules remain unchanged. The native
+[recoverable-file owner](../../notes/tasks/recoverable-file-failures.md)
+still owns direct slurp conditions and handled partial-byte publication.
 
 Parent readers stream concurrently rather than spool complete producer output.
 Retained input observations join the actual target reference, including A-E
@@ -290,7 +300,7 @@ select explicit products; the native comparison passes its runtime through
 validator selection is not overwritten. Ordinary runtime tests also pin
 empty, malformed, long and unreadable input against that actual local helper.
 
-The 108 [source fixtures](../tests/generated/) have 140 C++ executions:
+The 111 [source fixtures](../tests/generated/) have 149 C++ executions:
 fresh locals and typed calls, C-for continuation, four collection slot types,
 snapshot versus live lookup, exact counted values, capture/status handling,
 atomic target publication, source descriptors, ordered redirects, inputs,
@@ -321,9 +331,12 @@ Predicate fixtures add independent bytes/truth/full status, false-with-zero
 EOF forwarding, completed-empty publication, while/until/logical/negated
 consumers, lexical and child contexts, redirected collection calls, retained
 true/false results and four interrupted publication routes.
+Slurp fixtures add empty/LF-only and multichunk binary files, integer filenames,
+once-only ordered filename effects, lexical slot/nested captures, preserved
+status and seven completion/failure routes.
 A producer/consumer handshake distinguishes streaming from eager spooling;
 large output and early-close SIGPIPE are also asserted.
-One hundred thirty-nine executions also run natively; the target-specific regex fixture
+One hundred forty-eight executions also run natively; the target-specific regex fixture
 has independent C++ expectations instead. Assertions in [generated.py](../tests/generated.py)
 are independent expected bytes/status/file state, not regenerated goldens.
 Only native collection-order chunks are normalized; C++ order is asserted.
@@ -346,9 +359,18 @@ their actual helper, then execute their frozen corpus. The current GNU ASan
 campaign generates and executes its own corpus. External fixture paths must exist on each execution host;
 the fixtures use shared `/usr/bin/printf`, `/usr/bin/true`, `/bin/cat` and
 `/bin/test` paths.
-The current harness has 200 boundary-control groups and four
-actual-helper I/O controls. The runtime has 98 groups.
-Six independently compiled consumer mechanisms fail nine selected permanent
+The current harness has 202 boundary-control groups and four
+actual-helper I/O controls. The runtime has 100 groups.
+Five compiled runtime and three consumer mutations pin whole-file draining,
+counted data, filename NUL, reserved descriptors, checked close, source LF
+trimming, status projection and once-only filename evaluation. The frozen old
+consumer refuses all three final slurp fixtures.
+[Journal 072](../../notes-exp/journal/072-ordinary-file-slurps.md) records
+the four-platform cohort, coupled native NUL-path repair and removal of a
+vacuous partial-pipeline assertion. Consumer read errors still throw rather
+than return a partial `PipelineCapture`; no runtime contract was changed to
+make that discarded control fail.
+Six earlier independently compiled consumer mechanisms fail nine selected permanent
 predicate assertions: numeric-zero truth, narrowed status, redirected
 truth/status conflation, early publication on four interrupted routes,
 missing until status projection and loss of a redirected true result.
@@ -380,6 +402,10 @@ memfd failure, requiring zero capture-storage calls and exact successful output.
 Three earlier negative controls prove the harness
 rejects an ineffective injection, injection at initial binding instead of
 restoration, and a false successful status.
+The same target also calibrates seven generated file-read faults: open EIO/EINTR,
+first and EOF-confirmation read EIO/EINTR, and final close EIO. It requires
+complete publication or exact unchanged-target ERR output and verifies no
+extra process or pipe is used.
 [Journal 068](../../notes-exp/journal/068-general-kernel-captures.md) records
 that increment's acceptance, all seven frozen-before fixture refusals and the
 structural-keys admission regression repaired during implementation.

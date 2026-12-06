@@ -5889,6 +5889,99 @@ int redirect_fault_probe(const std::string &directory, bool unwind) {
         finished, finished);
 }
 
+void file_read_values() {
+    RedirectFiles files;
+    const std::string expected = std::string(16397, 'x') + std::string("\0\xff\r\n\n", 5);
+    files.put("bytes", expected);
+    files.put("empty", "");
+    require(sash::read_file(files.path("bytes")) == expected &&
+                sash::read_file(files.path("empty")).empty(),
+            "whole-file reads own all bytes, including NUL, high bytes, CR and final LF");
+    auto path = files.path("bytes");
+    const auto length = path.size();
+    path += "ignored";
+    require(sash::read_file(std::string_view(path.data(), length)) == expected,
+            "a filename view must end at its count, not the backing string's terminator");
+    path = files.path("bytes");
+    path = sash::read_file(path);
+    require(path == expected, "filename storage survives until the read finishes");
+
+    for (const auto &entry : std::vector<std::pair<std::string, std::errc>>{
+             {files.path("missing"), std::errc::no_such_file_or_directory},
+             {files.path(""), std::errc::is_a_directory},
+             {files.path("bytes") + std::string("\0tail", 5), std::errc::invalid_argument}}) {
+        std::string target = "unchanged";
+        bool failed = false;
+        try {
+            target = sash::read_file(entry.first);
+        } catch (const sash::SetupError &error) {
+            failed = error.code() == entry.second && error.status() == 2;
+        }
+        require(failed && target == "unchanged",
+                "failed reads preserve the target and the raw runtime's error status");
+    }
+}
+
+void file_read_resources() {
+    RedirectFiles files;
+    files.put("bytes", std::string(32768, 'x'));
+    const auto path = files.path("bytes");
+    in_child([&] {
+        std::array<int, 128> descriptors{};
+        for (int fd = 0; fd < static_cast<int>(descriptors.size()); ++fd) {
+            descriptors[fd] = ::fcntl(fd, F_GETFD);
+            require(descriptors[fd] >= 0 || errno == EBADF, "snapshot file-read descriptors");
+        }
+        std::string target = "unchanged";
+        bool failed = false;
+        {
+            const AllocationFailure fault(16384);
+            try {
+                target = sash::read_file(path);
+            } catch (const std::bad_alloc &) {
+                failed = true;
+            }
+        }
+        require(failed && target == "unchanged",
+                "allocation failure after a partial read must not publish bytes");
+        for (int i = 0; i < 16; ++i) {
+            require(sash::read_file(path) == std::string(32768, 'x'),
+                    "repeated reads keep independently owned bytes");
+        }
+        for (int fd = 0; fd < static_cast<int>(descriptors.size()); ++fd) {
+            require(::fcntl(fd, F_GETFD) == descriptors[fd],
+                    "successful and unwound file reads release every private descriptor");
+        }
+    });
+    in_child([&] {
+        if (::close(3) < 0) {
+            require(errno == EBADF, "close reserved source descriptor");
+        }
+        require(
+            sash::run(
+                "file-read", {3},
+                [&] {
+                    struct rlimit original{};
+                    require(::getrlimit(RLIMIT_NOFILE, &original) == 0, "get file-read fd limit");
+                    auto limited = original;
+                    limited.rlim_cur = 4;
+                    require(::setrlimit(RLIMIT_NOFILE, &limited) == 0, "limit file-read fds");
+                    bool failed = false;
+                    try {
+                        (void)sash::read_file(path);
+                    } catch (const sash::SetupError &error) {
+                        failed = error.code().value() == EMFILE;
+                    }
+                    require(::setrlimit(RLIMIT_NOFILE, &original) == 0,
+                            "restore file-read fd limit");
+                    require(
+                        failed && ::fcntl(3, F_GETFD) < 0 && errno == EBADF,
+                        "a read cannot borrow a closed reserved source fd or leak a refused one");
+                }) == 0,
+            "file-read source reservations remain active inside the driver");
+    });
+}
+
 void nul_read_values() {
     using Records = sash::Array<std::string>;
     require(sash::read(std::string_view{}).empty(), "empty NUL input produces no records");
@@ -6354,6 +6447,8 @@ int main(int argc, char **argv) {
         {"process resources", [&] { process_resources(helper); }},
         {"reader records", [&] { reader_records(helper); }},
         {"standalone reader publication and exact consumption", standalone_reader},
+        {"whole-file counted bytes and failures", file_read_values},
+        {"whole-file descriptor and allocation ownership", file_read_resources},
         {"reader streaming handshake", [&] { reader_streaming(helper); }},
         {"reader outcomes and early completion", [&] { reader_outcomes(helper); }},
         {"nested reader and capture scopes", [&] { reader_scopes(helper); }},

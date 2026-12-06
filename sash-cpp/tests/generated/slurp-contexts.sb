@@ -1,0 +1,23 @@
+write first > first
+write second > second
+array paths=(first second)
+fn load {
+    str local=$(<${A[0]})
+    attest local [[ -n $local ]]
+    echo "$1:$local"
+}
+load one =paths
+load two =paths
+str outer=$(str inner=$(<first); attest inner [[ -n $inner ]]; echo "inner:$inner")
+attest outer [[ -n $outer ]]
+echo "outer:$outer"
+str state=first
+int calls=0
+fn filename {
+    (( calls += 1 ))
+    state=second
+    echo first
+}
+str ordered="$state:$(<$(filename)):$state"
+attest ordered [[ -n $ordered ]]
+echo "order:$ordered:$calls"

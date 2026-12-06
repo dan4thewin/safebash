@@ -407,7 +407,7 @@ and named calls prepare canonical scalar/collection arguments before redirects.
 The coupled `until` repair uses the shared condition-negation projection,
 matching native's established `while ! COND` contract.
 
-Six fixtures add ten routes: the current corpus has 108 sources/140 C++
+Six fixtures add ten routes: that cohort has 108 sources/140 C++
 executions/139 native comparisons and 200 boundary groups, with 98 runtime
 groups and four helper I/O cases. Final sources pass GCC, Clang, independently
 generated GNU ASan and actual Apple target-engine admission/execution.
@@ -419,6 +419,36 @@ all six final fixtures at its general-capture-condition barrier.
 Native's differing redirected-argument output has its own explicit expectation;
 the ordering repair remains open. The native gate preserves all preceding
 13,782 identities/statuses and the same 22 skips.
+
+## Delivered ordinary file slurps
+
+Ordinary checked `$(<file)` now emits through the public in-process
+`sash::read_file` API. The filename is evaluated once into owned storage;
+admitted integer filenames are rendered rather than newly rejected.
+A shared counted drain preserves every raw byte, explicit successful close
+precedes return, and the source adapter strips only trailing LF. File-I/O
+errors project to source status 1 without catching operand/allocation errors,
+publishing partial data or manufacturing a command status.
+
+The coupled native runtime repair rejects filename NUL before C-string
+conversion can open its prefix. Literal and acquired/attested paths fail
+the frozen-before and exact guard-reversion controls in both native/C modes.
+The native gate adds only those four mode IDs and preserves all 13,782
+preceding statuses, including the same 22 skips.
+
+[Journal 072](../journal/072-ordinary-file-slurps.md) records three new
+fixtures/nine routes, 111 total sources, 149 C++ executions, 148 native
+comparisons, 202 boundary groups and 100 runtime groups on GCC, Clang,
+independent GNU ASan and actual Apple. Five runtime and three consumer
+mutations fail permanent assertions; seven calibrated file-I/O faults retain
+precise completion/publication evidence. A ninth proposed mutation stayed
+green because consumer read errors throw before returning any pipeline
+capture. Its unreachable assertion was removed, not used to justify a
+public API change. The corrected runtime test source was recompiled and run
+on all four platforms; unchanged producer/runtime/generated campaigns remain
+the same accepted cohort.
+
+## Delivery checklist
 
 - [x] Emit ordinary external and eligible builtin/function stages with the
   source stage's process boundary. Keep argument/setup/body/result handling
@@ -468,7 +498,7 @@ the ordering repair remains open. The native gate preserves all preceding
 - [x] Emit eligible single-producer named-predicate capture conditions,
   retaining bytes, full status and actual truth separately through forwarding
   and redirects. Publish completed true/false attempts, not interrupted ones.
-- [ ] Emit ordinary checked file slurps, preserving byte/newline treatment,
+- [x] Emit ordinary checked file slurps, preserving byte/newline treatment,
   filename evaluation, taint and complete publication. Direct slurp conditions
   retain the native [recoverable-file owner](../../notes/tasks/recoverable-file-failures.md).
 - [ ] Complete remaining supported-language capture/result subforms without

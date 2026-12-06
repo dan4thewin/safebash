@@ -43,6 +43,17 @@ impl Emitter<'_> {
                 let captured = self.capture(expr, body, Use::Statement)?;
                 return Ok((captured.value, captured.scalar));
             }
+            ExprKind::SlurpFile { path } => {
+                ensure(
+                    scalar == Scalar::String,
+                    "file-read capture is not a string",
+                )?;
+                let (path, ty) = self.word(path)?;
+                format!(
+                    "source_capture(source_read([&] {{ return sash::read_file({}); }}))",
+                    text(&path, ty)
+                )
+            }
             ExprKind::Arithmetic { expression } => {
                 ensure(
                     scalar == Scalar::Int,
@@ -50,10 +61,9 @@ impl Emitter<'_> {
                 )?;
                 return Ok((self.arithmetic(expression)?, scalar));
             }
-            ExprKind::Array { .. }
-            | ExprKind::AssocArray { .. }
-            | ExprKind::SlurpFile { .. }
-            | ExprKind::Test { .. } => return self.unsupported(expr, "scalar expression"),
+            ExprKind::Array { .. } | ExprKind::AssocArray { .. } | ExprKind::Test { .. } => {
+                return self.unsupported(expr, "scalar expression")
+            }
         };
         Ok((self.temp(&value), scalar))
     }

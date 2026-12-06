@@ -69,8 +69,12 @@ values, lazy reachability and complete publication without a runtime change.
 now retain completed bytes, full signed status and actual Boolean truth,
 including forwarded reader EOF and redirected calls. Interrupted attempts
 remain unpublished. This also needs no runtime change.
-File slurps and remaining anonymous-result subforms stay with the process owner;
-direct slurp conditions retain the native recoverable-file policy boundary.
+[Ordinary checked file slurps](../journal/072-ordinary-file-slurps.md) now use
+the shared in-process counted drain, private descriptor ownership and explicit
+close-before-return, with source-only LF/status projection. Filename NUL
+rejects in C++ and the coupled native runtime repair. Remaining anonymous-result
+subforms stay with the process owner; direct slurp conditions retain the
+native recoverable-file policy boundary.
 
 Implementation lives under `sash-cpp/`, not inside `sash-rt` or the existing
 SSA-based C backend. Its journal, tasks, decisions, and status live under

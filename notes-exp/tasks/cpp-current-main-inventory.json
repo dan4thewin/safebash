@@ -4,7 +4,7 @@
   "integration_base": "14ff2b6c7b3ea7d95454a2f170d29db0c4979a75",
   "frontend_repair": "8e26925a73068425e891dd30e951d9a6cd51947b",
   "consumer_implemented": true,
-  "scope": "A source-operation and retained-fact inventory, not the JSON wire schema or a whole-language completion claim. required names a delivered family/subform, not automatic admission of every shape in that family; sash-cpp/transpiler/README.md is its exact capability manifest. Journals 055, 057 and 060-071 record the first slice, regex, marked/redirected pipelines, parent readers, jobs/latches, lazy persistent descriptors, arguments-first ordering, general replacement, generated-ERR operational failure handling, kernel/buffer captures, ordered operands and named-predicate capture conditions. refuse means explicit capability rejection until its owner delivers it. Enum recognition alone does not establish source admission.",
+  "scope": "A source-operation and retained-fact inventory, not the JSON wire schema or a whole-language completion claim. required names a delivered family/subform, not automatic admission of every shape in that family; sash-cpp/transpiler/README.md is its exact capability manifest. Journals 055, 057 and 060-072 record the first slice, regex, marked/redirected pipelines, parent readers, jobs/latches, lazy persistent descriptors, arguments-first ordering, general replacement, generated-ERR operational failure handling, kernel/buffer captures, ordered operands, named-predicate capture conditions and ordinary checked file slurps. refuse means explicit capability rejection until its owner delivers it. Enum recognition alone does not establish source admission.",
   "pair_record": "notes-exp/tasks/cpp-current-main-baseline.md",
   "target_differences": [
     "DD16: C++ collections use sorted std::map order. Source key loops take one owned sorted snapshot; body lookups remain live. Native also snapshots keys (DD75), but does not promise C++ sorted collection order.",
@@ -643,12 +643,12 @@
     {
       "id": "slurp",
       "covers": ["expr:SlurpFile"],
-      "rule": "DD99/DD88: file acquisition is byte-preserving and tainted; pending recoverable-file handling remains distinguished from implemented behavior.",
+      "rule": "DD22/DD99/DD88: file acquisition is counted and tainted; source completion removes trailing LF. Ordinary checked slurps remain distinct from pending direct capture-condition recovery.",
       "facts": ["capture", "operand", "result", "publication", "validation"],
-      "cpp": "The runtime file example uses redirected collection reading, not a whole-file slurp API or generated checked slurp emitter.",
-      "gap": "Retain the filename operand and actual producer result contract; do not replace failure with empty success or fork cat as an approximation.",
-      "first_slice": "refuse", "owner": "notes-exp/tasks/cpp-process-reader-emission.md",
-      "evidence": ["sash/src/parse/expr.rs#parse_slurp_form", "notes/tasks/recoverable-file-failures.md", "sash-cpp/examples/file_report.cpp"],
+      "cpp": "The generated emitter evaluates an admitted filename once in source order, renders integer filenames, reads in-process with sash::read_file, closes before publication, and applies source LF trimming/status-1 I/O projection. Counted NUL data survives; filename NUL rejects before opening its prefix. Raw runtime and operand/allocation errors retain their separate contracts.",
+      "gap": "Direct slurp conditions and handled partial-byte publication retain the native recoverable-file owner; this delivery neither invents an assignment status nor adopts that pending policy.",
+      "first_slice": "required", "owner": "notes-exp/tasks/cpp-process-reader-emission.md",
+      "evidence": ["sash/src/parse/expr.rs#parse_slurp_form", "sash-rt/src/lib.rs#sash_slurp_file", "sash-cpp/src/platform_posix.cpp", "sash-cpp/transpiler/src/emit/expressions.rs", "sash-cpp/tests/generated/slurp-values.sb", "sash-cpp/tests/generated/slurp-contexts.sb", "sash-cpp/tests/generated/slurp-publication.sb", "notes/tasks/recoverable-file-failures.md", "notes-exp/journal/072-ordinary-file-slurps.md"],
       "acceptance": "Empty successful reads differ from failed reads; counted NUL data survives and invalid filenames cannot be silently truncated."
     },
     {

@@ -341,16 +341,7 @@ PipelineResult consume_pipeline(const std::vector<Command> &stages,
 
 template <typename Consume> PipelineCapture capture_output(Consume &&consume) {
     PipelineCapture captured;
-    captured.pipeline = consume([&](int fd) {
-        std::array<char, 8192> buffer{};
-        while (true) {
-            const auto count = platform::read_some(fd, buffer.data(), buffer.size());
-            if (count == 0) {
-                break;
-            }
-            captured.output.append(buffer.data(), count);
-        }
-    });
+    captured.pipeline = consume([&](int fd) { platform::read_all(fd, captured.output); });
     return captured;
 }
 
@@ -800,6 +791,8 @@ Array<std::string> read(int fd) {
     LineReader reader(fd);
     return reader.read();
 }
+
+std::string read_file(std::string_view path) { return platform::read_file(path); }
 
 bool readline(std::string &target, int fd) {
     std::string line;

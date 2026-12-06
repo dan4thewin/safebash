@@ -3,11 +3,10 @@
 An independent C++17 runtime and source-shaped sash transpiler.
 The [Rust JSON consumer](transpiler/README.md) implements a bounded,
 signal-free first slice with regex, bounded pipelines, parent readers, jobs,
-close, lazy persistent redirects, general process replacement and kernel-backed
-or compiler-managed buffer captures, including eligible named-predicate
-conditions, from real compiler output.
-Its capability manifest,
-build route and generated corpus are separate from the broader runtime API
+close, lazy persistent redirects, general process replacement, kernel-backed
+or compiler-managed buffer captures, eligible named-predicate conditions
+and ordinary checked file slurps, from real compiler output.
+Its capability manifest, build route and generated corpus are separate from the broader runtime API
 documented here. The following examples are hand-written:
 [greetings.cpp](examples/greetings.cpp) corresponds to
 [greetings.sash](examples/greetings.sash), retaining a function, sparse
@@ -186,7 +185,7 @@ mk -p 1 CXX=clang++ BUILD=build/apple-asan \
 ./build/apple/capture_report
 ```
 
-Both hosts run the same 90 fixture groups and fifteen expected C++ reports,
+Both hosts run the same 100 fixture groups and fifteen expected C++ reports,
 including large binary output, nested captures/readers, closed standard
 descriptors, partial setup, child/fd cleanup, typed exit, main-only EXIT/ERR,
 and signal delivery during foreground work and capture. Collection fixtures
@@ -212,6 +211,9 @@ buffered line-to-bulk handoff, borrowed stdin/fds, binary data beyond pipe
 capacity, post-prefix I/O failure, allocation failure, and producer cleanup.
 Standalone line-read fixtures additionally pin exact consumption and private
 publication on I/O/allocation failure.
+Whole-file fixtures pin multichunk counted bytes, borrowed/counted filenames,
+NUL-path rejection, complete publication, descriptor cleanup and closed
+source-fd reservations.
 Redirection fixtures cover ordered/nested scopes, file flags and umask,
 source-fd reservations, private-fd inheritance, originally closed targets,
 partial construction, caught-body restoration before the main boundary,
@@ -1278,6 +1280,32 @@ This library API supports external stages plus a terminal parent reader,
 with public waits sharing retained outcomes. Generated marked C++ stages
 and source reader emission, jobs and bounded persistent redirects are
 described above. Their capability manifest retains the remaining restrictions.
+
+### Whole-file reads
+
+```cpp
+const auto bytes = sash::read_file(path);
+```
+
+This in-process operation returns all bytes, including NUL, CR and final LF;
+an empty file succeeds. The counted filename becomes an owned, terminated
+pathname before opening. Embedded filename NUL rejects rather than opening
+its prefix, and the private descriptor respects source-fd reservations.
+Open/read retry EINTR; ordinary close is not retried. Explicit successful
+close precedes return. Open/read/close failures throw `SetupError`; allocation
+failure also leaves the receiving assignment unchanged.
+
+Generated ordinary `$(<file)` evaluates its filename once in source order,
+uses this API without a `cat` process, then removes trailing LF bytes.
+Admitted integer filenames are rendered as text. Only file-I/O `SetupError`
+projects to source status 1; filename-operand and allocation failures keep
+their own causes. The read itself supplies no new command status. Taint and
+attest requirements stay frontend-owned.
+Direct file-read capture conditions and their recoverable partial-output
+policy remain [separately owned](../notes/tasks/recoverable-file-failures.md).
+
+The counted drain is shared with stdout-storage and pipeline capture, without
+changing their distinct exception/publication contracts.
 
 ### Raw external-pipeline capture
 

@@ -193,9 +193,6 @@ impl<'a> Emitter<'a> {
                     .admit_statement(stmt)
                     .map_err(|error| self.locate(stmt, error))?,
                 AnyNode::Expr(expr) => match &expr.kind {
-                    ExprKind::SlurpFile { .. } => {
-                        return self.unsupported(expr, "file-read capture")
-                    }
                     ExprKind::ParameterExpansion {
                         operator: Some(operator),
                         ..

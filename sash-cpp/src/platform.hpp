@@ -52,6 +52,8 @@ void redirect_stage(detail::StageState &state, const Redirect &redirect);
 std::int64_t process_id() noexcept;
 std::size_t read_some(int fd, char *buffer, std::size_t capacity,
                       std::string_view operation = "read command output");
+void read_all(int fd, std::string &output, std::string_view operation = "read command output");
+std::string read_file(std::string_view path);
 
 class FileDescriptor {
   public:
