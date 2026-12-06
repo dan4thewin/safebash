@@ -12,19 +12,24 @@ The protected native main (`85299be9`), original experiment checkout
 indexes, locks, databases and build products stay independent. Main adoption
 and removal of the old checkout are not part of this authorization.
 
-**General kernel-backed capture bodies are delivered.**
-The independent Rust CLI emits readable C++17 from checked JSON9. Structured
-and nested captures run in-process, preserving completed global effects while
-publishing the receiving scalar only after successful completion. Fresh
-private entry and separate loop/reader/return contexts coexist with inherited
-lexical locals, arguments and slots. Bare returns, void forwarding and
-explicitly waited writers work; result-bearing anonymous returns and operand
-captures still refuse. Actual compiler-managed buffer transport is next.
+**Compiler-managed buffer capture bodies are delivered.**
+The independent Rust CLI emits readable C++17 from checked JSON9, selecting
+real memory or kernel transport from retained acquisition facts. Memory output
+uses counted string copies without capture descriptors or stdout rebinding.
+Mixed nesting restores the enclosing destination; generated children detach
+copied buffer state while parent-reader callbacks retain their destination.
+Both routes preserve fresh private entry, inherited lexical inputs, separate
+loop/reader/return contexts and complete scalar publication. Completed global
+effects survive interruption. Operand/general-condition captures and
+result-bearing anonymous returns remain explicit limits.
 
 Capture construction/completion I/O errors project to source status 1 without
 catching callback failures. Raw runtime bytes retain NUL/CR/final LF; source
 captures remove trailing LF. Existing process replacement and generated ERR
 terminal handling remain, without introducing ERR attempts.
+The coupled native/C single-echo repair uses ordinary anonymous-body completion
+instead of the old concatenation shortcut, which incorrectly retained trailing
+LF. This is an integration-branch repair, not adoption onto protected main.
 
 DG's arguments-first rule applies throughout the admitted consumer, ahead of
 the native repair. Native timing rows remain observations, not C++ placement
@@ -34,28 +39,30 @@ their separate semantics.
 `--emit-ir --skip-regex-validation` delegates literal syntax to the selected
 C++ engine; shared frontend language, immutable-value `r?` proof and taint
 checks remain. No regex certificates or consumer flow checker are added.
-The corpus has 92 sources, 111 C++ executions and 110 native comparisons, with
+The corpus has 97 sources, 119 C++ executions and 118 native comparisons, with
 five explicit native-only file expectations for the pending ordering repair.
 The separate forwarded-exec setup defect has its own expected native output;
 DG directed keeping correct C++ forwarding and backlogging the native fix.
 Linux GCC/Clang and actual arm64 Apple Clang/libc++ each admit their own corpus
-and pass 187 consumer boundary groups. Runtime/generated execution passes on
-all three and supported GNU ASan, with 95 runtime groups and four helper I/O
+and pass 193 consumer boundary groups. Runtime/generated execution passes on
+all three and supported GNU ASan, with 98 runtime groups and four helper I/O
 cases; ASan replays the GCC corpus.
-The native preservation gate retains all 13,774 identities/statuses, including
-the same 22 C skips. See the
+The native gate has 13,782 checks: all 13,774 preceding identities/statuses
+are unchanged and exactly eight dual-mode `captrim` identities are new.
+The same 22 C skips remain. See the
 [capability manifest](../sash-cpp/transpiler/README.md),
 [wire reference](../docs/IR.md) and
-[journal 068](journal/068-general-kernel-captures.md) for scope, all seven
-frozen-before fixture refusals, seven compiled mechanism controls, calibrated
-native/generated capture faults, three fault-harness negative controls and
-byte-verified Apple source/corpus provenance.
+[journal 069](journal/069-compiler-managed-buffer-captures.md) for the five
+frozen-before fixture refusals, five runtime and one consumer compiled controls,
+the native before/reversion proof, and byte-verified Apple provenance.
+The Linux native/generated fault target also proves the real buffer programs
+make no capture-storage calls under armed memfd failure.
 
 ## Next deliveries
 
 [Process/reader generation](tasks/cpp-process-reader-emission.md) is active.
-Resolved-target retention, general replacement and kernel-backed captures are
-complete; real compiler-managed buffer transport is next. Existing
+Resolved-target retention, general replacement and kernel/buffer transport are
+complete; remaining operand/general-condition capture subforms are next. Existing
 bounded jobs preserve native's wrapper/PID contract, and persistent setup
 still checks under discard; no other pending native policies are adopted.
 `glob` and `rglob` remain refused together under the

@@ -4,7 +4,7 @@ set -eu
 . common.sh
 ir_check=$PWD/ir-json.py
 setup misc
-plan=148
+plan=152
 echo "1..$plan" >&3
 
 set +e
@@ -517,6 +517,26 @@ echo "[$x]"'
 attest x [[ -n $x ]]
 echo $(strlen $x)'
   [[ $rc = 0 && $out = "3" && -z $rerr ]]; chk cap.5
+
+  # Single-echo captures must complete like every other stdout body.
+  run_sash 'str text=$(echo $'"'"'a\n\n'"'"')
+echo "[$text]"'
+  [[ $rc = 0 && $out = "[a]" && -z $rerr ]]; chk captrim.1
+
+  run_sash 'str input=$'"'"'a\@b\r\n\n'"'"'
+str text=$(echo prefix "$input")
+if [[ $text == $'"'"'prefix a\@b\r'"'"' ]] { echo "exact:$(strlen $text)" }'
+  [[ $rc = 0 && $out = "exact:11" && -z $rerr ]]; chk captrim.2
+
+  run_sash 'str only=$'"'"'\n\n'"'"'
+str empty=$(echo "$only")
+str interior=$(echo "$only" suffix)
+echo "empty:[$empty]:$(strlen $interior)"'
+  [[ $rc = 0 && $out = "empty:[]:9" && -z $rerr ]]; chk captrim.3
+
+  run_sash 'str input=$'"'"'word\n\n'"'"'
+echo "operand:[$(echo "$input")]"'
+  [[ $rc = 0 && $out = "operand:[word]" && -z $rerr ]]; chk captrim.4
 
   # cap.6 capturing a user function's stdout goes through a different
   # runtime entry point (sash_capture_end). A NON-REGRESSION guard, not a

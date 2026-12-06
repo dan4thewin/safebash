@@ -21,6 +21,7 @@ struct RedirectStep;
 struct Stage;
 namespace detail {
 struct StageState;
+void discard_output_buffer() noexcept;
 std::vector<std::string> command_words(std::string_view executable,
                                        const std::vector<std::string> &arguments);
 } // namespace detail

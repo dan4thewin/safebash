@@ -147,9 +147,13 @@ and backlogged the native defect.
 [Journal 068](../journal/068-general-kernel-captures.md) delivers structured
 kernel-backed captures with lexical body isolation, complete RHS publication,
 source newline treatment and selective capture-I/O status projection.
-Process/reader generation remains active in dependency order: real
-compiler-managed buffer transport is next; unsupported operand/result subforms
-remain explicit capability limits.
+[Journal 069](../journal/069-compiler-managed-buffer-captures.md) adds real
+compiler-managed buffer transport selected from retained acquisitions, with
+mixed nested captures, child detachment and parent-reader ownership. Its
+native single-echo repair restores ordinary trailing-LF completion rather
+than copying that defect into C++.
+Process/reader generation remains active in dependency order: unsupported
+operand/general-condition captures and result subforms remain explicit limits.
 `glob`/`rglob` stay with the remaining runtime's common-selector work;
 signals, ERR attempts and remaining emitter families are still open.
 This coordinator is not complete; adoption onto main remains separate.

@@ -375,8 +375,8 @@ the carrier and body IDs are different. Scratch construction rows are
 `{origin, bindings}`.
 
 `capture_results` has node rows of `{source, result}`. A result is
-`value {type}` or `stdout`; optimized echo remains stdout. This is separate
-from presence/match results, transport and taint. `handler_inputs` contains
+`value {type}` or `stdout`; a sole echo is stdout, not a direct string value.
+This is separate from presence/match results, transport and taint. `handler_inputs` contains
 `{handler: "exit" or "err", inputs: [{binding, value: native_variable_ref}]}`.
 Handler presence is independently represented in `program`.
 

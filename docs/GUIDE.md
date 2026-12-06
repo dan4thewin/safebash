@@ -125,11 +125,13 @@ selected buffer/kernel route; direct external captures retain them on the
 pipeline's value destination. Repeated calls and unused function templates
 can lower one source body differently, so these are occurrence facts, not
 one transport inferred from a source ID or lexical capture scope.
-Integer returns, intrinsic values and optimized echo substitutions do not
-gain fictitious storage-capture sites. This retains lowering's existing
-choice without changing transport, taint or completion. Direct value/stdout
-selections, statement-entry result contexts and contextual output/reader
-observations remain separate facts, not one guessed capture classification.
+Integer returns and intrinsic values do not gain fictitious storage-capture
+sites. A sole echo now uses the ordinary anonymous buffered-body route, so
+its real storage site is retained and capture completion removes trailing LF
+just as for other stdout bodies. The former concatenation shortcut bypassed
+that completion. Direct value/stdout selections, statement-entry result
+contexts and contextual output/reader observations remain separate facts,
+not one guessed capture classification.
 
 The retained frontend `TaintAnalysis` keeps its actual function summaries
 and output classifier. Existing capture/file classification queries record

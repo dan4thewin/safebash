@@ -275,6 +275,7 @@ void checkpoint(bool deferred) {
 namespace detail {
 
 [[noreturn]] void run_stage(const Stage &stage, StageState &state) noexcept {
+    discard_output_buffer();
     active_stage = &state;
     const StageContext context(state);
     const auto shutdown = checked(

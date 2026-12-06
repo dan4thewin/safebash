@@ -1,0 +1,20 @@
+fn stage {
+    str fragment=$(write stage; echo '-buffer')
+    echo $fragment
+}
+str output=$(
+    echo before
+    str stream=$(stage | /bin/cat)
+    attest stream [[ $stream == stage-buffer ]]
+    str mixed=$(
+        echo internal
+        str memory=$(write memory; echo '-inside')
+        echo $memory
+        /bin/echo external
+    )
+    attest mixed [[ $mixed == $'internal\nmemory-inside\nexternal' ]]
+    echo "<$stream>"
+    echo "<$mixed>"
+    echo after
+)
+echo "captured:[$output]"

@@ -37,6 +37,16 @@ EXPECTED = {
     "capture-descriptors": b"capture:captured\nredirect:single\nrestored-closed\n",
     "capture-publication": b"",
     "capture-function-failure": b"ERR:1:9:old\n",
+    "buffer-bodies": b"after:[<A\0B>\ntail\r]\nempty:<>\nbytes:131075\n"
+    b"structured:onetwo\nclosed:[buffer\ncomplete]\n",
+    "buffer-nesting": b"captured:[before\n<stage-buffer>\n"
+    b"<internal\nmemory-inside\nexternal>\nafter]\n",
+    "buffer-scopes": b"one:<fresh:inside>\ntwo:<:inside>\n"
+    b"scoped:argument:enclosing:slot:enclosing\nanswer:9\nstatus:named\n"
+    b"forwarded:before:ending\n",
+    "buffer-readers": b"returned:prefix:row\nanswer:23\n"
+    b"outer-one:stdin-one\nouter-two:stdin-two\n",
+    "buffer-publication": b"",
     "publication": b"",
     "terminal": b"",
     "absent-handlers": b"",
@@ -129,6 +139,7 @@ EXPECTED = {
 }
 INPUTS = {
     "capture-readers": b"stdin-one\nstdin-two\n",
+    "buffer-readers": b"row\nstdin-one\nstdin-two\n",
     "readers": b"helper-one\nhelper-two\none\0",
     "reader-stdin": b"first\n\nnul\0inside\r\nlast",
     "reader-forward": b"inverted\none\n",
@@ -220,6 +231,7 @@ CASES = [
     for name in ("functions", "control", "collections", "exact", "captures",
                  "capture-bodies", "capture-scopes", "capture-readers",
                  "capture-jobs", "capture-descriptors",
+                 "buffer-bodies", "buffer-nesting", "buffer-scopes", "buffer-readers",
                  "regex", "regex-templates", "regex-target", "pipelines", "pipeline-captures",
                  "pipeline-marks", "pipeline-mark-captures", "pipeline-redirects",
                  "pipeline-redirect-parent-targets", "pipeline-redirect-capture",
@@ -298,6 +310,10 @@ CASES = [
     ("capture-publication", ["fail"], 31, None),
     ("capture-publication", ["complete"], 0, None),
     ("capture-publication", ["redirect"], 31, b"missing/file: No such file or directory"),
+    ("buffer-publication", ["abort"], 31, b"division by zero"),
+    ("buffer-publication", ["exit"], 7, None),
+    ("buffer-publication", ["fail"], 31, None),
+    ("buffer-publication", ["complete"], 0, None),
 ]
 
 
@@ -347,9 +363,9 @@ def check_result(name, args, expected_status, diagnostic, result, *, native=Fals
         lines[9:11] = sorted(lines[9:11])
         output = b"".join(lines)
     expected_output = NATIVE_EXPECTED.get(name, EXPECTED[name]) if native else EXPECTED[name]
-    if name == "capture-publication":
+    if name in ("capture-publication", "buffer-publication"):
         expected_output = {
-            "abort": b"ERR:1:9:old\n",
+            "abort": b"ERR:2:9:old\n" if name == "buffer-publication" else b"ERR:1:9:old\n",
             "exit": b"EXIT:7:9:old\n",
             "fail": b"ERR:5:9:old\n",
             "complete": b"published:unpublished\nEXIT:0:9:unpublished\n",
@@ -605,10 +621,21 @@ def capture_faults(options):
                     f"{name}: wrong failure/publication state: "
                     f"{result.returncode}, {result.stdout!r}, {result.stderr!r}")
         cases.append({"syscall": syscall, "effect": effect, "occurrence": number})
+    buffer_program = options.buffer_program.resolve()
+    buffer_trace = build / "buffer-storage.trace"
+    buffered = run([
+        *trace, "-e", "inject=memfd_create:error=EMFILE:when=1+",
+        "-o", buffer_trace, buffer_program,
+    ], build / "buffer-storage")
+    require(not any(line.startswith("memfd_create(")
+                    for line in buffer_trace.read_text().splitlines()),
+            "compiler-managed buffer capture attempted kernel storage")
+    check_result("buffer-bodies", [], 0, None, buffered)
     save_json(build / "acceptance.json", {
         "program_sha256": digest(program), "native": options.native, "cases": cases,
+        "buffer_program_sha256": digest(buffer_program), "buffer_storage_calls": 0,
     })
-    print(f"generated capture I/O faults: {len(cases)} cases")
+    print(f"generated capture I/O faults: {len(cases)} cases; buffer storage guard: 1")
 
 
 def arguments():
@@ -632,6 +659,7 @@ def arguments():
     faults = commands.add_parser("capture-faults")
     faults.add_argument("--build", type=Path, required=True)
     faults.add_argument("--program", type=Path, required=True)
+    faults.add_argument("--buffer-program", type=Path, required=True)
     faults.add_argument("--native", action="store_true")
     return parser.parse_args()
 

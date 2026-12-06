@@ -32,8 +32,8 @@ producer implements JSON version 9, documented in `../docs/IR.md`.
 whole-language claim. Bounded runtime alignment, the first generated slice,
 regex, marked/redirected generated pipelines, parent readers, jobs/latches,
 close, lazy persistent targets, general process replacement and kernel-backed
-capture bodies are delivered. Real buffer captures, selectors, signals and
-ERR attempts retain their owners.
+or compiler-managed buffer capture bodies are delivered. Operand/general
+condition captures, selectors, signals and ERR attempts retain their owners.
 Do not treat the old native tree or hand-written
 pairs as current-main/generated-code evidence.
 
@@ -221,9 +221,18 @@ remain unpublished. Raw bytes retain trailing LF; the source adapter strips
 them. Anonymous bodies have fresh private-entry and loop/reader/return contexts
 but retain enclosing lexical arguments/slots. Never substitute kernel storage
 for a producer-classified buffer capture.
+`capture_buffer` diverts runtime fd-1 output into a counted string without
+rebinding stdout or allocating capture descriptors. Preserve the enclosing
+destination on completion and exceptions. Kernel captures suspend that routing
+until descriptor restoration completes; generated children detach their
+inherited buffer pointer before evaluation. Do not suspend parent-reader
+callbacks: their output still belongs to the parent's buffer. The consumer
+selects transport from the retained acquisition fact, not a new purity walk.
 `generated-fault-test` calibrates actual capture storage syscalls; for stdout
 restoration the destination must already name capture storage. Merely finding
 that storage anywhere in a `dup2` line also matches initial binding.
+Its buffer guard arms storage failure while running the actual generated and
+native buffer fixture, rejects any memfd creation, and checks exact output.
 
 Command-backed reader callbacks receive an explicit `LineReader &`; do not
 rebind parent stdin. Close their pipe before waiting for the producer,

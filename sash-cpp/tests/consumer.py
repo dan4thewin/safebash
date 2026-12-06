@@ -84,7 +84,9 @@ UNSUPPORTED = {
                       "if /bin/false { unused }\necho safe\n",
     "redirect-require": "str path=output\necho safe >\"${path:?required}\"\n",
     "function-operand": "fn number -> int { return 9 }\necho \"$(number)\"\n",
-    "buffer-capture": "fn text { echo x }\nstr value=$(text)\necho \"$value\"\n",
+    "buffer-capture-operand": "fn text { echo x }\n"
+                              "str value=\"prefix$(text)\"\necho \"$value\"\n",
+    "buffer-status-return": "str text=$(echo inside; return 7)\necho \"$text\"\n",
     "directory-regex": "rglob _paths . x\necho \"$(len _paths)\"\n",
     "arithmetic-call": "echo \"$(( (strlen x) ))\"\n",
     "arithmetic-default": "str value=\"\"\necho \"$(( ${value:-3} + 1 ))\"\n",

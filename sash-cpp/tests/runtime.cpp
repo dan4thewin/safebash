@@ -359,6 +359,128 @@ void capture_attempts() {
     });
 }
 
+void buffer_bytes_and_descriptors() {
+    const std::string bytes = std::string(256 * 1024, 'x') + std::string("\0end\r\n\n", 7);
+    in_child([&] {
+        struct stat before{};
+        require(::fstat(1, &before) == 0, "inspect stdout before memory capture");
+        struct rlimit original{};
+        require(::getrlimit(RLIMIT_NOFILE, &original) == 0, "get buffer capture fd limit");
+        auto none = original;
+        none.rlim_cur = 0;
+        require(::setrlimit(RLIMIT_NOFILE, &none) == 0, "exhaust buffer capture descriptors");
+        const auto captured = sash::capture_buffer([&] {
+            struct stat inside{};
+            require(::fstat(1, &inside) == 0 && inside.st_dev == before.st_dev &&
+                        inside.st_ino == before.st_ino,
+                    "memory capture must leave stdout unchanged");
+            sash::write({});
+            sash::write(bytes);
+            bool called = false;
+            const auto failed = sash::try_capture_stdout([&] { called = true; });
+            const auto *error = std::get_if<sash::SetupError>(&failed);
+            require(error && error->code() == std::errc::too_many_files_open && !called,
+                    "kernel capture must still need descriptors");
+            require(sash::try_write("invalid", -1).status == 2,
+                    "memory capture must not intercept other descriptors");
+            sash::echo({"", "tail", ""});
+        });
+        require(::setrlimit(RLIMIT_NOFILE, &original) == 0, "restore buffer capture fd limit");
+        require(captured == bytes + " tail \n",
+                "memory capture preserves counted bytes and resumes after failed kernel setup");
+        require(sash::capture_buffer([] {}).empty(), "empty memory capture");
+    });
+}
+
+void buffer_scopes_and_unwind() {
+    const std::string large(8192, 'x');
+    std::string target = "unchanged";
+    bool body_failed = false;
+    bool allocation_failed = false;
+    const auto descriptor = sash::capture_stdout([&] {
+        const auto outer = sash::capture_buffer([&] {
+            sash::write("before:");
+            require(sash::capture_buffer([] { sash::echo({"inner"}); }) == "inner\n",
+                    "nested memory capture retains its own output");
+            require(sash::capture_stdout([] {
+                        sash::echo({"kernel"});
+                        const auto memory = sash::capture_buffer([] { sash::write("memory"); });
+                        sash::write(memory);
+                    }) == "kernel\nmemory",
+                    "kernel capture suspends the outer buffer and can own an inner buffer");
+            try {
+                target = sash::capture_buffer([] {
+                    sash::write("unpublished");
+                    throw sash::SetupError(std::make_error_code(std::errc::permission_denied),
+                                           "buffer body marker", 7);
+                });
+            } catch (const sash::SetupError &error) {
+                body_failed =
+                    error.status() == 7 && error.code() == std::errc::permission_denied &&
+                    std::string(error.what()).find("buffer body marker") != std::string::npos;
+                sash::write("caught:");
+            }
+            try {
+                const AllocationFailure failure(4096);
+                target = sash::capture_buffer([&] { sash::write(large); });
+            } catch (const std::bad_alloc &) {
+                allocation_failed = true;
+                sash::write("oom:");
+            }
+            sash::write("after");
+        });
+        require(outer == "before:caught:oom:after",
+                "unwinding restores the enclosing buffer without publishing partial bytes");
+        sash::write("visible");
+    });
+    require(
+        descriptor == "visible" && target == "unchanged" && body_failed && allocation_failed,
+        "buffer completion restores fd output and preserves body/allocation exception identity");
+}
+
+void buffer_children_and_parent_reader() {
+    in_child([] {
+        const auto descriptor = sash::capture_stdout([] {
+            const auto memory = sash::capture_buffer([] {
+                sash::write("parent:");
+                const auto captured = sash::try_capture_stages(
+                    {{"stage", [](const sash::StageContext &) -> std::int64_t {
+                          const auto own =
+                              sash::capture_buffer([] { sash::write("stage-buffer"); });
+                          sash::echo({own});
+                          return 0;
+                      }}});
+                sash::check(captured.pipeline);
+                require(captured.output == "stage-buffer\n",
+                        "generated stage detaches the parent buffer before creating its own");
+                const auto pid =
+                    sash::spawn({"job", [](const sash::StageContext &) -> std::int64_t {
+                                     sash::write("job:");
+                                     return 0;
+                                 }});
+                require(sash::outcome_status(sash::wait_child(pid)) == 0, "wait for buffered job");
+                sash::check(sash::try_read_stages({{"reader",
+                                                    [](const sash::StageContext &) -> std::int64_t {
+                                                        sash::echo({"row"});
+                                                        return 0;
+                                                    }}},
+                                                  [](sash::LineReader &reader) {
+                                                      std::string line;
+                                                      while (reader.readline(line)) {
+                                                          sash::write(line);
+                                                      }
+                                                  }));
+                sash::write(":end");
+            });
+            require(memory == "parent:row:end",
+                    "parent reader output stays in its buffer across generated launches");
+            sash::write("visible");
+        });
+        require(descriptor == "job:visible",
+                "background output uses inherited stdout, never the copied parent buffer");
+    });
+}
+
 void restored_stdout() {
     in_child([] {
         struct stat before{};
@@ -6216,6 +6338,9 @@ int main(int argc, char **argv) {
         {"echo empty words", echo_empty_words},
         {"nested capture and unwind", nested_capture_and_unwind},
         {"capture I/O outcomes and body isolation", capture_attempts},
+        {"buffer bytes without descriptors", buffer_bytes_and_descriptors},
+        {"buffer scopes and unwind", buffer_scopes_and_unwind},
+        {"buffer child and parent reader ownership", buffer_children_and_parent_reader},
         {"restored stdout", restored_stdout},
         {"allocation failure and fd lifetime", allocation_failure_and_fd_lifetime},
         {"ECMAScript regex", ecmascript_regex},

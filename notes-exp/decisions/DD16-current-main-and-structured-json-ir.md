@@ -74,9 +74,9 @@ of consumer support beyond the delivered capability manifest.
     collection passing, external stdout capture with separate status, and
     current EXIT/ERR routing. Refuse unsupported features explicitly.
     Regex, bounded pipelines/readers/jobs, close, persistent redirects and
-    general process replacement and kernel-backed capture bodies are delivered
-    extensions. Compiler-managed buffer captures, signals, directory selectors
-    and ERR call attempts retain their later owners.
+    general process replacement and kernel-backed or compiler-managed buffer
+    capture bodies are delivered extensions. Operand/general-condition captures,
+    signals, directory selectors and ERR call attempts retain their later owners.
 
 ## Baseline and authority
 

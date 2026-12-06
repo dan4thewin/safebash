@@ -341,7 +341,7 @@ the source adapter strips only trailing LF. `try_capture_stdout` returns
 construction/completion I/O errors without swallowing callback exceptions;
 only those returned errors project to source status 1.
 
-Seven fixtures add eleven executions per backend. The complete corpus is
+That increment's seven fixtures added eleven executions per backend. Its corpus was
 92 sources/111 C++ executions/110 native comparisons, 187 boundary groups and
 95 runtime groups. GCC, Clang, supported GNU ASan and actual Apple target-engine
 admission/execution pass. Five calibrated capture faults pass against generated
@@ -351,9 +351,28 @@ negative controls discriminate the relevant failures.
 The capture-local `$!` false refusal remains with the native
 [nested-body latch owner](../../notes/tasks/bug-sb5012-sb5094-nested-body-flow.md);
 the job fixture uses explicit wait-any, not a claim that the producer is fixed.
-Result-bearing anonymous returns/forwarding, operand captures and actual buffer
-transport remain unsupported. Structural map-key iteration is not a scalar
+Result-bearing anonymous returns/forwarding and operand/general-condition
+captures remain unsupported. Structural map-key iteration is not a scalar
 capture and correctly needs no selected scalar-result fact.
+
+The [buffer increment](../journal/069-compiler-managed-buffer-captures.md)
+adds actual memory capture selected mechanically from the retained
+`buffer_eligible` acquisition fact. Runtime fd-1 writes append counted bytes
+without capture descriptors or stdout rebinding. Kernel nesting suspends that
+route through restoration; generated stages/jobs detach inherited buffer
+state, while parent-reader callbacks retain their parent's destination.
+Existing private-entry, lexical isolation and complete-publication rules apply
+unchanged. Buffer eligibility is still frontend-owned, not a new consumer walk.
+
+Five fixtures add eight executions: the complete corpus is now
+97 sources/119 C++ executions/118 native comparisons, 193 boundary groups
+and 98 runtime groups. Linux GCC/Clang, supported GNU ASan and actual
+Apple target-engine admission/execution pass. Five compiled runtime mutations
+and a compiled kernel-for-buffer consumer substitution fail their permanent
+assertions. The Linux fault target proves the actual generated and native
+buffer programs make no memfd calls under armed capture-storage failure.
+The coupled native/C single-echo fix uses ordinary anonymous-body completion;
+four new dual-mode specs fail before and under its compiled reversion.
 
 - [x] Emit ordinary external and eligible builtin/function stages with the
   source stage's process boundary. Keep argument/setup/body/result handling
@@ -390,13 +409,17 @@ capture and correctly needs no selected scalar-result fact.
 - [x] Support structured kernel-backed general captures, including nested/later writers
   and terminal exits, with source-correct completion and publication.
   Preserve raw capture bytes versus source trailing-newline treatment.
-- [ ] Implement a real compiler-managed buffer path before admitting a
+- [x] Implement a real compiler-managed buffer path before admitting a
   capture that the shared producer classifies as a clean buffer copy.
   Memfd/file/pipe reads are kernel acquisitions even when all writers are
   generated C++; neither writer identity nor a pathname makes them clean.
 - [x] Keep admitted source functions/control flow visible, with narrow ownership
   scopes and explicit transfer results where needed. No hidden interpreter
   or eager spool substituted for a streaming reader.
+- [ ] Complete otherwise-legal operand and general-condition capture subforms,
+  preserving selected result kinds, body checks, lexical ownership and
+  publication. Keep native language-policy gaps distinct from consumer limits;
+  the delivered transport alone does not close this owner.
 
 Coordinate ordinary/scratch filler publication with the common runtime
 alignment primitive, and use the actual checked source binder types.

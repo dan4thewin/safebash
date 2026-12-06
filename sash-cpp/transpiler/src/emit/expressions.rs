@@ -356,18 +356,19 @@ impl Emitter<'_> {
         body: &Body,
         usage: Use,
     ) -> Result<(String, Scalar), String> {
-        if matches!(
-            self.checked
-                .acquisitions
-                .get(&id(body)?)
-                .map(|a| &a.classification),
-            Some(AcquisitionKind::Output {
-                buffer_eligible: true
-            })
-        ) {
-            return self.unsupported(expr, "buffer-backed stdout capture");
-        }
-        self.kernel_acquisition(body)?;
+        let Some(AcquisitionKind::Output { buffer_eligible }) = self
+            .checked
+            .acquisitions
+            .get(&id(body)?)
+            .map(|a| &a.classification)
+        else {
+            return Err("stdout capture acquisition disagrees".into());
+        };
+        let capture = if *buffer_eligible {
+            "sash::capture_buffer"
+        } else {
+            "source_stdout_capture"
+        };
         ensure(
             usage == Use::Statement,
             "unsupported: general capture condition",
@@ -377,7 +378,7 @@ impl Emitter<'_> {
             "stdout capture is not string typed",
         )?;
         let captured = self.temp_name();
-        self.open(&format!("auto {captured} = source_stdout_capture([&]()"));
+        self.open(&format!("auto {captured} = {capture}([&]()"));
         self.line("[[maybe_unused]] SourceTransfer pending;");
         let parent_loops = std::mem::take(&mut self.loops);
         let parent_reader = self.reader.take();

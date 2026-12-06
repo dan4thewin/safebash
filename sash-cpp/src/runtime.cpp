@@ -416,7 +416,27 @@ void redirect_permanently(std::initializer_list<Redirect> redirects) {
 
 namespace {
 
+std::string *output_buffer = nullptr;
+
+class OutputBufferScope {
+  public:
+    explicit OutputBufferScope(std::string *buffer) noexcept
+        : previous_(std::exchange(output_buffer, buffer)) {}
+    ~OutputBufferScope() { output_buffer = previous_; }
+    OutputBufferScope(const OutputBufferScope &) = delete;
+    OutputBufferScope &operator=(const OutputBufferScope &) = delete;
+
+  private:
+    std::string *previous_;
+};
+
 CommandResult output(std::string_view bytes, int fd, std::string_view operation) {
+    if (fd == 1 && output_buffer != nullptr) {
+        if (!bytes.empty()) {
+            output_buffer->append(bytes.data(), bytes.size());
+        }
+        return {};
+    }
     if (const auto error = platform::write_all(fd, bytes)) {
         return {2, std::string(operation) + ": " + error.message()};
     }
@@ -899,6 +919,15 @@ PipelineResult read_stages(const std::vector<Stage> &stages,
     return platform::run_stages(stages, [&](int fd) { consume_lines(fd, body); });
 }
 
+void discard_output_buffer() noexcept { output_buffer = nullptr; }
+
+std::string capture_buffer(const std::function<void()> &body) {
+    std::string output;
+    const OutputBufferScope capture(&output);
+    body();
+    return output;
+}
+
 std::string capture_stdout(const std::function<void()> &body) {
     auto result = try_capture_stdout(body);
     if (const auto *error = std::get_if<SetupError>(&result)) {
@@ -908,6 +937,7 @@ std::string capture_stdout(const std::function<void()> &body) {
 }
 
 std::variant<std::string, SetupError> try_capture_stdout(const std::function<void()> &body) {
+    const OutputBufferScope suspended(nullptr);
     std::optional<platform::StdoutCapture> capture;
     try {
         capture.emplace();

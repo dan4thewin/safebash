@@ -1,0 +1,27 @@
+str route=$(arg 1 abort)
+attest route [[ $route == abort || $route == exit || $route == fail ||
+               $route == complete ]]
+int completed=0
+int divisor=0
+str target=old
+EXIT {
+    echo "EXIT:$?:$completed:$target"
+}
+ERR {
+    echo "ERR:$?:$completed:$target"
+    exit 31
+}
+target=$(
+    completed=9
+    write unpublished
+    if [[ $route == exit ]] {
+        exit 7
+    }
+    if [[ $route == fail ]] {
+        fail 5
+    }
+    if [[ $route == abort ]] {
+        echo "$((1 / divisor))"
+    }
+)
+echo "published:$target"

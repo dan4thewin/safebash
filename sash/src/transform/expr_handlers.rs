@@ -102,8 +102,8 @@ pub(super) fn capture_value(expr: &Expr, state: &VersionState) -> SsaValue {
     {
         return cmdsub_body_value(expr);
     }
-    let (value, kind) = resolve_single_cmdsubst(&name, c, state, expr, Some(body.source))
-        .unwrap_or_else(|| {
+    let (value, kind) =
+        resolve_single_cmdsubst(&name, c, state, Some(body.source)).unwrap_or_else(|| {
             (
                 SsaValue::CmdSubst {
                     argv: build_argv(c, state),
@@ -200,8 +200,7 @@ fn is_statement_builtin(kind: BuiltinCmd) -> bool {
         // these, which is the whole reason the single-command path exists.
         // `match` is here for its two-argument value form; the DD#63
         // three-argument capture statement is SB4045 inside a `$( )` today.
-        BuiltinCmd::Echo
-        | BuiltinCmd::Len
+        BuiltinCmd::Len
         | BuiltinCmd::Strlen
         | BuiltinCmd::Join
         | BuiltinCmd::Sub
@@ -222,6 +221,7 @@ fn is_statement_builtin(kind: BuiltinCmd) -> bool {
         // and the for-in splat never reaches here), so it belongs on this side
         // rather than falling through to a bare external named `keys`.
         BuiltinCmd::Keys
+        | BuiltinCmd::Echo
         | BuiltinCmd::Slice
         | BuiltinCmd::MatchAll
         | BuiltinCmd::Write
@@ -265,7 +265,6 @@ fn resolve_single_cmdsubst(
     name: &str,
     c: &Command,
     state: &VersionState,
-    expr: &Expr,
     capture_source: Option<NodeSource>,
 ) -> Option<(SsaValue, CaptureResultKind)> {
     require_intrinsic_arity(name, c.args.len());
@@ -277,7 +276,7 @@ fn resolve_single_cmdsubst(
             capture_source,
         ));
     }
-    if let Some(v) = try_capture_intrinsic(name, c, state, expr) {
+    if let Some(v) = try_capture_intrinsic(name, c, state) {
         return Some(v);
     }
     if !state.lowering_fn_template {
@@ -290,16 +289,12 @@ fn try_capture_intrinsic(
     name: &str,
     c: &Command,
     state: &VersionState,
-    expr: &Expr,
 ) -> Option<(SsaValue, CaptureResultKind)> {
     if let Some(var) = nullary_stateful_slot(name, c) {
         return Some((
             SsaValue::Var(state.lookup(var)),
             CaptureResultKind::Value(VarType::Int),
         ));
-    }
-    if name == "echo" {
-        return Some((echo_concat(c, state, expr), CaptureResultKind::Stdout));
     }
     try_native_intrinsic(name, c, state).map(|value| (value, intrinsic_capture_result(name)))
 }
@@ -615,30 +610,6 @@ fn join_intrinsic(c: &Command, state: &VersionState) -> SsaValue {
     }
 }
 
-fn echo_concat(c: &Command, state: &VersionState, expr: &Expr) -> SsaValue {
-    let values: Vec<_> = c.args.iter().map(|arg| expr_to_value(arg, state)).collect();
-    // A runtime-sized argument list cannot be a scalar concatenation.
-    // Preserve the original body, including any suppression wrapper.
-    if values
-        .iter()
-        .any(|value| matches!(value, SsaValue::ElideEmpty { .. }))
-    {
-        return cmdsub_body_value(expr);
-    }
-    let mut values = values.into_iter();
-    let Some(first) = values.next() else {
-        return SsaValue::Literal(String::new());
-    };
-    let mut parts = vec![first];
-    for value in values {
-        parts.push(SsaValue::Literal(" ".to_string()));
-        parts.push(value);
-    }
-    match parts.len() {
-        1 => parts.remove(0),
-        _ => SsaValue::Concat(parts),
-    }
-}
 pub(super) fn handle_structured_arithmetic(
     arith: &ArithExpr,
     expr: &Expr,
@@ -1346,19 +1317,8 @@ mod tests {
                     name: lit(name),
                     args: vec![lit("a"); count],
                 };
-                let host = Expr::new(
-                    ExprKind::CommandSubstitution(
-                        (vec![Statement::command(
-                            c.name.clone(),
-                            c.args.clone(),
-                            c.name.span,
-                        )])
-                        .into(),
-                    ),
-                    c.name.span,
-                );
                 let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    resolve_single_cmdsubst(name, &c, &state(), &host, None)
+                    resolve_single_cmdsubst(name, &c, &state(), None)
                 }));
                 let msg = ice_text(&caught.expect_err("malformed intrinsic count must ICE"));
                 assert!(

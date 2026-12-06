@@ -1328,15 +1328,26 @@ captures. The checked `capture_stdout` wrapper rethrows capture-I/O errors.
 Generated source projects only the returned I/O errors to status 1; generic
 library errors retain status 2.
 
-The consumer now emits structured kernel-backed bodies through this API,
+The consumer emits structured kernel-backed bodies through this API,
 including nested captures, body-local loops/readers, bare returns and void
 forwarding. Retained private-entry facts initialize fresh locals; enclosing
 ordinary locals, arguments and collection slots remain accessible. Completed
 global mutations survive a later failure or exit, but an interrupted RHS
-does not replace its receiving scalar. Real compiler-managed buffer captures
-remain unsupported, rather than quietly acquiring bytes from kernel storage.
+does not replace its receiving scalar.
 
-Linux uses memfd without a filesystem fallback. Darwin uses a private
+Producer-classified buffer bodies instead use `capture_buffer`, which diverts
+runtime fd-1 output into an owned counted string. It neither rebinds stdout nor
+allocates capture descriptors, and works with stdout closed or descriptors
+exhausted. It is not a general interceptor for external or arbitrary descriptor
+writes; frontend buffer eligibility remains authoritative.
+Nested scopes restore their enclosing destination on completion or exception.
+Kernel captures suspend memory routing through descriptor restoration;
+generated stages/jobs clear the inherited pointer before evaluating their
+bodies. Parent-reader callbacks keep the parent's buffer destination.
+Allocation and callback failures escape without publishing a partial result.
+Both raw capture APIs retain trailing LF; source completion alone trims it.
+
+Kernel capture on Linux uses memfd without a filesystem fallback. Darwin uses a private
 mkstemp file, unlinked before the body writes and marked close-on-exec.
 Temporary-directory, creation, unlink, and flag failures are explicit
 setup errors; a failed setup never executes the body. Raw external capture
@@ -1344,13 +1355,13 @@ still uses a pipe and succeeds even if TMPDIR is invalid.
 Darwin shared-memory fds cannot provide ordinary read/write operations.
 See [DD#4](../notes-exp/decisions/DD04-macos-posix-adapter.md).
 
-The runtime is initially single-threaded and its output helpers use raw
-descriptor writes. Captured code must not mix in buffered stdio/iostream
-output. Capture completion does not wait for background writers: source must
+The runtime is single-threaded and its output helpers use raw descriptor
+writes unless a memory destination is active. Captured code must not mix in
+buffered stdio/iostream output. Capture completion does not wait for background writers: source must
 wait explicitly before leaving the body when their later bytes are required.
 Temporary redirections, source-fd reservation and bounded persistent redirects
-are implemented above. Buffer transport and remaining process subforms stay
-with the process owner.
+are implemented above. Operand/general-condition captures and remaining
+process subforms stay with the process owner.
 Failure to restore descriptor state during unwinding is diagnosed
 and terminates rather than continuing on the wrong stdout.
 

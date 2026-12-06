@@ -2019,10 +2019,10 @@ ERR { echo "${value:!}" 23>/dev/null }
         assert_eq!(nodes, capture_nodes(&prepared.source.bound));
         assert!(nodes.iter().all(|node| node.id.is_some()));
         let sites = capture_sites(&prepared.ssa);
-        assert_eq!(sites.len(), 9);
+        assert_eq!(sites.len(), 10);
         let expected = [
-            "buffer", "buffer", "pipe", "pipe", "buffer", "pipe", "buffer", "kernel", "kernel", "",
-            "", "", "",
+            "buffer", "buffer", "pipe", "pipe", "buffer", "pipe", "buffer", "kernel", "kernel",
+            "buffer", "", "", "",
         ];
         assert_eq!(nodes.len(), expected.len());
         for (index, (node, route)) in nodes.iter().zip(expected).enumerate() {
