@@ -18,6 +18,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / "tests" / "generated"
 WIRE_VERSION = 9
 EXPECTED = {
+    "capture-reader-pipelines": b"complete:2:first\nsecond\nempty:2:\ndiscard:3:payload\n"
+    b"break:4:first\nreturn:5:chosen\ndone:5\n",
     "status-forwarding-values": b"and-skip:-257:1\nor-skip:0:101\nand-run:257:211\n"
     b"or-run:257:222\nnegated:0:223\nyes:true:0:test\nno:false:1:test\n"
     b"zero:false:1:arithmetic\nnonzero:true:0:arithmetic\ncapture:7:captured\npipeline:1:pipeline\n",
@@ -288,7 +290,7 @@ PID_FILES = {
 NATIVE_REFUSALS = {"regex-target": b"SB5023"}
 CASES = [
     (name, [], 0, None)
-    for name in ("status-forwarding-values", "status-forwarding-readers",
+    for name in ("capture-reader-pipelines", "status-forwarding-values", "status-forwarding-readers",
                  "redirected-results", "functions", "control", "collections", "exact", "captures",
                  "capture-bodies", "capture-scopes", "capture-readers",
                  "capture-jobs", "capture-descriptors",

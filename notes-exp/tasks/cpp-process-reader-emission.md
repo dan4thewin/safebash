@@ -1,6 +1,6 @@
 ---
 title: "Generate process, reader, capture, and job control with shared ownership"
-status: open
+status: done
 priority: P2
 kind: feature
 depends:
@@ -325,7 +325,7 @@ and Linux fault checks pass. The fifth ordering file difference is
 defect. The strengthened NUL assertion also rejects a child-assertion failure
 that previously could masquerade as the expected status 1.
 
-## Remaining generated support
+## Delivered general capture support
 
 The [general capture increment](../journal/068-general-kernel-captures.md)
 delivers same-process kernel-backed stdout bodies at direct scalar declaration
@@ -522,6 +522,43 @@ helper I/O cases four, and the unsanitized runtime/generated fault targets pass.
 The native gate again preserves all 13,786 preceding identities/statuses and
 22 skips. No native source, runtime API or JSON schema changes.
 
+## Sole parent-reader captures and completion
+
+[Journal 075](../journal/075-sole-reader-pipeline-captures.md) repairs the
+remaining sole-pipeline capture shortcut. A retained parent-reader pipeline
+now uses the existing stdout-body emitter, just like a pipeline inside a
+larger capture body; only its producers become child stages. Parent global
+updates, empty completion, discarded producer status, early break and bare
+anonymous return survive the normal reader cleanup and capture publication.
+The existing negated/direct-value pipeline guard still precedes this dispatch.
+
+The final-source corpus has 119 sources, 168 generated executions, 167 native
+comparisons and 211 consumer boundary groups. Linux GCC/Clang, independent
+GNU ASan and fresh actual-Apple target admission/execution pass. Frozen-before
+and independently compiled reversion consumers reject the same final fixture
+in normal and check-only modes while native executes its expected result.
+Both negative controls stop at the first pipeline; these are not five
+independent negative cases. The native gate preserves the preceding 13,786
+identities/statuses, including the same 22 skips.
+
+The capture/result reconciliation distinguishes actual missing emission from
+the remaining admission limits:
+
+| Remaining form | Disposition and existing owner |
+|---|---|
+| Explicit or forwarded anonymous status results | Consumer refusal remains; native enforcement of the accepted rejection belongs to [anonymous status returns](../../notes/tasks/reject-anonymous-capture-status-returns.md). No result is invented or silently dropped. |
+| Direct slurp conditions | Producer refusal and the pending [recoverable-file contract](../../notes/tasks/recoverable-file-failures.md); ordinary checked slurps are delivered. |
+| Direct redirected integer captures | The native [capture-kind defect](../../notes/tasks/bug-int-capture-redirect-switches-kind.md) remains distinct from delivered named redirected integer forwarding. |
+| Inner-negated, multi-statement and reader-loop capture conditions | The measured spellings are producer SB4025 refusals, not missing translations of usable JSON. A negated final command stage is separately admitted and executed. |
+| Redirects around non-output builtins or compound statements | The reviewed spellings are producer SB4046/SB4021 refusals. The manifest still refuses unimplemented forms rather than extrapolating from supported commands. |
+| Relative exec targets, cwd mutation, self-tail calls, remaining values/modifiers/collections/tests/attests | Already assigned to [language completion](cpp-language-completion.md), including the inventory's process-local and redirect entries. Their limits remain explicit; this closeout does not move their ownership. |
+| Selectors, signal planning and ERR attempts | The [remaining runtime](cpp-transpiler-runtime-before-ir.md), [signal bridge](ir-signal-plan-export.md) and [language completion](cpp-language-completion.md) retain their distinct work. |
+
+This closes the bounded process/reader owner, not the whole language.
+Its execution and cleanup boundaries are ready for the signal-plan bridge;
+signal capability stays unavailable until its own delivery and placement
+regressions pass.
+
 ## Delivery checklist
 
 - [x] Emit ordinary external and eligible builtin/function stages with the
@@ -582,10 +619,10 @@ The native gate again preserves all 13,786 preceding identities/statuses and
 - [x] Forward admitted tests, arithmetic predicates, negation, lazy lists and
   capture conditions through the existing status-function condition path.
   Preserve both result channels and refuse anonymous logical result loss.
-- [ ] Complete remaining supported-language capture/result subforms without
-  inventing a result for an anonymous body or adopting pending native policy.
-  Delivered transport, predicate conditions and forwarding alone do not close
-  this owner.
+- [x] Complete remaining capture/result mappings within the admitted surface,
+  including sole parent-reader pipelines. Reconcile producer refusals, pending
+  native policy and existing language-completion limits explicitly above;
+  neither transport alone nor an invented anonymous result closes this owner.
 
 Coordinate ordinary/scratch filler publication with the common runtime
 alignment primitive, and use the actual checked source binder types.

@@ -169,9 +169,10 @@ larger than this manifest.
 | External `command`, `redirected` | Resolved external calls and temporary ordered redirects around admitted commands/readers. External, named, echo/write/no-op calls support legal discard and compatible void/status/int forwarding. Saved results survive descriptor callbacks; status retains its actual truth independently. Conditions and status forwarding handle returned setup/restoration failures as false/status 1, replacing any completed result without rolling back effects. Discard and void/int forwarding still check attached setup. Named calls retain canonical typed collection arguments. Arguments precede ordered target evaluation/application; operand/body failures remain outside redirect handling. Other redirected builtin/compound forms refuse. Stage redirects retain typed errno/public status 2; existing reader/exec paths retain their own handling. Source-FD reservations precede private allocation and survive handlers. |
 | Program `exit` / `err` fields | Absent and explicitly empty handlers remain distinct. Generated private callbacks read actual globals and full incoming status. Completed writes survive; an interrupted scalar RHS stays unpublished. Uncaught operational errors in generated ERR terminate once without re-entry, continuation or an escaping host exception. No ERR attempt/recovery form. |
 
-Other operations are explicit refusals, including `group`, direct slurp conditions,
-`glob`/`rglob`, remaining pipeline subforms,
-signal operations/relevance, and best-effort/ERR attempts.
+Other operations are explicit refusals, including `group`, direct slurp
+conditions, `glob`/`rglob`, signal operations/relevance and best-effort/ERR
+attempts. Pipelines and captures still require admitted operands and bodies;
+they do not bypass the table's self-tail, value or control-form limits.
 This is a capability limit, not a new native-language rejection. No clean
 buffer-backed capture is silently replaced with a taint-producing kernel read.
 
@@ -240,6 +241,10 @@ Source taint/attest rules remain unchanged. The native
 still owns direct slurp conditions and handled partial-byte publication.
 
 Parent readers stream concurrently rather than spool complete producer output.
+When the pipeline is the capture's sole statement, retained reader facts select
+the same stdout-body path as a larger capture, not child-only stage emission.
+The reader remains in the parent: global updates survive, and break or bare
+anonymous return crosses reader cleanup before capture publication.
 Retained input observations join the actual target reference, including A-E
 slots; a nearby pipe is not authority for a helper's input. Nested readers
 restore the outer buffered reader, and bulk reads drain its prefetched bytes.

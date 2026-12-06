@@ -37,6 +37,8 @@ named-predicate capture conditions, ordinary checked file slurps and generic
 redirected discard/compatible forwarding are delivered. Named status forwarding
 also covers admitted tests, arithmetic predicates, negation, lazy lists and
 capture conditions through the shared condition emitter.
+Sole parent-reader pipeline captures use that same stdout-body path; do not
+send their final reader through child-only stage emission.
 Captured bytes, full signed status and Boolean truth remain distinct,
 including false-with-zero reader EOF. Slurps read in-process, preserve counted
 bytes and apply source LF trimming

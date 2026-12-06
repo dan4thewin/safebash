@@ -12,7 +12,7 @@ The protected native main (`85299be9`), original experiment checkout
 indexes, locks, databases and build products stay independent. Main adoption
 and removal of the old checkout are not part of this authorization.
 
-**Named status-producer forwarding is delivered.**
+**The bounded process/reader delivery is complete; signal planning is next.**
 The independent Rust CLI emits readable C++17 from checked JSON9, selecting
 real memory or kernel transport from retained acquisition facts. Memory output
 uses counted string copies without capture descriptors or stdout rebinding.
@@ -26,6 +26,10 @@ keys/indexes and test operands. Owning temporaries retain earlier values
 across later effects; lazy alternatives execute only when reached. Outer
 conditions/discard do not handle operand failures, and scalar/cell/collection
 RHSs publish only on completion.
+Sole parent-reader pipeline captures now use this same body path rather than
+child-only stage emission. Parent global writes, empty completion, discarded
+producer status, early break and bare anonymous return preserve reader cleanup
+and capture publication.
 
 An eligible single-producer predicate capture now binds each completed
 attempt's output, true or false, including empty bytes. Captured text, Boolean
@@ -80,7 +84,7 @@ their separate semantics.
 `--emit-ir --skip-regex-validation` delegates literal syntax to the selected
 C++ engine; shared frontend language, immutable-value `r?` proof and taint
 checks remain. No regex certificates or consumer flow checker are added.
-The corpus has 118 sources, 167 C++ executions and 166 native comparisons, with
+The corpus has 119 sources, 168 C++ executions and 167 native comparisons, with
 five explicit native-only file expectations for the pending ordering repair.
 `operand-order` separately asserts native's existing hoisted-word output and
 C++'s required preservation of earlier values.
@@ -91,22 +95,22 @@ native expectations and repair owners. DG's existing direction keeps correct
 C++ forwarding instead of copying the native defect; DD88 already settles
 the captured-predicate attached-redirect rule.
 Linux GCC/Clang and actual arm64 Apple Clang/libc++ each admit their own corpus
-and pass 210 consumer boundary groups. Runtime/generated execution passes on
+and pass 211 consumer boundary groups. Runtime/generated execution passes on
 all three and supported GNU ASan, with 100 runtime groups and four helper I/O
 cases; the current ASan campaign independently generates its own corpus.
-Final portable fixture bytes have focused native/GCC/Clang/ASan acceptance
-and a fresh complete Apple admission/execution campaign.
+All three Linux campaigns and the fresh complete Apple admission/execution
+campaign use the final source bytes.
 The native gate preserves all 13,786 preceding identities/statuses unchanged,
 with no additions, retirements or flips.
 The same 22 C skips remain. See the
 [capability manifest](../sash-cpp/transpiler/README.md),
 [wire reference](../docs/IR.md) and
-[journal 074](journal/074-status-producer-forwarding.md) for three frozen-before
-capability refusals, the former anonymous false admission and four independently
-compiled mutation mechanisms. The initial reader oracle wrongly equated EOF
-with status zero; the first Apple replay exposed authored `/bin/false` paths
-absent there. Corrected sources use `/usr/bin/true` and `/usr/bin/false`;
-neither issue required an emitter/runtime workaround.
+[journal 075](journal/075-sole-reader-pipeline-captures.md) for the sole-reader
+repair, frozen-before/compiled-reversion refusals and process-owner
+reconciliation. The initial reader-loop condition draft was a producer SB4025
+refusal; it is not counted as positive consumer support.
+Shared status-forwarding evidence remains in
+[journal 074](journal/074-status-producer-forwarding.md).
 Redirected-result and restoration-fault evidence remains in
 [journal 073](journal/073-redirected-results.md).
 Slurp and native filename-NUL evidence remains in
@@ -120,22 +124,28 @@ with journals [070](journal/070-ordered-operand-captures.md),
 
 ## Next deliveries
 
-[Process/reader generation](tasks/cpp-process-reader-emission.md) is active.
+[Process/reader generation](tasks/cpp-process-reader-emission.md) is complete
+within the documented admitted surface.
 Resolved-target retention, general replacement and kernel/buffer transport are
 complete, including admitted operand positions, named-predicate conditions,
 ordinary checked file slurps and generic redirected discard/forwarding.
-Admitted status-producer forms now use shared condition forwarding.
+Admitted status-producer forms now use shared condition forwarding, and sole
+parent-reader captures retain their parent-side body route.
 Direct slurp conditions retain the native
 recoverable-file policy owner, and unsupported anonymous results remain explicit.
 Existing bounded jobs preserve native's wrapper/PID contract, and persistent setup
 still checks under discard; no other pending native policies are adopted.
 `glob` and `rglob` remain refused together under the
 [remaining runtime's common-selector owner](tasks/cpp-transpiler-runtime-before-ir.md#remaining-directory-selectors).
-Signal planning remains explicitly unavailable. Signals, ERR attempts and
-other unsupported subforms retain their dependency-ordered owners.
+The next delivery is [signal-plan export](tasks/ir-signal-plan-export.md),
+then [checkpoint placement](tasks/ir-signal-checkpoint-emission.md). Signal
+planning remains explicitly unavailable until that bridge is implemented.
+Relative exec targets, cwd mutation, self-tail calls and remaining core
+values/collections/control forms retain [language completion](tasks/cpp-language-completion.md),
+as already recorded in the inventory. ERR attempts remain there too.
 The source-operation/fact/owner [inventory](tasks/cpp-current-main-inventory.json)
 records bounded implementation, not whole-family support. Baseline, shared
-facts, JSON, bounded runtime, first slice and regex owners are complete;
+facts, JSON, bounded runtime, first slice, regex and process/reader owners are complete;
 their journals retain historical evidence.
 
 DG's [ordinary-native argument-certification change](../notes/tasks/regex-literal-argument-validation.md)

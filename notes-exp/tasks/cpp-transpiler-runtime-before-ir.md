@@ -32,8 +32,9 @@ The bounded alignment, process/reader, and regex tasks own their coupled
 runtime migrations and generated proofs. Their dependency edges here make
 this task an honest whole-library completion owner. Remaining formatting,
 path/OS helpers, and library-wide ownership/platform work stay here.
-The first slice and regex extension are delivered; process/reader generation
-is the next prerequisite, not another runtime-before-IR embargo.
+The first slice, regex extension and bounded process/reader generation are
+delivered. Their completion is not a claim that this whole-library owner is
+finished or another runtime-before-IR embargo.
 Hand-written fixtures remain independent runtime tests, not evidence that
 an IR reader or generated slice exists.
 
@@ -72,9 +73,9 @@ remain unpublished. This also needs no runtime change.
 [Ordinary checked file slurps](../journal/072-ordinary-file-slurps.md) now use
 the shared in-process counted drain, private descriptor ownership and explicit
 close-before-return, with source-only LF/status projection. Filename NUL
-rejects in C++ and the coupled native runtime repair. Remaining anonymous-result
-subforms stay with the process owner; direct slurp conditions retain the
-native recoverable-file policy boundary.
+rejects in C++ and the coupled native runtime repair. Anonymous status results
+stay refused, with native rejection enforcement separately owned; direct slurp
+conditions retain the native recoverable-file policy boundary.
 [Redirected results](../journal/073-redirected-results.md) now retain generic
 discard and compatible void/status/int forwarding across descriptor restoration.
 Handled attached setup/restoration returns false/status 1, replacing a completed
@@ -87,6 +88,12 @@ and capture conditions through the existing condition emitter. It retains
 numeric status separately from truth before cleanup, including EOF with a
 preceding nonzero status. Anonymous logical results explicitly refuse instead
 of disappearing. This consumer-only increment needs no new runtime API.
+[Sole parent-reader captures](../journal/075-sole-reader-pipeline-captures.md)
+now share the existing stdout-body path, preserving parent writes and cleanup
+instead of sending the final reader to child-stage emission. This closes the
+bounded process owner after explicit refusal/ownership reconciliation. Relative
+exec targets, cwd mutation and remaining core forms still have their existing
+language-completion owner; selectors remain below.
 
 Implementation lives under `sash-cpp/`, not inside `sash-rt` or the existing
 SSA-based C backend. Its journal, tasks, decisions, and status live under

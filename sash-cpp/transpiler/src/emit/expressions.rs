@@ -293,6 +293,9 @@ impl Emitter<'_> {
                 !negated && matches!(fact.result, CaptureKind::Stdout {}),
                 "unsupported: negated or direct-value pipeline capture",
             )?;
+            if self.checked.reader_pipelines.contains_key(&id(statement)?) {
+                return self.stdout_body(expr, body, outer_usage);
+            }
             let stages = self.pipeline_stages(commands)?;
             return self.kernel_capture(
                 expr,

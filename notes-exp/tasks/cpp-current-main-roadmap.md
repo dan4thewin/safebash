@@ -177,9 +177,15 @@ lazy lists and capture conditions through shared condition emission. Full
 numeric status and Boolean truth remain independent, including EOF retaining
 a preceding nonzero status. Logical forwarding outside a checked status body
 now refuses explicitly instead of silently losing an anonymous body's result.
-Process/reader generation remains active in dependency order. Direct slurp
-conditions retain the native policy owner; unsupported anonymous results and
-other subforms remain explicit limits.
+[Journal 075](../journal/075-sole-reader-pipeline-captures.md) repairs sole
+parent-reader pipeline captures through the existing stdout-body path,
+preserving parent effects and reader cleanup. The process/reader owner is
+complete after reconciling the remaining refusals with their existing owners,
+not merely after delivering capture transport. Direct slurp conditions and
+anonymous status-return enforcement remain native work; relative exec targets,
+self-tail calls and remaining core forms retain language completion.
+The next dependency-ordered delivery is the shared signal-plan bridge, followed
+by actual checkpoint-placement regression. Signal capability remains unavailable.
 `glob`/`rglob` stay with the remaining runtime's common-selector work;
 signals, ERR attempts and remaining emitter families are still open.
 This coordinator is not complete; adoption onto main remains separate.
