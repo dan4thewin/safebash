@@ -169,6 +169,12 @@ generated-test:V: build
 slice-test:V: consumer-check consumer-test test
 	python3 tests/generated.py replay --corpus "$CORPUS" --build "$BUILD/generated" --runtime "$BUILD/libsash_cpp.a" --cxx "$CXX" --flags="$SANITIZE"
 
+generated-fault-test:V: slice-test
+	if test "$PLATFORM" != linux; then printf '%s\n' 'generated-fault-test requires Linux strace injection' >&2; exit 2; fi &&
+	if test -n "$SANITIZE"; then printf '%s\n' 'generated-fault-test requires an unsanitized BUILD' >&2; exit 2; fi &&
+	python3 tests/generated.py capture-faults --build "$BUILD/capture-faults-generated" --program "$BUILD/generated/capture-publication" &&
+	python3 tests/generated.py capture-faults --build "$BUILD/capture-faults-native" --program "$CORPUS/native/capture-publication" --native
+
 sash-example:V:
 	mkdir -p $BUILD &&
 	"$SASH" examples/greetings.sash --runtime-lib="$SASH_RT_LIB" -o $BUILD/greetings-sash &&

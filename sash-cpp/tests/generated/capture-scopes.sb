@@ -1,0 +1,42 @@
+for choice in one two {
+    str value=$(
+        if [[ $choice == one ]] {
+            str private=fresh
+        }
+        for item in inside {
+            /usr/bin/printf "%s:%s\n" $private $item
+            break 99
+        }
+    )
+    attest value [[ $value == fresh:inside || $value == :inside ]]
+    echo "$choice:<$value>"
+}
+fn scoped -> int {
+    str active=enclosing
+    str text=$(
+        /usr/bin/printf "%s:%s:%s\n" $1 $active ${A[0]}
+        return
+    )
+    attest text [[ $text == argument:enclosing:slot ]]
+    echo "scoped:$text:$active"
+    return 9
+}
+fn status_writer {
+    /usr/bin/printf 'named\n'
+    return 7
+}
+fn ending {
+    /usr/bin/printf 'ending\n'
+}
+array values=(slot)
+int answer=$(scoped argument =values)
+echo "answer:$answer"
+str named=$(- status_writer)
+attest named [[ $named == named ]]
+echo "status:$named"
+str forwarded=$(
+    /usr/bin/printf 'before:'
+    return ending
+)
+attest forwarded [[ $forwarded == before:ending ]]
+echo "forwarded:$forwarded"

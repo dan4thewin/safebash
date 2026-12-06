@@ -261,8 +261,12 @@ impl Emitter<'_> {
             .get(&id(body)?)
             .ok_or("missing checked capture result")?;
         let [statement] = body.statements() else {
+            if matches!(fact.result, CaptureKind::Stdout {}) {
+                return self.stdout_body(expr, body, usage);
+            }
             return self.unsupported(expr, "general capture body");
         };
+        let outer_usage = usage;
         let (statement, usage) = match &statement.kind {
             StmtKind::Suppressed { statement } => (statement.as_ref(), Use::Discard),
             _ => (statement, usage),
@@ -281,6 +285,9 @@ impl Emitter<'_> {
             );
         }
         let StmtKind::Command { args, .. } = &statement.kind else {
+            if matches!(fact.result, CaptureKind::Stdout {}) {
+                return self.stdout_body(expr, body, outer_usage);
+            }
             return self.unsupported(expr, "capture producer");
         };
         let operation = self.checked.operation(id(statement)?)?;
@@ -326,10 +333,9 @@ impl Emitter<'_> {
                 Ok((value, scalar))
             }
             CaptureKind::Stdout {} => {
-                ensure(
-                    matches!(operation.target, CommandTarget::External {}),
-                    "unsupported: buffer-backed or general stdout capture",
-                )?;
+                if !matches!(operation.target, CommandTarget::External {}) {
+                    return self.stdout_body(expr, body, outer_usage);
+                }
                 let words = self.words(args)?;
                 self.kernel_capture(
                     expr,
@@ -344,13 +350,55 @@ impl Emitter<'_> {
         }
     }
 
-    fn kernel_capture(
+    fn stdout_body(
         &mut self,
         expr: &Expr,
         body: &Body,
         usage: Use,
-        invocation: &str,
     ) -> Result<(String, Scalar), String> {
+        if matches!(
+            self.checked
+                .acquisitions
+                .get(&id(body)?)
+                .map(|a| &a.classification),
+            Some(AcquisitionKind::Output {
+                buffer_eligible: true
+            })
+        ) {
+            return self.unsupported(expr, "buffer-backed stdout capture");
+        }
+        self.kernel_acquisition(body)?;
+        ensure(
+            usage == Use::Statement,
+            "unsupported: general capture condition",
+        )?;
+        ensure(
+            self.checked.scalar(expr)? == Scalar::String,
+            "stdout capture is not string typed",
+        )?;
+        let captured = self.temp_name();
+        self.open(&format!("auto {captured} = source_stdout_capture([&]()"));
+        self.line("[[maybe_unused]] SourceTransfer pending;");
+        let parent_loops = std::mem::take(&mut self.loops);
+        let parent_reader = self.reader.take();
+        let parent_depth = std::mem::take(&mut self.reader_depth);
+        let parent_job = std::mem::replace(&mut self.job, false);
+        let parent_body = std::mem::replace(&mut self.anonymous_body, true);
+        let result = self.private_entry(body).and_then(|()| self.body(body));
+        self.loops = parent_loops;
+        self.reader = parent_reader;
+        self.reader_depth = parent_depth;
+        self.job = parent_job;
+        self.anonymous_body = parent_body;
+        result?;
+        self.close(");");
+        Ok((
+            self.temp(&format!("source_capture(std::move({captured}))")),
+            Scalar::String,
+        ))
+    }
+
+    fn kernel_acquisition(&self, body: &Body) -> Result<(), String> {
         ensure(
             matches!(
                 self.checked
@@ -362,7 +410,17 @@ impl Emitter<'_> {
                 })
             ),
             "kernel capture acquisition disagrees",
-        )?;
+        )
+    }
+
+    fn kernel_capture(
+        &mut self,
+        expr: &Expr,
+        body: &Body,
+        usage: Use,
+        invocation: &str,
+    ) -> Result<(String, Scalar), String> {
+        self.kernel_acquisition(body)?;
         let captured = self.temp(invocation);
         self.line(&format!(
             "last_status = sash::outcome_status({captured}.pipeline);"

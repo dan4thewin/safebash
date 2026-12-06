@@ -53,8 +53,12 @@ functions and child/handler bodies. Its temporary setup is independently
 handleable; actual replacement failures stay terminal. The same increment
 adds the generated-ERR terminal operational-error adapter, without changing
 hand-written host callbacks or implementing ERR attempts.
-General/buffer captures remain open, not prerequisites to using the
-delivered library forms.
+[General kernel-backed captures](../journal/068-general-kernel-captures.md)
+now preserve fresh private bodies, lexical reader/return isolation and complete
+RHS publication. Their inspectable I/O outcome API keeps callback exceptions
+outside setup/completion catches; generated source projects only capture-I/O
+errors to status 1. Actual compiler-managed buffer transport remains open,
+not a prerequisite to using the delivered library forms.
 
 Implementation lives under `sash-cpp/`, not inside `sash-rt` or the existing
 SSA-based C backend. Its journal, tasks, decisions, and status live under
@@ -913,8 +917,9 @@ Source admission belongs to the future consumer, not a temporary parser.
 Generated stages/jobs now dispose of inherited readers and private descriptor
 owners before evaluating their bodies; they neither adopt parent children nor
 unwind inherited parent frames. Persistent redirects and public wait are
-delivered too. Compiler-owned signal placement, general captures and ERR
-attempts retain their separate generated-support owners.
+delivered too, as are kernel-backed general capture bodies. Compiler-owned
+signal placement, actual buffer transport and ERR attempts retain their
+separate generated-support owners.
 
 Do not use `std::exit` or a generic process destructor as a substitute for
 the lifecycle: automatic C++ objects, terminal handlers, foreground children, and

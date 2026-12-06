@@ -1,0 +1,27 @@
+str state=parent
+fn later {
+    state=child
+    /usr/bin/printf 'later\n'
+}
+fn in_job {
+    str value=$(
+        /usr/bin/printf 'child\n\n'
+        return
+    )
+    attest value [[ $value == child ]]
+    echo "$1:$value"
+}
+str text=$(
+    /usr/bin/printf 'first\n'
+    later &
+    int taken=$(wait)
+    if (( taken <= 0 )) {
+        fail 91
+    }
+    /usr/bin/printf 'last\n\n'
+)
+attest text [[ $text == $'first\nlater\nlast' ]]
+echo "$state:[$text]"
+in_job job &
+- wait
+in_job stage | /bin/cat

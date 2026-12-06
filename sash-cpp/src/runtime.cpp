@@ -900,9 +900,26 @@ PipelineResult read_stages(const std::vector<Stage> &stages,
 }
 
 std::string capture_stdout(const std::function<void()> &body) {
-    platform::StdoutCapture capture;
+    auto result = try_capture_stdout(body);
+    if (const auto *error = std::get_if<SetupError>(&result)) {
+        throw *error;
+    }
+    return std::get<std::string>(std::move(result));
+}
+
+std::variant<std::string, SetupError> try_capture_stdout(const std::function<void()> &body) {
+    std::optional<platform::StdoutCapture> capture;
+    try {
+        capture.emplace();
+    } catch (const SetupError &error) {
+        return error;
+    }
     body();
-    return capture.finish();
+    try {
+        return capture->finish();
+    } catch (const SetupError &error) {
+        return error;
+    }
 }
 
 void redirected(std::initializer_list<Redirect> redirects, const std::function<void()> &body) {

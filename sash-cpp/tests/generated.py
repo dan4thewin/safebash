@@ -27,6 +27,16 @@ EXPECTED = {
     "exact": b"-9223372036854775808 9223372036854775807\nremainder=0\n"
     b"left=-9223372036854775808 right=-1\nlazy=7\n<> bytes=4\nA\0\nBend\n",
     "captures": b"before:old\nsuccess:<A\0B>\nfailure:7:<F\0G>\n",
+    "capture-bodies": b"after:[<A\0B>\ntail\r]\nbytes:131075\nstructured:onetwo\n",
+    "capture-scopes": b"one:<fresh:inside>\ntwo:<:inside>\n"
+    b"scoped:argument:enclosing:slot:enclosing\nanswer:9\nstatus:named\n"
+    b"forwarded:before:ending\n",
+    "capture-readers": b"returned:prefix:row\nanswer:23\n"
+    b"outer-one:stdin-one\nouter-two:stdin-two\n",
+    "capture-jobs": b"parent:[first\nlater\nlast]\njob:child\nstage:child\n",
+    "capture-descriptors": b"capture:captured\nredirect:single\nrestored-closed\n",
+    "capture-publication": b"",
+    "capture-function-failure": b"ERR:1:9:old\n",
     "publication": b"",
     "terminal": b"",
     "absent-handlers": b"",
@@ -118,6 +128,7 @@ EXPECTED = {
     "err-exec-setup": b"ERR:5\n",
 }
 INPUTS = {
+    "capture-readers": b"stdin-one\nstdin-two\n",
     "readers": b"helper-one\nhelper-two\none\0",
     "reader-stdin": b"first\n\nnul\0inside\r\nlast",
     "reader-forward": b"inverted\none\n",
@@ -207,6 +218,8 @@ NATIVE_REFUSALS = {"regex-target": b"SB5023"}
 CASES = [
     (name, [], 0, None)
     for name in ("functions", "control", "collections", "exact", "captures",
+                 "capture-bodies", "capture-scopes", "capture-readers",
+                 "capture-jobs", "capture-descriptors",
                  "regex", "regex-templates", "regex-target", "pipelines", "pipeline-captures",
                  "pipeline-marks", "pipeline-mark-captures", "pipeline-redirects",
                  "pipeline-redirect-parent-targets", "pipeline-redirect-capture",
@@ -279,6 +292,12 @@ CASES = [
     ("exec-argument-order", [], 31, b"division by zero"),
     ("err-operation", [], 1, b"/usr/bin/false: command failed (exit 1)"),
     ("err-exec-setup", [], 1, b"missing/file: No such file or directory"),
+    ("capture-function-failure", [], 31, b"/usr/bin/false: command failed (exit 1)"),
+    ("capture-publication", ["abort"], 31, b"/usr/bin/false: command failed (exit 1)"),
+    ("capture-publication", ["exit"], 7, None),
+    ("capture-publication", ["fail"], 31, None),
+    ("capture-publication", ["complete"], 0, None),
+    ("capture-publication", ["redirect"], 31, b"missing/file: No such file or directory"),
 ]
 
 
@@ -328,6 +347,14 @@ def check_result(name, args, expected_status, diagnostic, result, *, native=Fals
         lines[9:11] = sorted(lines[9:11])
         output = b"".join(lines)
     expected_output = NATIVE_EXPECTED.get(name, EXPECTED[name]) if native else EXPECTED[name]
+    if name == "capture-publication":
+        expected_output = {
+            "abort": b"ERR:1:9:old\n",
+            "exit": b"EXIT:7:9:old\n",
+            "fail": b"ERR:5:9:old\n",
+            "complete": b"published:unpublished\nEXIT:0:9:unpublished\n",
+            "redirect": b"ERR:1:9:old\n",
+        }[args[0]]
     require(output == expected_output,
             f"{label}: wrong stdout: {result.stdout!r}")
     if native and name == "reader-read-error":
@@ -525,6 +552,65 @@ def validator(options):
     print("regex validator I/O: 4 cases")
 
 
+def capture_storage_call(syscall, line):
+    return (("sash-capture" in line or "sash-cpp-capture" in line)
+            and (syscall != "dup2" or ", 1</memfd:sash-" in line))
+
+
+def capture_faults(options):
+    require(platform.system() == "Linux", "capture faults require Linux strace injection")
+    build = options.build.resolve()
+    build.mkdir(parents=True, exist_ok=True)
+    program = options.program.resolve()
+    baseline_trace = build / "baseline.trace"
+    trace = ["strace", "-qq", "-yy", "-e", "trace=memfd_create,dup2,lseek,read"]
+    baseline = run([*trace, "-o", baseline_trace, program, "complete"], build / "baseline")
+    check_result("capture-publication", ["complete"], 0, None, baseline)
+    lines = baseline_trace.read_text().splitlines()
+    cases = []
+    for syscall, effect, completed in (
+        ("memfd_create", "EMFILE", 0), ("dup2", "EIO", 9), ("lseek", "EIO", 9),
+        ("read", "EIO", 9), ("read", "EINTR", 9),
+    ):
+        calls = [line for line in lines if line.startswith(syscall + "(")]
+        sites = [(number, line) for number, line in enumerate(calls, 1)
+                 if capture_storage_call(syscall, line)]
+        require(sites, f"{syscall}: baseline did not reach capture storage")
+        if syscall == "dup2":
+            require(len(sites) == 1, "dup2: expected one capture restoration")
+        number, _ = sites[0]
+        name = syscall + "-" + effect
+        injected_trace = build / (name + ".trace")
+        result = run([
+            *trace, "-e", f"inject={syscall}:error={effect}:when={number}",
+            "-o", injected_trace, program, "complete",
+        ], build / name)
+        injected = [line for line in injected_trace.read_text().splitlines()
+                    if "(INJECTED)" in line]
+        require(len(injected) == 1 and injected[0].startswith(syscall + "(")
+                and effect in injected[0]
+                and capture_storage_call(syscall, injected[0]),
+                f"{name}: injection missed the actual capture storage operation")
+        if effect == "EINTR":
+            check_result("capture-publication", ["complete"], 0, None, result)
+        else:
+            reason = b"Too many open files" if effect == "EMFILE" else b"Input/output error"
+            diagnostic_ok = result.stderr.endswith(reason + b"\n")
+            if options.native and syscall == "read":
+                diagnostic_ok = result.stderr == b"sash: read failed\n"
+            require(result.returncode == 31
+                    and result.stdout == f"ERR:1:{completed}:old\n".encode()
+                    and result.stderr.count(b"\n") == 1
+                    and diagnostic_ok,
+                    f"{name}: wrong failure/publication state: "
+                    f"{result.returncode}, {result.stdout!r}, {result.stderr!r}")
+        cases.append({"syscall": syscall, "effect": effect, "occurrence": number})
+    save_json(build / "acceptance.json", {
+        "program_sha256": digest(program), "native": options.native, "cases": cases,
+    })
+    print(f"generated capture I/O faults: {len(cases)} cases")
+
+
 def arguments():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
@@ -543,6 +629,10 @@ def arguments():
     helper = commands.add_parser("validator")
     helper.add_argument("--build", type=Path, required=True)
     helper.add_argument("--helper", type=Path, required=True)
+    faults = commands.add_parser("capture-faults")
+    faults.add_argument("--build", type=Path, required=True)
+    faults.add_argument("--program", type=Path, required=True)
+    faults.add_argument("--native", action="store_true")
     return parser.parse_args()
 
 
@@ -553,6 +643,8 @@ if __name__ == "__main__":
             generate(args)
         elif args.action == "validator":
             validator(args)
+        elif args.action == "capture-faults":
+            capture_faults(args)
         else:
             replay(args)
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:

@@ -1,0 +1,27 @@
+fn reader_result -> int {
+    str returned_text=$(
+        /usr/bin/printf 'prefix:'
+        /usr/bin/printf 'row\n' | while readline row {
+            attest row [[ $row == row ]]
+            echo $row
+            return
+        }
+        /usr/bin/printf unreachable
+    )
+    attest returned_text [[ $returned_text == prefix:row ]]
+    echo "returned:$returned_text"
+    return 23
+}
+int answer=$(reader_result)
+echo "answer:$answer"
+/usr/bin/printf 'outer-one\nouter-two\n' | while readline outer {
+    attest outer [[ -n $outer ]]
+    str text=$(
+        if readline inside {
+            attest inside [[ -n $inside ]]
+            /usr/bin/printf "%s\n" $inside
+        }
+    )
+    attest text [[ -n $text ]]
+    echo "$outer:$text"
+}

@@ -556,6 +556,7 @@ PipelineResult read_pipeline(const std::vector<Command> &commands,
 PipelineResult read_stages(const std::vector<Stage> &stages,
                            const std::function<void(LineReader &)> &body);
 std::string capture_stdout(const std::function<void()> &body);
+std::variant<std::string, SetupError> try_capture_stdout(const std::function<void()> &body);
 void redirected(std::initializer_list<Redirect> redirects, const std::function<void()> &body);
 std::optional<SetupError> try_redirected(std::initializer_list<Redirect> redirects,
                                          const std::function<void()> &body);
@@ -634,6 +635,13 @@ template <typename Body> [[nodiscard]] std::string capture_stdout(Body &&body) {
     static_assert(std::is_same_v<std::invoke_result_t<Body &>, void>,
                   "stdout capture takes a void body, not an integer result");
     return detail::capture_stdout(std::forward<Body>(body));
+}
+
+template <typename Body>
+[[nodiscard]] std::variant<std::string, SetupError> try_capture_stdout(Body &&body) {
+    static_assert(std::is_same_v<std::invoke_result_t<Body &>, void>,
+                  "stdout capture takes a void body, not an integer result");
+    return detail::try_capture_stdout(std::forward<Body>(body));
 }
 
 template <typename Body> void redirected(std::initializer_list<Redirect> redirects, Body &&body) {

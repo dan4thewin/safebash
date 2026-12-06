@@ -5,8 +5,8 @@ emitting readable C++17 against [sash-cpp](../README.md). It imports neither
 the compiler crate nor its AST and does not link the native Rust runtime.
 This is the signal-free first slice plus regex, bounded generated pipelines
 and parent readers, background jobs and wait latches, plus close, lazy
-persistent redirects and general process replacement. This is not the whole language or a
-replacement for `sash --emit-c`.
+persistent redirects, general process replacement and kernel-backed capture
+bodies. This is not the whole language or a replacement for `sash --emit-c`.
 
 ## Build and use
 
@@ -158,9 +158,9 @@ larger than this manifest.
 | `wait`, `getcpid`, `waitstatus` | Wait supplies an integer PID, not an ordinary command status, through admitted value/arithmetic forms or explicit statement discard. Its separate wait-status latch retains the reaped outcome. Omitted/nonpositive source selectors use native's current wait-any behavior; positive selectors retain runtime range checking. Public wait can reap a reader's producer without losing its private completion or replaying the result publicly. |
 | `close` | One literal nonnegative i32 fd present in the retained source-FD inventory. Bare failure checks status 1; conditions, explicit discard and status forwarding preserve the result. Closing does not rebind saved invoker channels. |
 | `exec` | Fd-only redirects and empty exec, including in functions and handlers. Admitted persistent targets, including arithmetic, evaluate lazily immediately before application. Operand failures propagate independently of setup handling; the whole list commits descriptor bindings and invoker channels only after successful setup, without rolling back earlier file effects. Command-bearing exec uses the retained absolute, NUL-free JSON9 target in main, named/integer functions, handlers, jobs and function-stage bodies. Authored bare names use that retained external path. Replacement preserves the current PID without another fork. Its attached redirects are temporary, arguments-first and applied one target at a time. Recoverable setup is status 1 and supports compatible handling/forwarding; discard still checks it. Source argv/NUL errors (1) and exec syscall failures (127) are terminal, not inspectable results. |
-| `exit`, `fail`, `return`, `break`, `continue` | Current cause-based terminal routes and matching named-function returns. Counted loop transfers use retained destinations within the executable body, including across nested reader callbacks. Readers close/wait and check producer outcomes before resuming pending return/break/continue; C-for continue executes the destination's update once. Unresolved or body-external destinations refuse, never target the nearest loop implicitly. |
+| `exit`, `fail`, `return`, `break`, `continue` | Current cause-based terminal routes, matching named-function returns and resultless anonymous-capture returns/void forwarding. Counted loop transfers use retained destinations within the executable body, including across nested reader callbacks. Readers close/wait and check producer outcomes before resuming pending return/break/continue; C-for continue executes the destination's update once. Unresolved or body-external destinations refuse, never target the nearest loop implicitly. |
 | `attest`, `unset` | Standalone scalar test attest only; no caught, converting or collection attest. Cell unset only; scalar and whole-collection unset refuse. |
-| `command_substitution` | A sole admitted command or pipeline, including per-stage marks and attached pipeline-stage redirects. Direct integer function values and the admitted value intrinsics are distinct from stdout. Regex values and parser-normalized substitution sugar/chains are admitted. External/pipeline stdout capture keeps bytes and outcome separately and requires retained kernel-backed acquisition. Function/external/pipeline captures must be a direct scalar declaration/assignment RHS, not an operand capture. Sole-command explicit discard remains supported; general, sole redirected-command and buffer-backed stdout captures refuse. |
+| `command_substitution` | Admitted sole commands/pipelines and structured general stdout bodies, including nested captures and attached redirects. Direct integer function values and admitted value intrinsics are distinct from stdout; regex values and parser-normalized substitution sugar/chains remain admitted. Stdout captures require retained kernel-backed acquisition. Function/external/pipeline/general captures must be a direct scalar declaration or unindexed assignment RHS, not an operand capture. General bodies run in-process with fresh private entry, inherited lexical arguments/slots and independent loop/reader/return destinations. Bare return and compatible void forwarding are supported; result-bearing anonymous returns/forwarding and buffer-backed stdout captures refuse. |
 | Value intrinsics | `arg INDEX LITERAL_DEFAULT`, `argc`, `status`, `getcpid`, `waitstatus`, `len COLLECTION`, `strlen STRING` and the regex values above, using retained operand/value facts. Bare `arg`, every `getenv` form, arbitrary statement spellings and the remaining intrinsic families refuse. |
 | External `command`, `redirected` | Resolved external calls and temporary ordered redirects around admitted commands/readers, including compatible forwarding. Arguments are retained before attached target evaluation/setup in every admitted form; each target is evaluated/applied before advancing. Handled stage-redirect failures retain typed errno/public status 2 without a diagnostic leak. Reader setup attempts are separate from callback/body errors. Source-FD reservations enter the driver before private allocation and survive handler dispatch. The bounded persistent-exec form is listed above. |
 | Program `exit` / `err` fields | Absent and explicitly empty handlers remain distinct. Generated private callbacks read actual globals and full incoming status. Completed writes survive; an interrupted scalar RHS stays unpublished. Uncaught operational errors in generated ERR terminate once without re-entry, continuation or an escaping host exception. No ERR attempt/recovery form. |
@@ -170,6 +170,17 @@ Other operations are explicit refusals, including `group`, `slurp_file`,
 signal operations/relevance, and best-effort/ERR attempts.
 This is a capability limit, not a new native-language rejection. No clean
 buffer-backed capture is silently replaced with a taint-producing kernel read.
+
+General stdout bodies use owned seekable capture storage, not a fork around
+the body. Completed global mutations survive; the receiving scalar is published
+only after successful body completion, stdout restoration and byte collection.
+Source captures remove trailing LF bytes, while the raw runtime API preserves
+them. NUL and CR remain ordinary counted bytes. Capture-I/O outcomes become
+source status 1; callback failures and terminal exit/fail keep their own causes
+and statuses. An inner capture cannot return from the enclosing named function
+or borrow its lexical reader, but can read its ordinary locals, arguments and
+collection slots. Background writers require an explicit wait if their later
+bytes must be included; capture completion does not join jobs automatically.
 
 Parent readers stream concurrently rather than spool complete producer output.
 Retained input observations join the actual target reference, including A-E
@@ -203,9 +214,9 @@ functions retain their enclosing child's typed error publication. The public
 runtime `StageContext::exec` argument-error status remains 2.
 Native's [forwarded exec setup defect](../../notes/tasks/bug-return-exec-redirect-setup-aborts.md)
 is explicitly backlogged: DG directed keeping the correct C++ forwarding.
-This does not implement the pending native exec-in-stdout-capture rejection;
-general stdout captures remain unsupported, and direct integer calls are not
-stdout captures.
+This does not implement the pending native exec-in-stdout-capture rejection
+or add a transitive consumer analysis; direct integer calls are not stdout
+captures.
 
 Two native defects remain separate: [non-executing value-read redirects panic
 before IR export](../../notes/tasks/bug-read-value-literal-redirect-ice.md),
@@ -254,7 +265,7 @@ select explicit products; the native comparison passes its runtime through
 validator selection is not overwritten. Ordinary runtime tests also pin
 empty, malformed, long and unreadable input against that actual local helper.
 
-The 85 [source fixtures](../tests/generated/) have 100 C++ executions:
+The 92 [source fixtures](../tests/generated/) have 111 C++ executions:
 fresh locals and typed calls, C-for continuation, four collection slot types,
 snapshot versus live lookup, exact counted values, capture/status handling,
 atomic target publication, source descriptors, ordered redirects, inputs,
@@ -272,10 +283,13 @@ persistent descriptor transactions, close handling/forwarding, saved-channel
 rebinding, nested temporary scopes, checked persistent setup under discard,
 lazy target failures, resolved bare-name exec, general replacement and actual
 main/job/stage PID preservation, attached setup forwarding, terminal NUL/exec
-failures and operational failure inside generated ERR.
+failures and operational failure inside generated ERR. General captures add
+nested/structured bodies, repeated private entry, anonymous return/forwarding,
+reader isolation, waited jobs, closed stdout, exact binary bytes and
+failure/terminal publication boundaries.
 A producer/consumer handshake distinguishes streaming from eager spooling;
 large output and early-close SIGPIPE are also asserted.
-Ninety-nine executions also run natively; the target-specific regex fixture
+One hundred ten executions also run natively; the target-specific regex fixture
 has independent C++ expectations instead. Assertions in [generated.py](../tests/generated.py)
 are independent expected bytes/status/file state, not regenerated goldens.
 Only native collection-order chunks are normalized; C++ order is asserted.
@@ -292,8 +306,19 @@ Linux GCC, Clang and real arm64 Apple Clang/libc++ each admit literals with
 their actual helper, then execute their frozen corpus. GNU ASan also replays
 the GCC corpus. External fixture paths must exist on each execution host;
 the reader fixtures use shared `/usr/bin/printf` and `/usr/bin/true` paths.
-The current harness has 177 boundary-control groups and four
-actual-helper I/O controls. Seven runtime and four emitter compiled mutations
+The current harness has 187 boundary-control groups and four
+actual-helper I/O controls. The runtime has 95 groups. Three runtime and four
+consumer compiled mutations pin capture-I/O isolation/status, anonymous return
+ownership, source LF trimming and the exact operand-capture refusal.
+`mk -p 1 generated-fault-test` adds Linux-only, unsanitized capture storage
+faults against both generated and native programs: creation, restoration,
+rewind, drain and EINTR retry. Three negative controls prove the harness
+rejects an ineffective injection, injection at initial binding instead of
+restoration, and a false successful status.
+[Journal 068](../../notes-exp/journal/068-general-kernel-captures.md) records
+the final acceptance, all seven frozen-before fixture refusals and the
+structural-keys admission regression repaired during implementation.
+Seven earlier runtime and four emitter compiled mutations
 pin replacement's terminality, typed child publication, actual PID preservation,
 argument/target ordering, forwarded setup and generated ERR failure handling.
 [Journal 067](../../notes-exp/journal/067-process-replacement-and-generated-err.md)

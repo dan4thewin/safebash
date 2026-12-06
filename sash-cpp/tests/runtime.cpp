@@ -317,6 +317,48 @@ void nested_capture_and_unwind() {
     require(target == "unchanged", "failed capture must not assign partial output");
 }
 
+void capture_attempts() {
+    in_child([] {
+        const auto complete = sash::try_capture_stdout([] { sash::write("complete\n"); });
+        require(std::get<std::string>(complete) == "complete\n",
+                "capture attempts retain raw output bytes");
+        bool escaped = false;
+        const auto outer = sash::capture_stdout([&] {
+            sash::write("before:");
+            try {
+                (void)sash::try_capture_stdout([] {
+                    sash::write("unpublished");
+                    throw sash::SetupError(std::make_error_code(std::errc::permission_denied),
+                                           "capture body marker", 7);
+                });
+            } catch (const sash::SetupError &error) {
+                escaped =
+                    error.status() == 7 && error.code() == std::errc::permission_denied &&
+                    std::string(error.what()).find("capture body marker") != std::string::npos;
+                sash::write("caught:");
+            }
+            sash::write("after");
+        });
+        require(escaped && outer == "before:caught:after",
+                "body exceptions escape capture I/O outcomes and restore the enclosing capture");
+
+        struct rlimit original{};
+        require(::getrlimit(RLIMIT_NOFILE, &original) == 0, "get capture attempt fd limit");
+        auto none = original;
+        none.rlim_cur = 0;
+        require(::setrlimit(RLIMIT_NOFILE, &none) == 0, "exhaust capture attempt descriptors");
+        bool called = false;
+        const auto failed = sash::try_capture_stdout([&] { called = true; });
+        require(::setrlimit(RLIMIT_NOFILE, &original) == 0, "restore capture attempt fd limit");
+        const auto *error = std::get_if<sash::SetupError>(&failed);
+        require(error && error->status() == 2 && error->code() == std::errc::too_many_files_open &&
+                    !called,
+                "capture I/O failure retains its outcome and does not run the body");
+        require(sash::capture_stdout([] { sash::write("restored"); }) == "restored",
+                "capture attempts release partial setup ownership");
+    });
+}
+
 void restored_stdout() {
     in_child([] {
         struct stat before{};
@@ -6173,6 +6215,7 @@ int main(int argc, char **argv) {
         {"capture storage contract", [&] { capture_storage_contract(helper); }},
         {"echo empty words", echo_empty_words},
         {"nested capture and unwind", nested_capture_and_unwind},
+        {"capture I/O outcomes and body isolation", capture_attempts},
         {"restored stdout", restored_stdout},
         {"allocation failure and fd lifetime", allocation_failure_and_fd_lifetime},
         {"ECMAScript regex", ecmascript_regex},

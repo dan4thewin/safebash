@@ -26,6 +26,7 @@ pub(crate) struct Emitter<'a> {
     indent: usize,
     next_temp: usize,
     function: Option<&'a str>,
+    anonymous_body: bool,
     loops: Vec<(u64, usize)>,
     reader: Option<String>,
     reader_depth: usize,
@@ -53,6 +54,7 @@ impl<'a> Emitter<'a> {
             indent: 0,
             next_temp: 0,
             function: None,
+            anonymous_body: false,
             loops: Vec::new(),
             reader: None,
             reader_depth: 0,
@@ -388,6 +390,17 @@ impl<'a> Emitter<'a> {
         Ok(())
     }
 
+    fn return_kind(&self) -> Result<ResultKind, String> {
+        if self.anonymous_body {
+            Ok(ResultKind::Void)
+        } else {
+            Ok(self
+                .checked
+                .function(self.function.ok_or("return outside a function")?)?
+                .result)
+        }
+    }
+
     fn line(&mut self, text: &str) {
         for line in text.lines() {
             self.output.push_str(&"    ".repeat(self.indent));
@@ -455,26 +468,38 @@ impl<'a> Emitter<'a> {
     }
 
     fn admit_capture(&self, expr: &Expr, body: &Body) -> Result<(), String> {
-        let [stmt] = body.statements() else {
-            return Ok(());
-        };
-        let stmt = match &stmt.kind {
-            StmtKind::Suppressed { statement } => statement,
-            _ => stmt,
-        };
-        let producer = match &stmt.kind {
-            StmtKind::Pipeline { .. } => "pipeline",
-            StmtKind::Command { .. } => {
-                let operation = self.checked.operation(id(stmt)?)?;
-                if !matches!(
-                    operation.target,
-                    CommandTarget::Function {} | CommandTarget::External {}
-                ) {
-                    return Ok(());
+        let producer = match body.statements() {
+            [stmt] => {
+                let stmt = match &stmt.kind {
+                    StmtKind::Suppressed { statement } => statement,
+                    _ => stmt,
+                };
+                match &stmt.kind {
+                    StmtKind::Pipeline { .. } => "pipeline",
+                    StmtKind::Command { .. } => {
+                        let operation = self.checked.operation(id(stmt)?)?;
+                        if !matches!(
+                            operation.target,
+                            CommandTarget::Function {} | CommandTarget::External {}
+                        ) {
+                            // Structural keys iteration has no scalar capture selection.
+                            // Actual scalar emission requires one in capture().
+                            let stdout =
+                                self.checked.captures.get(&id(body)?).is_some_and(|fact| {
+                                    matches!(fact.result, CaptureKind::Stdout {})
+                                });
+                            if !stdout {
+                                return Ok(());
+                            }
+                            "general"
+                        } else {
+                            "function/external"
+                        }
+                    }
+                    _ => "general",
                 }
-                "function/external"
             }
-            _ => return Ok(()),
+            _ => "general",
         };
         let parent = self.checked.tree.parents[&id(expr)?]
             .map(|parent| self.checked.tree.get(parent))

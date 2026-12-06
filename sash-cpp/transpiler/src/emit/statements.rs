@@ -161,11 +161,11 @@ impl Emitter<'_> {
                     usage == Use::Statement,
                     "return forwarding in a consumed context",
                 )?;
-                let function = self
-                    .function
-                    .ok_or("return forwarding outside a function")?;
-                let expected = self.checked.function(function)?.result;
+                let expected = self.return_kind()?;
                 let value = self.statement(statement, Use::Forward)?;
+                if self.anonymous_body && value.is_some() {
+                    return self.unsupported(stmt, "result-bearing anonymous return");
+                }
                 ensure(
                     value.is_some() == (expected != ResultKind::Void),
                     "return forwarding result disagrees",
@@ -488,10 +488,7 @@ impl Emitter<'_> {
                 )))
             }
             Use::Forward => {
-                let function = self
-                    .function
-                    .ok_or("return forwarding outside a function")?;
-                if self.checked.function(function)?.result != kind {
+                if self.return_kind()? != kind {
                     return self.unsupported(node, "mismatched return forwarding");
                 }
                 Ok(value)
@@ -701,8 +698,10 @@ impl Emitter<'_> {
                     "unsupported: return across a background boundary",
                 )?;
                 ensure(usage == Use::Statement, "unsupported: consumed return")?;
-                let function = self.function.ok_or("return outside a function")?;
-                let result = self.checked.function(function)?.result;
+                if self.anonymous_body && !args.is_empty() {
+                    return self.unsupported(node, "result-bearing anonymous return");
+                }
+                let result = self.return_kind()?;
                 match args {
                     [] => {
                         ensure(

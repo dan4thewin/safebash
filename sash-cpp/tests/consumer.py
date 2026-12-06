@@ -70,8 +70,16 @@ MUTATIONS = [
 UNSUPPORTED = {
     "pipeline-operand": "str text=\"prefix$(echo x | /bin/cat)\"\n"
                         "attest text [[ -n $text ]]\necho \"$text\"\n",
-    "nested-body": "str text=$(echo inside; /bin/echo outside)\n"
-                   "attest text [[ -n $text ]]\necho \"$text\"\n",
+    "general-capture-operand": "str text=\"prefix$(echo inside; /bin/echo outside)\"\n"
+                               "attest text [[ -n $text ]]\necho \"$text\"\n",
+    "builtin-capture-operand": "fn number -> int { /bin/echo inside; return 7 }\n"
+                               "str text=\"prefix$(echo $(( (number) )))\"\n"
+                               "attest text [[ -n $text ]]\necho \"$text\"\n",
+    "anonymous-status-return": "str text=$(/bin/echo inside; return 7)\n"
+                               "attest text [[ -n $text ]]\necho \"$text\"\n",
+    "anonymous-status-forward": "fn answer { return 7 }\n"
+                                "str text=$(/bin/echo inside; return answer)\n"
+                                "attest text [[ -n $text ]]\necho \"$text\"\n",
     "unused-require": "fn unused { str text=x; echo \"${text:?required}\" }\n"
                       "if /bin/false { unused }\necho safe\n",
     "redirect-require": "str path=output\necho safe >\"${path:?required}\"\n",
@@ -557,7 +565,10 @@ def main():
         require(bad != data, name + ": mutation did not apply")
         suite.case(name, lambda: suite.refuse(name, bad, "invalid IR:"))
     for name, source in UNSUPPORTED.items():
-        suite.case(name, lambda: suite.source_refusal(name, source))
+        message = ("unsupported: general operand capture"
+                   if name in ("general-capture-operand", "builtin-capture-operand")
+                   else "unsupported:")
+        suite.case(name, lambda: suite.source_refusal(name, source, message))
     suite.case("related-facts", lambda: related_controls(suite, documents))
     suite.case("stage-redirect-facts", lambda: stage_redirect_controls(suite, documents))
     suite.case("reader-observations", lambda: reader_observation_controls(suite, documents))

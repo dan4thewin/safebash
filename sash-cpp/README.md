@@ -3,8 +3,8 @@
 An independent C++17 runtime and source-shaped sash transpiler.
 The [Rust JSON consumer](transpiler/README.md) implements a bounded,
 signal-free first slice with regex, bounded pipelines, parent readers, jobs,
-close, lazy persistent redirects and general process replacement from real
-compiler output.
+close, lazy persistent redirects, general process replacement and kernel-backed
+capture bodies from real compiler output.
 Its capability manifest,
 build route and generated corpus are separate from the broader runtime API
 documented here. The following examples are hand-written:
@@ -581,7 +581,7 @@ rebind saved invoker channels.
 The source consumer emits `close` and fd-only `exec`, including inside
 functions and handlers. Admitted target expressions, including arithmetic
 inside indexes, use the lazy overload. The consumer's other expression
-limits still apply; this does not admit general captures or slurps.
+limits still apply; operand captures and slurps remain unsupported.
 DG's arguments-first rule applies consistently to ordinary commands, stages,
 function calls and readers, before sequential target evaluation/application.
 Generated setup failures project to native status 1 rather than generic
@@ -1317,9 +1317,24 @@ separate work. Binary capture does not permit NUL in OS argument strings.
 its void body in-process. Nested frames and exception unwinding restore
 the previous destination, including an originally closed stdout and its
 descriptor flags. This low-level operation returns exact bytes, including
-NUL and trailing newlines; source-level newline treatment remains an open
-choice. The examples use newline-free `write` or `printf` inside capture,
-so that choice does not affect their equivalence.
+NUL and trailing newlines. Generated source applies trailing-LF removal
+separately; it does not change the raw library byte contract.
+
+`try_capture_stdout` returns either that complete string or a `SetupError`
+from capture construction/completion. Its void callback runs outside those
+catches: a callback exception, even another `SetupError`, propagates unchanged
+after restoration. Allocation and terminal failures are not successful empty
+captures. The checked `capture_stdout` wrapper rethrows capture-I/O errors.
+Generated source projects only the returned I/O errors to status 1; generic
+library errors retain status 2.
+
+The consumer now emits structured kernel-backed bodies through this API,
+including nested captures, body-local loops/readers, bare returns and void
+forwarding. Retained private-entry facts initialize fresh locals; enclosing
+ordinary locals, arguments and collection slots remain accessible. Completed
+global mutations survive a later failure or exit, but an interrupted RHS
+does not replace its receiving scalar. Real compiler-managed buffer captures
+remain unsupported, rather than quietly acquiring bytes from kernel storage.
 
 Linux uses memfd without a filesystem fallback. Darwin uses a private
 mkstemp file, unlinked before the body writes and marked close-on-exec.
@@ -1331,9 +1346,11 @@ See [DD#4](../notes-exp/decisions/DD04-macos-posix-adapter.md).
 
 The runtime is initially single-threaded and its output helpers use raw
 descriptor writes. Captured code must not mix in buffered stdio/iostream
-output or retain background writers. Temporary redirections and source-fd
-reservation and bounded persistent redirects are implemented above. General
-captures and the remaining process forms stay with the process owner.
+output. Capture completion does not wait for background writers: source must
+wait explicitly before leaving the body when their later bytes are required.
+Temporary redirections, source-fd reservation and bounded persistent redirects
+are implemented above. Buffer transport and remaining process subforms stay
+with the process owner.
 Failure to restore descriptor state during unwinding is diagnosed
 and terminates rather than continuing on the wrong stdout.
 

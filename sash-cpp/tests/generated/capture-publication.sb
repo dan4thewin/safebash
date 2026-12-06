@@ -1,0 +1,30 @@
+str route=$(arg 1 abort)
+attest route [[ $route == abort || $route == exit || $route == fail ||
+               $route == complete || $route == redirect ]]
+int completed=0
+str target=old
+EXIT {
+    echo "EXIT:$?:$completed:$target"
+}
+ERR {
+    echo "ERR:$?:$completed:${target:!}"
+    exit 31
+}
+target=$(
+    completed=9
+    /usr/bin/printf unpublished
+    if [[ $route == exit ]] {
+        exit 7
+    }
+    if [[ $route == fail ]] {
+        fail 5
+    }
+    if [[ $route == abort ]] {
+        /usr/bin/false
+    }
+    if [[ $route == redirect ]] {
+        /usr/bin/printf unreachable <missing/file
+    }
+)
+attest target [[ $target == unpublished ]]
+echo "published:$target"

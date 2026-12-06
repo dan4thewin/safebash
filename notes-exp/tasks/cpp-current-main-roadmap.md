@@ -144,8 +144,12 @@ actual PID preservation across main/functions/handlers/children. Generated
 ERR operational failures terminate once instead of escaping as host exceptions;
 this does not implement ERR attempts. DG kept correct C++ setup forwarding
 and backlogged the native defect.
-Process/reader generation remains active in dependency order: general
-captures, then real compiler-managed buffer transport.
+[Journal 068](../journal/068-general-kernel-captures.md) delivers structured
+kernel-backed captures with lexical body isolation, complete RHS publication,
+source newline treatment and selective capture-I/O status projection.
+Process/reader generation remains active in dependency order: real
+compiler-managed buffer transport is next; unsupported operand/result subforms
+remain explicit capability limits.
 `glob`/`rglob` stay with the remaining runtime's common-selector work;
 signals, ERR attempts and remaining emitter families are still open.
 This coordinator is not complete; adoption onto main remains separate.

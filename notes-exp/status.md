@@ -12,14 +12,19 @@ The protected native main (`85299be9`), original experiment checkout
 indexes, locks, databases and build products stay independent. Main adoption
 and removal of the old checkout are not part of this authorization.
 
-**General process replacement and generated ERR failure handling are delivered.**
-The independent Rust CLI emits readable C++17 from checked JSON9, including
-retained resolved exec targets. Replacement preserves its actual PID in main,
-functions, handlers and children without another fork. Its arguments precede
-sequential temporary redirects; setup can be handled/forwarded, but argv/NUL
-and exec syscall failures stay terminal. Generated ERR operational failures
-report once and terminate without re-entry, continuation or escaping host
-exceptions. This is not ERR attempt/recovery support.
+**General kernel-backed capture bodies are delivered.**
+The independent Rust CLI emits readable C++17 from checked JSON9. Structured
+and nested captures run in-process, preserving completed global effects while
+publishing the receiving scalar only after successful completion. Fresh
+private entry and separate loop/reader/return contexts coexist with inherited
+lexical locals, arguments and slots. Bare returns, void forwarding and
+explicitly waited writers work; result-bearing anonymous returns and operand
+captures still refuse. Actual compiler-managed buffer transport is next.
+
+Capture construction/completion I/O errors project to source status 1 without
+catching callback failures. Raw runtime bytes retain NUL/CR/final LF; source
+captures remove trailing LF. Existing process replacement and generated ERR
+terminal handling remain, without introducing ERR attempts.
 
 DG's arguments-first rule applies throughout the admitted consumer, ahead of
 the native repair. Native timing rows remain observations, not C++ placement
@@ -29,27 +34,28 @@ their separate semantics.
 `--emit-ir --skip-regex-validation` delegates literal syntax to the selected
 C++ engine; shared frontend language, immutable-value `r?` proof and taint
 checks remain. No regex certificates or consumer flow checker are added.
-The corpus has 85 sources, 100 C++ executions and 99 native comparisons, with
+The corpus has 92 sources, 111 C++ executions and 110 native comparisons, with
 five explicit native-only file expectations for the pending ordering repair.
 The separate forwarded-exec setup defect has its own expected native output;
 DG directed keeping correct C++ forwarding and backlogging the native fix.
 Linux GCC/Clang and actual arm64 Apple Clang/libc++ each admit their own corpus
-and pass 177 consumer boundary groups. Runtime/generated execution passes on
-all three and supported GNU ASan, with 94 runtime groups and four helper I/O
+and pass 187 consumer boundary groups. Runtime/generated execution passes on
+all three and supported GNU ASan, with 95 runtime groups and four helper I/O
 cases; ASan replays the GCC corpus.
 The native preservation gate retains all 13,774 identities/statuses, including
 the same 22 C skips. See the
 [capability manifest](../sash-cpp/transpiler/README.md),
 [wire reference](../docs/IR.md) and
-[journal 067](journal/067-process-replacement-and-generated-err.md) for scope,
-frozen-before evidence, eleven compiled mechanism controls, the repaired
-NUL assertion and byte-verified Apple source/corpus provenance.
+[journal 068](journal/068-general-kernel-captures.md) for scope, all seven
+frozen-before fixture refusals, seven compiled mechanism controls, calibrated
+native/generated capture faults, three fault-harness negative controls and
+byte-verified Apple source/corpus provenance.
 
 ## Next deliveries
 
 [Process/reader generation](tasks/cpp-process-reader-emission.md) is active.
-Resolved-target retention and general replacement are complete; next are
-general captures and real compiler-managed buffer transport. Existing
+Resolved-target retention, general replacement and kernel-backed captures are
+complete; real compiler-managed buffer transport is next. Existing
 bounded jobs preserve native's wrapper/PID contract, and persistent setup
 still checks under discard; no other pending native policies are adopted.
 `glob` and `rglob` remain refused together under the
@@ -70,6 +76,9 @@ Native ordering, [exec setup forwarding](../notes/tasks/bug-return-exec-redirect
 [PID narrowing](../notes/tasks/bug-wait-pid-selector-truncation.md) and
 [latch loss](../notes/tasks/bug-handling-branch-drops-latch.md) retain their own
 repair owners; an explicit C++ admission limit does not repair them.
+The capture-local `$!` false refusal remains with the
+[nested-body latch owner](../notes/tasks/bug-sb5012-sb5094-nested-body-flow.md);
+the generated job fixture uses wait-any.
 
 ## Backlogged experiments
 

@@ -90,6 +90,14 @@ source_persistent_redirect(const std::vector<sash::RedirectStep> &steps) {
     return value;
 }
 
+template <typename Body> std::string source_stdout_capture(Body &&body) {
+    auto result = sash::try_capture_stdout(std::forward<Body>(body));
+    if (const auto *error = std::get_if<sash::SetupError>(&result)) {
+        throw sash::SetupError(*error, 1);
+    }
+    return std::get<std::string>(std::move(result));
+}
+
 [[maybe_unused]] std::string source_replacement(std::string_view value) {
     std::string result;
     for (std::size_t i = 0; i < value.size(); ++i) {

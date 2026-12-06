@@ -1,0 +1,16 @@
+exec 3>&1
+- close 1
+str text=$(
+    /usr/bin/printf captured
+    /usr/bin/printf '\n\n'
+)
+attest text [[ $text == captured ]]
+echo "capture:$text" >&3
+str redirected=$(/usr/bin/printf 'single\n\n' 2>/dev/null)
+attest redirected [[ $redirected == single ]]
+echo "redirect:$redirected" >&3
+if /bin/sh -c 'printf unexpected 2>/dev/null' {
+    echo wrong >&3
+} else {
+    echo restored-closed >&3
+}

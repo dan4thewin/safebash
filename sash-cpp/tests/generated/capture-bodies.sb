@@ -1,0 +1,27 @@
+str global=before
+str value=$(
+    global=after
+    /usr/bin/printf '['
+    str inner=$(
+        /usr/bin/printf 'A\000'
+        /usr/bin/printf 'B\n\n'
+    )
+    attest inner [[ $inner == $'A\@B' ]]
+    echo "<$inner>"
+    /usr/bin/printf 'tail\r\n\n'
+)
+attest value [[ $value == $'[<A\@B>\ntail\r' ]]
+echo "$global:$value]"
+str large=$(
+    /usr/bin/printf '%0131072d' 0
+    /usr/bin/printf 'end\n\n'
+)
+attest large [[ -n $large ]]
+echo "bytes:$(strlen $large)"
+str structured=$(
+    for piece in one two {
+        /usr/bin/printf '%s' "$piece"
+    }
+)
+attest structured [[ $structured == onetwo ]]
+echo "structured:$structured"

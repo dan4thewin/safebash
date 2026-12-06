@@ -152,11 +152,11 @@ impl Emitter<'_> {
         self.open("if (pending.kind != TransferKind::None)");
         if self.reader_depth > 0 {
             self.line("return;");
-        } else if let Some(function) = self.function {
+        } else if self.anonymous_body || self.function.is_some() {
             self.open("if (pending.kind != TransferKind::Return)");
             self.line("throw std::logic_error(\"unresolved source loop transfer\");");
             self.close("");
-            let result = self.checked.function(function)?.result;
+            let result = self.return_kind()?;
             self.line(match result {
                 ResultKind::Void => "return;",
                 ResultKind::Status => "return pending.value;",

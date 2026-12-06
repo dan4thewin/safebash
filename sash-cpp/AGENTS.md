@@ -31,9 +31,9 @@ producer implements JSON version 9, documented in `../docs/IR.md`.
 `transpiler/README.md` is the exact delivered capability manifest, not a
 whole-language claim. Bounded runtime alignment, the first generated slice,
 regex, marked/redirected generated pipelines, parent readers, jobs/latches,
-close, lazy persistent targets and general process replacement are delivered.
-General/buffer captures, selectors, signals and ERR attempts retain their
-owners.
+close, lazy persistent targets, general process replacement and kernel-backed
+capture bodies are delivered. Real buffer captures, selectors, signals and
+ERR attempts retain their owners.
 Do not treat the old native tree or hand-written
 pairs as current-main/generated-code evidence.
 
@@ -212,6 +212,18 @@ or depend on in-process capture storage. General in-process capture uses
 memfd on Linux and unlinked regular files on Darwin. Checking
 precedes assignment; consumer read/allocation exceptions escape even from
 the inspectable form instead of becoming EOF or a child verdict.
+
+`try_capture_stdout` isolates construction/completion I/O errors from its
+void callback. Keep callback execution outside both catches: generated source
+projects only returned capture-I/O errors to status 1. Body exceptions retain
+their causes/statuses, completed globals survive and incomplete RHS values
+remain unpublished. Raw bytes retain trailing LF; the source adapter strips
+them. Anonymous bodies have fresh private-entry and loop/reader/return contexts
+but retain enclosing lexical arguments/slots. Never substitute kernel storage
+for a producer-classified buffer capture.
+`generated-fault-test` calibrates actual capture storage syscalls; for stdout
+restoration the destination must already name capture storage. Merely finding
+that storage anywhere in a `dup2` line also matches initial binding.
 
 Command-backed reader callbacks receive an explicit `LineReader &`; do not
 rebind parent stdin. Close their pipe before waiting for the producer,

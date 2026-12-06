@@ -327,6 +327,34 @@ that previously could masquerade as the expected status 1.
 
 ## Remaining generated support
 
+The [general capture increment](../journal/068-general-kernel-captures.md)
+delivers same-process kernel-backed stdout bodies at direct scalar declaration
+and unindexed assignment RHSs. It includes structured/nested bodies, sole
+redirected commands, repeated private entry, body-local loops/readers, bare
+returns and compatible void forwarding, enclosing lexical arguments/slots,
+and explicitly waited background writers. Outer loop/reader/return destinations
+cannot leak into the anonymous body.
+
+Only completed capture bytes publish the receiving scalar; completed global
+mutations are not rolled back. Raw runtime bytes retain NUL/CR/final LF, and
+the source adapter strips only trailing LF. `try_capture_stdout` returns
+construction/completion I/O errors without swallowing callback exceptions;
+only those returned errors project to source status 1.
+
+Seven fixtures add eleven executions per backend. The complete corpus is
+92 sources/111 C++ executions/110 native comparisons, 187 boundary groups and
+95 runtime groups. GCC, Clang, supported GNU ASan and actual Apple target-engine
+admission/execution pass. Five calibrated capture faults pass against generated
+and native binaries; seven compiled mechanism controls and three fault-harness
+negative controls discriminate the relevant failures.
+
+The capture-local `$!` false refusal remains with the native
+[nested-body latch owner](../../notes/tasks/bug-sb5012-sb5094-nested-body-flow.md);
+the job fixture uses explicit wait-any, not a claim that the producer is fixed.
+Result-bearing anonymous returns/forwarding, operand captures and actual buffer
+transport remain unsupported. Structural map-key iteration is not a scalar
+capture and correctly needs no selected scalar-result fact.
+
 - [x] Emit ordinary external and eligible builtin/function stages with the
   source stage's process boundary. Keep argument/setup/body/result handling
   distinct, including per-stage negation/discard and aggregate status.
@@ -342,7 +370,7 @@ that previously could masquerade as the expected status 1.
   return, terminal transfer, and failing cleanup.
 - [x] Preserve lexical reader ownership across admitted functions, redirects
   and forked children. A child never adopts the parent's pending children or
-  invokes its handlers. General/buffer captures retain their separate items.
+  invokes its handlers. Captures retain their own body-local reader context.
 - [x] Integrate public wait/status latches with reader completion and jobs
   without double reaping or inventing statuses for unstarted processes.
   Use the measured current-main background-exec/PID contract above, not
@@ -359,7 +387,7 @@ that previously could masquerade as the expected status 1.
   Direct integer-value calls are not stdout captures. Native's accepted
   [exec-in-stdout-capture rejection](../../notes/tasks/q-exec-in-capture.md)
   remains separately pending, not implemented by this consumer increment.
-- [ ] Support structured general captures, including nested/later writers
+- [x] Support structured kernel-backed general captures, including nested/later writers
   and terminal exits, with source-correct completion and publication.
   Preserve raw capture bytes versus source trailing-newline treatment.
 - [ ] Implement a real compiler-managed buffer path before admitting a
