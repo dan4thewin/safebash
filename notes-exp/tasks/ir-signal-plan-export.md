@@ -33,8 +33,9 @@ Do not substitute a new consumer name scan, taint walker, or heuristic
 - [ ] Export whole-program signal relevance, including callees and handler
   paths. Distinguish no signal work from unavailable planning information.
 - [ ] Map legal acquisition/adjacent attest/direct failed-path replacement
-  windows across single-use calls and captures. Receipt remains immediate;
-  only EXIT dispatch is deferred.
+  windows across captures and their legal single-use output wrappers.
+  A callee returning its own unresolved global/slot taint does not qualify.
+  Receipt remains immediate; only EXIT dispatch is deferred.
 - [ ] Account for runtime helpers that already poll or require explicit
   caller polls. Avoid omitted, duplicated, or moved polls at return,
   false-reader, cleanup, and exception edges.
@@ -79,3 +80,17 @@ flattened to one Boolean per source node. JSON9 remains unchanged,
 `signal_plan` remains unavailable, and the consumer still refuses signals.
 The unchecked delivery requirements above and the downstream execution owner
 remain open.
+
+## Capture-site transposition clarification, 2026-12-07
+
+DG limits the single-use exemption to what is legal with the function body
+written at its capture site. It does not flatten that body into the caller's
+statement list or permit unresolved global/slot taint to escape.
+The [native backlog owner](../../notes/tasks/bug-single-use-taint-escape.md)
+records the rule, example pairs and the broader current producer admission.
+
+The contextual assertion above leaves a global tainted for its caller's
+attest. Its measurement remains real, but that source is not a valid example
+under DG's clarification and cannot justify a planner redesign. Reassess
+contextual placement using legal capture, reader and resolution boundaries;
+no replacement planning architecture has been selected.

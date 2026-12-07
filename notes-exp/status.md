@@ -19,6 +19,14 @@ This is not yet a portable plan or generated signal support; JSON9 and the
 consumer's signal refusal remain unchanged. [Journal 076](journal/076-call-source-and-checkpoint-metadata.md)
 records this bounded prerequisite.
 
+DG's [single-use transposition clarification](../notes/tasks/bug-single-use-taint-escape.md)
+is in the native backlog with examples. The exemption grants only what is
+legal with the body written at the capture site, not an escape for unresolved
+global/slot taint. The published contextual fixture relies on the broader
+current admission and needs reassessment; it is not a valid basis for a
+planner redesign. [Journal 077](journal/077-single-use-capture-transposition.md)
+records this clarification; enforcement remains deferred.
+
 The independent Rust CLI emits readable C++17 from checked JSON9, selecting
 real memory or kernel transport from retained acquisition facts. Memory output
 uses counted string copies without capture descriptors or stdout rebinding.

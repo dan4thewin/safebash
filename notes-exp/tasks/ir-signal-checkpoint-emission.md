@@ -35,8 +35,11 @@ IR fixtures supplement, not replace, that chain:
   function so a top-level-only scan cannot pass.
 - A pending EXIT signal during acquisition updates signal state immediately
   but cannot dispatch before the legal adjacent attest or its direct
-  failed-branch replacement. Include a single-use function return and
-  capture, not just two neighboring main statements.
+  failed-branch replacement. Include a single-use stdout wrapper returning
+  into its capture and an attest of that captured result, not just two
+  neighboring main statements. Apply the
+  [capture-site transposition boundary](../../notes/tasks/bug-single-use-taint-escape.md);
+  a function returning unresolved global/slot taint is not a legal fixture.
 - Reader conditions and completion, including a false-reader edge, retain
   their actual polls without inventing a successful body attest. Cover
   function-return and external-command/pipeline polls as well as explicit

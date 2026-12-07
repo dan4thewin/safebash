@@ -66,6 +66,11 @@ Its internal prerequisite retains actual invocation sources, distinct body
 visits and typed checkpoint boundaries without changing native poll placement.
 The portable plan is not yet exported: JSON9 and the consumer's signal
 refusal remain unchanged.
+DG's [single-use taint clarification](tasks/bug-single-use-taint-escape.md)
+is now in the native backlog with legal/illegal transposition examples.
+The current broader global/slot escape is not intended language behavior;
+the related contextual signal fixture needs reassessment. Compiler
+enforcement is deferred.
 Selectors, ERR attempts and remaining core language forms retain their owners.
 Shared frontend language, regex-flow and taint checks remain;
 the C++ route delegates literal syntax to the actual selected engine.
