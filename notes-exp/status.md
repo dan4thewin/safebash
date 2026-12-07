@@ -183,13 +183,15 @@ the generated job fixture uses wait-any.
 ## Backlogged experiments
 
 DG's [trace augmentor experiment](tasks/ir-trace-augmentor.md) prints
-equivalent sash from JSON IR and inserts stderr echo lines at meaningful
-places, moving them after status reads and attests. It proceeds on the
-separate `trace-augmentor-experiment` worktree; the
-[reset journal](journal/trace-20261207-augmentor-reset.md) records why the
-earlier runtime-first design was discarded. A dedicated runtime-backed
-builtin and retirement of existing `--trace` remain later, separate work;
-this is not the next authorized C++ roadmap delivery.
+equivalent sash from JSON IR and inserts stderr trace records at meaningful
+places, moving them after status reads and attests. Its first draft is in
+[`sash-trace/`](../sash-trace/README.md) on the separate
+`trace-augmentor-experiment` worktree: 3,606 of 3,607 corpus programs
+round-trip to identical IR, and augmented programs keep their behaviour
+([draft journal](journal/trace-20261207-augmentor-draft.md);
+[reset journal](journal/trace-20261207-augmentor-reset.md)). A dedicated
+runtime-backed builtin and retirement of existing `--trace` remain later,
+separate work; this is not the next authorized C++ roadmap delivery.
 
 ## Evidence and retained boundaries
 

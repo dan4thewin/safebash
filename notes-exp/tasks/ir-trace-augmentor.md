@@ -49,26 +49,58 @@ source embedding and extraction remain unchanged.
 
 ## Acceptance
 
-- [ ] Printer round trip: original and printed source agree on output,
-  status and file effects, and their exported IR agrees structurally
-  (ignoring node IDs and origins) with equal checked facts. Printing the
-  printed source again is stable.
-- [ ] Augmented programs produce the original stdout and status, with the
-  expected trace lines on stderr.
-- [ ] Cases include captures, attests, status reads, handlers, pipelines,
-  loops and functions; refusals are explicit and named.
-- [ ] Negative controls: a deliberately misplaced echo and a broken string
-  encoding must be caught by the harness.
+The draft is implemented in [`sash-trace/`](../../sash-trace/README.md);
+[its journal](../journal/trace-20261207-augmentor-draft.md) records the
+evidence. The corpus is every program the native spec suite compiles,
+plus the C++ generated corpus and tour: 3,607 IR documents.
+
+- [x] Printer round trip: 3,606 re-export to the same program tree and
+  checked facts, ignoring only locations and the authored spelling of
+  resolved commands. Node IDs match too. Printing again is byte-stable.
+  All 3,531 deterministic programs give the same stdout, status and stderr.
+  File effects are not compared.
+- [x] Augmented programs: 3,604 compile, and all deterministic ones give
+  the original stdout and status. With trace records removed, stderr is
+  identical. 2,409 emit at least one record.
+- [x] The corpus covers captures, attests, status reads, handlers,
+  pipelines, loops and functions; refusals are explicit and named.
+- [x] Reversion controls: broken quoting, unchecked bare words, restricted
+  placement, the status gate and both quiet rules each turn their harness red.
+
+Three documented exceptions remain (`sash-trace/tests/known-exceptions.list`):
+one printer refusal (`"${foo:-"x"}"`), and two programs relying on the
+single-use global escape that
+[DG has ruled out](../../notes/tasks/bug-single-use-taint-escape.md).
 
 ## Known draft limitations
 
-Plain stderr echo is a stand-in for the draft. Its known issues:
+Plain stderr output is a stand-in. Measured consequences and the rules
+the draft adopted to stay behaviour-preserving:
 
-- output follows whatever fd 2 currently names, including after
-  `exec 2>file` or inside a command's stderr redirect;
-- an echo sets `$?` (mitigated by the placement rule above);
-- a redirected echo inside a capture body may change that capture's
-  buffer/kernel transport, even though output is unchanged.
+- It sets status. Records are written only immediately before a statement
+  that sets status itself; otherwise they are dropped. Many store records
+  (for example a constant initialization followed by a declaration) are lost.
+- It is a redirect. Any redirect makes a capture body kernel-backed, and
+  kernel-captured output is tainted, so callers were rejected (SB5020 in
+  88 corpus programs). Code reachable from a buffer-eligible capture gets no
+  records.
+- It follows fd 2. Records went into `2>&1` captures and redirected files.
+  Code reachable under an fd-2 redirect gets no records; a program that
+  persistently redirects fd 2 gets none at all.
+- Values are read only when constant or immediately after their attest;
+  the augmentor does not judge taint. Store records with values are not
+  atomic across concurrent processes.
 
-DG expects these to be solved later through runtime support for a dedicated
-echo-like builtin (perhaps named `NB`). Its design is not part of the draft.
+DG expects runtime support for a dedicated echo-like builtin (perhaps named
+`NB`) to remove these limits. Its design is not part of the draft.
+
+## Findings for the IR
+
+- The wire does not distinguish a braced group from the parser's split of
+  `(( a, b ))` (`GroupOrigin`). Semantics do not depend on it, but parse-time
+  position checks do; the printer chooses by content and position.
+- `CMD &` carries a parser-synthesized right operand `true`, exported as an
+  external operation (`/usr/bin/true`). It is not executed or listed as a
+  dependency; `docs/IR.md` does not mention it.
+- A quoted operand containing its own quotes (`"${foo:-"x"}"`) has no known
+  re-spelling.
