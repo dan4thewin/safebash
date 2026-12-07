@@ -52,8 +52,8 @@ pairs agreeing on output, status, structure and checked facts) remain
 useful evidence that printing is feasible. They are not an implemented
 printer. Their artifacts are local only, under `target/`.
 
-## AI application, for DG to confirm
+## Applied to `$!` and `$(waitstatus)` (accepted)
 
 `$!` and `$(waitstatus)` have the same kind of adjacency restriction as
-`$?` (SB5094 rejects an intervening statement). The new task applies the
-same move-after rule to them, marked as the AI's application.
+`$?` (SB5094 rejects an intervening statement). The AI proposed applying
+the same move-after rule to them; DG accepted.

@@ -41,8 +41,8 @@ source embedding and extraction remain unchanged.
    have placement restrictions; an inserted echo must not separate them
    from what they depend on. When the insertion point reaches one, the
    echo moves to after it. A value is echoed only after its legal attest.
-   (The AI applies the same rule to the other adjacency-restricted getters,
-   `$!` and `$(waitstatus)`; DG to confirm.)
+   (DG accepted applying the same rule to the other adjacency-restricted
+   getters, `$!` and `$(waitstatus)`.)
 4. **The compiler checks the result.** The augmentor is not a second taint,
    type or flow checker. A placement the compiler rejects is an augmentor
    bug to fix, never a reason to add `:!` or a bypass.
