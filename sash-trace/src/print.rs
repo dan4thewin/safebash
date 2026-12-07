@@ -1153,7 +1153,9 @@ impl Printer {
             "literal" => {
                 let value = n.fields(&["value"])?.str("value")?;
                 if quoted {
-                    if value.contains(['}', '"', '$']) {
+                    // Inside double quotes the operand is read literally up to
+                    // `}`, quote characters included; `$` is rejected (SB4070).
+                    if value.contains(['}', '$']) {
                         return Err(unsupported(
                             &format!("quoted parameter operand {value:?}"),
                             n,

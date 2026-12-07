@@ -1,9 +1,5 @@
 # Corpus programs (by source hash) with a documented reason not to pass.
 #
-# Printer refusal: the operand is the literal text "x" with its quotes,
-# from `"${foo:-"x"}"`; no re-spelling inside double quotes is known yet.
-4dad870f5e7350a3
-#
 # These rely on the single-use global-escape admission DG has ruled out
 # (notes/tasks/bug-single-use-taint-escape.md): a function acquires global
 # `value` and the caller attests it after the call. A trace record placed

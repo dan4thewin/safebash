@@ -49,10 +49,10 @@ normalizations, not tokens. What had to be learned, each from a failing group:
   wire does not say which. Only parse-time position checks depend on it, so
   the printer chooses by content and position.
 
-Final: 3,606 of 3,607 re-export to the identical program tree and checked
-facts (node IDs included; locations and authored command spellings ignored),
-and printing the re-exported document reproduces the same text. The refusal
-is `"${foo:-"x"}"`, whose operand includes its own quotes.
+At delivery, 3,606 of 3,607 re-exported to the identical program tree and
+checked facts (node IDs included; locations and authored command spellings
+ignored), and printing the re-exported document reproduced the same text.
+The refusal was `"${foo:-"x"}"`; see the follow-up below.
 
 ## Augmentation
 
@@ -110,3 +110,18 @@ harnesses are separate `mk` targets in `sash-trace/`. Execution uses empty
 stdin, no arguments and an isolated directory, so many programs exercise
 only some of their paths; file effects are not compared. The `NB` builtin,
 any IR change for group origin, and adoption remain DG's decisions.
+
+## Follow-up: the quoted-operand refusal
+
+DG asked about the one printer refusal, then approved removing it. Inside
+double quotes the lexer reads a `:-`/`:?` operand literally up to `}`, quote
+characters included: `"${foo:-"x"}"` has the operand `"x"` and prints `"x"`.
+The printer had refused `"` there on the AI's unverified assumption that it
+would end the string. Probes confirmed `"${foo:-a"b}"` and `"${foo:-"}"`
+keep `a"b` and `"`. The printer now writes such operands unchanged and still
+refuses `}` (impossible there) and `$` (SB4070).
+
+All 3,607 corpus documents now round-trip; 3,605 augmented programs compile,
+and all 3,530 deterministic ones keep stdout, status and non-trace stderr
+(2,409 with records). The two single-use programs remain the only documented
+exceptions. All six reversion controls stay red.

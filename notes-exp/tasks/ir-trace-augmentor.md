@@ -54,12 +54,13 @@ The draft is implemented in [`sash-trace/`](../../sash-trace/README.md);
 evidence. The corpus is every program the native spec suite compiles,
 plus the C++ generated corpus and tour: 3,607 IR documents.
 
-- [x] Printer round trip: 3,606 re-export to the same program tree and
+- [x] Printer round trip: all 3,607 re-export to the same program tree and
   checked facts, ignoring only locations and the authored spelling of
   resolved commands. Node IDs match too. Printing again is byte-stable.
-  All 3,531 deterministic programs give the same stdout, status and stderr.
+  All 3,530 deterministic programs that ran give the same stdout, status
+  and stderr.
   File effects are not compared.
-- [x] Augmented programs: 3,604 compile, and all deterministic ones give
+- [x] Augmented programs: 3,605 compile, and all deterministic ones give
   the original stdout and status. With trace records removed, stderr is
   identical. 2,409 emit at least one record.
 - [x] The corpus covers captures, attests, status reads, handlers,
@@ -67,9 +68,8 @@ plus the C++ generated corpus and tour: 3,607 IR documents.
 - [x] Reversion controls: broken quoting, unchecked bare words, restricted
   placement, the status gate and both quiet rules each turn their harness red.
 
-Three documented exceptions remain (`sash-trace/tests/known-exceptions.list`):
-one printer refusal (`"${foo:-"x"}"`), and two programs relying on the
-single-use global escape that
+Two documented exceptions remain (`sash-trace/tests/known-exceptions.list`):
+programs relying on the single-use global escape that
 [DG has ruled out](../../notes/tasks/bug-single-use-taint-escape.md).
 
 ## Known draft limitations
@@ -102,5 +102,6 @@ DG expects runtime support for a dedicated echo-like builtin (perhaps named
 - `CMD &` carries a parser-synthesized right operand `true`, exported as an
   external operation (`/usr/bin/true`). It is not executed or listed as a
   dependency; `docs/IR.md` does not mention it.
-- A quoted operand containing its own quotes (`"${foo:-"x"}"`) has no known
-  re-spelling.
+- Inside double quotes a `:-`/`:?` operand is read literally up to `}`,
+  quote characters included: `"${foo:-"x"}"` prints `"x"`. The printer
+  writes such operands unchanged.
