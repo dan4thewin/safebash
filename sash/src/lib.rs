@@ -2526,6 +2526,280 @@ echo "$text"
     }
 
     #[test]
+    fn prepared_signal_call_sites_keep_invocations_and_body_instances() {
+        let prepared = prepare_program(
+            "call-sites.sb",
+            r#"fn text { echo shared }
+fn number -> int { return 7 }
+fn repeat {
+    text
+    int a=$(number) b=$(( (number) + number ))
+    echo "$a $b"
+}
+repeat
+repeat
+str captured=$(text)
+str anonymous=$(text; echo again)
+echo "$captured $anonymous"
+"#,
+            &[],
+        );
+        let nodes = source_nodes(&prepared.source.readable);
+        let mut templates = Vec::new();
+        let mut captures = Vec::new();
+        let mut calls: std::collections::BTreeMap<_, std::collections::BTreeMap<_, Vec<_>>> =
+            std::collections::BTreeMap::new();
+        for origin in &prepared.ssa.origins {
+            let Some(body) = origin.body else { continue };
+            let Some(call) = body.invocation else {
+                match body.kind {
+                    ssa::SourceBody::Function => templates.push(body.source),
+                    ssa::SourceBody::Capture => captures.push(body.source),
+                }
+                continue;
+            };
+            assert_eq!(body.kind, ssa::SourceBody::Function);
+            let (kind, node) = call_node(call);
+            assert_eq!(nodes[&node.id.unwrap()], (kind, node));
+            calls
+                .entry(kind)
+                .or_default()
+                .entry(node.id.unwrap())
+                .or_default()
+                .push(prepared.ssa.source_body(origin.parent));
+        }
+        assert_eq!(
+            templates,
+            prepared
+                .source
+                .readable
+                .function_defs()
+                .map(|function| function.body.source)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(captures, [capture_nodes(&prepared.source.readable)[2]]);
+        assert_call_visits(&calls[&ir::SourceNodeKind::Expression], &[1, 1, 1, 3]);
+        assert_call_visits(&calls[&ir::SourceNodeKind::Body], &[1, 3]);
+        assert_call_visits(&calls[&ir::SourceNodeKind::Arithmetic], &[3, 3]);
+    }
+
+    fn call_node(source: ssa::CallSource) -> (ir::SourceNodeKind, ir::NodeSource) {
+        match source {
+            ssa::CallSource::Command(node) => (ir::SourceNodeKind::Expression, node),
+            ssa::CallSource::Capture(node) => (ir::SourceNodeKind::Body, node),
+            ssa::CallSource::Arithmetic(node) => (ir::SourceNodeKind::Arithmetic, node),
+        }
+    }
+
+    fn assert_call_visits(
+        visits: &std::collections::BTreeMap<ir::NodeId, Vec<Option<usize>>>,
+        expected: &[usize],
+    ) {
+        let mut counts: Vec<_> = visits.values().map(Vec::len).collect();
+        counts.sort_unstable();
+        assert_eq!(counts, expected);
+        for contexts in visits.values() {
+            let unique: std::collections::HashSet<_> = contexts.iter().collect();
+            assert_eq!(
+                unique.len(),
+                contexts.len(),
+                "separate enclosing body visits"
+            );
+        }
+    }
+
+    const CHECKPOINT_ROLES: &str = r#"signal 10 EXIT
+fn text { /bin/true; echo shared }
+fn number -> int { return 7 }
+fn arguments {
+    for argument in $(argv 1) { echo "${argument:!}" }
+}
+int count=0
+while (( count < 1 )) { (( count += 1 )) }
+for (( count=0; count < 1; count += 1 )) { echo "$count" }
+for word in first second { echo "$word" }
+array items=(alpha beta)
+for element in @items { echo "$element" }
+arguments
+text >/dev/null
+text >/dev/null
+str captured=$(text)
+echo "${captured:!}"
+text | /bin/cat
+echo "$(number)" | /bin/cat
+echo extra | /usr/bin/head -n "$(number)"
+EXIT { echo complete }
+"#;
+
+    fn explicit_checkpoint(program: &ssa::SsaProgram, block: ssa::BlockId) -> Option<bool> {
+        program.blocks[&block]
+            .insts
+            .iter()
+            .find_map(|inst| match inst {
+                ssa::SsaInst::Command {
+                    kind: ssa::BuiltinCmd::SignalCheckpoint,
+                    args,
+                    ..
+                } => Some(ssa::BuiltinCmd::signal_deferred(args)),
+                _ => None,
+            })
+    }
+
+    fn checkpoint_role(kind: ssa::CheckpointKind) -> &'static str {
+        match kind {
+            ssa::CheckpointKind::CallEntry(_) => "call",
+            ssa::CheckpointKind::CallReturn(_) => "return",
+            ssa::CheckpointKind::FunctionTemplate => "template",
+            ssa::CheckpointKind::LoopHeader => "loop",
+            ssa::CheckpointKind::ForIteration(_) => "word",
+            ssa::CheckpointKind::RedirectBody { .. } => "opened",
+            ssa::CheckpointKind::RedirectRestore { .. } => "restore",
+            ssa::CheckpointKind::StageEntry { .. } => "stage",
+        }
+    }
+
+    #[test]
+    fn prepared_signal_checkpoint_roles_survive_lowering_and_planning() {
+        for registration in ["signal 10 EXIT", "signal 10 FLAG", ":"] {
+            assert_checkpoint_roles(registration);
+        }
+    }
+
+    fn assert_checkpoint_roles(registration: &str) {
+        use ssa::CheckpointKind;
+        let source = CHECKPOINT_ROLES.replacen("signal 10 EXIT", registration, 1);
+        let prepared = prepare_program("checkpoint-roles.sb", &source, &[]);
+        let mut counts = std::collections::BTreeMap::new();
+        for (&block, &kind) in &prepared.ssa.checkpoint_sites {
+            assert_eq!(
+                explicit_checkpoint(&prepared.ssa, block).is_some(),
+                registration == "signal 10 EXIT"
+            );
+            *counts.entry(checkpoint_role(kind)).or_insert(0) += 1;
+        }
+        assert_eq!(
+            counts,
+            std::collections::BTreeMap::from([
+                ("call", 7),
+                ("return", 7),
+                ("template", 3),
+                ("loop", 5),
+                ("word", 2),
+                ("opened", 2),
+                ("restore", 2),
+                ("stage", 3),
+            ])
+        );
+        let words: Vec<_> = prepared
+            .ssa
+            .checkpoint_sites
+            .values()
+            .filter_map(|kind| match kind {
+                CheckpointKind::ForIteration(word) => Some(*word),
+                _ => None,
+            })
+            .collect();
+        let ir::StmtKind::For(word_loop) = &prepared.source.readable.statements[7].kind else {
+            panic!("the fixture's word loop");
+        };
+        assert_eq!(
+            words,
+            word_loop
+                .words
+                .iter()
+                .map(|word| word.source)
+                .collect::<Vec<_>>()
+        );
+        assert_checkpoint_site_payloads(&prepared.ssa);
+    }
+
+    fn assert_checkpoint_site_payloads(program: &ssa::SsaProgram) {
+        use ssa::CheckpointKind;
+        let mut entries = Vec::new();
+        let mut returns = Vec::new();
+        let mut opened = Vec::new();
+        let mut restored = Vec::new();
+        let mut stages = Vec::new();
+        for (&block, &kind) in &program.checkpoint_sites {
+            match kind {
+                CheckpointKind::CallEntry(call) => entries.push(call.unwrap()),
+                CheckpointKind::CallReturn(call) => returns.push(call.unwrap()),
+                CheckpointKind::RedirectBody { site } => opened.push(site),
+                CheckpointKind::RedirectRestore { site } => {
+                    restored.push(site);
+                    assert!(program.blocks[&block].insts.iter().any(|inst| {
+                        matches!(inst, ssa::SsaInst::RedirectPop { site: actual, .. } if *actual == site)
+                    }));
+                }
+                CheckpointKind::StageEntry { index } => {
+                    stages.push(index);
+                    assert!(program.child_region().contains(&block));
+                }
+                CheckpointKind::FunctionTemplate
+                | CheckpointKind::LoopHeader
+                | CheckpointKind::ForIteration(_) => {}
+            }
+        }
+        entries.sort_by_key(|call| call_node(*call).1.id);
+        returns.sort_by_key(|call| call_node(*call).1.id);
+        assert_eq!(entries, returns);
+        assert_eq!(opened, restored);
+        stages.sort_unstable();
+        assert_eq!(stages, [0, 0, 1]);
+    }
+
+    #[test]
+    fn prepared_signal_calls_keep_different_protection_for_the_same_source_site() {
+        let prepared = prepare_program(
+            "contextual-polls.sb",
+            r#"str value
+fn pulse { /bin/true }
+fn bridge { pulse }
+fn load { bridge; value=$(- /bin/echo payload) }
+signal 10 EXIT
+load
+attest value [[ $value == payload ]]
+bridge
+EXIT { echo "$value" }
+"#,
+            &[],
+        );
+        let bridge = prepared
+            .source
+            .readable
+            .function_defs()
+            .find(|function| function.name == "bridge")
+            .unwrap();
+        let ir::StmtKind::Command(pulse) = &bridge.body[0].kind else {
+            panic!("the bridge's pulse invocation");
+        };
+        let source = Some(ssa::CallSource::Command(pulse.name.source));
+        let live = terminal::live_blocks(&prepared.ssa, prepared.ssa.entry);
+        let mut entries = Vec::new();
+        let mut returns = Vec::new();
+        for (&block, kind) in prepared
+            .ssa
+            .checkpoint_sites
+            .iter()
+            .filter(|(block, _)| live.contains(*block))
+        {
+            match kind {
+                ssa::CheckpointKind::CallEntry(call) if *call == source => {
+                    entries.push(explicit_checkpoint(&prepared.ssa, block).unwrap());
+                }
+                ssa::CheckpointKind::CallReturn(call) if *call == source => {
+                    returns.push(explicit_checkpoint(&prepared.ssa, block).unwrap());
+                }
+                _ => {}
+            }
+        }
+        entries.sort_unstable();
+        returns.sort_unstable();
+        assert_eq!(entries, [false, true]);
+        assert_eq!(returns, [false, true]);
+    }
+
+    #[test]
     fn prepared_source_retains_checked_joins() {
         let prepared = prepare_program("prepared-source.sb", SOURCE, &[]);
         let original = prepared

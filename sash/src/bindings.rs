@@ -786,7 +786,7 @@ fn rename_literal_operand(name: &mut String, scope: &Scope) {
 #[cfg(test)]
 mod invariant_tests {
     use super::*;
-    use crate::ssa::{SourceBody, SourceBodyEntry, SsaInst, SsaProgram, VarRef};
+    use crate::ssa::{SourceBody, SsaInst, SsaProgram, VarRef};
 
     const OWNERS_SOURCE: &str = r#"str g=shared
 str __alpha_item=reserved
@@ -1208,7 +1208,7 @@ echo "$rewritten"
         {
             let id = entry.source.id.expect("source body lost its identity");
             let (kind, source) = bodies[&id];
-            assert_eq!(entry, SourceBodyEntry { kind, source });
+            assert_eq!((entry.kind, entry.source), (kind, source));
             let owner = names.node_scopes[&id];
             let expected: HashSet<_> = names
                 .bindings

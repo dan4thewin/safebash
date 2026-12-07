@@ -346,10 +346,11 @@ fn lower_fn_template(
     let saved_ro = fns::enter_fn_body_scope(state);
     let saved_counter = state.args_counter;
     fns::setup_callee_args(&[], ssa, state, fn_entry);
-    let header = ssa.new_checkpoint_block(&format!("call_{}", name));
+    let header =
+        ssa.new_checkpoint_block(&format!("call_{}", name), CheckpointKind::FunctionTemplate);
     ssa.block_mut(fn_entry).terminator = Terminator::Goto(header);
     let saved_tail = state.enter_tail_loop(name, header);
-    let fn_exit = fns::lower_body(body, SourceBody::Function, ssa, state, header);
+    let fn_exit = fns::lower_body(body, SourceBody::Function, None, ssa, state, header);
     state.tail_loop = saved_tail;
     state.args_counter = saved_counter;
     fns::exit_fn_body_scope(state, saved_ro);
@@ -488,8 +489,9 @@ fn lower_redirects(
         checked,
     });
     let before = state.snapshot();
-    let opened = ssa.new_checkpoint_block("redirect_body");
-    let restore = ssa.new_checkpoint_block("redirect_restore");
+    let opened = ssa.new_checkpoint_block("redirect_body", CheckpointKind::RedirectBody { site });
+    let restore =
+        ssa.new_checkpoint_block("redirect_restore", CheckpointKind::RedirectRestore { site });
     ssa.block_mut(block).terminator = Terminator::Branch {
         condition: "redirect".to_string(),
         true_block: opened,

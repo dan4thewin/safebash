@@ -483,7 +483,7 @@ pub(super) fn lower_loop(
     block: BlockId,
 ) -> BlockId {
     let block = lower_stmts(w.init, ssa, state, block);
-    let header = ssa.new_checkpoint_block("while.header");
+    let header = ssa.new_checkpoint_block("while.header", CheckpointKind::LoopHeader);
     let body_block = ssa.new_block("while.body");
     let exit_block = ssa.new_block("while.exit");
     let latch = if w.update.is_empty() {
@@ -791,7 +791,7 @@ fn lower_for_static(
     let iter_blocks: Vec<BlockId> = f
         .words
         .iter()
-        .map(|_| ssa.new_checkpoint_block("for.iter"))
+        .map(|word| ssa.new_checkpoint_block("for.iter", CheckpointKind::ForIteration(word.source)))
         .collect();
 
     for (i, word) in f.words.iter().enumerate() {

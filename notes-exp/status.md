@@ -1,5 +1,5 @@
 title: C++ transpiler status
-modified: 2026-12-06
+modified: 2026-12-07
 
 # Current status
 
@@ -12,7 +12,13 @@ The protected native main (`85299be9`), original experiment checkout
 indexes, locks, databases and build products stay independent. Main adoption
 and removal of the old checkout are not part of this authorization.
 
-**The bounded process/reader delivery is complete; signal planning is next.**
+**The bounded process/reader delivery is complete; signal planning is active.**
+Its first internal prerequisite retains actual call sources, distinct body
+visits and typed checkpoint boundaries without changing native poll placement.
+This is not yet a portable plan or generated signal support; JSON9 and the
+consumer's signal refusal remain unchanged. [Journal 076](journal/076-call-source-and-checkpoint-metadata.md)
+records this bounded prerequisite.
+
 The independent Rust CLI emits readable C++17 from checked JSON9, selecting
 real memory or kernel transport from retained acquisition facts. Memory output
 uses counted string copies without capture descriptors or stdout rebinding.
@@ -98,8 +104,9 @@ Linux GCC/Clang and actual arm64 Apple Clang/libc++ each admit their own corpus
 and pass 211 consumer boundary groups. Runtime/generated execution passes on
 all three and supported GNU ASan, with 100 runtime groups and four helper I/O
 cases; the current ASan campaign independently generates its own corpus.
-All three Linux campaigns and the fresh complete Apple admission/execution
-campaign use the final source bytes.
+Those Linux and Apple campaigns belong to the preceding process/reader
+delivery. Their C++ sources/products remain unchanged; the internal metadata
+increment did not rerun those campaigns.
 The native gate preserves all 13,786 preceding identities/statuses unchanged,
 with no additions, retirements or flips.
 The same 22 C skips remain. See the
@@ -137,9 +144,11 @@ Existing bounded jobs preserve native's wrapper/PID contract, and persistent set
 still checks under discard; no other pending native policies are adopted.
 `glob` and `rglob` remain refused together under the
 [remaining runtime's common-selector owner](tasks/cpp-transpiler-runtime-before-ir.md#remaining-directory-selectors).
-The next delivery is [signal-plan export](tasks/ir-signal-plan-export.md),
+The active delivery is [signal-plan export](tasks/ir-signal-plan-export.md),
 then [checkpoint placement](tasks/ir-signal-checkpoint-emission.md). Signal
 planning remains explicitly unavailable until that bridge is implemented.
+Actual invocation identities and typed candidate boundaries are retained
+internally; portable contextual choices and complete source-edge mapping remain.
 Relative exec targets, cwd mutation, self-tail calls and remaining core
 values/collections/control forms retain [language completion](tasks/cpp-language-completion.md),
 as already recorded in the inventory. ERR attempts remain there too.

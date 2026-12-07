@@ -1417,6 +1417,7 @@ pub enum SsaValue {
         name: String,
         args: Vec<SsaValue>,
         colls: Vec<String>,
+        source: Option<CallSource>,
     },
     /// Command-value carrier: externals are lifted to pipelines; intrinsics
     /// return their values directly. `suppressed` disables the producer's
@@ -2004,10 +2005,34 @@ pub(crate) enum SourceBody {
     Capture,
 }
 
+/// A command head, direct capture body, or arithmetic call/reference node;
+/// distinct from both the enclosing expression and the called definition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallSource {
+    Command(crate::ir::NodeSource),
+    Capture(crate::ir::NodeSource),
+    Arithmetic(crate::ir::NodeSource),
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SourceBodyEntry {
     pub(crate) kind: SourceBody,
     pub(crate) source: crate::ir::NodeSource,
+    pub(crate) invocation: Option<CallSource>,
+}
+
+/// Source execution boundaries, retained independently of block labels and
+/// whether this program needs signal polls. These are not a portable poll plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CheckpointKind {
+    CallEntry(Option<CallSource>),
+    CallReturn(Option<CallSource>),
+    FunctionTemplate,
+    LoopHeader,
+    ForIteration(crate::ir::NodeSource),
+    RedirectBody { site: u32 },
+    RedirectRestore { site: u32 },
+    StageEntry { index: usize },
 }
 
 /// One lowered stdout capture, linked to its source body and enclosing
@@ -2289,6 +2314,7 @@ pub struct SsaProgram {
     /// Runtime-owned descriptors must not occupy a number named by source.
     pub(crate) user_fds: Vec<i64>,
     checkpoint_blocks: std::collections::HashSet<BlockId>,
+    pub(crate) checkpoint_sites: BTreeMap<BlockId, CheckpointKind>,
     next_block_id: usize,
 }
 
@@ -2439,6 +2465,7 @@ impl SsaProgram {
             external_deps: std::collections::BTreeSet::new(),
             user_fds: Vec::new(),
             checkpoint_blocks: std::collections::HashSet::new(),
+            checkpoint_sites: BTreeMap::new(),
             next_block_id: 0,
         }
     }
@@ -2506,9 +2533,10 @@ impl SsaProgram {
         }
     }
 
-    pub(crate) fn new_checkpoint_block(&mut self, label: &str) -> BlockId {
+    pub(crate) fn new_checkpoint_block(&mut self, label: &str, kind: CheckpointKind) -> BlockId {
         let id = self.new_block(label);
         self.checkpoint_blocks.insert(id);
+        self.checkpoint_sites.insert(id, kind);
         id
     }
 
@@ -3501,6 +3529,7 @@ mod unlowerable_value_tests {
                     name: "g".into(),
                     args: vec![],
                     colls: vec![],
+                    source: None,
                 },
                 "IntFuncCall (g) should have been lifted during transform",
             ),
@@ -3723,6 +3752,7 @@ mod value_walk_tests {
                 name: "f".into(),
                 args: vec![*word()],
                 colls: vec![],
+                source: None,
             },
             SsaValue::CmdSubst {
                 argv: vec![*word()],

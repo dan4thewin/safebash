@@ -673,7 +673,10 @@ fn lower_int_tail_call(
     state: &mut VersionState,
     block: &mut BlockId,
 ) -> Option<BlockId> {
-    let SsaValue::IntFuncCall { name, args, colls } = val else {
+    let SsaValue::IntFuncCall {
+        name, args, colls, ..
+    } = val
+    else {
         return None;
     };
     // DD#100: the tail loop rebinds only `args`, not the collection slots, so a
@@ -1378,7 +1381,10 @@ fn build_function_pipeline_stage(
             "[SB4030] int function `{name}` used as a pipeline stage — integer values are not process statuses, even with `-`"
         ));
     }
-    let entry = ssa.new_checkpoint_block(&format!("pipe_fn_{}_{}", name, idx));
+    let entry = ssa.new_checkpoint_block(
+        &format!("pipe_fn_{}_{}", name, idx),
+        CheckpointKind::StageEntry { index: idx },
+    );
     let parent = state.enter_forked_child();
     let scope = state.pending_redirect_scope.replace(redirects.to_vec());
     let end = super::cmd_handlers::inline_function_call(name, &body, c, ssa, state, entry);
@@ -1413,7 +1419,10 @@ fn command_pipeline_stage(
     }
     // The label omits the command: a head too dynamic to judge (`*?[$`) may
     // contain `*/`, and the C backend prints block labels inside a comment.
-    let entry = ssa.new_checkpoint_block(&format!("pipe_cmd_{idx}"));
+    let entry = ssa.new_checkpoint_block(
+        &format!("pipe_cmd_{idx}"),
+        CheckpointKind::StageEntry { index: idx },
+    );
     let parent = state.enter_forked_child();
     let mut block = entry;
     let args = lift_int_func_args(args, ssa, state, &mut block);
@@ -1940,9 +1949,16 @@ pub(super) fn capture_func_into(
 
     super::functions::setup_callee_args(&arg_values, ssa, state, block);
 
-    let call_block = ssa.new_checkpoint_block(&format!("cap_{}", fname));
+    let invocation = capture_source.map(CallSource::Capture);
+    let call_block = ssa.new_checkpoint_block(
+        &format!("cap_{}", fname),
+        CheckpointKind::CallEntry(invocation),
+    );
     ssa.block_mut(block).terminator = Terminator::Goto(call_block);
-    let restore_block = ssa.new_checkpoint_block(&format!("capret_{}", fname));
+    let restore_block = ssa.new_checkpoint_block(
+        &format!("capret_{}", fname),
+        CheckpointKind::CallReturn(invocation),
+    );
     // The captured body's own self tail-calls loop to call_block, inside the
     // capture; `$(f)` inside `f` is recursion, like any other call.
     state.inlining.push(fname.to_string());
@@ -2026,7 +2042,7 @@ pub(super) fn capture_body_into(
     let saved_context = std::mem::take(&mut state.result_context);
     let failed_attests = std::mem::take(&mut state.failed_attests);
     let exit_block =
-        super::functions::lower_body(body, SourceBody::Capture, ssa, state, call_block);
+        super::functions::lower_body(body, SourceBody::Capture, None, ssa, state, call_block);
     state.failed_attests = failed_attests;
     state.result_context = saved_context;
     state.tail_loop = saved_tail;

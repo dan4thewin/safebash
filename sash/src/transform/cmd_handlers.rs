@@ -346,7 +346,15 @@ fn inline_function_body(
         state,
         block,
         |ssa, state, block| {
-            inline_prepared_function(name, body, args, &coll_args, ssa, state, block)
+            inline_prepared_function(
+                name,
+                body,
+                (args, &coll_args),
+                c.name.source,
+                ssa,
+                state,
+                block,
+            )
         },
     )
 }
@@ -354,8 +362,8 @@ fn inline_function_body(
 fn inline_prepared_function(
     name: &str,
     body: &Body,
-    args: VarRef,
-    coll_args: &[String],
+    (args, coll_args): (VarRef, &[String]),
+    source: NodeSource,
     ssa: &mut SsaProgram,
     state: &mut VersionState,
     block: BlockId,
@@ -367,10 +375,13 @@ fn inline_prepared_function(
     state.current_args_name = args.name;
 
     // Inline the function body
-    let call_block = ssa.new_checkpoint_block(&format!("call_{}", name));
+    let source = Some(CallSource::Command(source));
+    let call_block =
+        ssa.new_checkpoint_block(&format!("call_{}", name), CheckpointKind::CallEntry(source));
     ssa.block_mut(block).terminator = Terminator::Goto(call_block);
 
-    let restore_block = ssa.new_checkpoint_block(&format!("ret_{}", name));
+    let restore_block =
+        ssa.new_checkpoint_block(&format!("ret_{}", name), CheckpointKind::CallReturn(source));
     super::functions::lower_inlined_body(name, body, call_block, restore_block, ssa, state);
 
     super::functions::exit_fn_body_scope(state, saved_ro);

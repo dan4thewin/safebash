@@ -364,7 +364,12 @@ fn func_call_capture(
     let args = scalar_args.iter().map(|a| arg_to_value(a, state)).collect();
     if state.function_int_typed.contains(name.as_str()) {
         (
-            SsaValue::IntFuncCall { name, args, colls },
+            SsaValue::IntFuncCall {
+                name,
+                args,
+                colls,
+                source: capture_source.map(CallSource::Capture),
+            },
             CaptureResultKind::Value(VarType::Int),
         )
     } else {
@@ -664,7 +669,7 @@ fn arith_to_ssa(arith: &ArithExpr, expr: &Expr, state: &VersionState) -> SsaValu
             kind: ArithExprKind::Var(name),
             ..
         } => super::expressions::positional_to_value(name, state)
-            .unwrap_or_else(|| var_to_ssa(name, state)),
+            .unwrap_or_else(|| var_to_ssa(name, arith.source, state)),
         ArithExpr {
             kind: ArithExprKind::DollarVar(name),
             ..
@@ -733,7 +738,7 @@ fn arith_to_ssa(arith: &ArithExpr, expr: &Expr, state: &VersionState) -> SsaValu
         ArithExpr {
             kind: ArithExprKind::FuncCall { name, args },
             ..
-        } => funccall_to_ssa(name, args, expr, state),
+        } => funccall_to_ssa(name, args, arith.source, expr, state),
         ArithExpr {
             kind: ArithExprKind::Paren(inner),
             ..
@@ -791,12 +796,13 @@ pub(super) fn canonicalize_numeric_default(v: SsaValue) -> SsaValue {
 
 /// In arithmetic context, a bare name is either a known int-typed
 /// function (DD#58 nullary call) or a normal variable reference.
-fn var_to_ssa(name: &str, state: &VersionState) -> SsaValue {
+fn var_to_ssa(name: &str, source: NodeSource, state: &VersionState) -> SsaValue {
     if state.function_int_typed.contains(name) {
         return SsaValue::IntFuncCall {
             name: name.to_string(),
             args: vec![],
             colls: vec![],
+            source: Some(CallSource::Arithmetic(source)),
         };
     }
     SsaValue::Var(state.lookup(name))
@@ -901,7 +907,13 @@ fn comma_to_ssa(exprs: &[ArithExpr], expr: &Expr, state: &VersionState) -> SsaVa
     arith_to_ssa(&exprs[exprs.len() - 1], expr, state)
 }
 
-fn funccall_to_ssa(name: &str, args: &[ArithExpr], expr: &Expr, state: &VersionState) -> SsaValue {
+fn funccall_to_ssa(
+    name: &str,
+    args: &[ArithExpr],
+    source: NodeSource,
+    expr: &Expr,
+    state: &VersionState,
+) -> SsaValue {
     require_intrinsic_arity(name, args.len());
     if let Some(v) = try_arith_wait(name, args, expr, state) {
         return v;
@@ -919,6 +931,7 @@ fn funccall_to_ssa(name: &str, args: &[ArithExpr], expr: &Expr, state: &VersionS
         name: name.to_string(),
         args: ssa_args,
         colls: vec![],
+        source: Some(CallSource::Arithmetic(source)),
     }
 }
 
@@ -1335,7 +1348,7 @@ mod tests {
             let args = vec![ArithExpr::generated(ArithExprKind::Literal(1)); 2];
             let host = lit("host");
             let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                funccall_to_ssa(name, &args, &host, &state())
+                funccall_to_ssa(name, &args, host.source, &host, &state())
             }));
             let msg = ice_text(&caught.expect_err("malformed arithmetic intrinsic count must ICE"));
             assert!(

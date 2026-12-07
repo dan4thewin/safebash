@@ -128,9 +128,9 @@
       "owner": "notes-exp/tasks/cpp-regex-target-alignment.md"
     },
     "signal": {
-      "available": "signals::prepare plans explicit and backend-required checkpoints with protected acquisition/resolution regions.",
-      "missing": "JSON 7 explicitly marks signal_plan unavailable. Export and consume the shared portable plan; the native exiting-signal set and ad hoc polls cannot replace it. Delivered generated programs remain signal-free.",
-      "evidence": ["sash/src/signals.rs#prepare", "sash-cpp/src/lifecycle.cpp"],
+      "available": "signals::prepare plans explicit and backend-required checkpoints with protected acquisition/resolution regions. Internal lowering retains actual command/capture/arithmetic invocation sources separately from body definitions and preserves distinct body visits. Typed checkpoint sites retain call/return, template, loop, word-iteration, redirect-site and generated-stage roles without changing poll placement.",
+      "missing": "JSON9 explicitly marks signal_plan unavailable; the internal correspondence is not exported as a portable plan. Retain and map the shared planner's contextual choices, including backend polls and reader/cleanup/false edges, then consume that plan. The native exiting-signal set and ad hoc polls cannot replace it. Delivered generated programs remain signal-free.",
+      "evidence": ["sash/src/signals.rs#prepare", "sash/src/ssa.rs#CallSource", "sash/src/ssa.rs#SourceBodyEntry", "sash/src/ssa.rs#CheckpointKind", "sash/src/ssa.rs#SsaProgram::new_checkpoint_block", "sash-cpp/src/lifecycle.cpp"],
       "owner": "notes-exp/tasks/ir-signal-plan-export.md"
     }
   },

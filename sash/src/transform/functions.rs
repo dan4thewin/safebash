@@ -283,9 +283,14 @@ pub(super) fn lift_int_func_calls(
 ) -> SsaValue {
     match val {
         // ── the captures this pass exists to materialize ──────────────
-        SsaValue::IntFuncCall { name, args, colls } => {
+        SsaValue::IntFuncCall {
+            name,
+            args,
+            colls,
+            source,
+        } => {
             let lifted = lift_int_func_args(args, ssa, state, block);
-            inline_int_func(&name, &lifted, &colls, ssa, state, block)
+            inline_int_func(&name, &lifted, &colls, source, ssa, state, block)
         }
         SsaValue::FuncCall {
             name,
@@ -1007,7 +1012,17 @@ pub(super) fn lower_inlined_body(
     let saved_context = std::mem::take(&mut state.result_context);
     let saved_suppressed = std::mem::take(&mut state.suppressed);
     let failed_attests = std::mem::take(&mut state.failed_attests);
-    let exit_block = lower_body(body, SourceBody::Function, ssa, state, call_block);
+    let CheckpointKind::CallEntry(invocation) = ssa.checkpoint_sites[&call_block] else {
+        unreachable!("an inlined body requires its call-entry checkpoint source");
+    };
+    let exit_block = lower_body(
+        body,
+        SourceBody::Function,
+        invocation,
+        ssa,
+        state,
+        call_block,
+    );
     state.failed_attests = failed_attests;
     state.suppressed = saved_suppressed;
     state.result_context = saved_context;
@@ -1020,6 +1035,7 @@ pub(super) fn lower_inlined_body(
 pub(super) fn lower_body(
     body: &Body,
     kind: SourceBody,
+    invocation: Option<CallSource>,
     ssa: &mut SsaProgram,
     state: &mut VersionState,
     block: BlockId,
@@ -1034,6 +1050,7 @@ pub(super) fn lower_body(
         source: ssa.origins[origin]
             .node
             .expect("body entries retain their source metadata"),
+        invocation,
     });
     let inherited = initialize_body_locals(body, ssa, state, block, origin);
     let caller_loops = std::mem::take(&mut state.loop_stack);
@@ -1227,6 +1244,7 @@ pub(super) fn inline_int_func(
     name: &str,
     args: &[SsaValue],
     colls: &[String],
+    source: Option<CallSource>,
     ssa: &mut SsaProgram,
     state: &mut VersionState,
     block: &mut BlockId,
@@ -1256,9 +1274,15 @@ pub(super) fn inline_int_func(
     let saved_status = state.lookup("?");
 
     // Inline function body
-    let call_block = ssa.new_checkpoint_block(&format!("intcall_{}", name));
+    let call_block = ssa.new_checkpoint_block(
+        &format!("intcall_{}", name),
+        CheckpointKind::CallEntry(source),
+    );
     ssa.block_mut(*block).terminator = Terminator::Goto(call_block);
-    let restore_block = ssa.new_checkpoint_block(&format!("intret_{}", name));
+    let restore_block = ssa.new_checkpoint_block(
+        &format!("intret_{}", name),
+        CheckpointKind::CallReturn(source),
+    );
     lower_inlined_body(name, &body, call_block, restore_block, ssa, state);
 
     // The return value is in "?" (set by `return N`)

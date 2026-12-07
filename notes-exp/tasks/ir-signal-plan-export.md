@@ -50,3 +50,32 @@ source/SSA boundary, present that concrete fork before implementation.
 Internal wire names and task ordering are not new language decisions.
 Do not port native machine-code poll placement literally without proving
 the corresponding C++ execution boundary.
+
+## Internal correspondence prerequisite, 2026-12-07
+
+Lowering now retains actual invocation sources separately from body definitions:
+command heads, direct capture bodies, and individual arithmetic call/reference
+nodes. Repeated lowering of one source call keeps its distinct body-entry
+instances. Function templates have no fabricated invocation.
+
+The fifteen existing checkpoint constructors now retain typed call/return,
+template, loop-header, static-word-iteration, redirect-open/restore and generated
+stage roles. Word sources, redirect site numbers and stage indices are payloads,
+not information recovered from block labels. The retained map survives explicit
+poll installation and also exists when EXIT relevance requires no polls.
+The existing planner and actual poll placement are unchanged.
+
+Three preparation assertions pin these cross-pass joins, including one source
+call with both deferred and undeferred live visits. Nine independently compiled
+loss/conflation controls fail their predicted assertions; restored positives
+pass. The final private fixtures preserve native/C behavior and all six artifact
+payloads against the frozen preceding compiler/runtime.
+[Journal 076](../journal/076-call-source-and-checkpoint-metadata.md) records
+the bounded result and its ordinary preservation gate.
+
+This is not the portable plan: backend-emitted polls and reader/cleanup/false
+edges still need their source-shaped mapping, and contextual visits must not be
+flattened to one Boolean per source node. JSON9 remains unchanged,
+`signal_plan` remains unavailable, and the consumer still refuses signals.
+The unchecked delivery requirements above and the downstream execution owner
+remain open.
