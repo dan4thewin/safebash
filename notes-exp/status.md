@@ -182,13 +182,14 @@ the generated job fixture uses wait-any.
 
 ## Backlogged experiments
 
-DG's [source/runtime tracing experiment](tasks/ir-driven-runtime-tracing.md)
-pairs an IR-driven source rewriter with an out-of-band builtin implemented
-by a debug runtime. Source log arrays are no longer part of the proposal;
-direct emission is a recommendation to evaluate. [Journal 056](journal/056-runtime-tracing-experiment.md)
-records the discussion and bounded evidence. Implementation, language adoption
-and retirement of existing `--trace` remain separate; this is not the next
-authorized C++ roadmap delivery.
+DG's [trace augmentor experiment](tasks/ir-trace-augmentor.md) prints
+equivalent sash from JSON IR and inserts stderr echo lines at meaningful
+places, moving them after status reads and attests. It proceeds on the
+separate `trace-augmentor-experiment` worktree; the
+[reset journal](journal/trace-20261207-augmentor-reset.md) records why the
+earlier runtime-first design was discarded. A dedicated runtime-backed
+builtin and retirement of existing `--trace` remain later, separate work;
+this is not the next authorized C++ roadmap delivery.
 
 ## Evidence and retained boundaries
 
