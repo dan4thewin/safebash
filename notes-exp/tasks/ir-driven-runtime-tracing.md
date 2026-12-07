@@ -152,3 +152,13 @@ recommendations for evaluation.
 
 The discussion's bounded observations and superseded source-array approach
 are recorded in [journal 056](../journal/056-runtime-tracing-experiment.md).
+
+## Independent investigation, 2026-12-07
+
+The trace worktree's [initial investigation](../journal/trace-20261207-initial-investigation.md)
+records inspected JSON9/runtime boundaries, three hand-reconstructed
+real-CLI syntax probes and one batched proposal awaiting DG's decisions.
+Those probes are not an implemented source printer or general round-trip
+acceptance. No builtin, recorder, backend scope or failure policy is adopted;
+the first milestone remains uninstrumented JSON9 to normalized sash.
+The transpiler track and combined status files remain parent-owned.
