@@ -27,6 +27,13 @@ current admission and needs reassessment; it is not a valid basis for a
 planner redesign. [Journal 077](journal/077-single-use-capture-transposition.md)
 records this clarification; enforcement remains deferred.
 
+The [trace experiment](tasks/ir-driven-runtime-tracing.md) now has an
+independent linked worktree, `/home/dg/src/safebash-trace-work`, on
+`trace-augmentor-experiment`, with a focused handoff to a second Copilot
+session. [Journal 078](journal/078-parallel-trace-worktree.md) records the
+bootstrap and shared gate lock. The transpiler keeps its current dependency
+order; trace interface choices and replacement adoption remain open.
+
 The independent Rust CLI emits readable C++17 from checked JSON9, selecting
 real memory or kernel transport from retained acquisition facts. Memory output
 uses counted string copies without capture descriptors or stdout rebinding.

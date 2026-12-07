@@ -78,6 +78,12 @@ DG's native [literal-argument certification change](tasks/regex-literal-argument
 remains separately backlogged. Native main, the original experiment checkout
 and reference worktrees remain unchanged; adoption onto main is separate.
 
+The [trace experiment](../notes-exp/tasks/ir-driven-runtime-tracing.md) has a
+separate linked worktree and Copilot session, leaving this transpiler track
+independent. Its [handoff record](../notes-exp/journal/078-parallel-trace-worktree.md)
+describes isolated products and serialized gates. Existing `--trace` and the
+experiment's unresolved interface decisions are unchanged.
+
 **The completed session work is now on `main`.** DG requested adoption on
 2026-12-01. The unattended batch, complete Linux ARM matrix and cstring
 changes were fast-forwarded together through `da7edfa2`; all three feature
