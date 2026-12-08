@@ -1,5 +1,5 @@
 title: C++ transpiler status
-modified: 2026-12-07
+modified: 2026-12-08
 
 # Current status
 
@@ -13,19 +13,37 @@ indexes, locks, databases and build products stay independent. Main adoption
 and removal of the old checkout are not part of this authorization.
 
 **The bounded process/reader delivery is complete; signal planning is active.**
-Its first internal prerequisite retains actual call sources, distinct body
-visits and typed checkpoint boundaries without changing native poll placement.
-This is not yet a portable plan or generated signal support; JSON9 and the
-consumer's signal refusal remain unchanged. [Journal 076](journal/076-call-source-and-checkpoint-metadata.md)
-records this bounded prerequisite.
+Its internal prerequisites retain actual call sources, distinct body visits
+and typed boundary/acquisition/backend poll observations, including reader
+completion. Final prepared positions, optional source origins and actual
+native deferral survive insertion without changing native placement.
+Templates and non-executable retained instructions remain explicitly outside
+any executable-main claim. This is not yet a portable plan or generated
+signal support; JSON9 and the consumer's signal refusal remain unchanged.
+[Journal 080](journal/080-prepared-signal-poll-observations.md) records the
+latest bounded increment: eight compiled loss/conflation controls, exact
+native/C fixture and artifact preservation, and the ordinary zero-change
+13,786-check gate pass.
 
 DG's [single-use transposition clarification](../notes/tasks/bug-single-use-taint-escape.md)
 is in the native backlog with examples. The exemption grants only what is
 legal with the body written at the capture site, not an escape for unresolved
-global/slot taint. The published contextual fixture relies on the broader
-current admission and needs reassessment; it is not a valid basis for a
-planner redesign. [Journal 077](journal/077-single-use-capture-transposition.md)
-records this clarification; enforcement remains deferred.
+global/slot taint. The original contextual fixture relied on the broader
+current admission; its legal replacement uses captured output instead.
+Neither the original admission nor the replacement's broad native RHS
+protection selects a portable planner design.
+[Journal 077](journal/077-single-use-capture-transposition.md)
+records the clarification; enforcement remains deferred.
+
+DG has added [uniform caught-attest flow and prompt EXIT](../notes/tasks/uniform-caught-attest-prompt-exit.md)
+to the main backlog and resumed the transpiler against that direction.
+Keep failed candidates unresolved and permitted forced reads available,
+including scratch in EXIT. Reuse actual EXIT-entry checking; retain local
+publication/attest protection without inheriting broad native deferral through
+RHS or recovery calls. The immediate failed-arm dispatch boundary remains
+open and must not be selected silently by the consumer. The legal replacement
+contextual fixture still measures current broad native RHS protection, not a
+portable requirement.
 
 The [trace experiment](tasks/ir-driven-runtime-tracing.md) now has an
 independent linked worktree, `/home/dg/src/safebash-trace-work`, on

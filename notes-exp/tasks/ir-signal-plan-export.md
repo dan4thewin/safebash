@@ -8,7 +8,7 @@ depends:
 gates:
   - "signal relevance and protected poll placement derive from the existing compiler analyses"
   - "the serialized plan maps unambiguously to source-shaped generated execution edges"
-  - "all explicit and helper/backend-emitted polls preserve acquisition/resolution and failure precedence"
+  - "all explicit and helper/backend-emitted polls preserve the selected local protection and failure precedence"
   - "missing or unsupported planning facts cause refusal, not unprotected execution"
 ---
 
@@ -23,7 +23,7 @@ The runtime's `checkpoint(deferred)` consumes that compiler-owned choice.
 Do not substitute a new consumer name scan, taint walker, or heuristic
 "poll after every command" algorithm.
 
-- [ ] Trace the current shared planner and every explicit/backend-emitted
+- [x] Trace the current shared planner and every explicit/backend-emitted
   poll. Retain the same authoritative analysis and the source-node/body
   correspondence established by the IR prerequisite.
 - [ ] Define a versioned plan tied to capture-local nodes and executable
@@ -32,8 +32,10 @@ Do not substitute a new consumer name scan, taint walker, or heuristic
   An SSA block number alone is not a source-shaped consumer contract.
 - [ ] Export whole-program signal relevance, including callees and handler
   paths. Distinguish no signal work from unavailable planning information.
-- [ ] Map legal acquisition/adjacent attest/direct failed-path replacement
-  windows across captures and their legal single-use output wrappers.
+- [ ] Map legal publication/adjacent-attest windows across captures and
+  their legal single-use output wrappers, without importing broad native
+  unpublished-RHS/recovery deferral. Settle the immediate failed-arm boundary
+  before mapping its affected edges.
   A callee returning its own unresolved global/slot taint does not qualify.
   Receipt remains immediate; only EXIT dispatch is deferred.
 - [ ] Account for runtime helpers that already poll or require explicit
@@ -89,8 +91,57 @@ statement list or permit unresolved global/slot taint to escape.
 The [native backlog owner](../../notes/tasks/bug-single-use-taint-escape.md)
 records the rule, example pairs and the broader current producer admission.
 
-The contextual assertion above leaves a global tainted for its caller's
-attest. Its measurement remains real, but that source is not a valid example
-under DG's clarification and cannot justify a planner redesign. Reassess
-contextual placement using legal capture, reader and resolution boundaries;
-no replacement planning architecture has been selected.
+The contextual assertion published in `6126ac2f` left a global tainted for
+its caller's attest. Its measurement remains real, but that source is not a
+valid example under DG's clarification and cannot justify a planner redesign.
+It has been replaced with the legal captured-output fixture described below.
+No replacement planning architecture has been selected.
+
+## Prompt EXIT direction, 2026-12-08
+
+DG directed the [uniform caught-attest and prompt-EXIT change](../../notes/tasks/uniform-caught-attest-prompt-exit.md)
+to the main backlog and resumed this work against that understanding.
+The portable contract must not require inherited deferral through arbitrary
+unpublished RHS work or recovery calls merely to reproduce current native
+placement. Preserve failed-path taint and check EXIT at actual dispatch
+points; ordinary and forced reads follow the same rules for scratch and
+non-scratch subjects. Publication through the legal adjacent attest stays
+dispatch-free. The native implementation and DD reconciliation remain with
+that owner.
+
+The corrected preparation fixture uses a legal stdout-producing wrapper,
+with the receiver's attest outside the capture. It still demonstrates
+contextual native protection, this time during an unpublished RHS with an
+uncaught attest. Consequently caught-failure reform alone is not the
+planner change needed here. The old global-export fixture remains historical.
+
+The immediate failed-arm dispatch boundary is still explicitly open:
+release after the verdict, or protect only the first call-free fail/fallback/
+replacement. Do not silently choose one in the consumer or advertise full
+signal support before the affected paths have a defined, exported plan.
+Continue the shared mapping work that does not depend on that choice.
+
+## Prepared poll observations, 2026-12-08
+
+`SignalPoll` now retains each prepared boundary/acquisition poll and each
+direct external, pipeline, command-bearing exec and reader-finish poll.
+The payload includes its final prepared block/instruction position, actual
+optional source origin, typed edge role and current native deferral.
+Reader-finish roles retain their actual reader site. FD-only exec has no
+direct poll. FLAG-only and no-signal programs retain boundary candidates
+but have no prepared poll observations.
+
+Explicit roles are carried through insertion instead of treating every poll
+in a boundary block as that boundary. The direct-edge classifier is also
+the existing pending-signal analysis's before/after authority. No second
+placement calculation or timing change is introduced.
+
+All retained blocks remain represented, including function templates and
+instructions outside the executable view. Missing sources remain absent;
+repeated source calls remain distinct. This is deliberately not a portable
+execution plan or an assertion that every observation runs in main.
+[Journal 080](../journal/080-prepared-signal-poll-observations.md) records
+the increment, its eight compiled loss/conflation controls, preserved native/C
+fixture results and artifact bytes, and the unchanged 13,786-check gate.
+Source-edge projection, the selected local protection policy, public export
+and generated execution remain open.

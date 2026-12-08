@@ -509,9 +509,14 @@ Do not add runtime taint checks or a temporary validator.
 Signal handlers only store lock-free most-recent/pending-EXIT integers;
 do not conflate them or clear the pending request with `clear_signum`.
 `checkpoint(deferred)` consumes a compiler-owned decision: defer dispatch,
-not receipt, through acquisition/adjacent attest or replacement, including
-function returns and reader false/completion edges. Never defer failure or
-explicit exit/fail. Polls during either handler cannot redispatch. Placement
+not receipt, through protected publication/adjacent-attest boundaries.
+DG's [prompt-EXIT direction](../notes/tasks/uniform-caught-attest-prompt-exit.md)
+does not protect arbitrary unpublished RHS or recovery calls merely because
+they lead to later resolution. Native still uses broader protection; do not
+copy it as the portable contract. The immediate failed-arm boundary remains
+open. Retain actual reader false/completion and function-return edges, and
+check EXIT's actual incoming states with the shared producer. Never defer
+failure or explicit exit/fail. Polls during either handler cannot redispatch. Placement
 belongs in generated/hand-written code, not execute/read/capture helpers;
 signal-free IR must emit none. Blocking work retries EINTR, without
 automatic cancellation, a latency bound, or force-kill.

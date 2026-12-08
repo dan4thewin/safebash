@@ -115,9 +115,21 @@ decision. A true flag defers EXIT dispatch, not signal receipt:
 `signum()` still updates. Failure and explicit exit/fail keep their own routes.
 Checkpoints during either handler cannot redispatch.
 
-The future consumer must protect acquisition through legal adjacent
-attest/resolution, including called single-use returns, reader conditions,
-false edges, function-return polls, and reader completion. Helpers add no
+DG's 2026-12-08 [uniform caught-attest and prompt-EXIT direction](../../notes/tasks/uniform-caught-attest-prompt-exit.md)
+narrowed the intended protection to publication through legal adjacent
+attestation, rather than arbitrary unpublished RHS work or recovery calls.
+The native change remains backlogged. Its current broad deferral is an
+implementation observation, not a portable requirement.
+
+Failed candidates remain unresolved; ordinary reads need valid reaching
+states, while otherwise-legal forced reads remain available, including
+scratch in EXIT. No scratch ban or automatic cleanup is introduced.
+Reuse the shared producer's checks at actual EXIT entries. Whether protection
+extends through an immediate, call-free failed-arm action remains explicitly
+open and must be settled before implementing that affected placement.
+
+The future consumer must retain actual single-use output-return, reader
+condition/false/completion, and function-return edges. Helpers add no
 hidden polls or runtime guesses about taint. Signal-free generated code
 must not acquire unconditional checkpoint clutter; the
 [future regression task](../tasks/ir-signal-checkpoint-emission.md) covers

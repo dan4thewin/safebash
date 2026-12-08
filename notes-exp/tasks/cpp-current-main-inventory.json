@@ -42,6 +42,11 @@
       "rule": "DD74 requires attached-exec setup failure to survive compatible return forwarding. Native instead enters ERR; DG directed keeping correct C++ forwarding and backlogging native repair. The generated corpus asserts the separate outcomes rather than calling them common-contract agreement.",
       "evidence": ["notes/tasks/bug-return-exec-redirect-setup-aborts.md", "notes/decisions/DD74-predicate-functions-explicit-return.md"],
       "owner": "notes-exp/tasks/cpp-process-reader-emission.md"
+    },
+    {
+      "rule": "Uniform caught-attest flow and prompt EXIT are native backlog work. Preserve unresolved candidates and otherwise-legal forced reads, including scratch in EXIT; protect local publication/adjacent attest, not arbitrary unpublished RHS or recovery calls. The immediate failed-arm dispatch boundary remains open.",
+      "evidence": ["notes/tasks/uniform-caught-attest-prompt-exit.md"],
+      "owner": "notes-exp/tasks/ir-signal-plan-export.md"
     }
   ],
   "facts": {
@@ -128,9 +133,9 @@
       "owner": "notes-exp/tasks/cpp-regex-target-alignment.md"
     },
     "signal": {
-      "available": "signals::prepare plans explicit and backend-required checkpoints with protected acquisition/resolution regions. Internal lowering retains actual command/capture/arithmetic invocation sources separately from body definitions and preserves distinct body visits. Typed checkpoint sites retain call/return, template, loop, word-iteration, redirect-site and generated-stage roles without changing poll placement.",
-      "missing": "JSON9 explicitly marks signal_plan unavailable; the internal correspondence is not exported as a portable plan. Retain and map the shared planner's contextual choices, including backend polls and reader/cleanup/false edges, then consume that plan. The native exiting-signal set and ad hoc polls cannot replace it. Delivered generated programs remain signal-free.",
-      "evidence": ["sash/src/signals.rs#prepare", "sash/src/ssa.rs#CallSource", "sash/src/ssa.rs#SourceBodyEntry", "sash/src/ssa.rs#CheckpointKind", "sash/src/ssa.rs#SsaProgram::new_checkpoint_block", "sash-cpp/src/lifecycle.cpp"],
+      "available": "signals::prepare retains the current native planner's explicit boundary/acquisition and direct external/pipeline/exec/reader polls, with final prepared instruction indices, optional source origins and actual deferral. Invocation sources and distinct body visits remain separate from definitions; templates and non-executable retained instructions are not filtered or presented as executable main-process edges. Native placement is unchanged.",
+      "missing": "JSON9 explicitly marks signal_plan unavailable; retained native observations are not a portable plan. Map actual source-shaped execution edges under the intended prompt/local-protection contract rather than importing broad native RHS/recovery deferral. The immediate failed-arm boundary remains open. The native exiting-signal set and ad hoc polls cannot replace the shared plan. Delivered generated programs remain signal-free.",
+      "evidence": ["sash/src/signals.rs#prepare", "sash/src/ssa.rs#CallSource", "sash/src/ssa.rs#SourceBodyEntry", "sash/src/ssa.rs#CheckpointKind", "sash/src/ssa.rs#SsaProgram::new_checkpoint_block", "sash/src/ssa.rs#SignalPollKind", "sash/src/ssa.rs#SignalPoll", "sash/src/signals.rs#direct_polls", "sash/src/signals.rs#poll_sites", "sash-cpp/src/lifecycle.cpp"],
       "owner": "notes-exp/tasks/ir-signal-plan-export.md"
     }
   },
@@ -841,13 +846,13 @@
     {
       "id": "signals",
       "covers": ["builtin:signal", "intrinsic:signum"],
-      "rule": "DD128/DD16: terminal signal dispatch follows the shared producer plan, including legal acquisition/attest deferral and main-only handlers.",
+      "rule": "DD128/DD16 and the prompt-EXIT backlog: terminal signal dispatch follows the shared producer plan, preserving local publication/adjacent-attest protection and main-only handlers. Broad native unpublished-RHS/recovery deferral is not intended portable policy.",
       "facts": ["signal", "control", "result", "binding", "validation"],
       "cpp": "Signal collection/checkpoint helpers and hand-placed example polls exist.",
       "gap": "Consume the exported shared plan; handwritten polling is not a generated-language implementation.",
       "first_slice": "refuse", "owner": "notes-exp/tasks/ir-signal-checkpoint-emission.md",
       "evidence": ["sash/src/signals.rs", "sash-cpp/src/lifecycle.cpp", "sash-cpp/examples/lifecycle_report.cpp"],
-      "acceptance": "A pending signal dispatches only after an admitted acquisition/resolution pair, without deferring ordinary failure or explicit exit/fail."
+      "acceptance": "A pending signal dispatches at permitted checkpoints without waiting through arbitrary unpublished RHS/recovery calls. Local publication/adjacent attest stays protected; ordinary failure and explicit exit/fail retain precedence. Settle the immediate failed-arm boundary before supporting affected paths."
     },
     {
       "id": "err-attempts",

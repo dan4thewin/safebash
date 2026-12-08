@@ -159,11 +159,15 @@ discussion probe was not linked or executed.
 Evidence is in session `50f05e21-e838-4197-bd58-4b355f8ff3c5`,
 `files/cpp-signal-plan-examples-6126ac2f/protected-call.{sb,c}`.
 
-The preparation assertion
+The preparation assertion at that commit,
 `prepared_signal_calls_keep_different_protection_for_the_same_source_site`
-in `sash/src/lib.rs` also relies on a single-use body leaving a global
+in `sash/src/lib.rs`, also relied on a single-use body leaving a global
 tainted for its caller. Its earlier measurements remain historical evidence,
-not a valid language example under this clarification.
+not a valid language example under this clarification. The replacement uses
+a legal stdout-producing wrapper with the receiver's attest outside the
+capture. That uncaught-attest fixture still has differently protected live
+visits under today's broad RHS deferral; it does not justify retaining that
+deferral as the portable contract.
 
 - Reconcile DD127 and dependent current-rule descriptions in place,
   including the named-storage and anonymous-body cases. Preserve historical
@@ -173,8 +177,9 @@ not a valid language example under this clarification.
 - Cover the example pairs, internal unchecked reads, slots, nested
   single-use wrappers and shared callees. Preserve legal caller captures,
   internal attests, received-taint checks and existing explicit trust rules.
-- Reassess the contextual signal fixture using a legal source program.
-  The rejected global-export example cannot justify a planner redesign.
+- Keep the legal replacement contextual fixture distinct from the historical
+  global-export example. Neither current admission of the latter nor current
+  broad deferral in the former selects a portable planner design.
   The [signal-plan owner](../../notes-exp/tasks/ir-signal-plan-export.md)
   retains that mapping work; no architecture or hidden ABI is selected here.
 - Measure affected existing specs before choosing fresh IDs and gate
@@ -183,4 +188,6 @@ not a valid language example under this clarification.
 
 [DD128](../decisions/DD128-exit-err-adjacent-attest.md)'s strict resolution,
 handler inputs and signal/failure precedence remain independent obligations.
-Only legal acquisition/resolution windows qualify for signal protection.
+The [uniform caught-attest and prompt-EXIT owner](uniform-caught-attest-prompt-exit.md)
+records the intended resolution/protection change separately. It does not
+grant a named-storage escape.

@@ -2669,6 +2669,10 @@ EXIT { echo complete }
         use ssa::CheckpointKind;
         let source = CHECKPOINT_ROLES.replacen("signal 10 EXIT", registration, 1);
         let prepared = prepare_program("checkpoint-roles.sb", &source, &[]);
+        assert_eq!(
+            prepared.ssa.signal_polls.is_empty(),
+            registration != "signal 10 EXIT"
+        );
         let mut counts = std::collections::BTreeMap::new();
         for (&block, &kind) in &prepared.ssa.checkpoint_sites {
             assert_eq!(
@@ -2752,15 +2756,16 @@ EXIT { echo complete }
     fn prepared_signal_calls_keep_different_protection_for_the_same_source_site() {
         let prepared = prepare_program(
             "contextual-polls.sb",
-            r#"str value
-fn pulse { /bin/true }
+            r#"int visits=0
+str value
+fn pulse { (( visits += 1 )) }
 fn bridge { pulse }
-fn load { bridge; value=$(- /bin/echo payload) }
+fn load { bridge; /bin/echo payload }
 signal 10 EXIT
-load
+value=$(load)
 attest value [[ $value == payload ]]
 bridge
-EXIT { echo "$value" }
+EXIT { echo "$visits $value" }
 "#,
             &[],
         );
@@ -2775,28 +2780,241 @@ EXIT { echo "$value" }
         };
         let source = Some(ssa::CallSource::Command(pulse.name.source));
         let live = terminal::live_blocks(&prepared.ssa, prepared.ssa.entry);
-        let mut entries = Vec::new();
-        let mut returns = Vec::new();
-        for (&block, kind) in prepared
+        let checkpoints = prepared
             .ssa
             .checkpoint_sites
             .iter()
             .filter(|(block, _)| live.contains(*block))
-        {
+            .map(|(&block, &kind)| (kind, explicit_checkpoint(&prepared.ssa, block).unwrap()));
+        let expected = call_protection(checkpoints, source);
+        assert_eq!(expected, (vec![false, true], vec![false, true]));
+        let polls = prepared
+            .ssa
+            .signal_polls
+            .iter()
+            .filter(|poll| live.contains(&poll.block))
+            .filter_map(|poll| match poll.kind {
+                ssa::SignalPollKind::Boundary(kind) => Some((kind, poll.deferred)),
+                _ => None,
+            });
+        assert_eq!(call_protection(polls, source), expected);
+    }
+
+    fn call_protection(
+        sites: impl Iterator<Item = (ssa::CheckpointKind, bool)>,
+        source: Option<ssa::CallSource>,
+    ) -> (Vec<bool>, Vec<bool>) {
+        let mut entries = Vec::new();
+        let mut returns = Vec::new();
+        for (kind, deferred) in sites {
             match kind {
-                ssa::CheckpointKind::CallEntry(call) if *call == source => {
-                    entries.push(explicit_checkpoint(&prepared.ssa, block).unwrap());
-                }
-                ssa::CheckpointKind::CallReturn(call) if *call == source => {
-                    returns.push(explicit_checkpoint(&prepared.ssa, block).unwrap());
-                }
+                ssa::CheckpointKind::CallEntry(call) if call == source => entries.push(deferred),
+                ssa::CheckpointKind::CallReturn(call) if call == source => returns.push(deferred),
                 _ => {}
             }
         }
         entries.sort_unstable();
         returns.sort_unstable();
-        assert_eq!(entries, [false, true]);
-        assert_eq!(returns, [false, true]);
+        (entries, returns)
+    }
+
+    const DIRECT_POLLS: &str = r#"fn load { /bin/echo payload }
+fn own_input {
+    str local_input=$(- getenv INPUT)
+    attest local_input [[ $local_input == allowed ]]
+    echo "$local_input"
+}
+fn replace { exec /bin/true }
+fn fd_only { exec >/dev/null }
+signal 10 EXIT
+str value=$(load)
+attest value [[ $value == payload ]]
+own_input
+/bin/true
+/bin/echo line | while readline line {
+    attest line [[ $line == line ]]
+    echo "$line"
+    break
+}
+/bin/echo other | readline other
+attest other [[ $other == other ]]
+echo "$other"
+/bin/true | /bin/true
+echo "$value"
+replace
+EXIT { /bin/true; echo "${value:!}" }
+"#;
+
+    #[test]
+    fn prepared_signal_polls_retain_backend_edges_and_acquisition_boundaries() {
+        use ssa::SignalPollKind;
+        let prepared = prepare_program("direct-polls.sb", DIRECT_POLLS, &[]);
+        let program = &prepared.ssa;
+        let mut roles = std::collections::BTreeSet::new();
+        let mut sites = std::collections::BTreeSet::new();
+        for poll in &program.signal_polls {
+            let role = assert_retained_poll(program, poll);
+            assert!(sites.insert((poll.block, poll.instruction, role)));
+            roles.insert(role);
+            assert_poll_origin(program, poll);
+        }
+        assert_eq!(
+            roles,
+            std::collections::BTreeSet::from([
+                "acquisition",
+                "boundary",
+                "exec-before",
+                "external-after",
+                "external-before",
+                "pipeline-after",
+                "pipeline-before",
+                "reader-finish",
+            ])
+        );
+        let count: usize = program
+            .blocks
+            .values()
+            .flat_map(|block| &block.insts)
+            .map(expected_poll_count)
+            .sum();
+        assert_eq!(program.signal_polls.len(), count);
+        assert_eq!(
+            program
+                .signal_polls
+                .iter()
+                .filter(|poll| matches!(poll.kind, SignalPollKind::Boundary(_)))
+                .count(),
+            program.checkpoint_sites.len()
+        );
+        let acquisitions: Vec<_> = program
+            .signal_polls
+            .iter()
+            .filter(|poll| poll.kind == SignalPollKind::Acquisition)
+            .collect();
+        assert!(acquisitions.iter().any(|poll| {
+            program.signal_polls.iter().any(|other| {
+                other.block == poll.block
+                    && matches!(other.kind, SignalPollKind::Boundary(_))
+                    && other.instruction != poll.instruction
+            })
+        }));
+        assert!(program
+            .signal_polls
+            .iter()
+            .any(|poll| poll.kind == SignalPollKind::ExternalBefore && poll.deferred));
+        let reader_sites: std::collections::BTreeSet<_> = program
+            .signal_polls
+            .iter()
+            .filter_map(|poll| match poll.kind {
+                SignalPollKind::ReaderFinish { site } => Some(site),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(reader_sites.len(), 2);
+    }
+
+    fn expected_poll_count(inst: &ssa::SsaInst) -> usize {
+        use ssa::{BuiltinCmd, SsaInst};
+        match inst {
+            SsaInst::Command {
+                kind: BuiltinCmd::Other,
+                ..
+            }
+            | SsaInst::Pipeline { .. } => 2,
+            SsaInst::Command {
+                kind: BuiltinCmd::Exec,
+                args,
+                ..
+            } => usize::from(!args.is_empty()),
+            SsaInst::Command {
+                kind: BuiltinCmd::SignalCheckpoint,
+                ..
+            }
+            | SsaInst::PipelineFinish { .. } => 1,
+            _ => 0,
+        }
+    }
+
+    fn assert_poll_origin(program: &ssa::SsaProgram, poll: &ssa::SignalPoll) {
+        let block = program.block(poll.block);
+        let origin = block.insts[..=poll.instruction]
+            .iter()
+            .rev()
+            .find_map(|inst| match inst {
+                ssa::SsaInst::SourceOrigin(origin, _) => Some(*origin),
+                _ => None,
+            })
+            .unwrap_or(block.origin);
+        assert_eq!(poll.origin, origin);
+    }
+
+    fn assert_retained_poll(program: &ssa::SsaProgram, poll: &ssa::SignalPoll) -> &'static str {
+        use ssa::{BuiltinCmd, SignalPollKind, SsaInst};
+        let block = program.block(poll.block);
+        let inst = &block.insts[poll.instruction];
+        let deferred = match inst {
+            SsaInst::Command {
+                kind: BuiltinCmd::SignalCheckpoint,
+                args,
+                ..
+            } => BuiltinCmd::signal_deferred(args),
+            _ => block.signal_deferred.contains(&poll.instruction),
+        };
+        assert_eq!(poll.deferred, deferred);
+        match (poll.kind, inst) {
+            (
+                SignalPollKind::Boundary(kind),
+                SsaInst::Command {
+                    kind: BuiltinCmd::SignalCheckpoint,
+                    ..
+                },
+            ) => {
+                assert_eq!(program.checkpoint_sites[&poll.block], kind);
+                "boundary"
+            }
+            (
+                SignalPollKind::Acquisition,
+                SsaInst::Command {
+                    kind: BuiltinCmd::SignalCheckpoint,
+                    ..
+                },
+            ) => "acquisition",
+            (
+                SignalPollKind::ExternalBefore,
+                SsaInst::Command {
+                    kind: BuiltinCmd::Other,
+                    ..
+                },
+            ) => "external-before",
+            (
+                SignalPollKind::ExternalAfter,
+                SsaInst::Command {
+                    kind: BuiltinCmd::Other,
+                    ..
+                },
+            ) => "external-after",
+            (SignalPollKind::PipelineBefore, SsaInst::Pipeline { .. }) => "pipeline-before",
+            (SignalPollKind::PipelineAfter, SsaInst::Pipeline { .. }) => "pipeline-after",
+            (
+                SignalPollKind::ExecBefore,
+                SsaInst::Command {
+                    kind: BuiltinCmd::Exec,
+                    args,
+                    ..
+                },
+            ) => {
+                assert!(!args.is_empty());
+                "exec-before"
+            }
+            (
+                SignalPollKind::ReaderFinish { site },
+                SsaInst::PipelineFinish { site: actual, .. },
+            ) => {
+                assert_eq!(site, *actual);
+                "reader-finish"
+            }
+            _ => panic!("retained poll {poll:?} does not describe {inst:?}"),
+        }
     }
 
     #[test]

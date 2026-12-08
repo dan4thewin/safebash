@@ -2035,6 +2035,27 @@ pub(crate) enum CheckpointKind {
     StageEntry { index: usize },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SignalPollKind {
+    Boundary(CheckpointKind),
+    Acquisition,
+    ExternalBefore,
+    ExternalAfter,
+    PipelineBefore,
+    PipelineAfter,
+    ExecBefore,
+    ReaderFinish { site: u32 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SignalPoll {
+    pub(crate) block: BlockId,
+    pub(crate) instruction: usize,
+    pub(crate) origin: Option<usize>,
+    pub(crate) kind: SignalPollKind,
+    pub(crate) deferred: bool,
+}
+
 /// One lowered stdout capture, linked to its source body and enclosing
 /// lowering origin. A source body can have several distinct lowered sites.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2315,6 +2336,8 @@ pub struct SsaProgram {
     pub(crate) user_fds: Vec<i64>,
     checkpoint_blocks: std::collections::HashSet<BlockId>,
     pub(crate) checkpoint_sites: BTreeMap<BlockId, CheckpointKind>,
+    /// Prepared native poll sites, including templates; not a portable source-edge plan.
+    pub(crate) signal_polls: Vec<SignalPoll>,
     next_block_id: usize,
 }
 
@@ -2466,6 +2489,7 @@ impl SsaProgram {
             user_fds: Vec::new(),
             checkpoint_blocks: std::collections::HashSet::new(),
             checkpoint_sites: BTreeMap::new(),
+            signal_polls: Vec::new(),
             next_block_id: 0,
         }
     }
