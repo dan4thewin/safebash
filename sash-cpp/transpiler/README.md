@@ -109,16 +109,17 @@ Handler presence comes from the source program; global storage comes from
 checked bindings and types. Native handler-input rows are optional consistency
 evidence: empty evidence preserves generated C++, while supplied entries must
 name existing handlers and pass the existing duplicate, global-binding and
-native-variable checks. JSON9 still requires the field. ERR-import metadata
-and source/SSA taint-enforcement provenance remain required independently.
+native-variable checks. JSON9 still requires the field. Canonical contextual
+ERR imports now come from checked source preparation, independently of native
+copies. They and source/SSA taint-enforcement provenance remain required.
 
 Native lowering observations are not a portable execution plan. Resolved
 dependencies and exec targets now come from shared source resolution, even
 though JSON9 retains exec targets under `native_lowering`. The producer
 supplies absolute paths; the consumer independently rejects relative or
 NUL-containing paths in edited JSON and does not resolve PATH again.
-Producer preparation, required safety checks and native-derived ERR-import
-and immutable-binding properties still depend on native compilation.
+Producer preparation, required safety checks (including ERR readonly checking)
+and synthetic immutable-binding properties still depend on native compilation.
 The complete checked source-to-C++ path is not yet
 [backend-independent](../../notes-exp/tasks/cpp-backend-independent-frontend.md).
 Absent portable signal planning cannot be interpreted as a safe empty plan.

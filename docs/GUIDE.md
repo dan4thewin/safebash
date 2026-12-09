@@ -156,9 +156,10 @@ and best-effort remain distinct from an SSA command's operational check flag.
 
 The shared `BindingFacts` record retains actual const declaration targets,
 scratch construction facts and contextual ERR imports. Lowering consumes
-the const/scratch identities instead of rescanning declarations. ERR checking
-consumes the canonical import set retained at its existing late gate;
-missing facts are not an empty set. These are independent properties:
+the retained identities instead of rescanning declarations or imports.
+Source preparation retains the canonical import set after successful source
+checking; the existing late ERR gate consumes it. Missing facts are not an
+empty set. These are independent properties:
 const and scratch can overlap, while an ERR import is readonly only in that
 handler context, not universally immutable.
 
@@ -173,22 +174,22 @@ canonical binding IDs and lowering-origin IDs have distinct namespaces.
 
 `CheckedTypes` is the type checker's result, not a hint to a second inference
 pass. The integration driver's `prepare_source` retains the readable and
-bound trees, canonical `SourceNames`, const/scratch declaration facts, actual
-checked types, source global identities, source-FD reservations, resolved
-command dependencies/exec targets and shared function/semantic analyses in
+bound trees, canonical `SourceNames`, const/scratch facts, contextual ERR
+imports, actual checked types, source global identities, source-FD reservations,
+resolved command dependencies/exec targets and shared function/semantic analyses in
 `CheckedSource`, without invoking native lowering. `prepare_program` adds the
 final `SsaProgram` and existing lower-dependent admission checks. Lowering consumes
 those same source facts and keeps a name-table copy for its existing consumers.
-The existing canonical collectors run after source checking; lowering does not
-reconstruct the global or descriptor sets. JSON exports those source facts and
-projects global storage categories through the actual `CheckedTypes`.
+The canonical global, descriptor and ERR-import collectors run after source
+checking; lowering does not reconstruct their sets. JSON exports those source
+facts and projects global storage categories through the actual `CheckedTypes`.
 Command facts come from the canonical source resolver. Native lowering consumes
 its resolved heads and source-keyed exec targets instead of resolving again;
 JSON and manifests use its dependency set, including absolute exec targets.
 The synthetic success shared by omitted C-for conditions and background-list
 placeholders is the in-process `:`, not a PATH-dependent external `true`.
-Lowering-created immutable identities and late ERR imports still come from SSA.
-The early declaration facts must not replace the completed ERR import set.
+Lowering-created immutable identities still come from SSA, separately from
+source const/scratch declarations and contextual ERR imports.
 Signal planning and handler checks retain their existing order. This internal
 separation is a prerequisite, not yet a native-free source-to-C++ path.
 

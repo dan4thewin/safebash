@@ -49,16 +49,17 @@ storage/checkpoint choices into a nominally frontend interface.
 ## Progress: canonical source ownership, 2026-12-09
 
 `CheckedSource` now owns the resolver's original `SourceNames` and the
-canonical const/scratch declaration facts, source global identities and source-FD
-reservations, resolved dependencies and source-keyed exec targets.
+canonical const/scratch declaration facts, contextual ERR imports, source
+global identities and source-FD reservations, resolved dependencies and
+source-keyed exec targets.
 `prepare_source` runs the existing shared source passes and
 collectors without entering native lowering; `prepare_program` consumes that
 package for its unchanged native preparation and later checks. Native lowering
 uses the retained global/descriptor sets and command facts instead of collecting
 or resolving them again.
-JSON9 names, const/scratch properties, global storage categories and source
-descriptors no longer depend on native copies. Storage categories use actual
-checked types, not a second inference pass.
+JSON9 names, const/scratch properties, ERR imports, global storage categories
+and source descriptors no longer depend on native copies. Storage categories
+use actual checked types, not a second inference pass.
 [Journal 082](../journal/082-canonical-source-preparation.md) records this
 separation's first unit; [journal 083](../journal/083-source-program-properties.md)
 records global/descriptor ownership and its independent controls.
@@ -120,10 +121,17 @@ and silent `--check` with all eight native execution-evidence arrays empty,
 retaining canonical source exec targets. This is consumer preservation for
 the admitted corpus, not proof of native-free source admission.
 
-The late ERR import set, lowering-created immutable identities and remaining
-lowering observations still use their existing producers. Source const/scratch
-identities cannot replace synthetic argument collections, and early declaration
-facts cannot replace completed ERR imports.
+Canonical contextual ERR imports now run after successful source checking and
+remain in `CheckedSource.binding_facts`. Native lowering consumes its existing
+clone; JSON9 exports the source-owned set, not the native copy. Absent ERR and
+present-empty imports remain distinct. The actual readonly/terminal/signal
+checks retain their existing positions; this is fact ownership, not migration
+of those safety gates. [Journal 089](../journal/089-source-err-imports.md)
+records the source/export/native-consumption assertions and independent controls.
+
+Lowering-created immutable identities and remaining lowering observations still
+use their existing producers. Source const/scratch identities cannot replace
+synthetic argument collections.
 
 The delivery boxes below remain open. The CLI still enters native preparation,
 the required scratch/regex/terminal/SSA-taint gates have not migrated, and

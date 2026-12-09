@@ -69,7 +69,7 @@ pub(crate) struct SourceNames {
 pub(crate) struct BindingFacts {
     pub(crate) consts: BTreeMap<String, NodeSource>,
     pub(crate) scratch: crate::scratch::Bindings,
-    /// Filled at the ERR gate, not a program-wide immutability property.
+    /// Retained by source preparation; contextual, not universal immutability.
     pub(crate) err_imports: Option<HashSet<String>>,
 }
 

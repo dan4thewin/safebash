@@ -522,8 +522,7 @@ fn prepare_program(input: &str, text: &str, flags: &[&str]) -> PreparedProgram {
     );
     check_terminal_or_exit(
         input,
-        &source.bound,
-        &mut ssa,
+        &ssa,
         &source.semantics.taint,
         validation.source_taint,
     );
@@ -551,8 +550,12 @@ fn prepare_source(
 ) -> CheckedSource {
     let (readable, commands) = parse_and_resolve(input, text, regex_syntax);
     let (bound, names) = bindings::resolve(&readable, text);
-    let (types, semantics, binding_facts) =
+    let (types, semantics, mut binding_facts) =
         run_semantic_checks(input, &bound, source_taint, &names);
+    binding_facts.err_imports = bound
+        .err_block
+        .as_ref()
+        .map(|_| validate::err_imports(&bound));
     let functions = std::rc::Rc::new(function_facts::FunctionFacts::new(&bound));
     let globals = bindings::global_names(&bound);
     let source_fds = ir::program_referenced_fds(&bound);
@@ -791,20 +794,13 @@ fn ssa_taint_disabled(flags: &[&str]) -> bool {
     flags.contains(&"--no-taint")
 }
 
-/// Const writes, taint, positional, argv-splat, and type checks. Run after
-/// resolution so the taint pass classifies on the resolved exec form, and on
-/// the bound program so every local carries its scope.
+/// Check ERR writes and signal-entry taint against prepared native SSA.
 fn check_terminal_or_exit(
     input: &str,
-    bound: &ir::Program,
-    ssa: &mut ssa::SsaProgram,
+    ssa: &ssa::SsaProgram,
     analysis: &validate::TaintAnalysis,
     source_taint: TaintEnforcement,
 ) {
-    ssa.binding_facts.err_imports = ssa
-        .handlers
-        .contains_key(&ir::HandlerKind::Err)
-        .then(|| validate::err_imports(bound));
     let mut errors = terminal::check_err(ssa);
     if source_taint == TaintEnforcement::Enforced {
         errors.extend(analysis.check_signal_entries(&ssa_taint::signal_entries(ssa)));
@@ -816,6 +812,9 @@ fn check_terminal_or_exit(
     }
 }
 
+/// Const writes, taint, positional, argv-splat, and type checks. Run after
+/// resolution so the taint pass classifies on the resolved exec form, and on
+/// the bound program so every local carries its scope.
 fn run_semantic_checks(
     input: &str,
     program: &crate::ir::Program,
@@ -3126,6 +3125,7 @@ const frozen=stable
 fn tell { array _words=($1); echo "$(join _words ,)" }
 str captured=$(tell $frozen)
 echo "$captured"
+ERR { echo "$frozen" }
 "#;
         let mut prepared = prepare_program("frontend-bindings.sb", text, &[]);
         run_ssa_taint_gate("frontend-bindings.sb", &mut prepared, &[]);
@@ -3140,7 +3140,7 @@ echo "$captured"
         for key in &keys[..4] {
             assert!(!before["facts"][key].as_array().unwrap().is_empty());
         }
-        for key in ["consts", "scratch"] {
+        for key in ["consts", "scratch", "err_imports"] {
             assert!(!before["facts"]["binding_properties"][key]
                 .as_array()
                 .unwrap()
@@ -3149,6 +3149,7 @@ echo "$captured"
         prepared.ssa.source_names = Default::default();
         prepared.ssa.binding_facts.consts.clear();
         prepared.ssa.binding_facts.scratch = Default::default();
+        prepared.ssa.binding_facts.err_imports = None;
         let after: serde_json::Value = serde_json::from_str(&emit_ir::emit_ir(&prepared)).unwrap();
         let changed: Vec<_> = keys
             .into_iter()
@@ -3210,6 +3211,10 @@ echo "$captured"
                 .into_iter()
                 .collect()
         );
+        assert_eq!(
+            source.binding_facts.err_imports.as_ref(),
+            Some(&source.globals)
+        );
         assert_eq!(source.source_fds, vec![1, 7, 17, 19, 23, 31, 37]);
         let original = source
             .readable
@@ -3270,22 +3275,42 @@ echo "$captured"
             source.functions.scalars["tell"].arity,
             function_facts::Arity::Fixed { min: 1, max: 1 }
         );
+        for (text, expected) in [("", None), ("ERR {}", Some(Default::default()))] {
+            let source = prepare_source(
+                "source-empty.sb",
+                text,
+                TaintEnforcement::Enforced,
+                regex_validate::Syntax::Plan9,
+            );
+            assert_eq!(source.binding_facts.err_imports, expected);
+        }
     }
 
     #[test]
     fn prepared_native_properties_use_retained_source_facts() {
         let mut source = prepare_source(
             "native-properties.sb",
-            "const answer=ready\necho \"$answer\" 7>/dev/null\n",
+            "const answer=ready\necho \"$answer\" 7>/dev/null\nERR {}\n",
             TaintEnforcement::Enforced,
             regex_validate::Syntax::Plan9,
         );
         assert!(source.globals.remove("answer"));
         assert_eq!(source.source_fds, vec![7]);
         source.source_fds = vec![43];
+        assert!(source
+            .binding_facts
+            .err_imports
+            .as_mut()
+            .unwrap()
+            .remove("answer"));
         let ssa = transform_or_exit("native-properties.sb", &source);
         assert!(ssa.globals.is_empty(), "native lowering re-derived globals");
         assert_eq!(ssa.user_fds, vec![43], "native lowering re-derived FDs");
+        assert_eq!(
+            ssa.binding_facts.err_imports,
+            Some(Default::default()),
+            "native lowering re-derived ERR imports"
+        );
     }
 
     #[test]

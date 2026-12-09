@@ -326,13 +326,15 @@ supported target features must not be collapsed into one namespace.
 and `global_storage: [{binding, storage}]`. Imports and immutable bindings
 are sorted name arrays; storage is `int`, `string` or `table`. ERR imports
 are the actual contextual analysis, not universal readonly/global-read
-classification; an empty ERR body can still have imports.
+classification; an empty ERR body can still have imports. Absent ERR has
+`null` imports; present ERR has an array, possibly empty.
 
-Const/scratch declarations and global identities belong to checked source
-preparation. Global storage categories use the checker's actual scalar and
-collection types, not native storage copies. `immutable` still includes
-lowering-created argument collections, and `err_imports` still comes from the
-late contextual gate; neither is replaced by source declarations alone.
+Const/scratch declarations, global identities and canonical contextual ERR
+imports belong to checked source preparation. Global storage categories use
+the checker's actual scalar and collection types, not native storage copies.
+The late ERR safety gate consumes the retained imports; exporting that set
+does not migrate the check. `immutable` still includes lowering-created
+argument collections and is not replaced by source declarations alone.
 
 `acquisitions` has node rows of `{source, classification}`. Classification is
 `value {introduces_taint}`, `output {buffer_eligible}`, `file_read` or

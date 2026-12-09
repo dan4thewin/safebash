@@ -152,8 +152,10 @@ launch/completion visits remain consistency evidence, not emission inputs.
 Handler presence now comes from the source program, with global storage
 from checked bindings/types; native handler-input rows are checked when
 supplied but need not be complete. JSON9 still requires the observation
-fields. Late ERR imports, synthetic immutable properties and required
-scratch/regex/terminal/SSA-taint checks remain native-dependent.
+fields. Canonical contextual ERR imports now belong to checked source
+preparation and export; native lowering consumes the retained set.
+Synthetic immutable properties and required scratch/regex/terminal/SSA-taint
+checks remain native-dependent, including the actual ERR readonly check.
 The [backend-independence owner](../tasks/cpp-backend-independent-frontend.md)
 owns their migration and a real source-to-C++ build/run without native
 lowering, codegen or runtime. Building only the standalone consumer against

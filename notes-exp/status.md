@@ -25,13 +25,13 @@ or duplicating taint analysis in the consumer is not the migration.
 the architectural correction and revised owners, not an implementation.
 
 `prepare_source` now owns canonical names, const/scratch declaration facts,
-global identities, source descriptors, resolved dependencies and source-keyed
-exec targets alongside the readable/bound trees and actual shared analyses.
+contextual ERR imports, global identities, source descriptors, resolved
+dependencies and source-keyed exec targets alongside the readable/bound trees
+and actual shared analyses.
 Native lowering consumes the retained facts without recollecting or resolving
 them again. JSON9 exports them independently of native copies, using actual
 checked types for global storage. Exec targets keep their legacy
-`native_lowering` field path. Synthetic immutability and late ERR imports remain
-native-dependent.
+`native_lowering` field path. Synthetic immutability remains native-dependent.
 [Journal 084](journal/084-source-command-resolution.md) records command
 resolution and its compiled ownership controls. It also repairs omitted
 absolute-exec manifest entries and makes the common synthetic-success builder
@@ -69,6 +69,13 @@ its required field, and required ERR imports remain independent.
 controls and compiled regressions. All 119 frozen documents also preserve
 exact C++ bytes and silent `--check` with the eight native execution-evidence
 arrays empty, retaining canonical source exec targets.
+
+Contextual ERR imports now come from the existing canonical source collector
+after successful source checking. Native lowering consumes the retained set;
+JSON9 exports it independently of the native copy. Absent ERR and present-empty
+imports remain distinct. The actual readonly/terminal/signal checks stay at
+their existing late gates. [Journal 089](journal/089-source-err-imports.md)
+records this bounded fact-ownership migration, not safety-check migration.
 
 Source preparation avoids native lowering, but the CLI,
 remaining checks and binding properties still require it; native-free

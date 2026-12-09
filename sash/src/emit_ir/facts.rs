@@ -294,7 +294,7 @@ fn binding_properties(checked: &CheckedSource, ssa: &ssa::SsaProgram) -> Value {
         "scratch": facts.scratch.sites.iter().map(|(binding, site)| json!({
             "binding": binding, "node": site.node.map(|id| id.0), "diagnostic": span(site.span),
         })).collect::<Vec<_>>(),
-        "err_imports": ssa.binding_facts.err_imports.as_ref().map(names),
+        "err_imports": facts.err_imports.as_ref().map(names),
         "immutable": names(&ssa.immutable_bindings),
         "global_storage": names(&checked.globals).iter().map(|binding| json!({
             "binding": binding, "storage": global_type(binding, &checked.types),
