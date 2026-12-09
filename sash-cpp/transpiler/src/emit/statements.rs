@@ -257,7 +257,10 @@ impl Emitter<'_> {
         self.begin_construction(node)?;
         let (target, ty) = self.reference(node)?;
         ensure(
-            op == AssignOp::Set,
+            op == AssignOp::Set
+                || (op == AssignOp::Append
+                    && index.is_none()
+                    && ty.collection == Some(CollectionKind::Array)),
             "unsupported: compound source assignment",
         )?;
         if usage == Use::Condition {
@@ -286,7 +289,13 @@ impl Emitter<'_> {
             self.line(&format!("sash::set_cell({target}, {index}, {value});"));
         } else if ty.collection.is_some() {
             let batch = self.collection_value(value, ty)?;
-            self.line(&format!("{target}.swap({batch});"));
+            if op == AssignOp::Append {
+                self.line(&format!(
+                    "sash::append_batch({target}, std::move({batch}));"
+                ));
+            } else {
+                self.line(&format!("{target}.swap({batch});"));
+            }
         } else {
             let value = self.assignment_value(value, ty.scalar)?;
             self.line(&format!("{target} = {value};"));
@@ -305,38 +314,22 @@ impl Emitter<'_> {
             ty.collection.is_none() && ty.scalar == **checked,
             "loop binding/type disagreement",
         )?;
-        let Some((collection, collection_type)) = self.key_loop(words)? else {
-            ensure(
-                ty.scalar == Scalar::String,
-                "unsupported: integer word-list binder",
-            )?;
-            let words = self.words(words)?;
-            self.open(&format!(
-                "for (const auto& loop_value{} : {words})",
-                id(stmt)?
-            ));
-            self.line(&format!("{target} = loop_value{};", id(stmt)?));
-            self.loop_body(id(stmt)?, body)?;
-            self.close("");
-            self.finish_loop(id(stmt)?);
-            return Ok(());
-        };
-        if collection_type.collection != Some(CollectionKind::Map) {
-            return self.unsupported(stmt, "array key iteration");
-        }
-        let snapshot = self.temp(&format!("sash::snapshot_keys({collection})"));
-        let entry = format!("loop_entry{}", id(stmt)?);
-        self.open(&format!("for (const auto& {entry} : {snapshot})"));
-        let key_type = match collection_type.collection {
-            Some(CollectionKind::Array) => Scalar::Int,
-            Some(CollectionKind::Map) => Scalar::String,
-            None => return Err("key loop over a scalar".into()),
-        };
-        let value = if ty.scalar == Scalar::String {
-            text(&format!("{entry}.second"), key_type)
+        let (values, scalar) = if let Some((collection, collection_type)) = self.key_loop(words)? {
+            if collection_type.collection != Some(CollectionKind::Map) {
+                return self.unsupported(stmt, "non-map keys loop");
+            }
+            let snapshot = self.temp(&format!("sash::snapshot_keys({collection})"));
+            (format!("sash::values({snapshot})"), Scalar::String)
         } else {
-            ensure(key_type == Scalar::Int, "integer binder for string keys")?;
-            format!("{entry}.second")
+            self.for_values(words)?
+        };
+        let entry = format!("loop_value{}", id(stmt)?);
+        self.open(&format!("for (const auto& {entry} : {values})"));
+        let value = if ty.scalar == Scalar::String {
+            text(&entry, scalar)
+        } else {
+            ensure(scalar == Scalar::Int, "integer binder for string values")?;
+            entry
         };
         self.line(&format!("{target} = {value};"));
         self.loop_body(id(stmt)?, body)?;
@@ -416,23 +409,24 @@ impl Emitter<'_> {
             "collection argument positions disagree with command",
         )?;
         let words = self.temp("std::vector<std::string>{}");
+        let mut expands = false;
         for (index, arg) in args.iter().enumerate() {
             if positions.contains(&index) {
                 continue;
             }
-            let (value, ty) = self.word(arg)?;
-            self.line(&format!("{words}.push_back({});", text(&value, ty)));
+            expands |= self.append_word(&words, arg)?;
         }
         let scalar_count = args.len() - positions.len();
         let function = self.checked.function(&call.callee)?;
-        match function.scalars.arity {
-            Arity::Fixed { min, max } => ensure(
-                (min..=max).contains(&scalar_count),
+        match (expands, &function.scalars.arity) {
+            (false, Arity::Fixed { min, max }) => ensure(
+                (*min..=*max).contains(&scalar_count),
                 "scalar call arity disagrees",
             )?,
-            Arity::Variadic { floor } => {
-                ensure(scalar_count >= floor, "variadic call arity disagrees")?
+            (false, Arity::Variadic { floor }) => {
+                ensure(scalar_count >= *floor, "variadic call arity disagrees")?
             }
+            (true, _) => {}
         }
         let mut arguments = vec![words];
         for argument in &call.arguments {
@@ -525,7 +519,7 @@ impl Emitter<'_> {
         self.checked_result(result, &format!("sash::outcome_status({result})"), usage)
     }
 
-    fn checked_result(
+    pub(super) fn checked_result(
         &mut self,
         result: &str,
         status: &str,
@@ -667,6 +661,9 @@ impl Emitter<'_> {
             }
             Builtin::Match | Builtin::MatchAll => self.regex_command(node, builtin, args, usage),
             Builtin::Read => self.reader_command(node, args, usage),
+            Builtin::Argv | Builtin::Slice => self.collection_fill(node, builtin, args, usage),
+            Builtin::Cd => self.chdir_command(node, args, usage),
+            Builtin::Glob | Builtin::Rglob => self.select_command(node, builtin, args, usage),
             Builtin::Wait => {
                 let value = self.wait_word(args)?;
                 self.call_result(node, Some(value), ResultKind::Int, usage)
@@ -764,33 +761,22 @@ impl Emitter<'_> {
                     }
                 }
             }
-            Builtin::Attest => {
-                ensure(
-                    usage == Use::Statement,
-                    "unsupported: caught or converting attest",
-                )?;
-                let [_, Expr {
-                    kind: ExprKind::Test { expression },
-                    ..
-                }] = args
-                else {
-                    return self.unsupported(node, "attest form");
-                };
-                let passed = self.test(expression)?;
-                self.open(&format!("if (!{passed})"));
-                self.line("throw sash::CommandError(1, \"attest failed the gate\");");
-                self.close("");
-                Ok(None)
-            }
+            Builtin::Attest => self.attest(node, args, usage),
             Builtin::Unset => {
                 ensure(usage == Use::Statement, "unsupported: consumed unset")?;
                 for arg in args {
-                    let ExprKind::Subscript { index, .. } = &arg.kind else {
-                        return self.unsupported(arg, "non-cell unset");
-                    };
                     let (name, ty) = self.reference(id(arg)?)?;
-                    let index = self.index(index, ty.collection.ok_or("unset cell in scalar")?)?;
-                    self.line(&format!("sash::unset({name}, {index});"));
+                    if let ExprKind::Subscript { index, .. } = &arg.kind {
+                        let index =
+                            self.index(index, ty.collection.ok_or("unset cell in scalar")?)?;
+                        self.line(&format!("sash::unset({name}, {index});"));
+                    } else {
+                        ensure(
+                            matches!(arg.kind, ExprKind::Literal { .. }) && ty.collection.is_some(),
+                            "unset target is not a collection or cell",
+                        )?;
+                        self.line(&format!("{name}.clear();"));
+                    }
                 }
                 Ok(None)
             }

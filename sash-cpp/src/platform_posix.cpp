@@ -8,11 +8,13 @@
 #include <cerrno>
 #include <charconv>
 #include <cstdlib>
+#include <dirent.h>
 #include <fcntl.h>
 #include <limits>
 #include <new>
 #include <optional>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <utility>
@@ -928,6 +930,8 @@ FileDescriptor::~FileDescriptor() noexcept {
 FileDescriptor::FileDescriptor(FileDescriptor &&other) noexcept
     : FileDescriptor(std::exchange(other.fd_, -1)) {}
 
+int FileDescriptor::release() noexcept { return std::exchange(fd_, -1); }
+
 void FileDescriptor::swap(FileDescriptor &other) noexcept { std::swap(fd_, other.fd_); }
 
 bool FileDescriptor::owns(int fd) noexcept {
@@ -1187,3 +1191,331 @@ std::string StdoutCapture::finish() {
 }
 
 } // namespace sash::platform
+
+namespace sash {
+namespace {
+
+bool filename(std::string_view path) noexcept {
+    return !path.empty() && path.find('\0') == std::string_view::npos;
+}
+
+timespec modified_time(const struct stat &info) noexcept {
+#ifdef __APPLE__
+    return info.st_mtimespec;
+#else
+    return info.st_mtim;
+#endif
+}
+
+CommandResult path_failure(std::string_view operation, int error) {
+    const SetupError failure({error, std::generic_category()}, operation, 1);
+    if (error == ENOMEM || error == EMFILE || error == ENFILE) {
+        throw failure;
+    }
+    return {1, failure.what()};
+}
+
+class Directory {
+  public:
+    explicit Directory(DIR *stream) noexcept : stream_(stream) {}
+    Directory(const Directory &) = delete;
+    Directory &operator=(const Directory &) = delete;
+    ~Directory() noexcept {
+        if (const int error = close()) {
+            platform::cleanup_failed("close directory", {error, std::generic_category()});
+        }
+    }
+
+    DIR *get() const noexcept { return stream_; }
+    int close() noexcept {
+        auto *stream = std::exchange(stream_, nullptr);
+        return stream != nullptr && ::closedir(stream) < 0 ? errno : 0;
+    }
+
+  private:
+    DIR *stream_;
+};
+
+std::string absolute_directory(std::string_view directory) {
+    std::string path;
+    if (directory.front() != '/') {
+        path = getcwd();
+        path += '/';
+    }
+    path.append(directory);
+    std::string result = "/";
+    for (std::size_t start = 0; start < path.size();) {
+        const auto separator = path.find('/', start);
+        const auto end = separator == std::string::npos ? path.size() : separator;
+        const auto component = std::string_view(path).substr(start, end - start);
+        if (component == "..") {
+            const auto previous = result.rfind('/');
+            result.erase(previous == 0 ? 1 : previous);
+        } else if (!component.empty() && component != ".") {
+            if (result.size() > 1) {
+                result += '/';
+            }
+            result.append(component);
+        }
+        start = end == path.size() ? end : end + 1;
+    }
+    if (result.back() != '/') {
+        result += '/';
+    }
+    return result;
+}
+
+template <typename Predicate>
+SelectionResult select_directory(std::string_view directory, std::string_view operation,
+                                 Predicate matches) {
+    if (!filename(directory)) {
+        return {{}, path_failure(std::string(operation) + ": invalid directory", EINVAL)};
+    }
+    const std::string name(directory);
+    int raw;
+    do {
+        raw = ::open(name.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    } while (raw < 0 && errno == EINTR);
+    if (raw < 0) {
+        const int error = errno;
+        return {{}, path_failure(std::string(operation) + ": open " + name, error)};
+    }
+    auto descriptor = platform::private_descriptor(platform::FileDescriptor(raw));
+    auto *stream = ::fdopendir(descriptor.get());
+    if (stream == nullptr) {
+        const int error = errno;
+        return {{}, path_failure(std::string(operation) + ": enumerate " + name, error)};
+    }
+    Directory entries(stream);
+    // fdopendir owns the private fd; no source code runs while enumeration is active.
+    (void)descriptor.release();
+    std::string prefix;
+    try {
+        prefix = absolute_directory(directory);
+    } catch (const SetupError &error) {
+        return {{}, path_failure(std::string(operation) + ": getcwd", error.code().value())};
+    }
+    std::vector<std::string> selected;
+    int error = 0;
+    while (true) {
+        errno = 0;
+        const auto *entry = ::readdir(entries.get());
+        if (entry == nullptr) {
+            if (errno == EINTR) {
+                continue;
+            }
+            error = errno;
+            break;
+        }
+        const std::string_view basename(entry->d_name);
+        if (basename != "." && basename != ".." && matches(basename)) {
+            selected.push_back(prefix + std::string(basename));
+        }
+    }
+    if (const int close_error = entries.close()) {
+        throw SetupError({close_error, std::generic_category()}, "close directory");
+    }
+    if (error != 0) {
+        return {{}, path_failure(std::string(operation) + ": read " + name, error)};
+    }
+    std::sort(selected.begin(), selected.end());
+    return {array_from_values(selected), {}};
+}
+
+} // namespace
+
+bool file_test(FileTest test, std::string_view path) {
+    if (!filename(path)) {
+        return false;
+    }
+    const std::string name(path);
+    switch (test) {
+    case FileTest::Readable:
+        return ::access(name.c_str(), R_OK) == 0;
+    case FileTest::Writable:
+        return ::access(name.c_str(), W_OK) == 0;
+    case FileTest::Executable:
+        return ::access(name.c_str(), X_OK) == 0;
+    default:
+        break;
+    }
+    struct stat info{};
+    const int result =
+        test == FileTest::Symlink ? ::lstat(name.c_str(), &info) : ::stat(name.c_str(), &info);
+    if (result != 0) {
+        return false;
+    }
+    switch (test) {
+    case FileTest::Exists:
+        return true;
+    case FileTest::Regular:
+        return S_ISREG(info.st_mode);
+    case FileTest::Directory:
+        return S_ISDIR(info.st_mode);
+    case FileTest::Nonempty:
+        return info.st_size > 0;
+    case FileTest::Symlink:
+        return S_ISLNK(info.st_mode);
+    case FileTest::Character:
+        return S_ISCHR(info.st_mode);
+    case FileTest::Fifo:
+        return S_ISFIFO(info.st_mode);
+    case FileTest::Sticky:
+        return (info.st_mode & S_ISVTX) != 0;
+    case FileTest::Block:
+        return S_ISBLK(info.st_mode);
+    case FileTest::Setgid:
+        return (info.st_mode & S_ISGID) != 0;
+    case FileTest::Setuid:
+        return (info.st_mode & S_ISUID) != 0;
+    case FileTest::GroupOwner:
+        return info.st_gid == ::getegid();
+    case FileTest::UserOwner:
+        return info.st_uid == ::geteuid();
+    case FileTest::Socket:
+        return S_ISSOCK(info.st_mode);
+    case FileTest::ModifiedSinceRead:
+        return info.st_mtime >= info.st_atime;
+    case FileTest::Readable:
+    case FileTest::Writable:
+    case FileTest::Executable:
+        break;
+    }
+    throw SetupError(std::make_error_code(std::errc::invalid_argument), "unknown file test");
+}
+
+bool file_newer(std::string_view left, std::string_view right) {
+    if (left.find('\0') != std::string_view::npos || right.find('\0') != std::string_view::npos) {
+        return false;
+    }
+    const std::string first(left);
+    const std::string second(right);
+    struct stat a{}, b{};
+    if (::stat(first.c_str(), &a) != 0) {
+        return false;
+    }
+    if (::stat(second.c_str(), &b) != 0) {
+        return true;
+    }
+    const auto at = modified_time(a);
+    const auto bt = modified_time(b);
+    return at.tv_sec > bt.tv_sec || (at.tv_sec == bt.tv_sec && at.tv_nsec > bt.tv_nsec);
+}
+
+bool file_same(std::string_view left, std::string_view right) {
+    if (!filename(left) || !filename(right)) {
+        return false;
+    }
+    const std::string first(left);
+    const std::string second(right);
+    struct stat a{}, b{};
+    return ::stat(first.c_str(), &a) == 0 && ::stat(second.c_str(), &b) == 0 &&
+           a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+}
+
+CommandResult try_chdir(std::string_view path) {
+    if (!filename(path)) {
+        return path_failure("cd: invalid path", EINVAL);
+    }
+    const std::string name(path);
+    if (::chdir(name.c_str()) != 0) {
+        return path_failure("cd: " + name, errno);
+    }
+    return {};
+}
+
+std::string getcwd() {
+    std::vector<char> buffer(256);
+    while (::getcwd(buffer.data(), buffer.size()) == nullptr) {
+        if (errno != ERANGE) {
+            throw SetupError({errno, std::generic_category()}, "getcwd", 1);
+        }
+        if (buffer.size() > buffer.max_size() / 2) {
+            throw std::length_error("working directory exceeds string capacity");
+        }
+        buffer.resize(buffer.size() * 2);
+    }
+    return std::string(buffer.data());
+}
+
+PathResult try_mkdtemp(std::string_view parent) {
+    if (!filename(parent)) {
+        return {{}, path_failure("mkdtemp: invalid parent", EINVAL)};
+    }
+    std::string path;
+    if (parent.front() != '/') {
+        try {
+            path = getcwd();
+        } catch (const SetupError &error) {
+            return {{}, path_failure("mkdtemp: getcwd", error.code().value())};
+        }
+        if (path.back() != '/') {
+            path += '/';
+        }
+    }
+    // Keep symlink/.. resolution in the kernel; only the selector's output is normalized.
+    path.append(parent);
+    if (path.back() != '/') {
+        path += '/';
+    }
+    path += "sash.XXXXXX";
+    if (::mkdtemp(path.data()) == nullptr) {
+        return {{}, path_failure("mkdtemp: " + std::string(parent), errno)};
+    }
+    return {std::move(path), {}};
+}
+
+SelectionResult try_glob(const std::vector<std::string> &patterns) {
+    Array<std::string> result;
+    for (const std::string_view pattern : patterns) {
+        if (pattern.find('\0') != std::string_view::npos) {
+            return {{}, {1, "glob: patterns cannot contain NUL"}};
+        }
+        const auto separator = pattern.rfind('/');
+        const auto directory = separator == std::string_view::npos
+                                   ? std::string_view(".")
+                                   : pattern.substr(0, separator == 0 ? 1 : separator);
+        const auto name =
+            separator == std::string_view::npos ? pattern : pattern.substr(separator + 1);
+        const auto star = name.find('*');
+        if (directory.find('*') != std::string_view::npos) {
+            return {{}, {1, "glob: stars are allowed only in the final filename component"}};
+        }
+        if (star != std::string_view::npos && name.find('*', star + 1) != std::string_view::npos) {
+            return {{}, {1, "glob: patterns allow at most one star"}};
+        }
+        auto selected = select_directory(directory, "glob", [&](std::string_view entry) {
+            if (entry.front() == '.' && (name.empty() || name.front() != '.')) {
+                return false;
+            }
+            if (star == std::string_view::npos) {
+                return entry == name;
+            }
+            const auto suffix = name.substr(star + 1);
+            return entry.size() >= name.size() - 1 &&
+                   entry.substr(0, star) == name.substr(0, star) &&
+                   entry.substr(entry.size() - suffix.size()) == suffix;
+        });
+        if (!selected.result.success()) {
+            return {{}, std::move(selected.result)};
+        }
+        append_batch(result, std::move(selected.values));
+    }
+    return {std::move(result), {}};
+}
+
+SelectionResult try_rglob(std::string_view directory, const std::vector<std::string> &patterns) {
+    Array<std::string> result;
+    for (const auto &text : patterns) {
+        const auto pattern = compile_regex(text);
+        auto selected = select_directory(
+            directory, "rglob", [&](std::string_view entry) { return match(entry, pattern); });
+        if (!selected.result.success()) {
+            return {{}, std::move(selected.result)};
+        }
+        append_batch(result, std::move(selected.values));
+    }
+    return {std::move(result), {}};
+}
+
+} // namespace sash

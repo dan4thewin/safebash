@@ -372,8 +372,13 @@ Use `cell`, `set_cell`, and `unset` for source cell accesses: reads are
 owned typed-zero values without insertion, and negative array indices fail.
 Population length counts stored empty/zero cells.
 Source map-key loops must use independent sorted entry snapshots under
-DD16; body cell reads remain live. The existing live `values`/map-only `keys`
-ranges are safe library APIs, not a substitute for source-loop semantics.
+DD16; body cell reads remain live. Source Array value loops instead advance
+by ordinal through the current population. Their private `source_values`
+adapter copies each value and reacquires traversal after body mutations;
+it does not retain an invalidatable iterator. Sorted C++ storage remains
+an intentional difference from native insertion order.
+The existing live `values`/map-only `keys` ranges are safe library APIs,
+not a substitute for either source-loop contract.
 They retain a copied key and advance via `upper_bound`, so current-cell
 deletion through an alias is safe. Do not accept a temporary in a borrowed
 live range. Completed argument vectors remain independent values.
@@ -397,7 +402,10 @@ when their effects or failures make order observable.
 strings and string cells. Keep DD#77's complete, signed-i64 grammar and
 allocation-free parsing. Invalid or out-of-range input follows disposition,
 not ArithmeticError; valid zero must not default. Required messages are
-lazy and use the existing status-2 renderer. EXIT remains checked. Generated
+lazy and use the existing status-2 renderer in the public library. Generated
+word requirements adapt that failure to source status 1 without catching
+operand or allocation failures. Integer word elision retains rendered `0`;
+do not substitute the library's zero-eliding helper. EXIT remains checked. Generated
 ERR wraps operational failures in a terminal source adapter: report once,
 terminate without re-entry or continuation, and do not leak an exception into
 the host. This is not ERR attempt/recovery support. Hand-written host ERR
@@ -410,6 +418,9 @@ an owned optional string: missing is an ordinary lookup result, never an
 automatic abort (DD#101), and present-empty stays present. Reject NUL names
 and surface actual allocation/metadata failures rather than inventing absence.
 These helpers add no source taint/admission checks or environment mirroring.
+Generated `getenv` uses a separate counted-name adapter to preserve native
+source lookup behavior, including first-match and NUL-name semantics. Do not
+weaken the public library helper's stricter name contract to implement it.
 
 String operations take counted values, not variable names. Use the shared
 `strlen`/`substring`/`toupper`/`tolower`/`is_print`/`is_graph` helpers for

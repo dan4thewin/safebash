@@ -3197,6 +3197,41 @@ ERR { echo "$frozen" }
     }
 
     #[test]
+    fn prepared_argv_iteration_does_not_declare_its_start() {
+        let source = prepare_source(
+            "argv-iteration.sb",
+            r#"
+argv 1 incoming
+attest item in incoming p?
+for argument in $(argv 1) { attest argument p?; echo "$argument" }
+for first in $(argv) { attest first p?; echo "$first" }
+echo $(len incoming)
+"#,
+            TaintEnforcement::Enforced,
+            regex_validate::Syntax::Plan9,
+        );
+        assert!(
+            source
+                .types
+                .vars
+                .keys()
+                .all(|name| source.names.bindings.contains_key(name)),
+            "argv start offsets are not bindings"
+        );
+        assert_eq!(source.types.collections.get("incoming"), Some(&false));
+        let observations = source.semantics.taint.input_observations.borrow();
+        let readers: Vec<_> = observations
+            .values()
+            .flatten()
+            .filter_map(|observation| match &observation.kind {
+                validate::InputObservationKind::Reader { target, .. } => Some(target.as_str()),
+                validate::InputObservationKind::Output { .. } => None,
+            })
+            .collect();
+        assert_eq!(readers, ["incoming"], "argv slices have no reader target");
+    }
+
+    #[test]
     fn prepared_source_retains_checked_joins() {
         let source = prepare_source(
             "prepared-source.sb",

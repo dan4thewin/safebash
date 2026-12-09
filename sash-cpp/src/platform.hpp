@@ -65,6 +65,7 @@ class FileDescriptor {
     FileDescriptor &operator=(FileDescriptor &&) = delete;
 
     [[nodiscard]] int get() const noexcept { return fd_; }
+    [[nodiscard]] int release() noexcept;
     [[nodiscard]] static bool owns(int fd) noexcept;
     [[nodiscard]] static std::error_code close_inherited(int preserved) noexcept;
     void close();

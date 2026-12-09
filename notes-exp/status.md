@@ -21,7 +21,17 @@ supersedes the native-free producer requirement. The
 scope correction, not by completing its original endpoint. No new frontend
 CFG or consumer-private validity checker is needed as a prerequisite.
 Keep source-shaped C++, library/runtime-owned behavior and the delivered
-source-fact improvements. Existing upstream validation remains unchanged.
+source-fact improvements. Existing upstream safety checks are retained.
+
+DG's current focus is core language and collections/filesystems, not signals
+or ERR attempts. [Journal 091](journal/091-core-collections-filesystems.md)
+delivers scalar lookups, string/shape helpers, shared list dispositions,
+typed collection construction/append/slice/unset/iteration, caught test
+attests, filesystem predicates, path/cwd/temporary-directory operations and
+the common glob/rglob selector. Source Array loops use ordinal traversal over
+current sorted population; the public runtime's live-key range remains distinct.
+The [capability manifest](../sash-cpp/transpiler/README.md) owns precise subform
+limits. Core/collection completion stays open.
 
 `prepare_source` now owns canonical names, const/scratch declaration facts,
 contextual ERR imports, global identities, source descriptors, resolved
@@ -201,12 +211,14 @@ their separate semantics.
 `--emit-ir --skip-regex-validation` delegates literal syntax to the selected
 C++ engine; shared frontend language, immutable-value `r?` proof and taint
 checks remain. No regex certificates or consumer flow checker are added.
-The corpus has 119 sources, 168 C++ executions and 167 native comparisons, with
+The corpus has 139 sources, 196 C++ executions and 195 native comparisons, with
 five explicit native-only file expectations for the pending ordering repair.
 `operand-order` separately asserts native's existing hoisted-word output and
 C++'s required preservation of earlier values.
 `predicate-capture-redirects` likewise has an explicit native stdout expectation
 for the pending argument-order repair.
+`collection-iteration` independently retains native insertion order and C++
+sorted storage under source-ordinal traversal.
 Forwarded external/exec setup and captured-predicate setup also have explicit
 native expectations and repair owners. DG's existing direction keeps correct
 C++ forwarding instead of copying the native defect; DD88 already settles
@@ -216,12 +228,18 @@ Apple Clang/libc++ each admit their own corpus and pass 211 consumer boundary
 groups. Runtime/generated execution passes on all three and supported GNU
 ASan, with 100 runtime groups and four helper I/O cases; that ASan campaign
 independently generates its own corpus.
-The handwritten C++ runtime/examples are unchanged. Journal 088 reruns the
-ordinary GCC 9.4.0/C++17 slice with fresh products and 237 consumer boundary
-cases, not Clang, Apple or sanitizer campaigns. The generated-execution and
-native-comparison counts stay 168 and 167.
-The latest native gate preserves all 13,790 preceding identities/statuses,
-with no additions, retirements or flips and the same 22 C skips. See the
+Those cross-toolchain measurements are historical, not evidence for the latest
+increment. Journal 091's ordinary GCC 9.4.0/C++17 campaign passes 265 consumer
+boundary cases, four helper I/O cases, 106 runtime groups and all 196 generated
+executions. The runtime changes; handwritten examples do not. Ten calibrated
+directory-fault injections and ownership-checker controls pass. Compiled
+consumer/runtime loss controls fail as predicted and restore their private
+positives. The accepted corpus keeps its original producer identity; the final
+compiler re-exports all 139 frozen sources to byte-identical JSON separately.
+The latest native gate has 13,794 checks, preserving all 13,790 preceding
+identities/statuses and the same 22 C skips. Exactly four `atteststatus.1/.2`
+mode IDs are new; there are no flips or retirements. The unit counts are
+307/27/20. See the
 [capability manifest](../sash-cpp/transpiler/README.md),
 [wire reference](../docs/IR.md) and
 [journal 075](journal/075-sole-reader-pipeline-captures.md) for the sole-reader
@@ -254,8 +272,9 @@ Direct slurp conditions retain the native
 recoverable-file policy owner, and unsupported anonymous results remain explicit.
 Existing bounded jobs preserve native's wrapper/PID contract, and persistent setup
 still checks under discard; no other pending native policies are adopted.
-`glob` and `rglob` remain refused together under the
-[remaining runtime's common-selector owner](tasks/cpp-transpiler-runtime-before-ir.md#remaining-directory-selectors).
+`glob` and `rglob` now share the
+[delivered selector](tasks/cpp-transpiler-runtime-before-ir.md#directory-selectors---delivered);
+the whole runtime/language owners remain open.
 The [native-free preparation requirement](tasks/cpp-backend-independent-frontend.md)
 is superseded; it no longer blocks feature delivery.
 The [signal](tasks/ir-signal-plan-export.md) and
@@ -263,9 +282,11 @@ The [signal](tasks/ir-signal-plan-export.md) and
 source/runtime behavior without requiring native scheduling observations.
 Signal support remains explicitly unavailable until their implementation and
 execution gates pass.
-Relative exec targets, cwd mutation, self-tail calls and remaining core
-values/collections/control forms retain [language completion](tasks/cpp-language-completion.md),
-as already recorded in the inventory. ERR attempts remain there too.
+String substring/arithmetic modifiers, scalar/cell compound assignment,
+remaining typed construction/conversion and keys fillers, converting attest,
+`-t`, self-tail calls and remaining values/control forms retain
+[language completion](tasks/cpp-language-completion.md), as recorded in the
+inventory. ERR attempts remain there too.
 The source-operation/fact/owner [inventory](tasks/cpp-current-main-inventory.json)
 records bounded implementation, not whole-family support. Baseline, shared
 facts, JSON, bounded runtime, first slice, regex and process/reader owners are complete;
@@ -282,6 +303,9 @@ Native ordering, [external/exec setup forwarding](../notes/tasks/bug-return-exec
 [PID narrowing](../notes/tasks/bug-wait-pid-selector-truncation.md) and
 [latch loss](../notes/tasks/bug-handling-branch-drops-latch.md) retain their own
 repair owners; an explicit C++ admission limit does not repair them.
+The new [capture-body splat-check gap](../notes/tasks/bug-splat-check-skips-capture-bodies.md)
+is separately backlogged; its invalid echo fixture was replaced with a legal
+source function, not admitted as a target difference.
 The capture-local `$!` false refusal remains with the
 [nested-body latch owner](../notes/tasks/bug-sb5012-sb5094-nested-body-flow.md);
 the generated job fixture uses wait-any.

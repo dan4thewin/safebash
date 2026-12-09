@@ -1,0 +1,16 @@
+for path in plain dir/name dir/name/ / /a/b a//b {
+    echo "path:[$(basename "$path")]:[$(dirname "$path")]"
+}
+for path in / /a /a/ /a_b/.hidden/x-2 /a.b {
+    if [[ cpath? $path ]] { echo clean } else { echo wrong }
+}
+for path in "" relative // /a// /a/./b /a/../b /-a /a/-b "/a b" $'/a\@b' {
+    if [[ cpath? $path ]] { echo wrong } else { echo rejected }
+}
+str first=dir/old
+fn change -> int {
+    first=dir/new
+    return 7
+}
+echo "ordered:$(basename "$first"):$(change):$(dirname "$first")"
+exit 0

@@ -83,11 +83,7 @@ UNSUPPORTED = {
                                 "attest text [[ -n $text ]]\necho \"$text\"\n",
     "anonymous-logical-forward": "str text=$(echo inside; return /bin/true && /bin/false)\n"
                                 "attest text -n\necho \"$text\"\n",
-    "unused-require": "fn unused { str text=x; echo \"${text:?required}\" }\n"
-                      "if /bin/false { unused }\necho safe\n",
-    "redirect-require": "str path=output\necho safe >\"${path:?required}\"\n",
     "buffer-status-return": "str text=$(echo inside; return 7)\necho \"$text\"\n",
-    "directory-regex": "rglob _paths . x\necho \"$(len _paths)\"\n",
     "arithmetic-call": "echo \"$(( (strlen x) ))\"\n",
     "arithmetic-default": "str value=\"\"\necho \"$(( ${value:-3} + 1 ))\"\n",
     "signals": "signal 2 EXIT\necho safe\n",
@@ -336,6 +332,87 @@ def objects(value):
     elif isinstance(value, list):
         for child in value:
             yield from objects(child)
+
+
+def predicate_controls(suite, documents):
+    document = documents["collection-attests"]
+    facts = document["facts"]
+    binding = next(row for row in facts["bindings"] if row["name"] == "number")
+    owner = next(i for i, row in enumerate(facts["scopes"]) if row["id"] == binding["owner"])
+    references = [(i, row) for i, row in enumerate(facts["references"])
+                  if row["value"]["reference"].get("binding") == binding["id"]]
+    binder = next(i for i, row in references if row["value"]["role"]["kind"] == "predicate_binder")
+    reads = {row["node"] for _, row in references if row["value"]["role"]["kind"] == "value"}
+    words = [i for i, row in enumerate(facts["types"]["scalar_words"]) if row["node"] in reads]
+    require(len(words) == 2 and
+            all(facts["types"]["scalar_words"][i]["value"] == "string" for i in words),
+            "integer collection fixture must retain two string-typed predicate reads")
+    types = facts["types"]["bindings"]
+    require(not any(row["binding"] == binding["id"] for row in types),
+            "fixture unexpectedly supplies the predicate binding type")
+    other = next(i for i, row in enumerate(facts["scopes"])
+                 if row["owner"]["kind"] == "predicate" and row["id"] != binding["owner"])
+    owners = copy.deepcopy(facts["scopes"])
+    owners[owner]["node"], owners[other]["node"] = owners[other]["node"], owners[owner]["node"]
+    supplied = {"binding": binding["id"], "scalar_or_element": "string", "collection": None}
+    path = suite.options.corpus / "collection-attests.json"
+    data = mutated(document, ("facts", "types", "bindings"), types + [supplied])
+    suite.case("predicate-supplied-type", lambda: positive(suite, "predicate-supplied-type", path, data))
+    for name, path, value, message in (
+        ("role", ("facts", "references", binder, "value", "role", "kind"), "attest_subject",
+         "attest binder has wrong predicate owner or role"),
+        ("owner", ("facts", "scopes"), owners,
+         "attest binder has wrong predicate owner or role"),
+        ("missing-read-type", ("facts", "types", "scalar_words", words[0]), REMOVE,
+         "missing predicate read scalar type"),
+        ("unknown-read-type", ("facts", "types", "scalar_words", words[0], "value"), None,
+         "missing predicate read scalar type"),
+        ("conflicting-reads", ("facts", "types", "scalar_words", words[0], "value"), "int",
+         "predicate read scalar types disagree"),
+    ):
+        name = "predicate-" + name
+        data = mutated(document, path, value)
+        suite.case(name, lambda: suite.refuse(name, data, "invalid IR: " + message))
+    conflicting = copy.deepcopy(document)
+    conflicting["facts"]["types"]["bindings"].append(dict(supplied, scalar_or_element="int"))
+    observations = [row for row in objects(conflicting["facts"]["native_lowering"])
+                    if row.get("name") == binding["id"] and "version" in row and "type" in row]
+    require(observations, "predicate fixture must carry native binder observations")
+    for row in observations:
+        row["type"] = "int"
+    data = json.dumps(conflicting).encode()
+    suite.case("predicate-conflicting-binding", lambda: suite.refuse(
+        "predicate-conflicting-binding", data, "invalid IR: attest binder/checked type disagreement"))
+
+
+def lowered_storage_controls(suite, documents):
+    for tag in ("int", "string"):
+        name = "lowered-int-collection-" + tag
+        document = copy.deepcopy(documents["collection-slices"])
+        bindings = {row["binding"] for row in document["facts"]["types"]["bindings"]
+                    if row["collection"] is not None and row["scalar_or_element"] == "int"}
+        references = [row for row in objects(document["facts"]["native_lowering"])
+                      if row.get("name") in bindings and "version" in row and "type" in row]
+        require(references, name + ": actual producer has no integer collection evidence")
+        for row in references:
+            row["type"] = tag
+        data = json.dumps(document).encode()
+        path = suite.options.corpus / "collection-slices.json"
+        suite.case(name, lambda: positive(suite, name, path, data))
+    for name, fixture, binding, tag in (
+        ("lowered-string-collection-int", "collection-slices", "source", "int"),
+        ("lowered-scalar-type", "core-boundaries", "phase", "string"),
+    ):
+        document = copy.deepcopy(documents[fixture])
+        references = [row for row in objects(document["facts"]["native_lowering"])
+                      if row.get("name") == binding and "version" in row and "type" in row]
+        require(references and all(row["type"] != tag for row in references),
+                name + ": actual producer has no matching evidence to change")
+        for row in references:
+            row["type"] = tag
+        data = json.dumps(document).encode()
+        suite.case(name, lambda: suite.refuse(
+            name, data, "invalid IR: lowered storage/checked type disagreement"))
 
 
 def related_controls(suite, documents):
@@ -650,6 +727,8 @@ def main():
         suite.case("source-handler-" + name,
                    lambda: source_handler_control(suite, name, documents[name]))
     suite.case("source-handler-imports", lambda: source_handler_imports(suite, documents["terminal"]))
+    lowered_storage_controls(suite, documents)
+    predicate_controls(suite, documents)
     source_capture_refusals(suite, documents["captures"])
     data = json.dumps(documents["functions"]).encode()
     version = f'"ir_version": {WIRE_VERSION}'.encode()

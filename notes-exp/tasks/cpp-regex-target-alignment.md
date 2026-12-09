@@ -73,12 +73,13 @@ producer. These are implementation choices, not a new proof protocol.
   ordinary destination. Preserve empty groups, zero-length matches, and
   unchanged destination on failure.
 
-The conditional `rglob` integration moves with `glob` to the
-[remaining runtime's common-selector delivery](cpp-transpiler-runtime-before-ir.md#remaining-directory-selectors).
-Both remain refused. That owner reuses the delivered regex machinery rather
-than implementing another directory walker or interpreting regex as glob.
-This explicit handoff closes this milestone without claiming selector support
-or creating a dependency cycle.
+The conditional `rglob` integration moved with `glob` to the
+[runtime's common-selector delivery](cpp-transpiler-runtime-before-ir.md#directory-selectors---delivered).
+That handoff is now implemented and recorded in
+[journal 091](../journal/091-core-collections-filesystems.md), reusing the
+delivered regex machinery and a shared directory walker rather than
+interpreting regex as glob. Its new Linux GCC/C++17 evidence is separate from
+this milestone's earlier cross-toolchain campaigns.
 
 ## Evidence
 

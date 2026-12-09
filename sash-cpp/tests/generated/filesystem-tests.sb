@@ -1,0 +1,20 @@
+/bin/sh -c 'mkdir data; printf x >regular; : >empty; ln regular alias; ln -s regular link; ln -s absent dangling; mkfifo fifo; chmod 6600 regular; chmod 1700 data; touch -t 202001010000 old; touch -t 202001010001 newer'
+if [[ -e regular && -f regular && -s regular && -r regular && -w regular ]] {
+    echo regular
+}
+if [[ -d data && -x data && -k data ]] { echo directory }
+if [[ -g regular && -u regular && -G regular && -O regular ]] { echo owner }
+if [[ -L dangling && -h dangling && ! -e dangling ]] { echo dangling }
+if [[ -c /dev/null && -p fifo && ! -b regular && ! -S regular ]] { echo kinds }
+if [[ -f empty && ! -s empty && ! -e absent && ! -e "" ]] { echo empty }
+if [[ newer -nt old && old -ot newer && ! newer -nt newer && -N newer ]] { echo time }
+if [[ regular -ef alias && regular -ef link && ! regular -ef old ]] { echo same }
+if [[ regular -nt absent && absent -ot regular && ! absent -nt missing ]] { echo missing }
+if [[ regular -nt "" && "" -ot regular ]] { echo missing-empty }
+str bad=$'regular\@suffix'
+if [[ ! -e $bad && ! $bad -ef regular && ! regular -ef $bad &&
+      ! regular -nt $bad && ! $bad -nt regular &&
+      ! regular -ot $bad && ! $bad -ot regular ]] {
+    echo nul
+}
+exit 0

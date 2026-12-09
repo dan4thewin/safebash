@@ -640,6 +640,18 @@ Do not replace this with a plain map range-for when the body can erase
 the current cell. Temporary containers are rejected by the live-range API.
 Collection helpers do not insert lifecycle checkpoints.
 
+Generated source Array value loops instead advance by ordinal through the
+current population. Their private adapter reacquires traversal and copies each
+value, preserving mutation semantics without retaining an invalidatable
+iterator. C++ sorted storage remains an intentional difference from native
+insertion order; neither source loop is defined by this public live-key API.
+
+`slice(array, start, count = nullopt)` returns a dense owned snapshot of present
+positions, not an index interval. Negative bounds raise `CommandError(1)`;
+large bounds clamp to the available population. The source consumer appends
+that completed snapshot to an ordinary target or publishes it after scratch
+expiry. `array_from_values(vector)` constructs a dense typed Array.
+
 `snapshot_keys(map)` returns a separate dense string array, unchanged by
 later map mutations. DD16 source key loops must traverse that saved array,
 not the live `keys(map)` range; lookups in the body still use the current
@@ -764,10 +776,12 @@ Program inputs use explicit C `argc`/`argv`, not hidden global state:
 | `arg(count, arguments, index)` | Owned argument string; absence raises `SetupError` |
 | `arg(count, arguments, index, fallback)` | Eager fallback only for absence, not a present empty argument |
 | `getenv(name)` | Owned optional string: absent is `nullopt`, present-empty is an engaged empty string |
+| `lookup_arg(count, arguments, index)` | Owned optional argument for generated presence handling; negative indices raise `CommandError(1)` |
+| `lookup_env(name)` | Counted-name, first-matching environment entry for generated source semantics; separate from strict `getenv` validation |
 
 Use the ordinary host `argc` for the count, including the program name.
-Negative indices and malformed metadata raise `SetupError`; slices starting
-at or beyond the count are empty. A low-level empty C++ frame `(0, nullptr)`
+For `argv`/`arg`, negative indices and malformed metadata raise `SetupError`;
+slices starting at or beyond the count are empty. A low-level empty C++ frame `(0, nullptr)`
 is valid, although a real sash program includes argv0. Callers must provide
 an actual C argument vector of the stated extent and lifetime; metadata
 guards cannot validate arbitrary bad pointer extents.
@@ -810,8 +824,45 @@ Failed required conversion preserves the assignment target and follows
 ordinary unwinding and ERR routing from main or checked EXIT. ERR must
 explicitly handle this operational failure. Source taint, default admission,
 and the `i?` predicate's source syntax remain producer responsibilities.
-The first consumer supports defaulted positional/argc values, not bare lookup
-presence, environment, explicit string conversion or bulk-read families.
+The consumer supports bare/defaulted argument and environment lookups,
+preserving presence separately from text and selecting defaults only on
+absence. Generated require operations project the public helper's status 2
+onto source status 1. Explicit arithmetic string conversion remains refused;
+the [capability manifest](transpiler/README.md) defines all admitted forms.
+
+### Filesystem values and directory selection
+
+`file_test(FileTest, path)`, `file_newer(left, right)` and
+`file_same(left, right)` implement the admitted source file predicates.
+Filename NUL gives false without looking up its prefix. Both binary operands
+are guarded before missing-side answers. `ModifiedSinceRead` compares whole
+seconds inclusively; newer/older comparisons retain nanoseconds and
+existing-versus-missing behavior. Same-file uses device/inode identity.
+
+`try_chdir(path)` returns a `CommandResult`; `getcwd()` returns counted owned
+text. `try_mkdtemp(parent = "/tmp")` returns `PathResult { path, result }`,
+allocating result storage before owner-only creation. Relative parents are
+anchored to cwd while preserving kernel symlink/`..` resolution. Failed
+creation returns an empty path and failed result; resource faults throw.
+`is_cpath(text)` is the source path-shape predicate, not filesystem existence.
+`basename`/`dirname` implement source regex sugar, not POSIX path normalization.
+
+`try_glob(patterns)` and `try_rglob(directory, patterns)` return
+`SelectionResult { values, result }`. They enumerate through owned private
+descriptors, close before publication, and return dense absolute-path batches.
+Glob allows at most one basename star and literal directory prefixes, with
+explicit leading-dot matching. Rglob uses ECMAScript regex matching on
+basenames without that extra dotfile filter. Neither selects `.` or `..`.
+
+Each pattern's results are sorted bytewise; source-order batches retain
+duplicates. Paths are lexically normalized, not symlink-resolved. Empty
+pattern lists succeed without enumeration, whereas open/read/getcwd failures
+are explicit failed results. Resource exhaustion and close failures throw.
+A later pattern failure exposes no earlier partial batch. Callers append only
+a successful completed batch; generated scratch expiry precedes operands.
+[Journal 091](../notes-exp/journal/091-core-collections-filesystems.md) records
+the Linux execution, fault/ownership controls and generated-source acceptance;
+this increment does not extend earlier Apple or sanitizer evidence.
 
 ### Counted byte strings and ASCII operations
 

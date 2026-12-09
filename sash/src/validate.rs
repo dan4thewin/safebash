@@ -6847,7 +6847,7 @@ fn is_argv_splat_expr(expr: &Expr) -> bool {
 /// `argv` / `argv N` — the splat spelling, as opposed to DD#60's out-param
 /// fill `argv a` / `argv N a`. See [`is_argv_splat_expr`] for why the
 /// argument is what tells them apart.
-fn argv_command_is_splat(c: &Command) -> bool {
+pub(crate) fn argv_command_is_splat(c: &Command) -> bool {
     match c.args.as_slice() {
         [] => true,
         [index] => is_bare_index_literal(index),
@@ -8466,8 +8466,11 @@ fn is_value_split(name: &str, c: &Command) -> bool {
 
 fn tainted_read_target(c: &Command) -> Option<&str> {
     let name = expr_literal_str(&c.name);
-    if !matches!(name, "read" | "readline" | "mapfile" | "argv") || is_value_split(name, c) {
-        return None;
+    match name {
+        "argv" if argv_command_is_splat(c) => return None,
+        "read" if is_value_split(name, c) => return None,
+        "read" | "readline" | "mapfile" | "argv" => {}
+        _ => return None,
     }
     c.args
         .iter()

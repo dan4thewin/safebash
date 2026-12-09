@@ -68,26 +68,21 @@ impl Emitter<'_> {
         Ok((self.temp(&value), scalar))
     }
 
-    fn parameter(
+    pub(super) fn parameter(
         &mut self,
         expr: &Expr,
         index: Option<&Expr>,
         operator: Option<&str>,
         operand: Option<&Expr>,
     ) -> Result<String, String> {
-        let (binding, ty) = self.reference(id(expr)?)?;
-        if operator.is_some() && ty.scalar != Scalar::String {
+        let (value, scalar) = self.reference_value(expr, index)?;
+        if operator.is_some() && scalar != Scalar::String {
             return self.unsupported(expr, "integer parameter operator");
         }
-        let value = if let Some(index) = index {
-            self.cell_read(expr, index)?
-        } else {
-            ensure(
-                ty.collection.is_none() && ty.scalar == self.checked.scalar(expr)?,
-                "parameter binding/type disagreement",
-            )?;
-            binding
-        };
+        ensure(
+            scalar == self.checked.scalar(expr)?,
+            "parameter binding/type disagreement",
+        )?;
         match operator {
             None => Ok(value),
             Some(":-") => {
@@ -99,6 +94,14 @@ impl Emitter<'_> {
                 Ok(format!(
                     "({value}.empty() ? {} : {value})",
                     string(fallback)
+                ))
+            }
+            Some(":?") => {
+                let message = operand.map(literal).transpose()?.unwrap_or("");
+                let value = self.temp(&value);
+                Ok(format!(
+                    "source_require([&] {{ return sash::required_value({value}, [] {{ return {}; }}); }})",
+                    string(message)
                 ))
             }
             Some(_) => self.unsupported(expr, "parameter operator"),
@@ -131,13 +134,31 @@ impl Emitter<'_> {
     }
 
     fn cell_read(&mut self, expr: &Expr, index: &Expr) -> Result<String, String> {
-        let (collection, ty) = self.reference(id(expr)?)?;
+        let (value, scalar) = self.reference_value(expr, Some(index))?;
         ensure(
-            ty.scalar == self.checked.scalar(expr)?,
+            scalar == self.checked.scalar(expr)?,
             "cell element/type disagreement",
         )?;
-        let index = self.index(index, ty.collection.ok_or("cell read from scalar binding")?)?;
-        Ok(format!("sash::cell({collection}, {index})"))
+        Ok(value)
+    }
+
+    pub(super) fn reference_value(
+        &mut self,
+        expr: &Expr,
+        index: Option<&Expr>,
+    ) -> Result<(String, Scalar), String> {
+        let (binding, ty) = self.reference(id(expr)?)?;
+        let value = if let Some(index) = index {
+            let index = self.index(index, ty.collection.ok_or("cell read from scalar binding")?)?;
+            format!("sash::cell({binding}, {index})")
+        } else {
+            ensure(
+                ty.collection.is_none(),
+                "scalar read from collection binding",
+            )?;
+            binding
+        };
+        Ok((value, ty.scalar))
     }
 
     pub(super) fn index(&mut self, expr: &Expr, kind: CollectionKind) -> Result<String, String> {
@@ -233,14 +254,8 @@ impl Emitter<'_> {
         let batch = self.temp(&format!("{}{{}}", cpp_type(target)));
         match (&expr.kind, target.collection) {
             (ExprKind::Array { items }, Some(CollectionKind::Array)) => {
-                for (index, item) in items.iter().enumerate() {
-                    let value = self.assignment_value(item, target.scalar)?;
-                    let index =
-                        i64::try_from(index).map_err(|_| "array literal exceeds i64 domain")?;
-                    self.line(&format!(
-                        "sash::set_cell({batch}, {}, {value});",
-                        number(index)
-                    ));
+                for item in items {
+                    self.array_item(&batch, item, target)?;
                 }
             }
             (ExprKind::AssocArray { items }, Some(CollectionKind::Map)) => {
@@ -255,15 +270,6 @@ impl Emitter<'_> {
             _ => return self.unsupported(expr, "collection constructor"),
         }
         Ok(batch)
-    }
-
-    pub(super) fn words(&mut self, args: &[Expr]) -> Result<String, String> {
-        let words = self.temp("std::vector<std::string>{}");
-        for expr in args {
-            let (value, scalar) = self.word(expr)?;
-            self.line(&format!("{words}.push_back({});", text(&value, scalar)));
-        }
-        Ok(words)
     }
 
     pub(super) fn capture(
@@ -309,6 +315,25 @@ impl Emitter<'_> {
         let operation = self.checked.operation(id(statement)?)?;
         match &kind {
             CaptureKind::Value { r#type } => {
+                if operation.name == "mkdtemp"
+                    && matches!(operation.target, CommandTarget::Intrinsic { .. })
+                {
+                    ensure(
+                        *r#type == Scalar::String,
+                        "mkdtemp capture is not string typed",
+                    )?;
+                    let value = self.mkdtemp_value(statement, args, usage)?;
+                    return Ok(self.capture_result((value, Scalar::String), usage));
+                }
+                if matches!(operation.name.as_str(), "arg" | "getenv")
+                    && matches!(operation.target, CommandTarget::Intrinsic { .. })
+                {
+                    ensure(
+                        *r#type == Scalar::String,
+                        "lookup capture is not string typed",
+                    )?;
+                    return self.lookup_value(statement, &operation.name, args, usage);
+                }
                 if matches!(operation.name.as_str(), "match" | "sub" | "gsub")
                     && matches!(operation.target, CommandTarget::Builtin { .. })
                 {
@@ -492,15 +517,6 @@ impl Emitter<'_> {
                 "static_cast<std::int64_t>(program_argc)".into(),
                 Scalar::Int,
             ),
-            ("arg", [index, fallback]) => {
-                let index = self.integer_operand(index)?;
-                let (fallback, ty) = self.word(fallback)?;
-                ensure(ty == Scalar::String, "argument default is not string typed")?;
-                (
-                    format!("sash::arg(program_argc, program_argv, {index}, {fallback})"),
-                    Scalar::String,
-                )
-            }
             ("len", [collection]) => {
                 let (name, ty) = self.reference(id(collection)?)?;
                 ensure(ty.collection.is_some(), "len operand is not a collection")?;
@@ -511,6 +527,30 @@ impl Emitter<'_> {
                 ensure(ty == Scalar::String, "strlen operand is not string typed")?;
                 (format!("sash::strlen({value})"), Scalar::Int)
             }
+            ("toupper" | "tolower" | "basename" | "dirname", [arg]) => {
+                let (value, ty) = self.word(arg)?;
+                ensure(
+                    ty == Scalar::String,
+                    "string transform operand is not string typed",
+                )?;
+                (format!("sash::{name}({value})"), Scalar::String)
+            }
+            ("getcwd", []) => ("sash::getcwd()".into(), Scalar::String),
+            ("join", [collection, separator @ ..]) if separator.len() <= 1 => {
+                let (collection, ty) = self.reference(id(collection)?)?;
+                ensure(ty.collection.is_some(), "join operand is not a collection")?;
+                let separator = if let Some(separator) = separator.first() {
+                    let (value, ty) = self.word(separator)?;
+                    ensure(ty == Scalar::String, "join separator is not string typed")?;
+                    value
+                } else {
+                    string(" ")
+                };
+                (
+                    format!("sash::join({collection}, {separator})"),
+                    Scalar::String,
+                )
+            }
             _ => {
                 return self.unsupported(
                     node,
@@ -519,6 +559,50 @@ impl Emitter<'_> {
             }
         };
         Ok((self.temp(&expression), scalar))
+    }
+
+    fn lookup_value(
+        &mut self,
+        node: &Stmt,
+        name: &str,
+        args: &[Expr],
+        usage: Use,
+    ) -> Result<CapturedValue, String> {
+        let [key, rest @ ..] = args else {
+            return self.unsupported(node, "lookup argument shape");
+        };
+        ensure(rest.len() <= 1, "lookup has invalid arity")?;
+        let call = if name == "arg" {
+            let index = self.integer_operand(key)?;
+            format!("sash::lookup_arg(program_argc, program_argv, {index})")
+        } else {
+            let (key, ty) = self.word(key)?;
+            ensure(ty == Scalar::String, "environment name is not string typed")?;
+            format!("sash::lookup_env({key})")
+        };
+        let fallback = if let Some(fallback) = rest.first() {
+            ensure(
+                usage == Use::Statement,
+                "defaulted lookup has no status result",
+            )?;
+            let (fallback, ty) = self.word(fallback)?;
+            ensure(ty == Scalar::String, "lookup default is not string typed")?;
+            Some(fallback)
+        } else {
+            ensure(
+                matches!(usage, Use::Condition | Use::Discard),
+                "bare lookup presence is not consumed",
+            )?;
+            None
+        };
+        let lookup = self.temp(&call);
+        let value = if let Some(fallback) = fallback {
+            self.temp(&format!("{lookup}.value_or({fallback})"))
+        } else {
+            self.line(&format!("last_status = {lookup}.has_value() ? 0 : 1;"));
+            self.temp(&format!("{lookup}.value_or(std::string{{}})"))
+        };
+        Ok(self.capture_result((value, Scalar::String), usage))
     }
 
     pub(super) fn state_slot(name: &str) -> Option<&'static str> {
@@ -589,7 +673,15 @@ impl Emitter<'_> {
                     "-n" => format!("!{value}.empty()"),
                     "-z" => format!("{value}.empty()"),
                     "r?" => format!("sash::is_regex({value})"),
-                    _ => return self.unsupported(test, "unary test"),
+                    "i?" => format!("sash::is_int({value})"),
+                    "p?" => format!("sash::is_print({value})"),
+                    "g?" => format!("sash::is_graph({value})"),
+                    "0?" => format!("{value}.find('\\0') != std::string::npos"),
+                    "cpath?" => format!("sash::is_cpath({value})"),
+                    other => match filesystem::file_test(other) {
+                        Some(test) => format!("sash::file_test(sash::FileTest::{test}, {value})"),
+                        None => return self.unsupported(test, "unary test"),
+                    },
                 };
                 Ok(self.temp(&expression))
             }

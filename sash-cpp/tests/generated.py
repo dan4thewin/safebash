@@ -18,6 +18,46 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / "tests" / "generated"
 WIRE_VERSION = 9
 EXPECTED = {
+    "collection-attests": b"valid\nscalar:1\narray:1\nmap:1\nregex:1\ndone\n",
+    "core-lists": b"[begin]\n[two words]\n[]\n[three]\n[fallback]\n[end]\n[]\n"
+    b"[two words]\n[]\n[three]\n[0]\n[a\0b]\n[]\n5:two words:[]:after\n"
+    b"[value]\nvalue\n[3]\n[5]\n[0]\n9,3,5,10,3,5\n3,5\n",
+    "core-required": b"ERR:1:old\n",
+    "collection-iteration": b"value:first\nvalue:changed\nvalue:new\n"
+    b"number:3\nnumber:7\nargument:alpha\nargument:two words\n"
+    b"erased:first\nerased:third\ninserted:first\ninserted:first\ninserted:last\n",
+    "directory-glob": b"prefix\na.txt\nb.txt\nfolder.txt\n.hidden\na.txt\n"
+    b"none:0\npartial:1:6:prefix\ninvalid:1:6\nnul:1:6\nempty:6\n",
+    "directory-rglob": b"prefix\na.txt\nb.txt\nfolder.txt\n.hidden\nb.txt\na.txt\n"
+    b"empty:7:1\nmissing:1:7\n",
+    "directory-lists": b"head\na.txt\nb.txt\nfolder.txt\n*.txt\n*\n.hidden\ntail\na.txt\n"
+    b"loop:b.txt\nloop:.hidden\nliteral:files/*.txt\ndone\n",
+    "directory-publication": b"partial:1:1:kept:1\nfresh:2\nempty:0\n",
+    "directory-operands": b"first\nready:1\nsecond\nERR:7:2:0\n",
+    "core-lookups": b"arg:argument\nempty:[]\nabsent:[]\nenv:value\nenv-empty:[]\n"
+    b"env-absent:[]\ndiscard:[]\nenv-discard:[]\ndefault-empty:[]\n"
+    b"default-present:argument\nordered:value:1\nfallback:fallback:2\nindex:argument:99:12\n",
+    "core-strings": b"upper:ABC\0Z\nlower:abc\0z\njoin:,last,tail\n"
+    b"numbers:7/0/-12/9223372036854775807\nempty:[]\nslot:\0last\0tail\n"
+    b"args:3:first//last:first\ncaptured:first,,last\n",
+    "core-shapes": b"int:yes\nint:no\nint:yes\nint:no\nint:no\n"
+    b"spaced\ngraphic\nempty\nnonascii\ncounted-nul\n",
+    "collection-slices": b"middle:two\nself:zero/two/last/two/last\ninteger:30\n"
+    b"empty:0:prefix\nargs:second/third\nargs:\nslots:prefix,two\nordered:changed:11\n",
+    "collection-argv": b"append:4:prefix:one:[]:last\nkept:4:last\n"
+    b"first:2:[]:last\nsecond:2:[]:last\nempty-scratch:0\n",
+    "collection-unset": b"zero:0:0:0:0\ncells:0:0\nslots:0:0\n",
+    "path-values": b"path:[plain]:[plain]\npath:[name]:[dir]\npath:[]:[dir/name]\n"
+    b"path:[]:[]\npath:[b]:[/a]\npath:[b]:[a/]\n"
+    + b"clean\n" * 5 + b"rejected\n" * 10 + b"ordered:old:7:dir\n",
+    "filesystem-tests": b"regular\ndirectory\nowner\ndangling\nkinds\nempty\ntime\n"
+    b"same\nmissing\nmissing-empty\nnul\n",
+    "filesystem-paths": b"entered\nmissing:1\nunchanged\ncreated\nspelled\ndefault\n"
+    b"missing:[]:1\nempty:[]\nnul:[]\ndiscard:[]\n",
+    "core-boundaries": b"ERR:1:old:1:kept:0\n",
+    "lookup-names": b"present:[prefix=value]\nselected:[prefix=value]\n"
+    b"present:[]\nselected:[]\n" + b"absent:[]\nselected:[fallback]\n" * 2
+    + b"present:[value]\nselected:[value]\npresent:[blank]\nselected:[blank]\n",
     "capture-reader-pipelines": b"complete:2:first\nsecond\nempty:2:\ndiscard:3:payload\n"
     b"break:4:first\nreturn:5:chosen\ndone:5\n",
     "status-forwarding-values": b"and-skip:-257:1\nor-skip:0:101\nand-run:257:211\n"
@@ -176,6 +216,11 @@ EXPECTED = {
     "err-operation": b"ERR:5\n",
     "err-exec-setup": b"ERR:5\n",
 }
+ENVIRONMENTS = {
+    "core-lookups": {"SASH_CPP_INPUT": "value", "SASH_CPP_EMPTY": ""},
+    "filesystem-paths": {"TMPDIR": "absent"},
+    "lookup-names": {"SASH_CPP_INPUT": "prefix=value", "SASH_CPP_EMPTY": "", "": "blank"},
+}
 INPUTS = {
     "status-forwarding-readers": b"record\n",
     "redirected-results": b"record\n",
@@ -265,6 +310,10 @@ NATIVE_FILES = {
     "exec-argument-order": {"argument.out": b""},
 }
 NATIVE_EXPECTED = {
+    # Native arrays retain insertion order; C++ arrays use sorted integer keys.
+    "collection-iteration": b"value:first\nvalue:changed\nvalue:new\n"
+    b"number:3\nnumber:7\nargument:alpha\nargument:two words\n"
+    b"erased:first\nerased:third\ninserted:first\ninserted:last\ninserted:earlier\n",
     "predicate-capture-redirects": b"capture:257:new:7:new:slot:changed:new\n"
     b"external:9:external\nplain:middle:last:changed\nplain:257\ntrue:0\n",
     "exec-setup": b"handled:1\nnegated:0\nERR:1\n",
@@ -289,8 +338,27 @@ PID_FILES = {
 }
 NATIVE_REFUSALS = {"regex-target": b"SB5023"}
 CASES = [
+    ("collection-attests", [], 0, None),
+    ("core-lookups", ["argument", ""], 0, None),
+    ("collection-argv", ["one", "", "last"], 0, None),
+    ("collection-iteration", ["alpha", "two words"], 0, None),
+    ("directory-operands", [], 7, None),
+] + [
+    ("core-required", [mode], 1, (mode + "-required").encode())
+    for mode in ("scalar", "cell", "splat")
+] + [
+    ("core-boundaries", [mode], 1, diagnostic)
+    for mode, diagnostic in (
+        ("arg", b"arg"), ("arg-default", b"arg"), ("slice-start", b"slice"),
+        ("slice-count", b"slice"), ("mkdtemp", b"mkdtemp"),
+        ("redirected", b"arg"), ("discarded", b"arg"))
+] + [
     (name, [], 0, None)
-    for name in ("capture-reader-pipelines", "status-forwarding-values", "status-forwarding-readers",
+    for name in ("core-strings", "core-shapes", "collection-slices", "collection-unset",
+                 "core-lists", "directory-glob", "directory-rglob", "directory-lists",
+                 "directory-publication",
+                 "path-values", "filesystem-tests", "filesystem-paths", "lookup-names",
+                 "capture-reader-pipelines", "status-forwarding-values", "status-forwarding-readers",
                  "redirected-results", "functions", "control", "collections", "exact", "captures",
                  "capture-bodies", "capture-scopes", "capture-readers",
                  "capture-jobs", "capture-descriptors",
@@ -472,6 +540,8 @@ def check_result(name, args, expected_status, diagnostic, result, *, native=Fals
         lines[9:11] = sorted(lines[9:11])
         output = b"".join(lines)
     expected_output = NATIVE_EXPECTED.get(name, EXPECTED[name]) if native else EXPECTED[name]
+    if name == "core-boundaries" and args[0] in ("arg-default", "slice-start", "discarded"):
+        expected_output = b"ERR:1:old:1:kept:1\n"
     if name == "redirected-setup":
         if args == ["condition"]:
             expected_output = b"external:1:0\npredicate:1:0\nnegated:0:0\n"
@@ -535,7 +605,8 @@ def execute(binaries, *, native=False):
         work = binaries / (label + ".work")
         work.mkdir(exist_ok=True)
         result = run([binaries / name, *args], binaries / (label + ".run"),
-                     limit=10, cwd=work, data=INPUTS.get(name, b""))
+                     limit=10, cwd=work, data=INPUTS.get(name, b""),
+                     env=ENVIRONMENTS.get(name))
         check_result(name, args, status, diagnostic, result, native=native)
         files = NATIVE_FILES.get(name, FILES.get(name, {})) if native else FILES.get(name, {})
         if name == "redirected-barriers":

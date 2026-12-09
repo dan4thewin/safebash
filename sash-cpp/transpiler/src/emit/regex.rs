@@ -15,6 +15,15 @@ impl Emitter<'_> {
         }
         let (pattern, ty) = self.word(pattern)?;
         ensure(ty == Scalar::String, "test operand is not string typed")?;
+        let file_test = match op {
+            "-nt" => Some(format!("sash::file_newer({subject}, {pattern})")),
+            "-ot" => Some(format!("sash::file_newer({pattern}, {subject})")),
+            "-ef" => Some(format!("sash::file_same({subject}, {pattern})")),
+            _ => None,
+        };
+        if let Some(expression) = file_test {
+            return Ok(self.temp(&expression));
+        }
         let operator = match op {
             "==" | "=" => "==",
             "!=" => "!=",
@@ -63,17 +72,35 @@ impl Emitter<'_> {
     }
 
     pub(super) fn regex_pattern(&mut self, expr: &Expr) -> Result<String, String> {
-        if let Some(pattern) = static_text(expr) {
-            self.regex
-                .check(&pattern)
-                .map_err(|error| self.locate(expr, error))?;
-        }
+        self.check_regex_word(expr)?;
         let (value, scalar) = self.word(expr)?;
         ensure(
             scalar == Scalar::String,
             "regex pattern is not string typed",
         )?;
         Ok(value)
+    }
+
+    pub(super) fn check_regex_word(&mut self, expr: &Expr) -> Result<(), String> {
+        let candidate = match &expr.kind {
+            ExprKind::ParameterExpansion {
+                operator: Some(operator),
+                operand,
+                ..
+            } if matches!(operator.as_str(), ":-" | "arrvals_default") => operand.as_deref(),
+            ExprKind::DoubleQuoted { parts } | ExprKind::Concat { parts } if parts.len() == 1 => {
+                return self.check_regex_word(&parts[0]);
+            }
+            _ => Some(expr),
+        };
+        if let Some(candidate) = candidate {
+            if let Some(pattern) = static_text(candidate) {
+                self.regex
+                    .check(&pattern)
+                    .map_err(|error| self.locate(candidate, error))?;
+            }
+        }
+        Ok(())
     }
 
     pub(super) fn regex_value(

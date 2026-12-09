@@ -91,9 +91,10 @@ of disappearing. This consumer-only increment needs no new runtime API.
 [Sole parent-reader captures](../journal/075-sole-reader-pipeline-captures.md)
 now share the existing stdout-body path, preserving parent writes and cleanup
 instead of sending the final reader to child-stage emission. This closes the
-bounded process owner after explicit refusal/ownership reconciliation. Relative
-exec targets, cwd mutation and remaining core forms still have their existing
-language-completion owner; selectors remain below.
+bounded process owner after explicit refusal/ownership reconciliation.
+Command-bearing exec uses retained canonical resolved targets; remaining core
+forms still have their existing language-completion owner. Cwd mutation and
+selectors are delivered in the December 9 increment below.
 
 Implementation lives under `sash-cpp/`, not inside `sash-rt` or the existing
 SSA-based C backend. Its journal, tasks, decisions, and status live under
@@ -103,22 +104,34 @@ The front end is undergoing active fixes. Runtime development must not
 freeze its current accepted forms, reproduce its bugs, or depend on a
 particular arrangement of its passes.
 
-## Remaining directory selectors
+## Directory selectors - delivered
 
-The completed [regex owner](cpp-regex-target-alignment.md) hands its conditional
-`rglob` integration to this owner alongside `glob`. Implement one shared
-directory enumeration, error and complete-batch publication path, then its
-coupled source-to-JSON-to-generated acceptance. Reuse the delivered regex
-syntax helper, runtime matching and frontend `r?` proof; do not add another
-walker or reinterpret regex as glob syntax.
+The [regex owner's](cpp-regex-target-alignment.md) common-selector handoff is
+implemented for `glob` and `rglob`. One owned directory-enumeration path
+handles reserved descriptors, interrupted open/read, adoption and close,
+lexical absolute paths, per-pattern sorting and complete-batch publication.
+`rglob` reuses actual target regex matching and the syntax helper; immutable
+`r?` proof remains upstream rather than becoming a consumer flow checker.
 
-Both selectors still refuse in the consumer. Preserve DD131/DD132's distinct
+Generated selectors preserve DD131/DD132's distinct
 pattern/dotfile rules, basename matching, lexical absolute output paths,
-per-expansion sorting, ordinary accumulation and scratch expiry. A failed
-enumeration must not become a successful empty or partial batch.
-The AI assigned this handoff to the existing path/OS owner so common selector
-delivery has one home and the dependency graph stays acyclic; it is not a
-new language choice or a claim that `rglob` already works.
+per-expansion sorting with duplicates, ordinary accumulation and scratch expiry
+before operand evaluation. Empty pattern lists do no enumeration; no-match is
+successful empty output, not a substitute for a failed directory operation.
+Array/append/for literal-star sugar uses the same selector and list machinery.
+
+[Journal 091](../journal/091-core-collections-filesystems.md) records the
+139-fixture Linux GCC/C++17 campaign: 196 generated executions, 195 native
+comparisons, 265 consumer boundary cases, 106 runtime groups and four regex
+helper I/O cases. Ten calibrated syscall injections pin actual ownership and
+failure paths; missing/double-close and missed-injection controls prove the
+fault checker can reject bad evidence. Independent compiled omissions pin
+multi-star refusal and nonpublication of an earlier batch after later failure.
+The private runtime restores byte-identically to its same-path positive.
+
+This closes the selector handoff, not the broader runtime/language owner or
+new Clang, Apple, sanitizer or signal-support obligations. The AI reused the
+existing path/OS owner and shared helpers; no new language policy was selected.
 
 ## Historical delivery record
 

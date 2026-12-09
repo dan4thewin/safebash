@@ -4520,6 +4520,17 @@ void program_arguments() {
                 sash::argv(4, input, std::numeric_limits<std::int64_t>::max()).empty() &&
                 sash::argv(0, nullptr).empty(),
             "argument defaults test presence and oversized slices are empty");
+    const auto empty = sash::lookup_arg(4, input, 2);
+    require(empty && empty->empty() && !sash::lookup_arg(4, input, 4) &&
+                sash::lookup_arg(4, input, 1) == "Two words",
+            "source argument lookup distinguishes absence from present empty input");
+    bool invalid_index = false;
+    try {
+        (void)sash::lookup_arg(4, input, -1);
+    } catch (const sash::CommandError &error) {
+        invalid_index = error.status() == 1;
+    }
+    require(invalid_index, "a negative source argument index is not lookup absence");
     bool caught = false;
     try {
         (void)sash::arg(4, input, 4);
@@ -4565,6 +4576,34 @@ void program_arguments() {
             "an argv allocation failure must preserve the destination after partial construction");
 }
 
+void collection_slices() {
+    const auto maximum = std::numeric_limits<std::int64_t>::max();
+    const sash::Array<std::int64_t> input{{4, 10}, {19, 20}, {maximum, 30}};
+    require(sash::slice(input, 1, maximum) == sash::Array<std::int64_t>{{0, 20}, {1, 30}} &&
+                sash::slice(input, maximum).empty() && sash::slice(input, 0, 0).empty(),
+            "slices use present-entry positions and do not overflow wide bounds");
+    for (const auto bounds : {std::pair{-1, 2}, std::pair{0, -1}}) {
+        bool caught = false;
+        try {
+            (void)sash::slice(input, bounds.first, bounds.second);
+        } catch (const sash::CommandError &error) {
+            caught = error.status() == 1;
+        }
+        require(caught, "negative slice bounds are errors, not empty results");
+    }
+    const sash::Array<std::string> strings{{2, "first"}, {8, std::string(256, 'x')}};
+    sash::Array<std::string> target{{9, "kept"}};
+    bool caught = false;
+    try {
+        const AllocationFailure fault(128);
+        target = sash::slice(strings, 0);
+    } catch (const std::bad_alloc &) {
+        caught = true;
+    }
+    require(caught && target == sash::Array<std::string>{{9, "kept"}},
+            "a slice allocation failure does not publish an incomplete snapshot");
+}
+
 void environment_values() {
     const auto child = run_child([] {
         constexpr const char *key = "SASH_CPP_INPUT_TEST";
@@ -4577,15 +4616,19 @@ void environment_values() {
                 "an absent environment lookup is a result, not an automatic abort");
         require(::setenv(key, "", 1) == 0, "set empty input fixture environment");
         const auto empty = sash::getenv(key);
-        require(empty && empty->empty(),
+        const auto source_empty = sash::lookup_env(key);
+        require(empty && empty->empty() && source_empty && source_empty->empty(),
                 "a present empty environment value is a successful lookup");
         const std::string value = std::string("two words:") + char(0xff);
         require(::setenv(key, value.c_str(), 1) == 0, "set counted input fixture environment");
         const std::string extended_key = std::string(key) + ".unused";
         const auto copy = sash::getenv(std::string_view(extended_key).substr(0, std::strlen(key)));
-        require(copy && *copy == value,
+        const auto source_copy =
+            sash::lookup_env(std::string_view(extended_key).substr(0, std::strlen(key)));
+        require(copy && *copy == value && source_copy && *source_copy == value,
                 "getenv must honor the counted key and copy exact value bytes");
-        require(::setenv(key, "changed", 1) == 0 && copy && *copy == value,
+        require(::setenv(key, "changed", 1) == 0 && copy && *copy == value && source_copy &&
+                    *source_copy == value,
                 "environment values must remain owned after the host environment changes");
         bool caught = false;
         const std::string binary_key = std::string(key) + std::string("\0tail", 5);
@@ -4595,22 +4638,269 @@ void environment_values() {
             caught = error.code() == std::errc::invalid_argument;
         }
         require(caught, "getenv must reject a NUL key rather than look up its truncated prefix");
+        require(!sash::lookup_env(binary_key),
+                "counted source lookup must not truncate an embedded NUL to a present key");
         const std::string large(256, 'v');
         require(::setenv(key, large.c_str(), 1) == 0, "set allocating environment value");
-        caught = false;
-        try {
-            const AllocationFailure fault(128);
-            (void)sash::getenv(key);
-        } catch (const std::bad_alloc &) {
-            caught = true;
+        for (const auto lookup : {sash::getenv, sash::lookup_env}) {
+            caught = false;
+            try {
+                const AllocationFailure fault(128);
+                (void)lookup(key);
+            } catch (const std::bad_alloc &) {
+                caught = true;
+            }
+            require(caught, "an environment allocation failure must not become a missing lookup");
         }
-        require(caught, "an environment allocation failure must not become a missing lookup");
         return 0;
     });
     if (child.status != 0 || !child.diagnostic.empty()) {
         throw std::runtime_error("environment fixture child exited " +
                                  std::to_string(child.status) + ": " + child.diagnostic);
     }
+}
+
+void filesystem_queries() {
+    RedirectFiles files;
+    files.put("first", "a");
+    files.put("second", "b");
+    const auto first = files.path("first");
+    const auto second = files.path("second");
+    const timespec first_times[] = {{1600000000, 900}, {1600000000, 200}};
+    const timespec second_times[] = {{1600000001, 0}, {1600000000, 100}};
+    require(::utimensat(AT_FDCWD, first.c_str(), first_times, 0) == 0 &&
+                ::utimensat(AT_FDCWD, second.c_str(), second_times, 0) == 0,
+            "set precise file predicate timestamps");
+    require(sash::file_newer(first, second) && !sash::file_newer(second, first) &&
+                !sash::file_newer(first, first),
+            "file comparisons distinguish nanoseconds and equal timestamps");
+    require(sash::file_test(sash::FileTest::ModifiedSinceRead, first) &&
+                !sash::file_test(sash::FileTest::ModifiedSinceRead, second),
+            "modified-since-read uses inclusive whole seconds, unlike newer-than");
+    const auto missing = files.path("missing");
+    const auto nul = first + std::string("\0ignored", 8);
+    require(sash::file_newer(first, missing) && sash::file_newer(first, "") &&
+                !sash::file_newer(missing, first) && !sash::file_newer(missing, missing) &&
+                !sash::file_newer(first, nul) && !sash::file_newer(nul, missing) &&
+                !sash::file_same(first, nul),
+            "NUL guards precede missing-file and same-inode decisions");
+}
+
+void filesystem_paths() {
+    RedirectFiles files;
+    const auto root = std::filesystem::canonical(files.path("")).string();
+    const auto child = run_child([&] {
+        const auto long_path = root + "/" + std::string(180, 'a') + "/" + std::string(180, 'b');
+        require(std::filesystem::create_directories(long_path), "create long cwd fixture");
+        require(sash::try_chdir(long_path).success() && sash::getcwd() == long_path,
+                "getcwd grows beyond its initial buffer");
+        const auto unchanged = sash::getcwd();
+        const auto nul = root + std::string("\0ignored", 8);
+        require(!sash::try_chdir(nul).success() && sash::getcwd() == unchanged,
+                "a rejected cd does not use a truncated path or change cwd");
+        require(std::filesystem::create_directories(root + "/target/deep"),
+                "create symlink parent fixture");
+        require(::symlink("target/deep", (root + "/alias").c_str()) == 0,
+                "create symlink parent spelling");
+        const auto mask = ::umask(0);
+        const auto directory = sash::try_mkdtemp(root + "/alias/..");
+        ::umask(mask);
+        struct stat info{};
+        require(directory.result.success() && directory.path.find(root + "/alias/../sash.") == 0 &&
+                    std::filesystem::canonical(directory.path).parent_path() == root + "/target" &&
+                    ::stat(directory.path.c_str(), &info) == 0 && (info.st_mode & 0777) == 0700,
+                "mkdtemp preserves kernel symlink resolution and creates owner-only directories");
+        const auto failed = sash::try_mkdtemp(nul);
+        require(!failed.result.success() && failed.path.empty(),
+                "a failed directory creation has no published pathname");
+        bool caught = false;
+        try {
+            const AllocationFailure fault(128);
+            (void)sash::try_mkdtemp(long_path);
+        } catch (const std::bad_alloc &) {
+            caught = true;
+        }
+        require(caught && std::filesystem::is_empty(long_path),
+                "directory path allocation fails before creating a directory");
+        require(std::filesystem::remove(long_path), "remove the current directory fixture");
+        caught = false;
+        try {
+            (void)sash::getcwd();
+        } catch (const sash::SetupError &error) {
+            caught = error.code() == std::errc::no_such_file_or_directory;
+        }
+        const auto relative = sash::try_mkdtemp(".");
+        const auto absolute = sash::try_mkdtemp(root);
+        require(caught && !relative.result.success() && relative.path.empty() &&
+                    absolute.result.success(),
+                "relative creation requires cwd, while an absolute parent does not");
+        return 0;
+    });
+    require(child.status == 0 && child.diagnostic.empty(),
+            ("filesystem path fixture: " + child.diagnostic).c_str());
+}
+
+void directory_values() {
+    RedirectFiles files;
+    files.put("b.txt", "");
+    files.put("a.txt", "");
+    files.put(".hidden", "");
+    const auto root = std::filesystem::canonical(files.path("")).string();
+    require(std::filesystem::create_directory(root + "/folder.txt"), "create selectable directory");
+    const auto glob = sash::try_glob(
+        {root + "/*.txt", root + "/a.txt", root + "/.h*", root + "/absent", root + "/."});
+    require(glob.result.success() &&
+                glob.values == sash::Array<std::string>{{0, root + "/a.txt"},
+                                                        {1, root + "/b.txt"},
+                                                        {2, root + "/folder.txt"},
+                                                        {3, root + "/a.txt"},
+                                                        {4, root + "/.hidden"}},
+            "glob sorts each batch, retains duplicates, and excludes dot entries");
+    const auto regex = sash::try_rglob(root, {"^a", "txt$", "^\\."});
+    require(regex.result.success() &&
+                regex.values == sash::Array<std::string>{{0, root + "/a.txt"},
+                                                         {1, root + "/a.txt"},
+                                                         {2, root + "/b.txt"},
+                                                         {3, root + "/folder.txt"},
+                                                         {4, root + "/.hidden"}},
+            "rglob sorts each pattern's batch, retaining overlap and hidden files");
+    const auto failed = sash::try_glob({root + "/*.txt", root + "/missing/*"});
+    require(!failed.result.success() && failed.values.empty(),
+            "a later pattern failure publishes none of the earlier batch");
+    for (const auto &pattern :
+         {root + "/**", root + "/f*/*.txt", root + std::string("\0ignored", 8)}) {
+        const auto invalid = sash::try_glob({pattern});
+        require(!invalid.result.success() && invalid.values.empty(),
+                "computed glob syntax and NUL errors are not empty success");
+    }
+    const auto no_globs = sash::try_glob({});
+    const auto no_regexes = sash::try_rglob("", {});
+    require(no_globs.result.success() && no_globs.values.empty() && no_regexes.result.success() &&
+                no_regexes.values.empty(),
+            "empty pattern lists perform no directory selection");
+    bool invalid_regex = false;
+    try {
+        (void)sash::try_rglob(root, {"["});
+    } catch (const sash::CommandError &error) {
+        invalid_regex = error.status() == 2 && std::string_view(error.what()).find("regex: ") == 0;
+    }
+    require(invalid_regex, "invalid dynamic regexes retain the target engine's failure");
+}
+
+void directory_paths() {
+    RedirectFiles files;
+    files.put("outside", "");
+    const auto root = std::filesystem::canonical(files.path("")).string();
+    require(std::filesystem::create_directories(root + "/target/deep"),
+            "create directory selection symlink fixture");
+    files.put("target/only", "");
+    require(::symlink("target/deep", (root + "/alias").c_str()) == 0,
+            "create directory selection symlink");
+    const auto linked = sash::try_glob({root + "/alias/../on*"});
+    require(linked.result.success() &&
+                linked.values == sash::Array<std::string>{{0, root + "/only"}},
+            "open original symlink spelling before lexically normalizing output paths");
+    for (const auto &directory : {std::string{}, root + std::string("\0ignored", 8)}) {
+        const auto invalid = sash::try_rglob(directory, {"."});
+        require(!invalid.result.success() && invalid.values.empty(),
+                "empty and NUL directory names cannot name another directory");
+    }
+    const auto child = run_child([&] {
+        require(sash::try_chdir(root).success(), "enter relative selector fixture");
+        const auto relative = sash::try_glob({"./target/../out*"});
+        require(relative.result.success() &&
+                    relative.values == sash::Array<std::string>{{0, root + "/outside"}},
+                "relative selector paths use actual cwd and lexical normalization");
+        require(sash::try_chdir(root + "/target/deep").success() &&
+                    std::filesystem::remove(root + "/target/deep"),
+                "remove the current directory for selector failure");
+        const auto missing_cwd = sash::try_glob({"*"});
+        const auto absolute = sash::try_rglob(root, {"^outside$"});
+        require(!missing_cwd.result.success() && missing_cwd.values.empty() &&
+                    absolute.result.success() &&
+                    absolute.values == sash::Array<std::string>{{0, root + "/outside"}},
+                "deleted cwd fails relative selection without blocking absolute paths");
+        return 0;
+    });
+    require(child.status == 0 && child.diagnostic.empty(),
+            ("directory path fixture: " + child.diagnostic).c_str());
+}
+
+void directory_resources() {
+    RedirectFiles files;
+    files.put(std::string(200, 'x'), "");
+    const auto root = std::filesystem::canonical(files.path("")).string();
+    const std::vector<std::string> patterns{root + "/*"};
+    const auto child = run_child([&] {
+        prepare_fd_limit_fixture();
+        const int status = sash::run("./directory-resources", {3, 4, 5, 6, 7, 8, 9}, [&] {
+            struct rlimit original{};
+            require(::getrlimit(RLIMIT_NOFILE, &original) == 0, "get selector fd limit");
+            auto limit = original;
+            limit.rlim_cur = std::min(limit.rlim_cur, rlim_t{24});
+            require(::setrlimit(RLIMIT_NOFILE, &limit) == 0, "limit selector descriptors");
+            for (int attempt = 0; attempt < 32; ++attempt) {
+                require(sash::try_glob(patterns).values.size() == 1,
+                        "successful selection releases its directory");
+                bool allocation_failed = false;
+                try {
+                    const AllocationFailure fault(128);
+                    (void)sash::try_glob(patterns);
+                } catch (const std::bad_alloc &) {
+                    allocation_failed = true;
+                }
+                require(allocation_failed, "directory collection allocation failure propagates");
+                const auto missing = sash::try_glob({root + "/missing/*"});
+                require(!missing.result.success() && missing.values.empty(),
+                        "recoverable selection failure releases its directory");
+                for (int fd = 3; fd <= 9; ++fd) {
+                    require(::fcntl(fd, F_GETFD) < 0 && errno == EBADF,
+                            "selectors do not retain source-reserved descriptors");
+                }
+            }
+            limit.rlim_cur = 0;
+            require(::setrlimit(RLIMIT_NOFILE, &limit) == 0, "exhaust selector descriptors");
+            bool exhausted = false;
+            try {
+                (void)sash::try_glob(patterns);
+            } catch (const sash::SetupError &error) {
+                exhausted = error.code().value() == EMFILE;
+            }
+            require(::setrlimit(RLIMIT_NOFILE, &original) == 0, "restore selector descriptors");
+            require(exhausted, "directory descriptor exhaustion is not a recoverable empty batch");
+        });
+        require(status == 0, "selector resource body completes");
+        return 0;
+    });
+    require(child.status == 0 && child.diagnostic.empty(),
+            ("directory resource fixture: " + child.diagnostic).c_str());
+}
+
+int directory_fault_probe(const std::string &root) {
+    return sash::run("./directory-probe", {3, 4, 5, 6, 7, 8, 9}, [&] {
+        require(::chdir(root.c_str()) == 0, "enter selector probe directory");
+        const char ready[] = "__DIRECTORY_READY__\n";
+        require(::write(2, ready, sizeof(ready) - 1) == sizeof(ready) - 1,
+                "write directory probe marker");
+        const auto selected = sash::try_glob({"first/*", "second/*"});
+        if (selected.result.success()) {
+            require(selected.values ==
+                        sash::Array<std::string>{{0, root + "/first/a"}, {1, root + "/second/b"}},
+                    "complete selector probe values");
+            require(::write(1, "ok\n", 3) == 3, "write selector success");
+        } else {
+            require(selected.result.status == 1 && selected.values.empty(),
+                    "failed selection publishes no partial batch");
+            require(::write(1, "failed\n", 7) == 7, "write selector failure");
+        }
+        for (int fd = 3; fd <= 9; ++fd) {
+            require(::fcntl(fd, F_GETFD) == -1 && errno == EBADF,
+                    "selector leaves reserved descriptors closed");
+        }
+        const char finished[] = "__DIRECTORY_FINISHED__\n";
+        require(::write(2, finished, sizeof(finished) - 1) == sizeof(finished) - 1,
+                "write directory completion marker");
+    });
 }
 
 void numeric_dispositions() {
@@ -6287,6 +6577,9 @@ int main(int argc, char **argv) {
                        ? 0
                        : 1;
         }
+        if (mode == "--directory-probe") {
+            return directory_fault_probe(helper);
+        }
         if (mode == "--capture-storage") {
             return run_test(argv[1], [&] { capture_storage_contract(helper); }) ? 0 : 1;
         }
@@ -6486,6 +6779,7 @@ int main(int argc, char **argv) {
         {"collection cells and aliases", collection_cells},
         {"live sorted collection traversal", collection_traversal},
         {"collection joins, snapshots and pairs", collection_values},
+        {"present-position collection slices", collection_slices},
         {"complete batch and fresh scratch publication", collection_publication},
         {"lazy collection dispositions", collection_dispositions},
         {"owned collection arguments", [&] { collection_arguments(helper); }},
@@ -6496,6 +6790,11 @@ int main(int argc, char **argv) {
         {"strict integer input", numeric_parsing},
         {"owned program arguments", program_arguments},
         {"environment lookup values", environment_values},
+        {"filesystem predicate boundaries", filesystem_queries},
+        {"cwd and directory creation boundaries", filesystem_paths},
+        {"directory selection values and publication", directory_values},
+        {"directory selection path boundaries", directory_paths},
+        {"directory selection resource ownership", directory_resources},
         {"numeric conversion boundaries", numeric_dispositions},
         {"counted byte substrings", byte_substrings},
         {"owned ASCII case conversion", ascii_text},

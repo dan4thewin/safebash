@@ -1,0 +1,26 @@
+array words=(good second)
+attest word in words p?
+array _empty=()
+attest absent in _empty [[ ${absent:?empty-predicate-ran} == never ]]
+map table=([a]=one [b]=two)
+attest key value in table [[ -n $key && -n $value ]]
+int array numbers=(2 7)
+attest number in numbers [[ "$number" == 2 || "$number" == 7 ]]
+int map counts=([one]=1 [two]=2)
+attest key count in counts [[ -n $key && -n "$count" ]]
+fn check_words { attest slot_word in A p? }
+check_words =words
+echo valid
+
+str scalar=bad
+if attest scalar [[ $scalar == good ]] { echo wrong }
+else { echo "scalar:$?" }
+array stops=(bad "")
+if attest part in stops [[ ${part:?late-cell-ran} == good ]] { echo wrong }
+else { echo "array:$?" }
+if attest key value in table [[ $key == a && $value == one ]] { echo wrong }
+else { echo "map:$?" }
+array patterns=('^[a-z]+$' '[')
+if attest pattern in patterns r? { echo wrong }
+else { echo "regex:$?" }
+echo done

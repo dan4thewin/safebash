@@ -84,8 +84,10 @@ of consumer support beyond the delivered capability manifest.
     current EXIT/ERR routing. Refuse unsupported features explicitly.
     Regex, bounded pipelines/readers/jobs, close, persistent redirects and
     general process replacement and kernel-backed or compiler-managed buffer
-    captures in admitted word positions are delivered extensions. General capture
-    conditions, anonymous status results, signals, directory selectors and ERR
+    captures in admitted word positions are delivered extensions. Bounded
+    core/list/collection/path forms and shared directory selectors are now
+    delivered too; the capability manifest defines their exact scope.
+    General capture conditions, anonymous status results, signals and ERR
     call attempts retain their later owners.
 
 ## Baseline and authority
@@ -250,8 +252,9 @@ in JSON7 rather than replacing them with a target-certificate protocol. JSON6's 
 taint-bypass provenance and the first consumer's bypass refusal are otherwise
 preserved; simplifying those is not a prerequisite or an implicit admission
 change in this milestone. The same-value/all-path analysis is not copied into
-the consumer. `rglob` remains refused until the remaining-runtime owner
-provides the shared directory selector and its generated acceptance.
+the consumer. The later [common-selector delivery](../tasks/cpp-transpiler-runtime-before-ir.md#directory-selectors---delivered)
+now supplies `glob`/`rglob` and their generated acceptance without changing
+that validation boundary.
 
 ### Argument and redirect order (2026-12-05)
 

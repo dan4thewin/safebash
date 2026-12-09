@@ -2682,6 +2682,7 @@ fn check_command(c: &Command, span: Span, env: &mut TypeEnv, errors: &mut Vec<Ty
 /// The same out-array role drives checking and signature inference.
 fn collection_fill_target(c: &Command) -> Option<&Expr> {
     match expr_to_name(&c.name).as_str() {
+        "argv" if crate::validate::argv_command_is_splat(c) => None,
         "argv" | "read" => c.args.last(),
         "match" | "matchall" if c.args.len() == 3 => c.args.last(),
         "keys" if c.args.len() == 2 => c.args.last(),

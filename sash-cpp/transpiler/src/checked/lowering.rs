@@ -258,14 +258,11 @@ impl<'a> Checked<'a> {
     fn checked_var(&self, value: &VarRef) -> Result<(), String> {
         ensure(!value.name.is_empty(), "empty lowered variable name")?;
         if self.types.contains_key(value.name.as_str()) {
-            let storage = self.binding_type(&value.name)?.storage();
-            let expected = if storage == Storage::Int {
-                Scalar::Int
-            } else {
-                Scalar::String
-            };
+            let ty = self.binding_type(&value.name)?;
+            // Native table references use either the element type or the string handle tag.
             ensure(
-                value.r#type == expected,
+                value.r#type == ty.scalar
+                    || (ty.collection.is_some() && value.r#type == Scalar::String),
                 "lowered storage/checked type disagreement",
             )?;
         }

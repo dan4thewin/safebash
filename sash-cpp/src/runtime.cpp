@@ -697,6 +697,21 @@ std::optional<std::string> getenv(std::string_view name) {
     return value == nullptr ? std::nullopt : std::optional<std::string>{value};
 }
 
+std::optional<std::string> lookup_env(std::string_view name) {
+    auto *entry = platform::os::environment();
+    if (entry == nullptr) {
+        return std::nullopt;
+    }
+    for (; *entry != nullptr; ++entry) {
+        const std::string_view text(*entry);
+        if (text.size() > name.size() && text[name.size()] == '=' &&
+            text.substr(0, name.size()) == name) {
+            return std::string(text.substr(name.size() + 1));
+        }
+    }
+    return std::nullopt;
+}
+
 Array<std::string> argv(int count, const char *const *arguments, std::int64_t start) {
     Array<std::string> result;
     (void)argument_pointer(count, arguments, start);
@@ -704,6 +719,14 @@ Array<std::string> argv(int count, const char *const *arguments, std::int64_t st
         result.emplace(index - start, argument_pointer(count, arguments, index));
     }
     return result;
+}
+
+std::optional<std::string> lookup_arg(int count, const char *const *arguments, std::int64_t index) {
+    if (index < 0) {
+        throw CommandError(1, "argument index must be nonnegative");
+    }
+    const char *value = argument_pointer(count, arguments, index);
+    return value == nullptr ? std::nullopt : std::optional<std::string>{value};
 }
 
 std::string arg(int count, const char *const *arguments, std::int64_t index) {
@@ -770,6 +793,34 @@ std::string tolower(std::string_view text) { return map_ascii_case(text, 'A', 'Z
 bool is_print(std::string_view text) noexcept { return has_ascii_shape(text, 0x20); }
 
 bool is_graph(std::string_view text) noexcept { return has_ascii_shape(text, 0x21); }
+
+bool is_cpath(std::string_view text) noexcept {
+    if (text.empty() || text.front() != '/') {
+        return false;
+    }
+    std::size_t start = 1;
+    while (start < text.size()) {
+        const auto slash = text.find('/', start);
+        const auto end = slash == std::string_view::npos ? text.size() : slash;
+        const auto component = text.substr(start, end - start);
+        if (component.empty() || component == "." || component == ".." ||
+            component.front() == '-') {
+            return false;
+        }
+        for (const unsigned char byte : component) {
+            if (!((byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') ||
+                  (byte >= '0' && byte <= '9') || byte == '.' || byte == '_' || byte == '-')) {
+                return false;
+            }
+        }
+        start = end + 1;
+    }
+    return true;
+}
+
+std::string basename(std::string_view text) { return sub(text, compile_regex(".*/"), ""); }
+
+std::string dirname(std::string_view text) { return sub(text, compile_regex("/[^/]*$"), ""); }
 
 Array<std::string> read(std::string_view source) {
     Array<std::string> result;
