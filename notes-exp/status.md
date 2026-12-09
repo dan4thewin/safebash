@@ -53,6 +53,14 @@ must agree on source/body/parent identity, origin, channel and type.
 [Journal 086](journal/086-source-capture-results.md) records the source-fact
 join and its independent controls.
 
+Parent-reader selection and verdict participation now use checked source
+operations/loops and stage marks, in ordinary and captured pipelines alike.
+The native reader map is gone; empty launch/completion evidence preserves
+generated C++, while supplied visits retain per-site completion and
+source-agreement checks. Reader input/target joins and runtime ownership
+remain unchanged. [Journal 087](journal/087-source-reader-selection.md)
+records this bounded dependency removal.
+
 Source preparation avoids native lowering, but the CLI,
 remaining checks and consumer joins still require it; native-free
 source-to-C++ compilation is not yet delivered.
@@ -183,8 +191,8 @@ Apple Clang/libc++ each admit their own corpus and pass 211 consumer boundary
 groups. Runtime/generated execution passes on all three and supported GNU
 ASan, with 100 runtime groups and four helper I/O cases; that ASan campaign
 independently generates its own corpus.
-The handwritten C++ runtime/examples are unchanged. Journal 086 reruns the
-ordinary GCC 9.4.0/C++17 slice with fresh products and 223 consumer boundary
+The handwritten C++ runtime/examples are unchanged. Journal 087 reruns the
+ordinary GCC 9.4.0/C++17 slice with fresh products and 228 consumer boundary
 cases, not Clang, Apple or sanitizer campaigns. The generated-execution and
 native-comparison counts stay 168 and 167.
 The latest native gate preserves all 13,790 preceding identities/statuses,

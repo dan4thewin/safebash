@@ -96,13 +96,22 @@ generated C++, while supplied rows must agree with the source identity,
 origin, containing capture, channel and type. JSON9 still requires the field;
 missing or unresolved source acquisition facts refuse rather than default.
 
+Parent-reader selection and verdict participation use the final checked source
+operation/loop and stage marks, including sole parent-reader pipeline captures.
+Final `read`/`readline` participates unless discarded; a final reader loop does
+not contribute a reader verdict. Native launch/completion visits are consistency
+evidence, not emission inputs. JSON9 still requires `observations`, but clearing
+that array leaves these programs' generated C++ unchanged. Supplied launches
+require normal completion at every site; repeated visits must agree with each
+other and the source. Discarded-probe orphan completions remain allowed.
+
 Native lowering observations are not a portable execution plan. Resolved
 dependencies and exec targets now come from shared source resolution, even
 though JSON9 retains exec targets under `native_lowering`. The producer
 supplies absolute paths; the consumer independently rejects relative or
 NUL-containing paths in edited JSON and does not resolve PATH again.
-Reader completion and other admission joins still require
-native observations. The complete checked source-to-C++ path is not yet
+Other admission joins still require native observations.
+The complete checked source-to-C++ path is not yet
 [backend-independent](../../notes-exp/tasks/cpp-backend-independent-frontend.md).
 Absent portable signal planning cannot be interpreted as a safe empty plan.
 
@@ -169,7 +178,7 @@ larger than this manifest.
 | `function`, `command`, `return_producer` | Real named functions with meaningful-zero fresh locals, shared static globals, owned scalar arguments and typed collection references/forwarding. Void/status/int results and compatible forwarding remain distinct. Status forwarding includes admitted tests, arithmetic predicates, negation, lazy lists and capture conditions, retaining numeric status separately from truth. Unknown collection signatures and self-tail calls refuse; constant results are legal. |
 | `if`, `while`, `c_for` | Ordinary branches, while/until and a four-section C-for. They are statement forms, not fabricated result producers. Until uses the same truth/status negation as `while ! COND`. Continue executes the C-for update. |
 | `for` | String word lists and structural `keys MAP` iteration. Map loops use a sorted entry snapshot; body cell reads remain live. Array-key iteration and unsupported integer word-list binders refuse. |
-| `list`, `suppressed`, `negated`, `pipeline` | Lazy `and`/`or`, admitted result discard and one-command condition negation, including compatible named-status forwarding. Logical forwarding outside a status function explicitly refuses. Real pipelines admit external, echo/write/no-op and void/status function stages with per-stage discard/negation and attached redirects, plus final parent `read`/`readline` or reader-loop consumers. Arguments run inside each child after plumbing and are retained before attached targets/redirects. Marks affect contributions, not execution or raw outcomes. Aggregate status selects the first effective failure in source order; parent setup/cleanup errors take precedence outside marks, while recoverable child errors participate. Reader verdict participation comes from retained completion facts. Background lists launch admitted bodies without an implicit wait; inherited lexical inputs remain accessible, while parent loop/reader/return destinations do not. Integer stages refuse; no compound-discard shortcut. |
+| `list`, `suppressed`, `negated`, `pipeline` | Lazy `and`/`or`, admitted result discard and one-command condition negation, including compatible named-status forwarding. Logical forwarding outside a status function explicitly refuses. Real pipelines admit external, echo/write/no-op and void/status function stages with per-stage discard/negation and attached redirects, plus final parent `read`/`readline` or reader-loop consumers. Arguments run inside each child after plumbing and are retained before attached targets/redirects. Marks affect contributions, not execution or raw outcomes. Aggregate status selects the first effective failure in source order; parent setup/cleanup errors take precedence outside marks, while recoverable child errors participate. Reader selection and verdict participation come from checked source operations and stage marks, not native completion visits. Background lists launch admitted bodies without an implicit wait; inherited lexical inputs remain accessible, while parent loop/reader/return destinations do not. Integer stages refuse; no compound-discard shortcut. |
 | `arith_test`, `arithmetic` | Checked integer expression/condition evaluation, compatible arithmetic-predicate status forwarding and statement mutation. Scalar `arith_assign`/`arith_compound_assign` may occur only under statement parentheses/comma carriers, not as values. |
 | Arithmetic children | `arith_literal`, `arith_var`, `arith_dollar_var`, `arith_binary`, `arith_unary`, `arith_ternary`, `arith_comma`, `arith_paren`, `arith_expansion`, `arith_subscript`, plus the statement writes above. Checked arithmetic preserves i64 faults; lazy branches evaluate only reached operands. Direct arithmetic subscripts require int arrays. Retained `wait`, `status`, `getcpid` and `waitstatus` operations admit their arithmetic call/nullary carriers. Other `arith_call` forms, arithmetic string conversion and legacy implicit return conversion refuse. |
 | `test`, `test_unary`, `test_binary`, `test_not`, `test_and`, `test_or` | Unary `-n`/`-z`/`r?`; binary `==`, `!=`, `=`, `<`, `>`, `=~`; lazy boolean composition. Only `=~` is regex matching; the others compare exact byte strings. Tests are consumed conditions, compatible status forwarding or explicit discard, not standalone results. |

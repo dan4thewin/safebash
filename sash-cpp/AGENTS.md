@@ -277,10 +277,15 @@ rebind parent stdin. Close their pipe before waiting for the producer,
 including during unwinding and partial launch failure.
 
 Generated readers use retained stdin/pipeline observations joined to the
-actual target reference, including A-E slots. Require normal completion for
-every retained launch site, not merely one completion per source node.
-Discarded lowering probes may leave orphan completions; repeated real
-lowerings must agree on verdict participation.
+actual target reference, including A-E slots. Parent-reader selection and
+verdict participation come from checked source operations/loops and stage marks,
+in ordinary pipelines and sole parent-reader captures alike. Final read/readline
+contributes unless discarded; final reader loops do not contribute a reader
+verdict. Do not recover this meaning from native launch/completion visits.
+JSON9 still requires `observations`, but an empty array must preserve emission
+for these programs. Supplied launches require normal completion at every site,
+not merely one per source node. Discarded lowering probes may leave orphan
+completions; repeated real lowerings must agree with each other and the source.
 
 Keep reader condition truth separate from numeric status through forwarding.
 EOF falsehood does not imply numeric zero; retain the preceding command status

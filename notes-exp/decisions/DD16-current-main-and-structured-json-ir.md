@@ -146,8 +146,10 @@ Private C++ declarations now use checked lexical ownership and types without
 requiring native initialization visits. Capture channels and scalar result
 types now use the existing frontend acquisitions and checked scalar words;
 native capture-result observations are validated but not required for emission.
-The consumer still uses native records for reader completion and other
-admission/emission joins.
+Parent-reader selection and verdict participation likewise use checked source
+operations/loops and stage marks, including captured pipelines. Supplied native
+launch/completion visits remain consistency evidence, not emission inputs.
+Other admission joins still require native records.
 The [backend-independence owner](../tasks/cpp-backend-independent-frontend.md)
 owns their migration and a real source-to-C++ build/run without native
 lowering, codegen or runtime. Building only the standalone consumer against

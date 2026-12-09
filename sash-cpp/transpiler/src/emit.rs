@@ -1,4 +1,4 @@
-use crate::checked::{ensure, literal, Checked, ValueType};
+use crate::checked::{ensure, literal, stage_parts, Checked, ValueType};
 use crate::tree::{id, AnyNode};
 use crate::wire::ast::*;
 use crate::wire::facts::*;

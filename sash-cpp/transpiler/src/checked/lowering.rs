@@ -178,7 +178,7 @@ impl<'a> Checked<'a> {
             }
             self.validate_observation(&observation.fact, &origins)?;
         }
-        self.index_reader_pipelines(&origins)?;
+        self.validate_reader_pipelines(&origins)?;
         unique(
             lowering.exiting_signals.iter().map(|signal| (signal, ())),
             "exiting signal",
@@ -190,8 +190,8 @@ impl<'a> Checked<'a> {
         Ok(())
     }
 
-    fn index_reader_pipelines(
-        &mut self,
+    fn validate_reader_pipelines(
+        &self,
         origins: &BTreeMap<u64, &'a LoweringOrigin>,
     ) -> Result<(), String> {
         let mut sites = BTreeMap::new();
@@ -207,19 +207,20 @@ impl<'a> Checked<'a> {
                 lowering_origin(origins, observation.origin.ok_or("reader has no origin")?)?;
             let source = origin.source.as_ref().ok_or("reader has no source")?;
             let node = source_id(source)?;
+            let AnyNode::Stmt(Stmt {
+                kind: StmtKind::Pipeline { commands, .. },
+                ..
+            }) = self.tree.get(node)?
+            else {
+                return Err("reader origin is not a source pipeline".into());
+            };
             ensure(
-                matches!(
-                    self.tree.get(node)?,
-                    AnyNode::Stmt(Stmt {
-                        kind: StmtKind::Pipeline { .. },
-                        ..
-                    })
-                ),
-                "reader origin is not a source pipeline",
+                sites.insert(*site, (node, commands.as_slice())).is_none(),
+                "duplicate reader site",
             )?;
-            ensure(sites.insert(*site, node).is_none(), "duplicate reader site")?;
         }
         let mut completed = BTreeSet::new();
+        let mut verdicts = BTreeMap::new();
         for observation in &self.document.facts.native_lowering.observations {
             if let ObservationKind::PipelineFinish {
                 site,
@@ -229,11 +230,11 @@ impl<'a> Checked<'a> {
             } = &observation.fact
             {
                 // Discarded loop probes can retain completions without their launch.
-                let Some(node) = sites.get(site) else {
+                let Some((node, commands)) = sites.get(site) else {
                     continue;
                 };
                 completed.insert(*site);
-                if let Some(previous) = self.reader_pipelines.insert(*node, *verdict_joins) {
+                if let Some((previous, _)) = verdicts.insert(*node, (*verdict_joins, *commands)) {
                     ensure(
                         previous == *verdict_joins,
                         "conflicting reader verdict joins",
@@ -244,7 +245,14 @@ impl<'a> Checked<'a> {
         ensure(
             sites.keys().all(|site| completed.contains(site)),
             "reader has no completion",
-        )
+        )?;
+        for (verdict_joins, commands) in verdicts.into_values() {
+            ensure(
+                self.reader_pipeline(commands)? == Some(verdict_joins),
+                "reader completion disagrees with source",
+            )?;
+        }
+        Ok(())
     }
 
     fn checked_var(&self, value: &VarRef) -> Result<(), String> {

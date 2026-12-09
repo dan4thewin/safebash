@@ -151,7 +151,7 @@ impl Emitter<'_> {
         usage: Use,
     ) -> Result<Option<String>, String> {
         let (last, producers) = commands.split_last().ok_or("empty reader pipeline")?;
-        let (consumer, mark) = super::statements::stage_parts(last);
+        let (consumer, mark) = stage_parts(last);
         self.begin_construction(id(consumer)?)?;
         let stages = self.pipeline_stages(producers)?;
         let verdict = self.temp("false");

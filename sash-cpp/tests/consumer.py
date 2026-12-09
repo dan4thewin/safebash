@@ -196,6 +196,27 @@ def source_capture_control(suite, name, document):
     positive(suite, name + "-source-capture", suite.options.corpus / (name + ".json"), data)
 
 
+def source_reader_control(suite, name, document):
+    require(any(item["fact"]["kind"] == "pipeline"
+                and item["fact"]["capture"]["kind"] == "reader"
+                for item in document["facts"]["native_lowering"]["observations"]),
+            name + ": reader control has no native launch")
+    data = mutated(document, ("facts", "native_lowering", "observations"), [])
+    positive(suite, name + "-source-reader", suite.options.corpus / (name + ".json"), data)
+
+
+def source_reader_refusal(suite, document):
+    changed = copy.deepcopy(document)
+    completions = [item["fact"] for item in changed["facts"]["native_lowering"]["observations"]
+                   if item["fact"]["kind"] == "pipeline_finish"
+                   and not item["fact"]["preserve_status"]]
+    require(completions, "reader verdict control has no normal completion")
+    for completion in completions:
+        completion["verdict_joins"] = not completion["verdict_joins"]
+    suite.refuse("reader-source-verdicts", json.dumps(changed).encode(),
+                 "invalid IR: reader completion disagrees with source")
+
+
 def source_capture_refusals(suite, document):
     body = document["facts"]["native_lowering"]["capture_results"][0]["node"]
     index = next(i for i, row in enumerate(document["facts"]["acquisitions"])
@@ -488,6 +509,10 @@ echo "${values[0]:!}"
                   data=data)
     succeeded(checked, "reader observations check")
     require(not checked.stdout and not checked.stderr, "reader check published output")
+    path = suite.build / "reader-observations.json"
+    path.with_suffix(".cpp").write_bytes(translated.stdout)
+    positive(suite, "source-reader-commands", path,
+             mutated(document, ("facts", "native_lowering", "observations"), []))
     for index, fact in readers:
         for label, fd in (("handle-underflow", -(2**32) - 1), ("fd-overflow", 2**31)):
             changed = copy.deepcopy(document)
@@ -597,6 +622,10 @@ def main():
     for name in ("captures", "buffer-scopes", "regex-templates", "inputs"):
         suite.case("source-capture-" + name,
                    lambda: source_capture_control(suite, name, documents[name]))
+    for name in ("readers", "reader-forward", "reader-transfers", "capture-reader-pipelines"):
+        suite.case("source-reader-" + name,
+                   lambda: source_reader_control(suite, name, documents[name]))
+    suite.case("reader-source-verdicts", lambda: source_reader_refusal(suite, documents["readers"]))
     source_capture_refusals(suite, documents["captures"])
     data = json.dumps(documents["functions"]).encode()
     version = f'"ir_version": {WIRE_VERSION}'.encode()

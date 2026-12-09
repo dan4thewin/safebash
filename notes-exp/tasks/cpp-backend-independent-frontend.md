@@ -92,8 +92,20 @@ No new classifier, producer fact, wire shape or native behavior was needed.
 [Journal 086](../journal/086-source-capture-results.md) records the source-fact
 join and its independent controls. The zero-change 13,790-check ordinary gate
 and fresh GCC slice pass, including 223 boundary cases; the frozen-input run
-preserves all 119 accepted C++ files exactly. Reader completion, admission,
-synthetic properties and the actual native-free compilation path remain open.
+preserves all 119 accepted C++ files exactly. At that milestone, reader
+completion, admission, synthetic properties and native-free compilation
+remained open.
+
+Parent-reader selection and verdict participation now come from the final
+checked source operation/loop and its stage marks. Ordinary pipelines and
+sole parent-reader captures use the same source query, not a native reader
+map. JSON9's observation field remains required; empty evidence preserves
+generated C++. Supplied launches still require normal completion at every
+site, with repeated visits agreeing both with each other and the source.
+Reader input/target joins, process ownership and close/wait/checking are
+unchanged. [Journal 087](../journal/087-source-reader-selection.md) records
+this bounded migration and its independent controls. The zero-change native
+gate and fresh GCC slice pass, including 228 boundary cases.
 
 The late ERR import set, lowering-created immutable identities and remaining
 lowering observations still use their existing producers. Source const/scratch

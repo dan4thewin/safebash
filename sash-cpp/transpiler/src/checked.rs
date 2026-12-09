@@ -7,6 +7,14 @@ use std::collections::{BTreeMap, BTreeSet};
 mod lowering;
 mod references;
 
+pub(crate) fn stage_parts(command: &Stmt) -> (&Stmt, &'static str) {
+    match &command.kind {
+        StmtKind::Suppressed { statement } => (statement, "Discard"),
+        StmtKind::Negated { statement } => (statement, "Negate"),
+        _ => (command, "None"),
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ValueType {
     pub scalar: Scalar,
@@ -63,7 +71,6 @@ pub(crate) struct Checked<'a> {
     pub transfers: BTreeMap<u64, &'a LoopTransfer>,
     pub contexts: BTreeMap<u64, BTreeSet<ResultContext>>,
     pub reader_inputs: BTreeMap<u64, (ReaderInput, &'a BindingRef)>,
-    pub reader_pipelines: BTreeMap<u64, bool>,
     pub global_scope: u64,
 }
 
@@ -147,7 +154,6 @@ impl<'a> Checked<'a> {
             tree,
             contexts: BTreeMap::new(),
             reader_inputs: BTreeMap::new(),
-            reader_pipelines: BTreeMap::new(),
         };
         checked.validate()
     }
@@ -281,6 +287,21 @@ impl<'a> Checked<'a> {
             AcquisitionKind::FileRead {} | AcquisitionKind::Unresolved {} => {
                 Err("capture acquisition is not a value or output".into())
             }
+        }
+    }
+
+    pub fn reader_pipeline(&self, commands: &[Stmt]) -> Result<Option<bool>, String> {
+        let (last, mark) = stage_parts(commands.last().ok_or("empty pipeline")?);
+        match &last.kind {
+            StmtKind::While { .. } => Ok(Some(false)),
+            StmtKind::Command { .. } => Ok(matches!(
+                self.operation(id(last)?)?.target,
+                CommandTarget::Builtin {
+                    builtin: Builtin::Read
+                }
+            )
+            .then_some(mark != "Discard")),
+            _ => Ok(None),
         }
     }
 

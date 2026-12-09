@@ -1,14 +1,6 @@
 use super::*;
 use std::collections::BTreeSet;
 
-pub(super) fn stage_parts(command: &Stmt) -> (&Stmt, &'static str) {
-    match &command.kind {
-        StmtKind::Suppressed { statement } => (statement, "Discard"),
-        StmtKind::Negated { statement } => (statement, "Negate"),
-        _ => (command, "None"),
-    }
-}
-
 fn redirect_fd(redirect: &Redirect) -> u32 {
     redirect.fd.unwrap_or(match redirect.op {
         RedirectOp::Read | RedirectOp::DupInput | RedirectOp::ReadWrite => 0,
@@ -158,8 +150,8 @@ impl Emitter<'_> {
             StmtKind::Pipeline { negated, commands } => {
                 ensure(!negated, "unsupported: whole-pipeline negation")?;
                 ensure(commands.len() >= 2, "unsupported: degenerate pipeline")?;
-                if let Some(verdict_joins) = self.checked.reader_pipelines.get(&id(stmt)?) {
-                    return self.reader_pipeline(stmt, commands, *verdict_joins, usage);
+                if let Some(verdict_joins) = self.checked.reader_pipeline(commands)? {
+                    return self.reader_pipeline(stmt, commands, verdict_joins, usage);
                 }
                 let stages = self.pipeline_stages(commands)?;
                 let result = self.temp(&format!("sash::try_run_stages({stages})"));

@@ -393,7 +393,7 @@ owners and binding types, not from these native initialization visits.
 JSON9 still requires `private_initializations`, but an empty array leaves
 generated C++ unchanged. Supplied rows must still have consistent origins,
 ownership and native storage types, without duplicate visits. This removes
-the native declaration dependency; reader and other required joins remain.
+the native declaration dependency; other required admission joins remain.
 
 `capture_results` has node rows of `{source, result}`. A result is
 `value {type}` or `stdout`; a sole echo is stdout, not a direct string value.
@@ -510,6 +510,15 @@ Pipeline capture is `none`, `reader {site}`, or
 Reader `fd` observations use a nonnegative OS descriptor or the negative
 native handle `-1 - site`, where `site` is a u32 reader-site identity.
 That handle is not an OS descriptor or a portable reader allocation.
+C++ parent-reader selection and verdict participation instead use the final
+checked source operation/loop and stage marks, including captured pipelines.
+Read/readline contributes unless discarded; a final reader loop does not.
+JSON9 still requires `observations`, but empty evidence leaves these programs'
+generated C++ unchanged. Supplied reader launches require normal completion
+at every site. Repeated visits must agree with one another and the source;
+preserved-status completions do not satisfy normal completion. Discarded
+lowering probes may still leave orphan completions.
+
 Redirect close is `restore`, `keep_on_success` or `keep_and_bind_on_success`.
 Map-from-array mode is `0` (fallback key), `1` (abort) or `2` (discard);
 its trust flag remains independent.
