@@ -55,13 +55,15 @@ Placement rules:
 - `NB` leaves status, the test result and the job/wait latches untouched,
   writes nothing to stdout or captures and uses no redirect, so notes go
   directly at function entry, branch arms, loop bodies, handler entry and
-  after scalar global stores, including at the end of a body.
+  after scalar stores (global or function-local), including at the end of
+  a body.
 - A note never precedes a statement containing an attest; it moves after
   it, so it cannot separate a capture from its adjacent attest (SB5088).
-- A store note reads the value only when every write to that binding in the
-  program is a constant assignment, or when the next statement attests it.
-  Otherwise only the name is recorded: a constant write alone does not
-  resolve earlier taint (DD#128), and the augmentor does not judge taint.
+- A store note shows the value unless the store itself performs a tainting
+  acquisition (a capture of kernel output, `getenv`, `arg`, a file read)
+  and the next statement does not attest it. The augmentor assumes no
+  adversarial input (DG, 2026-12-09): a value built from reads the compiler
+  accepted is safe to record. The compiler still judges every read.
   A pending store note is dropped if it would cross a compound statement or
   a rewrite of its binding. Scratch bindings and `_` are skipped.
 - Nothing is inserted inside `$( … )` bodies.

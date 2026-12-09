@@ -67,3 +67,24 @@ is now neither restricted nor compound. The corpus results are unchanged
 programs identical). Two other gaps DG saw there are scope and policy, not
 bugs, and are put to DG: function locals (`day`) get no store notes, and a
 derived clean value (`log`) is printed without its value.
+
+## Follow-up: locals and values
+
+DG: "yes to locals", and asked whether `log`, built only from reads the
+compiler accepted, is safe for NB when the augmentor assumes no adversarial
+input. Yes. Store notes now cover function-local scalars, and show the value
+unless the store itself performs a tainting acquisition (from the IR's
+`acquisitions` facts: tainting values, non-buffer outputs, file reads) and
+is not attested next. That replaced the constant-bindings rule.
+
+Two corpus programs then failed SB5020: a binding holding an unresolved
+acquisition is rewritten cleanly and the note reads it. DD#128 rule 9 and §3
+keep it tainted ("tainted means unresolved under the required protocol, not
+necessarily that the current bytes are externally supplied"). Both are
+compiler regression specs built to pin that bookkeeping (taint.sh's
+while-condition loop-flow case; regexresult.44's helper rewriting
+`trusted`). DG judged them pathological and their exposure by the augmentor
+useful, so they are documented exceptions rather than an NB taint
+exemption. Results: 3,607 round trip; 3,603 compile with `--trace`; 3,528
+deterministic programs identical, 2,577 with notes. The new `value-rule`
+control turns 158 programs red.

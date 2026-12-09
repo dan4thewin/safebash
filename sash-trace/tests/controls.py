@@ -14,8 +14,7 @@ CONTROLS = {
     'quote-escape': ('roundtrip', "'\\'' => out.push_str(\"\\\\'\")", "'\\'' => out.push('\\'')"),
     'bare-words': ('cli', 'fn bare_safe(value: &str) -> bool {', 'fn bare_safe(value: &str) -> bool {\n    return true;'),
     'restricted': ('compile', 'fn restricted(stmt: &Value) -> bool {', 'fn restricted(stmt: &Value) -> bool {\n    if true { return false; }'),
-    'value-rule': ('compile', 'fn constant(value: &Value) -> bool {', 'fn constant(value: &Value) -> bool {\n    if true { return true; }'),
-    'every-write': ('compile', '        if !constant_write {', '        if false && !constant_write {'),
+    'value-rule': ('compile', '    fn acquires(&self, v: &Value) -> bool {', '    fn acquires(&self, v: &Value) -> bool {\n        if true { return false; }'),
 }
 
 def main():

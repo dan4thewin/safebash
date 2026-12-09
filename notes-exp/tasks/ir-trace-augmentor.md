@@ -35,7 +35,8 @@ source embedding and extraction remain unchanged.
    declaration categories to current keywords, and re-encode decoded
    strings using DD115 escapes.
 2. **Trace lines** at meaningful places: function entry, each branch arm,
-   loop bodies and stores to globals. Not every local or scratch operation.
+   loop bodies and scalar stores, global or function-local (DG, 2026-12-09:
+   "yes to locals"). Not scratch operations.
    The first draft used stderr echoes; since trial DD#138 the augmentor
    writes `NB` notes and the result is compiled with `sash --trace`.
 3. **Placement-restricted constructs.** `$?`/`$(status)` reads and `attest`

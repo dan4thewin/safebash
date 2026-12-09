@@ -4,3 +4,10 @@
 # compiler rightly refuses them (SB5112, trial DD#138); they cannot be traced.
 882bdf9d560c7aad
 e19921ee0cb2de4e
+
+# A store note reads a binding that still holds an unresolved acquisition
+# after an ordinary clean rewrite, which DD#128 rule 9 keeps tainted. The
+# original never reads it there; the note exposing that is deliberate (DG,
+# 2026-12-09). taint.sh's while-condition loop-flow spec, and regexresult.44.
+876fda684ec7442c
+60f8367ce6e57546

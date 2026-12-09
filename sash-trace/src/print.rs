@@ -117,8 +117,10 @@ fn unsupported(what: &str, node: Node) -> String {
 struct Facts {
     /// Assignment/declaration-target node -> written binding.
     targets: BTreeMap<u64, String>,
-    /// Scalar bindings owned by the global scope -> source spelling.
-    scalar_globals: BTreeMap<String, String>,
+    /// Scalar bindings, global or function-local -> source spelling.
+    scalars: BTreeMap<String, String>,
+    /// Acquisition nodes whose result is tainted until attested.
+    tainting: BTreeSet<u64>,
     /// Scratch bindings (read only inside their attest arm).
     scratch: BTreeSet<String>,
 }
@@ -152,17 +154,6 @@ impl Facts {
                 out.targets.insert(node, binding.to_string());
             }
         }
-        let scopes = facts["scopes"]
-            .as_array()
-            .ok_or("invalid IR: missing facts.scopes")?;
-        let global: Vec<_> = scopes
-            .iter()
-            .filter(|s| s["owner"]["kind"] == "global")
-            .filter_map(|s| s["id"].as_u64())
-            .collect();
-        let [global] = global.as_slice() else {
-            return Err("invalid IR: expected exactly one global scope".into());
-        };
         let mut scalar = BTreeSet::new();
         for row in facts["types"]["bindings"]
             .as_array()
@@ -178,13 +169,22 @@ impl Facts {
             .as_array()
             .ok_or("invalid IR: missing facts.bindings")?
         {
-            let (Some(id), Some(name), Some(owner)) =
-                (b["id"].as_str(), b["name"].as_str(), b["owner"].as_u64())
-            else {
+            let (Some(id), Some(name)) = (b["id"].as_str(), b["name"].as_str()) else {
                 return Err("invalid IR: malformed binding".into());
             };
-            if owner == *global && scalar.contains(id) {
-                out.scalar_globals.insert(id.to_string(), name.to_string());
+            if scalar.contains(id) {
+                out.scalars.insert(id.to_string(), name.to_string());
+            }
+        }
+        for (node, value) in node_rows(facts, "acquisitions")? {
+            let class = &value["classification"];
+            let clean = match class["kind"].as_str() {
+                Some("value") => class["introduces_taint"] == false,
+                Some("output") => class["buffer_eligible"] == true,
+                _ => false,
+            };
+            if !clean {
+                out.tainting.insert(node);
             }
         }
         for row in facts["binding_properties"]["scratch"]
@@ -231,9 +231,6 @@ enum Pos {
 struct Printer {
     trace: bool,
     facts: Facts,
-    /// Bindings every one of whose writes is a constant assignment, so a
-    /// note may read them at any store (see [`constant_bindings`]).
-    constant_bindings: BTreeSet<String>,
     /// Nonzero while printing a `$( … )` body, which receives no notes: a
     /// note there could change what the capture's sole statement is.
     quiet: Cell<usize>,
@@ -254,7 +251,6 @@ pub fn render(doc: &Value, options: &Options) -> R<String> {
     let facts = Facts::read(doc)?;
     let printer = Printer {
         trace: options.trace,
-        constant_bindings: constant_bindings(&doc["program"], &facts.targets),
         facts,
         quiet: Cell::new(0),
     };
@@ -391,7 +387,21 @@ impl Printer {
         out
     }
 
-    /// Trace records for scalar global stores made by this statement.
+    /// Whether `v` contains an acquisition that introduces taint.
+    fn acquires(&self, v: &Value) -> bool {
+        let mut found = false;
+        walk(v, &mut |n| {
+            if n.get("id")
+                .and_then(Value::as_u64)
+                .is_some_and(|id| self.facts.tainting.contains(&id))
+            {
+                found = true;
+            }
+        });
+        found
+    }
+
+    /// Trace records for scalar stores made by this statement.
     fn store_traces(&self, stmt: &Value, next: Option<&Value>) -> R<Vec<Pending>> {
         let node = as_node(stmt)?;
         let mut writes = Vec::new();
@@ -413,19 +423,19 @@ impl Printer {
             let Some(binding) = target.id().and_then(|id| self.facts.targets.get(&id)) else {
                 continue;
             };
-            let Some(name) = self.facts.scalar_globals.get(binding) else {
+            let Some(name) = self.facts.scalars.get(binding) else {
                 continue;
             };
             if name == "_" || self.facts.scratch.contains(binding) {
                 continue;
             }
             let line = line_of(target);
+            // The augmentor assumes no adversarial input (DG, 2026-12-09):
+            // a value built from reads the compiler accepted is shown. Only a
+            // store that itself acquires tainted data waits for its attest.
+            let acquires = self.acquires(target.get("value"));
             let attested_next = next.is_some_and(|n| attests(n, name));
-            // The value is read only where it is plainly clean: a binding that
-            // is only ever assigned constants, or right after its attest. A
-            // constant write alone does not resolve earlier taint (DD128),
-            // and taint judgement stays with the compiler.
-            let text = if self.constant_bindings.contains(binding) || attested_next {
+            let text = if !acquires || attested_next {
                 format!("store {line} {name}=[${{{name}}}]")
             } else {
                 format!("store {line} {name}")
@@ -1499,56 +1509,6 @@ fn head_walk(v: &Value, f: &mut dyn FnMut(&Value)) {
         }
         _ => {}
     }
-}
-
-/// Bindings written only by assignments and declarations of constants. Any
-/// other write — a capture, a read, a loop binder, a filler — or a target
-/// node of another kind removes the binding.
-fn constant_bindings(program: &Value, targets: &BTreeMap<u64, String>) -> BTreeSet<String> {
-    let mut all: BTreeSet<String> = targets.values().cloned().collect();
-    let mut seen = BTreeSet::new();
-    walk(program, &mut |v| {
-        let Some(id) = v.get("id").and_then(Value::as_u64) else {
-            return;
-        };
-        let Some(binding) = targets.get(&id) else {
-            return;
-        };
-        seen.insert(id);
-        let constant_write = matches!(
-            v.get("kind").and_then(Value::as_str),
-            Some("assignment" | "declaration_target")
-        ) && v.get("value").is_some_and(constant);
-        if !constant_write {
-            all.remove(binding);
-        }
-    });
-    // A target the tree walk never reached is an unknown write.
-    for (id, binding) in targets {
-        if !seen.contains(id) {
-            all.remove(binding);
-        }
-    }
-    all
-}
-
-/// A value built only from constants.
-fn constant(value: &Value) -> bool {
-    let mut clean = true;
-    walk(value, &mut |v| {
-        // Origins also carry a `kind`; only structural nodes have an `id`.
-        if v.get("id").is_none() {
-            return;
-        }
-        match v.get("kind").and_then(Value::as_str) {
-            Some(
-                "literal" | "single_quoted" | "double_quoted" | "concat" | "arithmetic"
-                | "arith_literal" | "arith_binary" | "arith_unary" | "arith_paren",
-            ) => {}
-            _ => clean = false,
-        }
-    });
-    clean
 }
 
 fn walk(v: &Value, f: &mut dyn FnMut(&Value)) {
