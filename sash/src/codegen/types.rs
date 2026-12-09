@@ -177,6 +177,7 @@ pub(super) struct ExternFuncs {
     pub(super) is_regex: cranelift_module::FuncId,
     pub(super) atoi_or: cranelift_module::FuncId,
     pub(super) atoi_or_abort: cranelift_module::FuncId,
+    pub(super) atoi_or_abort_named: cranelift_module::FuncId,
     pub(super) itoa: cranelift_module::FuncId,
     pub(super) join_args: cranelift_module::FuncId,
     pub(super) assoc_lookup: cranelift_module::FuncId,

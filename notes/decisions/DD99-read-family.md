@@ -18,7 +18,8 @@ status: accepted
    `map m=@a:DISP` introduces a map; `m=@a:DISP` replaces an existing map,
    including through collection slots. An explicit disposition is required:
    `:-KEY` gives an odd trailing value the supplied literal key, `:?MSG`
-   aborts on odd count, and `:~` drops the trailing element; `:!~` also
+   aborts on odd count (DD#77's generated message when MSG is absent or
+   empty), and `:~` drops the trailing element; `:!~` also
    explicitly forces the read. Empty arrays form empty maps. Ordinary
    taint checks and adjacent validation still apply. Publish only a complete
    conversion: failure preserves an existing map and leaves a new map empty.

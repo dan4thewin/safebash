@@ -1535,9 +1535,14 @@ pub enum SsaValue {
     /// (`<prog>: MESSAGE` on stderr, exit 1). The `:-`/`:?` abort/default pair;
     /// the message interpolates like the `:-` default. `source` is a `Var`
     /// (scalar) or `Subscript` (cell), as for `DefaultValue`.
+    ///
+    /// When no message is written, `message` is a generic one naming the
+    /// subject and `subject` carries that name, so an integer conversion can
+    /// report its actual failure instead (DD#77 rule 3; DG, 2026-12-09).
     RequireValue {
         source: Box<SsaValue>,
         message: Box<SsaValue>,
+        subject: Option<String>,
     },
     /// DD#84: `${x:~}` / `${args[i]:~}` (elide) — in an elidable position (an
     /// external/builtin arg list or an array literal), contributes *zero*
@@ -1639,7 +1644,8 @@ pub struct ArraySplatDisposition {
     /// one arg (WORD, or the empty string), matching scalar `${x:-}`. Only
     /// `@{a:~}` has none, and only it yields zero args. Do not read this as
     /// "bare `:-` elides"; that was true before 2026-09-04 and is the reason
-    /// `call_arg_bounds` gives `@{a:-}` a minimum of 1, not 0.
+    /// `call_arg_bounds` gives `@{a:-}` a minimum of 1, not 0. A `:?` always
+    /// has a word: an omitted or empty message becomes DD#77's generated one.
     pub has_word: bool,
     /// `:?` — on empty, abort (exit 1, `<progname>: WORD`) instead of
     /// substituting.
@@ -1836,7 +1842,9 @@ impl SsaValue {
             Self::DefaultValue {
                 source, default, ..
             } => vec![source, default],
-            Self::RequireValue { source, message } => vec![source, message],
+            Self::RequireValue {
+                source, message, ..
+            } => vec![source, message],
             Self::ArithBinOp { left, right, .. } => vec![left, right],
             Self::Ternary {
                 cond,
@@ -1914,7 +1922,9 @@ impl SsaValue {
             SsaValue::DefaultValue {
                 source, default, ..
             } => vec![source, default],
-            SsaValue::RequireValue { source, message } => vec![source, message],
+            SsaValue::RequireValue {
+                source, message, ..
+            } => vec![source, message],
             SsaValue::ArithBinOp { left, right, .. } => vec![left, right],
             SsaValue::Ternary {
                 cond,
@@ -2824,6 +2834,8 @@ pub struct VersionState {
     pub(crate) live_locals: std::collections::HashSet<String>,
     pub(crate) checked_collections: HashMap<String, bool>,
     pub(crate) scratch: crate::scratch::Bindings,
+    /// Authored spellings of canonical bindings, for runtime messages.
+    pub(crate) source_names: crate::bindings::SourceNames,
     /// Functions known at this point in the program.
     pub known_functions: std::collections::HashSet<String>,
     /// Function IR bodies for inline expansion at call sites.
@@ -3030,6 +3042,7 @@ impl VersionState {
             live_locals: std::collections::HashSet::new(),
             checked_collections: HashMap::new(),
             scratch: crate::scratch::Bindings::default(),
+            source_names: crate::bindings::SourceNames::default(),
             known_functions: std::collections::HashSet::new(),
             function_bodies: HashMap::new(),
             exits_in_force: HashMap::new(),
@@ -3740,6 +3753,14 @@ mod condition_operand_tests {
     }
 }
 
+/// The byte length of a generic `:?` message's subject prefix (DD#77 rule 3).
+pub(crate) fn generic_subject_len(message: &SsaValue, subject: &str) -> i64 {
+    match message {
+        SsaValue::Literal(text) if text.starts_with(subject) => subject.len() as i64,
+        _ => unreachable!("a generic :? message is a literal beginning with its subject"),
+    }
+}
+
 #[cfg(test)]
 mod value_walk_tests {
     use super::*;
@@ -3814,6 +3835,7 @@ mod value_walk_tests {
             SsaValue::RequireValue {
                 source: word(),
                 message: word(),
+                subject: None,
             },
             SsaValue::ElideEmpty {
                 source: word(),

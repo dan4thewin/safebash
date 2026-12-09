@@ -87,12 +87,21 @@ fn splat_disposition(
         _ => return None,
     };
     let taint_off = pe.taint_off;
-    let has_word = pe.operand.is_some();
-    let word = pe
-        .operand
-        .as_ref()
-        .map(|e| expr_to_value(e, state))
-        .unwrap_or_else(|| SsaValue::Literal(String::new()));
+    // An omitted or empty `@{a:?}` message still says which array was empty
+    // (DD#77); `has_word` keeps the `:-` disposition's own meaning.
+    let (has_word, word) = if abort {
+        let word = abort_message(pe, state).unwrap_or_else(|| {
+            let name = authored_name(&pe.name, state);
+            SsaValue::Literal(format!("{name}: required array is empty"))
+        });
+        (true, word)
+    } else {
+        let word = pe.operand.as_ref().map(|e| expr_to_value(e, state));
+        (
+            word.is_some(),
+            word.unwrap_or(SsaValue::Literal(String::new())),
+        )
+    };
     Some(crate::ssa::ArraySplatDisposition {
         word: Box::new(word),
         has_word,
@@ -313,10 +322,7 @@ fn source_carrying_value(
                 value
             })
         }
-        ":?" => Some(SsaValue::RequireValue {
-            source: Box::new(source),
-            message: Box::new(pe_operand_value(pe, state)),
-        }),
+        ":?" => Some(require_value(source, pe, state)),
         // DD#84: `${x:~}` / `${a[i]:~}` (elide) — carry the subject; the argv /
         // array-literal builders drop it when empty. Rejected outside an
         // elidable position at validate (SB5046), so it only reaches a list.
@@ -357,6 +363,62 @@ fn source_is_int(source: &SsaValue, pe: &ParameterExpansion, state: &VersionStat
 }
 
 /// The `${var:OP}` operand as a full interpolating value (the `:-`/`:?` body).
+/// `${…:?}`: the author's message, or a generic one naming the subject when
+/// none is written (DG, 2026-12-09). The subject is also returned so an
+/// integer conversion can name its actual failure (DD#77 rule 3).
+fn require_value(source: SsaValue, pe: &ParameterExpansion, state: &VersionState) -> SsaValue {
+    let (message, subject) = match abort_message(pe, state) {
+        Some(message) => (message, None),
+        None => {
+            let (text, subject) = generic_require(pe, state);
+            (SsaValue::Literal(text), Some(subject))
+        }
+    };
+    SsaValue::RequireValue {
+        source: Box::new(source),
+        message: Box::new(message),
+        subject,
+    }
+}
+
+/// The generated word-context `:?` message and its subject.
+fn generic_require(pe: &ParameterExpansion, state: &VersionState) -> (String, String) {
+    let name = authored_name(&pe.name, state);
+    let Some(index) = pe.index.as_deref() else {
+        return (format!("{name}: required value is empty"), name);
+    };
+    // A computed index is not evaluated again for the diagnostic.
+    let key = match &index.kind {
+        crate::ir::ExprKind::Literal(key) => key.as_str(),
+        _ => "…",
+    };
+    let subject = format!("{name}[{key}]");
+    (
+        format!("{subject}: required cell is empty or missing"),
+        subject,
+    )
+}
+
+/// A `:?` operand's authored message, unless it is omitted or empty after
+/// literal parsing — either selects the generated default (DD#77 rule 3).
+pub(super) fn abort_message(pe: &ParameterExpansion, state: &VersionState) -> Option<SsaValue> {
+    let message = expr_to_value(pe.operand.as_deref()?, state);
+    match &message {
+        SsaValue::Literal(text) if text.is_empty() => None,
+        _ => Some(message),
+    }
+}
+
+/// A binding's authored spelling; a positional is written `$N`.
+pub(super) fn authored_name(name: &str, state: &VersionState) -> String {
+    let original = state.source_names.original(name);
+    if original.bytes().all(|b| b.is_ascii_digit()) {
+        format!("${original}")
+    } else {
+        original.to_string()
+    }
+}
+
 fn pe_operand_value(pe: &ParameterExpansion, state: &VersionState) -> SsaValue {
     pe.operand
         .as_ref()

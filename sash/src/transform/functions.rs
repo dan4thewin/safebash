@@ -418,10 +418,18 @@ pub(super) fn lift_int_func_calls(
                 capture_status,
             }
         }
-        SsaValue::RequireValue { source, message } => {
+        SsaValue::RequireValue {
+            source,
+            message,
+            subject,
+        } => {
             let source = lift_boxed(*source, ssa, state, block);
             let message = lift_boxed(*message, ssa, state, block);
-            SsaValue::RequireValue { source, message }
+            SsaValue::RequireValue {
+                source,
+                message,
+                subject,
+            }
         }
 
         SsaValue::ParamExpansion {

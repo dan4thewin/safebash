@@ -482,6 +482,15 @@ pub(super) fn declare_runtime_functions(module: &mut ObjectModule) -> ExternFunc
     let atoi_or_abort_func = module
         .declare_function("sash_atoi_or_abort", Linkage::Import, &atoi_or_abort_sig)
         .expect("declare sash_atoi_or_abort");
+    // sash_atoi_or_abort_named(s_ptr, s_len, name_ptr, name_len) -> i64 — a
+    // message-less arithmetic `${s:?}` names the subject and failure.
+    let atoi_or_abort_named_func = module
+        .declare_function(
+            "sash_atoi_or_abort_named",
+            Linkage::Import,
+            &atoi_or_abort_sig,
+        )
+        .expect("declare sash_atoi_or_abort_named");
 
     // sash_itoa(val, out_len_ptr) -> ptr
     let mut itoa_sig = Signature::new(CallConv::SystemV);
@@ -962,6 +971,7 @@ pub(super) fn declare_runtime_functions(module: &mut ObjectModule) -> ExternFunc
         is_regex: is_regex_func,
         atoi_or: atoi_or_func,
         atoi_or_abort: atoi_or_abort_func,
+        atoi_or_abort_named: atoi_or_abort_named_func,
         itoa: itoa_func,
         join_args: join_args_func,
         assoc_lookup: assoc_lookup_func,

@@ -81,12 +81,31 @@ context or permission to evaluate the subject/index again for a diagnostic.
 
 Only the missing/empty-message behavior changes. Successful values, abort
 triggers, status, DD128 handler routing, taint and placement rules stay.
-The `:-` and `:~` dispositions are unchanged. Exact wording, subject
-rendering and implementation are deferred until the task is undertaken.
+The `:-` and `:~` dispositions are unchanged. ~~Exact wording, subject
+rendering and implementation are deferred until the task is undertaken.~~
 
-`default-require-diagnostics` owns implementation and native/C proof.
+~~`default-require-diagnostics` owns implementation and native/C proof.
 R3 in `q-f2-residuals` is settled as policy only; the current runtime still
-prints only the program prefix when the message is empty.
+prints only the program prefix when the message is empty.~~
+
+**Implemented 2026-12-09** (`default-require-diagnostics`, done; specs
+`rq.1`-`rq.16`, native and C). The wording, after the `<prog>: ` prefix:
+
+| form | generated message |
+|---|---|
+| scalar, word | `s: required value is empty` |
+| cell, word | `a[1]: required cell is empty or missing` |
+| array splat | `a: required array is empty` |
+| map fill (DD#99) | `a: odd number of elements for map pairs` |
+| arithmetic | `s: required integer is empty` / `s: value is not a valid integer` / `s: value is out of the 64-bit integer range` |
+
+The subject is its source spelling; a positional is `$1`. A cell shows a
+literal index and `…` for a computed one, which is never evaluated again.
+The supplied value is not echoed, so the message cannot carry its data.
+Emptiness follows literal parsing: `''` selects the default, while `""` is a
+two-byte custom message under DD65. The generic text is compile-time; only
+the arithmetic reason is runtime, via `sash_atoi_or_abort_named`, which
+receives the subject and classifies the rejected string with DD#72's grammar.
 
 ### Validity — strict (D3)
 

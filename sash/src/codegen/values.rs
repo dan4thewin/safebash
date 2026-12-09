@@ -227,7 +227,9 @@ pub(super) fn lower_value(
                 spec, s_ptr, s_len, builder, module, externs,
             )
         }
-        SsaValue::RequireValue { source, message } => {
+        SsaValue::RequireValue {
+            source, message, ..
+        } => {
             let (s_ptr, s_len) = lower_value(
                 source,
                 builder,
@@ -1372,7 +1374,11 @@ fn lower_disposition_as_int(
             let call = builder.ins().call(atoi_or, &[s_ptr, s_len, d_int]);
             Some(builder.inst_results(call)[0])
         }
-        SsaValue::RequireValue { source, message } => {
+        SsaValue::RequireValue {
+            source,
+            message,
+            subject,
+        } => {
             let (s_ptr, s_len) = lower_value(
                 source,
                 builder,
@@ -1391,7 +1397,18 @@ fn lower_disposition_as_int(
                 externs,
                 exit_status_var,
             );
-            let atoi_or_abort = module.declare_func_in_func(externs.atoi_or_abort, builder.func);
+            // A generic message begins with the subject, so the named form
+            // passes only that prefix and the runtime states the failure.
+            let (func, m_len) = match subject {
+                Some(subject) => (
+                    externs.atoi_or_abort_named,
+                    builder
+                        .ins()
+                        .iconst(I64, crate::ssa::generic_subject_len(message, subject)),
+                ),
+                None => (externs.atoi_or_abort, m_len),
+            };
+            let atoi_or_abort = module.declare_func_in_func(func, builder.func);
             let call = builder
                 .ins()
                 .call(atoi_or_abort, &[s_ptr, s_len, m_ptr, m_len]);

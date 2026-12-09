@@ -6,11 +6,25 @@ use crate::ssa::*;
 use std::collections::HashSet;
 
 /// Transform an IR Program into SSA form with type information.
+#[cfg(test)]
 pub(crate) fn ir_to_ssa_typed(
     program: &Program,
     types: &crate::type_check::CheckedTypes,
     bindings: &crate::bindings::BindingFacts,
     functions: &std::rc::Rc<crate::function_facts::FunctionFacts>,
+) -> (SsaProgram, Vec<String>) {
+    let names = crate::bindings::SourceNames::default();
+    ir_to_ssa_named(program, types, bindings, functions, &names)
+}
+
+/// [`ir_to_ssa_typed`] with the authored binding spellings, which runtime
+/// messages name (a message-less `:?` reports the variable).
+pub(crate) fn ir_to_ssa_named(
+    program: &Program,
+    types: &crate::type_check::CheckedTypes,
+    bindings: &crate::bindings::BindingFacts,
+    functions: &std::rc::Rc<crate::function_facts::FunctionFacts>,
+    names: &crate::bindings::SourceNames,
 ) -> (SsaProgram, Vec<String>) {
     let mut ssa = SsaProgram::new();
     ssa.binding_facts = bindings.clone();
@@ -29,6 +43,7 @@ pub(crate) fn ir_to_ssa_typed(
     state.attempt_calls =
         super::AttemptSites::with_classes(program, functions.classes.clone()).calls;
     state.scratch = bindings.scratch.clone();
+    state.source_names = names.clone();
     state.checked_collections = types.collections.clone();
     seed_global_collections(program, &ssa, &mut state);
     reserve_source_names(program, &mut state.reserved_names);

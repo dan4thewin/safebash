@@ -1429,6 +1429,7 @@ fn check_value_use(
         | SsaValue::RequireValue {
             source: left,
             message: right,
+            ..
         } => {
             check_value_use(left, taint, errors, context, names);
             check_value_use(right, taint, errors, context, names);

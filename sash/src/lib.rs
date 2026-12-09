@@ -952,7 +952,7 @@ fn transform_or_exit(
     bindings: &bindings::BindingFacts,
     functions: &std::rc::Rc<function_facts::FunctionFacts>,
 ) -> crate::ssa::SsaProgram {
-    let (ssa, diags) = transform::ir_to_ssa_typed(program, type_map, bindings, functions);
+    let (ssa, diags) = transform::ir_to_ssa_named(program, type_map, bindings, functions, names);
     if !diags.is_empty() {
         for d in &diags {
             eprintln!("{}:{}", input, names.restore(d));

@@ -1924,6 +1924,48 @@ pub unsafe extern "C" fn sash_atoi_or_abort(
     0 // unreachable (require_value aborts), keeps the type
 }
 
+/// DD#77 rule 3: a message-less arithmetic `${s:?}`. The i64 value of `s`, or
+/// abort naming the subject and the actual failure:
+/// `<prog>: NAME: required integer is empty` / `…: value is not a valid
+/// integer` / `…: value is out of the 64-bit integer range` (exit 1).
+#[no_mangle]
+pub unsafe extern "C" fn sash_atoi_or_abort_named(
+    s_ptr: *const u8,
+    s_len: i64,
+    name_ptr: *const u8,
+    name_len: i64,
+) -> i64 {
+    let bytes: &[u8] = if s_len > 0 && !s_ptr.is_null() {
+        core::slice::from_raw_parts(s_ptr, s_len as usize)
+    } else {
+        &[]
+    };
+    if let Some(v) = (!bytes.is_empty()).then(|| parse_strict_i64(bytes)).flatten() {
+        return v;
+    }
+    let reason: &[u8] = if bytes.is_empty() {
+        b": required integer is empty"
+    } else if integer_shaped(bytes) {
+        b": value is out of the 64-bit integer range"
+    } else {
+        b": value is not a valid integer"
+    };
+    let argv = sash_argv;
+    if !argv.is_null() {
+        let a0 = *argv;
+        if !a0.is_null() {
+            diag_write(a0, strlen(a0) as i64);
+        }
+    }
+    diag_write(b": ".as_ptr(), 2);
+    if !name_ptr.is_null() && name_len > 0 {
+        diag_write(name_ptr, name_len);
+    }
+    diag_write(reason.as_ptr(), reason.len() as i64);
+    diag_write(b"\n".as_ptr(), 1);
+    sash_abort(1)
+}
+
 /// Format an i64 as a decimal string into a heap-allocated buffer.
 #[no_mangle]
 pub unsafe extern "C" fn sash_itoa(val: i64, out_len: *mut i64) -> *mut u8 {

@@ -194,6 +194,11 @@ fn emit_prologue(out: &mut String) {
     .unwrap();
     writeln!(
         out,
+        "extern i64 sash_atoi_or_abort_named(const char* p, i64 n, const char* np, i64 nl);"
+    )
+    .unwrap();
+    writeln!(
+        out,
         "extern void sash_require_value(i64 sl, const char* mp, i64 ml);"
     )
     .unwrap();
@@ -1618,9 +1623,9 @@ fn lower_value_as_str_aggregate(e: &mut Emit, value: &SsaValue, types: &VarTypes
         SsaValue::AssocArray(pairs) => emit_assoc_array(e, pairs, types),
         // DD#77: `${var:?MESSAGE}` — abort (`<prog>: MESSAGE`, exit 1) if the
         // var is unset/empty, else the value.
-        SsaValue::RequireValue { source, message } => {
-            emit_require_value_c(e, source, message, types)
-        }
+        SsaValue::RequireValue {
+            source, message, ..
+        } => emit_require_value_c(e, source, message, types),
         // `${a[i]:off:len}` — substring of a cell read (source is a Subscript);
         // the scalar `${s:o:l}` stays a `ParamExpansion`. Edge 4.
         SsaValue::Substring { source, spec } => {
@@ -1785,13 +1790,27 @@ fn lower_disposition_as_int_c(e: &mut Emit, value: &SsaValue, types: &VarTypes) 
             let d = lower_value_as_int(e, default, types);
             Some(format!("sash_atoi_or({}, {}, {})", s_ptr, s_len, d))
         }
-        SsaValue::RequireValue { source, message } => {
+        SsaValue::RequireValue {
+            source,
+            message,
+            subject,
+        } => {
             let (s_ptr, s_len) = disposition_source_c(e, source, types);
             let (m_ptr, m_len) = lower_value_as_str(e, message, types);
-            Some(format!(
-                "sash_atoi_or_abort({}, {}, {}, {})",
-                s_ptr, s_len, m_ptr, m_len
-            ))
+            // Mirrors native: a generic message passes only its subject prefix.
+            Some(match subject {
+                Some(subject) => format!(
+                    "sash_atoi_or_abort_named({}, {}, {}, {})",
+                    s_ptr,
+                    s_len,
+                    m_ptr,
+                    crate::ssa::generic_subject_len(message, subject)
+                ),
+                None => format!(
+                    "sash_atoi_or_abort({}, {}, {}, {})",
+                    s_ptr, s_len, m_ptr, m_len
+                ),
+            })
         }
         _ => None,
     }
@@ -2784,6 +2803,7 @@ fn emit_splat_disposition_c(
     d: &crate::ssa::ArraySplatDisposition,
     types: &VarTypes,
 ) -> String {
+    // An abort always carries its message, written or generic.
     let (word_ptr, word_len) = if d.has_word {
         lower_value_as_str(e, &d.word, types)
     } else {

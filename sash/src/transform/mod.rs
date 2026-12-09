@@ -23,6 +23,8 @@ mod resolution;
 mod statements;
 mod stmt_handlers;
 
+pub(crate) use self::entry::ir_to_ssa_named;
+#[cfg(test)]
 pub(crate) use self::entry::ir_to_ssa_typed;
 pub(crate) use attempts::AttemptSites;
 

@@ -1323,7 +1323,14 @@ fn map_from_array_parts(
     // For `:?` the abort MESSAGE rides in the key slot (the runtime prints it);
     // for `:-` it is the supplied KEY. Neither is used by `:~`/`:!~`.
     let key = match pe.operand.as_deref() {
-        Some(w) if mode == 0 || mode == 1 => expr_to_value(w, state),
+        Some(w) if mode == 0 => expr_to_value(w, state),
+        // An omitted or empty `:?` message still names the array (DD#77).
+        _ if mode == 1 => super::expressions::abort_message(pe, state).unwrap_or_else(|| {
+            SsaValue::Literal(format!(
+                "{}: odd number of elements for map pairs",
+                super::expressions::authored_name(&pe.name, state)
+            ))
+        }),
         _ => SsaValue::Literal(String::new()),
     };
     Some((pe.name.clone(), mode, key, message, pe.taint_off))
