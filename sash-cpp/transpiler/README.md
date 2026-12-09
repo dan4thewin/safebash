@@ -124,8 +124,11 @@ supplies absolute paths; the consumer independently rejects relative or
 NUL-containing paths in edited JSON and does not resolve PATH again.
 Producer preparation, remaining safety checks (including ERR readonly checking)
 and synthetic immutable-binding properties still depend on native compilation.
-The complete checked source-to-C++ path is not yet
-[backend-independent](../../notes-exp/tasks/cpp-backend-independent-frontend.md).
+That is allowed: the consumer's input is legal IR representing a valid program,
+generated and validated by an upstream producer. A native-free source-to-IR
+pipeline is not required under
+[DD16](../../notes-exp/decisions/DD16-current-main-and-structured-json-ir.md#validated-ir-boundary-clarified-2026-12-09).
+The consumer does not re-prove source-language validity.
 Absent portable signal planning cannot be interpreted as a safe empty plan.
 
 DG explicitly selected arguments-first throughout C++: evaluate and retain

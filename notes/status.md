@@ -61,13 +61,13 @@ The [experiment status](../notes-exp/status.md),
 [capability manifest](../sash-cpp/transpiler/README.md) and
 [latest journal](../notes-exp/journal/090-source-scratch-slot-checking.md)
 own the current delivery record. The bounded process/reader owner is complete;
-DG's source-to-source clarification now makes
-[backend independence](../notes-exp/tasks/cpp-backend-independent-frontend.md)
-the active cross-cutting obligation. The complete checked source-to-C++ path
-must work without native lowering, Cranelift or the native runtime, with
-recognizable generated functions/control flow and library-owned operational
-behavior. Current JSON9 preparation and required binding properties still
-depend on native SSA; required language checks must migrate rather than disappear.
+DG's December 9 [validated-IR clarification](../notes-exp/decisions/DD16-current-main-and-structured-json-ir.md#validated-ir-boundary-clarified-2026-12-09)
+withdraws the native-free producer requirement. The transpiler may rely on
+another component, including the native pipeline, to generate and validate
+legal IR. The [frontend-independence owner](../notes-exp/tasks/cpp-backend-independent-frontend.md)
+is superseded, not implemented to its original endpoint. Recognizable C++
+functions/control flow and library-owned operational behavior remain required;
+existing producer checks are retained rather than duplicated in the consumer.
 Canonical names, const/scratch facts, contextual ERR imports, global identities,
 source descriptors, resolved dependencies and source-keyed exec targets now
 belong to source preparation. Native lowering consumes those facts without recollection or
@@ -90,13 +90,13 @@ Scratch writes through collection arguments, including forwarded slots,
 `unset` and capture-body mutations, are now rejected by source checking.
 Readonly scratch and mutable actuals remain legal. The native write guard
 stays as a backstop; caught-scratch read permissions, remaining safety checks
-and synthetic immutability remain native-dependent. This is not yet
-native-free compilation.
+and synthetic immutability remain native-dependent. That upstream dependency
+is allowed and no longer blocks transpiler feature work.
 The [signal owner](../notes-exp/tasks/ir-signal-plan-export.md) now implements
 source/runtime behavior, not native schedule replay. Journal 080's retained
 native invocation/body/poll observations remain diagnostic evidence with
 unchanged native placement. JSON9 and the consumer's signal refusal remain
-unchanged; no backend-independent compilation is claimed yet.
+unchanged; generated signals and remaining language/runtime families are open.
 DG's [single-use taint clarification](tasks/bug-single-use-taint-escape.md)
 is now in the native backlog with legal/illegal transposition examples.
 The current broader global/slot escape is not intended language behavior;

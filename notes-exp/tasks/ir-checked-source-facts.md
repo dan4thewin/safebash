@@ -45,15 +45,18 @@ targets now belong to `CheckedSource`, prepared without native lowering and
 consumed by both lowering and JSON export. Global storage
 categories use the checker's actual types. Native lowering consumes resolved
 command facts rather than re-resolving them, while JSON9 keeps the exec-target
-field's legacy namespace. Late ERR imports, synthetic immutable identities
-and other native-only properties retain their existing paths.
+field's legacy namespace. Contextual ERR imports also belong to source
+preparation; their late safety checks, synthetic immutable identities and
+other native-only properties retain their existing paths.
 [Journal 082](../journal/082-canonical-source-preparation.md) records this
 ownership separation's first unit; [journal 083](../journal/083-source-program-properties.md)
 extends it to globals and descriptors;
 [journal 084](../journal/084-source-command-resolution.md) adds command facts.
-The original retention milestone remains delivered;
-[whole-path backend independence](cpp-backend-independent-frontend.md) is a
-separate, unfinished obligation, including the remaining safety checks.
+The original retention milestone remains delivered. DG's December 9
+[validated-IR clarification](../decisions/DD16-current-main-and-structured-json-ir.md#validated-ir-boundary-clarified-2026-12-09)
+supersedes the [native-free frontend requirement](cpp-backend-independent-frontend.md).
+The producer may keep its existing native-dependent checks; the consumer
+does not duplicate source-language validation.
 
 ## Structured source and correspondence
 
@@ -431,12 +434,12 @@ them. Keep SSA construction on the bound program and preserve actual global
 storage and temporary-name reservation invariants.
 
 The [signal owner](ir-signal-plan-export.md) now owns source/runtime handling,
-not export of native poll placement. DG's December 8 clarification assigns
-the current native-dependent fact/checking migration to the
-[backend-independent frontend](cpp-backend-independent-frontend.md).
+not export of native poll placement. The December 8
+[backend-independent frontend](cpp-backend-independent-frontend.md) requirement
+was superseded by DG's December 9 validated-IR clarification.
 The [regex owner](cpp-regex-target-alignment.md) owns target-consistent
-proof/admission. Missing facts cannot look like universal validity; retaining
-native observations is not proof of backend-independent compilation.
+proof/admission. Missing facts cannot look like universal validity; native
+observations remain distinct from source semantics and emission instructions.
 
 **Actual stdout-capture sites retained, 2026-12-02:**
 [journal 047](../journal/047-retained-capture-sites.md) records `CaptureSource`

@@ -22,7 +22,7 @@ requirement to reproduce native polling or keep operation-specific behavior
 out of the runtime.
 
 The [source/runtime signal owner](ir-signal-plan-export.md) owns implementation
-under [DD16's backend-independence requirement](../decisions/DD16-current-main-and-structured-json-ir.md#backend-independence-clarified-2026-12-08),
+under [DD16's validated-IR boundary](../decisions/DD16-current-main-and-structured-json-ir.md#validated-ir-boundary-clarified-2026-12-09),
 using shared language facts rather than native execution records or a
 second consumer taint analysis.
 DG's [prompt-EXIT direction](../../notes/tasks/uniform-caught-attest-prompt-exit.md)
@@ -72,8 +72,8 @@ unconditional generated checkpoint clutter in signal-free programs.
 Also require the placement gate to reject ignored local protection and
 omitted post-reader/function-return dispatch. Assert execution ordering and
 completed values as well as generated calls; counting calls cannot prove
-protection. The backend-independence owner's real native-free compilation
-gate applies here too.
+protection. The upstream producer may use native lowering to generate and
+validate the input IR; native-free production is not an acceptance gate.
 
 The signal-free call-count assertion excludes `run`'s fixed internal lifecycle
 checks; execution controls cover both generated glue and runtime behavior.

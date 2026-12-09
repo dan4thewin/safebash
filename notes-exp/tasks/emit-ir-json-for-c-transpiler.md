@@ -62,12 +62,12 @@ forty additions, twenty-two intended retirements, no flips, 13,754 checks
 and twenty-two skips. All 13,714 retained statuses are unchanged. This
 closed the producer, not independent generated-C++ acceptance.
 
-DG's December 8 [backend-independence clarification](../decisions/DD16-current-main-and-structured-json-ir.md#backend-independence-clarified-2026-12-08)
-adds a separate [migration owner](cpp-backend-independent-frontend.md).
-The completed delivery below describes the current native-prepared document,
-not a requirement to keep native lowering in the C++ compilation path.
-Required semantic facts and language checks must survive independently;
-native observations must not become translation instructions.
+DG's December 9 [validated-IR clarification](../decisions/DD16-current-main-and-structured-json-ir.md#validated-ir-boundary-clarified-2026-12-09)
+supersedes the [native-free migration owner](cpp-backend-independent-frontend.md).
+The producer may use native lowering and its existing checks to generate and
+vouchsafe this document. The consumer trusts source validity rather than
+duplicating those checks; native observations still are not translation
+instructions.
 
 [Regex alignment](cpp-regex-target-alignment.md) subsequently delivers JSON7,
 removing the old regex dialect/proof placeholders rather than exporting

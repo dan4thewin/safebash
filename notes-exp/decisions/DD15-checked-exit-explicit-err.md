@@ -128,7 +128,7 @@ Preserve shared language checks at actual EXIT entries. Whether protection
 extends through an immediate, call-free failed-arm action remains explicitly
 open and must be settled before implementing that affected placement.
 
-Under [DD16's source-to-source clarification](DD16-current-main-and-structured-json-ir.md#backend-independence-clarified-2026-12-08),
+Under [DD16's validated-IR boundary](DD16-current-main-and-structured-json-ir.md#validated-ir-boundary-clarified-2026-12-09),
 source structure and reusable runtime behavior determine C++ signal handling.
 The current low-level execute/read/capture APIs leave polling to callers;
 that allocation of work is not a permanent constraint on source adapters.

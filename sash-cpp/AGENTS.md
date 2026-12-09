@@ -5,13 +5,15 @@ Code lives here; journal, tasks, decisions, and status live in `../notes-exp/`.
 Do not put experiment records in `../notes/`.
 
 Translate parsed source into recognizable C++ functions/control flow, with
-most operational behavior in libraries/runtime. The full compilation path
-must work without native lowering or Cranelift, not merely the Rust consumer
-when fed native-produced JSON. Keep needed identities/types and safety checks
-in a shared language frontend; do not replay native SSA or poll plans, rename
-their dependency, or replace shared checks with a consumer-private analyzer.
-The current JSON9 seam still has native dependencies, tracked in
-`../notes-exp/tasks/cpp-backend-independent-frontend.md`.
+most operational behavior in libraries/runtime. The consumer receives legal IR
+representing a valid program; an upstream producer may use the native pipeline
+to generate, validate and vouchsafe it. A native-free source-to-IR path is not
+required. Reuse supplied checked identities/types; do not replay native SSA or
+poll plans or duplicate source-language checking in the consumer. Existing
+wire/capability checks and target-specific regex validation remain.
+DD16's December 9 clarification supersedes
+`../notes-exp/tasks/cpp-backend-independent-frontend.md`; do not resume that
+frontend redesign as a transpiler prerequisite.
 
 Develop producer and consumer together in a linked integration worktree owned
 by the native repository, not by copying native edits into the old experiment

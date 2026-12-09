@@ -123,3 +123,22 @@ lock; no trace source or protected checkout was changed.
 Evidence: session `files/cpp-frontend-scratch-slots-20261209/`, including the
 original-before control, frozen positives, four private mutation controls and
 restorations, preservation artifacts and independent acceptance accounting.
+
+## Subsequent scope clarification, 2026-12-09
+
+DG clarified that removing the native backend was hyperbole and that the
+transpiler may depend on another component to generate, validate and vouchsafe
+legal IR. [DD16](../decisions/DD16-current-main-and-structured-json-ir.md#validated-ir-boundary-clarified-2026-12-09)
+now records that boundary. The whole-path independence requirement in the
+preceding delivery record is superseded, not implemented to completion.
+
+The AI withdrew its proposed frontend flow-model redesign as a transpiler
+prerequisite. Completed fact-ownership and scratch-check improvements remain;
+existing producer validation and JSON9 are unchanged. The roadmap and signal
+owner no longer depend on native-free IR generation. Remaining work is actual
+generated language/runtime coverage: signals, selectors, ERR attempts and
+the other explicit capability refusals. The failed-attest signal timing
+question remains open; this clarification did not decide it.
+
+This follow-up changes records only. The acceptance above remains the
+preceding implementation's result, not a newly run execution campaign.

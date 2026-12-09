@@ -196,8 +196,9 @@ The synthetic success shared by omitted C-for conditions and background-list
 placeholders is the in-process `:`, not a PATH-dependent external `true`.
 Lowering-created immutable identities still come from SSA, separately from
 source const/scratch declarations and contextual ERR imports.
-Signal planning and handler checks retain their existing order. This internal
-separation is a prerequisite, not yet a native-free source-to-C++ path.
+Signal planning and handler checks retain their existing order. The IR producer
+may keep these native dependencies: the C++ consumer receives validated IR and
+does not require a separate native-free source-to-IR implementation.
 
 The package records source-taint enforcement separately from the SSA gate.
 IR, native and C output reach the shared backstop; `--no-taint` records

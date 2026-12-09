@@ -19,8 +19,9 @@ of consumer support beyond the delivered capability manifest.
 2. Retain the selected C++17 runtime, ordinary standard-library values,
    single-threaded fork/exec, and real generated functions/control flow.
    Translate the parsed source, with most operational behavior supplied by
-   libraries/runtime. The complete C++ compilation path must remain usable
-   without native lowering, its execution plans, or Cranelift.
+   libraries/runtime. The consumer receives valid, source-shaped IR from a
+   separate producer, which may use the native pipeline to generate and
+   validate it. Native execution plans are not C++ emission instructions.
    The independent C++ target does not become the existing `--emit-c` backend.
 3. Retain sorted collection order, modified ECMAScript regex, counted regex
    subjects including NUL, and standard regex iteration. These are named
@@ -52,9 +53,9 @@ of consumer support beyond the delivered capability manifest.
    by `--emit-ir` and embedded in native artifacts; extraction stays verbatim.
    Do not maintain a parallel legacy exporter or a lossy human-only format.
    Preserve shared language checking and the existing taint bypass policy.
-   The delivered producer still runs the SSA taint backstop before export;
-   removing that dependency requires backend-independent checks of the
-   language obligations, not skipping safety checks. The IR carries semantic
+   The delivered producer runs the SSA taint backstop before export;
+   this is an allowed upstream dependency, not a check to duplicate in
+   the consumer. The IR carries semantic
    inputs, not a history of checks applied or a producer/consumer trust
    protocol. Native/C and `--manifest` admission otherwise remain unchanged.
 7. Preserve recognizable functions, calls, branches, and loop headers,
@@ -126,6 +127,10 @@ not only C++ string escaping.
 
 ## Backend independence, clarified 2026-12-08
 
+**Historical scope:** the native-free producer requirement below was
+[withdrawn on December 9](#validated-ir-boundary-clarified-2026-12-09).
+Source-shaped C++ and the separation from native execution-plan replay remain.
+
 DG clarified that this is a source-to-source compiler, not a consumer of a
 serialized list of native compilation steps. Generated code should strongly
 resemble the original program in C++ syntax; libraries/runtime supply most
@@ -160,7 +165,7 @@ native SSA guard remains a backstop. Synthetic immutable properties,
 caught-scratch read permissions and remaining regex/terminal/SSA-taint checks
 remain native-dependent, including the actual ERR readonly check.
 The [backend-independence owner](../tasks/cpp-backend-independent-frontend.md)
-owns their migration and a real source-to-C++ build/run without native
+was created to own their migration and a real source-to-C++ build/run without native
 lowering, codegen or runtime. Building only the standalone consumer against
 native-produced JSON does not prove that requirement.
 
@@ -173,16 +178,38 @@ caught-failure timing question remains a separate unresolved language boundary.
 No replacement schema, public CLI or library API is selected by this
 clarification.
 
+## Validated-IR boundary, clarified 2026-12-09
+
+DG clarified that "removing the native backend was hyperbole" and that he is
+"comfortable with the transpiler depending on something else to
+generate/validate/vouchsafe the IR." The transpiler is only handed legal IR
+representing a valid program. Source-language validity is an upstream
+precondition, not something the consumer must re-prove.
+
+The upstream producer may retain native lowering and its existing validation
+passes. A native-free source-to-IR pipeline is not required. This supersedes
+the stronger December 8 independence requirement, not source-shaped C++
+generation, library/runtime ownership or the prohibition on native poll-plan
+replay. Existing wire/capability checks and target-specific regex validation
+are unchanged; no producer check or bypass policy is removed.
+
+The [frontend-independence owner](../tasks/cpp-backend-independent-frontend.md)
+is superseded, not completed by implementation. Its delivered source-fact
+ownership and scratch-check improvements remain. The AI's proposed frontend
+flow/effect engine or new CFG is withdrawn as a transpiler prerequisite.
+Remaining work is generated language/runtime coverage, including signals,
+selectors and ERR attempts. The separate immediate caught-failure dispatch
+question remains open. JSON9 and public interfaces are unchanged.
+
 ## Export validation boundary
 
 On 2026-12-02 DG selected **"use the backstop"** after comparing checked
 export with a pre-backstop inspection snapshot. The delivered `--emit-ir`
 therefore rejects a program that fails the shared SSA taint verifier, just
 as native and C emission do. That remains the current admission boundary
-during migration. The December 8 independence requirement supersedes making
-this native implementation a permanent prerequisite, not the requirement
-to check the language's safety rules. Do not remove the backstop from this
-path before its necessary obligations have backend-independent enforcement.
+during further transpiler work. December 9 permits this native implementation
+to remain an upstream dependency; the source-language safety checks still
+belong to the producer. Do not remove the backstop or duplicate it in the consumer.
 The old early-return behavior is not a second inspection dialect.
 Existing `--no-taint-cst` and `--no-taint` keep their actual scopes. DG's
 December 4 clarification that the consumer needs no check history did not
@@ -200,8 +227,8 @@ DG selected syntax skipping in the native producer and unconditional literal
 regex validation in the transpiler, rather than coupling the producer to a
 C++ validator. Shared language, immutability, same-value/all-reaching-path
 `r?` proof and forced-pattern refusal remain in the producer, currently
-alongside the SSA taint backstop. Backend independence must preserve these
-obligations. Only engine-specific syntax admission moves to the target.
+alongside the SSA taint backstop. These remain upstream obligations.
+Only engine-specific syntax admission moves to the target.
 Literal `r?` candidates and ordinary strings are data, not static pattern
 uses. Failed target validation must not publish C++.
 

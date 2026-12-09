@@ -5,7 +5,6 @@ priority: P2
 kind: feature
 depends:
   - cpp-process-reader-emission
-  - cpp-backend-independent-frontend
 gates:
   - "signal generation requires no native SSA, instruction positions, inlining visits or poll masks"
   - "source constructs and shared language facts suffice for readable C++ using runtime signal behavior"
@@ -21,8 +20,10 @@ and emits no generated checkpoint calls.
 DG's December 8 [source-to-source clarification](../decisions/DD16-current-main-and-structured-json-ir.md#backend-independence-clarified-2026-12-08)
 replaces the proposed native-plan export requirement. The slug is retained
 for existing references and history; the deliverable is no longer a
-serialized native schedule. The [frontend owner](cpp-backend-independent-frontend.md)
-owns required semantic facts and checking independently of native lowering.
+serialized native schedule. DG's December 9
+[validated-IR clarification](../decisions/DD16-current-main-and-structured-json-ir.md#validated-ir-boundary-clarified-2026-12-09)
+allows the upstream producer to retain native lowering and validation.
+The superseded native-free frontend owner is not a prerequisite.
 
 The current runtime exposes `signal`, `signum`, `clear_signum` and
 `checkpoint(deferred)`. Those APIs are usable implementation material,
@@ -55,8 +56,9 @@ remain in emitted code rather than library helpers.
   actual source-to-C++ execution cases and negative controls pass.
 
 The native timing change stays backlogged; neither implementing it first nor
-maintaining two native-derived schedules is required. Do not remove necessary
-language checks to obtain independence. A real unresolved language/interface
+maintaining two native-derived schedules is required. Source validity remains
+the upstream producer's responsibility, not a second consumer analysis.
+A real unresolved language/interface
 choice still goes to DG; the source/runtime architectural direction is settled.
 
 ## Retained native correspondence, 2026-12-07

@@ -1,5 +1,5 @@
 title: "Make the source-to-C++ path independent of native compilation"
-status: open
+status: superseded
 priority: P1
 kind: feature
 depends:
@@ -12,6 +12,27 @@ gates:
   - "existing generated behavior, explicit target differences and native behavior are preserved"
 
 # Backend-independent source-to-C++ compilation
+
+## Superseded by the validated-IR boundary, 2026-12-09
+
+DG clarified that removing the native backend was hyperbole. The transpiler
+may depend on another producer to generate, validate and vouchsafe legal IR;
+a native-free source-to-IR pipeline is not required.
+[DD16](../decisions/DD16-current-main-and-structured-json-ir.md#validated-ir-boundary-clarified-2026-12-09)
+records the corrected boundary.
+
+This owner is closed by scope clarification, not by delivering its original
+endpoint. Keep the completed source-fact ownership and scratch-check work.
+Do not continue migrating the remaining checks or build a new frontend flow
+model merely to satisfy this withdrawn requirement. Existing upstream checks
+stay enforced. The consumer still emits source-shaped C++ rather than
+replaying native instructions or duplicating source-language validation.
+
+Signals and remaining language/runtime families no longer depend on this
+owner. Their own semantics and generated-execution obligations remain open.
+The original scope and completed increments below are retained as history.
+
+## Original requirement
 
 DG's December 8 clarification in
 [DD16](../decisions/DD16-current-main-and-structured-json-ir.md#backend-independence-clarified-2026-12-08)
@@ -148,7 +169,7 @@ The delivery boxes below remain open. The CLI still enters native preparation,
 the remaining caught-scratch/regex/terminal/SSA-taint gates have not migrated, and
 neither a native-free build nor a replacement serialized contract is delivered.
 
-## Delivery
+## Original delivery gates (withdrawn)
 
 - [ ] Audit the actual required producer/consumer joins above and give each
   semantic fact a backend-independent producer. Native observations may

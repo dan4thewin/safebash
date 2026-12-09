@@ -12,17 +12,16 @@ The protected native main (`85299be9`), original experiment checkout
 indexes, locks, databases and build products stay independent. Main adoption
 and removal of the old checkout are not part of this authorization.
 
-**Backend independence is in progress; the bounded process/reader delivery is complete.**
-DG clarified that C++ translates parsed source, with most operational behavior
-in libraries/runtime, and must remain usable without native compilation or
-Cranelift. [DD16](decisions/DD16-current-main-and-structured-json-ir.md)
-and the new [frontend owner](tasks/cpp-backend-independent-frontend.md)
-apply that requirement across the whole seam, not only signals. Existing
-JSON preparation and required binding properties still depend on native SSA.
-Required language checks must survive independently; skipping the backstop
-or duplicating taint analysis in the consumer is not the migration.
-[Journal 081](journal/081-source-shaped-backend-independence.md) records
-the architectural correction and revised owners, not an implementation.
+**The transpiler works for its documented subset; language/runtime completion remains.**
+DG clarified on December 9 that removing the native backend was hyperbole:
+the transpiler may depend on another producer to generate, validate and
+vouchsafe legal IR. [DD16](decisions/DD16-current-main-and-structured-json-ir.md#validated-ir-boundary-clarified-2026-12-09)
+supersedes the native-free producer requirement. The
+[frontend owner](tasks/cpp-backend-independent-frontend.md) is closed by that
+scope correction, not by completing its original endpoint. No new frontend
+CFG or consumer-private validity checker is needed as a prerequisite.
+Keep source-shaped C++, library/runtime-owned behavior and the delivered
+source-fact improvements. Existing upstream validation remains unchanged.
 
 `prepare_source` now owns canonical names, const/scratch declaration facts,
 contextual ERR imports, global identities, source descriptors, resolved
@@ -86,9 +85,9 @@ backstop, and caught-scratch read permissions still depend on native regex
 proof. [Journal 090](journal/090-source-scratch-slot-checking.md) records this
 bounded safety-check migration and its independent controls.
 
-Source preparation avoids native lowering, but the CLI,
-remaining checks and binding properties still require it; native-free
-source-to-C++ compilation is not yet delivered.
+Source preparation avoids native lowering, while the CLI, remaining checks
+and some binding properties still require it. That is an allowed upstream
+implementation dependency, not an outstanding transpiler requirement.
 
 The existing [signal owner](tasks/ir-signal-plan-export.md) now implements
 source/runtime behavior, not a serialized native schedule. Retained native
@@ -257,8 +256,8 @@ Existing bounded jobs preserve native's wrapper/PID contract, and persistent set
 still checks under discard; no other pending native policies are adopted.
 `glob` and `rglob` remain refused together under the
 [remaining runtime's common-selector owner](tasks/cpp-transpiler-runtime-before-ir.md#remaining-directory-selectors).
-The active cross-cutting delivery is
-[backend-independent preparation](tasks/cpp-backend-independent-frontend.md).
+The [native-free preparation requirement](tasks/cpp-backend-independent-frontend.md)
+is superseded; it no longer blocks feature delivery.
 The [signal](tasks/ir-signal-plan-export.md) and
 [checkpoint](tasks/ir-signal-checkpoint-emission.md) owners must supply
 source/runtime behavior without requiring native scheduling observations.
