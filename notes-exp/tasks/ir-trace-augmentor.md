@@ -105,3 +105,26 @@ DG expects runtime support for a dedicated echo-like builtin (perhaps named
 - Inside double quotes a `:-`/`:?` operand is read literally up to `}`,
   quote characters included: `"${foo:-"x"}"` prints `"x"`. The printer
   writes such operands unchanged.
+
+## Next: `--trace` debug runtime and `NB` (DG, 2026-12-08/09)
+
+DG's decisions, replacing the plain-echo stand-in. Open points are marked.
+
+- Drop the existing trace: DD32's branch/loop sites, the `SASH_TRACE`
+  runtime switch and specs `tr.1`-`tr.5`. There is no runtime switching.
+- `--trace` links a debug variant of the native runtime that records what
+  would otherwise need strace: changing directory, fork and exec of external
+  programs, plus exec failure, child reaping (status or signal) and the
+  program's own exit. Native only.
+- `NB WORD…` behaves like the old `:` no-op form: its words are evaluated
+  normally, with no special evaluation restrictions (pathological and
+  side-effect cases are out of scope for the experiment). It writes its
+  record only to the trace sink, never to stdout or capture contents.
+- Without `--trace`, a program containing `NB` does not compile.
+- `NB` must not be placed between a capture and its adjacent attest.
+- Sink: if a known high-numbered fd is open at launch, write there;
+  otherwise open that fd onto a unique file in `/tmp`. Best effort; failure
+  is silent. NB records and runtime records share the sink.
+- Open: whether `NB` sets status (as `:` does) or preserves it; how NB is
+  represented in exported and embedded JSON IR (a shared wire change to
+  coordinate with the transpiler track).
