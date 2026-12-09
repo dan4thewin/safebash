@@ -134,6 +134,14 @@ binders. Native initialization visits are optional evidence, not the
 declaration inventory. JSON9 still requires the array field and validates
 any supplied rows; an empty array must not change generated code.
 
+Capture channels likewise come from the existing frontend acquisition:
+`Value` consumes the parent expression's checked scalar type; `Output`
+captures stdout and must be string-typed. Do not infer the channel from command
+names or native capture-result visits. JSON9 requires `capture_results`, but
+empty evidence must preserve generated code. Supplied observations still need
+consistent source/body/parent identities, origins, channels and scalar types.
+Buffer eligibility, acquisition taint and separate status/verdicts stay distinct.
+
 Persistent redirects snapshot the whole destination set, apply the ordered
 list, replace all three invoker snapshots atomically, then commit the bindings.
 Failure restores descriptors and flags, not earlier file effects. Construct

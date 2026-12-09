@@ -82,6 +82,19 @@ The zero-change 13,790-check ordinary gate and fresh GCC slice pass, including
 216 boundary cases. This closes the private-declaration dependency, not the
 remaining capture/reader/admission joins or the complete frontend requirement.
 
+Capture selection now uses the existing frontend acquisition's `Value` or
+`Output` classification and the containing expression's actual checked scalar
+type. The consumer's native capture-result map is gone. Empty native evidence
+preserves generated C++; supplied observations must still join the correct
+source/body/parent and agree on channel and type. The JSON9 field remains
+required, and missing or unresolved source acquisitions refuse explicitly.
+No new classifier, producer fact, wire shape or native behavior was needed.
+[Journal 086](../journal/086-source-capture-results.md) records the source-fact
+join and its independent controls. The zero-change 13,790-check ordinary gate
+and fresh GCC slice pass, including 223 boundary cases; the frozen-input run
+preserves all 119 accepted C++ files exactly. Reader completion, admission,
+synthetic properties and the actual native-free compilation path remain open.
+
 The late ERR import set, lowering-created immutable identities and remaining
 lowering observations still use their existing producers. Source const/scratch
 identities cannot replace synthetic argument collections, and early declaration

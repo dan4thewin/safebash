@@ -393,11 +393,21 @@ owners and binding types, not from these native initialization visits.
 JSON9 still requires `private_initializations`, but an empty array leaves
 generated C++ unchanged. Supplied rows must still have consistent origins,
 ownership and native storage types, without duplicate visits. This removes
-one native dependency; capture/result/reader and other required joins remain.
+the native declaration dependency; reader and other required joins remain.
 
 `capture_results` has node rows of `{source, result}`. A result is
 `value {type}` or `stdout`; a sole echo is stdout, not a direct string value.
-This is separate from presence/match results, transport and taint. `handler_inputs` contains
+These remain native observations. C++ emission instead uses the body-keyed
+`acquisitions` classification and the parent expression's checked `scalar_words`
+type: `value` consumes that type, while `output` requires a string and captures
+stdout. `file_read` and `unresolved` are not command-capture classifications.
+JSON9 still requires `capture_results`, but empty evidence leaves generated C++
+unchanged. Supplied rows must have valid unique body identities, matching
+source origins, an actual containing command-substitution expression and the
+same channel/type as those frontend facts.
+
+Capture channels are separate from presence/match results, transport and taint.
+`handler_inputs` contains
 `{handler: "exit" or "err", inputs: [{binding, value: native_variable_ref}]}`.
 Handler presence is independently represented in `program`.
 

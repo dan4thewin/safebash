@@ -272,13 +272,9 @@ impl Emitter<'_> {
         body: &Body,
         usage: Use,
     ) -> Result<CapturedValue, String> {
-        let fact = self
-            .checked
-            .captures
-            .get(&id(body)?)
-            .ok_or("missing checked capture result")?;
+        let kind = self.checked.capture_kind(expr, body)?;
         let [statement] = body.statements() else {
-            if matches!(fact.result, CaptureKind::Stdout {}) {
+            if matches!(kind, CaptureKind::Stdout {}) {
                 return self.stdout_body(expr, body, usage);
             }
             return self.unsupported(expr, "general capture body");
@@ -290,7 +286,7 @@ impl Emitter<'_> {
         };
         if let StmtKind::Pipeline { negated, commands } = &statement.kind {
             ensure(
-                !negated && matches!(fact.result, CaptureKind::Stdout {}),
+                !negated && matches!(kind, CaptureKind::Stdout {}),
                 "unsupported: negated or direct-value pipeline capture",
             )?;
             if self.checked.reader_pipelines.contains_key(&id(statement)?) {
@@ -305,19 +301,19 @@ impl Emitter<'_> {
             );
         }
         let StmtKind::Command { args, .. } = &statement.kind else {
-            if matches!(fact.result, CaptureKind::Stdout {}) {
+            if matches!(kind, CaptureKind::Stdout {}) {
                 return self.stdout_body(expr, body, outer_usage);
             }
             return self.unsupported(expr, "capture producer");
         };
         let operation = self.checked.operation(id(statement)?)?;
-        match &fact.result {
+        match &kind {
             CaptureKind::Value { r#type } => {
                 if matches!(operation.name.as_str(), "match" | "sub" | "gsub")
                     && matches!(operation.target, CommandTarget::Builtin { .. })
                 {
                     ensure(
-                        *r#type == Scalar::String && self.checked.scalar(expr)? == Scalar::String,
+                        *r#type == Scalar::String,
                         "regex capture value/type disagreement",
                     )?;
                     let value = self.regex_value(statement, &operation.name, args, usage)?;
@@ -347,10 +343,7 @@ impl Emitter<'_> {
                         return Err("external command classified as a direct value".into())
                     }
                 };
-                ensure(
-                    scalar == *r#type && scalar == self.checked.scalar(expr)?,
-                    "capture value/type disagreement",
-                )?;
+                ensure(scalar == *r#type, "capture value/type disagreement")?;
                 Ok(self.capture_result((value, scalar), usage))
             }
             CaptureKind::Stdout {} => {

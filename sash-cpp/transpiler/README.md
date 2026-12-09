@@ -87,12 +87,21 @@ this inventory: an empty array produces identical C++. JSON9 still requires
 the field and checks supplied rows for valid origins, ownership, types and
 duplicates.
 
+Capture value-versus-stdout selection uses the body's existing frontend
+acquisition fact. Direct values use the parent expression's checked scalar
+type; stdout captures require a checked string type. Buffer eligibility,
+taint and separate status/verdicts remain independent. Native capture-result
+rows are consistency evidence, not emission inputs: empty evidence preserves
+generated C++, while supplied rows must agree with the source identity,
+origin, containing capture, channel and type. JSON9 still requires the field;
+missing or unresolved source acquisition facts refuse rather than default.
+
 Native lowering observations are not a portable execution plan. Resolved
 dependencies and exec targets now come from shared source resolution, even
 though JSON9 retains exec targets under `native_lowering`. The producer
 supplies absolute paths; the consumer independently rejects relative or
 NUL-containing paths in edited JSON and does not resolve PATH again.
-Capture results, reader completion and other admission joins still require
+Reader completion and other admission joins still require
 native observations. The complete checked source-to-C++ path is not yet
 [backend-independent](../../notes-exp/tasks/cpp-backend-independent-frontend.md).
 Absent portable signal planning cannot be interpreted as a safe empty plan.

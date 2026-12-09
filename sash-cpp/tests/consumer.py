@@ -43,8 +43,9 @@ MUTATIONS = [
     ("wrong-builtin-target", "functions", ("facts", "operations", 0, "target", "builtin"), "write", "invalid IR:"),
     ("missing-source-fds", "descriptors", ("facts", "source_fds"), REMOVE, "invalid IR:"),
     ("omitted-source-fd", "descriptors", ("facts", "source_fds"), [1], "invalid IR:"),
-    ("missing-capture-result", "captures", ("facts", "native_lowering", "capture_results", 0), REMOVE, "invalid IR:"),
+    ("missing-capture-result-field", "captures", ("facts", "native_lowering", "capture_results"), REMOVE, "invalid IR:"),
     ("wrong-capture-result", "captures", ("facts", "native_lowering", "capture_results", 0, "value", "result"), {"kind": "value", "type": "int"}, "invalid IR:"),
+    ("wrong-capture-value-type", "captures", ("facts", "native_lowering", "capture_results", 2, "value", "result", "type"), "string", "invalid IR: native capture result disagrees with checked source"),
     ("missing-private-entry-field", "inputs", ("facts", "native_lowering", "private_initializations"), REMOVE, "invalid IR:"),
     ("dangling-private-entry-origin", "inputs", ("facts", "native_lowering", "private_initializations", 0, "body_origin"), 999999, "invalid IR:"),
     ("wrong-call-caller", "inputs", ("facts", "collection_calls", 0, "caller"), "inputs", "invalid IR:"),
@@ -161,13 +162,14 @@ def mutated(document, path, value):
     return json.dumps(result).encode()
 
 
-def positive(suite, name, path):
+def positive(suite, name, path, data=None):
     expected = path.with_suffix(".cpp").read_bytes()
-    result = run([*suite.consumer, path], suite.build / (name + "-path"))
+    result = run([*suite.consumer, path if data is None else "-"],
+                 suite.build / (name + "-path"), data=data)
     succeeded(result, name)
     require(result.stdout == expected and not result.stderr, name + ": translation changed")
     result = run([*suite.consumer, "--check", "-"], suite.build / (name + "-stdin"),
-                 data=path.read_bytes())
+                 data=path.read_bytes() if data is None else data)
     succeeded(result, name + ": --check")
     require(not result.stdout and not result.stderr, name + ": --check output")
 
@@ -185,6 +187,30 @@ def source_entry_control(suite, name, document):
                  suite.build / (name + "-source-entry-check"), data=data)
     succeeded(result, name + ": source-owned private-entry check")
     require(not result.stdout and not result.stderr, name + ": private-entry check output")
+
+
+def source_capture_control(suite, name, document):
+    require(document["facts"]["native_lowering"]["capture_results"],
+            name + ": capture control has no native results")
+    data = mutated(document, ("facts", "native_lowering", "capture_results"), [])
+    positive(suite, name + "-source-capture", suite.options.corpus / (name + ".json"), data)
+
+
+def source_capture_refusals(suite, document):
+    body = document["facts"]["native_lowering"]["capture_results"][0]["node"]
+    index = next(i for i, row in enumerate(document["facts"]["acquisitions"])
+                 if row["node"] == body)
+    document = copy.deepcopy(document)
+    document["facts"]["native_lowering"]["capture_results"] = []
+    path = ("facts", "acquisitions", index)
+    for name, target, value, message in (
+        ("missing-source-capture-acquisition", path, REMOVE,
+         "invalid IR: missing checked capture acquisition"),
+        ("unresolved-source-capture-acquisition", (*path, "value", "classification"),
+         {"kind": "unresolved"}, "invalid IR: capture acquisition is not a value or output"),
+    ):
+        data = mutated(document, target, value)
+        suite.case(name, lambda: suite.refuse(name, data, message))
 
 
 def build_helper_controls(suite):
@@ -568,6 +594,10 @@ def main():
     for name in ("functions", "inputs", "capture-scopes", "buffer-scopes"):
         suite.case("source-private-entry-" + name,
                    lambda: source_entry_control(suite, name, documents[name]))
+    for name in ("captures", "buffer-scopes", "regex-templates", "inputs"):
+        suite.case("source-capture-" + name,
+                   lambda: source_capture_control(suite, name, documents[name]))
+    source_capture_refusals(suite, documents["captures"])
     data = json.dumps(documents["functions"]).encode()
     version = f'"ir_version": {WIRE_VERSION}'.encode()
     for name, bad in (

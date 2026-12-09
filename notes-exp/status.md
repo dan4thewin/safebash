@@ -44,7 +44,16 @@ Named and capture entry retain fresh locals without resetting enclosing/global
 state or inherited arguments/slots. JSON9 still requires the observation array
 and checks supplied rows, but an empty array leaves generated C++ unchanged.
 [Journal 085](journal/085-source-private-entry.md) records this bounded consumer
-prerequisite. Source preparation avoids native lowering, but the CLI,
+prerequisite.
+
+Capture channels and scalar result types now use existing frontend acquisitions
+and checked words, not native capture-result visits. JSON9 still requires that
+observation field; empty evidence preserves generated C++, while supplied rows
+must agree on source/body/parent identity, origin, channel and type.
+[Journal 086](journal/086-source-capture-results.md) records the source-fact
+join and its independent controls.
+
+Source preparation avoids native lowering, but the CLI,
 remaining checks and consumer joins still require it; native-free
 source-to-C++ compilation is not yet delivered.
 
@@ -174,8 +183,8 @@ Apple Clang/libc++ each admit their own corpus and pass 211 consumer boundary
 groups. Runtime/generated execution passes on all three and supported GNU
 ASan, with 100 runtime groups and four helper I/O cases; that ASan campaign
 independently generates its own corpus.
-The handwritten C++ runtime/examples are unchanged. Journal 085 reruns the
-ordinary GCC 9.4.0/C++17 slice with fresh products and 216 consumer boundary
+The handwritten C++ runtime/examples are unchanged. Journal 086 reruns the
+ordinary GCC 9.4.0/C++17 slice with fresh products and 223 consumer boundary
 cases, not Clang, Apple or sanitizer campaigns. The generated-execution and
 native-comparison counts stay 168 and 167.
 The latest native gate preserves all 13,790 preceding identities/statuses,
