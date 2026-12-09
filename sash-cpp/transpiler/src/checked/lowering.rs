@@ -147,11 +147,11 @@ impl<'a> Checked<'a> {
             "handler input",
         )?;
         ensure(
-            handlers.contains_key(&Handler::Exit) == self.document.program.exit.is_some(),
+            !handlers.contains_key(&Handler::Exit) || self.document.program.exit.is_some(),
             "EXIT input presence disagrees with handler presence",
         )?;
         ensure(
-            handlers.contains_key(&Handler::Err) == self.document.program.err.is_some(),
+            !handlers.contains_key(&Handler::Err) || self.document.program.err.is_some(),
             "ERR input presence disagrees with handler presence",
         )?;
         for handler in handlers.values() {

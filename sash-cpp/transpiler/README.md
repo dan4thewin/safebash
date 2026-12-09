@@ -105,12 +105,20 @@ that array leaves these programs' generated C++ unchanged. Supplied launches
 require normal completion at every site; repeated visits must agree with each
 other and the source. Discarded-probe orphan completions remain allowed.
 
+Handler presence comes from the source program; global storage comes from
+checked bindings and types. Native handler-input rows are optional consistency
+evidence: empty evidence preserves generated C++, while supplied entries must
+name existing handlers and pass the existing duplicate, global-binding and
+native-variable checks. JSON9 still requires the field. ERR-import metadata
+and source/SSA taint-enforcement provenance remain required independently.
+
 Native lowering observations are not a portable execution plan. Resolved
 dependencies and exec targets now come from shared source resolution, even
 though JSON9 retains exec targets under `native_lowering`. The producer
 supplies absolute paths; the consumer independently rejects relative or
 NUL-containing paths in edited JSON and does not resolve PATH again.
-Other admission joins still require native observations.
+Producer preparation, required safety checks and native-derived ERR-import
+and immutable-binding properties still depend on native compilation.
 The complete checked source-to-C++ path is not yet
 [backend-independent](../../notes-exp/tasks/cpp-backend-independent-frontend.md).
 Absent portable signal planning cannot be interpreted as a safe empty plan.
@@ -358,7 +366,7 @@ select explicit products; the native comparison passes its runtime through
 validator selection is not overwritten. Ordinary runtime tests also pin
 empty, malformed, long and unreadable input against that actual local helper.
 
-The 111 [source fixtures](../tests/generated/) have 149 C++ executions:
+The 119 [source fixtures](../tests/generated/) have 168 C++ executions:
 fresh locals and typed calls, C-for continuation, four collection slot types,
 snapshot versus live lookup, exact counted values, capture/status handling,
 atomic target publication, source descriptors, ordered redirects, inputs,
@@ -394,7 +402,7 @@ once-only ordered filename effects, lexical slot/nested captures, preserved
 status and seven completion/failure routes.
 A producer/consumer handshake distinguishes streaming from eager spooling;
 large output and early-close SIGPIPE are also asserted.
-One hundred forty-eight executions also run natively; the target-specific regex fixture
+One hundred sixty-seven executions also run natively; the target-specific regex fixture
 has independent C++ expectations instead. Assertions in [generated.py](../tests/generated.py)
 are independent expected bytes/status/file state, not regenerated goldens.
 Only native collection-order chunks are normalized; C++ order is asserted.
@@ -412,13 +420,21 @@ discrepancy while retaining C++'s required earlier value.
 These known-defect expectations are not common-contract agreement; no blanket
 skip or output normalization conceals the differences.
 
-Linux GCC, Clang and real arm64 Apple Clang/libc++ each admit literals with
-their actual helper, then execute their frozen corpus. The current GNU ASan
-campaign generates and executes its own corpus. External fixture paths must exist on each execution host;
+The preceding Linux GCC, Clang and real arm64 Apple Clang/libc++ campaigns
+each admitted literals with their actual helper, then executed their frozen
+corpus. The preceding GNU ASan campaign generated and executed its own corpus.
+External fixture paths must exist on each execution host;
 the fixtures use shared `/usr/bin/printf`, `/usr/bin/true`, `/bin/cat` and
 `/bin/test` paths.
-The current harness has 202 boundary-control groups and four
+The current harness has 237 boundary-control groups and four
 actual-helper I/O controls. The runtime has 100 groups.
+The latest ordinary GCC 9.4.0/C++17 run covers those counts and all 119
+fixtures; no new Clang, Apple or sanitizer run is claimed.
+[Journal 088](../../notes-exp/journal/088-source-handler-admission.md) records
+the handler-input dependency removal. All 119 frozen inputs also preserve
+exact C++ bytes and silent `--check` with the eight native execution-evidence
+arrays empty, retaining canonical source exec targets. This does not make
+the producer native-free or replace its required safety checks.
 Five compiled runtime and three consumer mutations pin whole-file draining,
 counted data, filename NUL, reserved descriptors, checked close, source LF
 trimming, status projection and once-only filename evaluation. The frozen old

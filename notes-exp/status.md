@@ -18,7 +18,7 @@ in libraries/runtime, and must remain usable without native compilation or
 Cranelift. [DD16](decisions/DD16-current-main-and-structured-json-ir.md)
 and the new [frontend owner](tasks/cpp-backend-independent-frontend.md)
 apply that requirement across the whole seam, not only signals. Existing
-JSON preparation and several consumer joins still depend on native SSA.
+JSON preparation and required binding properties still depend on native SSA.
 Required language checks must survive independently; skipping the backstop
 or duplicating taint analysis in the consumer is not the migration.
 [Journal 081](journal/081-source-shaped-backend-independence.md) records
@@ -61,8 +61,17 @@ source-agreement checks. Reader input/target joins and runtime ownership
 remain unchanged. [Journal 087](journal/087-source-reader-selection.md)
 records this bounded dependency removal.
 
+Handler admission now uses source handler presence without requiring native
+handler-input rows. Source bodies and checked global bindings/types already
+drive emission. Supplied rows still get consistency checks, JSON9 retains
+its required field, and required ERR imports remain independent.
+[Journal 088](journal/088-source-handler-admission.md) records the nine new
+controls and compiled regressions. All 119 frozen documents also preserve
+exact C++ bytes and silent `--check` with the eight native execution-evidence
+arrays empty, retaining canonical source exec targets.
+
 Source preparation avoids native lowering, but the CLI,
-remaining checks and consumer joins still require it; native-free
+remaining checks and binding properties still require it; native-free
 source-to-C++ compilation is not yet delivered.
 
 The existing [signal owner](tasks/ir-signal-plan-export.md) now implements
@@ -100,10 +109,11 @@ independent linked worktree, `/home/dg/src/safebash-trace-work`, on
 `trace-augmentor-experiment`, with a focused handoff to a second Copilot
 session. [Journal 078](journal/078-parallel-trace-worktree.md) records the
 bootstrap and shared gate lock. Shared frontend/wire changes require
-coordination. On December 9 the trace track acknowledged the source-only
-contract and reported no shared frontend/wire edits in progress. Its current
+coordination. At `387f51f9` on December 9 the trace track acknowledged the
+source-only contract and reported no shared frontend/wire edits in progress. Its current
 JSON9 reader uses frontend facts, not `native_lowering`. Future trace-language
-and runtime changes remain that track's assignment.
+and runtime changes remain that track's assignment; the acknowledgment is
+historical, not standing clearance for shared edits.
 
 The independent Rust CLI emits readable C++17 from checked JSON9, selecting
 real memory or kernel transport from retained acquisition facts. Memory output
@@ -191,8 +201,8 @@ Apple Clang/libc++ each admit their own corpus and pass 211 consumer boundary
 groups. Runtime/generated execution passes on all three and supported GNU
 ASan, with 100 runtime groups and four helper I/O cases; that ASan campaign
 independently generates its own corpus.
-The handwritten C++ runtime/examples are unchanged. Journal 087 reruns the
-ordinary GCC 9.4.0/C++17 slice with fresh products and 228 consumer boundary
+The handwritten C++ runtime/examples are unchanged. Journal 088 reruns the
+ordinary GCC 9.4.0/C++17 slice with fresh products and 237 consumer boundary
 cases, not Clang, Apple or sanitizer campaigns. The generated-execution and
 native-comparison counts stay 168 and 167.
 The latest native gate preserves all 13,790 preceding identities/statuses,

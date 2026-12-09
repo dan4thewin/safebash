@@ -38,7 +38,11 @@ The consumer is an independent Rust CLI in `transpiler/`, reading canonical
 JSON and emitting C++17 without importing compiler internals. The integration
 producer implements JSON version 9, documented in `../docs/IR.md`.
 `transpiler/README.md` is the exact delivered capability manifest, not a
-whole-language claim. Bounded runtime alignment, the first generated slice,
+whole-language claim. Handler presence comes from the source program and global
+storage from checked bindings/types, not native handler-input observations.
+JSON9 still requires that array and validates supplied rows; empty native
+evidence does not waive required ERR imports or taint provenance.
+Bounded runtime alignment, the first generated slice,
 regex, marked/redirected generated pipelines, parent readers, jobs/latches,
 close, lazy persistent targets, general process replacement and kernel-backed
 or compiler-managed buffer captures in admitted word positions, eligible

@@ -107,6 +107,19 @@ unchanged. [Journal 087](../journal/087-source-reader-selection.md) records
 this bounded migration and its independent controls. The zero-change native
 gate and fresh GCC slice pass, including 228 boundary cases.
 
+Handler admission now uses source handler presence without requiring matching
+native handler-input rows. Existing emission already uses source bodies and
+checked global bindings/types. JSON9 still requires the field, and supplied
+entries retain handler-presence, duplicate, global-binding and native-variable
+checks. Required ERR imports remain separate and cannot be omitted.
+[Journal 088](../journal/088-source-handler-admission.md) records nine new
+boundary cases, the original-consumer failures and two independently compiled
+regression controls. The zero-change native gate and fresh GCC slice pass,
+including 237 boundary cases. All 119 frozen documents preserve exact C++ bytes
+and silent `--check` with all eight native execution-evidence arrays empty,
+retaining canonical source exec targets. This is consumer preservation for
+the admitted corpus, not proof of native-free source admission.
+
 The late ERR import set, lowering-created immutable identities and remaining
 lowering observations still use their existing producers. Source const/scratch
 identities cannot replace synthetic argument collections, and early declaration

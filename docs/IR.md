@@ -409,7 +409,12 @@ same channel/type as those frontend facts.
 Capture channels are separate from presence/match results, transport and taint.
 `handler_inputs` contains
 `{handler: "exit" or "err", inputs: [{binding, value: native_variable_ref}]}`.
-Handler presence is independently represented in `program`.
+Handler presence comes from `program`, and C++ global storage comes from
+checked bindings/types. JSON9 still requires `handler_inputs`, but its array
+may be empty even when source handlers are present. Supplied entries must
+name existing handlers; duplicate handlers/bindings, non-global inputs and
+invalid native variable references still refuse. Required ERR-import metadata
+and taint-enforcement provenance remain independent of these observations.
 
 `exec_targets` has node rows of `{source, path}`, for example:
 

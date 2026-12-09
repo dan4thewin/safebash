@@ -48,6 +48,9 @@ MUTATIONS = [
     ("wrong-capture-value-type", "captures", ("facts", "native_lowering", "capture_results", 2, "value", "result", "type"), "string", "invalid IR: native capture result disagrees with checked source"),
     ("missing-private-entry-field", "inputs", ("facts", "native_lowering", "private_initializations"), REMOVE, "invalid IR:"),
     ("dangling-private-entry-origin", "inputs", ("facts", "native_lowering", "private_initializations", 0, "body_origin"), 999999, "invalid IR:"),
+    ("missing-handler-input-field", "terminal", ("facts", "native_lowering", "handler_inputs"), REMOVE, "invalid IR:"),
+    ("unexpected-exit-inputs", "absent-handlers", ("facts", "native_lowering", "handler_inputs"), [{"handler": "exit", "inputs": []}], "invalid IR: EXIT input presence disagrees with handler presence"),
+    ("unexpected-err-inputs", "absent-handlers", ("facts", "native_lowering", "handler_inputs"), [{"handler": "err", "inputs": []}], "invalid IR: ERR input presence disagrees with handler presence"),
     ("wrong-call-caller", "inputs", ("facts", "collection_calls", 0, "caller"), "inputs", "invalid IR:"),
     ("wrong-call-position", "inputs", ("facts", "collection_calls", 0, "arguments", 0, "position"), 9, "invalid IR:"),
     ("source-not-bound-name", "inputs", ("facts", "collection_calls", 0, "arguments", 0, "name"), "local_values", "invalid IR:"),
@@ -215,6 +218,23 @@ def source_reader_refusal(suite, document):
         completion["verdict_joins"] = not completion["verdict_joins"]
     suite.refuse("reader-source-verdicts", json.dumps(changed).encode(),
                  "invalid IR: reader completion disagrees with source")
+
+
+def source_handler_control(suite, name, document):
+    require(document["facts"]["native_lowering"]["handler_inputs"],
+            name + ": handler control has no native inputs")
+    data = mutated(document, ("facts", "native_lowering", "handler_inputs"), [])
+    positive(suite, name + "-source-handler", suite.options.corpus / (name + ".json"), data)
+
+
+def source_handler_imports(suite, document):
+    require(document["facts"]["binding_properties"]["err_imports"],
+            "handler import control has no ERR imports")
+    changed = copy.deepcopy(document)
+    changed["facts"]["native_lowering"]["handler_inputs"] = []
+    changed["facts"]["binding_properties"]["err_imports"] = None
+    suite.refuse("source-handler-imports", json.dumps(changed).encode(),
+                 "invalid IR: ERR import presence disagrees with handler presence")
 
 
 def source_capture_refusals(suite, document):
@@ -626,6 +646,10 @@ def main():
         suite.case("source-reader-" + name,
                    lambda: source_reader_control(suite, name, documents[name]))
     suite.case("reader-source-verdicts", lambda: source_reader_refusal(suite, documents["readers"]))
+    for name in ("empty-handlers", "terminal", "job-handler", "err-operation", "reader-terminal"):
+        suite.case("source-handler-" + name,
+                   lambda: source_handler_control(suite, name, documents[name]))
+    suite.case("source-handler-imports", lambda: source_handler_imports(suite, documents["terminal"]))
     source_capture_refusals(suite, documents["captures"])
     data = json.dumps(documents["functions"]).encode()
     version = f'"ir_version": {WIRE_VERSION}'.encode()
