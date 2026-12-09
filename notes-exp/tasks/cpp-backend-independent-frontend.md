@@ -129,12 +129,23 @@ checks retain their existing positions; this is fact ownership, not migration
 of those safety gates. [Journal 089](../journal/089-source-err-imports.md)
 records the source/export/native-consumption assertions and independent controls.
 
+Scratch write admission now runs before lowering for collection actuals,
+including forwarded/remapped slots. The existing direct slot summary now uses
+the canonical mutation inventory, not the declaration inventory that omitted
+`unset` and capture-body writes. Readonly scratch calls and ordinary mutable
+actuals remain legal. The native SSA guard stays as a lowering backstop;
+caught-scratch read permissions still depend on native regex proof.
+[Journal 090](../journal/090-source-scratch-slot-checking.md) records the
+source-only assertion, original-before failure, compiled inventory/forwarding
+controls and real-CLI refusals with native lowering made unavailable. No new
+source fact, wire shape or consumer-private analysis was needed.
+
 Lowering-created immutable identities and remaining lowering observations still
 use their existing producers. Source const/scratch identities cannot replace
 synthetic argument collections.
 
 The delivery boxes below remain open. The CLI still enters native preparation,
-the required scratch/regex/terminal/SSA-taint gates have not migrated, and
+the remaining caught-scratch/regex/terminal/SSA-taint gates have not migrated, and
 neither a native-free build nor a replacement serialized contract is delivered.
 
 ## Delivery

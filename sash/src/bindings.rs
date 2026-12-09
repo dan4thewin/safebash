@@ -2756,6 +2756,54 @@ echo "$shared $(len ordinary)"
     }
 
     #[test]
+    fn source_scratch_alias_checks_do_not_require_lowering() {
+        let cases = [
+            r#"fn mutate { A[0]=new }
+array _items=(old)
+mutate =_items
+echo "$(join _items ,)""#,
+            r#"fn mutate { B[0]=new; echo "$(len A)" }
+fn forward { mutate =B =A }
+array ordinary=(keep)
+array _items=(old)
+forward =_items =ordinary
+echo "$(join _items ,)""#,
+            r#"fn mutate { unset A[0] }
+array _items=(old)
+mutate =_items
+echo "$(join _items ,)""#,
+            r#"fn mutate {
+    str output=$(A[0]=new; echo result)
+    echo "$output"
+}
+array _items=(old)
+mutate =_items
+echo "$(join _items ,)""#,
+        ];
+        for text in cases {
+            for (name, count) in [("_items", 1), ("items", 0)] {
+                let source = text.replace("_items", name);
+                let (bound, names, _) = checked_source(&source);
+                let (_, errors) = crate::validate::check_binding_facts(&bound, &names);
+                assert_eq!(
+                    errors.iter().map(|error| error.code).collect::<Vec<_>>(),
+                    vec!["SB5103"; count],
+                    "{source}\n{errors:?}",
+                );
+                assert!(errors.iter().all(|error| error.message.contains(name)));
+            }
+        }
+
+        let (bound, names, _) = checked_source(
+            r#"fn inspect { echo "$(join A ,)" }
+array _items=(old)
+inspect =_items"#,
+        );
+        let (_, errors) = crate::validate::check_binding_facts(&bound, &names);
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[test]
     fn retained_err_imports_are_contextual_and_authoritative() {
         let (bound, names, types) = checked_source(ERR_BINDING_FACTS_SOURCE);
         let (facts, diagnostics) = crate::validate::check_binding_facts(&bound, &names);

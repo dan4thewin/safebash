@@ -335,6 +335,9 @@ the checker's actual scalar and collection types, not native storage copies.
 The late ERR safety gate consumes the retained imports; exporting that set
 does not migrate the check. `immutable` still includes lowering-created
 argument collections and is not replaced by source declarations alone.
+Scratch mutation through collection arguments is now rejected during source
+checking, with the native SSA guard retained. This adds no wire field and
+does not migrate caught-scratch read permissions or the regex proof gate.
 
 `acquisitions` has node rows of `{source, classification}`. Classification is
 `value {introduces_taint}`, `output {buffer_eligible}`, `file_read` or

@@ -77,6 +77,15 @@ imports remain distinct. The actual readonly/terminal/signal checks stay at
 their existing late gates. [Journal 089](journal/089-source-err-imports.md)
 records this bounded fact-ownership migration, not safety-check migration.
 
+Scratch mutation through collection arguments is now checked before native
+lowering, including forwarded/remapped slots, `unset` and capture-body writes.
+The existing canonical mutation inventory and slot summaries supply the check;
+no separate consumer analysis or wire field was added. Readonly scratch calls
+and mutable actuals retain their admission. The native write guard remains a
+backstop, and caught-scratch read permissions still depend on native regex
+proof. [Journal 090](journal/090-source-scratch-slot-checking.md) records this
+bounded safety-check migration and its independent controls.
+
 Source preparation avoids native lowering, but the CLI,
 remaining checks and binding properties still require it; native-free
 source-to-C++ compilation is not yet delivered.

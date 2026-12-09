@@ -112,13 +112,17 @@ name existing handlers and pass the existing duplicate, global-binding and
 native-variable checks. JSON9 still requires the field. Canonical contextual
 ERR imports now come from checked source preparation, independently of native
 copies. They and source/SSA taint-enforcement provenance remain required.
+Source checking now rejects scratch writes through collection arguments,
+including forwarding, `unset` and capture-body mutations. Readonly scratch
+calls and mutable actuals remain legal; the native SSA write guard is retained.
+Caught-scratch read permissions still depend on native regex proof.
 
 Native lowering observations are not a portable execution plan. Resolved
 dependencies and exec targets now come from shared source resolution, even
 though JSON9 retains exec targets under `native_lowering`. The producer
 supplies absolute paths; the consumer independently rejects relative or
 NUL-containing paths in edited JSON and does not resolve PATH again.
-Producer preparation, required safety checks (including ERR readonly checking)
+Producer preparation, remaining safety checks (including ERR readonly checking)
 and synthetic immutable-binding properties still depend on native compilation.
 The complete checked source-to-C++ path is not yet
 [backend-independent](../../notes-exp/tasks/cpp-backend-independent-frontend.md).

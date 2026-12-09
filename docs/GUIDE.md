@@ -163,6 +163,12 @@ empty set. These are independent properties:
 const and scratch can overlap, while an ERR import is readonly only in that
 handler context, not universally immutable.
 
+Source checking also rejects scratch mutation through collection arguments,
+using the canonical mutation inventory and existing forwarded-slot summaries.
+That inventory includes `unset` and writes inside capture bodies. The native
+SSA scratch check remains a lowering backstop; caught-scratch read permissions
+still depend on native regex proof.
+
 Parser-assigned node IDs travel directly with statements, bodies, declaration
 targets, expressions, arithmetic and tests through cloning and resolution.
 Their origins distinguish exact half-open line/byte-column ranges, enclosing

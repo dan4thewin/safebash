@@ -154,8 +154,11 @@ from checked bindings/types; native handler-input rows are checked when
 supplied but need not be complete. JSON9 still requires the observation
 fields. Canonical contextual ERR imports now belong to checked source
 preparation and export; native lowering consumes the retained set.
-Synthetic immutable properties and required scratch/regex/terminal/SSA-taint
-checks remain native-dependent, including the actual ERR readonly check.
+Scratch write admission now covers collection arguments and forwarding before
+lowering, using the existing canonical mutation and slot-use analyses. Its
+native SSA guard remains a backstop. Synthetic immutable properties,
+caught-scratch read permissions and remaining regex/terminal/SSA-taint checks
+remain native-dependent, including the actual ERR readonly check.
 The [backend-independence owner](../tasks/cpp-backend-independent-frontend.md)
 owns their migration and a real source-to-C++ build/run without native
 lowering, codegen or runtime. Building only the standalone consumer against

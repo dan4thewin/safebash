@@ -289,6 +289,7 @@ fn check_scratch_statement(
     diags: &mut Vec<Diagnostic>,
 ) {
     check_scratch_mutations(stmt, names, diags);
+    check_scratch_call(stmt, bindings, usage, diags);
     check_scratch_prefixes(stmt, bindings, usage, reads, census, diags);
     for construction in crate::scratch::constructions(stmt)
         .into_iter()
@@ -324,6 +325,39 @@ fn check_scratch_mutations(
                  introduce it with a whole-value construction instead"
             ),
         ));
+    }
+}
+
+fn check_scratch_call(
+    stmt: &Statement,
+    bindings: &crate::scratch::Bindings,
+    usage: &HashMap<String, SlotUse>,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let StmtKind::Command(command) = &stmt.kind else {
+        return;
+    };
+    let name = expr_literal_str(&command.name);
+    let Some(callee) = usage.get(name) else {
+        return;
+    };
+    for ((slot, binding), written) in collection_args(&command.args)
+        .into_iter()
+        .enumerate()
+        .zip(callee.writes)
+    {
+        if written && bindings.contains(&binding) {
+            diags.push(Diagnostic::error_span(
+                stmt.span,
+                "SB5103",
+                format!(
+                    "cannot modify immutable scratch `{binding}` through \
+                     collection slot `{}` of `{name}`; \
+                     construct a new result with a different name",
+                    collection_slot_name(slot),
+                ),
+            ));
+        }
     }
 }
 
@@ -9664,21 +9698,22 @@ fn slot_use_round(bodies: &[(&str, &[Statement])], map: &mut HashMap<String, Slo
     changed
 }
 
-/// The slots a body names directly, reusing the same read/write enumerators
-/// the dead-variable gate uses so the two can never disagree.
+/// The slots a body reads or mutates, using the shared source enumerators.
+/// Declaration inventories omit unset and writes inside expression bodies.
 fn direct_slot_use(body: &[Statement]) -> SlotUse {
     let mut reads = HashSet::new();
     collect_reads(body, &mut reads);
-    let mut writes = Vec::new();
-    collect_writes(body, &mut writes);
     let mut u = SlotUse::default();
     for (i, flag) in u.reads.iter_mut().enumerate() {
         *flag = reads.contains(&collection_slot_name(i));
     }
-    for (i, flag) in u.writes.iter_mut().enumerate() {
-        let s = collection_slot_name(i);
-        *flag = writes.iter().any(|(n, _)| *n == s);
-    }
+    walk_stmt_tree(body, &mut |stmt| {
+        stmt_written_names(stmt, &mut |name| {
+            if let Some(slot) = slot_index(name) {
+                u.writes[slot] = true;
+            }
+        });
+    });
     u
 }
 
