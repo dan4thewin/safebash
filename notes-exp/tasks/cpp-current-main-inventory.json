@@ -270,11 +270,11 @@
       "covers": ["stmt:Assignment", "stmt:Declaration", "assign-op:Set", "assign-op:Append", "decl-keyword:Declare", "decl-keyword:Readonly"],
       "rule": "DD35/DD86: scalar/collection type and constness come from checked declarations; writes and discarded value sinks do not invent a source status.",
       "facts": ["binding", "type", "operand", "publication", "result"],
-      "cpp": "Scalar and typed literal collection declarations/set assignments, including const and retained scratch sites, use checked target kinds and sequenced operands. Whole-array append builds a private batch. Scratch expires before operands; ordinary publication follows RHS completion.",
-      "gap": "Scalar/cell source append or compound assignment and export declarations refuse. Other typed construction/conversion families retain their language-completion owner.",
+      "cpp": "Scalar and typed literal collection declarations/set assignments use checked target kinds and sequenced operands. Scalar/cell append concatenates String or adds checked Int, retaining the old value before RHS effects. Whole-array append builds a private batch. Scratch expires before operands; ordinary publication follows RHS completion.",
+      "gap": "Compound capture conditions, whole-map append and export declarations refuse. Other typed construction/conversion families retain their language-completion owner.",
       "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
-      "evidence": ["sash/src/parse/parser.rs#declaration_axes", "sash/src/type_check.rs", "sash/src/transform/statements.rs"],
-      "acceptance": "An int += remains arithmetic, string += remains concatenation, and a failed replacement leaves the prior published global visible to ERR."
+      "evidence": ["sash/src/parse/parser.rs#declaration_axes", "sash/src/type_check.rs", "sash/src/transform/statements.rs", "sash-cpp/transpiler/src/emit/statements.rs#updated_value", "sash-cpp/tests/generated/compound-values.sb", "sash-cpp/tests/generated/compound-failure.sb"],
+      "acceptance": "Int += is checked arithmetic, String += is counted concatenation, and failed updates preserve prior publication without undoing completed RHS mutations."
     },
     {
       "id": "legacy-declaration-tags",
@@ -303,10 +303,10 @@
       "covers": ["expr:Subscript", "arith:Subscript", "arith:Expansion"],
       "rule": "DD79/DD80: array indices and map keys have distinct grammar/types; missing cells yield the element's meaningful zero.",
       "facts": ["binding", "type", "operand", "capture"],
-      "cpp": "Generated cell reads/writes evaluate indexes once, including admitted capture operands, use checked key/element types and preserve typed missing values without inserting cells. A write retains its key before RHS effects and publishes only the complete value.",
+      "cpp": "Generated cell reads/writes evaluate indexes once, including admitted capture operands, use checked key/element types and preserve typed missing values without inserting cells. Compound updates retain the key and an owned old value before RHS effects, including whole-collection replacement, and publish only the complete value.",
       "gap": "Array indexes require checked Int or exact i64 literals; compound textual spellings and unsupported arithmetic calls refuse.",
       "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
-      "evidence": ["sash/src/ir.rs#walk_arith_subscripts", "sash/src/type_check.rs", "sash-cpp/include/sash/runtime.hpp"],
+      "evidence": ["sash/src/ir.rs#walk_arith_subscripts", "sash/src/type_check.rs", "sash-cpp/include/sash/runtime.hpp", "sash-cpp/tests/generated/compound-order.sb", "sash-cpp/tests/generated/compound-failure.sb"],
       "acceptance": "A missing int cell is 0, a missing string cell is empty, a negative array key refuses, and mutation does not evaluate its key twice."
     },
     {
@@ -347,11 +347,11 @@
       "covers": [],
       "rule": "DD65/DD63/DD96: admitted substring and sed spellings normalize through the parser; retired Bash operators and rejection sentinels are not operations.",
       "facts": ["type", "operand", "result", "regex", "validation"],
-      "cpp": "Parser-normalized substitution sugar/chains use generated regex values, separate text/verdict results and evaluated replacement translation.",
-      "gap": "Substring source emission remains refused. Preserve normalized operations and honest locations; do not reparse encoded operator strings or turn sentinels into fallbacks.",
+      "cpp": "String scalar/cell substrings decode normalized signed decimal bounds and call the counted-byte runtime, preserving omitted versus empty/zero length, negative bounds and signed extremes. Parser-normalized substitution sugar/chains use generated regex values, separate text/verdict results and evaluated replacement translation.",
+      "gap": "Preserve normalized operations and honest locations; decoding retained decimal fields is not a second source parser. Integer/unsupported managed-argument modifiers and arithmetic String conversion still refuse; sentinels never become fallbacks.",
       "first_slice": "required", "owner": "notes-exp/tasks/cpp-language-completion.md",
-      "evidence": ["sash/src/parse/expr.rs#split_operator", "sash/src/parse/expr.rs#parse_disposition_operator", "sash/src/parse/expr.rs#build_sed_sub"],
-      "acceptance": "Unsupported trim/case/indirect forms remain source refusals; chained substitutions preserve lazy/result obligations and literal-field rules."
+      "evidence": ["sash/src/parse/expr.rs#split_operator", "sash/src/parse/expr.rs#parse_disposition_operator", "sash/src/parse/expr.rs#build_sed_sub", "sash-cpp/transpiler/src/emit/expressions.rs#substring_part", "sash-cpp/tests/generated/core-substring.sb"],
+      "acceptance": "Substring lengths distinguish omission from explicit empty/zero, preserve NUL/high bytes and typed cell references, and do not insert absent cells. Unsupported trim/case/indirect forms remain source refusals; chained substitutions preserve their result obligations."
     },
     {
       "id": "integer-operators",
@@ -380,10 +380,10 @@
       "covers": ["assign-op:Arith", "arith:Assign", "arith:CompoundAssign", "arith:PostIncDec", "arith:SubscriptAssign"],
       "rule": "DD31/DD79: legal scalar/cell mutation is statement work; parser normalization does not license a value result from a write.",
       "facts": ["binding", "type", "operand", "control", "publication"],
-      "cpp": "Generated scalar arithmetic assignment/compound assignment uses checked operators in statement context, including retained C-for clauses.",
-      "gap": "Only parentheses/comma carriers ending in an arithmetic statement admit writes. Mutation-as-value and arithmetic cell writes refuse.",
+      "cpp": "Generated scalar arithmetic assignment/compound assignment uses checked operators in statement context, including C-for clauses. Parser-normalized arithmetic cell assignment/compound statements use the checked assignment path, retaining key and old value before RHS effects.",
+      "gap": "Only statement writes are admitted; mutation-as-value and unnormalized arithmetic cell-expression carriers refuse. The source parser does not admit **=; a wire enum variant does not add source syntax.",
       "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
-      "evidence": ["sash/src/parse/arith.rs", "sash/src/ir.rs#ArithExprKind", "sash-cpp/include/sash/runtime.hpp"],
+      "evidence": ["sash/src/parse/arith.rs", "sash/src/ir.rs#ArithExprKind", "sash-cpp/include/sash/runtime.hpp", "sash-cpp/transpiler/src/emit/statements.rs#updated_value", "sash-cpp/tests/generated/compound-arithmetic.sb"],
       "acceptance": "C-for update and cell compound assignment execute once, and a fault leaves the old target value visible."
     },
     {

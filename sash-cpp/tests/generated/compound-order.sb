@@ -1,0 +1,39 @@
+str key=first
+int index=0
+int calls=0
+str scalar=A
+int number=10
+array sequence=(before after)
+map labels=([first]=L [second]=R)
+int array numbers=(10 20)
+int map metrics=([first]=5 [second]=9)
+
+fn take -> int { int selected=$index; (( calls += 1 )); return $selected }
+fn numeric_rhs -> int { index=1; numbers=(100 200); return 5 }
+numbers[$(take)]+=$(numeric_rhs)
+echo "array:$calls:$index:${numbers[0]}:${numbers[1]}"
+
+fn selected_key { (( calls += 1 )); write $key }
+fn string_rhs { key=second; labels=([first]=changed [second]=kept); write x }
+labels[$(selected_key)]+=$(string_rhs)
+echo "map:$calls:$key:${labels[first]}:${labels[second]}"
+
+fn scalar_rhs { scalar=changed; write x }
+fn scalar_int_rhs -> int { number=100; return 5 }
+scalar+=$(scalar_rhs)
+number+=$(scalar_int_rhs)
+echo "scalar:$scalar:$number"
+
+fn map_int_rhs -> int { key=second; metrics=([first]=100 [second]=200); return 2 }
+key=first
+metrics[$(selected_key)]+=$(map_int_rhs)
+echo "int-map:$calls:$key:${metrics[first]}:${metrics[second]}"
+
+fn arithmetic_key { (( calls += 1 )); metrics[first]=8; number=4; write first }
+(( metrics["$(arithmetic_key)"] *= number ))
+echo "arithmetic:$calls:${metrics[first]}:$number"
+
+fn array_text_rhs { index=1; unset sequence; sequence[1]=after; write x }
+index=0
+sequence[$(take)]+=$(array_text_rhs)
+echo "text-array:$calls:$index:${sequence[0]}:${sequence[1]}"

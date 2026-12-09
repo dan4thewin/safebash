@@ -371,6 +371,12 @@ rather than adding source-admission checks or copying parameters.
 Use `cell`, `set_cell`, and `unset` for source cell accesses: reads are
 owned typed-zero values without insertion, and negative array indices fail.
 Population length counts stored empty/zero cells.
+Generated compound updates retain the selected index/key and an owned copy of
+the old value before RHS effects. Use the checked assignment facts and shared
+arithmetic renderer; string append is concatenation, integer append is checked
+addition. Publish only after successful computation, without inserting missing
+cells early or rolling back completed RHS effects. A whole-collection
+replacement during the RHS must not invalidate the retained old cell.
 Source map-key loops must use independent sorted entry snapshots under
 DD16; body cell reads remain live. Source Array value loops instead advance
 by ordinal through the current population. Their private `source_values`
@@ -427,6 +433,9 @@ String operations take counted values, not variable names. Use the shared
 scalars and string-cell reads. Slice offsets and optional signed lengths
 count bytes, clamp bounds, and distinguish omission from explicit zero.
 Negative offset counts from the end; negative length trims the remainder.
+Generated substring operands are normalized decimal fields from the producer:
+decode their i64 values without reparsing source syntax. An explicit empty
+length is zero, not an omitted length.
 Do not negate signed minima. Slices and case results own their bytes;
 case conversion changes ASCII letters only and preserves NUL/high bytes.
 Print/graph require nonempty ASCII `0x20..0x7e` / `0x21..0x7e`; false is

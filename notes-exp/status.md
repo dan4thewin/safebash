@@ -30,6 +30,11 @@ typed collection construction/append/slice/unset/iteration, caught test
 attests, filesystem predicates, path/cwd/temporary-directory operations and
 the common glob/rglob selector. Source Array loops use ordinal traversal over
 current sorted population; the public runtime's live-key range remains distinct.
+[Journal 092](journal/092-compound-updates-and-substrings.md) adds scalar/cell
+append, normalized arithmetic cell updates and String scalar/cell substring.
+Updates retain the key and old value before RHS effects and publish only
+completed results. Substrings reuse the counted-byte runtime, preserving
+omitted versus empty/zero length. No producer, wire or runtime change is needed.
 The [capability manifest](../sash-cpp/transpiler/README.md) owns precise subform
 limits. Core/collection completion stays open.
 
@@ -211,7 +216,7 @@ their separate semantics.
 `--emit-ir --skip-regex-validation` delegates literal syntax to the selected
 C++ engine; shared frontend language, immutable-value `r?` proof and taint
 checks remain. No regex certificates or consumer flow checker are added.
-The corpus has 139 sources, 196 C++ executions and 195 native comparisons, with
+The corpus has 144 sources, 211 C++ executions and 210 native comparisons, with
 five explicit native-only file expectations for the pending ordering repair.
 `operand-order` separately asserts native's existing hoisted-word output and
 C++'s required preservation of earlier values.
@@ -219,6 +224,10 @@ C++'s required preservation of earlier values.
 for the pending argument-order repair.
 `collection-iteration` independently retains native insertion order and C++
 sorted storage under source-ordinal traversal.
+`compound-order` adds the native scalar append ordering witness; C++ retains
+the original values. The negative-index mode of `compound-failure` separately
+pins DD07's C++ refusal before RHS effects versus native's completed negative
+cell write. This is an intentional target difference, not an ordering defect.
 Forwarded external/exec setup and captured-predicate setup also have explicit
 native expectations and repair owners. DG's existing direction keeps correct
 C++ forwarding instead of copying the native defect; DD88 already settles
@@ -229,17 +238,19 @@ groups. Runtime/generated execution passes on all three and supported GNU
 ASan, with 100 runtime groups and four helper I/O cases; that ASan campaign
 independently generates its own corpus.
 Those cross-toolchain measurements are historical, not evidence for the latest
-increment. Journal 091's ordinary GCC 9.4.0/C++17 campaign passes 265 consumer
-boundary cases, four helper I/O cases, 106 runtime groups and all 196 generated
-executions. The runtime changes; handwritten examples do not. Ten calibrated
-directory-fault injections and ownership-checker controls pass. Compiled
-consumer/runtime loss controls fail as predicted and restore their private
-positives. The accepted corpus keeps its original producer identity; the final
-compiler re-exports all 139 frozen sources to byte-identical JSON separately.
-The latest native gate has 13,794 checks, preserving all 13,790 preceding
-identities/statuses and the same 22 C skips. Exactly four `atteststatus.1/.2`
-mode IDs are new; there are no flips or retirements. The unit counts are
-307/27/20. See the
+increment. Journal 092's ordinary GCC 9.4.0/C++17 campaign passes 270 consumer
+boundary cases, four helper I/O cases, 106 runtime groups and all 211 generated
+executions. Five compiled consumer regressions are restored and match their
+final predictions; the original two-versus-five early-publication prediction
+mismatch is retained separately. All 139 predecessor JSON inputs reproduce
+their exact frozen C++ with silent `--check`, preserving their original
+manifest, 417 payloads and 139 executables.
+Journal 091 retains the preceding runtime/native repairs, ten calibrated
+directory-fault injections and compiled consumer/runtime controls. Its accepted
+producer and final compiler identities remain distinct; no old corpus is relabeled.
+The latest native gate has 13,794 checks, preserving all 13,794 preceding
+identities/statuses and the same 22 C skips, with no new IDs, flips or
+retirements. Its block is 8652818-8666611; units remain 307/27/20. See the
 [capability manifest](../sash-cpp/transpiler/README.md),
 [wire reference](../docs/IR.md) and
 [journal 075](journal/075-sole-reader-pipeline-captures.md) for the sole-reader
@@ -282,8 +293,8 @@ The [signal](tasks/ir-signal-plan-export.md) and
 source/runtime behavior without requiring native scheduling observations.
 Signal support remains explicitly unavailable until their implementation and
 execution gates pass.
-String substring/arithmetic modifiers, scalar/cell compound assignment,
-remaining typed construction/conversion and keys fillers, converting attest,
+Arithmetic defaults/requirements/calls and conversion, remaining typed
+construction/conversion and keys fillers, converting attest,
 `-t`, self-tail calls and remaining values/control forms retain
 [language completion](tasks/cpp-language-completion.md), as recorded in the
 inventory. ERR attempts remain there too.

@@ -187,9 +187,9 @@ larger than this manifest.
 
 | Tags or operation | Admitted subforms and limits |
 |---|---|
-| `body`, `declaration_target`, `declaration`, `assignment` | Checked string/int scalars and string/int arrays/maps, including const and retained scratch construction. Set assignments and whole-array append build privately before publication; scratch expires its preceding instance before operand evaluation. Scalar/cell source append or compound assignments and export declarations refuse. |
+| `body`, `declaration_target`, `declaration`, `assignment` | Checked string/int scalars and string/int arrays/maps, including const and retained scratch construction. Set assignments and whole-array append build privately before publication; scratch expires its preceding instance before operand evaluation. Scalar/cell `+=` concatenates strings or adds checked integers. Normalized arithmetic cell updates retain the selected index/key and original value before RHS effects, then publish only the completed result. Writes remain resultless. Whole-map append and export declarations refuse. |
 | `literal`, `single_quoted`, `simple_expansion`, `double_quoted`, `concat` | Counted decoded UTF-8 bytes, including NUL, empty strings, scalar references and function positionals. Components and argument words evaluate explicitly in source order. Supported list positions share splat/default/require/elision expansion; populated empty cells survive and an explicit empty splat fallback gives one empty word. Literal-star sugar is limited to array/append/for lists. |
-| `parameter_expansion`, `subscript` | Scalar/cell references, including trusted reads. String scalar/cell word `:-` and `:?` retain the subject once with literal fallback/message text; counted NUL is not empty. List `:~` elides empty strings but keeps rendered integer `0`. Required-value failure uses source status 1. Map keys are checked strings; array indexes are checked integers or exact i64 literals. Admitted key/index captures run once before the read or RHS. Compound textual array indexes, unsupported integer/managed-argument modifiers and arithmetic string conversion refuse. |
+| `parameter_expansion`, `subscript` | Scalar/cell references, including trusted reads. String scalar/cell word `:-` and `:?` retain the subject once with literal fallback/message text; counted NUL is not empty. String substrings use normalized signed literal bounds and count bytes: omitted length returns the remainder, explicit empty/zero length returns empty, and signed bounds clamp. List `:~` elides empty strings but keeps rendered integer `0`. Required-value failure uses source status 1. Map keys are checked strings; array indexes are checked integers or exact i64 literals. Admitted key/index captures run once before the read or RHS. Compound textual array indexes, unsupported integer/managed-argument modifiers and arithmetic string conversion refuse. |
 | `array`, `assoc_array` | Typed literal constructors for assignment/declaration and whole-array append; associative entries retain source order and last-write behavior. String array lists compose ordinary words, splats and literal-star batches. Construct privately and swap for replacement or append a completed batch. Reader/argv/slice/regex/selector fills are listed separately; whole array/map copy/conversion families refuse. |
 | `function`, `command`, `return_producer` | Real named functions with meaningful-zero fresh locals, shared static globals, owned scalar arguments and typed collection references/forwarding. Void/status/int results and compatible forwarding remain distinct. Status forwarding includes admitted tests, arithmetic predicates, negation, lazy lists and capture conditions, retaining numeric status separately from truth. Unknown collection signatures and self-tail calls refuse; constant results are legal. |
 | `if`, `while`, `c_for` | Ordinary branches, while/until and a four-section C-for. They are statement forms, not fabricated result producers. Until uses the same truth/status negation as `while ! COND`. Continue executes the C-for update. |
@@ -217,7 +217,7 @@ larger than this manifest.
 | External `command`, `redirected` | Resolved external calls and temporary ordered redirects around admitted commands/readers. External, named, echo/write/no-op calls support legal discard and compatible void/status/int forwarding. Saved results survive descriptor callbacks; status retains its actual truth independently. Conditions and status forwarding handle returned setup/restoration failures as false/status 1, replacing any completed result without rolling back effects. Discard and void/int forwarding still check attached setup. Named calls retain canonical typed collection arguments. Arguments precede ordered target evaluation/application; operand/body failures remain outside redirect handling. Other redirected builtin/compound forms refuse. Stage redirects retain typed errno/public status 2; existing reader/exec paths retain their own handling. Source-FD reservations precede private allocation and survive handlers. |
 | Program `exit` / `err` fields | Absent and explicitly empty handlers remain distinct. Generated private callbacks read actual globals and full incoming status. Completed writes survive; an interrupted scalar RHS stays unpublished. Uncaught operational errors in generated ERR terminate once without re-entry, continuation or an escaping host exception. No ERR attempt/recovery form. |
 
-Other operations are explicit refusals, including string substring modifiers,
+Other operations are explicit refusals, including
 `group`, direct slurp conditions, signal operations/relevance and best-effort/ERR
 attempts. Pipelines and captures still require admitted operands and bodies;
 they do not bypass the table's self-tail, value or control-form limits.
@@ -246,6 +246,20 @@ enclosing operation before publication, even under an outer condition or
 discard. Scalar/cell replacement and private collection construction retain
 their existing completion boundaries. This implements C++'s selected ordering,
 not the separately pending [native word-order repair](../../notes/tasks/q-capture-hoisting-order.md).
+
+Scalar/cell compound updates share the checked assignment-value path. Retain
+the cell address and original value before evaluating the RHS, including when
+that RHS replaces the whole collection. A failed computation must not insert
+a previously absent cell or publish an incomplete update. Completed RHS
+mutations are not rolled back. Negative Array indices fail before compound
+RHS effects under DD07; native's different behavior is recorded separately.
+Existing arithmetic helpers preserve overflow, division and shift checks.
+This does not admit compound capture conditions or create assignment results.
+
+Substring emission decodes the producer's normalized decimal fields, not source
+syntax. The existing counted-byte runtime handles negative offsets/lengths and
+signed extremes without negating INT64_MIN. String scalars, Array/Map cells and
+forwarded collection slots share this path; missing-cell reads do not insert.
 
 Named-predicate capture conditions carry captured bytes, full signed status
 and actual Boolean truth separately. A forwarded reader can return false at
@@ -378,7 +392,7 @@ select explicit products; the native comparison passes its runtime through
 validator selection is not overwritten. Ordinary runtime tests also pin
 empty, malformed, long and unreadable input against that actual local helper.
 
-The 139 [source fixtures](../tests/generated/) have 196 C++ executions:
+The 144 [source fixtures](../tests/generated/) have 211 C++ executions:
 fresh locals and typed calls, C-for continuation, four collection slot types,
 snapshot versus live lookup, exact counted values, capture/status handling,
 atomic target publication, source descriptors, ordered redirects, inputs,
@@ -419,9 +433,13 @@ mutation during Array loops and lazy scalar/collection test attests.
 Filesystem fixtures add predicates, path values/cwd/temporary directories,
 glob/rglob, mixed literal-star lists, scratch expiry and failed-batch
 nonpublication.
+Compound fixtures add scalar/cell String and Int append, normalized arithmetic
+cell updates, retained keys/old values across RHS mutations and eleven failure
+routes. Substring fixtures distinguish omitted/empty/zero lengths and retain
+negative bounds, signed extremes, counted NUL/high bytes and typed cell reads.
 A producer/consumer handshake distinguishes streaming from eager spooling;
 large output and early-close SIGPIPE are also asserted.
-One hundred ninety-five executions also run natively; the target-specific regex fixture
+210 executions also run natively; the target-specific regex fixture
 has independent C++ expectations instead. Assertions in [generated.py](../tests/generated.py)
 are independent expected bytes/status/file state, not regenerated goldens.
 Only native collection-order chunks are normalized; C++ order is asserted.
@@ -439,9 +457,13 @@ discrepancy while retaining C++'s required earlier value.
 `collection-iteration` independently asserts native insertion-order traversal
 and C++ sorted storage under the same source-ordinal loop rule; the public
 live-key range is not substituted for that source rule.
+`compound-order` separately retains the native scalar append ordering defect;
+C++ snapshots the earlier values. `compound-failure`'s negative-index route
+asserts C++'s DD07 refusal before RHS effects and native's completed negative
+cell store as distinct target expectations.
 The named native defect expectations are not common-contract agreement; the
-collection-order difference is intentional. No blanket skip or output
-normalization conceals the differences.
+collection-order and negative-index differences are intentional. No blanket
+skip or output normalization conceals the differences.
 
 The preceding Linux GCC, Clang and real arm64 Apple Clang/libc++ campaigns
 each admitted literals with their actual helper, then executed their frozen
@@ -449,13 +471,18 @@ corpus. The preceding GNU ASan campaign generated and executed its own corpus.
 External fixture paths must exist on each execution host;
 the fixtures use shared `/usr/bin/printf`, `/usr/bin/true`, `/bin/cat` and
 `/bin/test` paths.
-The current harness has 265 boundary-control groups and four
+The current harness has 270 boundary-control groups and four
 actual-helper I/O controls. The runtime has 106 groups.
-The latest ordinary GCC 9.4.0/C++17 run covers those counts and all 139
+The latest ordinary GCC 9.4.0/C++17 run covers those counts and all 144
 fixtures; no new Clang, Apple or sanitizer run is claimed.
+[Journal 092](../../notes-exp/journal/092-compound-updates-and-substrings.md)
+records compound/substring emission, frozen-before refusals and five compiled
+regression mechanisms, including the corrected early-publication prediction.
+All 139 predecessor JSON inputs reproduce their frozen C++ exactly with silent
+`--check`; their manifest, payloads and executable identities are preserved.
 [Journal 091](../../notes-exp/journal/091-core-collections-filesystems.md)
-records this increment, the three coupled native repairs, compiled consumer/
-runtime loss controls and ten calibrated directory-fault injections with
+records the preceding core increment, three coupled native repairs, compiled
+consumer/runtime loss controls and ten calibrated directory-fault injections with
 ownership-checker controls. The earlier accepted producer and the final native
 compiler retain separate identities; the frozen corpus is not relabeled.
 [Journal 088](../../notes-exp/journal/088-source-handler-admission.md) records

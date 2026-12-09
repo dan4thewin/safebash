@@ -104,6 +104,19 @@ impl Emitter<'_> {
                     string(message)
                 ))
             }
+            Some("substring") => {
+                let operand = literal(operand.ok_or("missing substring operand")?)?;
+                let (offset, length) = operand
+                    .split_once(':')
+                    .map_or((operand, None), |(offset, length)| (offset, Some(length)));
+                let offset = substring_part(offset)?;
+                let length = length
+                    .map(substring_part)
+                    .transpose()?
+                    .map(|length| format!(", {length}"))
+                    .unwrap_or_default();
+                Ok(format!("sash::substring({value}, {offset}{length})"))
+            }
             Some(_) => self.unsupported(expr, "parameter operator"),
         }
     }
@@ -813,7 +826,16 @@ impl Emitter<'_> {
     }
 }
 
-fn binary(op: BinaryOp, left: &str, right: &str) -> String {
+fn substring_part(part: &str) -> Result<String, String> {
+    if part.is_empty() {
+        return Ok(number(0));
+    }
+    part.parse::<i64>()
+        .map(number)
+        .map_err(|_| "invalid normalized substring bound".into())
+}
+
+pub(super) fn binary(op: BinaryOp, left: &str, right: &str) -> String {
     let runtime = match op {
         BinaryOp::Add => Some("add"),
         BinaryOp::Sub => Some("sub"),

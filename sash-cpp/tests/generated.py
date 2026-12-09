@@ -18,6 +18,16 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / "tests" / "generated"
 WIRE_VERSION = 9
 EXPECTED = {
+    "compound-values": b"scalar:prefix\0tail:7\narray:Az:z:[]:4\nintegers:12:10:3\n"
+    b"map:Mz:z:3\ncounts:7:3:0:4\n",
+    "compound-arithmetic": b"values:9:-1:3:-3:-2\nsizes:2:3\n"
+    b"bound:-9223372036854775807\nshifts:0:-1\n",
+    "compound-order": b"array:1:1:15:200\nmap:2:second:Lx:kept\nscalar:Ax:15\n"
+    b"int-map:3:second:7:200\narithmetic:4:32:4\ntext-array:5:1:beforex:after\n",
+    "compound-failure": b"ERR:5:7:old:9223372036854775807:1:1:1:kept:1:9\n",
+    "core-substring": b"scalar:[cdef]:[]:[]:[cd]\nnegative:[ef]:[bcd]:[abc]:[]\n"
+    b"limits:[]:[abcdef]:[bcdef]:[]\nempty:[]:[]\nbytes:[\xc3]:[\xa9\0]:[\0Z]\n"
+    b"slots:[cde]:[def]:[]:[]\nsizes:2:2\nkey:[bc]:1:[ha]\nvalues:bcd:ab/ef\n",
     "collection-attests": b"valid\nscalar:1\narray:1\nmap:1\nregex:1\ndone\n",
     "core-lists": b"[begin]\n[two words]\n[]\n[three]\n[fallback]\n[end]\n[]\n"
     b"[two words]\n[]\n[three]\n[0]\n[a\0b]\n[]\n5:two words:[]:after\n"
@@ -310,6 +320,9 @@ NATIVE_FILES = {
     "exec-argument-order": {"argument.out": b""},
 }
 NATIVE_EXPECTED = {
+    # Native scalar append still lifts RHS effects before reading its left value.
+    "compound-order": b"array:1:1:15:200\nmap:2:second:Lx:kept\nscalar:changedx:105\n"
+    b"int-map:3:second:7:200\narithmetic:4:32:4\ntext-array:5:1:beforex:after\n",
     # Native arrays retain insertion order; C++ arrays use sorted integer keys.
     "collection-iteration": b"value:first\nvalue:changed\nvalue:new\n"
     b"number:3\nnumber:7\nargument:alpha\nargument:two words\n"
@@ -344,6 +357,13 @@ CASES = [
     ("collection-iteration", ["alpha", "two words"], 0, None),
     ("directory-operands", [], 7, None),
 ] + [
+    ("compound-failure", [mode], 31, diagnostic)
+    for mode, diagnostic in (
+        ("scalar", None), ("array", None), ("map", None), ("effect", None),
+        ("discard", None), ("condition", None), ("overflow", b"overflow"),
+        ("divide", b"division by zero"), ("shift", b"shift"), ("multiply", b"overflow"),
+        ("negative", b"negative"))
+] + [
     ("core-required", [mode], 1, (mode + "-required").encode())
     for mode in ("scalar", "cell", "splat")
 ] + [
@@ -354,7 +374,8 @@ CASES = [
         ("redirected", b"arg"), ("discarded", b"arg"))
 ] + [
     (name, [], 0, None)
-    for name in ("core-strings", "core-shapes", "collection-slices", "collection-unset",
+    for name in ("compound-values", "compound-arithmetic", "compound-order", "core-substring",
+                 "core-strings", "core-shapes", "collection-slices", "collection-unset",
                  "core-lists", "directory-glob", "directory-rglob", "directory-lists",
                  "directory-publication",
                  "path-values", "filesystem-tests", "filesystem-paths", "lookup-names",
@@ -530,6 +551,10 @@ def check_result(name, args, expected_status, diagnostic, result, *, native=Fals
     if native_redirect_gap:
         expected_status = 31
         diagnostic = b"missing/file: No such file or directory"
+    if native and name == "compound-failure" and args == ["negative"]:
+        # DD07 rejects negative C++ indices; native accepts the negative-key write.
+        expected_status = 0
+        diagnostic = None
     require(result.returncode == expected_status,
             f"{label}: status {result.returncode}, expected {expected_status}")
     output = result.stdout
@@ -540,6 +565,15 @@ def check_result(name, args, expected_status, diagnostic, result, *, native=Fals
         lines[9:11] = sorted(lines[9:11])
         output = b"".join(lines)
     expected_output = NATIVE_EXPECTED.get(name, EXPECTED[name]) if native else EXPECTED[name]
+    if name == "compound-failure":
+        if native and args == ["negative"]:
+            expected_output = (
+                b"unreachable-success\nunreachable-completion\ncompleted:7:2:9\n")
+        elif args == ["effect"]:
+            expected_output = b"ERR:5:7:old:9223372036854775807:1:1:1:changed:1:9\n"
+        elif args[0] in ("overflow", "divide", "shift", "multiply", "negative"):
+            expected_output = (
+                b"ERR:2:0:old:9223372036854775807:1:1:1:kept:1:9\n")
     if name == "core-boundaries" and args[0] in ("arg-default", "slice-start", "discarded"):
         expected_output = b"ERR:1:old:1:kept:1\n"
     if name == "redirected-setup":

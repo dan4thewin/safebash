@@ -256,16 +256,9 @@ impl Emitter<'_> {
     ) -> Result<Option<String>, String> {
         self.begin_construction(node)?;
         let (target, ty) = self.reference(node)?;
-        ensure(
-            op == AssignOp::Set
-                || (op == AssignOp::Append
-                    && index.is_none()
-                    && ty.collection == Some(CollectionKind::Array)),
-            "unsupported: compound source assignment",
-        )?;
         if usage == Use::Condition {
             ensure(
-                index.is_none() && ty == ValueType::STRING,
+                op == AssignOp::Set && index.is_none() && ty == ValueType::STRING,
                 "unsupported: capture-condition target",
             )?;
             let ExprKind::CommandSubstitution { body } = &value.kind else {
@@ -285,9 +278,19 @@ impl Emitter<'_> {
         ensure(usage == Use::Statement, "assignment is resultless")?;
         if let Some(index) = index {
             let index = self.index(index, ty.collection.ok_or("indexed scalar assignment")?)?;
-            let value = self.assignment_value(value, ty.scalar)?;
+            let value = self.updated_value(
+                op,
+                &format!("sash::cell({target}, {index})"),
+                value,
+                ty.scalar,
+            )?;
             self.line(&format!("sash::set_cell({target}, {index}, {value});"));
         } else if ty.collection.is_some() {
+            ensure(
+                op == AssignOp::Set
+                    || (op == AssignOp::Append && ty.collection == Some(CollectionKind::Array)),
+                "unsupported: whole-collection compound assignment",
+            )?;
             let batch = self.collection_value(value, ty)?;
             if op == AssignOp::Append {
                 self.line(&format!(
@@ -297,10 +300,45 @@ impl Emitter<'_> {
                 self.line(&format!("{target}.swap({batch});"));
             }
         } else {
-            let value = self.assignment_value(value, ty.scalar)?;
+            let value = self.updated_value(op, &target, value, ty.scalar)?;
             self.line(&format!("{target} = {value};"));
         }
         Ok(None)
+    }
+
+    fn updated_value(
+        &mut self,
+        op: AssignOp,
+        current: &str,
+        value: &Expr,
+        scalar: Scalar,
+    ) -> Result<String, String> {
+        let operator = match op {
+            AssignOp::Set => return self.assignment_value(value, scalar),
+            AssignOp::Append if scalar == Scalar::String => None,
+            AssignOp::Append | AssignOp::Add => Some(BinaryOp::Add),
+            AssignOp::Sub => Some(BinaryOp::Sub),
+            AssignOp::Mul => Some(BinaryOp::Mul),
+            AssignOp::Div => Some(BinaryOp::Div),
+            AssignOp::Mod => Some(BinaryOp::Mod),
+            AssignOp::Pow => Some(BinaryOp::Pow),
+            AssignOp::Shl => Some(BinaryOp::Shl),
+            AssignOp::Shr => Some(BinaryOp::Shr),
+            AssignOp::BitAnd => Some(BinaryOp::BitAnd),
+            AssignOp::BitOr => Some(BinaryOp::BitOr),
+            AssignOp::BitXor => Some(BinaryOp::BitXor),
+        };
+        ensure(
+            operator.is_none() || scalar == Scalar::Int,
+            "arithmetic assignment target is not integer typed",
+        )?;
+        // The RHS may mutate the value or replace the entire collection.
+        let left = self.temp(current);
+        let right = self.assignment_value(value, scalar)?;
+        Ok(match operator {
+            Some(operator) => expressions::binary(operator, &left, &right),
+            None => format!("{left} + {right}"),
+        })
     }
 
     fn for_loop(&mut self, stmt: &Stmt, words: &[Expr], body: &Body) -> Result<(), String> {

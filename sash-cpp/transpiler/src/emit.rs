@@ -204,7 +204,12 @@ impl<'a> Emitter<'a> {
                         ..
                     } if !matches!(
                         operator.as_str(),
-                        ":-" | ":?" | ":~" | "arrvals" | "arrvals_default" | "arrvals_abort"
+                        ":-" | ":?"
+                            | ":~"
+                            | "substring"
+                            | "arrvals"
+                            | "arrvals_default"
+                            | "arrvals_abort"
                     ) =>
                     {
                         return self.unsupported(expr, "parameter operator")

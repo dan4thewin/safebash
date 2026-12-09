@@ -203,4 +203,11 @@ loops and caught test attests. Its Linux GCC/C++17 evidence is separate from
 earlier cross-toolchain campaigns. The [capability manifest](../../sash-cpp/transpiler/README.md)
 defines the exact admitted subforms; signals, ERR attempts and remaining
 emitter families are still open.
+[Journal 092](../journal/092-compound-updates-and-substrings.md) adds scalar/cell
+append, normalized arithmetic cell compound statements and String substring
+modifiers without changing the producer, JSON or runtime. Shared checked facts,
+stable address/old-value evaluation and completed-result publication remain the
+contract; native scalar append ordering is measured against its existing repair
+owner, not copied into C++. The broad core and collection/filesystem owners
+remain active.
 This coordinator is not complete; adoption onto main remains separate.
