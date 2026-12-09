@@ -62,28 +62,30 @@ plus the C++ generated corpus and tour: 3,607 IR documents.
   All 3,530 deterministic programs that ran give the same stdout, status
   and stderr.
   File effects are not compared.
-- [x] Augmented programs (`NB`, compiled with `--trace`): 3,605 compile, and
-  all 3,530 deterministic ones give identical stdout, stderr and status,
-  compared unfiltered. 2,579 emit at least one note.
+- [x] Augmented programs (`NB`, compiled with `--trace`): 3,603 compile, and
+  all 3,528 deterministic ones give identical stdout, stderr and status,
+  compared unfiltered. 2,577 emit at least one note (2026-12-09, after
+  local store notes and derived values).
 - [x] The corpus covers captures, attests, status reads, handlers,
   pipelines, loops and functions; refusals are explicit and named.
 - [x] Reversion controls: broken quoting, unchecked bare words, attest
-  placement and both halves of the store-value rule each turn their harness
-  red. (The stderr draft's status-gate and quiet-rule controls retired with
+  placement and the store-value rule each turn their harness red. (The stderr draft's status-gate and quiet-rule controls retired with
   those rules.)
 
-Two documented exceptions remain (`sash-trace/tests/known-exceptions.list`):
-programs that use fd 99 themselves, which `--trace` reserves (SB5112). The
-two single-use-escape programs listed against the stderr draft now pass.
+Four documented exceptions remain (`sash-trace/tests/known-exceptions.list`):
+two programs use fd 99 themselves, which `--trace` reserves (SB5112), and
+two read a binding whose clean rewrite DD#128 still counts as unresolved.
+DG judged exposing the latter useful; the language-side answer is
+[refusing such overwrites](../../notes/tasks/refuse-overwrite-of-unresolved-taint.md).
 
 ## Known limitations
 
 With `NB`, the stderr draft's status, capture-classification and fd-2 rules
 are gone ([journal](../journal/trace-20261209-augmentor-nb.md)). Remaining:
 
-- Store notes read a value only when every write to the binding is a
-  constant assignment, or the next statement attests it; otherwise only the
-  name is recorded. The augmentor does not judge taint.
+- Store notes cover global and function-local scalars. A note shows the
+  value unless the store itself performs a tainting acquisition that is not
+  attested next; the compiler still judges every read.
 - Nothing is inserted inside `$( … )` bodies.
 - Programs using fd 99 cannot be traced.
 - The runtime's limits are DD#138's (native only, whole-line interleaving,
@@ -127,4 +129,4 @@ DG's decisions, replacing the plain-echo stand-in. Open points are marked.
 
 Implemented as trial [DD#138](../../notes/decisions/DD138-trace-runtime-and-nb.md);
 see [its journal](../journal/trace-20261209-trace-runtime-and-nb.md). The
-augmentor's switch from `write … >&2` to `NB` is next.
+augmentor writes `NB` notes ([journal](../journal/trace-20261209-augmentor-nb.md)).

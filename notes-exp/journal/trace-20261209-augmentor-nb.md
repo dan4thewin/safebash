@@ -88,3 +88,12 @@ useful, so they are documented exceptions rather than an NB taint
 exemption. Results: 3,607 round trip; 3,603 compile with `--trace`; 3,528
 deterministic programs identical, 2,577 with notes. The new `value-rule`
 control turns 158 programs red.
+
+## Follow-up: refusing the overwrite
+
+DG: overwriting an unresolved value outside the caught-attest branch has no
+valid use and should be refused. A probe measured it (49 programs, 64 sites,
+all spec fixtures apart from three `:!`-only sites in the tour's
+`check.sb`). DG accepted `:!` and failed acquisitions as exempt, kept
+`len`-only use legal, and backlogged the language change for main as
+`notes/tasks/refuse-overwrite-of-unresolved-taint.md`.
