@@ -369,6 +369,17 @@ impl SsaInst {
                 return self.emit_table_delete(args, *kind, builder, module, ctx)
             }
             BuiltinCmd::Noop => self.emit_noop(args, redirects, builder, module, ctx),
+            // Trial DD#138: status and the test result are left untouched.
+            BuiltinCmd::Nb => super::commands::lower_trace_note(
+                args,
+                builder,
+                module,
+                ctx.vars,
+                ctx.literals,
+                ctx.externs,
+                ctx.space_id,
+                ctx.exit_status_var,
+            ),
             BuiltinCmd::Match => self.emit_match(args, builder, module, ctx),
             BuiltinCmd::Exit | BuiltinCmd::Fail => {
                 return self.emit_exit(*kind, args, builder, module, ctx)
@@ -1569,7 +1580,6 @@ mod invariant_tests {
                     ir: "",
                     manifest: "",
                 },
-                false,
                 crate::native::Target::host().unwrap().isa().unwrap(),
             )
         })

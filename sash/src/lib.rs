@@ -23,6 +23,7 @@ pub(crate) mod signals;
 pub(crate) mod ssa;
 pub(crate) mod ssa_taint;
 pub(crate) mod terminal;
+pub(crate) mod trace_notes;
 pub(crate) mod transform;
 pub mod type_check;
 pub(crate) mod validate;
@@ -394,7 +395,8 @@ Usage: sash [OPTION]... <script.sh>
                       print an embedded section of BINARY: source
                       (default), ir, or manifest (DD#45, DD#109)
   --no-taint          disable all taint checking (DD#82 escape hatch)
-  --trace             compile in runtime tracing (DD#32)
+  --trace             link the debug runtime: fork, exec, reap, cd, exit and
+                      NB notes are recorded to fd 99 (trial DD#138)
   --heap-size=<size>  heap reservation, e.g. 512K, 64M, 2G (default 256M)
   --target=<arch>     native Linux target: aarch64 or x86_64 (default host)
   --runtime-lib=FILE  target runtime archive (required for cross-compilation)
@@ -485,7 +487,22 @@ struct ValidationFacts {
     ssa_taint: Option<TaintEnforcement>,
 }
 
+/// Which program a preparation describes (trial DD#138).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Notes {
+    /// The program as written: notes admitted only under native `--trace`.
+    Keep,
+    /// The same program with every note removed, for the embedded IR. Its
+    /// parse warnings were already reported, and a variable read only by a
+    /// note is not dead in the program that runs.
+    Strip,
+}
+
 fn prepare_program(input: &str, text: &str, flags: &[&str]) -> PreparedProgram {
+    prepare_program_with(input, text, flags, Notes::Keep)
+}
+
+fn prepare_program_with(input: &str, text: &str, flags: &[&str], notes: Notes) -> PreparedProgram {
     let regex_syntax = if flags.contains(&"--skip-regex-validation") {
         regex_validate::Syntax::Consumer
     } else {
@@ -499,7 +516,8 @@ fn prepare_program(input: &str, text: &str, flags: &[&str]) -> PreparedProgram {
         },
         ssa_taint: None,
     };
-    let readable = parse_and_resolve(input, text, regex_syntax);
+    let mut readable = parse_and_resolve(input, text, regex_syntax, notes == Notes::Keep);
+    apply_notes(input, &mut readable, flags, notes);
     let (bound, names) = bindings::resolve(&readable, text);
     let (types, semantics, binding_facts) =
         run_semantic_checks(input, &bound, validation.source_taint, &names);
@@ -542,16 +560,40 @@ fn prepare_program(input: &str, text: &str, flags: &[&str]) -> PreparedProgram {
     );
 
     // DD#86: more-specific semantic/type/transform errors win over SB5050.
-    reject_bound_diagnostics(
-        input,
-        &ssa.source_names,
-        validate::check_dead_variables(&source.bound, &ssa.source_names),
-    );
+    let dead = dead_variables(&source.bound, &ssa.source_names, notes);
+    reject_bound_diagnostics(input, &ssa.source_names, dead);
 
     PreparedProgram {
         source,
         ssa,
         validation,
+    }
+}
+
+/// SB5050, except in the note-free preparation: a variable read only by a
+/// note is not dead in the program that runs (trial DD#138).
+fn dead_variables(
+    bound: &ir::Program,
+    names: &bindings::SourceNames,
+    notes: Notes,
+) -> Vec<diagnostic::Diagnostic> {
+    match notes {
+        Notes::Keep => validate::check_dead_variables(bound, names),
+        Notes::Strip => Vec::new(),
+    }
+}
+
+/// Trial DD#138: admit the program's notes, or remove them all.
+fn apply_notes(input: &str, readable: &mut ir::Program, flags: &[&str], notes: Notes) {
+    match notes {
+        Notes::Keep => {
+            let diags = trace_notes::check(readable, flags.contains(&"--trace"));
+            if !diags.is_empty() {
+                print_diags(input, &diags);
+                std::process::exit(1);
+            }
+        }
+        Notes::Strip => trace_notes::strip(readable),
     }
 }
 
@@ -572,6 +614,7 @@ fn parse_and_resolve(
     input: &str,
     source: &str,
     regex_syntax: regex_validate::Syntax,
+    report_warnings: bool,
 ) -> ir::Program {
     let (program, parse_diags) = match parse::parse(source) {
         Ok(result) => result,
@@ -582,7 +625,9 @@ fn parse_and_resolve(
     };
     let mut program = program;
 
-    print_diags(input, &parse_diags);
+    if report_warnings {
+        print_diags(input, &parse_diags);
+    }
 
     // Structural validation (heredoc/export/declare/… rejections) runs
     // FIRST, before resolution: an unsupported construct must surface its
@@ -1194,6 +1239,26 @@ fn native_error<T>(message: String) -> T {
     std::process::exit(1);
 }
 
+/// The artifacts a native binary embeds. DG's interim choice (trial DD#138):
+/// the IR describes the program without its notes; the manifest still covers
+/// what they run.
+fn native_artifacts(
+    input: &str,
+    source: &str,
+    flags: &[&str],
+    prepared: &mut PreparedProgram,
+) -> PreparedArtifacts {
+    if !trace_notes::has_notes(&prepared.source.readable) {
+        return prepare_artifacts(input, flags, prepared);
+    }
+    run_ssa_taint_gate(input, prepared, flags);
+    let mut stripped = prepare_program_with(input, source, flags, Notes::Strip);
+    PreparedArtifacts {
+        ir: prepare_artifacts(input, flags, &mut stripped).ir,
+        manifest: manifest_text(&prepared.ssa),
+    }
+}
+
 fn compile_native(
     input: &str,
     source: &str,
@@ -1205,18 +1270,17 @@ fn compile_native(
         .native
         .as_ref()
         .expect("native mode has target options");
-    let artifacts = prepare_artifacts(input, &parsed.flags, prepared);
+    let artifacts = native_artifacts(input, source, &parsed.flags, prepared);
     let runtime = options.runtime_path().unwrap_or_else(native_error);
     let isa = options.target.isa().unwrap_or_else(native_error);
 
-    let trace = parsed.flags.contains(&"--trace");
     let ssa = &prepared.ssa;
     let embedded = codegen::Embedded {
         source,
         ir: &artifacts.ir,
         manifest: &artifacts.manifest,
     };
-    let obj_bytes = match codegen::compile_to_object(ssa, embedded, trace, isa) {
+    let obj_bytes = match codegen::compile_to_object(ssa, embedded, isa) {
         Ok(bytes) => bytes,
         Err(diags) => {
             for d in &diags {

@@ -20,6 +20,7 @@ mod coverage;
 mod directory;
 mod glob_pattern;
 mod linux_syscalls;
+mod trace;
 
 // ═══════════════════════════════════════════════════════════════
 // Libc stubs — required in no_std without libc.
@@ -104,8 +105,6 @@ pub static mut sash_argv: *const *const u8 = core::ptr::null();
 pub static sash_signum: core::sync::atomic::AtomicI64 = core::sync::atomic::AtomicI64::new(0);
 #[no_mangle]
 pub static sash_exit_signum: core::sync::atomic::AtomicI64 = core::sync::atomic::AtomicI64::new(0);
-#[no_mangle]
-pub static mut sash_trace_flag: i64 = 0;
 
 const TERMINAL_EXIT: u8 = 1;
 const TERMINAL_ERR: u8 = 2;
@@ -431,6 +430,7 @@ pub extern "C" fn sash_emsg_status(name_ptr: *const u8, name_len: i64, status: i
 #[no_mangle]
 pub extern "C" fn sash_shutdown(status: i64) -> ! {
     sash_reader_cleanup();
+    trace::exit(status);
     #[cfg(feature = "coverage")]
     coverage::dump();
     linux_syscalls::exit_group(status as i32)
@@ -591,7 +591,7 @@ unsafe fn cstr_len(p: *const u8) -> usize {
 }
 
 /// Wrap a null-terminated pointer as a CStr-like byte slice (without the null).
-unsafe fn cstr_bytes(p: *const u8) -> &'static [u8] {
+pub(crate) unsafe fn cstr_bytes(p: *const u8) -> &'static [u8] {
     core::slice::from_raw_parts(p, cstr_len(p))
 }
 
@@ -703,8 +703,12 @@ pub extern "C" fn sash_fork() -> i64 {
             discard_inherited_readers();
             0
         }
-        Ok(pid) => pid as i64,
+        Ok(pid) => {
+            trace::fork(pid as i64);
+            pid as i64
+        }
         Err(e) => {
+            trace::fork_failed(e.raw_os_error());
             set_last_errno(e);
             -1
         }
@@ -738,7 +742,9 @@ pub extern "C" fn sash_exec(argv: *const *const u8, envp: *const *const u8) -> !
         // <errno>` at the point of failure (covers fg via sash_run, bg, and
         // pipeline stages), then exit 127. The parent's `command failed
         // (exit N)` is separate and fires only when the failure is uncaught.
+        trace::exec(argv);
         let e = linux_syscalls::execve(cmd_cstr, argv, envp);
+        trace::exec_failed(cmd_bytes, e.raw_os_error());
         set_last_errno(e);
         sash_emsg(cmd, cmd_bytes.len() as i64, core::ptr::null(), 0);
         sash_abort(127);
@@ -757,7 +763,10 @@ pub extern "C" fn sash_wait(pid: i64) -> i64 {
     let pid = unsafe { rustix::process::Pid::from_raw_unchecked(pid as i32) };
     loop {
         match rustix::process::waitpid(Some(pid), rustix::process::WaitOptions::empty()) {
-            Ok(Some((_pid, status))) => return reaped_status(status),
+            Ok(Some((child, status))) => {
+                trace::reaped(child.as_raw_nonzero().get() as i64, status);
+                return reaped_status(status);
+            }
             Ok(None) => return 0,
             Err(e) if e == rustix::io::Errno::INTR => continue,
             Err(_) => return 127,
@@ -811,6 +820,7 @@ pub extern "C" fn sash_wait_any(pid: i64) -> i64 {
     match reaped {
         Ok(Some((child, status))) => {
             let pid = child.as_raw_nonzero().get() as i64;
+            trace::reaped(pid, status);
             let status = reaped_status(status);
             remember_reader_status(pid, status);
             unsafe { SASH_WAIT_STATUS = status };
@@ -1109,7 +1119,7 @@ fn create_temp_directory(path: &mut [u8]) -> Result<(), rustix::io::Errno> {
     Err(rustix::io::Errno::EXIST)
 }
 
-fn fill_random(bytes: &mut [u8]) -> Result<(), rustix::io::Errno> {
+pub(crate) fn fill_random(bytes: &mut [u8]) -> Result<(), rustix::io::Errno> {
     let mut filled = 0;
     while filled < bytes.len() {
         match rustix::rand::getrandom(&mut bytes[filled..], rustix::rand::GetRandomFlags::empty()) {
@@ -1616,40 +1626,6 @@ pub unsafe extern "C" fn sash_init_heap() {
     sash_heap_init(ptr as *mut u8, size);
 }
 
-/// DD#32: check SASH_TRACE env var at startup
-#[no_mangle]
-pub extern "C" fn sash_trace_init() {
-    let envp = unsafe { sash_envp };
-    if envp.is_null() {
-        return;
-    }
-    let mut i = 0;
-    loop {
-        let entry = unsafe { *envp.add(i) };
-        if entry.is_null() {
-            break;
-        }
-        let prefix = b"SASH_TRACE=";
-        let mut matches = true;
-        for (j, &b) in prefix.iter().enumerate() {
-            if unsafe { *entry.add(j) } != b {
-                matches = false;
-                break;
-            }
-        }
-        if matches {
-            let val = unsafe { *entry.add(prefix.len()) };
-            if val != b'0' && val != 0 {
-                unsafe {
-                    sash_trace_flag = 1;
-                }
-            }
-            return;
-        }
-        i += 1;
-    }
-}
-
 #[no_mangle]
 pub unsafe extern "C" fn sash_alloc(n: usize) -> *mut u8 {
     let p = sash_malloc(n);
@@ -1745,21 +1721,22 @@ unsafe fn init_array() {
 ///
 /// It exists so the sequence is written **once**. The two `_start` bodies are
 /// per-architecture assembly and cannot share code, and while each enumerated
-/// the init calls itself they drifted: aarch64 called `sash_init_heap` but not
-/// `sash_trace_init`, so `sash_trace_flag` stayed 0 and every trace site
-/// compiled in by `--trace` (DD#32) tested false. `sash --trace` on aarch64
-/// produced a binary that was larger, slower and silent — a feature reporting
-/// success and doing nothing. Adding an init step now means editing this
-/// function rather than one assembly block per architecture.
+/// the init calls itself they drifted: aarch64 once skipped the old trace
+/// initializer, so `--trace` binaries there were larger, slower and silent —
+/// a feature reporting success and doing nothing. Adding an init step now
+/// means editing this function rather than one assembly block per
+/// architecture.
 ///
 /// `sash_argc`/`sash_argv`/`sash_envp` must already be stored: `_start` does
-/// that before the call, and `sash_trace_init` reads `sash_envp`.
+/// that before the call, and the trace recorder reads `sash_argv`.
 #[no_mangle]
 pub unsafe extern "C" fn sash_startup() {
     unsafe { sash_init_heap() };
     // GNU-compatible linkers retain and order compiler-builtins' initializers.
     unsafe { init_array() };
-    sash_trace_init();
+    // Trial DD#138: the `--trace` variant selects its sink before any
+    // program code or descriptor binding runs.
+    trace::startup();
     // DD#120: bind the invoker's own 0/1/2 before any user code can redirect
     // them. Both backends reach this through `_start`, so neither has to
     // emit the call.
@@ -3700,8 +3677,12 @@ pub extern "C" fn sash_chdir(path_ptr: *const u8, path_len: i64) -> i64 {
     buf[path.len()] = 0;
     let path_cstr = unsafe { core::ffi::CStr::from_ptr(buf.as_ptr() as *const core::ffi::c_char) };
     match rustix::process::chdir(path_cstr) {
-        Ok(()) => 0,
+        Ok(()) => {
+            trace::chdir(path, None);
+            0
+        }
         Err(e) => {
+            trace::chdir(path, Some(e.raw_os_error()));
             set_last_errno(e);
             -1
         }

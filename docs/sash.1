@@ -175,11 +175,17 @@ This option does not select a machine architecture, target runtime or linker,
 and does not run the program in a chroot.
 .TP
 .B \-\-trace
-Include branch and loop outcome tracing in a native executable.
-Enable it when running that executable with
-.BR SASH_TRACE=1 .
-Trace records go to standard error; this is not shell command tracing.
-The C emitter does not provide this tracing.
+Link the debug runtime (trial DD#138).
+The executable records directory changes, forks, executed argv,
+exec failures, reaped children and its exit status, plus
+.B NB
+notes, one line per record, to file descriptor 99 if it is open at launch,
+otherwise to a new private file
+.IR /tmp/sash-trace.PROGRAM.PID.XXXXXX .
+Recording is best effort and never changes the program's output or status.
+Native only; a program containing
+.B NB
+compiles only with this option.
 .TP
 .B \-\-no-taint
 Disable both frontend and SSA taint checking.
@@ -254,18 +260,11 @@ the selected native linker (default
 and
 .B unsquashfs
 when inspecting an image sysroot.
-.TP
-.B SASH_TRACE
-Read by the generated program, not a replacement for the compiler's
-.B \-\-trace
-option.
-Set it to
-.B 1
-to enable tracing in a trace-enabled native binary.
-An unset or empty value, or a value beginning with
-.BR 0 ,
-disables tracing.
 .SH FILES
+.TP
+.I sash-rt/target/trace/release/libsash_rt.a
+The debug runtime linked by
+.BR \-\-trace .
 .TP
 .I sash-rt/target/release/libsash_rt.a
 Default runtime archive for same-architecture native linking.
@@ -311,11 +310,11 @@ sash \-\-emit-c program.sb > program.c
 sash \-\-extract program source > recovered.sb
 .EE
 .PP
-Trace a branch in a native executable:
+Record a traced run on descriptor 99:
 .PP
 .EX
-sash \-\-trace \-c 'int n=1; if (( n > 0 )) { echo yes }' \-o traced
-SASH_TRACE=1 ./traced
+sash \-\-trace \-c 'NB start; /bin/true' \-o traced
+\&./traced 99> traced.log
 .EE
 .PP
 Cross-compile on x86-64 Linux with explicitly supplied target artifacts:

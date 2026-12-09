@@ -132,6 +132,7 @@ fn command_failure(kind: &BuiltinCmd, checked: bool, redirect: bool) -> Option<F
         | BuiltinCmd::TableDeleteIdx
         | BuiltinCmd::Test
         | BuiltinCmd::Noop
+        | BuiltinCmd::Nb
         | BuiltinCmd::Exit
         | BuiltinCmd::Exec
         | BuiltinCmd::Wait

@@ -115,6 +115,10 @@ pub enum BuiltinCmd {
     Test,
     /// `:` — no-op.
     Noop,
+    /// `NB WORD…` — a trace note (trial DD#138). Evaluates its words like `:`,
+    /// leaves status untouched and writes a record only to the `--trace`
+    /// runtime's sink. Refused outside native `--trace` (SB5110).
+    Nb,
     Exit,
     Fail,
     Exec,
@@ -201,6 +205,7 @@ impl BuiltinCmd {
             "write" => Self::Write,
             "[[" => Self::Test,
             ":" => Self::Noop,
+            "NB" => Self::Nb,
             "exit" => Self::Exit,
             "fail" => Self::Fail,
             "exec" => Self::Exec,
@@ -287,6 +292,8 @@ impl BuiltinCmd {
             Self::Other => true,
             // DG's exception — `: >f` is the truncate idiom.
             Self::Noop => true,
+            // Its record goes to the trace sink, never to a descriptor.
+            Self::Nb => false,
 
             // No output: rejected with SB4046.
             Self::Test
@@ -389,6 +396,9 @@ impl BuiltinCmd {
             | Self::Attest => true,
             // Replaces the process that runs it.
             Self::Exec => true,
+            // A trace note is a standalone statement (SB5111); a stage or job
+            // spelling draws the stage/background error first.
+            Self::Nb => true,
 
             // Their effect is output, which a stage pipes on.
             Self::Echo | Self::Write | Self::Noop => false,

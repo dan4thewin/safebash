@@ -146,6 +146,7 @@ fn builtin_denotation(k: BuiltinCmd) -> Option<ArithDenotation> {
         | B::Return
         | B::Signal
         | B::Unset
+        | B::Nb
         | B::MatchAll => Statement,
         // The compiler-internal opcodes. `from_name` cannot produce one (it
         // classifies only names a user can write), so this arm is a totality

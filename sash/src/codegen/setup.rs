@@ -238,9 +238,19 @@ pub(super) fn declare_runtime_functions(module: &mut ObjectModule) -> ExternFunc
         .declare_data("sash_signum", Linkage::Import, true, false)
         .expect("declare sash_signum");
 
-    let trace_flag_data = module
-        .declare_data("sash_trace_flag", Linkage::Import, true, false)
-        .expect("declare sash_trace_flag");
+    // Trial DD#138: a trace note is begin, one write-shaped part per piece,
+    // then end. Both runtime variants define them; only `--trace` records.
+    let mut trace_note_sig = Signature::new(CallConv::SystemV);
+    trace_note_sig.returns.push(AbiParam::new(I64));
+    let trace_begin = module
+        .declare_function("sash_trace_begin", Linkage::Import, &trace_note_sig)
+        .expect("declare sash_trace_begin");
+    let trace_end = module
+        .declare_function("sash_trace_end", Linkage::Import, &trace_note_sig)
+        .expect("declare sash_trace_end");
+    let trace_part = module
+        .declare_function("sash_trace_part", Linkage::Import, &write_sig)
+        .expect("declare sash_trace_part");
 
     // sash_capture_drain(fd) -> (ptr, len)
     let mut capture_drain_sig = Signature::new(CallConv::SystemV);
@@ -1011,7 +1021,9 @@ pub(super) fn declare_runtime_functions(module: &mut ObjectModule) -> ExternFunc
         require_value: require_value_func,
         signal_flag: signal_flag_func,
         signum: signum_data,
-        trace_flag: trace_flag_data,
+        trace_begin,
+        trace_part,
+        trace_end,
     }
 }
 
@@ -1020,7 +1032,6 @@ pub(super) fn declare_runtime_functions(module: &mut ObjectModule) -> ExternFunc
 pub(super) fn intern_literals(
     module: &mut ObjectModule,
     program: &SsaProgram,
-    trace: bool,
 ) -> (
     HashMap<String, cranelift_module::DataId>,
     cranelift_module::DataId,
@@ -1047,10 +1058,6 @@ pub(super) fn intern_literals(
     // or the command's path.
     for label in program.compound_stages.forked_labels() {
         interner.intern(label);
-    }
-
-    if trace {
-        interner.intern_trace_terminators(program);
     }
 
     (interner.literals, space_id, nl_id)
@@ -1255,43 +1262,6 @@ impl<'a> Interner<'a> {
     fn intern_redirect_targets(&mut self, redirects: &[crate::ir::Redirect]) {
         for r in redirects {
             self.intern_ir_expr(&r.target);
-        }
-    }
-
-    /// DD#32: intern the branch trace messages for every block's terminator.
-    fn intern_trace_terminators(&mut self, program: &SsaProgram) {
-        for block in program.blocks.values() {
-            self.intern_trace_terminator(block, program);
-        }
-    }
-
-    /// DD#32: intern branch trace messages for the block's terminator.
-    ///
-    /// **Total over `Terminator` on purpose — do not add a wildcard.** A
-    /// wildcard here once swallowed the new `Fork`, and every `&` job lost
-    /// its trace line without a diagnostic.
-    fn intern_trace_terminator(&mut self, block: &BasicBlock, program: &SsaProgram) {
-        use crate::ssa::Terminator;
-        let (kind, first, second) = match &block.terminator {
-            Terminator::Branch {
-                true_block,
-                false_block,
-                ..
-            } => ("branch", *true_block, *false_block),
-            Terminator::Loop {
-                body_block,
-                exit_block,
-                ..
-            } => ("loop", *body_block, *exit_block),
-            Terminator::Fork { parent, child } => ("branch", *parent, *child),
-            Terminator::Goto(_)
-            | Terminator::Checked { .. }
-            | Terminator::Return
-            | Terminator::ChildExit => return,
-        };
-        for target in [first, second] {
-            let label = program.block(target).label.as_str();
-            self.intern(&format!("+ {} \u{2192} {}\n", kind, label));
         }
     }
 }

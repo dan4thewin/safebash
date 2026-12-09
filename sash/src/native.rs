@@ -124,6 +124,16 @@ impl Target {
     }
 }
 
+/// The build checkout's runtime archive; trial DD#138's `--trace` links the
+/// debug variant.
+fn default_runtime(flags: &[&str]) -> &'static str {
+    if flags.contains(&"--trace") {
+        "../sash-rt/target/trace/release/libsash_rt.a"
+    } else {
+        "../sash-rt/target/release/libsash_rt.a"
+    }
+}
+
 pub(crate) fn is_option(flag: &str) -> bool {
     OPTION_PREFIXES
         .iter()
@@ -134,7 +144,11 @@ pub(crate) fn reject_options_in_mode<'a>(
     flags: impl IntoIterator<Item = &'a str>,
     mode: &str,
 ) -> Result<(), String> {
-    if let Some(flag) = flags.into_iter().find(|flag| is_option(flag)) {
+    // `--trace` selects the native debug runtime (trial DD#138).
+    if let Some(flag) = flags
+        .into_iter()
+        .find(|flag| is_option(flag) || *flag == "--trace")
+    {
         return Err(format!(
             "{flag} is native-only and cannot be used with {mode}"
         ));
@@ -192,7 +206,7 @@ impl Options {
             .unwrap_or(host);
         let runtime_lib = select_path(
             option_value(flags, "--runtime-lib=")?,
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("../sash-rt/target/release/libsash_rt.a"),
+            Path::new(env!("CARGO_MANIFEST_DIR")).join(default_runtime(flags)),
             target != host,
             "--runtime-lib=FILE",
         )?;

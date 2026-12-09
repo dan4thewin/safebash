@@ -125,6 +125,11 @@ DG's decisions, replacing the plain-echo stand-in. Open points are marked.
 - Sink: if a known high-numbered fd is open at launch, write there;
   otherwise open that fd onto a unique file in `/tmp`. Best effort; failure
   is silent. NB records and runtime records share the sink.
-- Open: whether `NB` sets status (as `:` does) or preserves it; how NB is
-  represented in exported and embedded JSON IR (a shared wire change to
-  coordinate with the transpiler track).
+- NB leaves status untouched (DG). For now NB stays out of exported IR and
+  the embedded IR is prepared without notes (DG's option b); the wire
+  representation is [backlogged](../../notes/tasks/trace-nb-wire-representation.md).
+  DG chose fd 99 and a time value in each record.
+
+Implemented as trial [DD#138](../../notes/decisions/DD138-trace-runtime-and-nb.md);
+see [its journal](../journal/trace-20261209-trace-runtime-and-nb.md). The
+augmentor's switch from `write … >&2` to `NB` is next.

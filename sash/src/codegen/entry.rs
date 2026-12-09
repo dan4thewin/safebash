@@ -11,9 +11,8 @@
 
 use std::collections::HashMap;
 
-use cranelift_codegen::ir::condcodes::IntCC;
 use cranelift_codegen::ir::types::I64;
-use cranelift_codegen::ir::{Function, InstBuilder, MemFlags, Signature, UserFuncName};
+use cranelift_codegen::ir::{Function, InstBuilder, Signature, UserFuncName};
 use cranelift_codegen::isa::{CallConv, OwnedTargetIsa};
 use cranelift_codegen::verifier::verify_function;
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext};
@@ -47,11 +46,10 @@ use super::types::InstCtx;
 pub fn compile_to_object(
     ssa: &crate::ssa::SsaProgram,
     embedded: Embedded<'_>,
-    enable_trace: bool,
     isa: OwnedTargetIsa,
 ) -> Result<Vec<u8>, Vec<String>> {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        compile_ssa(ssa, embedded, enable_trace, isa)
+        compile_ssa(ssa, embedded, isa)
     }));
     match result {
         Ok(obj) => Ok(obj),
@@ -79,19 +77,14 @@ pub struct Embedded<'a> {
     pub manifest: &'a str,
 }
 
-pub fn compile_ssa(
-    program: &SsaProgram,
-    embedded: Embedded,
-    trace: bool,
-    isa: OwnedTargetIsa,
-) -> Vec<u8> {
+pub fn compile_ssa(program: &SsaProgram, embedded: Embedded, isa: OwnedTargetIsa) -> Vec<u8> {
     let obj_builder =
         ObjectBuilder::new(isa, "sash_program", default_libcall_names()).expect("ObjectBuilder");
     let mut module = ObjectModule::new(obj_builder);
 
     super::setup::define_heap_size(&mut module);
     let externs = super::setup::declare_runtime_functions(&mut module);
-    let (literals, space_id, nl_id) = super::setup::intern_literals(&mut module, program, trace);
+    let (literals, space_id, nl_id) = super::setup::intern_literals(&mut module, program);
     let globals = super::setup::define_globals(&mut module, program, literals[""]);
     let mut shared = ProgramEmission {
         program,
@@ -100,7 +93,6 @@ pub fn compile_ssa(
         externs,
         space_id,
         nl_id,
-        trace,
     };
     compile_body(&mut module, &mut shared, None);
     for &kind in program.handlers.keys() {
@@ -119,7 +111,6 @@ struct ProgramEmission<'a> {
     externs: super::types::ExternFuncs,
     space_id: cranelift_module::DataId,
     nl_id: cranelift_module::DataId,
-    trace: bool,
 }
 
 fn compile_body(
@@ -196,7 +187,6 @@ fn compile_body(
             handler: kind.is_some(),
             space_id: shared.space_id,
             nl_id: shared.nl_id,
-            trace: shared.trace,
         });
 
         builder.seal_all_blocks();
@@ -254,7 +244,6 @@ struct EmitCtx<'a, 'b> {
     handler: bool,
     space_id: cranelift_module::DataId,
     nl_id: cranelift_module::DataId,
-    trace: bool,
 }
 
 /// Caught/uncaught $? model: these labels mark the exit/merge
@@ -393,12 +382,12 @@ fn emit_terminator(ctx: &mut EmitCtx, ssa_block: &BasicBlock) {
             true_block,
             false_block,
             ..
-        } => emit_test_branch(ctx, "branch", *true_block, *false_block),
+        } => emit_test_branch(ctx, *true_block, *false_block),
         Terminator::Loop {
             body_block,
             exit_block,
             ..
-        } => emit_test_branch(ctx, "loop", *body_block, *exit_block),
+        } => emit_test_branch(ctx, *body_block, *exit_block),
         Terminator::Fork { parent, child } => emit_fork(ctx, *parent, *child),
         Terminator::ChildExit => {
             let status = ctx.builder.use_var(ctx.exit_status_var);
@@ -422,12 +411,8 @@ fn emit_checked_edge(ctx: &mut EmitCtx, normal: Option<BlockId>, failed: BlockId
     }
 }
 
-/// A `Branch` or `Loop` terminator: jump on the test result, tracing the
-/// outcome under `--trace` as `kind`.
-fn emit_test_branch(ctx: &mut EmitCtx, kind: &str, on_true: BlockId, on_false: BlockId) {
-    if ctx.trace {
-        emit_branch_outcome_trace(ctx, kind, on_true, on_false);
-    }
+/// A `Branch` or `Loop` terminator: jump on the test result.
+fn emit_test_branch(ctx: &mut EmitCtx, on_true: BlockId, on_false: BlockId) {
     let cond = ctx.builder.use_var(ctx.test_result_var);
     let true_cl = ctx.cl_blocks[&on_true];
     let false_cl = ctx.cl_blocks[&on_false];
@@ -444,11 +429,6 @@ fn emit_fork(ctx: &mut EmitCtx, parent: BlockId, child: BlockId) {
     let call = ctx.builder.ins().call(fork, &[]);
     let pid = ctx.builder.inst_results(call)[0];
     ctx.builder.def_var(ctx.test_result_var, pid);
-    if ctx.trace {
-        // Each process reports its own side: a nonzero pid (including a
-        // failed fork's -1) is the parent's, zero the child's.
-        emit_branch_outcome_trace(ctx, "branch", parent, child);
-    }
     let parent_cl = ctx.cl_blocks[&parent];
     let child_cl = ctx.cl_blocks[&child];
     ctx.builder.ins().brif(pid, parent_cl, &[], child_cl, &[]);
@@ -473,62 +453,6 @@ fn emit_terminal_call(
     ctx.builder
         .ins()
         .trap(cranelift_codegen::ir::TrapCode::user(1).unwrap());
-}
-
-/// DD#32: emit a runtime trace message of the form
-/// `+ <kind> → <target_label>\n` to stderr at branch/loop time,
-/// gated on the global `sash_trace_flag`. The message picked depends
-/// on which side of the branch was taken; we use a `select` between
-/// the two pre-interned literal pointers to keep the emitted code
-/// branchless after the trace-active check.
-fn emit_branch_outcome_trace(
-    ctx: &mut EmitCtx,
-    kind: &str,
-    true_target: BlockId,
-    false_target: BlockId,
-) {
-    let cond_val = ctx.builder.use_var(ctx.test_result_var);
-    let true_label = ctx.program.block(true_target).label.as_str();
-    let false_label = ctx.program.block(false_target).label.as_str();
-    let true_msg = format!("+ {} \u{2192} {}\n", kind, true_label);
-    let false_msg = format!("+ {} \u{2192} {}\n", kind, false_label);
-    let true_id = super::values::intern_or_declare(ctx.literals, &true_msg);
-    let false_id = super::values::intern_or_declare(ctx.literals, &false_msg);
-
-    let trace_gv = ctx
-        .module
-        .declare_data_in_func(ctx.externs.trace_flag, ctx.builder.func);
-    let trace_base = ctx.builder.ins().global_value(I64, trace_gv);
-    let trace_val = ctx.builder.ins().load(I64, MemFlags::new(), trace_base, 0);
-    let zero_t = ctx.builder.ins().iconst(I64, 0);
-    let is_tracing = ctx.builder.ins().icmp(IntCC::NotEqual, trace_val, zero_t);
-    let trace_block = ctx.builder.create_block();
-    let no_trace_block = ctx.builder.create_block();
-    ctx.builder
-        .ins()
-        .brif(is_tracing, trace_block, &[], no_trace_block, &[]);
-
-    ctx.builder.switch_to_block(trace_block);
-    ctx.builder.seal_block(trace_block);
-    let fd2 = ctx.builder.ins().iconst(I64, 2);
-    let write_ref = ctx
-        .module
-        .declare_func_in_func(ctx.externs.write, ctx.builder.func);
-    let zero2 = ctx.builder.ins().iconst(I64, 0);
-    let took_true = ctx.builder.ins().icmp(IntCC::NotEqual, cond_val, zero2);
-    let true_gv = ctx.module.declare_data_in_func(true_id, ctx.builder.func);
-    let true_ptr = ctx.builder.ins().global_value(I64, true_gv);
-    let true_len = ctx.builder.ins().iconst(I64, true_msg.len() as i64);
-    let false_gv = ctx.module.declare_data_in_func(false_id, ctx.builder.func);
-    let false_ptr = ctx.builder.ins().global_value(I64, false_gv);
-    let false_len = ctx.builder.ins().iconst(I64, false_msg.len() as i64);
-    let msg_ptr = ctx.builder.ins().select(took_true, true_ptr, false_ptr);
-    let msg_len = ctx.builder.ins().select(took_true, true_len, false_len);
-    ctx.builder.ins().call(write_ref, &[fd2, msg_ptr, msg_len]);
-    ctx.builder.ins().jump(no_trace_block, &[]);
-
-    ctx.builder.switch_to_block(no_trace_block);
-    ctx.builder.seal_block(no_trace_block);
 }
 
 /// DD#45/DD#109: embed the source, the IR capture and the manifest as
@@ -614,7 +538,7 @@ mod tests {
         let prev = std::panic::take_hook();
         std::panic::set_hook(Box::new(|_| {}));
         let isa = crate::native::Target::host().unwrap().isa().unwrap();
-        let result = compile_to_object(&ssa, embedded, false, isa);
+        let result = compile_to_object(&ssa, embedded, isa);
         std::panic::set_hook(prev);
 
         let diags = result.expect_err("codegen must not succeed on a dangling entry");
@@ -631,7 +555,7 @@ mod tests {
         let mut ssa = crate::ssa::SsaProgram::new();
         ssa.new_block("fn_unbound");
         let isa = crate::native::Target::host().unwrap().isa().unwrap();
-        let diags = compile_to_object(&ssa, embedded, false, isa)
+        let diags = compile_to_object(&ssa, embedded, isa)
             .expect_err("an unbound function template must not be emitted or silently skipped");
         assert_eq!(
             diags,

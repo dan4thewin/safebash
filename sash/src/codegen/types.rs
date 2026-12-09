@@ -236,7 +236,9 @@ pub(super) struct ExternFuncs {
     pub(super) require_value: cranelift_module::FuncId,
     pub(super) signal_flag: cranelift_module::FuncId,
     pub(super) signum: cranelift_module::DataId,
-    pub(super) trace_flag: cranelift_module::DataId,
+    pub(super) trace_begin: cranelift_module::FuncId,
+    pub(super) trace_part: cranelift_module::FuncId,
+    pub(super) trace_end: cranelift_module::FuncId,
 }
 
 /// Shared context for instruction code generation.

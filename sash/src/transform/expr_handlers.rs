@@ -227,6 +227,7 @@ fn is_statement_builtin(kind: BuiltinCmd) -> bool {
         | BuiltinCmd::Write
         | BuiltinCmd::Test
         | BuiltinCmd::Noop
+        | BuiltinCmd::Nb
         | BuiltinCmd::Exit
         | BuiltinCmd::Fail
         | BuiltinCmd::Exec

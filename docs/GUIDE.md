@@ -786,6 +786,16 @@ The C backend emits source using the same runtime ABI; the spec harness
 compiles and links it as a differential oracle. Agreement between backends
 cannot exclude a bug in their shared frontend, SSA or runtime.
 
+`--trace` (trial [DD#138](../notes/decisions/DD138-trace-runtime-and-nb.md))
+selects the runtime's debug variant, `sash-rt/target/trace/release/`, built
+with the `trace` feature. It records directory changes, forks, exec argv and
+failures, reaps, exit status and `NB` notes to fd 99, or to a private `/tmp`
+file when fd 99 is not open at launch. Codegen lowers `NB` like `echo`'s
+words into `sash_trace_begin`/`part`/`end`, without touching status; both
+runtime variants define those functions, and only the trace variant records.
+`NB` is refused outside native `--trace`, and the IR embedded in a traced
+binary is prepared with its notes removed.
+
 Native executables embed source, IR and command-manifest text.
 `--extract` retrieves their original bytes. `--emit-ir` renders inert
 [JSON version 8](IR.md): the pre-binding source-shaped tree plus linked
@@ -802,7 +812,8 @@ All four host/target combinations have full native/C spec acceptance:
 ordinary x86-64 execution, x86-64-to-ARM under QEMU, and native ARM hardware
 compiling for itself and for an x86-64 execution host. ARM runtime
 ABI/startup/regex controls also execute under QEMU, including dynamic
-arithmetic, EXIT/ERR and enabled/disabled tracing.
+arithmetic and EXIT/ERR. (The ABI control now links the trace runtime and
+checks its startup records; it has not yet been rerun on ARM.)
 [Journal 692](../notes/journal/692-aarch64-compiler-host-matrix.md) records
 the matrix, compiler-kernel CLI checks and harness-snapshot qualifications;
 [DD129](../notes/decisions/DD129-runtime-syscall-layer.md) defines the contract.

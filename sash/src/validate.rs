@@ -3853,7 +3853,7 @@ fn check_dq_stmt(stmt: &Statement, state: &mut FlowState, diags: &mut Vec<Diagno
         StmtKind::Case(c) => check_dq_case(c, state, diags),
         _ => check_dq_leaf(stmt, state, diags),
     }
-    state.latch = latch_after(stmt);
+    state.latch = latch_after(stmt, state.latch);
 }
 
 fn check_dq_group(g: &crate::ir::Group, state: &mut FlowState, diags: &mut Vec<Diagnostic>) {
@@ -3869,8 +3869,12 @@ fn check_dq_group(g: &crate::ir::Group, state: &mut FlowState, diags: &mut Vec<D
 /// because `- cmd &` is `Suppressed(List(Background, …))` — the suppression
 /// wraps the whole list — and so never reaches that arm at all. Answering it
 /// in two places is how the first cut rejected `- cmd & ; int p=$!`.
-fn latch_after(stmt: &Statement) -> LatchState {
-    if stmt_backgrounds_job(stmt) {
+///
+/// Trial DD#138: a trace note leaves the incoming latch as it was.
+fn latch_after(stmt: &Statement, incoming: LatchState) -> LatchState {
+    if crate::trace_notes::is_note(stmt) {
+        incoming
+    } else if stmt_backgrounds_job(stmt) {
         LatchState::Fresh(Latch::ChildPid)
     } else if stmt_reaps_child(stmt) {
         LatchState::Fresh(Latch::WaitStatus)
@@ -4240,11 +4244,17 @@ fn is_suppressed(stmt: &Statement) -> bool {
     matches!(&stmt.kind, StmtKind::Suppressed(_))
 }
 
+/// A trace note (trial DD#138) is a command that leaves status untouched; its
+/// own reads are still checked like any statement's.
 fn is_command_like(stmt: &Statement) -> bool {
-    matches!(
-        &stmt.kind,
-        StmtKind::Command(_) | StmtKind::Pipeline(_) | StmtKind::List(_) | StmtKind::ArithTest(_)
-    )
+    !crate::trace_notes::is_note(stmt)
+        && matches!(
+            &stmt.kind,
+            StmtKind::Command(_)
+                | StmtKind::Pipeline(_)
+                | StmtKind::List(_)
+                | StmtKind::ArithTest(_)
+        )
 }
 
 fn is_assignment_from_arith(stmt: &Statement) -> bool {
@@ -4273,9 +4283,15 @@ fn check_dq_stmt_branch(stmt: &Statement, state: &mut FlowState, diags: &mut Vec
 
 /// Apply first-statement-only rule to a body (Vec<Statement>).
 fn check_dq_body_branch(stmts: &[Statement], state: FlowState, diags: &mut Vec<Diagnostic>) {
+    // Trial DD#138: a trace note leaves status untouched, so notes ahead of
+    // the first real statement do not end the handling position.
+    let first = stmts
+        .iter()
+        .position(|s| !crate::trace_notes::is_note(s))
+        .unwrap_or(stmts.len());
+    let mut first_state = state;
     for (i, s) in stmts.iter().enumerate() {
-        if i == 0 {
-            let mut first_state = state;
+        if i <= first {
             check_dq_stmt(s, &mut first_state, diags);
         } else {
             // After first statement, inherited status is consumed
@@ -4291,6 +4307,8 @@ const BUILTINS: &[&str] = &[
     // Output
     "echo",
     "write",
+    // Trace note (trial DD#138); admission is `trace_notes::check`.
+    "NB",
     // Control flow
     ":",
     "exit",
@@ -5706,7 +5724,7 @@ fn command_arg_elidable(name: &str, index: usize) -> bool {
 
         // (2) Varargs output builtins and command-bearing exec.
         // DD136 rejects source noop operands separately.
-        B::Echo | B::Write | B::Exec | B::Noop => true,
+        B::Echo | B::Write | B::Exec | B::Noop | B::Nb => true,
         B::Glob => index >= 1,
         B::Rglob => index >= 2,
 
@@ -8367,6 +8385,7 @@ fn command_can_abort(name: &str, handled: bool) -> bool {
         | BuiltinCmd::TableDeleteIdx
         | BuiltinCmd::Test
         | BuiltinCmd::Noop
+        | BuiltinCmd::Nb
         | BuiltinCmd::Exit
         | BuiltinCmd::Exec
         | BuiltinCmd::Wait

@@ -377,6 +377,15 @@ impl Statement {
     /// against [`Self::cmdsub_bodies`] by
     /// `cmdsub_twin_tests::cmdsub_bodies_mut_mirrors_cmdsub_bodies`.
     pub fn cmdsub_bodies_mut(&mut self) -> Vec<&mut [Statement]> {
+        self.cmdsub_body_nodes_mut()
+            .into_iter()
+            .map(|body| body.as_mut_slice())
+            .collect()
+    }
+
+    /// [`Self::cmdsub_bodies_mut`] as whole bodies, for a pass that removes
+    /// statements rather than rewriting them in place.
+    pub(crate) fn cmdsub_body_nodes_mut(&mut self) -> Vec<&mut Body> {
         let mut bodies = Vec::new();
         for root in self.own_expr_roots_mut() {
             push_cmdsub_bodies_mut(root, &mut bodies);
@@ -516,9 +525,9 @@ fn push_cmdsub_body<'a>(e: &'a Expr, bodies: &mut Vec<&'a [Statement]>) {
 /// this is the recursion itself rather than a callback on a
 /// `walk_expr_tree_mut`. **Total over `ExprKind`, as that walk is — do not add
 /// a wildcard.**
-fn push_cmdsub_bodies_mut<'a>(e: &'a mut Expr, bodies: &mut Vec<&'a mut [Statement]>) {
+fn push_cmdsub_bodies_mut<'a>(e: &'a mut Expr, bodies: &mut Vec<&'a mut Body>) {
     walk_expr_children_mut(e, &mut |child| match child {
-        ExprChildMut::Body(body) => bodies.push(body.as_mut_slice()),
+        ExprChildMut::Body(body) => bodies.push(body),
         ExprChildMut::Expression(expr) => push_cmdsub_bodies_mut(expr, bodies),
         ExprChildMut::Arithmetic(arith) => {
             walk_arith_expansion_roots_mut(arith, &mut |root| push_cmdsub_bodies_mut(root, bodies))
@@ -2373,6 +2382,13 @@ pub(crate) fn program_referenced_fds(program: &Program) -> Vec<i64> {
         walk_stmt_tree(body, &mut |stmt| collect_stmt_fds(stmt, &mut fds));
     }
     fds.into_iter().collect()
+}
+
+/// The descriptor numbers one statement names itself (not its children).
+pub(crate) fn statement_referenced_fds(stmt: &Statement) -> std::collections::BTreeSet<i64> {
+    let mut fds = std::collections::BTreeSet::new();
+    collect_stmt_fds(stmt, &mut fds);
+    fds
 }
 
 /// Total over statement metadata; do not add a wildcard.
