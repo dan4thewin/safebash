@@ -4,6 +4,15 @@ This project is independent of the Rust compiler and its existing C backend.
 Code lives here; journal, tasks, decisions, and status live in `../notes-exp/`.
 Do not put experiment records in `../notes/`.
 
+Translate parsed source into recognizable C++ functions/control flow, with
+most operational behavior in libraries/runtime. The full compilation path
+must work without native lowering or Cranelift, not merely the Rust consumer
+when fed native-produced JSON. Keep needed identities/types and safety checks
+in a shared language frontend; do not replay native SSA or poll plans, rename
+their dependency, or replace shared checks with a consumer-private analyzer.
+The current JSON9 seam still has native dependencies, tracked in
+`../notes-exp/tasks/cpp-backend-independent-frontend.md`.
+
 Develop producer and consumer together in a linked integration worktree owned
 by the native repository, not by copying native edits into the old experiment
 clone. The compiler stays under `../sash/`; the consumer still crosses only
@@ -508,21 +517,26 @@ Do not add runtime taint checks or a temporary validator.
 
 Signal handlers only store lock-free most-recent/pending-EXIT integers;
 do not conflate them or clear the pending request with `clear_signum`.
-`checkpoint(deferred)` consumes a compiler-owned decision: defer dispatch,
-not receipt, through protected publication/adjacent-attest boundaries.
+`checkpoint(deferred)` is the current runtime's dispatch primitive: defer
+dispatch, not receipt, through protected publication/adjacent-attest boundaries.
 DG's [prompt-EXIT direction](../notes/tasks/uniform-caught-attest-prompt-exit.md)
 does not protect arbitrary unpublished RHS or recovery calls merely because
 they lead to later resolution. Native still uses broader protection; do not
 copy it as the portable contract. The immediate failed-arm boundary remains
 open. Retain actual reader false/completion and function-return edges, and
-check EXIT's actual incoming states with the shared producer. Never defer
-failure or explicit exit/fail. Polls during either handler cannot redispatch. Placement
-belongs in generated/hand-written code, not execute/read/capture helpers;
-signal-free IR must emit none. Blocking work retries EINTR, without
+check EXIT's actual incoming states through shared language checks. Never defer
+failure or explicit exit/fail. Polls during either handler cannot redispatch.
+Current low-level execute/read/capture APIs leave polls to callers; that is
+not the architecture for all future source adapters. Put operational behavior
+in libraries/runtime, with necessary source-structural function/loop glue,
+not native instruction replay or dynamic taint guesses. Signal-free IR must
+emit no unconditional checkpoint clutter. Blocking work retries EINTR, without
 automatic cancellation, a latency bound, or force-kill.
 
-The producer exports the canonical source-FD inventory. It must still export
-the shared signal relevance/protection plan tied to source-shaped execution edges.
-The consumer must not independently reconstruct those analyses or silently
-treat unavailable planning facts as an empty plan. The signal-free first
-slice precedes the separate signal bridge and checkpoint regression.
+The producer exports the canonical source-FD inventory. Required signal
+semantics must likewise come from parsed constructs and shared language facts,
+not native poll masks or inlining visits. Preserve source admission and local
+protection without a second consumer flow checker. JSON9 still marks
+`signal_plan` unavailable and the consumer still refuses signals; do not
+remove that refusal before real source/runtime execution is supported.
+The existing signal owner and checkpoint regression own that delivery.

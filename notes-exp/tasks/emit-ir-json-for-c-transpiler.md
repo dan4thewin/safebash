@@ -62,6 +62,13 @@ forty additions, twenty-two intended retirements, no flips, 13,754 checks
 and twenty-two skips. All 13,714 retained statuses are unchanged. This
 closed the producer, not independent generated-C++ acceptance.
 
+DG's December 8 [backend-independence clarification](../decisions/DD16-current-main-and-structured-json-ir.md#backend-independence-clarified-2026-12-08)
+adds a separate [migration owner](cpp-backend-independent-frontend.md).
+The completed delivery below describes the current native-prepared document,
+not a requirement to keep native lowering in the C++ compilation path.
+Required semantic facts and language checks must survive independently;
+native observations must not become translation instructions.
+
 [Regex alignment](cpp-regex-target-alignment.md) subsequently delivers JSON7,
 removing the old regex dialect/proof placeholders rather than exporting
 certificates. Frontend proof stays shared; selected-engine literal syntax
@@ -97,7 +104,7 @@ do not apply edits by historical line number.
 | Loop lowering | `sash/src/transform/`, particularly control-flow lowering | Creates loop condition/body/exit blocks and records break/continue destinations |
 | Re-lexed source positions | `sash/src/parse/`, especially scanner origins and span-building helpers | Translates positions inside captures, indices, and arithmetic back to the enclosing source |
 | Source descriptors | `ir::program_referenced_fds` and its callers | Canonical whole-program source-FD reservation inventory, distinct from private runtime allocation |
-| Signal planning | `TaintAnalysis.signal_pairs`, `signals::prepare`, and backend poll sites | Shared relevance/protection plan; later source-edge export belongs to the signal-plan owner |
+| Signal semantics and native evidence | `TaintAnalysis.signal_pairs`, `signals::prepare`, and runtime lifecycle helpers | Legal source adjacency remains a language fact; native poll observations are not the C++ schedule. The signal owner now implements source/runtime behavior |
 | Embedded artifacts | `sash/src/codegen/entry.rs`; `compile_to_object`, `Embedded`, and artifact embedding | Receives prepared strings from the driver without rerunning serialization |
 | Artifact extraction | The `--extract` branch in the compiler CLI | Reads `.sash_ir` back from the ELF without interpreting or regenerating it |
 

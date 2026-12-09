@@ -18,6 +18,9 @@ of consumer support beyond the delivered capability manifest.
    freeze the experiment's old compiler or canonize a native bug.
 2. Retain the selected C++17 runtime, ordinary standard-library values,
    single-threaded fork/exec, and real generated functions/control flow.
+   Translate the parsed source, with most operational behavior supplied by
+   libraries/runtime. The complete C++ compilation path must remain usable
+   without native lowering, its execution plans, or Cranelift.
    The independent C++ target does not become the existing `--emit-c` backend.
 3. Retain sorted collection order, modified ECMAScript regex, counted regex
    subjects including NUL, and standard regex iteration. These are named
@@ -48,10 +51,12 @@ of consumer support beyond the delivered capability manifest.
    representation. It remains inert data. The same prepared text is emitted
    by `--emit-ir` and embedded in native artifacts; extraction stays verbatim.
    Do not maintain a parallel legacy exporter or a lossy human-only format.
-   Run the shared SSA taint backstop before export. Preserve the existing
-   taint bypass switches. The IR carries semantic inputs, not a history of
-   checks applied or a producer/consumer trust protocol. Native/C admission
-   and `--manifest` admission otherwise remain unchanged.
+   Preserve shared language checking and the existing taint bypass policy.
+   The delivered producer still runs the SSA taint backstop before export;
+   removing that dependency requires backend-independent checks of the
+   language obligations, not skipping safety checks. The IR carries semantic
+   inputs, not a history of checks applied or a producer/consumer trust
+   protocol. Native/C and `--manifest` admission otherwise remain unchanged.
 7. Preserve recognizable functions, calls, branches, and loop headers,
    including first-class C-style loops. Keep source names and honest
    locations visible beside capture-local identities. Separate structural
@@ -60,12 +65,15 @@ of consumer support beyond the delivered capability manifest.
    arithmetic and tests, rather than in a parallel structural-path index.
    Assign identities before resolution and preserve them through cloning
    and rewriting. Identity is separate from diagnostic location.
-8. The producer retains the shared compiler's checked identities, types,
+8. The producer retains the shared language frontend's checked identities, types,
    signatures, effective void/status/int results, operation roles, and
    source-FD inventory. The consumer must not rediscover those facts.
-   Compiler-owned signal planning needs an explicit contract. Regex proof
-   stays in the shared frontend; target syntax validation belongs to the
-   consumer, not a second source taint or control analysis.
+   Native SSA blocks, inlining visits, instruction positions and poll masks
+   are not translation inputs. Source/runtime semantics determine signal
+   handling and local publication/attest protection, not replay of a native
+   schedule. Regex proof stays in the shared frontend; target syntax
+   validation belongs to the consumer, not a second source taint or flow
+   checker.
 9. Implement the independent JSON reader/C++17 emitter as a standalone
    Rust CLI under `sash-cpp/`. It imports no compiler crate or internal AST.
    Its input contract is the serialized document, not a private Rust API.
@@ -116,16 +124,54 @@ or a list of deferred checking obligations. DD#12's consumer translation
 includes computed replacement templates and literal dollars/backslashes,
 not only C++ string escaping.
 
+## Backend independence, clarified 2026-12-08
+
+DG clarified that this is a source-to-source compiler, not a consumer of a
+serialized list of native compilation steps. Generated code should strongly
+resemble the original program in C++ syntax; libraries/runtime supply most
+behavior. If the native compiler and Cranelift are abandoned, retaining the
+parser and the language checks needed by the C++ path must still suffice.
+
+This applies to the whole seam, not only signals. Lexical identity, checked
+types, signatures, source descriptors and result meaning are language facts.
+Native storage versions, selected native instructions and checkpoint placement
+are implementation observations. A needed semantic fact currently discovered
+during lowering must move to a shared frontend producer, not be renamed while
+retaining its native dependency or independently inferred by the consumer.
+Optional native diagnostic artifacts may remain outside the required contract.
+
+The current implementation is not yet independent in this stronger sense.
+JSON9 preparation invokes native SSA lowering and several SSA-based checks.
+The consumer uses native records for private initialization, capture results,
+reader completion and other admission/emission joins. The
+[backend-independence owner](../tasks/cpp-backend-independent-frontend.md)
+owns their migration and a real source-to-C++ build/run without native
+lowering, codegen or runtime. Building only the standalone consumer against
+native-produced JSON does not prove that requirement.
+
+The [signal owner](../tasks/ir-signal-plan-export.md) now owns source/runtime
+signal generation, not export of native poll placement. The native
+[prompt-EXIT change](../../notes/tasks/uniform-caught-attest-prompt-exit.md)
+stays backlogged; implementing it or introducing a second native-derived
+schedule is not the prerequisite for this architecture. The immediate
+caught-failure timing question remains a separate unresolved language boundary.
+No replacement schema, public CLI or library API is selected by this
+clarification.
+
 ## Export validation boundary
 
 On 2026-12-02 DG selected **"use the backstop"** after comparing checked
-export with a pre-backstop inspection snapshot. `--emit-ir` must therefore
-reject a program that fails the shared SSA taint verifier, just as native
-and C emission do. The old early-return behavior is not retained as a second
-inspection dialect. Existing `--no-taint-cst` and `--no-taint` keep their
-actual scopes. DG subsequently clarified on 2026-12-04 that the consumer
-does not need the producer's check history. That changes the wire-record
-requirement, not which shared checks the producer runs.
+export with a pre-backstop inspection snapshot. The delivered `--emit-ir`
+therefore rejects a program that fails the shared SSA taint verifier, just
+as native and C emission do. That remains the current admission boundary
+during migration. The December 8 independence requirement supersedes making
+this native implementation a permanent prerequisite, not the requirement
+to check the language's safety rules. Do not remove the backstop from this
+path before its necessary obligations have backend-independent enforcement.
+The old early-return behavior is not a second inspection dialect.
+Existing `--no-taint-cst` and `--no-taint` keep their actual scopes. DG's
+December 4 clarification that the consumer needs no check history did not
+itself remove any checks.
 
 The driver prepares the capture after the required checks and gives those
 same bytes to stdout or native embedding. Code generation does not rerun
@@ -138,8 +184,9 @@ checks and has no ELF embedding obligation.
 DG selected syntax skipping in the native producer and unconditional literal
 regex validation in the transpiler, rather than coupling the producer to a
 C++ validator. Shared language, immutability, same-value/all-reaching-path
-`r?` proof, forced-pattern refusal and the SSA taint backstop remain in the
-producer. Only engine-specific syntax admission moves to the target.
+`r?` proof and forced-pattern refusal remain in the producer, currently
+alongside the SSA taint backstop. Backend independence must preserve these
+obligations. Only engine-specific syntax admission moves to the target.
 Literal `r?` candidates and ordinary strings are data, not static pattern
 uses. Failed target validation must not publish C++.
 

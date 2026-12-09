@@ -658,7 +658,7 @@ number or copy an obsolete helper.
 | Descriptor and diagnostic channels | DD#120; runtime fd save/restore and reservation helpers | Invoker channels distinct from temporary command redirects, private descriptors avoiding source-used descriptors |
 | Pipeline reader lifetime | DD#122; pipeline lowering and reader-cleanup responsibilities under `sash/src/transform/` | Parent readers with private fds and pending children; cleanup on control-flow exits |
 | General and buffered capture | Runtime capture helpers; `transform/capture_purity.rs` or its successor | In-process capture, nested frames, and the difference between collecting helper writes and redirecting actual fd 1 |
-| Shutdown and signals | Experiment DD#15 adopting implemented native DD128 | Checked EXIT -> explicit ERR, cause/full-i64 status, actual globals, signal-safe recording, protected compiler-owned polls |
+| Shutdown and signals | Experiment DD#15 and DD#16, native DD128 | Checked EXIT -> explicit ERR, cause/full-i64 status, actual globals, signal-safe recording, local publication/attest protection and source/runtime dispatch |
 | Explicit wait | DD#126; runtime wait and cached-reader-status helpers | Reaped pid separate from child status, shared ownership when public wait meets pipeline completion |
 | Collections, reads, and arguments | Current DD#75/#99/#100/#123/#131; collection and read helpers | Sparse cells, ordinary accumulation versus scratch/assignment, snapshot keys, strict source identities and safe C++ references |
 | Strings and arithmetic | DD#12, DD#25, DD#77, DD#87 | Counted bytes, OS string boundaries, conversions, and defined arithmetic faults |
@@ -938,10 +938,11 @@ Source admission belongs to the future consumer, not a temporary parser.
   diagnostics, and terminal callbacks in ordinary execution context.
 - [x] Keep most-recent signal information distinct from a pending request
   to exit, so FLAG delivery cannot become an EXIT request accidentally.
-- [x] Expose compiler-owned checkpoint deferral through acquisition and
-  legal adjacent attest/replacement, including return and reader edges.
-  Receipt remains immediate; failure and explicit exit keep their routes.
-  Generated conditional presence/placement belongs to the consumer.
+- [x] Expose explicit checkpoint deferral. Receipt remains immediate;
+  failure and explicit exit/fail keep their routes. Low-level helpers
+  currently rely on caller-placed polls; this delivered primitive does not
+  prescribe future placement. The [signal owner](ir-signal-plan-export.md)
+  supplies source/runtime behavior under DD16, not native schedule replay.
 - [x] Exercise interrupted reads/waits, FLAG versus EXIT, a signal during
   capture, and a signal while a pipeline is active. Define restart versus
   shutdown behavior without doing allocation or throwing in a handler.
@@ -954,7 +955,7 @@ owners before evaluating their bodies; they neither adopt parent children nor
 unwind inherited parent frames. Persistent redirects and public wait are
 delivered too, as are kernel-backed and compiler-managed buffer capture bodies.
 Generated children also detach their copied memory destination before body
-evaluation; parent readers keep theirs. Compiler-owned signal placement,
+evaluation; parent readers keep theirs. Source/runtime signal generation,
 remaining capture subforms and ERR attempts retain their separate
 generated-support owners.
 

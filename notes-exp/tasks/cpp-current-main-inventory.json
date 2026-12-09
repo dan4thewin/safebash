@@ -4,7 +4,7 @@
   "integration_base": "14ff2b6c7b3ea7d95454a2f170d29db0c4979a75",
   "frontend_repair": "8e26925a73068425e891dd30e951d9a6cd51947b",
   "consumer_implemented": true,
-  "scope": "A source-operation and retained-fact inventory, not the JSON wire schema or a whole-language completion claim. required names a delivered family/subform, not automatic admission of every shape in that family; sash-cpp/transpiler/README.md is its exact capability manifest. Journals 055, 057 and 060-074 record the first slice, regex, marked/redirected pipelines, parent readers, jobs/latches, lazy persistent descriptors, arguments-first ordering, general replacement, generated-ERR operational failure handling, kernel/buffer captures, ordered operands, named-predicate capture conditions, ordinary checked file slurps, redirected discard/compatible forwarding and shared status-producer forwarding. refuse means explicit capability rejection until its owner delivers it. Enum recognition alone does not establish source admission.",
+  "scope": "A source-operation and retained-fact inventory, not the JSON wire schema or a whole-language completion claim. required names a delivered family/subform, not automatic admission of every shape in that family; sash-cpp/transpiler/README.md is its exact capability manifest. Journals 055, 057 and 060-074 record the first slice, regex, marked/redirected pipelines, parent readers, jobs/latches, lazy persistent descriptors, arguments-first ordering, general replacement, generated-ERR operational failure handling, kernel/buffer captures, ordered operands, named-predicate capture conditions, ordinary checked file slurps, redirected discard/compatible forwarding and shared status-producer forwarding. refuse means explicit capability rejection until its owner delivers it. Enum recognition alone does not establish source admission. Current required facts/checks still depend on native preparation; notes-exp/tasks/cpp-backend-independent-frontend.md owns their migration under DD16. Native observations are not translation instructions, and the standalone consumer alone does not prove a native-free source-to-C++ path.",
   "pair_record": "notes-exp/tasks/cpp-current-main-baseline.md",
   "target_differences": [
     "DD16: C++ collections use sorted std::map order. Source key loops take one owned sorted snapshot; body lookups remain live. Native also snapshots keys (DD75), but does not promise C++ sorted collection order.",
@@ -116,7 +116,7 @@
     },
     "validation": {
       "available": "PreparedProgram retains actual source/SSA taint enforcement and frontend analysis under bypass. JSON export follows the shared SSA taint backstop, as native/C already do; manifest alone retains the earlier inspection boundary. --no-taint-cst bypasses source enforcement only and --no-taint bypasses both, with explicit JSON provenance. PreparedArtifacts supplies identical standalone/embedded IR bytes. Producer-filesystem command resolution and native-Linux lowering observations stay qualified. --skip-regex-validation is IR-only and defers literal syntax, not language/proof/taint checking, to the consumer's selected engine.",
-      "missing": "Strict decoding/consistency and all-node capability admission are implemented; source and SSA taint must be enforced. Provenance still does not authenticate edited JSON. No consumer-private taint inference, implicit bypass or invented target profile.",
+      "missing": "Strict decoding/consistency and all-node capability admission are implemented; current admission requires source and SSA taint enforcement. Backend independence must preserve the necessary language checks without native lowering, not simply skip the backstop. Provenance still does not authenticate edited JSON. No consumer-private taint inference, implicit bypass or invented target profile.",
       "evidence": ["sash/src/lib.rs#cli_main", "sash/src/lib.rs#ValidationFacts", "sash/src/lib.rs#TaintEnforcement", "sash/src/lib.rs#run_ssa_taint_gate", "sash/src/lib.rs#PreparedArtifacts", "sash/src/emit_ir.rs#emit_ir", "sash/src/validate.rs#check_taint", "spec/taint.sh#globintro.1"],
       "owner": "notes-exp/tasks/emit-ir-json-for-c-transpiler.md"
     },
@@ -134,7 +134,7 @@
     },
     "signal": {
       "available": "signals::prepare retains the current native planner's explicit boundary/acquisition and direct external/pipeline/exec/reader polls, with final prepared instruction indices, optional source origins and actual deferral. Invocation sources and distinct body visits remain separate from definitions; templates and non-executable retained instructions are not filtered or presented as executable main-process edges. Native placement is unchanged.",
-      "missing": "JSON9 explicitly marks signal_plan unavailable; retained native observations are not a portable plan. Map actual source-shaped execution edges under the intended prompt/local-protection contract rather than importing broad native RHS/recovery deferral. The immediate failed-arm boundary remains open. The native exiting-signal set and ad hoc polls cannot replace the shared plan. Delivered generated programs remain signal-free.",
+      "missing": "JSON9 explicitly marks signal_plan unavailable; retained native observations are not required translation inputs. Source operations, shared language facts and runtime behavior must implement prompt/local-protection semantics without native instruction visits or poll masks. The immediate failed-arm boundary remains open. Native EXIT-signal records and handwritten polls are not generated-language support. Delivered generated programs remain signal-free.",
       "evidence": ["sash/src/signals.rs#prepare", "sash/src/ssa.rs#CallSource", "sash/src/ssa.rs#SourceBodyEntry", "sash/src/ssa.rs#CheckpointKind", "sash/src/ssa.rs#SsaProgram::new_checkpoint_block", "sash/src/ssa.rs#SignalPollKind", "sash/src/ssa.rs#SignalPoll", "sash/src/signals.rs#direct_polls", "sash/src/signals.rs#poll_sites", "sash-cpp/src/lifecycle.cpp"],
       "owner": "notes-exp/tasks/ir-signal-plan-export.md"
     }
@@ -846,10 +846,10 @@
     {
       "id": "signals",
       "covers": ["builtin:signal", "intrinsic:signum"],
-      "rule": "DD128/DD16 and the prompt-EXIT backlog: terminal signal dispatch follows the shared producer plan, preserving local publication/adjacent-attest protection and main-only handlers. Broad native unpublished-RHS/recovery deferral is not intended portable policy.",
+      "rule": "DD128/DD16 and the prompt-EXIT backlog: source/runtime signal behavior preserves local publication/adjacent-attest protection and main-only handlers without native schedule replay. Broad native unpublished-RHS/recovery deferral is not intended portable policy.",
       "facts": ["signal", "control", "result", "binding", "validation"],
       "cpp": "Signal collection/checkpoint helpers and hand-placed example polls exist.",
-      "gap": "Consume the exported shared plan; handwritten polling is not a generated-language implementation.",
+      "gap": "Implement source signal operations and runtime-owned behavior from shared language facts, with necessary source-structural glue. No native poll-plan dependency; handwritten polling is not a generated-language implementation.",
       "first_slice": "refuse", "owner": "notes-exp/tasks/ir-signal-checkpoint-emission.md",
       "evidence": ["sash/src/signals.rs", "sash-cpp/src/lifecycle.cpp", "sash-cpp/examples/lifecycle_report.cpp"],
       "acceptance": "A pending signal dispatches at permitted checkpoints without waiting through arbitrary unpublished RHS/recovery calls. Local publication/adjacent attest stays protected; ordinary failure and explicit exit/fail retain precedence. Settle the immediate failed-arm boundary before supporting affected paths."

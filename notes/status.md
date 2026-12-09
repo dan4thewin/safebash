@@ -1,5 +1,5 @@
 title: Status
-modified: 2026-12-08
+modified: 2026-12-09
 
 # Current status
 
@@ -59,16 +59,20 @@ retains an explicit native expectation and the existing
 
 The [experiment status](../notes-exp/status.md),
 [capability manifest](../sash-cpp/transpiler/README.md) and
-[latest journal](../notes-exp/journal/080-prepared-signal-poll-observations.md)
+[latest journal](../notes-exp/journal/081-source-shaped-backend-independence.md)
 own the current delivery record. The bounded process/reader owner is complete;
-shared signal-plan export is active, followed by checkpoint-placement proof.
-Its internal prerequisites retain actual invocation sources, distinct body
-visits and typed boundary/acquisition/backend polls, including reader
-completion, with final prepared positions, optional origins and actual
-deferral. Native placement is unchanged. Templates and non-executable
-retained instructions are not presented as executable main-process edges.
-The portable plan is not yet exported: JSON9 and the consumer's signal
-refusal remain unchanged.
+DG's source-to-source clarification now makes
+[backend independence](../notes-exp/tasks/cpp-backend-independent-frontend.md)
+the next cross-cutting obligation. The complete checked source-to-C++ path
+must work without native lowering or Cranelift, with recognizable generated
+functions/control flow and library-owned operational behavior. The current
+JSON9 preparation and several consumer joins still depend on native SSA;
+required language checks must migrate rather than disappear.
+The [signal owner](../notes-exp/tasks/ir-signal-plan-export.md) now implements
+source/runtime behavior, not native schedule replay. Journal 080's retained
+native invocation/body/poll observations remain diagnostic evidence with
+unchanged native placement. JSON9 and the consumer's signal refusal remain
+unchanged; no backend-independent compilation is claimed yet.
 DG's [single-use taint clarification](tasks/bug-single-use-taint-escape.md)
 is now in the native backlog with legal/illegal transposition examples.
 The current broader global/slot escape is not intended language behavior;
@@ -92,7 +96,9 @@ The [trace experiment](../notes-exp/tasks/ir-driven-runtime-tracing.md) has a
 separate linked worktree and Copilot session, leaving this transpiler track
 independent. Its [handoff record](../notes-exp/journal/078-parallel-trace-worktree.md)
 describes isolated products and serialized gates. Existing `--trace` and the
-experiment's unresolved interface decisions are unchanged.
+trace implementation are unchanged here; the trace track owns its ongoing
+design discussion. It has acknowledged the backend-independent source
+contract and reports no shared frontend/wire edits in progress.
 
 **The completed session work is now on `main`.** DG requested adoption on
 2026-12-01. The unattended batch, complete Linux ARM matrix and cstring

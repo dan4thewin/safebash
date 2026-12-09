@@ -1,0 +1,80 @@
+title: "Make the source-to-C++ path independent of native compilation"
+status: open
+priority: P1
+kind: feature
+depends:
+  - cpp-first-generated-slice
+gates:
+  - "real source compiles and executes through C++ without native lowering, codegen or runtime"
+  - "the required document contains source structure and shared language facts, not native execution observations"
+  - "language checking remains enforced without a consumer-private duplicate analyzer"
+  - "generated functions and control flow remain recognizable and operational behavior is library-owned"
+  - "existing generated behavior, explicit target differences and native behavior are preserved"
+
+# Backend-independent source-to-C++ compilation
+
+DG's December 8 clarification in
+[DD16](../decisions/DD16-current-main-and-structured-json-ir.md#backend-independence-clarified-2026-12-08)
+applies to the whole compilation path: retaining the parser and the language
+checks needed by this target must suffice without the native compiler.
+The independent Rust consumer already has no compiler-crate dependency,
+but its input still requires native preparation. That is not the requested
+independence.
+
+This owner follows the delivered JSON/consumer milestones; it does not
+invalidate their bounded results. The existing
+[signal owner](ir-signal-plan-export.md) retains generated signal behavior
+and its execution obligations, rather than becoming a second frontend owner.
+
+## Actual dependencies to remove
+
+Inspected at `f03720f3`; these are source observations, not a new execution
+measurement:
+
+| Dependency | Current producer/consumer | Required separation |
+|---|---|---|
+| Preparation/admission | `lib.rs::prepare_program` invokes lowering, scratch/regex/terminal SSA checks; export then runs the SSA taint backstop | Shared language checks must be usable without native preparation; do not merely bypass the existing checks |
+| Binding properties, descriptors, dependencies | `emit_ir/facts.rs::emit` reads them through `PreparedProgram.ssa` | Preserve canonical frontend identities, resolved targets and source-FD reservations independently of native storage |
+| Private initialization | `checked/lowering.rs::validate_lowering` builds body entries from native initialization/origin records | Use lexical ownership and required meaningful-zero lifetime semantics, not an observed native assignment sequence |
+| Capture results | `Checked::new` indexes native `capture_results`; expression emission consumes them | Retain canonical value-versus-stdout meaning in source facts; buffer eligibility and taint remain distinct |
+| Reader completion | `index_reader_pipelines` joins native launch/finish instructions by site | Source pipeline/result meaning and runtime-owned close/wait/checking must suffice without native instruction visits |
+| Exec targets | Consumer emission uses the retained native-lowering exec-target field | Keep actual command resolution as a shared frontend fact; do not re-resolve it privately in C++ |
+| Other admission joins | Native result contexts, handler inputs, EXIT-signal sets and ERR-attempt observations are decoded/checked | Separate necessary source semantics from native diagnostic evidence; unsupported source constructs must still refuse |
+
+Source identities, types, function summaries, binding ownership, loop-transfer
+destinations and acquisition/input classifications already have shared
+producers. Reuse those authorities. Do not fork walkers or turn native
+storage/checkpoint choices into a nominally frontend interface.
+
+## Delivery
+
+- [ ] Audit the actual required producer/consumer joins above and give each
+  semantic fact a backend-independent producer. Native observations may
+  remain optional diagnostics outside the required translation contract.
+- [ ] Preserve the source safety obligations now enforced by SSA-based
+  checks, including scratch writes, regex proof, taint and handler incoming
+  states. Moving or sharing existing analysis is not permission to silently
+  remove a check, trust edited metadata, or add a second consumer taint checker.
+- [ ] Separate checked source preparation from native lowering/artifact
+  preparation. Native/C callers continue to receive their required checks
+  and storage facts; C++ compilation does not need those backend passes.
+- [ ] Revise the serialized contract and all dependent readers coherently.
+  Coordinate shared frontend/wire changes with the trace track before
+  implementation; preserve explicit version and unavailable-data handling.
+- [ ] Keep source-shaped C++ functions, control flow and ordinary values.
+  Put operational semantics in reusable libraries/runtime, with only
+  source-structural glue in generated code. Do not introduce a native CFG
+  interpreter, inlining replay, per-visit poll table or backend-specific ABI.
+- [ ] Prove the real frontend -> serialized source/facts -> consumer -> C++
+  build/run with native lowering, Cranelift and the native runtime unavailable.
+  Include controls that expose an accidental dependency, not just a
+  standalone reader consuming a fixture produced by the native pipeline.
+- [ ] Preserve independently authored generated expectations and agreed
+  native comparisons; pin invalid-source refusals as well as successful
+  execution. Reconcile inventory, capability documentation and owners only
+  to the extent actually delivered.
+
+Internal factoring and staging are reversible implementation choices. A
+genuine change to language behavior or an underdetermined consequential
+interface still goes to DG. No new public mode, package layout, schema
+version or validation-bypass policy is selected by this task.

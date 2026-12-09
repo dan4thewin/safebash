@@ -413,11 +413,13 @@ necessary to share their result; update existing callers rather than cloning
 them. Keep SSA construction on the bound program and preserve actual global
 storage and temporary-name reservation invariants.
 
-The [signal bridge](ir-signal-plan-export.md) owns later export of executable
-poll/deferral placement. The [regex owner](cpp-regex-target-alignment.md)
-owns target-consistent proof/admission. Their unavailable capabilities must
-be explicit in the initial contract; missing facts cannot look like empty
-plans or universal validity.
+The [signal owner](ir-signal-plan-export.md) now owns source/runtime handling,
+not export of native poll placement. DG's December 8 clarification assigns
+the current native-dependent fact/checking migration to the
+[backend-independent frontend](cpp-backend-independent-frontend.md).
+The [regex owner](cpp-regex-target-alignment.md) owns target-consistent
+proof/admission. Missing facts cannot look like universal validity; retaining
+native observations is not proof of backend-independent compilation.
 
 **Actual stdout-capture sites retained, 2026-12-02:**
 [journal 047](../journal/047-retained-capture-sites.md) records `CaptureSource`

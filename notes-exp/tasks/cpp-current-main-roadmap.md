@@ -9,6 +9,7 @@ gates:
   - "the pinned current-main contract inventory accounts for every admitted source operation"
   - "one readable versioned JSON capture supplies shared compiler facts without private re-inference"
   - "the representative first slice runs through the actual producer and Rust-to-C++ consumer"
+  - "the complete source-to-C++ path runs without native lowering, codegen or runtime"
   - "remaining language families are delivered against their owners, not silently omitted"
 ---
 
@@ -17,7 +18,11 @@ gates:
 [DD#16](../decisions/DD16-current-main-and-structured-json-ir.md) records
 DG's accepted choices. This is the coordinator, not another implementation
 owner. **The first generated slice is an intermediate delivery milestone;
-it must not wait for full runtime or language completion.**
+it must not wait for full runtime or language completion.** DG's December 8
+clarification requires the whole C++ path to remain independent of native
+compilation, with source-shaped output and library/runtime-owned behavior.
+The delivered standalone consumer does not yet satisfy that stronger
+requirement because JSON preparation and several consumer joins use native SSA.
 
 Starting provenance:
 
@@ -49,16 +54,18 @@ same artifacts remain serialized.
 | [First generated slice](cpp-first-generated-slice.md) | Independent Rust reader/emitter and real executable acceptance | JSON producer + bounded runtime alignment |
 | [Regex target alignment](cpp-regex-target-alignment.md) | Selected-engine literal syntax, shared frontend proof, results and evaluated-template translation | First slice |
 | [Process/reader generation](cpp-process-reader-emission.md) | Remaining process runtime support and source-shaped emission | First slice |
-| [Signal-plan bridge](ir-signal-plan-export.md) | Shared compiler plan mapped onto generated execution edges | Process/reader generation |
-| [Checkpoint regression](ir-signal-checkpoint-emission.md) | Presence and actual protected-placement proof | Signal-plan bridge |
+| [Backend-independent frontend](cpp-backend-independent-frontend.md) | Shared source facts/checks and real native-free source-to-C++ compilation | First slice |
+| [Source/runtime signals](ir-signal-plan-export.md) | Cooperative signal behavior without native schedule replay | Process/reader generation + backend-independent frontend |
+| [Checkpoint regression](ir-signal-checkpoint-emission.md) | Actual runtime/generated dispatch and local-protection proof | Source/runtime signals |
 | [Remaining runtime](cpp-transpiler-runtime-before-ir.md) | Common glob/rglob selector, other value/OS helpers and complete library ownership gates | Bounded alignment + process/reader + regex owners |
 | [Language completion](cpp-language-completion.md) | Remaining emitter families, ERR attempts, complete admitted-surface accounting | Runtime + regex + checkpoint owners |
 
-The two immediately actionable implementation tracks after baseline
-preparation are source/fact retention and bounded runtime migration.
-The Rust consumer can be developed against documented fixtures while the
-producer is being built, but only real producer output closes its milestone.
-No new hand-written pair advances the generated-slice completion gate.
+Source/fact retention and bounded runtime migration were the initial
+independent tracks after baseline preparation. Their delivered milestones
+remain valid. Backend independence is now the next cross-cutting obligation;
+source/runtime signal work need not reproduce native planning. Only real
+source-driven generation closes these gates, not new hand-written pairs or
+a standalone reader tested against native-produced fixtures alone.
 
 ## Contract changes to account for
 
@@ -184,8 +191,10 @@ complete after reconciling the remaining refusals with their existing owners,
 not merely after delivering capture transport. Direct slurp conditions and
 anonymous status-return enforcement remain native work; relative exec targets,
 self-tail calls and remaining core forms retain language completion.
-The next dependency-ordered delivery is the shared signal-plan bridge, followed
-by actual checkpoint-placement regression. Signal capability remains unavailable.
+The next dependency-ordered delivery separates required source facts/checks
+from native preparation, then completes source/runtime signals and actual
+checkpoint-placement regression. Native poll retention remains diagnostic
+evidence, not a required execution plan. Signal capability remains unavailable.
 `glob`/`rglob` stay with the remaining runtime's common-selector work;
 signals, ERR attempts and remaining emitter families are still open.
 This coordinator is not complete; adoption onto main remains separate.
