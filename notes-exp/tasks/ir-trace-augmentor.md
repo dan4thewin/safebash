@@ -34,9 +34,10 @@ source embedding and extraction remain unchanged.
    resolved command paths rather than re-resolving names. Invert exported
    declaration categories to current keywords, and re-encode decoded
    strings using DD115 escapes.
-2. **Echo lines** to stderr (`echo ... >&2`) at meaningful places:
-   function entry, each branch arm, loop bodies and stores to globals.
-   Not every local or scratch operation.
+2. **Trace lines** at meaningful places: function entry, each branch arm,
+   loop bodies and stores to globals. Not every local or scratch operation.
+   The first draft used stderr echoes; since trial DD#138 the augmentor
+   writes `NB` notes and the result is compiled with `sash --trace`.
 3. **Placement-restricted constructs.** `$?`/`$(status)` reads and `attest`
    have placement restrictions; an inserted echo must not separate them
    from what they depend on. When the insertion point reaches one, the
@@ -60,39 +61,32 @@ plus the C++ generated corpus and tour: 3,607 IR documents.
   All 3,530 deterministic programs that ran give the same stdout, status
   and stderr.
   File effects are not compared.
-- [x] Augmented programs: 3,605 compile, and all deterministic ones give
-  the original stdout and status. With trace records removed, stderr is
-  identical. 2,409 emit at least one record.
+- [x] Augmented programs (`NB`, compiled with `--trace`): 3,605 compile, and
+  all 3,530 deterministic ones give identical stdout, stderr and status,
+  compared unfiltered. 2,579 emit at least one note.
 - [x] The corpus covers captures, attests, status reads, handlers,
   pipelines, loops and functions; refusals are explicit and named.
-- [x] Reversion controls: broken quoting, unchecked bare words, restricted
-  placement, the status gate and both quiet rules each turn their harness red.
+- [x] Reversion controls: broken quoting, unchecked bare words, attest
+  placement and both halves of the store-value rule each turn their harness
+  red. (The stderr draft's status-gate and quiet-rule controls retired with
+  those rules.)
 
 Two documented exceptions remain (`sash-trace/tests/known-exceptions.list`):
-programs relying on the single-use global escape that
-[DG has ruled out](../../notes/tasks/bug-single-use-taint-escape.md).
+programs that use fd 99 themselves, which `--trace` reserves (SB5112). The
+two single-use-escape programs listed against the stderr draft now pass.
 
-## Known draft limitations
+## Known limitations
 
-Plain stderr output is a stand-in. Measured consequences and the rules
-the draft adopted to stay behaviour-preserving:
+With `NB`, the stderr draft's status, capture-classification and fd-2 rules
+are gone ([journal](../journal/trace-20261209-augmentor-nb.md)). Remaining:
 
-- It sets status. Records are written only immediately before a statement
-  that sets status itself; otherwise they are dropped. Many store records
-  (for example a constant initialization followed by a declaration) are lost.
-- It is a redirect. Any redirect makes a capture body kernel-backed, and
-  kernel-captured output is tainted, so callers were rejected (SB5020 in
-  88 corpus programs). Code reachable from a buffer-eligible capture gets no
-  records.
-- It follows fd 2. Records went into `2>&1` captures and redirected files.
-  Code reachable under an fd-2 redirect gets no records; a program that
-  persistently redirects fd 2 gets none at all.
-- Values are read only when constant or immediately after their attest;
-  the augmentor does not judge taint. Store records with values are not
-  atomic across concurrent processes.
-
-DG expects runtime support for a dedicated echo-like builtin (perhaps named
-`NB`) to remove these limits. Its design is not part of the draft.
+- Store notes read a value only when every write to the binding is a
+  constant assignment, or the next statement attests it; otherwise only the
+  name is recorded. The augmentor does not judge taint.
+- Nothing is inserted inside `$( … )` bodies.
+- Programs using fd 99 cannot be traced.
+- The runtime's limits are DD#138's (native only, whole-line interleaving,
+  no record for an unreaped job, notes absent from exported IR).
 
 ## Findings for the IR
 

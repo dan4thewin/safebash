@@ -13,12 +13,9 @@ from pathlib import Path
 CONTROLS = {
     'quote-escape': ('roundtrip', "'\\'' => out.push_str(\"\\\\'\")", "'\\'' => out.push('\\'')"),
     'bare-words': ('cli', 'fn bare_safe(value: &str) -> bool {', 'fn bare_safe(value: &str) -> bool {\n    return true;'),
-    'restricted': ('compile', 'fn restricted(stmt: &Value) -> R<bool> {', 'fn restricted(stmt: &Value) -> R<bool> {\n    if true { return Ok(false); }'),
-    'status-gate': ('execute', 'fn sets_status(stmt: &Value) -> bool {', 'fn sets_status(stmt: &Value) -> bool {\n    if true { return true; }'),
-    'quiet-buffered': ('compile', 'fn buffered_callees(program: &Value, buffered: &BTreeSet<u64>) -> BTreeSet<String> {',
-                       'fn buffered_callees(program: &Value, buffered: &BTreeSet<u64>) -> BTreeSet<String> {\n    if true { return BTreeSet::new(); }'),
-    'quiet-stderr': ('execute', 'fn stderr_redirected_callees(program: &Value) -> BTreeSet<String> {',
-                     'fn stderr_redirected_callees(program: &Value) -> BTreeSet<String> {\n    if true { return BTreeSet::new(); }'),
+    'restricted': ('compile', 'fn restricted(stmt: &Value) -> bool {', 'fn restricted(stmt: &Value) -> bool {\n    if true { return false; }'),
+    'value-rule': ('compile', 'fn constant(value: &Value) -> bool {', 'fn constant(value: &Value) -> bool {\n    if true { return true; }'),
+    'every-write': ('compile', '        if !constant_write {', '        if false && !constant_write {'),
 }
 
 def main():

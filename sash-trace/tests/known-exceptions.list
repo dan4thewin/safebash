@@ -1,9 +1,6 @@
 # Corpus programs (by source hash) with a documented reason not to pass.
 #
-# These rely on the single-use global-escape admission DG has ruled out
-# (notes/tasks/bug-single-use-taint-escape.md): a function acquires global
-# `value` and the caller attests it after the call. A trace record placed
-# inside the function is legal under the clarified rule; the compiler's
-# current broader adjacency rejects it.
-66a5d1474331f8bd
-f4545deadce3da38
+# These use fd 99 themselves. Under `--trace` the runtime owns fd 99, so the
+# compiler rightly refuses them (SB5112, trial DD#138); they cannot be traced.
+882bdf9d560c7aad
+e19921ee0cb2de4e

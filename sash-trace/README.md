@@ -2,16 +2,17 @@
 
 An experimental, independent tool that reads the compiler's checked
 [JSON IR](../docs/IR.md) and prints equivalent sash source. By default it
-also inserts trace records on stderr. Recompile the printed source with the
-ordinary compiler to obtain a traced program. This is the first draft owned
-by [the augmentor task](../notes-exp/tasks/ir-trace-augmentor.md). It does
-not replace `--trace` (DD32).
+also inserts `NB` trace notes (trial
+[DD#138](../notes/decisions/DD138-trace-runtime-and-nb.md)). Compile the
+result with `sash --trace`: the debug runtime writes the notes, together with
+its own fork/exec/reap/cd/exit records, to fd 99 or a private `/tmp` file.
+This is the draft owned by [the augmentor task](../notes-exp/tasks/ir-trace-augmentor.md).
 
 ```sh
 sash --emit-ir prog.sb > prog.json
-sash-trace-augment prog.json > prog.traced.sb       # with trace records
+sash-trace-augment prog.json > prog.traced.sb       # with NB notes
 sash-trace-augment --print prog.json > prog.norm.sb # equivalent source only
-sash prog.traced.sb -o prog.traced && ./prog.traced
+sash --trace prog.traced.sb -o prog.traced && ./prog.traced 99> trace.log
 ```
 
 `FILE` may be `-` for stdin. Errors are reported as `invalid IR: …` or
@@ -41,41 +42,31 @@ of `(( a, b ))` (both are `group`). The printer writes the arithmetic form
 when every statement in the group can be written in arithmetic, and the
 braced form otherwise.
 
-## Trace records
+## Trace notes
 
-Records are `+ fn NAME`, `+ if LINE then|elif N|else`, `+ while LINE`,
-`+ until LINE`, `+ for LINE`, `+ case LINE arm N|default`, `+ EXIT`, `+ ERR`
-and `+ store LINE NAME=[VALUE]` (or `+ store LINE NAME` without a value).
-Lines are the original source lines from the IR.
-
-A record is written with `write "…$\n" >&2`. For a fixed record that is a
-single write call, so concurrent processes cannot interleave it. A store
-record with a value is written in several calls.
+Notes are `fn NAME`, `if LINE then|elif N|else`, `while LINE`, `until LINE`,
+`for LINE`, `case LINE arm N|default`, `EXIT`, `ERR` and
+`store LINE NAME=[VALUE]` (or `store LINE NAME` without a value). Lines are
+the original source lines from the IR. The runtime prefixes each with the
+time and pid; see DD#138 for the record format.
 
 Placement rules:
 
-- **Status.** A record is written only immediately before a statement that
-  sets status itself (a command, pipeline, `(( ))`, list, a conditional
-  whose condition does, or an assignment with a capture). The status the
-  record leaves is therefore never observed. A record with no such place in
-  its body is dropped.
-- **Restricted reads.** A record never precedes a statement that reads
-  `$?`, `$!` or `$(waitstatus)`, uses a bare `return`, or contains an
-  attest. It moves after that statement.
-- **Values.** A scalar global store's value is read only when the value is
-  a constant or the next statement attests it. Otherwise only the name is
-  recorded. A store record is dropped if it would cross a compound statement
-  or a rewrite of the same binding. Scratch bindings and `_` are skipped.
-- **Captures.** Any redirected statement makes a capture body kernel-backed
-  and its output tainted. So functions reachable from a buffer-eligible
-  capture get no records, and nothing inside `$( … )` does either.
-- **Stderr.** Functions reachable from a statement that redirects fd 2 get
-  no records. A program that persistently redirects fd 2 with `exec` is
-  printed without any records.
+- `NB` leaves status, the test result and the job/wait latches untouched,
+  writes nothing to stdout or captures and uses no redirect, so notes go
+  directly at function entry, branch arms, loop bodies, handler entry and
+  after scalar global stores, including at the end of a body.
+- A note never precedes a statement containing an attest; it moves after
+  it, so it cannot separate a capture from its adjacent attest (SB5088).
+- A store note reads the value only when every write to that binding in the
+  program is a constant assignment, or when the next statement attests it.
+  Otherwise only the name is recorded: a constant write alone does not
+  resolve earlier taint (DD#128), and the augmentor does not judge taint.
+  A pending store note is dropped if it would cross a compound statement or
+  a rewrite of its binding. Scratch bindings and `_` are skipped.
+- Nothing is inserted inside `$( … )` bodies.
 
-These rules exist because the draft uses an ordinary `echo`-like
-builtin. DG expects runtime support for a dedicated observation builtin
-(perhaps `NB`) to remove them.
+A program that uses fd 99 itself cannot be compiled with `--trace` (SB5112).
 
 ## Tests
 
@@ -86,8 +77,8 @@ builtin. DG expects runtime support for a dedicated observation builtin
 | `build`, `check` | Locked build; `cargo fmt` and clippy with warnings denied |
 | `corpus` | Harvests every program the native spec suite compiles, plus the C++ corpus and tour, and exports their IR. Runs spec files: serialize with other spec campaigns |
 | `cli-test` | Malformed and unsupported documents are refused with no output |
-| `roundtrip` | Printed source re-exports to the same program tree and checked facts (ignoring locations and authored command spellings), and printing again is stable; augmented source compiles |
-| `execute` | Original, printed and augmented programs give the same stdout and status, and the same stderr once trace records are removed |
+| `roundtrip` | Printed source re-exports to the same program tree and checked facts (ignoring locations and authored command spellings), and printing again is stable; augmented source compiles with `--trace` |
+| `execute` | Original, printed and augmented programs give identical stdout, stderr and status; the augmented one runs with fd 99 on a log |
 | `controls` | Disables each mechanism in a private copy and requires the matching harness to fail |
 | `test` | `check cli-test roundtrip execute` |
 

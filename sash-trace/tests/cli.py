@@ -55,7 +55,7 @@ def main():
     doc = json.loads(text)
     failures = 0
     base = subprocess.run([a.augment, '-'], input=text.encode(), capture_output=True)
-    if base.returncode or b'+ fn unused' not in base.stdout:
+    if base.returncode or b'NB "fn unused"' not in base.stdout:
         print('base document: expected success with an entry trace'); failures += 1
     for name, data, expect in mutations(doc, text):
         r = subprocess.run([a.augment, '-'], input=data, capture_output=True)

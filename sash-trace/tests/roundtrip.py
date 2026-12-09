@@ -6,8 +6,8 @@ its exported program tree and checked facts equal the original's, ignoring
 only source locations and the authored spelling of resolved command names.
 Printing the re-exported document again must reproduce the same text.
 
-With --trace, the augmented source is only required to compile; its
-behaviour is checked by execute.py.
+With --trace, the augmented source is only required to compile with
+`sash --trace`; its behaviour is checked by execute.py.
 """
 import argparse, collections, concurrent.futures as cf, json, subprocess, sys
 from pathlib import Path
@@ -57,7 +57,8 @@ def check(ir, args):
         if augmented.returncode:
             return ir.stem, 'refused', augmented.stderr.decode(errors='replace').strip()
         src = out.with_suffix('.sb'); src.write_bytes(augmented.stdout)
-        built = subprocess.run([args.sash, '--emit-ir', str(src)], capture_output=True, timeout=30)
+        built = subprocess.run([args.sash, '--trace', str(src), '-o', str(out.with_suffix('.bin'))],
+                               capture_output=True, timeout=60)
         if built.returncode:
             return ir.stem, 'rejected', built.stderr.decode(errors='replace').strip().splitlines()[0]
         return ir.stem, 'ok', ''

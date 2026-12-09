@@ -2,23 +2,23 @@
 """Run original, printed and augmented programs and compare behaviour.
 
 Each variant is compiled with the real CLI and run in a fresh directory with
-empty stdin. Stdout and status must match the original exactly. The
-augmented stderr, with its trace lines removed, must match the original
-stderr. Programs whose original output differs between two runs are
-reported as nondeterministic, not compared.
+empty stdin. The augmented program is compiled with `--trace` and run with
+fd 99 on a log file (trial DD#138). Stdout, stderr and status must all match
+the original exactly. Programs whose original output differs between two
+runs are reported as nondeterministic, not compared.
 """
 import argparse, collections, concurrent.futures as cf, json, os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
-# A store record brackets its value, which may span lines.
-TRACE = re.compile(rb'^\+ (?:store L\d+ \w+=\[.*?\]|store L\d+ \w+|(?:fn|if|while|until|for|case|EXIT|ERR)\b[^\n]*)\n', re.M | re.S)
 
-def run(binary, timeout):
+def run(binary, timeout, log=None):
     d = tempfile.mkdtemp(prefix='sta-', dir=os.path.dirname(os.path.abspath(binary)))
     try:
         # A link opens no write descriptor another thread's fork could inherit.
         os.link(binary, os.path.join(d, 'prog'))
-        p = subprocess.run(['./prog'], cwd=d, stdin=subprocess.DEVNULL, capture_output=True,
+        # The trace sink: fd 99 on a log, opened in the child only.
+        command = ['./prog'] if log is None else ['/bin/bash', '-c', 'exec ./prog 99>"$0"', str(log)]
+        p = subprocess.run(command, cwd=d, stdin=subprocess.DEVNULL, capture_output=True,
                            timeout=timeout, env={'PATH': '/usr/bin:/bin', 'HOME': d})
         return p.returncode, p.stdout, p.stderr
     except subprocess.TimeoutExpired:
@@ -26,8 +26,9 @@ def run(binary, timeout):
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
-def build(sash, src, out):
-    p = subprocess.run([sash, str(src), '-o', str(out)], capture_output=True, timeout=60)
+def build(sash, src, out, trace=False):
+    flags = ['--trace'] if trace else []
+    p = subprocess.run([sash, *flags, str(src), '-o', str(out)], capture_output=True, timeout=60)
     return p.returncode == 0, p.stderr.decode(errors='replace')
 
 def check(ir, a):
@@ -42,22 +43,21 @@ def check(ir, a):
         variants[name] = work / f'{name}.sb'
     bins = {}
     for name, src in (('original', original), *variants.items()):
-        ok, err = build(a.sash, src, work / name)
+        ok, err = build(a.sash, src, work / name, trace=(name == 'augmented'))
         if not ok:
             return ir.stem, f'{name}-build', err.splitlines()[0] if err else ''
         bins[name] = work / name
     first = run(bins['original'], a.timeout); second = run(bins['original'], a.timeout)
     if first != second or first[0] == 'timeout':
         return ir.stem, 'nondeterministic', ''
+    log = (work / 'trace.log').resolve()
     for name in ('printed', 'augmented'):
-        got = run(bins[name], a.timeout)
+        got = run(bins[name], a.timeout, log if name == 'augmented' else None)
         if got[0] != first[0] or got[1] != first[1]:
             return ir.stem, f'{name}-differs', f'status {first[0]}->{got[0]} stdout {first[1][:60]!r}->{got[1][:60]!r}'
-        err = TRACE.sub(b'', got[2]) if name == 'augmented' else got[2]
-        if err != first[2]:
-            return ir.stem, f'{name}-stderr', f'{first[2][:80]!r} -> {err[:80]!r}'
-        if name == 'augmented':
-            traces = len(TRACE.findall(got[2]))
+        if got[2] != first[2]:
+            return ir.stem, f'{name}-stderr', f'{first[2][:80]!r} -> {got[2][:80]!r}'
+    traces = sum(1 for line in log.read_bytes().splitlines() if line.split(b' ')[2:3] == [b'NB'])
     shutil.rmtree(work, ignore_errors=True)
     return ir.stem, 'ok', traces
 

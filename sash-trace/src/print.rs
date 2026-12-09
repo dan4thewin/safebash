@@ -1,10 +1,11 @@
 //! Render checked JSON IR as equivalent sash source.
 //!
 //! Every structural node must be printed or refused; nothing is dropped.
-//! Node field sets are checked exactly. With `trace` enabled, stderr echo
-//! lines are inserted at function entry, branch arms, loop bodies, handler
-//! entry and after scalar global stores. An echo that would precede a
-//! status/PID/wait-status read or an attest moves after that statement.
+//! Node field sets are checked exactly. With `trace` enabled, `NB` notes
+//! (trial DD#138) are inserted at function entry, branch arms, loop bodies,
+//! handler entry and after scalar global stores; the result is compiled with
+//! `sash --trace`. A note never separates a capture from its attest: when the
+//! next statement contains an attest, the note moves after it.
 
 use serde_json::{Map, Value};
 use std::cell::Cell;
@@ -118,8 +119,6 @@ struct Facts {
     targets: BTreeMap<u64, String>,
     /// Scalar bindings owned by the global scope -> source spelling.
     scalar_globals: BTreeMap<String, String>,
-    /// Captures the producer judged buffer-eligible.
-    buffered: BTreeSet<u64>,
     /// Scratch bindings (read only inside their attest arm).
     scratch: BTreeSet<String>,
 }
@@ -188,18 +187,6 @@ impl Facts {
                 out.scalar_globals.insert(id.to_string(), name.to_string());
             }
         }
-        for (node, value) in node_rows(facts, "acquisitions")? {
-            let class = &value["classification"];
-            if !matches!(
-                class["kind"].as_str(),
-                Some("value" | "output" | "file_read" | "unresolved")
-            ) {
-                return Err("invalid IR: unknown acquisition classification".into());
-            }
-            if class["kind"] == "output" && class["buffer_eligible"] == Value::Bool(true) {
-                out.buffered.insert(node);
-            }
-        }
         for row in facts["binding_properties"]["scratch"]
             .as_array()
             .ok_or("invalid IR: missing facts.binding_properties.scratch")?
@@ -244,11 +231,11 @@ enum Pos {
 struct Printer {
     trace: bool,
     facts: Facts,
-    /// Functions whose bodies run inside a buffer-eligible capture. A
-    /// redirected echo there would make the capture kernel-backed (and its
-    /// output tainted), so they are printed without trace lines.
-    quiet_functions: BTreeSet<String>,
-    /// Nonzero while printing a body that must not receive trace lines.
+    /// Bindings every one of whose writes is a constant assignment, so a
+    /// note may read them at any store (see [`constant_bindings`]).
+    constant_bindings: BTreeSet<String>,
+    /// Nonzero while printing a `$( … )` body, which receives no notes: a
+    /// note there could change what the capture's sole statement is.
     quiet: Cell<usize>,
 }
 
@@ -265,14 +252,10 @@ pub fn render(doc: &Value, options: &Options) -> R<String> {
         }
     }
     let facts = Facts::read(doc)?;
-    let mut quiet_functions = buffered_callees(&doc["program"], &facts.buffered);
-    quiet_functions.extend(stderr_redirected_callees(&doc["program"]));
     let printer = Printer {
-        // Trace lines go to fd 2; a program that rebinds it persistently
-        // would receive them in whatever fd 2 now names.
-        trace: options.trace && !rebinds_stderr(&doc["program"]),
+        trace: options.trace,
+        constant_bindings: constant_bindings(&doc["program"], &facts.targets),
         facts,
-        quiet_functions,
         quiet: Cell::new(0),
     };
     let main = as_node(&program["body"])?.fields(&["statements"])?;
@@ -283,7 +266,7 @@ pub fn render(doc: &Value, options: &Options) -> R<String> {
     for (key, label) in [("exit", "EXIT"), ("err", "ERR")] {
         if let Some(body) = program.get(key).filter(|v| !v.is_null()) {
             let body_node = as_node(body)?;
-            let entry = Some(format!("+ {label}"));
+            let entry = Some(label.to_string());
             let text = format!("{label} {}", printer.block(body, 0, entry)?);
             handlers.push((body_node.position(), text));
         }
@@ -310,10 +293,9 @@ pub fn render(doc: &Value, options: &Options) -> R<String> {
     Ok(out)
 }
 
-/// A trace record. `write` of one literal word is a single write call, so
-/// fixed records from concurrent processes cannot interleave.
+/// A trace note. The runtime writes each note as one record.
 fn trace_echo(text: &str) -> String {
-    format!("write \"{text}$\\n\" >&2")
+    format!("NB \"{text}\"")
 }
 
 fn line_of(node: Node) -> String {
@@ -346,7 +328,7 @@ impl Printer {
         let mut pending: Vec<Pending> = entry.into_iter().map(Pending::Entry).collect();
         for (i, stmt) in stmts.iter().enumerate() {
             let node = as_node(stmt)?;
-            if !pending.is_empty() && !restricted(stmt)? && sets_status(stmt) {
+            if !pending.is_empty() && !restricted(stmt) {
                 for record in pending.drain(..) {
                     out.push((None, format!("{pad}{}", trace_echo(record.text()))));
                 }
@@ -369,9 +351,10 @@ impl Printer {
                 pending.extend(self.store_traces(stmt, stmts.get(i + 1))?);
             }
         }
-        // An echo is written only just before a statement that sets status
-        // itself, so the status it leaves is never observed. Otherwise
-        // (including at the end of a body) it is dropped.
+        // A note leaves status untouched, so pending notes may end a body.
+        for record in pending {
+            out.push((None, format!("{pad}{}", trace_echo(record.text()))));
+        }
         Ok(out)
     }
 
@@ -414,19 +397,18 @@ impl Printer {
         match node.kind {
             "assignment" => {
                 if node.opt("index").is_none() {
-                    writes.push((node, node.get("value")));
+                    writes.push(node);
                 }
             }
             "declaration" => {
                 for target in node.arr("assignments")? {
-                    let t = as_node(target)?;
-                    writes.push((t, t.get("value")));
+                    writes.push(as_node(target)?);
                 }
             }
             _ => {}
         }
         let mut out = Vec::new();
-        for (target, value) in writes {
+        for target in writes {
             let Some(binding) = target.id().and_then(|id| self.facts.targets.get(&id)) else {
                 continue;
             };
@@ -438,13 +420,14 @@ impl Printer {
             }
             let line = line_of(target);
             let attested_next = next.is_some_and(|n| attests(n, name));
-            // The value is read only where it is plainly clean: a constant, or
-            // right after its attest. Anything else is the compiler's taint
-            // judgement, which the augmentor does not repeat.
-            let text = if constant(value) || attested_next {
-                format!("+ store {line} {name}=[${{{name}}}]")
+            // The value is read only where it is plainly clean: a binding that
+            // is only ever assigned constants, or right after its attest. A
+            // constant write alone does not resolve earlier taint (DD128),
+            // and taint judgement stays with the compiler.
+            let text = if self.constant_bindings.contains(binding) || attested_next {
+                format!("store {line} {name}=[${{{name}}}]")
             } else {
-                format!("+ store {line} {name}")
+                format!("store {line} {name}")
             };
             out.push(Pending::Store {
                 binding: binding.clone(),
@@ -499,7 +482,7 @@ impl Printer {
                 let mut text = format!(
                     "if {} {}",
                     self.stmts_inline(n.get("condition"), ind, Pos::Condition)?,
-                    self.block(n.get("then"), ind, Some(format!("+ if {line} then")))?
+                    self.block(n.get("then"), ind, Some(format!("if {line} then")))?
                 );
                 for (i, clause) in n.arr("elifs")?.iter().enumerate() {
                     let c = clause
@@ -511,13 +494,13 @@ impl Printer {
                     text.push_str(&format!(
                         " elif {} {}",
                         self.stmts_inline(&c["condition"], ind, Pos::Condition)?,
-                        self.block(&c["body"], ind, Some(format!("+ if {line} elif {}", i + 1)))?
+                        self.block(&c["body"], ind, Some(format!("if {line} elif {}", i + 1)))?
                     ));
                 }
                 if let Some(e) = n.opt("else") {
                     text.push_str(&format!(
                         " else {}",
-                        self.block(e, ind, Some(format!("+ if {line} else")))?
+                        self.block(e, ind, Some(format!("if {line} else")))?
                     ));
                 }
                 text
@@ -532,7 +515,7 @@ impl Printer {
                 format!(
                     "{word} {} {}",
                     self.stmts_inline(n.get("condition"), ind, Pos::Condition)?,
-                    self.block(n.get("body"), ind, Some(format!("+ {word} {}", line_of(n))))?
+                    self.block(n.get("body"), ind, Some(format!("{word} {}", line_of(n))))?
                 )
             }
             "c_for" => {
@@ -542,7 +525,7 @@ impl Printer {
                     self.arith_section(n.get("init"))?,
                     self.arith_section(n.get("condition"))?,
                     self.arith_section(n.get("update"))?,
-                    self.block(n.get("body"), ind, Some(format!("+ for {}", line_of(n))))?
+                    self.block(n.get("body"), ind, Some(format!("for {}", line_of(n))))?
                 )
             }
             "for" => {
@@ -552,7 +535,7 @@ impl Printer {
                     "for {} in {} {}",
                     n.str("variable")?,
                     words,
-                    self.block(n.get("body"), ind, Some(format!("+ for {}", line_of(n))))?
+                    self.block(n.get("body"), ind, Some(format!("for {}", line_of(n))))?
                 )
             }
             "case" => {
@@ -567,12 +550,7 @@ impl Printer {
                     Some(Value::String(s)) if s == "int" => " -> int".into(),
                     Some(other) => return Err(format!("invalid IR: return annotation {other}")),
                 };
-                let body = || self.block(n.get("body"), ind, Some(format!("+ fn {name}")));
-                let body = if self.quiet_functions.contains(name) {
-                    self.quietly(body)?
-                } else {
-                    body()?
-                };
+                let body = self.block(n.get("body"), ind, Some(format!("fn {name}")))?;
                 format!("fn {name}{result} {body}")
             }
             "redirected" => {
@@ -851,7 +829,7 @@ impl Printer {
                 }
                 text.push_str(&format!(
                     " || {}",
-                    self.block(body, ind, Some(format!("+ case {line} default")))?
+                    self.block(body, ind, Some(format!("case {line} default")))?
                 ));
             } else {
                 for pattern in patterns {
@@ -860,7 +838,7 @@ impl Printer {
                 }
                 text.push_str(&format!(
                     " {}",
-                    self.block(body, ind, Some(format!("+ case {line} arm {}", i + 1)))?
+                    self.block(body, ind, Some(format!("case {line} arm {}", i + 1)))?
                 ));
             }
         }
@@ -1461,45 +1439,11 @@ fn synthesized_true(v: &Value) -> R<bool> {
         && matches!(n.get("source_name").as_str(), Some("true") | None))
 }
 
-/// Whether a statement certainly replaces the current status.
-fn sets_status(stmt: &Value) -> bool {
-    match stmt.get("kind").and_then(Value::as_str) {
-        Some("command") => match stmt["name"]["value"].as_str() {
-            Some("break" | "continue") => false,
-            Some("return") => stmt["args"].as_array().is_some_and(|a| !a.is_empty()),
-            _ => true,
-        },
-        Some("pipeline" | "arith_test" | "list") => true,
-        Some("redirected" | "suppressed" | "negated" | "return_producer") => {
-            sets_status(&stmt["statement"])
-        }
-        // A condition runs first, so one that sets status replaces it.
-        Some("if" | "while") => stmt["condition"]["statements"]
-            .as_array()
-            .and_then(|s| s.first())
-            .is_some_and(sets_status),
-        // A capture's completion sets status (`int n=$(f)` leaves f's).
-        Some("assignment" | "declaration") => {
-            let mut capture = false;
-            walk(stmt, &mut |v| {
-                if v.get("id").is_some()
-                    && v.get("kind").and_then(Value::as_str) == Some("command_substitution")
-                {
-                    capture = true;
-                }
-            });
-            capture
-        }
-        _ => false,
-    }
-}
-
-/// Statements that read `$?`/`$!`/wait status or attest: an echo inserted
-/// before them would alter what they observe, so it moves after them.
-fn restricted(stmt: &Value) -> R<bool> {
+/// A note before a statement containing an attest could separate a capture
+/// from its adjacent attest (SB5088), including one in a following `if` arm,
+/// so the note moves after that statement.
+fn restricted(stmt: &Value) -> bool {
     let mut found = false;
-    // Attest adjacency also reaches into a following statement's arms
-    // (`x=$(…); if c { … } else { attest x … }`), so look everywhere.
     walk(stmt, &mut |v| {
         if v.get("kind").and_then(Value::as_str) == Some("command")
             && v["name"]["value"] == "attest"
@@ -1507,31 +1451,7 @@ fn restricted(stmt: &Value) -> R<bool> {
             found = true;
         }
     });
-    head_walk(stmt, &mut |v| {
-        let Some(kind) = v.get("kind").and_then(Value::as_str) else {
-            return;
-        };
-        let name = match kind {
-            "command" => v["name"]["value"].as_str(),
-            "arith_call" | "arith_var" => v["name"].as_str(),
-            _ => None,
-        };
-        if let Some(name) = name {
-            if matches!(name, "status" | "waitstatus" | "getcpid")
-                || (kind == "command" && name == "attest")
-            {
-                found = true;
-            }
-            // A bare `return` returns the current status.
-            if kind == "command"
-                && name == "return"
-                && v["args"].as_array().is_some_and(Vec::is_empty)
-            {
-                found = true;
-            }
-        }
-    });
-    Ok(found)
+    found
 }
 
 /// Visit a statement's own evaluation: conditions, words and operands, but
@@ -1576,6 +1496,37 @@ fn head_walk(v: &Value, f: &mut dyn FnMut(&Value)) {
     }
 }
 
+/// Bindings written only by assignments and declarations of constants. Any
+/// other write — a capture, a read, a loop binder, a filler — or a target
+/// node of another kind removes the binding.
+fn constant_bindings(program: &Value, targets: &BTreeMap<u64, String>) -> BTreeSet<String> {
+    let mut all: BTreeSet<String> = targets.values().cloned().collect();
+    let mut seen = BTreeSet::new();
+    walk(program, &mut |v| {
+        let Some(id) = v.get("id").and_then(Value::as_u64) else {
+            return;
+        };
+        let Some(binding) = targets.get(&id) else {
+            return;
+        };
+        seen.insert(id);
+        let constant_write = matches!(
+            v.get("kind").and_then(Value::as_str),
+            Some("assignment" | "declaration_target")
+        ) && v.get("value").is_some_and(constant);
+        if !constant_write {
+            all.remove(binding);
+        }
+    });
+    // A target the tree walk never reached is an unknown write.
+    for (id, binding) in targets {
+        if !seen.contains(id) {
+            all.remove(binding);
+        }
+    }
+    all
+}
+
 /// A value built only from constants.
 fn constant(value: &Value) -> bool {
     let mut clean = true;
@@ -1593,117 +1544,6 @@ fn constant(value: &Value) -> bool {
         }
     });
     clean
-}
-
-/// Functions reachable by call from a buffer-eligible capture body.
-fn buffered_callees(program: &Value, buffered: &BTreeSet<u64>) -> BTreeSet<String> {
-    reachable_functions(program, |v| {
-        // The acquisition row names the capture or its sole command.
-        v.get("origin").is_some()
-            && v.get("id")
-                .and_then(Value::as_u64)
-                .is_some_and(|id| buffered.contains(&id))
-    })
-}
-
-/// Functions reachable from a statement that redirects fd 2.
-fn stderr_redirected_callees(program: &Value) -> BTreeSet<String> {
-    reachable_functions(program, redirects_stderr)
-}
-
-fn redirects_stderr(v: &Value) -> bool {
-    v.get("kind").and_then(Value::as_str) == Some("redirected")
-        && v["redirects"]
-            .as_array()
-            .is_some_and(|rs| rs.iter().any(|r| r["fd"].as_i64() == Some(2)))
-}
-
-/// Whether any `exec` persistently redirects fd 2.
-fn rebinds_stderr(program: &Value) -> bool {
-    let mut found = false;
-    walk(program, &mut |v| {
-        if redirects_stderr(v)
-            && v["statement"]["kind"] == "command"
-            && v["statement"]["name"]["value"] == "exec"
-        {
-            found = true;
-        }
-    });
-    found
-}
-
-/// Functions called, transitively, from nodes matching `root`.
-fn reachable_functions(program: &Value, root: impl Fn(&Value) -> bool) -> BTreeSet<String> {
-    let mut bodies: BTreeMap<String, &Value> = BTreeMap::new();
-    collect_functions(program, &mut bodies);
-    let mut out = BTreeSet::new();
-    let mut work: Vec<&Value> = Vec::new();
-    walk_refs(program, &mut |v| {
-        if root(v) {
-            work.push(v);
-        }
-    });
-    while let Some(body) = work.pop() {
-        let mut called = Vec::new();
-        walk(body, &mut |v| {
-            let name = match v.get("kind").and_then(Value::as_str) {
-                Some("command") => v["name"]["value"].as_str(),
-                Some("arith_call" | "arith_var") => v["name"].as_str(),
-                _ => None,
-            };
-            if let Some(name) = name {
-                called.push(name.to_string());
-            }
-        });
-        for name in called {
-            if let Some(body) = bodies.get(&name) {
-                if out.insert(name) {
-                    work.push(body);
-                }
-            }
-        }
-    }
-    out
-}
-
-fn collect_functions<'a>(v: &'a Value, out: &mut BTreeMap<String, &'a Value>) {
-    match v {
-        Value::Object(o) => {
-            if o.get("kind").and_then(Value::as_str) == Some("function") {
-                if let (Some(name), Some(body)) =
-                    (o.get("name").and_then(Value::as_str), o.get("body"))
-                {
-                    out.insert(name.to_string(), body);
-                }
-            }
-            for child in o.values() {
-                collect_functions(child, out);
-            }
-        }
-        Value::Array(items) => {
-            for item in items {
-                collect_functions(item, out);
-            }
-        }
-        _ => {}
-    }
-}
-
-fn walk_refs<'a>(v: &'a Value, f: &mut dyn FnMut(&'a Value)) {
-    match v {
-        Value::Object(o) => {
-            f(v);
-            for child in o.values() {
-                walk_refs(child, f);
-            }
-        }
-        Value::Array(items) => {
-            for item in items {
-                walk_refs(item, f);
-            }
-        }
-        _ => {}
-    }
 }
 
 fn walk(v: &Value, f: &mut dyn FnMut(&Value)) {
