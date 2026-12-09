@@ -4892,43 +4892,8 @@ fn check_cd_arg(c: &Command, diags: &mut Vec<Diagnostic>) {
 /// runtime-chosen command (SB5011); an unresolvable one is not-found (SB5011).
 /// The fd-only form (`exec > file`, no target argument) is allowed.
 fn check_exec_target(c: &Command, diags: &mut Vec<Diagnostic>) {
-    let Some(target) = c.args.first() else {
-        return; // fd-manipulation-only form: `exec > file`
-    };
-    if !matches!(&target.kind, ExprKind::Literal(_)) {
-        diags.push(Diagnostic::error_span(
-            target.span,
-            "SB5011",
-            "an `exec` target must be a literal path — a variable or expansion \
-             can't be resolved at compile time; use the literal path, or \
-             `/usr/bin/env` for a runtime tool"
-                .to_string(),
-        ));
-        return;
-    }
-    let tname = expr_literal_str(target);
-    // exec replaces the process with an EXTERNAL program: an absolute path or a
-    // PATH-resolvable name (not the inline `echo`/`:` shortcut — the transform
-    // resolves the target to its real path).
-    if tname.starts_with('/') {
-        // Same standard as a command head, through the same function (SB5095).
-        diags.extend(crate::resolve::command_path_diag(
-            "`exec` target ",
-            tname,
-            target.span,
-        ));
-        return;
-    }
-    if !resolve_on_path(tname) {
-        diags.push(Diagnostic::error_span(
-            target.span,
-            "SB5011",
-            format!(
-                "`exec` target '{}' not found — use an absolute path or a \
-                 command on PATH",
-                tname
-            ),
-        ));
+    if let Some(target) = c.args.first() {
+        diags.extend(crate::resolve::resolve_exec_target(target).err());
     }
 }
 

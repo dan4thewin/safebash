@@ -25,16 +25,20 @@ or duplicating taint analysis in the consumer is not the migration.
 the architectural correction and revised owners, not an implementation.
 
 `prepare_source` now owns canonical names, const/scratch declaration facts,
-global identities and source descriptors alongside the readable/bound trees
-and actual shared analyses. Native lowering consumes the retained facts
-without recollecting them. JSON9 exports them independently of native copies,
-using actual checked types for global storage. Synthetic immutability and
-late ERR imports remain native-dependent.
-[Journal 083](journal/083-source-program-properties.md) records the current
-prerequisite, its six compiled ownership controls and exact native/C/artifact
-preservation. Source preparation avoids native lowering, but the CLI, remaining
-checks and consumer joins still require it; native-free source-to-C++
-compilation is not yet delivered.
+global identities, source descriptors, resolved dependencies and source-keyed
+exec targets alongside the readable/bound trees and actual shared analyses.
+Native lowering consumes the retained facts without recollecting or resolving
+them again. JSON9 exports them independently of native copies, using actual
+checked types for global storage. Exec targets keep their legacy
+`native_lowering` field path. Synthetic immutability and late ERR imports remain
+native-dependent.
+[Journal 084](journal/084-source-command-resolution.md) records the latest
+prerequisite and its compiled ownership controls. It also repairs omitted
+absolute-exec manifest entries and makes the common synthetic-success builder
+use `:`, eliminating false background dependencies and PATH-dependent omitted
+C-for conditions. Source preparation avoids native lowering, but the CLI,
+remaining checks and consumer joins still require it; native-free
+source-to-C++ compilation is not yet delivered.
 
 The existing [signal owner](tasks/ir-signal-plan-export.md) now implements
 source/runtime behavior, not a serialized native schedule. Retained native
@@ -162,10 +166,11 @@ and pass 211 consumer boundary groups. Runtime/generated execution passes on
 all three and supported GNU ASan, with 100 runtime groups and four helper I/O
 cases; the current ASan campaign independently generates its own corpus.
 Those multi-toolchain campaigns belong to the preceding process/reader
-delivery. The C++ sources remain unchanged; journal 083 reruns the ordinary
+delivery. The C++ sources remain unchanged; journal 084 reruns the ordinary
 GCC slice with fresh products, not Clang, Apple or sanitizer campaigns.
-The native gate preserves all 13,786 preceding identities/statuses unchanged,
-with no additions, retirements or flips.
+The native gate has 13,790 checks, preserving all 13,786 preceding
+identities/statuses and adding exactly four: `ex.58` and `cforir.20` in both
+modes. There are no retirements or flips.
 The same 22 C skips remain. See the
 [capability manifest](../sash-cpp/transpiler/README.md),
 [wire reference](../docs/IR.md) and

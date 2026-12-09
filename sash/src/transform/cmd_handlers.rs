@@ -2,7 +2,6 @@
 
 use super::expressions::{arg_to_value, expr_to_value, literal_name_of, resolve_args_name};
 use super::functions::lift_int_func_args;
-use super::resolution::resolve_pipeline_command;
 use crate::ir::*;
 use crate::ssa::*;
 
@@ -269,7 +268,7 @@ fn prepare_unset_target(
 pub(super) fn handle_function_call_or_command(
     name: &str,
     c: &Command,
-    _stmt: &Statement,
+    stmt: &Statement,
     ssa: &mut SsaProgram,
     state: &mut VersionState,
     block: BlockId,
@@ -283,7 +282,7 @@ pub(super) fn handle_function_call_or_command(
     if !state.lowering_fn_template {
         state.externally_used.borrow_mut().insert(name.to_string());
     }
-    emit_external_command(name, c, ssa, state, block)
+    emit_external_command(name, c, stmt.source, ssa, state, block)
 }
 
 /// Inline a known function body into the current block.
@@ -583,6 +582,7 @@ fn arity_too_many_msg(name: &str, min: usize, max: usize, got: usize) -> String 
 fn emit_external_command(
     name: &str,
     c: &Command,
+    source: NodeSource,
     ssa: &mut SsaProgram,
     state: &mut VersionState,
     mut block: BlockId,
@@ -598,15 +598,8 @@ fn emit_external_command(
     // Option C: `$(f)` / `$((f))` on an `-> int` function is an IntFuncCall;
     // materialize it into a temp so the argv is scalar (unlifted → codegen ICE).
     let args = lift_int_func_args(raw, ssa, state, &mut block);
-    // DD#14: `exec CMD …` replaces the running program — resolve the target
-    // (args[0]) to its external absolute path so codegen's `sash_exec` (which
-    // rejects bare names) gets a real path. Unlike a normal command head, exec
-    // must not keep `echo`/`:` inline; it runs the external program. The
-    // fd-only form (`exec > file`) has no args and is unaffected.
     let args = if name == "exec" {
-        let args = resolve_exec_target_arg(args, state);
-        ssa.record_exec_target(&args);
-        args
+        resolved_exec_target_arg(args, source, state)
     } else {
         args
     };
@@ -623,7 +616,7 @@ pub(super) fn emit_prepared_command(
 ) -> BlockId {
     if redirects.is_empty() {
         ssa.block_mut(block).insts.push(SsaInst::command(
-            resolve_pipeline_command(name, state),
+            name.to_string(),
             args,
             vec![],
             state.suppressed == 0,
@@ -641,9 +634,9 @@ pub(super) fn emit_prepared_command(
         ssa,
         state,
         block,
-        |ssa, state, block| {
+        |ssa, _state, block| {
             ssa.block_mut(block).insts.push(SsaInst::command(
-                resolve_pipeline_command(name, state),
+                name.to_string(),
                 args,
                 vec![],
                 checked,
@@ -653,23 +646,19 @@ pub(super) fn emit_prepared_command(
     )
 }
 
-/// Rewrite an `exec` target (args[0]) to its resolved external absolute path
-/// and record it as an external dependency (for `--manifest`). A target that
-/// already contains `/` or is not a literal (the latter is rejected at
-/// validation) is left untouched.
-fn resolve_exec_target_arg(mut args: Vec<SsaValue>, state: &mut VersionState) -> Vec<SsaValue> {
-    let target = match args.first() {
-        Some(SsaValue::Literal(s)) if !s.contains('/') => s.clone(),
-        _ => return args,
-    };
-    if let Some(path) = crate::resolve::resolve_command_path(&target) {
-        state.external_deps.borrow_mut().insert(path.clone());
-        args[0] = SsaValue::Literal(path);
-    } else {
-        state.error_at_stmt(format!(
-            "[SB5011] `exec` target '{target}' could not be resolved at compile time"
-        ));
+fn resolved_exec_target_arg(
+    mut args: Vec<SsaValue>,
+    source: NodeSource,
+    state: &VersionState,
+) -> Vec<SsaValue> {
+    if args.is_empty() {
+        return args;
     }
+    let target = source
+        .id
+        .and_then(|id| state.commands.exec_targets.get(&id))
+        .expect("command-bearing exec requires its retained source target");
+    args[0] = SsaValue::Literal(target.path.clone());
     args
 }
 
@@ -744,15 +733,15 @@ mod invariant_tests {
     }
 
     #[test]
-    fn unresolved_exec_target_cannot_reach_codegen_as_a_bare_name() {
-        let name = format!("__sash_missing_exec_{}__", std::process::id());
-        assert!(crate::resolve::resolve_command_path(&name).is_none());
-        let mut state = VersionState::with_types(HashMap::new());
-        resolve_exec_target_arg(vec![SsaValue::Literal(name.clone())], &mut state);
-        assert_eq!(state.diagnostics.len(), 1);
-        assert!(state.diagnostics[0].contains("[SB5011]"));
-        assert!(state.diagnostics[0].contains(&name));
-        assert!(state.external_deps.borrow().is_empty());
+    #[should_panic(expected = "command-bearing exec requires its retained source target")]
+    fn missing_exec_fact_cannot_reach_codegen_as_a_bare_name() {
+        let (program, _) = crate::parse::parse("exec echo").unwrap();
+        let state = VersionState::with_types(HashMap::new());
+        resolved_exec_target_arg(
+            vec![SsaValue::Literal("echo".into())],
+            program.statements[0].source,
+            &state,
+        );
     }
 
     /// The SB5037 refusal itself is pinned by `capcyc.*` and `stgcyc.1`;

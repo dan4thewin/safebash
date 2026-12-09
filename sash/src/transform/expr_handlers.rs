@@ -515,15 +515,7 @@ fn regex_match_intrinsic(c: &Command, state: &VersionState) -> SsaValue {
 /// `CmdSubst` expects).
 fn build_argv(c: &Command, state: &VersionState) -> Vec<SsaValue> {
     let mut argv = Vec::with_capacity(c.args.len() + 1);
-    // DD#23: resolve the command head to its absolute path, like direct
-    // commands and pipeline stages. Otherwise a bare external name (cat,
-    // printf, …) reaches sash_exec unresolved ("bare command passed to
-    // sash_exec"). echo/true/false/: stay bare — the cmdsub codegen
-    // inlines them.
-    let head = SsaValue::Literal(super::resolution::resolve_pipeline_command(
-        literal_command_head(c),
-        state,
-    ));
+    let head = SsaValue::Literal(literal_command_head(c).to_string());
     argv.push(head);
     for arg in &c.args {
         argv.push(arg_to_value(arg, state));

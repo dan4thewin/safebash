@@ -8,7 +8,7 @@ use crate::ssa::{
 
 use super::{builtin, capture_result, lowering_origin, names, node_rows, source, var_ref};
 
-pub(super) fn emit(ssa: &SsaProgram) -> Value {
+pub(super) fn emit(ssa: &SsaProgram, commands: &crate::resolve::ResolvedCommands) -> Value {
     json!({
         "origins": ssa.origins.iter().enumerate().map(|(id, origin)| lowering_origin(id, origin)).collect::<Vec<_>>(),
         "private_initializations": private_initializations(ssa),
@@ -24,7 +24,7 @@ pub(super) fn emit(ssa: &SsaProgram) -> Value {
             },
             "parent_targets": redirects.parent_targets,
         })),
-        "exec_targets": node_rows(&ssa.exec_targets, |target| json!({
+        "exec_targets": node_rows(&commands.exec_targets, |target| json!({
             "source": source(target.source), "path": target.path,
         })),
         "handler_inputs": ssa.handlers.iter().map(|(kind, entry)| json!({

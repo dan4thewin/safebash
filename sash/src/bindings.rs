@@ -1030,7 +1030,7 @@ ERR { echo $(( number )) }
         );
         let (mut source, diagnostics) = crate::parse::parse(&text).unwrap();
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
-        let diagnostics = crate::resolve::resolve_commands(&mut source);
+        let (_, diagnostics) = crate::resolve::resolve_commands(&mut source);
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let (bound, names) = resolve(&source, &text);
         let types = crate::type_check::type_check(&bound).unwrap();
@@ -1132,6 +1132,10 @@ echo "$rewritten"
         types: &crate::type_check::CheckedTypes,
         facts: &BindingFacts,
     ) -> SsaProgram {
+        let mut resolved = program.clone();
+        let (commands, errors) = crate::resolve::resolve_commands(&mut resolved);
+        assert!(errors.is_empty(), "{errors:?}");
+        let program = &resolved;
         let (ssa, errors) = crate::transform::ir_to_ssa_typed(
             program,
             types,
@@ -1139,6 +1143,7 @@ echo "$rewritten"
             &std::rc::Rc::new(crate::function_facts::FunctionFacts::new(program)),
             &global_names(program),
             &program_referenced_fds(program),
+            &std::rc::Rc::new(commands),
         );
         assert!(errors.is_empty(), "{errors:?}");
         ssa
@@ -2851,7 +2856,7 @@ echo "$shared $(len ordinary)"
         assert_eq!(source_nodes(&mut repeated), before);
 
         let mut resolved = original.clone();
-        let diagnostics = crate::resolve::resolve_commands(&mut resolved);
+        let (_, diagnostics) = crate::resolve::resolve_commands(&mut resolved);
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let StmtKind::Command(command) = &resolved.statements.last().unwrap().kind else {
             panic!("expected external command");

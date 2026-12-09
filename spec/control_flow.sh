@@ -5,7 +5,7 @@
 set -eu
 . common.sh
 setup control_flow
-plan=170
+plan=171
 echo "1..$plan" >&3
 
 set +e
@@ -1059,6 +1059,17 @@ for (( ; i++, i<4; )) { (( trips++ )); continue }
 echo $i $trips
 for (( ;; )) { echo empty:$?; break }'
 [[ $rc = 0 && $out = $'4 3\nempty:0' && -z $err && -z $rerr ]]; chk cforir.6
+
+# An omitted condition is success, not an invocation of PATH's `true`.
+mkdir loop_condition_bin
+printf '#!/bin/sh\nexit 1\n' >loop_condition_bin/true
+chmod +x loop_condition_bin/true
+PATH="$PWD/loop_condition_bin:$PATH" run_sash '- /bin/false
+for ((;;)) { echo implicit:$?; break }
+if true { echo wrong } else { echo explicit:$? }'
+[[ $rc = 0 && $out = $'implicit:0\nexplicit:1' && -z $err && -z $rerr ]]; chk cforir.20
+rm loop_condition_bin/true
+rmdir loop_condition_bin
 
 run_sash 'int seeded=0 checked=0 updated=0 i=0 trips=0
 fn seed -> int { (( seeded++ )); return 0 }

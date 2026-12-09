@@ -2089,12 +2089,6 @@ pub(crate) struct StageRedirects {
     pub(crate) parent_targets: Vec<bool>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct ExecTarget {
-    pub(crate) source: crate::ir::NodeSource,
-    pub(crate) path: String,
-}
-
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ResultContext {
     #[default]
@@ -2320,18 +2314,12 @@ pub struct SsaProgram {
     /// Actual value/stdout selections, not transport, verdict use or reachability.
     pub(crate) capture_results: HashMap<crate::ir::NodeId, CaptureResult>,
     pub(crate) stage_redirects: HashMap<crate::ir::NodeId, StageRedirects>,
-    pub(crate) exec_targets: HashMap<crate::ir::NodeId, ExecTarget>,
     /// DD#56: signals with EXIT disposition (check points inserted)
     pub exiting_signals: std::collections::HashSet<i64>,
     /// DD#14: forked pipeline stages — each stage's entry block (run by a
     /// forked child) and what it runs: the function it calls, or the command
     /// whose arguments the child lifts.
     pub(crate) compound_stages: CompoundStages,
-    /// `--manifest`: absolute paths of every external program this program
-    /// execs — direct commands, pipeline stages, and `$( … )` substitutions.
-    /// Collected at the single resolution funnel (`resolve_pipeline_command`)
-    /// so it cannot miss an external nor leak a builtin/internal sigil.
-    pub external_deps: std::collections::BTreeSet<String>,
     /// Runtime-owned descriptors must not occupy a number named by source.
     pub(crate) user_fds: Vec<i64>,
     checkpoint_blocks: std::collections::HashSet<BlockId>,
@@ -2482,10 +2470,8 @@ impl SsaProgram {
             private_initializations: HashMap::new(),
             capture_results: HashMap::new(),
             stage_redirects: HashMap::new(),
-            exec_targets: HashMap::new(),
             exiting_signals: std::collections::HashSet::new(),
             compound_stages: CompoundStages::default(),
-            external_deps: std::collections::BTreeSet::new(),
             user_fds: Vec::new(),
             checkpoint_blocks: std::collections::HashSet::new(),
             checkpoint_sites: BTreeMap::new(),
@@ -2531,27 +2517,6 @@ impl SsaProgram {
                 assert_eq!(
                     previous, fact,
                     "source stage redirect placement changed between lowerings"
-                );
-            }
-        }
-    }
-
-    pub(crate) fn record_exec_target(&mut self, args: &[SsaValue]) {
-        let Some(SsaValue::Literal(path)) = args.first() else {
-            return;
-        };
-        let Some(source) = self.current_origin.and_then(|id| self.origins[id].node) else {
-            return;
-        };
-        if let Some(id) = source.id {
-            let fact = ExecTarget {
-                source,
-                path: path.clone(),
-            };
-            if let Some(previous) = self.exec_targets.insert(id, fact.clone()) {
-                assert_eq!(
-                    previous, fact,
-                    "source exec target changed between lowerings"
                 );
             }
         }
@@ -2908,13 +2873,7 @@ pub struct VersionState {
     /// DD#27/§5: the self tail-call target of the function body being
     /// lowered (`enter_tail_loop`). `None` outside a function body.
     pub(crate) tail_loop: Option<TailLoop>,
-    /// `--manifest` collection: every command name resolved to a real
-    /// executable path (contains `/`) at the resolution funnel. Interior-
-    /// mutable so the immutable expression-evaluation path (`expr_to_value`
-    /// → `build_argv`) can record `$( … )` externals without threading
-    /// `&mut` through the whole evaluator. Surfaced onto
-    /// `SsaProgram::external_deps` at the end of `ir_to_ssa_typed`.
-    pub external_deps: std::cell::RefCell<std::collections::BTreeSet<String>>,
+    pub(crate) commands: std::rc::Rc<crate::resolve::ResolvedCommands>,
 
     /// DD#81 Part A: bareword command names resolved as an *external* command
     /// (not a defined-so-far function). Interior-mutable so the immutable
@@ -3069,7 +3028,7 @@ impl VersionState {
             collection_slots: HashMap::new(),
             inlining: Vec::new(),
             tail_loop: None,
-            external_deps: std::cell::RefCell::new(std::collections::BTreeSet::new()),
+            commands: std::rc::Rc::default(),
             lowering_fn_template: false,
             externally_used: std::cell::RefCell::new(std::collections::HashSet::new()),
             next_capture_site: 0,

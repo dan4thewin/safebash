@@ -5,7 +5,6 @@ use super::expressions::{
     test_to_ssa,
 };
 use super::functions::{lift_int_func_args, lift_int_func_calls, needs_lift};
-use super::resolution::resolve_pipeline_command;
 use super::statements::{lower_one, spill_scalar_redirect_targets};
 use crate::ir::*;
 use crate::ssa::*;
@@ -1145,8 +1144,7 @@ fn push_command_stage(
     }
     let args: Vec<SsaValue> = c.args.iter().map(|a| arg_to_value(a, state)).collect();
     // DD#99: a `write` stage is an `echo -n` stage (see rewrite_write_as_echo).
-    let (name, args) = super::cmd_handlers::rewrite_write_as_echo(name, args);
-    let command = resolve_pipeline_command(&name, state);
+    let (command, args) = super::cmd_handlers::rewrite_write_as_echo(name, args);
     let (stage, args) = command_pipeline_stage(command, args, &scoped, ssa, state, idx);
     stages.push((stage, args, redirects));
 }

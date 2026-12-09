@@ -206,11 +206,10 @@ preprocessor and global `ARITH_MAP` are gone.)
   - `expressions.rs` — expr_to_value
   - `functions.rs` — int-func lifting, inlining
   - `pipelines.rs` — pipeline decomposition
-  - `resolution.rs` — DD#23 command resolution
   - `helpers.rs` — phi insertion, positional scanning
   - `stmt_handlers.rs` / `cmd_handlers.rs` / `expr_handlers.rs` — the
     per-kind arms split out of the dispatchers above
-- `resolve.rs` — DD#23 command resolution (absolute paths, manifest)
+- `resolve.rs` — DD#23 source command resolution, dependencies and exec targets
 - `ssa.rs` — SSA representation (and printing)
 - `codegen/` — Cranelift code generation
   - `entry.rs` — compile_to_object, compile_ssa, lower_inst dispatch,

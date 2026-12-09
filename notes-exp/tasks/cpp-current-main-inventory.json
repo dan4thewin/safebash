@@ -75,13 +75,18 @@
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
     "target": {
-      "available": "CheckedTypes.operations retains actual command and interpreted arithmetic invocation sources, names and builtin/intrinsic/function/external targets using the shared resolver classification. External names retain resolved paths; actual builtin spellings survive aliases. User-function operations join retained call/definition/signature records. Canonical arithmetic discovery preserves repeated bare/explicit calls, prunes intrinsic word operands and quoted map-key carriers, and leaves grouped locals as reads. Shared expression traversal still reaches arithmetic embedded in those words. JSON9 also retains source-linked exec targets immediately after resolution: bare names resolve externally, slash-containing targets remain verbatim, equal visits deduplicate, and fd-only exec has no row. Missing source IDs remain missing.",
-      "missing": "The consumer uses retained invocation/exec targets, admitting absolute NUL-free paths without resolving PATH again. Producer exec paths are not universally absolute. Target-host availability remains an execution requirement; recognized unsupported contexts still refuse. General replacement now uses the retained target across admitted main, function, handler and child contexts.",
+      "available": "CheckedTypes.operations retains actual command and interpreted arithmetic invocation sources, names and builtin/intrinsic/function/external targets using the shared resolver classification. External names retain resolved paths; actual builtin spellings survive aliases. User-function operations join retained call/definition/signature records. Canonical arithmetic discovery preserves repeated bare/explicit calls, prunes intrinsic word operands and quoted map-key carriers, and leaves grouped locals as reads. Shared expression traversal still reaches arithmetic embedded in those words. CheckedSource.commands retains the canonical resolver's sorted dependencies and source-keyed exec targets independently of native preparation. Bare exec names resolve externally through absolute PATH directories; authored absolute targets remain verbatim, relative slash-containing targets reject, and fd-only exec has no row. Dependencies include absolute exec targets, unused functions and unreachable source. Native lowering consumes these facts without re-resolution or recollection; JSON9 keeps exec targets under the legacy native_lowering namespace. Missing source IDs remain missing.",
+      "missing": "The consumer uses retained invocation/exec targets, admitting absolute NUL-free paths without resolving PATH again. Target-host availability remains an execution requirement; recognized unsupported contexts still refuse. General replacement uses the retained target across admitted main, function, handler and child contexts. The complete export route still invokes native preparation despite source ownership of command facts.",
       "evidence": ["sash/src/resolve.rs#resolve_commands", "sash/src/resolve.rs#command_target", "sash/src/resolve.rs#CommandTarget", "sash/src/resolve.rs#builtin_denotation", "sash/src/resolve.rs#walk_arith_operation_sites", "sash/src/resolve.rs#walk_arith_call_sites", "sash/src/type_check.rs#ResolvedOperation", "sash/src/type_check.rs#record_statement_operations", "sash/src/ir.rs#walk_own_arith_roots", "sash/src/ir.rs#walk_own_arith_values", "sash/src/ir.rs#walk_arith_value_nodes", "sash/src/ir.rs#value_children", "sash/src/ir.rs#function_def_sites",       "sash/src/ssa.rs#BuiltinCmd::from_name",
-      "sash/src/ssa.rs#ExecTarget",
-      "sash/src/ssa.rs#record_exec_target",
-      "sash/src/transform/cmd_handlers.rs#emit_external_command",
-      "sash/src/lib.rs#prepared_exec_targets_keep_resolved_operands_and_source_identity"],
+      "sash/src/resolve.rs#ResolvedCommands",
+      "sash/src/resolve.rs#ExecTarget",
+      "sash/src/resolve.rs#resolve_source_command",
+      "sash/src/resolve.rs#resolve_exec_target",
+      "sash/src/transform/cmd_handlers.rs#resolved_exec_target_arg",
+      "sash/src/emit_ir/facts.rs#emit",
+      "sash/src/lib.rs#prepared_exec_targets_keep_resolved_operands_and_source_identity",
+      "sash/src/lib.rs#prepared_native_resolution_uses_retained_exec_target",
+      "sash/src/lib.rs#prepared_resolution_export_is_independent_of_native_state"],
       "owner": "notes-exp/tasks/ir-checked-source-facts.md"
     },
     "operand": {

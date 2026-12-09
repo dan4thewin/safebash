@@ -7,7 +7,7 @@
 //!
 //! A reviewer should verify:
 //! 1. Function inlining preserves semantics (no capability escalation)
-//! 2. Command name resolution uses compile-time PATH only (DD#23)
+//! 2. Command targets come from shared source resolution (DD#23)
 //! 3. Phi nodes don't merge tainted/clean values incorrectly
 
 mod attempts;
@@ -19,7 +19,6 @@ mod functions;
 mod helpers;
 mod pipelines;
 mod reader_cleanup;
-mod resolution;
 mod statements;
 mod stmt_handlers;
 

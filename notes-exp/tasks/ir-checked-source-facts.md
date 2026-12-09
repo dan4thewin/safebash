@@ -39,16 +39,19 @@ slice, not by this producer milestone or by treating native observations
 as executable SSA. [Journal 062](../journal/062-generated-stage-redirects.md)
 adds actual stage-redirect placement from the native preparation path.
 
-Canonical names, const/scratch declarations, source global identities and
-source-FD reservations now belong to `CheckedSource`, prepared without native
-lowering and consumed by both lowering and JSON export. Global storage
-categories use the checker's actual types. Late ERR imports, synthetic
-immutable identities and other native-only properties retain their existing
-paths.
+Canonical names, const/scratch declarations, source global identities,
+source-FD reservations, resolved command dependencies and source-keyed exec
+targets now belong to `CheckedSource`, prepared without native lowering and
+consumed by both lowering and JSON export. Global storage
+categories use the checker's actual types. Native lowering consumes resolved
+command facts rather than re-resolving them, while JSON9 keeps the exec-target
+field's legacy namespace. Late ERR imports, synthetic immutable identities
+and other native-only properties retain their existing paths.
 [Journal 082](../journal/082-canonical-source-preparation.md) records this
 ownership separation's first unit; [journal 083](../journal/083-source-program-properties.md)
-extends it to globals and descriptors. The original retention milestone remains
-delivered;
+extends it to globals and descriptors;
+[journal 084](../journal/084-source-command-resolution.md) adds command facts.
+The original retention milestone remains delivered;
 [whole-path backend independence](cpp-backend-independent-frontend.md) is a
 separate, unfinished obligation, including the remaining safety checks.
 

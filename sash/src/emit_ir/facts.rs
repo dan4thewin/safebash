@@ -47,8 +47,8 @@ pub(super) fn emit(prepared: &PreparedProgram) -> Value {
         })).collect::<Vec<_>>(),
         "loop_transfers": node_rows(&prepared.source.semantics.loop_controls.transfers, loop_transfer),
         "source_fds": prepared.source.source_fds,
-        "external_dependencies": ssa.external_deps,
-        "native_lowering": lowering::emit(ssa),
+        "external_dependencies": prepared.source.commands.external_deps,
+        "native_lowering": lowering::emit(ssa, &prepared.source.commands),
     })
 }
 

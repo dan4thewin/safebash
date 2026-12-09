@@ -357,14 +357,18 @@ across a function/capture body boundary.
 preparation, including unused functions, nested operands, handlers and literal
 close operands. Lowering consumes the same set; export does not depend on its
 native copy. A runtime must also reserve standard descriptors.
-`external_dependencies` remains the sorted resolved dependency list collected
-through native preparation. Runtime private descriptor numbers are not source
-identities.
+`external_dependencies` is the sorted resolved dependency set retained by the
+shared source resolver, including command-bearing exec targets, unused functions
+and unreachable source. Inline builtins and fd-only exec add no executable.
+Export does not recollect dependencies from native lowering. Runtime private
+descriptor numbers are not source identities.
 
 ## Supplemental native lowering observations
 
 `native_lowering` preserves actual native decisions, not a second executable
-program. It has `origins`, `private_initializations`, `scratch_constructions`,
+program, with one legacy-namespace exception: `exec_targets` is now owned by
+shared source resolution. JSON9 retains its existing field location.
+This object has `origins`, `private_initializations`, `scratch_constructions`,
 `capture_results`, `exec_targets`, `stage_redirects`, `handler_inputs`,
 `observations` and `exiting_signals`.
 
@@ -406,14 +410,15 @@ Handler presence is independently represented in `program`.
 ```
 
 The source identifies the command-bearing exec, not a rewritten target word.
-The path is retained immediately after native exec-target resolution: bare
-names use the producer's PATH, including external names such as `echo`;
-slash-containing targets remain verbatim and are not necessarily absolute.
-Readable source words remain unchanged. Fd-only exec has no row. Equal
-repeated lowerings deduplicate; conflicting targets are an invariant failure.
-The consumer does not resolve PATH again. Its bounded direct-job replacement
-requires a retained absolute, NUL-free path; this fact alone does not admit
-general replacement.
+Shared source resolution retains the path before native lowering. Bare names
+use the producer's absolute PATH directories, including external names such
+as `echo`; authored absolute targets remain verbatim. Relative slash-containing
+targets reject under the existing source admission policy. Readable target
+words remain unchanged. Fd-only exec has no row, and repeated native visits
+consume the same source-keyed fact rather than resolving or recording it again.
+The consumer does not resolve PATH again. It requires a retained absolute,
+NUL-free path and still checks whether the source context is supported.
+Resolution on the producer does not establish target-host availability.
 
 `stage_redirects` has node rows of `{source, timing, parent_targets}`:
 

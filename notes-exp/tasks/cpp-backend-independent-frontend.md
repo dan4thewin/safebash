@@ -50,21 +50,28 @@ storage/checkpoint choices into a nominally frontend interface.
 
 `CheckedSource` now owns the resolver's original `SourceNames` and the
 canonical const/scratch declaration facts, source global identities and source-FD
-reservations. `prepare_source` runs the existing shared source passes and
+reservations, resolved dependencies and source-keyed exec targets.
+`prepare_source` runs the existing shared source passes and
 collectors without entering native lowering; `prepare_program` consumes that
 package for its unchanged native preparation and later checks. Native lowering
-uses the retained global/descriptor sets instead of collecting them again.
+uses the retained global/descriptor sets and command facts instead of collecting
+or resolving them again.
 JSON9 names, const/scratch properties, global storage categories and source
 descriptors no longer depend on native copies. Storage categories use actual
 checked types, not a second inference pass.
 [Journal 082](../journal/082-canonical-source-preparation.md) records this
 separation's first unit; [journal 083](../journal/083-source-program-properties.md)
 records global/descriptor ownership and its independent controls.
+[Journal 084](../journal/084-source-command-resolution.md)'s command-resolution
+unit also makes manifests and both existing JSON9 command-fact fields
+independent of native state. The exec-target field keeps its legacy
+`native_lowering` location; moving its producer does not yet replace the complete
+serialized contract.
 
-The late ERR import set, lowering-created immutable identities, external
-dependencies and remaining lowering observations still use their existing
-producers. Source const/scratch identities cannot replace synthetic argument
-collections, and early declaration facts cannot replace completed ERR imports.
+The late ERR import set, lowering-created immutable identities and remaining
+lowering observations still use their existing producers. Source const/scratch
+identities cannot replace synthetic argument collections, and early declaration
+facts cannot replace completed ERR imports.
 
 The delivery boxes below remain open. The CLI still enters native preparation,
 the required scratch/regex/terminal/SSA-taint gates have not migrated, and

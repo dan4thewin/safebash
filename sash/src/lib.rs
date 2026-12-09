@@ -460,6 +460,7 @@ struct CheckedSource {
     binding_facts: bindings::BindingFacts,
     globals: std::collections::HashSet<String>,
     source_fds: Vec<i64>,
+    commands: std::rc::Rc<resolve::ResolvedCommands>,
     types: type_check::CheckedTypes,
     functions: std::rc::Rc<function_facts::FunctionFacts>,
     semantics: SemanticAnalysis,
@@ -548,7 +549,7 @@ fn prepare_source(
     source_taint: TaintEnforcement,
     regex_syntax: regex_validate::Syntax,
 ) -> CheckedSource {
-    let readable = parse_and_resolve(input, text, regex_syntax);
+    let (readable, commands) = parse_and_resolve(input, text, regex_syntax);
     let (bound, names) = bindings::resolve(&readable, text);
     let (types, semantics, binding_facts) =
         run_semantic_checks(input, &bound, source_taint, &names);
@@ -562,6 +563,7 @@ fn prepare_source(
         binding_facts,
         globals,
         source_fds,
+        commands: std::rc::Rc::new(commands),
         types,
         functions,
         semantics,
@@ -585,7 +587,7 @@ fn parse_and_resolve(
     input: &str,
     source: &str,
     regex_syntax: regex_validate::Syntax,
-) -> ir::Program {
+) -> (ir::Program, resolve::ResolvedCommands) {
     let (program, parse_diags) = match parse::parse(source) {
         Ok(result) => result,
         Err(diags) => {
@@ -606,13 +608,13 @@ fn parse_and_resolve(
     // DD#23: resolve external command heads to absolute paths BEFORE the
     // taint/type checks, so they see the real exec form (`/usr/bin/cat`,
     // not bare `cat`). An unresolved external is fatal here, not at runtime.
-    let resolve_diags = resolve::resolve_commands(&mut program);
+    let (commands, resolve_diags) = resolve::resolve_commands(&mut program);
     if !resolve_diags.is_empty() {
         print_diags(input, &resolve_diags);
         std::process::exit(1);
     }
 
-    program
+    (program, commands)
 }
 
 /// Apply `--sysroot=`. Flag *validity* is checked earlier, in
@@ -920,6 +922,7 @@ fn transform_or_exit(input: &str, source: &CheckedSource) -> crate::ssa::SsaProg
         &source.functions,
         &source.globals,
         &source.source_fds,
+        &source.commands,
     );
     if !diags.is_empty() {
         for d in &diags {
@@ -944,7 +947,7 @@ fn maybe_emit_alt_output(input: &str, flags: &[&str], prepared: &mut PreparedPro
         return true;
     }
     if flags.contains(&"--manifest") {
-        print!("{}", manifest_text(&prepared.ssa));
+        print!("{}", manifest_text(&prepared.source.commands));
         return true;
     }
     false
@@ -963,7 +966,7 @@ fn prepare_artifacts(
     run_ssa_taint_gate(input, prepared, flags);
     PreparedArtifacts {
         ir: emit_ir::emit_ir(prepared),
-        manifest: manifest_text(&prepared.ssa),
+        manifest: manifest_text(&prepared.source.commands),
     }
 }
 
@@ -1169,16 +1172,11 @@ fn restore_diagnostics(diags: &mut [diagnostic::Diagnostic], names: &bindings::S
 
 /// `--manifest`: emit one path per line for every external dependency.
 ///
-/// The manifest is collected at the single command-resolution funnel
-/// (`transform::resolution::resolve_pipeline_command`) during lowering and
-/// surfaced on `SsaProgram::external_deps`. Because every external form —
-/// direct commands, pipeline stages, and `$( … )` substitutions — passes
-/// through that funnel, and only names that resolve to a real path (contain
-/// `/`) are recorded, the manifest can neither miss an external nor leak a
-/// builtin or compiler-internal sigil.
-fn manifest_text(ssa: &crate::ssa::SsaProgram) -> String {
+/// The shared source resolver records command heads and replacing-exec targets,
+/// including unused bodies, independently of native visits and reachability.
+fn manifest_text(commands: &resolve::ResolvedCommands) -> String {
     let mut text = String::new();
-    for dep in &ssa.external_deps {
+    for dep in &commands.external_deps {
         text.push_str(dep);
         text.push('\n');
     }
@@ -2092,20 +2090,49 @@ echo standalone >standalone.out
         }
     }
 
-    #[test]
-    fn prepared_exec_targets_keep_resolved_operands_and_source_identity() {
-        let source = r#"fn replace { exec echo named }
+    const EXEC_TARGETS_SOURCE: &str = r#"fn replace { exec echo named }
+fn unused { /bin/ls }
+str captured=$(- /bin/pwd)
+attest captured p?
+echo "$captured"
+/bin/true | /bin/cat
 if /bin/false { replace }
 if /bin/false { replace }
 exec /bin/echo direct &
 exec >/dev/null
+for ((;;)) { break }
+EXIT { /bin/date }
 "#;
-        let prepared = prepare_program("exec-targets.sb", source, &[]);
-        let readable = source_statements(&prepared.source.readable);
-        let bound = source_statements(&prepared.source.bound);
-        let mut targets: Vec<_> = prepared.ssa.exec_targets.iter().collect();
+
+    #[test]
+    fn prepared_exec_targets_keep_resolved_operands_and_source_identity() {
+        let source = prepare_source(
+            "exec-targets.sb",
+            EXEC_TARGETS_SOURCE,
+            TaintEnforcement::Enforced,
+            regex_validate::Syntax::Plan9,
+        );
+        let readable = source_statements(&source.readable);
+        let bound = source_statements(&source.bound);
+        let mut targets: Vec<_> = source.commands.exec_targets.iter().collect();
         targets.sort_unstable_by_key(|(id, _)| **id);
         let external_echo = resolve::resolve_command_path("echo").unwrap();
+        assert_eq!(
+            source.commands.external_deps,
+            [
+                "/bin/ls",
+                "/bin/pwd",
+                "/bin/true",
+                "/bin/cat",
+                "/bin/false",
+                "/bin/echo",
+                "/bin/date",
+                external_echo.as_str(),
+            ]
+            .map(str::to_string)
+            .into_iter()
+            .collect()
+        );
         let expected = [("echo", external_echo.as_str()), ("/bin/echo", "/bin/echo")];
         assert_eq!(targets.len(), expected.len());
         for ((id, target), (authored, resolved)) in targets.into_iter().zip(expected) {
@@ -2117,6 +2144,68 @@ exec >/dev/null
             };
             assert_eq!(command.args[0].kind, ir::ExprKind::Literal(authored.into()));
         }
+    }
+
+    #[test]
+    fn prepared_resolution_export_is_independent_of_native_state() {
+        let mut prepared = prepare_program("resolution-export.sb", EXEC_TARGETS_SOURCE, &[]);
+        run_ssa_taint_gate("resolution-export.sb", &mut prepared, &[]);
+        let before: serde_json::Value = serde_json::from_str(&emit_ir::emit_ir(&prepared)).unwrap();
+        let paths = [
+            "/facts/external_dependencies",
+            "/facts/native_lowering/exec_targets",
+        ];
+        for path in paths {
+            assert!(!before.pointer(path).unwrap().as_array().unwrap().is_empty());
+        }
+        prepared.ssa = ssa::SsaProgram::new();
+        let after: serde_json::Value = serde_json::from_str(&emit_ir::emit_ir(&prepared)).unwrap();
+        let changed: Vec<_> = paths
+            .into_iter()
+            .filter(|path| before.pointer(path) != after.pointer(path))
+            .collect();
+        assert!(
+            changed.is_empty(),
+            "source resolution depends on native state: {changed:?}"
+        );
+    }
+
+    #[test]
+    fn prepared_native_resolution_uses_retained_exec_target() {
+        let mut source = prepare_source(
+            "native-resolution.sb",
+            "exec echo original\n",
+            TaintEnforcement::Enforced,
+            regex_validate::Syntax::Plan9,
+        );
+        let id = source.readable.statements[0].source.id.unwrap();
+        std::rc::Rc::make_mut(&mut source.commands)
+            .exec_targets
+            .get_mut(&id)
+            .unwrap()
+            .path = "/bin/false".into();
+        let ssa = transform_or_exit("native-resolution.sb", &source);
+        let targets: Vec<_> = ssa
+            .blocks
+            .values()
+            .flat_map(|block| &block.insts)
+            .filter_map(|inst| match inst {
+                ssa::SsaInst::Command {
+                    kind: ssa::BuiltinCmd::Exec,
+                    args,
+                    ..
+                } => Some(args),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            targets,
+            vec![&vec![
+                ssa::SsaValue::Literal("/bin/false".into()),
+                ssa::SsaValue::Literal("original".into()),
+            ]],
+            "native lowering re-resolved the authored exec operand"
+        );
     }
 
     #[test]

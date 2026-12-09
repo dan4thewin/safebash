@@ -13,6 +13,7 @@ pub(crate) fn ir_to_ssa_typed(
     functions: &std::rc::Rc<crate::function_facts::FunctionFacts>,
     globals: &HashSet<String>,
     source_fds: &[i64],
+    commands: &std::rc::Rc<crate::resolve::ResolvedCommands>,
 ) -> (SsaProgram, Vec<String>) {
     let mut ssa = SsaProgram::new();
     ssa.binding_facts = bindings.clone();
@@ -28,6 +29,7 @@ pub(crate) fn ir_to_ssa_typed(
     );
     let mut state = VersionState::with_types(types.vars.clone());
     state.function_facts = std::rc::Rc::clone(functions);
+    state.commands = std::rc::Rc::clone(commands);
     state.attempt_calls =
         super::AttemptSites::with_classes(program, functions.classes.clone()).calls;
     state.scratch = bindings.scratch.clone();
@@ -52,9 +54,6 @@ pub(crate) fn ir_to_ssa_typed(
     // Copy exiting signals to program for codegen check point insertion
     ssa.exiting_signals = state.exiting_signals.clone();
     ssa.install_signal_checkpoints();
-    // Surface the collected external-program manifest (see VersionState::external_deps).
-    ssa.external_deps = state.external_deps.borrow().clone();
-
     mark_unchecked_in_conditions(&mut ssa);
     super::attempts::install(&mut ssa);
     ssa.assert_children_disjoint();
@@ -234,16 +233,24 @@ mod invariant_tests {
     use crate::function_facts::{Arity, ArityDefect, ExitSummary, FunctionFacts};
     use crate::type_check::{CheckedTypes, CollectionType};
 
-    fn checked_source(source: &str) -> (Program, CheckedTypes) {
-        let (program, diagnostics) = crate::parse::parse(source).unwrap();
+    fn checked_source(
+        source: &str,
+    ) -> (
+        Program,
+        CheckedTypes,
+        std::rc::Rc<crate::resolve::ResolvedCommands>,
+    ) {
+        let (mut program, diagnostics) = crate::parse::parse(source).unwrap();
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let (commands, diagnostics) = crate::resolve::resolve_commands(&mut program);
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let (program, _) = crate::bindings::resolve(&program, source);
         let types = crate::type_check::type_check(&program).unwrap();
-        (program, types)
+        (program, types, std::rc::Rc::new(commands))
     }
 
     fn lower_with_facts(change: impl FnOnce(&mut FunctionFacts)) -> Vec<String> {
-        let (program, types) = checked_source("fn take { echo \"$1\" }\ntake word\n");
+        let (program, types, commands) = checked_source("fn take { echo \"$1\" }\ntake word\n");
         let mut functions = FunctionFacts::new(&program);
         // Contradict the AST to distinguish retained facts from re-analysis.
         change(&mut functions);
@@ -254,6 +261,7 @@ mod invariant_tests {
             &std::rc::Rc::new(functions),
             &crate::bindings::global_names(&program),
             &program_referenced_fds(&program),
+            &commands,
         )
         .1
     }
@@ -288,7 +296,7 @@ mod invariant_tests {
 
     #[test]
     fn checked_collection_signatures_survive_lowering() {
-        let (program, types) = checked_source(
+        let (program, types, commands) = checked_source(
             r#"
 fn sink { echo "$(len A) $(len B) $(len C) $(len D) $(len E)" }
 fn relay { sink =A =B =C =D =E }
@@ -311,6 +319,7 @@ start
             &functions,
             &crate::bindings::global_names(&program),
             &program_referenced_fds(&program),
+            &commands,
         );
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let slots = [
@@ -330,7 +339,7 @@ start
 
     #[test]
     fn checked_collection_signatures_preserve_unknowns() {
-        let (_, types) = checked_source(
+        let (_, types, _) = checked_source(
             r#"
 fn sink { echo "$(len A)" }
 fn dormant { sink =A }

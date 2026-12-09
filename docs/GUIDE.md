@@ -174,14 +174,19 @@ canonical binding IDs and lowering-origin IDs have distinct namespaces.
 `CheckedTypes` is the type checker's result, not a hint to a second inference
 pass. The integration driver's `prepare_source` retains the readable and
 bound trees, canonical `SourceNames`, const/scratch declaration facts, actual
-checked types, source global identities, source-FD reservations and shared
-function/semantic analyses in `CheckedSource`, without invoking native
-lowering. `prepare_program` adds the final
-`SsaProgram` and existing lower-dependent admission checks. Lowering consumes
+checked types, source global identities, source-FD reservations, resolved
+command dependencies/exec targets and shared function/semantic analyses in
+`CheckedSource`, without invoking native lowering. `prepare_program` adds the
+final `SsaProgram` and existing lower-dependent admission checks. Lowering consumes
 those same source facts and keeps a name-table copy for its existing consumers.
 The existing canonical collectors run after source checking; lowering does not
 reconstruct the global or descriptor sets. JSON exports those source facts and
 projects global storage categories through the actual `CheckedTypes`.
+Command facts come from the canonical source resolver. Native lowering consumes
+its resolved heads and source-keyed exec targets instead of resolving again;
+JSON and manifests use its dependency set, including absolute exec targets.
+The synthetic success shared by omitted C-for conditions and background-list
+placeholders is the in-process `:`, not a PATH-dependent external `true`.
 Lowering-created immutable identities and late ERR imports still come from SSA.
 The early declaration facts must not replace the completed ERR import set.
 Signal planning and handler checks retain their existing order. This internal
@@ -795,14 +800,14 @@ cannot exclude a bug in their shared frontend, SSA or runtime.
 
 Native executables embed source, IR and command-manifest text.
 `--extract` retrieves their original bytes. `--emit-ir` renders inert
-[JSON version 8](IR.md): the pre-binding source-shaped tree plus linked
+[JSON version 9](IR.md): the pre-binding source-shaped tree plus linked
 compiler facts, after the shared SSA taint gate. It retains handlers,
 best-effort markers, compound updates and C-style loop sections.
 Consumers must refuse unknown versions and unsupported constructs rather
-than erase their semantics. `--manifest` reports dependencies collected
-during lowering and still exits before that final gate. Neither artifact
-establishes target-toolchain availability or authenticates externally edited
-content; successful JSON emission does not itself produce an executable.
+than erase their semantics. `--manifest` reports dependencies retained by
+shared source resolution and still exits before that final gate. Neither
+artifact establishes target-toolchain availability or authenticates externally
+edited content; successful JSON emission does not itself produce an executable.
 
 Both x86-64 and AArch64 Linux compilers emit either native target.
 All four host/target combinations have full native/C spec acceptance:
