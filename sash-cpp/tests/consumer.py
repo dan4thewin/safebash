@@ -45,7 +45,8 @@ MUTATIONS = [
     ("omitted-source-fd", "descriptors", ("facts", "source_fds"), [1], "invalid IR:"),
     ("missing-capture-result", "captures", ("facts", "native_lowering", "capture_results", 0), REMOVE, "invalid IR:"),
     ("wrong-capture-result", "captures", ("facts", "native_lowering", "capture_results", 0, "value", "result"), {"kind": "value", "type": "int"}, "invalid IR:"),
-    ("missing-private-entry", "inputs", ("facts", "native_lowering", "private_initializations"), [], "invalid IR:"),
+    ("missing-private-entry-field", "inputs", ("facts", "native_lowering", "private_initializations"), REMOVE, "invalid IR:"),
+    ("dangling-private-entry-origin", "inputs", ("facts", "native_lowering", "private_initializations", 0, "body_origin"), 999999, "invalid IR:"),
     ("wrong-call-caller", "inputs", ("facts", "collection_calls", 0, "caller"), "inputs", "invalid IR:"),
     ("wrong-call-position", "inputs", ("facts", "collection_calls", 0, "arguments", 0, "position"), 9, "invalid IR:"),
     ("source-not-bound-name", "inputs", ("facts", "collection_calls", 0, "arguments", 0, "name"), "local_values", "invalid IR:"),
@@ -169,6 +170,21 @@ def positive(suite, name, path):
                  data=path.read_bytes())
     succeeded(result, name + ": --check")
     require(not result.stdout and not result.stderr, name + ": --check output")
+
+
+def source_entry_control(suite, name, document):
+    require(document["facts"]["native_lowering"]["private_initializations"],
+            name + ": private-entry control has no native initializations")
+    data = mutated(document, ("facts", "native_lowering", "private_initializations"), [])
+    expected = (suite.options.corpus / (name + ".cpp")).read_bytes()
+    result = run([*suite.consumer, "-"], suite.build / (name + "-source-entry"), data=data)
+    succeeded(result, name + ": source-owned private entry")
+    require(result.stdout == expected and not result.stderr,
+            name + ": native initializations changed generated C++")
+    result = run([*suite.consumer, "--check", "-"],
+                 suite.build / (name + "-source-entry-check"), data=data)
+    succeeded(result, name + ": source-owned private-entry check")
+    require(not result.stdout and not result.stderr, name + ": private-entry check output")
 
 
 def build_helper_controls(suite):
@@ -549,6 +565,9 @@ def main():
     for name, fixture, path, value, message in MUTATIONS:
         data = mutated(documents[fixture], path, value)
         suite.case(name, lambda: suite.refuse(name, data, message))
+    for name in ("functions", "inputs", "capture-scopes", "buffer-scopes"):
+        suite.case("source-private-entry-" + name,
+                   lambda: source_entry_control(suite, name, documents[name]))
     data = json.dumps(documents["functions"]).encode()
     version = f'"ir_version": {WIRE_VERSION}'.encode()
     for name, bad in (

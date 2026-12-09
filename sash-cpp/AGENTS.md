@@ -127,6 +127,13 @@ is borrowed through the full synchronous `run` call, including handlers.
 The JSON producer exports the canonical source-FD set and the generated
 driver consumes it.
 
+Private function/capture declarations use the body's checked lexical owner
+and each owned binding's actual checked type. Value-initialize those locals
+on entry; do not reset globals, enclosing locals, args, slots or predicate
+binders. Native initialization visits are optional evidence, not the
+declaration inventory. JSON9 still requires the array field and validates
+any supplied rows; an empty array must not change generated code.
+
 Persistent redirects snapshot the whole destination set, apply the ordered
 list, replace all three invoker snapshots atomically, then commit the bindings.
 Failure restores descriptors and flags, not earlier file effects. Construct
@@ -210,8 +217,9 @@ schema-checked observations, not translation inputs. Do not add an ordinary
 timing table or preserve native partial-lifting bugs. Keep measured native
 differences explicit in the corpus and the existing native repair owner.
 Command-bearing exec uses JSON9's retained resolved target, never a second
-PATH lookup or the authored bare word; a retained path is not necessarily
-absolute, so enforce the consumer's admitted-path requirement separately.
+PATH lookup or the authored bare word. The shared source resolver supplies
+absolute paths; the consumer still independently rejects relative or
+NUL-containing targets in edited JSON.
 `exec_program` replaces the current process without another fork, including
 from separately rendered functions. Keep the active child's typed failure
 publication across those calls. Source argv/NUL failures are terminal status 1;

@@ -352,14 +352,20 @@ impl<'a> Emitter<'a> {
     }
 
     fn private_entry(&mut self, body: &Body) -> Result<(), String> {
-        if let Some(bindings) = self.checked.entries.get(&id(body)?).cloned() {
-            for binding in bindings {
-                self.line(&format!(
-                    "[[maybe_unused]] {} {}{{}};",
-                    cpp_type(self.checked.binding_type(binding)?),
-                    self.names[binding]
-                ));
-            }
+        let scope = self.checked.node_scope(id(body)?)?.id;
+        for binding in self
+            .checked
+            .bindings
+            .values()
+            .copied()
+            .filter(|binding| binding.owner == scope)
+            .collect::<Vec<_>>()
+        {
+            self.line(&format!(
+                "[[maybe_unused]] {} {}{{}};",
+                cpp_type(self.checked.binding_type(&binding.id)?),
+                self.names[binding.id.as_str()]
+            ));
         }
         Ok(())
     }

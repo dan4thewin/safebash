@@ -1,5 +1,5 @@
 use super::{ensure, source_id, unique, Checked};
-use crate::tree::{id, AnyNode};
+use crate::tree::AnyNode;
 use crate::wire::ast::{ExprKind, Scalar, Source, Stmt, StmtKind};
 use crate::wire::facts::*;
 use std::collections::{BTreeMap, BTreeSet};
@@ -128,48 +128,6 @@ impl<'a> Checked<'a> {
                 )),
                 "duplicate private initialization",
             )?;
-            self.entries
-                .entry(node)
-                .or_default()
-                .insert(&initialization.target.name);
-        }
-        for scope in self.scopes.values() {
-            let body = match &scope.owner {
-                ScopeKind::Function { name } => {
-                    let StmtKind::Function { body, .. } = &self.definitions[name.as_str()].kind
-                    else {
-                        unreachable!()
-                    };
-                    Some(body)
-                }
-                ScopeKind::Capture { .. } => {
-                    let carrier = scope
-                        .node
-                        .ok_or_else(|| "capture carrier missing".to_owned())?;
-                    let AnyNode::Expr(expr) = self.tree.get(carrier)? else {
-                        unreachable!()
-                    };
-                    let ExprKind::CommandSubstitution { body } = &expr.kind else {
-                        unreachable!()
-                    };
-                    Some(body)
-                }
-                ScopeKind::Global {} | ScopeKind::Predicate { .. } => None,
-            };
-            if let Some(body) = body {
-                for binding in self
-                    .bindings
-                    .values()
-                    .filter(|binding| binding.owner == scope.id)
-                {
-                    ensure(
-                        self.entries
-                            .get(&id(body)?)
-                            .is_some_and(|entry| entry.contains(binding.id.as_str())),
-                        "missing actual private-entry initialization",
-                    )?;
-                }
-            }
         }
         for construction in &lowering.scratch_constructions {
             lowering_origin(&origins, construction.origin)?;

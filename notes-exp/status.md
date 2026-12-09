@@ -32,11 +32,19 @@ them again. JSON9 exports them independently of native copies, using actual
 checked types for global storage. Exec targets keep their legacy
 `native_lowering` field path. Synthetic immutability and late ERR imports remain
 native-dependent.
-[Journal 084](journal/084-source-command-resolution.md) records the latest
-prerequisite and its compiled ownership controls. It also repairs omitted
+[Journal 084](journal/084-source-command-resolution.md) records command
+resolution and its compiled ownership controls. It also repairs omitted
 absolute-exec manifest entries and makes the common synthetic-success builder
 use `:`, eliminating false background dependencies and PATH-dependent omitted
-C-for conditions. Source preparation avoids native lowering, but the CLI,
+C-for conditions.
+
+Private C++ declarations now come directly from each body's checked lexical
+owner and its owned bindings' checked types, not native initialization visits.
+Named and capture entry retain fresh locals without resetting enclosing/global
+state or inherited arguments/slots. JSON9 still requires the observation array
+and checks supplied rows, but an empty array leaves generated C++ unchanged.
+[Journal 085](journal/085-source-private-entry.md) records this bounded consumer
+prerequisite. Source preparation avoids native lowering, but the CLI,
 remaining checks and consumer joins still require it; native-free
 source-to-C++ compilation is not yet delivered.
 
@@ -161,17 +169,17 @@ Forwarded external/exec setup and captured-predicate setup also have explicit
 native expectations and repair owners. DG's existing direction keeps correct
 C++ forwarding instead of copying the native defect; DD88 already settles
 the captured-predicate attached-redirect rule.
-Linux GCC/Clang and actual arm64 Apple Clang/libc++ each admit their own corpus
-and pass 211 consumer boundary groups. Runtime/generated execution passes on
-all three and supported GNU ASan, with 100 runtime groups and four helper I/O
-cases; the current ASan campaign independently generates its own corpus.
-Those multi-toolchain campaigns belong to the preceding process/reader
-delivery. The C++ sources remain unchanged; journal 084 reruns the ordinary
-GCC slice with fresh products, not Clang, Apple or sanitizer campaigns.
-The native gate has 13,790 checks, preserving all 13,786 preceding
-identities/statuses and adding exactly four: `ex.58` and `cforir.20` in both
-modes. There are no retirements or flips.
-The same 22 C skips remain. See the
+The preceding process/reader campaigns on Linux GCC/Clang and actual arm64
+Apple Clang/libc++ each admit their own corpus and pass 211 consumer boundary
+groups. Runtime/generated execution passes on all three and supported GNU
+ASan, with 100 runtime groups and four helper I/O cases; that ASan campaign
+independently generates its own corpus.
+The handwritten C++ runtime/examples are unchanged. Journal 085 reruns the
+ordinary GCC 9.4.0/C++17 slice with fresh products and 216 consumer boundary
+cases, not Clang, Apple or sanitizer campaigns. The generated-execution and
+native-comparison counts stay 168 and 167.
+The latest native gate preserves all 13,790 preceding identities/statuses,
+with no additions, retirements or flips and the same 22 C skips. See the
 [capability manifest](../sash-cpp/transpiler/README.md),
 [wire reference](../docs/IR.md) and
 [journal 075](journal/075-sole-reader-pipeline-captures.md) for the sole-reader

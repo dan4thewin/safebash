@@ -79,12 +79,22 @@ targets, effective void/status/int results and typed collection-slot mappings.
 Status results retain numeric status separately from condition truth;
 integer results remain distinct checked i64 values.
 
-Qualified native lowering observations are supplementary facts, not a
-portable execution plan. In particular, native dependency observations need
-not enumerate every source external operation. Admitted command paths must
-be absolute and NUL-free; the producer can retain slash-containing relative
-exec targets, which this bounded consumer refuses. The consumer does not
-resolve PATH again.
+Private declarations come from the body's checked lexical owner and each
+owned binding's checked type, with ordinary C++ value initialization at entry.
+Globals, enclosing locals, arguments, slots and predicate binders are not
+reinitialized there. Native private-initialization rows no longer supply
+this inventory: an empty array produces identical C++. JSON9 still requires
+the field and checks supplied rows for valid origins, ownership, types and
+duplicates.
+
+Native lowering observations are not a portable execution plan. Resolved
+dependencies and exec targets now come from shared source resolution, even
+though JSON9 retains exec targets under `native_lowering`. The producer
+supplies absolute paths; the consumer independently rejects relative or
+NUL-containing paths in edited JSON and does not resolve PATH again.
+Capture results, reader completion and other admission joins still require
+native observations. The complete checked source-to-C++ path is not yet
+[backend-independent](../../notes-exp/tasks/cpp-backend-independent-frontend.md).
 Absent portable signal planning cannot be interpreted as a safe empty plan.
 
 DG explicitly selected arguments-first throughout C++: evaluate and retain

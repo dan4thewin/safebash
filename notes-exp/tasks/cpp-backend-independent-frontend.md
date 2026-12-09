@@ -68,6 +68,20 @@ independent of native state. The exec-target field keeps its legacy
 `native_lowering` location; moving its producer does not yet replace the complete
 serialized contract.
 
+Private C++ declarations now use the existing checked lexical owners and
+binding types directly. The consumer no longer reconstructs a declaration
+inventory from native initialization visits or requires a complete native
+initialization list. Named/capture entry still initializes only newly owned
+locals; globals, inherited locals, arguments, slots and predicate binders
+retain their separate lifetimes. JSON9's array field remains required and
+supplied observations retain their consistency checks. No new ownership
+analysis, source fact or wire shape was needed.
+[Journal 085](../journal/085-source-private-entry.md) records the source-owner
+join and its independent consumer controls.
+The zero-change 13,790-check ordinary gate and fresh GCC slice pass, including
+216 boundary cases. This closes the private-declaration dependency, not the
+remaining capture/reader/admission joins or the complete frontend requirement.
+
 The late ERR import set, lowering-created immutable identities and remaining
 lowering observations still use their existing producers. Source const/scratch
 identities cannot replace synthetic argument collections, and early declaration

@@ -388,6 +388,13 @@ scope's carrier to its structural `body.id`, then to the origin's body source;
 the carrier and body IDs are different. Scratch construction rows are
 `{origin, bindings}`.
 
+The C++ consumer obtains private declarations directly from checked lexical
+owners and binding types, not from these native initialization visits.
+JSON9 still requires `private_initializations`, but an empty array leaves
+generated C++ unchanged. Supplied rows must still have consistent origins,
+ownership and native storage types, without duplicate visits. This removes
+one native dependency; capture/result/reader and other required joins remain.
+
 `capture_results` has node rows of `{source, result}`. A result is
 `value {type}` or `stdout`; a sole echo is stdout, not a direct string value.
 This is separate from presence/match results, transport and taint. `handler_inputs` contains
