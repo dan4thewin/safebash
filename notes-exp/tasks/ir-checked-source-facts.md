@@ -39,11 +39,16 @@ slice, not by this producer milestone or by treating native observations
 as executable SSA. [Journal 062](../journal/062-generated-stage-redirects.md)
 adds actual stage-redirect placement from the native preparation path.
 
-Canonical names and const/scratch declarations now belong to `CheckedSource`,
-prepared without native lowering and consumed by both lowering and JSON export.
-Late ERR imports and native-only properties remain on their existing paths.
+Canonical names, const/scratch declarations, source global identities and
+source-FD reservations now belong to `CheckedSource`, prepared without native
+lowering and consumed by both lowering and JSON export. Global storage
+categories use the checker's actual types. Late ERR imports, synthetic
+immutable identities and other native-only properties retain their existing
+paths.
 [Journal 082](../journal/082-canonical-source-preparation.md) records this
-ownership separation. The original retention milestone remains delivered;
+ownership separation's first unit; [journal 083](../journal/083-source-program-properties.md)
+extends it to globals and descriptors. The original retention milestone remains
+delivered;
 [whole-path backend independence](cpp-backend-independent-frontend.md) is a
 separate, unfinished obligation, including the remaining safety checks.
 
@@ -222,7 +227,8 @@ export-side inference pass.
   fully checked merely because `--emit-ir` returned before a later shared
   SSA backstop. Record bypasses rather than erasing them.
 - [x] Package readable/bound source, actual checked types, shared function
-  analyses and final SSA-owned binding/descriptor facts in one driver result.
+  analyses, source-owned binding/global/descriptor facts and final native
+  preparation in one driver result.
   Preserve native/C and manifest admission; JSON's later SSA gate is the
   explicitly selected DD16 change.
 - [x] Record actual source/SSA taint enforcement, including explicit bypass

@@ -458,6 +458,8 @@ struct CheckedSource {
     bound: ir::Program,
     names: bindings::SourceNames,
     binding_facts: bindings::BindingFacts,
+    globals: std::collections::HashSet<String>,
+    source_fds: Vec<i64>,
     types: type_check::CheckedTypes,
     functions: std::rc::Rc<function_facts::FunctionFacts>,
     semantics: SemanticAnalysis,
@@ -504,14 +506,7 @@ fn prepare_program(input: &str, text: &str, flags: &[&str]) -> PreparedProgram {
     let source = prepare_source(input, text, validation.source_taint, regex_syntax);
 
     // Transform-time compile errors precede the dead-variable gate for every backend.
-    let mut ssa = transform_or_exit(
-        input,
-        &source.bound,
-        &source.names,
-        &source.types,
-        &source.binding_facts,
-        &source.functions,
-    );
+    let mut ssa = transform_or_exit(input, &source);
     ssa.source_names = source.names.clone();
     reject_bound_diagnostics(
         input,
@@ -558,11 +553,15 @@ fn prepare_source(
     let (types, semantics, binding_facts) =
         run_semantic_checks(input, &bound, source_taint, &names);
     let functions = std::rc::Rc::new(function_facts::FunctionFacts::new(&bound));
+    let globals = bindings::global_names(&bound);
+    let source_fds = ir::program_referenced_fds(&bound);
     CheckedSource {
         readable,
         bound,
         names,
         binding_facts,
+        globals,
+        source_fds,
         types,
         functions,
         semantics,
@@ -913,18 +912,18 @@ fn type_check_or_exit(
 ///
 /// Runs before `maybe_emit_alt_output` so the alt-output backends reject
 /// exactly the programs native does.
-fn transform_or_exit(
-    input: &str,
-    program: &crate::ir::Program,
-    names: &bindings::SourceNames,
-    type_map: &type_check::CheckedTypes,
-    bindings: &bindings::BindingFacts,
-    functions: &std::rc::Rc<function_facts::FunctionFacts>,
-) -> crate::ssa::SsaProgram {
-    let (ssa, diags) = transform::ir_to_ssa_typed(program, type_map, bindings, functions);
+fn transform_or_exit(input: &str, source: &CheckedSource) -> crate::ssa::SsaProgram {
+    let (ssa, diags) = transform::ir_to_ssa_typed(
+        &source.bound,
+        &source.types,
+        &source.binding_facts,
+        &source.functions,
+        &source.globals,
+        &source.source_fds,
+    );
     if !diags.is_empty() {
         for d in &diags {
-            eprintln!("{}:{}", input, names.restore(d));
+            eprintln!("{}:{}", input, source.names.restore(d));
         }
         std::process::exit(1);
     }
@@ -3073,6 +3072,41 @@ echo "$captured"
     }
 
     #[test]
+    fn prepared_frontend_program_properties_ignore_native_copies() {
+        let mut prepared = prepare_program("frontend-properties.sb", SOURCE, &[]);
+        run_ssa_taint_gate("frontend-properties.sb", &mut prepared, &[]);
+        let before: serde_json::Value = serde_json::from_str(&emit_ir::emit_ir(&prepared)).unwrap();
+        assert_eq!(
+            before["facts"]["binding_properties"]["global_storage"],
+            serde_json::json!([
+                {"binding": "captured", "storage": "string"},
+                {"binding": "frozen", "storage": "string"},
+                {"binding": "numbers", "storage": "table"},
+                {"binding": "total", "storage": "int"},
+                {"binding": "value", "storage": "string"},
+            ])
+        );
+        assert_eq!(
+            before["facts"]["source_fds"],
+            serde_json::json!([1, 7, 17, 19, 23, 31, 37])
+        );
+        prepared.ssa.globals.clear();
+        prepared.ssa.user_fds.clear();
+        let after: serde_json::Value = serde_json::from_str(&emit_ir::emit_ir(&prepared)).unwrap();
+        let changed: Vec<_> = [
+            "/facts/binding_properties/global_storage",
+            "/facts/source_fds",
+        ]
+        .into_iter()
+        .filter(|path| before.pointer(path) != after.pointer(path))
+        .collect();
+        assert!(
+            changed.is_empty(),
+            "frontend program properties depend on native copies: {changed:?}"
+        );
+    }
+
+    #[test]
     fn prepared_source_retains_checked_joins() {
         let source = prepare_source(
             "prepared-source.sb",
@@ -3080,6 +3114,14 @@ echo "$captured"
             TaintEnforcement::Enforced,
             regex_validate::Syntax::Plan9,
         );
+        assert_eq!(
+            source.globals,
+            ["numbers", "total", "captured", "frozen", "value"]
+                .map(str::to_string)
+                .into_iter()
+                .collect()
+        );
+        assert_eq!(source.source_fds, vec![1, 7, 17, 19, 23, 31, 37]);
         let original = source
             .readable
             .function_defs()
@@ -3139,6 +3181,22 @@ echo "$captured"
             source.functions.scalars["tell"].arity,
             function_facts::Arity::Fixed { min: 1, max: 1 }
         );
+    }
+
+    #[test]
+    fn prepared_native_properties_use_retained_source_facts() {
+        let mut source = prepare_source(
+            "native-properties.sb",
+            "const answer=ready\necho \"$answer\" 7>/dev/null\n",
+            TaintEnforcement::Enforced,
+            regex_validate::Syntax::Plan9,
+        );
+        assert!(source.globals.remove("answer"));
+        assert_eq!(source.source_fds, vec![7]);
+        source.source_fds = vec![43];
+        let ssa = transform_or_exit("native-properties.sb", &source);
+        assert!(ssa.globals.is_empty(), "native lowering re-derived globals");
+        assert_eq!(ssa.user_fds, vec![43], "native lowering re-derived FDs");
     }
 
     #[test]

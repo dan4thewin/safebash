@@ -11,11 +11,13 @@ pub(crate) fn ir_to_ssa_typed(
     types: &crate::type_check::CheckedTypes,
     bindings: &crate::bindings::BindingFacts,
     functions: &std::rc::Rc<crate::function_facts::FunctionFacts>,
+    globals: &HashSet<String>,
+    source_fds: &[i64],
 ) -> (SsaProgram, Vec<String>) {
     let mut ssa = SsaProgram::new();
     ssa.binding_facts = bindings.clone();
-    ssa.globals = source_globals(program, types);
-    ssa.user_fds = program_referenced_fds(program);
+    ssa.globals = source_globals(globals, types);
+    ssa.user_fds = source_fds.to_vec();
     ssa.source_bindings = types.vars.keys().cloned().collect();
     ssa.immutable_bindings.extend(
         ssa.binding_facts
@@ -93,22 +95,22 @@ fn seed_global_collections(program: &Program, ssa: &SsaProgram, state: &mut Vers
 }
 
 fn source_globals(
-    program: &Program,
+    globals: &HashSet<String>,
     types: &crate::type_check::CheckedTypes,
 ) -> std::collections::BTreeMap<String, GlobalType> {
-    crate::bindings::global_names(program)
-        .into_iter()
+    globals
+        .iter()
         .map(|name| {
             let var_type = types
                 .vars
-                .get(&name)
+                .get(name)
                 .expect("every source global has a checked type");
-            let kind = match (types.collections.contains_key(&name), var_type) {
+            let kind = match (types.collections.contains_key(name), var_type) {
                 (true, _) => GlobalType::Table,
                 (false, VarType::Int) => GlobalType::Int,
                 (false, VarType::String) => GlobalType::String,
             };
-            (name, kind)
+            (name.clone(), kind)
         })
         .collect()
 }
@@ -250,6 +252,8 @@ mod invariant_tests {
             &types,
             &crate::bindings::BindingFacts::default(),
             &std::rc::Rc::new(functions),
+            &crate::bindings::global_names(&program),
+            &program_referenced_fds(&program),
         )
         .1
     }
@@ -305,6 +309,8 @@ start
             &types,
             &crate::bindings::BindingFacts::default(),
             &functions,
+            &crate::bindings::global_names(&program),
+            &program_referenced_fds(&program),
         );
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let slots = [

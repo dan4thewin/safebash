@@ -49,14 +49,22 @@ storage/checkpoint choices into a nominally frontend interface.
 ## Progress: canonical source ownership, 2026-12-09
 
 `CheckedSource` now owns the resolver's original `SourceNames` and the
-canonical const/scratch declaration facts. `prepare_source` runs the existing
-shared source passes without entering native lowering; `prepare_program`
-consumes that package for its unchanged native preparation and later checks.
-JSON9 names and const/scratch properties no longer depend on native copies.
-The late ERR import set, native storage/immutability, descriptors and remaining
-lowering observations still use their existing producers.
+canonical const/scratch declaration facts, source global identities and source-FD
+reservations. `prepare_source` runs the existing shared source passes and
+collectors without entering native lowering; `prepare_program` consumes that
+package for its unchanged native preparation and later checks. Native lowering
+uses the retained global/descriptor sets instead of collecting them again.
+JSON9 names, const/scratch properties, global storage categories and source
+descriptors no longer depend on native copies. Storage categories use actual
+checked types, not a second inference pass.
 [Journal 082](../journal/082-canonical-source-preparation.md) records this
-bounded prerequisite and its independence/preservation evidence.
+separation's first unit; [journal 083](../journal/083-source-program-properties.md)
+records global/descriptor ownership and its independent controls.
+
+The late ERR import set, lowering-created immutable identities, external
+dependencies and remaining lowering observations still use their existing
+producers. Source const/scratch identities cannot replace synthetic argument
+collections, and early declaration facts cannot replace completed ERR imports.
 
 The delivery boxes below remain open. The CLI still enters native preparation,
 the required scratch/regex/terminal/SSA-taint gates have not migrated, and

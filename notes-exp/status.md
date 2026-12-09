@@ -24,14 +24,17 @@ or duplicating taint analysis in the consumer is not the migration.
 [Journal 081](journal/081-source-shaped-backend-independence.md) records
 the architectural correction and revised owners, not an implementation.
 
-`prepare_source` now owns canonical names and const/scratch declaration facts
-alongside the readable/bound trees and actual shared analyses. JSON9 exports
-these source facts independently of native copies. Native/C still consume the
-same facts and retain all later checks; late ERR imports and native storage
-remain SSA-owned. [Journal 082](journal/082-canonical-source-preparation.md)
-records this first prerequisite. Source preparation avoids native lowering,
-but the CLI, remaining checks and consumer joins still require it; native-free
-source-to-C++ compilation is not yet delivered.
+`prepare_source` now owns canonical names, const/scratch declaration facts,
+global identities and source descriptors alongside the readable/bound trees
+and actual shared analyses. Native lowering consumes the retained facts
+without recollecting them. JSON9 exports them independently of native copies,
+using actual checked types for global storage. Synthetic immutability and
+late ERR imports remain native-dependent.
+[Journal 083](journal/083-source-program-properties.md) records the current
+prerequisite, its six compiled ownership controls and exact native/C/artifact
+preservation. Source preparation avoids native lowering, but the CLI, remaining
+checks and consumer joins still require it; native-free source-to-C++
+compilation is not yet delivered.
 
 The existing [signal owner](tasks/ir-signal-plan-export.md) now implements
 source/runtime behavior, not a serialized native schedule. Retained native
@@ -158,9 +161,9 @@ Linux GCC/Clang and actual arm64 Apple Clang/libc++ each admit their own corpus
 and pass 211 consumer boundary groups. Runtime/generated execution passes on
 all three and supported GNU ASan, with 100 runtime groups and four helper I/O
 cases; the current ASan campaign independently generates its own corpus.
-Those Linux and Apple campaigns belong to the preceding process/reader
-delivery. Their C++ sources/products remain unchanged; the internal metadata
-increment did not rerun those campaigns.
+Those multi-toolchain campaigns belong to the preceding process/reader
+delivery. The C++ sources remain unchanged; journal 083 reruns the ordinary
+GCC slice with fresh products, not Clang, Apple or sanitizer campaigns.
 The native gate preserves all 13,786 preceding identities/statuses unchanged,
 with no additions, retirements or flips.
 The same 22 C skips remain. See the
@@ -198,11 +201,13 @@ Existing bounded jobs preserve native's wrapper/PID contract, and persistent set
 still checks under discard; no other pending native policies are adopted.
 `glob` and `rglob` remain refused together under the
 [remaining runtime's common-selector owner](tasks/cpp-transpiler-runtime-before-ir.md#remaining-directory-selectors).
-The active delivery is [signal-plan export](tasks/ir-signal-plan-export.md),
-then [checkpoint placement](tasks/ir-signal-checkpoint-emission.md). Signal
-planning remains explicitly unavailable until that bridge is implemented.
-Actual invocation identities and typed candidate boundaries are retained
-internally; portable contextual choices and complete source-edge mapping remain.
+The active cross-cutting delivery is
+[backend-independent preparation](tasks/cpp-backend-independent-frontend.md).
+The [signal](tasks/ir-signal-plan-export.md) and
+[checkpoint](tasks/ir-signal-checkpoint-emission.md) owners must supply
+source/runtime behavior without requiring native scheduling observations.
+Signal support remains explicitly unavailable until their implementation and
+execution gates pass.
 Relative exec targets, cwd mutation, self-tail calls and remaining core
 values/collections/control forms retain [language completion](tasks/cpp-language-completion.md),
 as already recorded in the inventory. ERR attempts remain there too.

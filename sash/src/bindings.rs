@@ -1137,6 +1137,8 @@ echo "$rewritten"
             types,
             facts,
             &std::rc::Rc::new(crate::function_facts::FunctionFacts::new(program)),
+            &global_names(program),
+            &program_referenced_fds(program),
         );
         assert!(errors.is_empty(), "{errors:?}");
         ssa

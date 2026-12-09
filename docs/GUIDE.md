@@ -174,12 +174,15 @@ canonical binding IDs and lowering-origin IDs have distinct namespaces.
 `CheckedTypes` is the type checker's result, not a hint to a second inference
 pass. The integration driver's `prepare_source` retains the readable and
 bound trees, canonical `SourceNames`, const/scratch declaration facts, actual
-checked types and shared function/semantic analyses in `CheckedSource`,
-without invoking native lowering. `prepare_program` adds the final
+checked types, source global identities, source-FD reservations and shared
+function/semantic analyses in `CheckedSource`, without invoking native
+lowering. `prepare_program` adds the final
 `SsaProgram` and existing lower-dependent admission checks. Lowering consumes
 those same source facts and keeps a name-table copy for its existing consumers.
-JSON exports names and const/scratch facts from the source package; source-FD
-reservations, native storage and late ERR imports still come from SSA.
+The existing canonical collectors run after source checking; lowering does not
+reconstruct the global or descriptor sets. JSON exports those source facts and
+projects global storage categories through the actual `CheckedTypes`.
+Lowering-created immutable identities and late ERR imports still come from SSA.
 The early declaration facts must not replace the completed ERR import set.
 Signal planning and handler checks retain their existing order. This internal
 separation is a prerequisite, not yet a native-free source-to-C++ path.

@@ -328,6 +328,12 @@ are sorted name arrays; storage is `int`, `string` or `table`. ERR imports
 are the actual contextual analysis, not universal readonly/global-read
 classification; an empty ERR body can still have imports.
 
+Const/scratch declarations and global identities belong to checked source
+preparation. Global storage categories use the checker's actual scalar and
+collection types, not native storage copies. `immutable` still includes
+lowering-created argument collections, and `err_imports` still comes from the
+late contextual gate; neither is replaced by source declarations alone.
+
 `acquisitions` has node rows of `{source, classification}`. Classification is
 `value {introduces_taint}`, `output {buffer_eligible}`, `file_read` or
 `unresolved`. `function_outputs` contains `{name, paths}`, where paths has
@@ -347,9 +353,13 @@ empty origin sets are not proof of clean input.
 Targets identify the validator's lexical destination; never count loops
 across a function/capture body boundary.
 
-`source_fds` is the canonical source descriptor set; a runtime must also
-reserve standard descriptors. `external_dependencies` is the sorted resolved dependency list.
-Runtime private descriptor numbers are not source identities.
+`source_fds` is the canonical source descriptor set retained by checked source
+preparation, including unused functions, nested operands, handlers and literal
+close operands. Lowering consumes the same set; export does not depend on its
+native copy. A runtime must also reserve standard descriptors.
+`external_dependencies` remains the sorted resolved dependency list collected
+through native preparation. Runtime private descriptor numbers are not source
+identities.
 
 ## Supplemental native lowering observations
 

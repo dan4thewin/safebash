@@ -2,14 +2,12 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde_json::{json, Value};
 
-use crate::bindings::{BindingFacts, BindingRef, BindingRole, BindingUse, ScopeKind, ScopeOwner};
+use crate::bindings::{BindingRef, BindingRole, BindingUse, ScopeKind, ScopeOwner};
 use crate::function_facts::{Arity, ArityDefect, ExitSummary, FnClass, ScalarSignature};
 use crate::ir::{NodeId, Span};
 use crate::output_taint::{Acquisition, AcquisitionKind, OutputPaths};
 use crate::resolve::{ArithDenotation, CommandTarget};
-use crate::ssa::{
-    self, BuiltinCmd, CaptureResultKind, GlobalType, IntrinsicVerdict, ResultContext, VarRef,
-};
+use crate::ssa::{self, BuiltinCmd, CaptureResultKind, IntrinsicVerdict, ResultContext, VarRef};
 use crate::type_check::{
     AssignmentValue, CheckedTypes, CollectionArgument, CollectionCall, CollectionSignature,
     CollectionType, IntegerOperand, ResolvedOperation, SlotBinding,
@@ -18,7 +16,7 @@ use crate::validate::{
     InputObservation, InputObservationKind, LoopTransfer, LoopTransferKind, Origins,
     OutputQuerySite, ReaderInput, TaintOrigin,
 };
-use crate::PreparedProgram;
+use crate::{CheckedSource, PreparedProgram};
 
 use super::{sequence, source, var_type};
 
@@ -39,7 +37,7 @@ pub(super) fn emit(prepared: &PreparedProgram) -> Value {
         "functions": functions(prepared),
         "operations": sequence(&prepared.source.types.operations, operation),
         "collection_calls": sequence(&prepared.source.types.collection_calls, collection_call),
-        "binding_properties": binding_properties(&prepared.source.binding_facts, ssa),
+        "binding_properties": binding_properties(&prepared.source, ssa),
         "acquisitions": node_rows(&taint.output.acquisitions.borrow(), acquisition),
         "function_outputs": named_rows(&taint.function_summaries, |name, summary| json!({
             "name": name, "paths": output_paths(&summary.stdout),
@@ -48,7 +46,7 @@ pub(super) fn emit(prepared: &PreparedProgram) -> Value {
             "node": id.0, "observations": observations(visits),
         })).collect::<Vec<_>>(),
         "loop_transfers": node_rows(&prepared.source.semantics.loop_controls.transfers, loop_transfer),
-        "source_fds": ssa.user_fds,
+        "source_fds": prepared.source.source_fds,
         "external_dependencies": ssa.external_deps,
         "native_lowering": lowering::emit(ssa),
     })
@@ -287,7 +285,8 @@ fn intrinsic_verdict(value: IntrinsicVerdict) -> &'static str {
     }
 }
 
-fn binding_properties(facts: &BindingFacts, ssa: &ssa::SsaProgram) -> Value {
+fn binding_properties(checked: &CheckedSource, ssa: &ssa::SsaProgram) -> Value {
+    let facts = &checked.binding_facts;
     json!({
         "consts": facts.consts.iter().map(|(binding, site)| json!({
             "binding": binding, "source": source(*site),
@@ -297,17 +296,22 @@ fn binding_properties(facts: &BindingFacts, ssa: &ssa::SsaProgram) -> Value {
         })).collect::<Vec<_>>(),
         "err_imports": ssa.binding_facts.err_imports.as_ref().map(names),
         "immutable": names(&ssa.immutable_bindings),
-        "global_storage": ssa.globals.iter().map(|(binding, ty)| json!({
-            "binding": binding, "storage": global_type(*ty),
+        "global_storage": names(&checked.globals).iter().map(|binding| json!({
+            "binding": binding, "storage": global_type(binding, &checked.types),
         })).collect::<Vec<_>>(),
     })
 }
 
-fn global_type(value: GlobalType) -> &'static str {
-    match value {
-        GlobalType::Int => "int",
-        GlobalType::String => "string",
-        GlobalType::Table => "table",
+fn global_type(binding: &str, types: &CheckedTypes) -> &'static str {
+    if types.collections.contains_key(binding) {
+        "table"
+    } else {
+        var_type(
+            *types
+                .vars
+                .get(binding)
+                .expect("every source global has a checked type"),
+        )
     }
 }
 
