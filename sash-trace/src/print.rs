@@ -334,10 +334,11 @@ impl Printer {
                 }
             } else {
                 // A store record crossing a compound statement or a rewrite of
-                // its binding would report the wrong moment or value.
+                // its binding would report the wrong moment or value. A
+                // function definition executes nothing, so it is not one.
                 let compound = matches!(
                     node.kind,
-                    "if" | "while" | "c_for" | "for" | "case" | "group" | "function"
+                    "if" | "while" | "c_for" | "for" | "case" | "group"
                 );
                 let written = self.written(stmt);
                 pending.retain(|r| match r {
@@ -1441,8 +1442,12 @@ fn synthesized_true(v: &Value) -> R<bool> {
 
 /// A note before a statement containing an attest could separate a capture
 /// from its adjacent attest (SB5088), including one in a following `if` arm,
-/// so the note moves after that statement.
+/// so the note moves after that statement. A function definition runs
+/// nothing where it stands, so an attest in its body does not count.
 fn restricted(stmt: &Value) -> bool {
+    if stmt.get("kind").and_then(Value::as_str) == Some("function") {
+        return false;
+    }
     let mut found = false;
     walk(stmt, &mut |v| {
         if v.get("kind").and_then(Value::as_str) == Some("command")

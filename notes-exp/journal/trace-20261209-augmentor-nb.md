@@ -55,3 +55,15 @@ Against the second harvest (3,607 IR documents), under the shared lock:
 
 The augmentor is a separate workspace; no compiler source changed in this
 step, so the native gate's last pass (rowids 8514937-8528737) still applies.
+
+## Follow-up: a note before a function definition
+
+DG's `_tmp/tnl.sb` lost the store note for `log=…` written just before
+`fn expire_logs`. The attest check walked into the function body, found
+`attest day`, held the note past the definition, and the compound-crossing
+rule then dropped it. A definition executes nothing where it stands, so it
+is now neither restricted nor compound. The corpus results are unchanged
+(3,607 round trip; 3,605 compile with `--trace`; 3,530 deterministic
+programs identical). Two other gaps DG saw there are scope and policy, not
+bugs, and are put to DG: function locals (`day`) get no store notes, and a
+derived clean value (`log`) is printed without its value.
