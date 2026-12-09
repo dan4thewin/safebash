@@ -2,7 +2,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde_json::{json, Value};
 
-use crate::bindings::{BindingRef, BindingRole, BindingUse, ScopeKind, ScopeOwner};
+use crate::bindings::{BindingFacts, BindingRef, BindingRole, BindingUse, ScopeKind, ScopeOwner};
 use crate::function_facts::{Arity, ArityDefect, ExitSummary, FnClass, ScalarSignature};
 use crate::ir::{NodeId, Span};
 use crate::output_taint::{Acquisition, AcquisitionKind, OutputPaths};
@@ -26,7 +26,7 @@ mod lowering;
 
 pub(super) fn emit(prepared: &PreparedProgram) -> Value {
     let ssa = &prepared.ssa;
-    let names = &ssa.source_names;
+    let names = &prepared.source.names;
     let taint = &prepared.source.semantics.taint;
     json!({
         "scopes": names.scopes.iter().enumerate().map(|(id, owner)| scope(id, owner)).collect::<Vec<_>>(),
@@ -39,7 +39,7 @@ pub(super) fn emit(prepared: &PreparedProgram) -> Value {
         "functions": functions(prepared),
         "operations": sequence(&prepared.source.types.operations, operation),
         "collection_calls": sequence(&prepared.source.types.collection_calls, collection_call),
-        "binding_properties": binding_properties(ssa),
+        "binding_properties": binding_properties(&prepared.source.binding_facts, ssa),
         "acquisitions": node_rows(&taint.output.acquisitions.borrow(), acquisition),
         "function_outputs": named_rows(&taint.function_summaries, |name, summary| json!({
             "name": name, "paths": output_paths(&summary.stdout),
@@ -287,8 +287,7 @@ fn intrinsic_verdict(value: IntrinsicVerdict) -> &'static str {
     }
 }
 
-fn binding_properties(ssa: &ssa::SsaProgram) -> Value {
-    let facts = &ssa.binding_facts;
+fn binding_properties(facts: &BindingFacts, ssa: &ssa::SsaProgram) -> Value {
     json!({
         "consts": facts.consts.iter().map(|(binding, site)| json!({
             "binding": binding, "source": source(*site),
@@ -296,7 +295,7 @@ fn binding_properties(ssa: &ssa::SsaProgram) -> Value {
         "scratch": facts.scratch.sites.iter().map(|(binding, site)| json!({
             "binding": binding, "node": site.node.map(|id| id.0), "diagnostic": span(site.span),
         })).collect::<Vec<_>>(),
-        "err_imports": facts.err_imports.as_ref().map(names),
+        "err_imports": ssa.binding_facts.err_imports.as_ref().map(names),
         "immutable": names(&ssa.immutable_bindings),
         "global_storage": ssa.globals.iter().map(|(binding, ty)| json!({
             "binding": binding, "storage": global_type(*ty),

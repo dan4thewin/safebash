@@ -168,17 +168,21 @@ Their origins distinguish exact half-open line/byte-column ranges, enclosing
 locations for reconstructed text, and generated nodes; diagnostic spans stay
 separate. PATH resolution also retains the original command spelling.
 IDs identify occurrences within one parse, not across source edits. JSON
-version 8 links these source occurrences to the retained checked facts;
+version 9 links these source occurrences to the retained checked facts;
 canonical binding IDs and lowering-origin IDs have distinct namespaces.
 
 `CheckedTypes` is the type checker's result, not a hint to a second inference
-pass. The integration driver's `PreparedProgram` keeps the readable and
-bound trees, actual checked types, shared function analyses, and one final
-`SsaProgram` together with the frontend semantic analyses. Lowering still uses
-the bound tree. The retained SSA owns source-name correspondence, canonical
-source-FD reservations and the binding facts completed by the late ERR gate,
-not an earlier partial copy.
-Signal planning and handler checks retain their existing order.
+pass. The integration driver's `prepare_source` retains the readable and
+bound trees, canonical `SourceNames`, const/scratch declaration facts, actual
+checked types and shared function/semantic analyses in `CheckedSource`,
+without invoking native lowering. `prepare_program` adds the final
+`SsaProgram` and existing lower-dependent admission checks. Lowering consumes
+those same source facts and keeps a name-table copy for its existing consumers.
+JSON exports names and const/scratch facts from the source package; source-FD
+reservations, native storage and late ERR imports still come from SSA.
+The early declaration facts must not replace the completed ERR import set.
+Signal planning and handler checks retain their existing order. This internal
+separation is a prerequisite, not yet a native-free source-to-C++ path.
 
 The package records source-taint enforcement separately from the SSA gate.
 IR, native and C output reach the shared backstop; `--no-taint` records

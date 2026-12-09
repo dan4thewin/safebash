@@ -46,6 +46,22 @@ destinations and acquisition/input classifications already have shared
 producers. Reuse those authorities. Do not fork walkers or turn native
 storage/checkpoint choices into a nominally frontend interface.
 
+## Progress: canonical source ownership, 2026-12-09
+
+`CheckedSource` now owns the resolver's original `SourceNames` and the
+canonical const/scratch declaration facts. `prepare_source` runs the existing
+shared source passes without entering native lowering; `prepare_program`
+consumes that package for its unchanged native preparation and later checks.
+JSON9 names and const/scratch properties no longer depend on native copies.
+The late ERR import set, native storage/immutability, descriptors and remaining
+lowering observations still use their existing producers.
+[Journal 082](../journal/082-canonical-source-preparation.md) records this
+bounded prerequisite and its independence/preservation evidence.
+
+The delivery boxes below remain open. The CLI still enters native preparation,
+the required scratch/regex/terminal/SSA-taint gates have not migrated, and
+neither a native-free build nor a replacement serialized contract is delivered.
+
 ## Delivery
 
 - [ ] Audit the actual required producer/consumer joins above and give each

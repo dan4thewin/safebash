@@ -19,7 +19,7 @@ requires both comprehensibility and a robust machine interface.
 
 ## Current delivery
 
-The retained source/fact package now feeds the canonical JSON version 8
+The retained source/fact package now feeds the canonical JSON version 9
 producer. The [wire reference](../../docs/IR.md) names the actual source,
 binding, type, signature, operation, input, control and lowering tables.
 Checks, result contexts, source discard, capture result/transport and
@@ -38,6 +38,14 @@ placeholder. Independent consumer sufficiency is proved by the generated
 slice, not by this producer milestone or by treating native observations
 as executable SSA. [Journal 062](../journal/062-generated-stage-redirects.md)
 adds actual stage-redirect placement from the native preparation path.
+
+Canonical names and const/scratch declarations now belong to `CheckedSource`,
+prepared without native lowering and consumed by both lowering and JSON export.
+Late ERR imports and native-only properties remain on their existing paths.
+[Journal 082](../journal/082-canonical-source-preparation.md) records this
+ownership separation. The original retention milestone remains delivered;
+[whole-path backend independence](cpp-backend-independent-frontend.md) is a
+separate, unfinished obligation, including the remaining safety checks.
 
 ## Structured source and correspondence
 

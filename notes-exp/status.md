@@ -12,7 +12,7 @@ The protected native main (`85299be9`), original experiment checkout
 indexes, locks, databases and build products stay independent. Main adoption
 and removal of the old checkout are not part of this authorization.
 
-**The bounded process/reader delivery is complete; backend independence is next.**
+**Backend independence is in progress; the bounded process/reader delivery is complete.**
 DG clarified that C++ translates parsed source, with most operational behavior
 in libraries/runtime, and must remain usable without native compilation or
 Cranelift. [DD16](decisions/DD16-current-main-and-structured-json-ir.md)
@@ -24,13 +24,22 @@ or duplicating taint analysis in the consumer is not the migration.
 [Journal 081](journal/081-source-shaped-backend-independence.md) records
 the architectural correction and revised owners, not an implementation.
 
+`prepare_source` now owns canonical names and const/scratch declaration facts
+alongside the readable/bound trees and actual shared analyses. JSON9 exports
+these source facts independently of native copies. Native/C still consume the
+same facts and retain all later checks; late ERR imports and native storage
+remain SSA-owned. [Journal 082](journal/082-canonical-source-preparation.md)
+records this first prerequisite. Source preparation avoids native lowering,
+but the CLI, remaining checks and consumer joins still require it; native-free
+source-to-C++ compilation is not yet delivered.
+
 The existing [signal owner](tasks/ir-signal-plan-export.md) now implements
 source/runtime behavior, not a serialized native schedule. Retained native
 call/body/poll observations remain useful diagnostic evidence. Their final
 positions, optional origins and current deferral do not prescribe C++ placement.
 JSON9 and the consumer's signal refusal remain unchanged.
 [Journal 080](journal/080-prepared-signal-poll-observations.md) records the
-latest implementation increment: eight compiled loss/conflation controls, exact
+earlier native-observation increment: eight compiled loss/conflation controls, exact
 native/C fixture and artifact preservation, and the ordinary zero-change
 13,786-check gate pass.
 

@@ -456,6 +456,8 @@ pub fn cli_main(args: Vec<String>) {
 struct CheckedSource {
     readable: ir::Program,
     bound: ir::Program,
+    names: bindings::SourceNames,
+    binding_facts: bindings::BindingFacts,
     types: type_check::CheckedTypes,
     functions: std::rc::Rc<function_facts::FunctionFacts>,
     semantics: SemanticAnalysis,
@@ -499,38 +501,27 @@ fn prepare_program(input: &str, text: &str, flags: &[&str]) -> PreparedProgram {
         },
         ssa_taint: None,
     };
-    let readable = parse_and_resolve(input, text, regex_syntax);
-    let (bound, names) = bindings::resolve(&readable, text);
-    let (types, semantics, binding_facts) =
-        run_semantic_checks(input, &bound, validation.source_taint, &names);
-    let functions = std::rc::Rc::new(function_facts::FunctionFacts::new(&bound));
-    let source = CheckedSource {
-        readable,
-        bound,
-        types,
-        functions,
-        semantics,
-    };
+    let source = prepare_source(input, text, validation.source_taint, regex_syntax);
 
     // Transform-time compile errors precede the dead-variable gate for every backend.
     let mut ssa = transform_or_exit(
         input,
         &source.bound,
-        &names,
+        &source.names,
         &source.types,
-        &binding_facts,
+        &source.binding_facts,
         &source.functions,
     );
-    ssa.source_names = names;
+    ssa.source_names = source.names.clone();
     reject_bound_diagnostics(
         input,
-        &ssa.source_names,
-        scratch::check_writes(&ssa, &binding_facts.scratch),
+        &source.names,
+        scratch::check_writes(&ssa, &source.binding_facts.scratch),
     );
     signals::prepare(&mut ssa, &source.semantics.taint.signal_pairs);
     reject_bound_diagnostics(
         input,
-        &ssa.source_names,
+        &source.names,
         regex_proof::check(&ssa, !ssa_taint_disabled(flags), regex_syntax),
     );
     check_terminal_or_exit(
@@ -544,14 +535,37 @@ fn prepare_program(input: &str, text: &str, flags: &[&str]) -> PreparedProgram {
     // DD#86: more-specific semantic/type/transform errors win over SB5050.
     reject_bound_diagnostics(
         input,
-        &ssa.source_names,
-        validate::check_dead_variables(&source.bound, &ssa.source_names),
+        &source.names,
+        validate::check_dead_variables(&source.bound, &source.names),
     );
 
     PreparedProgram {
         source,
         ssa,
         validation,
+    }
+}
+
+/// Retain frontend facts; lower-dependent admission remains in `prepare_program`.
+fn prepare_source(
+    input: &str,
+    text: &str,
+    source_taint: TaintEnforcement,
+    regex_syntax: regex_validate::Syntax,
+) -> CheckedSource {
+    let readable = parse_and_resolve(input, text, regex_syntax);
+    let (bound, names) = bindings::resolve(&readable, text);
+    let (types, semantics, binding_facts) =
+        run_semantic_checks(input, &bound, source_taint, &names);
+    let functions = std::rc::Rc::new(function_facts::FunctionFacts::new(&bound));
+    CheckedSource {
+        readable,
+        bound,
+        names,
+        binding_facts,
+        types,
+        functions,
+        semantics,
     }
 }
 
@@ -3018,16 +3032,60 @@ EXIT { /bin/true; echo "${value:!}" }
     }
 
     #[test]
+    fn prepared_frontend_bindings_do_not_depend_on_native_copies() {
+        let text = r#"
+const frozen=stable
+fn tell { array _words=($1); echo "$(join _words ,)" }
+str captured=$(tell $frozen)
+echo "$captured"
+"#;
+        let mut prepared = prepare_program("frontend-bindings.sb", text, &[]);
+        run_ssa_taint_gate("frontend-bindings.sb", &mut prepared, &[]);
+        let before: serde_json::Value = serde_json::from_str(&emit_ir::emit_ir(&prepared)).unwrap();
+        let keys = [
+            "scopes",
+            "bindings",
+            "node_scopes",
+            "references",
+            "binding_properties",
+        ];
+        for key in &keys[..4] {
+            assert!(!before["facts"][key].as_array().unwrap().is_empty());
+        }
+        for key in ["consts", "scratch"] {
+            assert!(!before["facts"]["binding_properties"][key]
+                .as_array()
+                .unwrap()
+                .is_empty());
+        }
+        prepared.ssa.source_names = Default::default();
+        prepared.ssa.binding_facts.consts.clear();
+        prepared.ssa.binding_facts.scratch = Default::default();
+        let after: serde_json::Value = serde_json::from_str(&emit_ir::emit_ir(&prepared)).unwrap();
+        let changed: Vec<_> = keys
+            .into_iter()
+            .filter(|key| before["facts"][key] != after["facts"][key])
+            .collect();
+        assert!(
+            changed.is_empty(),
+            "frontend facts depend on native copies: {changed:?}"
+        );
+    }
+
+    #[test]
     fn prepared_source_retains_checked_joins() {
-        let prepared = prepare_program("prepared-source.sb", SOURCE, &[]);
-        let original = prepared
-            .source
+        let source = prepare_source(
+            "prepared-source.sb",
+            SOURCE,
+            TaintEnforcement::Enforced,
+            regex_validate::Syntax::Plan9,
+        );
+        let original = source
             .readable
             .function_defs()
             .find(|f| f.name == "tell")
             .unwrap();
-        let bound = prepared
-            .source
+        let bound = source
             .bound
             .function_defs()
             .find(|f| f.name == "tell")
@@ -3046,15 +3104,15 @@ EXIT { /bin/true; echo "${value:!}" }
         assert_eq!(original_local.source, bound_local.source);
         assert_eq!(original.body.source, bound.body.source);
         assert_eq!(
-            prepared.ssa.source_names.original(&bound_local.name),
+            source.names.original(&bound_local.name),
             original_local.name
         );
         assert_eq!(
-            prepared.source.types.vars.get(&bound_local.name),
+            source.types.vars.get(&bound_local.name),
             Some(&ir::VarType::String)
         );
         assert_eq!(
-            prepared.source.types.slot_signatures["sum"],
+            source.types.slot_signatures["sum"],
             type_check::CollectionSignature {
                 arity: 1,
                 slots: [
@@ -3070,15 +3128,15 @@ EXIT { /bin/true; echo "${value:!}" }
             }
         );
         assert_eq!(
-            prepared.source.functions.classes["sum"],
+            source.functions.classes["sum"],
             function_facts::FnClass::Int
         );
         assert_eq!(
-            prepared.source.functions.classes["tell"],
+            source.functions.classes["tell"],
             function_facts::FnClass::Void
         );
         assert_eq!(
-            prepared.source.functions.scalars["tell"].arity,
+            source.functions.scalars["tell"].arity,
             function_facts::Arity::Fixed { min: 1, max: 1 }
         );
     }
