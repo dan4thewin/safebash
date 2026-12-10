@@ -109,6 +109,10 @@ on a consequential fork violates Decision authority.
 - **sash-expand/** — expansion utilities
 - **sash-getopt/** — option-parsing helper (`mk sash-getopt-test`)
 - **sash-cpp/** — independent C++17 runtime experiment; the Rust IR consumer is planned
+- **sash-trace/** — experimental IR→source trace augmentor (`sash-trace-augment`,
+  trial DD#138 `NB` notes); a separate Cargo workspace that reads only `--emit-ir`
+  JSON. Test with `cd sash-trace && mk -p 1 test CORPUS=…` after `mk corpus`
+  (a spec campaign); see its README
 - **docs/** — GUIDE, REVIEW, TIMELINE, sash.1
 - **notes/** — iwe knowledge graph: journal, decisions, tasks, status, architecture
 - **notes-exp/** — C++ experiment journal, decisions, tasks, and status

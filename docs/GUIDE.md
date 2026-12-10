@@ -25,8 +25,10 @@ source from compiler checks.
 
 The root Cargo workspace contains `sash`, `sash-convert` and `sash-expand`.
 [`sash-rt`](../sash-rt/) is a separate workspace producing the static runtime
-archive. Build instructions and development procedures live in the README
-and [AGENTS.md](../AGENTS.md#build-and-test).
+archive. [`sash-trace`](../sash-trace/README.md) is a separate, experimental
+workspace that reads only serialized IR and imports no compiler code. Build
+instructions and development procedures live in the README and
+[AGENTS.md](../AGENTS.md#build-and-test).
 
 Compilation provides static checks, not a sandbox or a proof that an
 author's validation predicate is sufficient. Forced reads (`:!`) and
@@ -814,7 +816,10 @@ file when fd 99 is not open at launch. Codegen lowers `NB` like `echo`'s
 words into `sash_trace_begin`/`part`/`end`, without touching status; both
 runtime variants define those functions, and only the trace variant records.
 `NB` is refused outside native `--trace`, and the IR embedded in a traced
-binary is prepared with its notes removed.
+binary is prepared with its notes removed. The experimental
+[`sash-trace-augment`](../sash-trace/README.md) writes such notes
+automatically: it prints equivalent source from `--emit-ir` with notes at
+function entries, branch arms, loop bodies and scalar stores.
 
 Native executables embed source, IR and command-manifest text.
 `--extract` retrieves their original bytes. `--emit-ir` renders inert
