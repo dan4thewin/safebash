@@ -72,9 +72,12 @@ of consumer support beyond the delivered capability manifest.
    Native SSA blocks, inlining visits, instruction positions and poll masks
    are not translation inputs. Source/runtime semantics determine signal
    handling and local publication/attest protection, not replay of a native
-   schedule. Regex proof stays in the shared frontend; target syntax
-   validation belongs to the consumer, not a second source taint or flow
-   checker.
+   schedule. DG's December 10 ruling makes a caught attest and its immediate
+   call-free failure action one dispatch-free unit, as defined in
+   [DD15](DD15-checked-exit-explicit-err.md#signals-and-consumer-obligations).
+   It does not protect later recovery calls. Regex proof stays in the shared
+   frontend; target syntax validation belongs to the consumer, not a second
+   source taint or flow checker.
 9. Implement the independent JSON reader/C++17 emitter as a standalone
    Rust CLI under `sash-cpp/`. It imports no compiler crate or internal AST.
    Its input contract is the serialized document, not a private Rust API.
@@ -176,7 +179,8 @@ signal generation, not export of native poll placement. The native
 [prompt-EXIT change](../../notes/tasks/uniform-caught-attest-prompt-exit.md)
 stays backlogged; implementing it or introducing a second native-derived
 schedule is not the prerequisite for this architecture. The immediate
-caught-failure timing question remains a separate unresolved language boundary.
+caught-failure timing question was left open here and subsequently settled
+by DG's December 10 ruling in DD15.
 No replacement schema, public CLI or library API is selected by this
 clarification.
 
@@ -201,7 +205,9 @@ ownership and scratch-check improvements remain. The AI's proposed frontend
 flow/effect engine or new CFG is withdrawn as a transpiler prerequisite.
 Remaining work is generated language/runtime coverage, including signals,
 selectors and ERR attempts. The separate immediate caught-failure dispatch
-question remains open. JSON9 and public interfaces are unchanged.
+question was subsequently settled on December 10: protect the immediate
+call-free failure action with the attest, not later recovery work.
+JSON9 and public interfaces are unchanged; signal implementation remains open.
 
 ## Export validation boundary
 

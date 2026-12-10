@@ -39,8 +39,8 @@ remain in emitted code rather than library helpers.
 - [ ] Express legal publication/adjacent-attest windows through source
   structure and local runtime behavior, including captures and their legal
   single-use output wrappers. Do not inherit broad native unpublished-RHS
-  or recovery deferral. Settle the immediate failed-arm boundary before
-  implementing its affected paths.
+  or recovery deferral. Apply DG's December 10 ruling: the caught attest
+  and its immediate call-free failure action are one dispatch-free unit.
   A callee returning its own unresolved global/slot taint does not qualify.
   Preserve failed candidates and the independent rules for ordinary/forced reads.
 - [ ] Put operation-specific signal behavior in libraries/runtime and
@@ -122,11 +122,31 @@ uncaught attest. Consequently caught-failure reform alone does not change
 that native behavior; neither behavior prescribes C++ placement. The old
 global-export fixture remains historical.
 
-The immediate failed-arm dispatch boundary is still explicitly open:
-release after the verdict, or protect only the first call-free fail/fallback/
-replacement. Do not silently choose one in the consumer or advertise full
-signal support before the affected source/runtime behavior is defined.
-Work that does not depend on that choice may proceed.
+### Immediate failure unit, selected 2026-12-10
+
+DG selected protection through the immediate call-free failure action:
+
+> 2 - treat the immediate failure action as a unit with the attest
+
+The caught attest and its immediate `fail`, uncaught fallback attest, or
+legal clean whole-subject replacement are one dispatch-free unit. Primary
+success ends the unit at the attest. Failed uncaught fallback or explicit
+fail takes ERR; a pending EXIT signal cannot displace that route. Successful
+fallback establishes its own predicate, not the original one. Ordinary
+permitted dispatch resumes after the unit, before later logging/recovery.
+
+No action is mandatory. Without a qualifying action, release after the
+verdict and retain unresolved data for ordinary/forced-use and actual
+EXIT-entry checks. Const and scratch cannot be replaced. Helper-bearing RHSs
+or failure operands do not become protected merely by appearing first;
+`value=$(recover)` is not a call-free replacement. Do not turn this into
+inherited deferral through user calls or unpublished work.
+
+The [native owner](../../notes/tasks/uniform-caught-attest-prompt-exit.md#selected-boundary-immediate-failure-action-2026-12-10)
+and [DD15](../decisions/DD15-checked-exit-explicit-err.md#signals-and-consumer-obligations)
+record the selected contract. It requires no new consumer taint analysis,
+operand grammar or native schedule replay. JSON9's unavailable marker and
+signal refusal remain until implementation and generated execution pass.
 
 ## Prepared poll observations, 2026-12-08
 
@@ -150,6 +170,6 @@ execution plan or an assertion that every observation runs in main.
 [Journal 080](../journal/080-prepared-signal-poll-observations.md) records
 the increment, its eight compiled loss/conflation controls, preserved native/C
 fixture results and artifact bytes, and the unchanged 13,786-check gate.
-Source/runtime signal generation, the selected local protection policy and
-generated execution remain open. Projecting these native records into an
-indispensable execution plan is no longer the next step.
+Source/runtime signal generation, enforcement of the selected local protection
+policy and generated execution remain open. Projecting these native records
+into an indispensable execution plan is no longer the next step.

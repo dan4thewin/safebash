@@ -75,7 +75,7 @@ retains an explicit native expectation and the existing
 
 The [experiment status](../notes-exp/status.md),
 [capability manifest](../sash-cpp/transpiler/README.md) and
-[latest journal](../notes-exp/journal/093-map-pairs-and-keys.md)
+[latest implementation journal](../notes-exp/journal/093-map-pairs-and-keys.md)
 own the current delivery record. The bounded process/reader owner is complete;
 DG's December 9 [validated-IR clarification](../notes-exp/decisions/DD16-current-main-and-structured-json-ir.md#validated-ir-boundary-clarified-2026-12-09)
 withdraws the native-free producer requirement. The transpiler may rely on
@@ -124,7 +124,12 @@ is also in the native backlog. The transpiler proceeds without treating broad
 native RHS/recovery deferral as required behavior. Failed candidates remain
 unresolved, permitted `:!` reads remain available, and EXIT is checked at its
 actual entries; no scratch ban is needed. Local publication/attest protection
-stays. The immediate failed-arm dispatch boundary remains explicitly open.
+stays. DG settled the failure boundary on December 10: the caught attest
+and its immediate call-free fail, uncaught fallback attest or legal clean
+whole-subject replacement form one dispatch-free unit. Later recovery remains
+interruptible; no failure action is mandatory.
+[Journal 094](../notes-exp/journal/094-attest-failure-unit.md) records the ruling,
+not implementation. Native enforcement and generated signal support remain queued.
 Selectors, ERR attempts and remaining core language forms retain their owners.
 Shared frontend language, regex-flow and taint checks remain;
 the C++ route delegates literal syntax to the actual selected engine.

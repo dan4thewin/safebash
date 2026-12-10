@@ -9,6 +9,7 @@ gates:
   - "signal-free IR emits no checkpoint calls"
   - "source-shaped C++ and runtime helpers implement cooperative EXIT without native poll metadata"
   - "all emitted poll paths preserve local publication/adjacent-attest protection without broad RHS deferral"
+  - "a caught attest and its immediate call-free failure action are one dispatch-free unit, followed by ordinary permitted dispatch"
 ---
 
 DG requested this regression after noticing unnecessary checkpoints in
@@ -28,8 +29,9 @@ second consumer taint analysis.
 DG's [prompt-EXIT direction](../../notes/tasks/uniform-caught-attest-prompt-exit.md)
 supersedes treating broad native RHS/recovery deferral as the intended
 portable contract. Retain local publication/attest protection and actual
-EXIT-entry checking. The first failed-arm operation's dispatch boundary
-must be selected before claiming its generated execution is supported.
+EXIT-entry checking. DG selected the immediate call-free failure action as
+part of the attest's dispatch-free unit on December 10; prove that boundary
+before claiming its generated execution is supported.
 Exercise actual source -> CLI IR -> emitted C++ -> execution; malformed
 IR fixtures supplement, not replace, that chain:
 
@@ -45,12 +47,20 @@ IR fixtures supplement, not replace, that chain:
   and may dispatch at ordinary checkpoints while an RHS remains unpublished;
   completed side effects remain visible. Once the acquired value is
   published, dispatch cannot split it from its legal adjacent attest.
-  Cover the selected immediate failure-arm boundary separately, without
-  extending deferral through arbitrary recovery helpers. Include a
-  single-use stdout wrapper returning into its capture and an attest of
+  Include a single-use stdout wrapper returning into its capture and an attest of
   that captured result, not just two neighboring main statements. Apply the
   [capture-site transposition boundary](../../notes/tasks/bug-single-use-taint-escape.md);
   a function returning unresolved global/slot taint is not a legal fixture.
+- With a pending EXIT signal, a failed caught attest and its immediate
+  call-free `fail`, uncaught fallback attest, or legal clean whole-subject
+  replacement cannot be split by dispatch. Cover primary success, successful
+  fallback with its own predicate, failed uncaught fallback and `fail 0`
+  as well as nonzero fail. The failure routes take ERR, never pending EXIT.
+- After successful resolution, permit dispatch before later logging or
+  recovery. Do not protect helper-bearing replacement RHSs/failure operands
+  just because they are first, or no-action/falling-through failed paths.
+  Check their actual unresolved EXIT entries instead. Include ordinary,
+  const and scratch subjects without permitting immutable replacement.
 - Reader conditions and completion, including a false-reader edge, retain
   their actual polls without inventing a successful body attest. Cover
   function-return and external-command/pipeline boundaries whether their
@@ -69,9 +79,11 @@ native block/instruction visits, a private taint analysis or an unrelated
 emitter option. The positive case must reject removal of required dispatch
 from either generated glue or runtime helpers; the negative case must reject
 unconditional generated checkpoint clutter in signal-free programs.
-Also require the placement gate to reject ignored local protection and
-omitted post-reader/function-return dispatch. Assert execution ordering and
-completed values as well as generated calls; counting calls cannot prove
+Also require the placement gate to reject dispatch between a failed verdict
+and its qualifying action, deferral beyond that unit into recovery work,
+ignored publication/attest protection and omitted post-reader/function-return
+dispatch. Assert execution ordering and completed values as well as generated
+calls; counting calls cannot prove
 protection. The upstream producer may use native lowering to generate and
 validate the input IR; native-free production is not an acceptance gate.
 

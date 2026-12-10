@@ -124,9 +124,25 @@ implementation observation, not a portable requirement.
 Failed candidates remain unresolved; ordinary reads need valid reaching
 states, while otherwise-legal forced reads remain available, including
 scratch in EXIT. No scratch ban or automatic cleanup is introduced.
-Preserve shared language checks at actual EXIT entries. Whether protection
-extends through an immediate, call-free failed-arm action remains explicitly
-open and must be settled before implementing that affected placement.
+Preserve shared language checks at actual EXIT entries. DG settled the
+immediate failed-arm boundary on 2026-12-10: **the caught attest and its
+immediate, call-free failure action
+form one dispatch-free unit**. The qualifying action is explicit `fail`,
+an uncaught fallback attest, or a legal clean whole-subject replacement.
+On primary success, the unit ends with the attest. On failure, no pending
+EXIT signal may dispatch before the qualifying action completes. A successful
+fallback establishes its own predicate; fail or a failed uncaught fallback
+takes ERR without being displaced by the pending signal.
+
+Resume ordinary permitted dispatch after the unit, before later logging or
+arbitrary recovery. A helper-bearing replacement RHS or failure operand is
+not protected merely by being the first statement. No failure action is
+mandatory: without a qualifying action, protection ends with the verdict and
+ordinary EXIT-entry/read checks apply to the unresolved candidate. Const and
+scratch remain immutable, with otherwise-legal `:!` still available in EXIT.
+This selects local dispatch semantics, not an operand grammar, runtime ABI,
+native schedule, or hard latency guarantee. Native enforcement and generated
+signal support remain pending under their existing owners.
 
 Under [DD16's validated-IR boundary](DD16-current-main-and-structured-json-ir.md#validated-ir-boundary-clarified-2026-12-09),
 source structure and reusable runtime behavior determine C++ signal handling.

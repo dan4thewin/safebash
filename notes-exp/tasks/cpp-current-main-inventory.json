@@ -44,7 +44,7 @@
       "owner": "notes-exp/tasks/cpp-process-reader-emission.md"
     },
     {
-      "rule": "Uniform caught-attest flow and prompt EXIT are native backlog work. Preserve unresolved candidates and otherwise-legal forced reads, including scratch in EXIT; protect local publication/adjacent attest, not arbitrary unpublished RHS or recovery calls. The immediate failed-arm dispatch boundary remains open.",
+      "rule": "Uniform caught-attest flow and prompt EXIT are native backlog work. Preserve unresolved candidates and otherwise-legal forced reads, including scratch in EXIT. DG's December 10 ruling protects the caught attest and its immediate call-free fail, uncaught fallback attest or legal clean whole-subject replacement as one dispatch-free unit, not arbitrary unpublished RHS or later recovery calls. No failure action is mandatory.",
       "evidence": ["notes/tasks/uniform-caught-attest-prompt-exit.md"],
       "owner": "notes-exp/tasks/ir-signal-plan-export.md"
     }
@@ -139,7 +139,7 @@
     },
     "signal": {
       "available": "signals::prepare retains the current native planner's explicit boundary/acquisition and direct external/pipeline/exec/reader polls, with final prepared instruction indices, optional source origins and actual deferral. Invocation sources and distinct body visits remain separate from definitions; templates and non-executable retained instructions are not filtered or presented as executable main-process edges. Native placement is unchanged.",
-      "missing": "JSON9 explicitly marks signal_plan unavailable; retained native observations are not required translation inputs. Source operations, shared language facts and runtime behavior must implement prompt/local-protection semantics without native instruction visits or poll masks. The immediate failed-arm boundary remains open. Native EXIT-signal records and handwritten polls are not generated-language support. Delivered generated programs remain signal-free.",
+      "missing": "JSON9 explicitly marks signal_plan unavailable; retained native observations are not required translation inputs. Source operations, shared language facts and runtime behavior must implement prompt/local-protection semantics without native instruction visits or poll masks, including the selected caught-attest/immediate-call-free-failure unit and dispatch after it. Native EXIT-signal records and handwritten polls are not generated-language support. Delivered generated programs remain signal-free.",
       "evidence": ["sash/src/signals.rs#prepare", "sash/src/ssa.rs#CallSource", "sash/src/ssa.rs#SourceBodyEntry", "sash/src/ssa.rs#CheckpointKind", "sash/src/ssa.rs#SsaProgram::new_checkpoint_block", "sash/src/ssa.rs#SignalPollKind", "sash/src/ssa.rs#SignalPoll", "sash/src/signals.rs#direct_polls", "sash/src/signals.rs#poll_sites", "sash-cpp/src/lifecycle.cpp"],
       "owner": "notes-exp/tasks/ir-signal-plan-export.md"
     }
@@ -857,7 +857,7 @@
       "gap": "Implement source signal operations and runtime-owned behavior from shared language facts, with necessary source-structural glue. No native poll-plan dependency; handwritten polling is not a generated-language implementation.",
       "first_slice": "refuse", "owner": "notes-exp/tasks/ir-signal-checkpoint-emission.md",
       "evidence": ["sash/src/signals.rs", "sash-cpp/src/lifecycle.cpp", "sash-cpp/examples/lifecycle_report.cpp"],
-      "acceptance": "A pending signal dispatches at permitted checkpoints without waiting through arbitrary unpublished RHS/recovery calls. Local publication/adjacent attest stays protected; ordinary failure and explicit exit/fail retain precedence. Settle the immediate failed-arm boundary before supporting affected paths."
+      "acceptance": "A pending signal dispatches at permitted checkpoints without waiting through arbitrary unpublished RHS/recovery calls. Local publication/adjacent attest and its immediate call-free fail, uncaught fallback attest or legal clean whole-subject replacement stay dispatch-free; ordinary permitted dispatch resumes after the unit. No-action paths and helper-bearing operands retain actual EXIT-entry checks. Ordinary failure and explicit exit/fail retain precedence."
     },
     {
       "id": "err-attempts",

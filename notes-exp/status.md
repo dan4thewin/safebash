@@ -136,10 +136,14 @@ to the main backlog and resumed the transpiler against that direction.
 Keep failed candidates unresolved and permitted forced reads available,
 including scratch in EXIT. Check actual source/runtime EXIT entries; retain local
 publication/attest protection without inheriting broad native deferral through
-RHS or recovery calls. The immediate failed-arm dispatch boundary remains
-open and must not be selected silently by the consumer. The legal replacement
-contextual fixture still measures current broad native RHS protection, not a
-portable requirement.
+RHS or recovery calls. On December 10 DG selected the caught attest and its
+immediate call-free fail, uncaught fallback attest or legal clean whole-subject
+replacement as one dispatch-free unit. Resume permitted dispatch after that
+unit, before later recovery; no failure action is mandatory.
+[Journal 094](journal/094-attest-failure-unit.md) records the settled policy, not
+implementation. Native enforcement and generated signals remain queued. The
+legal replacement contextual fixture still measures current broad native RHS
+protection, not a portable requirement.
 
 The [trace experiment](tasks/ir-trace-augmentor.md) now has an
 independent linked worktree, `/home/dg/src/safebash-trace-work`, on

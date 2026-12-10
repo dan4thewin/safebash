@@ -9,7 +9,7 @@ gates:
   - "EXIT requirements are checked at every actual completion, explicit-exit and signal entry"
   - "signal dispatch does not wait through arbitrary unpublished RHS or recovery calls"
   - "publication through the legal adjacent attest remains dispatch-free"
-  - "the immediate failure-arm dispatch boundary is settled before its implementation"
+  - "the caught attest and its immediate call-free failure action form one dispatch-free unit"
   - "real CLI native/C before and reversion controls pin flow, placement and failure precedence"
 
 ## Direction and scope, 2026-12-08
@@ -22,8 +22,8 @@ reads allowed, DG directed:
 
 This task belongs to the native compiler backlog. The C++ signal bridge
 continues against the intended direction rather than treating current broad
-native deferral as a necessary language contract. Recording this task does
-not implement the native change or select the remaining timing boundary below.
+native deferral as a necessary language contract. The native change remains
+pending; DG selected the immediate failure-action boundary below on December 10.
 
 Use one flow rule for ordinary, const and immutable scratch subjects:
 
@@ -84,8 +84,9 @@ echo "$value"
 ```
 
 This applies to scratch too; the permission is no longer confined lexically
-to the caught success arm. It does not by itself settle whether a signal
-can enter EXIT between the failed verdict and `fail`.
+to the caught success arm. Under the December 10 ruling, a pending signal
+cannot enter EXIT between the failed verdict and this immediate `fail`.
+That path takes ERR instead; other actual EXIT entries still need checking.
 
 EXIT can deliberately inspect an unresolved candidate:
 
@@ -110,9 +111,10 @@ user calls merely because an eventual capture or failed-attest recovery
 will resolve a value.
 
 Retain the existing dispatch-free interval from publication of the acquired
-value through its legal adjacent attest. Signal receipt remains immediate;
-deferred checkpoint calls may exist without dispatching. Do not describe
-that already-protected interval as a newly discovered missing guarantee.
+value through its legal adjacent attest, including the immediate failure
+action defined below. Signal receipt remains immediate; deferred checkpoint
+calls may exist without dispatching. The existing publication/attest
+protection is not a newly discovered missing guarantee.
 
 Do not extend protection backwards over arbitrary unpublished RHS work or
 forwards through arbitrary recovery calls. Ordinary interrupted assignment
@@ -143,25 +145,41 @@ broad planner, not a requirement to preserve contextual deferral in C++.
 The attest is uncaught: reforming caught failure arms alone cannot remove
 this contextual difference.
 
-### Remaining boundary: first operation of the failed arm
+### Selected boundary: immediate failure action, 2026-12-10
 
-The discussion explicitly left two choices:
+After comparing release immediately after the verdict with protection of
+the first call-free failure action, DG selected the latter:
 
-1. Resume dispatch after the caught verdict. A pending signal can enter
-   EXIT with the unresolved candidate before the first `fail`, fallback
-   attest or replacement. EXIT must accept that actual incoming state;
-   an ordinary read may therefore reject while `:!` remains legal.
-2. Protect an immediate, call-free failure action through completion:
-   `fail`, an uncaught fallback attest, or a legal clean whole-subject
-   replacement. This removes that intermediate signal entry and can
-   preserve ordinary EXIT reads without protecting later recovery work.
+> 2 - treat the immediate failure action as a unit with the attest
 
-Choose this boundary before implementing the affected placement. Do not
-infer a choice from the uniform read rule or silently discard either
-alternative. A first source statement is not necessarily one immediate
-operation: replacement RHSs and explicit failure operands can evaluate
-helpers before their store or transfer. No new operand grammar has been
-selected.
+The caught attest and its immediate, call-free failure action form one
+dispatch-free unit. The qualifying action is explicit `fail`, an uncaught
+fallback attest, or a legal clean whole-subject replacement. A pending
+EXIT signal cannot dispatch between the failed verdict and completion of
+that action. This applies uniformly to otherwise-legal caught-attest forms,
+not only scratch.
+
+On primary success, protection ends with the attest. On failure, a successful
+fallback establishes its own predicate, not the original one; a completed
+legal replacement supplies the replacement value. Ordinary permitted dispatch
+resumes after the unit, before subsequent logging or arbitrary recovery work.
+Explicit `fail` or a failed uncaught fallback takes ERR; a pending EXIT signal
+cannot override that route. Ordinary failures and explicit exit/fail are
+never deferred by the unit.
+
+The rule does not require a failure action. If none qualifies, protection
+ends with the verdict and the unresolved state remains subject to ordinary
+use and actual EXIT-entry checks. Otherwise-legal `:!` reads remain available,
+including scratch in EXIT. Const and scratch still cannot be overwritten.
+
+A first source statement is not necessarily an immediate, call-free action:
+`value=$(recover)` executes user code before replacement, and an explicit
+failure operand can also call a helper. Such work does not inherit protection
+merely because it appears first or eventually resolves the subject. No new
+operand grammar, broad RHS/recovery deferral, or runtime taint flags are
+selected. Dispatch-free means cooperative EXIT dispatch is excluded from
+this local unit, not that receipt is blocked, effects roll back, or a hard
+dispatch-latency bound is promised.
 
 ## Existing machinery and delivery obligations
 
@@ -185,6 +203,10 @@ currently carries waiting/resolving guards across the broader regions.
 - Preserve ordinary failure and explicit exit/fail routing, signal receipt,
   pending-request semantics, handler non-reentry and child ownership.
   Resource cleanup and blocking-operation latency remain separate concerns.
+- Pin the selected failure unit for fail, successful/failed uncaught fallback
+  attest and legal replacement; prove both no intermediate dispatch and resumed
+  dispatch before later work. Cover no-action paths and helper-bearing operands
+  without extending protection or losing their actual EXIT incoming states.
 - Measure affected specs, use fresh identities for changed contracts, and
   prove both normal flow and actual signal timing with deterministic controls.
   A run without delivered signals proves neither latency nor protection.

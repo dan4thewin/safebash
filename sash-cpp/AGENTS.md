@@ -569,8 +569,16 @@ dispatch, not receipt, through protected publication/adjacent-attest boundaries.
 DG's [prompt-EXIT direction](../notes/tasks/uniform-caught-attest-prompt-exit.md)
 does not protect arbitrary unpublished RHS or recovery calls merely because
 they lead to later resolution. Native still uses broader protection; do not
-copy it as the portable contract. The immediate failed-arm boundary remains
-open. Retain actual reader false/completion and function-return edges, and
+copy it as the portable contract. DG's December 10 ruling makes the caught
+attest and its immediate call-free `fail`, uncaught fallback attest or legal
+clean whole-subject replacement one dispatch-free unit. Primary success ends
+the unit at the attest; otherwise resume permitted dispatch after the action,
+before later logging/recovery. Fail and failed uncaught fallback take ERR,
+not pending EXIT. No action is mandatory; unresolved/no-action paths keep
+ordinary/forced-read checks. Helper-bearing RHSs or failure operands do not
+inherit protection merely by appearing first, and const/scratch cannot be
+replaced. See [DD15](../notes-exp/decisions/DD15-checked-exit-explicit-err.md#signals-and-consumer-obligations).
+Retain actual reader false/completion and function-return edges, and
 check EXIT's actual incoming states through shared language checks. Never defer
 failure or explicit exit/fail. Polls during either handler cannot redispatch.
 Current low-level execute/read/capture APIs leave polls to callers; that is
