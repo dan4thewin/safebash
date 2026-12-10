@@ -51,11 +51,44 @@ struct SourceTransfer {
     SourceStatus value;
 };
 
+// Source value loops advance an ordinal through the current population, not a saved key.
+template <typename Collection> struct SourceValues {
+    const Collection &collection;
+    std::size_t position = 0;
+
+    SourceValues begin() const { return *this; }
+    std::nullptr_t end() const { return nullptr; }
+    bool operator!=(std::nullptr_t) const { return position < collection.size(); }
+    SourceValues &operator++() {
+        ++position;
+        return *this;
+    }
+    auto operator*() const {
+        auto entry = collection.begin();
+        for (std::size_t index = 0; index < position; ++index) {
+            ++entry;
+        }
+        return entry->second;
+    }
+};
+
+template <typename Collection> auto source_values(const Collection &collection) {
+    return SourceValues<Collection>{collection};
+}
+
 template <typename Read> auto source_read(Read &&read) {
     try {
         return read();
     } catch (const sash::SetupError &error) {
         throw sash::SetupError(error, 1);
+    }
+}
+
+template <typename Require> auto source_require(Require &&require) {
+    try {
+        return require();
+    } catch (const sash::CommandError &error) {
+        throw sash::CommandError(1, error.what());
     }
 }
 

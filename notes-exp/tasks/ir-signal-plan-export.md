@@ -1,58 +1,67 @@
 ---
-title: "Export shared signal planning for source-shaped C++ generation"
+title: "Generate cooperative signals from source constructs and runtime semantics"
 status: open
 priority: P2
 kind: feature
 depends:
   - cpp-process-reader-emission
 gates:
-  - "signal relevance and protected poll placement derive from the existing compiler analyses"
-  - "the serialized plan maps unambiguously to source-shaped generated execution edges"
-  - "all explicit and helper/backend-emitted polls preserve acquisition/resolution and failure precedence"
-  - "missing or unsupported planning facts cause refusal, not unprotected execution"
+  - "signal generation requires no native SSA, instruction positions, inlining visits or poll masks"
+  - "source constructs and shared language facts suffice for readable C++ using runtime signal behavior"
+  - "runtime and source-structural boundaries preserve local protection, failure precedence and ownership"
+  - "unsupported source signal behavior refuses until actual execution and negative controls pass"
 ---
 
-This is the implementation prerequisite for the existing
+This is the signal implementation owner and prerequisite for the existing
 [checkpoint regression](ir-signal-checkpoint-emission.md), not a duplicate
 test owner. The [first slice](cpp-first-generated-slice.md) refuses signals
 and emits no generated checkpoint calls.
 
-On inspected main, taint analysis supplies legal signal pairs and
-`signals::prepare` computes executable relevance/protection/placement.
-The runtime's `checkpoint(deferred)` consumes that compiler-owned choice.
-Do not substitute a new consumer name scan, taint walker, or heuristic
-"poll after every command" algorithm.
+DG's December 8 [source-to-source clarification](../decisions/DD16-current-main-and-structured-json-ir.md#backend-independence-clarified-2026-12-08)
+replaces the proposed native-plan export requirement. The slug is retained
+for existing references and history; the deliverable is no longer a
+serialized native schedule. DG's December 9
+[validated-IR clarification](../decisions/DD16-current-main-and-structured-json-ir.md#validated-ir-boundary-clarified-2026-12-09)
+allows the upstream producer to retain native lowering and validation.
+The superseded native-free frontend owner is not a prerequisite.
 
-- [ ] Trace the current shared planner and every explicit/backend-emitted
-  poll. Retain the same authoritative analysis and the source-node/body
-  correspondence established by the IR prerequisite.
-- [ ] Define a versioned plan tied to capture-local nodes and executable
-  edge roles: entry/completion, call/return, loop condition/back edge,
-  capture/reader completion and false edges, and protected resolution.
-  An SSA block number alone is not a source-shaped consumer contract.
-- [ ] Export whole-program signal relevance, including callees and handler
-  paths. Distinguish no signal work from unavailable planning information.
-- [ ] Map legal acquisition/adjacent attest/direct failed-path replacement
-  windows across captures and their legal single-use output wrappers.
+The current runtime exposes `signal`, `signum`, `clear_signum` and
+`checkpoint(deferred)`. Those APIs are usable implementation material,
+not evidence that generated signals work or that all future polling must
+remain in emitted code rather than library helpers.
+
+- [x] Trace and retain the current native planner's observations. The
+  historical work below remains native evidence, not the C++ contract.
+- [ ] Implement source signal operations using the runtime, preserving
+  receipt separately from EXIT dispatch. Determine relevance from actual
+  source operations, including called bodies, never keyword text or native
+  instruction observations.
+- [ ] Express legal publication/adjacent-attest windows through source
+  structure and local runtime behavior, including captures and their legal
+  single-use output wrappers. Do not inherit broad native unpublished-RHS
+  or recovery deferral. Settle the immediate failed-arm boundary before
+  implementing its affected paths.
   A callee returning its own unresolved global/slot taint does not qualify.
-  Receipt remains immediate; only EXIT dispatch is deferred.
-- [ ] Account for runtime helpers that already poll or require explicit
-  caller polls. Avoid omitted, duplicated, or moved polls at return,
-  false-reader, cleanup, and exception edges.
+  Preserve failed candidates and the independent rules for ordinary/forced reads.
+- [ ] Put operation-specific signal behavior in libraries/runtime and
+  retain necessary source-structural function/loop glue. Account for
+  return, false-reader, completion, cleanup and exception paths; neither
+  absent nor duplicated polls may be hidden by a surface-output assertion.
 - [ ] Preserve ordinary failure and explicit exit/fail precedence, handler
-  once-only rules, child ownership, and source-FD reservations.
+  once-only rules, child ownership, source-FD reservations and checked
+  incoming EXIT states under the actual source/runtime dispatch contract.
 - [ ] Keep generated code readable through localized calls/scopes, not
-  a transplanted native CFG interpreter.
-- [ ] Enable the consumer's signal capability only once the shared plan
-  is available and the regression owner's actual execution cases pass.
+  a transplanted native CFG interpreter or an execution-plan table.
+- [ ] Enable generated signal support only as the regression owner's
+  actual source-to-C++ execution cases and negative controls pass.
 
-If retaining shared analysis requires a consequential redesign of its
-source/SSA boundary, present that concrete fork before implementation.
-Internal wire names and task ordering are not new language decisions.
-Do not port native machine-code poll placement literally without proving
-the corresponding C++ execution boundary.
+The native timing change stays backlogged; neither implementing it first nor
+maintaining two native-derived schedules is required. Source validity remains
+the upstream producer's responsibility, not a second consumer analysis.
+A real unresolved language/interface
+choice still goes to DG; the source/runtime architectural direction is settled.
 
-## Internal correspondence prerequisite, 2026-12-07
+## Retained native correspondence, 2026-12-07
 
 Lowering now retains actual invocation sources separately from body definitions:
 command heads, direct capture bodies, and individual arithmetic call/reference
@@ -74,12 +83,11 @@ payloads against the frozen preceding compiler/runtime.
 [Journal 076](../journal/076-call-source-and-checkpoint-metadata.md) records
 the bounded result and its ordinary preservation gate.
 
-This is not the portable plan: backend-emitted polls and reader/cleanup/false
-edges still need their source-shaped mapping, and contextual visits must not be
-flattened to one Boolean per source node. JSON9 remains unchanged,
-`signal_plan` remains unavailable, and the consumer still refuses signals.
-The unchecked delivery requirements above and the downstream execution owner
-remain open.
+These are native observations, not a portable plan. Their distinct visits
+must remain distinct when inspected as native evidence; C++ does not need to
+replay those visits. JSON9 remains unchanged, `signal_plan` remains unavailable,
+and the consumer still refuses signals. The source/runtime delivery requirements
+above and the downstream execution owner remain open.
 
 ## Capture-site transposition clarification, 2026-12-07
 
@@ -89,8 +97,59 @@ statement list or permit unresolved global/slot taint to escape.
 The [native backlog owner](../../notes/tasks/bug-single-use-taint-escape.md)
 records the rule, example pairs and the broader current producer admission.
 
-The contextual assertion above leaves a global tainted for its caller's
-attest. Its measurement remains real, but that source is not a valid example
-under DG's clarification and cannot justify a planner redesign. Reassess
-contextual placement using legal capture, reader and resolution boundaries;
-no replacement planning architecture has been selected.
+The contextual assertion published in `6126ac2f` left a global tainted for
+its caller's attest. Its measurement remains real, but that source is not a
+valid example under DG's clarification and cannot justify a planner redesign.
+It has been replaced with the legal captured-output fixture described below.
+This does not prescribe a C++ runtime implementation.
+
+## Prompt EXIT direction, 2026-12-08
+
+DG directed the [uniform caught-attest and prompt-EXIT change](../../notes/tasks/uniform-caught-attest-prompt-exit.md)
+to the main backlog and resumed this work against that understanding.
+The portable contract must not require inherited deferral through arbitrary
+unpublished RHS work or recovery calls merely to reproduce current native
+placement. Preserve failed-path taint and check EXIT at actual dispatch
+points; ordinary and forced reads follow the same rules for scratch and
+non-scratch subjects. Publication through the legal adjacent attest stays
+dispatch-free. The native implementation and DD reconciliation remain with
+that owner.
+
+The corrected preparation fixture uses a legal stdout-producing wrapper,
+with the receiver's attest outside the capture. It still demonstrates
+contextual native protection, this time during an unpublished RHS with an
+uncaught attest. Consequently caught-failure reform alone does not change
+that native behavior; neither behavior prescribes C++ placement. The old
+global-export fixture remains historical.
+
+The immediate failed-arm dispatch boundary is still explicitly open:
+release after the verdict, or protect only the first call-free fail/fallback/
+replacement. Do not silently choose one in the consumer or advertise full
+signal support before the affected source/runtime behavior is defined.
+Work that does not depend on that choice may proceed.
+
+## Prepared poll observations, 2026-12-08
+
+`SignalPoll` now retains each prepared boundary/acquisition poll and each
+direct external, pipeline, command-bearing exec and reader-finish poll.
+The payload includes its final prepared block/instruction position, actual
+optional source origin, typed edge role and current native deferral.
+Reader-finish roles retain their actual reader site. FD-only exec has no
+direct poll. FLAG-only and no-signal programs retain boundary candidates
+but have no prepared poll observations.
+
+Explicit roles are carried through insertion instead of treating every poll
+in a boundary block as that boundary. The direct-edge classifier is also
+the existing pending-signal analysis's before/after authority. No second
+placement calculation or timing change is introduced.
+
+All retained blocks remain represented, including function templates and
+instructions outside the executable view. Missing sources remain absent;
+repeated source calls remain distinct. This is deliberately not a portable
+execution plan or an assertion that every observation runs in main.
+[Journal 080](../journal/080-prepared-signal-poll-observations.md) records
+the increment, its eight compiled loss/conflation controls, preserved native/C
+fixture results and artifact bytes, and the unchanged 13,786-check gate.
+Source/runtime signal generation, the selected local protection policy and
+generated execution remain open. Projecting these native records into an
+indispensable execution plan is no longer the next step.

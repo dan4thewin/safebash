@@ -326,7 +326,18 @@ supported target features must not be collapsed into one namespace.
 and `global_storage: [{binding, storage}]`. Imports and immutable bindings
 are sorted name arrays; storage is `int`, `string` or `table`. ERR imports
 are the actual contextual analysis, not universal readonly/global-read
-classification; an empty ERR body can still have imports.
+classification; an empty ERR body can still have imports. Absent ERR has
+`null` imports; present ERR has an array, possibly empty.
+
+Const/scratch declarations, global identities and canonical contextual ERR
+imports belong to checked source preparation. Global storage categories use
+the checker's actual scalar and collection types, not native storage copies.
+The late ERR safety gate consumes the retained imports; exporting that set
+does not migrate the check. `immutable` still includes lowering-created
+argument collections and is not replaced by source declarations alone.
+Scratch mutation through collection arguments is now rejected during source
+checking, with the native SSA guard retained. This adds no wire field and
+does not migrate caught-scratch read permissions or the regex proof gate.
 
 `acquisitions` has node rows of `{source, classification}`. Classification is
 `value {introduces_taint}`, `output {buffer_eligible}`, `file_read` or
@@ -347,14 +358,22 @@ empty origin sets are not proof of clean input.
 Targets identify the validator's lexical destination; never count loops
 across a function/capture body boundary.
 
-`source_fds` is the canonical source descriptor set; a runtime must also
-reserve standard descriptors. `external_dependencies` is the sorted resolved dependency list.
-Runtime private descriptor numbers are not source identities.
+`source_fds` is the canonical source descriptor set retained by checked source
+preparation, including unused functions, nested operands, handlers and literal
+close operands. Lowering consumes the same set; export does not depend on its
+native copy. A runtime must also reserve standard descriptors.
+`external_dependencies` is the sorted resolved dependency set retained by the
+shared source resolver, including command-bearing exec targets, unused functions
+and unreachable source. Inline builtins and fd-only exec add no executable.
+Export does not recollect dependencies from native lowering. Runtime private
+descriptor numbers are not source identities.
 
 ## Supplemental native lowering observations
 
 `native_lowering` preserves actual native decisions, not a second executable
-program. It has `origins`, `private_initializations`, `scratch_constructions`,
+program, with one legacy-namespace exception: `exec_targets` is now owned by
+shared source resolution. JSON9 retains its existing field location.
+This object has `origins`, `private_initializations`, `scratch_constructions`,
 `capture_results`, `exec_targets`, `stage_redirects`, `handler_inputs`,
 `observations` and `exiting_signals`.
 
@@ -374,11 +393,33 @@ scope's carrier to its structural `body.id`, then to the origin's body source;
 the carrier and body IDs are different. Scratch construction rows are
 `{origin, bindings}`.
 
+The C++ consumer obtains private declarations directly from checked lexical
+owners and binding types, not from these native initialization visits.
+JSON9 still requires `private_initializations`, but an empty array leaves
+generated C++ unchanged. Supplied rows must still have consistent origins,
+ownership and native storage types, without duplicate visits. This removes
+the native declaration dependency; other required admission joins remain.
+
 `capture_results` has node rows of `{source, result}`. A result is
 `value {type}` or `stdout`; a sole echo is stdout, not a direct string value.
-This is separate from presence/match results, transport and taint. `handler_inputs` contains
+These remain native observations. C++ emission instead uses the body-keyed
+`acquisitions` classification and the parent expression's checked `scalar_words`
+type: `value` consumes that type, while `output` requires a string and captures
+stdout. `file_read` and `unresolved` are not command-capture classifications.
+JSON9 still requires `capture_results`, but empty evidence leaves generated C++
+unchanged. Supplied rows must have valid unique body identities, matching
+source origins, an actual containing command-substitution expression and the
+same channel/type as those frontend facts.
+
+Capture channels are separate from presence/match results, transport and taint.
+`handler_inputs` contains
 `{handler: "exit" or "err", inputs: [{binding, value: native_variable_ref}]}`.
-Handler presence is independently represented in `program`.
+Handler presence comes from `program`, and C++ global storage comes from
+checked bindings/types. JSON9 still requires `handler_inputs`, but its array
+may be empty even when source handlers are present. Supplied entries must
+name existing handlers; duplicate handlers/bindings, non-global inputs and
+invalid native variable references still refuse. Required ERR-import metadata
+and taint-enforcement provenance remain independent of these observations.
 
 `exec_targets` has node rows of `{source, path}`, for example:
 
@@ -396,14 +437,15 @@ Handler presence is independently represented in `program`.
 ```
 
 The source identifies the command-bearing exec, not a rewritten target word.
-The path is retained immediately after native exec-target resolution: bare
-names use the producer's PATH, including external names such as `echo`;
-slash-containing targets remain verbatim and are not necessarily absolute.
-Readable source words remain unchanged. Fd-only exec has no row. Equal
-repeated lowerings deduplicate; conflicting targets are an invariant failure.
-The consumer does not resolve PATH again. Its bounded direct-job replacement
-requires a retained absolute, NUL-free path; this fact alone does not admit
-general replacement.
+Shared source resolution retains the path before native lowering. Bare names
+use the producer's absolute PATH directories, including external names such
+as `echo`; authored absolute targets remain verbatim. Relative slash-containing
+targets reject under the existing source admission policy. Readable target
+words remain unchanged. Fd-only exec has no row, and repeated native visits
+consume the same source-keyed fact rather than resolving or recording it again.
+The consumer does not resolve PATH again. It requires a retained absolute,
+NUL-free path and still checks whether the source context is supported.
+Resolution on the producer does not establish target-host availability.
 
 `stage_redirects` has node rows of `{source, timing, parent_targets}`:
 
@@ -478,6 +520,15 @@ Pipeline capture is `none`, `reader {site}`, or
 Reader `fd` observations use a nonnegative OS descriptor or the negative
 native handle `-1 - site`, where `site` is a u32 reader-site identity.
 That handle is not an OS descriptor or a portable reader allocation.
+C++ parent-reader selection and verdict participation instead use the final
+checked source operation/loop and stage marks, including captured pipelines.
+Read/readline contributes unless discarded; a final reader loop does not.
+JSON9 still requires `observations`, but empty evidence leaves these programs'
+generated C++ unchanged. Supplied reader launches require normal completion
+at every site. Repeated visits must agree with one another and the source;
+preserved-status completions do not satisfy normal completion. Discarded
+lowering probes may still leave orphan completions.
+
 Redirect close is `restore`, `keep_on_success` or `keep_and_bind_on_success`.
 Map-from-array mode is `0` (fallback key), `1` (abort) or `2` (discard);
 its trust flag remains independent.

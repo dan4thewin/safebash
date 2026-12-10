@@ -458,6 +458,11 @@ pub fn cli_main(args: Vec<String>) {
 struct CheckedSource {
     readable: ir::Program,
     bound: ir::Program,
+    names: bindings::SourceNames,
+    binding_facts: bindings::BindingFacts,
+    globals: std::collections::HashSet<String>,
+    source_fds: Vec<i64>,
+    commands: std::rc::Rc<resolve::ResolvedCommands>,
     types: type_check::CheckedTypes,
     functions: std::rc::Rc<function_facts::FunctionFacts>,
     semantics: SemanticAnalysis,
@@ -516,57 +521,77 @@ fn prepare_program_with(input: &str, text: &str, flags: &[&str], notes: Notes) -
         },
         ssa_taint: None,
     };
-    let mut readable = parse_and_resolve(input, text, regex_syntax, notes == Notes::Keep);
-    apply_notes(input, &mut readable, flags, notes);
-    let (bound, names) = bindings::resolve(&readable, text);
-    let (types, semantics, binding_facts) =
-        run_semantic_checks(input, &bound, validation.source_taint, &names);
-    let functions = std::rc::Rc::new(function_facts::FunctionFacts::new(&bound));
-    let source = CheckedSource {
-        readable,
-        bound,
-        types,
-        functions,
-        semantics,
-    };
+    let trace = flags.contains(&"--trace");
+    let source = prepare_source(
+        input,
+        text,
+        validation.source_taint,
+        regex_syntax,
+        (notes, trace),
+    );
 
     // Transform-time compile errors precede the dead-variable gate for every backend.
-    let mut ssa = transform_or_exit(
-        input,
-        &source.bound,
-        &names,
-        &source.types,
-        &binding_facts,
-        &source.functions,
-    );
-    ssa.source_names = names;
+    let mut ssa = transform_or_exit(input, &source);
+    ssa.source_names = source.names.clone();
     reject_bound_diagnostics(
         input,
-        &ssa.source_names,
-        scratch::check_writes(&ssa, &binding_facts.scratch),
+        &source.names,
+        scratch::check_writes(&ssa, &source.binding_facts.scratch),
     );
     signals::prepare(&mut ssa, &source.semantics.taint.signal_pairs);
     reject_bound_diagnostics(
         input,
-        &ssa.source_names,
+        &source.names,
         regex_proof::check(&ssa, !ssa_taint_disabled(flags), regex_syntax),
     );
     check_terminal_or_exit(
         input,
-        &source.bound,
-        &mut ssa,
+        &ssa,
         &source.semantics.taint,
         validation.source_taint,
     );
 
     // DD#86: more-specific semantic/type/transform errors win over SB5050.
-    let dead = dead_variables(&source.bound, &ssa.source_names, notes);
-    reject_bound_diagnostics(input, &ssa.source_names, dead);
+    let dead = dead_variables(&source.bound, &source.names, notes);
+    reject_bound_diagnostics(input, &source.names, dead);
 
     PreparedProgram {
         source,
         ssa,
         validation,
+    }
+}
+
+/// Retain frontend facts; lower-dependent admission remains in `prepare_program`.
+fn prepare_source(
+    input: &str,
+    text: &str,
+    source_taint: TaintEnforcement,
+    regex_syntax: regex_validate::Syntax,
+    notes: (Notes, bool),
+) -> CheckedSource {
+    let (readable, commands) = parse_and_resolve(input, text, regex_syntax, notes);
+    let (bound, names) = bindings::resolve(&readable, text);
+    let (types, semantics, mut binding_facts) =
+        run_semantic_checks(input, &bound, source_taint, &names);
+    binding_facts.err_imports = bound
+        .err_block
+        .as_ref()
+        .map(|_| validate::err_imports(&bound));
+    let functions = std::rc::Rc::new(function_facts::FunctionFacts::new(&bound));
+    let globals = bindings::global_names(&bound);
+    let source_fds = ir::program_referenced_fds(&bound);
+    CheckedSource {
+        readable,
+        bound,
+        names,
+        binding_facts,
+        globals,
+        source_fds,
+        commands: std::rc::Rc::new(commands),
+        types,
+        functions,
+        semantics,
     }
 }
 
@@ -584,10 +609,10 @@ fn dead_variables(
 }
 
 /// Trial DD#138: admit the program's notes, or remove them all.
-fn apply_notes(input: &str, readable: &mut ir::Program, flags: &[&str], notes: Notes) {
+fn apply_notes(input: &str, readable: &mut ir::Program, (notes, trace): (Notes, bool)) {
     match notes {
         Notes::Keep => {
-            let diags = trace_notes::check(readable, flags.contains(&"--trace"));
+            let diags = trace_notes::check(readable, trace);
             if !diags.is_empty() {
                 print_diags(input, &diags);
                 std::process::exit(1);
@@ -614,8 +639,8 @@ fn parse_and_resolve(
     input: &str,
     source: &str,
     regex_syntax: regex_validate::Syntax,
-    report_warnings: bool,
-) -> ir::Program {
+    notes: (Notes, bool),
+) -> (ir::Program, resolve::ResolvedCommands) {
     let (program, parse_diags) = match parse::parse(source) {
         Ok(result) => result,
         Err(diags) => {
@@ -625,7 +650,8 @@ fn parse_and_resolve(
     };
     let mut program = program;
 
-    if report_warnings {
+    // A note-free re-preparation already reported its warnings.
+    if notes.0 == Notes::Keep {
         print_diags(input, &parse_diags);
     }
 
@@ -634,17 +660,20 @@ fn parse_and_resolve(
     // own diagnostic, not a spurious SB4032 on the tokens it leaves behind
     // (e.g. a rejected heredoc leaks its body lines as bare commands).
     run_structural_checks(input, &program, regex_syntax);
+    // Trial DD#138: notes are admitted or removed before resolution, so a
+    // command named only inside a note is never resolved or exported.
+    apply_notes(input, &mut program, notes);
 
     // DD#23: resolve external command heads to absolute paths BEFORE the
     // taint/type checks, so they see the real exec form (`/usr/bin/cat`,
     // not bare `cat`). An unresolved external is fatal here, not at runtime.
-    let resolve_diags = resolve::resolve_commands(&mut program);
+    let (commands, resolve_diags) = resolve::resolve_commands(&mut program);
     if !resolve_diags.is_empty() {
         print_diags(input, &resolve_diags);
         std::process::exit(1);
     }
 
-    program
+    (program, commands)
 }
 
 /// Apply `--sysroot=`. Flag *validity* is checked earlier, in
@@ -821,20 +850,13 @@ fn ssa_taint_disabled(flags: &[&str]) -> bool {
     flags.contains(&"--no-taint")
 }
 
-/// Const writes, taint, positional, argv-splat, and type checks. Run after
-/// resolution so the taint pass classifies on the resolved exec form, and on
-/// the bound program so every local carries its scope.
+/// Check ERR writes and signal-entry taint against prepared native SSA.
 fn check_terminal_or_exit(
     input: &str,
-    bound: &ir::Program,
-    ssa: &mut ssa::SsaProgram,
+    ssa: &ssa::SsaProgram,
     analysis: &validate::TaintAnalysis,
     source_taint: TaintEnforcement,
 ) {
-    ssa.binding_facts.err_imports = ssa
-        .handlers
-        .contains_key(&ir::HandlerKind::Err)
-        .then(|| validate::err_imports(bound));
     let mut errors = terminal::check_err(ssa);
     if source_taint == TaintEnforcement::Enforced {
         errors.extend(analysis.check_signal_entries(&ssa_taint::signal_entries(ssa)));
@@ -846,6 +868,9 @@ fn check_terminal_or_exit(
     }
 }
 
+/// Const writes, taint, positional, argv-splat, and type checks. Run after
+/// resolution so the taint pass classifies on the resolved exec form, and on
+/// the bound program so every local carries its scope.
 fn run_semantic_checks(
     input: &str,
     program: &crate::ir::Program,
@@ -944,18 +969,20 @@ fn type_check_or_exit(
 ///
 /// Runs before `maybe_emit_alt_output` so the alt-output backends reject
 /// exactly the programs native does.
-fn transform_or_exit(
-    input: &str,
-    program: &crate::ir::Program,
-    names: &bindings::SourceNames,
-    type_map: &type_check::CheckedTypes,
-    bindings: &bindings::BindingFacts,
-    functions: &std::rc::Rc<function_facts::FunctionFacts>,
-) -> crate::ssa::SsaProgram {
-    let (ssa, diags) = transform::ir_to_ssa_named(program, type_map, bindings, functions, names);
+fn transform_or_exit(input: &str, source: &CheckedSource) -> crate::ssa::SsaProgram {
+    let (ssa, diags) = transform::ir_to_ssa_typed(
+        &source.bound,
+        &source.types,
+        &source.binding_facts,
+        &source.functions,
+        &source.globals,
+        &source.source_fds,
+        &source.commands,
+        &source.names,
+    );
     if !diags.is_empty() {
         for d in &diags {
-            eprintln!("{}:{}", input, names.restore(d));
+            eprintln!("{}:{}", input, source.names.restore(d));
         }
         std::process::exit(1);
     }
@@ -976,7 +1003,7 @@ fn maybe_emit_alt_output(input: &str, flags: &[&str], prepared: &mut PreparedPro
         return true;
     }
     if flags.contains(&"--manifest") {
-        print!("{}", manifest_text(&prepared.ssa));
+        print!("{}", manifest_text(&prepared.source.commands));
         return true;
     }
     false
@@ -995,7 +1022,7 @@ fn prepare_artifacts(
     run_ssa_taint_gate(input, prepared, flags);
     PreparedArtifacts {
         ir: emit_ir::emit_ir(prepared),
-        manifest: manifest_text(&prepared.ssa),
+        manifest: manifest_text(&prepared.source.commands),
     }
 }
 
@@ -1201,16 +1228,11 @@ fn restore_diagnostics(diags: &mut [diagnostic::Diagnostic], names: &bindings::S
 
 /// `--manifest`: emit one path per line for every external dependency.
 ///
-/// The manifest is collected at the single command-resolution funnel
-/// (`transform::resolution::resolve_pipeline_command`) during lowering and
-/// surfaced on `SsaProgram::external_deps`. Because every external form —
-/// direct commands, pipeline stages, and `$( … )` substitutions — passes
-/// through that funnel, and only names that resolve to a real path (contain
-/// `/`) are recorded, the manifest can neither miss an external nor leak a
-/// builtin or compiler-internal sigil.
-fn manifest_text(ssa: &crate::ssa::SsaProgram) -> String {
+/// The shared source resolver records command heads and replacing-exec targets,
+/// including unused bodies, independently of native visits and reachability.
+fn manifest_text(commands: &resolve::ResolvedCommands) -> String {
     let mut text = String::new();
-    for dep in &ssa.external_deps {
+    for dep in &commands.external_deps {
         text.push_str(dep);
         text.push('\n');
     }
@@ -1255,7 +1277,7 @@ fn native_artifacts(
     let mut stripped = prepare_program_with(input, source, flags, Notes::Strip);
     PreparedArtifacts {
         ir: prepare_artifacts(input, flags, &mut stripped).ir,
-        manifest: manifest_text(&prepared.ssa),
+        manifest: manifest_text(&prepared.source.commands),
     }
 }
 
@@ -2143,20 +2165,50 @@ echo standalone >standalone.out
         }
     }
 
-    #[test]
-    fn prepared_exec_targets_keep_resolved_operands_and_source_identity() {
-        let source = r#"fn replace { exec echo named }
+    const EXEC_TARGETS_SOURCE: &str = r#"fn replace { exec echo named }
+fn unused { /bin/ls }
+str captured=$(- /bin/pwd)
+attest captured p?
+echo "$captured"
+/bin/true | /bin/cat
 if /bin/false { replace }
 if /bin/false { replace }
 exec /bin/echo direct &
 exec >/dev/null
+for ((;;)) { break }
+EXIT { /bin/date }
 "#;
-        let prepared = prepare_program("exec-targets.sb", source, &[]);
-        let readable = source_statements(&prepared.source.readable);
-        let bound = source_statements(&prepared.source.bound);
-        let mut targets: Vec<_> = prepared.ssa.exec_targets.iter().collect();
+
+    #[test]
+    fn prepared_exec_targets_keep_resolved_operands_and_source_identity() {
+        let source = prepare_source(
+            "exec-targets.sb",
+            EXEC_TARGETS_SOURCE,
+            TaintEnforcement::Enforced,
+            regex_validate::Syntax::Plan9,
+            (Notes::Keep, false),
+        );
+        let readable = source_statements(&source.readable);
+        let bound = source_statements(&source.bound);
+        let mut targets: Vec<_> = source.commands.exec_targets.iter().collect();
         targets.sort_unstable_by_key(|(id, _)| **id);
         let external_echo = resolve::resolve_command_path("echo").unwrap();
+        assert_eq!(
+            source.commands.external_deps,
+            [
+                "/bin/ls",
+                "/bin/pwd",
+                "/bin/true",
+                "/bin/cat",
+                "/bin/false",
+                "/bin/echo",
+                "/bin/date",
+                external_echo.as_str(),
+            ]
+            .map(str::to_string)
+            .into_iter()
+            .collect()
+        );
         let expected = [("echo", external_echo.as_str()), ("/bin/echo", "/bin/echo")];
         assert_eq!(targets.len(), expected.len());
         for ((id, target), (authored, resolved)) in targets.into_iter().zip(expected) {
@@ -2168,6 +2220,69 @@ exec >/dev/null
             };
             assert_eq!(command.args[0].kind, ir::ExprKind::Literal(authored.into()));
         }
+    }
+
+    #[test]
+    fn prepared_resolution_export_is_independent_of_native_state() {
+        let mut prepared = prepare_program("resolution-export.sb", EXEC_TARGETS_SOURCE, &[]);
+        run_ssa_taint_gate("resolution-export.sb", &mut prepared, &[]);
+        let before: serde_json::Value = serde_json::from_str(&emit_ir::emit_ir(&prepared)).unwrap();
+        let paths = [
+            "/facts/external_dependencies",
+            "/facts/native_lowering/exec_targets",
+        ];
+        for path in paths {
+            assert!(!before.pointer(path).unwrap().as_array().unwrap().is_empty());
+        }
+        prepared.ssa = ssa::SsaProgram::new();
+        let after: serde_json::Value = serde_json::from_str(&emit_ir::emit_ir(&prepared)).unwrap();
+        let changed: Vec<_> = paths
+            .into_iter()
+            .filter(|path| before.pointer(path) != after.pointer(path))
+            .collect();
+        assert!(
+            changed.is_empty(),
+            "source resolution depends on native state: {changed:?}"
+        );
+    }
+
+    #[test]
+    fn prepared_native_resolution_uses_retained_exec_target() {
+        let mut source = prepare_source(
+            "native-resolution.sb",
+            "exec echo original\n",
+            TaintEnforcement::Enforced,
+            regex_validate::Syntax::Plan9,
+            (Notes::Keep, false),
+        );
+        let id = source.readable.statements[0].source.id.unwrap();
+        std::rc::Rc::make_mut(&mut source.commands)
+            .exec_targets
+            .get_mut(&id)
+            .unwrap()
+            .path = "/bin/false".into();
+        let ssa = transform_or_exit("native-resolution.sb", &source);
+        let targets: Vec<_> = ssa
+            .blocks
+            .values()
+            .flat_map(|block| &block.insts)
+            .filter_map(|inst| match inst {
+                ssa::SsaInst::Command {
+                    kind: ssa::BuiltinCmd::Exec,
+                    args,
+                    ..
+                } => Some(args),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            targets,
+            vec![&vec![
+                ssa::SsaValue::Literal("/bin/false".into()),
+                ssa::SsaValue::Literal("original".into()),
+            ]],
+            "native lowering re-resolved the authored exec operand"
+        );
     }
 
     #[test]
@@ -2733,6 +2848,10 @@ EXIT { echo complete }
         use ssa::CheckpointKind;
         let source = CHECKPOINT_ROLES.replacen("signal 10 EXIT", registration, 1);
         let prepared = prepare_program("checkpoint-roles.sb", &source, &[]);
+        assert_eq!(
+            prepared.ssa.signal_polls.is_empty(),
+            registration != "signal 10 EXIT"
+        );
         let mut counts = std::collections::BTreeMap::new();
         for (&block, &kind) in &prepared.ssa.checkpoint_sites {
             assert_eq!(
@@ -2816,15 +2935,16 @@ EXIT { echo complete }
     fn prepared_signal_calls_keep_different_protection_for_the_same_source_site() {
         let prepared = prepare_program(
             "contextual-polls.sb",
-            r#"str value
-fn pulse { /bin/true }
+            r#"int visits=0
+str value
+fn pulse { (( visits += 1 )) }
 fn bridge { pulse }
-fn load { bridge; value=$(- /bin/echo payload) }
+fn load { bridge; /bin/echo payload }
 signal 10 EXIT
-load
+value=$(load)
 attest value [[ $value == payload ]]
 bridge
-EXIT { echo "$value" }
+EXIT { echo "$visits $value" }
 "#,
             &[],
         );
@@ -2839,41 +2959,384 @@ EXIT { echo "$value" }
         };
         let source = Some(ssa::CallSource::Command(pulse.name.source));
         let live = terminal::live_blocks(&prepared.ssa, prepared.ssa.entry);
-        let mut entries = Vec::new();
-        let mut returns = Vec::new();
-        for (&block, kind) in prepared
+        let checkpoints = prepared
             .ssa
             .checkpoint_sites
             .iter()
             .filter(|(block, _)| live.contains(*block))
-        {
+            .map(|(&block, &kind)| (kind, explicit_checkpoint(&prepared.ssa, block).unwrap()));
+        let expected = call_protection(checkpoints, source);
+        assert_eq!(expected, (vec![false, true], vec![false, true]));
+        let polls = prepared
+            .ssa
+            .signal_polls
+            .iter()
+            .filter(|poll| live.contains(&poll.block))
+            .filter_map(|poll| match poll.kind {
+                ssa::SignalPollKind::Boundary(kind) => Some((kind, poll.deferred)),
+                _ => None,
+            });
+        assert_eq!(call_protection(polls, source), expected);
+    }
+
+    fn call_protection(
+        sites: impl Iterator<Item = (ssa::CheckpointKind, bool)>,
+        source: Option<ssa::CallSource>,
+    ) -> (Vec<bool>, Vec<bool>) {
+        let mut entries = Vec::new();
+        let mut returns = Vec::new();
+        for (kind, deferred) in sites {
             match kind {
-                ssa::CheckpointKind::CallEntry(call) if *call == source => {
-                    entries.push(explicit_checkpoint(&prepared.ssa, block).unwrap());
-                }
-                ssa::CheckpointKind::CallReturn(call) if *call == source => {
-                    returns.push(explicit_checkpoint(&prepared.ssa, block).unwrap());
-                }
+                ssa::CheckpointKind::CallEntry(call) if call == source => entries.push(deferred),
+                ssa::CheckpointKind::CallReturn(call) if call == source => returns.push(deferred),
                 _ => {}
             }
         }
         entries.sort_unstable();
         returns.sort_unstable();
-        assert_eq!(entries, [false, true]);
-        assert_eq!(returns, [false, true]);
+        (entries, returns)
+    }
+
+    const DIRECT_POLLS: &str = r#"fn load { /bin/echo payload }
+fn own_input {
+    str local_input=$(- getenv INPUT)
+    attest local_input [[ $local_input == allowed ]]
+    echo "$local_input"
+}
+fn replace { exec /bin/true }
+fn fd_only { exec >/dev/null }
+signal 10 EXIT
+str value=$(load)
+attest value [[ $value == payload ]]
+own_input
+/bin/true
+/bin/echo line | while readline line {
+    attest line [[ $line == line ]]
+    echo "$line"
+    break
+}
+/bin/echo other | readline other
+attest other [[ $other == other ]]
+echo "$other"
+/bin/true | /bin/true
+echo "$value"
+replace
+EXIT { /bin/true; echo "${value:!}" }
+"#;
+
+    #[test]
+    fn prepared_signal_polls_retain_backend_edges_and_acquisition_boundaries() {
+        use ssa::SignalPollKind;
+        let prepared = prepare_program("direct-polls.sb", DIRECT_POLLS, &[]);
+        let program = &prepared.ssa;
+        let mut roles = std::collections::BTreeSet::new();
+        let mut sites = std::collections::BTreeSet::new();
+        for poll in &program.signal_polls {
+            let role = assert_retained_poll(program, poll);
+            assert!(sites.insert((poll.block, poll.instruction, role)));
+            roles.insert(role);
+            assert_poll_origin(program, poll);
+        }
+        assert_eq!(
+            roles,
+            std::collections::BTreeSet::from([
+                "acquisition",
+                "boundary",
+                "exec-before",
+                "external-after",
+                "external-before",
+                "pipeline-after",
+                "pipeline-before",
+                "reader-finish",
+            ])
+        );
+        let count: usize = program
+            .blocks
+            .values()
+            .flat_map(|block| &block.insts)
+            .map(expected_poll_count)
+            .sum();
+        assert_eq!(program.signal_polls.len(), count);
+        assert_eq!(
+            program
+                .signal_polls
+                .iter()
+                .filter(|poll| matches!(poll.kind, SignalPollKind::Boundary(_)))
+                .count(),
+            program.checkpoint_sites.len()
+        );
+        let acquisitions: Vec<_> = program
+            .signal_polls
+            .iter()
+            .filter(|poll| poll.kind == SignalPollKind::Acquisition)
+            .collect();
+        assert!(acquisitions.iter().any(|poll| {
+            program.signal_polls.iter().any(|other| {
+                other.block == poll.block
+                    && matches!(other.kind, SignalPollKind::Boundary(_))
+                    && other.instruction != poll.instruction
+            })
+        }));
+        assert!(program
+            .signal_polls
+            .iter()
+            .any(|poll| poll.kind == SignalPollKind::ExternalBefore && poll.deferred));
+        let reader_sites: std::collections::BTreeSet<_> = program
+            .signal_polls
+            .iter()
+            .filter_map(|poll| match poll.kind {
+                SignalPollKind::ReaderFinish { site } => Some(site),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(reader_sites.len(), 2);
+    }
+
+    fn expected_poll_count(inst: &ssa::SsaInst) -> usize {
+        use ssa::{BuiltinCmd, SsaInst};
+        match inst {
+            SsaInst::Command {
+                kind: BuiltinCmd::Other,
+                ..
+            }
+            | SsaInst::Pipeline { .. } => 2,
+            SsaInst::Command {
+                kind: BuiltinCmd::Exec,
+                args,
+                ..
+            } => usize::from(!args.is_empty()),
+            SsaInst::Command {
+                kind: BuiltinCmd::SignalCheckpoint,
+                ..
+            }
+            | SsaInst::PipelineFinish { .. } => 1,
+            _ => 0,
+        }
+    }
+
+    fn assert_poll_origin(program: &ssa::SsaProgram, poll: &ssa::SignalPoll) {
+        let block = program.block(poll.block);
+        let origin = block.insts[..=poll.instruction]
+            .iter()
+            .rev()
+            .find_map(|inst| match inst {
+                ssa::SsaInst::SourceOrigin(origin, _) => Some(*origin),
+                _ => None,
+            })
+            .unwrap_or(block.origin);
+        assert_eq!(poll.origin, origin);
+    }
+
+    fn assert_retained_poll(program: &ssa::SsaProgram, poll: &ssa::SignalPoll) -> &'static str {
+        use ssa::{BuiltinCmd, SignalPollKind, SsaInst};
+        let block = program.block(poll.block);
+        let inst = &block.insts[poll.instruction];
+        let deferred = match inst {
+            SsaInst::Command {
+                kind: BuiltinCmd::SignalCheckpoint,
+                args,
+                ..
+            } => BuiltinCmd::signal_deferred(args),
+            _ => block.signal_deferred.contains(&poll.instruction),
+        };
+        assert_eq!(poll.deferred, deferred);
+        match (poll.kind, inst) {
+            (
+                SignalPollKind::Boundary(kind),
+                SsaInst::Command {
+                    kind: BuiltinCmd::SignalCheckpoint,
+                    ..
+                },
+            ) => {
+                assert_eq!(program.checkpoint_sites[&poll.block], kind);
+                "boundary"
+            }
+            (
+                SignalPollKind::Acquisition,
+                SsaInst::Command {
+                    kind: BuiltinCmd::SignalCheckpoint,
+                    ..
+                },
+            ) => "acquisition",
+            (
+                SignalPollKind::ExternalBefore,
+                SsaInst::Command {
+                    kind: BuiltinCmd::Other,
+                    ..
+                },
+            ) => "external-before",
+            (
+                SignalPollKind::ExternalAfter,
+                SsaInst::Command {
+                    kind: BuiltinCmd::Other,
+                    ..
+                },
+            ) => "external-after",
+            (SignalPollKind::PipelineBefore, SsaInst::Pipeline { .. }) => "pipeline-before",
+            (SignalPollKind::PipelineAfter, SsaInst::Pipeline { .. }) => "pipeline-after",
+            (
+                SignalPollKind::ExecBefore,
+                SsaInst::Command {
+                    kind: BuiltinCmd::Exec,
+                    args,
+                    ..
+                },
+            ) => {
+                assert!(!args.is_empty());
+                "exec-before"
+            }
+            (
+                SignalPollKind::ReaderFinish { site },
+                SsaInst::PipelineFinish { site: actual, .. },
+            ) => {
+                assert_eq!(site, *actual);
+                "reader-finish"
+            }
+            _ => panic!("retained poll {poll:?} does not describe {inst:?}"),
+        }
+    }
+
+    #[test]
+    fn prepared_frontend_bindings_do_not_depend_on_native_copies() {
+        let text = r#"
+const frozen=stable
+fn tell { array _words=($1); echo "$(join _words ,)" }
+str captured=$(tell $frozen)
+echo "$captured"
+ERR { echo "$frozen" }
+"#;
+        let mut prepared = prepare_program("frontend-bindings.sb", text, &[]);
+        run_ssa_taint_gate("frontend-bindings.sb", &mut prepared, &[]);
+        let before: serde_json::Value = serde_json::from_str(&emit_ir::emit_ir(&prepared)).unwrap();
+        let keys = [
+            "scopes",
+            "bindings",
+            "node_scopes",
+            "references",
+            "binding_properties",
+        ];
+        for key in &keys[..4] {
+            assert!(!before["facts"][key].as_array().unwrap().is_empty());
+        }
+        for key in ["consts", "scratch", "err_imports"] {
+            assert!(!before["facts"]["binding_properties"][key]
+                .as_array()
+                .unwrap()
+                .is_empty());
+        }
+        prepared.ssa.source_names = Default::default();
+        prepared.ssa.binding_facts.consts.clear();
+        prepared.ssa.binding_facts.scratch = Default::default();
+        prepared.ssa.binding_facts.err_imports = None;
+        let after: serde_json::Value = serde_json::from_str(&emit_ir::emit_ir(&prepared)).unwrap();
+        let changed: Vec<_> = keys
+            .into_iter()
+            .filter(|key| before["facts"][key] != after["facts"][key])
+            .collect();
+        assert!(
+            changed.is_empty(),
+            "frontend facts depend on native copies: {changed:?}"
+        );
+    }
+
+    #[test]
+    fn prepared_frontend_program_properties_ignore_native_copies() {
+        let mut prepared = prepare_program("frontend-properties.sb", SOURCE, &[]);
+        run_ssa_taint_gate("frontend-properties.sb", &mut prepared, &[]);
+        let before: serde_json::Value = serde_json::from_str(&emit_ir::emit_ir(&prepared)).unwrap();
+        assert_eq!(
+            before["facts"]["binding_properties"]["global_storage"],
+            serde_json::json!([
+                {"binding": "captured", "storage": "string"},
+                {"binding": "frozen", "storage": "string"},
+                {"binding": "numbers", "storage": "table"},
+                {"binding": "total", "storage": "int"},
+                {"binding": "value", "storage": "string"},
+            ])
+        );
+        assert_eq!(
+            before["facts"]["source_fds"],
+            serde_json::json!([1, 7, 17, 19, 23, 31, 37])
+        );
+        prepared.ssa.globals.clear();
+        prepared.ssa.user_fds.clear();
+        let after: serde_json::Value = serde_json::from_str(&emit_ir::emit_ir(&prepared)).unwrap();
+        let changed: Vec<_> = [
+            "/facts/binding_properties/global_storage",
+            "/facts/source_fds",
+        ]
+        .into_iter()
+        .filter(|path| before.pointer(path) != after.pointer(path))
+        .collect();
+        assert!(
+            changed.is_empty(),
+            "frontend program properties depend on native copies: {changed:?}"
+        );
+    }
+
+    #[test]
+    fn prepared_argv_iteration_does_not_declare_its_start() {
+        let source = prepare_source(
+            "argv-iteration.sb",
+            r#"
+argv 1 incoming
+attest item in incoming p?
+for argument in $(argv 1) { attest argument p?; echo "$argument" }
+for first in $(argv) { attest first p?; echo "$first" }
+echo $(len incoming)
+"#,
+            TaintEnforcement::Enforced,
+            regex_validate::Syntax::Plan9,
+            (Notes::Keep, false),
+        );
+        assert!(
+            source
+                .types
+                .vars
+                .keys()
+                .all(|name| source.names.bindings.contains_key(name)),
+            "argv start offsets are not bindings"
+        );
+        assert_eq!(source.types.collections.get("incoming"), Some(&false));
+        let observations = source.semantics.taint.input_observations.borrow();
+        let readers: Vec<_> = observations
+            .values()
+            .flatten()
+            .filter_map(|observation| match &observation.kind {
+                validate::InputObservationKind::Reader { target, .. } => Some(target.as_str()),
+                validate::InputObservationKind::Output { .. } => None,
+            })
+            .collect();
+        assert_eq!(readers, ["incoming"], "argv slices have no reader target");
     }
 
     #[test]
     fn prepared_source_retains_checked_joins() {
-        let prepared = prepare_program("prepared-source.sb", SOURCE, &[]);
-        let original = prepared
-            .source
+        let source = prepare_source(
+            "prepared-source.sb",
+            SOURCE,
+            TaintEnforcement::Enforced,
+            regex_validate::Syntax::Plan9,
+            (Notes::Keep, false),
+        );
+        assert_eq!(
+            source.globals,
+            ["numbers", "total", "captured", "frozen", "value"]
+                .map(str::to_string)
+                .into_iter()
+                .collect()
+        );
+        assert_eq!(
+            source.binding_facts.err_imports.as_ref(),
+            Some(&source.globals)
+        );
+        assert_eq!(source.source_fds, vec![1, 7, 17, 19, 23, 31, 37]);
+        let original = source
             .readable
             .function_defs()
             .find(|f| f.name == "tell")
             .unwrap();
-        let bound = prepared
-            .source
+        let bound = source
             .bound
             .function_defs()
             .find(|f| f.name == "tell")
@@ -2892,15 +3355,15 @@ EXIT { echo "$value" }
         assert_eq!(original_local.source, bound_local.source);
         assert_eq!(original.body.source, bound.body.source);
         assert_eq!(
-            prepared.ssa.source_names.original(&bound_local.name),
+            source.names.original(&bound_local.name),
             original_local.name
         );
         assert_eq!(
-            prepared.source.types.vars.get(&bound_local.name),
+            source.types.vars.get(&bound_local.name),
             Some(&ir::VarType::String)
         );
         assert_eq!(
-            prepared.source.types.slot_signatures["sum"],
+            source.types.slot_signatures["sum"],
             type_check::CollectionSignature {
                 arity: 1,
                 slots: [
@@ -2916,16 +3379,54 @@ EXIT { echo "$value" }
             }
         );
         assert_eq!(
-            prepared.source.functions.classes["sum"],
+            source.functions.classes["sum"],
             function_facts::FnClass::Int
         );
         assert_eq!(
-            prepared.source.functions.classes["tell"],
+            source.functions.classes["tell"],
             function_facts::FnClass::Void
         );
         assert_eq!(
-            prepared.source.functions.scalars["tell"].arity,
+            source.functions.scalars["tell"].arity,
             function_facts::Arity::Fixed { min: 1, max: 1 }
+        );
+        for (text, expected) in [("", None), ("ERR {}", Some(Default::default()))] {
+            let source = prepare_source(
+                "source-empty.sb",
+                text,
+                TaintEnforcement::Enforced,
+                regex_validate::Syntax::Plan9,
+                (Notes::Keep, false),
+            );
+            assert_eq!(source.binding_facts.err_imports, expected);
+        }
+    }
+
+    #[test]
+    fn prepared_native_properties_use_retained_source_facts() {
+        let mut source = prepare_source(
+            "native-properties.sb",
+            "const answer=ready\necho \"$answer\" 7>/dev/null\nERR {}\n",
+            TaintEnforcement::Enforced,
+            regex_validate::Syntax::Plan9,
+            (Notes::Keep, false),
+        );
+        assert!(source.globals.remove("answer"));
+        assert_eq!(source.source_fds, vec![7]);
+        source.source_fds = vec![43];
+        assert!(source
+            .binding_facts
+            .err_imports
+            .as_mut()
+            .unwrap()
+            .remove("answer"));
+        let ssa = transform_or_exit("native-properties.sb", &source);
+        assert!(ssa.globals.is_empty(), "native lowering re-derived globals");
+        assert_eq!(ssa.user_fds, vec![43], "native lowering re-derived FDs");
+        assert_eq!(
+            ssa.binding_facts.err_imports,
+            Some(Default::default()),
+            "native lowering re-derived ERR imports"
         );
     }
 

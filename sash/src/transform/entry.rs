@@ -5,31 +5,24 @@ use crate::ir::*;
 use crate::ssa::*;
 use std::collections::HashSet;
 
-/// Transform an IR Program into SSA form with type information.
-#[cfg(test)]
+/// Transform an IR Program into SSA form with type information. `names`
+/// gives the authored binding spellings, which runtime messages name (a
+/// message-less `:?` reports the variable).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn ir_to_ssa_typed(
     program: &Program,
     types: &crate::type_check::CheckedTypes,
     bindings: &crate::bindings::BindingFacts,
     functions: &std::rc::Rc<crate::function_facts::FunctionFacts>,
-) -> (SsaProgram, Vec<String>) {
-    let names = crate::bindings::SourceNames::default();
-    ir_to_ssa_named(program, types, bindings, functions, &names)
-}
-
-/// [`ir_to_ssa_typed`] with the authored binding spellings, which runtime
-/// messages name (a message-less `:?` reports the variable).
-pub(crate) fn ir_to_ssa_named(
-    program: &Program,
-    types: &crate::type_check::CheckedTypes,
-    bindings: &crate::bindings::BindingFacts,
-    functions: &std::rc::Rc<crate::function_facts::FunctionFacts>,
+    globals: &HashSet<String>,
+    source_fds: &[i64],
+    commands: &std::rc::Rc<crate::resolve::ResolvedCommands>,
     names: &crate::bindings::SourceNames,
 ) -> (SsaProgram, Vec<String>) {
     let mut ssa = SsaProgram::new();
     ssa.binding_facts = bindings.clone();
-    ssa.globals = source_globals(program, types);
-    ssa.user_fds = program_referenced_fds(program);
+    ssa.globals = source_globals(globals, types);
+    ssa.user_fds = source_fds.to_vec();
     ssa.source_bindings = types.vars.keys().cloned().collect();
     ssa.immutable_bindings.extend(
         ssa.binding_facts
@@ -40,6 +33,7 @@ pub(crate) fn ir_to_ssa_named(
     );
     let mut state = VersionState::with_types(types.vars.clone());
     state.function_facts = std::rc::Rc::clone(functions);
+    state.commands = std::rc::Rc::clone(commands);
     state.attempt_calls =
         super::AttemptSites::with_classes(program, functions.classes.clone()).calls;
     state.scratch = bindings.scratch.clone();
@@ -65,9 +59,6 @@ pub(crate) fn ir_to_ssa_named(
     // Copy exiting signals to program for codegen check point insertion
     ssa.exiting_signals = state.exiting_signals.clone();
     ssa.install_signal_checkpoints();
-    // Surface the collected external-program manifest (see VersionState::external_deps).
-    ssa.external_deps = state.external_deps.borrow().clone();
-
     mark_unchecked_in_conditions(&mut ssa);
     super::attempts::install(&mut ssa);
     ssa.assert_children_disjoint();
@@ -108,22 +99,22 @@ fn seed_global_collections(program: &Program, ssa: &SsaProgram, state: &mut Vers
 }
 
 fn source_globals(
-    program: &Program,
+    globals: &HashSet<String>,
     types: &crate::type_check::CheckedTypes,
 ) -> std::collections::BTreeMap<String, GlobalType> {
-    crate::bindings::global_names(program)
-        .into_iter()
+    globals
+        .iter()
         .map(|name| {
             let var_type = types
                 .vars
-                .get(&name)
+                .get(name)
                 .expect("every source global has a checked type");
-            let kind = match (types.collections.contains_key(&name), var_type) {
+            let kind = match (types.collections.contains_key(name), var_type) {
                 (true, _) => GlobalType::Table,
                 (false, VarType::Int) => GlobalType::Int,
                 (false, VarType::String) => GlobalType::String,
             };
-            (name, kind)
+            (name.clone(), kind)
         })
         .collect()
 }
@@ -247,16 +238,24 @@ mod invariant_tests {
     use crate::function_facts::{Arity, ArityDefect, ExitSummary, FunctionFacts};
     use crate::type_check::{CheckedTypes, CollectionType};
 
-    fn checked_source(source: &str) -> (Program, CheckedTypes) {
-        let (program, diagnostics) = crate::parse::parse(source).unwrap();
+    fn checked_source(
+        source: &str,
+    ) -> (
+        Program,
+        CheckedTypes,
+        std::rc::Rc<crate::resolve::ResolvedCommands>,
+    ) {
+        let (mut program, diagnostics) = crate::parse::parse(source).unwrap();
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let (commands, diagnostics) = crate::resolve::resolve_commands(&mut program);
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let (program, _) = crate::bindings::resolve(&program, source);
         let types = crate::type_check::type_check(&program).unwrap();
-        (program, types)
+        (program, types, std::rc::Rc::new(commands))
     }
 
     fn lower_with_facts(change: impl FnOnce(&mut FunctionFacts)) -> Vec<String> {
-        let (program, types) = checked_source("fn take { echo \"$1\" }\ntake word\n");
+        let (program, types, commands) = checked_source("fn take { echo \"$1\" }\ntake word\n");
         let mut functions = FunctionFacts::new(&program);
         // Contradict the AST to distinguish retained facts from re-analysis.
         change(&mut functions);
@@ -265,6 +264,10 @@ mod invariant_tests {
             &types,
             &crate::bindings::BindingFacts::default(),
             &std::rc::Rc::new(functions),
+            &crate::bindings::global_names(&program),
+            &program_referenced_fds(&program),
+            &commands,
+            &crate::bindings::SourceNames::default(),
         )
         .1
     }
@@ -299,7 +302,7 @@ mod invariant_tests {
 
     #[test]
     fn checked_collection_signatures_survive_lowering() {
-        let (program, types) = checked_source(
+        let (program, types, commands) = checked_source(
             r#"
 fn sink { echo "$(len A) $(len B) $(len C) $(len D) $(len E)" }
 fn relay { sink =A =B =C =D =E }
@@ -320,6 +323,10 @@ start
             &types,
             &crate::bindings::BindingFacts::default(),
             &functions,
+            &crate::bindings::global_names(&program),
+            &program_referenced_fds(&program),
+            &commands,
+            &crate::bindings::SourceNames::default(),
         );
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let slots = [
@@ -339,7 +346,7 @@ start
 
     #[test]
     fn checked_collection_signatures_preserve_unknowns() {
-        let (_, types) = checked_source(
+        let (_, types, _) = checked_source(
             r#"
 fn sink { echo "$(len A)" }
 fn dormant { sink =A }

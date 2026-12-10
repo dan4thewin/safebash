@@ -1,0 +1,18 @@
+/bin/mkdir files
+echo a >files/a.txt
+echo b >files/b.txt
+array paths=(kept)
+int calls=0
+fn pattern {
+    (( calls += 1 ))
+    echo "absent/*"
+}
+if glob paths "files/*.txt" "$(pattern)" { echo wrong }
+else { echo "partial:$?:$(len paths):${paths[0]}:$calls" }
+for choice in "files/*.txt" "absent/*" {
+    if glob _scratch "$choice" {
+        echo "fresh:$(len _scratch)"
+    } else {
+        echo "empty:$(len _scratch)"
+    }
+}

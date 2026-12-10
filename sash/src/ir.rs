@@ -158,9 +158,9 @@ impl Statement {
         )
     }
 
-    /// Shorthand: the `true` builtin (used as placeholder in list ops).
+    /// In-process success for synthetic conditions and list placeholders.
     pub fn true_cmd(span: Span) -> Self {
-        Self::command(Expr::literal("true", span), vec![], span)
+        Self::command(Expr::literal(":", span), vec![], span)
     }
 
     /// Return all nested statement bodies (for generic recursion).

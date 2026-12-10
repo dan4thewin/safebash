@@ -229,6 +229,7 @@ void echo(std::initializer_list<std::string_view> words);
 [[nodiscard]] bool is_int(std::string_view text) noexcept;
 [[nodiscard]] std::int64_t int_or(std::string_view text, std::int64_t fallback) noexcept;
 [[nodiscard]] std::optional<std::string> getenv(std::string_view name);
+[[nodiscard]] std::optional<std::string> lookup_env(std::string_view name);
 [[nodiscard]] std::int64_t strlen(std::string_view text);
 [[nodiscard]] std::string substring(std::string_view text, std::int64_t offset,
                                     std::optional<std::int64_t> length = std::nullopt);
@@ -236,9 +237,52 @@ void echo(std::initializer_list<std::string_view> words);
 [[nodiscard]] std::string tolower(std::string_view text);
 [[nodiscard]] bool is_print(std::string_view text) noexcept;
 [[nodiscard]] bool is_graph(std::string_view text) noexcept;
+[[nodiscard]] bool is_cpath(std::string_view text) noexcept;
+[[nodiscard]] std::string basename(std::string_view text);
+[[nodiscard]] std::string dirname(std::string_view text);
+
+enum class FileTest {
+    Exists,
+    Regular,
+    Directory,
+    Readable,
+    Writable,
+    Executable,
+    Nonempty,
+    Symlink,
+    Character,
+    Fifo,
+    Sticky,
+    Block,
+    Setgid,
+    Setuid,
+    GroupOwner,
+    UserOwner,
+    Socket,
+    ModifiedSinceRead
+};
+[[nodiscard]] bool file_test(FileTest test, std::string_view path);
+[[nodiscard]] bool file_newer(std::string_view left, std::string_view right);
+[[nodiscard]] bool file_same(std::string_view left, std::string_view right);
+[[nodiscard]] CommandResult try_chdir(std::string_view path);
+[[nodiscard]] std::string getcwd();
+
+struct PathResult {
+    std::string path;
+    CommandResult result;
+};
+[[nodiscard]] PathResult try_mkdtemp(std::string_view parent = "/tmp");
 
 template <typename T> using Array = std::map<std::int64_t, T>;
 template <typename T> using Map = std::map<std::string, T>;
+
+struct SelectionResult {
+    Array<std::string> values;
+    CommandResult result;
+};
+[[nodiscard]] SelectionResult try_glob(const std::vector<std::string> &patterns);
+[[nodiscard]] SelectionResult try_rglob(std::string_view directory,
+                                        const std::vector<std::string> &patterns);
 
 [[nodiscard]] bool match(std::string_view subject, const std::regex &pattern);
 struct RegexText {
@@ -262,6 +306,8 @@ struct RegexText {
 
 [[nodiscard]] Array<std::string> argv(int count, const char *const *arguments,
                                       std::int64_t start = 0);
+[[nodiscard]] std::optional<std::string> lookup_arg(int count, const char *const *arguments,
+                                                    std::int64_t index);
 [[nodiscard]] std::string arg(int count, const char *const *arguments, std::int64_t index);
 [[nodiscard]] std::string arg(int count, const char *const *arguments, std::int64_t index,
                               std::string_view fallback);
@@ -403,6 +449,40 @@ template <typename T> [[nodiscard]] auto keys(const Map<T> &collection) {
 }
 
 template <typename T> auto keys(const Map<T> &&) = delete;
+
+template <typename T> [[nodiscard]] Array<T> array_from_values(const std::vector<T> &values) {
+    (void)detail::collection_count(values.size());
+    Array<T> result;
+    std::int64_t index = 0;
+    for (const auto &value : values) {
+        result.emplace(index++, value);
+    }
+    return result;
+}
+
+template <typename T>
+[[nodiscard]] Array<T> slice(const Array<T> &source, std::int64_t start,
+                             std::optional<std::int64_t> count = std::nullopt) {
+    if (start < 0 || (count && *count < 0)) {
+        throw CommandError(1, "slice bounds must be nonnegative");
+    }
+    (void)len(source);
+    auto current = source.begin();
+    while (current != source.end() && start > 0) {
+        ++current;
+        --start;
+    }
+    Array<T> result;
+    std::int64_t index = 0;
+    while (current != source.end() && (!count || *count > 0)) {
+        result.emplace(index++, current->second);
+        ++current;
+        if (count) {
+            --*count;
+        }
+    }
+    return result;
+}
 
 template <typename T> [[nodiscard]] Array<std::string> snapshot_keys(const Map<T> &collection) {
     (void)len(collection);

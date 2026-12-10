@@ -590,7 +590,7 @@ impl Printer {
                         )
                     }
                     "background" => {
-                        if !synthesized_true(n.get("right"))? {
+                        if !synthesized_success(n.get("right"))? {
                             return Err(unsupported(
                                 "background list with an explicit right operand",
                                 n,
@@ -1112,7 +1112,7 @@ impl Printer {
             (None, None) if taint => format!("${{{base}:!}}"),
             (None, None) => format!("${{{base}}}"),
             (Some(":-"), o) => format!("${{{base}:{bang}-{}}}", o.unwrap_or_default()),
-            (Some(":?"), o) => format!("${{{base}:{bang}?{}}}", o.unwrap_or_default()),
+            (Some(":?"), o) => format!("${{{base}:{bang}?{}}}", abort_operand(o)),
             (Some(":~"), None) => format!("${{{base}:{bang}~}}"),
             (Some("substring"), Some(o)) if !taint => {
                 let mut fields = o.splitn(2, ':');
@@ -1131,7 +1131,7 @@ impl Printer {
             (Some("arrvals"), None) => format!("@{name}"),
             (Some("arrvals_default"), None) => format!("@{{{name}:{bang}~}}"),
             (Some("arrvals_default"), Some(o)) => format!("@{{{name}:{bang}-{o}}}"),
-            (Some("arrvals_abort"), o) => format!("@{{{name}:{bang}?{}}}", o.unwrap_or_default()),
+            (Some("arrvals_abort"), o) => format!("@{{{name}:{bang}?{}}}", abort_operand(o)),
             (op, _) => return Err(unsupported(&format!("parameter operator {op:?}"), n)),
         })
     }
@@ -1433,21 +1433,28 @@ fn continues_name(next: &Value, name: &str) -> bool {
     }
 }
 
-/// The parser's implicit right operand of `CMD &`.
-fn synthesized_true(v: &Value) -> R<bool> {
+/// A `:?` message as written. An explicitly empty one is `''` (DD65's
+/// whole-operand quoting), which differs from an omitted one only in the tree.
+fn abort_operand(operand: Option<String>) -> String {
+    match operand {
+        Some(text) if text.is_empty() => "''".to_string(),
+        other => other.unwrap_or_default(),
+    }
+}
+
+/// The parser's in-process `:` right operand of `CMD &`, which has a
+/// generated (non-exact) origin; an authored `CMD & :` keeps an exact one.
+fn synthesized_success(v: &Value) -> R<bool> {
     let n = as_node(v)?;
     if n.kind != "command" {
         return Ok(false);
     }
     let head = as_node(n.get("name"))?;
-    let resolved = head.kind == "literal"
-        && head
-            .get("value")
-            .as_str()
-            .is_some_and(|s| s == "true" || s.ends_with("/true"));
-    Ok(resolved
+    Ok(head.kind == "literal"
+        && head.get("value") == ":"
         && n.get("args").as_array().is_some_and(Vec::is_empty)
-        && matches!(n.get("source_name").as_str(), Some("true") | None))
+        && n.get("source_name").is_null()
+        && n.get("origin")["kind"] != "exact")
 }
 
 /// A note before a statement containing an attest could separate a capture

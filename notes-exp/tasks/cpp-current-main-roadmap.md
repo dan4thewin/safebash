@@ -9,6 +9,7 @@ gates:
   - "the pinned current-main contract inventory accounts for every admitted source operation"
   - "one readable versioned JSON capture supplies shared compiler facts without private re-inference"
   - "the representative first slice runs through the actual producer and Rust-to-C++ consumer"
+  - "the standalone consumer translates producer-vouched valid IR without importing compiler internals or replaying native execution plans"
   - "remaining language families are delivered against their owners, not silently omitted"
 ---
 
@@ -17,7 +18,11 @@ gates:
 [DD#16](../decisions/DD16-current-main-and-structured-json-ir.md) records
 DG's accepted choices. This is the coordinator, not another implementation
 owner. **The first generated slice is an intermediate delivery milestone;
-it must not wait for full runtime or language completion.**
+it must not wait for full runtime or language completion.** DG's December 9
+clarification permits an upstream producer to generate and validate the IR
+using the native pipeline. A native-free source-to-IR path is not required.
+Source-shaped output and library/runtime-owned behavior remain the consumer
+contract; the consumer does not repeat source-language checking.
 
 Starting provenance:
 
@@ -49,16 +54,18 @@ same artifacts remain serialized.
 | [First generated slice](cpp-first-generated-slice.md) | Independent Rust reader/emitter and real executable acceptance | JSON producer + bounded runtime alignment |
 | [Regex target alignment](cpp-regex-target-alignment.md) | Selected-engine literal syntax, shared frontend proof, results and evaluated-template translation | First slice |
 | [Process/reader generation](cpp-process-reader-emission.md) | Remaining process runtime support and source-shaped emission | First slice |
-| [Signal-plan bridge](ir-signal-plan-export.md) | Shared compiler plan mapped onto generated execution edges | Process/reader generation |
-| [Checkpoint regression](ir-signal-checkpoint-emission.md) | Presence and actual protected-placement proof | Signal-plan bridge |
-| [Remaining runtime](cpp-transpiler-runtime-before-ir.md) | Common glob/rglob selector, other value/OS helpers and complete library ownership gates | Bounded alignment + process/reader + regex owners |
+| [Source/runtime signals](ir-signal-plan-export.md) | Cooperative signal behavior without native schedule replay | Process/reader generation |
+| [Checkpoint regression](ir-signal-checkpoint-emission.md) | Actual runtime/generated dispatch and local-protection proof | Source/runtime signals |
+| [Remaining runtime](cpp-transpiler-runtime-before-ir.md) | Common glob/rglob selector delivered; remaining value/OS helpers and complete library ownership gates | Bounded alignment + process/reader + regex owners |
 | [Language completion](cpp-language-completion.md) | Remaining emitter families, ERR attempts, complete admitted-surface accounting | Runtime + regex + checkpoint owners |
 
-The two immediately actionable implementation tracks after baseline
-preparation are source/fact retention and bounded runtime migration.
-The Rust consumer can be developed against documented fixtures while the
-producer is being built, but only real producer output closes its milestone.
-No new hand-written pair advances the generated-slice completion gate.
+Source/fact retention and bounded runtime migration were the initial
+independent tracks after baseline preparation. Their delivered milestones
+remain valid. The [native-free frontend owner](cpp-backend-independent-frontend.md)
+is superseded, not an outstanding prerequisite. Source/runtime signals and
+the remaining language/runtime families are the substantive work.
+Real source-driven generation through the existing producer is valid
+acceptance; hand-written runtime pairs alone do not prove consumer support.
 
 ## Contract changes to account for
 
@@ -70,9 +77,9 @@ No new hand-written pair advances the generated-slice completion gate.
 | Termination/failure | Orderly exit at every status; explicit fail including zero; fatal versus recoverable causes; no implicit inherited unchecked mode | Runtime alignment |
 | ERR attempts | DD136 owned recovery attempts, best-effort markers, readonly imports, and value sinks | Language completion |
 | Collection publication | Accumulating ordinary fillers, fresh immutable scratch, unchanged target on failed batch, ordinary replacement, map identity | Runtime alignment; regex/process for their producers |
-| Iteration/cells | Sorted entry snapshots for map keys, runtime-key unset, ordinary-word keys, checked scalar/cell types | Runtime alignment, source facts |
+| Iteration/cells | Sorted entry snapshots for map keys, source-ordinal Array traversal over current population, runtime-key unset, ordinary-word keys, checked scalar/cell types | Runtime alignment, source facts |
 | Values | Lookup text/presence versus eager default values; present-empty; counted bytes and current cstring escapes | Source facts, language completion |
-| New operation families | DD137 slice; common glob/rglob selector; mkdtemp directory argument; cpath?/redirect proofs | Runtime and language completion; regex primitives reused by selectors |
+| New operation families | DD137 slice, common glob/rglob selector, mkdtemp directory argument and cpath? delivered in the bounded generated surface; remaining redirect/control forms stay explicit | Runtime and language completion; regex primitives reused by selectors |
 | Artifact seam | JSON version 9; optional EXIT/ERR, exact numbers/strings, source FD set, retained exec targets, qualified native stage observations and shared SSA admission; no regex certificate/check-history protocol | JSON producer |
 | Signals | Whole-program relevance and every explicit/backend-emitted poll, including protected return/reader edges | Signal-plan bridge, checkpoint regression |
 
@@ -182,10 +189,25 @@ parent-reader pipeline captures through the existing stdout-body path,
 preserving parent effects and reader cleanup. The process/reader owner is
 complete after reconciling the remaining refusals with their existing owners,
 not merely after delivering capture transport. Direct slurp conditions and
-anonymous status-return enforcement remain native work; relative exec targets,
-self-tail calls and remaining core forms retain language completion.
-The next dependency-ordered delivery is the shared signal-plan bridge, followed
-by actual checkpoint-placement regression. Signal capability remains unavailable.
-`glob`/`rglob` stay with the remaining runtime's common-selector work;
-signals, ERR attempts and remaining emitter families are still open.
+anonymous status-return enforcement remain native work; self-tail calls and
+remaining core forms retain language completion. Command-bearing exec already
+uses retained canonical resolved targets.
+The next signal delivery implements source/runtime behavior and actual
+checkpoint-placement regression; it does not wait for native-free IR
+production. Native poll retention remains diagnostic
+evidence, not a required execution plan. Signal capability remains unavailable.
+[Journal 091](../journal/091-core-collections-filesystems.md) delivers the
+common `glob`/`rglob` selector and bounded core/list/collection/filesystem
+forms, including cwd mutation, temporary directories, source-ordinal Array
+loops and caught test attests. Its Linux GCC/C++17 evidence is separate from
+earlier cross-toolchain campaigns. The [capability manifest](../../sash-cpp/transpiler/README.md)
+defines the exact admitted subforms; signals, ERR attempts and remaining
+emitter families are still open.
+[Journal 092](../journal/092-compound-updates-and-substrings.md) adds scalar/cell
+append, normalized arithmetic cell compound statements and String substring
+modifiers without changing the producer, JSON or runtime. Shared checked facts,
+stable address/old-value evaluation and completed-result publication remain the
+contract; native scalar append ordering is measured against its existing repair
+owner, not copied into C++. The broad core and collection/filesystem owners
+remain active.
 This coordinator is not complete; adoption onto main remains separate.

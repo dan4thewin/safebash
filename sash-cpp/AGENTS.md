@@ -4,6 +4,17 @@ This project is independent of the Rust compiler and its existing C backend.
 Code lives here; journal, tasks, decisions, and status live in `../notes-exp/`.
 Do not put experiment records in `../notes/`.
 
+Translate parsed source into recognizable C++ functions/control flow, with
+most operational behavior in libraries/runtime. The consumer receives legal IR
+representing a valid program; an upstream producer may use the native pipeline
+to generate, validate and vouchsafe it. A native-free source-to-IR path is not
+required. Reuse supplied checked identities/types; do not replay native SSA or
+poll plans or duplicate source-language checking in the consumer. Existing
+wire/capability checks and target-specific regex validation remain.
+DD16's December 9 clarification supersedes
+`../notes-exp/tasks/cpp-backend-independent-frontend.md`; do not resume that
+frontend redesign as a transpiler prerequisite.
+
 Develop producer and consumer together in a linked integration worktree owned
 by the native repository, not by copying native edits into the old experiment
 clone. The compiler stays under `../sash/`; the consumer still crosses only
@@ -29,7 +40,11 @@ The consumer is an independent Rust CLI in `transpiler/`, reading canonical
 JSON and emitting C++17 without importing compiler internals. The integration
 producer implements JSON version 9, documented in `../docs/IR.md`.
 `transpiler/README.md` is the exact delivered capability manifest, not a
-whole-language claim. Bounded runtime alignment, the first generated slice,
+whole-language claim. Handler presence comes from the source program and global
+storage from checked bindings/types, not native handler-input observations.
+JSON9 still requires that array and validates supplied rows; empty native
+evidence does not waive required ERR imports or taint provenance.
+Bounded runtime alignment, the first generated slice,
 regex, marked/redirected generated pipelines, parent readers, jobs/latches,
 close, lazy persistent targets, general process replacement and kernel-backed
 or compiler-managed buffer captures in admitted word positions, eligible
@@ -118,6 +133,21 @@ is borrowed through the full synchronous `run` call, including handlers.
 The JSON producer exports the canonical source-FD set and the generated
 driver consumes it.
 
+Private function/capture declarations use the body's checked lexical owner
+and each owned binding's actual checked type. Value-initialize those locals
+on entry; do not reset globals, enclosing locals, args, slots or predicate
+binders. Native initialization visits are optional evidence, not the
+declaration inventory. JSON9 still requires the array field and validates
+any supplied rows; an empty array must not change generated code.
+
+Capture channels likewise come from the existing frontend acquisition:
+`Value` consumes the parent expression's checked scalar type; `Output`
+captures stdout and must be string-typed. Do not infer the channel from command
+names or native capture-result visits. JSON9 requires `capture_results`, but
+empty evidence must preserve generated code. Supplied observations still need
+consistent source/body/parent identities, origins, channels and scalar types.
+Buffer eligibility, acquisition taint and separate status/verdicts stay distinct.
+
 Persistent redirects snapshot the whole destination set, apply the ordered
 list, replace all three invoker snapshots atomically, then commit the bindings.
 Failure restores descriptors and flags, not earlier file effects. Construct
@@ -201,8 +231,9 @@ schema-checked observations, not translation inputs. Do not add an ordinary
 timing table or preserve native partial-lifting bugs. Keep measured native
 differences explicit in the corpus and the existing native repair owner.
 Command-bearing exec uses JSON9's retained resolved target, never a second
-PATH lookup or the authored bare word; a retained path is not necessarily
-absolute, so enforce the consumer's admitted-path requirement separately.
+PATH lookup or the authored bare word. The shared source resolver supplies
+absolute paths; the consumer still independently rejects relative or
+NUL-containing targets in edited JSON.
 `exec_program` replaces the current process without another fork, including
 from separately rendered functions. Keep the active child's typed failure
 publication across those calls. Source argv/NUL failures are terminal status 1;
@@ -252,10 +283,15 @@ rebind parent stdin. Close their pipe before waiting for the producer,
 including during unwinding and partial launch failure.
 
 Generated readers use retained stdin/pipeline observations joined to the
-actual target reference, including A-E slots. Require normal completion for
-every retained launch site, not merely one completion per source node.
-Discarded lowering probes may leave orphan completions; repeated real
-lowerings must agree on verdict participation.
+actual target reference, including A-E slots. Parent-reader selection and
+verdict participation come from checked source operations/loops and stage marks,
+in ordinary pipelines and sole parent-reader captures alike. Final read/readline
+contributes unless discarded; final reader loops do not contribute a reader
+verdict. Do not recover this meaning from native launch/completion visits.
+JSON9 still requires `observations`, but an empty array must preserve emission
+for these programs. Supplied launches require normal completion at every site,
+not merely one per source node. Discarded lowering probes may leave orphan
+completions; repeated real lowerings must agree with each other and the source.
 
 Keep reader condition truth separate from numeric status through forwarding.
 EOF falsehood does not imply numeric zero; retain the preceding command status
@@ -335,9 +371,20 @@ rather than adding source-admission checks or copying parameters.
 Use `cell`, `set_cell`, and `unset` for source cell accesses: reads are
 owned typed-zero values without insertion, and negative array indices fail.
 Population length counts stored empty/zero cells.
+Generated compound updates retain the selected index/key and an owned copy of
+the old value before RHS effects. Use the checked assignment facts and shared
+arithmetic renderer; string append is concatenation, integer append is checked
+addition. Publish only after successful computation, without inserting missing
+cells early or rolling back completed RHS effects. A whole-collection
+replacement during the RHS must not invalidate the retained old cell.
 Source map-key loops must use independent sorted entry snapshots under
-DD16; body cell reads remain live. The existing live `values`/map-only `keys`
-ranges are safe library APIs, not a substitute for source-loop semantics.
+DD16; body cell reads remain live. Source Array value loops instead advance
+by ordinal through the current population. Their private `source_values`
+adapter copies each value and reacquires traversal after body mutations;
+it does not retain an invalidatable iterator. Sorted C++ storage remains
+an intentional difference from native insertion order.
+The existing live `values`/map-only `keys` ranges are safe library APIs,
+not a substitute for either source-loop contract.
 They retain a copied key and advance via `upper_bound`, so current-cell
 deletion through an alias is safe. Do not accept a temporary in a borrowed
 live range. Completed argument vectors remain independent values.
@@ -361,7 +408,10 @@ when their effects or failures make order observable.
 strings and string cells. Keep DD#77's complete, signed-i64 grammar and
 allocation-free parsing. Invalid or out-of-range input follows disposition,
 not ArithmeticError; valid zero must not default. Required messages are
-lazy and use the existing status-2 renderer. EXIT remains checked. Generated
+lazy and use the existing status-2 renderer in the public library. Generated
+word requirements adapt that failure to source status 1 without catching
+operand or allocation failures. Integer word elision retains rendered `0`;
+do not substitute the library's zero-eliding helper. EXIT remains checked. Generated
 ERR wraps operational failures in a terminal source adapter: report once,
 terminate without re-entry or continuation, and do not leak an exception into
 the host. This is not ERR attempt/recovery support. Hand-written host ERR
@@ -374,12 +424,18 @@ an owned optional string: missing is an ordinary lookup result, never an
 automatic abort (DD#101), and present-empty stays present. Reject NUL names
 and surface actual allocation/metadata failures rather than inventing absence.
 These helpers add no source taint/admission checks or environment mirroring.
+Generated `getenv` uses a separate counted-name adapter to preserve native
+source lookup behavior, including first-match and NUL-name semantics. Do not
+weaken the public library helper's stricter name contract to implement it.
 
 String operations take counted values, not variable names. Use the shared
 `strlen`/`substring`/`toupper`/`tolower`/`is_print`/`is_graph` helpers for
 scalars and string-cell reads. Slice offsets and optional signed lengths
 count bytes, clamp bounds, and distinguish omission from explicit zero.
 Negative offset counts from the end; negative length trims the remainder.
+Generated substring operands are normalized decimal fields from the producer:
+decode their i64 values without reparsing source syntax. An explicit empty
+length is zero, not an omitted length.
 Do not negate signed minima. Slices and case results own their bytes;
 case conversion changes ASCII letters only and preserves NUL/high bytes.
 Print/graph require nonempty ASCII `0x20..0x7e` / `0x21..0x7e`; false is
@@ -508,16 +564,26 @@ Do not add runtime taint checks or a temporary validator.
 
 Signal handlers only store lock-free most-recent/pending-EXIT integers;
 do not conflate them or clear the pending request with `clear_signum`.
-`checkpoint(deferred)` consumes a compiler-owned decision: defer dispatch,
-not receipt, through acquisition/adjacent attest or replacement, including
-function returns and reader false/completion edges. Never defer failure or
-explicit exit/fail. Polls during either handler cannot redispatch. Placement
-belongs in generated/hand-written code, not execute/read/capture helpers;
-signal-free IR must emit none. Blocking work retries EINTR, without
+`checkpoint(deferred)` is the current runtime's dispatch primitive: defer
+dispatch, not receipt, through protected publication/adjacent-attest boundaries.
+DG's [prompt-EXIT direction](../notes/tasks/uniform-caught-attest-prompt-exit.md)
+does not protect arbitrary unpublished RHS or recovery calls merely because
+they lead to later resolution. Native still uses broader protection; do not
+copy it as the portable contract. The immediate failed-arm boundary remains
+open. Retain actual reader false/completion and function-return edges, and
+check EXIT's actual incoming states through shared language checks. Never defer
+failure or explicit exit/fail. Polls during either handler cannot redispatch.
+Current low-level execute/read/capture APIs leave polls to callers; that is
+not the architecture for all future source adapters. Put operational behavior
+in libraries/runtime, with necessary source-structural function/loop glue,
+not native instruction replay or dynamic taint guesses. Signal-free IR must
+emit no unconditional checkpoint clutter. Blocking work retries EINTR, without
 automatic cancellation, a latency bound, or force-kill.
 
-The producer exports the canonical source-FD inventory. It must still export
-the shared signal relevance/protection plan tied to source-shaped execution edges.
-The consumer must not independently reconstruct those analyses or silently
-treat unavailable planning facts as an empty plan. The signal-free first
-slice precedes the separate signal bridge and checkpoint regression.
+The producer exports the canonical source-FD inventory. Required signal
+semantics must likewise come from parsed constructs and shared language facts,
+not native poll masks or inlining visits. Preserve source admission and local
+protection without a second consumer flow checker. JSON9 still marks
+`signal_plan` unavailable and the consumer still refuses signals; do not
+remove that refusal before real source/runtime execution is supported.
+The existing signal owner and checkpoint regression own that delivery.

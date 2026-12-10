@@ -16,7 +16,13 @@ pub(crate) fn prepare(program: &mut SsaProgram, pairs: &HashSet<(Span, Span)>) {
     let classified = classify_main(program);
     let guards = collect_guards(program, &graph, pairs, &classified);
     let plan = protection(program, &graph, &guards, &classified);
-    install(program, &graph, &plan);
+    let mut explicit = program
+        .checkpoint_sites
+        .iter()
+        .map(|(&block, &kind)| ((block, 0), SignalPollKind::Boundary(kind)))
+        .collect();
+    install(program, &graph, &plan, &mut explicit);
+    program.signal_polls = poll_sites(program, &explicit);
 }
 
 struct Node {
@@ -436,9 +442,15 @@ fn resolved_name<'a>(
     }
 }
 
-fn install(program: &mut SsaProgram, graph: &Graph, plan: &[PollPlan]) {
+fn install(
+    program: &mut SsaProgram,
+    graph: &Graph,
+    plan: &[PollPlan],
+    explicit: &mut HashMap<Point, SignalPollKind>,
+) {
     let blocks: BTreeSet<_> = graph.nodes.iter().map(|node| node.point.0).collect();
     for block in blocks {
+        let boundary = explicit.remove(&(block, 0));
         let body = program.block_mut(block);
         let original = std::mem::take(&mut body.insts);
         for (index, inst) in original.into_iter().enumerate() {
@@ -446,16 +458,41 @@ fn install(program: &mut SsaProgram, graph: &Graph, plan: &[PollPlan]) {
                 body.insts.push(inst);
                 continue;
             };
-            install_instruction(body, inst, &plan[node]);
+            install_instruction(
+                body,
+                inst,
+                &plan[node],
+                boundary.filter(|_| index == 0),
+                explicit,
+            );
         }
     }
 }
 
-fn install_instruction(body: &mut BasicBlock, mut inst: SsaInst, plan: &PollPlan) {
+fn install_instruction(
+    body: &mut BasicBlock,
+    inst: SsaInst,
+    plan: &PollPlan,
+    boundary: Option<SignalPollKind>,
+    explicit: &mut HashMap<Point, SignalPollKind>,
+) {
     let enters = matches!(inst, SsaInst::SourceOrigin(_, true));
     if !enters {
-        append_poll(&mut body.insts, plan.before);
+        append_poll(body, plan.before, explicit);
     }
+    append_planned_instruction(body, inst, plan.deferred, boundary, explicit);
+    if enters {
+        append_poll(body, plan.before, explicit);
+    }
+}
+
+fn append_planned_instruction(
+    body: &mut BasicBlock,
+    mut inst: SsaInst,
+    deferred: bool,
+    boundary: Option<SignalPollKind>,
+    explicit: &mut HashMap<Point, SignalPollKind>,
+) {
     if matches!(
         inst,
         SsaInst::Command {
@@ -463,39 +500,109 @@ fn install_instruction(body: &mut BasicBlock, mut inst: SsaInst, plan: &PollPlan
             ..
         }
     ) {
-        inst = SsaInst::signal_checkpoint(plan.deferred);
+        inst = SsaInst::signal_checkpoint(deferred);
     }
-    if plan.deferred {
+    if deferred {
         body.signal_deferred.insert(body.insts.len());
     }
-    body.insts.push(inst);
-    if enters {
-        append_poll(&mut body.insts, plan.before);
+    if let Some(kind) = boundary {
+        explicit.insert((body.id, body.insts.len()), kind);
     }
+    body.insts.push(inst);
 }
 
-fn append_poll(insts: &mut Vec<SsaInst>, deferred: Option<bool>) {
+fn append_poll(
+    body: &mut BasicBlock,
+    deferred: Option<bool>,
+    explicit: &mut HashMap<Point, SignalPollKind>,
+) {
     if let Some(deferred) = deferred {
-        insts.push(SsaInst::signal_checkpoint(deferred));
+        explicit.insert((body.id, body.insts.len()), SignalPollKind::Acquisition);
+        body.insts.push(SsaInst::signal_checkpoint(deferred));
     }
 }
 
 /// Logical positions of the direct backend polls; redirect guards retain ownership.
-pub(crate) fn direct_polls(inst: &SsaInst) -> (bool, bool) {
+pub(crate) fn direct_polls(inst: &SsaInst) -> (Option<SignalPollKind>, Option<SignalPollKind>) {
+    use SignalPollKind::*;
     match inst {
         SsaInst::Command {
             kind: BuiltinCmd::Other,
             ..
-        }
-        | SsaInst::Pipeline { .. } => (true, true),
+        } => (Some(ExternalBefore), Some(ExternalAfter)),
+        SsaInst::Pipeline { .. } => (Some(PipelineBefore), Some(PipelineAfter)),
         SsaInst::Command {
             kind: BuiltinCmd::Exec,
             args,
             ..
-        } => (!args.is_empty(), false),
-        SsaInst::PipelineFinish { .. } => (false, true),
-        _ => (false, false),
+        } => ((!args.is_empty()).then_some(ExecBefore), None),
+        SsaInst::PipelineFinish { site, .. } => (None, Some(ReaderFinish { site: *site })),
+        _ => (None, None),
     }
+}
+
+fn poll_sites(program: &SsaProgram, explicit: &HashMap<Point, SignalPollKind>) -> Vec<SignalPoll> {
+    program
+        .blocks
+        .values()
+        .flat_map(|block| block_poll_sites(block, explicit))
+        .collect()
+}
+
+fn block_poll_sites(
+    block: &BasicBlock,
+    explicit: &HashMap<Point, SignalPollKind>,
+) -> Vec<SignalPoll> {
+    let mut sites = Vec::new();
+    let mut origin = block.origin;
+    for (instruction, inst) in block.insts.iter().enumerate() {
+        if let SsaInst::SourceOrigin(next, _) = inst {
+            origin = *next;
+        }
+        let polls = instruction_polls(
+            inst,
+            (block.id, instruction),
+            explicit,
+            block.signal_deferred.contains(&instruction),
+        );
+        sites.extend(
+            polls
+                .into_iter()
+                .flatten()
+                .map(|(kind, deferred)| SignalPoll {
+                    block: block.id,
+                    instruction,
+                    origin,
+                    kind,
+                    deferred,
+                }),
+        );
+    }
+    sites
+}
+
+fn instruction_polls(
+    inst: &SsaInst,
+    point: Point,
+    explicit: &HashMap<Point, SignalPollKind>,
+    deferred: bool,
+) -> [Option<(SignalPollKind, bool)>; 2] {
+    if let SsaInst::Command {
+        kind: BuiltinCmd::SignalCheckpoint,
+        args,
+        ..
+    } = inst
+    {
+        return [
+            Some((explicit[&point], BuiltinCmd::signal_deferred(args))),
+            None,
+        ];
+    }
+    let (before, after) = direct_polls(inst);
+    [
+        before.map(|kind| (kind, deferred)),
+        after.map(|kind| (kind, deferred)),
+    ]
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -559,7 +666,7 @@ impl PendingSignals {
                 args,
                 ..
             } => self.checkpoint(BuiltinCmd::signal_deferred(args)),
-            _ if direct_polls(inst).0 => self.checkpoint(deferred),
+            _ if direct_polls(inst).0.is_some() => self.checkpoint(deferred),
             _ => false,
         };
         self.disposition(inst);
@@ -567,6 +674,32 @@ impl PendingSignals {
     }
 
     pub(crate) fn after(&mut self, inst: &SsaInst, deferred: bool) -> bool {
-        direct_polls(inst).1 && self.checkpoint(deferred)
+        direct_polls(inst).1.is_some() && self.checkpoint(deferred)
+    }
+}
+
+#[cfg(test)]
+mod invariant_tests {
+    use super::*;
+
+    #[test]
+    fn prepared_signal_polls_do_not_invent_a_missing_source() {
+        let mut program = SsaProgram::new();
+        program.exiting_signals.insert(10);
+        let kind = CheckpointKind::CallEntry(None);
+        let block = program.new_checkpoint_block("unidentified-call", kind);
+        program.entry = block;
+        program.install_signal_checkpoints();
+        prepare(&mut program, &HashSet::new());
+        assert_eq!(
+            program.signal_polls,
+            [SignalPoll {
+                block,
+                instruction: 0,
+                origin: None,
+                kind: SignalPollKind::Boundary(kind),
+                deferred: false,
+            }]
+        );
     }
 }

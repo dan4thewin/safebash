@@ -847,6 +847,11 @@ impl SsaInst {
         builder.seal_block(after);
         let passed = builder.use_var(all_passed);
         builder.def_var(test_result_var, passed);
+        if if_form {
+            let failed = builder.ins().icmp_imm(IntCC::Equal, passed, 0);
+            let status = builder.ins().uextend(I64, failed);
+            builder.def_var(exit_status_var, status);
+        }
 
         for key in binder_keys {
             ctx.vars.remove(&key);

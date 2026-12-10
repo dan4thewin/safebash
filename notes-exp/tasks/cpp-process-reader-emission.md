@@ -552,10 +552,10 @@ the remaining admission limits:
 | Inner-negated, multi-statement and reader-loop capture conditions | The measured spellings are producer SB4025 refusals, not missing translations of usable JSON. A negated final command stage is separately admitted and executed. |
 | Redirects around non-output builtins or compound statements | The reviewed spellings are producer SB4046/SB4021 refusals. The manifest still refuses unimplemented forms rather than extrapolating from supported commands. |
 | Relative exec targets, cwd mutation, self-tail calls, remaining values/modifiers/collections/tests/attests | Already assigned to [language completion](cpp-language-completion.md), including the inventory's process-local and redirect entries. Their limits remain explicit; this closeout does not move their ownership. |
-| Selectors, signal planning and ERR attempts | The [remaining runtime](cpp-transpiler-runtime-before-ir.md), [signal bridge](ir-signal-plan-export.md) and [language completion](cpp-language-completion.md) retain their distinct work. |
+| Selectors, source/runtime signals and ERR attempts | The [remaining runtime](cpp-transpiler-runtime-before-ir.md), [signal owner](ir-signal-plan-export.md) and [language completion](cpp-language-completion.md) retain their distinct work. |
 
 This closes the bounded process/reader owner, not the whole language.
-Its execution and cleanup boundaries are ready for the signal-plan bridge;
+Its execution and cleanup semantics are ready for source/runtime signal work;
 signal capability stays unavailable until its own delivery and placement
 regressions pass.
 
@@ -637,6 +637,7 @@ collisions, partial launch, public wait before reader finish, and actual
 fault injection at verified operations. Preserve the no-automatic-force-kill
 rule and bound the test harness instead of changing program semantics.
 
-This owner exposes the execution boundaries needed by the
-[signal-plan bridge](ir-signal-plan-export.md); it does not invent poll
-placement itself. Regex and ERR call-attempt admission retain their owners.
+This owner exposes the execution/cleanup semantics needed by the
+[signal owner](ir-signal-plan-export.md). They are library behavior to reuse,
+not a requirement to replay native poll placement. Regex and ERR call-attempt
+admission retain their owners.

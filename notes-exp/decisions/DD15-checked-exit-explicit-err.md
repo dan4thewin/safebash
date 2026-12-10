@@ -23,7 +23,7 @@ Generated handlers and globals are delivered; the narrow generated-ERR
 operational-error adapter is recorded in
 [journal 067](../journal/067-process-replacement-and-generated-err.md).
 [Language completion](../tasks/cpp-language-completion.md) still owns ERR call
-attempts; compiler-owned signal planning remains separately pending.
+attempts; source/runtime signal generation remains separately pending.
 
 ## Causes, status, and progression
 
@@ -110,16 +110,33 @@ survive unavailable resources or broken runtime invariants.
 
 ## Signals and consumer obligations
 
-`checkpoint(bool deferred = false)` mirrors the compiler-owned dispatch
-decision. A true flag defers EXIT dispatch, not signal receipt:
+`checkpoint(bool deferred = false)` is the current runtime's explicit
+dispatch primitive. A true flag defers EXIT dispatch, not signal receipt:
 `signum()` still updates. Failure and explicit exit/fail keep their own routes.
 Checkpoints during either handler cannot redispatch.
 
-The future consumer must protect acquisition through legal adjacent
-attest/resolution, including called single-use returns, reader conditions,
-false edges, function-return polls, and reader completion. Helpers add no
-hidden polls or runtime guesses about taint. Signal-free generated code
-must not acquire unconditional checkpoint clutter; the
+DG's 2026-12-08 [uniform caught-attest and prompt-EXIT direction](../../notes/tasks/uniform-caught-attest-prompt-exit.md)
+narrowed the intended protection to publication through legal adjacent
+attestation, rather than arbitrary unpublished RHS work or recovery calls.
+The native change remains backlogged. Its current broad deferral is an
+implementation observation, not a portable requirement.
+
+Failed candidates remain unresolved; ordinary reads need valid reaching
+states, while otherwise-legal forced reads remain available, including
+scratch in EXIT. No scratch ban or automatic cleanup is introduced.
+Preserve shared language checks at actual EXIT entries. Whether protection
+extends through an immediate, call-free failed-arm action remains explicitly
+open and must be settled before implementing that affected placement.
+
+Under [DD16's validated-IR boundary](DD16-current-main-and-structured-json-ir.md#validated-ir-boundary-clarified-2026-12-09),
+source structure and reusable runtime behavior determine C++ signal handling.
+The current low-level execute/read/capture APIs leave polling to callers;
+that allocation of work is not a permanent constraint on source adapters.
+Put operation-specific behavior in libraries/runtime, with necessary
+source-structural glue at functions/loops. Preserve single-use output return,
+reader condition/false/completion and function-return semantics without
+replaying native instruction edges or guessing taint dynamically.
+Signal-free generated code must not acquire unconditional checkpoint clutter; the
 [future regression task](../tasks/ir-signal-checkpoint-emission.md) covers
 both conditional emission and protected placement.
 
@@ -152,5 +169,5 @@ recovery attempt or a change to the hand-written callback API.
 The integration producer's JSON9 has nullable `exit` and `err` bodies,
 preserving the distinction between an empty handler and absence. The
 independent consumer emits both as private callbacks over actual globals.
-The first generated slice is delivered; general captures, signal planning
-and ERR recovery attempts retain their respective later owners.
+The first generated slice and admitted general captures are delivered;
+source/runtime signals and ERR recovery attempts retain their later owners.

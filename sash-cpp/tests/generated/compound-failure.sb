@@ -1,0 +1,49 @@
+str route=$(arg 1 scalar)
+int completed=0
+int divisor=0
+int shift=-1
+int negative=-1
+str text=old
+int number=9223372036854775807
+array words=(kept)
+int array counts=(9)
+map labels=([key]=kept)
+int map metrics=([key]=9)
+ERR {
+    echo "ERR:$?:$completed:${text:!}:$number:$(len words):$(len counts):$(len labels):${labels[key]:!}:$(len metrics):${metrics[key]}"
+    exit 31
+}
+fn interrupted { completed=7; write piece; fail 5 }
+fn changed_then_stop { labels[key]=changed; completed=7; write piece; fail 5 }
+fn integer_rhs -> int { completed=7; return 1 }
+fn update {
+    if [[ $1 == scalar ]] {
+        text+=$(interrupted)
+    } elif [[ $1 == array ]] {
+        words[9]+=$(interrupted)
+    } elif [[ $1 == map ]] {
+        labels[missing]+=$(interrupted)
+    } elif [[ $1 == effect ]] {
+        labels[key]+=$(changed_then_stop)
+    } elif [[ $1 == overflow ]] {
+        number+=1
+    } elif [[ $1 == divide ]] {
+        (( metrics["missing"] /= divisor ))
+    } elif [[ $1 == shift ]] {
+        (( counts[9] <<= shift ))
+    } elif [[ $1 == multiply ]] {
+        (( metrics["key"] *= number ))
+    } elif [[ $1 == negative ]] {
+        counts[$negative]+=$(integer_rhs)
+    }
+    return 0
+}
+if [[ ${route:!} == discard ]] {
+    - update scalar
+} elif [[ ${route:!} == condition ]] {
+    if update array { echo unreachable-success } else { echo unreachable-handler }
+} else {
+    if update "${route:!}" { echo unreachable-success } else { echo unreachable-handler }
+}
+echo unreachable-completion
+echo "completed:$completed:$(len counts):${counts[0]}"

@@ -65,7 +65,9 @@ plus the C++ generated corpus and tour: 3,607 IR documents.
 - [x] Augmented programs (`NB`, compiled with `--trace`): 3,603 compile, and
   all 3,528 deterministic ones give identical stdout, stderr and status,
   compared unfiltered. 2,577 emit at least one note (2026-12-09, after
-  local store notes and derived values).
+  local store notes and derived values). Re-harvested after merging the C++
+  integration branch (2026-12-10): 3,650 documents all round-trip; 3,646
+  compile; all 3,571 deterministic programs identical, 2,611 with notes.
 - [x] The corpus covers captures, attests, status reads, handlers,
   pipelines, loops and functions; refusals are explicit and named.
 - [x] Reversion controls: broken quoting, unchecked bare words, attest
@@ -96,9 +98,11 @@ are gone ([journal](../journal/trace-20261209-augmentor-nb.md)). Remaining:
 - The wire does not distinguish a braced group from the parser's split of
   `(( a, b ))` (`GroupOrigin`). Semantics do not depend on it, but parse-time
   position checks do; the printer chooses by content and position.
-- `CMD &` carries a parser-synthesized right operand `true`, exported as an
+- ~~`CMD &` carries a parser-synthesized right operand `true`, exported as an
   external operation (`/usr/bin/true`). It is not executed or listed as a
-  dependency; `docs/IR.md` does not mention it.
+  dependency; `docs/IR.md` does not mention it.~~ Resolved by the C++ track
+  (`88f440fa`): synthetic success is an in-process `:` with a generated
+  origin, which the printer recognizes.
 - Inside double quotes a `:-`/`:?` operand is read literally up to `}`,
   quote characters included: `"${foo:-"x"}"` prints `"x"`. The printer
   writes such operands unchanged.

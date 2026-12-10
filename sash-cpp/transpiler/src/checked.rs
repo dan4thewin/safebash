@@ -7,6 +7,14 @@ use std::collections::{BTreeMap, BTreeSet};
 mod lowering;
 mod references;
 
+pub(crate) fn stage_parts(command: &Stmt) -> (&Stmt, &'static str) {
+    match &command.kind {
+        StmtKind::Suppressed { statement } => (statement, "Discard"),
+        StmtKind::Negated { statement } => (statement, "Negate"),
+        _ => (command, "None"),
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct ValueType {
     pub scalar: Scalar,
@@ -57,15 +65,12 @@ pub(crate) struct Checked<'a> {
     pub integers: BTreeMap<u64, &'a IntegerOperand>,
     pub defaults: BTreeMap<u64, &'a i64>,
     pub for_bindings: BTreeMap<u64, &'a Scalar>,
-    pub captures: BTreeMap<u64, &'a CaptureResult>,
     pub stage_redirects: BTreeMap<u64, &'a StageRedirects>,
     pub exec_targets: BTreeMap<u64, &'a ExecTarget>,
     pub acquisitions: BTreeMap<u64, &'a Acquisition>,
     pub transfers: BTreeMap<u64, &'a LoopTransfer>,
-    pub entries: BTreeMap<u64, BTreeSet<&'a str>>,
     pub contexts: BTreeMap<u64, BTreeSet<ResultContext>>,
     pub reader_inputs: BTreeMap<u64, (ReaderInput, &'a BindingRef)>,
-    pub reader_pipelines: BTreeMap<u64, bool>,
     pub global_scope: u64,
 }
 
@@ -138,11 +143,6 @@ impl<'a> Checked<'a> {
             integers: rows(&facts.types.integer_operands, &tree, "integer operand")?,
             defaults: rows(&facts.types.checked_defaults, &tree, "checked default")?,
             for_bindings: rows(&facts.types.for_bindings, &tree, "for binding")?,
-            captures: rows(
-                &facts.native_lowering.capture_results,
-                &tree,
-                "capture result",
-            )?,
             stage_redirects: rows(
                 &facts.native_lowering.stage_redirects,
                 &tree,
@@ -152,10 +152,8 @@ impl<'a> Checked<'a> {
             acquisitions: rows(&facts.acquisitions, &tree, "acquisition")?,
             transfers: rows(&facts.loop_transfers, &tree, "loop transfer")?,
             tree,
-            entries: BTreeMap::new(),
             contexts: BTreeMap::new(),
             reader_inputs: BTreeMap::new(),
-            reader_pipelines: BTreeMap::new(),
         };
         checked.validate()
     }
@@ -167,6 +165,7 @@ impl<'a> Checked<'a> {
         self.validate_operations()?;
         self.validate_types()?;
         self.validate_inputs()?;
+        self.validate_capture_results()?;
         self.validate_transfers()?;
         self.validate_lowering()?;
         self.validate_stage_redirects()?;
@@ -266,6 +265,43 @@ impl<'a> Checked<'a> {
                 expr.id
             )),
             None => Err(format!("missing scalar type at node {:?}", expr.id)),
+        }
+    }
+
+    pub fn capture_kind(&self, expr: &Expr, body: &Body) -> Result<CaptureKind, String> {
+        let acquisition = self
+            .acquisitions
+            .get(&id(body)?)
+            .ok_or("missing checked capture acquisition")?;
+        match acquisition.classification {
+            AcquisitionKind::Value { .. } => Ok(CaptureKind::Value {
+                r#type: self.scalar(expr)?,
+            }),
+            AcquisitionKind::Output { .. } => {
+                ensure(
+                    self.scalar(expr)? == Scalar::String,
+                    "stdout capture is not string typed",
+                )?;
+                Ok(CaptureKind::Stdout {})
+            }
+            AcquisitionKind::FileRead {} | AcquisitionKind::Unresolved {} => {
+                Err("capture acquisition is not a value or output".into())
+            }
+        }
+    }
+
+    pub fn reader_pipeline(&self, commands: &[Stmt]) -> Result<Option<bool>, String> {
+        let (last, mark) = stage_parts(commands.last().ok_or("empty pipeline")?);
+        match &last.kind {
+            StmtKind::While { .. } => Ok(Some(false)),
+            StmtKind::Command { .. } => Ok(matches!(
+                self.operation(id(last)?)?.target,
+                CommandTarget::Builtin {
+                    builtin: Builtin::Read
+                }
+            )
+            .then_some(mark != "Discard")),
+            _ => Ok(None),
         }
     }
 
@@ -776,15 +812,39 @@ impl<'a> Checked<'a> {
                 "loop binding fact has wrong node kind",
             )?;
         }
-        for (node, capture) in &self.captures {
+        Ok(())
+    }
+
+    fn validate_capture_results(&self) -> Result<(), String> {
+        let captures = rows(
+            &self.document.facts.native_lowering.capture_results,
+            &self.tree,
+            "capture result",
+        )?;
+        for (node, capture) in captures {
             self.tree.source(&capture.source)?;
             ensure(
-                capture.source.node == Some(*node),
+                capture.source.node == Some(node),
                 "capture result source disagrees",
             )?;
             ensure(
-                matches!(self.tree.get(*node)?, AnyNode::Body(_)),
+                matches!(self.tree.get(node)?, AnyNode::Body(_)),
                 "capture result is not a body",
+            )?;
+            let parent = self
+                .tree
+                .ancestors(node)
+                .next()
+                .ok_or("capture result has no containing expression")?;
+            let AnyNode::Expr(expr) = self.tree.get(parent)? else {
+                return Err("capture result has no containing expression".into());
+            };
+            let ExprKind::CommandSubstitution { body } = &expr.kind else {
+                return Err("capture result is not a command substitution".into());
+            };
+            ensure(
+                capture.result == self.capture_kind(expr, body)?,
+                "native capture result disagrees with checked source",
             )?;
         }
         Ok(())

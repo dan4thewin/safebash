@@ -43,9 +43,14 @@ MUTATIONS = [
     ("wrong-builtin-target", "functions", ("facts", "operations", 0, "target", "builtin"), "write", "invalid IR:"),
     ("missing-source-fds", "descriptors", ("facts", "source_fds"), REMOVE, "invalid IR:"),
     ("omitted-source-fd", "descriptors", ("facts", "source_fds"), [1], "invalid IR:"),
-    ("missing-capture-result", "captures", ("facts", "native_lowering", "capture_results", 0), REMOVE, "invalid IR:"),
+    ("missing-capture-result-field", "captures", ("facts", "native_lowering", "capture_results"), REMOVE, "invalid IR:"),
     ("wrong-capture-result", "captures", ("facts", "native_lowering", "capture_results", 0, "value", "result"), {"kind": "value", "type": "int"}, "invalid IR:"),
-    ("missing-private-entry", "inputs", ("facts", "native_lowering", "private_initializations"), [], "invalid IR:"),
+    ("wrong-capture-value-type", "captures", ("facts", "native_lowering", "capture_results", 2, "value", "result", "type"), "string", "invalid IR: native capture result disagrees with checked source"),
+    ("missing-private-entry-field", "inputs", ("facts", "native_lowering", "private_initializations"), REMOVE, "invalid IR:"),
+    ("dangling-private-entry-origin", "inputs", ("facts", "native_lowering", "private_initializations", 0, "body_origin"), 999999, "invalid IR:"),
+    ("missing-handler-input-field", "terminal", ("facts", "native_lowering", "handler_inputs"), REMOVE, "invalid IR:"),
+    ("unexpected-exit-inputs", "absent-handlers", ("facts", "native_lowering", "handler_inputs"), [{"handler": "exit", "inputs": []}], "invalid IR: EXIT input presence disagrees with handler presence"),
+    ("unexpected-err-inputs", "absent-handlers", ("facts", "native_lowering", "handler_inputs"), [{"handler": "err", "inputs": []}], "invalid IR: ERR input presence disagrees with handler presence"),
     ("wrong-call-caller", "inputs", ("facts", "collection_calls", 0, "caller"), "inputs", "invalid IR:"),
     ("wrong-call-position", "inputs", ("facts", "collection_calls", 0, "arguments", 0, "position"), 9, "invalid IR:"),
     ("source-not-bound-name", "inputs", ("facts", "collection_calls", 0, "arguments", 0, "name"), "local_values", "invalid IR:"),
@@ -78,11 +83,7 @@ UNSUPPORTED = {
                                 "attest text [[ -n $text ]]\necho \"$text\"\n",
     "anonymous-logical-forward": "str text=$(echo inside; return /bin/true && /bin/false)\n"
                                 "attest text -n\necho \"$text\"\n",
-    "unused-require": "fn unused { str text=x; echo \"${text:?required}\" }\n"
-                      "if /bin/false { unused }\necho safe\n",
-    "redirect-require": "str path=output\necho safe >\"${path:?required}\"\n",
     "buffer-status-return": "str text=$(echo inside; return 7)\necho \"$text\"\n",
-    "directory-regex": "rglob _paths . x\necho \"$(len _paths)\"\n",
     "arithmetic-call": "echo \"$(( (strlen x) ))\"\n",
     "arithmetic-default": "str value=\"\"\necho \"$(( ${value:-3} + 1 ))\"\n",
     "signals": "signal 2 EXIT\necho safe\n",
@@ -160,15 +161,93 @@ def mutated(document, path, value):
     return json.dumps(result).encode()
 
 
-def positive(suite, name, path):
+def positive(suite, name, path, data=None):
     expected = path.with_suffix(".cpp").read_bytes()
-    result = run([*suite.consumer, path], suite.build / (name + "-path"))
+    result = run([*suite.consumer, path if data is None else "-"],
+                 suite.build / (name + "-path"), data=data)
     succeeded(result, name)
     require(result.stdout == expected and not result.stderr, name + ": translation changed")
     result = run([*suite.consumer, "--check", "-"], suite.build / (name + "-stdin"),
-                 data=path.read_bytes())
+                 data=path.read_bytes() if data is None else data)
     succeeded(result, name + ": --check")
     require(not result.stdout and not result.stderr, name + ": --check output")
+
+
+def source_entry_control(suite, name, document):
+    require(document["facts"]["native_lowering"]["private_initializations"],
+            name + ": private-entry control has no native initializations")
+    data = mutated(document, ("facts", "native_lowering", "private_initializations"), [])
+    expected = (suite.options.corpus / (name + ".cpp")).read_bytes()
+    result = run([*suite.consumer, "-"], suite.build / (name + "-source-entry"), data=data)
+    succeeded(result, name + ": source-owned private entry")
+    require(result.stdout == expected and not result.stderr,
+            name + ": native initializations changed generated C++")
+    result = run([*suite.consumer, "--check", "-"],
+                 suite.build / (name + "-source-entry-check"), data=data)
+    succeeded(result, name + ": source-owned private-entry check")
+    require(not result.stdout and not result.stderr, name + ": private-entry check output")
+
+
+def source_capture_control(suite, name, document):
+    require(document["facts"]["native_lowering"]["capture_results"],
+            name + ": capture control has no native results")
+    data = mutated(document, ("facts", "native_lowering", "capture_results"), [])
+    positive(suite, name + "-source-capture", suite.options.corpus / (name + ".json"), data)
+
+
+def source_reader_control(suite, name, document):
+    require(any(item["fact"]["kind"] == "pipeline"
+                and item["fact"]["capture"]["kind"] == "reader"
+                for item in document["facts"]["native_lowering"]["observations"]),
+            name + ": reader control has no native launch")
+    data = mutated(document, ("facts", "native_lowering", "observations"), [])
+    positive(suite, name + "-source-reader", suite.options.corpus / (name + ".json"), data)
+
+
+def source_reader_refusal(suite, document):
+    changed = copy.deepcopy(document)
+    completions = [item["fact"] for item in changed["facts"]["native_lowering"]["observations"]
+                   if item["fact"]["kind"] == "pipeline_finish"
+                   and not item["fact"]["preserve_status"]]
+    require(completions, "reader verdict control has no normal completion")
+    for completion in completions:
+        completion["verdict_joins"] = not completion["verdict_joins"]
+    suite.refuse("reader-source-verdicts", json.dumps(changed).encode(),
+                 "invalid IR: reader completion disagrees with source")
+
+
+def source_handler_control(suite, name, document):
+    require(document["facts"]["native_lowering"]["handler_inputs"],
+            name + ": handler control has no native inputs")
+    data = mutated(document, ("facts", "native_lowering", "handler_inputs"), [])
+    positive(suite, name + "-source-handler", suite.options.corpus / (name + ".json"), data)
+
+
+def source_handler_imports(suite, document):
+    require(document["facts"]["binding_properties"]["err_imports"],
+            "handler import control has no ERR imports")
+    changed = copy.deepcopy(document)
+    changed["facts"]["native_lowering"]["handler_inputs"] = []
+    changed["facts"]["binding_properties"]["err_imports"] = None
+    suite.refuse("source-handler-imports", json.dumps(changed).encode(),
+                 "invalid IR: ERR import presence disagrees with handler presence")
+
+
+def source_capture_refusals(suite, document):
+    body = document["facts"]["native_lowering"]["capture_results"][0]["node"]
+    index = next(i for i, row in enumerate(document["facts"]["acquisitions"])
+                 if row["node"] == body)
+    document = copy.deepcopy(document)
+    document["facts"]["native_lowering"]["capture_results"] = []
+    path = ("facts", "acquisitions", index)
+    for name, target, value, message in (
+        ("missing-source-capture-acquisition", path, REMOVE,
+         "invalid IR: missing checked capture acquisition"),
+        ("unresolved-source-capture-acquisition", (*path, "value", "classification"),
+         {"kind": "unresolved"}, "invalid IR: capture acquisition is not a value or output"),
+    ):
+        data = mutated(document, target, value)
+        suite.case(name, lambda: suite.refuse(name, data, message))
 
 
 def build_helper_controls(suite):
@@ -253,6 +332,87 @@ def objects(value):
     elif isinstance(value, list):
         for child in value:
             yield from objects(child)
+
+
+def predicate_controls(suite, documents):
+    document = documents["collection-attests"]
+    facts = document["facts"]
+    binding = next(row for row in facts["bindings"] if row["name"] == "number")
+    owner = next(i for i, row in enumerate(facts["scopes"]) if row["id"] == binding["owner"])
+    references = [(i, row) for i, row in enumerate(facts["references"])
+                  if row["value"]["reference"].get("binding") == binding["id"]]
+    binder = next(i for i, row in references if row["value"]["role"]["kind"] == "predicate_binder")
+    reads = {row["node"] for _, row in references if row["value"]["role"]["kind"] == "value"}
+    words = [i for i, row in enumerate(facts["types"]["scalar_words"]) if row["node"] in reads]
+    require(len(words) == 2 and
+            all(facts["types"]["scalar_words"][i]["value"] == "string" for i in words),
+            "integer collection fixture must retain two string-typed predicate reads")
+    types = facts["types"]["bindings"]
+    require(not any(row["binding"] == binding["id"] for row in types),
+            "fixture unexpectedly supplies the predicate binding type")
+    other = next(i for i, row in enumerate(facts["scopes"])
+                 if row["owner"]["kind"] == "predicate" and row["id"] != binding["owner"])
+    owners = copy.deepcopy(facts["scopes"])
+    owners[owner]["node"], owners[other]["node"] = owners[other]["node"], owners[owner]["node"]
+    supplied = {"binding": binding["id"], "scalar_or_element": "string", "collection": None}
+    path = suite.options.corpus / "collection-attests.json"
+    data = mutated(document, ("facts", "types", "bindings"), types + [supplied])
+    suite.case("predicate-supplied-type", lambda: positive(suite, "predicate-supplied-type", path, data))
+    for name, path, value, message in (
+        ("role", ("facts", "references", binder, "value", "role", "kind"), "attest_subject",
+         "attest binder has wrong predicate owner or role"),
+        ("owner", ("facts", "scopes"), owners,
+         "attest binder has wrong predicate owner or role"),
+        ("missing-read-type", ("facts", "types", "scalar_words", words[0]), REMOVE,
+         "missing predicate read scalar type"),
+        ("unknown-read-type", ("facts", "types", "scalar_words", words[0], "value"), None,
+         "missing predicate read scalar type"),
+        ("conflicting-reads", ("facts", "types", "scalar_words", words[0], "value"), "int",
+         "predicate read scalar types disagree"),
+    ):
+        name = "predicate-" + name
+        data = mutated(document, path, value)
+        suite.case(name, lambda: suite.refuse(name, data, "invalid IR: " + message))
+    conflicting = copy.deepcopy(document)
+    conflicting["facts"]["types"]["bindings"].append(dict(supplied, scalar_or_element="int"))
+    observations = [row for row in objects(conflicting["facts"]["native_lowering"])
+                    if row.get("name") == binding["id"] and "version" in row and "type" in row]
+    require(observations, "predicate fixture must carry native binder observations")
+    for row in observations:
+        row["type"] = "int"
+    data = json.dumps(conflicting).encode()
+    suite.case("predicate-conflicting-binding", lambda: suite.refuse(
+        "predicate-conflicting-binding", data, "invalid IR: attest binder/checked type disagreement"))
+
+
+def lowered_storage_controls(suite, documents):
+    for tag in ("int", "string"):
+        name = "lowered-int-collection-" + tag
+        document = copy.deepcopy(documents["collection-slices"])
+        bindings = {row["binding"] for row in document["facts"]["types"]["bindings"]
+                    if row["collection"] is not None and row["scalar_or_element"] == "int"}
+        references = [row for row in objects(document["facts"]["native_lowering"])
+                      if row.get("name") in bindings and "version" in row and "type" in row]
+        require(references, name + ": actual producer has no integer collection evidence")
+        for row in references:
+            row["type"] = tag
+        data = json.dumps(document).encode()
+        path = suite.options.corpus / "collection-slices.json"
+        suite.case(name, lambda: positive(suite, name, path, data))
+    for name, fixture, binding, tag in (
+        ("lowered-string-collection-int", "collection-slices", "source", "int"),
+        ("lowered-scalar-type", "core-boundaries", "phase", "string"),
+    ):
+        document = copy.deepcopy(documents[fixture])
+        references = [row for row in objects(document["facts"]["native_lowering"])
+                      if row.get("name") == binding and "version" in row and "type" in row]
+        require(references and all(row["type"] != tag for row in references),
+                name + ": actual producer has no matching evidence to change")
+        for row in references:
+            row["type"] = tag
+        data = json.dumps(document).encode()
+        suite.case(name, lambda: suite.refuse(
+            name, data, "invalid IR: lowered storage/checked type disagreement"))
 
 
 def related_controls(suite, documents):
@@ -446,6 +606,10 @@ echo "${values[0]:!}"
                   data=data)
     succeeded(checked, "reader observations check")
     require(not checked.stdout and not checked.stderr, "reader check published output")
+    path = suite.build / "reader-observations.json"
+    path.with_suffix(".cpp").write_bytes(translated.stdout)
+    positive(suite, "source-reader-commands", path,
+             mutated(document, ("facts", "native_lowering", "observations"), []))
     for index, fact in readers:
         for label, fd in (("handle-underflow", -(2**32) - 1), ("fd-overflow", 2**31)):
             changed = copy.deepcopy(document)
@@ -549,6 +713,23 @@ def main():
     for name, fixture, path, value, message in MUTATIONS:
         data = mutated(documents[fixture], path, value)
         suite.case(name, lambda: suite.refuse(name, data, message))
+    for name in ("functions", "inputs", "capture-scopes", "buffer-scopes"):
+        suite.case("source-private-entry-" + name,
+                   lambda: source_entry_control(suite, name, documents[name]))
+    for name in ("captures", "buffer-scopes", "regex-templates", "inputs"):
+        suite.case("source-capture-" + name,
+                   lambda: source_capture_control(suite, name, documents[name]))
+    for name in ("readers", "reader-forward", "reader-transfers", "capture-reader-pipelines"):
+        suite.case("source-reader-" + name,
+                   lambda: source_reader_control(suite, name, documents[name]))
+    suite.case("reader-source-verdicts", lambda: source_reader_refusal(suite, documents["readers"]))
+    for name in ("empty-handlers", "terminal", "job-handler", "err-operation", "reader-terminal"):
+        suite.case("source-handler-" + name,
+                   lambda: source_handler_control(suite, name, documents[name]))
+    suite.case("source-handler-imports", lambda: source_handler_imports(suite, documents["terminal"]))
+    lowered_storage_controls(suite, documents)
+    predicate_controls(suite, documents)
+    source_capture_refusals(suite, documents["captures"])
     data = json.dumps(documents["functions"]).encode()
     version = f'"ir_version": {WIRE_VERSION}'.encode()
     for name, bad in (

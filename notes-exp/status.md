@@ -1,5 +1,5 @@
 title: C++ transpiler status
-modified: 2026-12-07
+modified: 2026-12-09
 
 # Current status
 
@@ -12,20 +12,138 @@ The protected native main (`85299be9`), original experiment checkout
 indexes, locks, databases and build products stay independent. Main adoption
 and removal of the old checkout are not part of this authorization.
 
-**The bounded process/reader delivery is complete; signal planning is active.**
-Its first internal prerequisite retains actual call sources, distinct body
-visits and typed checkpoint boundaries without changing native poll placement.
-This is not yet a portable plan or generated signal support; JSON9 and the
-consumer's signal refusal remain unchanged. [Journal 076](journal/076-call-source-and-checkpoint-metadata.md)
-records this bounded prerequisite.
+**The transpiler works for its documented subset; language/runtime completion remains.**
+DG clarified on December 9 that removing the native backend was hyperbole:
+the transpiler may depend on another producer to generate, validate and
+vouchsafe legal IR. [DD16](decisions/DD16-current-main-and-structured-json-ir.md#validated-ir-boundary-clarified-2026-12-09)
+supersedes the native-free producer requirement. The
+[frontend owner](tasks/cpp-backend-independent-frontend.md) is closed by that
+scope correction, not by completing its original endpoint. No new frontend
+CFG or consumer-private validity checker is needed as a prerequisite.
+Keep source-shaped C++, library/runtime-owned behavior and the delivered
+source-fact improvements. Existing upstream safety checks are retained.
+
+DG's current focus is core language and collections/filesystems, not signals
+or ERR attempts. [Journal 091](journal/091-core-collections-filesystems.md)
+delivers scalar lookups, string/shape helpers, shared list dispositions,
+typed collection construction/append/slice/unset/iteration, caught test
+attests, filesystem predicates, path/cwd/temporary-directory operations and
+the common glob/rglob selector. Source Array loops use ordinal traversal over
+current sorted population; the public runtime's live-key range remains distinct.
+[Journal 092](journal/092-compound-updates-and-substrings.md) adds scalar/cell
+append, normalized arithmetic cell updates and String scalar/cell substring.
+Updates retain the key and old value before RHS effects and publish only
+completed results. Substrings reuse the counted-byte runtime, preserving
+omitted versus empty/zero length. No producer, wire or runtime change is needed.
+The [capability manifest](../sash-cpp/transpiler/README.md) owns precise subform
+limits. Core/collection completion stays open.
+
+`prepare_source` now owns canonical names, const/scratch declaration facts,
+contextual ERR imports, global identities, source descriptors, resolved
+dependencies and source-keyed exec targets alongside the readable/bound trees
+and actual shared analyses.
+Native lowering consumes the retained facts without recollecting or resolving
+them again. JSON9 exports them independently of native copies, using actual
+checked types for global storage. Exec targets keep their legacy
+`native_lowering` field path. Synthetic immutability remains native-dependent.
+[Journal 084](journal/084-source-command-resolution.md) records command
+resolution and its compiled ownership controls. It also repairs omitted
+absolute-exec manifest entries and makes the common synthetic-success builder
+use `:`, eliminating false background dependencies and PATH-dependent omitted
+C-for conditions.
+
+Private C++ declarations now come directly from each body's checked lexical
+owner and its owned bindings' checked types, not native initialization visits.
+Named and capture entry retain fresh locals without resetting enclosing/global
+state or inherited arguments/slots. JSON9 still requires the observation array
+and checks supplied rows, but an empty array leaves generated C++ unchanged.
+[Journal 085](journal/085-source-private-entry.md) records this bounded consumer
+prerequisite.
+
+Capture channels and scalar result types now use existing frontend acquisitions
+and checked words, not native capture-result visits. JSON9 still requires that
+observation field; empty evidence preserves generated C++, while supplied rows
+must agree on source/body/parent identity, origin, channel and type.
+[Journal 086](journal/086-source-capture-results.md) records the source-fact
+join and its independent controls.
+
+Parent-reader selection and verdict participation now use checked source
+operations/loops and stage marks, in ordinary and captured pipelines alike.
+The native reader map is gone; empty launch/completion evidence preserves
+generated C++, while supplied visits retain per-site completion and
+source-agreement checks. Reader input/target joins and runtime ownership
+remain unchanged. [Journal 087](journal/087-source-reader-selection.md)
+records this bounded dependency removal.
+
+Handler admission now uses source handler presence without requiring native
+handler-input rows. Source bodies and checked global bindings/types already
+drive emission. Supplied rows still get consistency checks, JSON9 retains
+its required field, and required ERR imports remain independent.
+[Journal 088](journal/088-source-handler-admission.md) records the nine new
+controls and compiled regressions. All 119 frozen documents also preserve
+exact C++ bytes and silent `--check` with the eight native execution-evidence
+arrays empty, retaining canonical source exec targets.
+
+Contextual ERR imports now come from the existing canonical source collector
+after successful source checking. Native lowering consumes the retained set;
+JSON9 exports it independently of the native copy. Absent ERR and present-empty
+imports remain distinct. The actual readonly/terminal/signal checks stay at
+their existing late gates. [Journal 089](journal/089-source-err-imports.md)
+records this bounded fact-ownership migration, not safety-check migration.
+
+Scratch mutation through collection arguments is now checked before native
+lowering, including forwarded/remapped slots, `unset` and capture-body writes.
+The existing canonical mutation inventory and slot summaries supply the check;
+no separate consumer analysis or wire field was added. Readonly scratch calls
+and mutable actuals retain their admission. The native write guard remains a
+backstop, and caught-scratch read permissions still depend on native regex
+proof. [Journal 090](journal/090-source-scratch-slot-checking.md) records this
+bounded safety-check migration and its independent controls.
+
+Source preparation avoids native lowering, while the CLI, remaining checks
+and some binding properties still require it. That is an allowed upstream
+implementation dependency, not an outstanding transpiler requirement.
+
+The existing [signal owner](tasks/ir-signal-plan-export.md) now implements
+source/runtime behavior, not a serialized native schedule. Retained native
+call/body/poll observations remain useful diagnostic evidence. Their final
+positions, optional origins and current deferral do not prescribe C++ placement.
+JSON9 and the consumer's signal refusal remain unchanged.
+[Journal 080](journal/080-prepared-signal-poll-observations.md) records the
+earlier native-observation increment: eight compiled loss/conflation controls, exact
+native/C fixture and artifact preservation, and the ordinary zero-change
+13,786-check gate pass.
 
 DG's [single-use transposition clarification](../notes/tasks/bug-single-use-taint-escape.md)
 is in the native backlog with examples. The exemption grants only what is
 legal with the body written at the capture site, not an escape for unresolved
-global/slot taint. The published contextual fixture relies on the broader
-current admission and needs reassessment; it is not a valid basis for a
-planner redesign. [Journal 077](journal/077-single-use-capture-transposition.md)
-records this clarification; enforcement remains deferred.
+global/slot taint. The original contextual fixture relied on the broader
+current admission; its legal replacement uses captured output instead.
+Neither the original admission nor the replacement's broad native RHS
+protection selects a portable planner design.
+[Journal 077](journal/077-single-use-capture-transposition.md)
+records the clarification; enforcement remains deferred.
+
+DG has added [uniform caught-attest flow and prompt EXIT](../notes/tasks/uniform-caught-attest-prompt-exit.md)
+to the main backlog and resumed the transpiler against that direction.
+Keep failed candidates unresolved and permitted forced reads available,
+including scratch in EXIT. Check actual source/runtime EXIT entries; retain local
+publication/attest protection without inheriting broad native deferral through
+RHS or recovery calls. The immediate failed-arm dispatch boundary remains
+open and must not be selected silently by the consumer. The legal replacement
+contextual fixture still measures current broad native RHS protection, not a
+portable requirement.
+
+The [trace experiment](tasks/ir-trace-augmentor.md) now has an
+independent linked worktree, `/home/dg/src/safebash-trace-work`, on
+`trace-augmentor-experiment`, with a focused handoff to a second Copilot
+session. [Journal 078](journal/078-parallel-trace-worktree.md) records the
+bootstrap and shared gate lock. Shared frontend/wire changes require
+coordination. At `387f51f9` on December 9 the trace track acknowledged the
+source-only contract and reported no shared frontend/wire edits in progress. Its current
+JSON9 reader uses frontend facts, not `native_lowering`. Future trace-language
+and runtime changes remain that track's assignment; the acknowledgment is
+historical, not standing clearance for shared edits.
 
 The independent Rust CLI emits readable C++17 from checked JSON9, selecting
 real memory or kernel transport from retained acquisition facts. Memory output
@@ -98,26 +216,41 @@ their separate semantics.
 `--emit-ir --skip-regex-validation` delegates literal syntax to the selected
 C++ engine; shared frontend language, immutable-value `r?` proof and taint
 checks remain. No regex certificates or consumer flow checker are added.
-The corpus has 119 sources, 168 C++ executions and 167 native comparisons, with
+The corpus has 144 sources, 211 C++ executions and 210 native comparisons, with
 five explicit native-only file expectations for the pending ordering repair.
 `operand-order` separately asserts native's existing hoisted-word output and
 C++'s required preservation of earlier values.
 `predicate-capture-redirects` likewise has an explicit native stdout expectation
 for the pending argument-order repair.
+`collection-iteration` independently retains native insertion order and C++
+sorted storage under source-ordinal traversal.
+`compound-order` adds the native scalar append ordering witness; C++ retains
+the original values. The negative-index mode of `compound-failure` separately
+pins DD07's C++ refusal before RHS effects versus native's completed negative
+cell write. This is an intentional target difference, not an ordering defect.
 Forwarded external/exec setup and captured-predicate setup also have explicit
 native expectations and repair owners. DG's existing direction keeps correct
 C++ forwarding instead of copying the native defect; DD88 already settles
 the captured-predicate attached-redirect rule.
-Linux GCC/Clang and actual arm64 Apple Clang/libc++ each admit their own corpus
-and pass 211 consumer boundary groups. Runtime/generated execution passes on
-all three and supported GNU ASan, with 100 runtime groups and four helper I/O
-cases; the current ASan campaign independently generates its own corpus.
-Those Linux and Apple campaigns belong to the preceding process/reader
-delivery. Their C++ sources/products remain unchanged; the internal metadata
-increment did not rerun those campaigns.
-The native gate preserves all 13,786 preceding identities/statuses unchanged,
-with no additions, retirements or flips.
-The same 22 C skips remain. See the
+The preceding process/reader campaigns on Linux GCC/Clang and actual arm64
+Apple Clang/libc++ each admit their own corpus and pass 211 consumer boundary
+groups. Runtime/generated execution passes on all three and supported GNU
+ASan, with 100 runtime groups and four helper I/O cases; that ASan campaign
+independently generates its own corpus.
+Those cross-toolchain measurements are historical, not evidence for the latest
+increment. Journal 092's ordinary GCC 9.4.0/C++17 campaign passes 270 consumer
+boundary cases, four helper I/O cases, 106 runtime groups and all 211 generated
+executions. Five compiled consumer regressions are restored and match their
+final predictions; the original two-versus-five early-publication prediction
+mismatch is retained separately. All 139 predecessor JSON inputs reproduce
+their exact frozen C++ with silent `--check`, preserving their original
+manifest, 417 payloads and 139 executables.
+Journal 091 retains the preceding runtime/native repairs, ten calibrated
+directory-fault injections and compiled consumer/runtime controls. Its accepted
+producer and final compiler identities remain distinct; no old corpus is relabeled.
+The latest native gate has 13,794 checks, preserving all 13,794 preceding
+identities/statuses and the same 22 C skips, with no new IDs, flips or
+retirements. Its block is 8652818-8666611; units remain 307/27/20. See the
 [capability manifest](../sash-cpp/transpiler/README.md),
 [wire reference](../docs/IR.md) and
 [journal 075](journal/075-sole-reader-pipeline-captures.md) for the sole-reader
@@ -150,16 +283,21 @@ Direct slurp conditions retain the native
 recoverable-file policy owner, and unsupported anonymous results remain explicit.
 Existing bounded jobs preserve native's wrapper/PID contract, and persistent setup
 still checks under discard; no other pending native policies are adopted.
-`glob` and `rglob` remain refused together under the
-[remaining runtime's common-selector owner](tasks/cpp-transpiler-runtime-before-ir.md#remaining-directory-selectors).
-The active delivery is [signal-plan export](tasks/ir-signal-plan-export.md),
-then [checkpoint placement](tasks/ir-signal-checkpoint-emission.md). Signal
-planning remains explicitly unavailable until that bridge is implemented.
-Actual invocation identities and typed candidate boundaries are retained
-internally; portable contextual choices and complete source-edge mapping remain.
-Relative exec targets, cwd mutation, self-tail calls and remaining core
-values/collections/control forms retain [language completion](tasks/cpp-language-completion.md),
-as already recorded in the inventory. ERR attempts remain there too.
+`glob` and `rglob` now share the
+[delivered selector](tasks/cpp-transpiler-runtime-before-ir.md#directory-selectors---delivered);
+the whole runtime/language owners remain open.
+The [native-free preparation requirement](tasks/cpp-backend-independent-frontend.md)
+is superseded; it no longer blocks feature delivery.
+The [signal](tasks/ir-signal-plan-export.md) and
+[checkpoint](tasks/ir-signal-checkpoint-emission.md) owners must supply
+source/runtime behavior without requiring native scheduling observations.
+Signal support remains explicitly unavailable until their implementation and
+execution gates pass.
+Arithmetic defaults/requirements/calls and conversion, remaining typed
+construction/conversion and keys fillers, converting attest,
+`-t`, self-tail calls and remaining values/control forms retain
+[language completion](tasks/cpp-language-completion.md), as recorded in the
+inventory. ERR attempts remain there too.
 The source-operation/fact/owner [inventory](tasks/cpp-current-main-inventory.json)
 records bounded implementation, not whole-family support. Baseline, shared
 facts, JSON, bounded runtime, first slice, regex and process/reader owners are complete;
@@ -176,6 +314,9 @@ Native ordering, [external/exec setup forwarding](../notes/tasks/bug-return-exec
 [PID narrowing](../notes/tasks/bug-wait-pid-selector-truncation.md) and
 [latch loss](../notes/tasks/bug-handling-branch-drops-latch.md) retain their own
 repair owners; an explicit C++ admission limit does not repair them.
+The new [capture-body splat-check gap](../notes/tasks/bug-splat-check-skips-capture-bodies.md)
+is separately backlogged; its invalid echo fixture was replaced with a legal
+source function, not admitted as a target difference.
 The capture-local `$!` false refusal remains with the
 [nested-body latch owner](../notes/tasks/bug-sb5012-sb5094-nested-body-flow.md);
 the generated job fixture uses wait-any.

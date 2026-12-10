@@ -1,0 +1,27 @@
+array words=(first old last)
+for word in @words {
+    echo "value:$word"
+    if [[ $word == first ]] {
+        words[1]=changed
+        unset words[2]
+        words[5]=new
+    }
+}
+int array numbers=(3 7)
+for number in @numbers { echo "number:$number" }
+for argument in $(argv 1) {
+    attest argument p?
+    echo "argument:$argument"
+}
+array erased=(first second third)
+for current in @erased {
+    echo "erased:$current"
+    if [[ $current == first ]] { unset erased[0] }
+}
+array inserted=()
+inserted[4]=first
+inserted[5]=last
+for current in @inserted {
+    echo "inserted:$current"
+    if [[ $current == first ]] { inserted[0]=earlier }
+}

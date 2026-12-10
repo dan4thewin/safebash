@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup taint
-plan=559
+plan=561
 echo "1..$plan" >&3
 
 set +e
@@ -3878,6 +3878,30 @@ collect
 collect
 for person in saved { echo ${person:!} }'
 [[ $rc != 0 && $err == *SB5067* && $err == *'collect'* ]]; chk globintro.3
+
+run_sash 'array values=(bad)
+if attest value in values [[ $value == good ]] { echo wrong }
+else { echo "failed:$?" }
+if /bin/false { echo wrong } else {
+    if attest value in values p? { echo "passed:$?" } else { fail }
+}
+array empty=()
+if /bin/false { echo wrong } else {
+    if attest value in empty p? { echo "empty:$?" } else { fail }
+}'
+[[ $rc == 0 && $out == $'failed:1\npassed:0\nempty:0' ]]; chk atteststatus.1
+
+run_sash 'map values=([key]=bad)
+if attest key value in values [[ $key == key && $value == good ]] { echo wrong }
+else { echo "failed:$?" }
+if /bin/false { echo wrong } else {
+    if attest key value in values p? { echo "passed:$?" } else { fail }
+}
+map empty=()
+if /bin/false { echo wrong } else {
+    if attest key value in empty p? { echo "empty:$?" } else { fail }
+}'
+[[ $rc == 0 && $out == $'failed:1\npassed:0\nempty:0' ]]; chk atteststatus.2
 
 set -e
 tally

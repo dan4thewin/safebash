@@ -1,5 +1,5 @@
 title: Status
-modified: 2026-12-07
+modified: 2026-12-09
 
 # Current status
 
@@ -40,9 +40,16 @@ once, retaining counted bytes and applying source LF completion only after
 successful read/close. Failures leave the receiving value unpublished.
 Direct slurp conditions and anonymous status results remain explicit limits.
 
-The latest integration gate preserves all 13,786 preceding identities/statuses
-and the same 22 skips, with no additions or retirements. Earlier native
-filename-NUL and single-echo capture repairs remain on this branch;
+The preceding increment added core lookups/string/shape helpers, list dispositions,
+typed collection construction/append/slice/unset/iteration and caught test
+attests, plus filesystem predicates, path/cwd/temporary-directory operations
+and the common glob/rglob selector. Three coupled native repairs distinguish
+argv slices from fillers/reader targets and update caught collection-attest
+status. The latest consumer-only increment adds scalar/cell append, normalized
+arithmetic cell updates and String substring modifiers, retaining address/value
+order and completed-result publication. The 13,794-check gate preserves all
+13,794 preceding statuses and 22 skips, with no new IDs, flips or retirements.
+These and the earlier native repairs remain on the integration branch;
 protected native main is unchanged.
 
 The native [ordering repair](tasks/q-stage-capture-redirect-order.md) remains
@@ -59,24 +66,71 @@ retains an explicit native expectation and the existing
 
 The [experiment status](../notes-exp/status.md),
 [capability manifest](../sash-cpp/transpiler/README.md) and
-[latest journal](../notes-exp/journal/076-call-source-and-checkpoint-metadata.md)
+[latest journal](../notes-exp/journal/092-compound-updates-and-substrings.md)
 own the current delivery record. The bounded process/reader owner is complete;
-shared signal-plan export is active, followed by checkpoint-placement proof.
-Its internal prerequisite retains actual invocation sources, distinct body
-visits and typed checkpoint boundaries without changing native poll placement.
-The portable plan is not yet exported: JSON9 and the consumer's signal
-refusal remain unchanged.
+DG's December 9 [validated-IR clarification](../notes-exp/decisions/DD16-current-main-and-structured-json-ir.md#validated-ir-boundary-clarified-2026-12-09)
+withdraws the native-free producer requirement. The transpiler may rely on
+another component, including the native pipeline, to generate and validate
+legal IR. The [frontend-independence owner](../notes-exp/tasks/cpp-backend-independent-frontend.md)
+is superseded, not implemented to its original endpoint. Recognizable C++
+functions/control flow and library-owned operational behavior remain required;
+existing producer checks are retained rather than duplicated in the consumer.
+Canonical names, const/scratch facts, contextual ERR imports, global identities,
+source descriptors, resolved dependencies and source-keyed exec targets now
+belong to source preparation. Native lowering consumes those facts without recollection or
+re-resolution; JSON exports them independently of native copies, using actual
+checked types for global storage. Private C++ declarations now use checked
+lexical owners and types rather than native initialization visits; supplied
+native observations still get consistency checks. Capture channels and scalar
+result types likewise use frontend acquisitions and checked words, not native
+capture-result visits. Parent-reader selection and verdict participation use
+checked source operations and stage marks, including captured pipelines.
+Handler admission uses source presence and checked global storage without
+requiring native handler-input rows. These migrated paths accept empty native
+evidence while still rejecting contradictory supplied rows; JSON9 retains its
+required fields.
+Absolute exec targets appear in manifests; synthetic background placeholders
+and omitted C-for conditions use in-process success rather than PATH's `true`.
+The canonical ERR-import set is retained after successful source checking;
+the existing late readonly/terminal/signal checks still consume native SSA.
+Scratch writes through collection arguments, including forwarded slots,
+`unset` and capture-body mutations, are now rejected by source checking.
+Readonly scratch and mutable actuals remain legal. The native write guard
+stays as a backstop; caught-scratch read permissions, remaining safety checks
+and synthetic immutability remain native-dependent. That upstream dependency
+is allowed and no longer blocks transpiler feature work.
+The [signal owner](../notes-exp/tasks/ir-signal-plan-export.md) now implements
+source/runtime behavior, not native schedule replay. Journal 080's retained
+native invocation/body/poll observations remain diagnostic evidence with
+unchanged native placement. JSON9 and the consumer's signal refusal remain
+unchanged; generated signals and remaining language/runtime families are open.
 DG's [single-use taint clarification](tasks/bug-single-use-taint-escape.md)
 is now in the native backlog with legal/illegal transposition examples.
 The current broader global/slot escape is not intended language behavior;
-the related contextual signal fixture needs reassessment. Compiler
-enforcement is deferred.
+the contextual signal fixture now uses a legal captured-output wrapper.
+It still demonstrates current broad RHS protection, not a portable
+requirement. Compiler enforcement of the narrower taint boundary is deferred.
+DG's [uniform caught-attest and prompt-EXIT direction](tasks/uniform-caught-attest-prompt-exit.md)
+is also in the native backlog. The transpiler proceeds without treating broad
+native RHS/recovery deferral as required behavior. Failed candidates remain
+unresolved, permitted `:!` reads remain available, and EXIT is checked at its
+actual entries; no scratch ban is needed. Local publication/attest protection
+stays. The immediate failed-arm dispatch boundary remains explicitly open.
 Selectors, ERR attempts and remaining core language forms retain their owners.
 Shared frontend language, regex-flow and taint checks remain;
 the C++ route delegates literal syntax to the actual selected engine.
 DG's native [literal-argument certification change](tasks/regex-literal-argument-validation.md)
 remains separately backlogged. Native main, the original experiment checkout
 and reference worktrees remain unchanged; adoption onto main is separate.
+
+The [trace experiment](../notes-exp/tasks/ir-driven-runtime-tracing.md) has a
+separate linked worktree and Copilot session, leaving this transpiler track
+independent. Its [handoff record](../notes-exp/journal/078-parallel-trace-worktree.md)
+describes isolated products and serialized gates. Existing `--trace` and the
+trace implementation are unchanged here; the trace track owns its ongoing
+design discussion. Its December 9 acknowledgment at `387f51f9` accepted the
+backend-independent source contract and reported no shared frontend/wire edits
+then; that is not standing clearance for shared edits.
 
 **The completed session work is now on `main`.** DG requested adoption on
 2026-12-01. The unattended batch, complete Linux ARM matrix and cstring
@@ -720,9 +774,9 @@ is the pre-commit HEAD under which the working-tree sweep ran.
 <!-- BEGIN: mk-status (regenerated by contrib/status-update.sh) -->
 ## Current branch: cpp-current-main-integration
 
-## Spec status: 13764 passing / 0 failing of 13786 (spec.db @ e3b7aa3b)
+## Spec status: 13772 passing / 0 failing of 13794 (spec.db @ f85f444c)
 
-_Regenerated 2026-12-07 by `mk status`. Edits inside this block will be
+_Regenerated 2026-12-09 by `mk status`. Edits inside this block will be
 overwritten; edit outside the BEGIN/END markers._
 <!-- END: mk-status -->
 

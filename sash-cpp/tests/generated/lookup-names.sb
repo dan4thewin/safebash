@@ -1,0 +1,9 @@
+for key in SASH_CPP_INPUT SASH_CPP_EMPTY SASH_CPP_MISSING $'SASH_CPP_INPUT\@tail' "SASH_CPP_INPUT=prefix" "" {
+    if value=$(getenv "$key") {
+        echo "present:[${value:!}]"
+    } else {
+        echo "absent:[${value:!}]"
+    }
+    str selected=$(getenv "$key" fallback)
+    echo "selected:[${selected:!}]"
+}

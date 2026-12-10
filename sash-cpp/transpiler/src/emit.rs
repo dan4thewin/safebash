@@ -1,12 +1,15 @@
-use crate::checked::{ensure, literal, Checked, ValueType};
+use crate::checked::{ensure, literal, stage_parts, Checked, ValueType};
 use crate::tree::{id, AnyNode};
 use crate::wire::ast::*;
 use crate::wire::facts::*;
 use crate::wire::TaintPolicy;
 use std::collections::BTreeMap;
 
+mod attests;
+mod collections;
 mod control;
 mod expressions;
+mod filesystem;
 mod readers;
 mod regex;
 mod statements;
@@ -22,6 +25,7 @@ enum Use {
 pub(crate) struct Emitter<'a> {
     checked: Checked<'a>,
     names: BTreeMap<&'a str, String>,
+    predicate_types: BTreeMap<String, ValueType>,
     output: String,
     indent: usize,
     next_temp: usize,
@@ -50,6 +54,7 @@ impl<'a> Emitter<'a> {
         Self {
             checked,
             names,
+            predicate_types: BTreeMap::new(),
             output: String::new(),
             indent: 0,
             next_temp: 0,
@@ -88,6 +93,7 @@ impl<'a> Emitter<'a> {
             self.line("");
             self.open(&self.function_signature(name)?);
             self.line("[[maybe_unused]] SourceTransfer pending;");
+            self.prepare_argument_collection(body)?;
             self.private_entry(body)?;
             self.body(body)?;
             if self.checked.function(name)?.result != ResultKind::Void {
@@ -196,17 +202,34 @@ impl<'a> Emitter<'a> {
                     ExprKind::ParameterExpansion {
                         operator: Some(operator),
                         ..
-                    } if operator != ":-" => return self.unsupported(expr, "parameter operator"),
+                    } if !matches!(
+                        operator.as_str(),
+                        ":-" | ":?"
+                            | ":~"
+                            | "substring"
+                            | "arrvals"
+                            | "arrvals_default"
+                            | "arrvals_abort"
+                    ) =>
+                    {
+                        return self.unsupported(expr, "parameter operator")
+                    }
                     _ => {}
                 },
                 AnyNode::Test(test) => match &test.kind {
                     TestKind::TestUnary { op, .. }
-                        if !matches!(op.as_str(), "-n" | "-z" | "r?") =>
+                        if !matches!(
+                            op.as_str(),
+                            "-n" | "-z" | "r?" | "i?" | "p?" | "g?" | "0?" | "cpath?"
+                        ) && filesystem::file_test(op).is_none() =>
                     {
                         return self.unsupported(test, "test operator")
                     }
                     TestKind::TestBinary { op, .. }
-                        if !matches!(op.as_str(), "==" | "!=" | "=" | "<" | ">" | "=~") =>
+                        if !matches!(
+                            op.as_str(),
+                            "==" | "!=" | "=" | "<" | ">" | "=~" | "-nt" | "-ot" | "-ef"
+                        ) =>
                     {
                         return self.unsupported(test, "test operator")
                     }
@@ -252,7 +275,7 @@ impl<'a> Emitter<'a> {
                 keyword: DeclKeyword::Export,
                 ..
             } => self.unsupported(stmt, "environment export"),
-            StmtKind::Command { name, .. } => {
+            StmtKind::Command { name, args, .. } => {
                 let operation = self.checked.operation(id(stmt)?)?;
                 match &operation.target {
                     CommandTarget::Builtin { builtin } => {
@@ -274,6 +297,16 @@ impl<'a> Emitter<'a> {
                             Builtin::Len => "len",
                             Builtin::Strlen => "strlen",
                             Builtin::Keys => "keys",
+                            Builtin::Join => "join",
+                            Builtin::Toupper => "toupper",
+                            Builtin::Tolower => "tolower",
+                            Builtin::Basename => "basename",
+                            Builtin::Dirname => "dirname",
+                            Builtin::Cd => "cd",
+                            Builtin::Argv => "argv",
+                            Builtin::Slice => "slice",
+                            Builtin::Glob => "glob",
+                            Builtin::Rglob => "rglob",
                             Builtin::Match => "match",
                             Builtin::MatchAll => "matchall",
                             Builtin::Read => match operation.name.as_str() {
@@ -291,15 +324,20 @@ impl<'a> Emitter<'a> {
                         )
                     }
                     CommandTarget::Intrinsic { denotation } => {
-                        let expected = match literal(name)? {
-                            "arg" => Denotation::String,
-                            "argc" | "status" | "getcpid" | "waitstatus" => Denotation::Int,
+                        let (expected, verdict) = match literal(name)? {
+                            "arg" | "getenv" => (
+                                Denotation::String,
+                                (args.len() == 1).then_some(IntrinsicVerdict::Presence),
+                            ),
+                            "argc" | "status" | "getcpid" | "waitstatus" => (Denotation::Int, None),
+                            "getcwd" => (Denotation::String, None),
+                            "mkdtemp" => (Denotation::String, Some(IntrinsicVerdict::Creation)),
                             other => {
                                 return self.unsupported(stmt, &format!("intrinsic {other:?}"))
                             }
                         };
                         ensure(
-                            *denotation == expected && operation.intrinsic_verdict.is_none(),
+                            *denotation == expected && operation.intrinsic_verdict == verdict,
                             "intrinsic denotation/result disagreement",
                         )
                     }
@@ -352,28 +390,42 @@ impl<'a> Emitter<'a> {
     }
 
     fn private_entry(&mut self, body: &Body) -> Result<(), String> {
-        if let Some(bindings) = self.checked.entries.get(&id(body)?).cloned() {
-            for binding in bindings {
-                self.line(&format!(
-                    "[[maybe_unused]] {} {}{{}};",
-                    cpp_type(self.checked.binding_type(binding)?),
-                    self.names[binding]
-                ));
-            }
+        let scope = self.checked.node_scope(id(body)?)?.id;
+        for binding in self
+            .checked
+            .bindings
+            .values()
+            .copied()
+            .filter(|binding| binding.owner == scope)
+            .collect::<Vec<_>>()
+        {
+            self.line(&format!(
+                "[[maybe_unused]] {} {}{{}};",
+                cpp_type(self.checked.binding_type(&binding.id)?),
+                self.names[binding.id.as_str()]
+            ));
         }
         Ok(())
     }
 
     fn reference(&self, node: u64) -> Result<(String, ValueType), String> {
         let reference = &self.checked.reference(node)?.reference;
-        let ty = self.checked.reference_type(reference)?;
+        let ty = match reference {
+            BindingRef::Ordinary { binding } if self.predicate_types.contains_key(binding) => {
+                self.predicate_types[binding]
+            }
+            _ => self.checked.reference_type(reference)?,
+        };
         let name = match reference {
             BindingRef::Ordinary { binding } => self.names[binding.as_str()].clone(),
             BindingRef::Slot { index, .. } => format!("slot{index}"),
-            BindingRef::Arguments { .. } => {
-                return Err(format!(
-                    "unsupported: managed argument collection at node {node}"
-                ))
+            BindingRef::Arguments { owner } => {
+                ensure(
+                    matches!(&self.checked.scope(*owner)?.owner,
+                        ScopeKind::Function { name } if Some(name.as_str()) == self.function),
+                    "argument collection owner disagreement",
+                )?;
+                "source_arguments".to_owned()
             }
         };
         Ok((name, ty))

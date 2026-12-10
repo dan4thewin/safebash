@@ -27,7 +27,7 @@ independent operation families while its completion prerequisites progress.
   elision, argv/splats, typed returns/forwarding, and legal self-tail control.
   Do not reinterpret a source status as an integer or synthesize a result
   for resultless statements.
-- [ ] Preserve symmetric arg/getenv text-plus-presence versus defaulted
+- [x] Preserve symmetric arg/getenv text-plus-presence versus defaulted
   text-only lookup, eager defaults, present-empty, and the producer's actual
   arity/result handling. Keep `_=` value sinks distinct from `:`.
 - [ ] Complete immutable scratch and ordinary accumulation for all fillers;
@@ -60,6 +60,41 @@ completed Linux x86_64/AArch64 host/target matrix is not evidence that this
 Rust-consumer/C++ runtime toolchain has the same supported matrix.
 Packaging or additional platform commitments require their own explicit
 decision if they become part of the promised interface.
+
+## Core, collections and filesystem increment - 2026-12-09
+
+[Journal 091](../journal/091-core-collections-filesystems.md) records generated
+execution for all four scalar lookup forms, shared list splats/defaults/
+requirements/elision, string and shape helpers, typed array construction and
+append, sparse typed slices, argv fills/iteration, collection/cell unset,
+source-ordinal Array value loops and sorted Map-key snapshots.
+Standalone and caught scalar/Array/Map test attests retain checked predicate
+identities, short-circuiting and numeric status separately from truth.
+The filesystem increment includes predicates, source basename/dirname,
+`getcwd`, `cd`, `mkdtemp [parent]`, and the common `glob`/`rglob` selector,
+including literal-star sugar in array/append/for lists.
+
+These are delivered subforms, not whole-family completion. Remaining typed
+collection construction/conversion and keys fillers, arithmetic defaults/requirements/
+calls, converting attests, `-t`, self-tail calls, generated signals and ERR
+attempts remain explicit limits. The [capability manifest](../../sash-cpp/transpiler/README.md)
+defines the exact admitted positions. The new campaign is Linux GCC/C++17;
+earlier Clang, Apple and sanitizer runs do not certify this increment.
+
+## Compound updates and substring increment - 2026-12-09
+
+[Journal 092](../journal/092-compound-updates-and-substrings.md) adds scalar/cell
+String and Int append, parser-normalized arithmetic cell compound statements
+and String scalar/cell substring modifiers. Checked types and assignment facts
+remain authoritative. Updates retain the address and original value before RHS
+effects and publish only on completion; failed updates do not undo completed
+RHS mutations. Substrings reuse the counted-byte runtime and preserve absent
+versus empty/zero length, negative bounds, signed extremes and NUL/high bytes.
+No producer, JSON or runtime change is needed.
+
+Compound capture conditions, whole-map append, general arithmetic calls/
+conversion and the other limits above remain explicit. The added subforms close
+specific refusal gaps, not either broad core or collection/filesystem owner.
 
 Completion updates the coordinator, the documented operation vocabulary,
 capability manifest, examples, and current status together. Historical

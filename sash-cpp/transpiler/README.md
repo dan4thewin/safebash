@@ -79,12 +79,56 @@ targets, effective void/status/int results and typed collection-slot mappings.
 Status results retain numeric status separately from condition truth;
 integer results remain distinct checked i64 values.
 
-Qualified native lowering observations are supplementary facts, not a
-portable execution plan. In particular, native dependency observations need
-not enumerate every source external operation. Admitted command paths must
-be absolute and NUL-free; the producer can retain slash-containing relative
-exec targets, which this bounded consumer refuses. The consumer does not
-resolve PATH again.
+Private declarations come from the body's checked lexical owner and each
+owned binding's checked type, with ordinary C++ value initialization at entry.
+Globals, enclosing locals, arguments, slots and predicate binders are not
+reinitialized there. Native private-initialization rows no longer supply
+this inventory: an empty array produces identical C++. JSON9 still requires
+the field and checks supplied rows for valid origins, ownership, types and
+duplicates.
+
+Capture value-versus-stdout selection uses the body's existing frontend
+acquisition fact. Direct values use the parent expression's checked scalar
+type; stdout captures require a checked string type. Buffer eligibility,
+taint and separate status/verdicts remain independent. Native capture-result
+rows are consistency evidence, not emission inputs: empty evidence preserves
+generated C++, while supplied rows must agree with the source identity,
+origin, containing capture, channel and type. JSON9 still requires the field;
+missing or unresolved source acquisition facts refuse rather than default.
+
+Parent-reader selection and verdict participation use the final checked source
+operation/loop and stage marks, including sole parent-reader pipeline captures.
+Final `read`/`readline` participates unless discarded; a final reader loop does
+not contribute a reader verdict. Native launch/completion visits are consistency
+evidence, not emission inputs. JSON9 still requires `observations`, but clearing
+that array leaves these programs' generated C++ unchanged. Supplied launches
+require normal completion at every site; repeated visits must agree with each
+other and the source. Discarded-probe orphan completions remain allowed.
+
+Handler presence comes from the source program; global storage comes from
+checked bindings and types. Native handler-input rows are optional consistency
+evidence: empty evidence preserves generated C++, while supplied entries must
+name existing handlers and pass the existing duplicate, global-binding and
+native-variable checks. JSON9 still requires the field. Canonical contextual
+ERR imports now come from checked source preparation, independently of native
+copies. They and source/SSA taint-enforcement provenance remain required.
+Source checking now rejects scratch writes through collection arguments,
+including forwarding, `unset` and capture-body mutations. Readonly scratch
+calls and mutable actuals remain legal; the native SSA write guard is retained.
+Caught-scratch read permissions still depend on native regex proof.
+
+Native lowering observations are not a portable execution plan. Resolved
+dependencies and exec targets now come from shared source resolution, even
+though JSON9 retains exec targets under `native_lowering`. The producer
+supplies absolute paths; the consumer independently rejects relative or
+NUL-containing paths in edited JSON and does not resolve PATH again.
+Producer preparation, remaining safety checks (including ERR readonly checking)
+and synthetic immutable-binding properties still depend on native compilation.
+That is allowed: the consumer's input is legal IR representing a valid program,
+generated and validated by an upstream producer. A native-free source-to-IR
+pipeline is not required under
+[DD16](../../notes-exp/decisions/DD16-current-main-and-structured-json-ir.md#validated-ir-boundary-clarified-2026-12-09).
+The consumer does not re-prove source-language validity.
 Absent portable signal planning cannot be interpreted as a safe empty plan.
 
 DG explicitly selected arguments-first throughout C++: evaluate and retain
@@ -143,34 +187,38 @@ larger than this manifest.
 
 | Tags or operation | Admitted subforms and limits |
 |---|---|
-| `body`, `declaration_target`, `declaration`, `assignment` | Checked string/int scalars and string/int arrays/maps, including const and retained scratch construction. Ordinary `set` assignment only; no export declarations or append/compound source assignments. Fallible RHS work finishes before publication; scratch expires its preceding instance before that work. |
-| `literal`, `single_quoted`, `simple_expansion`, `double_quoted`, `concat` | Counted decoded UTF-8 bytes, including NUL, empty strings, scalar references and function positionals. Components and argument words are evaluated explicitly in source order. No splats. |
-| `parameter_expansion`, `subscript` | Scalar/cell references, including the retained explicit trusted-read flag. String scalar/cell `:-` accepts a literal fallback in word contexts, including an omitted/empty operand; counted emptiness does not mistake NUL for empty. Map keys must be checked strings; array indexes must be checked integers or exact i64 literals. Admitted key/index captures run once before the read or RHS. Compound textual array indexes, integer modifiers, managed-argument modifiers, arithmetic string conversion, require, elision and slicing refuse. |
-| `array`, `assoc_array` | Typed literal constructors for assignment/declaration; associative entries retain source order and last-write behavior. Construct privately and swap for replacement. Reader/regex fills are listed separately; array/map conversions and other filler families refuse. |
+| `body`, `declaration_target`, `declaration`, `assignment` | Checked string/int scalars and string/int arrays/maps, including const and retained scratch construction. Set assignments and whole-array append build privately before publication; scratch expires its preceding instance before operand evaluation. Scalar/cell `+=` concatenates strings or adds checked integers. Normalized arithmetic cell updates retain the selected index/key and original value before RHS effects, then publish only the completed result. Writes remain resultless. Whole-map append and export declarations refuse. |
+| `literal`, `single_quoted`, `simple_expansion`, `double_quoted`, `concat` | Counted decoded UTF-8 bytes, including NUL, empty strings, scalar references and function positionals. Components and argument words evaluate explicitly in source order. Supported list positions share splat/default/require/elision expansion; populated empty cells survive and an explicit empty splat fallback gives one empty word. Literal-star sugar is limited to array/append/for lists. |
+| `parameter_expansion`, `subscript` | Scalar/cell references, including trusted reads. String scalar/cell word `:-` and `:?` retain the subject once with literal fallback/message text; counted NUL is not empty. String substrings use normalized signed literal bounds and count bytes: omitted length returns the remainder, explicit empty/zero length returns empty, and signed bounds clamp. List `:~` elides empty strings but keeps rendered integer `0`. Required-value failure uses source status 1. Map keys are checked strings; array indexes are checked integers or exact i64 literals. Admitted key/index captures run once before the read or RHS. Compound textual array indexes, unsupported integer/managed-argument modifiers and arithmetic string conversion refuse. |
+| `array`, `assoc_array` | Typed literal constructors for assignment/declaration and whole-array append; associative entries retain source order and last-write behavior. String array lists compose ordinary words, splats and literal-star batches. Construct privately and swap for replacement or append a completed batch. Reader/argv/slice/regex/selector fills are listed separately; whole array/map copy/conversion families refuse. |
 | `function`, `command`, `return_producer` | Real named functions with meaningful-zero fresh locals, shared static globals, owned scalar arguments and typed collection references/forwarding. Void/status/int results and compatible forwarding remain distinct. Status forwarding includes admitted tests, arithmetic predicates, negation, lazy lists and capture conditions, retaining numeric status separately from truth. Unknown collection signatures and self-tail calls refuse; constant results are legal. |
 | `if`, `while`, `c_for` | Ordinary branches, while/until and a four-section C-for. They are statement forms, not fabricated result producers. Until uses the same truth/status negation as `while ! COND`. Continue executes the C-for update. |
-| `for` | String word lists and structural `keys MAP` iteration. Map loops use a sorted entry snapshot; body cell reads remain live. Array-key iteration and unsupported integer word-list binders refuse. |
-| `list`, `suppressed`, `negated`, `pipeline` | Lazy `and`/`or`, admitted result discard and one-command condition negation, including compatible named-status forwarding. Logical forwarding outside a status function explicitly refuses. Real pipelines admit external, echo/write/no-op and void/status function stages with per-stage discard/negation and attached redirects, plus final parent `read`/`readline` or reader-loop consumers. Arguments run inside each child after plumbing and are retained before attached targets/redirects. Marks affect contributions, not execution or raw outcomes. Aggregate status selects the first effective failure in source order; parent setup/cleanup errors take precedence outside marks, while recoverable child errors participate. Reader verdict participation comes from retained completion facts. Background lists launch admitted bodies without an implicit wait; inherited lexical inputs remain accessible, while parent loop/reader/return destinations do not. Integer stages refuse; no compound-discard shortcut. |
+| `for` | Owned word lists with shared splat/glob expansion, argv slice snapshots, source Array value traversal and structural `keys MAP` iteration. Array value loops advance by ordinal through the current population; their private adapter reacquires traversal and copies each value after body mutations. This is not the public library's next-greater-key range. Map loops use a sorted entry snapshot with live body lookups. All binder types come from actual checked facts. Array-key iteration and unsupported binder shapes refuse. |
+| `list`, `suppressed`, `negated`, `pipeline` | Lazy `and`/`or`, admitted result discard and one-command condition negation, including compatible named-status forwarding. Logical forwarding outside a status function explicitly refuses. Real pipelines admit external, echo/write/no-op and void/status function stages with per-stage discard/negation and attached redirects, plus final parent `read`/`readline` or reader-loop consumers. Arguments run inside each child after plumbing and are retained before attached targets/redirects. Marks affect contributions, not execution or raw outcomes. Aggregate status selects the first effective failure in source order; parent setup/cleanup errors take precedence outside marks, while recoverable child errors participate. Reader selection and verdict participation come from checked source operations and stage marks, not native completion visits. Background lists launch admitted bodies without an implicit wait; inherited lexical inputs remain accessible, while parent loop/reader/return destinations do not. Integer stages refuse; no compound-discard shortcut. |
 | `arith_test`, `arithmetic` | Checked integer expression/condition evaluation, compatible arithmetic-predicate status forwarding and statement mutation. Scalar `arith_assign`/`arith_compound_assign` may occur only under statement parentheses/comma carriers, not as values. |
 | Arithmetic children | `arith_literal`, `arith_var`, `arith_dollar_var`, `arith_binary`, `arith_unary`, `arith_ternary`, `arith_comma`, `arith_paren`, `arith_expansion`, `arith_subscript`, plus the statement writes above. Checked arithmetic preserves i64 faults; lazy branches evaluate only reached operands. Direct arithmetic subscripts require int arrays. Retained `wait`, `status`, `getcpid` and `waitstatus` operations admit their arithmetic call/nullary carriers. Other `arith_call` forms, arithmetic string conversion and legacy implicit return conversion refuse. |
-| `test`, `test_unary`, `test_binary`, `test_not`, `test_and`, `test_or` | Unary `-n`/`-z`/`r?`; binary `==`, `!=`, `=`, `<`, `>`, `=~`; lazy boolean composition. Only `=~` is regex matching; the others compare exact byte strings. Tests are consumed conditions, compatible status forwarding or explicit discard, not standalone results. |
+| `test`, `test_unary`, `test_binary`, `test_not`, `test_and`, `test_or` | Unary `-n`/`-z`/`r?`/`i?`/`p?`/`g?`/`0?`/`cpath?`, the file predicates below, binary exact-string comparisons and `=~`, with lazy Boolean composition. Only `=~` is regex matching. Tests are consumed conditions, compatible status forwarding or explicit discard, not standalone results; `-t` refuses. |
+| Filesystem predicates | `-e`, `-f`, `-d`, `-r`, `-w`, `-x`, `-s`, `-L`/`-h`, `-c`, `-p`, `-k`, `-b`, `-g`, `-u`, `-G`, `-O`, `-S`, `-N`, plus binary `-nt`/`-ot`/`-ef`. Evaluate operands in source order and reject filename NUL before lookup. `-N` uses inclusive whole-second comparison; `-nt`/`-ot` retain nanoseconds and missing-side behavior; `-ef` compares device/inode. |
 | `case` | Source dispatch with `==` or `=~`, not Bash case/esac. Retain the subject once, evaluate only reached patterns, execute only the first matched arm, and preserve explicit default. Admitted subject/pattern captures obey those same evaluation boundaries. |
 | `match`, `matchall`, `sub`, `gsub` | Scalar captures of match/sub/gsub retain text and matched truth. Command match optionally fills a string array; matchall requires one. Private capture batches append to ordinary targets or publish after fresh scratch construction. Misses preserve ordinary targets. Conditions, legal explicit discard and compatible forwarding retain their result kind. |
 | `read`, `readline` | `readline TARGET` fills a string scalar; `read TARGET` fills a string array from its retained stdin/pipeline input; `read VALUE TARGET` splits an admitted counted string on NUL. Bulk results append complete private batches or publish after retained scratch expiry. EOF truth is independent of numeric status and survives named-function forwarding. Attached reader redirects temporarily suspend the lexical pipe reader. Unsupported value operands and target types refuse. |
+| `argv`, `slice` | Argv fills publish a private string batch; argv value slices/loops are not out-array reader targets. Slice snapshots ordinal present positions of checked string/int Arrays or args into a dense typed private batch, with optional count. Numeric operands evaluate once in source order; negative bounds fail. Ordinary destinations append, scratch destinations expire before operands, and source/destination aliasing does not expose a partial batch. Map slicing and unsupported target kinds refuse. |
+| `glob`, `rglob` | Shared owned directory enumeration produces lexical absolute paths, sorts each pattern batch bytewise, preserves duplicates and publishes only after every pattern succeeds. Glob permits one basename star, literal directory prefixes and explicit leading-dot matching; rglob applies actual target regexes to basenames without an extra dotfile filter. Empty pattern lists do not enumerate. No-match succeeds; directory errors are not empty success. Ordinary targets accumulate; scratch expires before operands. |
+| `cd`, `getcwd`, `mkdtemp` | Checked cwd change with ordinary handling/discard, counted cwd lookup, and `mkdtemp [parent]` (default `/tmp`) with text-plus-creation status. Creation allocates result storage before making an owner-only directory; caught failure publishes this attempt's empty value, while interrupted operands leave the target untouched. |
 | `echo`, `write`, `:` | Existing output formatting and operand effects; no-op still evaluates its words. No inferred success can hide a runtime failure. |
 | `wait`, `getcpid`, `waitstatus` | Wait supplies an integer PID, not an ordinary command status, through admitted value/arithmetic forms or explicit statement discard. Its separate wait-status latch retains the reaped outcome. Omitted/nonpositive source selectors use native's current wait-any behavior; positive selectors retain runtime range checking. Public wait can reap a reader's producer without losing its private completion or replaying the result publicly. |
 | `close` | One literal nonnegative i32 fd present in the retained source-FD inventory. Bare failure checks status 1; conditions, explicit discard and status forwarding preserve the result. Closing does not rebind saved invoker channels. |
 | `exec` | Fd-only redirects and empty exec, including in functions and handlers. Admitted persistent targets, including arithmetic, evaluate lazily immediately before application. Operand failures propagate independently of setup handling; the whole list commits descriptor bindings and invoker channels only after successful setup, without rolling back earlier file effects. Command-bearing exec uses the retained absolute, NUL-free JSON9 target in main, named/integer functions, handlers, jobs and function-stage bodies. Authored bare names use that retained external path. Replacement preserves the current PID without another fork. Its attached redirects are temporary, arguments-first and applied one target at a time. Recoverable setup is status 1 and supports compatible handling/forwarding; discard still checks it. Source argv/NUL errors (1) and exec syscall failures (127) are terminal, not inspectable results. |
 | `exit`, `fail`, `return`, `break`, `continue` | Current cause-based terminal routes, matching named-function returns and resultless anonymous-capture returns/void forwarding. Counted loop transfers use retained destinations within the executable body, including across nested reader callbacks. Readers close/wait and check producer outcomes before resuming pending return/break/continue; C-for continue executes the destination's update once. Unresolved or body-external destinations refuse, never target the nearest loop implicitly. |
-| `attest`, `unset` | Standalone scalar test attest only; no caught, converting or collection attest. Cell unset only; scalar and whole-collection unset refuse. |
+| `attest`, `unset` | Standalone and caught scalar/Array/Map test attests retain checked subjects, owners and typed predicate reads. Collection predicates evaluate once per reached cell and stop at the first failure; empty collections pass. Caught truth projects to numeric status 0/1. Converting/discarded/forwarded attests refuse. Cell and whole-collection unset preserve typed identity; scalar unset refuses. |
 | `command_substitution` | Admitted sole commands/pipelines and structured general stdout bodies, including nested captures and attached redirects, in otherwise-supported word positions: binding RHSs, arguments, interpolation, collection elements, keys/indexes and test/dispatch operands. Direct integer function values and admitted value intrinsics are distinct from stdout; regex values and parser-normalized substitution sugar/chains remain admitted. Retained acquisition facts select real memory buffering or kernel storage; the consumer does not infer eligibility. Reached operands evaluate once in source order into owned values; outer condition/discard does not handle their failures. General bodies run in-process with fresh private entry, inherited lexical arguments/slots and independent loop/reader/return destinations. Eligible single-producer named-predicate conditions, including redirected calls, preserve bytes, full status and actual truth independently. Completed true/false attempts publish their bytes, even when empty. Bare return and compatible void forwarding are supported; result-bearing anonymous returns/forwarding and multi-statement capture conditions refuse. |
 | `slurp_file` | Ordinary checked `$(<file)` in otherwise-admitted word positions. Evaluate the filename once in source order, render admitted integer filenames, read in-process, close successfully, then strip trailing LF and publish the owning string. Empty input succeeds; counted NUL/CR data survives. Filename NUL rejects. File-I/O errors project to source status 1 without catching operand/allocation failures or replacing the receiving value. Direct slurp capture conditions remain outside this slice. |
-| Value intrinsics | `arg INDEX LITERAL_DEFAULT`, `argc`, `status`, `getcpid`, `waitstatus`, `len COLLECTION`, `strlen STRING` and the regex values above, using retained operand/value facts. Bare `arg`, every `getenv` form, arbitrary statement spellings and the remaining intrinsic families refuse. |
+| Value intrinsics | Bare/defaulted `arg` and `getenv`, `argc`, `status`, `getcpid`, `waitstatus`, `len`, `strlen`, `join`, `toupper`, `tolower`, source-regex `basename`/`dirname`, and the path/regex values above use retained operand/value facts. Bare lookups keep text plus presence; defaults select on absence, not present-empty. Source getenv's counted-name/first-match adapter is distinct from the stricter public library helper. Arbitrary statement spellings and remaining intrinsic families refuse. |
 | External `command`, `redirected` | Resolved external calls and temporary ordered redirects around admitted commands/readers. External, named, echo/write/no-op calls support legal discard and compatible void/status/int forwarding. Saved results survive descriptor callbacks; status retains its actual truth independently. Conditions and status forwarding handle returned setup/restoration failures as false/status 1, replacing any completed result without rolling back effects. Discard and void/int forwarding still check attached setup. Named calls retain canonical typed collection arguments. Arguments precede ordered target evaluation/application; operand/body failures remain outside redirect handling. Other redirected builtin/compound forms refuse. Stage redirects retain typed errno/public status 2; existing reader/exec paths retain their own handling. Source-FD reservations precede private allocation and survive handlers. |
 | Program `exit` / `err` fields | Absent and explicitly empty handlers remain distinct. Generated private callbacks read actual globals and full incoming status. Completed writes survive; an interrupted scalar RHS stays unpublished. Uncaught operational errors in generated ERR terminate once without re-entry, continuation or an escaping host exception. No ERR attempt/recovery form. |
 
-Other operations are explicit refusals, including `group`, direct slurp
-conditions, `glob`/`rglob`, signal operations/relevance and best-effort/ERR
+Other operations are explicit refusals, including
+`group`, direct slurp conditions, signal operations/relevance and best-effort/ERR
 attempts. Pipelines and captures still require admitted operands and bodies;
 they do not bypass the table's self-tail, value or control-form limits.
 This is a capability limit, not a new native-language rejection. No clean
@@ -198,6 +246,20 @@ enclosing operation before publication, even under an outer condition or
 discard. Scalar/cell replacement and private collection construction retain
 their existing completion boundaries. This implements C++'s selected ordering,
 not the separately pending [native word-order repair](../../notes/tasks/q-capture-hoisting-order.md).
+
+Scalar/cell compound updates share the checked assignment-value path. Retain
+the cell address and original value before evaluating the RHS, including when
+that RHS replaces the whole collection. A failed computation must not insert
+a previously absent cell or publish an incomplete update. Completed RHS
+mutations are not rolled back. Negative Array indices fail before compound
+RHS effects under DD07; native's different behavior is recorded separately.
+Existing arithmetic helpers preserve overflow, division and shift checks.
+This does not admit compound capture conditions or create assignment results.
+
+Substring emission decodes the producer's normalized decimal fields, not source
+syntax. The existing counted-byte runtime handles negative offsets/lengths and
+signed extremes without negating INT64_MIN. String scalars, Array/Map cells and
+forwarded collection slots share this path; missing-cell reads do not insert.
 
 Named-predicate capture conditions carry captured bytes, full signed status
 and actual Boolean truth separately. A forwarded reader can return false at
@@ -330,7 +392,7 @@ select explicit products; the native comparison passes its runtime through
 validator selection is not overwritten. Ordinary runtime tests also pin
 empty, malformed, long and unreadable input against that actual local helper.
 
-The 111 [source fixtures](../tests/generated/) have 149 C++ executions:
+The 144 [source fixtures](../tests/generated/) have 211 C++ executions:
 fresh locals and typed calls, C-for continuation, four collection slot types,
 snapshot versus live lookup, exact counted values, capture/status handling,
 atomic target publication, source descriptors, ordered redirects, inputs,
@@ -364,9 +426,20 @@ true/false results and four interrupted publication routes.
 Slurp fixtures add empty/LF-only and multichunk binary files, integer filenames,
 once-only ordered filename effects, lexical slot/nested captures, preserved
 status and seven completion/failure routes.
+Core/collection fixtures add complete scalar lookups, counted source-name
+lookup behavior, string/shape helpers, splat dispositions, typed list
+construction/append, sparse slices, argv fills/iteration, unset, ordinal
+mutation during Array loops and lazy scalar/collection test attests.
+Filesystem fixtures add predicates, path values/cwd/temporary directories,
+glob/rglob, mixed literal-star lists, scratch expiry and failed-batch
+nonpublication.
+Compound fixtures add scalar/cell String and Int append, normalized arithmetic
+cell updates, retained keys/old values across RHS mutations and eleven failure
+routes. Substring fixtures distinguish omitted/empty/zero lengths and retain
+negative bounds, signed extremes, counted NUL/high bytes and typed cell reads.
 A producer/consumer handshake distinguishes streaming from eager spooling;
 large output and early-close SIGPIPE are also asserted.
-One hundred forty-eight executions also run natively; the target-specific regex fixture
+210 executions also run natively; the target-specific regex fixture
 has independent C++ expectations instead. Assertions in [generated.py](../tests/generated.py)
 are independent expected bytes/status/file state, not regenerated goldens.
 Only native collection-order chunks are normalized; C++ order is asserted.
@@ -381,16 +454,42 @@ word-order repair; C++ retains earlier values rather than copying native's
 capture hoisting.
 `predicate-capture-redirects` independently asserts the native argument-order
 discrepancy while retaining C++'s required earlier value.
-These known-defect expectations are not common-contract agreement; no blanket
+`collection-iteration` independently asserts native insertion-order traversal
+and C++ sorted storage under the same source-ordinal loop rule; the public
+live-key range is not substituted for that source rule.
+`compound-order` separately retains the native scalar append ordering defect;
+C++ snapshots the earlier values. `compound-failure`'s negative-index route
+asserts C++'s DD07 refusal before RHS effects and native's completed negative
+cell store as distinct target expectations.
+The named native defect expectations are not common-contract agreement; the
+collection-order and negative-index differences are intentional. No blanket
 skip or output normalization conceals the differences.
 
-Linux GCC, Clang and real arm64 Apple Clang/libc++ each admit literals with
-their actual helper, then execute their frozen corpus. The current GNU ASan
-campaign generates and executes its own corpus. External fixture paths must exist on each execution host;
+The preceding Linux GCC, Clang and real arm64 Apple Clang/libc++ campaigns
+each admitted literals with their actual helper, then executed their frozen
+corpus. The preceding GNU ASan campaign generated and executed its own corpus.
+External fixture paths must exist on each execution host;
 the fixtures use shared `/usr/bin/printf`, `/usr/bin/true`, `/bin/cat` and
 `/bin/test` paths.
-The current harness has 202 boundary-control groups and four
-actual-helper I/O controls. The runtime has 100 groups.
+The current harness has 270 boundary-control groups and four
+actual-helper I/O controls. The runtime has 106 groups.
+The latest ordinary GCC 9.4.0/C++17 run covers those counts and all 144
+fixtures; no new Clang, Apple or sanitizer run is claimed.
+[Journal 092](../../notes-exp/journal/092-compound-updates-and-substrings.md)
+records compound/substring emission, frozen-before refusals and five compiled
+regression mechanisms, including the corrected early-publication prediction.
+All 139 predecessor JSON inputs reproduce their frozen C++ exactly with silent
+`--check`; their manifest, payloads and executable identities are preserved.
+[Journal 091](../../notes-exp/journal/091-core-collections-filesystems.md)
+records the preceding core increment, three coupled native repairs, compiled
+consumer/runtime loss controls and ten calibrated directory-fault injections with
+ownership-checker controls. The earlier accepted producer and the final native
+compiler retain separate identities; the frozen corpus is not relabeled.
+[Journal 088](../../notes-exp/journal/088-source-handler-admission.md) records
+the earlier handler-input dependency removal. Its 119 frozen inputs preserve
+exact C++ bytes and silent `--check` with the eight native execution-evidence
+arrays empty, retaining canonical source exec targets. This does not make
+the producer native-free or replace its required safety checks.
 Five compiled runtime and three consumer mutations pin whole-file draining,
 counted data, filename NUL, reserved descriptors, checked close, source LF
 trimming, status projection and once-only filename evaluation. The frozen old

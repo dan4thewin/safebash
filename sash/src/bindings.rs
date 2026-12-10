@@ -69,7 +69,7 @@ pub(crate) struct SourceNames {
 pub(crate) struct BindingFacts {
     pub(crate) consts: BTreeMap<String, NodeSource>,
     pub(crate) scratch: crate::scratch::Bindings,
-    /// Filled at the ERR gate, not a program-wide immutability property.
+    /// Retained by source preparation; contextual, not universal immutability.
     pub(crate) err_imports: Option<HashSet<String>>,
 }
 
@@ -1030,7 +1030,7 @@ ERR { echo $(( number )) }
         );
         let (mut source, diagnostics) = crate::parse::parse(&text).unwrap();
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
-        let diagnostics = crate::resolve::resolve_commands(&mut source);
+        let (_, diagnostics) = crate::resolve::resolve_commands(&mut source);
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let (bound, names) = resolve(&source, &text);
         let types = crate::type_check::type_check(&bound).unwrap();
@@ -1132,11 +1132,19 @@ echo "$rewritten"
         types: &crate::type_check::CheckedTypes,
         facts: &BindingFacts,
     ) -> SsaProgram {
+        let mut resolved = program.clone();
+        let (commands, errors) = crate::resolve::resolve_commands(&mut resolved);
+        assert!(errors.is_empty(), "{errors:?}");
+        let program = &resolved;
         let (ssa, errors) = crate::transform::ir_to_ssa_typed(
             program,
             types,
             facts,
             &std::rc::Rc::new(crate::function_facts::FunctionFacts::new(program)),
+            &global_names(program),
+            &program_referenced_fds(program),
+            &std::rc::Rc::new(commands),
+            &SourceNames::default(),
         );
         assert!(errors.is_empty(), "{errors:?}");
         ssa
@@ -2749,6 +2757,54 @@ echo "$shared $(len ordinary)"
     }
 
     #[test]
+    fn source_scratch_alias_checks_do_not_require_lowering() {
+        let cases = [
+            r#"fn mutate { A[0]=new }
+array _items=(old)
+mutate =_items
+echo "$(join _items ,)""#,
+            r#"fn mutate { B[0]=new; echo "$(len A)" }
+fn forward { mutate =B =A }
+array ordinary=(keep)
+array _items=(old)
+forward =_items =ordinary
+echo "$(join _items ,)""#,
+            r#"fn mutate { unset A[0] }
+array _items=(old)
+mutate =_items
+echo "$(join _items ,)""#,
+            r#"fn mutate {
+    str output=$(A[0]=new; echo result)
+    echo "$output"
+}
+array _items=(old)
+mutate =_items
+echo "$(join _items ,)""#,
+        ];
+        for text in cases {
+            for (name, count) in [("_items", 1), ("items", 0)] {
+                let source = text.replace("_items", name);
+                let (bound, names, _) = checked_source(&source);
+                let (_, errors) = crate::validate::check_binding_facts(&bound, &names);
+                assert_eq!(
+                    errors.iter().map(|error| error.code).collect::<Vec<_>>(),
+                    vec!["SB5103"; count],
+                    "{source}\n{errors:?}",
+                );
+                assert!(errors.iter().all(|error| error.message.contains(name)));
+            }
+        }
+
+        let (bound, names, _) = checked_source(
+            r#"fn inspect { echo "$(join A ,)" }
+array _items=(old)
+inspect =_items"#,
+        );
+        let (_, errors) = crate::validate::check_binding_facts(&bound, &names);
+        assert!(errors.is_empty(), "{errors:?}");
+    }
+
+    #[test]
     fn retained_err_imports_are_contextual_and_authoritative() {
         let (bound, names, types) = checked_source(ERR_BINDING_FACTS_SOURCE);
         let (facts, diagnostics) = crate::validate::check_binding_facts(&bound, &names);
@@ -2849,7 +2905,7 @@ echo "$shared $(len ordinary)"
         assert_eq!(source_nodes(&mut repeated), before);
 
         let mut resolved = original.clone();
-        let diagnostics = crate::resolve::resolve_commands(&mut resolved);
+        let (_, diagnostics) = crate::resolve::resolve_commands(&mut resolved);
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let StmtKind::Command(command) = &resolved.statements.last().unwrap().kind else {
             panic!("expected external command");
