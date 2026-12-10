@@ -8,7 +8,9 @@ typedef void (*jump_fn)(jmp_buf, int);
 extern void __longjmp_chk(jmp_buf, int);
 extern int exercise_jump(jmp_buf, int, save_fn, jump_fn);
 
-extern int64_t sash_argc, sash_trace_flag;
+extern int64_t sash_argc;
+extern int64_t sash_trace_begin(void), sash_trace_end(void);
+extern int64_t sash_trace_part(int64_t, const void *, int64_t);
 extern char **sash_argv, **sash_envp;
 extern int64_t sash_write(int64_t, const void *, int64_t);
 extern int64_t sash_is_regex(const void *, int64_t);
@@ -76,8 +78,13 @@ int64_t main(void)
     }
     if (!equal(sash_argv[1], "0") && !equal(sash_argv[1], "1"))
         return 2;
-    if (sash_trace_flag != (equal(sash_argv[1], "1") ? 1 : 0))
-        return 5;
+    /* Trial DD#138: linked against the trace runtime, whose startup step
+       selects fd 99; the runner checks the record arrived. */
+    if (equal(sash_argv[1], "1")) {
+        sash_trace_begin();
+        sash_trace_part(-1, "abi", 3);
+        sash_trace_end();
+    }
     for (size_t s = 0; s < sizeof saves / sizeof saves[0]; s++)
         for (size_t j = 0; j < sizeof jumps / sizeof jumps[0]; j++)
             for (size_t v = 0; v < sizeof values / sizeof values[0]; v++)

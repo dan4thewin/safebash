@@ -551,16 +551,16 @@ int array a=(1 2 3 4)
 echo $(( a[(len q)] ))'
 [[ $rc != 0 && -z $out && $err == *SB4030* \
    && $err == *"\`len\` needs an array or map — \`q\` is a scalar"* ]]; chk sx.37
-# sx.38 a slot function called with one collection by `$(f =x)` and with none
-#       under the subscript has two signatures (native ICE "undefined arrlen";
-#       C printed `0 2`)
+# A missing-slot arithmetic call rejects at the arity gate, even when another
+# call supplies the collection. This replaces sx.38's later SB4030 assertion.
 run_sash 'fn f -> int { int n=$(len A); return $n }
 array x=(1 2)
 int k=$(f =x)
 int array a=(5 6 7)
 echo $(( a[(f)] )) $k'
-[[ $rc != 0 && -z $out && $err == *SB4030* \
-   && $err == *'called with both 1 and 0 collection arguments'* ]]; chk sx.38
+[[ $rc = 1 && -z $out && $err == *SB5066* \
+   && $err == *'`f` uses collection slot `A`'* \
+   && $err == *'capture the call with its collection arguments'* ]]; chk callslot.9
 # sx.39 `strlen` of an int (printed `2`)
 run_sash 'int n=5
 int array a=(1 2 3)

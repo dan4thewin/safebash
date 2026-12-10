@@ -25,10 +25,12 @@ that controls the environment shrink a binary's heap until it aborts, or
 inflate it, without touching the program. Baking it in keeps the binary's
 memory behaviour a property of the artifact.
 
-`--trace` (DD#32) is the model for the exception, not a counterexample:
+~~`--trace` (DD#32) is the model for the exception, not a counterexample:
 tracing is opted into *at compile time*, and `SASH_TRACE` can only
 activate machinery the build already chose to include. A binary compiled
-without `--trace` ignores the variable entirely.
+without `--trace` ignores the variable entirely.~~ (2026-12-09: `SASH_TRACE`
+is removed; under trial DD#138 `--trace` selects a debug runtime at compile
+time and the environment switches nothing.)
 
 ## Why a ceiling at all
 

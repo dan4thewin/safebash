@@ -8,9 +8,10 @@
 # rather than run_sash so the instrumented binary (under coverage) is exercised.
 set -eu
 . common.sh
+ir_check=$PWD/ir-json.py
 setup cli
 set +e
-plan=113
+plan=123
 echo "1..$plan" >&3
 
 SASH=$(command -v "${SASH:-sash}")
@@ -175,19 +176,20 @@ out=$($SASH --manifest m5.sash 2>/dev/null); rc=$?
 # every compile makes "a new IR variant does not render" a failure of every
 # build instead of a latent gap in a rarely-taken path.
 
-# A native binary carries its schema-four IR capture, retrievable by section name.
+# A native binary carries its checked JSON capture, retrievable by section name.
 $SASH -c 'int n=3
 if (( n > 2 )) { echo big }' -o irbin 2>/dev/null
-out=$($SASH --extract irbin ir 2>/dev/null); rc=$?
-[[ $rc = 0 && $out == *":ir-version 4"* && $out == *":kind :if"* ]]; chk errmig.50
+"$SASH" --extract irbin ir >ir.json 2>/dev/null; rc=$?
+[[ $rc = 0 ]] && python3 "$ir_check" embedded ir.json; chk jir.9
 
 # 109.2 the embedded IR is byte-identical to what --emit-ir prints for the
 # same source. The section and the flag cannot drift apart.
 printf 'int n=3\nif (( n > 2 )) { echo big }\n' > ir.sash
 $SASH ir.sash -o irbin2 >/dev/null 2>&1
-flag_ir=$($SASH --emit-ir ir.sash 2>/dev/null)
-sect_ir=$($SASH --extract irbin2 ir 2>/dev/null)
-[[ $flag_ir = "$sect_ir" ]]; chk 109.2
+"$SASH" --emit-ir ir.sash >flag-ir.json 2>art.err; flag_rc=$?
+"$SASH" --extract irbin2 ir >section-ir.json 2>>art.err; section_rc=$?
+[[ $flag_rc = 0 && $section_rc = 0 && ! -s art.err ]] \
+    && cmp -s flag-ir.json section-ir.json; chk 109.2
 
 # 109.3 likewise the manifest: the embedded section equals --manifest.
 printf 'date | cat\n' > mf.sash
@@ -239,8 +241,8 @@ timeout "$SPEC_TIMEOUT" ./emptyartifacts >empty-run.out 2>empty-run.err; run_rc=
 "$SASH" --extract emptyartifacts ir >empty-ir.out 2>art.err; ir_rc=$?
 "$SASH" --emit-ir -c '' >empty-flag-ir.out 2>art.err; flag_rc=$?
 [[ $manifest_rc = 0 && ! -s empty-manifest.out && $ir_rc = 0 && $flag_rc = 0 ]] \
-    && grep -q ':ir-version 4' empty-ir.out \
-    && cmp -s empty-ir.out empty-flag-ir.out; chk errmig.51
+    && python3 "$ir_check" empty empty-ir.out \
+    && cmp -s empty-ir.out empty-flag-ir.out; chk jir.10
 
 # 109.10 a valid ordinary ELF is not an empty sash program.
 out=$("$SASH" --extract /bin/true source 2>art.err); source_rc=$?
@@ -1034,5 +1036,108 @@ mkdir missing-entry
 [[ $rc = 1 && ! -s native.out \
    && $(<native.err) == *'linker output missing-entry/program has no entry point'* \
    && -z $(find missing-entry -mindepth 1 -maxdepth 1) ]]; chk cli.81
+# Deferring syntax is an IR-only route, never a native/C admission bypass.
+ok=1
+for mode in native c manifest; do
+    flags=()
+    case $mode in
+        c) flags=(--emit-ir --emit-c) ;;
+        manifest) flags=(--emit-ir --manifest) ;;
+    esac
+    "$SASH" --skip-regex-validation "${flags[@]}" -c 'echo unused' \
+        >regex-ir.out 2>regex-ir.err; rc=$?
+    [[ $rc = 1 && ! -s regex-ir.out &&
+       $(<regex-ir.err) == *'--skip-regex-validation requires --emit-ir'* ]] || ok=0
+done
+[[ $ok = 1 ]]; chk irregex.1
+
+# Every direct static-pattern position defers syntax, not the surrounding checks.
+ok=1
+for source in \
+    'str x=x; if [[ $x =~ "[" ]] { echo yes }' \
+    'if match x "[" { echo yes }' \
+    'if matchall x "[" _hits { echo "$(len _hits)" }' \
+    'if text=$(sub x "[" y) { echo "$text" }' \
+    'if text=$(gsub x "[" y) { echo "$text" }' \
+    'str x=x; x =~ s/[/y/; echo "$x"' \
+    'str x=x; [[ $x =~ "[" { echo yes } ]]' \
+    'rglob _paths . "["; echo "$(len _paths)"'
+do
+    "$SASH" --emit-ir -c "$source" >regex-ir.out 2>regex-ir.err; rc=$?
+    [[ $rc = 1 && ! -s regex-ir.out && $(<regex-ir.err) == *SB5023* ]] || ok=0
+    "$SASH" --emit-ir --skip-regex-validation -c "$source" \
+        >regex-ir.out 2>regex-ir.err; rc=$?
+    [[ $rc = 0 && ! -s regex-ir.err ]] &&
+        python3 "$ir_check" envelope regex-ir.out || ok=0
+done
+[[ $ok = 1 ]]; chk irregex.2
+
+# Literal argument bytes are not a regex certificate, even with taint bypassed.
+ok=1
+for source in \
+    'fn f { if [[ abc =~ $1 ]] { echo yes } }; f "^a"' \
+    'fn f { if [[ abc =~ $1 ]] { echo yes } }; f "["'
+do
+    for mode in checked --no-taint --no-taint-cst; do
+        flags=()
+        [[ $mode = checked ]] || flags=("$mode")
+        "$SASH" --emit-ir --skip-regex-validation "${flags[@]}" -c "$source" \
+            >regex-ir.out 2>regex-ir.err; rc=$?
+        [[ $rc = 1 && ! -s regex-ir.out && $(<regex-ir.err) == *SB5106* ]] || ok=0
+    done
+done
+[[ $ok = 1 ]]; chk irregex.3
+
+"$SASH" --emit-ir --skip-regex-validation -c '
+fn f {
+    if [[ r? $1 ]] { if [[ abc =~ $1 ]] { echo yes } }
+    else { echo invalid }
+}
+f "^a"; f "["
+' >regex-ir.out 2>regex-ir.err; rc=$?
+[[ $rc = 0 && ! -s regex-ir.err ]] &&
+    python3 "$ir_check" envelope regex-ir.out; chk irregex.4
+
+"$SASH" --emit-ir --skip-regex-validation -c 'fn print { echo "$1" }; print "["' \
+    >regex-ir.out 2>regex-ir.err; rc=$?
+[[ $rc = 0 && ! -s regex-ir.err ]] &&
+    python3 "$ir_check" envelope regex-ir.out; chk irregex.5
+
+# Real proof survives unchanged aliases and argument forwarding.
+"$SASH" --emit-ir --skip-regex-validation -c '
+fn f { if [[ abc =~ $1 ]] { echo yes } }
+fn relay { f "$1" }
+const pattern="^a"
+if [[ r? $pattern ]] { const alias=$pattern; relay "$alias" }
+' >regex-ir.out 2>regex-ir.err; rc=$?
+[[ $rc = 0 && ! -s regex-ir.err ]] &&
+    python3 "$ir_check" envelope regex-ir.out; chk irregex.6
+
+ok=1
+for source in \
+    'const p="^a"; if [[ r? $p ]] { if [[ abc =~ "x$p" ]] { echo yes } }' \
+    'const p="^a"; if [[ r? $p ]] { echo yes } else { if [[ abc =~ $p ]] { echo no } }' \
+    'str p="^a"; if [[ r? $p ]] { if [[ abc =~ $p ]] { echo yes } }'
+do
+    "$SASH" --emit-ir --skip-regex-validation -c "$source" \
+        >regex-ir.out 2>regex-ir.err; rc=$?
+    [[ $rc = 1 && ! -s regex-ir.out && $(<regex-ir.err) == *SB5106* ]] || ok=0
+done
+[[ $ok = 1 ]]; chk irregex.7
+
+"$SASH" --emit-ir --skip-regex-validation --no-taint -c \
+    'const p="^a"; if [[ abc =~ ${p:!} ]] { echo yes }' \
+    >regex-ir.out 2>regex-ir.err; rc=$?
+[[ $rc = 1 && ! -s regex-ir.out && $(<regex-ir.err) == *SB5105* ]]; chk irregex.8
+
+"$SASH" --emit-ir --skip-regex-validation -c \
+    'const p=$(- getenv PATTERN); if [[ r? $p ]] { if [[ abc =~ $p ]] { echo yes } }' \
+    >regex-ir.out 2>regex-ir.err; rc=$?
+[[ $rc = 1 && ! -s regex-ir.out && $(<regex-ir.err) == *SB5020* ]]; chk irregex.9
+
+"$SASH" --emit-ir --skip-regex-validation -c \
+    'if text=$(sub x x "\q") { echo "$text" }' \
+    >regex-ir.out 2>regex-ir.err; rc=$?
+[[ $rc = 1 && ! -s regex-ir.out && $(<regex-ir.err) == *SB4033* ]]; chk irregex.10
 set -e
 tally

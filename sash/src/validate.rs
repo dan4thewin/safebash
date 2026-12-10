@@ -24,6 +24,7 @@
 
 use crate::diagnostic::Diagnostic;
 use crate::ir::*;
+use crate::regex_validate::Syntax;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::RangeInclusive;
 
@@ -39,9 +40,10 @@ fn validate_block(
     index: usize,
     functions: &HashSet<String>,
     diags: &mut Vec<Diagnostic>,
+    syntax: Syntax,
 ) {
     for stmt in block {
-        validate_stmt(stmt, diags);
+        validate_stmt_ctx(stmt, diags, false, syntax);
     }
     check_commands(block, functions, diags); // SB5011: command resolution
 
@@ -57,7 +59,7 @@ fn validate_block(
     check_regex_replacements(block, diags); // SB4033: sub/gsub replacement escape
 }
 
-pub fn validate(program: &Program) -> Vec<Diagnostic> {
+pub(crate) fn validate(program: &Program, syntax: Syntax) -> Vec<Diagnostic> {
     let mut diags = crate::transform::AttemptSites::new(program).diagnostics;
 
     // Only `statements` admits definitions.
@@ -70,7 +72,7 @@ pub fn validate(program: &Program) -> Vec<Diagnostic> {
     }
 
     for (i, &block) in blocks.iter().enumerate() {
-        validate_block(block, i, &functions, &mut diags);
+        validate_block(block, i, &functions, &mut diags, syntax);
     }
     // SB4037 (DD#74): a function used as a predicate must `return` on every path
     check_predicate_definite_return(program, &functions, &mut diags);
@@ -118,6 +120,23 @@ fn check_block_value_rules(
     }
 }
 
+pub(crate) fn check_binding_facts(
+    program: &Program,
+    names: &crate::bindings::SourceNames,
+) -> (crate::bindings::BindingFacts, Vec<Diagnostic>) {
+    let (consts, mut diagnostics) = check_const_writes(program);
+    let (scratch, scratch_errors) = check_scratch_bindings(program, names);
+    diagnostics.extend(scratch_errors);
+    (
+        crate::bindings::BindingFacts {
+            consts,
+            scratch,
+            err_imports: None,
+        },
+        diagnostics,
+    )
+}
+
 /// SB4044: a `const`/`readonly` variable cannot be reassigned, through any
 /// channel.
 ///
@@ -131,33 +150,38 @@ fn check_block_value_rules(
 ///
 /// `VersionState::define` asserts what this establishes; it is not a second
 /// way to report it.
-pub fn check_const_writes(program: &Program) -> Vec<Diagnostic> {
-    let mut consts = HashSet::new();
+fn check_const_writes(program: &Program) -> (BTreeMap<String, NodeSource>, Vec<Diagnostic>) {
+    let mut consts = BTreeMap::new();
     for block in program_blocks(program) {
-        walk_stmt_tree(block, &mut |s| collect_const_names(s, &mut consts));
+        walk_stmt_tree(block, &mut |s| collect_const_bindings(s, &mut consts));
     }
     let mut diags = Vec::new();
     for block in program_blocks(program) {
         walk_stmt_tree(block, &mut |s| flag_const_writes(s, &consts, &mut diags));
     }
-    diags
+    (consts, diags)
 }
 
-pub(crate) fn collect_const_names(stmt: &Statement, consts: &mut HashSet<String>) {
-    if let StmtKind::Declaration(d) = &stmt.kind {
-        if d.keyword == DeclKeyword::Readonly {
-            consts.extend(d.assignments.iter().map(|a| a.name.clone()));
-        }
+fn collect_const_bindings(stmt: &Statement, consts: &mut BTreeMap<String, NodeSource>) {
+    let StmtKind::Declaration(d) = &stmt.kind else {
+        return;
+    };
+    if d.keyword == DeclKeyword::Readonly {
+        consts.extend(d.assignments.iter().map(|a| (a.name.clone(), a.source)));
     }
 }
 
 /// One SB4044 per const that `stmt` writes, at `stmt` — the innermost
 /// statement that writes it. Sorted, so a statement that binds two reports
 /// them in a fixed order.
-fn flag_const_writes(stmt: &Statement, consts: &HashSet<String>, diags: &mut Vec<Diagnostic>) {
+fn flag_const_writes(
+    stmt: &Statement,
+    consts: &BTreeMap<String, NodeSource>,
+    diags: &mut Vec<Diagnostic>,
+) {
     let mut hits = std::collections::BTreeSet::new();
     stmt_written_names(stmt, &mut |name| {
-        if consts.contains(name) {
+        if consts.contains_key(name) {
             hits.insert(name.to_string());
         }
     });
@@ -192,6 +216,7 @@ fn stmt_written_names(stmt: &Statement, f: &mut impl FnMut(&str)) {
         | StmtKind::Pipeline(_)
         | StmtKind::If(_)
         | StmtKind::While(_)
+        | StmtKind::CFor(_)
         | StmtKind::Case(_)
         | StmtKind::Function(_)
         | StmtKind::Redirected(_)
@@ -264,6 +289,7 @@ fn check_scratch_statement(
     diags: &mut Vec<Diagnostic>,
 ) {
     check_scratch_mutations(stmt, names, diags);
+    check_scratch_call(stmt, bindings, usage, diags);
     check_scratch_prefixes(stmt, bindings, usage, reads, census, diags);
     for construction in crate::scratch::constructions(stmt)
         .into_iter()
@@ -299,6 +325,39 @@ fn check_scratch_mutations(
                  introduce it with a whole-value construction instead"
             ),
         ));
+    }
+}
+
+fn check_scratch_call(
+    stmt: &Statement,
+    bindings: &crate::scratch::Bindings,
+    usage: &HashMap<String, SlotUse>,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let StmtKind::Command(command) = &stmt.kind else {
+        return;
+    };
+    let name = expr_literal_str(&command.name);
+    let Some(callee) = usage.get(name) else {
+        return;
+    };
+    for ((slot, binding), written) in collection_args(&command.args)
+        .into_iter()
+        .enumerate()
+        .zip(callee.writes)
+    {
+        if written && bindings.contains(&binding) {
+            diags.push(Diagnostic::error_span(
+                stmt.span,
+                "SB5103",
+                format!(
+                    "cannot modify immutable scratch `{binding}` through \
+                     collection slot `{}` of `{name}`; \
+                     construct a new result with a different name",
+                    collection_slot_name(slot),
+                ),
+            ));
+        }
     }
 }
 
@@ -504,7 +563,7 @@ fn flag_nested_fns(stmts: &[Statement], diags: &mut Vec<Diagnostic>) {
 /// `for` because the static form unrolls into genuinely repeated bindings,
 /// `while` because the body is re-entered.
 ///
-/// The rule also keeps lowering sound: `lower_while` lowers a body twice (the
+/// The rule also keeps lowering sound: `lower_loop` lowers a body twice (the
 /// first pass is discarded) and the static `for` unrolls one, so a `const` in
 /// either would be defined twice, which `VersionState::define` asserts never
 /// happens.
@@ -529,6 +588,7 @@ fn scan_for_loops(stmts: &[Statement], diags: &mut Vec<Diagnostic>) {
 fn loop_body(stmt: &Statement) -> Option<&[Statement]> {
     match &stmt.kind {
         StmtKind::While(w) => Some(&w.body),
+        StmtKind::CFor(f) => Some(&f.body),
         StmtKind::For(f) => Some(&f.body),
         _ => None,
     }
@@ -978,27 +1038,47 @@ fn const_arith_fault(op: IrArithOp, right: &ArithExpr) -> Option<(&'static str, 
 /// Invoke `f(op, right)` for each binary operator in an `ArithExpr` tree.
 fn walk_arith_binops(a: &ArithExpr, f: &mut impl FnMut(IrArithOp, &ArithExpr)) {
     match a {
-        ArithExpr::BinOp { left, op, right } => {
+        ArithExpr {
+            kind: ArithExprKind::BinOp { left, op, right },
+            ..
+        } => {
             f(*op, right);
             walk_arith_binops(left, f);
             walk_arith_binops(right, f);
         }
-        ArithExpr::UnaryOp { operand, .. } | ArithExpr::Paren(operand) => {
-            walk_arith_binops(operand, f)
+        ArithExpr {
+            kind: ArithExprKind::UnaryOp { operand, .. },
+            ..
         }
-        ArithExpr::Assign { value, .. } | ArithExpr::CompoundAssign { value, .. } => {
-            walk_arith_binops(value, f)
+        | ArithExpr {
+            kind: ArithExprKind::Paren(operand),
+            ..
+        } => walk_arith_binops(operand, f),
+        ArithExpr {
+            kind: ArithExprKind::Assign { value, .. },
+            ..
         }
-        ArithExpr::Ternary {
-            cond,
-            true_val,
-            false_val,
+        | ArithExpr {
+            kind: ArithExprKind::CompoundAssign { value, .. },
+            ..
+        } => walk_arith_binops(value, f),
+        ArithExpr {
+            kind:
+                ArithExprKind::Ternary {
+                    cond,
+                    true_val,
+                    false_val,
+                },
+            ..
         } => {
             walk_arith_binops(cond, f);
             walk_arith_binops(true_val, f);
             walk_arith_binops(false_val, f);
         }
-        ArithExpr::Comma(exprs) => {
+        ArithExpr {
+            kind: ArithExprKind::Comma(exprs),
+            ..
+        } => {
             for e in exprs {
                 walk_arith_binops(e, f);
             }
@@ -1019,9 +1099,18 @@ fn walk_arith_binops(a: &ArithExpr, f: &mut impl FnMut(IrArithOp, &ArithExpr)) {
 fn const_eval_arith(a: &ArithExpr) -> Option<i64> {
     use crate::transform::expr_handlers::{fold_arith_op, fold_unary_op, ir_op_to_ssa};
     match a {
-        ArithExpr::Literal(n) => Some(*n),
-        ArithExpr::Paren(inner) => const_eval_arith(inner),
-        ArithExpr::BinOp { left, op, right } => {
+        ArithExpr {
+            kind: ArithExprKind::Literal(n),
+            ..
+        } => Some(*n),
+        ArithExpr {
+            kind: ArithExprKind::Paren(inner),
+            ..
+        } => const_eval_arith(inner),
+        ArithExpr {
+            kind: ArithExprKind::BinOp { left, op, right },
+            ..
+        } => {
             let l = const_eval_arith(left)?;
             let r = const_eval_arith(right)?;
             fold_arith_op(l, r, ir_op_to_ssa(*op))
@@ -1031,7 +1120,10 @@ fn const_eval_arith(a: &ArithExpr) -> Option<i64> {
         // `$(( 5 / (2 - 2) ))` was SB5077. `UnaryOp` carries no side effect —
         // `x++`/`++x` are separate `PostIncDec`/`PreIncDec` variants, which
         // stay unevaluable here.
-        ArithExpr::UnaryOp { op, operand } => {
+        ArithExpr {
+            kind: ArithExprKind::UnaryOp { op, operand },
+            ..
+        } => {
             let v = const_eval_arith(operand)?;
             fold_unary_op(v, *op)
         }
@@ -1085,16 +1177,17 @@ fn arith_intrinsic_operand_ok(a: &ArithExpr) -> bool {
 /// Does this sexpr argument rebuild to a **literal**, rather than to something
 /// that reads a variable?
 ///
-/// Only meaningful together with [`is_scalar_operand_intrinsic`]: the same
+/// Includes the [`is_scalar_operand_intrinsic`] discipline: the same
 /// `ArithExpr::Var("a")` rebuilds to `ExprKind::Literal("a")` for both `len`
 /// and `strlen`, but it *names a collection* to `len` and *is* the
 /// one-character string `"a"` to `strlen`. The shape is shared; the discipline
 /// is not.
-fn sexpr_arg_is_literal_operand(a: &ArithExpr) -> bool {
-    matches!(
-        crate::transform::expr_handlers::intrinsic_operand_kind(a),
-        Some(ExprKind::Literal(_))
-    )
+pub(crate) fn sexpr_arg_is_literal_operand(name: &str, a: &ArithExpr) -> bool {
+    is_scalar_operand_intrinsic(name)
+        && matches!(
+            crate::transform::expr_handlers::intrinsic_operand_kind(a),
+            Some(ExprKind::Literal(_))
+        )
 }
 
 /// The arguments of an arith sexpr `(name args…)`, as reads.
@@ -1128,12 +1221,8 @@ fn check_sexpr_arg_reads(
     known: &HashSet<String>,
     sink: &mut ReadSink,
 ) {
-    if !is_scalar_operand_intrinsic(name) {
-        check_arith_each(args, span, known, sink);
-        return;
-    }
     for a in args {
-        if sexpr_arg_is_literal_operand(a) {
+        if sexpr_arg_is_literal_operand(name, a) {
             continue;
         }
         check_arith_reads(a, span, known, sink);
@@ -1325,32 +1414,34 @@ fn report_non_returning_predicates(
 
 // ── Statement-level validation ─────────────────────────────────────
 
-fn validate_stmt(stmt: &Statement, diags: &mut Vec<Diagnostic>) {
-    validate_stmt_ctx(stmt, diags, false);
-}
-
-fn validate_stmt_ctx(stmt: &Statement, diags: &mut Vec<Diagnostic>, in_condition: bool) {
+fn validate_stmt_ctx(
+    stmt: &Statement,
+    diags: &mut Vec<Diagnostic>,
+    in_condition: bool,
+    syntax: Syntax,
+) {
     check_slice_result_use(stmt, in_condition, diags);
     match &stmt.kind {
-        StmtKind::Command(c) => validate_command(c, stmt.span, diags),
+        StmtKind::Command(c) => validate_command(c, stmt.span, diags, syntax),
         StmtKind::Declaration(d) => validate_declaration_stmt(d, stmt.span, in_condition, diags),
         StmtKind::Assignment(a) => validate_assignment_stmt(a, stmt.span, in_condition, diags),
-        StmtKind::If(i) => validate_if(i, diags),
-        StmtKind::While(w) => validate_while(w, diags),
-        StmtKind::For(f) => validate_for(f, diags),
-        StmtKind::Group(g) => validate_group(g, in_condition, diags),
+        StmtKind::If(i) => validate_if(i, diags, syntax),
+        StmtKind::While(w) => validate_loop(w.loop_parts(), diags, syntax),
+        StmtKind::CFor(f) => validate_loop(f.loop_parts(stmt.span), diags, syntax),
+        StmtKind::For(f) => validate_for(f, diags, syntax),
+        StmtKind::Group(g) => validate_group(g, in_condition, diags, syntax),
         StmtKind::ArithTest(expr) => {
             // SB5007: check arithmetic in context
             validate_arith_context(expr, stmt.span, in_condition, diags);
         }
         StmtKind::Case(c) => {
             check_vacuous_dispatch(c, diags);
-            check_dispatch_regex_patterns(c, diags);
-            validate_nested(stmt, in_condition, diags);
+            check_dispatch_regex_patterns(c, diags, syntax);
+            validate_nested(stmt, in_condition, diags, syntax);
         }
         // Wrappers (List, Pipeline, Subshell, Suppressed, Redirected) and
         // reset-context constructs (Function, Case) — see `validate_nested`.
-        _ => validate_nested(stmt, in_condition, diags),
+        _ => validate_nested(stmt, in_condition, diags, syntax),
     }
     // Validate the expressions this statement owns. The walk is deliberately
     // NON-recursive: this function already visits every nested statement (via
@@ -1366,7 +1457,7 @@ fn validate_stmt_ctx(stmt: &Statement, diags: &mut Vec<Diagnostic>, in_condition
     // `in_condition` resets to false: a body is a function body, and the
     // condition context does not cross that boundary.
     for body in stmt.cmdsub_bodies() {
-        validate_children(body, false, diags);
+        validate_children(body, false, diags, syntax);
     }
 }
 
@@ -1416,23 +1507,28 @@ fn validate_declaration_stmt(
 /// context. DD#70/#71: the left operand of `&&`/`||` and the operand of `!`
 /// are boolean contexts; other wrappers forward `in_condition`; resetters
 /// (Function, Case) drop it (via `forwards_condition`).
-fn validate_nested(stmt: &Statement, in_condition: bool, diags: &mut Vec<Diagnostic>) {
+fn validate_nested(
+    stmt: &Statement,
+    in_condition: bool,
+    diags: &mut Vec<Diagnostic>,
+    syntax: Syntax,
+) {
     check_lookup_binding_suppression(stmt, diags);
     match &stmt.kind {
         StmtKind::List(l) => {
             let left_cond = matches!(l.op, ListOp::And | ListOp::Or) || in_condition;
-            validate_stmt_ctx(&l.left, diags, left_cond);
-            validate_stmt_ctx(&l.right, diags, in_condition);
+            validate_stmt_ctx(&l.left, diags, left_cond, syntax);
+            validate_stmt_ctx(&l.right, diags, in_condition, syntax);
             return;
         }
         StmtKind::Pipeline(p) if p.negated => {
-            validate_children(&p.commands, true, diags);
+            validate_children(&p.commands, true, diags, syntax);
             return;
         }
         // DD#74: `return <producer>` — validate the producer as a condition
         // (a `[[ ]]`/`(( ))`/command status producer, consumed by the return).
         StmtKind::ReturnProducer(inner) => {
-            validate_stmt_ctx(inner, diags, true);
+            validate_stmt_ctx(inner, diags, true, syntax);
             return;
         }
         _ => {}
@@ -1443,13 +1539,18 @@ fn validate_nested(stmt: &Statement, in_condition: bool, diags: &mut Vec<Diagnos
     // Taking them here too would validate a wrapper's substitution
     // twice and print each of its diagnostics twice.
     for body in stmt.structural_bodies() {
-        validate_children(body, inner, diags);
+        validate_children(body, inner, diags, syntax);
     }
 }
 
-fn validate_children(stmts: &[Statement], in_condition: bool, diags: &mut Vec<Diagnostic>) {
+fn validate_children(
+    stmts: &[Statement],
+    in_condition: bool,
+    diags: &mut Vec<Diagnostic>,
+    syntax: Syntax,
+) {
     for s in stmts {
-        validate_stmt_ctx(s, diags, in_condition);
+        validate_stmt_ctx(s, diags, in_condition, syntax);
     }
 }
 
@@ -1613,12 +1714,14 @@ fn is_intrinsic_capture_condition(stmt: &Statement, c: &crate::ir::Command) -> b
     if matches!(stmt.kind, StmtKind::Suppressed(_)) {
         return false;
     }
-    if crate::ssa::lookup_has_status(name, c.args.len()) {
-        return true;
+    match crate::ssa::intrinsic_verdict(name, c.args.len()) {
+        Some(crate::ssa::IntrinsicVerdict::Presence) => true,
+        Some(crate::ssa::IntrinsicVerdict::Match | crate::ssa::IntrinsicVerdict::Creation) => {
+            crate::ssa::value_intrinsic_arity(name)
+                .is_some_and(|arity| arity.contains(&c.args.len()))
+        }
+        None => false,
     }
-    (name == "mkdtemp" || crate::ssa::BuiltinCmd::from_name(name).is_regex_value())
-        && crate::ssa::value_intrinsic_arity(name)
-            .is_some_and(|arity| arity.contains(&c.args.len()))
 }
 
 /// A command whose head is (or resolves to) an external program. `validate`
@@ -1679,35 +1782,29 @@ fn value_is_capture(expr: &Expr) -> bool {
     found
 }
 
-fn validate_if(i: &If, diags: &mut Vec<Diagnostic>) {
-    for s in &i.condition {
-        validate_stmt_ctx(s, diags, true);
-    }
-    for s in &i.then_body {
-        validate_stmt_ctx(s, diags, false);
-    }
+fn validate_if(i: &If, diags: &mut Vec<Diagnostic>, syntax: Syntax) {
+    validate_children(&i.condition, true, diags, syntax);
+    validate_children(&i.then_body, false, diags, syntax);
     for elif in &i.elif_clauses {
-        for s in &elif.condition {
-            validate_stmt_ctx(s, diags, true);
-        }
-        for s in &elif.body {
-            validate_stmt_ctx(s, diags, false);
-        }
+        validate_children(&elif.condition, true, diags, syntax);
+        validate_children(&elif.body, false, diags, syntax);
     }
     if let Some(ref else_body) = i.else_body {
-        for s in else_body {
-            validate_stmt_ctx(s, diags, false);
-        }
+        validate_children(else_body, false, diags, syntax);
     }
 }
 
-fn validate_while(w: &While, diags: &mut Vec<Diagnostic>) {
-    check_loop_read_condition(w, diags);
-    for s in &w.condition {
-        validate_stmt_ctx(s, diags, true);
-    }
-    for s in &w.body {
-        validate_stmt_ctx(s, diags, false);
+fn validate_loop(w: LoopParts<'_>, diags: &mut Vec<Diagnostic>, syntax: Syntax) {
+    check_loop_read_condition(&w.condition, w.until, diags);
+    for (body, in_condition) in [
+        (w.init, false),
+        (w.condition.as_ref(), true),
+        (w.body, false),
+        (w.update, false),
+    ] {
+        for s in body {
+            validate_stmt_ctx(s, diags, in_condition, syntax);
+        }
     }
 }
 
@@ -1718,9 +1815,9 @@ fn validate_while(w: &While, diags: &mut Vec<Diagnostic>) {
 /// array rather than iterating. The two-argument form (`read $s ARR`) splits
 /// a value already in hand, which cannot change between iterations either.
 /// `readline v` is the iteration form, and the message names it.
-fn check_loop_read_condition(w: &While, diags: &mut Vec<Diagnostic>) {
-    let keyword = w.keyword();
-    for stmt in &w.condition {
+fn check_loop_read_condition(condition: &[Statement], until: bool, diags: &mut Vec<Diagnostic>) {
+    let keyword = if until { "until" } else { "while" };
+    for stmt in condition {
         let Some(span) = first_read_span(stmt) else {
             continue;
         };
@@ -1758,14 +1855,14 @@ fn is_read_command(stmt: &Statement) -> bool {
     matches!(&c.name.kind, ExprKind::Literal(n) if n == "read")
 }
 
-fn validate_for(f: &For, diags: &mut Vec<Diagnostic>) {
+fn validate_for(f: &For, diags: &mut Vec<Diagnostic>, syntax: Syntax) {
     // Check glob patterns and unquoted expansions in for-loop words
     for w in &f.words {
         check_glob_list_word(w, diags);
         check_for_word(w, diags);
     }
     for s in &f.body {
-        validate_stmt_ctx(s, diags, false);
+        validate_stmt_ctx(s, diags, false, syntax);
     }
 }
 
@@ -1934,26 +2031,24 @@ fn stmt_is_collection_intrinsic(stmt: &Statement) -> bool {
 /// trailing ArithTest validates as condition. Outside that
 /// shape, forward `in_condition` unchanged to every body
 /// statement.
-fn validate_group(g: &Group, in_condition: bool, diags: &mut Vec<Diagnostic>) {
+fn validate_group(g: &Group, in_condition: bool, diags: &mut Vec<Diagnostic>, syntax: Syntax) {
     let is_comma_pattern = in_condition
         && g.body
             .last()
             .is_some_and(|s| matches!(s.kind, StmtKind::ArithTest(_)));
     if !is_comma_pattern {
-        for s in &g.body {
-            validate_stmt_ctx(s, diags, in_condition);
-        }
+        validate_children(&g.body, in_condition, diags, syntax);
         return;
     }
     let last = g.body.len() - 1;
     for (i, s) in g.body.iter().enumerate() {
-        validate_stmt_ctx(s, diags, i == last);
+        validate_stmt_ctx(s, diags, i == last, syntax);
     }
 }
 
 // ── SB5001/SB5002/SB4001: command-level rejections ─────────────
 
-fn validate_command(c: &Command, span: Span, diags: &mut Vec<Diagnostic>) {
+fn validate_command(c: &Command, span: Span, diags: &mut Vec<Diagnostic>, syntax: Syntax) {
     let name = expr_literal_str(&c.name);
 
     if check_heredoc(name, c, span, diags) {
@@ -1961,9 +2056,9 @@ fn validate_command(c: &Command, span: Span, diags: &mut Vec<Diagnostic>) {
     }
     check_trap(name, span, diags);
     check_signal(name, c, span, diags);
-    check_test_constructs(name, c, span, diags);
+    check_test_constructs(name, c, span, diags, syntax);
     check_attest_convert_names(name, c, span, diags);
-    check_regex_operand(name, c, diags);
+    check_regex_operand(name, c, diags, syntax);
     check_inline_glob(c, diags);
     check_glob_command(name, c, span, diags);
 }
@@ -2255,7 +2350,13 @@ fn check_disposition_arg(arg: &Expr, diags: &mut Vec<Diagnostic>) {
 }
 
 /// SB5019/SB5023: numeric test ops + literal regex validation inside `[[ ]]`.
-fn check_test_constructs(name: &str, c: &Command, span: Span, diags: &mut Vec<Diagnostic>) {
+fn check_test_constructs(
+    name: &str,
+    c: &Command,
+    span: Span,
+    diags: &mut Vec<Diagnostic>,
+    syntax: Syntax,
+) {
     // `attest` carries its predicate as a `Test` arg exactly like `[[ ]]`, so
     // the same operator rules have to apply to both. Without `attest` here,
     // `attest x [[ -v $x ]]` (and the DD#93 Part B shorthand `attest x -v`)
@@ -2270,7 +2371,7 @@ fn check_test_constructs(name: &str, c: &Command, span: Span, diags: &mut Vec<Di
         };
         check_unsupported_test_ops(test, diags);
         check_vacuous_test(test, diags);
-        check_test_regex_patterns(test, span, diags);
+        check_test_regex_patterns(test, span, diags, syntax);
     }
 }
 
@@ -2720,6 +2821,7 @@ fn stmt_can_write_capture<'a>(
         // abandoned on their account.
         StmtKind::If(_)
         | StmtKind::While(_)
+        | StmtKind::CFor(_)
         | StmtKind::For(_)
         | StmtKind::Case(_)
         | StmtKind::Group(_)
@@ -2878,12 +2980,26 @@ fn expr_references_var(expr: &Expr, var: &str) -> bool {
 fn test_references_var(test: &TestExpr, var: &str) -> bool {
     match test {
         // For binary tests, variable MUST be the LHS
-        TestExpr::Binary { left, .. } => expr_references_var(left, var),
-        TestExpr::Unary { operand, .. } => expr_references_var(operand, var),
-        TestExpr::Not(inner) => test_references_var(inner, var),
-        TestExpr::And(l, r) | TestExpr::Or(l, r) => {
-            test_references_var(l, var) || test_references_var(r, var)
+        TestExpr {
+            kind: TestExprKind::Binary { left, .. },
+            ..
+        } => expr_references_var(left, var),
+        TestExpr {
+            kind: TestExprKind::Unary { operand, .. },
+            ..
+        } => expr_references_var(operand, var),
+        TestExpr {
+            kind: TestExprKind::Not(inner),
+            ..
+        } => test_references_var(inner, var),
+        TestExpr {
+            kind: TestExprKind::And(l, r),
+            ..
         }
+        | TestExpr {
+            kind: TestExprKind::Or(l, r),
+            ..
+        } => test_references_var(l, var) || test_references_var(r, var),
     }
 }
 
@@ -2893,18 +3009,39 @@ fn test_references_var(test: &TestExpr, var: &str) -> bool {
 /// Every `=~` in the test is checked, not just a lone top-level one: under
 /// `&&`, `||` or `!` the check used to be skipped, so `[[ $x =~ a && $x =~ ( ]]`
 /// compiled and died at runtime with `regexp error`.
-fn check_test_regex_patterns(test: &TestExpr, span: Span, diags: &mut Vec<Diagnostic>) {
+fn check_test_regex_patterns(
+    test: &TestExpr,
+    span: Span,
+    diags: &mut Vec<Diagnostic>,
+    syntax: Syntax,
+) {
     match test {
-        TestExpr::Binary { op, right, .. } => {
+        TestExpr {
+            kind: TestExprKind::Binary { op, right, .. },
+            ..
+        } => {
             if op == "=~" {
-                check_regex_pattern(right, "invalid regex pattern", span, diags);
+                check_regex_pattern(right, "invalid regex pattern", span, diags, syntax);
             }
         }
-        TestExpr::Unary { .. } => {}
-        TestExpr::Not(inner) => check_test_regex_patterns(inner, span, diags),
-        TestExpr::And(l, r) | TestExpr::Or(l, r) => {
-            check_test_regex_patterns(l, span, diags);
-            check_test_regex_patterns(r, span, diags);
+        TestExpr {
+            kind: TestExprKind::Unary { .. },
+            ..
+        } => {}
+        TestExpr {
+            kind: TestExprKind::Not(inner),
+            ..
+        } => check_test_regex_patterns(inner, span, diags, syntax),
+        TestExpr {
+            kind: TestExprKind::And(l, r),
+            ..
+        }
+        | TestExpr {
+            kind: TestExprKind::Or(l, r),
+            ..
+        } => {
+            check_test_regex_patterns(l, span, diags, syntax);
+            check_test_regex_patterns(r, span, diags, syntax);
         }
     }
 }
@@ -2915,7 +3052,7 @@ fn check_test_regex_patterns(test: &TestExpr, span: Span, diags: &mut Vec<Diagno
 /// compile and die at runtime with `regexp error`. The `${x:s/…}` sugar, every
 /// edit of a `,` chain, and the `x =~ s/…` statement all desugar to `sub`/
 /// `gsub` and reach this through their capture bodies.
-fn check_regex_operand(name: &str, c: &Command, diags: &mut Vec<Diagnostic>) {
+fn check_regex_operand(name: &str, c: &Command, diags: &mut Vec<Diagnostic>, syntax: Syntax) {
     let (patterns, what) = match name {
         "rglob" => (c.args.get(2..), "invalid regex pattern"),
         "sub" | "gsub" => (c.args.get(1..2), "invalid regex in substitution"),
@@ -2923,21 +3060,27 @@ fn check_regex_operand(name: &str, c: &Command, diags: &mut Vec<Diagnostic>) {
         _ => return,
     };
     for re in patterns.unwrap_or_default() {
-        check_regex_pattern(re, what, re.span, diags);
+        check_regex_pattern(re, what, re.span, diags, syntax);
     }
 }
 
 /// A regex dispatch's patterns obey the same rules as `[[ =~ ]]` operands.
-fn check_dispatch_regex_patterns(c: &Case, diags: &mut Vec<Diagnostic>) {
+fn check_dispatch_regex_patterns(c: &Case, diags: &mut Vec<Diagnostic>, syntax: Syntax) {
     if c.op != "=~" {
         return;
     }
     for p in c.items.iter().flat_map(|it| &it.patterns) {
-        check_regex_pattern(p, "invalid regex pattern", p.span, diags);
+        check_regex_pattern(p, "invalid regex pattern", p.span, diags, syntax);
     }
 }
 
-fn check_regex_pattern(expr: &Expr, what: &str, span: Span, diags: &mut Vec<Diagnostic>) {
+fn check_regex_pattern(
+    expr: &Expr,
+    what: &str,
+    span: Span,
+    diags: &mut Vec<Diagnostic>,
+    syntax: Syntax,
+) {
     if let Some(at) = trusted_pattern_read(expr) {
         diags.push(Diagnostic::error_span(
             at,
@@ -2951,7 +3094,7 @@ fn check_regex_pattern(expr: &Expr, what: &str, span: Span, diags: &mut Vec<Diag
     let Some(pattern) = static_pattern_text(expr) else {
         return;
     };
-    if let Err(msg) = crate::regex_validate::validate_regex(&pattern) {
+    if let Err(msg) = syntax.validate(&pattern) {
         diags.push(Diagnostic::error_span(
             span,
             "SB5023",
@@ -3033,8 +3176,8 @@ fn unsupported_unary_test_hint(op: &str) -> Option<&'static str> {
 /// SB5019/SB5028: reject operators that are not supported in `[[ ]]`
 /// (numeric comparisons → `(( ))`; `-v`/`-o`/`-R` → no analogue).
 fn check_unsupported_test_ops(test: &TestExpr, diags: &mut Vec<Diagnostic>) {
-    match test {
-        TestExpr::Unary { op, operand } => {
+    match &test.kind {
+        TestExprKind::Unary { op, operand } => {
             if let Some(hint) = unsupported_unary_test_hint(op) {
                 diags.push(Diagnostic::error_span(
                     operand.span,
@@ -3043,20 +3186,28 @@ fn check_unsupported_test_ops(test: &TestExpr, diags: &mut Vec<Diagnostic>) {
                 ));
             }
         }
-        TestExpr::Binary { left, op, right: _ } => {
-            const NUMERIC_OPS: &[&str] = &["-gt", "-lt", "-ge", "-le", "-eq", "-ne"];
-            if NUMERIC_OPS.contains(&op.as_str()) {
-                let span = left.span;
-                diags.push(Diagnostic::error_span(span, "SB5019",
-                    format!("'{}' is a numeric operator — use (( )) for arithmetic comparisons, not [[ ]]", op),
-                ));
-            }
+        TestExprKind::Binary { left, op, .. } => {
+            check_numeric_test_op(op, left.span, diags);
         }
-        TestExpr::Not(inner) => check_unsupported_test_ops(inner, diags),
-        TestExpr::And(l, r) | TestExpr::Or(l, r) => {
+        TestExprKind::Not(inner) => check_unsupported_test_ops(inner, diags),
+        TestExprKind::And(l, r) | TestExprKind::Or(l, r) => {
             check_unsupported_test_ops(l, diags);
             check_unsupported_test_ops(r, diags);
         }
+    }
+}
+
+fn check_numeric_test_op(op: &str, span: Span, diags: &mut Vec<Diagnostic>) {
+    const NUMERIC_OPS: &[&str] = &["-gt", "-lt", "-ge", "-le", "-eq", "-ne"];
+    if NUMERIC_OPS.contains(&op) {
+        diags.push(Diagnostic::error_span(
+            span,
+            "SB5019",
+            format!(
+                "'{}' is a numeric operator — use (( )) for arithmetic comparisons, not [[ ]]",
+                op
+            ),
+        ));
     }
 }
 
@@ -3127,10 +3278,26 @@ fn vacuous_emptiness_answer(op: &str, operand: &Expr) -> Option<bool> {
 /// depends on the filesystem, not the source.
 fn check_vacuous_test(test: &TestExpr, diags: &mut Vec<Diagnostic>) {
     match test {
-        TestExpr::Unary { op, operand } => check_vacuous_unary(op, operand, diags),
-        TestExpr::Binary { left, op, right } => check_vacuous_binary(left, op, right, diags),
-        TestExpr::Not(inner) => check_vacuous_test(inner, diags),
-        TestExpr::And(l, r) | TestExpr::Or(l, r) => {
+        TestExpr {
+            kind: TestExprKind::Unary { op, operand },
+            ..
+        } => check_vacuous_unary(op, operand, diags),
+        TestExpr {
+            kind: TestExprKind::Binary { left, op, right },
+            ..
+        } => check_vacuous_binary(left, op, right, diags),
+        TestExpr {
+            kind: TestExprKind::Not(inner),
+            ..
+        } => check_vacuous_test(inner, diags),
+        TestExpr {
+            kind: TestExprKind::And(l, r),
+            ..
+        }
+        | TestExpr {
+            kind: TestExprKind::Or(l, r),
+            ..
+        } => {
             check_vacuous_test(l, diags);
             check_vacuous_test(r, diags);
         }
@@ -3225,7 +3392,11 @@ fn validate_arith_context(
 /// mutations and final part is a comparison. Outside that shape,
 /// any mutation — top-level or embedded — is rejected (SB5007).
 fn validate_arith_in_condition(expr: &ArithExpr, span: Span, diags: &mut Vec<Diagnostic>) {
-    if let ArithExpr::Comma(exprs) = expr {
+    if let ArithExpr {
+        kind: ArithExprKind::Comma(exprs),
+        ..
+    } = expr
+    {
         validate_arith_comma_in_condition(exprs, span, diags);
         return;
     }
@@ -3511,15 +3682,32 @@ fn arith_unhoistable_reason(a: &ArithExpr) -> Option<&'static str> {
 }
 
 fn arith_has_incdec(a: &ArithExpr) -> bool {
-    if matches!(a, ArithExpr::PreIncDec { .. }) {
+    if matches!(
+        a,
+        ArithExpr {
+            kind: ArithExprKind::PreIncDec { .. },
+            ..
+        }
+    ) {
         unreachable!("{}", crate::ir::PREFIX_INCDEC_INVARIANT);
     }
-    matches!(a, ArithExpr::PostIncDec { .. }) || a.children().into_iter().any(arith_has_incdec)
+    matches!(
+        a,
+        ArithExpr {
+            kind: ArithExprKind::PostIncDec { .. },
+            ..
+        }
+    ) || a.children().into_iter().any(arith_has_incdec)
 }
 
 fn arith_has_subscript_assign(a: &ArithExpr) -> bool {
-    matches!(a, ArithExpr::SubscriptAssign { .. })
-        || a.children().into_iter().any(arith_has_subscript_assign)
+    matches!(
+        a,
+        ArithExpr {
+            kind: ArithExprKind::SubscriptAssign { .. },
+            ..
+        }
+    ) || a.children().into_iter().any(arith_has_subscript_assign)
 }
 
 /// A mutation located under a short-circuit (`&&` / `||`) or a ternary branch,
@@ -3528,14 +3716,22 @@ fn arith_has_subscript_assign(a: &ArithExpr) -> bool {
 /// unconditional, so recurse into it for a deeper short-circuit.
 fn arith_mutation_under_cond(a: &ArithExpr) -> bool {
     match a {
-        ArithExpr::BinOp {
-            op: IrArithOp::And | IrArithOp::Or,
+        ArithExpr {
+            kind:
+                ArithExprKind::BinOp {
+                    op: IrArithOp::And | IrArithOp::Or,
+                    ..
+                },
             ..
         } => arith_has_mutation(a),
-        ArithExpr::Ternary {
-            cond,
-            true_val,
-            false_val,
+        ArithExpr {
+            kind:
+                ArithExprKind::Ternary {
+                    cond,
+                    true_val,
+                    false_val,
+                },
+            ..
         } => {
             arith_has_mutation(true_val)
                 || arith_has_mutation(false_val)
@@ -3678,21 +3874,26 @@ fn check_dq_stmt(stmt: &Statement, state: &mut FlowState, diags: &mut Vec<Diagno
     match &stmt.kind {
         StmtKind::List(l) => check_dq_list(l, state, diags),
         StmtKind::Group(g) => {
-            for s in &g.body {
-                check_dq_stmt(s, state, diags);
-            }
+            check_dq_group(g, state, diags);
             // A group is braces, not a catching construct: its last statement
             // owns the latch on the way out, so do not overwrite it below.
             return;
         }
         StmtKind::Function(f) => check_dq_function(f, diags),
         StmtKind::If(i) => check_dq_if(i, state, diags),
-        StmtKind::While(w) => check_dq_while(w, state, diags),
+        StmtKind::While(w) => check_dq_loop(w.loop_parts(), state, diags),
+        StmtKind::CFor(f) => check_dq_loop(f.loop_parts(stmt.span), state, diags),
         StmtKind::For(f) => check_dq_for(f, state, diags),
         StmtKind::Case(c) => check_dq_case(c, state, diags),
         _ => check_dq_leaf(stmt, state, diags),
     }
-    state.latch = latch_after(stmt);
+    state.latch = latch_after(stmt, state.latch);
+}
+
+fn check_dq_group(g: &crate::ir::Group, state: &mut FlowState, diags: &mut Vec<Diagnostic>) {
+    for stmt in &g.body {
+        check_dq_stmt(stmt, state, diags);
+    }
 }
 
 /// What a statement leaves the latch in — **the single authority**, applied
@@ -3702,8 +3903,12 @@ fn check_dq_stmt(stmt: &Statement, state: &mut FlowState, diags: &mut Vec<Diagno
 /// because `- cmd &` is `Suppressed(List(Background, …))` — the suppression
 /// wraps the whole list — and so never reaches that arm at all. Answering it
 /// in two places is how the first cut rejected `- cmd & ; int p=$!`.
-fn latch_after(stmt: &Statement) -> LatchState {
-    if stmt_backgrounds_job(stmt) {
+///
+/// Trial DD#138: a trace note leaves the incoming latch as it was.
+fn latch_after(stmt: &Statement, incoming: LatchState) -> LatchState {
+    if crate::trace_notes::is_note(stmt) {
+        incoming
+    } else if stmt_backgrounds_job(stmt) {
         LatchState::Fresh(Latch::ChildPid)
     } else if stmt_reaps_child(stmt) {
         LatchState::Fresh(Latch::WaitStatus)
@@ -3772,15 +3977,14 @@ fn check_dq_if(i: &crate::ir::If, state: &mut FlowState, diags: &mut Vec<Diagnos
     state.end_construct();
 }
 
-/// `while … do … done`: condition uses inherited state, body
-/// re-reads it fresh for each iteration. After the loop, state
-/// is undefined.
-fn check_dq_while(w: &crate::ir::While, state: &mut FlowState, diags: &mut Vec<Diagnostic>) {
-    for s in &w.condition {
+/// The condition uses inherited state; the body and update start from it.
+/// After the loop, status and process latches are out of scope.
+fn check_dq_loop(w: LoopParts<'_>, state: &mut FlowState, diags: &mut Vec<Diagnostic>) {
+    for s in w.init.iter().chain(w.condition.iter()) {
         check_dq_stmt(s, state, diags);
     }
     let mut bs = *state;
-    for s in &w.body {
+    for s in w.body.iter().chain(w.update) {
         check_dq_stmt(s, &mut bs, diags);
     }
     state.end_construct();
@@ -4074,11 +4278,17 @@ fn is_suppressed(stmt: &Statement) -> bool {
     matches!(&stmt.kind, StmtKind::Suppressed(_))
 }
 
+/// A trace note (trial DD#138) is a command that leaves status untouched; its
+/// own reads are still checked like any statement's.
 fn is_command_like(stmt: &Statement) -> bool {
-    matches!(
-        &stmt.kind,
-        StmtKind::Command(_) | StmtKind::Pipeline(_) | StmtKind::List(_) | StmtKind::ArithTest(_)
-    )
+    !crate::trace_notes::is_note(stmt)
+        && matches!(
+            &stmt.kind,
+            StmtKind::Command(_)
+                | StmtKind::Pipeline(_)
+                | StmtKind::List(_)
+                | StmtKind::ArithTest(_)
+        )
 }
 
 fn is_assignment_from_arith(stmt: &Statement) -> bool {
@@ -4107,9 +4317,15 @@ fn check_dq_stmt_branch(stmt: &Statement, state: &mut FlowState, diags: &mut Vec
 
 /// Apply first-statement-only rule to a body (Vec<Statement>).
 fn check_dq_body_branch(stmts: &[Statement], state: FlowState, diags: &mut Vec<Diagnostic>) {
+    // Trial DD#138: a trace note leaves status untouched, so notes ahead of
+    // the first real statement do not end the handling position.
+    let first = stmts
+        .iter()
+        .position(|s| !crate::trace_notes::is_note(s))
+        .unwrap_or(stmts.len());
+    let mut first_state = state;
     for (i, s) in stmts.iter().enumerate() {
-        if i == 0 {
-            let mut first_state = state;
+        if i <= first {
             check_dq_stmt(s, &mut first_state, diags);
         } else {
             // After first statement, inherited status is consumed
@@ -4125,6 +4341,8 @@ const BUILTINS: &[&str] = &[
     // Output
     "echo",
     "write",
+    // Trace note (trial DD#138); admission is `trace_notes::check`.
+    "NB",
     // Control flow
     ":",
     "exit",
@@ -4277,13 +4495,9 @@ fn collect_predicate_uses_stmt(
     out: &mut HashSet<String>,
 ) {
     match &stmt.kind {
-        StmtKind::If(i) => {
-            mark_condition_predicate(&i.condition, funcs, out);
-            for elif in &i.elif_clauses {
-                mark_condition_predicate(&elif.condition, funcs, out);
-            }
-        }
+        StmtKind::If(i) => mark_if_predicates(i, funcs, out),
         StmtKind::While(w) => mark_condition_predicate(&w.condition, funcs, out),
+        StmtKind::CFor(f) => mark_condition_predicate(&f.condition, funcs, out),
         StmtKind::List(l) if matches!(l.op, ListOp::And | ListOp::Or) => {
             // Only the LEFT operand is a predicate: its status decides whether
             // the right side runs. The final clause's status is simply the
@@ -4307,6 +4521,13 @@ fn collect_predicate_uses_stmt(
     }
     for body in stmt.child_bodies() {
         collect_predicate_uses(body, funcs, out);
+    }
+}
+
+fn mark_if_predicates(i: &crate::ir::If, funcs: &HashSet<String>, out: &mut HashSet<String>) {
+    mark_condition_predicate(&i.condition, funcs, out);
+    for elif in &i.elif_clauses {
+        mark_condition_predicate(&elif.condition, funcs, out);
     }
 }
 
@@ -4363,6 +4584,9 @@ fn stmt_always_ends(stmt: &Statement, call_ends: &impl Fn(&Command) -> bool) -> 
         }
         StmtKind::If(i) => if_always_returns(i, call_ends),
         StmtKind::While(w) => body_always_ends(&w.condition, call_ends),
+        StmtKind::CFor(f) => {
+            body_always_ends(&f.init, call_ends) || body_always_ends(&f.condition, call_ends)
+        }
         StmtKind::Group(g) => body_always_ends(&g.body, call_ends),
         StmtKind::Redirected(r) => stmt_always_ends(&r.body, call_ends),
         StmtKind::Suppressed(inner) | StmtKind::Negated(inner) => {
@@ -4488,11 +4712,11 @@ fn value_intrinsic_diag(name: &str, c: &Command, pos: CmdPos) -> Option<Diagnost
 
 fn value_intrinsic_capture_spelling(name: &str, c: &Command) -> String {
     let ellipsis = if c.args.is_empty() { "" } else { " …" };
-    let discard = match crate::ssa::BuiltinCmd::from_name(name).is_regex_value()
-        || crate::ssa::lookup_has_status(name, c.args.len())
+    let discard = match crate::ssa::intrinsic_verdict(name, c.args.len())
+        .and_then(crate::ssa::IntrinsicVerdict::required_use)
     {
-        true => "- ",
-        false => "",
+        Some(_) => "- ",
+        None => "",
     };
     format!("x=$({discard}{name}{ellipsis})")
 }
@@ -4720,43 +4944,8 @@ fn check_cd_arg(c: &Command, diags: &mut Vec<Diagnostic>) {
 /// runtime-chosen command (SB5011); an unresolvable one is not-found (SB5011).
 /// The fd-only form (`exec > file`, no target argument) is allowed.
 fn check_exec_target(c: &Command, diags: &mut Vec<Diagnostic>) {
-    let Some(target) = c.args.first() else {
-        return; // fd-manipulation-only form: `exec > file`
-    };
-    if !matches!(&target.kind, ExprKind::Literal(_)) {
-        diags.push(Diagnostic::error_span(
-            target.span,
-            "SB5011",
-            "an `exec` target must be a literal path — a variable or expansion \
-             can't be resolved at compile time; use the literal path, or \
-             `/usr/bin/env` for a runtime tool"
-                .to_string(),
-        ));
-        return;
-    }
-    let tname = expr_literal_str(target);
-    // exec replaces the process with an EXTERNAL program: an absolute path or a
-    // PATH-resolvable name (not the inline `echo`/`:` shortcut — the transform
-    // resolves the target to its real path).
-    if tname.starts_with('/') {
-        // Same standard as a command head, through the same function (SB5095).
-        diags.extend(crate::resolve::command_path_diag(
-            "`exec` target ",
-            tname,
-            target.span,
-        ));
-        return;
-    }
-    if !resolve_on_path(tname) {
-        diags.push(Diagnostic::error_span(
-            target.span,
-            "SB5011",
-            format!(
-                "`exec` target '{}' not found — use an absolute path or a \
-                 command on PATH",
-                tname
-            ),
-        ));
+    if let Some(target) = c.args.first() {
+        diags.extend(crate::resolve::resolve_exec_target(target).err());
     }
 }
 
@@ -4918,6 +5107,9 @@ use std::collections::HashSet;
 pub(crate) struct TaintAnalysis {
     pub(crate) diagnostics: Vec<Diagnostic>,
     pub(crate) signal_pairs: HashSet<(Span, Span)>,
+    pub(crate) output: OutputTaint,
+    pub(crate) function_summaries: HashMap<String, FnSummary>,
+    pub(crate) input_observations: InputObservations,
     exit_reads: std::collections::BTreeMap<String, Vec<Diagnostic>>,
     sources: HashMap<String, (Span, String)>,
 }
@@ -4947,6 +5139,44 @@ impl TaintAnalysis {
     }
 }
 
+/// Actual ownership queries, not complete value taint or runtime reachability.
+/// Keep distinct observed contexts instead of overwriting or unioning them.
+pub(crate) type InputObservations = RefCell<BTreeMap<NodeId, Vec<InputObservation>>>;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct InputObservation {
+    pub(crate) source: NodeSource,
+    pub(crate) kind: InputObservationKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum InputObservationKind {
+    Output {
+        site: OutputQuerySite,
+        paths: OutputPaths,
+        stdin: Origins,
+        origins: Origins,
+    },
+    Reader {
+        input: ReaderInput,
+        target: String,
+        origins: Origins,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum OutputQuerySite {
+    Capture,
+    PipelineStage,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ReaderInput {
+    Arguments,
+    Stdin,
+    Pipeline,
+}
+
 pub(crate) fn check_taint(
     program: &Program,
     scratch_bindings: &crate::scratch::Bindings,
@@ -4954,13 +5184,13 @@ pub(crate) fn check_taint(
     let mut tainted = Tainted::default();
     let mut diags = Vec::new();
     let map_names = collect_map_names(program);
-    let mut interface = HashSet::new();
-    for block in program_blocks(program) {
-        collect_global_names(block, &mut interface);
-    }
+    let mut interface = crate::bindings::global_names(program);
     interface.extend((0..MAX_COLLECTION_SLOTS).map(collection_slot_name));
     let census = take_census(program);
-    let output = OutputTaint::new(program);
+    let mut analysis = TaintAnalysis {
+        output: OutputTaint::new(program),
+        ..TaintAnalysis::default()
+    };
     let empty = HashMap::new();
     let input = Origins::new();
     let scratch = BodyCx::default();
@@ -4972,7 +5202,8 @@ pub(crate) fn check_taint(
         map_names: &map_names,
         interface: &interface,
         fns: &census.fns,
-        output: &output,
+        output: &analysis.output,
+        input_observations: &analysis.input_observations,
         summaries: &empty,
         fname: "",
         body: &scratch,
@@ -4988,9 +5219,9 @@ pub(crate) fn check_taint(
         flow_live: true,
         condition_abort: None,
     };
-    let summaries = build_summaries(program, &census, &base);
+    analysis.function_summaries = build_summaries(program, &census, &base);
     let cx = SlotCx {
-        summaries: &summaries,
+        summaries: &analysis.function_summaries,
         ..base
     };
     taint_block(
@@ -5015,12 +5246,11 @@ pub(crate) fn check_taint(
     for (f, span) in program.statements.iter().filter_map(as_function_def) {
         diags.extend(check_function_def(f, span, &cx));
     }
-    TaintAnalysis {
-        diagnostics: diags,
-        signal_pairs: signal_pairs.into_inner(),
-        exit_reads,
-        sources: terminals.sources,
-    }
+    analysis.diagnostics = diags;
+    analysis.signal_pairs = signal_pairs.into_inner();
+    analysis.exit_reads = exit_reads;
+    analysis.sources = terminals.sources;
+    analysis
 }
 
 struct HandlerRequirements {
@@ -5203,7 +5433,7 @@ impl JustTainted {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-enum TaintOrigin {
+pub(crate) enum TaintOrigin {
     Shared(String),
     AbandonedShared(String),
     Unrefreshed,
@@ -5211,7 +5441,7 @@ enum TaintOrigin {
     Stdin,
 }
 
-type Origins = BTreeSet<TaintOrigin>;
+pub(crate) type Origins = BTreeSet<TaintOrigin>;
 
 /// Read checks need only the name set. Mutations also maintain ownership;
 /// there is deliberately no mutable dereference to the underlying set.
@@ -5493,7 +5723,7 @@ fn command_arg_elidable(name: &str, index: usize) -> bool {
 
         // (2) Varargs output builtins and command-bearing exec.
         // DD136 rejects source noop operands separately.
-        B::Echo | B::Write | B::Exec | B::Noop => true,
+        B::Echo | B::Write | B::Exec | B::Noop | B::Nb => true,
         B::Glob => index >= 1,
         B::Rglob => index >= 2,
 
@@ -5678,13 +5908,29 @@ fn check_elide_pexp(
 
 fn check_elide_test(t: &TestExpr, diags: &mut Vec<Diagnostic>) {
     match t {
-        TestExpr::Unary { operand, .. } => check_elide_expr(operand, false, diags),
-        TestExpr::Binary { left, right, .. } => {
+        TestExpr {
+            kind: TestExprKind::Unary { operand, .. },
+            ..
+        } => check_elide_expr(operand, false, diags),
+        TestExpr {
+            kind: TestExprKind::Binary { left, right, .. },
+            ..
+        } => {
             check_elide_expr(left, false, diags);
             check_elide_expr(right, false, diags);
         }
-        TestExpr::Not(inner) => check_elide_test(inner, diags),
-        TestExpr::And(l, r) | TestExpr::Or(l, r) => {
+        TestExpr {
+            kind: TestExprKind::Not(inner),
+            ..
+        } => check_elide_test(inner, diags),
+        TestExpr {
+            kind: TestExprKind::And(l, r),
+            ..
+        }
+        | TestExpr {
+            kind: TestExprKind::Or(l, r),
+            ..
+        } => {
             check_elide_test(l, diags);
             check_elide_test(r, diags);
         }
@@ -5759,8 +6005,8 @@ fn check_positionals_expr(expr: &Expr, diags: &mut Vec<Diagnostic>) {
 /// are still function-local. Walk the arith tree and flag positional
 /// `DollarVar`s (bare `Var`/lvalue names are not positionals).
 fn check_positionals_arith(a: &crate::ir::ArithExpr, span: Span, diags: &mut Vec<Diagnostic>) {
-    use crate::ir::ArithExpr::*;
-    match a {
+    use crate::ir::ArithExprKind::*;
+    match &a.kind {
         PreIncDec { .. } => unreachable!("{}", crate::ir::PREFIX_INCDEC_INVARIANT),
         DollarVar(name) => flag_positional(name, span, diags),
         // The only child that is an `Expr` rather than an `ArithExpr`, so
@@ -5791,13 +6037,29 @@ fn check_positionals_opt(expr: Option<&Expr>, diags: &mut Vec<Diagnostic>) {
 
 fn check_positionals_test(t: &TestExpr, diags: &mut Vec<Diagnostic>) {
     match t {
-        TestExpr::Unary { operand, .. } => check_positionals_expr(operand, diags),
-        TestExpr::Binary { left, right, .. } => {
+        TestExpr {
+            kind: TestExprKind::Unary { operand, .. },
+            ..
+        } => check_positionals_expr(operand, diags),
+        TestExpr {
+            kind: TestExprKind::Binary { left, right, .. },
+            ..
+        } => {
             check_positionals_expr(left, diags);
             check_positionals_expr(right, diags);
         }
-        TestExpr::Not(inner) => check_positionals_test(inner, diags),
-        TestExpr::And(l, r) | TestExpr::Or(l, r) => {
+        TestExpr {
+            kind: TestExprKind::Not(inner),
+            ..
+        } => check_positionals_test(inner, diags),
+        TestExpr {
+            kind: TestExprKind::And(l, r),
+            ..
+        }
+        | TestExpr {
+            kind: TestExprKind::Or(l, r),
+            ..
+        } => {
             check_positionals_test(l, diags);
             check_positionals_test(r, diags);
         }
@@ -5920,8 +6182,8 @@ fn dollar_at_pexp(span: Span, pe: &ParameterExpansion, in_fn: bool, diags: &mut 
 /// an `ArithExpr::DollarVar`, so the `Expr` walk cannot surface it. Child
 /// operands are gathered by `ArithExpr::children` so this stays a three-way match.
 fn dollar_at_arith(a: &crate::ir::ArithExpr, span: Span, in_fn: bool, diags: &mut Vec<Diagnostic>) {
-    use crate::ir::ArithExpr::*;
-    match a {
+    use crate::ir::ArithExprKind::*;
+    match &a.kind {
         DollarVar(name) if name == "@" || name == "*" => dollar_at_diag(span, name, in_fn, diags),
         Expansion(inner) => dollar_at_expr(inner, in_fn, diags),
         _ => {
@@ -5934,13 +6196,29 @@ fn dollar_at_arith(a: &crate::ir::ArithExpr, span: Span, in_fn: bool, diags: &mu
 
 fn dollar_at_test(t: &TestExpr, in_fn: bool, diags: &mut Vec<Diagnostic>) {
     match t {
-        TestExpr::Unary { operand, .. } => dollar_at_expr(operand, in_fn, diags),
-        TestExpr::Binary { left, right, .. } => {
+        TestExpr {
+            kind: TestExprKind::Unary { operand, .. },
+            ..
+        } => dollar_at_expr(operand, in_fn, diags),
+        TestExpr {
+            kind: TestExprKind::Binary { left, right, .. },
+            ..
+        } => {
             dollar_at_expr(left, in_fn, diags);
             dollar_at_expr(right, in_fn, diags);
         }
-        TestExpr::Not(inner) => dollar_at_test(inner, in_fn, diags),
-        TestExpr::And(a, b) | TestExpr::Or(a, b) => {
+        TestExpr {
+            kind: TestExprKind::Not(inner),
+            ..
+        } => dollar_at_test(inner, in_fn, diags),
+        TestExpr {
+            kind: TestExprKind::And(a, b),
+            ..
+        }
+        | TestExpr {
+            kind: TestExprKind::Or(a, b),
+            ..
+        } => {
             dollar_at_test(a, in_fn, diags);
             dollar_at_test(b, in_fn, diags);
         }
@@ -6449,13 +6727,29 @@ fn check_scalar_position_splat(e: &Expr, diags: &mut Vec<Diagnostic>) {
 
 fn check_argv_splat_test(t: &TestExpr, diags: &mut Vec<Diagnostic>) {
     match t {
-        TestExpr::Unary { operand, .. } => check_scalar_position_splat(operand, diags),
-        TestExpr::Binary { left, right, .. } => {
+        TestExpr {
+            kind: TestExprKind::Unary { operand, .. },
+            ..
+        } => check_scalar_position_splat(operand, diags),
+        TestExpr {
+            kind: TestExprKind::Binary { left, right, .. },
+            ..
+        } => {
             check_scalar_position_splat(left, diags);
             check_scalar_position_splat(right, diags);
         }
-        TestExpr::Not(inner) => check_argv_splat_test(inner, diags),
-        TestExpr::And(l, r) | TestExpr::Or(l, r) => {
+        TestExpr {
+            kind: TestExprKind::Not(inner),
+            ..
+        } => check_argv_splat_test(inner, diags),
+        TestExpr {
+            kind: TestExprKind::And(l, r),
+            ..
+        }
+        | TestExpr {
+            kind: TestExprKind::Or(l, r),
+            ..
+        } => {
             check_argv_splat_test(l, diags);
             check_argv_splat_test(r, diags);
         }
@@ -6571,7 +6865,7 @@ fn is_argv_splat_expr(expr: &Expr) -> bool {
 /// `argv` / `argv N` — the splat spelling, as opposed to DD#60's out-param
 /// fill `argv a` / `argv N a`. See [`is_argv_splat_expr`] for why the
 /// argument is what tells them apart.
-fn argv_command_is_splat(c: &Command) -> bool {
+pub(crate) fn argv_command_is_splat(c: &Command) -> bool {
     match c.args.as_slice() {
         [] => true,
         [index] => is_bare_index_literal(index),
@@ -6797,11 +7091,12 @@ fn taint_stmt_inner(
         StmtKind::Redirected(r) => taint_redirected(r, tainted, just, sx, diags),
         StmtKind::Case(c) => taint_case_arms(c, tainted, sx, diags),
         StmtKind::For(f) => taint_for(f, stmt.span, tainted, sx, diags),
-        // DD#121: the three shapes with alternative paths. Each clones the set
+        // DD#121: alternative paths clone the set
         // per path and unions at the merge, so a removal on one path cannot be
         // seen by a sibling path or by anything after the construct.
         StmtKind::If(i) => taint_if(i, stmt.span, tainted, just, sx, diags),
-        StmtKind::While(w) => taint_while(w, tainted, sx, diags),
+        StmtKind::While(w) => taint_loop(w.loop_parts(), tainted, just, sx, diags),
+        StmtKind::CFor(f) => taint_loop(f.loop_parts(stmt.span), tainted, just, sx, diags),
         StmtKind::List(l) => taint_list(l, stmt.span, tainted, just, sx, diags),
         // `(( … ))` as a statement or an `if`/`while` condition. It has no
         // child bodies, so the `_` arm below walked nothing and every read
@@ -7258,39 +7553,80 @@ fn unresolved_msg(n: &str) -> String {
 }
 
 /// The body may run zero times, but the condition still runs on that path.
-fn taint_while(w: &While, tainted: &mut Tainted, sx: &SlotCx, diags: &mut Vec<Diagnostic>) {
+fn taint_loop(
+    w: LoopParts<'_>,
+    tainted: &mut Tainted,
+    just: &JustTainted,
+    sx: &SlotCx,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let prefix = SlotCx {
+        handled: false,
+        condition_abort: None,
+        ..*sx
+    };
+    taint_block(w.init, tainted, just, &prefix, diags);
+    let continues = taint_falls_through(w.init, sx);
+    let sx = SlotCx {
+        flow_live: sx.flow_live && continues,
+        terminal_live: sx.terminal_live && continues,
+        ..*sx
+    };
     // `while readline v { attest v … }`: the condition is the statement
     // immediately above the body, so what it taints is adjacent to the body's
     // first statement.
-    let lead = block_taints(&w.condition, sx);
-    let head = loop_entry_fixpoint(tainted, sx, |head, cx, diags| {
-        while_pass(w, head, &lead, cx, diags).0
+    let lead = block_taints(&w.condition, &sx);
+    let head = loop_entry_fixpoint(tainted, &sx, |head, cx, diags| {
+        while_pass(&w, head, &lead, cx, diags).0
     });
-    *tainted = while_pass(w, &head, &lead, sx, diags).1;
+    *tainted = while_pass(&w, &head, &lead, &sx, diags).1;
 }
 
 fn while_pass(
-    w: &While,
+    w: &LoopParts<'_>,
     head: &Tainted,
     lead: &JustTainted,
     sx: &SlotCx,
     diags: &mut Vec<Diagnostic>,
 ) -> (Tainted, Tainted) {
+    let body_cx = SlotCx {
+        handled: sx.handled && w.update.is_empty(),
+        condition_abort: sx.condition_abort.filter(|_| w.update.is_empty()),
+        ..*sx
+    };
     let ((failed, body), exits) = sx.body.in_loop(|| {
-        let (yes, no) = taint_condition_block(&w.condition, head, &JustTainted::new(), sx, diags);
-        let (mut body, failed) = if w.until { (no, yes) } else { (yes, no) };
+        let (mut body, mut failed) =
+            taint_condition_block(&w.condition, head, &JustTainted::new(), sx, diags);
+        if w.until {
+            std::mem::swap(&mut body, &mut failed);
+        }
         let mut body_lead = lead.clone();
         body_lead.retain_fresh(&body);
-        taint_block(&w.body, &mut body, &body_lead, sx, diags);
+        taint_block(w.body, &mut body, &body_lead, &body_cx, diags);
         (failed, body)
     });
-    let mut next = exits.continues;
-    if taint_falls_through(&w.body, sx) {
-        next.extend(body);
-    }
+    let next = match loop_back_edge(w.body, body, exits.continues, sx) {
+        Some(mut next) => {
+            taint_block(w.update, &mut next, &JustTainted::new(), sx, diags);
+            next
+        }
+        None => Tainted::default(),
+    };
     let mut exit = exits.breaks;
     exit.extend(failed);
     (next, exit)
+}
+
+fn loop_back_edge(
+    body: &[Statement],
+    body_state: Tainted,
+    mut continues: Option<Tainted>,
+    sx: &SlotCx,
+) -> Option<Tainted> {
+    if taint_falls_through(body, sx) {
+        continues.get_or_insert_default().extend(body_state);
+    }
+    continues
 }
 
 /// The union of what every statement in a block taints — the `just` set a
@@ -7408,10 +7744,7 @@ fn for_pass(
     let (_, exits) = sx
         .body
         .in_loop(|| taint_block(&f.body, &mut body, &lead, sx, diags));
-    let mut next = exits.continues;
-    if taint_falls_through(&f.body, sx) {
-        next.extend(body);
-    }
+    let next = loop_back_edge(&f.body, body, exits.continues, sx).unwrap_or_default();
     let mut exit = exits.breaks;
     exit.extend(words);
     (next, exit)
@@ -7810,7 +8143,12 @@ fn taint_pipeline_stages(
         let in_parent = i + 1 == stages.len() && stage_runs_in_parent(s);
         let stage = pipe_stage_context(sx, &upstream, i, in_parent);
         taint_stage(s, in_parent, tainted, &stage, diags);
-        let output = output_origins(std::slice::from_ref(s), &stage);
+        let output = output_origins(
+            std::slice::from_ref(s),
+            s.source,
+            OutputQuerySite::PipelineStage,
+            &stage,
+        );
         upstream.extend(output);
     }
 }
@@ -8016,7 +8354,7 @@ fn taint_command(
     }
     taint_call(c, name, span, tainted, sx, diags);
     if let Some(target) = tainted_read_target(c) {
-        taint_reader_target(name, target, tainted, sx);
+        taint_reader_target(c, target, tainted, sx);
     }
 }
 
@@ -8046,6 +8384,7 @@ fn command_can_abort(name: &str, handled: bool) -> bool {
         | BuiltinCmd::TableDeleteIdx
         | BuiltinCmd::Test
         | BuiltinCmd::Noop
+        | BuiltinCmd::Nb
         | BuiltinCmd::Exit
         | BuiltinCmd::Exec
         | BuiltinCmd::Wait
@@ -8072,8 +8411,17 @@ fn command_can_abort(name: &str, handled: bool) -> bool {
     }
 }
 
-fn taint_reader_target(name: &str, target: &str, tainted: &mut Tainted, sx: &SlotCx) {
-    let origins = reader_origins(name, sx);
+fn taint_reader_target(c: &Command, target: &str, tainted: &mut Tainted, sx: &SlotCx) {
+    let name = expr_literal_str(&c.name);
+    let (input, origins) = reader_origins(name, sx);
+    sx.record_input(
+        c.name.source,
+        InputObservationKind::Reader {
+            input,
+            target: target.to_string(),
+            origins: origins.clone(),
+        },
+    );
     if name == "readline" {
         tainted.replace(target, origins);
     } else {
@@ -8082,11 +8430,14 @@ fn taint_reader_target(name: &str, target: &str, tainted: &mut Tainted, sx: &Slo
     }
 }
 
-fn reader_origins(name: &str, cx: &SlotCx) -> Origins {
+fn reader_origins(name: &str, cx: &SlotCx) -> (ReaderInput, Origins) {
     if name == "argv" {
-        return Origins::new();
+        return (ReaderInput::Arguments, Origins::new());
     }
-    cx.pipe_reader.unwrap_or(cx.stdin).clone()
+    match cx.pipe_reader {
+        Some(origins) => (ReaderInput::Pipeline, origins.clone()),
+        None => (ReaderInput::Stdin, cx.stdin.clone()),
+    }
 }
 
 fn resolve_unset_replacement(c: &Command, tainted: &mut Tainted, sx: &SlotCx) {
@@ -8134,8 +8485,11 @@ fn is_value_split(name: &str, c: &Command) -> bool {
 
 fn tainted_read_target(c: &Command) -> Option<&str> {
     let name = expr_literal_str(&c.name);
-    if !matches!(name, "read" | "readline" | "mapfile" | "argv") || is_value_split(name, c) {
-        return None;
+    match name {
+        "argv" if argv_command_is_splat(c) => return None,
+        "read" if is_value_split(name, c) => return None,
+        "read" | "readline" | "mapfile" | "argv" => {}
+        _ => return None,
     }
     c.args
         .iter()
@@ -8358,12 +8712,16 @@ fn arith_call(node: &ArithExpr, functions: &HashSet<&str>) -> Option<(String, bo
         // neither an intrinsic nor a function is grouping around a read
         // (`resolve_nullary_sexpr`, `ReadSink::is_sexpr_callee`), and one with
         // arguments that names neither is SB5011's.
-        ArithExpr::FuncCall { name, .. }
-            if crate::resolve::is_intrinsic(name) || functions.contains(name.as_str()) =>
-        {
+        ArithExpr {
+            kind: ArithExprKind::FuncCall { name, .. },
+            ..
+        } if crate::resolve::is_intrinsic(name) || functions.contains(name.as_str()) => {
             (name, false)
         }
-        ArithExpr::Var(name) if functions.contains(name.as_str()) => (name, true),
+        ArithExpr {
+            kind: ArithExprKind::Var(name),
+            ..
+        } if functions.contains(name.as_str()) => (name, true),
         _ => return None,
     };
     let what = if functions.contains(name.as_str()) {
@@ -8557,20 +8915,44 @@ fn source_origins(expr: &Expr, cx: &SlotCx) -> Origins {
             return;
         };
         if cx.output.capture(body) {
-            origins.extend(output_origins(body, cx));
+            origins.extend(output_origins(
+                body,
+                body.source,
+                OutputQuerySite::Capture,
+                cx,
+            ));
         }
     });
     origins
 }
 
-fn output_origins(body: &[Statement], cx: &SlotCx) -> Origins {
+fn output_origins(
+    body: &[Statement],
+    source: NodeSource,
+    site: OutputQuerySite,
+    cx: &SlotCx,
+) -> Origins {
     let paths = cx.output.paths(body, &|name| {
         cx.summaries.get(name).map(|summary| summary.stdout.clone())
     });
-    let mut origins: Origins = paths.owners.into_iter().map(TaintOrigin::Shared).collect();
+    let mut origins: Origins = paths
+        .owners
+        .iter()
+        .cloned()
+        .map(TaintOrigin::Shared)
+        .collect();
     if paths.stdin {
         origins.extend(cx.stdin.iter().cloned());
     }
+    cx.record_input(
+        source,
+        InputObservationKind::Output {
+            site,
+            paths,
+            stdin: cx.stdin.clone(),
+            origins: origins.clone(),
+        },
+    );
     origins
 }
 
@@ -8610,7 +8992,7 @@ fn is_taint_source(expr: &Expr, output: &OutputTaint) -> bool {
         // use site. Without it the value is still caught (the SSA backstop
         // fires) but only as an unspanned "SSA taint backstop" message, which
         // is a worse diagnostic for the same program.
-        ExprKind::SlurpFile(_) => true,
+        ExprKind::SlurpFile(_) => output.file_read(expr.source),
         // A source in the index or default remains a source here. Like
         // `pexp_uses_tainted`, this is used by `reject_tainted_into_array`;
         // both must visit the same children without extending the override flag.
@@ -8662,7 +9044,7 @@ fn arith_is_taint_source(arith: &ArithExpr, output: &OutputTaint) -> bool {
 /// a `attest` predicate. This covers `$(getenv …)`, `$(arg N)`, and
 /// external `$(/abs …)`. `$(argv …)` is deliberately excluded: it is an
 /// array splat governed by the splat-context check (SB5025), not a scalar.
-fn cmdsub_is_scalar_taint_source(stmts: &[Statement], output: &OutputTaint) -> bool {
+fn cmdsub_is_scalar_taint_source(stmts: &Body, output: &OutputTaint) -> bool {
     // A splat-spelled `argv` is an array splat (SB5025 elsewhere), not a
     // scalar source — don't double-diagnose it. `cmdsub_command_is(.., "argv")`
     // was the test and it matched the *name* on `stmts.first()`, so it also
@@ -9094,7 +9476,7 @@ fn check_collection_reader_taint(
 }
 
 fn check_bare_cmdsub_taint(
-    stmts: &[Statement],
+    stmts: &Body,
     span: Span,
     output: &OutputTaint,
     diags: &mut Vec<Diagnostic>,
@@ -9144,6 +9526,7 @@ fn collect_stmt_scope_names(stmt: &Statement, set: &mut HashSet<String>) {
         StmtKind::Pipeline(_)
         | StmtKind::If(_)
         | StmtKind::While(_)
+        | StmtKind::CFor(_)
         | StmtKind::Case(_)
         | StmtKind::List(_)
         | StmtKind::Group(_)
@@ -9337,21 +9720,22 @@ fn slot_use_round(bodies: &[(&str, &[Statement])], map: &mut HashMap<String, Slo
     changed
 }
 
-/// The slots a body names directly, reusing the same read/write enumerators
-/// the dead-variable gate uses so the two can never disagree.
+/// The slots a body reads or mutates, using the shared source enumerators.
+/// Declaration inventories omit unset and writes inside expression bodies.
 fn direct_slot_use(body: &[Statement]) -> SlotUse {
     let mut reads = HashSet::new();
     collect_reads(body, &mut reads);
-    let mut writes = Vec::new();
-    collect_writes(body, &mut writes);
     let mut u = SlotUse::default();
     for (i, flag) in u.reads.iter_mut().enumerate() {
         *flag = reads.contains(&collection_slot_name(i));
     }
-    for (i, flag) in u.writes.iter_mut().enumerate() {
-        let s = collection_slot_name(i);
-        *flag = writes.iter().any(|(n, _)| *n == s);
-    }
+    walk_stmt_tree(body, &mut |stmt| {
+        stmt_written_names(stmt, &mut |name| {
+            if let Some(slot) = slot_index(name) {
+                u.writes[slot] = true;
+            }
+        });
+    });
     u
 }
 
@@ -10194,7 +10578,11 @@ fn flag_collection_arith_args(
 
 /// `name` when `arg` is `$name` and `name` is a collection.
 fn collection_dollar_var<'a>(arg: &'a ArithExpr, collections: &HashSet<String>) -> Option<&'a str> {
-    let ArithExpr::DollarVar(name) = arg else {
+    let ArithExpr {
+        kind: ArithExprKind::DollarVar(name),
+        ..
+    } = arg
+    else {
         return None;
     };
     collections.contains(name).then_some(name.as_str())
@@ -10240,6 +10628,11 @@ pub fn check_collection_args(program: &Program) -> Vec<Diagnostic> {
     let mut diags = Vec::new();
     let cx = CallArgCx {
         funcs: &funcs,
+        int_funcs: program
+            .function_defs()
+            .filter(|f| f.return_type == VarType::Int)
+            .map(|f| f.name.clone())
+            .collect(),
         colls: &colls,
         usage: &usage,
         global_uses: &global_uses,
@@ -10252,6 +10645,7 @@ pub fn check_collection_args(program: &Program) -> Vec<Diagnostic> {
 
 struct CallArgCx<'a> {
     funcs: &'a HashSet<String>,
+    int_funcs: HashSet<String>,
     colls: &'a HashSet<String>,
     usage: &'a HashMap<String, SlotUse>,
     global_uses: &'a CollectionGlobalUses,
@@ -10423,15 +10817,24 @@ fn collect_bulk_targets(stmts: &[Statement], set: &mut HashSet<String>) {
 
 fn check_call_args_in(stmts: &[Statement], cx: &CallArgCx, diags: &mut Vec<Diagnostic>) {
     for stmt in stmts {
-        if let StmtKind::Command(c) = &stmt.kind {
-            check_one_call_args(c, stmt.span, cx, diags);
-        }
+        check_stmt_call_args(stmt, cx, diags);
         // DD#100: a call inside `$( … )` is still a call — `child_bodies()`
         // yields a substitution body, so the ordinary recursion reaches it.
         for body in stmt.child_bodies() {
             check_call_args_in(body, cx, diags);
         }
     }
+}
+
+fn check_stmt_call_args(stmt: &Statement, cx: &CallArgCx, diags: &mut Vec<Diagnostic>) {
+    if let StmtKind::Command(c) = &stmt.kind {
+        check_one_call_args(c, stmt.span, cx, diags);
+    }
+    crate::resolve::walk_arith_call_sites(
+        stmt,
+        &|name| cx.int_funcs.contains(name),
+        &mut |node, name| check_slot_arity(name, 0, node.span, true, cx, diags),
+    );
 }
 
 fn check_one_call_args(c: &Command, span: Span, cx: &CallArgCx, diags: &mut Vec<Diagnostic>) {
@@ -10445,7 +10848,7 @@ fn check_one_call_args(c: &Command, span: Span, cx: &CallArgCx, diags: &mut Vec<
     for name in &passed {
         check_slot_operand(name, span, cx, diags);
     }
-    check_slot_arity(fname, passed.len(), span, cx, diags);
+    check_slot_arity(fname, passed.len(), span, false, cx, diags);
     check_distinct_slots(fname, &passed, span, diags);
     check_slot_global_overlap(fname, &passed, span, &cx.global_uses[fname], diags);
 }
@@ -10554,6 +10957,7 @@ fn check_slot_arity(
     fname: &str,
     passed: usize,
     span: Span,
+    arithmetic: bool,
     cx: &CallArgCx,
     diags: &mut Vec<Diagnostic>,
 ) {
@@ -10562,12 +10966,18 @@ fn check_slot_arity(
     if passed >= needed {
         return;
     }
+    let advice = if arithmetic {
+        "capture the call with its collection arguments in `$(...)` first, \
+         then use the integer in arithmetic"
+    } else {
+        "pass it with `=name`"
+    };
     diags.push(Diagnostic::error_span(
         span,
         "SB5066",
         format!(
             "`{fname}` uses collection slot `{}` but this call passes {passed} \
-             collection{} — pass it with `=name`",
+             collection{} — {advice}",
             collection_slot_name(needed - 1),
             if passed == 1 { "" } else { "s" }
         ),
@@ -10582,6 +10992,7 @@ struct SlotCx<'a> {
     interface: &'a HashSet<String>,
     fns: &'a HashMap<String, CallSites>,
     output: &'a crate::output_taint::OutputTaint,
+    input_observations: &'a InputObservations,
     summaries: &'a HashMap<String, FnSummary>,
     fname: &'a str,
     body: &'a BodyCx,
@@ -10603,6 +11014,18 @@ struct SlotCx<'a> {
 }
 
 impl SlotCx<'_> {
+    fn record_input(&self, source: NodeSource, kind: InputObservationKind) {
+        let Some(id) = source.id else {
+            return;
+        };
+        let observation = InputObservation { source, kind };
+        let mut sites = self.input_observations.borrow_mut();
+        let contexts = sites.entry(id).or_default();
+        if !contexts.contains(&observation) {
+            contexts.push(observation);
+        }
+    }
+
     fn record_abort(&self, tainted: &Tainted) {
         if self.flow_live {
             merge_abort(&mut self.body.aborts.borrow_mut(), tainted.clone());
@@ -10767,14 +11190,14 @@ fn merge_abort(target: &mut Option<Tainted>, state: Tainted) {
 }
 
 #[derive(Default)]
-struct FnSummary {
+pub(crate) struct FnSummary {
     returns: bool,
     normal: TaintEffects,
     aborted: Option<TaintEffects>,
     reads: HashMap<String, Vec<Diagnostic>>,
     origin_reads: HashMap<String, Vec<Diagnostic>>,
     stdin_reads: Vec<Diagnostic>,
-    stdout: OutputPaths,
+    pub(crate) stdout: OutputPaths,
     terminals: TerminalLog,
     exit_flows: HashMap<String, Vec<TerminalEntry>>,
 }
@@ -10865,7 +11288,7 @@ impl TerminalLog {
 #[derive(Clone, Default)]
 struct LoopExits {
     breaks: Tainted,
-    continues: Tainted,
+    continues: Option<Tainted>,
 }
 
 impl BodyCx {
@@ -11249,11 +11672,22 @@ fn is_self_tail_return(c: &Command, cx: &SlotCx) -> bool {
 }
 
 fn arith_calls_self(mut arith: &ArithExpr, name: &str) -> bool {
-    while let ArithExpr::Paren(inner) = arith {
+    while let ArithExpr {
+        kind: ArithExprKind::Paren(inner),
+        ..
+    } = arith
+    {
         arith = inner;
     }
     match arith {
-        ArithExpr::FuncCall { name: callee, .. } | ArithExpr::Var(callee) => callee == name,
+        ArithExpr {
+            kind: ArithExprKind::FuncCall { name: callee, .. },
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::Var(callee),
+            ..
+        } => callee == name,
         _ => false,
     }
 }
@@ -11273,7 +11707,7 @@ fn record_exit(tainted: &Tainted, self_tail: bool, cx: &SlotCx) {
 
 fn record_loop_exit(c: &Command, name: &str, span: Span, tainted: &Tainted, cx: &SlotCx) {
     // SB5097 is emitted later in the same validation batch.
-    if loop_count_diag(name, c, span).is_some() {
+    if !cx.flow_live || loop_count_diag(name, c, span).is_some() {
         return;
     }
     let mut loops = cx.body.loops.borrow_mut();
@@ -11284,7 +11718,7 @@ fn record_loop_exit(c: &Command, name: &str, span: Span, tainted: &Tainted, cx: 
     let target = if name == "break" {
         &mut loops[i].breaks
     } else {
-        &mut loops[i].continues
+        loops[i].continues.get_or_insert_default()
     };
     target.extend(tainted.clone());
 }
@@ -11575,32 +12009,6 @@ fn taint_value_call(
     let mut after = tainted.clone();
     apply_call(name, &[], span, &mut after, cx, diags);
     tainted.extend(after);
-}
-
-/// Top-level bindings, including control flow but not function bodies.
-/// Structural on purpose: a name introduced inside `$( … )` is local
-/// to that body (DD#86), not a global.
-fn collect_global_names(stmts: &[Statement], out: &mut HashSet<String>) {
-    crate::ir::walk_scoped_structural_stmts(stmts, "", &mut |stmt, in_fn| {
-        if in_fn.is_empty() {
-            record_global_name(stmt, out);
-        }
-    });
-}
-
-fn record_global_name(stmt: &Statement, out: &mut HashSet<String>) {
-    match &stmt.kind {
-        StmtKind::Declaration(d) => {
-            for a in &d.assignments {
-                out.insert(a.name.clone());
-            }
-        }
-        StmtKind::Assignment(a) => {
-            out.insert(a.name.clone());
-        }
-        StmtKind::Command(c) => collect_read_targets(c, out),
-        _ => {}
-    }
 }
 
 fn escaping_taint_diag(span: Span, fname: &str, target: &str, via: &str, why: &str) -> Diagnostic {
@@ -12377,8 +12785,8 @@ fn check_arith_reads(
     known: &HashSet<String>,
     sink: &mut ReadSink,
 ) {
-    use crate::ir::ArithExpr::*;
-    match a {
+    use crate::ir::ArithExprKind::*;
+    match &a.kind {
         Var(name) | DollarVar(name) => sink.record(name, span, known),
         // A bare int-array cell read: the array name is read, and the index is
         // a read position too.
@@ -12414,20 +12822,30 @@ fn check_arith_reads(
         //   with args, neither           → unambiguously a call, to something
         //                                that is not callable → SB5011.
         FuncCall { name, args } => {
-            if sink.is_sexpr_callee(name) {
-                sink.collect_only(name);
-            } else if args.is_empty() {
-                sink.record(name, span, known);
-            } else {
-                sink.collect_only(name);
-                sink.flag_unknown_sexpr_callee(name, span);
-            }
-            check_sexpr_arg_reads(name, args, span, known, sink);
+            check_sexpr_reads(name, args, span, known, sink);
         }
         // `${…}` import — normal-parse rvalue, checked by the ordinary path.
         Expansion(inner) => check_expr_reads(inner, known, sink),
         _ => check_arith_compound(a, span, known, sink),
     }
+}
+
+fn check_sexpr_reads(
+    name: &str,
+    args: &[ArithExpr],
+    span: Span,
+    known: &HashSet<String>,
+    sink: &mut ReadSink,
+) {
+    if sink.is_sexpr_callee(name) {
+        sink.collect_only(name);
+    } else if args.is_empty() {
+        sink.record(name, span, known);
+    } else {
+        sink.collect_only(name);
+        sink.flag_unknown_sexpr_callee(name, span);
+    }
+    check_sexpr_arg_reads(name, args, span, known, sink);
 }
 
 /// The structural (non-leaf, non-name) arith arms: recurse into operands.
@@ -12437,8 +12855,8 @@ fn check_arith_compound(
     known: &HashSet<String>,
     sink: &mut ReadSink,
 ) {
-    use crate::ir::ArithExpr::*;
-    match a {
+    use crate::ir::ArithExprKind::*;
+    match &a.kind {
         BinOp { left, right, .. } => {
             check_arith_reads(left, span, known, sink);
             check_arith_reads(right, span, known, sink);
@@ -12519,13 +12937,29 @@ fn check_assoc_values(pairs: &[(String, Expr)], known: &HashSet<String>, sink: &
 
 fn check_test_reads(test: &TestExpr, known: &HashSet<String>, sink: &mut ReadSink) {
     match test {
-        TestExpr::Unary { operand, .. } => check_expr_reads(operand, known, sink),
-        TestExpr::Binary { left, right, .. } => {
+        TestExpr {
+            kind: TestExprKind::Unary { operand, .. },
+            ..
+        } => check_expr_reads(operand, known, sink),
+        TestExpr {
+            kind: TestExprKind::Binary { left, right, .. },
+            ..
+        } => {
             check_expr_reads(left, known, sink);
             check_expr_reads(right, known, sink);
         }
-        TestExpr::Not(inner) => check_test_reads(inner, known, sink),
-        TestExpr::And(l, r) | TestExpr::Or(l, r) => {
+        TestExpr {
+            kind: TestExprKind::Not(inner),
+            ..
+        } => check_test_reads(inner, known, sink),
+        TestExpr {
+            kind: TestExprKind::And(l, r),
+            ..
+        }
+        | TestExpr {
+            kind: TestExprKind::Or(l, r),
+            ..
+        } => {
             check_test_reads(l, known, sink);
             check_test_reads(r, known, sink);
         }
@@ -13431,7 +13865,7 @@ pub enum ReservedScope {
 pub fn check_duplicate_function_definitions(program: &Program) -> Vec<Diagnostic> {
     let mut first_sites: HashMap<&str, Span> = HashMap::new();
     let mut diags = Vec::new();
-    for (function, span) in program.function_def_sites() {
+    for (function, span, _) in program.function_def_sites() {
         if let Some(first) = first_sites.get(function.name.as_str()) {
             diags.push(Diagnostic::error_span(
                 span,
@@ -13529,6 +13963,25 @@ fn flag_reserved(name: &str, what: &str, span: Span, diags: &mut Vec<Diagnostic>
     ));
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LoopTransferKind {
+    Break,
+    Continue,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct LoopTransfer {
+    pub(crate) source: NodeSource,
+    pub(crate) target: NodeSource,
+    pub(crate) kind: LoopTransferKind,
+}
+
+#[derive(Default)]
+pub(crate) struct LoopControlAnalysis {
+    pub(crate) transfers: HashMap<NodeId, LoopTransfer>,
+    pub(crate) diagnostics: Vec<Diagnostic>,
+}
+
 /// SB5081: `break`/`continue` outside any enclosing loop. The transform lowers
 /// both through `state.loop_stack`, and an empty stack makes them a **silent
 /// no-op** — the statement compiles and does nothing. bash warns; sash rejects.
@@ -13544,39 +13997,103 @@ fn flag_reserved(name: &str, what: &str, span: Span, diags: &mut Vec<Diagnostic>
 /// loop. A count that is not a literal decimal was worse than a no-op — a
 /// non-literal `continue $k` crashed the compiler in `literal_name_of`, and a
 /// non-numeric `continue abc` silently became `continue 1` via `unwrap_or(1)`.
-pub fn check_loop_control_context(program: &Program) -> Vec<Diagnostic> {
-    let mut diags = Vec::new();
+pub(crate) fn check_loop_control_context(program: &Program) -> LoopControlAnalysis {
+    let mut analysis = LoopControlAnalysis::default();
     for stmt in program.bodies().flatten() {
-        check_loop_control_stmt(stmt, false, &mut diags);
+        check_loop_control_stmt(stmt, &mut Vec::new(), &mut analysis);
     }
-    diags
+    analysis
 }
 
-fn check_loop_control_stmt(stmt: &Statement, in_loop: bool, diags: &mut Vec<Diagnostic>) {
+fn check_loop_control_stmt(
+    stmt: &Statement,
+    loops: &mut Vec<NodeSource>,
+    analysis: &mut LoopControlAnalysis,
+) {
     match &stmt.kind {
         StmtKind::Command(c) => {
-            diags.extend(loop_control_diag(c, stmt.span, in_loop));
-            descend_loop_control(stmt, in_loop, diags);
+            check_loop_control_command(c, stmt, loops, analysis);
+            descend_loop_control(stmt, loops, analysis);
         }
         // A loop body is a loop context; a function body resets it.
-        StmtKind::For(_) | StmtKind::While(_) => descend_loop_control(stmt, true, diags),
-        StmtKind::Function(f) => {
-            for s in &f.body {
-                check_loop_control_stmt(s, false, diags);
-            }
+        StmtKind::For(_) | StmtKind::While(_) => {
+            loops.push(stmt.source);
+            descend_loop_control(stmt, loops, analysis);
+            loops.pop();
         }
-        _ => descend_loop_control(stmt, in_loop, diags),
+        StmtKind::CFor(f) => check_c_for_loop_control(f, stmt.source, loops, analysis),
+        StmtKind::Function(f) => {
+            check_loop_control_body(&f.body, &mut Vec::new(), analysis);
+        }
+        _ => descend_loop_control(stmt, loops, analysis),
+    }
+}
+
+fn check_c_for_loop_control(
+    f: &CFor,
+    source: NodeSource,
+    loops: &mut Vec<NodeSource>,
+    analysis: &mut LoopControlAnalysis,
+) {
+    check_loop_control_body(&f.init, loops, analysis);
+    loops.push(source);
+    for s in f.condition.iter().chain(&f.body).chain(&f.update) {
+        check_loop_control_stmt(s, loops, analysis);
+    }
+    loops.pop();
+}
+
+fn check_loop_control_body(
+    body: &[Statement],
+    loops: &mut Vec<NodeSource>,
+    analysis: &mut LoopControlAnalysis,
+) {
+    for stmt in body {
+        check_loop_control_stmt(stmt, loops, analysis);
     }
 }
 
 /// Recurse into every child body: a structural body carries the loop context
 /// unchanged, and a `$( … )` body starts a fresh one, as a function body does.
-fn descend_loop_control(stmt: &Statement, in_loop: bool, diags: &mut Vec<Diagnostic>) {
+fn descend_loop_control(
+    stmt: &Statement,
+    loops: &mut Vec<NodeSource>,
+    analysis: &mut LoopControlAnalysis,
+) {
     for s in stmt.structural_bodies().into_iter().flatten() {
-        check_loop_control_stmt(s, in_loop, diags);
+        check_loop_control_stmt(s, loops, analysis);
     }
     for s in stmt.cmdsub_bodies().into_iter().flatten() {
-        check_loop_control_stmt(s, false, diags);
+        check_loop_control_stmt(s, &mut Vec::new(), analysis);
+    }
+}
+
+fn check_loop_control_command(
+    command: &Command,
+    stmt: &Statement,
+    loops: &[NodeSource],
+    analysis: &mut LoopControlAnalysis,
+) {
+    if let Some(diag) = loop_control_diag(command, stmt.span, !loops.is_empty()) {
+        analysis.diagnostics.push(diag);
+        return;
+    }
+    let kind = match expr_literal_str(&command.name) {
+        "break" => LoopTransferKind::Break,
+        "continue" => LoopTransferKind::Continue,
+        _ => return,
+    };
+    if let Some(id) = stmt.source.id {
+        let levels = command.args.first().map(expr_literal_str);
+        let index = loop_jump_index(levels, loops.len()).expect("validated enclosing loop");
+        analysis.transfers.insert(
+            id,
+            LoopTransfer {
+                source: stmt.source,
+                target: loops[index],
+                kind,
+            },
+        );
     }
 }
 
@@ -13665,17 +14182,126 @@ mod tests {
     use super::*;
 
     fn e(kind: ExprKind) -> Expr {
-        Expr {
-            kind,
-            span: Span::new(1, 1),
-        }
+        Expr::new(kind, Span::new(1, 1))
     }
 
     fn unary(var: &str) -> TestExpr {
-        TestExpr::Unary {
+        TestExpr::generated(TestExprKind::Unary {
             op: "-n".to_string(),
             operand: Box::new(e(ExprKind::SimpleExpansion(var.to_string()))),
+        })
+    }
+
+    #[test]
+    fn loop_controls_keep_initializers_and_function_boundaries() {
+        let (mut program, _) = crate::parse::parse(
+            r#"for outer in outer {
+    for ((;;)) {
+        break
+        continue
+        break 2
+        continue
+    }
+    fn inner {
+        for word in word {
+            break 99
         }
+    }
+}
+"#,
+        )
+        .unwrap();
+        let outer_source = program.statements[0].source;
+        let StmtKind::For(outer) = &mut program.statements[0].kind else {
+            panic!("expected outer for");
+        };
+        let inner_source = outer.body[0].source;
+        let StmtKind::CFor(inner) = &mut outer.body[0].kind else {
+            panic!("expected C-for");
+        };
+        // These header commands and the nested definition are API-only shapes.
+        inner.init.push(inner.body.remove(0));
+        inner.condition.clear();
+        inner.condition.push(inner.body.remove(0));
+        inner.update.push(inner.body.remove(0));
+        let expected = [
+            (inner.init[0].source, outer_source, LoopTransferKind::Break),
+            (
+                inner.condition[0].source,
+                inner_source,
+                LoopTransferKind::Continue,
+            ),
+            (
+                inner.update[0].source,
+                outer_source,
+                LoopTransferKind::Break,
+            ),
+            (
+                inner.body[0].source,
+                inner_source,
+                LoopTransferKind::Continue,
+            ),
+        ];
+        let StmtKind::Function(function) = &outer.body[1].kind else {
+            panic!("expected nested function");
+        };
+        let function_loop_source = function.body[0].source;
+        let StmtKind::For(function_loop) = &function.body[0].kind else {
+            panic!("expected function loop");
+        };
+        let nested = (
+            function_loop.body[0].source,
+            function_loop_source,
+            LoopTransferKind::Break,
+        );
+        let analysis = check_loop_control_context(&program);
+        assert!(analysis.diagnostics.is_empty());
+        assert_eq!(analysis.transfers.len(), 5);
+        for (source, target, kind) in expected.into_iter().chain([nested]) {
+            assert_eq!(
+                analysis.transfers[&source.id.unwrap()],
+                LoopTransfer {
+                    source,
+                    target,
+                    kind,
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn loop_controls_do_not_invent_valid_destinations_or_source_ids() {
+        let (mut program, _) = crate::parse::parse(
+            "break\ncontinue\nfor item in x {\nbreak 0\ncontinue $n\nbreak 2 3\nbreak\n}\n",
+        )
+        .unwrap();
+        let analysis = check_loop_control_context(&program);
+        assert_eq!(
+            analysis
+                .diagnostics
+                .iter()
+                .map(|diagnostic| diagnostic.code)
+                .collect::<Vec<_>>(),
+            ["SB5081", "SB5081", "SB5097", "SB5097", "SB5097"]
+        );
+        assert_eq!(analysis.transfers.len(), 1);
+        let valid = *analysis.transfers.values().next().unwrap();
+        assert_eq!(valid.target, program.statements[2].source);
+
+        program.statements[2].source.id = None;
+        let analysis = check_loop_control_context(&program);
+        assert_eq!(analysis.transfers.len(), 1);
+        assert_eq!(
+            analysis.transfers[&valid.source.id.unwrap()].target,
+            program.statements[2].source
+        );
+        let StmtKind::For(loop_body) = &mut program.statements[2].kind else {
+            panic!("expected for");
+        };
+        loop_body.body.last_mut().unwrap().source.id = None;
+        let analysis = check_loop_control_context(&program);
+        assert_eq!(analysis.diagnostics.len(), 5);
+        assert!(analysis.transfers.is_empty());
     }
 
     // `expr_uses_tainted` must stay total over `ExprKind` — a `_ => {}` there
@@ -13707,10 +14333,10 @@ mod tests {
     /// arith walkers in this file directly with the node the parser would
     /// never hand them.
     fn prefix_incdec() -> crate::ir::ArithExpr {
-        crate::ir::ArithExpr::PreIncDec {
+        crate::ir::ArithExpr::generated(crate::ir::ArithExprKind::PreIncDec {
             var: "x".into(),
             inc: true,
-        }
+        })
     }
 
     #[test]
@@ -13720,10 +14346,11 @@ mod tests {
         // SB4014 on the missing name — so the only way in is to hand the
         // walker the node directly.
         let c = crate::ir::Command {
+            source_name: None,
             best_effort: false,
             name: e(ExprKind::Literal("attest".to_string())),
             args: vec![e(ExprKind::Arithmetic(Box::new(
-                crate::ir::ArithExpr::Literal(1),
+                crate::ir::ArithExpr::generated(crate::ir::ArithExprKind::Literal(1)),
             )))],
         };
         let _ = attest_arith_near_miss(&c);
@@ -13760,12 +14387,12 @@ mod tests {
             mode: SinkMode::Flag(&mut diags),
             funcs: &funcs,
         };
-        let a = ArithExpr::SubscriptAssign {
+        let a = ArithExpr::generated(ArithExprKind::SubscriptAssign {
             name: "a".to_string(),
-            index: Box::new(ArithExpr::Literal(0)),
-            value: Box::new(ArithExpr::Literal(7)),
+            index: Box::new(ArithExpr::generated(ArithExprKind::Literal(0))),
+            value: Box::new(ArithExpr::generated(ArithExprKind::Literal(7))),
             op: None,
-        };
+        });
         check_arith_reads(&a, Span::new(1, 1), &HashSet::new(), &mut sink);
     }
 

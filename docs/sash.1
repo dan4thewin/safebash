@@ -104,9 +104,24 @@ compiled and linked against a matching
 It is not a standalone libc-based translation.
 .TP
 .B \-\-emit-ir
-Write the frontend IR as inert Janet data to standard output.
-This is the parsed program before internal lexical-name qualification,
-not lowered SSA or executable Janet code.
+Write versioned, inert JSON to standard output: the source-shaped frontend
+IR plus linked lexical, type, function and operation facts.
+This is not executable SSA. It reaches the shared SSA taint backstop and
+records any requested taint bypass.
+.TP
+.B \-\-skip-regex-validation
+Defer literal regex syntax validation to the IR consumer's selected engine.
+Requires
+.B \-\-emit-ir
+without
+.B \-\-emit-c
+or
+.BR \-\-manifest .
+Language, immutable-pattern proof and taint checks remain.
+This export route requires actual successful
+.B r?
+proof for parameter patterns; literal caller arguments alone do not certify
+them. Ordinary native/C compilation and default IR export remain unchanged.
 .TP
 .B \-\-manifest
 Write resolved external-command dependencies to standard output,
@@ -160,11 +175,17 @@ This option does not select a machine architecture, target runtime or linker,
 and does not run the program in a chroot.
 .TP
 .B \-\-trace
-Include branch and loop outcome tracing in a native executable.
-Enable it when running that executable with
-.BR SASH_TRACE=1 .
-Trace records go to standard error; this is not shell command tracing.
-The C emitter does not provide this tracing.
+Link the debug runtime (DD#138).
+The executable records directory changes, forks, executed argv,
+exec failures, reaped children and its exit status, plus
+.B NB
+notes, one line per record, to file descriptor 99 if it is open at launch,
+otherwise to a new private file
+.IR /tmp/sash-trace.PROGRAM.PID.XXXXXX .
+Recording is best effort and never changes the program's output or status.
+Native only; a program containing
+.B NB
+compiles only with this option.
 .TP
 .B \-\-no-taint
 Disable both frontend and SSA taint checking.
@@ -173,7 +194,7 @@ This explicitly disables taint checks; it does not validate external data.
 .TP
 .B \-\-no-taint-cst
 Testing switch: disable frontend/AST taint checking while retaining the
-SSA taint check for native and C emission.
+SSA taint check for IR, native and C emission.
 The spelling is historical; the compiler no longer has a CST.
 .TP
 .BR \-h ", " \-\-help
@@ -194,10 +215,10 @@ or
 instead of native compilation.
 Their payload goes to standard output; use shell redirection to save it.
 .PP
-IR and manifest output follow the frontend checks and lowering, but do
-not run the final SSA taint check used by native and C emission.
-Successful inspection is therefore not proof that executable emission
-will be accepted.
+IR, native and C emission reach the same final SSA taint check.
+Manifest output retains its earlier frontend/lowering admission boundary.
+JSON records check provenance and target qualifications; it does not
+authenticate edited data or prove an independent target supports the program.
 Extraction is a separate artifact-reading operation.
 .PP
 Native executables embed the source, IR and command manifest for
@@ -239,18 +260,11 @@ the selected native linker (default
 and
 .B unsquashfs
 when inspecting an image sysroot.
-.TP
-.B SASH_TRACE
-Read by the generated program, not a replacement for the compiler's
-.B \-\-trace
-option.
-Set it to
-.B 1
-to enable tracing in a trace-enabled native binary.
-An unset or empty value, or a value beginning with
-.BR 0 ,
-disables tracing.
 .SH FILES
+.TP
+.I sash-rt/target/trace/release/libsash_rt.a
+The debug runtime linked by
+.BR \-\-trace .
 .TP
 .I sash-rt/target/release/libsash_rt.a
 Default runtime archive for same-architecture native linking.
@@ -296,11 +310,11 @@ sash \-\-emit-c program.sb > program.c
 sash \-\-extract program source > recovered.sb
 .EE
 .PP
-Trace a branch in a native executable:
+Record a traced run on descriptor 99:
 .PP
 .EX
-sash \-\-trace \-c 'int n=1; if (( n > 0 )) { echo yes }' \-o traced
-SASH_TRACE=1 ./traced
+sash \-\-trace \-c 'NB start; /bin/true' \-o traced
+\&./traced 99> traced.log
 .EE
 .PP
 Cross-compile on x86-64 Linux with explicitly supplied target artifacts:

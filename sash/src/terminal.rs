@@ -5,14 +5,18 @@ use crate::ir::{HandlerKind, Span};
 use crate::ssa::*;
 use std::collections::{BTreeSet, HashSet};
 
-pub(crate) fn check_err(program: &SsaProgram, source: &crate::ir::Program) -> Vec<Diagnostic> {
+pub(crate) fn check_err(program: &SsaProgram) -> Vec<Diagnostic> {
     let Some(handler) = program.handlers.get(&HandlerKind::Err) else {
         return Vec::new();
     };
-    let imports = crate::validate::err_imports(source);
+    let imports = program
+        .binding_facts
+        .err_imports
+        .as_ref()
+        .expect("ERR checking requires retained import identities");
     let mut errors = Vec::new();
     for id in live_blocks(program, handler.block) {
-        block_readonly_failures(program, program.block(id), &imports, &mut errors);
+        block_readonly_failures(program, program.block(id), imports, &mut errors);
     }
     let mut seen = HashSet::new();
     errors.retain(|d| seen.insert((d.line, d.col, d.message.clone())));

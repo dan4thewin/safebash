@@ -35,7 +35,7 @@ fn parse_quoted_arm(
         Tok::AnsiCQuoted(s) => ExprKind::SingleQuoted(s.clone()),
         _ => unreachable!("parse_quoted_arm called with non-quoted token"),
     };
-    parts.push(Expr { kind, span });
+    parts.push(Expr::new(kind, span));
     Ok(())
 }
 
@@ -144,15 +144,30 @@ fn parse_word_parts(scanner: &mut Scanner, mode: AbsorbMode) -> Result<Expr, Dia
     // Concatenation continues only while the next token is adjacent (no
     // whitespace); the first part has nothing to be adjacent to.
     while parts.is_empty() || scanner.next_is_adjacent() {
-        let start = scanner.peek().span.start;
-        let tok = scanner.peek().token.clone();
-        let span = span_from(scanner, start);
-        if !absorb_one_part(scanner, &tok, span, start, mode, &mut parts)? {
+        if !absorb_word_part(scanner, mode, &mut parts)? {
             break;
         }
     }
 
-    parts_to_expr(parts, word_span)
+    Ok(parts_to_expr(parts, word_span)?.with_origin(scanner.source_since(word_start)))
+}
+
+fn absorb_word_part(
+    scanner: &mut Scanner,
+    mode: AbsorbMode,
+    parts: &mut Vec<Expr>,
+) -> Result<bool, Diagnostic> {
+    let start = scanner.peek().span.start;
+    let tok = scanner.peek().token.clone();
+    let span = span_from(scanner, start);
+    let first = parts.len();
+    if !absorb_one_part(scanner, &tok, span, start, mode, parts)? {
+        return Ok(false);
+    }
+    if parts.len() == first + 1 {
+        parts[first].source.origin = scanner.source_since(start);
+    }
+    Ok(true)
 }
 
 /// Consume the one token `tok` contributes to the word, pushing its part(s)
@@ -184,16 +199,13 @@ fn absorb_one_part(
         // the body ran to end of input, reported as SB4057 "unterminated `$(`"
         // with the `)` plainly there.
         Tok::RParen if scanner.in_cmd_sub() => return Ok(false),
-        _ => match literal_token_text(tok, mode) {
-            Some(text) => {
-                scanner.next();
-                parts.push(Expr {
-                    kind: ExprKind::Literal(text),
-                    span,
-                });
-            }
-            None => return Ok(false),
-        },
+        _ => {
+            let Some(text) = literal_token_text(tok, mode) else {
+                return Ok(false);
+            };
+            scanner.next();
+            parts.push(Expr::new(ExprKind::Literal(text), span));
+        }
     }
     Ok(true)
 }
@@ -220,28 +232,25 @@ fn literal_token_text(tok: &Tok, mode: AbsorbMode) -> Option<String> {
 /// the token before returning.
 fn parse_word_arm(scanner: &mut Scanner, w: String, span: Span) -> Result<Expr, Diagnostic> {
     scanner.next();
-    if w == "~" || w.starts_with("~/") {
-        // DD#53: no home-directory magic. An unquoted leading `~` has no
-        // clean compile-time meaning; reject it with a focused message
-        // (not the misleading $HOME SB5018) directing to the explicit form.
-        return Err(parse_error(
-            span,
-            "SB4036",
-            "unquoted leading `~` is not expanded — use $(getenv HOME) (with \
+    match w.as_str() {
+        word if word == "~" || word.starts_with("~/") => {
+            // DD#53: no home-directory magic. An unquoted leading `~` has no
+            // clean compile-time meaning; reject it with a focused message
+            // (not the misleading $HOME SB5018) directing to the explicit form.
+            Err(parse_error(
+                span,
+                "SB4036",
+                "unquoted leading `~` is not expanded — use $(getenv HOME) (with \
              a attest), or quote it (`'~'` / `\"~\"`) for a literal tilde"
-                .to_string(),
-        ));
+                    .to_string(),
+            ))
+        }
+        word if word.starts_with("@{") => parse_at_brace_disposition(word, span),
+        word if word.starts_with('@') && word.len() > 1 => {
+            Ok(Expr::param(&word[1..], Some("arrvals"), None, span))
+        }
+        _ => Ok(Expr::new(ExprKind::Literal(w), span)),
     }
-    if w.starts_with("@{") {
-        return parse_at_brace_disposition(&w, span);
-    }
-    if w.starts_with('@') && w.len() > 1 {
-        return Ok(Expr::param(&w[1..], Some("arrvals"), None, span));
-    }
-    Ok(Expr {
-        kind: ExprKind::Literal(w),
-        span,
-    })
 }
 
 /// DD#69/#84: `@{a:-WORD}` / `@{a:?WORD}` / `@{a:~}` external-splat disposition.
@@ -276,8 +285,8 @@ pub(crate) fn parse_at_brace_disposition(w: &str, span: Span) -> Result<Expr, Di
     if !is_identifier(name) {
         return Err(splat_disposition_malformed(span));
     }
-    Ok(Expr {
-        kind: ExprKind::ParameterExpansion(ParameterExpansion {
+    Ok(Expr::new(
+        ExprKind::ParameterExpansion(ParameterExpansion {
             name: name.to_string(),
             operator: Some(op.to_string()),
             operand,
@@ -285,7 +294,7 @@ pub(crate) fn parse_at_brace_disposition(w: &str, span: Span) -> Result<Expr, Di
             taint_off: after.starts_with('!'),
         }),
         span,
-    })
+    ))
 }
 
 /// The SB5033 "malformed `@{…}` disposition" diagnostic.
@@ -386,10 +395,7 @@ fn parse_disposition_literal(text: &str, span: Span) -> Result<Box<Expr>, Diagno
     } else {
         text.to_string()
     };
-    Ok(Box::new(Expr {
-        kind: ExprKind::Literal(literal),
-        span,
-    }))
+    Ok(Box::new(Expr::new(ExprKind::Literal(literal), span)))
 }
 
 fn disposition_default_expansion(span: Span) -> Diagnostic {
@@ -476,10 +482,7 @@ fn parse_dollar_arm(
         parts.push(e);
         return;
     }
-    parts.push(Expr {
-        kind: ExprKind::SimpleExpansion(name),
-        span,
-    });
+    parts.push(Expr::new(ExprKind::SimpleExpansion(name), span));
 }
 
 /// DD#111: variables are not magic in sash. Every `$X` punctuation form is
@@ -530,20 +533,21 @@ pub(crate) fn magic_sugar_intrinsic(name: &str) -> Option<&'static str> {
 /// Build `$(name)` — a single-command substitution with a bare literal head
 /// and no arguments. The shape `transform::resolve_single_cmdsubst` recognises.
 pub(crate) fn intrinsic_expansion(name: &str, span: Span) -> Expr {
-    Expr {
-        kind: ExprKind::CommandSubstitution(vec![Statement {
-            kind: StmtKind::Command(Command {
-                name: Expr {
-                    kind: ExprKind::Literal(name.to_string()),
-                    span,
-                },
-                best_effort: false,
-                args: vec![],
-            }),
-            span,
-        }]),
+    Expr::new(
+        ExprKind::CommandSubstitution(
+            (vec![Statement::new(
+                StmtKind::Command(Command {
+                    source_name: None,
+                    name: Expr::new(ExprKind::Literal(name.to_string()), span),
+                    best_effort: false,
+                    args: vec![],
+                }),
+                span,
+            )])
+            .into(),
+        ),
         span,
-    }
+    )
 }
 
 /// Collapse the collected `parts` into a final `Expr`: empty → error,
@@ -560,10 +564,7 @@ fn parts_to_expr(parts: Vec<Expr>, span: Span) -> Result<Expr, Diagnostic> {
         1 => Ok(parts.into_iter().next().unwrap()),
         _ => {
             let span = parts[0].span;
-            Ok(Expr {
-                kind: ExprKind::Concat(parts),
-                span,
-            })
+            Ok(Expr::new(ExprKind::Concat(parts), span))
         }
     }
 }
@@ -598,17 +599,14 @@ fn emit_string_part(
 ) -> Result<usize, Diagnostic> {
     Ok(match &parts_from_here[0] {
         StringPart::Literal(s) => {
-            result.push(Expr {
-                kind: ExprKind::Literal(s.clone()),
-                span,
-            });
+            result.push(Expr::new(ExprKind::Literal(s.clone()), span));
             1
         }
         StringPart::Variable(name) => {
-            result.push(magic_sugar_expansion(name, span).unwrap_or_else(|| Expr {
-                kind: ExprKind::SimpleExpansion(name.clone()),
-                span,
-            }));
+            result.push(
+                magic_sugar_expansion(name, span)
+                    .unwrap_or_else(|| Expr::new(ExprKind::SimpleExpansion(name.clone()), span)),
+            );
             1
         }
         StringPart::Expansion(content, origin) => {
@@ -624,10 +622,7 @@ fn emit_string_part(
             // swallowed into a literal 0 here, so `"$(( 1 +* 2 ))"` printed 0
             // while the identical expression outside quotes was a hard error.
             let arith = super::arith::parse_arith_str(content.trim(), span)?;
-            result.push(Expr {
-                kind: ExprKind::Arithmetic(Box::new(arith)),
-                span,
-            });
+            result.push(Expr::new(ExprKind::Arithmetic(Box::new(arith)), span));
             1
         }
     })
@@ -772,10 +767,10 @@ fn unrecognized_parameter_operator(rest: &str, name: &str, span: Span) -> Expr {
     Expr::param(
         name,
         Some("unrecognized"),
-        Some(Box::new(Expr {
-            kind: ExprKind::Literal(rest.to_string()),
+        Some(Box::new(Expr::new(
+            ExprKind::Literal(rest.to_string()),
             span,
-        })),
+        ))),
         span,
     )
 }
@@ -825,18 +820,18 @@ fn try_braced_splat(content: &str, span: Span, origin: Origin) -> Result<Option<
             return Ok(None);
         };
         let index = parse_subscript_index(&idx, span, origin.after(&content[..2]))?;
-        return Ok(Some(Expr {
-            kind: ExprKind::Subscript {
+        return Ok(Some(Expr::new(
+            ExprKind::Subscript {
                 name: sigil.to_string(),
                 index: Box::new(index),
             },
             span,
-        }));
+        )));
     }
-    Ok(Some(Expr {
-        kind: ExprKind::SimpleExpansion(sigil.to_string()),
+    Ok(Some(Expr::new(
+        ExprKind::SimpleExpansion(sigil.to_string()),
         span,
-    }))
+    )))
 }
 
 /// `${#…}` length sugar — retired entirely (DD#75 §4, amended 2026-08-27).
@@ -949,13 +944,13 @@ fn subscript_with_index(
     let index = Box::new(parse_subscript_index(idx, span, origin)?);
 
     if after_bracket.is_empty() {
-        return Ok(Expr {
-            kind: ExprKind::Subscript {
+        return Ok(Expr::new(
+            ExprKind::Subscript {
                 name: name.to_string(),
                 index,
             },
             span,
-        });
+        ));
     }
 
     // `${a[i]OP}` — a trailing operator applies to the *cell* value. DG: a
@@ -1240,46 +1235,41 @@ fn build_sed_or_malformed(
     if let Some(expr) = build_sed_sub(body, subject, span, origin)? {
         return Ok(expr);
     }
-    Ok(Expr {
-        kind: ExprKind::ParameterExpansion(ParameterExpansion {
+    Ok(Expr::new(
+        ExprKind::ParameterExpansion(ParameterExpansion {
             name: name.to_string(),
             operator: Some("s_malformed".to_string()),
-            operand: Some(Box::new(Expr {
-                kind: ExprKind::Literal(rest.to_string()),
+            operand: Some(Box::new(Expr::new(
+                ExprKind::Literal(rest.to_string()),
                 span,
-            })),
+            ))),
             index: None,
             taint_off: false,
         }),
         span,
-    })
+    ))
 }
 
 /// `"${a[i]}"` as a single interpolating argument — the cell read as a sed
 /// subject, mirroring `quoted_var_expr` for a scalar variable.
 fn quoted_cell_expr(name: &str, index: Box<Expr>, span: Span) -> Expr {
-    Expr {
-        kind: ExprKind::DoubleQuoted(vec![Expr {
-            kind: ExprKind::Subscript {
+    Expr::new(
+        ExprKind::DoubleQuoted(vec![Expr::new(
+            ExprKind::Subscript {
                 name: name.to_string(),
                 index,
             },
             span,
-        }]),
+        )]),
         span,
-    }
+    )
 }
 
 /// `"$var"` as a single interpolating argument (the substitution subject).
 fn quoted_var_expr(name: &str, span: Span) -> Expr {
-    let inner = magic_sugar_expansion(name, span).unwrap_or_else(|| Expr {
-        kind: ExprKind::SimpleExpansion(name.to_string()),
-        span,
-    });
-    Expr {
-        kind: ExprKind::DoubleQuoted(vec![inner]),
-        span,
-    }
+    let inner = magic_sugar_expansion(name, span)
+        .unwrap_or_else(|| Expr::new(ExprKind::SimpleExpansion(name.to_string()), span));
+    Expr::new(ExprKind::DoubleQuoted(vec![inner]), span)
 }
 
 /// Split ONE edit off the front of a chain body: `RE/SUB/FLAGS` plus whatever
@@ -1377,24 +1367,21 @@ fn build_one_sed_sub(
     let cmd_name = if flags == "g" { "gsub" } else { "sub" };
     let re_expr = *parse_interpolating_word(re, span, origin)?;
     let sub_expr = *parse_interpolating_word(sub, span, origin.after(re).after("/"))?;
-    let cmd = Statement {
-        kind: StmtKind::Command(Command {
-            name: Expr {
-                kind: ExprKind::Literal(cmd_name.to_string()),
-                span,
-            },
+    let cmd = Statement::new(
+        StmtKind::Command(Command {
+            source_name: None,
+            name: Expr::new(ExprKind::Literal(cmd_name.to_string()), span),
             best_effort: false,
             args: vec![subject, re_expr, sub_expr],
         }),
         span,
-    };
-    Ok(Expr {
-        kind: ExprKind::CommandSubstitution(vec![Statement {
-            kind: StmtKind::Suppressed(Box::new(cmd)),
-            span,
-        }]),
+    );
+    Ok(Expr::new(
+        ExprKind::CommandSubstitution(
+            (vec![Statement::new(StmtKind::Suppressed(Box::new(cmd)), span)]).into(),
+        ),
         span,
-    })
+    ))
 }
 
 /// `${var:offset}` / `${var:offset:length}` — substring.
@@ -1411,19 +1398,16 @@ fn try_substring_op(rest: &str, name: &str, span: Span) -> Option<Expr> {
     } else {
         sub_content.to_string()
     };
-    Some(Expr {
-        kind: ExprKind::ParameterExpansion(ParameterExpansion {
+    Some(Expr::new(
+        ExprKind::ParameterExpansion(ParameterExpansion {
             name: name.to_string(),
             operator: Some("substring".to_string()),
-            operand: Some(Box::new(Expr {
-                kind: ExprKind::Literal(operand),
-                span,
-            })),
+            operand: Some(Box::new(Expr::new(ExprKind::Literal(operand), span))),
             index: None,
             taint_off: false,
         }),
         span,
-    })
+    ))
 }
 
 /// `${var@X}` — parameter transform (rejected SB4015 downstream).
@@ -1506,21 +1490,16 @@ fn parse_disposition_operator(
     // `/`//` operator strings. No glob→regex lowering — it never reaches codegen.
     let is_slash_op = matches!(op_str.as_str(), "/" | "//" | "/#" | "/%");
     if is_slash_op {
-        return Ok(Some(Expr {
-            kind: ExprKind::ParameterExpansion(ParameterExpansion {
+        return Ok(Some(Expr::new(
+            ExprKind::ParameterExpansion(ParameterExpansion {
                 name: name.to_string(),
                 operator: Some("glob_replace".to_string()),
-                operand: operand_str.map(|s| {
-                    Box::new(Expr {
-                        kind: ExprKind::Literal(s),
-                        span,
-                    })
-                }),
+                operand: operand_str.map(|s| Box::new(Expr::new(ExprKind::Literal(s), span))),
                 index: None,
                 taint_off: false,
             }),
             span,
-        }));
+        )));
     }
     // DD#65 + DD#78 (DG, 2026-09-30): the `:-` default and the `:?` abort
     // message are both plain LITERALS. See `parse_disposition_literal` for the
@@ -1533,15 +1512,10 @@ fn parse_disposition_operator(
             .map(|s| parse_disposition_literal(&s, span))
             .transpose()?
     } else {
-        operand_str.map(|s| {
-            Box::new(Expr {
-                kind: ExprKind::Literal(s),
-                span,
-            })
-        })
+        operand_str.map(|s| Box::new(Expr::new(ExprKind::Literal(s), span)))
     };
-    Ok(Some(Expr {
-        kind: ExprKind::ParameterExpansion(ParameterExpansion {
+    Ok(Some(Expr::new(
+        ExprKind::ParameterExpansion(ParameterExpansion {
             name: name.to_string(),
             operator: Some(op_str),
             operand,
@@ -1549,7 +1523,7 @@ fn parse_disposition_operator(
             taint_off: false,
         }),
         span,
-    }))
+    )))
 }
 
 /// A `"…"`-body word: `$var`/`${…}`/`$(…)`/`$((…))`/`$'…'` interpolate; every
@@ -1574,10 +1548,7 @@ fn parse_interpolating_word(s: &str, span: Span, origin: Origin) -> Result<Box<E
     let parts = scanner.scan_default_body();
     let exprs = string_parts_to_exprs(&parts, span, &scanner);
     let exprs = with_scanner_fatal(&scanner, exprs)?;
-    Ok(Box::new(Expr {
-        kind: ExprKind::DoubleQuoted(exprs),
-        span,
-    }))
+    Ok(Box::new(Expr::new(ExprKind::DoubleQuoted(exprs), span)))
 }
 
 fn parse_subscript_operator(name: &str, after: &str, span: Span) -> Option<Expr> {
@@ -1592,14 +1563,9 @@ fn parse_subscript_operator(name: &str, after: &str, span: Span) -> Option<Expr>
     // DD#65: the per-element array modifiers `${arr[@]OP}` are dropped — they
     // reject at parse (SB4034, operator `arrvals_<op>`). No glob→regex lowering:
     // the operand is never used because the operator is rejected before codegen.
-    let operand = operand_str.map(|s| {
-        Box::new(Expr {
-            kind: ExprKind::Literal(s),
-            span,
-        })
-    });
-    Some(Expr {
-        kind: ExprKind::ParameterExpansion(ParameterExpansion {
+    let operand = operand_str.map(|s| Box::new(Expr::new(ExprKind::Literal(s), span)));
+    Some(Expr::new(
+        ExprKind::ParameterExpansion(ParameterExpansion {
             name: name.to_string(),
             operator: Some(format!("arrvals_{}", op_str)),
             operand,
@@ -1607,7 +1573,7 @@ fn parse_subscript_operator(name: &str, after: &str, span: Span) -> Option<Expr>
             taint_off: false,
         }),
         span,
-    })
+    ))
 }
 
 // ── Operator splitting ─────────────────────────────────────────────
@@ -1644,8 +1610,9 @@ pub fn parse_command_substitution(scanner: &mut Scanner, span: Span) -> Result<E
         return parse_slurp_form(scanner, span);
     }
 
+    let start = scanner.peek().span.start;
     let mut stmts = Vec::new();
-    let mut closed = false;
+    let mut closed = None;
     scanner.enter_cmd_sub();
     let shortcut = collect_cmd_sub_body(scanner, span, &mut stmts, &mut closed)
         .map_err(|d| rediagnose_stray(scanner, span, d));
@@ -1654,34 +1621,30 @@ pub fn parse_command_substitution(scanner: &mut Scanner, span: Span) -> Result<E
         return Ok(e);
     }
 
-    if !closed {
-        return Err(unterminated_cmd_sub_diag(span));
-    }
-
-    Ok(Expr {
-        kind: ExprKind::CommandSubstitution(stmts),
-        span,
-    })
+    let end = closed.ok_or_else(|| unterminated_cmd_sub_diag(span))?;
+    let body =
+        Body::new(stmts, span_from(scanner, start)).with_origin(scanner.source_range(start, end));
+    Ok(Expr::new(ExprKind::CommandSubstitution(body), span))
 }
 
 /// Consume the body of a `$( … )`, pushing statements into `stmts`.
 ///
 /// `Ok(Some(expr))` when a first-word shortcut (`$(status)`, `$(getcpid)`)
 /// consumed the whole substitution and produced the expression itself.
-/// `Ok(None)` when the body ended — and then `closed` says *how*: `true`
-/// for a `)`, `false` for end of input, which the caller turns into
+/// `Ok(None)` when the body ended — and then `closed` retains the closing
+/// token's start, or `None` for end of input, which the caller turns into
 /// SB4057. Keeping the two apart is the whole point; the predecessor
 /// broke out of this loop on either and could no longer tell.
 fn collect_cmd_sub_body(
     scanner: &mut Scanner,
     span: Span,
     stmts: &mut Vec<Statement>,
-    closed: &mut bool,
+    closed: &mut Option<usize>,
 ) -> Result<Option<Expr>, Diagnostic> {
     while !scanner.at_eof() {
         match cmd_sub_body_step(scanner, span, stmts)? {
-            CmdSubStep::Closed => {
-                *closed = true;
+            CmdSubStep::Closed(end) => {
+                *closed = Some(end);
                 return Ok(None);
             }
             CmdSubStep::Return(e) => return Ok(Some(e)),
@@ -1762,7 +1725,7 @@ fn cmd_sub_close_step(scanner: &mut Scanner, depth: &mut usize) -> Option<bool> 
 /// are answered in one place and reported in one vocabulary.
 enum CmdSubStep {
     /// A `)` ended the substitution; the caller records *how* it ended.
-    Closed,
+    Closed(usize),
     /// A `;` or newline between statements — nothing to record.
     Skipped,
     /// First-word special shortcut consumed the whole $(...); caller returns this Expr.
@@ -1780,8 +1743,8 @@ fn cmd_sub_body_step(
     let tok = scanner.peek().token.clone();
     match tok {
         Tok::RParen => {
-            scanner.next();
-            Ok(CmdSubStep::Closed)
+            let end = scanner.next().span.start;
+            Ok(CmdSubStep::Closed(end))
         }
         Tok::Newline | Tok::Semi => {
             scanner.next();
@@ -1832,10 +1795,7 @@ fn parse_slurp_form(scanner: &mut Scanner, span: Span) -> Result<Expr, Diagnosti
     scanner.next();
     let file_expr = parse_expr(scanner)?;
     expect_rparen(scanner, span)?;
-    Ok(Expr {
-        kind: ExprKind::SlurpFile(Box::new(file_expr)),
-        span,
-    })
+    Ok(Expr::new(ExprKind::SlurpFile(Box::new(file_expr)), span))
 }
 
 /// Probe for the bareword stateful-slot substitutions `$(status)` and
@@ -1885,26 +1845,18 @@ fn expect_rparen(scanner: &mut Scanner, span: Span) -> Result<(), Diagnostic> {
 pub fn parse_array_literal(scanner: &mut Scanner, span: Span) -> Result<Expr, Diagnostic> {
     let mut elems = Vec::new();
     let mut assoc_pairs: Vec<(String, Expr)> = Vec::new();
-    let mut is_assoc = false;
-
-    loop {
-        if array_literal_at_end(scanner) {
-            break;
-        }
+    while !array_literal_at_end(scanner) {
         if let Some((key, val)) = try_parse_assoc_element(scanner)? {
-            is_assoc = true;
             assoc_pairs.push((key, val));
             continue;
         }
         elems.push(parse_expr(scanner)?);
     }
 
-    let kind = if is_assoc {
-        ExprKind::AssocArray(assoc_pairs)
-    } else {
-        ExprKind::Array(elems)
-    };
-    Ok(Expr { kind, span })
+    if !assoc_pairs.is_empty() {
+        return Ok(Expr::new(ExprKind::AssocArray(assoc_pairs), span));
+    }
+    Ok(Expr::new(ExprKind::Array(elems), span))
 }
 
 /// Skip blank lines inside an `=(...)` literal and report whether the list is

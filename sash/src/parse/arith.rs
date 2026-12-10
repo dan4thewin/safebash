@@ -29,13 +29,16 @@ fn arith_error(span: Span, message: String) -> Diagnostic {
 /// intrinsic's arith spelling is the sexpr call, so they desugar to exactly
 /// what `(getpid)` parses to — `resolve_nullary_sexpr` then routes each to its
 /// lowering. Anything else is a real `$name` operand and stays one.
-fn dollar_var_atom(name: String) -> ArithExpr {
+fn dollar_var_atom(name: String, span: Span) -> ArithExpr {
     match crate::parse::expr::magic_sugar_intrinsic(&name) {
-        Some(intrinsic) => ArithExpr::FuncCall {
-            name: intrinsic.to_string(),
-            args: vec![],
-        },
-        None => ArithExpr::DollarVar(name),
+        Some(intrinsic) => ArithExpr::new(
+            ArithExprKind::FuncCall {
+                name: intrinsic.to_string(),
+                args: vec![],
+            },
+            span,
+        ),
+        None => ArithExpr::new(ArithExprKind::DollarVar(name), span),
     }
 }
 
@@ -123,10 +126,7 @@ pub fn parse_arith_expansion(scanner: &mut Scanner, span: Span) -> Result<Expr, 
             ),
         ));
     }
-    Ok(Expr {
-        kind: ExprKind::Arithmetic(Box::new(expr)),
-        span,
-    })
+    Ok(Expr::new(ExprKind::Arithmetic(Box::new(expr)), span))
 }
 
 /// The target of a **top-level** `$(( … ))` mutation, or `None`.
@@ -147,9 +147,18 @@ pub fn parse_arith_expansion(scanner: &mut Scanner, span: Span) -> Result<Expr, 
 fn expansion_mutation_brief(expr: &crate::ir::ArithExpr) -> Option<String> {
     use crate::ir::ArithExpr;
     match expr {
-        ArithExpr::Assign { var, .. }
-        | ArithExpr::CompoundAssign { var, .. }
-        | ArithExpr::PostIncDec { var, .. } => Some(crate::ir::mutation_target_brief(var, false)),
+        ArithExpr {
+            kind: ArithExprKind::Assign { var, .. },
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::CompoundAssign { var, .. },
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::PostIncDec { var, .. },
+            ..
+        } => Some(crate::ir::mutation_target_brief(var, false)),
         _ => None,
     }
 }
@@ -189,7 +198,11 @@ fn reject_prefix_incdec(
     span: crate::ir::Span,
 ) -> Result<(), Diagnostic> {
     use crate::ir::ArithExpr;
-    if let ArithExpr::PreIncDec { var, inc } = expr {
+    if let ArithExpr {
+        kind: ArithExprKind::PreIncDec { var, inc },
+        ..
+    } = expr
+    {
         return Err(prefix_incdec_error(var, *inc, span));
     }
     for child in expr.children() {
@@ -239,23 +252,18 @@ fn reject_nested_mutation(
     expr: &crate::ir::ArithExpr,
     span: crate::ir::Span,
 ) -> Result<(), Diagnostic> {
-    use crate::ir::ArithExpr;
-    match expr {
-        ArithExpr::Assign { value, .. }
-        | ArithExpr::CompoundAssign { value, .. }
-        | ArithExpr::SubscriptAssign { value, .. } => {
-            match crate::ir::mutation_target_in(value) {
-                Some(target) => Err(arith_error(span, format!(
+    match &expr.kind {
+        ArithExprKind::Assign { value, .. }
+        | ArithExprKind::CompoundAssign { value, .. }
+        | ArithExprKind::SubscriptAssign { value, .. } => {
+            crate::ir::mutation_target_in(value).map_or(Ok(()), |target| {
+                Err(arith_error(span, format!(
                     "mutation of {target} not allowed in statement (( )) expression context — use (( )) statement instead"
-                ))),
-                None => Ok(()),
-            }
+                )))
+            })
         }
-        ArithExpr::Comma(exprs) => {
-            for e in exprs {
-                reject_nested_mutation(e, span)?;
-            }
-            Ok(())
+        ArithExprKind::Comma(exprs) => {
+            exprs.iter().try_for_each(|expr| reject_nested_mutation(expr, span))
         }
         _ => Ok(()),
     }
@@ -266,7 +274,7 @@ fn reject_nested_mutation(
 pub fn parse_arith_str(input: &str, span: Span) -> Result<ArithExpr, Diagnostic> {
     let trimmed = input.trim();
     if trimmed.is_empty() {
-        return Ok(ArithExpr::Literal(0));
+        return Ok(ArithExpr::new(ArithExprKind::Literal(0), span));
     }
     let tokens = tokenize_arith(trimmed);
     // A run of nothing but *terminators* is a legitimately empty expression —
@@ -277,7 +285,7 @@ pub fn parse_arith_str(input: &str, span: Span) -> Result<ArithExpr, Diagnostic>
     // A `,` is a separator and owes an expression on each side, so `,,` is an
     // error rather than an empty expression (DD#94).
     if tokens.iter().all(|t| matches!(t, ATok::Sep)) {
-        return Ok(ArithExpr::Literal(0));
+        return Ok(ArithExpr::new(ArithExprKind::Literal(0), span));
     }
     let mut parser = ArithParser {
         tokens,
@@ -317,12 +325,30 @@ fn reject_trailing_token(parser: &ArithParser, span: Span) -> Result<(), Diagnos
 /// Classify an arithmetic expression as mutation vs. comparison/test.
 pub fn classify_arith_expr(expr: &ArithExpr) -> ArithKind {
     match expr {
-        ArithExpr::PreIncDec { .. } => unreachable!("{}", crate::ir::PREFIX_INCDEC_INVARIANT),
-        ArithExpr::Assign { .. }
-        | ArithExpr::CompoundAssign { .. }
-        | ArithExpr::PostIncDec { .. }
-        | ArithExpr::SubscriptAssign { .. } => ArithKind::Mutation,
-        ArithExpr::Comma(exprs) => {
+        ArithExpr {
+            kind: ArithExprKind::PreIncDec { .. },
+            ..
+        } => unreachable!("{}", crate::ir::PREFIX_INCDEC_INVARIANT),
+        ArithExpr {
+            kind: ArithExprKind::Assign { .. },
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::CompoundAssign { .. },
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::PostIncDec { .. },
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::SubscriptAssign { .. },
+            ..
+        } => ArithKind::Mutation,
+        ArithExpr {
+            kind: ArithExprKind::Comma(exprs),
+            ..
+        } => {
             // If any part is a mutation, the whole thing is
             if exprs
                 .iter()
@@ -333,16 +359,20 @@ pub fn classify_arith_expr(expr: &ArithExpr) -> ArithKind {
                 ArithKind::Test
             }
         }
-        ArithExpr::BinOp {
-            op:
-                IrArithOp::Eq
-                | IrArithOp::Ne
-                | IrArithOp::Lt
-                | IrArithOp::Le
-                | IrArithOp::Gt
-                | IrArithOp::Ge
-                | IrArithOp::And
-                | IrArithOp::Or,
+        ArithExpr {
+            kind:
+                ArithExprKind::BinOp {
+                    op:
+                        IrArithOp::Eq
+                        | IrArithOp::Ne
+                        | IrArithOp::Lt
+                        | IrArithOp::Le
+                        | IrArithOp::Gt
+                        | IrArithOp::Ge
+                        | IrArithOp::And
+                        | IrArithOp::Or,
+                    ..
+                },
             ..
         } => ArithKind::Comparison,
         _ => ArithKind::Test,
@@ -373,7 +403,7 @@ pub fn lower_arith_command(expr: ArithExpr, span: Span) -> Statement {
     }
 }
 
-/// Lower a C-style for loop: for (( init; cond; update )); do body; done
+/// Retain a C-style for loop and its separately parsed header clauses.
 ///
 /// Every slot **propagates** its parse error. It used to swallow all three
 /// with `if let Ok(...)`, which did not merely lose a diagnostic — it built a
@@ -387,67 +417,30 @@ pub fn lower_c_style_for(
     init: &str,
     cond: &str,
     update: &str,
-    body: Vec<Statement>,
+    body: Body,
     span: Span,
 ) -> Result<Statement, Diagnostic> {
-    // Init
-    let mut init_stmts = Vec::new();
-    let init_trimmed = init.trim();
-    if !init_trimmed.is_empty() {
-        init_stmts.push(lower_arith_command(
-            parse_arith_slot(init_trimmed, span)?,
-            span,
-        ));
-    }
-
-    // Condition. An empty slot is the deliberate `for (( ;; ))` spelling and
-    // is the ONLY thing that may become `true` here.
-    //
-    // This goes through `lower_arith_command`, not straight to
-    // `lower_arith_test_structured`, so that a DD#31 comma condition decomposes
-    // into a `Group` exactly as it does for `if` / `while` / `until`. Bypassing
-    // it left the mutation embedded in a single `ArithTest`, where
-    // `check_arith_test_placement` rejected it (SB4020) — so
-    // `for (( ; k++, k<3; ))` was the one condition context of four that
-    // refused a form bash accepts, and that the other three compile.
-    let cond_trimmed = cond.trim();
-    let condition = if cond_trimmed.is_empty() {
-        vec![Statement::true_cmd(span)]
-    } else {
-        vec![lower_arith_command(
-            parse_arith_slot(cond_trimmed, span)?,
-            span,
-        )]
-    };
-
-    // Update
-    let mut loop_body = body;
-    let update_trimmed = update.trim();
-    if !update_trimmed.is_empty() {
-        loop_body.push(lower_arith_command(
-            parse_arith_slot(update_trimmed, span)?,
-            span,
-        ));
-    }
-
-    let while_stmt = Statement {
-        kind: StmtKind::While(While {
-            condition,
-            body: loop_body,
-            until: false,
+    Ok(Statement::new(
+        StmtKind::CFor(CFor {
+            init: (c_for_clause(init, span)?),
+            condition: (c_for_clause(cond, span)?),
+            update: (c_for_clause(update, span)?),
+            body: (body),
         }),
         span,
-    };
+    ))
+}
 
-    let mut group_body = init_stmts;
-    group_body.push(while_stmt);
-    Ok(Statement {
-        kind: StmtKind::Group(Group {
-            body: group_body,
-            origin: GroupOrigin::CStyleFor,
-        }),
+fn c_for_clause(text: &str, span: Span) -> Result<Body, Diagnostic> {
+    let text = text.trim();
+    if text.is_empty() {
+        return Ok(Body::default());
+    }
+    // Keep DD31's mutation/comma lowering identical in every arithmetic slot.
+    Ok(Body::new(
+        vec![lower_arith_command(parse_arith_slot(text, span)?, span)],
         span,
-    })
+    ))
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -671,25 +664,23 @@ pub fn parse_dd72_literal(s: &str) -> Option<i64> {
         Some(rest) => (true, rest),
         None => (false, s),
     };
-    let mag = parse_dd72_unsigned(body)?;
+    let Some(radix) = radix_prefix(body.as_bytes()) else {
+        return parse_dd72_decimal(s, body);
+    };
+    let mag = parse_dd72_radix(&body[2..], radix)?;
     Some(if neg { mag.wrapping_neg() } else { mag })
 }
 
-fn parse_dd72_unsigned(body: &str) -> Option<i64> {
-    let bytes = body.as_bytes();
-    if let Some(radix) = radix_prefix(bytes) {
-        let digits = &body[2..];
-        if digits.is_empty() || !digits.bytes().all(|b| (b as char).is_digit(radix)) {
-            return None;
-        }
-        return u64::from_str_radix(digits, radix).ok().map(|v| v as i64);
+fn parse_dd72_radix(digits: &str, radix: u32) -> Option<i64> {
+    if digits.is_empty() || !digits.bytes().all(|b| (b as char).is_digit(radix)) {
+        return None;
     }
-    parse_dd72_decimal(body)
+    u64::from_str_radix(digits, radix).ok().map(|v| v as i64)
 }
 
-/// A plain DD#72 decimal magnitude: non-empty ASCII digits, no leading zero
-/// except a lone `0` (leading-zero octal is rejected). `None` otherwise.
-fn parse_dd72_decimal(body: &str) -> Option<i64> {
+/// Validate the unsigned spelling, but parse the sign with the digits:
+/// i64::MIN's positive magnitude is not itself representable.
+fn parse_dd72_decimal(literal: &str, body: &str) -> Option<i64> {
     let bytes = body.as_bytes();
     if body.is_empty() || !bytes.iter().all(|b| b.is_ascii_digit()) {
         return None;
@@ -697,7 +688,7 @@ fn parse_dd72_decimal(body: &str) -> Option<i64> {
     if body.len() > 1 && bytes[0] == b'0' {
         return None;
     }
-    body.parse::<i64>().ok()
+    literal.parse::<i64>().ok()
 }
 
 /// The radix for a `0x`/`0o`/`0b` prefix (case-insensitive), or `None`.
@@ -881,7 +872,7 @@ fn parse_bare_subscript_index(index: &str, span: Span) -> Result<ArithExpr, Diag
     }
     let origin = super::lexer::Origin::Within(span.line, span.col);
     let word = super::expr::parse_subscript_index(index, span, origin)?;
-    let index = ArithExpr::Expansion(Box::new(word));
+    let index = ArithExpr::new(ArithExprKind::Expansion(Box::new(word)), span);
     if index.quoted_subscript_key().is_none() {
         return Err(Diagnostic::error_span(
             span,
@@ -990,80 +981,93 @@ impl ArithParser {
     /// Parse an expression with given minimum binding power.
     fn parse_expr(&mut self, min_bp: u8) -> Result<ArithExpr, Diagnostic> {
         let mut lhs = self.parse_prefix()?;
-
         loop {
-            if let Some(new_lhs) = self.try_postfix(&lhs) {
-                lhs = new_lhs;
-                continue;
-            }
-
-            if let Some(result) = self.try_assignment(&lhs)? {
-                lhs = result;
-                continue;
-            }
-
-            if self.peek() == Some(&ATok::Question) {
-                if min_bp > 2 {
-                    break;
-                }
-                self.advance();
-                let true_val = self.parse_expr(0)?;
-                self.expect(&ATok::Colon)?;
-                let false_val = self.parse_expr(2)?; // right-associative
-                lhs = ArithExpr::Ternary {
-                    cond: Box::new(lhs),
-                    true_val: Box::new(true_val),
-                    false_val: Box::new(false_val),
-                };
-                continue;
-            }
-
-            let Some((op, (l_bp, r_bp))) = self.peek().and_then(binary_op_for) else {
-                break;
+            lhs = match self.parse_expr_tail(lhs, min_bp)? {
+                std::ops::ControlFlow::Continue(next) => next,
+                std::ops::ControlFlow::Break(value) => return Ok(value),
             };
-            if l_bp < min_bp {
-                break;
-            }
-            self.advance();
-            let rhs = self.parse_expr(r_bp)?;
-            lhs = ArithExpr::BinOp {
+        }
+    }
+
+    fn parse_expr_tail(
+        &mut self,
+        lhs: ArithExpr,
+        min_bp: u8,
+    ) -> Result<std::ops::ControlFlow<ArithExpr, ArithExpr>, Diagnostic> {
+        use std::ops::ControlFlow::{Break, Continue};
+        if let Some(next) = self.try_postfix(&lhs) {
+            return Ok(Continue(next));
+        }
+        if let Some(next) = self.try_assignment(&lhs)? {
+            return Ok(Continue(next));
+        }
+        if self.peek() == Some(&ATok::Question) {
+            return self.parse_ternary_tail(lhs, min_bp);
+        }
+        let Some((op, (l_bp, r_bp))) = self.peek().and_then(binary_op_for) else {
+            return Ok(Break(lhs));
+        };
+        if l_bp < min_bp {
+            return Ok(Break(lhs));
+        }
+        self.advance();
+        let rhs = self.parse_expr(r_bp)?;
+        Ok(Continue(ArithExpr::new(
+            ArithExprKind::BinOp {
                 left: Box::new(lhs),
                 op,
                 right: Box::new(rhs),
-            };
-        }
+            },
+            self.span,
+        )))
+    }
 
-        Ok(lhs)
+    fn parse_ternary_tail(
+        &mut self,
+        lhs: ArithExpr,
+        min_bp: u8,
+    ) -> Result<std::ops::ControlFlow<ArithExpr, ArithExpr>, Diagnostic> {
+        if min_bp > 2 {
+            return Ok(std::ops::ControlFlow::Break(lhs));
+        }
+        self.advance();
+        let true_val = self.parse_expr(0)?;
+        self.expect(&ATok::Colon)?;
+        let false_val = self.parse_expr(2)?; // right-associative
+        Ok(std::ops::ControlFlow::Continue(ArithExpr::new(
+            ArithExprKind::Ternary {
+                cond: Box::new(lhs),
+                true_val: Box::new(true_val),
+                false_val: Box::new(false_val),
+            },
+            self.span,
+        )))
     }
 
     /// Handle `var++` and `var--` postfix. Returns the new LHS if consumed.
     fn try_postfix(&mut self, lhs: &ArithExpr) -> Option<ArithExpr> {
-        let inc = match self.peek()? {
-            ATok::PlusPlus => true,
-            ATok::MinusMinus => false,
+        let (inc, op) = match self.peek()? {
+            ATok::PlusPlus => (true, IrArithOp::Add),
+            ATok::MinusMinus => (false, IrArithOp::Sub),
             _ => return None,
         };
-        match lhs {
-            ArithExpr::Var(name) => {
-                let name = name.clone();
-                self.advance();
-                Some(ArithExpr::PostIncDec { var: name, inc })
-            }
+        let kind = match &lhs.kind {
+            ArithExprKind::Var(name) => ArithExprKind::PostIncDec {
+                var: name.clone(),
+                inc,
+            },
             // arith-subscript model B (Stage 2): `a[i]++` / `a[i]--` → a
             // subscript assign of `a[i] ± 1`.
-            ArithExpr::Subscript { name, index } => {
-                let (name, index) = (name.clone(), index.clone());
-                self.advance();
-                let op = if inc { IrArithOp::Add } else { IrArithOp::Sub };
-                Some(ArithExpr::SubscriptAssign {
-                    name,
-                    index,
-                    op: Some(op),
-                    value: Box::new(ArithExpr::Literal(1)),
-                })
-            }
-            _ => None,
-        }
+            ArithExprKind::Subscript { name, index } => ArithExprKind::SubscriptAssign {
+                name: name.clone(),
+                index: index.clone(),
+                op: Some(op),
+                value: Box::new(ArithExpr::new(ArithExprKind::Literal(1), self.span)),
+            },
+            _ => return None,
+        };
+        self.advance();
+        Some(ArithExpr::new(kind, self.span))
     }
 
     /// Handle assignment operators (`=`, `+=`, `-=`, ...). Returns the new
@@ -1079,33 +1083,48 @@ impl ArithParser {
             None => return Ok(None),
         };
         match lhs {
-            ArithExpr::Var(name) => {
+            ArithExpr {
+                kind: ArithExprKind::Var(name),
+                ..
+            } => {
                 let name = name.clone();
                 self.advance();
                 let rhs = self.parse_expr(1)?; // right-associative
                 Ok(Some(match assign_op {
-                    None => ArithExpr::Assign {
-                        var: name,
-                        value: Box::new(rhs),
-                    },
-                    Some(op) => ArithExpr::CompoundAssign {
-                        var: name,
-                        op,
-                        value: Box::new(rhs),
-                    },
+                    None => ArithExpr::new(
+                        ArithExprKind::Assign {
+                            var: name,
+                            value: Box::new(rhs),
+                        },
+                        self.span,
+                    ),
+                    Some(op) => ArithExpr::new(
+                        ArithExprKind::CompoundAssign {
+                            var: name,
+                            op,
+                            value: Box::new(rhs),
+                        },
+                        self.span,
+                    ),
                 }))
             }
             // arith-subscript model B (Stage 2): `a[i] = …` / `a[i] op= …`.
-            ArithExpr::Subscript { name, index } => {
+            ArithExpr {
+                kind: ArithExprKind::Subscript { name, index },
+                ..
+            } => {
                 let (name, index) = (name.clone(), index.clone());
                 self.advance();
                 let rhs = self.parse_expr(1)?;
-                Ok(Some(ArithExpr::SubscriptAssign {
-                    name,
-                    index,
-                    op: assign_op,
-                    value: Box::new(rhs),
-                }))
+                Ok(Some(ArithExpr::new(
+                    ArithExprKind::SubscriptAssign {
+                        name,
+                        index,
+                        op: assign_op,
+                        value: Box::new(rhs),
+                    },
+                    self.span,
+                )))
             }
             _ => Ok(None),
         }
@@ -1154,17 +1173,13 @@ impl ArithParser {
 
     fn fold_sequence(&mut self, first: ArithExpr) -> Result<ArithExpr, Diagnostic> {
         let mut exprs = vec![first];
-        while matches!(self.peek(), Some(ATok::Sep) | Some(ATok::Comma)) {
-            if !self.take_separator() {
-                break; // trailing terminator
-            }
+        while matches!(self.peek(), Some(ATok::Sep) | Some(ATok::Comma)) && self.take_separator() {
             exprs.push(self.parse_expr(0)?);
         }
-        Ok(if exprs.len() == 1 {
-            exprs.pop().unwrap()
-        } else {
-            ArithExpr::Comma(exprs)
-        })
+        if exprs.len() == 1 {
+            return Ok(exprs.pop().unwrap());
+        }
+        Ok(ArithExpr::new(ArithExprKind::Comma(exprs), self.span))
     }
 
     fn parse_prefix(&mut self) -> Result<ArithExpr, Diagnostic> {
@@ -1191,12 +1206,15 @@ impl ArithParser {
         match tok {
             ATok::BareSubscript(name, idx) => {
                 self.advance();
-                Some(
-                    parse_bare_subscript_index(idx, self.span).map(|index| ArithExpr::Subscript {
-                        name: name.clone(),
-                        index: Box::new(index),
-                    }),
-                )
+                Some(parse_bare_subscript_index(idx, self.span).map(|index| {
+                    ArithExpr::new(
+                        ArithExprKind::Subscript {
+                            name: name.clone(),
+                            index: Box::new(index),
+                        },
+                        self.span,
+                    )
+                }))
             }
             ATok::ParamExpansion(body) => {
                 // `${var:OP…}` — parse the body with the real parameter-expansion
@@ -1206,8 +1224,9 @@ impl ArithParser {
                 self.advance();
                 let origin = super::lexer::Origin::Within(self.span.line, self.span.col);
                 Some(
-                    crate::parse::expr::parse_parameter_expansion(body, self.span, origin)
-                        .map(|expr| ArithExpr::Expansion(Box::new(expr))),
+                    crate::parse::expr::parse_parameter_expansion(body, self.span, origin).map(
+                        |expr| ArithExpr::new(ArithExprKind::Expansion(Box::new(expr)), self.span),
+                    ),
                 )
             }
             _ => None,
@@ -1239,9 +1258,9 @@ impl ArithParser {
             None => false,
         };
         if !assignable && crate::resolve::arith_denotation(&name).is_some() {
-            return ArithExpr::FuncCall { name, args: vec![] };
+            return ArithExpr::new(ArithExprKind::FuncCall { name, args: vec![] }, self.span);
         }
-        ArithExpr::Var(name)
+        ArithExpr::new(ArithExprKind::Var(name), self.span)
     }
 
     /// Atoms and operands: literals, variables, parenthesised forms. An
@@ -1255,7 +1274,7 @@ impl ArithParser {
         match tok {
             Some(ATok::Num(n)) => {
                 self.advance();
-                Ok(ArithExpr::Literal(n))
+                Ok(ArithExpr::new(ArithExprKind::Literal(n), self.span))
             }
             Some(ATok::Var(name)) => {
                 self.advance();
@@ -1263,7 +1282,7 @@ impl ArithParser {
             }
             Some(ATok::DollarVar(name)) => {
                 self.advance();
-                Ok(dollar_var_atom(name))
+                Ok(dollar_var_atom(name, self.span))
             }
             Some(ATok::LParen) => self.parse_lparen_form(),
             Some(ATok::BadNum(s)) => {
@@ -1314,7 +1333,10 @@ impl ArithParser {
             ));
         };
         self.advance();
-        Ok(ArithExpr::PreIncDec { var: name, inc })
+        Ok(ArithExpr::new(
+            ArithExprKind::PreIncDec { var: name, inc },
+            self.span,
+        ))
     }
 
     /// `-x` / `+x` / `!x` / `~x` — unary arithmetic. The operator
@@ -1326,19 +1348,20 @@ impl ArithParser {
         // is i64::MAX+1 (out of range as BadNum), but `-9223372036854775808`
         // is the valid i64::MIN. Fold it here so i64::MIN is expressible as
         // an arith literal (matches bash; the arith lexer splits the `-`).
-        if matches!(op, IrUnaryArithOp::Neg) {
-            if let Some(ATok::BadNum(s)) = self.peek() {
-                if s == "9223372036854775808" {
-                    self.advance();
-                    return Ok(ArithExpr::Literal(i64::MIN));
-                }
-            }
+        if matches!((op, self.peek()),
+            (IrUnaryArithOp::Neg, Some(ATok::BadNum(s))) if s == "9223372036854775808")
+        {
+            self.advance();
+            return Ok(ArithExpr::new(ArithExprKind::Literal(i64::MIN), self.span));
         }
         let operand = self.parse_expr(25)?;
-        Ok(ArithExpr::UnaryOp {
-            op,
-            operand: Box::new(operand),
-        })
+        Ok(ArithExpr::new(
+            ArithExprKind::UnaryOp {
+                op,
+                operand: Box::new(operand),
+            },
+            self.span,
+        ))
     }
 
     /// `(...)` — either a DD#58 sexpr-style function call `(name args...)`
@@ -1346,30 +1369,36 @@ impl ArithParser {
     /// `self.pos`; consumes through the matching `)`.
     fn parse_lparen_form(&mut self) -> Result<ArithExpr, Diagnostic> {
         self.advance();
-        // DD#58: peek for a sexpr function call.
-        if let Some(ATok::Var(name)) = self.peek().cloned() {
-            let saved_pos = self.pos;
-            self.advance(); // consume name
-            if self.peek() == Some(&ATok::RParen) {
-                // (name) — zero-arg function call
-                self.advance();
-                return Ok(ArithExpr::FuncCall { name, args: vec![] });
-            }
-            if self.is_func_arg_start() {
-                // (name expr...) — function call with args
-                let mut args = Vec::new();
-                while self.peek() != Some(&ATok::RParen) && self.peek().is_some() {
-                    args.push(self.parse_expr(0)?);
-                }
-                self.expect(&ATok::RParen)?;
-                return Ok(ArithExpr::FuncCall { name, args });
-            }
-            // Not a function call — restore and parse as grouping
-            self.pos = saved_pos;
+        if let Some(call) = self.try_parse_sexpr()? {
+            return Ok(call);
         }
         let expr = self.parse_expr(0)?;
         self.expect(&ATok::RParen)?;
-        Ok(ArithExpr::Paren(Box::new(expr)))
+        Ok(ArithExpr::new(
+            ArithExprKind::Paren(Box::new(expr)),
+            self.span,
+        ))
+    }
+
+    fn try_parse_sexpr(&mut self) -> Result<Option<ArithExpr>, Diagnostic> {
+        let Some(ATok::Var(name)) = self.peek().cloned() else {
+            return Ok(None);
+        };
+        let saved_pos = self.pos;
+        self.advance();
+        if self.peek() != Some(&ATok::RParen) && !self.is_func_arg_start() {
+            self.pos = saved_pos;
+            return Ok(None);
+        }
+        let mut args = Vec::new();
+        while self.peek() != Some(&ATok::RParen) && self.peek().is_some() {
+            args.push(self.parse_expr(0)?);
+        }
+        self.expect(&ATok::RParen)?;
+        Ok(Some(ArithExpr::new(
+            ArithExprKind::FuncCall { name, args },
+            self.span,
+        )))
     }
 
     /// Check if current token could start a function argument (for sexpr detection).
@@ -1452,28 +1481,25 @@ fn arith_assign_stmt(
     value: ArithExpr,
     span: Span,
 ) -> Statement {
-    Statement {
-        kind: StmtKind::Assignment(Assignment {
+    Statement::new(
+        StmtKind::Assignment(Assignment {
             name: name.to_string(),
             index,
             op,
-            value: Expr {
-                kind: ExprKind::Arithmetic(Box::new(value)),
-                span,
-            },
+            value: Expr::new(ExprKind::Arithmetic(Box::new(value)), span),
         }),
         span,
-    }
+    )
 }
 
 /// `v op= e` and `v++` are both a read of the variable combined with an
 /// operand, so they share one shape.
 fn binop_on_var(var: &str, op: IrArithOp, right: Box<ArithExpr>) -> ArithExpr {
-    ArithExpr::BinOp {
-        left: Box::new(ArithExpr::Var(var.to_string())),
+    ArithExpr::generated(ArithExprKind::BinOp {
+        left: Box::new(ArithExpr::generated(ArithExprKind::Var(var.to_string()))),
         op,
         right,
-    }
+    })
 }
 
 /// Lower a mutating arithmetic expression to a Statement.
@@ -1487,29 +1513,43 @@ fn binop_on_var(var: &str, op: IrArithOp, right: Box<ArithExpr>) -> ArithExpr {
 /// and discards it — a mutation that quietly stopped mutating.
 fn lower_arith_mutation_structured(expr: &ArithExpr, span: Span) -> Statement {
     match expr {
-        ArithExpr::Assign { var, value } => {
-            arith_assign_stmt(var, None, AssignOp::Set, (**value).clone(), span)
-        }
-        ArithExpr::CompoundAssign { var, op, value } => arith_assign_stmt(
+        ArithExpr {
+            kind: ArithExprKind::Assign { var, value },
+            ..
+        } => arith_assign_stmt(var, None, AssignOp::Set, (**value).clone(), span),
+        ArithExpr {
+            kind: ArithExprKind::CompoundAssign { var, op, value },
+            ..
+        } => arith_assign_stmt(
             var,
             None,
             AssignOp::Set,
             binop_on_var(var, *op, value.clone()),
             span,
         ),
-        ArithExpr::PreIncDec { .. } => unreachable!("{}", crate::ir::PREFIX_INCDEC_INVARIANT),
-        ArithExpr::PostIncDec { var, inc } => {
+        ArithExpr {
+            kind: ArithExprKind::PreIncDec { .. },
+            ..
+        } => unreachable!("{}", crate::ir::PREFIX_INCDEC_INVARIANT),
+        ArithExpr {
+            kind: ArithExprKind::PostIncDec { var, inc },
+            ..
+        } => {
             let op = if *inc { IrArithOp::Add } else { IrArithOp::Sub };
-            let step = Box::new(ArithExpr::Literal(1));
+            let step = Box::new(ArithExpr::new(ArithExprKind::Literal(1), span));
             arith_assign_stmt(var, None, AssignOp::Set, binop_on_var(var, op, step), span)
         }
         // Keep the operation until lowering can evaluate and retain the key
         // once. Expanding it to `a[i] = a[i] op v` evaluates `i` twice.
-        ArithExpr::SubscriptAssign {
-            name,
-            index,
-            op,
-            value,
+        ArithExpr {
+            kind:
+                ArithExprKind::SubscriptAssign {
+                    name,
+                    index,
+                    op,
+                    value,
+                },
+            ..
         } => arith_assign_stmt(
             name,
             Some(arith_subscript_index(index, span)),
@@ -1517,29 +1557,62 @@ fn lower_arith_mutation_structured(expr: &ArithExpr, span: Span) -> Statement {
             (**value).clone(),
             span,
         ),
-        ArithExpr::Comma(exprs) => {
+        ArithExpr {
+            kind: ArithExprKind::Comma(exprs),
+            ..
+        } => {
             let stmts: Vec<Statement> = exprs
                 .iter()
                 .map(|e| lower_arith_command(e.clone(), span))
                 .collect();
-            Statement {
-                kind: StmtKind::Group(Group {
-                    body: stmts,
+            Statement::new(
+                StmtKind::Group(Group {
+                    body: (stmts).into(),
                     origin: GroupOrigin::ArithComma,
                 }),
                 span,
-            }
+            )
         }
-        ArithExpr::Literal(_)
-        | ArithExpr::Var(_)
-        | ArithExpr::DollarVar(_)
-        | ArithExpr::BinOp { .. }
-        | ArithExpr::UnaryOp { .. }
-        | ArithExpr::Ternary { .. }
-        | ArithExpr::FuncCall { .. }
-        | ArithExpr::Paren(_)
-        | ArithExpr::Expansion(_)
-        | ArithExpr::Subscript { .. } => unreachable!(
+        ArithExpr {
+            kind: ArithExprKind::Literal(_),
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::Var(_),
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::DollarVar(_),
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::BinOp { .. },
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::UnaryOp { .. },
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::Ternary { .. },
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::FuncCall { .. },
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::Paren(_),
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::Expansion(_),
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::Subscript { .. },
+            ..
+        } => unreachable!(
             "classify_arith_expr answers Mutation only for Assign, CompoundAssign, \
              PostIncDec, PreIncDec, SubscriptAssign and Comma, and lower_arith_command \
              routes only Mutation here: {expr:?}"
@@ -1551,18 +1624,12 @@ fn arith_subscript_index(index: &ArithExpr, span: Span) -> Expr {
     index
         .quoted_subscript_key()
         .cloned()
-        .unwrap_or_else(|| Expr {
-            kind: ExprKind::Arithmetic(Box::new(index.clone())),
-            span,
-        })
+        .unwrap_or_else(|| Expr::new(ExprKind::Arithmetic(Box::new(index.clone())), span))
 }
 
 /// Lower a test/comparison arithmetic expression to a Statement.
 fn lower_arith_test_structured(expr: &ArithExpr, span: Span) -> Statement {
-    Statement {
-        kind: StmtKind::ArithTest(Box::new(expr.clone())),
-        span,
-    }
+    Statement::new(StmtKind::ArithTest(Box::new(expr.clone())), span)
 }
 
 // ── Content collection ────────────────────────────────────────────────
@@ -1830,10 +1897,10 @@ mod tests {
     /// would never hand them. A test that stops panicking means the parser
     /// has a hole.
     fn prefix_incdec() -> ArithExpr {
-        ArithExpr::PreIncDec {
+        ArithExpr::generated(ArithExprKind::PreIncDec {
             var: "x".into(),
             inc: true,
-        }
+        })
     }
 
     #[test]
@@ -1858,28 +1925,30 @@ mod tests {
     #[test]
     fn lower_arith_mutation_rejects_every_non_mutation_shape() {
         let shapes = [
-            ArithExpr::Literal(1),
-            ArithExpr::Var("x".into()),
-            ArithExpr::DollarVar("x".into()),
-            ArithExpr::BinOp {
-                left: Box::new(ArithExpr::Literal(1)),
+            ArithExpr::generated(ArithExprKind::Literal(1)),
+            ArithExpr::generated(ArithExprKind::Var("x".into())),
+            ArithExpr::generated(ArithExprKind::DollarVar("x".into())),
+            ArithExpr::generated(ArithExprKind::BinOp {
+                left: Box::new(ArithExpr::generated(ArithExprKind::Literal(1))),
                 op: IrArithOp::Add,
-                right: Box::new(ArithExpr::Literal(2)),
-            },
-            ArithExpr::Paren(Box::new(ArithExpr::Literal(1))),
-            ArithExpr::Subscript {
+                right: Box::new(ArithExpr::generated(ArithExprKind::Literal(2))),
+            }),
+            ArithExpr::generated(ArithExprKind::Paren(Box::new(ArithExpr::generated(
+                ArithExprKind::Literal(1),
+            )))),
+            ArithExpr::generated(ArithExprKind::Subscript {
                 name: "a".into(),
-                index: Box::new(ArithExpr::Literal(0)),
-            },
-            ArithExpr::FuncCall {
+                index: Box::new(ArithExpr::generated(ArithExprKind::Literal(0))),
+            }),
+            ArithExpr::generated(ArithExprKind::FuncCall {
                 name: "f".into(),
                 args: vec![],
-            },
-            ArithExpr::Ternary {
-                cond: Box::new(ArithExpr::Literal(1)),
-                true_val: Box::new(ArithExpr::Literal(2)),
-                false_val: Box::new(ArithExpr::Literal(3)),
-            },
+            }),
+            ArithExpr::generated(ArithExprKind::Ternary {
+                cond: Box::new(ArithExpr::generated(ArithExprKind::Literal(1))),
+                true_val: Box::new(ArithExpr::generated(ArithExprKind::Literal(2))),
+                false_val: Box::new(ArithExpr::generated(ArithExprKind::Literal(3))),
+            }),
         ];
         for shape in shapes {
             assert_ne!(

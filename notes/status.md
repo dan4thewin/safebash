@@ -1,11 +1,64 @@
 title: Status
-modified: 2026-12-01
+modified: 2026-12-10
 
 # Current status
 
 ## Focus
 
-**The completed session work is now on `main`.** DG requested adoption on
+**Shared JSON IR and native tracing are adopted on `main`; C++ stays separate.**
+DG authorized the changes outside `sash-cpp/` from
+`cpp-current-main-integration` at `7049ad4b`. The single-parent adoption
+does not claim the omitted C++ history was merged.
+[Journal 694](journal/694-main-ir-and-trace-adoption.md) records the scope,
+coupled harness repairs and fresh main acceptance.
+
+[JSON9](../docs/IR.md) now supplies the source-shaped tree, canonical
+identities/types/operations and retained source facts on main. Shared source
+preparation owns names, const/scratch facts, contextual ERR imports, globals,
+descriptors and resolved command dependencies/exec targets. Native lowering
+consumes those facts rather than reconstructing them. Export reaches the
+shared SSA taint backstop, records bypasses explicitly and uses the same
+prepared artifact as native embedding. Existing upstream native-dependent
+checks remain; a native-free producer and duplicate consumer validity analysis
+are not required. Portable signal plans are still unavailable.
+
+[DD138](decisions/DD138-trace-runtime-and-nb.md) replaces the old branch/loop
+trace with the native debug runtime and `NB` notes.
+[`sash-trace-augment`](../sash-trace/README.md) is an independent serialized-IR
+consumer. Its corpus works without `sash-cpp/`; required tour inputs still
+fail loudly when missing. Notes remain absent from exported/embedded IR
+under the accepted interim contract; the
+[wire-representation owner](tasks/trace-nb-wire-representation.md) stays open.
+
+The [ARM trace-staging owner](tasks/trace-runtime-qemu-staging.md) is complete:
+explicit ordinary/trace archive pairs, checked guest-local read-only inputs
+and genuine omitted-option default selection. Fresh focused x86-to-ARM and
+ARM-hosted execution extend the historical matrix, not replace it.
+`nb.13` now respects DD138's existing cross-process ordering freedom without
+weakening exact record/reap/status assertions.
+
+All 133 `notes-exp/` files are preserved byte-for-byte from `7049ad4b`.
+DG postponed consolidation; their branch-relative status, links and historical
+measurements are not main's current delivery claims. The
+[C++ capability manifest](https://github.com/dan4thewin/safebash/blob/7049ad4b96da26707b20b77df11f011b41739ca4/sash-cpp/transpiler/README.md)
+and [experiment status](../notes-exp/status.md) retain the separate
+transpiler roadmap. Core language and collections/filesystems remain its focus;
+generated signals and ERR attempts have separate unfinished owners.
+
+Native [single-use taint escape](tasks/bug-single-use-taint-escape.md),
+[uniform caught-attest/prompt EXIT](tasks/uniform-caught-attest-prompt-exit.md)
+and [unresolved-taint overwrite](tasks/refuse-overwrite-of-unresolved-taint.md)
+remain open. DG's immediate failure-action unit is settled, not implemented:
+the caught attest plus its immediate call-free fail, uncaught fallback attest
+or legal clean whole-subject replacement is dispatch-free; later recovery is
+interruptible. [Word order](tasks/q-capture-hoisting-order.md),
+[redirect timing](tasks/q-stage-capture-redirect-order.md),
+[sparse map conversion](tasks/bug-map-from-sparse-array.md),
+[empty-key literal loss](tasks/bug-map-literal-drops-elements.md) and
+[literal-argument regex certification](tasks/regex-literal-argument-validation.md)
+likewise retain their existing owners.
+
+**Previous main adoption (2026-12-01).** DG requested adoption on
 2026-12-01. The unattended batch, complete Linux ARM matrix and cstring
 changes were fast-forwarded together through `da7edfa2`; all three feature
 branches are retained.
@@ -635,21 +688,23 @@ limitation with its guard and the combined-attest guidance.
 
 ## Last recorded gate
 
-The main acceptance gate, recorded in
-[journal 679](journal/679-slice-tour-and-acceptance.md), has 13416
-checks: 13403 passing and 13 existing skips, with no failures.
-Rows 7584209-7597624 retain all 13416 pre-task statuses, with no new or
-retired IDs. The three flips are the first attempt's known timestamp failures
-returning to passing; their cause remains under investigation.
-The commit label `fb467db2`
-is the pre-commit HEAD under which the working-tree sweep ran.
+The final adoption gate, recorded in
+[journal 694](journal/694-main-ir-and-trace-adoption.md), passes at rows
+7828247-7842087: 13841 checks, 13819 passing and 22 C skips, with no failures,
+new IDs, flips or retirements. Every identity/status matches the first adoption
+block, rows 7814406-7828246. That first block adds exactly 234 first-ever IDs
+and retires 29 against main's history; all 13607 retained statuses are unchanged.
+These are main-adoption counts, not the integration branch's earlier
+52 additions/five retirements. Compiler/converter/expand units pass 309/27/20.
+The commit label `85299be9` is the pre-commit HEAD under which the
+working-tree sweep ran.
 
 <!-- BEGIN: mk-status (regenerated by contrib/status-update.sh) -->
-## Current branch: cstring-short-escapes
+## Current branch: main
 
-## Spec status: 13623 passing / 0 failing of 13636 (spec.db @ dc432e03)
+## Spec status: 13819 passing / 0 failing of 13841 (spec.db @ 85299be9)
 
-_Regenerated 2026-12-01 by `mk status`. Edits inside this block will be
+_Regenerated 2026-12-10 by `mk status`. Edits inside this block will be
 overwritten; edit outside the BEGIN/END markers._
 <!-- END: mk-status -->
 

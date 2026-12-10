@@ -194,6 +194,11 @@ fn emit_prologue(out: &mut String) {
     .unwrap();
     writeln!(
         out,
+        "extern i64 sash_atoi_or_abort_named(const char* p, i64 n, const char* np, i64 nl);"
+    )
+    .unwrap();
+    writeln!(
+        out,
         "extern void sash_require_value(i64 sl, const char* mp, i64 ml);"
     )
     .unwrap();
@@ -511,7 +516,12 @@ fn collect_storage_types(ssa: &SsaProgram) -> VarTypes {
             *kind = global.var_type();
         }
     }
+    // Every SSA version uses the same physical slot declared for its binding.
+    let storage = variable_storage_types(&types);
     types
+        .keys()
+        .map(|key| (key.clone(), storage[key.0.as_str()]))
+        .collect()
 }
 
 fn emit_body(e: &mut Emit, ssa: &SsaProgram, kind: Option<crate::ir::HandlerKind>) {
@@ -995,6 +1005,7 @@ fn emit_capture_inst(e: &mut Emit, inst: &SsaInst) -> bool {
         SsaInst::CaptureStart {
             site,
             buffered: true,
+            ..
         } => {
             // Pure site: a userspace buffer, no fd and no slot. See
             // `transform::capture_purity`.
@@ -1575,7 +1586,9 @@ fn lower_value_as_str(e: &mut Emit, value: &SsaValue, types: &VarTypes) -> CStr 
             operator,
             operand,
         } => emit_param_expansion(e, var, operator, operand, types),
-        SsaValue::CmdSubst { argv, suppressed } => emit_cmdsub(e, argv, *suppressed, types),
+        SsaValue::CmdSubst {
+            argv, suppressed, ..
+        } => emit_cmdsub(e, argv, *suppressed, types),
         // Concat in value position (assignment RHS, subscript-assign value):
         // left-fold the parts through sash_concat, mirroring native
         // lower_concat_value (codegen/values.rs:314).
@@ -1610,9 +1623,9 @@ fn lower_value_as_str_aggregate(e: &mut Emit, value: &SsaValue, types: &VarTypes
         SsaValue::AssocArray(pairs) => emit_assoc_array(e, pairs, types),
         // DD#77: `${var:?MESSAGE}` — abort (`<prog>: MESSAGE`, exit 1) if the
         // var is unset/empty, else the value.
-        SsaValue::RequireValue { source, message } => {
-            emit_require_value_c(e, source, message, types)
-        }
+        SsaValue::RequireValue {
+            source, message, ..
+        } => emit_require_value_c(e, source, message, types),
         // `${a[i]:off:len}` — substring of a cell read (source is a Subscript);
         // the scalar `${s:o:l}` stays a `ParamExpansion`. Edge 4.
         SsaValue::Substring { source, spec } => {
@@ -1777,13 +1790,27 @@ fn lower_disposition_as_int_c(e: &mut Emit, value: &SsaValue, types: &VarTypes) 
             let d = lower_value_as_int(e, default, types);
             Some(format!("sash_atoi_or({}, {}, {})", s_ptr, s_len, d))
         }
-        SsaValue::RequireValue { source, message } => {
+        SsaValue::RequireValue {
+            source,
+            message,
+            subject,
+        } => {
             let (s_ptr, s_len) = disposition_source_c(e, source, types);
             let (m_ptr, m_len) = lower_value_as_str(e, message, types);
-            Some(format!(
-                "sash_atoi_or_abort({}, {}, {}, {})",
-                s_ptr, s_len, m_ptr, m_len
-            ))
+            // Mirrors native: a generic message passes only its subject prefix.
+            Some(match subject {
+                Some(subject) => format!(
+                    "sash_atoi_or_abort_named({}, {}, {}, {})",
+                    s_ptr,
+                    s_len,
+                    m_ptr,
+                    crate::ssa::generic_subject_len(message, subject)
+                ),
+                None => format!(
+                    "sash_atoi_or_abort({}, {}, {}, {})",
+                    s_ptr, s_len, m_ptr, m_len
+                ),
+            })
         }
         _ => None,
     }
@@ -2322,6 +2349,7 @@ fn emit_command_body(
             writeln!(e.out, "    __exit_status = 0;").unwrap();
             writeln!(e.out, "    __test_result = 1;").unwrap();
         }
+        BuiltinCmd::Nb => unreachable!("SB5110 refuses {name} outside native --trace"),
         BuiltinCmd::Other => emit_exec(e, name, args, checked, types),
         // DD#70: `! X` — flip the test result and $? (mirrors native
         // emit_negate_test_result). Was an unimplemented TODO, breaking `! f`.
@@ -2775,6 +2803,7 @@ fn emit_splat_disposition_c(
     d: &crate::ssa::ArraySplatDisposition,
     types: &VarTypes,
 ) -> String {
+    // An abort always carries its message, written or generic.
     let (word_ptr, word_len) = if d.has_word {
         lower_value_as_str(e, &d.word, types)
     } else {
@@ -3694,6 +3723,7 @@ mod capture_invariant_tests {
                 value: SsaValue::CmdSubst {
                     argv,
                     suppressed: false,
+                    capture_source: None,
                 },
             });
             let payload = std::panic::catch_unwind(|| emit_c(&ssa))
@@ -4169,7 +4199,7 @@ fn emit_pipeline(
 fn declare_pipeline_pids(e: &mut Emit, capture: &PipelineCapture, n: usize) -> String {
     match capture {
         PipelineCapture::ReadFd(site) => format!("__reader_{site}"),
-        PipelineCapture::None | PipelineCapture::Value(_) => {
+        PipelineCapture::None | PipelineCapture::Value { .. } => {
             let p = e.fresh();
             writeln!(e.out, "    i64 {p}_pids[{n}];").unwrap();
             p
@@ -4183,7 +4213,7 @@ fn init_pipeline_capture_c(e: &mut Emit, capture: &PipelineCapture) {
         PipelineCapture::ReadFd(site) => {
             writeln!(e.out, "    __reader_{site}[1] = -1;").unwrap();
         }
-        PipelineCapture::Value(target) => store_capture_c(e, target, "\"\"", "0"),
+        PipelineCapture::Value { target, .. } => store_capture_c(e, target, "\"\"", "0"),
     }
 }
 
@@ -4206,7 +4236,7 @@ fn prepare_capture_argv_c(
 }
 
 fn drain_pipeline_capture_c(e: &mut Emit, capture: &PipelineCapture, p: &str, num_pipes: usize) {
-    if let PipelineCapture::Value(target) = capture {
+    if let PipelineCapture::Value { target, .. } = capture {
         let i = num_pipes - 1;
         let t = e.fresh();
         writeln!(
@@ -5013,6 +5043,13 @@ mod tests {
     }
 
     #[test]
+    fn trace_note_in_the_c_backend_is_a_loud_ice() {
+        // Trial DD#138: SB5110 admits NB only under native --trace.
+        let msg = ices(BuiltinCmd::Nb, "NB");
+        assert!(msg.contains("SB5110"), "got: {msg}");
+    }
+
+    #[test]
     fn rewritten_before_codegen_is_a_loud_ice() {
         // DD#99 `write` is rewritten to a newline-suppressed `echo` in
         // transform/cmd_handlers.rs::rewrite_write_as_echo.
@@ -5157,10 +5194,10 @@ mod tests {
     fn a_missing_redirect_variable_must_not_become_an_empty_filename() {
         ir_expr_as_str(
             &mut Emit::new(),
-            &crate::ir::Expr {
-                kind: crate::ir::ExprKind::SimpleExpansion("missing".into()),
-                span: crate::ir::Span::default(),
-            },
+            &crate::ir::Expr::new(
+                crate::ir::ExprKind::SimpleExpansion("missing".into()),
+                crate::ir::Span::default(),
+            ),
             &HashMap::new(),
         );
     }
@@ -5175,10 +5212,7 @@ mod tests {
                 || {
                     ir_expr_as_str(
                         &mut Emit::new(),
-                        &crate::ir::Expr {
-                            kind,
-                            span: crate::ir::Span::default(),
-                        },
+                        &crate::ir::Expr::new(kind, crate::ir::Span::default()),
                         &HashMap::new(),
                     );
                 },
@@ -5292,16 +5326,13 @@ mod tests {
         for kind in [
             crate::ir::ExprKind::Array(vec![]),
             crate::ir::ExprKind::AssocArray(vec![]),
-            crate::ir::ExprKind::CommandSubstitution(vec![]),
+            crate::ir::ExprKind::CommandSubstitution((vec![]).into()),
         ] {
             assert_ice(
                 || {
                     ir_expr_as_str(
                         &mut Emit::new(),
-                        &crate::ir::Expr {
-                            kind,
-                            span: crate::ir::Span::default(),
-                        },
+                        &crate::ir::Expr::new(kind, crate::ir::Span::default()),
                         &HashMap::new(),
                     );
                 },

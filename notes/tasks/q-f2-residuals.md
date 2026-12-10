@@ -74,8 +74,9 @@ The alternative of requiring a nonempty message at every site was not chosen.
 Exact wording and implementation are deferred.
 
 The new P3 `default-require-diagnostics` owns delivery and native/C proof.
-Journal 617 records the choice. This settles the question, not the
-implementation; the historical reproducer below was not rerun.
+Journal 617 records the choice. ~~This settles the question, not the
+implementation; the historical reproducer below was not rerun.~~ Implemented
+2026-12-09 (`rq.1`-`rq.16`); DD77 records the wording.
 
 ### Historical evidence
 

@@ -8,7 +8,8 @@ status: accepted
    resource faults remain fatal.
 3. Every runtime pattern must be immutable and successfully validated on
    the reaching path. Proof follows the same value/instance; composition
-   needs a new check. Literal patterns retain static validation.
+   needs a new check. Direct literal patterns retain static validation;
+   passing a literal argument does not implicitly validate a parameter.
 4. Regex-pattern reads cannot use `:!`; disabling taint checks supplies no
    validity proof. Subject and replacement reads retain ordinary rules.
 5. A caught attest of immutable scratch permits ordinary reads only in its
@@ -124,6 +125,16 @@ not imply regex validity. Collection identity/immutability must survive
 A-E forwarding. Globals, captures, children and EXIT/ERR must not obtain
 proof merely by naming a binding checked in another execution context.
 Preserve the existing independent-body and handler-entry contracts.
+
+**Accepted refinement, native implementation pending (2026-12-04):**
+literal function arguments do not automatically certify their parameters.
+Both a well-formed and a malformed literal argument require the function's
+runtime pattern use to have an actual `r?` proof. Local validation admits
+both calls; an invalid candidate takes the authored false path. Explicit
+caller-side proof for an unchanged immutable value may still propagate.
+DG requested the [native change be backlogged](../tasks/regex-literal-argument-validation.md)
+while the C++ transpiler proceeds under this intended rule. The current
+native compiler's synthetic-argument literal exemption is not yet removed.
 
 **No `:!`-bearing read in a regex-pattern operand**, including combined
 override/disposition forms and indirect spellings through sugar. This

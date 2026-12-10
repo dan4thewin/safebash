@@ -1,5 +1,5 @@
 title: "Provide informative default :? abort diagnostics"
-status: open
+status: done
 priority: P3
 kind: work
 depends: []
@@ -71,3 +71,15 @@ messages, the distinct failure reasons, source-name restoration, a preserved
 nonempty custom message and successful-path controls. Assert runtime stderr
 (`rerr`), not compiler stderr. Choose final wording and assertions together;
 do not treat a generic nonempty stderr assertion as proof of the new default.
+
+## Done (2026-12-09)
+
+Implemented in the trace-augmentor worktree after DG asked for it while
+discussing `>${log:?}` (journal `notes-exp/journal/trace-20261209-default-require-diagnostics.md`).
+DD77 records the wording. The transform generates the message from the
+source name (`VersionState.source_names`), and `RequireValue.subject` marks a
+generated one so arithmetic calls `sash_atoi_or_abort_named` for the real
+reason. Splat and map-fill aborts use the same `abort_message` helper.
+`rq.1`-`rq.16` are red on the pre-change build except the three controls,
+and independent reversions of name restoration and the runtime reason turn
+`rq.15` and `rq.10`/`rq.11`/`rq.14` red respectively.

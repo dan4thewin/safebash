@@ -65,3 +65,18 @@ surface. Duplicate-definition enforcement belongs to the existing P1
 Re-measure the current cases and affected specs before implementation.
 Allocate new ids from spec.db history and predict the sweep changes;
 the historical Q1 snippet is not a fresh native/C measurement.
+
+## Integration remeasurement: 2026-12-06
+
+At integration baseline `6087d80e`, a direct
+`int value=$(number hello >number.out)`, with `number` writing stdout and
+returning 257, still receives SB4075 at 2:11 in native, C emission and IR
+export. The probe never reaches generated execution. Evidence is in session
+`50f05e21-e838-4197-bd58-4b355f8ff3c5`,
+`files/cpp-redirected-results-after-6087d80e/probes/integer-capture.sb`
+and `results.json` in that directory.
+
+The C++ increment supports compatible redirected integer forwarding inside a
+named function, followed by an ordinary direct integer capture of that wrapper.
+That distinct form preserves 257 and stdout routing; it does not repair or
+claim admission of the direct redirected capture above.

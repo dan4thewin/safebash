@@ -3,10 +3,51 @@
 set -eu
 . common.sh
 setup types
-plan=518
+plan=523
 echo "1..$plan" >&3
 
 set +e
+
+# A require disposition keeps an integer subject's type in every context.
+run_sash 'int n=5
+int m=$n:?bad
+m+=1
+int zero=0
+int kept=${zero:?bad}
+echo "$m $kept"
+exit ${n:?bad}'
+[[ $rc = 5 && $out = '6 0' && -z $err && -z $rerr ]]; chk intdisp.1
+
+run_sash 'int n=5
+inferred=${n:?bad}
+inferred+=1
+echo "$inferred"'
+[[ $rc = 0 && $out = 6 && -z $err && -z $rerr ]]; chk intdisp.2
+
+run_sash 'int n=5
+if [[ ${n:?bad} == 5 ]] { echo wrong }'
+[[ $rc = 1 && $err == *SB4030* && $err == *'int value'* ]]; chk intdisp.3
+
+run_sash 'fn inspect {
+int cell=${A[0]:?bad}
+int array result=(${B[key]:?bad} ${A[0]:?bad})
+str text=$(
+int inner=${B[key]:?bad}
+inner+=1
+echo "$inner"
+)
+echo "$cell ${result[0]} ${result[1]} $text"
+}
+fn relay { inspect =A =B }
+int array numbers=(5)
+int map amounts=([key]=7)
+relay =numbers =amounts'
+[[ $rc = 0 && $out = '5 7 5 8' && -z $err && -z $rerr ]]; chk intdisp.4
+
+run_sash 'fn inspect { str text=${A[key]:?bad}; echo "$text" }
+int map amounts=([key]=7)
+inspect =amounts'
+[[ $rc = 1 && $err == *SB4030* && $err == *'cannot assign int value to string'* ]]; chk intdisp.5
 
 # Checked types must be the types lowering uses, including collection slots
 # and attest conversions (B1; the DD128 handler-typing prerequisite).

@@ -152,6 +152,20 @@ pub fn parse_strict_i64(bytes: &[u8]) -> Option<i64> {
     }
 }
 
+/// Whether `bytes` has `parse_strict_i64`'s accepted shape, so a failed parse
+/// of a shaped string is a range failure rather than an invalid integer.
+pub fn integer_shaped(bytes: &[u8]) -> bool {
+    let rest = match bytes.first() {
+        Some(b'+' | b'-') => &bytes[1..],
+        _ => bytes,
+    };
+    let (radix, digits) = match radix_prefix(rest) {
+        Some((r, skip)) => (r, &rest[skip..]),
+        None => (10, rest),
+    };
+    !digits.is_empty() && digits.iter().all(|&b| (b as char).is_digit(radix))
+}
+
 /// Parse leading decimal digits; stops at the first non-digit. Leading zeros
 /// are ordinary decimal digits (no octal).
 /// Parse leading decimal digits; stops at the first non-digit. Leading zeros

@@ -104,7 +104,7 @@ fn recoverable(inst: &SsaInst, in_condition: bool) -> Option<Failure> {
 fn unchecked_value_failure(value: &SsaValue) -> Option<Failure> {
     matches!(
         value,
-        SsaValue::CmdSubst { argv, suppressed: false }
+        SsaValue::CmdSubst { argv, suppressed: false, .. }
             if matches!(argv.first(), Some(SsaValue::Literal(name)) if name == "mkdtemp")
     )
     .then_some(Failure::Status)
@@ -132,6 +132,7 @@ fn command_failure(kind: &BuiltinCmd, checked: bool, redirect: bool) -> Option<F
         | BuiltinCmd::TableDeleteIdx
         | BuiltinCmd::Test
         | BuiltinCmd::Noop
+        | BuiltinCmd::Nb
         | BuiltinCmd::Exit
         | BuiltinCmd::Exec
         | BuiltinCmd::Wait
@@ -436,10 +437,17 @@ pub(crate) struct AttemptSites {
 impl AttemptSites {
     pub(crate) fn new(program: &Program) -> Self {
         let known = program.function_defs().map(|f| f.name.clone()).collect();
+        Self::with_classes(
+            program,
+            crate::function_facts::static_classes(program, &known),
+        )
+    }
+
+    pub(crate) fn with_classes(program: &Program, classes: HashMap<String, FnClass>) -> Self {
         let mut sites = Self {
             calls: HashSet::new(),
             diagnostics: Vec::new(),
-            classes: super::functions::static_classes(program, &known),
+            classes,
         };
         sites.block(&program.statements, false, false);
         for (kind, body) in program.handlers() {
@@ -560,6 +568,12 @@ impl AttemptSites {
             StmtKind::While(w) => {
                 self.block(&w.condition, owner, true);
                 self.block(&w.body, owner, false);
+            }
+            StmtKind::CFor(f) => {
+                self.block(&f.init, owner, false);
+                self.block(&f.condition, owner, true);
+                self.block(&f.body, owner, false);
+                self.block(&f.update, owner, false);
             }
             StmtKind::For(f) => self.block(&f.body, owner, false),
             StmtKind::Case(c) => self.case_statement(c, owner),

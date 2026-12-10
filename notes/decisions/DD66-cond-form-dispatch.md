@@ -310,12 +310,13 @@ component read. That finer-grained ordering is accepted but still pending
 in `q-capture-hoisting-order` (journal 580); the lazy pattern chain and
 subject preservation described here are already implemented.
 
-The `--trace` block labels are unchanged: `case.{i}`, `case.check.{i}`,
+~~The `--trace` block labels are unchanged: `case.{i}`, `case.check.{i}`,
 `case.{i}.pat.{j}`, `case.nomatch` and `dispatch.merge`. Two traced probes
 print the same lines before and after the port, one with static patterns
 and one with a dynamic `"$p"` pattern. A capture pattern cannot be
-compared, because it was an ICE before. `dispatch.merge` is still the
-catching-construct exit that resets `$?`.
+compared, because it was an ICE before.~~ (The branch trace is removed;
+see DD#138.) `dispatch.merge` is still the catching-construct exit that
+resets `$?`.
 
 **A pattern is a test operand, so it is taint-checked like the subject.**
 `taint_case_arms` checked the subject and the groups but never the patterns.

@@ -141,6 +141,28 @@ pub(super) fn fcntl_dupfd_cloexec(fd: RawFd, min: RawFd) -> Result<RawFd> {
     .map(|fd| fd as RawFd)
 }
 
+/// The descriptor flags of a possibly closed descriptor.
+#[cfg(feature = "trace")]
+pub(super) fn fcntl_getfd(fd: RawFd) -> Result<usize> {
+    decode(unsafe {
+        syscall(
+            linux::__NR_fcntl,
+            [fd as usize, linux::F_GETFD as usize, 0, 0, 0, 0],
+        )
+    })
+}
+
+#[cfg(feature = "trace")]
+pub(super) fn fcntl_setfd(fd: RawFd, flags: usize) -> Result<()> {
+    decode(unsafe {
+        syscall(
+            linux::__NR_fcntl,
+            [fd as usize, linux::F_SETFD as usize, flags, 0, 0, 0],
+        )
+    })
+    .map(|_| ())
+}
+
 pub(super) unsafe fn dup2(src: RawFd, dst: RawFd) -> Result<()> {
     #[cfg(target_arch = "x86_64")]
     let result = syscall(linux::__NR_dup2, [src as usize, dst as usize, 0, 0, 0, 0]);

@@ -19,7 +19,19 @@
 use crate::diagnostic::Diagnostic;
 use crate::ir::*;
 use crate::ssa::BuiltinCmd;
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+#[derive(Debug, Default, Clone)]
+pub(crate) struct ResolvedCommands {
+    pub(crate) external_deps: BTreeSet<String>,
+    pub(crate) exec_targets: HashMap<NodeId, ExecTarget>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ExecTarget {
+    pub(crate) source: NodeSource,
+    pub(crate) path: String,
+}
 
 /// What a name the compiler owns denotes in **arithmetic** — as a DD#58
 /// sexpr callee `(name …)` or a bare word in `$(( … ))`.
@@ -44,6 +56,29 @@ pub(crate) enum ArithDenotation {
     Str,
     /// Denotes no value at all: a statement.
     Statement,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CommandTarget {
+    Builtin(BuiltinCmd),
+    Intrinsic(ArithDenotation),
+    Function,
+    External,
+}
+
+pub(crate) fn command_target(name: &str, is_function: &dyn Fn(&str) -> bool) -> CommandTarget {
+    let builtin = BuiltinCmd::from_name(name);
+    if builtin != BuiltinCmd::Other {
+        return CommandTarget::Builtin(builtin);
+    }
+    if let Some(denotation) = arith_denotation(name) {
+        return CommandTarget::Intrinsic(denotation);
+    }
+    if is_function(name) {
+        CommandTarget::Function
+    } else {
+        CommandTarget::External
+    }
 }
 
 /// Names that are NOT PATH-resolved externals even though `from_name`
@@ -123,6 +158,7 @@ fn builtin_denotation(k: BuiltinCmd) -> Option<ArithDenotation> {
         | B::Return
         | B::Signal
         | B::Unset
+        | B::Nb
         | B::MatchAll => Statement,
         // The compiler-internal opcodes. `from_name` cannot produce one (it
         // classifies only names a user can write), so this arm is a totality
@@ -200,10 +236,35 @@ pub(crate) fn walk_arith_value_calls(
     is_value_fn: &dyn Fn(&str) -> bool,
     visit: &mut dyn FnMut(&str),
 ) {
-    walk_own_exprs(stmt, &mut |e| arith_value_calls_at(e, is_value_fn, visit));
-    if let StmtKind::ArithTest(a) = &stmt.kind {
-        arith_value_calls(a, is_value_fn, visit);
-    }
+    walk_arith_call_sites(stmt, is_value_fn, &mut |_, name| visit(name));
+}
+
+/// The source occurrences behind [`walk_arith_value_calls`], without name
+/// deduplication. Intrinsic literal/name operands are not calls.
+pub(crate) fn walk_arith_call_sites(
+    stmt: &Statement,
+    is_value_fn: &dyn Fn(&str) -> bool,
+    visit: &mut dyn FnMut(&ArithExpr, &str),
+) {
+    walk_arith_operation_sites(stmt, is_value_fn, &mut |node, name, target| {
+        if target == CommandTarget::Function {
+            visit(node, name);
+        }
+    });
+}
+
+/// Interpreted arithmetic invocations, including compiler-owned operations.
+/// Grouped variables and intrinsic literal/name operands are not calls.
+pub(crate) fn walk_arith_operation_sites(
+    stmt: &Statement,
+    is_value_fn: &dyn Fn(&str) -> bool,
+    visit: &mut dyn FnMut(&ArithExpr, &str, CommandTarget),
+) {
+    walk_own_arith_values(stmt, &mut |node| {
+        if let Some((name, target)) = arith_operation_target(node, is_value_fn) {
+            visit(node, name, target);
+        }
+    });
 }
 
 /// [`walk_arith_value_calls`] for one expression.
@@ -243,18 +304,44 @@ fn arith_value_calls(
     is_value_fn: &dyn Fn(&str) -> bool,
     visit: &mut dyn FnMut(&str),
 ) {
-    walk_arith_nodes_pruned(a, &mut |n| match n {
-        ArithExpr::FuncCall { name, .. }
-            if crate::transform::expr_handlers::is_arith_int_intrinsic(name) =>
-        {
-            false
+    arith_call_sites(a, is_value_fn, &mut |_, name| visit(name));
+}
+
+fn arith_call_sites(
+    a: &ArithExpr,
+    is_value_fn: &dyn Fn(&str) -> bool,
+    visit: &mut dyn FnMut(&ArithExpr, &str),
+) {
+    arith_operation_sites(a, is_value_fn, &mut |node, name, target| {
+        if target == CommandTarget::Function {
+            visit(node, name);
         }
-        ArithExpr::FuncCall { name, .. } | ArithExpr::Var(name) if is_value_fn(name) => {
-            visit(name);
-            true
-        }
-        _ => true,
     });
+}
+
+fn arith_operation_sites(
+    a: &ArithExpr,
+    is_value_fn: &dyn Fn(&str) -> bool,
+    visit: &mut dyn FnMut(&ArithExpr, &str, CommandTarget),
+) {
+    walk_arith_value_nodes(a, &mut |node| {
+        if let Some((name, target)) = arith_operation_target(node, is_value_fn) {
+            visit(node, name, target);
+        }
+    });
+}
+
+pub(crate) fn arith_operation_target<'a>(
+    node: &'a ArithExpr,
+    is_value_fn: &dyn Fn(&str) -> bool,
+) -> Option<(&'a str, CommandTarget)> {
+    let name = match &node.kind {
+        ArithExprKind::FuncCall { name, .. } => name,
+        ArithExprKind::Var(name) if is_value_fn(name) => name,
+        _ => return None,
+    };
+    let target = command_target(name, is_value_fn);
+    (target != CommandTarget::External).then_some((name, target))
 }
 
 /// One `$( … )`: a value command's calls — those in its arguments, which are
@@ -421,16 +508,16 @@ pub(crate) fn is_collection_intrinsic(name: &str) -> bool {
     name == "argv" || name == "keys"
 }
 
-/// Resolve every external command head in `program` to an absolute path.
-/// Returns fatal diagnostics for any command that cannot be resolved.
-pub(crate) fn resolve_commands(program: &mut Program) -> Vec<Diagnostic> {
+/// Resolve command heads and retain external dependencies and exec targets.
+pub(crate) fn resolve_commands(program: &mut Program) -> (ResolvedCommands, Vec<Diagnostic>) {
     let funcs = program.function_defs().map(|f| f.name.clone()).collect();
 
+    let mut resolved = ResolvedCommands::default();
     let mut diags = Vec::new();
     for body in program.bodies_mut() {
-        resolve_stmts(body, &funcs, &mut diags);
+        resolve_stmts(body, &funcs, &mut resolved, &mut diags);
     }
-    diags
+    (resolved, diags)
 }
 
 /// DD#23: search PATH (honoring `--sysroot`, including a `.squashfs` image)
@@ -520,7 +607,7 @@ fn is_resolvable_external(name: &str, funcs: &HashSet<String>) -> bool {
     if name.contains('/') {
         return false;
     }
-    !is_intrinsic(name) && !funcs.contains(name)
+    command_target(name, &|name| funcs.contains(name)) == CommandTarget::External
 }
 
 /// A command head that is (or resolves to) an EXTERNAL program — i.e. NOT a
@@ -552,33 +639,76 @@ pub(crate) fn is_external_looking(name: &str) -> bool {
     !is_intrinsic(name)
 }
 
-fn resolve_stmts(stmts: &mut [Statement], funcs: &HashSet<String>, diags: &mut Vec<Diagnostic>) {
+fn resolve_stmts(
+    stmts: &mut [Statement],
+    funcs: &HashSet<String>,
+    resolved: &mut ResolvedCommands,
+    diags: &mut Vec<Diagnostic>,
+) {
     for stmt in stmts {
-        resolve_stmt(stmt, funcs, diags);
+        resolve_stmt(stmt, funcs, resolved, diags);
     }
 }
 
-fn resolve_stmt(stmt: &mut Statement, funcs: &HashSet<String>, diags: &mut Vec<Diagnostic>) {
+fn resolve_stmt(
+    stmt: &mut Statement,
+    funcs: &HashSet<String>,
+    resolved: &mut ResolvedCommands,
+    diags: &mut Vec<Diagnostic>,
+) {
     // A `$( … )` body is a statement list like any other (DD#86). The shared
     // twin of the checkers' walk reaches every one this statement owns, so a
     // head `validate` judged is a head this pass resolves. A private copy of
     // that walk once stopped short of a parameter-expansion index, `$(( … ))`
     // and a `(( … ))` condition, and left the heads there bare.
     for body in stmt.cmdsub_bodies_mut() {
-        resolve_stmts(body, funcs, diags);
+        resolve_stmts(body, funcs, resolved, diags);
     }
     if let StmtKind::Command(c) = &mut stmt.kind {
-        resolve_command(c, funcs, diags);
+        resolve_source_command(c, stmt.source, funcs, resolved, diags);
     }
     for body in stmt.structural_bodies_mut() {
-        resolve_stmts(body, funcs, diags);
+        resolve_stmts(body, funcs, resolved, diags);
     }
+}
+
+fn resolve_source_command(
+    c: &mut Command,
+    source: NodeSource,
+    funcs: &HashSet<String>,
+    resolved: &mut ResolvedCommands,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let exec = matches!(&c.name.kind, ExprKind::Literal(name) if name == "exec");
+    let target = if exec {
+        c.args.first().map(resolve_exec_target).transpose()
+    } else {
+        resolve_command(c, funcs)
+    };
+    let path = match target {
+        Ok(Some(path)) => path,
+        Ok(None) => return,
+        Err(diag) => {
+            diags.push(diag);
+            return;
+        }
+    };
+    if let (true, Some(id)) = (exec, source.id) {
+        resolved.exec_targets.insert(
+            id,
+            ExecTarget {
+                source,
+                path: path.clone(),
+            },
+        );
+    }
+    resolved.external_deps.insert(path);
 }
 
 /// Resolve a command's head if it is a plain external literal. The `$( … )`
 /// bodies in its head and arguments are [`resolve_stmt`]'s, reached through
 /// the shared walk before this runs.
-fn resolve_command(c: &mut Command, funcs: &HashSet<String>, diags: &mut Vec<Diagnostic>) {
+fn resolve_command(c: &mut Command, funcs: &HashSet<String>) -> Result<Option<String>, Diagnostic> {
     // The `else` is unreachable, and measurably so: 8221 commands reached here
     // during a full sweep and not one had a non-`Literal` head. `validate`
     // rejects those with SB5011 ("a command name must be a literal path"), and
@@ -588,16 +718,16 @@ fn resolve_command(c: &mut Command, funcs: &HashSet<String>, diags: &mut Vec<Dia
     // assertion: the guarantee lives in a different pass, and an ICE here would
     // encode a cross-pass ordering that this file cannot enforce.
     let ExprKind::Literal(name) = &c.name.kind else {
-        return;
+        return Ok(None);
     };
     // A head that already carries a path is not a search, so it never reaches
     // `resolve_command_path`; DD#23 judges it on its own terms.
     if name.contains('/') {
-        check_path_head(name, c.name.span, diags);
-        return;
+        check_path_head(name, c.name.span)?;
+        return Ok(Some(name.clone()));
     }
     if !is_resolvable_external(name, funcs) {
-        return;
+        return Ok(None);
     }
     // The `None` arm is cold, and now unreachable by construction: `validate`
     // only blesses a bare name through `BUILTINS` (every entry an intrinsic,
@@ -611,8 +741,12 @@ fn resolve_command(c: &mut Command, funcs: &HashSet<String>, diags: &mut Vec<Dia
     // file does not know. That is an orthogonal question to the one the unit
     // test asks, and reporting it is strictly better than crashing on it.
     match resolve_command_path(name) {
-        Some(abs) => c.name.kind = ExprKind::Literal(abs),
-        None => diags.push(Diagnostic::error_span(
+        Some(abs) => {
+            c.source_name = Some(name.clone());
+            c.name.kind = ExprKind::Literal(abs.clone());
+            Ok(Some(abs))
+        }
+        None => Err(Diagnostic::error_span(
             c.name.span,
             "SB5011",
             format!(
@@ -633,9 +767,9 @@ fn resolve_command(c: &mut Command, funcs: &HashSet<String>, diags: &mut Vec<Dia
 /// SB5011 and a relative one SB5051, both at compile time, while the path the
 /// author was most explicit about compiled clean and failed at `exec`. SB5095
 /// closes that, and names which fault it found.
-fn check_path_head(name: &str, span: Span, diags: &mut Vec<Diagnostic>) {
+fn check_path_head(name: &str, span: Span) -> Result<(), Diagnostic> {
     if !name.starts_with('/') {
-        diags.push(Diagnostic::error_span(
+        return Err(Diagnostic::error_span(
             span,
             "SB5051",
             format!(
@@ -643,9 +777,41 @@ fn check_path_head(name: &str, span: Span, diags: &mut Vec<Diagnostic>) {
                 name
             ),
         ));
-        return;
     }
-    diags.extend(command_path_diag("", name, span));
+    command_path_diag("", name, span).map_or(Ok(()), Err)
+}
+
+/// Exec always selects an external program, including builtin spellings.
+pub(crate) fn resolve_exec_target(target: &Expr) -> Result<String, Diagnostic> {
+    let ExprKind::Literal(name) = &target.kind else {
+        return Err(Diagnostic::error_span(
+            target.span,
+            "SB5011",
+            "an `exec` target must be a literal path — a variable or expansion \
+             can't be resolved at compile time; use the literal path, or \
+             `/usr/bin/env` for a runtime tool"
+                .to_string(),
+        ));
+    };
+    if name.starts_with('/') {
+        if let Some(diag) = command_path_diag("`exec` target ", name, target.span) {
+            return Err(diag);
+        }
+        return Ok(name.clone());
+    }
+    let path = (!name.contains('/') && !name.contains('$'))
+        .then(|| resolve_command_path(name))
+        .flatten();
+    path.ok_or_else(|| {
+        Diagnostic::error_span(
+            target.span,
+            "SB5011",
+            format!(
+                "`exec` target '{}' not found — use an absolute path or a command on PATH",
+                name
+            ),
+        )
+    })
 }
 
 /// The SB5095 diagnostic for `path`, or `None` if the resolution root can run
@@ -708,11 +874,9 @@ mod shadowed_arm_tests {
 
     fn cmd(kind: ExprKind) -> Command {
         Command {
+            source_name: None,
             best_effort: false,
-            name: Expr {
-                kind,
-                span: Span::new(1, 1),
-            },
+            name: Expr::new(kind, Span::new(1, 1)),
             args: vec![],
         }
     }
@@ -725,11 +889,10 @@ mod shadowed_arm_tests {
     #[test]
     fn a_non_literal_head_is_left_alone_and_undiagnosed() {
         let funcs = HashSet::new();
-        let mut diags = Vec::new();
         let mut c = cmd(ExprKind::SingleQuoted("cat".into()));
-        resolve_command(&mut c, &funcs, &mut diags);
+        let target = resolve_command(&mut c, &funcs).unwrap();
         assert!(
-            diags.is_empty(),
+            target.is_none(),
             "the early return must not diagnose: validate owns SB5011 for \
              non-literal heads, and a second one here would double-report"
         );
@@ -750,7 +913,6 @@ mod shadowed_arm_tests {
     #[test]
     fn an_unresolvable_bare_external_reports_sb5011_rather_than_crashing() {
         let funcs = HashSet::new();
-        let mut diags = Vec::new();
         let name = "sash_no_such_command_zq7";
         assert!(
             is_resolvable_external(name, &funcs),
@@ -762,13 +924,12 @@ mod shadowed_arm_tests {
             "test premise: the name must not resolve on PATH or in the sysroot"
         );
         let mut c = cmd(ExprKind::Literal(name.into()));
-        resolve_command(&mut c, &funcs, &mut diags);
-        assert_eq!(diags.len(), 1, "expected exactly one diagnostic");
-        assert_eq!(diags[0].code, "SB5011");
+        let diag = resolve_command(&mut c, &funcs).unwrap_err();
+        assert_eq!(diag.code, "SB5011");
         assert!(
-            diags[0].message.contains(name),
+            diag.message.contains(name),
             "the diagnostic must name the command it could not find, got: {}",
-            diags[0].message
+            diag.message
         );
     }
 }

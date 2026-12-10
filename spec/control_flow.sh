@@ -5,7 +5,7 @@
 set -eu
 . common.sh
 setup control_flow
-plan=145
+plan=171
 echo "1..$plan" >&3
 
 set +e
@@ -993,6 +993,318 @@ for y in @a { echo "$y" }
 for z in $(argv 1) { attest z [[ -n $z ]]; echo "$z" }
 echo done'
 [[ $rc = 0 && $out = $'empty=[]\ndone' && -z $err && -z $rerr ]]; chk forhead.5
+
+# C-for keeps the update separate: both fall-through and continue reach it.
+run_sash 'int i=0 trips=0 total=0
+for (( i=0; i<5; i++ )) {
+  (( trips++ ))
+  if (( trips>8 )) { break }
+  if (( i%2==0 )) { continue }
+  (( total+=i ))
+}
+echo $i $trips $total'
+[[ $rc = 0 && $out = '5 5 4' && -z $err && -z $rerr ]]; chk cforir.1
+
+run_sash 'int i=0 j=0 trips=0 outer=0 inner=0
+for (( i=0; i<3; i++, outer++ )) {
+  for (( j=0; j<2; j++, inner++ )) {
+    (( trips++ ))
+    if (( trips>5 )) { break 2 }
+    continue 2
+  }
+}
+echo $i $j $trips $outer $inner'
+[[ $rc = 0 && $out = '3 0 3 3 0' && -z $err && -z $rerr ]]; chk cforir.2
+
+# Counts beyond the nesting depth still select the outer loop.
+run_sash 'int i=0 trips=0
+for (( i=0; i<3; i++ )) {
+  while (( 1 )) {
+    (( trips++ ))
+    if (( trips>5 )) { break 2 }
+    continue 9
+  }
+}
+echo $i $trips'
+[[ $rc = 0 && $out = '3 3' && -z $err && -z $rerr ]]; chk cforir.3
+
+run_sash 'int i=0 trips=0
+for (( i=0; i<3; i++ )) {
+  for word in x y {
+    echo $word
+    (( trips++ ))
+    if (( trips>5 )) { break 2 }
+    continue 2
+  }
+}
+echo $i $trips'
+[[ $rc = 0 && $out = $'x\nx\nx\n3 3' && -z $err && -z $rerr ]]; chk cforir.4
+
+# An inner continue must not run the outer update.
+run_sash 'int i=0 j=0 trips=0
+for (( i=0; i<2; i++ )) {
+  for (( j=0; j<2; j++ )) {
+    (( trips++ ))
+    if (( trips>8 )) { break 2 }
+    continue
+  }
+  echo $i $j
+}
+echo $i $j $trips'
+[[ $rc = 0 && $out = $'0 2\n1 2\n2 2 4' && -z $err && -z $rerr ]]; chk cforir.5
+
+# Omitted clauses stay omitted; a comma condition still runs its write prelude.
+run_sash 'int i=0 trips=0
+for (( ; i++, i<4; )) { (( trips++ )); continue }
+echo $i $trips
+for (( ;; )) { echo empty:$?; break }'
+[[ $rc = 0 && $out = $'4 3\nempty:0' && -z $err && -z $rerr ]]; chk cforir.6
+
+# An omitted condition is success, not an invocation of PATH's `true`.
+mkdir loop_condition_bin
+printf '#!/bin/sh\nexit 1\n' >loop_condition_bin/true
+chmod +x loop_condition_bin/true
+PATH="$PWD/loop_condition_bin:$PATH" run_sash '- /bin/false
+for ((;;)) { echo implicit:$?; break }
+if true { echo wrong } else { echo explicit:$? }'
+[[ $rc = 0 && $out = $'implicit:0\nexplicit:1' && -z $err && -z $rerr ]]; chk cforir.20
+rm loop_condition_bin/true
+rmdir loop_condition_bin
+
+run_sash 'int seeded=0 checked=0 updated=0 i=0 trips=0
+fn seed -> int { (( seeded++ )); return 0 }
+fn more -> int { (( checked++ )); return $(( i<3 )) }
+fn advance -> int { (( updated++ )); return $(( i+1 )) }
+for (( i=(seed); (more); i=(advance) )) {
+  (( trips++ ))
+  if (( trips>5 )) { break }
+  continue
+}
+echo $seeded $checked $updated $i $trips'
+[[ $rc = 0 && $out = '1 4 3 3 3' && -z $err && -z $rerr ]]; chk cforir.7
+
+run_sash 'int i=0 j=0 updated=0
+for (( i=0; i<3; i++, updated++ )) {
+  for (( j=0; j<3; j++, updated++ )) { break 2 }
+}
+echo $i $j $updated'
+[[ $rc = 0 && $out = '0 0 0' && -z $err && -z $rerr ]]; chk cforir.8
+
+run_sash 'int updated=0
+fn early {
+  int n=0
+  for (( ; n<1; updated++ )) { return }
+  echo wrong
+}
+early
+early
+echo $updated'
+[[ $rc = 0 && $out = 0 && -z $err && -z $rerr ]]; chk cforir.9
+
+# Neither orderly nor fatal termination passes through the update.
+run_sash 'int i=0
+EXIT { echo exit:$i }
+ERR { echo wrong }
+for (( ; i<3; i++ )) { exit 7 }'
+terminal_ok=0
+[[ $rc = 7 && $out = exit:0 && -z $err && -z $rerr ]] && terminal_ok=1
+run_sash 'int i=0
+EXIT { echo wrong }
+ERR { echo fail:$i }
+for (( ; i<3; i++ )) { fail 9 }'
+[[ $terminal_ok = 1 && $rc = 9 && $out = fail:0 && -z $err && -z $rerr ]]; chk cforir.10
+
+# The update's read occurs after the continue, not on the dead body suffix.
+tainted_update='str text=""
+int i=0 trips=0
+fn width -> int { return $(strlen "$text") }
+for (( i=0; i<10; i+=(width) )) {
+  (( trips++ ))
+  if (( trips>3 )) { break }
+  if (( i<1 )) {
+    text=$(/bin/echo dirty)
+    continue
+  }
+  text=clean
+}'
+run_sash "$tainted_update"
+source_refused=0
+[[ $rc != 0 && $err == *SB5020* ]] && source_refused=1
+run_sash_emit_ir "$tainted_update"
+[[ $source_refused = 1 && $rc != 0 && $err == *SB5020* && -z $out ]]; chk cforir.11
+
+# The SSA backstop must also see the continuing branch at update entry.
+SASH_CFLAGS=--no-taint-cst run_sash "$tainted_update"
+[[ $rc != 0 && $err == *'tainted variable'* && $err == *'SSA taint backstop'* && -z $out ]]; chk cforir.19
+
+run_sash 'str text=""
+int i=0 trips=0
+fn width -> int { return $(strlen "$text") }
+for (( i=0; i<2; i+=(width) )) {
+  (( trips++ ))
+  if (( trips>3 )) { break }
+  text=$(/bin/echo hi)
+  attest text [[ $text == hi ]]
+  continue
+}
+echo $i $trips'
+[[ $rc = 0 && $out = '2 1' && -z $err && -z $rerr ]]; chk cforir.12
+
+# Branch assignments must remain visible to continuing updates.
+run_sash 'int stride=0 i=0 trips=0
+for (( i=0; i<5; i+=stride )) {
+  (( trips++ ))
+  if (( trips>6 )) { break }
+  if (( i<2 )) { stride=2; continue }
+  stride=3
+}
+echo $i $trips $stride'
+[[ $rc = 0 && $out = '5 2 3' && -z $err && -z $rerr ]]; chk cforir.13
+
+# Leaving a parent reader must finish its producer before the outer update.
+run_sash 'int i=0 trips=0
+for (( i=0; i<2; i++ )) {
+  /bin/echo x | while readline row {
+    attest row [[ $row == x ]]
+    (( trips++ ))
+    if (( trips>4 )) { break 2 }
+    echo "$i:$row"
+    continue 2
+  }
+}
+echo $i $trips'
+[[ $rc = 0 && $out = $'0:x\n1:x\n2 2' && -z $err && -z $rerr ]]; chk cforir.14
+
+# Header introductions remain private function bindings, fresh on each call.
+run_sash 'fn count {
+  int trips=0
+  for (( i=0; i<2; i++ )) {
+    (( trips++ ))
+    if (( trips>3 )) { break }
+    if (( i==0 )) { continue }
+    echo $i
+  }
+  echo "done:$i:$trips"
+}
+count
+count'
+[[ $rc = 0 && $out = $'1\ndone:2:2\n1\ndone:2:2' && -z $err && -z $rerr ]]; chk cforir.15
+
+# A distinct C-for node does not become an eligible pipeline reader stage.
+run_sash '/bin/echo x | for (( i=0; i<1; i++ )) { readline row; echo "${row:!}" }'
+[[ $rc != 0 && $err == *SB4022* ]]; chk cforir.16
+
+# A dead continue is not a new reaching path into the update.
+run_sash 'str text=""
+int i=0
+fn refill -> int { text=$(/bin/echo dirty); return 0 }
+for (( ; i<1; i=(refill) )) { break; continue }
+echo "[$text]"'
+[[ $rc = 0 && $out = '[]' && -z $err && -z $rerr ]]; chk cforir.18
+
+# Counted transfers clamp within a called body, not its caller's loops.
+run_sash 'fn stop {
+  for inner in a b { echo "$inner"; break 2 }
+  echo function-end
+}
+for outer in first second {
+  stop
+  echo "$outer"
+  break
+}
+echo done'
+[[ $rc = 0 && $out = $'a\nfunction-end\nfirst\ndone' && -z $err && -z $rerr ]]; chk bodyjump.1
+
+run_sash 'fn step {
+  for inner in a b { echo "$inner"; continue 999999999999999999999999999999 }
+  echo function-end
+}
+for outer in first second {
+  step
+  echo "$outer"
+  break
+}
+echo done'
+[[ $rc = 0 && $out = $'a\nb\nfunction-end\nfirst\ndone' && -z $err && -z $rerr ]]; chk bodyjump.2
+
+# Each nested capture owns its loops and must reach its capture cleanup.
+run_sash 'for outer in first second {
+  str captured=$(
+    for middle in m n {
+      str inner=$(
+        for leaf in a b { echo "$leaf"; break 99 }
+        echo leaf-end
+      )
+      echo "$middle:$inner"
+      continue 99
+    }
+    echo middle-end
+  )
+  echo "$outer:$captured"
+  break
+}
+echo done'
+[[ $rc = 0 && $out = $'first:m:a\nleaf-end\nn:a\nleaf-end\nmiddle-end\ndone' && -z $err && -z $rerr ]]; chk bodyjump.3
+
+run_sash 'fn text {
+  for word in a b { echo "$word"; break 99 }
+  echo function-end
+}
+for outer in first second {
+  str captured=$(text)
+  echo "$outer:$captured"
+  break
+}
+echo done'
+[[ $rc = 0 && $out = $'first:a\nfunction-end\ndone' && -z $err && -z $rerr ]]; chk bodyjump.4
+
+# An integer call restores the caller's two-loop destination stack.
+run_sash 'fn number -> int {
+  int total=0
+  for word in one two {
+    if [[ $word == one ]] { continue 2 }
+    (( total+=1 ))
+  }
+  return $total
+}
+int iteration=0
+for (( iteration=0; iteration<2; iteration++ )) {
+  for outer in a b {
+    echo "$iteration:$outer:$(number)"
+    continue 2
+  }
+}
+echo "done:$iteration"'
+[[ $rc = 0 && $out = $'0:a:1\n1:a:1\ndone:2' && -z $err && -z $rerr ]]; chk bodyjump.5
+
+# A self-tail entry retains its own target without inheriting caller loops.
+run_sash 'fn replay {
+  for word in a b { echo "$1:$word"; break 9 }
+  if [[ $1 == first ]] { return replay last }
+  echo function-end
+}
+for outer in once twice {
+  replay first
+  echo "$outer"
+  break
+}
+echo done'
+[[ $rc = 0 && $out = $'first:a\nlast:a\nfunction-end\nonce\ndone' && -z $err && -z $rerr ]]; chk bodyjump.6
+
+# Capture cleanup must also preserve the caller's adjacent global attest.
+run_sash 'str x=clean
+for k in a b { _="$k"
+    y=$(
+        for j in c d {
+            if [[ $j == c ]] { x=$(/bin/echo dirty); break 2 }
+        }
+        echo hi
+    )
+    attest x [[ $x == dirty ]]
+    x=clean
+}
+echo "$x $y"'
+[[ $rc = 0 && $out = 'clean hi' && -z $err && -z $rerr ]]; chk bodyjump.7
 
 set -e
 tally

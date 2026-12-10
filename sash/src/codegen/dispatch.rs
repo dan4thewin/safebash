@@ -199,6 +199,7 @@ impl SsaInst {
             SsaInst::CaptureStart {
                 site,
                 buffered: true,
+                ..
             } => {
                 // Pure site: collect into a userspace buffer. No fd is
                 // created and no slot is used, so stdout is never redirected
@@ -368,6 +369,17 @@ impl SsaInst {
                 return self.emit_table_delete(args, *kind, builder, module, ctx)
             }
             BuiltinCmd::Noop => self.emit_noop(args, redirects, builder, module, ctx),
+            // Trial DD#138: status and the test result are left untouched.
+            BuiltinCmd::Nb => super::commands::lower_trace_note(
+                args,
+                builder,
+                module,
+                ctx.vars,
+                ctx.literals,
+                ctx.externs,
+                ctx.space_id,
+                ctx.exit_status_var,
+            ),
             BuiltinCmd::Match => self.emit_match(args, builder, module, ctx),
             BuiltinCmd::Exit | BuiltinCmd::Fail => {
                 return self.emit_exit(*kind, args, builder, module, ctx)
@@ -835,6 +847,11 @@ impl SsaInst {
         builder.seal_block(after);
         let passed = builder.use_var(all_passed);
         builder.def_var(test_result_var, passed);
+        if if_form {
+            let failed = builder.ins().icmp_imm(IntCC::Equal, passed, 0);
+            let status = builder.ins().uextend(I64, failed);
+            builder.def_var(exit_status_var, status);
+        }
 
         for key in binder_keys {
             ctx.vars.remove(&key);
@@ -1568,7 +1585,6 @@ mod invariant_tests {
                     ir: "",
                     manifest: "",
                 },
-                false,
                 crate::native::Target::host().unwrap().isa().unwrap(),
             )
         })
@@ -1619,10 +1635,7 @@ mod invariant_tests {
                 vec![crate::ir::Redirect {
                     fd: None,
                     op: crate::ir::RedirectOp::Write,
-                    target: crate::ir::Expr {
-                        kind,
-                        span: crate::ir::Span::default(),
-                    },
+                    target: crate::ir::Expr::new(kind, crate::ir::Span::default()),
                 }],
                 true,
             )]);

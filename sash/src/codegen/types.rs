@@ -177,6 +177,7 @@ pub(super) struct ExternFuncs {
     pub(super) is_regex: cranelift_module::FuncId,
     pub(super) atoi_or: cranelift_module::FuncId,
     pub(super) atoi_or_abort: cranelift_module::FuncId,
+    pub(super) atoi_or_abort_named: cranelift_module::FuncId,
     pub(super) itoa: cranelift_module::FuncId,
     pub(super) join_args: cranelift_module::FuncId,
     pub(super) assoc_lookup: cranelift_module::FuncId,
@@ -236,7 +237,9 @@ pub(super) struct ExternFuncs {
     pub(super) require_value: cranelift_module::FuncId,
     pub(super) signal_flag: cranelift_module::FuncId,
     pub(super) signum: cranelift_module::DataId,
-    pub(super) trace_flag: cranelift_module::DataId,
+    pub(super) trace_begin: cranelift_module::FuncId,
+    pub(super) trace_part: cranelift_module::FuncId,
+    pub(super) trace_end: cranelift_module::FuncId,
 }
 
 /// Shared context for instruction code generation.

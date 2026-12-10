@@ -86,8 +86,12 @@ SB5019 whatever its operands.
 
 EXIT and ERR operands are covered too (B5's typing prerequisite, journal 565,
 followed by DD128; `h128.typeflow.11`). The checker covers every body and
-supplies lowering's actual type map. Still filed: `expr_type` types `${n:?msg}` on an int as
-a string (`notes/tasks/bug-expr-type-int-disposition.md`).
+supplies lowering's actual type map. The shared classifier now also preserves
+an integer subject's type through `${n:?msg}`, including collection cells and
+forwarded slots. Unconstrained slots stay unknown. This closes
+[`bug-expr-type-int-disposition`](../tasks/bug-expr-type-int-disposition.md)
+on the integration branch (2026-12-02, `intdisp.1`-`.5`); it does not introduce
+an implicit conversion for string subjects.
 
 `sash-convert` quotes the operands it can tell are ints (DD#57 addendum of
 the same date). Specs `spec/types.sh` `30.50`-`30.65`; fifteen existing

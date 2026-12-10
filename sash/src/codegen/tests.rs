@@ -471,7 +471,6 @@ mod invariant_tests {
                     ir: "",
                     manifest: "",
                 },
-                false,
                 crate::native::Target::host().unwrap().isa().unwrap(),
             )
         })

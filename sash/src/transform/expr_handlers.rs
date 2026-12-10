@@ -11,18 +11,12 @@ pub(super) fn handle_command_substitution(expr: &Expr, state: &VersionState) -> 
 }
 
 fn check_intrinsic_capture(expr: &Expr, state: &VersionState) {
-    let Some((stmt, name, c)) = single_command_subst(expr) else {
+    let Some((_, stmt, name, c)) = single_command_subst(expr) else {
         return;
     };
     let discarded = matches!(stmt.kind, StmtKind::Suppressed(_));
     let call = call_spelling(&name, c);
-    let result = if lookup_has_status(&name, c.args.len()) {
-        Some("lookup status")
-    } else if BuiltinCmd::from_name(&name).is_regex_value() {
-        Some("boolean")
-    } else {
-        None
-    };
+    let result = intrinsic_verdict(&name, c.args.len()).and_then(IntrinsicVerdict::required_use);
     let what = match (discarded, name.as_str(), result, c.args.len()) {
         (true, "arg" | "getenv", _, 2) => format!(
             "[SB4076] a defaulted `{name}` lookup returns only text, so `-` has nothing \
@@ -95,7 +89,7 @@ fn call_spelling(name: &str, c: &Command) -> String {
 /// Build a capture whose result use is already accounted for. Operand captures
 /// still go through `expr_to_value` and retain their own result obligations.
 pub(super) fn capture_value(expr: &Expr, state: &VersionState) -> SsaValue {
-    let Some((stmt, name, c)) = single_command_subst(expr) else {
+    let Some((body, stmt, name, c)) = single_command_subst(expr) else {
         // Multi-statement / pipeline body (`$(x=1; echo $x)`, `$(a | b)`):
         // carry the body as a `CmdSubstBody` to be lifted into a capture temp
         // by `lift_int_func_calls` (like `IntFuncCall`). Was a silent `$(...)`
@@ -108,14 +102,19 @@ pub(super) fn capture_value(expr: &Expr, state: &VersionState) -> SsaValue {
     {
         return cmdsub_body_value(expr);
     }
-    if let Some(v) = resolve_single_cmdsubst(name, c, state, expr) {
-        return v;
-    }
-    let argv = build_argv(c, state);
-    SsaValue::CmdSubst {
-        argv,
-        suppressed: false,
-    }
+    let (value, kind) =
+        resolve_single_cmdsubst(&name, c, state, Some(body.source)).unwrap_or_else(|| {
+            (
+                SsaValue::CmdSubst {
+                    argv: build_argv(c, state),
+                    suppressed: false,
+                    capture_source: Some(body.source),
+                },
+                intrinsic_capture_result(&name),
+            )
+        });
+    state.record_capture_result(Some(body.source), kind);
+    value
 }
 
 /// A capture — a string function, `echo`, an external — evaluates its
@@ -164,7 +163,7 @@ fn cmdsub_body_value(expr: &Expr) -> SsaValue {
         unreachable!("{CMDSUB_BODY_IS_A_SUBSTITUTION}");
     };
     SsaValue::CmdSubstBody {
-        body: stmts.to_vec(),
+        body: stmts.clone(),
     }
 }
 
@@ -201,8 +200,7 @@ fn is_statement_builtin(kind: BuiltinCmd) -> bool {
         // these, which is the whole reason the single-command path exists.
         // `match` is here for its two-argument value form; the DD#63
         // three-argument capture statement is SB4045 inside a `$( )` today.
-        BuiltinCmd::Echo
-        | BuiltinCmd::Len
+        BuiltinCmd::Len
         | BuiltinCmd::Strlen
         | BuiltinCmd::Join
         | BuiltinCmd::Sub
@@ -223,11 +221,13 @@ fn is_statement_builtin(kind: BuiltinCmd) -> bool {
         // and the for-in splat never reaches here), so it belongs on this side
         // rather than falling through to a bare external named `keys`.
         BuiltinCmd::Keys
+        | BuiltinCmd::Echo
         | BuiltinCmd::Slice
         | BuiltinCmd::MatchAll
         | BuiltinCmd::Write
         | BuiltinCmd::Test
         | BuiltinCmd::Noop
+        | BuiltinCmd::Nb
         | BuiltinCmd::Exit
         | BuiltinCmd::Fail
         | BuiltinCmd::Exec
@@ -263,20 +263,25 @@ fn is_statement_builtin(kind: BuiltinCmd) -> bool {
 /// record the external use (for the SB5041 collision) and return `None` so the
 /// caller emits a plain external `CmdSubst`.
 fn resolve_single_cmdsubst(
-    name: String,
+    name: &str,
     c: &Command,
     state: &VersionState,
-    expr: &Expr,
-) -> Option<SsaValue> {
-    require_intrinsic_arity(&name, c.args.len());
-    if state.function_bodies.contains_key(name.as_str()) {
-        return Some(func_call_capture(name, c, state));
+    capture_source: Option<NodeSource>,
+) -> Option<(SsaValue, CaptureResultKind)> {
+    require_intrinsic_arity(name, c.args.len());
+    if state.function_bodies.contains_key(name) {
+        return Some(func_call_capture(
+            name.to_string(),
+            c,
+            state,
+            capture_source,
+        ));
     }
-    if let Some(v) = try_capture_intrinsic(&name, c, state, expr) {
+    if let Some(v) = try_capture_intrinsic(name, c, state) {
         return Some(v);
     }
     if !state.lowering_fn_template {
-        state.externally_used.borrow_mut().insert(name);
+        state.externally_used.borrow_mut().insert(name.to_string());
     }
     None
 }
@@ -285,15 +290,23 @@ fn try_capture_intrinsic(
     name: &str,
     c: &Command,
     state: &VersionState,
-    expr: &Expr,
-) -> Option<SsaValue> {
+) -> Option<(SsaValue, CaptureResultKind)> {
     if let Some(var) = nullary_stateful_slot(name, c) {
-        return Some(SsaValue::Var(state.lookup(var)));
+        return Some((
+            SsaValue::Var(state.lookup(var)),
+            CaptureResultKind::Value(VarType::Int),
+        ));
     }
-    if name == "echo" {
-        return Some(echo_concat(c, state, expr));
+    try_native_intrinsic(name, c, state).map(|value| (value, intrinsic_capture_result(name)))
+}
+
+fn intrinsic_capture_result(name: &str) -> CaptureResultKind {
+    use crate::resolve::ArithDenotation;
+    match crate::resolve::arith_denotation(name) {
+        Some(ArithDenotation::Int) => CaptureResultKind::Value(VarType::Int),
+        Some(ArithDenotation::Str) => CaptureResultKind::Value(VarType::String),
+        Some(ArithDenotation::Statement) | None => CaptureResultKind::Stdout,
     }
-    try_native_intrinsic(name, c, state)
 }
 
 /// The stateful-slot intrinsics (`$(status)`, `$(getcpid)`) resolve to a
@@ -339,29 +352,50 @@ fn require_intrinsic_arity(name: &str, count: usize) {
 /// *returns* its value, captured as an `IntFuncCall` (identical to `$((f))`,
 /// lifted into a temp downstream); any other function's result is its stdout
 /// (`FuncCall`).
-fn func_call_capture(name: String, c: &Command, state: &VersionState) -> SsaValue {
+fn func_call_capture(
+    name: String,
+    c: &Command,
+    state: &VersionState,
+    capture_source: Option<NodeSource>,
+) -> (SsaValue, CaptureResultKind) {
     // DD#100: split the `=name` collection arguments out before lowering, as
     // `inline_function_call` does — they bind slots rather than contributing to
     // `args`. They ride on the value because the capture is materialized later.
     let (scalar_args, colls) = super::functions::split_call_args(&c.args);
     let args = scalar_args.iter().map(|a| arg_to_value(a, state)).collect();
     if state.function_int_typed.contains(name.as_str()) {
-        SsaValue::IntFuncCall { name, args, colls }
+        (
+            SsaValue::IntFuncCall {
+                name,
+                args,
+                colls,
+                source: capture_source.map(CallSource::Capture),
+            },
+            CaptureResultKind::Value(VarType::Int),
+        )
     } else {
-        SsaValue::FuncCall { name, args, colls }
+        (
+            SsaValue::FuncCall {
+                name,
+                args,
+                colls,
+                capture_source,
+            },
+            CaptureResultKind::Stdout,
+        )
     }
 }
 
 /// Extract a single value command, retaining its outer suppression wrapper.
 /// Redirected commands instead require ordinary body capture.
-pub(super) fn single_command_subst(expr: &Expr) -> Option<(&Statement, String, &Command)> {
+pub(super) fn single_command_subst(expr: &Expr) -> Option<(&Body, &Statement, String, &Command)> {
     let ExprKind::CommandSubstitution(stmts) = &expr.kind else {
         return None;
     };
     let c = single_value_command(stmts)?;
     let stmt = &stmts[0];
     let name = literal_command_head(c).to_string();
-    Some((stmt, name, c))
+    Some((stmts, stmt, name, c))
 }
 
 /// A dynamic head must not escape as runtime exec argv; declining this value
@@ -409,6 +443,7 @@ fn wait_value(args: Vec<SsaValue>) -> SsaValue {
     SsaValue::CmdSubst {
         argv,
         suppressed: false,
+        capture_source: None,
     }
 }
 
@@ -481,15 +516,7 @@ fn regex_match_intrinsic(c: &Command, state: &VersionState) -> SsaValue {
 /// `CmdSubst` expects).
 fn build_argv(c: &Command, state: &VersionState) -> Vec<SsaValue> {
     let mut argv = Vec::with_capacity(c.args.len() + 1);
-    // DD#23: resolve the command head to its absolute path, like direct
-    // commands and pipeline stages. Otherwise a bare external name (cat,
-    // printf, …) reaches sash_exec unresolved ("bare command passed to
-    // sash_exec"). echo/true/false/: stay bare — the cmdsub codegen
-    // inlines them.
-    let head = SsaValue::Literal(super::resolution::resolve_pipeline_command(
-        literal_command_head(c),
-        state,
-    ));
+    let head = SsaValue::Literal(literal_command_head(c).to_string());
     argv.push(head);
     for arg in &c.args {
         argv.push(arg_to_value(arg, state));
@@ -581,30 +608,6 @@ fn join_intrinsic(c: &Command, state: &VersionState) -> SsaValue {
     }
 }
 
-fn echo_concat(c: &Command, state: &VersionState, expr: &Expr) -> SsaValue {
-    let values: Vec<_> = c.args.iter().map(|arg| expr_to_value(arg, state)).collect();
-    // A runtime-sized argument list cannot be a scalar concatenation.
-    // Preserve the original body, including any suppression wrapper.
-    if values
-        .iter()
-        .any(|value| matches!(value, SsaValue::ElideEmpty { .. }))
-    {
-        return cmdsub_body_value(expr);
-    }
-    let mut values = values.into_iter();
-    let Some(first) = values.next() else {
-        return SsaValue::Literal(String::new());
-    };
-    let mut parts = vec![first];
-    for value in values {
-        parts.push(SsaValue::Literal(" ".to_string()));
-        parts.push(value);
-    }
-    match parts.len() {
-        1 => parts.remove(0),
-        _ => SsaValue::Concat(parts),
-    }
-}
 pub(super) fn handle_structured_arithmetic(
     arith: &ArithExpr,
     expr: &Expr,
@@ -620,7 +623,13 @@ pub(super) fn handle_structured_arithmetic(
     // is defined to abort on a non-integer. Re-entering through the operator
     // path is what "evaluate this as arithmetic" means here; `+ 0` is the
     // identity that says it with the machinery that already exists.
-    if matches!(strip_arith_parens(arith), ArithExpr::Expansion(_)) {
+    if matches!(
+        strip_arith_parens(arith),
+        ArithExpr {
+            kind: ArithExprKind::Expansion(_),
+            ..
+        }
+    ) {
         return SsaValue::ArithBinOp {
             left: Box::new(v),
             op: ArithOp::Add,
@@ -634,7 +643,10 @@ pub(super) fn handle_structured_arithmetic(
 /// the same lone leaf as `${x:-7}` and skipped the conversion identically.
 fn strip_arith_parens(arith: &ArithExpr) -> &ArithExpr {
     match arith {
-        ArithExpr::Paren(inner) => strip_arith_parens(inner),
+        ArithExpr {
+            kind: ArithExprKind::Paren(inner),
+            ..
+        } => strip_arith_parens(inner),
         other => other,
     }
 }
@@ -642,14 +654,32 @@ fn strip_arith_parens(arith: &ArithExpr) -> &ArithExpr {
 #[allow(clippy::only_used_in_recursion)]
 fn arith_to_ssa(arith: &ArithExpr, expr: &Expr, state: &VersionState) -> SsaValue {
     match arith {
-        ArithExpr::Literal(n) => SsaValue::Expr(n.to_string()),
-        ArithExpr::Var(name) => super::expressions::positional_to_value(name, state)
-            .unwrap_or_else(|| var_to_ssa(name, state)),
-        ArithExpr::DollarVar(name) => super::expressions::positional_to_value(name, state)
+        ArithExpr {
+            kind: ArithExprKind::Literal(n),
+            ..
+        } => SsaValue::Expr(n.to_string()),
+        ArithExpr {
+            kind: ArithExprKind::Var(name),
+            ..
+        } => super::expressions::positional_to_value(name, state)
+            .unwrap_or_else(|| var_to_ssa(name, arith.source, state)),
+        ArithExpr {
+            kind: ArithExprKind::DollarVar(name),
+            ..
+        } => super::expressions::positional_to_value(name, state)
             .unwrap_or_else(|| SsaValue::Var(state.lookup(name))),
-        ArithExpr::Expansion(inner) => canonicalize_arith_default(expr_to_value(inner, state)),
-        ArithExpr::BinOp { left, op, right } => binop_to_ssa(left, *op, right, expr, state),
-        ArithExpr::UnaryOp { op, operand } => unaryop_to_ssa(*op, operand, expr, state),
+        ArithExpr {
+            kind: ArithExprKind::Expansion(inner),
+            ..
+        } => canonicalize_numeric_default(expr_to_value(inner, state)),
+        ArithExpr {
+            kind: ArithExprKind::BinOp { left, op, right },
+            ..
+        } => binop_to_ssa(left, *op, right, expr, state),
+        ArithExpr {
+            kind: ArithExprKind::UnaryOp { op, operand },
+            ..
+        } => unaryop_to_ssa(*op, operand, expr, state),
         // A mutation (`x = …`, `x += …`, `x++`/`x--`, `a[i] = …`) never reaches
         // the value path: in a `$(( … ))` value it is rejected by validate
         // (SB4020, `check_arith_value_mutation`); in a `(( … ))` statement or
@@ -658,27 +688,58 @@ fn arith_to_ssa(arith: &ArithExpr, expr: &Expr, state: &VersionState) -> SsaValu
         // by `lower_arith_test_stmt`, which leaves a mutation-free residual
         // here. (Bug #3 fork A — this closed the half-wired value path that
         // used to silently drop the store.)
-        ArithExpr::PreIncDec { .. }
-        | ArithExpr::PostIncDec { .. }
-        | ArithExpr::Assign { .. }
-        | ArithExpr::CompoundAssign { .. }
-        | ArithExpr::SubscriptAssign { .. } => unreachable!(
+        ArithExpr {
+            kind: ArithExprKind::PreIncDec { .. },
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::PostIncDec { .. },
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::Assign { .. },
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::CompoundAssign { .. },
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::SubscriptAssign { .. },
+            ..
+        } => unreachable!(
             "arith mutation in a value context is rejected by validate (SB4020) \
              or hoisted before reaching the value path"
         ),
-        ArithExpr::Ternary {
-            cond,
-            true_val,
-            false_val,
+        ArithExpr {
+            kind:
+                ArithExprKind::Ternary {
+                    cond,
+                    true_val,
+                    false_val,
+                },
+            ..
         } => SsaValue::Ternary {
             cond: Box::new(arith_to_ssa(cond, expr, state)),
             true_val: Box::new(arith_to_ssa(true_val, expr, state)),
             false_val: Box::new(arith_to_ssa(false_val, expr, state)),
         },
-        ArithExpr::Comma(exprs) => comma_to_ssa(exprs, expr, state),
-        ArithExpr::FuncCall { name, args } => funccall_to_ssa(name, args, expr, state),
-        ArithExpr::Paren(inner) => arith_to_ssa(inner, expr, state),
-        ArithExpr::Subscript { name, index } => subscript_read_to_ssa(name, index, expr, state),
+        ArithExpr {
+            kind: ArithExprKind::Comma(exprs),
+            ..
+        } => comma_to_ssa(exprs, expr, state),
+        ArithExpr {
+            kind: ArithExprKind::FuncCall { name, args },
+            ..
+        } => funccall_to_ssa(name, args, arith.source, expr, state),
+        ArithExpr {
+            kind: ArithExprKind::Paren(inner),
+            ..
+        } => arith_to_ssa(inner, expr, state),
+        ArithExpr {
+            kind: ArithExprKind::Subscript { name, index },
+            ..
+        } => subscript_read_to_ssa(name, index, expr, state),
     }
 }
 
@@ -702,13 +763,9 @@ fn subscript_read_to_ssa(
     super::expressions::subscript_to_value(name, index, state)
 }
 
-/// DD#72: in arith context, a `${s:-LITERAL}` default is used as an int operand.
-/// The default is lowered by a decimal conversion at runtime, so rewrite a
-/// non-decimal DD#72 literal default (`0xff`, `0o17`, `0b101`) to its decimal
-/// form here — the type-check D4 pass accepts exactly these literals.
-/// Arith-scoped, so a *string*-context
-/// `${s:-0xff}` keeps its literal "0xff" (that path never calls this).
-fn canonicalize_arith_default(v: SsaValue) -> SsaValue {
+/// Normalize a checked DD#72 default for the decimal-only integer lowering.
+/// Arithmetic conversions and Int subjects use this; String word defaults do not.
+pub(super) fn canonicalize_numeric_default(v: SsaValue) -> SsaValue {
     let SsaValue::DefaultValue {
         source,
         default,
@@ -718,10 +775,10 @@ fn canonicalize_arith_default(v: SsaValue) -> SsaValue {
         return v;
     };
     let SsaValue::Literal(default) = *default else {
-        unreachable!("arithmetic default must lower to a literal value");
+        unreachable!("numeric default must lower to a literal value");
     };
     let default = crate::parse::parse_dd72_literal(&default)
-        .expect("arithmetic default must be a validated DD#72 integer literal");
+        .expect("numeric default must be a validated DD#72 integer literal");
     let default = Box::new(SsaValue::Literal(default.to_string()));
     SsaValue::DefaultValue {
         source,
@@ -732,12 +789,13 @@ fn canonicalize_arith_default(v: SsaValue) -> SsaValue {
 
 /// In arithmetic context, a bare name is either a known int-typed
 /// function (DD#58 nullary call) or a normal variable reference.
-fn var_to_ssa(name: &str, state: &VersionState) -> SsaValue {
+fn var_to_ssa(name: &str, source: NodeSource, state: &VersionState) -> SsaValue {
     if state.function_int_typed.contains(name) {
         return SsaValue::IntFuncCall {
             name: name.to_string(),
             args: vec![],
             colls: vec![],
+            source: Some(CallSource::Arithmetic(source)),
         };
     }
     SsaValue::Var(state.lookup(name))
@@ -842,7 +900,13 @@ fn comma_to_ssa(exprs: &[ArithExpr], expr: &Expr, state: &VersionState) -> SsaVa
     arith_to_ssa(&exprs[exprs.len() - 1], expr, state)
 }
 
-fn funccall_to_ssa(name: &str, args: &[ArithExpr], expr: &Expr, state: &VersionState) -> SsaValue {
+fn funccall_to_ssa(
+    name: &str,
+    args: &[ArithExpr],
+    source: NodeSource,
+    expr: &Expr,
+    state: &VersionState,
+) -> SsaValue {
     require_intrinsic_arity(name, args.len());
     if let Some(v) = try_arith_wait(name, args, expr, state) {
         return v;
@@ -860,6 +924,7 @@ fn funccall_to_ssa(name: &str, args: &[ArithExpr], expr: &Expr, state: &VersionS
         name: name.to_string(),
         args: ssa_args,
         colls: vec![],
+        source: Some(CallSource::Arithmetic(source)),
     }
 }
 
@@ -978,6 +1043,7 @@ fn resolve_nullary_sexpr(name: &str, args: &[ArithExpr], state: &VersionState) -
         | "waitstatus" => Some(SsaValue::CmdSubst {
             argv: vec![SsaValue::Literal(name.to_string())],
             suppressed: false,
+            capture_source: None,
         }),
         _ if crate::resolve::arith_denotation(name).is_some() => unreachable!(
             "nullary sexpr `({name})` names a compiler intrinsic with no arith \
@@ -1016,15 +1082,30 @@ pub(crate) fn is_arith_int_intrinsic(name: &str) -> bool {
 /// operand is not a variable read.
 pub(crate) fn intrinsic_operand_kind(a: &ArithExpr) -> Option<ExprKind> {
     Some(match a {
-        ArithExpr::Var(n) => ExprKind::Literal(n.clone()),
-        ArithExpr::DollarVar(n) => ExprKind::SimpleExpansion(n.clone()),
-        ArithExpr::Literal(n) => ExprKind::Literal(n.to_string()),
+        ArithExpr {
+            kind: ArithExprKind::Var(n),
+            ..
+        } => ExprKind::Literal(n.clone()),
+        ArithExpr {
+            kind: ArithExprKind::DollarVar(n),
+            ..
+        } => ExprKind::SimpleExpansion(n.clone()),
+        ArithExpr {
+            kind: ArithExprKind::Literal(n),
+            ..
+        } => ExprKind::Literal(n.to_string()),
         // `${a[i]}` / `${m[k]}` — a normal-expansion rvalue imported into
         // arithmetic. `expr_to_value` already lowers the inner `Expr`, so
         // hand it over whole rather than rebuilding it.
-        ArithExpr::Expansion(inner) => inner.kind.clone(),
+        ArithExpr {
+            kind: ArithExprKind::Expansion(inner),
+            ..
+        } => inner.kind.clone(),
         // `(strlen ($s))` — redundant grouping around an operand.
-        ArithExpr::Paren(inner) => return intrinsic_operand_kind(inner),
+        ArithExpr {
+            kind: ArithExprKind::Paren(inner),
+            ..
+        } => return intrinsic_operand_kind(inner),
         _ => return None,
     })
 }
@@ -1046,14 +1127,13 @@ pub(crate) fn reconstruct_intrinsic_command(name: &str, args: &[ArithExpr]) -> O
         cmd_args.push(Expr {
             kind: intrinsic_operand_kind(a)?,
             span: Span::new(0, 0),
+            source: a.source,
         });
     }
     Some(Command {
+        source_name: None,
         best_effort: false,
-        name: Expr {
-            kind: ExprKind::Literal(name.to_string()),
-            span: Span::new(0, 0),
-        },
+        name: Expr::new(ExprKind::Literal(name.to_string()), Span::new(0, 0)),
         args: cmd_args,
     })
 }
@@ -1134,10 +1214,7 @@ mod tests {
     use crate::ir::Span;
 
     fn lit(s: &str) -> Expr {
-        Expr {
-            kind: ExprKind::Literal(s.to_string()),
-            span: Span::new(1, 1),
-        }
+        Expr::new(ExprKind::Literal(s.to_string()), Span::new(1, 1))
     }
 
     fn state() -> VersionState {
@@ -1167,14 +1244,15 @@ mod tests {
     #[test]
     fn join_non_literal_separator_is_a_loud_ice() {
         let c = Command {
+            source_name: None,
             best_effort: false,
             name: lit("join"),
             args: vec![
                 lit("a"),
-                Expr {
-                    kind: ExprKind::SimpleExpansion("sep".to_string()),
-                    span: Span::new(1, 1),
-                },
+                Expr::new(
+                    ExprKind::SimpleExpansion("sep".to_string()),
+                    Span::new(1, 1),
+                ),
             ],
         };
         let st = state();
@@ -1193,6 +1271,7 @@ mod tests {
     fn join_wrong_arity_is_a_loud_ice() {
         for count in [0, 3] {
             let c = Command {
+                source_name: None,
                 best_effort: false,
                 name: lit("join"),
                 args: vec![lit("a"); count],
@@ -1239,20 +1318,13 @@ mod tests {
             let arity = value_intrinsic_arity(name).unwrap();
             for count in [0, 4].into_iter().filter(|count| !arity.contains(count)) {
                 let c = Command {
+                    source_name: None,
                     best_effort: false,
                     name: lit(name),
                     args: vec![lit("a"); count],
                 };
-                let host = Expr {
-                    kind: ExprKind::CommandSubstitution(vec![Statement::command(
-                        c.name.clone(),
-                        c.args.clone(),
-                        c.name.span,
-                    )]),
-                    span: c.name.span,
-                };
                 let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    resolve_single_cmdsubst(name.to_string(), &c, &state(), &host)
+                    resolve_single_cmdsubst(name, &c, &state(), None)
                 }));
                 let msg = ice_text(&caught.expect_err("malformed intrinsic count must ICE"));
                 assert!(
@@ -1266,10 +1338,10 @@ mod tests {
     #[test]
     fn malformed_arithmetic_intrinsic_counts_cannot_skip_the_shared_guard() {
         for name in ["wait", "len", "strlen", "status", "getpid"] {
-            let args = vec![ArithExpr::Literal(1); 2];
+            let args = vec![ArithExpr::generated(ArithExprKind::Literal(1)); 2];
             let host = lit("host");
             let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                funccall_to_ssa(name, &args, &host, &state())
+                funccall_to_ssa(name, &args, host.source, &host, &state())
             }));
             let msg = ice_text(&caught.expect_err("malformed arithmetic intrinsic count must ICE"));
             assert!(
@@ -1282,11 +1354,12 @@ mod tests {
     #[test]
     fn a_nonliteral_capture_head_cannot_become_a_dynamic_argv() {
         let c = Command {
+            source_name: None,
             best_effort: false,
-            name: Expr {
-                kind: ExprKind::SimpleExpansion("tool".to_string()),
-                span: Span::new(1, 1),
-            },
+            name: Expr::new(
+                ExprKind::SimpleExpansion("tool".to_string()),
+                Span::new(1, 1),
+            ),
             args: vec![],
         };
         let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -1297,27 +1370,27 @@ mod tests {
     }
 
     #[test]
-    fn malformed_arithmetic_defaults_cannot_survive_canonicalization() {
+    fn malformed_numeric_defaults_cannot_survive_canonicalization() {
         for default in [
             SsaValue::Literal("word".to_string()),
             SsaValue::Expr("1".to_string()),
         ] {
             let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                canonicalize_arith_default(SsaValue::DefaultValue {
+                canonicalize_numeric_default(SsaValue::DefaultValue {
                     source: Box::new(SsaValue::Literal("2".to_string())),
                     default: Box::new(default),
                     is_integer: false,
                 })
             }));
-            let msg = ice_text(&caught.expect_err("malformed arithmetic default must ICE"));
-            assert!(msg.contains("arithmetic default"), "{msg}");
+            let msg = ice_text(&caught.expect_err("malformed numeric default must ICE"));
+            assert!(msg.contains("numeric default"), "{msg}");
         }
     }
 
     #[test]
     fn an_arithmetic_comma_sequence_requires_multiple_operands() {
         for count in [0, 1] {
-            let operands = vec![ArithExpr::Literal(1); count];
+            let operands = vec![ArithExpr::generated(ArithExprKind::Literal(1)); count];
             let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 comma_to_ssa(&operands, &lit("host"), &state())
             }));
@@ -1365,13 +1438,13 @@ mod tests {
     #[test]
     #[should_panic(expected = "became an expression without this lowering")]
     fn a_test_cannot_reach_the_cmdsub_body_lowering() {
-        cmdsub_body_value(&Expr {
-            kind: ExprKind::Test(TestExpr::Unary {
+        cmdsub_body_value(&Expr::new(
+            ExprKind::Test(TestExpr::generated(TestExprKind::Unary {
                 op: "-n".to_string(),
                 operand: Box::new(lit("t")),
-            }),
-            span: Span::new(1, 1),
-        });
+            })),
+            Span::new(1, 1),
+        ));
     }
 
     /// Bug #3 fork A: a mutation in a *value* context is either rejected by
@@ -1381,36 +1454,33 @@ mod tests {
     #[test]
     fn an_arith_mutation_cannot_reach_the_value_path() {
         let cases = [
-            ArithExpr::PreIncDec {
+            ArithExpr::generated(ArithExprKind::PreIncDec {
                 var: "x".to_string(),
                 inc: true,
-            },
-            ArithExpr::PostIncDec {
+            }),
+            ArithExpr::generated(ArithExprKind::PostIncDec {
                 var: "x".to_string(),
                 inc: true,
-            },
-            ArithExpr::Assign {
+            }),
+            ArithExpr::generated(ArithExprKind::Assign {
                 var: "x".to_string(),
-                value: Box::new(ArithExpr::Literal(1)),
-            },
-            ArithExpr::CompoundAssign {
+                value: Box::new(ArithExpr::generated(ArithExprKind::Literal(1))),
+            }),
+            ArithExpr::generated(ArithExprKind::CompoundAssign {
                 var: "x".to_string(),
                 op: crate::ir::IrArithOp::Add,
-                value: Box::new(ArithExpr::Literal(1)),
-            },
-            ArithExpr::SubscriptAssign {
+                value: Box::new(ArithExpr::generated(ArithExprKind::Literal(1))),
+            }),
+            ArithExpr::generated(ArithExprKind::SubscriptAssign {
                 name: "a".to_string(),
-                index: Box::new(ArithExpr::Literal(0)),
+                index: Box::new(ArithExpr::generated(ArithExprKind::Literal(0))),
                 op: None,
-                value: Box::new(ArithExpr::Literal(1)),
-            },
+                value: Box::new(ArithExpr::generated(ArithExprKind::Literal(1))),
+            }),
         ];
         let st = state();
         for a in &cases {
-            let host = Expr {
-                kind: ExprKind::Arithmetic(Box::new(a.clone())),
-                span: Span::new(1, 1),
-            };
+            let host = Expr::new(ExprKind::Arithmetic(Box::new(a.clone())), Span::new(1, 1));
             let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 arith_to_ssa(a, &host, &st)
             }));

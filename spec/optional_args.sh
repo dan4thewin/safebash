@@ -7,7 +7,7 @@ set -eu
 . common.sh
 setup optional_args
 set +e
-plan=86
+plan=102
 echo "1..$plan" >&3
 
 # ── Optional trailing args via `:-` (a trailing `${args[i]:-D}` is optional) ──
@@ -534,6 +534,65 @@ run_sash 'str x=$(- getenv SASH_ECHO_EMPTY)
 str y=$(:; echo ${x:!~} tail)
 echo "<$y>"'
 [[ $rc = 0 && $out = "<tail>" && -z $err && -z $rerr ]]; chk 84.86
+
+# rq.* DD#77 rule 3 / DD#65 rule 3: an omitted or empty `:?` message
+# generates one naming the source-level subject and the actual failure
+# (task default-require-diagnostics). Each asserts the whole runtime stderr
+# line after the program prefix, so a bare prefix or wrong reason fails.
+run_sash 'str s=""; echo "${s:?}"'
+[[ $rc = 1 && -z $out && -z $err && $rerr == *': s: required value is empty' && $rerr != *$'\n'* ]]; chk rq.1
+
+run_sash "str s=\"\"; echo \"\${s:?''}\""
+[[ $rc = 1 && -z $out && -z $err && $rerr == *': s: required value is empty' ]]; chk rq.2
+
+run_sash 'str s=""; echo "${s:?custom text}"'
+[[ $rc = 1 && -z $err && $rerr == *': custom text' && $rerr != *required* ]]; chk rq.3
+
+run_sash 'array a=(x ""); echo "${a[1]:?}"'
+[[ $rc = 1 && -z $err && $rerr == *': a[1]: required cell is empty or missing' ]]; chk rq.4
+
+# A computed index is not evaluated again just to name the cell.
+run_sash 'map m=(); str k=key; echo "${m[$k]:?}"'
+[[ $rc = 1 && -z $err && $rerr == *': m[…]: required cell is empty or missing' ]]; chk rq.5
+
+run_sash 'array a=(); /bin/echo @{a:?}'
+[[ $rc = 1 && -z $out && -z $err && $rerr == *': a: required array is empty' ]]; chk rq.6
+
+run_sash "array a=(); /bin/echo @{a:?''}"
+[[ $rc = 1 && -z $err && $rerr == *': a: required array is empty' ]]; chk rq.7
+
+run_sash 'array a=(k); map m=@{a:?}; echo "$(len m)"'
+[[ $rc = 1 && -z $out && -z $err && $rerr == *': a: odd number of elements for map pairs' ]]; chk rq.8
+
+run_sash 'str s=""; echo $(( ${s:?} + 1 ))'
+[[ $rc = 1 && -z $out && -z $err && $rerr == *': s: required integer is empty' ]]; chk rq.9
+
+# Non-numeric and out-of-range input is not described as empty.
+run_sash 'array a=(x "12x"); echo $(( ${a[1]:?} + 1 ))'
+[[ $rc = 1 && -z $err && $rerr == *': a[1]: value is not a valid integer' ]]; chk rq.10
+
+run_sash "str s=\"-0x8000000000000001\"; echo \$(( \${s:?''} + 0 ))"
+[[ $rc = 1 && -z $err && $rerr == *': s: value is out of the 64-bit integer range' ]]; chk rq.11
+
+run_sash 'str s="42abc"; echo $(( ${s:?bad count} + 1 ))'
+[[ $rc = 1 && -z $err && $rerr == *': bad count' && $rerr != *integer* ]]; chk rq.12
+
+# The named conversion still accepts the whole DD#72 grammar, including MIN.
+run_sash 'str s="-0x8000000000000000"; str t="0x10"; echo $(( ${s:?} + 0 )) $(( ${t:?} + 1 ))'
+[[ $rc = 0 && $out = "-9223372036854775808 17" && -z $err && -z $rerr ]]; chk rq.13
+
+run_sash 'function f { echo $(( ${1:?} + 1 )) }; f z'
+[[ $rc = 1 && -z $err && $rerr == *': $1: value is not a valid integer' ]]; chk rq.14
+
+# A function local is named as written, not by its compiler binding.
+run_sash 'function f { str v=""; echo "${v:?}" }; f'
+[[ $rc = 1 && -z $err && $rerr == *': v: required value is empty' ]]; chk rq.15
+
+# DD128 routing is unchanged: ERR runs, then the diagnostic, status 1.
+run_sash 'str s=""
+ERR { - echo "err:$?" }
+echo "${s:?}"'
+[[ $rc = 1 && $out = "err:1" && -z $err && $rerr == *': s: required value is empty' ]]; chk rq.16
 
 set -e
 tally

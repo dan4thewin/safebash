@@ -79,6 +79,33 @@ Every read after a branch's first statement still meets `Undefined`, so the
 SB5012 verdicts do not move. `bug-sb5012-message-names-no-command` gives
 that `Undefined` a reason; either task can land first.
 
+## Current integration observation, 2026-12-05
+
+The frozen native compiler at `c0fa83d9` also refuses an immediate
+`$(waitstatus)` after a declaration whose arithmetic initializer calls
+`wait`, inside an `else` body:
+
+```sh
+/usr/bin/true &
+int child=$!
+if /bin/sh -c 'exit 7' {
+    echo unreachable
+} else {
+    int sum=$(( status * 100 + (wait child) - child + status ))
+    int ended=$(waitstatus)
+    echo "$sum:$ended"
+}
+```
+
+This is the same branch reset, not a missing arithmetic-wait recognizer:
+`stmt_reaps_child` finds the arithmetic call through `expr_calls_wait`,
+but `check_dq_body_branch` discards that latch before the next statement.
+The original larger fixture and its exact SB5094 refusal are retained in
+`files/cpp-generated-jobs-after-c0fa83d9/fixture-before/jobs/`. Its revised
+generated-code control omits the refused getter and still pins ordinary
+status preservation across arithmetic wait (`707`). No native repair or
+C execution is claimed by this observation.
+
 ## Related: a `while` body does not reset `$?` (t4)
 
 Found during F2 (journal 539); pre-existing on base, on the branch and after

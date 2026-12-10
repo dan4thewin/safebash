@@ -12,6 +12,135 @@ mod test {
         assert!(diags.is_empty(), "unexpected diagnostics: {:?}", diags);
         program
     }
+
+    #[test]
+    fn source_ids_cover_bodies_targets_and_value_nodes() {
+        let source = r#"str left=x right=y
+fn inspect {
+    int n=$(( $x + 1 ))
+    if [[ ! -n $x || ( -z $x && $x == ok ) ]] { echo yes } else { }
+}
+for (( ; ; )) { break }
+EXIT { }
+ERR { }
+"#;
+        let mut program = parse_ok(source);
+        let mut counts = std::collections::BTreeMap::new();
+        let mut identities = std::collections::BTreeSet::new();
+        program.walk_source_nodes_mut(&mut |kind, node| {
+            *counts.entry(kind).or_insert(0) += 1;
+            assert!(identities.insert(node.id.expect("parsed node has an identity")));
+        });
+        assert_eq!(
+            counts,
+            [
+                (SourceNodeKind::Body, 11),
+                (SourceNodeKind::Statement, 8),
+                (SourceNodeKind::Expression, 12),
+                (SourceNodeKind::Arithmetic, 3),
+                (SourceNodeKind::Test, 6),
+                (SourceNodeKind::DeclarationTarget, 3),
+            ]
+            .into_iter()
+            .collect()
+        );
+        assert_eq!(
+            identities,
+            (1..=43).map(NodeId).collect(),
+            "identities cover the whole tree once, including intermediate tests/arithmetic"
+        );
+        let StmtKind::CFor(loop_) = &program.statements[2].kind else {
+            panic!("expected retained C-style loop");
+        };
+        for clause in [&loop_.init, &loop_.condition, &loop_.update] {
+            assert!(clause.is_empty());
+            assert_eq!(clause.source.origin, SourceOrigin::Generated);
+            assert!(clause.source.id.is_some());
+        }
+        for body in [&program.exit_block, &program.err_block] {
+            let body = body.as_ref().unwrap();
+            assert!(body.is_empty());
+            assert!(matches!(body.source.origin, SourceOrigin::Exact { .. }));
+            assert!(body.source.id.is_some());
+        }
+        assert!(parse_ok("echo x").exit_block.is_none());
+    }
+
+    #[test]
+    fn source_origins_distinguish_original_bytes_from_reconstructed_text() {
+        let program = parse_ok("echo \u{e9}$(echo ok) $(( $n + 1 ))\necho \"$(echo in)\"\n");
+        let StmtKind::Command(command) = &program.statements[0].kind else {
+            panic!("expected echo");
+        };
+        let ExprKind::Concat(parts) = &command.args[0].kind else {
+            panic!("expected literal/capture concatenation");
+        };
+        let ExprKind::CommandSubstitution(body) = &parts[1].kind else {
+            panic!("expected capture");
+        };
+        assert_eq!(
+            parts[1].source.origin,
+            SourceOrigin::Exact {
+                start: Span::new(1, 8),
+                end: Span::new(1, 18)
+            }
+        );
+        assert_eq!(
+            body.source.origin,
+            SourceOrigin::Exact {
+                start: Span::new(1, 10),
+                end: Span::new(1, 17)
+            }
+        );
+        assert_eq!(body[0].source.origin, body.source.origin);
+        let ExprKind::Arithmetic(arith) = &command.args[1].kind else {
+            panic!("expected arithmetic");
+        };
+        let ArithExprKind::BinOp { left, right, .. } = &arith.kind else {
+            panic!("expected arithmetic addition");
+        };
+        for node in [arith.source, left.source, right.source] {
+            assert_eq!(node.origin, SourceOrigin::Enclosing(Span::new(1, 19)));
+            assert!(node.id.is_some());
+        }
+        let StmtKind::Command(quoted) = &program.statements[1].kind else {
+            panic!("expected quoted echo");
+        };
+        let ExprKind::DoubleQuoted(parts) = &quoted.args[0].kind else {
+            panic!("expected quoted word");
+        };
+        let ExprKind::CommandSubstitution(body) = &parts[0].kind else {
+            panic!("expected quoted capture");
+        };
+        assert_eq!(
+            body.source.origin,
+            SourceOrigin::Exact {
+                start: Span::new(2, 9),
+                end: Span::new(2, 16)
+            }
+        );
+
+        let program = parse_ok("int n=$(( ${values[$(echo key)]:-0} ))");
+        let StmtKind::Declaration(declaration) = &program.statements[0].kind else {
+            panic!("expected declaration");
+        };
+        let ExprKind::Arithmetic(arith) = &declaration.assignments[0].value.as_ref().unwrap().kind
+        else {
+            panic!("expected arithmetic import");
+        };
+        let ArithExprKind::Expansion(import) = &arith.kind else {
+            panic!("expected imported word");
+        };
+        let ExprKind::ParameterExpansion(parameter) = &import.kind else {
+            panic!("expected indexed parameter");
+        };
+        let ExprKind::CommandSubstitution(body) = &parameter.index.as_ref().unwrap().kind else {
+            panic!("expected index capture");
+        };
+        assert_eq!(body.source.origin, SourceOrigin::Enclosing(Span::new(1, 7)));
+        assert_eq!(body[0].source.origin, body.source.origin);
+    }
+
     // ── DD#93 Part C: content-shape tests `i?` / `p?` / `g?` ──────────────
     // General unary test operators (usable anywhere a unary test is), spelled
     // with a `?` suffix to stay out of bash's saturated `-X` namespace.
@@ -44,7 +173,10 @@ mod test {
     /// A `TestExpr::Unary` as (op, operand variable name).
     fn unary_of(t: &TestExpr) -> (String, String) {
         match t {
-            TestExpr::Unary { op, operand } => match &operand.kind {
+            TestExpr {
+                kind: TestExprKind::Unary { op, operand },
+                ..
+            } => match &operand.kind {
                 ExprKind::SimpleExpansion(n) => (op.clone(), n.clone()),
                 other => panic!("expected a $var operand, got {:?}", other),
             },
@@ -120,8 +252,7 @@ mod test {
             "if ! attest x [[ -n $x ]] {\n  /bin/true\n} elif /bin/false {\n  /bin/true\n}\n",
         );
         assert!(
-            matches!(negated.then_body.as_slice(),
-                [Statement { kind: StmtKind::If(_), span }] if *span == Span::new(3, 3)),
+            matches!(negated.then_body.as_slice(), [Statement { kind: StmtKind::If(_), span, .. }] if *span == Span::new(3, 3)),
             "{:?}",
             negated.then_body
         );
@@ -258,11 +389,9 @@ mod logos_equivalence {
 
         let span = Span::new(1, 1);
         let kind = StmtKind::Command(Command {
+            source_name: None,
             best_effort: false,
-            name: Expr {
-                kind: ExprKind::Literal("echo".to_string()),
-                span,
-            },
+            name: Expr::new(ExprKind::Literal("echo".to_string()), span),
             args: vec![],
         });
         let caught = std::panic::catch_unwind(|| crate::parse::parser::redirect_reject_noun(&kind));

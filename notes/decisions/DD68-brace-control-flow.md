@@ -3,9 +3,9 @@ status: accepted
 
 1. `if`, `while`, `until` and both `for` forms use brace bodies or equivalent
    keyword bodies, without mixing delimiters within one construct.
-2. Conditions must be present and consume a real result. Control-flow
-   statements produce neither a value nor status; an otherwise legal
-   unconsumed final action is distinct from a result consumer.
+2. `if`/`while`/`until` require a condition; written conditions consume a real
+   result. Control-flow statements produce neither a value nor status; an
+   otherwise legal unconsumed final action is distinct from a result consumer.
 3. `cmd && { … }` is exactly `if cmd { … }`; `cmd || { … }` is exactly
    `if ! cmd { … }`, including scope, checks and handling permissions.
 4. Word-list `for` requires `in` and a source item. Newline before `in` is
@@ -15,6 +15,9 @@ status: accepted
    another statement; this does not extend to other suffixes.
 6. Control flow introduces no lexical scope. A `while`/`until` condition
    belongs to that loop for `break` and `continue`.
+7. C-style `for` initializes once, tests before each iteration, and updates
+   after body fall-through or a `continue` targeting that loop. A transfer
+   out of the loop bypasses its update. Omitted conditions mean true.
 
 ---
 
@@ -92,6 +95,30 @@ accepted too. These braces open an `if` body, not a standalone group.
 DD70 defines the source boundary, DD55 the matching scope/status/checking
 rules, and `retire-command-groups` owns implementation. Function and
 dispatch bodies are not command groups and are unaffected.
+
+## C-style loop sections
+
+`for ((init; condition; update))` retains its four source sections, including
+the body. Initialization executes once, outside the new loop's control
+context; the condition is tested before each body execution. Body
+fall-through and every `continue` targeting this loop reach its update
+before the next condition. An inner loop's ordinary `continue` does not
+update the outer loop. Counted transfers use the ordinary nesting/clamping
+rules.
+
+`break`, `return`, `exit`, and `fail` leave without executing updates of
+loops they exit. An omitted initializer or update does nothing; an omitted
+condition is true. Existing arithmetic parsing, comma normalization,
+operand checks, function/capture barriers, and lexical lifetime rules
+remain unchanged. This does not make C-style loops parent pipeline readers.
+
+**Integration implementation, 2026-12-01:** the C++ roadmap's source-retention
+prerequisite replaces the old init-plus-while desugaring with `CFor`.
+Native and C lowering share an update destination, rather than appending
+the update to the body, which incorrectly let `continue` skip it.
+[Experiment journal 030](../../notes-exp/journal/030-c-for-source-retention.md)
+records the repair. This is separate from the pending compound-result and
+conditional-block changes below.
 
 ## Word-list `for` requires an iteration list (DG, 2026-11-09)
 

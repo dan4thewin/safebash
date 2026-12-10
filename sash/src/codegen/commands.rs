@@ -250,6 +250,50 @@ pub(super) fn lower_echo(
     state.failed
 }
 
+/// Trial DD#138: `NB WORD…`. The words are evaluated and separated exactly
+/// as `echo` does, but each piece goes to the trace recorder rather than fd 1,
+/// so no stdout or capture sees it. Begin/end delimit one record; neither
+/// the status nor the test result is written here.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn lower_trace_note(
+    args: &[SsaValue],
+    builder: &mut FunctionBuilder,
+    module: &mut ObjectModule,
+    vars: &HashMap<String, VarSlot>,
+    literals: &HashMap<String, cranelift_module::DataId>,
+    externs: &ExternFuncs,
+    space_id: cranelift_module::DataId,
+    exit_status_var: Variable,
+) {
+    let begin = module.declare_func_in_func(externs.trace_begin, builder.func);
+    builder.ins().call(begin, &[]);
+    let part = module.declare_func_in_func(externs.trace_part, builder.func);
+    // The recorder ignores the descriptor; the parameter keeps write's shape.
+    let fd = builder.ins().iconst(I64, -1);
+    let zero = builder.ins().iconst(I64, 0);
+    let mut state = EchoState {
+        failed: zero,
+        has_arg: zero,
+    };
+    for arg in args {
+        state = echo_write_one_arg(
+            builder,
+            module,
+            part,
+            fd,
+            arg,
+            vars,
+            literals,
+            externs,
+            space_id,
+            exit_status_var,
+            state,
+        );
+    }
+    let end = module.declare_func_in_func(externs.trace_end, builder.func);
+    builder.ins().call(end, &[]);
+}
+
 /// Emit fork/exec for an external command.
 ///
 /// TRUST: The command name comes from SSA, which was:

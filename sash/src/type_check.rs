@@ -15,17 +15,69 @@ pub struct TypeError {
     pub span: Span,
 }
 
-/// Checked scalar/element types and collection kinds, including body locals.
+/// Checked binding types and collection signatures, including body locals.
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct CheckedTypes {
     pub(crate) vars: HashMap<String, VarType>,
     /// Collection identity -> whether it is a map.
     pub(crate) collections: HashMap<String, bool>,
+    /// Missing entries are uncalled functions; missing slot types are unknown.
+    pub(crate) slot_signatures: HashMap<String, CollectionSignature>,
+    /// Actual user-function occurrences used to infer and check those signatures.
+    pub(crate) collection_calls: Vec<CollectionCall>,
+    /// Scalar word classifications by source node; None preserves an unknown slot.
+    /// Structural literals/tests are absent. Operand roles remain independent.
+    pub(crate) scalar_types: HashMap<NodeId, Option<VarType>>,
+    /// Types read by arithmetic before conversion; word operands are excluded.
+    /// None preserves an unconstrained collection slot.
+    pub(crate) arithmetic_inputs: HashMap<NodeId, Option<VarType>>,
+    /// Assignment destinations and conversions, separate from the word's own type.
+    pub(crate) assignment_values: HashMap<NodeId, AssignmentValue>,
+    pub(crate) integer_operands: HashMap<NodeId, IntegerOperand>,
+    /// Literal admissions, not a conversion of every enclosing word to an integer.
+    pub(crate) checked_defaults: HashMap<NodeId, i64>,
+    pub(crate) for_bindings: HashMap<NodeId, VarType>,
+    pub(crate) operations: Vec<ResolvedOperation>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum IntegerOperand {
+    Literal(i64),
+    TypedValue,
+    LegacyReturnDisposition,
+}
+
+#[derive(Default)]
+struct DefaultChecks {
+    errors: Vec<TypeError>,
+    literals: HashMap<NodeId, i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum AssignmentValue {
+    Scalar {
+        target: Option<VarType>,
+        integer_literal: Option<i64>,
+    },
+    Collection {
+        target: Option<CollectionType>,
+        from_array: Option<String>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ResolvedOperation {
+    pub(crate) source: NodeSource,
+    pub(crate) name: String,
+    pub(crate) target: crate::resolve::CommandTarget,
+    /// Known additional intrinsic verdict, not a classification of every result channel.
+    pub(crate) intrinsic_verdict: Option<crate::ssa::IntrinsicVerdict>,
 }
 
 /// Environment tracking variable and function types.
 #[derive(Clone, PartialEq, Eq)]
 struct TypeEnv {
-    vars: HashMap<String, VarType>,
+    types: CheckedTypes,
     /// Actual bindings in this pass, distinct from the previous pass's seeds.
     bound: HashSet<String>,
     funcs: HashMap<String, VarType>,
@@ -33,8 +85,6 @@ struct TypeEnv {
     intrinsic_int: HashSet<String>,
     /// Variables declared as array or map (collections)
     collections: HashSet<String>,
-    /// DD#100: one collection signature per function, inferred from all calls.
-    slot_signatures: HashMap<String, CollectionSignature>,
     /// The slots whose kind is known while checking the current body. A slot
     /// outside this set is genuinely unknown (the function is never called
     /// with one, or the argument was undeclared), so kind checks skip it.
@@ -70,12 +120,11 @@ impl TypeEnv {
             .map(crate::ir::collection_slot_name)
             .collect();
         Self {
-            vars: HashMap::new(),
+            types: CheckedTypes::default(),
             bound: HashSet::new(),
             funcs: HashMap::new(),
             intrinsic_int,
             collections,
-            slot_signatures: HashMap::new(),
             known_slots: HashSet::new(),
             assoc_arrays: HashSet::new(),
             declared_str: HashSet::new(),
@@ -86,7 +135,11 @@ impl TypeEnv {
         if self.intrinsic_int.contains(name) {
             VarType::Int
         } else {
-            self.vars.get(name).copied().unwrap_or(VarType::String)
+            self.types
+                .vars
+                .get(name)
+                .copied()
+                .unwrap_or(VarType::String)
         }
     }
 
@@ -128,32 +181,61 @@ impl TypeEnv {
     fn declare(&mut self, name: &str, vtype: VarType) {
         if self.bound.contains(name) {
             assert_eq!(
-                self.vars.get(name),
+                self.types.vars.get(name),
                 Some(&vtype),
                 "checked binding cannot change type"
             );
         }
         self.bound.insert(name.to_string());
-        self.vars.insert(name.to_string(), vtype);
+        self.types.vars.insert(name.to_string(), vtype);
     }
 }
 
-/// Infer the type of an expression in context.
+enum ExpressionType {
+    Known(VarType),
+    UnconstrainedSlot(VarType),
+    Structural,
+}
+
+fn binding_expression_type(name: &str, env: &TypeEnv) -> ExpressionType {
+    let ty = env.var_type(name);
+    if env.is_slot(name) {
+        ExpressionType::UnconstrainedSlot(ty)
+    } else {
+        ExpressionType::Known(ty)
+    }
+}
+
+/// The existing checker's provisional answer is not an inferred slot signature.
 fn expr_type(expr: &Expr, env: &TypeEnv) -> VarType {
+    match expression_type(expr, env) {
+        ExpressionType::Known(ty) | ExpressionType::UnconstrainedSlot(ty) => ty,
+        ExpressionType::Structural => VarType::String,
+    }
+}
+
+/// Total over ExprKind: retain scalar knowledge without typing structural carriers.
+fn expression_type(expr: &Expr, env: &TypeEnv) -> ExpressionType {
     match &expr.kind {
-        ExprKind::Arithmetic(_) => VarType::Int,
-        ExprKind::SimpleExpansion(var) => env.var_type(var),
-        ExprKind::CommandSubstitution(parts) => command_substitution_type(parts, env),
+        ExprKind::Arithmetic(_) => ExpressionType::Known(VarType::Int),
+        ExprKind::SimpleExpansion(var) => binding_expression_type(var, env),
+        ExprKind::CommandSubstitution(parts) => {
+            ExpressionType::Known(command_substitution_type(parts, env))
+        }
         ExprKind::ParameterExpansion(pe) => parameter_expansion_type(pe, env),
         // DD#76: a subscript of an int-valued collection is an Int element
         // (`${a[i]}` / `${m[k]}` on an `int array`/`int map`). The collection
         // name carries the element type (int arrays declare name→Int); a
         // string collection's element stays String.
-        ExprKind::Subscript { name, .. } if env.var_type(name) == VarType::Int => VarType::Int,
-        // Literal / DoubleQuoted / SingleQuoted / everything else → String.
-        // Bash treats bare numeric literals as strings; only declare-int or
-        // $(()) makes a value int.
-        _ => VarType::String,
+        ExprKind::Subscript { name, .. } => binding_expression_type(name, env),
+        ExprKind::Literal(_)
+        | ExprKind::DoubleQuoted(_)
+        | ExprKind::SingleQuoted(_)
+        | ExprKind::SlurpFile(_)
+        | ExprKind::Concat(_) => ExpressionType::Known(VarType::String),
+        ExprKind::Array(_) | ExprKind::AssocArray(_) | ExprKind::Test(_) => {
+            ExpressionType::Structural
+        }
     }
 }
 
@@ -183,12 +265,12 @@ fn command_substitution_type(parts: &[Statement], env: &TypeEnv) -> VarType {
 /// statement (and its nested bodies).
 /// Every `$(( … ))` expression in `stmt`, checked with the DD#93 Part D
 /// attest predicates exempted from the disposition rule.
-fn check_stmt_arith_exprs(stmt: &Statement, env: &TypeEnv, errors: &mut Vec<TypeError>) {
+fn check_stmt_arith_exprs(stmt: &Statement, env: &TypeEnv, checks: &mut DefaultChecks) {
     let attest_preds = crate::validate::attest_arith_predicates(stmt);
     walk_own_exprs(stmt, &mut |e| {
         if let ExprKind::Arithmetic(a) = &e.kind {
             let exempt = attest_preds.contains(&(e as *const Expr));
-            check_arith_expr_rules(a, e.span, exempt, env, errors);
+            check_arith_expr_rules(a, e.span, exempt, env, checks);
         }
     });
 }
@@ -204,31 +286,31 @@ fn check_arith_expr_rules(
     span: Span,
     disposition_exempt: bool,
     env: &TypeEnv,
-    errors: &mut Vec<TypeError>,
+    checks: &mut DefaultChecks,
 ) {
-    check_arith_sexpr(a, span, env, errors);
+    check_arith_sexpr(a, span, env, &mut checks.errors);
     if !disposition_exempt {
-        check_arith_string_operands(a, span, env, errors);
+        check_arith_string_operands(a, span, env, &mut checks.errors);
     }
-    check_arith_default_literals(a, errors);
-    check_arith_bare_map_subscript(a, span, env, errors);
-    check_arith_expansion_string_cell(a, span, env, errors);
+    check_arith_default_literals(a, checks);
+    check_arith_bare_map_subscript(a, span, env, &mut checks.errors);
+    check_arith_expansion_string_cell(a, span, env, &mut checks.errors);
 }
 
-fn check_sexpr_string_producers(stmt: &Statement, env: &TypeEnv, errors: &mut Vec<TypeError>) {
+fn check_sexpr_string_producers(stmt: &Statement, env: &TypeEnv, checks: &mut DefaultChecks) {
     // DD#93 Part D: an attest's `(( TARGET = SOURCE ))` predicate is exempt
     // from the DD#77 D1 disposition rule. The bare source needs no `${s:-N}` /
     // `${s:?msg}` precisely because the `attest` supplies the accountability —
     // that is the whole point of the form, and the conversion is gated on `i?`
     // so it cannot misread or overflow.
-    check_stmt_arith_exprs(stmt, env, errors);
+    check_stmt_arith_exprs(stmt, env, checks);
     if let StmtKind::ArithTest(a) = &stmt.kind {
-        check_arith_expr_rules(a, stmt.span, false, env, errors);
+        check_arith_expr_rules(a, stmt.span, false, env, checks);
     }
     // arith-subscript model B: `(( m[k] = … ))` lowers to an assignment with an
     // *arithmetic* index; a map target there is the bare-`m[k]` write form.
     if let StmtKind::Assignment(a) = &stmt.kind {
-        check_arith_indexed_map_assign(a, stmt.span, env, errors);
+        check_arith_indexed_map_assign(a, stmt.span, env, &mut checks.errors);
     }
 }
 
@@ -462,7 +544,7 @@ fn check_scalar_import_operand(e: &Expr, span: Span, env: &TypeEnv, errors: &mut
 }
 
 fn check_string_scalar_operand(name: &str, span: Span, env: &TypeEnv, errors: &mut Vec<TypeError>) {
-    if env.vars.contains_key(name) && env.var_type(name) == VarType::String {
+    if env.types.vars.contains_key(name) && env.var_type(name) == VarType::String {
         errors.push(TypeError {
             message: format!(
                 "bare string `{name}` in arithmetic — a string→int conversion must \
@@ -479,7 +561,7 @@ fn check_string_scalar_operand(name: &str, span: Span, env: &TypeEnv, errors: &m
 /// a non-decimal default (`hello`, `0xff`, `5+3`, an interpolation, or empty)
 /// silently became `0` — reject it instead (SB4030). `:?` carries a message,
 /// not a numeric default, so it is never checked here.
-fn check_arith_default_literals(a: &ArithExpr, errors: &mut Vec<TypeError>) {
+fn check_arith_default_literals(a: &ArithExpr, checks: &mut DefaultChecks) {
     // The canonical walker, not a local copy. This pass had its own, and that
     // copy's `_ => {}` dropped `Subscript`/`SubscriptAssign` — so a `:-`
     // default inside a subscript index (`$(( a[${n:-abc}] ))`) was never
@@ -495,9 +577,9 @@ fn check_arith_default_literals(a: &ArithExpr, errors: &mut Vec<TypeError>) {
         if pe.operator.as_deref() != Some(":-") {
             return;
         }
-        if !default_is_arith_literal(pe.operand.as_deref()) {
+        if !check_default_literal(pe.operand.as_deref(), checks) {
             let name = &pe.name;
-            errors.push(TypeError {
+            checks.errors.push(TypeError {
                 message: format!(
                     "arithmetic default for `{name}` must be an integer literal \
                      (decimal or `0x`/`0o`/`0b`, e.g. `${{{name}:-0}}` / `${{{name}:-0xff}}`) — \
@@ -522,14 +604,20 @@ fn check_arith_default_literals(a: &ArithExpr, errors: &mut Vec<TypeError>) {
 /// `ExprKind::Literal` unconditionally, and every other branch of
 /// `parse_disposition_operator` builds one directly, so no other kind can
 /// reach here. Confirmed cold by the coverage sweep before removal.
-fn default_is_arith_literal(operand: Option<&Expr>) -> bool {
+fn check_default_literal(operand: Option<&Expr>, checks: &mut DefaultChecks) -> bool {
     let Some(op) = operand else {
         return false;
     };
     let ExprKind::Literal(s) = &op.kind else {
         return false;
     };
-    crate::parse::parse_dd72_literal(s).is_some()
+    let Some(value) = crate::parse::parse_dd72_literal(s) else {
+        return false;
+    };
+    if let Some(id) = op.source.id {
+        checks.literals.insert(id, value);
+    }
+    true
 }
 
 /// DG (2026-08-29): a `${x:-D}` default in *value* context, where the subject
@@ -541,25 +629,25 @@ fn default_is_arith_literal(operand: Option<&Expr>) -> bool {
 /// empty default) would make the disposition mixed-type, so reject it (SB4030).
 /// Arithmetic-context PEs are owned by `check_arith_default_literals`, so this
 /// walk treats `$(( … ))` as opaque (no duplicate diagnostic).
-fn check_int_value_defaults(stmt: &Statement, env: &TypeEnv, errors: &mut Vec<TypeError>) {
-    stmt.direct_exprs(&mut |e| walk_value_default(e, env, errors));
+fn check_int_value_defaults(stmt: &Statement, env: &TypeEnv, checks: &mut DefaultChecks) {
+    stmt.direct_exprs(&mut |e| walk_value_default(e, env, checks));
 }
 
 /// Walk a value-context expression tree, flagging each int-subject `${x:-D}`
 /// with a non-literal default. Mirrors `walk_expr_tree` but stops at
 /// `ExprKind::Arithmetic` (owned by `check_arith_default_literals`). A thin
 /// dispatcher — each arm delegates so the traversal stays flat.
-fn walk_value_default(expr: &Expr, env: &TypeEnv, errors: &mut Vec<TypeError>) {
+fn walk_value_default(expr: &Expr, env: &TypeEnv, checks: &mut DefaultChecks) {
     match &expr.kind {
-        ExprKind::ParameterExpansion(pe) => walk_pe_default(pe, expr.span, env, errors),
+        ExprKind::ParameterExpansion(pe) => walk_pe_default(pe, expr.span, env, checks),
         ExprKind::DoubleQuoted(parts) | ExprKind::Concat(parts) | ExprKind::Array(parts) => {
-            walk_value_slice(parts, env, errors)
+            walk_value_slice(parts, env, checks)
         }
-        ExprKind::AssocArray(pairs) => walk_value_pairs(pairs, env, errors),
+        ExprKind::AssocArray(pairs) => walk_value_pairs(pairs, env, checks),
         // Statement recursion owns command substitutions and their slot scope.
         ExprKind::CommandSubstitution(_) => {}
-        ExprKind::Subscript { index, .. } => walk_value_default(index, env, errors),
-        ExprKind::Test(t) => walk_value_test(t, env, errors),
+        ExprKind::Subscript { index, .. } => walk_value_default(index, env, checks),
+        ExprKind::Test(t) => walk_value_test(t, env, checks),
         // `$(( … ))` defaults are owned by check_arith_default_literals.
         ExprKind::Arithmetic(_) => {}
         _ => {}
@@ -567,47 +655,58 @@ fn walk_value_default(expr: &Expr, env: &TypeEnv, errors: &mut Vec<TypeError>) {
 }
 
 /// Check a `${…}` node, then descend into its cell index and default operand.
-fn walk_pe_default(
-    pe: &ParameterExpansion,
-    span: Span,
-    env: &TypeEnv,
-    errors: &mut Vec<TypeError>,
-) {
-    check_int_pe_default(pe, span, env, errors);
+fn walk_pe_default(pe: &ParameterExpansion, span: Span, env: &TypeEnv, checks: &mut DefaultChecks) {
+    check_int_pe_default(pe, span, env, checks);
     if let Some(index) = pe.index.as_deref() {
-        walk_value_default(index, env, errors);
+        walk_value_default(index, env, checks);
     }
     if let Some(op) = pe.operand.as_deref() {
-        walk_value_default(op, env, errors);
+        walk_value_default(op, env, checks);
     }
 }
 
 /// Recurse into each expr of a slice (`DoubleQuoted` / `Concat` / `Array`).
-fn walk_value_slice(parts: &[Expr], env: &TypeEnv, errors: &mut Vec<TypeError>) {
+fn walk_value_slice(parts: &[Expr], env: &TypeEnv, checks: &mut DefaultChecks) {
     for p in parts {
-        walk_value_default(p, env, errors);
+        walk_value_default(p, env, checks);
     }
 }
 
 /// Recurse into each value of an assoc-array literal.
-fn walk_value_pairs(pairs: &[(String, Expr)], env: &TypeEnv, errors: &mut Vec<TypeError>) {
+fn walk_value_pairs(pairs: &[(String, Expr)], env: &TypeEnv, checks: &mut DefaultChecks) {
     for (_, v) in pairs {
-        walk_value_default(v, env, errors);
+        walk_value_default(v, env, checks);
     }
 }
 
 /// Descend a `[[ … ]]` test tree into its operand expressions.
-fn walk_value_test(t: &TestExpr, env: &TypeEnv, errors: &mut Vec<TypeError>) {
+fn walk_value_test(t: &TestExpr, env: &TypeEnv, checks: &mut DefaultChecks) {
     match t {
-        TestExpr::Unary { operand, .. } => walk_value_default(operand, env, errors),
-        TestExpr::Binary { left, right, .. } => {
-            walk_value_default(left, env, errors);
-            walk_value_default(right, env, errors);
+        TestExpr {
+            kind: TestExprKind::Unary { operand, .. },
+            ..
+        } => walk_value_default(operand, env, checks),
+        TestExpr {
+            kind: TestExprKind::Binary { left, right, .. },
+            ..
+        } => {
+            walk_value_default(left, env, checks);
+            walk_value_default(right, env, checks);
         }
-        TestExpr::Not(inner) => walk_value_test(inner, env, errors),
-        TestExpr::And(l, r) | TestExpr::Or(l, r) => {
-            walk_value_test(l, env, errors);
-            walk_value_test(r, env, errors);
+        TestExpr {
+            kind: TestExprKind::Not(inner),
+            ..
+        } => walk_value_test(inner, env, checks),
+        TestExpr {
+            kind: TestExprKind::And(l, r),
+            ..
+        }
+        | TestExpr {
+            kind: TestExprKind::Or(l, r),
+            ..
+        } => {
+            walk_value_test(l, env, checks);
+            walk_value_test(r, env, checks);
         }
     }
 }
@@ -617,7 +716,7 @@ fn check_int_pe_default(
     pe: &ParameterExpansion,
     span: Span,
     env: &TypeEnv,
-    errors: &mut Vec<TypeError>,
+    checks: &mut DefaultChecks,
 ) {
     if pe.operator.as_deref() != Some(":-") {
         return;
@@ -625,11 +724,11 @@ fn check_int_pe_default(
     if env.var_type(&pe.name) != VarType::Int {
         return;
     }
-    if default_is_arith_literal(pe.operand.as_deref()) {
+    if check_default_literal(pe.operand.as_deref(), checks) {
         return;
     }
     let name = &pe.name;
-    errors.push(TypeError {
+    checks.errors.push(TypeError {
         message: format!(
             "default for int `{name}` must be an integer literal (decimal or \
              `0x`/`0o`/`0b`, e.g. `${{{name}:-0}}`) — an int `:-` default triggers on \
@@ -702,15 +801,15 @@ fn statement_callee_error(name: &str, span: Span) -> TypeError {
 /// is where that rule lives. No *parsed* program can carry either operator —
 /// `try_strlen_or_arrlen` emits `len_retired`, and the only AST producer of
 /// `arrlen` is `transform/pipelines.rs`, downstream of this pass.
-fn parameter_expansion_type(pe: &ParameterExpansion, env: &TypeEnv) -> VarType {
+fn parameter_expansion_type(pe: &ParameterExpansion, env: &TypeEnv) -> ExpressionType {
     let Some(op) = pe.operator.as_deref() else {
-        return env.var_type(&pe.name);
+        return binding_expression_type(&pe.name, env);
     };
     match op {
-        // `${var:-default}` / `${var-default}` preserve the variable's type.
-        ":-" | "-" => env.var_type(&pe.name),
+        // Default and require dispositions preserve the subject's type.
+        ":-" | "-" | ":?" => binding_expression_type(&pe.name, env),
         // All other strip ops (`%`, `#`, `/`, …) produce strings.
-        _ => VarType::String,
+        _ => ExpressionType::Known(VarType::String),
     }
 }
 
@@ -725,10 +824,10 @@ pub(crate) fn expr_to_name(expr: &Expr) -> String {
 }
 
 /// DD#100: structure and element type are both part of the signature.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct CollectionType {
-    is_map: bool,
-    element: VarType,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CollectionType {
+    pub(crate) is_map: bool,
+    pub(crate) element: VarType,
 }
 
 impl CollectionType {
@@ -742,30 +841,48 @@ impl CollectionType {
     }
 }
 
-#[derive(Clone, PartialEq, Eq)]
-struct CollectionSignature {
-    arity: usize,
-    slots: [Option<CollectionType>; MAX_COLLECTION_SLOTS],
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CollectionSignature {
+    pub(crate) arity: usize,
+    pub(crate) slots: [Option<CollectionType>; MAX_COLLECTION_SLOTS],
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum SlotBinding {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SlotBinding {
     Collection(CollectionType),
     Forwarded(usize),
 }
 
-struct CollectionCall {
-    caller: String,
-    callee: String,
-    args: Vec<Option<SlotBinding>>,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CollectionArgument {
+    pub(crate) name: String,
+    pub(crate) source: NodeSource,
+    pub(crate) position: usize,
+    pub(crate) binding: Option<SlotBinding>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct CollectionCall {
+    /// Named input owner; source-node ownership distinguishes nested captures.
+    pub(crate) caller: String,
+    pub(crate) callee: String,
+    pub(crate) source: NodeSource,
+    pub(crate) definition: NodeSource,
+    /// In callee-slot order, retaining the original scalar/collection position.
+    pub(crate) args: Vec<CollectionArgument>,
     span: Span,
+    /// Preserve one collection-type diagnostic per arithmetic callee/statement.
+    report: bool,
 }
 
 fn infer_collection_signatures(
     program: &Program,
     errors: &mut Vec<TypeError>,
-) -> HashMap<String, CollectionSignature> {
-    let functions: HashSet<_> = program.function_defs().map(|f| f.name.clone()).collect();
+) -> (HashMap<String, CollectionSignature>, Vec<CollectionCall>) {
+    let functions: HashMap<_, _> = program
+        .function_def_sites()
+        .map(|(f, _, source)| (f.name.clone(), (f.return_type, source)))
+        .collect();
     let mut globals = HashMap::new();
     for body in program.bodies() {
         globals = scope_collections(body, "", &globals);
@@ -775,10 +892,10 @@ fn infer_collection_signatures(
         collect_collection_calls(stmts, "", &globals, &functions, &mut calls);
     }
     let signatures = propagate_collection_signatures(&calls);
-    for call in &calls {
+    for call in calls.iter().filter(|call| call.report) {
         check_collection_call(call, &signatures, errors);
     }
-    signatures
+    (signatures, calls)
 }
 
 fn propagate_collection_signatures(
@@ -884,7 +1001,7 @@ fn collect_collection_calls(
     stmts: &[Statement],
     owner: &str,
     inherited: &HashMap<String, SlotBinding>,
-    functions: &HashSet<String>,
+    functions: &HashMap<String, (VarType, NodeSource)>,
     out: &mut Vec<CollectionCall>,
 ) {
     let visible = scope_collections(stmts, owner, inherited);
@@ -902,7 +1019,7 @@ fn collect_nested_collection_calls(
     stmt: &Statement,
     owner: &str,
     visible: &HashMap<String, SlotBinding>,
-    functions: &HashSet<String>,
+    functions: &HashMap<String, (VarType, NodeSource)>,
     out: &mut Vec<CollectionCall>,
 ) {
     if let StmtKind::Function(f) = &stmt.kind {
@@ -917,25 +1034,38 @@ fn record_collection_call(
     stmt: &Statement,
     owner: &str,
     visible: &HashMap<String, SlotBinding>,
-    functions: &HashSet<String>,
+    functions: &HashMap<String, (VarType, NodeSource)>,
     out: &mut Vec<CollectionCall>,
 ) {
     let StmtKind::Command(c) = &stmt.kind else {
         return;
     };
     let callee = expr_to_name(&c.name);
-    if !functions.contains(&callee) {
+    let Some((_, definition)) = functions.get(&callee) else {
         return;
-    }
-    let args = collection_args(&c.args)
+    };
+    let args = c
+        .args
         .iter()
-        .map(|name| collection_binding(name, visible))
+        .enumerate()
+        .filter_map(|(position, arg)| {
+            let name = collection_arg_name(arg)?;
+            Some(CollectionArgument {
+                binding: collection_binding(&name, visible),
+                name,
+                source: arg.source,
+                position,
+            })
+        })
         .collect();
     out.push(CollectionCall {
         caller: owner.to_string(),
         callee,
+        source: stmt.source,
+        definition: *definition,
         args,
         span: stmt.span,
+        report: true,
     });
 }
 
@@ -950,21 +1080,29 @@ fn collection_binding(name: &str, visible: &HashMap<String, SlotBinding>) -> Opt
 fn record_arith_collection_calls(
     stmt: &Statement,
     owner: &str,
-    functions: &HashSet<String>,
+    functions: &HashMap<String, (VarType, NodeSource)>,
     out: &mut Vec<CollectionCall>,
 ) {
     let mut seen = HashSet::new();
-    let mut record = |name: &str, _: &[ArithExpr]| {
-        if functions.contains(name) && seen.insert(name.to_string()) {
+    crate::resolve::walk_arith_call_sites(
+        stmt,
+        &|name| {
+            functions
+                .get(name)
+                .is_some_and(|(ty, _)| *ty == VarType::Int)
+        },
+        &mut |node, name| {
             out.push(CollectionCall {
                 caller: owner.to_string(),
                 callee: name.to_string(),
+                source: node.source,
+                definition: functions[name].1,
                 args: vec![],
                 span: stmt.span,
+                report: seen.insert(name.to_string()),
             });
-        }
-    };
-    walk_stmt_arith_calls(stmt, &mut record);
+        },
+    );
 }
 
 fn walk_stmt_arith_calls(stmt: &Statement, record: &mut impl FnMut(&str, &[ArithExpr])) {
@@ -978,13 +1116,13 @@ fn walk_stmt_arith_calls(stmt: &Statement, record: &mut impl FnMut(&str, &[Arith
     }
 }
 
-fn collection_call_types(
+pub(crate) fn collection_call_types(
     call: &CollectionCall,
     signatures: &HashMap<String, CollectionSignature>,
 ) -> Vec<Option<CollectionType>> {
     call.args
         .iter()
-        .map(|binding| match binding {
+        .map(|arg| match &arg.binding {
             Some(SlotBinding::Collection(kind)) => Some(*kind),
             Some(SlotBinding::Forwarded(j)) => {
                 signatures.get(&call.caller).and_then(|s| s.slots[*j])
@@ -1104,7 +1242,8 @@ pub fn type_check(program: &Program) -> Result<CheckedTypes, Vec<Diagnostic>> {
 
     // DD#100: the full signature comes from the call sites, so infer it
     // before checking any body (a call may appear after the definition).
-    env.slot_signatures = infer_collection_signatures(program, &mut errors);
+    (env.types.slot_signatures, env.types.collection_calls) =
+        infer_collection_signatures(program, &mut errors);
 
     check_body_types(program, &mut env, &mut errors);
     run_stmt_pass(program, &env, &mut errors, check_subscript_keys);
@@ -1114,12 +1253,14 @@ pub fn type_check(program: &Program) -> Result<CheckedTypes, Vec<Diagnostic>> {
     // `$(( ))`. Covers the string intrinsics + user string
     // functions; closes the getenv/arg validator-bypass (they silently compiled
     // to 0 in a sexpr, sidestepping SB5020). bug-arith-sexpr-intrinsics-zero.
-    run_stmt_pass(program, &env, &mut errors, check_sexpr_string_producers);
+    let mut defaults = DefaultChecks::default();
+    run_stmt_pass(program, &env, &mut defaults, check_sexpr_string_producers);
 
     // DG 2026-08-29: a value-context `${int_x:-D}` default must be
     // an int literal (SB4030) — see check_int_value_defaults. Separate from the
     // arith pass, which owns `$(( … ))` defaults.
-    run_stmt_pass(program, &env, &mut errors, check_int_value_defaults);
+    run_stmt_pass(program, &env, &mut defaults, check_int_value_defaults);
+    errors.extend(defaults.errors);
 
     // A string operation on an int variable. Codegen asks the slot
     // for a string pointer and panics on the Int arm (`codegen/types.rs:29`),
@@ -1143,19 +1284,29 @@ pub fn type_check(program: &Program) -> Result<CheckedTypes, Vec<Diagnostic>> {
     run_stmt_pass(program, &env, &mut diagnostics, check_assignment_shape);
 
     if diagnostics.is_empty() {
-        let collections = env
+        env.types.checked_defaults = defaults.literals;
+        env.types.scalar_types = checked_scalar_types(program, &env);
+        let mut arithmetic_inputs = Vec::new();
+        run_stmt_pass(
+            program,
+            &env,
+            &mut arithmetic_inputs,
+            record_statement_arithmetic_inputs,
+        );
+        env.types.arithmetic_inputs = checked_node_types(arithmetic_inputs);
+        let mut operations = Vec::new();
+        run_stmt_pass(program, &env, &mut operations, record_statement_operations);
+        env.types.operations = operations;
+        env.types.collections = env
             .collections
             .into_iter()
-            .filter(|name| env.vars.contains_key(name))
+            .filter(|name| env.types.vars.contains_key(name))
             .map(|name| {
                 let is_map = env.assoc_arrays.contains(&name);
                 (name, is_map)
             })
             .collect();
-        Ok(CheckedTypes {
-            vars: env.vars,
-            collections,
-        })
+        Ok(env.types)
     } else {
         Err(diagnostics)
     }
@@ -1168,6 +1319,9 @@ fn check_body_types(program: &Program, env: &mut TypeEnv, errors: &mut Vec<TypeE
     loop {
         let previous = env.clone();
         env.bound.clear();
+        env.types.assignment_values.clear();
+        env.types.integer_operands.clear();
+        env.types.for_bindings.clear();
         let mut pending = Vec::new();
         check_program_bodies(program, env, &mut pending);
         if *env == previous {
@@ -1189,11 +1343,11 @@ fn check_program_bodies(program: &Program, env: &mut TypeEnv, errors: &mut Vec<T
 }
 
 /// Every pass uses the same function binding and visits each statement once.
-fn run_stmt_pass<E>(
+fn run_stmt_pass<T>(
     program: &Program,
     env: &TypeEnv,
-    errors: &mut Vec<E>,
-    pass: fn(&Statement, &TypeEnv, &mut Vec<E>),
+    output: &mut T,
+    pass: fn(&Statement, &TypeEnv, &mut T),
 ) {
     let mut scopes = HashMap::new();
     let mut visit = |stmt: &Statement, owner: &str| {
@@ -1204,11 +1358,152 @@ fn run_stmt_pass<E>(
             }
             scope
         });
-        pass(stmt, scope, errors);
+        pass(stmt, scope, output);
     };
     for body in program.bodies() {
         walk_scoped_stmts(body, "", &mut visit);
     }
+}
+
+fn checked_scalar_types(program: &Program, env: &TypeEnv) -> HashMap<NodeId, Option<VarType>> {
+    let mut entries = Vec::new();
+    run_stmt_pass(program, env, &mut entries, record_statement_scalar_types);
+    checked_node_types(entries)
+}
+
+fn checked_node_types(entries: Vec<(NodeId, Option<VarType>)>) -> HashMap<NodeId, Option<VarType>> {
+    let mut types = HashMap::new();
+    for (node, ty) in entries {
+        if let Some(previous) = types.insert(node, ty) {
+            assert_eq!(previous, ty, "source scalar type changed between visits");
+        }
+    }
+    types
+}
+
+fn record_statement_arithmetic_inputs(
+    stmt: &Statement,
+    env: &TypeEnv,
+    types: &mut Vec<(NodeId, Option<VarType>)>,
+) {
+    walk_own_arith_values(stmt, &mut |node| {
+        if crate::resolve::arith_operation_target(node, &|name| {
+            env.funcs.get(name) == Some(&VarType::Int)
+        })
+        .is_some()
+        {
+            return;
+        }
+        record_arithmetic_input(node, env, types);
+    });
+}
+
+/// Total over `ArithExprKind`; do not add a wildcard.
+fn record_arithmetic_input(
+    node: &ArithExpr,
+    env: &TypeEnv,
+    types: &mut Vec<(NodeId, Option<VarType>)>,
+) {
+    let ty = match &node.kind {
+        ArithExprKind::Var(name)
+        | ArithExprKind::DollarVar(name)
+        | ArithExprKind::Subscript { name, .. } => binding_expression_type(name, env),
+        ArithExprKind::FuncCall { name, args } if args.is_empty() => {
+            binding_expression_type(name, env)
+        }
+        ArithExprKind::Expansion(expr) => expression_type(expr, env),
+        ArithExprKind::Literal(_)
+        | ArithExprKind::BinOp { .. }
+        | ArithExprKind::UnaryOp { .. }
+        | ArithExprKind::PostIncDec { .. }
+        | ArithExprKind::PreIncDec { .. }
+        | ArithExprKind::Assign { .. }
+        | ArithExprKind::CompoundAssign { .. }
+        | ArithExprKind::Ternary { .. }
+        | ArithExprKind::Comma(_)
+        | ArithExprKind::FuncCall { .. }
+        | ArithExprKind::Paren(_)
+        | ArithExprKind::SubscriptAssign { .. } => return,
+    };
+    record_scalar_type_at(node.source, ty, types);
+}
+
+fn record_statement_operations(
+    stmt: &Statement,
+    env: &TypeEnv,
+    operations: &mut Vec<ResolvedOperation>,
+) {
+    if let StmtKind::Command(command) = &stmt.kind {
+        if let ExprKind::Literal(name) = &command.name.kind {
+            operations.push(ResolvedOperation {
+                source: stmt.source,
+                name: name.clone(),
+                target: crate::resolve::command_target(name, &|name| env.funcs.contains_key(name)),
+                intrinsic_verdict: crate::ssa::intrinsic_verdict(name, command.args.len()),
+            });
+        }
+    }
+    crate::resolve::walk_arith_operation_sites(
+        stmt,
+        &|name| env.funcs.get(name) == Some(&VarType::Int),
+        &mut |node, name, target| {
+            operations.push(ResolvedOperation {
+                source: node.source,
+                name: name.to_string(),
+                target,
+                intrinsic_verdict: None,
+            });
+        },
+    );
+}
+
+fn record_statement_scalar_types(
+    stmt: &Statement,
+    env: &TypeEnv,
+    types: &mut Vec<(NodeId, Option<VarType>)>,
+) {
+    walk_own_exprs(stmt, &mut |expr| record_scalar_type(expr, env, types));
+    walk_stmt_arith_calls(stmt, &mut |name, args| {
+        record_intrinsic_operand_types(name, args, env, types);
+    });
+}
+
+fn record_intrinsic_operand_types(
+    name: &str,
+    args: &[ArithExpr],
+    env: &TypeEnv,
+    types: &mut Vec<(NodeId, Option<VarType>)>,
+) {
+    if !crate::transform::expr_handlers::is_arith_int_intrinsic(name) {
+        return;
+    }
+    let Some(command) = crate::transform::expr_handlers::reconstruct_intrinsic_command(name, args)
+    else {
+        return;
+    };
+    for arg in &command.args {
+        record_scalar_type(arg, env, types);
+    }
+}
+
+fn record_scalar_type(expr: &Expr, env: &TypeEnv, types: &mut Vec<(NodeId, Option<VarType>)>) {
+    record_scalar_type_at(expr.source, expression_type(expr, env), types);
+}
+
+fn record_scalar_type_at(
+    source: NodeSource,
+    ty: ExpressionType,
+    types: &mut Vec<(NodeId, Option<VarType>)>,
+) {
+    let Some(node) = source.id else {
+        return;
+    };
+    let ty = match ty {
+        ExpressionType::Known(ty) => Some(ty),
+        ExpressionType::UnconstrainedSlot(_) => None,
+        ExpressionType::Structural => return,
+    };
+    types.push((node, ty));
 }
 
 fn check_assignment_shape(stmt: &Statement, env: &TypeEnv, errors: &mut Vec<Diagnostic>) {
@@ -1470,21 +1765,27 @@ fn int_sink_slots(name: &str) -> Option<usize> {
 /// type system already calls Int. A quoted number does **not**: quoting is the
 /// int→string conversion everywhere else in sash, so `"1"` is a string here
 /// for the same reason it is a string in a map key.
-fn operand_satisfies_int_sink(arg: &Expr, env: &TypeEnv) -> bool {
+fn integer_operand(arg: &Expr, env: &TypeEnv) -> Option<IntegerOperand> {
     if let ExprKind::Literal(text) = &arg.kind {
-        return is_int_sink_literal(text);
+        return int_sink_literal_value(text).map(IntegerOperand::Literal);
     }
-    expr_type(arg, env) == VarType::Int
+    (expr_type(arg, env) == VarType::Int).then_some(IntegerOperand::TypedValue)
 }
 
 /// Reject non-int sink operands (SB4030), retaining return's legacy dispositions.
-fn check_int_sink_operands(c: &Command, span: Span, env: &TypeEnv, errors: &mut Vec<TypeError>) {
+fn check_int_sink_operands(
+    c: &Command,
+    span: Span,
+    env: &mut TypeEnv,
+    errors: &mut Vec<TypeError>,
+) {
     let name = expr_to_name(&c.name);
     let Some(slots) = int_sink_slots(&name) else {
         return;
     };
     for arg in c.args.iter().take(slots) {
-        if operand_satisfies_int_sink(arg, env) || legacy_return_disposition(&name, arg) {
+        if let Some(value) = int_sink_operand(&name, arg, env) {
+            record_integer_operand(arg, value, env);
             continue;
         }
         errors.push(TypeError {
@@ -1494,8 +1795,20 @@ fn check_int_sink_operands(c: &Command, span: Span, env: &TypeEnv, errors: &mut 
     }
 }
 
+fn int_sink_operand(name: &str, arg: &Expr, env: &TypeEnv) -> Option<IntegerOperand> {
+    integer_operand(arg, env).or_else(|| {
+        legacy_return_disposition(name, arg).then_some(IntegerOperand::LegacyReturnDisposition)
+    })
+}
+
+fn record_integer_operand(arg: &Expr, value: IntegerOperand, env: &mut TypeEnv) {
+    if let Some(id) = arg.source.id {
+        env.types.integer_operands.insert(id, value);
+    }
+}
+
 fn legacy_return_disposition(name: &str, arg: &Expr) -> bool {
-    // Preserve the conversion until bug-return-status-string-operand is settled.
+    // Preserve the conversion until bug-return-status-string-operand is implemented.
     name == "return"
         && matches!(&arg.kind, ExprKind::ParameterExpansion(pe)
             if matches!(pe.operator.as_deref(), Some(":-" | ":?")))
@@ -1962,7 +2275,7 @@ fn check_len_operand(c: &Command, span: Span, env: &TypeEnv, errors: &mut Vec<Ty
     // before type check runs. An `|| env.loop_vars.contains(&name)` clause
     // went with it: `check_for` types every loop variable into `vars`, so the
     // first disjunct already answers for them.
-    if !env.vars.contains_key(&name) || env.collections.contains(&name) || name == "args" {
+    if !env.types.vars.contains_key(&name) || env.collections.contains(&name) || name == "args" {
         return;
     }
     errors.push(TypeError {
@@ -1989,7 +2302,7 @@ fn check_stmt(stmt: &Statement, env: &mut TypeEnv, errors: &mut Vec<TypeError>) 
         StmtKind::Declaration(d) => check_declaration(d, stmt.span, env, errors),
         StmtKind::Command(c) => check_command(c, stmt.span, env, errors),
         StmtKind::If(if_stmt) => check_if(if_stmt, env, errors),
-        StmtKind::For(f) => check_for(f, env, errors),
+        StmtKind::For(f) => check_for(f, stmt.source, env, errors),
         StmtKind::Function(f) => check_function(f, env, errors),
         // Default: descend into every nested statement body via
         // structural_bodies(). Covers For, While, Function, Case (no
@@ -2121,16 +2434,43 @@ fn check_assign_type_match(
 ) {
     if a.index.is_none() && env.is_collection(&a.name) {
         let var_type = env.var_type(&a.name);
-        check_collection_value(&a.value, &a.name, var_type, span, env, errors);
+        let collection_type = CollectionType {
+            is_map: env.assoc_arrays.contains(&a.name),
+            element: var_type,
+        };
+        check_collection_value(&a.value, &a.name, collection_type, span, env, errors);
         env.declare(&a.name, var_type);
         return;
     }
-    if !env.bound.contains(&a.name) {
+    let var_type = if !env.bound.contains(&a.name) {
         let rtype = expr_type(&a.value, env);
         env.declare(&a.name, rtype);
+        rtype
+    } else {
+        let ltype = env.var_type(&a.name);
+        check_type_match(ltype, &a.value, &a.name, span, env, errors);
+        ltype
+    };
+    record_scalar_assignment(&a.value, &a.name, var_type, env);
+}
+
+fn record_scalar_assignment(value: &Expr, name: &str, var_type: VarType, env: &mut TypeEnv) {
+    let Some(node) = value.source.id else {
         return;
-    }
-    check_type_match(env.var_type(&a.name), &a.value, &a.name, span, env, errors);
+    };
+    let target = (!env.is_slot(name)).then_some(var_type);
+    let integer_literal = if target == Some(VarType::Int) {
+        numeric_literal_value(value)
+    } else {
+        None
+    };
+    env.types.assignment_values.insert(
+        node,
+        AssignmentValue::Scalar {
+            target,
+            integer_literal,
+        },
+    );
 }
 
 /// The single place a scalar string↔int mismatch is diagnosed.
@@ -2177,13 +2517,16 @@ fn type_mismatch(
 }
 
 fn check_declaration(d: &Declaration, span: Span, env: &mut TypeEnv, errors: &mut Vec<TypeError>) {
-    let is_collection = is_collection_decl(d);
+    let collection_type = declared_collection_kind(d).map(|is_map| CollectionType {
+        is_map,
+        element: d.var_type,
+    });
     env.note_declared_str(d);
     for a in &d.assignments {
-        check_one_decl_assignment(d, a, is_collection, span, env, errors);
+        check_one_decl_assignment(d, a, collection_type, span, env, errors);
         env.declare(&a.name, d.var_type);
     }
-    if is_collection {
+    if collection_type.is_some() {
         track_collection_names(d, env);
     }
 }
@@ -2196,19 +2539,20 @@ fn is_collection_decl(d: &Declaration) -> bool {
 fn check_one_decl_assignment(
     d: &Declaration,
     a: &crate::ir::DeclAssignment,
-    is_collection: bool,
+    collection_type: Option<CollectionType>,
     span: Span,
-    env: &TypeEnv,
+    env: &mut TypeEnv,
     errors: &mut Vec<TypeError>,
 ) {
     // A bare declaration has no initializer, so there is nothing to type.
     let Some(value) = &a.value else {
         return;
     };
-    if !is_collection {
-        check_type_match(d.var_type, value, &a.name, span, env, errors);
+    if let Some(collection_type) = collection_type {
+        check_collection_value(value, &a.name, collection_type, span, env, errors);
     } else {
-        check_collection_value(value, &a.name, d.var_type, span, env, errors);
+        check_type_match(d.var_type, value, &a.name, span, env, errors);
+        record_scalar_assignment(value, &a.name, d.var_type, env);
     }
 }
 
@@ -2226,16 +2570,23 @@ fn track_collection_names(d: &Declaration, env: &mut TypeEnv) {
 fn check_collection_value(
     value: &Expr,
     name: &str,
-    var_type: VarType,
+    collection_type: CollectionType,
     span: Span,
-    env: &TypeEnv,
+    env: &mut TypeEnv,
     errors: &mut Vec<TypeError>,
 ) {
-    if let Some(source) = crate::validate::any_splat_source(value) {
-        check_map_conversion_types(source, name, var_type, span, env, errors);
-        return;
+    let from_array = crate::validate::any_splat_source(value);
+    if let Some(node) = value.source.id {
+        env.types.assignment_values.insert(
+            node,
+            AssignmentValue::Collection {
+                target: (!env.is_slot(name)).then_some(collection_type),
+                from_array: from_array.map(str::to_string),
+            },
+        );
     }
-    if env.is_slot(name) {
+    if let Some(source) = from_array {
+        check_map_conversion_types(source, name, collection_type.element, span, env, errors);
         return;
     }
     let elems: Vec<&Expr> = match &value.kind {
@@ -2244,7 +2595,7 @@ fn check_collection_value(
         _ => return,
     };
     for e in elems {
-        check_collection_element(e, name, var_type, span, env, errors);
+        check_collection_element(e, name, collection_type.element, span, env, errors);
     }
 }
 
@@ -2253,9 +2604,13 @@ fn check_collection_element(
     name: &str,
     var_type: VarType,
     span: Span,
-    env: &TypeEnv,
+    env: &mut TypeEnv,
     errors: &mut Vec<TypeError>,
 ) {
+    record_scalar_assignment(value, name, var_type, env);
+    if env.is_slot(name) {
+        return;
+    }
     if var_type == VarType::String {
         check_type_match(var_type, value, name, value.span, env, errors);
     } else if !is_numeric_literal(value) && expr_type(value, env) != VarType::Int {
@@ -2327,6 +2682,7 @@ fn check_command(c: &Command, span: Span, env: &mut TypeEnv, errors: &mut Vec<Ty
 /// The same out-array role drives checking and signature inference.
 fn collection_fill_target(c: &Command) -> Option<&Expr> {
     match expr_to_name(&c.name).as_str() {
+        "argv" if crate::validate::argv_command_is_splat(c) => None,
         "argv" | "read" => c.args.last(),
         "match" | "matchall" if c.args.len() == 3 => c.args.last(),
         "keys" if c.args.len() == 2 => c.args.last(),
@@ -2454,22 +2810,27 @@ fn collection_fill_element(
     Some(env.var_type(&name))
 }
 
-fn check_slice_bounds(c: &Command, env: &TypeEnv, errors: &mut Vec<TypeError>) {
+fn check_slice_bounds(c: &Command, env: &mut TypeEnv, errors: &mut Vec<TypeError>) {
     let Some((_, bounds, _)) = c.slice_operands() else {
         return;
     };
     for arg in bounds {
-        let negative = matches!(&arg.kind, ExprKind::Literal(text)
-            if text.parse::<i64>().is_ok_and(|n| n < 0));
-        if !operand_satisfies_int_sink(arg, env) || negative {
-            errors.push(TypeError {
-                message: "`slice` start and count must be nonnegative integers; \
-                          convert strings explicitly with `$(( ... ))`"
-                    .to_string(),
-                span: arg.span,
-            });
-        }
+        check_slice_bound(arg, env, errors);
     }
+}
+
+fn check_slice_bound(arg: &Expr, env: &mut TypeEnv, errors: &mut Vec<TypeError>) {
+    match integer_operand(arg, env) {
+        Some(IntegerOperand::Literal(n)) if n < 0 => {}
+        Some(value) => return record_integer_operand(arg, value, env),
+        None => {}
+    }
+    errors.push(TypeError {
+        message: "`slice` start and count must be nonnegative integers; \
+                  convert strings explicitly with `$(( ... ))`"
+            .to_string(),
+        span: arg.span,
+    });
 }
 
 fn collection_fill_error(
@@ -2478,7 +2839,7 @@ fn collection_fill_error(
     element: VarType,
     env: &TypeEnv,
 ) -> Option<String> {
-    if env.vars.contains_key(name) && !env.collections.contains(name) {
+    if env.types.vars.contains_key(name) && !env.collections.contains(name) {
         return Some(format!(
             "cannot fill the collection `{}` with `{}` — `{}` is already a \
                  {} variable, and a variable does not change type (DD#86); \
@@ -2506,7 +2867,7 @@ fn collection_fill_error(
             name
         ));
     }
-    match env.vars.get(name) {
+    match env.types.vars.get(name) {
         Some(&actual) if actual != element => {
             Some(collection_element_error(c, name, actual, element))
         }
@@ -2616,7 +2977,7 @@ fn attest_scalar_form_error(var: &str, env: &TypeEnv) -> Option<String> {
 /// rejects an attest-all over an undeclared name, so the program would
 /// compile and iterate a collection that does not exist.
 fn attest_unknown_name_error(name: &str, env: &TypeEnv) -> Option<String> {
-    if env.vars.contains_key(name) || env.collections.contains(name) {
+    if env.types.vars.contains_key(name) || env.collections.contains(name) {
         return None;
     }
     Some(format!(
@@ -2680,10 +3041,27 @@ fn check_unset_target(name: &str, span: Span, env: &TypeEnv, errors: &mut Vec<Ty
     });
 }
 
-fn check_for(f: &For, env: &mut TypeEnv, errors: &mut Vec<TypeError>) {
+fn check_for(f: &For, source: NodeSource, env: &mut TypeEnv, errors: &mut Vec<TypeError>) {
     check_for_binding_type(f, env, errors);
+    record_for_binding(f, source, env);
     for s in &f.body {
         check_stmt(s, env, errors);
+    }
+}
+
+fn record_for_binding(f: &For, source: NodeSource, env: &mut TypeEnv) {
+    let binding_type = env.var_type(&f.variable);
+    if let Some(id) = source.id {
+        env.types.for_bindings.insert(id, binding_type);
+    }
+    if binding_type != VarType::Int {
+        return;
+    }
+    for word in &f.words {
+        let Some(value) = integer_operand(word, env) else {
+            continue;
+        };
+        record_integer_operand(word, value, env);
     }
 }
 
@@ -2698,7 +3076,7 @@ fn check_function(f: &Function, env: &mut TypeEnv, errors: &mut Vec<TypeError>) 
     }
     for j in 0..MAX_COLLECTION_SLOTS {
         let name = collection_slot_name(j);
-        env.vars.remove(&name);
+        env.types.vars.remove(&name);
         env.bound.remove(&name);
         env.assoc_arrays.remove(&name);
         env.known_slots.remove(&name);
@@ -2711,12 +3089,13 @@ fn check_function(f: &Function, env: &mut TypeEnv, errors: &mut Vec<TypeError>) 
 fn enter_function_slots(fname: &str, env: &mut TypeEnv) {
     env.collections.insert("args".to_string());
     let slots = env
+        .types
         .slot_signatures
         .get(fname)
         .map_or([None; MAX_COLLECTION_SLOTS], |s| s.slots);
     for (j, kind) in slots.into_iter().enumerate() {
         let name = collection_slot_name(j);
-        env.vars.remove(&name);
+        env.types.vars.remove(&name);
         env.bound.remove(&name);
         env.assoc_arrays.remove(&name);
         env.known_slots.remove(&name);
@@ -2794,6 +3173,7 @@ fn stmt_predicate_positions(stmt: &Statement, env: &TypeEnv, found: &mut Vec<(Sp
         StmtKind::If(i) => if_predicate_positions(i, env, found),
         // Covers `until` too — it is a `While` with `until: true`.
         StmtKind::While(w) => condition_predicate(&w.condition, env, found),
+        StmtKind::CFor(f) => condition_predicate(&f.condition, env, found),
         // DD#74 addendum: the TAIL of a bare `&&`/`||` *statement* is not a
         // predicate — nothing branches on it, it is the statement's own
         // status. The left operand is, and by left-associativity so is every
@@ -2866,9 +3246,17 @@ fn already_recorded(found: &[(Span, String)], span: Span, name: &str) -> bool {
 }
 
 fn is_numeric_literal(expr: &Expr) -> bool {
-    match &expr.kind {
-        ExprKind::Literal(s) => !s.starts_with('+') && s.parse::<i64>().is_ok(),
-        _ => false,
+    numeric_literal_value(expr).is_some()
+}
+
+fn numeric_literal_value(expr: &Expr) -> Option<i64> {
+    let ExprKind::Literal(s) = &expr.kind else {
+        return None;
+    };
+    if s.starts_with('+') {
+        None
+    } else {
+        s.parse().ok()
     }
 }
 
@@ -2916,11 +3304,27 @@ mod tests {
 
     #[test]
     fn unknown_collection_bindings_do_not_invent_a_slot_type() {
+        let source = NodeSource {
+            id: None,
+            origin: SourceOrigin::Generated,
+        };
         let call = CollectionCall {
             caller: "uncalled".to_string(),
             callee: "forwarded".to_string(),
-            args: vec![None, Some(SlotBinding::Forwarded(0))],
+            source,
+            definition: source,
+            args: [("unknown", None), ("A", Some(SlotBinding::Forwarded(0)))]
+                .into_iter()
+                .enumerate()
+                .map(|(position, (name, binding))| CollectionArgument {
+                    name: name.to_string(),
+                    source,
+                    position,
+                    binding,
+                })
+                .collect(),
             span: Span::new(1, 1),
+            report: true,
         };
         let signatures = propagate_collection_signatures(std::slice::from_ref(&call));
         let signature = &signatures["forwarded"];
@@ -2932,34 +3336,56 @@ mod tests {
     }
 
     #[test]
+    fn call_occurrences_preserve_signature_diagnostic_deduplication() {
+        let (program, diagnostics) = crate::parse::parse(
+            "fn size -> int { return $(len A) }\n\
+             array items=(one)\n\
+             int count=$(size =items)\n\
+             echo $count $(( (size) + (size) ))",
+        )
+        .unwrap();
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let mut errors = Vec::new();
+        let (_, calls) = infer_collection_signatures(&program, &mut errors);
+        assert_eq!(calls.len(), 3);
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0]
+            .message
+            .contains("both 1 and 0 collection arguments"));
+        let sites: HashSet<_> = calls.iter().map(|call| call.source.id.unwrap()).collect();
+        assert_eq!(sites.len(), 3);
+    }
+
+    #[test]
     fn compound_values_are_not_simple_names() {
-        let value = Expr {
-            kind: ExprKind::Arithmetic(Box::new(ArithExpr::Literal(1))),
-            span: Span::new(1, 1),
-        };
+        let value = Expr::new(
+            ExprKind::Arithmetic(Box::new(ArithExpr::generated(ArithExprKind::Literal(1)))),
+            Span::new(1, 1),
+        );
         assert_eq!(expr_to_name(&value), "");
     }
 
     #[test]
     fn only_literal_nodes_are_arithmetic_defaults() {
-        let quoted = Expr {
-            kind: ExprKind::SingleQuoted("7".to_string()),
-            span: Span::new(1, 1),
-        };
-        assert!(!default_is_arith_literal(Some(&quoted)));
+        let quoted = Expr::new(ExprKind::SingleQuoted("7".to_string()), Span::new(1, 1));
+        assert!(!check_default_literal(
+            Some(&quoted),
+            &mut DefaultChecks::default()
+        ));
     }
 
     #[test]
     fn parser_shadowed_substring_operands_are_left_to_the_parser() {
         for operand in [
             None,
-            Some(Box::new(Expr {
-                kind: ExprKind::SimpleExpansion("offset".to_string()),
-                span: Span::new(1, 1),
-            })),
+            Some(Box::new(Expr::new(
+                ExprKind::SimpleExpansion("offset".to_string()),
+                Span::new(1, 1),
+            ))),
         ] {
-            let stmt = Statement {
-                kind: StmtKind::Command(Command {
+            let stmt = Statement::new(
+                StmtKind::Command(Command {
+                    source_name: None,
                     best_effort: false,
                     name: Expr::literal("echo", Span::new(1, 1)),
                     args: vec![Expr::param(
@@ -2969,8 +3395,8 @@ mod tests {
                         Span::new(1, 1),
                     )],
                 }),
-                span: Span::new(1, 1),
-            };
+                Span::new(1, 1),
+            );
             let mut errors = Vec::new();
             check_substring_operand(&stmt, &mut errors);
             assert!(errors.is_empty(), "{errors:?}");
@@ -2980,18 +3406,12 @@ mod tests {
     #[test]
     fn redirect_constant_proof_requires_a_nonempty_constant_part() {
         let span = Span::new(1, 1);
-        let variable = Expr {
-            kind: ExprKind::SimpleExpansion("fallback".to_string()),
+        let variable = Expr::new(ExprKind::SimpleExpansion("fallback".to_string()), span);
+        let quoted = Expr::new(
+            ExprKind::DoubleQuoted(vec![variable.clone(), Expr::literal("file", span)]),
             span,
-        };
-        let quoted = Expr {
-            kind: ExprKind::DoubleQuoted(vec![variable.clone(), Expr::literal("file", span)]),
-            span,
-        };
-        let concatenation = Expr {
-            kind: ExprKind::Concat(vec![quoted]),
-            span,
-        };
+        );
+        let concatenation = Expr::new(ExprKind::Concat(vec![quoted]), span);
         assert!(operand_is_nonempty_const(&concatenation));
         assert!(!operand_is_nonempty_const(&variable));
     }
@@ -3011,11 +3431,11 @@ mod tests {
     #[test]
     fn unreconstructible_sexpr_operands_do_not_invent_a_command() {
         let mut errors = Vec::new();
-        let operand = ArithExpr::BinOp {
-            left: Box::new(ArithExpr::Literal(1)),
+        let operand = ArithExpr::generated(ArithExprKind::BinOp {
+            left: Box::new(ArithExpr::generated(ArithExprKind::Literal(1))),
             op: IrArithOp::Add,
-            right: Box::new(ArithExpr::Literal(2)),
-        };
+            right: Box::new(ArithExpr::generated(ArithExprKind::Literal(2))),
+        });
         check_sexpr_intrinsic_operands(
             "len",
             &[operand],

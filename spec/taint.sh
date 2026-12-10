@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup taint
-plan=556
+plan=561
 echo "1..$plan" >&3
 
 set +e
@@ -3852,6 +3852,56 @@ if attest x [[ $x == allowed ]] { : } else {
   x=safe
 }' dirty
 [[ $rc != 0 && $err == *':3:20: error [SB5020]'* ]]; chk adjresolve.18
+
+# Implicit loop binders are globals in function summaries, just as in binding resolution.
+run_sash 'fn collect {
+    /usr/bin/printf "Ada\n" | while readline person {
+        attest person p?
+        echo $person
+    }
+}
+collect
+for person in saved { echo $person }'
+[[ $rc != 0 && $err == *SB5020* && $err == *'$person'* ]]; chk globintro.1
+
+run_sash 'fn show { echo $person }
+for person in $(argv 1) { show }' dirty
+[[ $rc != 0 && $err == *SB5020* && $err == *'show'* ]]; chk globintro.2
+
+run_sash 'fn collect {
+    /usr/bin/printf "Ada\n" | while readline person {
+        attest person p?
+        echo $person
+    }
+}
+collect
+collect
+for person in saved { echo ${person:!} }'
+[[ $rc != 0 && $err == *SB5067* && $err == *'collect'* ]]; chk globintro.3
+
+run_sash 'array values=(bad)
+if attest value in values [[ $value == good ]] { echo wrong }
+else { echo "failed:$?" }
+if /bin/false { echo wrong } else {
+    if attest value in values p? { echo "passed:$?" } else { fail }
+}
+array empty=()
+if /bin/false { echo wrong } else {
+    if attest value in empty p? { echo "empty:$?" } else { fail }
+}'
+[[ $rc == 0 && $out == $'failed:1\npassed:0\nempty:0' ]]; chk atteststatus.1
+
+run_sash 'map values=([key]=bad)
+if attest key value in values [[ $key == key && $value == good ]] { echo wrong }
+else { echo "failed:$?" }
+if /bin/false { echo wrong } else {
+    if attest key value in values p? { echo "passed:$?" } else { fail }
+}
+map empty=()
+if /bin/false { echo wrong } else {
+    if attest key value in empty p? { echo "empty:$?" } else { fail }
+}'
+[[ $rc == 0 && $out == $'failed:1\npassed:0\nempty:0' ]]; chk atteststatus.2
 
 set -e
 tally

@@ -1,0 +1,104 @@
+title: "DD#138 — `--trace` debug runtime and NB trace notes"
+status: accepted
+depends: [DD32, DD55, DD109, DD126, DD127]
+
+1. `sash --trace` is native-only: it links the debug variant of the
+   runtime (`sash-rt` built with the `trace` feature). There is no runtime
+   switch; a binary built without `--trace` records nothing.
+2. The trace runtime records, one line per record: changing directory,
+   fork, exec with its argv, exec failure with errno, child reaping with exit
+   status or signal, the process's exit status, and `NB` notes.
+3. Records go to fd 99 if it is open at launch; otherwise the runtime opens
+   a new private file `/tmp/sash-trace.PROGRAM.PID.XXXXXX` there. The
+   descriptor is close-on-exec. Recording is best effort; failure is silent
+   and never changes the program's status or output.
+4. A record is `SECONDS.MICROSECONDS PID KIND [FIELDS…]`, written with one
+   `write`. Field bytes outside printable ASCII, `\` and space are escaped;
+   a note keeps its spaces. A record over 4 KiB is cut and ends in `...`.
+5. `NB WORD…` evaluates its words like `:` and with no special evaluation
+   restrictions, writes a note to the sink, and leaves status, the test
+   result and the DD126 latches untouched. Its reads are ordinary checked
+   reads. It never writes to stdout or a capture.
+6. Without native `--trace`, a program containing `NB` does not compile
+   (SB5110). `NB` must be a statement of its own, not part of a list,
+   pipeline, redirect, `-`, `!` or `return` (SB5111). Under `--trace`, a
+   program may not name fd 99 (SB5112).
+7. `NB` must not separate a capture from its adjacent attest; that remains
+   the ordinary adjacency rule (SB5088).
+8. Interim: the IR embedded in a `--trace` binary describes the program
+   with its notes removed. Exported IR never contains a note. Representing
+   NB on the wire is backlogged.
+
+---
+
+# DD#138 — `--trace` debug runtime and NB trace notes
+
+DG decided this on 2026-12-08/09 while reviewing the IR-driven trace
+augmentor experiment (`notes-exp/tasks/ir-trace-augmentor.md`). It replaces
+DD#32's branch/loop tracing, which DG judged unhelpful.
+DG authorized adoption onto main on 2026-12-10, retaining the note-free
+interim wire contract and postponing consolidation of the experiment records.
+[Journal 694](../journal/694-main-ir-and-trace-adoption.md) records delivery.
+
+## DG's decisions
+
+- "existing trace is unhelpful, drop it; no more SASH_TRACE runtime
+  switching; --trace instead should use a debug runtime library surfacing
+  some of the information I'd otherwise need to see via strace - changing
+  directory, fork/exec an external program". He accepted adding exec
+  failure, reaping and exit.
+- NB is "more like the old `:` no-op form; no special restrictions on
+  evaluation - as an experiment, we won't worry about pathological/side-effect
+  cases"; status untouched; "without --trace just refuse to compile if NB is
+  present"; "NB still should not be used between a capture and adjacent
+  attest".
+- Sink: "use the high fd if open else open that fd onto a unique file in
+  /tmp; best effort, silent failure". DG chose fd 99 and asked for a time
+  value in each record.
+- Native only. For the wire, DG chose the interim of keeping NB out of
+  exported and embedded IR, with a wire representation backlogged.
+
+## AI choices, reversible
+
+- `NB` is a standalone statement (SB5111). This is what lets the embedded IR
+  be prepared exactly without notes: a note in a list or pipeline could not
+  be removed without changing the statement around it.
+- The checker treats a note as transparent to `$?` availability and the
+  latches (clause 5): a note ahead of a handling branch's first statement
+  does not end the handling position.
+- The record format, escaping, 4 KiB limit, wall-clock time, `/tmp` file
+  name and mode 0600, and the close-on-exec descriptor.
+- `--trace` with `--emit-ir`, `--emit-c` or `--manifest` is refused as a
+  native-only option. `--runtime-lib=FILE` still overrides the archive.
+- The embedded IR comes from a second preparation of the program with notes
+  removed. That preparation skips only the dead-variable gate, because a
+  variable read only by a note is not dead in the program that runs. The
+  embedded source and manifest still describe the program as written.
+
+## Mechanism
+
+The compiler classifies `NB` as a builtin (`BuiltinCmd::Nb`). Native codegen
+evaluates the words exactly as `echo` does, sending each piece to
+`sash_trace_part` between `sash_trace_begin` and `sash_trace_end`, and does
+not write the status or test-result variables. Both runtime variants define
+those three functions; only the trace variant records. The trace variant's
+hooks sit in `sash_fork`, `sash_exec`, `sash_wait`, `sash_wait_any`,
+`sash_chdir` and `sash_shutdown`; its sink is chosen in `sash_startup`
+before any descriptor binding or program code.
+
+The C backend and the IR emitter treat `NB` as unreachable (ICEs naming
+SB5110 and this decision). `mk build` builds the trace archive at
+`sash-rt/target/trace/release/libsash_rt.a`.
+
+## Limits
+
+- Native x86_64/AArch64 Linux only; no C backend or C++ runtime support.
+- The ARM QEMU spec gate takes explicitly supplied ordinary/trace archives
+  for the target and, when hosted in the guest, for the compiler host too.
+  Staging, guest-local residency and omitted-option selection are covered;
+  the trace extension is not a fresh full four-way matrix campaign.
+- Records from concurrent processes interleave whole lines, with no total
+  order beyond each process's own sequence and the timestamps.
+  A child's exec record may therefore precede its parent's fork record.
+- An unreaped background child has no reap record.
+- Exported IR cannot represent a traced program's notes (clause 8).

@@ -160,8 +160,8 @@ Two layers carry this, and each pins what the other cannot:
 
 Two choices here are decide-and-report:
 
-- `--trace` now prints the junction branches, e.g.
+- ~~`--trace` now prints the junction branches, e.g.
   `+ branch → test.or.merge` (DD#32's rule that every branch traces;
-  tr.5).
+  tr.5).~~ (The branch trace and tr.5 are retired; see DD#138.)
 - lazy.2 and lazy.9 quote their int operands (D1, DD#30), and their ids
   are kept.

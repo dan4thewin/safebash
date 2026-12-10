@@ -2,7 +2,6 @@
 
 use super::expressions::{arg_to_value, expr_to_value, literal_name_of, resolve_args_name};
 use super::functions::lift_int_func_args;
-use super::resolution::resolve_pipeline_command;
 use crate::ir::*;
 use crate::ssa::*;
 
@@ -23,7 +22,7 @@ pub(super) fn handle_read(
     let scope = state.pending_redirect_scope.take().unwrap_or_default();
     super::statements::lower_redirect_scope(
         &scope,
-        state.in_condition == 0,
+        !state.result_context.consumes_result(),
         ssa,
         state,
         block,
@@ -64,7 +63,7 @@ fn lower_newread(
     });
     super::statements::lower_redirect_scope(
         &scope,
-        state.in_condition == 0,
+        !state.result_context.consumes_result(),
         ssa,
         state,
         block,
@@ -269,7 +268,7 @@ fn prepare_unset_target(
 pub(super) fn handle_function_call_or_command(
     name: &str,
     c: &Command,
-    _stmt: &Statement,
+    stmt: &Statement,
     ssa: &mut SsaProgram,
     state: &mut VersionState,
     block: BlockId,
@@ -283,7 +282,7 @@ pub(super) fn handle_function_call_or_command(
     if !state.lowering_fn_template {
         state.externally_used.borrow_mut().insert(name.to_string());
     }
-    emit_external_command(name, c, ssa, state, block)
+    emit_external_command(name, c, stmt.source, ssa, state, block)
 }
 
 /// Inline a known function body into the current block.
@@ -292,7 +291,7 @@ pub(super) fn handle_function_call_or_command(
 /// Also the body of a function pipeline stage, inside its forked child.
 pub(super) fn inline_function_call(
     name: &str,
-    body: &[Statement],
+    body: &Body,
     c: &Command,
     ssa: &mut SsaProgram,
     state: &mut VersionState,
@@ -305,7 +304,7 @@ pub(super) fn inline_function_call(
 
 fn inline_function_body(
     name: &str,
-    body: &[Statement],
+    body: &Body,
     c: &Command,
     ssa: &mut SsaProgram,
     state: &mut VersionState,
@@ -334,10 +333,11 @@ fn inline_function_body(
     let (scalar_args, coll_args) = super::functions::split_call_args(&c.args);
     let arg_values: Vec<SsaValue> = scalar_args.iter().map(|a| arg_to_value(a, state)).collect();
 
-    check_callee_arity(name, body, &arg_values, state);
+    check_callee_arity(name, &arg_values, state);
     let arg_values = lift_int_func_args(arg_values, ssa, state, &mut block);
     let args = super::functions::materialize_args(&arg_values, ssa, state, block);
-    let checked = state.in_condition == 0 || state.call_class(name) != Some(FnClass::Status);
+    let checked =
+        !state.result_context.consumes_result() || state.call_class(name) != Some(FnClass::Status);
     super::statements::lower_redirect_scope(
         &scope,
         checked,
@@ -345,16 +345,24 @@ fn inline_function_body(
         state,
         block,
         |ssa, state, block| {
-            inline_prepared_function(name, body, args, &coll_args, ssa, state, block)
+            inline_prepared_function(
+                name,
+                body,
+                (args, &coll_args),
+                c.name.source,
+                ssa,
+                state,
+                block,
+            )
         },
     )
 }
 
 fn inline_prepared_function(
     name: &str,
-    body: &[Statement],
-    args: VarRef,
-    coll_args: &[String],
+    body: &Body,
+    (args, coll_args): (VarRef, &[String]),
+    source: NodeSource,
     ssa: &mut SsaProgram,
     state: &mut VersionState,
     block: BlockId,
@@ -366,10 +374,13 @@ fn inline_prepared_function(
     state.current_args_name = args.name;
 
     // Inline the function body
-    let call_block = ssa.new_checkpoint_block(&format!("call_{}", name));
+    let source = Some(CallSource::Command(source));
+    let call_block =
+        ssa.new_checkpoint_block(&format!("call_{}", name), CheckpointKind::CallEntry(source));
     ssa.block_mut(block).terminator = Terminator::Goto(call_block);
 
-    let restore_block = ssa.new_checkpoint_block(&format!("ret_{}", name));
+    let restore_block =
+        ssa.new_checkpoint_block(&format!("ret_{}", name), CheckpointKind::CallReturn(source));
     super::functions::lower_inlined_body(name, body, call_block, restore_block, ssa, state);
 
     super::functions::exit_fn_body_scope(state, saved_ro);
@@ -389,16 +400,18 @@ fn inline_prepared_function(
 /// the callee accepts any number. A fixed-arity callee cannot be satisfied by a
 /// count that does not exist yet, and a variadic callee whose floor is above
 /// the call's minimum can be starved by an empty one.
-pub(super) fn check_callee_arity(
-    name: &str,
-    body: &[Statement],
-    arg_values: &[SsaValue],
-    state: &mut VersionState,
-) {
+pub(super) fn check_callee_arity(name: &str, arg_values: &[SsaValue], state: &mut VersionState) {
+    use crate::function_facts::Arity;
+
     let bounds = call_arg_bounds(arg_values);
-    let complaint = match super::functions::analyze_arity(body).0 {
-        super::functions::Arity::Fixed { min, max } => fixed_arity_msg(name, min, max, &bounds),
-        super::functions::Arity::Variadic { floor } => variadic_arity_msg(name, floor, &bounds),
+    let signature = state
+        .function_facts
+        .scalars
+        .get(name)
+        .expect("every source function has a retained scalar signature");
+    let complaint = match signature.arity {
+        Arity::Fixed { min, max } => fixed_arity_msg(name, min, max, &bounds),
+        Arity::Variadic { floor } => variadic_arity_msg(name, floor, &bounds),
     };
     if let Some(msg) = complaint {
         state.error_at_stmt(msg);
@@ -569,6 +582,7 @@ fn arity_too_many_msg(name: &str, min: usize, max: usize, got: usize) -> String 
 fn emit_external_command(
     name: &str,
     c: &Command,
+    source: NodeSource,
     ssa: &mut SsaProgram,
     state: &mut VersionState,
     mut block: BlockId,
@@ -584,13 +598,8 @@ fn emit_external_command(
     // Option C: `$(f)` / `$((f))` on an `-> int` function is an IntFuncCall;
     // materialize it into a temp so the argv is scalar (unlifted → codegen ICE).
     let args = lift_int_func_args(raw, ssa, state, &mut block);
-    // DD#14: `exec CMD …` replaces the running program — resolve the target
-    // (args[0]) to its external absolute path so codegen's `sash_exec` (which
-    // rejects bare names) gets a real path. Unlike a normal command head, exec
-    // must not keep `echo`/`:` inline; it runs the external program. The
-    // fd-only form (`exec > file`) has no args and is unaffected.
     let args = if name == "exec" {
-        resolve_exec_target_arg(args, state)
+        resolved_exec_target_arg(args, source, state)
     } else {
         args
     };
@@ -607,7 +616,7 @@ pub(super) fn emit_prepared_command(
 ) -> BlockId {
     if redirects.is_empty() {
         ssa.block_mut(block).insts.push(SsaInst::command(
-            resolve_pipeline_command(name, state),
+            name.to_string(),
             args,
             vec![],
             state.suppressed == 0,
@@ -618,16 +627,16 @@ pub(super) fn emit_prepared_command(
         return super::statements::lower_permanent_redirects(redirects, ssa, state, block);
     }
     let args = super::functions::retain_args(args, ssa, state, block);
-    let checked = state.suppressed == 0 && state.in_condition == 0;
+    let checked = state.suppressed == 0 && !state.result_context.consumes_result();
     super::statements::lower_redirect_scope(
         redirects,
-        state.in_condition == 0,
+        !state.result_context.consumes_result(),
         ssa,
         state,
         block,
-        |ssa, state, block| {
+        |ssa, _state, block| {
             ssa.block_mut(block).insts.push(SsaInst::command(
-                resolve_pipeline_command(name, state),
+                name.to_string(),
                 args,
                 vec![],
                 checked,
@@ -637,23 +646,19 @@ pub(super) fn emit_prepared_command(
     )
 }
 
-/// Rewrite an `exec` target (args[0]) to its resolved external absolute path
-/// and record it as an external dependency (for `--manifest`). A target that
-/// already contains `/` or is not a literal (the latter is rejected at
-/// validation) is left untouched.
-fn resolve_exec_target_arg(mut args: Vec<SsaValue>, state: &mut VersionState) -> Vec<SsaValue> {
-    let target = match args.first() {
-        Some(SsaValue::Literal(s)) if !s.contains('/') => s.clone(),
-        _ => return args,
-    };
-    if let Some(path) = crate::resolve::resolve_command_path(&target) {
-        state.external_deps.borrow_mut().insert(path.clone());
-        args[0] = SsaValue::Literal(path);
-    } else {
-        state.error_at_stmt(format!(
-            "[SB5011] `exec` target '{target}' could not be resolved at compile time"
-        ));
+fn resolved_exec_target_arg(
+    mut args: Vec<SsaValue>,
+    source: NodeSource,
+    state: &VersionState,
+) -> Vec<SsaValue> {
+    if args.is_empty() {
+        return args;
     }
+    let target = source
+        .id
+        .and_then(|id| state.commands.exec_targets.get(&id))
+        .expect("command-bearing exec requires its retained source target");
+    args[0] = SsaValue::Literal(target.path.clone());
     args
 }
 
@@ -692,24 +697,19 @@ mod invariant_tests {
     }
 
     fn lit(s: &str) -> Expr {
-        Expr {
-            kind: ExprKind::Literal(s.to_string()),
-            span: Span::new(1, 1),
-        }
+        Expr::new(ExprKind::Literal(s.to_string()), Span::new(1, 1))
     }
 
     #[test]
     #[should_panic(expected = "SB4062 validated the signal disposition")]
     fn handle_signal_rejects_an_unknown_disposition() {
         let c = Command {
+            source_name: None,
             best_effort: false,
             name: lit("signal"),
             args: vec![lit("15"), lit("BOGUS")],
         };
-        let stmt = Statement {
-            kind: StmtKind::Command(c.clone()),
-            span: Span::new(1, 1),
-        };
+        let stmt = Statement::new(StmtKind::Command(c.clone()), Span::new(1, 1));
         let mut ssa = SsaProgram::new();
         let block = ssa.new_block("entry");
         ssa.entry = block;
@@ -721,6 +721,7 @@ mod invariant_tests {
     #[should_panic(expected = "a malformed read must not disappear")]
     fn malformed_read_cannot_be_silently_dropped() {
         let c = Command {
+            source_name: None,
             best_effort: false,
             name: lit("read"),
             args: vec![],
@@ -732,15 +733,15 @@ mod invariant_tests {
     }
 
     #[test]
-    fn unresolved_exec_target_cannot_reach_codegen_as_a_bare_name() {
-        let name = format!("__sash_missing_exec_{}__", std::process::id());
-        assert!(crate::resolve::resolve_command_path(&name).is_none());
-        let mut state = VersionState::with_types(HashMap::new());
-        resolve_exec_target_arg(vec![SsaValue::Literal(name.clone())], &mut state);
-        assert_eq!(state.diagnostics.len(), 1);
-        assert!(state.diagnostics[0].contains("[SB5011]"));
-        assert!(state.diagnostics[0].contains(&name));
-        assert!(state.external_deps.borrow().is_empty());
+    #[should_panic(expected = "command-bearing exec requires its retained source target")]
+    fn missing_exec_fact_cannot_reach_codegen_as_a_bare_name() {
+        let (program, _) = crate::parse::parse("exec echo").unwrap();
+        let state = VersionState::with_types(HashMap::new());
+        resolved_exec_target_arg(
+            vec![SsaValue::Literal("echo".into())],
+            program.statements[0].source,
+            &state,
+        );
     }
 
     /// The SB5037 refusal itself is pinned by `capcyc.*` and `stgcyc.1`;
@@ -757,17 +758,20 @@ mod invariant_tests {
         let block = ssa.entry;
         let blocks_before = ssa.blocks.len();
         let mut state = VersionState::with_types(HashMap::new());
-        state.function_bodies.insert("f".to_string(), vec![]);
+        state
+            .function_bodies
+            .insert("f".to_string(), Body::default());
         state.inlining.push("f".to_string());
         state.current_args_name = "args_7".to_string();
         state.pending_redirect_scope = Some(vec![]);
         let c = Command {
+            source_name: None,
             best_effort: false,
             name: lit("f"),
             args: vec![],
         };
 
-        let got = inline_function_call("f", &[], &c, &mut ssa, &mut state, block);
+        let got = inline_function_call("f", &Body::default(), &c, &mut ssa, &mut state, block);
 
         assert_eq!(got, block, "a refused call lowers nothing");
         assert_eq!(ssa.blocks.len(), blocks_before, "and creates no block");

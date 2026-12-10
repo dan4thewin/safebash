@@ -17,21 +17,18 @@ pub(super) fn flatten_elif(i: &If) -> If {
     let mut else_body = i.else_body.clone();
     for elif in i.elif_clauses.iter().rev() {
         let nested = If {
-            condition: elif.condition.clone(),
-            then_body: elif.body.clone(),
+            condition: (elif.condition.clone()),
+            then_body: (elif.body.clone()),
             elif_clauses: vec![],
-            else_body,
+            else_body: (else_body),
         };
-        else_body = Some(vec![Statement {
-            kind: StmtKind::If(nested),
-            span: elif.span,
-        }]);
+        else_body = Some(vec![Statement::new(StmtKind::If(nested), elif.span)].into());
     }
     If {
-        condition: i.condition.clone(),
-        then_body: i.then_body.clone(),
+        condition: (i.condition.clone()),
+        then_body: (i.then_body.clone()),
         elif_clauses: vec![],
-        else_body,
+        else_body: (else_body),
     }
 }
 
@@ -126,7 +123,7 @@ pub(super) fn lower_attest_list(
     let usage = AttestUse::Logical {
         right_on_success: (list.op == ListOp::And) != negated,
         negated,
-        caught: state.in_condition > 0 || state.suppressed > 0,
+        caught: state.result_context.consumes_result() || state.suppressed > 0,
         is_or: list.op == ListOp::Or,
     };
     // Both outcomes need a block: a skipped right operand still returns the
@@ -200,7 +197,7 @@ fn lower_if_attest_convert(
 
     let then_state = state.snapshot();
     merge_attest_branches(
-        i.else_body.as_deref(),
+        i.else_body.as_ref().map(|body| body.as_slice()),
         usage,
         source_name,
         ssa,
@@ -297,7 +294,7 @@ fn lower_if_attest(
     // Scratch may retain unresolved taint on the false edge. Merge the real
     // reaching versions; lexical read permission is checked independently.
     merge_attest_branches(
-        i.else_body.as_deref(),
+        i.else_body.as_ref().map(|body| body.as_slice()),
         usage,
         kind.subject(),
         ssa,
@@ -407,9 +404,9 @@ pub(super) fn lower_if(
     }
 
     // Lower condition into current block
-    state.in_condition += 1;
+    let result_context = std::mem::replace(&mut state.result_context, ResultContext::Condition);
     let cond_block = lower_stmts(&i.condition, ssa, state, block);
-    state.in_condition -= 1;
+    state.result_context = result_context;
     let cond_str = "condition".to_string(); // placeholder
 
     let then_block = ssa.new_block("if.then");
@@ -477,17 +474,23 @@ pub(super) fn lower_if(
     merge_block
 }
 
-// ── While lowering ────────────────────────────────────────────
+// ── Conditional loop lowering ─────────────────────────────────
 
-pub(super) fn lower_while(
-    w: &While,
+pub(super) fn lower_loop(
+    w: LoopParts<'_>,
     ssa: &mut SsaProgram,
     state: &mut VersionState,
     block: BlockId,
 ) -> BlockId {
-    let header = ssa.new_checkpoint_block("while.header");
+    let block = lower_stmts(w.init, ssa, state, block);
+    let header = ssa.new_checkpoint_block("while.header", CheckpointKind::LoopHeader);
     let body_block = ssa.new_block("while.body");
     let exit_block = ssa.new_block("while.exit");
+    let latch = if w.update.is_empty() {
+        header
+    } else {
+        ssa.new_block("while.update")
+    };
 
     // Wire entry → header
     ssa.block_mut(block).terminator = Terminator::Goto(header);
@@ -496,7 +499,7 @@ pub(super) fn lower_while(
     let pre_state = state.snapshot();
 
     // === Two-pass loop lowering ===
-    // Pass 1: Lower body to discover which variables are modified.
+    // Pass 1: Discover writes in both the body and the update.
     //
     // Pass 1's *instructions* are discarded below, so any state it sets that
     // gates emission must be rolled back too — otherwise pass 2 takes a
@@ -504,11 +507,11 @@ pub(super) fn lower_while(
     // are the guard-then-emit pair: `autodeclare_bulk_target` skips the
     // empty-collection Assign once the name is registered, which would leave
     // a bulk-read target (`read ARR`) with no table to fill.
-    let _state_at_header = state.snapshot();
     let pre_collections = state.collections.clone();
     let pre_assoc_arrays = state.assoc_arrays.clone();
     let pre_jumps = state.loop_jumps.clone();
-    let body_exit_1 = lower_stmts(&w.body, ssa, state, body_block);
+    let body_exit_1 = lower_stmts(w.body, ssa, state, body_block);
+    let body_exit_1 = lower_stmts(w.update, ssa, state, body_exit_1);
     let body_state_1 = state.snapshot();
     state.loop_jumps = pre_jumps;
 
@@ -534,12 +537,12 @@ pub(super) fn lower_while(
     // The condition runs inside the loop as much as the body does: a `break`
     // or `continue` in it targets this loop (SB5081 judges it in-loop too), so
     // the context is pushed before the condition is lowered, not after.
-    state.loop_stack.push((header, exit_block));
+    state.loop_stack.push((latch, exit_block));
 
     // Lower condition in header using post-phi state
-    state.in_condition += 1;
+    let result_context = std::mem::replace(&mut state.result_context, ResultContext::Condition);
     let cond_exit = lower_stmts(&w.condition, ssa, state, header);
-    state.in_condition -= 1;
+    state.result_context = result_context;
 
     // `until` = `while ! cond`: negate the condition's result once, in the
     // block where the condition FINISHES. That is `cond_exit`, not `header`.
@@ -569,7 +572,13 @@ pub(super) fn lower_while(
     let condition_state = state.snapshot();
 
     // Re-lower body with phi-merged versions
-    let body_exit = lower_stmts(&w.body, ssa, state, body_block);
+    let mut body_exit = lower_stmts(w.body, ssa, state, body_block);
+    if !w.update.is_empty() {
+        ssa.block_mut(body_exit).terminator = Terminator::Goto(latch);
+        let body_state = state.snapshot();
+        merge_loop_jumps(state, ssa, latch, body_exit, &body_state);
+        body_exit = lower_stmts(w.update, ssa, state, latch);
+    }
     ssa.block_mut(body_exit).terminator = Terminator::Goto(header);
 
     // Pop loop context
@@ -782,7 +791,7 @@ fn lower_for_static(
     let iter_blocks: Vec<BlockId> = f
         .words
         .iter()
-        .map(|_| ssa.new_checkpoint_block("for.iter"))
+        .map(|word| ssa.new_checkpoint_block("for.iter", CheckpointKind::ForIteration(word.source)))
         .collect();
 
     for (i, word) in f.words.iter().enumerate() {
@@ -1123,40 +1132,52 @@ mod invariant_tests {
     /// because every shape here is rejected before transform runs.
     #[test]
     fn a_for_head_cmdsub_that_is_not_keys_is_declined() {
-        let non_command = ExprKind::CommandSubstitution(vec![Statement {
-            kind: StmtKind::Suppressed(Box::new(Statement::true_cmd(sp()))),
-            span: sp(),
-        }]);
-        let non_literal_head = ExprKind::CommandSubstitution(vec![Statement::command(
-            Expr {
-                kind: ExprKind::SingleQuoted("keys".to_string()),
-                span: sp(),
-            },
-            vec![Expr::literal("m", sp())],
-            sp(),
-        )]);
-        let not_keys = ExprKind::CommandSubstitution(vec![Statement::command(
-            Expr::literal("cat", sp()),
-            vec![Expr::literal("f", sp())],
-            sp(),
-        )]);
-        let keys_no_args = ExprKind::CommandSubstitution(vec![Statement::command(
-            Expr::literal("keys", sp()),
-            vec![],
-            sp(),
-        )]);
-        let two_statements = ExprKind::CommandSubstitution(vec![
-            Statement::command(
+        let non_command = ExprKind::CommandSubstitution(
+            (vec![Statement::new(
+                StmtKind::Suppressed(Box::new(Statement::true_cmd(sp()))),
+                sp(),
+            )])
+            .into(),
+        );
+        let non_literal_head = ExprKind::CommandSubstitution(
+            (vec![Statement::command(
+                Expr::new(ExprKind::SingleQuoted("keys".to_string()), sp()),
+                vec![Expr::literal("m", sp())],
+                sp(),
+            )])
+            .into(),
+        );
+        let not_keys = ExprKind::CommandSubstitution(
+            (vec![Statement::command(
                 Expr::literal("cat", sp()),
                 vec![Expr::literal("f", sp())],
                 sp(),
-            ),
-            Statement::command(
+            )])
+            .into(),
+        );
+        let keys_no_args = ExprKind::CommandSubstitution(
+            (vec![Statement::command(
                 Expr::literal("keys", sp()),
-                vec![Expr::literal("m", sp())],
+                vec![],
                 sp(),
-            ),
-        ]);
+            )])
+            .into(),
+        );
+        let two_statements = ExprKind::CommandSubstitution(
+            (vec![
+                Statement::command(
+                    Expr::literal("cat", sp()),
+                    vec![Expr::literal("f", sp())],
+                    sp(),
+                ),
+                Statement::command(
+                    Expr::literal("keys", sp()),
+                    vec![Expr::literal("m", sp())],
+                    sp(),
+                ),
+            ])
+            .into(),
+        );
 
         for (what, kind) in [
             ("a non-command statement (SB5009)", non_command),
@@ -1184,8 +1205,8 @@ mod invariant_tests {
             sp(),
         );
         let i = If {
-            condition: vec![condition],
-            then_body: vec![Statement::true_cmd(sp())],
+            condition: (vec![condition]).into(),
+            then_body: (vec![Statement::true_cmd(sp())]).into(),
             elif_clauses: vec![],
             else_body: None,
         };
@@ -1212,27 +1233,21 @@ mod invariant_tests {
     #[test]
     fn an_argv_slice_does_not_discard_a_substitution_body_or_wrapper() {
         let argv = Statement::command(Expr::literal("argv", sp()), vec![], sp());
-        let suppressed = Statement {
-            kind: StmtKind::Suppressed(Box::new(argv.clone())),
-            span: sp(),
-        };
-        let redirected = Statement {
-            kind: StmtKind::Redirected(Redirected {
+        let suppressed = Statement::new(StmtKind::Suppressed(Box::new(argv.clone())), sp());
+        let redirected = Statement::new(
+            StmtKind::Redirected(Redirected {
                 body: Box::new(argv.clone()),
                 redirects: vec![],
             }),
-            span: sp(),
-        };
+            sp(),
+        );
         for stmts in [
             vec![],
             vec![argv, Statement::true_cmd(sp())],
             vec![suppressed],
             vec![redirected],
         ] {
-            let word = Expr {
-                kind: ExprKind::CommandSubstitution(stmts),
-                span: sp(),
-            };
+            let word = Expr::new(ExprKind::CommandSubstitution((stmts).into()), sp());
             assert_eq!(argv_splat_start(&word), None, "{word:?}");
         }
     }
@@ -1247,15 +1262,15 @@ mod invariant_tests {
     #[test]
     fn a_flattened_elif_keeps_its_keyword_position() {
         let clause = |line| ElifClause {
-            condition: vec![Statement::true_cmd(Span::new(line, 6))],
-            body: vec![Statement::true_cmd(Span::new(line + 1, 3))],
+            condition: (vec![Statement::true_cmd(Span::new(line, 6))]).into(),
+            body: (vec![Statement::true_cmd(Span::new(line + 1, 3))]).into(),
             span: Span::new(line, 3),
         };
         let i = If {
-            condition: vec![Statement::true_cmd(Span::new(1, 4))],
-            then_body: vec![Statement::true_cmd(Span::new(2, 3))],
+            condition: (vec![Statement::true_cmd(Span::new(1, 4))]).into(),
+            then_body: (vec![Statement::true_cmd(Span::new(2, 3))]).into(),
             elif_clauses: vec![clause(3), clause(5)],
-            else_body: Some(vec![Statement::true_cmd(Span::new(8, 3))]),
+            else_body: Some((vec![Statement::true_cmd(Span::new(8, 3))]).into()),
         };
         let flat = flatten_elif(&i);
         assert!(flat.elif_clauses.is_empty());
@@ -1266,6 +1281,7 @@ mod invariant_tests {
             if let [Statement {
                 kind: StmtKind::If(nested),
                 span,
+                ..
             }] = body.as_slice()
             {
                 nested_spans.push(*span);

@@ -61,12 +61,15 @@ assignment. It does not broaden string conversion at those other sinks or
 change string-context disposition semantics. Already-integer expressions
 retain their type; a disposition alone is not a request to stringify them.
 
-**Implementation is pending.** Journal 577 implemented the undispositioned
-return operand guard but preserved the old disposition exception.
+**Return-exception removal is pending.** Journal 577 implemented the
+undispositioned return operand guard but preserved the old disposition exception.
 `bug-return-status-string-operand` owns its removal and spec migration,
-depending on `bug-expr-type-int-disposition` so `${n:?bad}` is not falsely
-rejected. Existing arithmetic conversion behavior and assertions must be
-preserved under the explicit spellings.
+whose `bug-expr-type-int-disposition` prerequisite is now repaired on
+`cpp-current-main-integration` (2026-12-02). `${n:?bad}` retains its integer
+type, including at the exit sink, and an existing handled integer return
+remains valid. The string-return exception is unchanged. Existing arithmetic
+conversion behavior and assertions must be preserved under the explicit
+spellings when that separate task lands.
 
 The prior type-check reject of `exit $intvar` ("value may exceed 0-255; use
 `exit $((v<256?v:1))`") is **removed** — clamping is the programmer's choice,

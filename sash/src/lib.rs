@@ -9,6 +9,7 @@ pub(crate) mod bindings;
 pub(crate) mod capture_purity;
 pub mod codegen;
 pub(crate) mod diagnostic;
+pub(crate) mod function_facts;
 #[path = "../../sash-rt/src/glob_pattern.rs"]
 pub(crate) mod glob_pattern;
 pub(crate) mod native;
@@ -22,6 +23,7 @@ pub(crate) mod signals;
 pub(crate) mod ssa;
 pub(crate) mod ssa_taint;
 pub(crate) mod terminal;
+pub(crate) mod trace_notes;
 pub(crate) mod transform;
 pub mod type_check;
 pub(crate) mod validate;
@@ -385,13 +387,16 @@ Usage: sash [OPTION]... <script.sh>
   -o <output>         write the binary to OUTPUT
   -h, --help          print this help on stdout and exit 0
   --emit-c            emit C source on stdout instead of a binary
-  --emit-ir           emit the IR as inert janet data on stdout (DD#104)
+  --emit-ir           emit structured JSON IR and checked facts on stdout (DD#104)
+  --skip-regex-validation
+                      leave regex syntax validation to the IR consumer (requires --emit-ir)
   --manifest          print the program manifest on stdout
   --extract <binary> [section]
                       print an embedded section of BINARY: source
                       (default), ir, or manifest (DD#45, DD#109)
   --no-taint          disable all taint checking (DD#82 escape hatch)
-  --trace             compile in runtime tracing (DD#32)
+  --trace             link the debug runtime: fork, exec, reap, cd, exit and
+                      NB notes are recorded to fd 99 (trial DD#138)
   --heap-size=<size>  heap reservation, e.g. 512K, 64M, 2G (default 256M)
   --target=<arch>     native Linux target: aarch64 or x86_64 (default host)
   --runtime-lib=FILE  target runtime archive (required for cross-compilation)
@@ -406,6 +411,7 @@ Usage: sash [OPTION]... <script.sh>
 const KNOWN_FLAGS: &[&str] = &[
     "--emit-c",
     "--emit-ir",
+    "--skip-regex-validation",
     "--manifest",
     "--no-taint",
     "--no-taint-cst",
@@ -441,35 +447,179 @@ pub fn cli_main(args: Vec<String>) {
 
     apply_and_check_flags(&parsed.flags);
 
-    let program = parse_and_resolve(input, &source);
-    let (bound, names) = bindings::resolve(&program, &source);
-    let (type_map, taint_analysis, scratch) =
-        run_semantic_checks(input, &bound, &parsed.flags, &names);
-
-    // Transform-time compile errors precede the dead-variable gate for every backend.
-    let mut ssa = transform_or_exit(input, &bound, &names, type_map, &scratch);
-    ssa.source_names = names.clone();
-    reject_bound_diagnostics(input, &names, scratch::check_writes(&ssa, &scratch));
-    signals::prepare(&mut ssa, &taint_analysis.signal_pairs);
-    reject_bound_diagnostics(
-        input,
-        &names,
-        regex_proof::check(&ssa, !ssa_taint_disabled(&parsed.flags)),
-    );
-    check_terminal_or_exit(input, &bound, &ssa, &taint_analysis, &parsed.flags, &names);
-
-    // DD#86: more-specific semantic/type/transform errors win over SB5050.
-    reject_bound_diagnostics(
-        input,
-        &names,
-        validate::check_dead_variables(&bound, &names),
-    );
-
-    if maybe_emit_alt_output(input, &parsed.flags, &program, &ssa) {
+    let mut prepared = prepare_program(input, &source, &parsed.flags);
+    if maybe_emit_alt_output(input, &parsed.flags, &mut prepared) {
         return;
     }
 
-    compile_native(input, &source, &program, &ssa, &parsed);
+    compile_native(input, &source, &mut prepared, &parsed);
+}
+
+struct CheckedSource {
+    readable: ir::Program,
+    bound: ir::Program,
+    names: bindings::SourceNames,
+    binding_facts: bindings::BindingFacts,
+    globals: std::collections::HashSet<String>,
+    source_fds: Vec<i64>,
+    commands: std::rc::Rc<resolve::ResolvedCommands>,
+    types: type_check::CheckedTypes,
+    functions: std::rc::Rc<function_facts::FunctionFacts>,
+    semantics: SemanticAnalysis,
+}
+
+struct SemanticAnalysis {
+    taint: validate::TaintAnalysis,
+    loop_controls: validate::LoopControlAnalysis,
+}
+
+/// Shared preparation; output-specific SSA taint enforcement may not have run.
+struct PreparedProgram {
+    source: CheckedSource,
+    ssa: ssa::SsaProgram,
+    validation: ValidationFacts,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TaintEnforcement {
+    Enforced,
+    Bypassed,
+}
+
+struct ValidationFacts {
+    source_taint: TaintEnforcement,
+    /// None means not reached, not bypassed or successfully verified.
+    ssa_taint: Option<TaintEnforcement>,
+}
+
+/// Which program a preparation describes (trial DD#138).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Notes {
+    /// The program as written: notes admitted only under native `--trace`.
+    Keep,
+    /// The same program with every note removed, for the embedded IR. Its
+    /// parse warnings were already reported, and a variable read only by a
+    /// note is not dead in the program that runs.
+    Strip,
+}
+
+fn prepare_program(input: &str, text: &str, flags: &[&str]) -> PreparedProgram {
+    prepare_program_with(input, text, flags, Notes::Keep)
+}
+
+fn prepare_program_with(input: &str, text: &str, flags: &[&str], notes: Notes) -> PreparedProgram {
+    let regex_syntax = if flags.contains(&"--skip-regex-validation") {
+        regex_validate::Syntax::Consumer
+    } else {
+        regex_validate::Syntax::Plan9
+    };
+    let validation = ValidationFacts {
+        source_taint: if cst_taint_disabled(flags) {
+            TaintEnforcement::Bypassed
+        } else {
+            TaintEnforcement::Enforced
+        },
+        ssa_taint: None,
+    };
+    let trace = flags.contains(&"--trace");
+    let source = prepare_source(
+        input,
+        text,
+        validation.source_taint,
+        regex_syntax,
+        (notes, trace),
+    );
+
+    // Transform-time compile errors precede the dead-variable gate for every backend.
+    let mut ssa = transform_or_exit(input, &source);
+    ssa.source_names = source.names.clone();
+    reject_bound_diagnostics(
+        input,
+        &source.names,
+        scratch::check_writes(&ssa, &source.binding_facts.scratch),
+    );
+    signals::prepare(&mut ssa, &source.semantics.taint.signal_pairs);
+    reject_bound_diagnostics(
+        input,
+        &source.names,
+        regex_proof::check(&ssa, !ssa_taint_disabled(flags), regex_syntax),
+    );
+    check_terminal_or_exit(
+        input,
+        &ssa,
+        &source.semantics.taint,
+        validation.source_taint,
+    );
+
+    // DD#86: more-specific semantic/type/transform errors win over SB5050.
+    let dead = dead_variables(&source.bound, &source.names, notes);
+    reject_bound_diagnostics(input, &source.names, dead);
+
+    PreparedProgram {
+        source,
+        ssa,
+        validation,
+    }
+}
+
+/// Retain frontend facts; lower-dependent admission remains in `prepare_program`.
+fn prepare_source(
+    input: &str,
+    text: &str,
+    source_taint: TaintEnforcement,
+    regex_syntax: regex_validate::Syntax,
+    notes: (Notes, bool),
+) -> CheckedSource {
+    let (readable, commands) = parse_and_resolve(input, text, regex_syntax, notes);
+    let (bound, names) = bindings::resolve(&readable, text);
+    let (types, semantics, mut binding_facts) =
+        run_semantic_checks(input, &bound, source_taint, &names);
+    binding_facts.err_imports = bound
+        .err_block
+        .as_ref()
+        .map(|_| validate::err_imports(&bound));
+    let functions = std::rc::Rc::new(function_facts::FunctionFacts::new(&bound));
+    let globals = bindings::global_names(&bound);
+    let source_fds = ir::program_referenced_fds(&bound);
+    CheckedSource {
+        readable,
+        bound,
+        names,
+        binding_facts,
+        globals,
+        source_fds,
+        commands: std::rc::Rc::new(commands),
+        types,
+        functions,
+        semantics,
+    }
+}
+
+/// SB5050, except in the note-free preparation: a variable read only by a
+/// note is not dead in the program that runs (trial DD#138).
+fn dead_variables(
+    bound: &ir::Program,
+    names: &bindings::SourceNames,
+    notes: Notes,
+) -> Vec<diagnostic::Diagnostic> {
+    match notes {
+        Notes::Keep => validate::check_dead_variables(bound, names),
+        Notes::Strip => Vec::new(),
+    }
+}
+
+/// Trial DD#138: admit the program's notes, or remove them all.
+fn apply_notes(input: &str, readable: &mut ir::Program, (notes, trace): (Notes, bool)) {
+    match notes {
+        Notes::Keep => {
+            let diags = trace_notes::check(readable, trace);
+            if !diags.is_empty() {
+                print_diags(input, &diags);
+                std::process::exit(1);
+            }
+        }
+        Notes::Strip => trace_notes::strip(readable),
+    }
 }
 
 fn reject_bound_diagnostics(
@@ -485,7 +635,12 @@ fn reject_bound_diagnostics(
     std::process::exit(1);
 }
 
-fn parse_and_resolve(input: &str, source: &str) -> ir::Program {
+fn parse_and_resolve(
+    input: &str,
+    source: &str,
+    regex_syntax: regex_validate::Syntax,
+    notes: (Notes, bool),
+) -> (ir::Program, resolve::ResolvedCommands) {
     let (program, parse_diags) = match parse::parse(source) {
         Ok(result) => result,
         Err(diags) => {
@@ -495,24 +650,30 @@ fn parse_and_resolve(input: &str, source: &str) -> ir::Program {
     };
     let mut program = program;
 
-    print_diags(input, &parse_diags);
+    // A note-free re-preparation already reported its warnings.
+    if notes.0 == Notes::Keep {
+        print_diags(input, &parse_diags);
+    }
 
     // Structural validation (heredoc/export/declare/… rejections) runs
     // FIRST, before resolution: an unsupported construct must surface its
     // own diagnostic, not a spurious SB4032 on the tokens it leaves behind
     // (e.g. a rejected heredoc leaks its body lines as bare commands).
-    run_structural_checks(input, &program);
+    run_structural_checks(input, &program, regex_syntax);
+    // Trial DD#138: notes are admitted or removed before resolution, so a
+    // command named only inside a note is never resolved or exported.
+    apply_notes(input, &mut program, notes);
 
     // DD#23: resolve external command heads to absolute paths BEFORE the
     // taint/type checks, so they see the real exec form (`/usr/bin/cat`,
     // not bare `cat`). An unresolved external is fatal here, not at runtime.
-    let resolve_diags = resolve::resolve_commands(&mut program);
+    let (commands, resolve_diags) = resolve::resolve_commands(&mut program);
     if !resolve_diags.is_empty() {
         print_diags(input, &resolve_diags);
         std::process::exit(1);
     }
 
-    program
+    (program, commands)
 }
 
 /// Apply `--sysroot=`. Flag *validity* is checked earlier, in
@@ -580,6 +741,7 @@ fn check_flags(flags: &[&str]) {
         std::process::exit(1);
     }
     native::check_mode_flags(flags).unwrap_or_else(native_error);
+    check_regex_mode_flags(flags);
     if let Some(f) = flags.iter().find(|f| !is_known_flag(f)) {
         eprintln!("sash: unrecognized option '{f}'");
         eprintln!("{USAGE}");
@@ -590,6 +752,19 @@ fn check_flags(flags: &[&str]) {
     }
 }
 
+fn check_regex_mode_flags(flags: &[&str]) {
+    if flags.contains(&"--skip-regex-validation")
+        && (!flags.contains(&"--emit-ir")
+            || flags.contains(&"--emit-c")
+            || flags.contains(&"--manifest"))
+    {
+        eprintln!(
+            "sash: --skip-regex-validation requires --emit-ir without --emit-c or --manifest"
+        );
+        std::process::exit(1);
+    }
+}
+
 /// Run the front-end diagnostic gates that apply to every backend:
 /// structural validation, taint analysis, and type checking (incl. the
 /// DD#61 attest-form rules). Exits the process on the first failing gate.
@@ -597,7 +772,11 @@ fn check_flags(flags: &[&str]) {
 /// constructs: heredocs, export/declare, flat map literals, …). Runs
 /// before command resolution so a rejected construct surfaces its own
 /// diagnostic rather than a spurious SB4032 on the tokens it leaves behind.
-fn run_structural_checks(input: &str, program: &crate::ir::Program) {
+fn run_structural_checks(
+    input: &str,
+    program: &crate::ir::Program,
+    regex_syntax: regex_validate::Syntax,
+) {
     // Naming guards precede checks that assume each name has one meaning.
     // A naming violation is logically prior to every semantic check: once a
     // program binds `status`, the DD#125 desugar reads a bare `status` in
@@ -614,7 +793,7 @@ fn run_structural_checks(input: &str, program: &crate::ir::Program) {
         print_diags(input, &reserved);
         std::process::exit(1);
     }
-    let mut vdiags = validate::validate(program);
+    let mut vdiags = validate::validate(program, regex_syntax);
     vdiags.extend(validate::check_malformed_sed(program));
     vdiags.extend(validate::check_subscript_index(program));
     // DD#99: a source-level `echo -n` is retired. This is a language-surface
@@ -649,10 +828,12 @@ fn cst_taint_disabled(flags: &[&str]) -> bool {
 /// DD#82: run the SSA taint backstop unless `--no-taint` disabled it. Exits
 /// the process on a rejection. Kept as its own function so `compile_native`
 /// stays flat (complexity gate).
-fn run_ssa_taint_gate(input: &str, ssa: &crate::ssa::SsaProgram, flags: &[&str]) {
+fn run_ssa_taint_gate(input: &str, prepared: &mut PreparedProgram, flags: &[&str]) {
     if ssa_taint_disabled(flags) {
+        prepared.validation.ssa_taint = Some(TaintEnforcement::Bypassed);
         return;
     }
+    let ssa = &prepared.ssa;
     let taint_ices = ssa_taint::verify_ssa_taint(ssa);
     if !taint_ices.is_empty() {
         for ice in &taint_ices {
@@ -660,6 +841,7 @@ fn run_ssa_taint_gate(input: &str, ssa: &crate::ssa::SsaProgram, flags: &[&str])
         }
         std::process::exit(1);
     }
+    prepared.validation.ssa_taint = Some(TaintEnforcement::Enforced);
 }
 
 /// DD#82: `--no-taint` disables ALL taint checking (both the CST front-end
@@ -668,46 +850,43 @@ fn ssa_taint_disabled(flags: &[&str]) -> bool {
     flags.contains(&"--no-taint")
 }
 
-/// Const writes, taint, positional, argv-splat, and type checks. Run after
-/// resolution so the taint pass classifies on the resolved exec form, and on
-/// the bound program so every local carries its scope.
+/// Check ERR writes and signal-entry taint against prepared native SSA.
 fn check_terminal_or_exit(
     input: &str,
-    bound: &ir::Program,
     ssa: &ssa::SsaProgram,
     analysis: &validate::TaintAnalysis,
-    flags: &[&str],
-    names: &bindings::SourceNames,
+    source_taint: TaintEnforcement,
 ) {
-    let mut errors = terminal::check_err(ssa, bound);
-    if !cst_taint_disabled(flags) {
+    let mut errors = terminal::check_err(ssa);
+    if source_taint == TaintEnforcement::Enforced {
         errors.extend(analysis.check_signal_entries(&ssa_taint::signal_entries(ssa)));
     }
     if !errors.is_empty() {
-        restore_diagnostics(&mut errors, names);
+        restore_diagnostics(&mut errors, &ssa.source_names);
         print_diags(input, &errors);
         std::process::exit(1);
     }
 }
 
+/// Const writes, taint, positional, argv-splat, and type checks. Run after
+/// resolution so the taint pass classifies on the resolved exec form, and on
+/// the bound program so every local carries its scope.
 fn run_semantic_checks(
     input: &str,
     program: &crate::ir::Program,
-    flags: &[&str],
+    source_taint: TaintEnforcement,
     names: &bindings::SourceNames,
 ) -> (
     type_check::CheckedTypes,
-    validate::TaintAnalysis,
-    scratch::Bindings,
+    SemanticAnalysis,
+    bindings::BindingFacts,
 ) {
     // SB4044 sits outside the taint switch: a const write is no taint
     // question, and `--no-taint` must not carry one into lowering, where
     // `VersionState::define` asserts it never arrives.
-    let mut tdiags = validate::check_const_writes(program);
-    let (scratch, scratch_errors) = validate::check_scratch_bindings(program, names);
-    tdiags.extend(scratch_errors);
-    let mut taint_analysis = validate::check_taint(program, &scratch);
-    if !cst_taint_disabled(flags) {
+    let (bindings, mut tdiags) = validate::check_binding_facts(program, names);
+    let mut taint_analysis = validate::check_taint(program, &bindings.scratch);
+    if source_taint == TaintEnforcement::Enforced {
         tdiags.append(&mut taint_analysis.diagnostics);
     }
     tdiags.extend(validate::check_positionals(program));
@@ -737,7 +916,11 @@ fn run_semantic_checks(
         program,
         validate::ReservedScope::CommandTargets,
     ));
-    tdiags.extend(validate::check_loop_control_context(program));
+    let mut semantics = SemanticAnalysis {
+        taint: taint_analysis,
+        loop_controls: validate::check_loop_control_context(program),
+    };
+    tdiags.append(&mut semantics.loop_controls.diagnostics);
     tdiags.extend(validate::check_readline_arity(program));
     tdiags.extend(validate::check_match_arity(program));
     tdiags.extend(validate::check_argv_form(program));
@@ -752,8 +935,8 @@ fn run_semantic_checks(
 
     (
         type_check_or_exit(input, program, names),
-        taint_analysis,
-        scratch,
+        semantics,
+        bindings,
     )
 }
 
@@ -786,17 +969,20 @@ fn type_check_or_exit(
 ///
 /// Runs before `maybe_emit_alt_output` so the alt-output backends reject
 /// exactly the programs native does.
-fn transform_or_exit(
-    input: &str,
-    program: &crate::ir::Program,
-    names: &bindings::SourceNames,
-    type_map: type_check::CheckedTypes,
-    scratch: &scratch::Bindings,
-) -> crate::ssa::SsaProgram {
-    let (ssa, diags) = transform::ir_to_ssa_typed(program, type_map, scratch);
+fn transform_or_exit(input: &str, source: &CheckedSource) -> crate::ssa::SsaProgram {
+    let (ssa, diags) = transform::ir_to_ssa_typed(
+        &source.bound,
+        &source.types,
+        &source.binding_facts,
+        &source.functions,
+        &source.globals,
+        &source.source_fds,
+        &source.commands,
+        &source.names,
+    );
     if !diags.is_empty() {
         for d in &diags {
-            eprintln!("{}:{}", input, names.restore(d));
+            eprintln!("{}:{}", input, source.names.restore(d));
         }
         std::process::exit(1);
     }
@@ -807,25 +993,37 @@ fn transform_or_exit(
 /// (`--emit-ir`, `--emit-c`, `--manifest`). Returns `true` if one
 /// fired (caller should return); `false` if none matched (caller
 /// proceeds to native codegen).
-fn maybe_emit_alt_output(
-    input: &str,
-    flags: &[&str],
-    program: &crate::ir::Program,
-    ssa: &crate::ssa::SsaProgram,
-) -> bool {
+fn maybe_emit_alt_output(input: &str, flags: &[&str], prepared: &mut PreparedProgram) -> bool {
     if flags.contains(&"--emit-ir") {
-        print!("{}", emit_ir::emit_ir(program));
+        print!("{}", prepare_artifacts(input, flags, prepared).ir);
         return true;
     }
     if flags.contains(&"--emit-c") {
-        emit_c_to_stdout(input, flags, ssa);
+        emit_c_to_stdout(input, flags, prepared);
         return true;
     }
     if flags.contains(&"--manifest") {
-        emit_manifest(ssa);
+        print!("{}", manifest_text(&prepared.source.commands));
         return true;
     }
     false
+}
+
+struct PreparedArtifacts {
+    ir: String,
+    manifest: String,
+}
+
+fn prepare_artifacts(
+    input: &str,
+    flags: &[&str],
+    prepared: &mut PreparedProgram,
+) -> PreparedArtifacts {
+    run_ssa_taint_gate(input, prepared, flags);
+    PreparedArtifacts {
+        ir: emit_ir::emit_ir(prepared),
+        manifest: manifest_text(&prepared.source.commands),
+    }
 }
 
 /// `--emit-c`: lower to SSA, emit C source to stdout. The C oracle
@@ -833,7 +1031,7 @@ fn maybe_emit_alt_output(
 /// linked against libsash_rt.a is a differential oracle against
 /// Cranelift-compiled output of the same SSA — any disagreement
 /// is a bug somewhere in the compiler.
-fn emit_c_to_stdout(input: &str, flags: &[&str], ssa: &crate::ssa::SsaProgram) {
+fn emit_c_to_stdout(input: &str, flags: &[&str], prepared: &mut PreparedProgram) {
     // DD#82: the SSA taint backstop runs here too. It is the *second* layer —
     // the CST pass normally rejects first — but `--no-taint-cst` disables that
     // one, and the backstop also covers documented CST gaps (see the note at
@@ -842,8 +1040,8 @@ fn emit_c_to_stdout(input: &str, flags: &[&str], ssa: &crate::ssa::SsaProgram) {
     // compiled and printed the value, where native exits 1. The c backend is
     // also the differential oracle, so it has to run the same gates or the
     // comparison is between two different compilers.
-    run_ssa_taint_gate(input, ssa, flags);
-    print!("{}", emit_c::emit_c(ssa));
+    run_ssa_taint_gate(input, prepared, flags);
+    print!("{}", emit_c::emit_c(&prepared.ssa));
 }
 
 /// `--extract <binary> [source|ir|manifest]`: dump one embedded artifact
@@ -1030,17 +1228,15 @@ fn restore_diagnostics(diags: &mut [diagnostic::Diagnostic], names: &bindings::S
 
 /// `--manifest`: emit one path per line for every external dependency.
 ///
-/// The manifest is collected at the single command-resolution funnel
-/// (`transform::resolution::resolve_pipeline_command`) during lowering and
-/// surfaced on `SsaProgram::external_deps`. Because every external form —
-/// direct commands, pipeline stages, and `$( … )` substitutions — passes
-/// through that funnel, and only names that resolve to a real path (contain
-/// `/`) are recorded, the manifest can neither miss an external nor leak a
-/// builtin or compiler-internal sigil.
-fn emit_manifest(ssa: &crate::ssa::SsaProgram) {
-    for dep in &ssa.external_deps {
-        println!("{}", dep);
+/// The shared source resolver records command heads and replacing-exec targets,
+/// including unused bodies, independently of native visits and reachability.
+fn manifest_text(commands: &resolve::ResolvedCommands) -> String {
+    let mut text = String::new();
+    for dep in &commands.external_deps {
+        text.push_str(dep);
+        text.push('\n');
     }
+    text
 }
 
 /// Default path: type-check, taint-verify, codegen, and link a static ELF.
@@ -1065,11 +1261,30 @@ fn native_error<T>(message: String) -> T {
     std::process::exit(1);
 }
 
+/// The artifacts a native binary embeds. DG's interim choice (trial DD#138):
+/// the IR describes the program without its notes; the manifest still covers
+/// what they run.
+fn native_artifacts(
+    input: &str,
+    source: &str,
+    flags: &[&str],
+    prepared: &mut PreparedProgram,
+) -> PreparedArtifacts {
+    if !trace_notes::has_notes(&prepared.source.readable) {
+        return prepare_artifacts(input, flags, prepared);
+    }
+    run_ssa_taint_gate(input, prepared, flags);
+    let mut stripped = prepare_program_with(input, source, flags, Notes::Strip);
+    PreparedArtifacts {
+        ir: prepare_artifacts(input, flags, &mut stripped).ir,
+        manifest: manifest_text(&prepared.source.commands),
+    }
+}
+
 fn compile_native(
     input: &str,
     source: &str,
-    program: &crate::ir::Program,
-    ssa: &crate::ssa::SsaProgram,
+    prepared: &mut PreparedProgram,
     parsed: &ParsedCli<'_>,
 ) {
     let output = native_output_path(input, parsed.output_path, parsed.inline_source.is_some());
@@ -1077,12 +1292,17 @@ fn compile_native(
         .native
         .as_ref()
         .expect("native mode has target options");
-    run_ssa_taint_gate(input, ssa, &parsed.flags);
+    let artifacts = native_artifacts(input, source, &parsed.flags, prepared);
     let runtime = options.runtime_path().unwrap_or_else(native_error);
     let isa = options.target.isa().unwrap_or_else(native_error);
 
-    let trace = parsed.flags.contains(&"--trace");
-    let obj_bytes = match codegen::compile_to_object(program, ssa, source, trace, isa) {
+    let ssa = &prepared.ssa;
+    let embedded = codegen::Embedded {
+        source,
+        ir: &artifacts.ir,
+        manifest: &artifacts.manifest,
+    };
+    let obj_bytes = match codegen::compile_to_object(ssa, embedded, isa) {
         Ok(bytes) => bytes,
         Err(diags) => {
             for d in &diags {
@@ -1229,26 +1449,2050 @@ mod invariant_tests {
 }
 
 #[cfg(test)]
+mod prepared_program_tests {
+    use super::*;
+
+    const LOOP_DESTINATIONS: &str = r#"int index=0
+for ((index=0; index<3; index+=1)) {
+    for word in a b {
+        echo "$index:$word"
+        if ((index == 0)) {
+            continue 2
+        }
+        if ((index == 1)) {
+            break 2
+        }
+        continue
+    }
+}
+echo "after=$index"
+for ((;;)) {
+    break
+}
+while break; true {
+    echo missed
+}
+for item in one two {
+    echo "$item"
+    while true {
+        continue 999999999999999999999999999999
+    }
+}
+while true {
+    break
+}
+until false {
+    break
+}
+"#;
+
+    const LOOP_BODIES: &str = r#"fn bounded {
+    for word in a b {
+        echo "$word"
+        continue 999999999999999999999999999999
+    }
+}
+for outer in first second {
+    bounded
+    str captured=$(
+        for inner in a b {
+            echo "$inner"
+            continue 99
+        }
+    )
+    echo "$outer:$captured"
+    str nested_output=$(
+        while true {
+            echo nested
+            break 99
+        }
+    )
+    attest nested_output [[ $nested_output == nested ]]
+    echo "$nested_output"
+    break
+}
+EXIT {
+    for final in z {
+        echo "$final"
+        break
+    }
+}
+fn unused {
+    for local in unused {
+        echo "$local"
+        break
+    }
+}
+"#;
+
+    const INTRINSIC_RESULTS: &str = r#"str missing=$(- getenv SASH_CPP_RESULT_MISSING)
+str fallback=$(getenv SASH_CPP_RESULT_MISSING fallback)
+str argument=$(- arg 1)
+str default_arg=$(arg 1 fallback)
+echo "${missing:!}|${fallback:!}|${argument:!}|${default_arg:!}"
+if present=$(getenv SASH_CPP_RESULT_PRESENT) { echo "present=${present:!}" }
+if supplied=$(arg 1) { echo "supplied=${supplied:!}" } else { echo "missing=${supplied:!}" }
+str matched=$(- match alphabet '^alpha')
+str replaced=$(- sub alphabet '^alpha' A)
+str all=$(- gsub aa a b)
+str upper=$(toupper mixed)
+int length=$(strlen mixed)
+echo "$matched|$replaced|$all|$upper|$length"
+if matched_if=$(match alphabet '^alpha') { echo "match=$matched_if" }
+if replaced_if=$(sub alphabet '^alpha' A) { echo "sub=$replaced_if" }
+if all_if=$(gsub aa a b) { echo "gsub=$all_if" }
+str directory=$(mkdtemp)
+/bin/rmdir "$directory"
+if directory_if=$(mkdtemp) { /bin/rmdir "$directory_if" } else { exit 1 }
+"#;
+
+    const RESULT_USES: &str = r#"fn number -> int { return 7 }
+fn predicate { return 0 }
+fn forwarded { return predicate }
+fn ordinary { /bin/true body }
+fn cleanup { echo cleanup; /bin/true cleanup }
+int n=$(number)
+ordinary
+ordinary
+if predicate { echo predicate }
+if forwarded { echo forwarded }
+- predicate
+/bin/true ordinary
+- /bin/true discarded
+if /bin/true handled { echo handled }
+if ! /bin/false negated { echo negated }
+if text=$(/bin/echo captured) { echo "${text:!}" }
+str discarded=$(- /bin/echo discarded)
+echo "${discarded:!} $n"
+const path=/dev/null
+if [[ -n $path ]] { /bin/true redirect >$path }
+ERR { : cleanup; echo err; exit 9 }
+fail 0
+"#;
+
+    const RESULT_CONTEXTS: &str = r#"fn forwarded { /bin/true body; return /bin/false returned }
+if forwarded { echo wrong } else { echo condition }
+/bin/false logical || echo logical
+if ! /bin/false negated { echo negation }
+if /bin/true prefix; /bin/true condition { echo sequence }
+int n=0
+while /bin/false loop { n+=1 }
+for (( ; n < 1 ; n+=1 )) { echo iteration }
+if [[ "$(echo inside; echo operand)" == $'inside\noperand' ]] { echo operand }
+- forwarded
+echo $n
+"#;
+
+    fn source_nodes(
+        program: &ir::Program,
+    ) -> std::collections::HashMap<ir::NodeId, (ir::SourceNodeKind, ir::NodeSource)> {
+        let mut nodes = std::collections::HashMap::new();
+        program.clone().walk_source_nodes_mut(&mut |kind, source| {
+            assert!(nodes.insert(source.id.unwrap(), (kind, *source)).is_none());
+        });
+        nodes
+    }
+
+    fn source_statements(
+        program: &ir::Program,
+    ) -> std::collections::HashMap<ir::NodeId, ir::Statement> {
+        let mut nodes = std::collections::HashMap::new();
+        for body in program.bodies() {
+            ir::walk_stmt_tree(body, &mut |stmt| {
+                assert!(nodes
+                    .insert(stmt.source.id.unwrap(), stmt.clone())
+                    .is_none());
+            });
+        }
+        nodes
+    }
+
+    fn assert_loop_destinations(
+        prepared: &PreparedProgram,
+        expected: &[(usize, usize, validate::LoopTransferKind)],
+    ) {
+        let statements = source_statements(&prepared.source.readable);
+        let analysis = &prepared.source.semantics.loop_controls;
+        assert!(analysis.diagnostics.is_empty());
+        let mut actual: Vec<_> = analysis
+            .transfers
+            .iter()
+            .map(|(id, transfer)| {
+                let source = &statements[id];
+                let target = &statements[&transfer.target.id.unwrap()];
+                assert_eq!(transfer.source, source.source);
+                assert_eq!(transfer.target, target.source);
+                assert!(matches!(
+                    target.kind,
+                    ir::StmtKind::For(_) | ir::StmtKind::While(_) | ir::StmtKind::CFor(_)
+                ));
+                (source.span.line, target.span.line, transfer.kind)
+            })
+            .collect();
+        actual.sort_by_key(|(line, _, _)| *line);
+        assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn prepared_loop_transfers_keep_nested_destinations() {
+        use validate::LoopTransferKind::{Break, Continue};
+        let prepared = prepare_program("loop-destinations.sb", LOOP_DESTINATIONS, &[]);
+        assert_loop_destinations(
+            &prepared,
+            &[
+                (6, 2, Continue),
+                (9, 2, Break),
+                (11, 3, Continue),
+                (16, 15, Break),
+                (18, 18, Break),
+                (24, 21, Continue),
+                (28, 27, Break),
+                (31, 30, Break),
+            ],
+        );
+    }
+
+    #[test]
+    fn prepared_loop_transfers_keep_body_boundaries_and_unused_definitions() {
+        use validate::LoopTransferKind::{Break, Continue};
+        for flags in [&[][..], &["--no-taint-cst"][..], &["--no-taint"][..]] {
+            let prepared = prepare_program("loop-bodies.sb", LOOP_BODIES, flags);
+            assert_loop_destinations(
+                &prepared,
+                &[
+                    (4, 2, Continue),
+                    (12, 10, Continue),
+                    (19, 17, Break),
+                    (24, 7, Break),
+                    (29, 27, Break),
+                    (35, 33, Break),
+                ],
+            );
+        }
+    }
+
+    #[test]
+    fn prepared_result_verdicts_join_the_checked_operations() {
+        use ssa::IntrinsicVerdict::{Creation, Match, Presence};
+        let prepared = prepare_program("intrinsic-results.sb", INTRINSIC_RESULTS, &[]);
+        let statements = source_statements(&prepared.source.readable);
+        let operations = &prepared.source.types.operations;
+        for operation in operations {
+            let stmt = &statements[&operation.source.id.unwrap()];
+            assert_eq!(operation.source, stmt.source);
+            let ir::StmtKind::Command(command) = &stmt.kind else {
+                panic!("this fixture has command operations");
+            };
+            assert_eq!(
+                command.name.kind,
+                ir::ExprKind::Literal(operation.name.clone())
+            );
+        }
+        for (name, expected) in [
+            ("getenv", vec![Some(Presence), None, Some(Presence)]),
+            ("arg", vec![Some(Presence), None, Some(Presence)]),
+            ("match", vec![Some(Match), Some(Match)]),
+            ("sub", vec![Some(Match), Some(Match)]),
+            ("gsub", vec![Some(Match), Some(Match)]),
+            ("mkdtemp", vec![Some(Creation), Some(Creation)]),
+            ("toupper", vec![None]),
+            ("strlen", vec![None]),
+        ] {
+            let actual: Vec<_> = operations
+                .iter()
+                .filter(|operation| operation.name == name)
+                .map(|operation| operation.intrinsic_verdict)
+                .collect();
+            assert_eq!(actual, expected, "{name}");
+        }
+        assert_eq!(
+            operations
+                .iter()
+                .filter(|operation| operation.intrinsic_verdict.is_some())
+                .count(),
+            12
+        );
+    }
+
+    fn block_external_checks(block: &ssa::BasicBlock) -> Vec<(usize, bool)> {
+        let mut checks = Vec::new();
+        let mut origin = block.origin;
+        for inst in &block.insts {
+            match inst {
+                ssa::SsaInst::SourceOrigin(next, _) => origin = *next,
+                ssa::SsaInst::Command {
+                    kind: ssa::BuiltinCmd::Other,
+                    checked,
+                    ..
+                } => {
+                    checks.push((origin.unwrap(), *checked));
+                }
+                _ => {}
+            }
+        }
+        checks
+    }
+
+    fn external_checks(
+        program: &ssa::SsaProgram,
+        statements: &std::collections::HashMap<ir::NodeId, ir::Statement>,
+    ) -> std::collections::HashMap<String, Vec<(usize, bool)>> {
+        let mut checks: std::collections::HashMap<_, Vec<_>> = std::collections::HashMap::new();
+        for (at, checked) in program.blocks.values().flat_map(block_external_checks) {
+            let node = program.origins[at].node.unwrap();
+            let ir::StmtKind::Command(command) = &statements[&node.id.unwrap()].kind else {
+                panic!("external command source");
+            };
+            let ir::ExprKind::Literal(label) = &command.args[0].kind else {
+                panic!("fixture command label");
+            };
+            checks.entry(label.clone()).or_default().push((at, checked));
+        }
+        checks
+    }
+
+    fn assert_origin_sources(prepared: &PreparedProgram) {
+        let readable = source_nodes(&prepared.source.readable);
+        assert_eq!(readable, source_nodes(&prepared.source.bound));
+        for (id, node) in prepared.ssa.origins.iter().filter_map(|origin| {
+            let node = origin.node.expect("an actual lowering node");
+            node.id.map(|id| (id, node))
+        }) {
+            assert_eq!(readable[&id].1, node);
+        }
+        for (origin, body) in prepared
+            .ssa
+            .origins
+            .iter()
+            .filter_map(|origin| origin.body.map(|body| (origin, body)))
+        {
+            assert_eq!(origin.node, Some(body.source));
+            assert_eq!(origin.result_context, None);
+            assert_eq!(
+                readable[&body.source.id.unwrap()].0,
+                ir::SourceNodeKind::Body
+            );
+        }
+        assert!(!prepared.ssa.redirect_targets.is_empty());
+        for origin in prepared.ssa.redirect_targets.keys() {
+            let node = prepared.ssa.origins[*origin].node.unwrap();
+            assert_eq!(prepared.ssa.origins[*origin].result_context, None);
+            assert_eq!(
+                readable[&node.id.unwrap()].0,
+                ir::SourceNodeKind::Expression
+            );
+        }
+    }
+
+    #[test]
+    fn prepared_result_uses_keep_distinct_source_and_lowering_origins() {
+        use ssa::ResultContext::{Condition, Negation, Statement};
+        let prepared = prepare_program("result-uses.sb", RESULT_USES, &[]);
+        assert_origin_sources(&prepared);
+        let statements = source_statements(&prepared.source.bound);
+        let checks = external_checks(&prepared.ssa, &statements);
+        for (label, context, checked, count) in [
+            ("ordinary", Statement, true, 1),
+            ("discarded", Statement, false, 1),
+            ("handled", Condition, false, 1),
+            ("negated", Negation, false, 1),
+            ("body", Statement, true, 3),
+            ("cleanup", Statement, true, 2),
+            ("redirect", Statement, true, 1),
+        ] {
+            let occurrences = &checks[label];
+            assert_eq!(occurrences.len(), count, "{label}");
+            assert!(occurrences.iter().all(|(_, actual)| *actual == checked));
+            assert!(occurrences
+                .iter()
+                .all(|(at, _)| prepared.ssa.origins[*at].result_context == Some(context)));
+            let distinct: std::collections::HashSet<_> =
+                occurrences.iter().map(|(origin, _)| origin).collect();
+            assert_eq!(distinct.len(), count);
+        }
+        let discarded = prepared.ssa.origins[checks["discarded"][0].0];
+        let parent = prepared.ssa.origins[discarded.parent.unwrap()]
+            .node
+            .unwrap();
+        assert!(matches!(
+            statements[&parent.id.unwrap()].kind,
+            ir::StmtKind::Suppressed(_)
+        ));
+        let handled = prepared.ssa.origins[checks["handled"][0].0];
+        let parent = prepared.ssa.origins[handled.parent.unwrap()].node.unwrap();
+        assert!(matches!(
+            statements[&parent.id.unwrap()].kind,
+            ir::StmtKind::If(_)
+        ));
+        let attempts = checks["cleanup"]
+            .iter()
+            .map(|(origin, _)| {
+                let body = prepared.ssa.source_body(Some(*origin)).unwrap();
+                let call = prepared.ssa.origins[body].parent.unwrap();
+                let node = prepared.ssa.origins[call].node.unwrap();
+                &statements[&node.id.unwrap()]
+            })
+            .filter(
+                |stmt| matches!(&stmt.kind, ir::StmtKind::Command(command) if command.best_effort),
+            )
+            .count();
+        assert_eq!(attempts, 1);
+        let body = &prepared
+            .source
+            .bound
+            .function_defs()
+            .find(|f| f.name == "ordinary")
+            .unwrap()
+            .body;
+        let mut spans: Vec<_> = prepared
+            .ssa
+            .origins
+            .iter()
+            .filter(|origin| origin.body.is_some_and(|entry| entry.source == body.source))
+            .map(|origin| (origin.span.line, origin.span.col))
+            .collect();
+        spans.sort();
+        assert_eq!(spans, vec![(4, 1), (7, 1), (8, 1)]);
+    }
+
+    fn result_contexts_at(
+        program: &ssa::SsaProgram,
+        source: ir::NodeSource,
+    ) -> Vec<ssa::ResultContext> {
+        program
+            .origins
+            .iter()
+            .filter(|origin| origin.node == Some(source))
+            .filter_map(|origin| origin.result_context)
+            .collect()
+    }
+
+    #[test]
+    fn prepared_result_contexts_retain_consumers_and_body_barriers() {
+        use ssa::ResultContext::{Condition, LogicalGuard, Negation, Return, Statement};
+        let prepared = prepare_program("result-contexts.sb", RESULT_CONTEXTS, &[]);
+        let statements = source_statements(&prepared.source.bound);
+        let checks = external_checks(&prepared.ssa, &statements);
+        for (label, context, checked) in [
+            ("body", Statement, true),
+            ("returned", Return, false),
+            ("logical", LogicalGuard, false),
+            ("negated", Negation, false),
+            ("prefix", Statement, true),
+            ("condition", Condition, false),
+            ("loop", Condition, false),
+        ] {
+            let sites = &checks[label];
+            assert!(!sites.is_empty(), "{label}");
+            assert!(sites.iter().all(|(at, check)| {
+                prepared.ssa.origins[*at].result_context == Some(context) && *check == checked
+            }));
+        }
+        let returned = prepared
+            .source
+            .bound
+            .function_defs()
+            .find(|f| f.name == "forwarded")
+            .unwrap()
+            .body
+            .last()
+            .unwrap();
+        assert_eq!(
+            result_contexts_at(&prepared.ssa, returned.source),
+            vec![Statement; 3]
+        );
+        let capture_contexts: Vec<_> = prepared
+            .ssa
+            .origins
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| {
+                prepared.ssa.source_body(Some(*at)).is_some_and(|body| {
+                    prepared.ssa.origins[body].body.unwrap().kind == ssa::SourceBody::Capture
+                })
+            })
+            .filter_map(|(_, origin)| origin.result_context)
+            .collect();
+        assert_eq!(capture_contexts, vec![Statement; 2]);
+        let condition = statements
+            .values()
+            .find_map(|stmt| match &stmt.kind {
+                ir::StmtKind::CFor(f) => Some(f.condition.last().unwrap()),
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(
+            result_contexts_at(&prepared.ssa, condition.source),
+            vec![Condition]
+        );
+    }
+
+    const CAPTURE_PATHS: &str = r#"fn named { echo "$1" }
+fn kernel { /bin/echo kernel }
+fn number -> int { echo integer-output; return 7 }
+str assigned=$(named assigned)
+echo "$assigned"
+echo "$(named argument)"
+str direct=$(- /bin/echo direct)
+attest direct [[ $direct == direct ]]
+echo "$direct"
+if handled=$(/bin/echo handled) {
+    attest handled [[ $handled == handled ]]
+    echo "$handled"
+}
+str nested=$(
+    str inner=$(- /bin/echo nested)
+    attest inner [[ $inner == nested ]]
+    echo "$inner"
+)
+echo "$nested"
+str body=$(str local=body; echo "$local")
+echo "$body"
+str redirected=$(- /bin/echo redirected 17>/dev/null)
+attest redirected [[ $redirected == redirected ]]
+echo "$redirected"
+str named_kernel=$(kernel)
+attest named_kernel [[ $named_kernel == kernel ]]
+echo "$named_kernel"
+str optimized=$(echo optimized)
+echo "$optimized"
+str upper=$(toupper mixed)
+int result=$(number)
+echo "$upper $result"
+str lookup=$(getenv SASH_CPP_CAPTURE_FALLBACK fallback)
+attest lookup [[ $lookup == fallback ]]
+echo "$lookup"
+"#;
+
+    const REPEATED_CAPTURE: &str = r#"fn early {
+    str captured=$(later; echo suffix)
+    attest captured [[ $captured == $'late\nsuffix' ]]
+    echo "$captured"
+}
+fn later { /bin/echo late }
+early
+early
+"#;
+
+    const OUTPUT_WITNESSES: &str = r#"fn buffered { echo buffer }
+fn relay { return buffered }
+fn file_source { /bin/echo from-file < /dev/null }
+str one=$(buffered)
+str two=$(buffered)
+str relay_one=$(relay)
+str relay_two=$(relay)
+str redirected=$(buffered 17>/dev/null)
+str opened=$(file_source)
+attest opened [[ $opened == from-file ]]
+str empty=$(</dev/null)
+attest empty [[ $empty == '' ]]
+str argument=$(arg 1 fallback)
+attest argument [[ $argument == fallback ]]
+echo "$one $two $relay_one $relay_two ${redirected:!} $opened"
+echo "[$empty] $argument"
+"#;
+
+    const INPUT_CONTEXTS: &str = r#"fn shared { /bin/echo owned }
+fn pass { /bin/cat }
+fn collect {
+    /bin/cat | while readline local { echo "${local:!}" }
+}
+array raw
+argv raw
+if [[ -n "${raw[0]:!}" ]] { echo args }
+str first=$(shared)
+echo "${first:!}"
+shared | pass | while readline piped {
+    str nested=$(if readline hidden { echo "${hidden:!}" })
+    if readline opened </dev/null { echo "${opened:!}" }
+    echo "${piped:!}[${nested:!}]"
+}
+str last=$(pass </dev/null)
+echo "[${last:!}]"
+collect </dev/null
+"#;
+
+    const SOURCE: &str = r#"
+fn count -> int { return 7 }
+fn sum -> int { return $(( A[0] + (count) )) }
+fn tell { str word=$1; echo "$word" 7>/dev/null }
+fn unused_descriptors { echo inert 19>&17; close 37 }
+int array numbers=(2)
+int total=$(sum =numbers)
+tell "$total"
+str captured=$(str inner=$(- /bin/echo nested 31>/dev/null); attest inner [[ $inner == nested ]]; echo "$inner")
+const frozen=stable
+echo "$captured $frozen"
+str value=global
+EXIT { echo "$value" >&1 }
+ERR { echo "${value:!}" 23>/dev/null }
+"#;
+
+    struct CaptureSite<'a> {
+        block: ssa::BlockId,
+        source: &'a ssa::CaptureSource,
+        route: &'static str,
+    }
+
+    fn capture_sites(program: &ssa::SsaProgram) -> Vec<CaptureSite<'_>> {
+        program
+            .blocks
+            .values()
+            .flat_map(|block| {
+                block.insts.iter().filter_map(|inst| {
+                    let (source, route) = match inst {
+                        ssa::SsaInst::CaptureStart {
+                            source,
+                            buffered: true,
+                            ..
+                        } => (source, "buffer"),
+                        ssa::SsaInst::CaptureStart {
+                            source,
+                            buffered: false,
+                            ..
+                        } => (source, "kernel"),
+                        ssa::SsaInst::Pipeline {
+                            capture: ssa::PipelineCapture::Value { source, .. },
+                            ..
+                        } => (source, "pipe"),
+                        _ => return None,
+                    };
+                    Some(CaptureSite {
+                        block: block.id,
+                        source,
+                        route,
+                    })
+                })
+            })
+            .collect()
+    }
+
+    fn capture_nodes(program: &ir::Program) -> Vec<ir::NodeSource> {
+        let mut nodes = Vec::new();
+        for stmt in program.bodies().flatten() {
+            ir::walk_all_exprs(stmt, &mut |expr| {
+                if let ir::ExprKind::CommandSubstitution(body) = &expr.kind {
+                    nodes.push(body.source);
+                }
+            });
+        }
+        nodes
+    }
+
+    fn capture_owner(program: &ssa::SsaProgram, site: &CaptureSite<'_>) -> Option<ir::NodeSource> {
+        let origin = site.source.origin.expect("actual lowering origin");
+        program
+            .source_body(Some(origin))
+            .map(|body| program.origins[body].body.unwrap().source)
+    }
+
+    fn file_nodes(program: &ir::Program) -> Vec<ir::NodeSource> {
+        let mut nodes = Vec::new();
+        for stmt in program.bodies().flatten() {
+            ir::walk_all_exprs(stmt, &mut |expr| {
+                if matches!(expr.kind, ir::ExprKind::SlurpFile(_)) {
+                    nodes.push(expr.source);
+                }
+            });
+        }
+        nodes
+    }
+
+    #[test]
+    fn prepared_capture_sites_join_sources_to_actual_transport() {
+        let prepared = prepare_program("capture-paths.sb", CAPTURE_PATHS, &[]);
+        let nodes = capture_nodes(&prepared.source.readable);
+        assert_eq!(nodes, capture_nodes(&prepared.source.bound));
+        assert!(nodes.iter().all(|node| node.id.is_some()));
+        let sites = capture_sites(&prepared.ssa);
+        assert_eq!(sites.len(), 10);
+        let expected = [
+            "buffer", "buffer", "pipe", "pipe", "buffer", "pipe", "buffer", "kernel", "kernel",
+            "buffer", "", "", "",
+        ];
+        assert_eq!(nodes.len(), expected.len());
+        for (index, (node, route)) in nodes.iter().zip(expected).enumerate() {
+            let matched: Vec<_> = sites
+                .iter()
+                .filter(|site| site.source.node == Some(*node))
+                .collect();
+            if route.is_empty() {
+                assert!(matched.is_empty(), "direct value is not a storage capture");
+                continue;
+            }
+            assert_eq!(matched.len(), 1, "source capture {index}");
+            let site = matched[0];
+            assert_eq!(site.route, route, "source capture {index}");
+            let owner = capture_owner(&prepared.ssa, site);
+            assert_eq!(owner, (index == 5).then_some(nodes[4]), "capture owner");
+        }
+    }
+
+    #[test]
+    fn prepared_stage_redirects_retain_actual_timing_and_parent_spills() {
+        use ssa::StageRedirectTiming::{AfterArguments, BeforeArguments};
+        let source = r#"str path=""
+const stable=global.out
+array paths=(late.out)
+: | /bin/echo early >literal.out 2>&1
+: | /bin/echo scalar >${path:-scalar.out}
+: | /bin/echo late >${paths[$((0))]:-late.out}
+if [[ -n $stable ]] { : | /bin/echo proof >$stable }
+fn repeated { : | /bin/echo repeated >${path:-repeat.out} }
+repeated
+repeated
+echo standalone >standalone.out
+"#;
+        let prepared = prepare_program("stage-redirects.sb", source, &[]);
+        let readable = source_statements(&prepared.source.readable);
+        let bound = source_statements(&prepared.source.bound);
+        let mut plans: Vec<_> = prepared.ssa.stage_redirects.iter().collect();
+        plans.sort_unstable_by_key(|(id, _)| **id);
+        let expected = [
+            (BeforeArguments, vec![false, false]),
+            (BeforeArguments, vec![true]),
+            (AfterArguments, vec![false]),
+            (BeforeArguments, vec![true]),
+            (BeforeArguments, vec![true]),
+        ];
+        assert_eq!(plans.len(), expected.len());
+        for ((id, plan), (timing, targets)) in plans.into_iter().zip(expected) {
+            assert_eq!(plan.source, readable[id].source);
+            assert_eq!(plan.source, bound[id].source);
+            assert!(matches!(readable[id].kind, ir::StmtKind::Redirected(_)));
+            assert_eq!(plan.timing, timing);
+            assert_eq!(plan.parent_targets, targets);
+        }
+    }
+
+    const EXEC_TARGETS_SOURCE: &str = r#"fn replace { exec echo named }
+fn unused { /bin/ls }
+str captured=$(- /bin/pwd)
+attest captured p?
+echo "$captured"
+/bin/true | /bin/cat
+if /bin/false { replace }
+if /bin/false { replace }
+exec /bin/echo direct &
+exec >/dev/null
+for ((;;)) { break }
+EXIT { /bin/date }
+"#;
+
+    #[test]
+    fn prepared_exec_targets_keep_resolved_operands_and_source_identity() {
+        let source = prepare_source(
+            "exec-targets.sb",
+            EXEC_TARGETS_SOURCE,
+            TaintEnforcement::Enforced,
+            regex_validate::Syntax::Plan9,
+            (Notes::Keep, false),
+        );
+        let readable = source_statements(&source.readable);
+        let bound = source_statements(&source.bound);
+        let mut targets: Vec<_> = source.commands.exec_targets.iter().collect();
+        targets.sort_unstable_by_key(|(id, _)| **id);
+        let external_echo = resolve::resolve_command_path("echo").unwrap();
+        assert_eq!(
+            source.commands.external_deps,
+            [
+                "/bin/ls",
+                "/bin/pwd",
+                "/bin/true",
+                "/bin/cat",
+                "/bin/false",
+                "/bin/echo",
+                "/bin/date",
+                external_echo.as_str(),
+            ]
+            .map(str::to_string)
+            .into_iter()
+            .collect()
+        );
+        let expected = [("echo", external_echo.as_str()), ("/bin/echo", "/bin/echo")];
+        assert_eq!(targets.len(), expected.len());
+        for ((id, target), (authored, resolved)) in targets.into_iter().zip(expected) {
+            assert_eq!(target.source, readable[id].source);
+            assert_eq!(target.source, bound[id].source);
+            assert_eq!(target.path, resolved);
+            let ir::StmtKind::Command(command) = &readable[id].kind else {
+                panic!("replacing exec lost its source command");
+            };
+            assert_eq!(command.args[0].kind, ir::ExprKind::Literal(authored.into()));
+        }
+    }
+
+    #[test]
+    fn prepared_resolution_export_is_independent_of_native_state() {
+        let mut prepared = prepare_program("resolution-export.sb", EXEC_TARGETS_SOURCE, &[]);
+        run_ssa_taint_gate("resolution-export.sb", &mut prepared, &[]);
+        let before: serde_json::Value = serde_json::from_str(&emit_ir::emit_ir(&prepared)).unwrap();
+        let paths = [
+            "/facts/external_dependencies",
+            "/facts/native_lowering/exec_targets",
+        ];
+        for path in paths {
+            assert!(!before.pointer(path).unwrap().as_array().unwrap().is_empty());
+        }
+        prepared.ssa = ssa::SsaProgram::new();
+        let after: serde_json::Value = serde_json::from_str(&emit_ir::emit_ir(&prepared)).unwrap();
+        let changed: Vec<_> = paths
+            .into_iter()
+            .filter(|path| before.pointer(path) != after.pointer(path))
+            .collect();
+        assert!(
+            changed.is_empty(),
+            "source resolution depends on native state: {changed:?}"
+        );
+    }
+
+    #[test]
+    fn prepared_native_resolution_uses_retained_exec_target() {
+        let mut source = prepare_source(
+            "native-resolution.sb",
+            "exec echo original\n",
+            TaintEnforcement::Enforced,
+            regex_validate::Syntax::Plan9,
+            (Notes::Keep, false),
+        );
+        let id = source.readable.statements[0].source.id.unwrap();
+        std::rc::Rc::make_mut(&mut source.commands)
+            .exec_targets
+            .get_mut(&id)
+            .unwrap()
+            .path = "/bin/false".into();
+        let ssa = transform_or_exit("native-resolution.sb", &source);
+        let targets: Vec<_> = ssa
+            .blocks
+            .values()
+            .flat_map(|block| &block.insts)
+            .filter_map(|inst| match inst {
+                ssa::SsaInst::Command {
+                    kind: ssa::BuiltinCmd::Exec,
+                    args,
+                    ..
+                } => Some(args),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            targets,
+            vec![&vec![
+                ssa::SsaValue::Literal("/bin/false".into()),
+                ssa::SsaValue::Literal("original".into()),
+            ]],
+            "native lowering re-resolved the authored exec operand"
+        );
+    }
+
+    #[test]
+    fn prepared_capture_results_keep_values_separate_from_stdout() {
+        use ir::VarType::{Int, String};
+        use ssa::CaptureResultKind::{Stdout, Value};
+        for (source, expected) in [
+            (
+                CAPTURE_PATHS,
+                vec![
+                    Stdout,
+                    Stdout,
+                    Stdout,
+                    Stdout,
+                    Stdout,
+                    Stdout,
+                    Stdout,
+                    Stdout,
+                    Stdout,
+                    Stdout,
+                    Value(String),
+                    Value(Int),
+                    Value(String),
+                ],
+            ),
+            (
+                INTRINSIC_RESULTS,
+                vec![
+                    Value(String),
+                    Value(String),
+                    Value(String),
+                    Value(String),
+                    Value(String),
+                    Value(String),
+                    Value(String),
+                    Value(String),
+                    Value(String),
+                    Value(String),
+                    Value(Int),
+                    Value(String),
+                    Value(String),
+                    Value(String),
+                    Value(String),
+                    Value(String),
+                ],
+            ),
+            (REPEATED_CAPTURE, vec![Stdout]),
+        ] {
+            let prepared = prepare_program("capture-results.sb", source, &[]);
+            let nodes = capture_nodes(&prepared.source.readable);
+            assert_eq!(nodes, capture_nodes(&prepared.source.bound));
+            assert_eq!(nodes.len(), expected.len());
+            assert_eq!(prepared.ssa.capture_results.len(), expected.len());
+            for (node, kind) in nodes.into_iter().zip(expected) {
+                let result = prepared.ssa.capture_results[&node.id.unwrap()];
+                assert_eq!(result.source, node);
+                assert_eq!(result.kind, kind, "{node:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn prepared_capture_results_exclude_key_iteration_and_keep_operand_values() {
+        use ssa::CaptureResultKind::{Stdout, Value};
+        let source = r#"map entries=([b]=two [a]=one)
+for key in $(keys entries) { _="$key" }
+str text=$(echo $(strlen word))
+echo "$text"
+"#;
+        let prepared = prepare_program("capture-positions.sb", source, &[]);
+        let nodes = capture_nodes(&prepared.source.bound);
+        assert_eq!(nodes.len(), 3);
+        let results = &prepared.ssa.capture_results;
+        assert_eq!(results.len(), 2);
+        assert!(!results.contains_key(&nodes[0].id.unwrap()));
+        assert_eq!(results[&nodes[1].id.unwrap()].kind, Stdout);
+        assert_eq!(results[&nodes[2].id.unwrap()].kind, Value(ir::VarType::Int));
+    }
+
+    #[test]
+    fn prepared_input_classifications_keep_values_and_output_distinct() {
+        use output_taint::AcquisitionKind::{Output, Value};
+        let prepared = prepare_program("input-paths.sb", CAPTURE_PATHS, &[]);
+        let nodes = capture_nodes(&prepared.source.readable);
+        assert_eq!(nodes, capture_nodes(&prepared.source.bound));
+        let acquisitions = prepared.source.semantics.taint.output.acquisitions.borrow();
+        let buffered = Output {
+            buffer_eligible: true,
+        };
+        let kernel = Output {
+            buffer_eligible: false,
+        };
+        let value = Value {
+            introduces_taint: false,
+        };
+        let expected = [
+            buffered,
+            buffered,
+            kernel,
+            kernel,
+            buffered,
+            kernel,
+            buffered,
+            kernel,
+            kernel,
+            buffered,
+            value,
+            value,
+            Value {
+                introduces_taint: true,
+            },
+        ];
+        assert_eq!(nodes.len(), expected.len());
+        assert_eq!(acquisitions.len(), nodes.len());
+        for (node, kind) in nodes.into_iter().zip(expected) {
+            let actual = acquisitions[&node.id.expect("parsed capture identity")];
+            assert_eq!(actual.source, node);
+            assert_eq!(actual.kind, kind);
+        }
+        let stdout = &prepared.source.semantics.taint.function_summaries["kernel"].stdout;
+        assert!(stdout.direct);
+        assert!(stdout.stdin);
+        assert!(stdout.owners.is_empty());
+    }
+
+    #[test]
+    fn prepared_input_owners_retain_innermost_witnesses_and_file_reads() {
+        use output_taint::{AcquisitionKind, OutputPaths};
+        for flags in [vec![], vec!["--no-taint-cst"], vec!["--no-taint"]] {
+            let prepared = prepare_program("output-witnesses.sb", OUTPUT_WITNESSES, &flags);
+            let summaries = &prepared.source.semantics.taint.function_summaries;
+            let names: std::collections::BTreeSet<_> =
+                summaries.keys().map(String::as_str).collect();
+            let definitions = prepared
+                .source
+                .bound
+                .function_defs()
+                .map(|f| f.name.as_str())
+                .collect();
+            assert_eq!(names, definitions);
+            let owned = OutputPaths {
+                owners: ["buffered".to_string()].into(),
+                ..OutputPaths::default()
+            };
+            assert_eq!(summaries["buffered"].stdout, owned);
+            assert_eq!(summaries["relay"].stdout, owned);
+            assert_eq!(
+                summaries["file_source"].stdout,
+                OutputPaths {
+                    direct: true,
+                    ..OutputPaths::default()
+                }
+            );
+            let acquisitions = prepared.source.semantics.taint.output.acquisitions.borrow();
+            let files = file_nodes(&prepared.source.readable);
+            assert_eq!(files.len(), 1);
+            let file = acquisitions[&files[0].id.expect("parsed file read identity")];
+            assert_eq!(file.source, files[0]);
+            assert_eq!(file.kind, AcquisitionKind::FileRead);
+            let input = capture_nodes(&prepared.source.readable).pop().unwrap();
+            assert_eq!(
+                acquisitions[&input.id.unwrap()].kind,
+                AcquisitionKind::Value {
+                    introduces_taint: true,
+                }
+            );
+        }
+    }
+
+    fn assert_input_source_links(prepared: &PreparedProgram) {
+        use validate::{InputObservationKind, OutputQuerySite};
+        let nodes = source_nodes(&prepared.source.readable);
+        assert_eq!(nodes, source_nodes(&prepared.source.bound));
+        let observations = prepared.source.semantics.taint.input_observations.borrow();
+        assert_eq!(observations.len(), 12, "{observations:#?}");
+        for (id, observation) in observations
+            .iter()
+            .flat_map(|(id, contexts)| contexts.iter().map(move |observation| (id, observation)))
+        {
+            assert_eq!(nodes[id].1, observation.source);
+            let expected = match observation.kind {
+                InputObservationKind::Output {
+                    site: OutputQuerySite::Capture,
+                    ..
+                } => ir::SourceNodeKind::Body,
+                InputObservationKind::Output {
+                    site: OutputQuerySite::PipelineStage,
+                    ..
+                } => ir::SourceNodeKind::Statement,
+                InputObservationKind::Reader { .. } => ir::SourceNodeKind::Expression,
+            };
+            assert_eq!(nodes[id].0, expected);
+        }
+    }
+
+    fn expected_output_queries() -> Vec<validate::InputObservationKind> {
+        use output_taint::OutputPaths;
+        use validate::{InputObservationKind::Output, Origins, OutputQuerySite::*, TaintOrigin::*};
+        let stdin = Origins::from([Stdin]);
+        let shared = Origins::from([Shared("shared".into())]);
+        let pass = Origins::from([Shared("pass".into())]);
+        let both = Origins::from([Shared("pass".into()), Shared("shared".into())]);
+        let external = OutputPaths {
+            direct: true,
+            stdin: true,
+            ..OutputPaths::default()
+        };
+        let direct = OutputPaths {
+            direct: true,
+            ..OutputPaths::default()
+        };
+        let shared_paths = OutputPaths {
+            owners: ["shared".into()].into(),
+            stdin: true,
+            ..OutputPaths::default()
+        };
+        let pass_paths = OutputPaths {
+            owners: ["pass".into()].into(),
+            stdin: true,
+            ..OutputPaths::default()
+        };
+        let opened = OutputPaths {
+            direct: true,
+            owners: ["pass".into()].into(),
+            ..OutputPaths::default()
+        };
+        let query = |site, paths, stdin, origins| Output {
+            site,
+            paths,
+            stdin,
+            origins,
+        };
+        vec![
+            query(PipelineStage, external, stdin.clone(), stdin.clone()),
+            query(PipelineStage, direct.clone(), stdin, Origins::new()),
+            query(
+                Capture,
+                shared_paths.clone(),
+                Origins::new(),
+                shared.clone(),
+            ),
+            query(PipelineStage, shared_paths, Origins::new(), shared.clone()),
+            query(PipelineStage, pass_paths, shared, both),
+            query(PipelineStage, direct, Origins::new(), Origins::new()),
+            query(Capture, opened, Origins::new(), pass),
+        ]
+    }
+
+    #[test]
+    fn prepared_input_contexts_join_output_queries() {
+        for flags in [vec![], vec!["--no-taint-cst"], vec!["--no-taint"]] {
+            let prepared = prepare_program("input-contexts.sb", INPUT_CONTEXTS, &flags);
+            assert_input_source_links(&prepared);
+            let observations = prepared.source.semantics.taint.input_observations.borrow();
+            let captures = capture_nodes(&prepared.source.readable);
+            assert_eq!(captures.len(), 3);
+            let buffered = captures[1].id.unwrap();
+            assert!(!observations.contains_key(&buffered));
+            assert_eq!(
+                prepared.source.semantics.taint.output.acquisitions.borrow()[&buffered].kind,
+                output_taint::AcquisitionKind::Output {
+                    buffer_eligible: true,
+                }
+            );
+            let outputs: Vec<_> = observations
+                .values()
+                .flatten()
+                .filter(|observation| {
+                    matches!(
+                        observation.kind,
+                        validate::InputObservationKind::Output { .. }
+                    )
+                })
+                .map(|observation| observation.kind.clone())
+                .collect();
+            assert_eq!(outputs, expected_output_queries());
+        }
+    }
+
+    #[test]
+    fn prepared_input_contexts_keep_reader_sources() {
+        use validate::{InputObservationKind, Origins, ReaderInput::*, TaintOrigin};
+        for flags in [vec![], vec!["--no-taint-cst"], vec!["--no-taint"]] {
+            let prepared = prepare_program("input-contexts.sb", INPUT_CONTEXTS, &flags);
+            assert_input_source_links(&prepared);
+            let observations = prepared.source.semantics.taint.input_observations.borrow();
+            let readers: Vec<_> = observations
+                .values()
+                .flatten()
+                .filter_map(|observation| match &observation.kind {
+                    InputObservationKind::Reader {
+                        input,
+                        target,
+                        origins,
+                    } => Some((
+                        prepared.ssa.source_names.original(target).to_string(),
+                        *input,
+                        origins.clone(),
+                    )),
+                    InputObservationKind::Output { .. } => None,
+                })
+                .collect();
+            assert_eq!(
+                readers,
+                vec![
+                    (
+                        String::from("local"),
+                        Pipeline,
+                        Origins::from([TaintOrigin::Stdin]),
+                    ),
+                    (String::from("raw"), Arguments, Origins::new()),
+                    (
+                        String::from("piped"),
+                        Pipeline,
+                        Origins::from([
+                            TaintOrigin::Shared("pass".into()),
+                            TaintOrigin::Shared("shared".into()),
+                        ]),
+                    ),
+                    (String::from("hidden"), Stdin, Origins::new()),
+                    (String::from("opened"), Stdin, Origins::new()),
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn prepared_input_observations_require_real_source_identity() {
+        let prepared = prepare_program("input-contexts.sb", INPUT_CONTEXTS, &[]);
+        let mut bound = prepared.source.bound;
+        bound.walk_source_nodes_mut(&mut |_, source| source.id = None);
+        let analysis = validate::check_taint(&bound, &scratch::Bindings::default());
+        assert!(analysis.diagnostics.is_empty());
+        assert!(analysis.input_observations.borrow().is_empty());
+    }
+
+    #[test]
+    fn prepared_input_facts_do_not_hide_bypassed_diagnostics() {
+        let prepared = prepare_program(
+            "bypassed-input.sb",
+            "str value=$(/bin/echo external)\necho \"$value\"\n",
+            &["--no-taint"],
+        );
+        assert_eq!(prepared.validation.source_taint, TaintEnforcement::Bypassed);
+        assert_eq!(prepared.validation.ssa_taint, None);
+        assert!(prepared
+            .source
+            .semantics
+            .taint
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.code == "SB5020"));
+        let source = capture_nodes(&prepared.source.readable)[0];
+        let acquisitions = prepared.source.semantics.taint.output.acquisitions.borrow();
+        assert_eq!(acquisitions[&source.id.unwrap()].source, source);
+        assert_eq!(
+            acquisitions[&source.id.unwrap()].kind,
+            output_taint::AcquisitionKind::Output {
+                buffer_eligible: false,
+            }
+        );
+        let observations = prepared.source.semantics.taint.input_observations.borrow();
+        assert_eq!(
+            observations[&source.id.unwrap()],
+            vec![validate::InputObservation {
+                source,
+                kind: validate::InputObservationKind::Output {
+                    site: validate::OutputQuerySite::Capture,
+                    paths: output_taint::OutputPaths {
+                        direct: true,
+                        stdin: true,
+                        ..output_taint::OutputPaths::default()
+                    },
+                    stdin: validate::Origins::new(),
+                    origins: validate::Origins::new(),
+                },
+            }]
+        );
+    }
+
+    #[test]
+    fn prepared_capture_sites_distinguish_repeated_and_template_lowering() {
+        let prepared = prepare_program("repeated-capture.sb", REPEATED_CAPTURE, &[]);
+        let nodes = capture_nodes(&prepared.source.readable);
+        assert_eq!(nodes.len(), 1);
+        let sites = capture_sites(&prepared.ssa);
+        assert_eq!(sites.len(), 3);
+        let early = prepared.source.readable.function_defs().next().unwrap();
+        let live = prepared.ssa.reachable_from(&[prepared.ssa.entry]);
+        let templates = prepared
+            .ssa
+            .reachable_from(&prepared.ssa.function_templates);
+        let mut observations = Vec::new();
+        let mut origins = std::collections::HashSet::new();
+        let mut bodies = std::collections::HashSet::new();
+        for site in sites {
+            assert_eq!(site.source.node, Some(nodes[0]));
+            assert_eq!(capture_owner(&prepared.ssa, &site), Some(early.body.source));
+            assert!(
+                origins.insert(site.source.origin.unwrap()),
+                "distinct lowering origins"
+            );
+            let body = prepared.ssa.source_body(site.source.origin).unwrap();
+            assert!(bodies.insert(body), "distinct enclosing body instances");
+            observations.push((
+                site.route,
+                live.contains(&site.block),
+                templates.contains(&site.block),
+            ));
+        }
+        observations.sort_unstable();
+        assert_eq!(
+            observations,
+            [
+                ("buffer", false, true),
+                ("kernel", true, false),
+                ("kernel", true, false)
+            ]
+        );
+    }
+
+    #[test]
+    fn prepared_signal_call_sites_keep_invocations_and_body_instances() {
+        let prepared = prepare_program(
+            "call-sites.sb",
+            r#"fn text { echo shared }
+fn number -> int { return 7 }
+fn repeat {
+    text
+    int a=$(number) b=$(( (number) + number ))
+    echo "$a $b"
+}
+repeat
+repeat
+str captured=$(text)
+str anonymous=$(text; echo again)
+echo "$captured $anonymous"
+"#,
+            &[],
+        );
+        let nodes = source_nodes(&prepared.source.readable);
+        let mut templates = Vec::new();
+        let mut captures = Vec::new();
+        let mut calls: std::collections::BTreeMap<_, std::collections::BTreeMap<_, Vec<_>>> =
+            std::collections::BTreeMap::new();
+        for origin in &prepared.ssa.origins {
+            let Some(body) = origin.body else { continue };
+            let Some(call) = body.invocation else {
+                match body.kind {
+                    ssa::SourceBody::Function => templates.push(body.source),
+                    ssa::SourceBody::Capture => captures.push(body.source),
+                }
+                continue;
+            };
+            assert_eq!(body.kind, ssa::SourceBody::Function);
+            let (kind, node) = call_node(call);
+            assert_eq!(nodes[&node.id.unwrap()], (kind, node));
+            calls
+                .entry(kind)
+                .or_default()
+                .entry(node.id.unwrap())
+                .or_default()
+                .push(prepared.ssa.source_body(origin.parent));
+        }
+        assert_eq!(
+            templates,
+            prepared
+                .source
+                .readable
+                .function_defs()
+                .map(|function| function.body.source)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(captures, [capture_nodes(&prepared.source.readable)[2]]);
+        assert_call_visits(&calls[&ir::SourceNodeKind::Expression], &[1, 1, 1, 3]);
+        assert_call_visits(&calls[&ir::SourceNodeKind::Body], &[1, 3]);
+        assert_call_visits(&calls[&ir::SourceNodeKind::Arithmetic], &[3, 3]);
+    }
+
+    fn call_node(source: ssa::CallSource) -> (ir::SourceNodeKind, ir::NodeSource) {
+        match source {
+            ssa::CallSource::Command(node) => (ir::SourceNodeKind::Expression, node),
+            ssa::CallSource::Capture(node) => (ir::SourceNodeKind::Body, node),
+            ssa::CallSource::Arithmetic(node) => (ir::SourceNodeKind::Arithmetic, node),
+        }
+    }
+
+    fn assert_call_visits(
+        visits: &std::collections::BTreeMap<ir::NodeId, Vec<Option<usize>>>,
+        expected: &[usize],
+    ) {
+        let mut counts: Vec<_> = visits.values().map(Vec::len).collect();
+        counts.sort_unstable();
+        assert_eq!(counts, expected);
+        for contexts in visits.values() {
+            let unique: std::collections::HashSet<_> = contexts.iter().collect();
+            assert_eq!(
+                unique.len(),
+                contexts.len(),
+                "separate enclosing body visits"
+            );
+        }
+    }
+
+    const CHECKPOINT_ROLES: &str = r#"signal 10 EXIT
+fn text { /bin/true; echo shared }
+fn number -> int { return 7 }
+fn arguments {
+    for argument in $(argv 1) { echo "${argument:!}" }
+}
+int count=0
+while (( count < 1 )) { (( count += 1 )) }
+for (( count=0; count < 1; count += 1 )) { echo "$count" }
+for word in first second { echo "$word" }
+array items=(alpha beta)
+for element in @items { echo "$element" }
+arguments
+text >/dev/null
+text >/dev/null
+str captured=$(text)
+echo "${captured:!}"
+text | /bin/cat
+echo "$(number)" | /bin/cat
+echo extra | /usr/bin/head -n "$(number)"
+EXIT { echo complete }
+"#;
+
+    fn explicit_checkpoint(program: &ssa::SsaProgram, block: ssa::BlockId) -> Option<bool> {
+        program.blocks[&block]
+            .insts
+            .iter()
+            .find_map(|inst| match inst {
+                ssa::SsaInst::Command {
+                    kind: ssa::BuiltinCmd::SignalCheckpoint,
+                    args,
+                    ..
+                } => Some(ssa::BuiltinCmd::signal_deferred(args)),
+                _ => None,
+            })
+    }
+
+    fn checkpoint_role(kind: ssa::CheckpointKind) -> &'static str {
+        match kind {
+            ssa::CheckpointKind::CallEntry(_) => "call",
+            ssa::CheckpointKind::CallReturn(_) => "return",
+            ssa::CheckpointKind::FunctionTemplate => "template",
+            ssa::CheckpointKind::LoopHeader => "loop",
+            ssa::CheckpointKind::ForIteration(_) => "word",
+            ssa::CheckpointKind::RedirectBody { .. } => "opened",
+            ssa::CheckpointKind::RedirectRestore { .. } => "restore",
+            ssa::CheckpointKind::StageEntry { .. } => "stage",
+        }
+    }
+
+    #[test]
+    fn prepared_signal_checkpoint_roles_survive_lowering_and_planning() {
+        for registration in ["signal 10 EXIT", "signal 10 FLAG", ":"] {
+            assert_checkpoint_roles(registration);
+        }
+    }
+
+    fn assert_checkpoint_roles(registration: &str) {
+        use ssa::CheckpointKind;
+        let source = CHECKPOINT_ROLES.replacen("signal 10 EXIT", registration, 1);
+        let prepared = prepare_program("checkpoint-roles.sb", &source, &[]);
+        assert_eq!(
+            prepared.ssa.signal_polls.is_empty(),
+            registration != "signal 10 EXIT"
+        );
+        let mut counts = std::collections::BTreeMap::new();
+        for (&block, &kind) in &prepared.ssa.checkpoint_sites {
+            assert_eq!(
+                explicit_checkpoint(&prepared.ssa, block).is_some(),
+                registration == "signal 10 EXIT"
+            );
+            *counts.entry(checkpoint_role(kind)).or_insert(0) += 1;
+        }
+        assert_eq!(
+            counts,
+            std::collections::BTreeMap::from([
+                ("call", 7),
+                ("return", 7),
+                ("template", 3),
+                ("loop", 5),
+                ("word", 2),
+                ("opened", 2),
+                ("restore", 2),
+                ("stage", 3),
+            ])
+        );
+        let words: Vec<_> = prepared
+            .ssa
+            .checkpoint_sites
+            .values()
+            .filter_map(|kind| match kind {
+                CheckpointKind::ForIteration(word) => Some(*word),
+                _ => None,
+            })
+            .collect();
+        let ir::StmtKind::For(word_loop) = &prepared.source.readable.statements[7].kind else {
+            panic!("the fixture's word loop");
+        };
+        assert_eq!(
+            words,
+            word_loop
+                .words
+                .iter()
+                .map(|word| word.source)
+                .collect::<Vec<_>>()
+        );
+        assert_checkpoint_site_payloads(&prepared.ssa);
+    }
+
+    fn assert_checkpoint_site_payloads(program: &ssa::SsaProgram) {
+        use ssa::CheckpointKind;
+        let mut entries = Vec::new();
+        let mut returns = Vec::new();
+        let mut opened = Vec::new();
+        let mut restored = Vec::new();
+        let mut stages = Vec::new();
+        for (&block, &kind) in &program.checkpoint_sites {
+            match kind {
+                CheckpointKind::CallEntry(call) => entries.push(call.unwrap()),
+                CheckpointKind::CallReturn(call) => returns.push(call.unwrap()),
+                CheckpointKind::RedirectBody { site } => opened.push(site),
+                CheckpointKind::RedirectRestore { site } => {
+                    restored.push(site);
+                    assert!(program.blocks[&block].insts.iter().any(|inst| {
+                        matches!(inst, ssa::SsaInst::RedirectPop { site: actual, .. } if *actual == site)
+                    }));
+                }
+                CheckpointKind::StageEntry { index } => {
+                    stages.push(index);
+                    assert!(program.child_region().contains(&block));
+                }
+                CheckpointKind::FunctionTemplate
+                | CheckpointKind::LoopHeader
+                | CheckpointKind::ForIteration(_) => {}
+            }
+        }
+        entries.sort_by_key(|call| call_node(*call).1.id);
+        returns.sort_by_key(|call| call_node(*call).1.id);
+        assert_eq!(entries, returns);
+        assert_eq!(opened, restored);
+        stages.sort_unstable();
+        assert_eq!(stages, [0, 0, 1]);
+    }
+
+    #[test]
+    fn prepared_signal_calls_keep_different_protection_for_the_same_source_site() {
+        let prepared = prepare_program(
+            "contextual-polls.sb",
+            r#"int visits=0
+str value
+fn pulse { (( visits += 1 )) }
+fn bridge { pulse }
+fn load { bridge; /bin/echo payload }
+signal 10 EXIT
+value=$(load)
+attest value [[ $value == payload ]]
+bridge
+EXIT { echo "$visits $value" }
+"#,
+            &[],
+        );
+        let bridge = prepared
+            .source
+            .readable
+            .function_defs()
+            .find(|function| function.name == "bridge")
+            .unwrap();
+        let ir::StmtKind::Command(pulse) = &bridge.body[0].kind else {
+            panic!("the bridge's pulse invocation");
+        };
+        let source = Some(ssa::CallSource::Command(pulse.name.source));
+        let live = terminal::live_blocks(&prepared.ssa, prepared.ssa.entry);
+        let checkpoints = prepared
+            .ssa
+            .checkpoint_sites
+            .iter()
+            .filter(|(block, _)| live.contains(*block))
+            .map(|(&block, &kind)| (kind, explicit_checkpoint(&prepared.ssa, block).unwrap()));
+        let expected = call_protection(checkpoints, source);
+        assert_eq!(expected, (vec![false, true], vec![false, true]));
+        let polls = prepared
+            .ssa
+            .signal_polls
+            .iter()
+            .filter(|poll| live.contains(&poll.block))
+            .filter_map(|poll| match poll.kind {
+                ssa::SignalPollKind::Boundary(kind) => Some((kind, poll.deferred)),
+                _ => None,
+            });
+        assert_eq!(call_protection(polls, source), expected);
+    }
+
+    fn call_protection(
+        sites: impl Iterator<Item = (ssa::CheckpointKind, bool)>,
+        source: Option<ssa::CallSource>,
+    ) -> (Vec<bool>, Vec<bool>) {
+        let mut entries = Vec::new();
+        let mut returns = Vec::new();
+        for (kind, deferred) in sites {
+            match kind {
+                ssa::CheckpointKind::CallEntry(call) if call == source => entries.push(deferred),
+                ssa::CheckpointKind::CallReturn(call) if call == source => returns.push(deferred),
+                _ => {}
+            }
+        }
+        entries.sort_unstable();
+        returns.sort_unstable();
+        (entries, returns)
+    }
+
+    const DIRECT_POLLS: &str = r#"fn load { /bin/echo payload }
+fn own_input {
+    str local_input=$(- getenv INPUT)
+    attest local_input [[ $local_input == allowed ]]
+    echo "$local_input"
+}
+fn replace { exec /bin/true }
+fn fd_only { exec >/dev/null }
+signal 10 EXIT
+str value=$(load)
+attest value [[ $value == payload ]]
+own_input
+/bin/true
+/bin/echo line | while readline line {
+    attest line [[ $line == line ]]
+    echo "$line"
+    break
+}
+/bin/echo other | readline other
+attest other [[ $other == other ]]
+echo "$other"
+/bin/true | /bin/true
+echo "$value"
+replace
+EXIT { /bin/true; echo "${value:!}" }
+"#;
+
+    #[test]
+    fn prepared_signal_polls_retain_backend_edges_and_acquisition_boundaries() {
+        use ssa::SignalPollKind;
+        let prepared = prepare_program("direct-polls.sb", DIRECT_POLLS, &[]);
+        let program = &prepared.ssa;
+        let mut roles = std::collections::BTreeSet::new();
+        let mut sites = std::collections::BTreeSet::new();
+        for poll in &program.signal_polls {
+            let role = assert_retained_poll(program, poll);
+            assert!(sites.insert((poll.block, poll.instruction, role)));
+            roles.insert(role);
+            assert_poll_origin(program, poll);
+        }
+        assert_eq!(
+            roles,
+            std::collections::BTreeSet::from([
+                "acquisition",
+                "boundary",
+                "exec-before",
+                "external-after",
+                "external-before",
+                "pipeline-after",
+                "pipeline-before",
+                "reader-finish",
+            ])
+        );
+        let count: usize = program
+            .blocks
+            .values()
+            .flat_map(|block| &block.insts)
+            .map(expected_poll_count)
+            .sum();
+        assert_eq!(program.signal_polls.len(), count);
+        assert_eq!(
+            program
+                .signal_polls
+                .iter()
+                .filter(|poll| matches!(poll.kind, SignalPollKind::Boundary(_)))
+                .count(),
+            program.checkpoint_sites.len()
+        );
+        let acquisitions: Vec<_> = program
+            .signal_polls
+            .iter()
+            .filter(|poll| poll.kind == SignalPollKind::Acquisition)
+            .collect();
+        assert!(acquisitions.iter().any(|poll| {
+            program.signal_polls.iter().any(|other| {
+                other.block == poll.block
+                    && matches!(other.kind, SignalPollKind::Boundary(_))
+                    && other.instruction != poll.instruction
+            })
+        }));
+        assert!(program
+            .signal_polls
+            .iter()
+            .any(|poll| poll.kind == SignalPollKind::ExternalBefore && poll.deferred));
+        let reader_sites: std::collections::BTreeSet<_> = program
+            .signal_polls
+            .iter()
+            .filter_map(|poll| match poll.kind {
+                SignalPollKind::ReaderFinish { site } => Some(site),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(reader_sites.len(), 2);
+    }
+
+    fn expected_poll_count(inst: &ssa::SsaInst) -> usize {
+        use ssa::{BuiltinCmd, SsaInst};
+        match inst {
+            SsaInst::Command {
+                kind: BuiltinCmd::Other,
+                ..
+            }
+            | SsaInst::Pipeline { .. } => 2,
+            SsaInst::Command {
+                kind: BuiltinCmd::Exec,
+                args,
+                ..
+            } => usize::from(!args.is_empty()),
+            SsaInst::Command {
+                kind: BuiltinCmd::SignalCheckpoint,
+                ..
+            }
+            | SsaInst::PipelineFinish { .. } => 1,
+            _ => 0,
+        }
+    }
+
+    fn assert_poll_origin(program: &ssa::SsaProgram, poll: &ssa::SignalPoll) {
+        let block = program.block(poll.block);
+        let origin = block.insts[..=poll.instruction]
+            .iter()
+            .rev()
+            .find_map(|inst| match inst {
+                ssa::SsaInst::SourceOrigin(origin, _) => Some(*origin),
+                _ => None,
+            })
+            .unwrap_or(block.origin);
+        assert_eq!(poll.origin, origin);
+    }
+
+    fn assert_retained_poll(program: &ssa::SsaProgram, poll: &ssa::SignalPoll) -> &'static str {
+        use ssa::{BuiltinCmd, SignalPollKind, SsaInst};
+        let block = program.block(poll.block);
+        let inst = &block.insts[poll.instruction];
+        let deferred = match inst {
+            SsaInst::Command {
+                kind: BuiltinCmd::SignalCheckpoint,
+                args,
+                ..
+            } => BuiltinCmd::signal_deferred(args),
+            _ => block.signal_deferred.contains(&poll.instruction),
+        };
+        assert_eq!(poll.deferred, deferred);
+        match (poll.kind, inst) {
+            (
+                SignalPollKind::Boundary(kind),
+                SsaInst::Command {
+                    kind: BuiltinCmd::SignalCheckpoint,
+                    ..
+                },
+            ) => {
+                assert_eq!(program.checkpoint_sites[&poll.block], kind);
+                "boundary"
+            }
+            (
+                SignalPollKind::Acquisition,
+                SsaInst::Command {
+                    kind: BuiltinCmd::SignalCheckpoint,
+                    ..
+                },
+            ) => "acquisition",
+            (
+                SignalPollKind::ExternalBefore,
+                SsaInst::Command {
+                    kind: BuiltinCmd::Other,
+                    ..
+                },
+            ) => "external-before",
+            (
+                SignalPollKind::ExternalAfter,
+                SsaInst::Command {
+                    kind: BuiltinCmd::Other,
+                    ..
+                },
+            ) => "external-after",
+            (SignalPollKind::PipelineBefore, SsaInst::Pipeline { .. }) => "pipeline-before",
+            (SignalPollKind::PipelineAfter, SsaInst::Pipeline { .. }) => "pipeline-after",
+            (
+                SignalPollKind::ExecBefore,
+                SsaInst::Command {
+                    kind: BuiltinCmd::Exec,
+                    args,
+                    ..
+                },
+            ) => {
+                assert!(!args.is_empty());
+                "exec-before"
+            }
+            (
+                SignalPollKind::ReaderFinish { site },
+                SsaInst::PipelineFinish { site: actual, .. },
+            ) => {
+                assert_eq!(site, *actual);
+                "reader-finish"
+            }
+            _ => panic!("retained poll {poll:?} does not describe {inst:?}"),
+        }
+    }
+
+    #[test]
+    fn prepared_frontend_bindings_do_not_depend_on_native_copies() {
+        let text = r#"
+const frozen=stable
+fn tell { array _words=($1); echo "$(join _words ,)" }
+str captured=$(tell $frozen)
+echo "$captured"
+ERR { echo "$frozen" }
+"#;
+        let mut prepared = prepare_program("frontend-bindings.sb", text, &[]);
+        run_ssa_taint_gate("frontend-bindings.sb", &mut prepared, &[]);
+        let before: serde_json::Value = serde_json::from_str(&emit_ir::emit_ir(&prepared)).unwrap();
+        let keys = [
+            "scopes",
+            "bindings",
+            "node_scopes",
+            "references",
+            "binding_properties",
+        ];
+        for key in &keys[..4] {
+            assert!(!before["facts"][key].as_array().unwrap().is_empty());
+        }
+        for key in ["consts", "scratch", "err_imports"] {
+            assert!(!before["facts"]["binding_properties"][key]
+                .as_array()
+                .unwrap()
+                .is_empty());
+        }
+        prepared.ssa.source_names = Default::default();
+        prepared.ssa.binding_facts.consts.clear();
+        prepared.ssa.binding_facts.scratch = Default::default();
+        prepared.ssa.binding_facts.err_imports = None;
+        let after: serde_json::Value = serde_json::from_str(&emit_ir::emit_ir(&prepared)).unwrap();
+        let changed: Vec<_> = keys
+            .into_iter()
+            .filter(|key| before["facts"][key] != after["facts"][key])
+            .collect();
+        assert!(
+            changed.is_empty(),
+            "frontend facts depend on native copies: {changed:?}"
+        );
+    }
+
+    #[test]
+    fn prepared_frontend_program_properties_ignore_native_copies() {
+        let mut prepared = prepare_program("frontend-properties.sb", SOURCE, &[]);
+        run_ssa_taint_gate("frontend-properties.sb", &mut prepared, &[]);
+        let before: serde_json::Value = serde_json::from_str(&emit_ir::emit_ir(&prepared)).unwrap();
+        assert_eq!(
+            before["facts"]["binding_properties"]["global_storage"],
+            serde_json::json!([
+                {"binding": "captured", "storage": "string"},
+                {"binding": "frozen", "storage": "string"},
+                {"binding": "numbers", "storage": "table"},
+                {"binding": "total", "storage": "int"},
+                {"binding": "value", "storage": "string"},
+            ])
+        );
+        assert_eq!(
+            before["facts"]["source_fds"],
+            serde_json::json!([1, 7, 17, 19, 23, 31, 37])
+        );
+        prepared.ssa.globals.clear();
+        prepared.ssa.user_fds.clear();
+        let after: serde_json::Value = serde_json::from_str(&emit_ir::emit_ir(&prepared)).unwrap();
+        let changed: Vec<_> = [
+            "/facts/binding_properties/global_storage",
+            "/facts/source_fds",
+        ]
+        .into_iter()
+        .filter(|path| before.pointer(path) != after.pointer(path))
+        .collect();
+        assert!(
+            changed.is_empty(),
+            "frontend program properties depend on native copies: {changed:?}"
+        );
+    }
+
+    #[test]
+    fn prepared_argv_iteration_does_not_declare_its_start() {
+        let source = prepare_source(
+            "argv-iteration.sb",
+            r#"
+argv 1 incoming
+attest item in incoming p?
+for argument in $(argv 1) { attest argument p?; echo "$argument" }
+for first in $(argv) { attest first p?; echo "$first" }
+echo $(len incoming)
+"#,
+            TaintEnforcement::Enforced,
+            regex_validate::Syntax::Plan9,
+            (Notes::Keep, false),
+        );
+        assert!(
+            source
+                .types
+                .vars
+                .keys()
+                .all(|name| source.names.bindings.contains_key(name)),
+            "argv start offsets are not bindings"
+        );
+        assert_eq!(source.types.collections.get("incoming"), Some(&false));
+        let observations = source.semantics.taint.input_observations.borrow();
+        let readers: Vec<_> = observations
+            .values()
+            .flatten()
+            .filter_map(|observation| match &observation.kind {
+                validate::InputObservationKind::Reader { target, .. } => Some(target.as_str()),
+                validate::InputObservationKind::Output { .. } => None,
+            })
+            .collect();
+        assert_eq!(readers, ["incoming"], "argv slices have no reader target");
+    }
+
+    #[test]
+    fn prepared_source_retains_checked_joins() {
+        let source = prepare_source(
+            "prepared-source.sb",
+            SOURCE,
+            TaintEnforcement::Enforced,
+            regex_validate::Syntax::Plan9,
+            (Notes::Keep, false),
+        );
+        assert_eq!(
+            source.globals,
+            ["numbers", "total", "captured", "frozen", "value"]
+                .map(str::to_string)
+                .into_iter()
+                .collect()
+        );
+        assert_eq!(
+            source.binding_facts.err_imports.as_ref(),
+            Some(&source.globals)
+        );
+        assert_eq!(source.source_fds, vec![1, 7, 17, 19, 23, 31, 37]);
+        let original = source
+            .readable
+            .function_defs()
+            .find(|f| f.name == "tell")
+            .unwrap();
+        let bound = source
+            .bound
+            .function_defs()
+            .find(|f| f.name == "tell")
+            .unwrap();
+        let ir::StmtKind::Declaration(original_decl) = &original.body[0].kind else {
+            panic!("source local declaration");
+        };
+        let ir::StmtKind::Declaration(bound_decl) = &bound.body[0].kind else {
+            panic!("bound local declaration");
+        };
+        let original_local = &original_decl.assignments[0];
+        let bound_local = &bound_decl.assignments[0];
+        assert_eq!(original_local.name, "word");
+        assert_ne!(bound_local.name, original_local.name);
+        assert!(original_local.source.id.is_some());
+        assert_eq!(original_local.source, bound_local.source);
+        assert_eq!(original.body.source, bound.body.source);
+        assert_eq!(
+            source.names.original(&bound_local.name),
+            original_local.name
+        );
+        assert_eq!(
+            source.types.vars.get(&bound_local.name),
+            Some(&ir::VarType::String)
+        );
+        assert_eq!(
+            source.types.slot_signatures["sum"],
+            type_check::CollectionSignature {
+                arity: 1,
+                slots: [
+                    Some(type_check::CollectionType {
+                        is_map: false,
+                        element: ir::VarType::Int,
+                    }),
+                    None,
+                    None,
+                    None,
+                    None,
+                ],
+            }
+        );
+        assert_eq!(
+            source.functions.classes["sum"],
+            function_facts::FnClass::Int
+        );
+        assert_eq!(
+            source.functions.classes["tell"],
+            function_facts::FnClass::Void
+        );
+        assert_eq!(
+            source.functions.scalars["tell"].arity,
+            function_facts::Arity::Fixed { min: 1, max: 1 }
+        );
+        for (text, expected) in [("", None), ("ERR {}", Some(Default::default()))] {
+            let source = prepare_source(
+                "source-empty.sb",
+                text,
+                TaintEnforcement::Enforced,
+                regex_validate::Syntax::Plan9,
+                (Notes::Keep, false),
+            );
+            assert_eq!(source.binding_facts.err_imports, expected);
+        }
+    }
+
+    #[test]
+    fn prepared_native_properties_use_retained_source_facts() {
+        let mut source = prepare_source(
+            "native-properties.sb",
+            "const answer=ready\necho \"$answer\" 7>/dev/null\nERR {}\n",
+            TaintEnforcement::Enforced,
+            regex_validate::Syntax::Plan9,
+            (Notes::Keep, false),
+        );
+        assert!(source.globals.remove("answer"));
+        assert_eq!(source.source_fds, vec![7]);
+        source.source_fds = vec![43];
+        assert!(source
+            .binding_facts
+            .err_imports
+            .as_mut()
+            .unwrap()
+            .remove("answer"));
+        let ssa = transform_or_exit("native-properties.sb", &source);
+        assert!(ssa.globals.is_empty(), "native lowering re-derived globals");
+        assert_eq!(ssa.user_fds, vec![43], "native lowering re-derived FDs");
+        assert_eq!(
+            ssa.binding_facts.err_imports,
+            Some(Default::default()),
+            "native lowering re-derived ERR imports"
+        );
+    }
+
+    #[test]
+    fn prepared_program_retains_final_ssa_facts() {
+        let prepared = prepare_program("prepared-facts.sb", SOURCE, &[]);
+        assert_eq!(prepared.ssa.user_fds, vec![1, 7, 17, 19, 23, 31, 37]);
+        assert_eq!(
+            prepared.ssa.binding_facts.err_imports,
+            Some(
+                ["numbers", "total", "captured", "frozen", "value"]
+                    .map(str::to_string)
+                    .into_iter()
+                    .collect()
+            )
+        );
+        assert!(prepared.ssa.binding_facts.consts["frozen"].id.is_some());
+        for (text, expected) in [("", None), ("ERR {}", Some(Default::default()))] {
+            let prepared = prepare_program("prepared-empty.sb", text, &[]);
+            assert_eq!(prepared.ssa.binding_facts.err_imports, expected);
+        }
+    }
+
+    #[test]
+    fn prepared_taint_provenance_matches_output_gates() {
+        use TaintEnforcement::{Bypassed, Enforced};
+        for (flags, source, ssa) in [
+            (vec![], Enforced, Enforced),
+            (vec!["--no-taint-cst"], Bypassed, Enforced),
+            (vec!["--no-taint"], Bypassed, Bypassed),
+        ] {
+            for mode in ["--emit-ir", "--manifest", "--emit-c"] {
+                let mut prepared = prepare_program("prepared-gates.sb", "echo ready", &flags);
+                assert_eq!(prepared.validation.source_taint, source);
+                assert_eq!(prepared.validation.ssa_taint, None);
+                let mut output_flags = flags.clone();
+                output_flags.push(mode);
+                assert!(maybe_emit_alt_output(
+                    "prepared-gates.sb",
+                    &output_flags,
+                    &mut prepared
+                ));
+                let expected = (mode != "--manifest").then_some(ssa);
+                assert_eq!(prepared.validation.ssa_taint, expected);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
 mod native_error_tests {
     #[test]
     fn codegen_errors_exit_with_annotated_diagnostics() {
         const CHILD: &str = "SASH_TEST_NATIVE_CODEGEN_ERROR_CHILD";
         if std::env::var_os(CHILD).is_some() {
-            let program = crate::ir::Program {
-                statements: vec![],
-                exit_block: None,
-                err_block: None,
-            };
+            let mut prepared = super::prepare_program("native-codegen-fixture.sash", "", &[]);
             let mut ssa = crate::ssa::SsaProgram::new();
             let entry = ssa.new_block("entry");
             ssa.block_mut(entry)
                 .insts
                 .push(crate::ssa::SsaInst::command("join", vec![], vec![], false));
+            prepared.ssa = ssa;
             super::compile_native(
                 "native-codegen-fixture.sash",
                 "",
-                &program,
-                &ssa,
+                &mut prepared,
                 &super::ParsedCli {
                     flags: vec![],
                     output_path: Some("/dev/null/not-created"),

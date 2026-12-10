@@ -69,7 +69,7 @@ pub(super) fn lower_for_array(
     state: &mut VersionState,
     block: BlockId,
 ) -> BlockId {
-    let header = ssa.new_checkpoint_block("for_arr.header");
+    let header = ssa.new_checkpoint_block("for_arr.header", CheckpointKind::LoopHeader);
     let body_block = ssa.new_block("for_arr.body");
     let latch = ssa.new_block("for_arr.latch");
     let exit_block = ssa.new_block("for_arr.exit");
@@ -89,10 +89,7 @@ pub(super) fn lower_for_array(
     // Condition: __ai < ${#arr[@]}, on the (( )) arith path (see
     // emit_for_bound) — synthesized loop bounds are arithmetic, not [[ ]]
     // tests. Built once, re-emitted per pass.
-    let bound_left = Expr {
-        kind: ExprKind::SimpleExpansion(idx_name.clone()),
-        span: Span::default(),
-    };
+    let bound_left = Expr::new(ExprKind::SimpleExpansion(idx_name.clone()), Span::default());
     let bound_right = Expr::param(array_name, Some("arrlen"), None, Span::default());
     emit_for_bound(ssa, state, header, &bound_left, &bound_right);
     ssa.block_mut(header).terminator = Terminator::Loop {
@@ -192,7 +189,7 @@ pub(super) fn lower_for_argv_slice(
     state: &mut VersionState,
     block: BlockId,
 ) -> BlockId {
-    let header = ssa.new_checkpoint_block("for_at.header");
+    let header = ssa.new_checkpoint_block("for_at.header", CheckpointKind::LoopHeader);
     let body_block = ssa.new_block("for_at.body");
     let latch = ssa.new_block("for_at.latch");
     let exit_block = ssa.new_block("for_at.exit");
@@ -215,6 +212,7 @@ pub(super) fn lower_for_argv_slice(
         value: SsaValue::CmdSubst {
             argv: vec![SsaValue::Literal("argc".to_string())],
             suppressed: false,
+            capture_source: None,
         },
     });
 
@@ -226,14 +224,11 @@ pub(super) fn lower_for_argv_slice(
     // --- Pass 1: discover modified variables ---
     // Condition: __fi < __argc (C argc — includes the program name), on the
     // (( )) arith path (see emit_for_bound).
-    let bound_left = Expr {
-        kind: ExprKind::SimpleExpansion(idx_name.clone()),
-        span: Span::default(),
-    };
-    let bound_right = Expr {
-        kind: ExprKind::SimpleExpansion(argc_name.clone()),
-        span: Span::default(),
-    };
+    let bound_left = Expr::new(ExprKind::SimpleExpansion(idx_name.clone()), Span::default());
+    let bound_right = Expr::new(
+        ExprKind::SimpleExpansion(argc_name.clone()),
+        Span::default(),
+    );
     emit_for_bound(ssa, state, header, &bound_left, &bound_right);
     ssa.block_mut(header).terminator = Terminator::Loop {
         condition: "condition".to_string(),

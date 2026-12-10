@@ -24,10 +24,13 @@ be inside explicit arithmetic, such as `return $(( ${s:-7} ))` or
 Neither widening implicit conversion everywhere nor retaining a
 return-only exception was selected.
 
-Already-integer dispositions keep their type. Fix
-`bug-expr-type-int-disposition` before removing the exception, or in the
-same coherent change, so the stronger guard does not falsely reject them.
-This records policy only; implementation and the remaining gates are open.
+Already-integer dispositions keep their type. The prerequisite
+`bug-expr-type-int-disposition` is implemented on
+`cpp-current-main-integration` as of 2026-12-02
+([experiment journal 042](../../notes-exp/journal/042-integer-require-types.md)).
+Its native/C control preserves a handled integer `:?` return.
+The return-only string-disposition exception and this task's remaining gates
+are still open; the prerequisite does not implement this policy.
 
 **Function-name decision, 2026-11-09:** DD125 now requires
 `[A-Za-z_][A-Za-z0-9_]*` for source function names. The `fname/r1` and

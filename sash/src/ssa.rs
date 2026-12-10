@@ -18,6 +18,8 @@
 use std::collections::{BTreeMap, HashMap};
 use std::ops::RangeInclusive;
 
+pub(crate) use crate::function_facts::{ExitSummary, FnClass};
+
 /// A unique identifier for a basic block.
 pub type BlockId = usize;
 
@@ -113,6 +115,10 @@ pub enum BuiltinCmd {
     Test,
     /// `:` — no-op.
     Noop,
+    /// `NB WORD…` — a trace note (trial DD#138). Evaluates its words like `:`,
+    /// leaves status untouched and writes a record only to the `--trace`
+    /// runtime's sink. Refused outside native `--trace` (SB5110).
+    Nb,
     Exit,
     Fail,
     Exec,
@@ -199,6 +205,7 @@ impl BuiltinCmd {
             "write" => Self::Write,
             "[[" => Self::Test,
             ":" => Self::Noop,
+            "NB" => Self::Nb,
             "exit" => Self::Exit,
             "fail" => Self::Fail,
             "exec" => Self::Exec,
@@ -285,6 +292,8 @@ impl BuiltinCmd {
             Self::Other => true,
             // DG's exception — `: >f` is the truncate idiom.
             Self::Noop => true,
+            // Its record goes to the trace sink, never to a descriptor.
+            Self::Nb => false,
 
             // No output: rejected with SB4046.
             Self::Test
@@ -387,6 +396,9 @@ impl BuiltinCmd {
             | Self::Attest => true,
             // Replaces the process that runs it.
             Self::Exec => true,
+            // A trace note is a standalone statement (SB5111); a stage or job
+            // spelling draws the stage/background error first.
+            Self::Nb => true,
 
             // Their effect is output, which a stage pipes on.
             Self::Echo | Self::Write | Self::Noop => false,
@@ -721,6 +733,7 @@ pub enum SsaInst {
     CaptureStart {
         site: u32,
         buffered: bool,
+        source: CaptureSource,
     },
     /// End capturing, assign captured output to target. `site` matches the
     /// paired `CaptureStart`. DD#127: draining a kernel object introduces
@@ -839,7 +852,10 @@ pub enum PipelineCapture {
     /// Stream to this parent-reader site; its PipelineFinish closes and waits.
     ReadFd(u32),
     /// Drain the final pipe before waiting and define a tainted string value.
-    Value(VarRef),
+    Value {
+        target: VarRef,
+        source: CaptureSource,
+    },
 }
 
 impl PipelineCapture {
@@ -849,7 +865,7 @@ impl PipelineCapture {
 
     pub(crate) fn target(&self) -> Option<&VarRef> {
         match self {
-            Self::Value(target) => Some(target),
+            Self::Value { target, .. } => Some(target),
             Self::None | Self::ReadFd(_) => None,
         }
     }
@@ -1400,6 +1416,7 @@ pub enum SsaValue {
         name: String,
         args: Vec<SsaValue>,
         colls: Vec<String>,
+        capture_source: Option<crate::ir::NodeSource>,
     },
     /// DD#58: Call a -> int function in arithmetic context.
     /// Produces an integer return value, not stdout.
@@ -1410,6 +1427,7 @@ pub enum SsaValue {
         name: String,
         args: Vec<SsaValue>,
         colls: Vec<String>,
+        source: Option<CallSource>,
     },
     /// Command-value carrier: externals are lifted to pipelines; intrinsics
     /// return their values directly. `suppressed` disables the producer's
@@ -1424,6 +1442,7 @@ pub enum SsaValue {
     CmdSubst {
         argv: Vec<SsaValue>,
         suppressed: bool,
+        capture_source: Option<crate::ir::NodeSource>,
     },
     /// A **multi-statement / pipeline** command substitution body
     /// (`$(x=1; echo $x)`, `$(a | b)`). A transform-only intermediate: it is
@@ -1434,7 +1453,7 @@ pub enum SsaValue {
     /// Any redirects live on the body's own statements, where both backends
     /// already lower them; this variant carries none of its own.
     CmdSubstBody {
-        body: Vec<crate::ir::Statement>,
+        body: crate::ir::Body,
     },
     /// `$(<file)` — slurp a file's contents. The inner value is the **path**.
     ///
@@ -1516,9 +1535,14 @@ pub enum SsaValue {
     /// (`<prog>: MESSAGE` on stderr, exit 1). The `:-`/`:?` abort/default pair;
     /// the message interpolates like the `:-` default. `source` is a `Var`
     /// (scalar) or `Subscript` (cell), as for `DefaultValue`.
+    ///
+    /// When no message is written, `message` is a generic one naming the
+    /// subject and `subject` carries that name, so an integer conversion can
+    /// report its actual failure instead (DD#77 rule 3; DG, 2026-12-09).
     RequireValue {
         source: Box<SsaValue>,
         message: Box<SsaValue>,
+        subject: Option<String>,
     },
     /// DD#84: `${x:~}` / `${args[i]:~}` (elide) — in an elidable position (an
     /// external/builtin arg list or an array literal), contributes *zero*
@@ -1620,7 +1644,8 @@ pub struct ArraySplatDisposition {
     /// one arg (WORD, or the empty string), matching scalar `${x:-}`. Only
     /// `@{a:~}` has none, and only it yields zero args. Do not read this as
     /// "bare `:-` elides"; that was true before 2026-09-04 and is the reason
-    /// `call_arg_bounds` gives `@{a:-}` a minimum of 1, not 0.
+    /// `call_arg_bounds` gives `@{a:-}` a minimum of 1, not 0. A `:?` always
+    /// has a word: an omitted or empty message becomes DD#77's generated one.
     pub has_word: bool,
     /// `:?` — on empty, abort (exit 1, `<progname>: WORD`) instead of
     /// substituting.
@@ -1817,7 +1842,9 @@ impl SsaValue {
             Self::DefaultValue {
                 source, default, ..
             } => vec![source, default],
-            Self::RequireValue { source, message } => vec![source, message],
+            Self::RequireValue {
+                source, message, ..
+            } => vec![source, message],
             Self::ArithBinOp { left, right, .. } => vec![left, right],
             Self::Ternary {
                 cond,
@@ -1895,7 +1922,9 @@ impl SsaValue {
             SsaValue::DefaultValue {
                 source, default, ..
             } => vec![source, default],
-            SsaValue::RequireValue { source, message } => vec![source, message],
+            SsaValue::RequireValue {
+                source, message, ..
+            } => vec![source, message],
             SsaValue::ArithBinOp { left, right, .. } => vec![left, right],
             SsaValue::Ternary {
                 cond,
@@ -1996,14 +2025,121 @@ pub(crate) enum SourceBody {
     Capture,
 }
 
+/// A command head, direct capture body, or arithmetic call/reference node;
+/// distinct from both the enclosing expression and the called definition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CallSource {
+    Command(crate::ir::NodeSource),
+    Capture(crate::ir::NodeSource),
+    Arithmetic(crate::ir::NodeSource),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SourceBodyEntry {
+    pub(crate) kind: SourceBody,
+    pub(crate) source: crate::ir::NodeSource,
+    pub(crate) invocation: Option<CallSource>,
+}
+
+/// Source execution boundaries, retained independently of block labels and
+/// whether this program needs signal polls. These are not a portable poll plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CheckpointKind {
+    CallEntry(Option<CallSource>),
+    CallReturn(Option<CallSource>),
+    FunctionTemplate,
+    LoopHeader,
+    ForIteration(crate::ir::NodeSource),
+    RedirectBody { site: u32 },
+    RedirectRestore { site: u32 },
+    StageEntry { index: usize },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SignalPollKind {
+    Boundary(CheckpointKind),
+    Acquisition,
+    ExternalBefore,
+    ExternalAfter,
+    PipelineBefore,
+    PipelineAfter,
+    ExecBefore,
+    ReaderFinish { site: u32 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct SignalPoll {
+    pub(crate) block: BlockId,
+    pub(crate) instruction: usize,
+    pub(crate) origin: Option<usize>,
+    pub(crate) kind: SignalPollKind,
+    pub(crate) deferred: bool,
+}
+
+/// One lowered stdout capture, linked to its source body and enclosing
+/// lowering origin. A source body can have several distinct lowered sites.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CaptureSource {
+    pub node: Option<crate::ir::NodeSource>,
+    pub origin: Option<usize>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CaptureResultKind {
+    Value(crate::ir::VarType),
+    Stdout,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct CaptureResult {
+    pub(crate) source: crate::ir::NodeSource,
+    pub(crate) kind: CaptureResultKind,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum StageRedirectTiming {
+    BeforeArguments,
+    AfterArguments,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct StageRedirects {
+    pub(crate) source: crate::ir::NodeSource,
+    pub(crate) timing: StageRedirectTiming,
+    pub(crate) parent_targets: Vec<bool>,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ResultContext {
+    #[default]
+    Statement,
+    Condition,
+    LogicalGuard,
+    Negation,
+    Return,
+}
+
+impl ResultContext {
+    pub(crate) fn consumes_result(self) -> bool {
+        match self {
+            Self::Statement => false,
+            Self::Condition | Self::LogicalGuard | Self::Negation | Self::Return => true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct SourceOrigin {
     pub(crate) span: crate::ir::Span,
+    /// Actual AST occurrence, separate from a body entry's call-site diagnostic span.
+    pub(crate) node: Option<crate::ir::NodeSource>,
     pub(crate) parent: Option<usize>,
     pub(crate) attest: Option<crate::ir::Span>,
     pub(crate) for_binding: bool,
-    pub(crate) body: Option<SourceBody>,
+    pub(crate) body: Option<SourceBodyEntry>,
     pub(crate) nonempty_test: bool,
+    /// Statement-entry consumer, not result kind, explicit discard or operational checking.
+    pub(crate) result_context: Option<ResultContext>,
 }
 
 /// How a basic block ends.
@@ -2178,6 +2314,7 @@ pub(crate) struct HandlerEntry {
 #[derive(Debug)]
 pub struct SsaProgram {
     pub(crate) source_names: crate::bindings::SourceNames,
+    pub(crate) binding_facts: crate::bindings::BindingFacts,
     pub(crate) globals: BTreeMap<String, GlobalType>,
     pub(crate) source_bindings: std::collections::HashSet<String>,
     pub(crate) immutable_bindings: std::collections::HashSet<String>,
@@ -2192,21 +2329,23 @@ pub struct SsaProgram {
     pub(crate) origins: Vec<SourceOrigin>,
     pub(crate) current_origin: Option<usize>,
     pub(crate) scratch_constructions: HashMap<usize, std::collections::HashSet<String>>,
-    pub(crate) private_initializations: std::collections::HashSet<VarRef>,
+    /// Actual meaningful-zero assignments, linked to their body-entry origins.
+    pub(crate) private_initializations: HashMap<VarRef, usize>,
+    /// Actual value/stdout selections, not transport, verdict use or reachability.
+    pub(crate) capture_results: HashMap<crate::ir::NodeId, CaptureResult>,
+    pub(crate) stage_redirects: HashMap<crate::ir::NodeId, StageRedirects>,
     /// DD#56: signals with EXIT disposition (check points inserted)
     pub exiting_signals: std::collections::HashSet<i64>,
     /// DD#14: forked pipeline stages — each stage's entry block (run by a
     /// forked child) and what it runs: the function it calls, or the command
     /// whose arguments the child lifts.
     pub(crate) compound_stages: CompoundStages,
-    /// `--manifest`: absolute paths of every external program this program
-    /// execs — direct commands, pipeline stages, and `$( … )` substitutions.
-    /// Collected at the single resolution funnel (`resolve_pipeline_command`)
-    /// so it cannot miss an external nor leak a builtin/internal sigil.
-    pub external_deps: std::collections::BTreeSet<String>,
     /// Runtime-owned descriptors must not occupy a number named by source.
     pub(crate) user_fds: Vec<i64>,
     checkpoint_blocks: std::collections::HashSet<BlockId>,
+    pub(crate) checkpoint_sites: BTreeMap<BlockId, CheckpointKind>,
+    /// Prepared native poll sites, including templates; not a portable source-edge plan.
+    pub(crate) signal_polls: Vec<SignalPoll>,
     next_block_id: usize,
 }
 
@@ -2333,6 +2472,7 @@ impl SsaProgram {
     pub fn new() -> Self {
         Self {
             source_names: crate::bindings::SourceNames::default(),
+            binding_facts: crate::bindings::BindingFacts::default(),
             globals: BTreeMap::new(),
             source_bindings: std::collections::HashSet::new(),
             immutable_bindings: std::collections::HashSet::new(),
@@ -2347,12 +2487,15 @@ impl SsaProgram {
             origins: Vec::new(),
             current_origin: None,
             scratch_constructions: HashMap::new(),
-            private_initializations: std::collections::HashSet::new(),
+            private_initializations: HashMap::new(),
+            capture_results: HashMap::new(),
+            stage_redirects: HashMap::new(),
             exiting_signals: std::collections::HashSet::new(),
             compound_stages: CompoundStages::default(),
-            external_deps: std::collections::BTreeSet::new(),
             user_fds: Vec::new(),
             checkpoint_blocks: std::collections::HashSet::new(),
+            checkpoint_sites: BTreeMap::new(),
+            signal_polls: Vec::new(),
             next_block_id: 0,
         }
     }
@@ -2375,15 +2518,48 @@ impl SsaProgram {
         id
     }
 
-    pub(crate) fn new_checkpoint_block(&mut self, label: &str) -> BlockId {
+    pub(crate) fn record_stage_redirects(
+        &mut self,
+        source: crate::ir::NodeSource,
+        timing: StageRedirectTiming,
+        parent_targets: Vec<bool>,
+    ) {
+        if parent_targets.is_empty() {
+            return;
+        }
+        if let Some(id) = source.id {
+            let fact = StageRedirects {
+                source,
+                timing,
+                parent_targets,
+            };
+            if let Some(previous) = self.stage_redirects.insert(id, fact.clone()) {
+                assert_eq!(
+                    previous, fact,
+                    "source stage redirect placement changed between lowerings"
+                );
+            }
+        }
+    }
+
+    pub(crate) fn new_checkpoint_block(&mut self, label: &str, kind: CheckpointKind) -> BlockId {
         let id = self.new_block(label);
         self.checkpoint_blocks.insert(id);
+        self.checkpoint_sites.insert(id, kind);
         id
+    }
+
+    pub(crate) fn capture_source(&self, node: Option<crate::ir::NodeSource>) -> CaptureSource {
+        CaptureSource {
+            node,
+            origin: self.current_origin,
+        }
     }
 
     pub(crate) fn enter_source(
         &mut self,
         span: crate::ir::Span,
+        node: Option<crate::ir::NodeSource>,
         attest: Option<crate::ir::Span>,
         for_binding: bool,
         block: BlockId,
@@ -2392,11 +2568,13 @@ impl SsaProgram {
         let id = self.origins.len();
         self.origins.push(SourceOrigin {
             span,
+            node,
             parent,
             attest,
             for_binding,
             body: None,
             nonempty_test: false,
+            result_context: None,
         });
         self.current_origin = Some(id);
         self.block_mut(block)
@@ -2624,29 +2802,6 @@ pub(crate) struct TailLoop {
     pub(crate) args_name: String,
 }
 
-/// DD#55: what a call of a user function hands back to its caller.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum FnClass {
-    /// No result: bare return, fall-through, or void forwarding.
-    Void,
-    /// A status the caller must handle or discard.
-    Status,
-    /// An `-> int` function's int.
-    Int,
-}
-
-/// DD#55: what one function definition's own exits decide about its class.
-#[derive(Debug, Clone)]
-pub(crate) enum ExitSummary {
-    /// An `-> int` definition.
-    Int,
-    /// Some exit hands back a status of its own.
-    Status,
-    /// Every other exit is void, so the class is that of the functions these
-    /// `return g` exits hand the result to: void when there are none.
-    Returns(Vec<String>),
-}
-
 #[derive(Debug, Clone)]
 pub(crate) struct LoopJump {
     pub predecessor: BlockId,
@@ -2668,10 +2823,12 @@ pub struct VersionState {
     pub(crate) live_locals: std::collections::HashSet<String>,
     pub(crate) checked_collections: HashMap<String, bool>,
     pub(crate) scratch: crate::scratch::Bindings,
+    /// Authored spellings of canonical bindings, for runtime messages.
+    pub(crate) source_names: crate::bindings::SourceNames,
     /// Functions known at this point in the program.
     pub known_functions: std::collections::HashSet<String>,
     /// Function IR bodies for inline expansion at call sites.
-    pub function_bodies: HashMap<String, Vec<crate::ir::Statement>>,
+    pub function_bodies: HashMap<String, crate::ir::Body>,
     /// Variable type map from type inference.
     pub type_map: HashMap<String, crate::ir::VarType>,
     /// Source names/literal operands and compiler temporaries already allocated.
@@ -2682,7 +2839,7 @@ pub struct VersionState {
     pub collections: std::collections::HashSet<String>,
     /// Variables declared readonly — error on reassignment.
     pub readonly_vars: std::collections::HashSet<String>,
-    /// Loop context stack: (header_block, exit_block) for break/continue.
+    /// Loop context stack: (continue_block, exit_block); C-for continues update first.
     pub loop_stack: Vec<(usize, usize)>,
     pub(crate) loop_jumps: HashMap<BlockId, Vec<LoopJump>>,
     /// Return target block for `return` in inlined functions.
@@ -2692,13 +2849,12 @@ pub struct VersionState {
     /// DD#55: the class of each function in force, recomputed from
     /// `exits_in_force` at each `fn` statement: what a call lowered here runs.
     pub(crate) class_in_force: HashMap<String, FnClass>,
-    /// DD#55: classes over all unique definitions (`functions::static_classes`)
-    /// for a `fn_NAME` template, which has no call site.
-    pub(crate) class_static: HashMap<String, FnClass>,
+    /// Source analyses shared with the driver, including uncalled definitions.
+    pub(crate) function_facts: std::rc::Rc<crate::function_facts::FunctionFacts>,
     /// Functions declared with `-> int` return type.
     pub function_int_typed: std::collections::HashSet<String>,
-    /// Depth counter for condition position (if/while condition, LHS of &&/||).
-    pub in_condition: u32,
+    /// The consumer of the current statement's result, cleared at body boundaries.
+    pub(crate) result_context: ResultContext,
     /// Depth counter for `-` suppression (DD#55). Raised while lowering the
     /// inner statement of `StmtKind::Suppressed`, a `-`-marked final pipe
     /// consumer, a `$(- cmd)` body and a capture condition. Each check reads
@@ -2717,6 +2873,7 @@ pub struct VersionState {
     /// for the same reason as `external_deps`; moved into `diagnostics` after
     /// each statement and at the end of `ir_to_ssa_typed`.
     pub expr_diagnostics: std::cell::RefCell<Vec<(crate::ir::Span, String)>>,
+    pub(crate) capture_results: std::cell::RefCell<HashMap<crate::ir::NodeId, CaptureResult>>,
     /// DD#75 §5: the unique array name backing the current function's `args`
     /// (e.g. `__args3`). Because `args` is compiler-managed, each inline gets a
     /// fresh name — nested/recursive calls never collide, so no SSA save/restore
@@ -2738,13 +2895,7 @@ pub struct VersionState {
     /// DD#27/§5: the self tail-call target of the function body being
     /// lowered (`enter_tail_loop`). `None` outside a function body.
     pub(crate) tail_loop: Option<TailLoop>,
-    /// `--manifest` collection: every command name resolved to a real
-    /// executable path (contains `/`) at the resolution funnel. Interior-
-    /// mutable so the immutable expression-evaluation path (`expr_to_value`
-    /// → `build_argv`) can record `$( … )` externals without threading
-    /// `&mut` through the whole evaluator. Surfaced onto
-    /// `SsaProgram::external_deps` at the end of `ir_to_ssa_typed`.
-    pub external_deps: std::cell::RefCell<std::collections::BTreeSet<String>>,
+    pub(crate) commands: std::rc::Rc<crate::resolve::ResolvedCommands>,
 
     /// DD#81 Part A: bareword command names resolved as an *external* command
     /// (not a defined-so-far function). Interior-mutable so the immutable
@@ -2820,8 +2971,32 @@ pub(crate) fn value_intrinsic_arity(name: &str) -> Option<RangeInclusive<usize>>
     }
 }
 
-pub(crate) fn lookup_has_status(name: &str, arg_count: usize) -> bool {
-    matches!(name, "arg" | "getenv") && arg_count == 1
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum IntrinsicVerdict {
+    Presence,
+    Match,
+    Creation,
+}
+
+impl IntrinsicVerdict {
+    pub(crate) fn required_use(self) -> Option<&'static str> {
+        match self {
+            Self::Presence => Some("lookup status"),
+            Self::Match => Some("boolean"),
+            Self::Creation => None,
+        }
+    }
+}
+
+/// Scalar-intrinsic verdicts, independent of value types and operational checks.
+/// Arity admission remains with each caller; absence says nothing about other results.
+pub(crate) fn intrinsic_verdict(name: &str, arg_count: usize) -> Option<IntrinsicVerdict> {
+    match name {
+        "arg" | "getenv" if arg_count == 1 => Some(IntrinsicVerdict::Presence),
+        "mkdtemp" => Some(IntrinsicVerdict::Creation),
+        _ if BuiltinCmd::from_name(name).is_regex_value() => Some(IntrinsicVerdict::Match),
+        _ => None,
+    }
 }
 
 impl VersionState {
@@ -2850,13 +3025,14 @@ impl VersionState {
             live_locals: std::collections::HashSet::new(),
             checked_collections: HashMap::new(),
             scratch: crate::scratch::Bindings::default(),
+            source_names: crate::bindings::SourceNames::default(),
             known_functions: std::collections::HashSet::new(),
             function_bodies: HashMap::new(),
             exits_in_force: HashMap::new(),
             class_in_force: HashMap::new(),
-            class_static: HashMap::new(),
+            function_facts: std::rc::Rc::default(),
             function_int_typed: std::collections::HashSet::new(),
-            in_condition: 0,
+            result_context: ResultContext::Statement,
             suppressed: 0,
             type_map,
             reserved_names,
@@ -2869,12 +3045,13 @@ impl VersionState {
             exiting_signals: std::collections::HashSet::new(),
             diagnostics: Vec::new(),
             expr_diagnostics: std::cell::RefCell::new(Vec::new()),
+            capture_results: std::cell::RefCell::new(HashMap::new()),
             current_args_name: String::new(),
             args_counter: 0,
             collection_slots: HashMap::new(),
             inlining: Vec::new(),
             tail_loop: None,
-            external_deps: std::cell::RefCell::new(std::collections::BTreeSet::new()),
+            commands: std::rc::Rc::default(),
             lowering_fn_template: false,
             externally_used: std::cell::RefCell::new(std::collections::HashSet::new()),
             next_capture_site: 0,
@@ -2900,6 +3077,21 @@ impl VersionState {
     pub(crate) fn flush_expr_diagnostics(&mut self) {
         let raised = self.expr_diagnostics.get_mut().drain(..);
         self.diagnostics.extend(raised.map(|(_, d)| d));
+    }
+
+    pub(crate) fn record_capture_result(
+        &self,
+        source: Option<crate::ir::NodeSource>,
+        kind: CaptureResultKind,
+    ) {
+        let Some(source) = source else {
+            return;
+        };
+        if let Some(id) = source.id {
+            self.capture_results
+                .borrow_mut()
+                .insert(id, CaptureResult { source, kind });
+        }
     }
 
     /// DD#27/§5: make the body of `func`, entered at `header`, the target of
@@ -3035,7 +3227,7 @@ impl VersionState {
     /// site, the name's only definition. `None` for a name with neither.
     pub(crate) fn call_class(&self, name: &str) -> Option<FnClass> {
         let classes = if self.lowering_fn_template {
-            &self.class_static
+            &self.function_facts.classes
         } else {
             &self.class_in_force
         };
@@ -3334,6 +3526,7 @@ mod unlowerable_value_tests {
                     name: "f".into(),
                     args: vec![],
                     colls: vec![],
+                    capture_source: None,
                 },
                 "FuncCall (f) should have been lifted during transform",
             ),
@@ -3342,11 +3535,14 @@ mod unlowerable_value_tests {
                     name: "g".into(),
                     args: vec![],
                     colls: vec![],
+                    source: None,
                 },
                 "IntFuncCall (g) should have been lifted during transform",
             ),
             (
-                SsaValue::CmdSubstBody { body: vec![] },
+                SsaValue::CmdSubstBody {
+                    body: crate::ir::Body::default(),
+                },
                 "CmdSubstBody should have been lifted during transform",
             ),
             (
@@ -3540,6 +3736,14 @@ mod condition_operand_tests {
     }
 }
 
+/// The byte length of a generic `:?` message's subject prefix (DD#77 rule 3).
+pub(crate) fn generic_subject_len(message: &SsaValue, subject: &str) -> i64 {
+    match message {
+        SsaValue::Literal(text) if text.starts_with(subject) => subject.len() as i64,
+        _ => unreachable!("a generic :? message is a literal beginning with its subject"),
+    }
+}
+
 #[cfg(test)]
 mod value_walk_tests {
     use super::*;
@@ -3556,17 +3760,22 @@ mod value_walk_tests {
                 name: "f".into(),
                 args: vec![*word()],
                 colls: vec![],
+                capture_source: None,
             },
             SsaValue::IntFuncCall {
                 name: "f".into(),
                 args: vec![*word()],
                 colls: vec![],
+                source: None,
             },
             SsaValue::CmdSubst {
                 argv: vec![*word()],
                 suppressed: false,
+                capture_source: None,
             },
-            SsaValue::CmdSubstBody { body: vec![] },
+            SsaValue::CmdSubstBody {
+                body: crate::ir::Body::default(),
+            },
             SsaValue::SlurpFile(word()),
             SsaValue::Concat(vec![*word(), *word()]),
             SsaValue::ArithExpr {
@@ -3609,6 +3818,7 @@ mod value_walk_tests {
             SsaValue::RequireValue {
                 source: word(),
                 message: word(),
+                subject: None,
             },
             SsaValue::ElideEmpty {
                 source: word(),

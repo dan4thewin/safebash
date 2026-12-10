@@ -1,875 +1,427 @@
-//! `--emit-ir` — structural capture of the IR as an **inert janet data
-//! literal** (DD#104).
-//!
-//! This is not a backend. Nothing here decides semantics, and the output is
-//! not a program: it is data. A consumer reads it with `(parse (slurp …))`
-//! and walks it. Janet is homoiconic, so its data syntax *is* its code
-//! syntax — the file needs no JSON parser and no preamble.
-//!
-//! Two properties are deliberate and load-bearing:
-//!
-//! 1. **Every match in this module is exhaustive — no wildcard arms.** Adding
-//!    an IR variant is therefore a *compile error* here, not a silently
-//!    omitted node. A hand-written emitter that quietly skipped a new variant
-//!    would produce a plausible-but-wrong capture, which is this project's
-//!    recurring bug class (an unresolved thing rendering as a plausible
-//!    constant). The compiler forecloses it.
-//!
-//! 2. **Tags are IR node names, not an interpretation.** `attest` is a
-//!    `Command` whose name is `"attest"`, so that is exactly how it renders;
-//!    there is no dedicated `:attest` tag, just as there is no `:run` vs
-//!    `:ok?` distinction (that is position-based *interpretation*, which
-//!    belongs to a consumer, not to a capture). Keeping this layer free of
-//!    judgement is what lets a consumer lag the compiler without the capture
-//!    silently meaning something new.
-//!
-//! `:line` is carried on statements only — enough to read the capture beside
-//! the source, without buring every expression in position noise.
+//! Canonical, inert JSON: source structure and links to the facts actually checked.
+
+use serde_json::{json, Map, Value};
 
 use crate::ir::*;
-use std::fmt::Write;
+use crate::{PreparedProgram, TaintEnforcement};
 
-/// Bumped when the shape of the emitted data changes incompatibly, so a
-/// consumer can refuse a capture it does not understand.
-pub const IR_VERSION: u32 = 4;
+mod facts;
 
-/// Render a whole program as the inert janet data literal.
-pub fn emit_ir(program: &Program) -> String {
-    let mut out = String::new();
-    out.push_str("# safebash IR capture — inert janet data (DD#104).\n");
-    out.push_str("# Read with `(parse (slurp \"prog.ir\"))`; this is data, not a program.\n");
-    let _ = writeln!(out, "{{:ir-version {}", IR_VERSION);
-    out.push_str(" :statements ");
-    stmt_list(&program.statements, 14, &mut out);
-    for (key, body) in [
-        ("exit-block", &program.exit_block),
-        ("err-block", &program.err_block),
-    ] {
-        let _ = write!(out, "\n :{key} ");
-        match body {
-            Some(body) => stmt_list(body, key.len() + 4, &mut out),
-            None => out.push_str("nil"),
-        }
-    }
-    out.push_str("}\n");
-    out
+pub(crate) const IR_VERSION: u64 = 9;
+
+pub(crate) fn emit_ir(prepared: &PreparedProgram) -> String {
+    let ssa_taint = prepared
+        .validation
+        .ssa_taint
+        .expect("IR export requires the SSA taint output gate");
+    let document = json!({
+        "ir_version": IR_VERSION,
+        "producer": {
+            "name": "sash",
+            "version": env!("CARGO_PKG_VERSION"),
+        },
+        "validation": {
+            "structure": "enforced",
+            "binding_resolution": "enforced",
+            "types": "enforced",
+            "source_taint": enforcement(prepared.validation.source_taint),
+            "ssa_taint": enforcement(ssa_taint),
+        },
+        "qualifications": {
+            "command_resolution": "producer_filesystem",
+            "lowering_observations": "native_linux",
+        },
+        "capabilities": {
+            "signal_plan": {"status": "unavailable"},
+        },
+        "program": program(&prepared.source.readable),
+        "facts": facts::emit(prepared),
+    });
+    let mut text = serde_json::to_string_pretty(&document).expect("JSON values are serializable");
+    text.push('\n');
+    text
 }
 
-// ── formatting helpers ────────────────────────────────────────────────────
-
-fn nl(ind: usize, out: &mut String) {
-    out.push('\n');
-    for _ in 0..ind {
-        out.push(' ');
-    }
-}
-
-/// A janet string literal. Escapes what janet's reader requires and renders
-/// control bytes as `\xHH` so the capture stays single-line per string.
-fn jstr(s: &str, out: &mut String) {
-    out.push('"');
-    for c in s.chars() {
-        match escape_of(c) {
-            Some(esc) => out.push_str(esc),
-            None if is_control(c) => {
-                let _ = write!(out, "\\x{:02x}", c as u32);
-            }
-            None => out.push(c),
-        }
-    }
-    out.push('"');
-}
-
-/// The characters janet's reader requires us to escape.
-fn escape_of(c: char) -> Option<&'static str> {
-    match c {
-        '"' => Some("\\\""),
-        '\\' => Some("\\\\"),
-        '\n' => Some("\\n"),
-        '\r' => Some("\\r"),
-        '\t' => Some("\\t"),
-        _ => None,
+fn enforcement(value: TaintEnforcement) -> &'static str {
+    match value {
+        TaintEnforcement::Enforced => "enforced",
+        TaintEnforcement::Bypassed => "bypassed",
     }
 }
 
-fn is_control(c: char) -> bool {
-    (c as u32) < 0x20 || (c as u32) == 0x7f
+fn program(program: &Program) -> Value {
+    json!({
+        "body": body(&program.statements),
+        "exit": program.exit_block.as_ref().map(body),
+        "err": program.err_block.as_ref().map(body),
+    })
 }
 
-fn jbool(b: bool, out: &mut String) {
-    out.push_str(if b { "true" } else { "false" });
+fn source(source: NodeSource) -> Value {
+    json!({
+        "node": source.id.map(|id| id.0),
+        "origin": origin(source.origin),
+    })
 }
 
-/// `[a b c]`, one element per line aligned under the opening bracket.
-fn stmt_list(list: &[Statement], ind: usize, out: &mut String) {
-    if list.is_empty() {
-        out.push_str("[]");
-        return;
-    }
-    out.push('[');
-    for (i, s) in list.iter().enumerate() {
-        if i > 0 {
-            nl(ind + 1, out);
-        }
-        stmt(s, ind + 1, out);
-    }
-    out.push(']');
-}
-
-fn expr_list(list: &[Expr], ind: usize, out: &mut String) {
-    if list.is_empty() {
-        out.push_str("[]");
-        return;
-    }
-    out.push('[');
-    for (i, e) in list.iter().enumerate() {
-        if i > 0 {
-            nl(ind + 1, out);
-        }
-        expr(e, ind + 1, out);
-    }
-    out.push(']');
-}
-
-// ── leaf enums ────────────────────────────────────────────────────────────
-
-fn var_type(t: VarType) -> &'static str {
-    match t {
-        VarType::String => ":string",
-        VarType::Int => ":int",
+fn origin(origin: SourceOrigin) -> Value {
+    match origin {
+        SourceOrigin::Exact { start, end } => json!({
+            "kind": "exact",
+            "start_line": start.line, "start_column": start.col,
+            "end_line": end.line, "end_column": end.col,
+        }),
+        SourceOrigin::Enclosing(at) => json!({
+            "kind": "enclosing", "line": at.line, "column": at.col,
+        }),
+        SourceOrigin::Generated => json!({"kind": "generated"}),
     }
 }
 
-fn assign_op(o: &AssignOp) -> &'static str {
-    match o {
-        AssignOp::Set => ":set",
-        AssignOp::Append => ":append",
+fn node(source: NodeSource, fields: Value) -> Value {
+    let Value::Object(fields) = fields else {
+        unreachable!("IR node fields are constructed as a JSON object")
+    };
+    let mut object = Map::new();
+    object.insert("id".into(), json!(source.id.map(|id| id.0)));
+    object.extend(fields);
+    object.insert("origin".into(), origin(source.origin));
+    Value::Object(object)
+}
+
+fn body(value: &Body) -> Value {
+    node(
+        value.source,
+        json!({"kind": "body", "statements": sequence(value, stmt)}),
+    )
+}
+
+fn sequence<T>(items: &[T], render: impl Fn(&T) -> Value) -> Value {
+    Value::Array(items.iter().map(render).collect())
+}
+
+fn var_type(value: VarType) -> &'static str {
+    match value {
+        VarType::String => "string",
+        VarType::Int => "int",
+    }
+}
+
+fn assign_op(value: &AssignOp) -> &'static str {
+    match value {
+        AssignOp::Set => "set",
+        AssignOp::Append => "append",
         AssignOp::Arith(op) => arith_op(*op),
     }
 }
 
-fn decl_keyword(k: &DeclKeyword) -> &'static str {
-    match k {
-        DeclKeyword::Declare => ":declare",
-        DeclKeyword::Export => ":export",
-        DeclKeyword::Readonly => ":readonly",
+fn decl_keyword(value: &DeclKeyword) -> &'static str {
+    match value {
+        DeclKeyword::Declare => "declare",
+        DeclKeyword::Export => "export",
+        DeclKeyword::Readonly => "readonly",
     }
 }
 
-fn redirect_op(o: RedirectOp) -> &'static str {
-    match o {
-        RedirectOp::Write => ":write",
-        RedirectOp::Append => ":append",
-        RedirectOp::Read => ":read",
-        RedirectOp::DupOutput => ":dup-output",
-        RedirectOp::DupInput => ":dup-input",
-        RedirectOp::ReadWrite => ":read-write",
+fn redirect_op(value: RedirectOp) -> &'static str {
+    match value {
+        RedirectOp::Write => "write",
+        RedirectOp::Append => "append",
+        RedirectOp::Read => "read",
+        RedirectOp::DupOutput => "dup_output",
+        RedirectOp::DupInput => "dup_input",
+        RedirectOp::ReadWrite => "read_write",
     }
 }
 
-fn list_op(o: &ListOp) -> &'static str {
-    match o {
-        ListOp::And => ":and",
-        ListOp::Or => ":or",
-        ListOp::Background => ":background",
+fn list_op(value: &ListOp) -> &'static str {
+    match value {
+        ListOp::And => "and",
+        ListOp::Or => "or",
+        ListOp::Background => "background",
     }
 }
 
-fn arith_op(o: IrArithOp) -> &'static str {
-    match o {
-        IrArithOp::Add => ":add",
-        IrArithOp::Sub => ":sub",
-        IrArithOp::Mul => ":mul",
-        IrArithOp::Div => ":div",
-        IrArithOp::Mod => ":mod",
-        IrArithOp::Pow => ":pow",
-        IrArithOp::Eq => ":eq",
-        IrArithOp::Ne => ":ne",
-        IrArithOp::Lt => ":lt",
-        IrArithOp::Le => ":le",
-        IrArithOp::Gt => ":gt",
-        IrArithOp::Ge => ":ge",
-        IrArithOp::And => ":and",
-        IrArithOp::Or => ":or",
-        IrArithOp::Shl => ":shl",
-        IrArithOp::Shr => ":shr",
-        IrArithOp::BitAnd => ":bit-and",
-        IrArithOp::BitOr => ":bit-or",
-        IrArithOp::BitXor => ":bit-xor",
+fn arith_op(value: IrArithOp) -> &'static str {
+    match value {
+        IrArithOp::Add => "add",
+        IrArithOp::Sub => "sub",
+        IrArithOp::Mul => "mul",
+        IrArithOp::Div => "div",
+        IrArithOp::Mod => "mod",
+        IrArithOp::Pow => "pow",
+        IrArithOp::Eq => "eq",
+        IrArithOp::Ne => "ne",
+        IrArithOp::Lt => "lt",
+        IrArithOp::Le => "le",
+        IrArithOp::Gt => "gt",
+        IrArithOp::Ge => "ge",
+        IrArithOp::And => "and",
+        IrArithOp::Or => "or",
+        IrArithOp::Shl => "shl",
+        IrArithOp::Shr => "shr",
+        IrArithOp::BitAnd => "bit_and",
+        IrArithOp::BitOr => "bit_or",
+        IrArithOp::BitXor => "bit_xor",
     }
 }
 
-fn unary_arith_op(o: IrUnaryArithOp) -> &'static str {
-    match o {
-        IrUnaryArithOp::Neg => ":neg",
-        IrUnaryArithOp::Pos => ":pos",
-        IrUnaryArithOp::Not => ":not",
-        IrUnaryArithOp::BitNot => ":bit-not",
+fn unary_arith_op(value: IrUnaryArithOp) -> &'static str {
+    match value {
+        IrUnaryArithOp::Neg => "neg",
+        IrUnaryArithOp::Pos => "pos",
+        IrUnaryArithOp::Not => "not",
+        IrUnaryArithOp::BitNot => "bit_not",
     }
 }
 
-/// `[x y z]` for any element type that has its own renderer. Empty renders
-/// as `[]` by construction — no special case, no way to get it wrong.
-fn seq_of<T>(items: &[T], ind: usize, out: &mut String, f: fn(&T, usize, &mut String)) {
-    out.push('[');
-    for (n, it) in items.iter().enumerate() {
-        if n > 0 {
-            nl(ind, out);
+/// Total over StmtKind; do not add a wildcard.
+fn stmt(value: &Statement) -> Value {
+    let fields = match &value.kind {
+        StmtKind::Assignment(a) => json!({
+            "kind": "assignment", "name": a.name, "op": assign_op(&a.op),
+            "index": a.index.as_ref().map(expr), "value": expr(&a.value),
+        }),
+        StmtKind::Declaration(d) => json!({
+            "kind": "declaration", "keyword": decl_keyword(&d.keyword),
+            "type": var_type(d.var_type), "flags": d.flags,
+            "assignments": sequence(&d.assignments, decl_assignment),
+        }),
+        StmtKind::Command(c) => json!({
+            "kind": "command", "name": expr(&c.name), "source_name": c.source_name,
+            "args": sequence(&c.args, expr), "best_effort": c.best_effort,
+        }),
+        StmtKind::Pipeline(p) => json!({
+            "kind": "pipeline", "negated": p.negated, "commands": sequence(&p.commands, stmt),
+        }),
+        StmtKind::If(f) => if_stmt(f),
+        StmtKind::While(w) => json!({
+            "kind": "while", "until": w.until, "condition": body(&w.condition), "body": body(&w.body),
+        }),
+        StmtKind::CFor(f) => json!({
+            "kind": "c_for", "init": body(&f.init), "condition": body(&f.condition),
+            "update": body(&f.update), "body": body(&f.body),
+        }),
+        StmtKind::For(f) => json!({
+            "kind": "for", "variable": f.variable, "words": sequence(&f.words, expr),
+            "body": body(&f.body),
+        }),
+        StmtKind::Case(c) => json!({
+            "kind": "case", "op": c.op, "value": expr(&c.value), "items": sequence(&c.items, case_item),
+        }),
+        StmtKind::Function(f) => function(f),
+        StmtKind::Redirected(r) => json!({
+            "kind": "redirected", "statement": stmt(&r.body), "redirects": sequence(&r.redirects, redirect),
+        }),
+        StmtKind::List(l) => json!({
+            "kind": "list", "op": list_op(&l.op), "left": stmt(&l.left), "right": stmt(&l.right),
+        }),
+        StmtKind::Group(g) => json!({"kind": "group", "body": body(&g.body)}),
+        StmtKind::Suppressed(inner) => json!({"kind": "suppressed", "statement": stmt(inner)}),
+        StmtKind::Negated(inner) => json!({"kind": "negated", "statement": stmt(inner)}),
+        StmtKind::ReturnProducer(inner) => {
+            json!({"kind": "return_producer", "statement": stmt(inner)})
         }
-        f(it, ind, out);
-    }
-    out.push(']');
+        StmtKind::ArithTest(a) => json!({"kind": "arith_test", "expression": arith(a)}),
+    };
+    node(value.source, fields)
 }
 
-fn opt_expr(e: Option<&Expr>, ind: usize, out: &mut String) {
-    match e {
-        Some(x) => expr(x, ind, out),
-        None => out.push_str("nil"),
-    }
+fn if_stmt(value: &If) -> Value {
+    json!({
+        "kind": "if", "condition": body(&value.condition), "then": body(&value.then_body),
+        "elifs": sequence(&value.elif_clauses, |clause| json!({
+            "condition": body(&clause.condition), "body": body(&clause.body),
+        })),
+        "else": value.else_body.as_ref().map(body),
+    })
 }
 
-fn opt_stmt_list(l: Option<&[Statement]>, ind: usize, out: &mut String) {
-    match l {
-        Some(x) => stmt_list(x, ind, out),
-        None => out.push_str("nil"),
-    }
+fn case_item(value: &CaseItem) -> Value {
+    json!({
+        "default": value.is_default, "patterns": sequence(&value.patterns, expr),
+        "body": body(&value.body),
+    })
 }
 
-// ── statements ────────────────────────────────────────────────────────────
-
-/// Pure dispatch. Every arm hands off to a per-variant helper, so this stays
-/// a flat table: adding an IR statement variant is a compile error right here.
-///
-/// **Total over the IR statement variants on purpose — do not add a
-/// wildcard.** The hand-written list above is the whole reason a new variant
-/// stops the build here instead of rendering as nothing.
-fn stmt(s: &Statement, ind: usize, out: &mut String) {
-    let (ln, i) = (s.span.line, ind + 1);
-    match &s.kind {
-        StmtKind::Assignment(a) => st_assignment(a, ln, i, out),
-        StmtKind::Declaration(d) => st_declaration(d, ln, i, out),
-        StmtKind::Command(c) => st_command(c, ln, i, out),
-        StmtKind::Pipeline(p) => st_pipeline(p, ln, i, out),
-        StmtKind::If(f) => st_if(f, ln, i, out),
-        StmtKind::While(w) => st_while(w, ln, i, out),
-        StmtKind::For(f) => st_for(f, ln, i, out),
-        StmtKind::Case(c) => st_case(c, ln, i, out),
-        StmtKind::Function(f) => st_function(f, ln, i, out),
-        StmtKind::Redirected(r) => st_redirected(r, ln, i, out),
-        StmtKind::List(l) => st_list(l, ln, i, out),
-        StmtKind::Group(g) => st_group(g, ln, i, out),
-        StmtKind::Suppressed(b) => st_wrapper(":suppressed", b, ln, i, out),
-        StmtKind::Negated(b) => st_wrapper(":negated", b, ln, i, out),
-        StmtKind::ReturnProducer(b) => st_wrapper(":return-producer", b, ln, i, out),
-        StmtKind::ArithTest(a) => st_arith_test(a, ln, i, out),
-    }
+fn function(value: &Function) -> Value {
+    let annotation = match value.return_type {
+        VarType::Int => Some("int"),
+        VarType::String => None,
+    };
+    json!({
+        "kind": "function", "name": value.name,
+        "return_annotation": annotation, "body": body(&value.body),
+    })
 }
 
-fn st_assignment(a: &Assignment, ln: usize, i: usize, out: &mut String) {
-    let _ = write!(out, "{{:kind :assignment :line {}", ln);
-    nl(i, out);
-    out.push_str(":assign ");
-    assignment(a, i + 8, out);
-    out.push('}');
+fn decl_assignment(value: &DeclAssignment) -> Value {
+    node(
+        value.source,
+        json!({
+            "kind": "declaration_target", "name": value.name, "value": value.value.as_ref().map(expr),
+        }),
+    )
 }
 
-fn st_declaration(d: &Declaration, ln: usize, i: usize, out: &mut String) {
-    let _ = write!(
-        out,
-        "{{:kind :declaration :line {} :keyword {} :type {}",
-        ln,
-        decl_keyword(&d.keyword),
-        var_type(d.var_type)
-    );
-    nl(i, out);
-    out.push_str(":flags [");
-    for (n, f) in d.flags.iter().enumerate() {
-        if n > 0 {
-            out.push(' ');
+fn redirect(value: &Redirect) -> Value {
+    json!({"fd": value.fd, "op": redirect_op(value.op), "target": expr(&value.target)})
+}
+
+/// Total over ExprKind; do not add a wildcard.
+fn expr(value: &Expr) -> Value {
+    let fields = match &value.kind {
+        ExprKind::Literal(s) => json!({"kind": "literal", "value": s}),
+        ExprKind::SingleQuoted(s) => json!({"kind": "single_quoted", "value": s}),
+        ExprKind::SimpleExpansion(name) => json!({"kind": "simple_expansion", "name": name}),
+        ExprKind::DoubleQuoted(parts) => {
+            json!({"kind": "double_quoted", "parts": sequence(parts, expr)})
         }
-        jstr(f, out);
-    }
-    out.push(']');
-    nl(i, out);
-    out.push_str(":assignments ");
-    seq_of(&d.assignments, i + 14, out, decl_assignment);
-    out.push('}');
-}
-
-fn st_command(c: &Command, ln: usize, i: usize, out: &mut String) {
-    let _ = write!(out, "{{:kind :command :line {}", ln);
-    nl(i, out);
-    out.push_str(":name ");
-    expr(&c.name, i + 6, out);
-    nl(i, out);
-    out.push_str(":args ");
-    expr_list(&c.args, i + 6, out);
-    nl(i, out);
-    out.push_str(":best-effort ");
-    jbool(c.best_effort, out);
-    out.push('}');
-}
-
-fn st_pipeline(p: &Pipeline, ln: usize, i: usize, out: &mut String) {
-    let _ = write!(out, "{{:kind :pipeline :line {} :negated ", ln);
-    jbool(p.negated, out);
-    nl(i, out);
-    out.push_str(":commands ");
-    stmt_list(&p.commands, i + 10, out);
-    out.push('}');
-}
-
-fn st_if(f: &If, ln: usize, i: usize, out: &mut String) {
-    let _ = write!(out, "{{:kind :if :line {}", ln);
-    nl(i, out);
-    out.push_str(":condition ");
-    stmt_list(&f.condition, i + 11, out);
-    nl(i, out);
-    out.push_str(":then ");
-    stmt_list(&f.then_body, i + 6, out);
-    nl(i, out);
-    out.push_str(":elifs ");
-    seq_of(&f.elif_clauses, i + 8, out, elif_clause);
-    nl(i, out);
-    out.push_str(":else ");
-    opt_stmt_list(f.else_body.as_deref(), i + 6, out);
-    out.push('}');
-}
-
-fn elif_clause(e: &ElifClause, ind: usize, out: &mut String) {
-    out.push_str("{:condition ");
-    stmt_list(&e.condition, ind + 11, out);
-    nl(ind + 1, out);
-    out.push_str(":body ");
-    stmt_list(&e.body, ind + 7, out);
-    out.push('}');
-}
-
-fn st_while(w: &While, ln: usize, i: usize, out: &mut String) {
-    let _ = write!(out, "{{:kind :while :line {} :until ", ln);
-    jbool(w.until, out);
-    nl(i, out);
-    out.push_str(":condition ");
-    stmt_list(&w.condition, i + 11, out);
-    nl(i, out);
-    out.push_str(":body ");
-    stmt_list(&w.body, i + 6, out);
-    out.push('}');
-}
-
-fn st_for(f: &For, ln: usize, i: usize, out: &mut String) {
-    let _ = write!(out, "{{:kind :for :line {} :var ", ln);
-    jstr(&f.variable, out);
-    nl(i, out);
-    out.push_str(":words ");
-    expr_list(&f.words, i + 7, out);
-    nl(i, out);
-    out.push_str(":body ");
-    stmt_list(&f.body, i + 6, out);
-    out.push('}');
-}
-
-fn st_case(c: &Case, ln: usize, i: usize, out: &mut String) {
-    let _ = write!(out, "{{:kind :case :line {} :op ", ln);
-    jstr(&c.op, out);
-    nl(i, out);
-    out.push_str(":value ");
-    expr(&c.value, i + 7, out);
-    nl(i, out);
-    out.push_str(":items ");
-    seq_of(&c.items, i + 8, out, case_item);
-    out.push('}');
-}
-
-fn case_item(item: &CaseItem, ind: usize, out: &mut String) {
-    out.push_str("{:default ");
-    jbool(item.is_default, out);
-    nl(ind + 1, out);
-    out.push_str(":patterns ");
-    expr_list(&item.patterns, ind + 11, out);
-    nl(ind + 1, out);
-    out.push_str(":body ");
-    stmt_list(&item.body, ind + 7, out);
-    out.push('}');
-}
-
-fn st_function(f: &Function, ln: usize, i: usize, out: &mut String) {
-    let _ = write!(out, "{{:kind :function :line {} :name ", ln);
-    jstr(&f.name, out);
-    let _ = write!(out, " :returns {}", var_type(f.return_type));
-    nl(i, out);
-    out.push_str(":body ");
-    stmt_list(&f.body, i + 6, out);
-    out.push('}');
-}
-
-fn st_redirected(r: &Redirected, ln: usize, i: usize, out: &mut String) {
-    let _ = write!(out, "{{:kind :redirected :line {}", ln);
-    nl(i, out);
-    out.push_str(":body ");
-    stmt(&r.body, i + 6, out);
-    nl(i, out);
-    out.push_str(":redirects ");
-    seq_of(&r.redirects, i + 12, out, redirect);
-    out.push('}');
-}
-
-fn st_list(l: &List, ln: usize, i: usize, out: &mut String) {
-    let _ = write!(out, "{{:kind :list :line {} :op {}", ln, list_op(&l.op));
-    nl(i, out);
-    out.push_str(":left ");
-    stmt(&l.left, i + 6, out);
-    nl(i, out);
-    out.push_str(":right ");
-    stmt(&l.right, i + 7, out);
-    out.push('}');
-}
-
-fn st_group(g: &Group, ln: usize, i: usize, out: &mut String) {
-    let _ = write!(out, "{{:kind :group :line {}", ln);
-    nl(i, out);
-    out.push_str(":body ");
-    stmt_list(&g.body, i + 6, out);
-    out.push('}');
-}
-
-/// `- cmd`, `! cmd` and `return <producer>` all wrap exactly one statement.
-fn st_wrapper(tag: &str, inner: &Statement, ln: usize, i: usize, out: &mut String) {
-    let _ = write!(out, "{{:kind {} :line {}", tag, ln);
-    nl(i, out);
-    out.push_str(":stmt ");
-    stmt(inner, i + 6, out);
-    out.push('}');
-}
-
-fn st_arith_test(a: &ArithExpr, ln: usize, i: usize, out: &mut String) {
-    let _ = write!(out, "{{:kind :arith-test :line {}", ln);
-    nl(i, out);
-    out.push_str(":expr ");
-    arith(a, i + 6, out);
-    out.push('}');
-}
-
-fn assignment(a: &Assignment, ind: usize, out: &mut String) {
-    out.push_str("{:name ");
-    jstr(&a.name, out);
-    let _ = write!(out, " :op {}", assign_op(&a.op));
-    nl(ind + 1, out);
-    out.push_str(":index ");
-    opt_expr(a.index.as_ref(), ind + 8, out);
-    nl(ind + 1, out);
-    out.push_str(":value ");
-    expr(&a.value, ind + 8, out);
-    out.push('}');
-}
-
-/// A declaration's `name` / `name=value`. No `:op` or `:index`: a declaration
-/// creates a binding, so `+=` is rejected (SB4065) and an index never parses.
-/// `:value nil` is a bare declaration (`int x`) — distinct from `:value ""`.
-fn decl_assignment(a: &DeclAssignment, ind: usize, out: &mut String) {
-    out.push_str("{:name ");
-    jstr(&a.name, out);
-    nl(ind + 1, out);
-    out.push_str(":value ");
-    opt_expr(a.value.as_ref(), ind + 8, out);
-    out.push('}');
-}
-
-fn redirect(r: &Redirect, ind: usize, out: &mut String) {
-    out.push_str("{:fd ");
-    match r.fd {
-        Some(fd) => {
-            let _ = write!(out, "{}", fd);
+        ExprKind::Concat(parts) => json!({"kind": "concat", "parts": sequence(parts, expr)}),
+        ExprKind::Array(items) => json!({"kind": "array", "items": sequence(items, expr)}),
+        ExprKind::AssocArray(items) => json!({
+            "kind": "assoc_array",
+            "items": sequence(items, |(key, value)| json!({"key": key, "value": expr(value)})),
+        }),
+        ExprKind::ParameterExpansion(p) => json!({
+            "kind": "parameter_expansion", "name": p.name, "operator": p.operator,
+            "taint_off": p.taint_off, "index": p.index.as_ref().map(|e| expr(e)),
+            "operand": p.operand.as_ref().map(|e| expr(e)),
+        }),
+        ExprKind::Subscript { name, index } => json!({
+            "kind": "subscript", "name": name, "index": expr(index),
+        }),
+        ExprKind::CommandSubstitution(inner) => {
+            json!({"kind": "command_substitution", "body": body(inner)})
         }
-        None => out.push_str("nil"),
-    }
-    let _ = write!(out, " :op {}", redirect_op(r.op));
-    nl(ind + 1, out);
-    out.push_str(":target ");
-    expr(&r.target, ind + 9, out);
-    out.push('}');
+        ExprKind::SlurpFile(path) => json!({"kind": "slurp_file", "path": expr(path)}),
+        ExprKind::Arithmetic(a) => json!({"kind": "arithmetic", "expression": arith(a)}),
+        ExprKind::Test(t) => json!({"kind": "test", "expression": test(t)}),
+    };
+    node(value.source, fields)
 }
 
-// ── expressions ───────────────────────────────────────────────────────────
-
-/// `ExprKind` has 12 variants — too few for the complexity gate's
-/// pure-dispatcher exemption, too many for its 3×-mean bar. Splitting on the
-/// real seam (a *word* is text or a list of text; a *composite* has inner
-/// structure) keeps both halves flat. Note the second half lists the word
-/// variants explicitly rather than using `_`, so a new variant is still a
-/// compile error in BOTH functions, not a silent fallthrough.
-///
-/// **Total over `ExprKind` on purpose — do not add a wildcard.**
-fn expr(e: &Expr, ind: usize, out: &mut String) {
-    let i = ind + 1;
-    match &e.kind {
-        ExprKind::Literal(s) => ex_word(":literal", ":value", s, out),
-        ExprKind::SingleQuoted(s) => ex_word(":single-quoted", ":value", s, out),
-        ExprKind::SimpleExpansion(n) => ex_word(":simple-expansion", ":name", n, out),
-        ExprKind::DoubleQuoted(p) => ex_seq(":double-quoted", ":parts", p, i + 28, out),
-        ExprKind::Concat(p) => ex_seq(":concat", ":parts", p, i + 22, out),
-        ExprKind::Array(p) => ex_seq(":array", ":items", p, i + 21, out),
-        ExprKind::AssocArray(_)
-        | ExprKind::ParameterExpansion(_)
-        | ExprKind::Subscript { .. }
-        | ExprKind::CommandSubstitution(_)
-        | ExprKind::SlurpFile(_)
-        | ExprKind::Arithmetic(_)
-        | ExprKind::Test(_) => expr_composite(&e.kind, i, out),
-    }
+/// Total over TestExprKind; do not add a wildcard.
+fn test(value: &TestExpr) -> Value {
+    let fields = match &value.kind {
+        TestExprKind::Unary { op, operand } => json!({
+            "kind": "test_unary", "op": op, "operand": expr(operand),
+        }),
+        TestExprKind::Binary { left, op, right } => json!({
+            "kind": "test_binary", "op": op, "left": expr(left), "right": expr(right),
+        }),
+        TestExprKind::Not(inner) => json!({"kind": "test_not", "expression": test(inner)}),
+        TestExprKind::And(left, right) => json!({
+            "kind": "test_and", "left": test(left), "right": test(right),
+        }),
+        TestExprKind::Or(left, right) => json!({
+            "kind": "test_or", "left": test(left), "right": test(right),
+        }),
+    };
+    node(value.source, fields)
 }
 
-fn expr_composite(k: &ExprKind, i: usize, out: &mut String) {
-    match k {
-        ExprKind::AssocArray(pairs) => ex_assoc(pairs, i, out),
-        ExprKind::ParameterExpansion(p) => ex_param(p, i, out),
-        ExprKind::Subscript { name, index } => ex_subscript(name, index, i, out),
-        ExprKind::CommandSubstitution(body) => ex_cmdsub(body, i, out),
-        ExprKind::SlurpFile(path) => ex_slurp(path, i, out),
-        ExprKind::Arithmetic(a) => ex_arithmetic(a, i, out),
-        ExprKind::Test(t) => ex_test(t, i, out),
-        ExprKind::Literal(_)
-        | ExprKind::SingleQuoted(_)
-        | ExprKind::SimpleExpansion(_)
-        | ExprKind::DoubleQuoted(_)
-        | ExprKind::Concat(_)
-        | ExprKind::Array(_) => unreachable!("word forms are handled by expr()"),
-    }
-}
-
-fn ex_word(tag: &str, key: &str, s: &str, out: &mut String) {
-    let _ = write!(out, "{{:kind {} {} ", tag, key);
-    jstr(s, out);
-    out.push('}');
-}
-
-fn ex_seq(tag: &str, key: &str, parts: &[Expr], ind: usize, out: &mut String) {
-    let _ = write!(out, "{{:kind {} {} ", tag, key);
-    expr_list(parts, ind, out);
-    out.push('}');
-}
-
-fn assoc_pair(p: &(String, Expr), ind: usize, out: &mut String) {
-    out.push_str("{:key ");
-    jstr(&p.0, out);
-    out.push_str(" :value ");
-    expr(&p.1, ind + 8, out);
-    out.push('}');
-}
-
-fn ex_assoc(pairs: &[(String, Expr)], i: usize, out: &mut String) {
-    out.push_str("{:kind :assoc-array :pairs ");
-    seq_of(pairs, i + 28, out, assoc_pair);
-    out.push('}');
-}
-
-fn ex_param(p: &ParameterExpansion, i: usize, out: &mut String) {
-    out.push_str("{:kind :parameter-expansion :name ");
-    jstr(&p.name, out);
-    out.push_str(" :operator ");
-    match &p.operator {
-        Some(op) => jstr(op, out),
-        None => out.push_str("nil"),
-    }
-    out.push_str(" :taint-off ");
-    jbool(p.taint_off, out);
-    nl(i, out);
-    out.push_str(":index ");
-    opt_expr(p.index.as_deref(), i + 7, out);
-    nl(i, out);
-    out.push_str(":operand ");
-    opt_expr(p.operand.as_deref(), i + 9, out);
-    out.push('}');
-}
-
-fn ex_subscript(name: &str, index: &Expr, i: usize, out: &mut String) {
-    out.push_str("{:kind :subscript :name ");
-    jstr(name, out);
-    nl(i, out);
-    out.push_str(":index ");
-    expr(index, i + 7, out);
-    out.push('}');
-}
-
-fn ex_cmdsub(body: &[Statement], i: usize, out: &mut String) {
-    out.push_str("{:kind :command-substitution :body ");
-    stmt_list(body, i + 34, out);
-    out.push('}');
-}
-
-fn ex_slurp(path: &Expr, i: usize, out: &mut String) {
-    out.push_str("{:kind :slurp-file :path ");
-    expr(path, i + 25, out);
-    out.push('}');
-}
-
-fn ex_arithmetic(a: &ArithExpr, i: usize, out: &mut String) {
-    out.push_str("{:kind :arithmetic :expr ");
-    arith(a, i + 25, out);
-    out.push('}');
-}
-
-fn ex_test(t: &TestExpr, i: usize, out: &mut String) {
-    out.push_str("{:kind :test :expr ");
-    test(t, i + 19, out);
-    out.push('}');
-}
-
-fn test(t: &TestExpr, ind: usize, out: &mut String) {
-    let i = ind + 1;
-    match t {
-        TestExpr::Unary { op, operand } => {
-            out.push_str("{:kind :unary :op ");
-            jstr(op, out);
-            nl(i, out);
-            out.push_str(":operand ");
-            expr(operand, i + 9, out);
-            out.push('}');
-        }
-        TestExpr::Binary { left, op, right } => {
-            out.push_str("{:kind :binary :op ");
-            jstr(op, out);
-            nl(i, out);
-            out.push_str(":left ");
-            expr(left, i + 6, out);
-            nl(i, out);
-            out.push_str(":right ");
-            expr(right, i + 7, out);
-            out.push('}');
-        }
-        TestExpr::Not(inner) => {
-            out.push_str("{:kind :not :expr ");
-            test(inner, i + 18, out);
-            out.push('}');
-        }
-        TestExpr::And(l, r) => test_pair(":and", l, r, i, out),
-        TestExpr::Or(l, r) => test_pair(":or", l, r, i, out),
-    }
-}
-
-fn test_pair(tag: &str, l: &TestExpr, r: &TestExpr, i: usize, out: &mut String) {
-    let _ = write!(out, "{{:kind {}", tag);
-    nl(i, out);
-    out.push_str(":left ");
-    test(l, i + 6, out);
-    nl(i, out);
-    out.push_str(":right ");
-    test(r, i + 7, out);
-    out.push('}');
-}
-
-// ── arithmetic ────────────────────────────────────────────────────────────
-
-/// Pure dispatch, same contract as [`stmt`].
-fn arith(a: &ArithExpr, ind: usize, out: &mut String) {
-    let i = ind + 1;
-    match a {
-        ArithExpr::Literal(n) => {
-            let _ = write!(out, "{{:kind :arith-literal :value {}}}", n);
-        }
-        ArithExpr::Var(n) => ex_word(":arith-var", ":name", n, out),
-        ArithExpr::DollarVar(n) => ex_word(":arith-dollar-var", ":name", n, out),
-        ArithExpr::BinOp { left, op, right } => ar_binop(*op, left, right, i, out),
-        ArithExpr::UnaryOp { op, operand } => ar_unop(*op, operand, i, out),
-        ArithExpr::PostIncDec { .. } => {
-            unreachable!("{}", crate::ir::ARITH_IR_MUTATION_INVARIANT)
-        }
-        ArithExpr::PreIncDec { .. } => unreachable!("{}", crate::ir::PREFIX_INCDEC_INVARIANT),
-        ArithExpr::Assign { var, value } => ar_assign(var, None, value, i, out),
-        ArithExpr::CompoundAssign { var, op, value } => ar_assign(var, Some(*op), value, i, out),
-        ArithExpr::Ternary {
+/// Total over ArithExprKind; do not add a wildcard.
+fn arith(value: &ArithExpr) -> Value {
+    let fields = match &value.kind {
+        ArithExprKind::Literal(n) => json!({"kind": "arith_literal", "value": n}),
+        ArithExprKind::Var(name) => json!({"kind": "arith_var", "name": name}),
+        ArithExprKind::DollarVar(name) => json!({"kind": "arith_dollar_var", "name": name}),
+        ArithExprKind::BinOp { left, op, right } => json!({
+            "kind": "arith_binary", "op": arith_op(*op), "left": arith(left), "right": arith(right),
+        }),
+        ArithExprKind::UnaryOp { op, operand } => json!({
+            "kind": "arith_unary", "op": unary_arith_op(*op), "operand": arith(operand),
+        }),
+        ArithExprKind::Assign { var, value } => json!({
+            "kind": "arith_assign", "name": var, "value": arith(value),
+        }),
+        ArithExprKind::CompoundAssign { var, op, value } => json!({
+            "kind": "arith_compound_assign", "name": var, "op": arith_op(*op), "value": arith(value),
+        }),
+        ArithExprKind::Ternary {
             cond,
             true_val,
             false_val,
-        } => ar_ternary(cond, true_val, false_val, i, out),
-        ArithExpr::Comma(items) => ar_comma(items, i, out),
-        ArithExpr::FuncCall { name, args } => ar_funcall(name, args, i, out),
-        ArithExpr::Paren(inner) => ar_paren(inner, i, out),
-        ArithExpr::Expansion(e) => ar_expansion(e, i, out),
-        ArithExpr::Subscript { name, index } => ar_subscript(name, index, i, out),
-        ArithExpr::SubscriptAssign { .. } => {
-            unreachable!("{}", crate::ir::ARITH_IR_MUTATION_INVARIANT)
+        } => json!({
+            "kind": "arith_ternary", "condition": arith(cond),
+            "then": arith(true_val), "else": arith(false_val),
+        }),
+        ArithExprKind::Comma(items) => {
+            json!({"kind": "arith_comma", "items": sequence(items, arith)})
         }
-    }
-}
-
-fn ar_binop(op: IrArithOp, left: &ArithExpr, right: &ArithExpr, i: usize, out: &mut String) {
-    let _ = write!(out, "{{:kind :arith-binop :op {}", arith_op(op));
-    nl(i, out);
-    out.push_str(":left ");
-    arith(left, i + 6, out);
-    nl(i, out);
-    out.push_str(":right ");
-    arith(right, i + 7, out);
-    out.push('}');
-}
-
-fn ar_unop(op: IrUnaryArithOp, operand: &ArithExpr, i: usize, out: &mut String) {
-    let _ = write!(out, "{{:kind :arith-unop :op {}", unary_arith_op(op));
-    nl(i, out);
-    out.push_str(":operand ");
-    arith(operand, i + 9, out);
-    out.push('}');
-}
-
-fn ar_assign(var: &str, op: Option<IrArithOp>, value: &ArithExpr, i: usize, out: &mut String) {
-    match op {
-        Some(o) => {
-            out.push_str("{:kind :arith-compound-assign :var ");
-            jstr(var, out);
-            let _ = write!(out, " :op {}", arith_op(o));
+        ArithExprKind::FuncCall { name, args } => json!({
+            "kind": "arith_call", "name": name, "args": sequence(args, arith),
+        }),
+        ArithExprKind::Paren(inner) => json!({"kind": "arith_paren", "expression": arith(inner)}),
+        ArithExprKind::Expansion(e) => json!({"kind": "arith_expansion", "expression": expr(e)}),
+        ArithExprKind::Subscript { name, index } => json!({
+            "kind": "arith_subscript", "name": name, "index": arith(index),
+        }),
+        ArithExprKind::PostIncDec { .. } | ArithExprKind::SubscriptAssign { .. } => {
+            unreachable!("{}", ARITH_IR_MUTATION_INVARIANT)
         }
-        None => {
-            out.push_str("{:kind :arith-assign :var ");
-            jstr(var, out);
-        }
-    }
-    nl(i, out);
-    out.push_str(":value ");
-    arith(value, i + 7, out);
-    out.push('}');
+        ArithExprKind::PreIncDec { .. } => unreachable!("{}", PREFIX_INCDEC_INVARIANT),
+    };
+    node(value.source, fields)
 }
 
-fn ar_ternary(c: &ArithExpr, t: &ArithExpr, f: &ArithExpr, i: usize, out: &mut String) {
-    out.push_str("{:kind :arith-ternary");
-    for (key, e) in [(":cond ", c), (":then ", t), (":else ", f)] {
-        nl(i, out);
-        out.push_str(key);
-        arith(e, i + 6, out);
-    }
-    out.push('}');
-}
-
-fn ar_comma(items: &[ArithExpr], i: usize, out: &mut String) {
-    out.push_str("{:kind :arith-comma :items ");
-    seq_of(items, i + 28, out, arith);
-    out.push('}');
-}
-
-fn ar_funcall(name: &str, args: &[ArithExpr], i: usize, out: &mut String) {
-    out.push_str("{:kind :arith-funcall :name ");
-    jstr(name, out);
-    nl(i, out);
-    out.push_str(":args ");
-    seq_of(args, i + 7, out, arith);
-    out.push('}');
-}
-
-fn ar_paren(inner: &ArithExpr, i: usize, out: &mut String) {
-    out.push_str("{:kind :arith-paren :expr ");
-    arith(inner, i + 25, out);
-    out.push('}');
-}
-
-fn ar_expansion(e: &Expr, i: usize, out: &mut String) {
-    out.push_str("{:kind :arith-expansion :expr ");
-    expr(e, i + 29, out);
-    out.push('}');
-}
-
-fn ar_subscript(name: &str, index: &ArithExpr, i: usize, out: &mut String) {
-    out.push_str("{:kind :arith-subscript :name ");
-    jstr(name, out);
-    nl(i, out);
-    out.push_str(":index ");
-    arith(index, i + 7, out);
-    out.push('}');
-}
-
-/// The should-never-run assertions in this file guard shapes an earlier pass
-/// makes unreachable: `expr()` splits the word forms off before
-/// `expr_composite` sees them, and `ARITH_IR_MUTATION_INVARIANT` /
-/// `PREFIX_INCDEC_INVARIANT` name the parse-time lowering and the SB4020 gate
-/// that between them keep every mutation node out of the serialiser. DG's
-/// rule for the coverage campaign: an unreachable assertion earns a unit test
-/// proving it catches what it claims. A test that stops panicking means the
-/// earlier pass has a hole.
 #[cfg(test)]
 mod invariant_tests {
     use super::*;
 
     #[test]
     fn export_and_multiple_flags_survive_whole_program_serialization() {
-        let rendered = emit_ir(&Program {
-            statements: vec![Statement {
-                kind: StmtKind::Declaration(Declaration {
+        let rendered = program(&Program {
+            statements: vec![Statement::new(
+                StmtKind::Declaration(Declaration {
                     keyword: DeclKeyword::Export,
                     var_type: VarType::String,
                     flags: vec!["-a".into(), "-r".into()],
                     assignments: vec![],
                 }),
-                span: crate::ir::Span::new(7, 1),
-            }],
+                Span::new(7, 1),
+            )]
+            .into(),
             exit_block: None,
             err_block: None,
         });
-        assert!(
-            rendered.contains("{:kind :declaration :line 7 :keyword :export "),
-            "{rendered}"
+        let declaration = &rendered["body"]["statements"][0];
+        assert_eq!(declaration["keyword"], "export");
+        assert_eq!(declaration["flags"], json!(["-a", "-r"]));
+        assert_eq!(declaration["id"], Value::Null);
+        assert_eq!(
+            declaration["origin"],
+            json!({"kind": "enclosing", "line": 7, "column": 1})
         );
-        assert!(rendered.contains(":flags [\"-a\" \"-r\"]"), "{rendered}");
-    }
-
-    #[test]
-    fn expr_composite_rejects_every_word_form() {
-        let forms = [
-            ExprKind::Literal("a".into()),
-            ExprKind::SingleQuoted("a".into()),
-            ExprKind::SimpleExpansion("a".into()),
-            ExprKind::DoubleQuoted(vec![]),
-            ExprKind::Concat(vec![]),
-            ExprKind::Array(vec![]),
-        ];
-        for k in forms {
-            let caught = std::panic::catch_unwind(|| {
-                let mut out = String::new();
-                expr_composite(&k, 0, &mut out);
-            });
-            assert!(caught.is_err(), "{k:?} should be handled by expr()");
-        }
     }
 
     #[test]
     #[should_panic(expected = "lowered away at parse time")]
     fn arith_rejects_post_incdec() {
-        let mut out = String::new();
-        arith(
-            &ArithExpr::PostIncDec {
-                var: "x".into(),
-                inc: true,
-            },
-            0,
-            &mut out,
-        );
+        arith(&ArithExpr::generated(ArithExprKind::PostIncDec {
+            var: "x".into(),
+            inc: true,
+        }));
     }
 
     #[test]
     #[should_panic(expected = "lowered away at parse time")]
     fn arith_rejects_subscript_assign() {
-        let mut out = String::new();
-        arith(
-            &ArithExpr::SubscriptAssign {
-                name: "a".into(),
-                index: Box::new(ArithExpr::Literal(0)),
-                op: None,
-                value: Box::new(ArithExpr::Literal(1)),
-            },
-            0,
-            &mut out,
-        );
+        arith(&ArithExpr::generated(ArithExprKind::SubscriptAssign {
+            name: "a".into(),
+            index: Box::new(ArithExpr::generated(ArithExprKind::Literal(0))),
+            op: None,
+            value: Box::new(ArithExpr::generated(ArithExprKind::Literal(1))),
+        }));
     }
 
     #[test]
     #[should_panic(expected = "prefix ++/-- never survives the parser")]
     fn arith_rejects_prefix_incdec() {
-        let mut out = String::new();
-        arith(
-            &ArithExpr::PreIncDec {
-                var: "x".into(),
-                inc: true,
-            },
-            0,
-            &mut out,
-        );
+        arith(&ArithExpr::generated(ArithExprKind::PreIncDec {
+            var: "x".into(),
+            inc: true,
+        }));
     }
 }

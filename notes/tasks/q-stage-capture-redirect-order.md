@@ -30,10 +30,12 @@ within the words.
 
 ## Recorded evidence and required results
 
-A pipeline stage currently applies its own redirects and then evaluates
-its argument captures. A statement evaluates its arguments first. Since
+The original measured stage path applies its own redirects and then evaluates
+its argument captures; the corresponding standalone capture is lifted first.
+That does not establish arguments-first for every ordinary operand. The
+2026-12-05 evidence below demonstrates ordinary-command failures too. Since
 F2 (B81, journal 539), a command stage's captures run inside the child,
-matching the pre-existing function-stage timing.
+matching the pre-existing function-stage process placement.
 
 These existing spec results were not re-run for the decision recording:
 
@@ -50,6 +52,32 @@ stderr split. Its integer helper writes `helper ran` to stderr and returns
 7. Both outer commands print 7; only the pipeline's attached error file
 receives the helper's message. Under the ruling, both messages go to
 inherited stderr and both files stay empty. This was not a C measurement.
+
+## Broader native evidence, 2026-12-05
+
+The C++ integration work at `7ff1d48b` exposed ordinary partial-lifting
+failures as well as the stage split. Its frozen native compiler truncates
+`argument.out` before a fatal arithmetic argument in
+`redirect-argument-order.sb` and `redirect-partial-order.sb`; the required
+result leaves the preceding `keep` contents intact. Conditional and reader
+controls preserve their files already. Do not extrapolate the earlier
+standalone capture result to every argument shape.
+
+The native external-stage and builtin-stage fixtures
+`pipeline-redirect-before-arguments.sb` and
+`pipeline-redirect-builtin-arguments.sb` create `early.err` and `early.out`
+before their argument failure; the required result leaves both absent.
+All four discrepancies have explicit native-only file expectations in the
+[generated corpus](https://github.com/dan4thewin/safebash/blob/7049ad4b96da26707b20b77df11f011b41739ca4/sash-cpp/tests/generated.py), not a blanket ordering
+skip. These are native execution observations, not fresh C-backend results.
+
+DG directed the independent C++ consumer to apply the settled rule consistently
+now and leave this native repair backlogged. Its
+[delivery record](../../notes-exp/journal/066-ordered-redirects-and-exec-targets.md)
+pins argument retention and target/application order with independent compiled
+controls. No ordinary-command timing table should be introduced merely to
+preserve the native defect. This task remains open for shared native/C
+lowering and real-CLI regression proof.
 
 ## Implementation boundaries
 

@@ -25,6 +25,10 @@ ROOT = Path(__file__).resolve().parent.parent
 HOST_FILES = {"cli.sh"}
 NATIVE_ONLY = {"convert.sh", "trace.sh"}
 MACHINES = {"x86_64": 62, "aarch64": 183}
+RUNTIME_PATHS = {
+    "runtime": "sash-rt/target/release/libsash_rt.a",
+    "trace_runtime": "sash-rt/target/trace/release/libsash_rt.a",
+}
 SYSTEM_PATH = "/usr/bin:/bin:/usr/sbin:/sbin"
 FILE_TIMEOUT = 2400
 COMPILE_TIMEOUT = 180
@@ -164,6 +168,8 @@ def sash_arguments(argv, cwd, work, root, runtime, linker, target):
         elif mode == "extract" and arg in ("source", "ir", "manifest"):
             pass
         elif arg in SASH_FLAGS:
+            if arg == "--trace":
+                runtime = work / "repo" / RUNTIME_PATHS["trace_runtime"]
             if arg in ("--emit-c", "--emit-ir", "--manifest", "-h", "--help"):
                 mode = arg
         elif arg.startswith("--heap-size="):
@@ -517,9 +523,10 @@ def stage_compiler(config, work):
             destination = release / name
             shutil.copy2(config[key], destination)
             server[key] = str(destination)
-        runtime = root / "sash-rt/target/release/libsash_rt.a"
-        runtime.parent.mkdir(parents=True)
-        shutil.copy2(config["compiler_runtime"], runtime)
+        for key, relative in RUNTIME_PATHS.items():
+            runtime = root / relative
+            runtime.parent.mkdir(parents=True)
+            shutil.copy2(config["compiler_" + key], runtime)
         (root / "spec").mkdir()
         for name in ("common.sh", *HOST_FILES):
             shutil.copy2(ROOT / "spec" / name, root / "spec" / name)
@@ -530,8 +537,8 @@ def stage_compiler(config, work):
 def compiler_inputs(work):
     return {name: digest(work / name) for name in (
         "compiler/target/release/sash", "compiler/target/release/sash-convert",
-        "compiler/sash-rt/target/release/libsash_rt.a",
-        "repo/sash-rt/target/release/libsash_rt.a",
+        *(f"{root}/{relative}" for root in ("compiler", "repo")
+          for relative in RUNTIME_PATHS.values()),
     )}
 
 
@@ -586,9 +593,11 @@ def stage(config, run):
     elf(release / "sash-expand", MACHINES[config["target"]])
     if config["compiler_location"] == "host":
         build_target_helpers(config, work, ROOT / "sash-rt/csrc")
-    runtime = work / "repo/sash-rt/target/release/libsash_rt.a"
-    runtime.parent.mkdir(parents=True)
-    shutil.copy2(config["runtime"], runtime)
+    for key, relative in RUNTIME_PATHS.items():
+        archive = work / "repo" / relative
+        archive.parent.mkdir(parents=True)
+        shutil.copy2(config[key], archive)
+    runtime = work / "repo" / RUNTIME_PATHS["runtime"]
     files = sorted(path.name for path in (work / "repo/spec").glob("*.sh")
                    if path.name not in {"run.sh", "common.sh", *HOST_FILES})
     server = stage_compiler(config, work)
@@ -776,7 +785,7 @@ def load_config(path):
         raise ValueError("x86_64 program execution requires an x86_64 controller")
     config["compiler_machine"] = (
         "aarch64" if config["compiler_location"] == "guest" else os.uname().machine)
-    for key in ("compiler", "converter", "expand", "runtime",
+    for key in ("compiler", "converter", "expand", "runtime", "trace_runtime",
                 "kernel", "initrd", "modules", "guest_root"):
         if not isinstance(config.get(key), str):
             raise ValueError(f"profile must select a pathname for {key}")
@@ -802,15 +811,16 @@ def load_config(path):
         if not os.access(tool_input(config, key), os.X_OK):
             raise ValueError(f"not executable: {key}")
     if config["compiler_location"] == "guest":
-        for key in ("compiler_runtime", "compiler_root"):
+        for key in ("compiler_runtime", "compiler_trace_runtime", "compiler_root"):
             if not isinstance(config.get(key), str) or not Path(config[key]).is_absolute():
                 raise ValueError(f"a guest compiler requires an absolute {key}")
-        if not Path(config["compiler_runtime"]).is_file():
-            raise ValueError("not a file: compiler_runtime")
+        for key in ("compiler_runtime", "compiler_trace_runtime"):
+            if not Path(config[key]).is_file():
+                raise ValueError(f"not a file: {key}")
         if Path(config["compiler_root"]) == Path("/") or ".." in Path(config["compiler_root"]).parts:
             raise ValueError("compiler_root must name the compiler's build checkout")
-    elif "compiler_root" in config or "compiler_runtime" in config:
-        raise ValueError("compiler_root and compiler_runtime are guest-compiler inputs")
+    elif any(key in config for key in ("compiler_root", "compiler_runtime", "compiler_trace_runtime")):
+        raise ValueError("compiler_root, compiler_runtime and compiler_trace_runtime are guest-compiler inputs")
     config["target_root"] = config.get(
         "target_root", config["guest_root"] if config["target"] == "aarch64" else None)
     if config["target_root"] is not None:
@@ -930,12 +940,11 @@ def snapshot(config):
     })
     source = {name: digest(ROOT / name) for name in files if (ROOT / name).is_file()}
     artifacts = {key: {"path": config[key], "sha256": digest(tool_input(config, key))}
-                 for key in ("compiler", "converter", "cc", "linker", "expand", "runtime",
+                 for key in ("compiler", "converter", "cc", "linker", "expand", "runtime", "trace_runtime",
                              "kernel", "initrd", "modules", "qemu")}
     if config["compiler_location"] == "guest":
-        artifacts["compiler_runtime"] = {
-            "path": config["compiler_runtime"], "sha256": digest(Path(config["compiler_runtime"])),
-        }
+        for key in ("compiler_runtime", "compiler_trace_runtime"):
+            artifacts[key] = {"path": config[key], "sha256": digest(Path(config[key]))}
     return {"source": source, "artifacts": artifacts,
             "userspace": tree_digest(Path(config["guest_root"])),
             "target_commands": tree_digest(Path(config["target_root"]))

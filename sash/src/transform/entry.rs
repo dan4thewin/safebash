@@ -5,26 +5,40 @@ use crate::ir::*;
 use crate::ssa::*;
 use std::collections::HashSet;
 
-/// Transform an IR Program into SSA form with type information.
+/// Transform an IR Program into SSA form with type information. `names`
+/// gives the authored binding spellings, which runtime messages name (a
+/// message-less `:?` reports the variable).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn ir_to_ssa_typed(
     program: &Program,
-    types: crate::type_check::CheckedTypes,
-    scratch: &crate::scratch::Bindings,
+    types: &crate::type_check::CheckedTypes,
+    bindings: &crate::bindings::BindingFacts,
+    functions: &std::rc::Rc<crate::function_facts::FunctionFacts>,
+    globals: &HashSet<String>,
+    source_fds: &[i64],
+    commands: &std::rc::Rc<crate::resolve::ResolvedCommands>,
+    names: &crate::bindings::SourceNames,
 ) -> (SsaProgram, Vec<String>) {
     let mut ssa = SsaProgram::new();
-    ssa.globals = source_globals(program, &types);
-    ssa.user_fds = program_referenced_fds(program);
+    ssa.binding_facts = bindings.clone();
+    ssa.globals = source_globals(globals, types);
+    ssa.user_fds = source_fds.to_vec();
     ssa.source_bindings = types.vars.keys().cloned().collect();
-    ssa.immutable_bindings.extend(scratch.sites.keys().cloned());
-    for body in program.bodies() {
-        walk_stmt_tree(body, &mut |stmt| {
-            crate::validate::collect_const_names(stmt, &mut ssa.immutable_bindings)
-        });
-    }
-    let mut state = VersionState::with_types(types.vars);
-    state.attempt_calls = super::AttemptSites::new(program).calls;
-    state.scratch = scratch.clone();
-    state.checked_collections = types.collections;
+    ssa.immutable_bindings.extend(
+        ssa.binding_facts
+            .consts
+            .keys()
+            .chain(ssa.binding_facts.scratch.sites.keys())
+            .cloned(),
+    );
+    let mut state = VersionState::with_types(types.vars.clone());
+    state.function_facts = std::rc::Rc::clone(functions);
+    state.commands = std::rc::Rc::clone(commands);
+    state.attempt_calls =
+        super::AttemptSites::with_classes(program, functions.classes.clone()).calls;
+    state.scratch = bindings.scratch.clone();
+    state.source_names = names.clone();
+    state.checked_collections = types.collections.clone();
     seed_global_collections(program, &ssa, &mut state);
     reserve_source_names(program, &mut state.reserved_names);
 
@@ -45,15 +59,13 @@ pub(crate) fn ir_to_ssa_typed(
     // Copy exiting signals to program for codegen check point insertion
     ssa.exiting_signals = state.exiting_signals.clone();
     ssa.install_signal_checkpoints();
-    // Surface the collected external-program manifest (see VersionState::external_deps).
-    ssa.external_deps = state.external_deps.borrow().clone();
-
     mark_unchecked_in_conditions(&mut ssa);
     super::attempts::install(&mut ssa);
     ssa.assert_children_disjoint();
     state.flush_expr_diagnostics();
     ssa.taint_predecessors = std::mem::take(&mut state.taint_predecessors);
     ssa.resolutions = std::mem::take(&mut state.resolutions);
+    ssa.capture_results = state.capture_results.into_inner();
 
     // Exact-dedup diagnostics, preserving first-seen order. A function body is
     // lowered both as a standalone template (lower_function_stmt) and at each
@@ -87,22 +99,22 @@ fn seed_global_collections(program: &Program, ssa: &SsaProgram, state: &mut Vers
 }
 
 fn source_globals(
-    program: &Program,
+    globals: &HashSet<String>,
     types: &crate::type_check::CheckedTypes,
 ) -> std::collections::BTreeMap<String, GlobalType> {
-    crate::bindings::global_names(program)
-        .into_iter()
+    globals
+        .iter()
         .map(|name| {
             let var_type = types
                 .vars
-                .get(&name)
+                .get(name)
                 .expect("every source global has a checked type");
-            let kind = match (types.collections.contains_key(&name), var_type) {
+            let kind = match (types.collections.contains_key(name), var_type) {
                 (true, _) => GlobalType::Table,
                 (false, VarType::Int) => GlobalType::Int,
                 (false, VarType::String) => GlobalType::String,
             };
-            (name, kind)
+            (name.clone(), kind)
         })
         .collect()
 }
@@ -133,6 +145,7 @@ fn reserve_stmt_names(stmt: &Statement, names: &mut HashSet<String>) {
         StmtKind::Pipeline(_)
         | StmtKind::If(_)
         | StmtKind::While(_)
+        | StmtKind::CFor(_)
         | StmtKind::Case(_)
         | StmtKind::Function(_)
         | StmtKind::Redirected(_)
@@ -151,9 +164,8 @@ fn reserve_stmt_names(stmt: &Statement, names: &mut HashSet<String>) {
 }
 
 /// Pre-register names and integer returns for forward references.
-/// Each function's class whatever the call site (DD#55) is decided here too,
-/// over every definition, for the `fn_NAME` templates; a real call checks the
-/// class of the definition in force (`lower_function_stmt`).
+/// Result and signature analyses are retained separately in `function_facts`.
+/// Real calls keep the existing definition-in-force availability.
 fn register_functions(program: &Program, state: &mut VersionState) {
     for f in program.function_defs() {
         state.known_functions.insert(f.name.clone());
@@ -161,7 +173,6 @@ fn register_functions(program: &Program, state: &mut VersionState) {
             state.function_int_typed.insert(f.name.clone());
         }
     }
-    state.class_static = super::functions::static_classes(program, &state.known_functions);
 }
 
 fn lower_handler(
@@ -218,5 +229,137 @@ pub(super) fn uncheck_last_condition_inst(insts: &mut [SsaInst]) {
     | SsaInst::PipelineFinish { checked, .. } = &mut insts[idx]
     {
         *checked = false;
+    }
+}
+
+#[cfg(test)]
+mod invariant_tests {
+    use super::*;
+    use crate::function_facts::{Arity, ArityDefect, ExitSummary, FunctionFacts};
+    use crate::type_check::{CheckedTypes, CollectionType};
+
+    fn checked_source(
+        source: &str,
+    ) -> (
+        Program,
+        CheckedTypes,
+        std::rc::Rc<crate::resolve::ResolvedCommands>,
+    ) {
+        let (mut program, diagnostics) = crate::parse::parse(source).unwrap();
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let (commands, diagnostics) = crate::resolve::resolve_commands(&mut program);
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let (program, _) = crate::bindings::resolve(&program, source);
+        let types = crate::type_check::type_check(&program).unwrap();
+        (program, types, std::rc::Rc::new(commands))
+    }
+
+    fn lower_with_facts(change: impl FnOnce(&mut FunctionFacts)) -> Vec<String> {
+        let (program, types, commands) = checked_source("fn take { echo \"$1\" }\ntake word\n");
+        let mut functions = FunctionFacts::new(&program);
+        // Contradict the AST to distinguish retained facts from re-analysis.
+        change(&mut functions);
+        ir_to_ssa_typed(
+            &program,
+            &types,
+            &crate::bindings::BindingFacts::default(),
+            &std::rc::Rc::new(functions),
+            &crate::bindings::global_names(&program),
+            &program_referenced_fds(&program),
+            &commands,
+            &crate::bindings::SourceNames::default(),
+        )
+        .1
+    }
+
+    #[test]
+    fn lowering_uses_retained_scalar_signature_and_defects() {
+        let diagnostics = lower_with_facts(|functions| {
+            let signature = functions.scalars.get_mut("take").unwrap();
+            signature.arity = Arity::Fixed { min: 2, max: 2 };
+            signature.defects.push(ArityDefect::Hole(7));
+        });
+        for code in ["[SB5042]", "[SB5044]"] {
+            assert!(
+                diagnostics.iter().any(|d| d.contains(code)),
+                "{diagnostics:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn named_return_checks_use_retained_exit_summaries() {
+        let diagnostics = lower_with_facts(|functions| {
+            functions.exits.insert("take".into(), ExitSummary::Status);
+        });
+        for code in ["[SB4037]", "[SB4016]"] {
+            assert!(
+                diagnostics.iter().any(|d| d.contains(code)),
+                "{diagnostics:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn checked_collection_signatures_survive_lowering() {
+        let (program, types, commands) = checked_source(
+            r#"
+fn sink { echo "$(len A) $(len B) $(len C) $(len D) $(len E)" }
+fn relay { sink =A =B =C =D =E }
+fn start {
+    int array numbers
+    array words
+    int map counts
+    map names
+    array extra
+    relay =numbers =words =counts =names =extra
+}
+start
+"#,
+        );
+        let functions = std::rc::Rc::new(FunctionFacts::new(&program));
+        let (_, diagnostics) = ir_to_ssa_typed(
+            &program,
+            &types,
+            &crate::bindings::BindingFacts::default(),
+            &functions,
+            &crate::bindings::global_names(&program),
+            &program_referenced_fds(&program),
+            &commands,
+            &crate::bindings::SourceNames::default(),
+        );
+        assert!(diagnostics.is_empty(), "{diagnostics:?}");
+        let slots = [
+            (false, VarType::Int),
+            (false, VarType::String),
+            (true, VarType::Int),
+            (true, VarType::String),
+            (false, VarType::String),
+        ]
+        .map(|(is_map, element)| Some(CollectionType { is_map, element }));
+        for name in ["sink", "relay"] {
+            let signature = &types.slot_signatures[name];
+            assert_eq!(signature.arity, 5);
+            assert_eq!(signature.slots, slots, "{name}");
+        }
+    }
+
+    #[test]
+    fn checked_collection_signatures_preserve_unknowns() {
+        let (_, types, _) = checked_source(
+            r#"
+fn sink { echo "$(len A)" }
+fn dormant { sink =A }
+fn zero { : }
+zero
+"#,
+        );
+        assert!(!types.slot_signatures.contains_key("dormant"));
+        let forwarded = &types.slot_signatures["sink"];
+        assert_eq!(forwarded.arity, 1);
+        assert_eq!(forwarded.slots, [None; MAX_COLLECTION_SLOTS]);
+        let zero = &types.slot_signatures["zero"];
+        assert_eq!(zero.arity, 0);
+        assert_eq!(zero.slots, [None; MAX_COLLECTION_SLOTS]);
     }
 }

@@ -29,7 +29,7 @@
 //! cannot hang the compiler: a cycle falls back to "impure", which is always
 //! safe.
 
-use crate::ir::{Command, Statement, StmtKind};
+use crate::ir::{Body, Command, Statement, StmtKind};
 use crate::ssa::BuiltinCmd;
 use std::collections::{HashMap, HashSet};
 
@@ -37,7 +37,7 @@ use std::collections::{HashMap, HashSet};
 /// `value_fns` names the `-> int` functions, whose value calls run inline.
 pub(crate) fn capture_body_is_pure(
     body: &[Statement],
-    function_bodies: &HashMap<String, Vec<Statement>>,
+    function_bodies: &HashMap<String, Body>,
     value_fns: &HashSet<String>,
 ) -> bool {
     Purity {
@@ -51,7 +51,7 @@ pub(crate) fn capture_body_is_pure(
 /// One purity walk: the program's function tables, and the functions whose
 /// bodies are being walked.
 struct Purity<'a> {
-    bodies: &'a HashMap<String, Vec<Statement>>,
+    bodies: &'a HashMap<String, Body>,
     value_fns: &'a HashSet<String>,
     visiting: HashSet<String>,
 }
@@ -160,17 +160,15 @@ mod api_contract_tests {
     use crate::ir::{Expr, ExprKind, Span};
 
     fn call(kind: ExprKind) -> Statement {
-        Statement {
-            kind: StmtKind::Command(Command {
+        Statement::new(
+            StmtKind::Command(Command {
+                source_name: None,
                 best_effort: false,
-                name: Expr {
-                    kind,
-                    span: Span::default(),
-                },
+                name: Expr::new(kind, Span::default()),
                 args: vec![],
             }),
-            span: Span::default(),
-        }
+            Span::default(),
+        )
     }
 
     #[test]
@@ -178,10 +176,10 @@ mod api_contract_tests {
         for kind in [
             ExprKind::SimpleExpansion("command".into()),
             ExprKind::SingleQuoted("echo".into()),
-            ExprKind::DoubleQuoted(vec![Expr {
-                kind: ExprKind::Literal("echo".into()),
-                span: Span::default(),
-            }]),
+            ExprKind::DoubleQuoted(vec![Expr::new(
+                ExprKind::Literal("echo".into()),
+                Span::default(),
+            )]),
         ] {
             assert!(!capture_body_is_pure(
                 &[call(kind)],
@@ -195,11 +193,14 @@ mod api_contract_tests {
     fn recursive_function_graphs_are_impure() {
         for callee in ["outer", "inner"] {
             let mut bodies = HashMap::new();
-            bodies.insert("outer".into(), vec![call(ExprKind::Literal(callee.into()))]);
+            bodies.insert(
+                "outer".into(),
+                vec![call(ExprKind::Literal(callee.into()))].into(),
+            );
             if callee == "inner" {
                 bodies.insert(
                     "inner".into(),
-                    vec![call(ExprKind::Literal("outer".into()))],
+                    vec![call(ExprKind::Literal("outer".into()))].into(),
                 );
             }
             assert!(!capture_body_is_pure(
@@ -221,7 +222,7 @@ mod api_contract_tests {
 fn call { int n=$(( (count) )) }
 fn name { int n=$(( (strlen count) )) }";
         let (program, _) = crate::parse::parse(src).unwrap_or_else(|d| panic!("{d:?}"));
-        let bodies: HashMap<String, Vec<Statement>> = program
+        let bodies: HashMap<String, Body> = program
             .function_defs()
             .map(|f| (f.name.clone(), f.body.clone()))
             .collect();

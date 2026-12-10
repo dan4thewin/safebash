@@ -25,8 +25,10 @@ source from compiler checks.
 
 The root Cargo workspace contains `sash`, `sash-convert` and `sash-expand`.
 [`sash-rt`](../sash-rt/) is a separate workspace producing the static runtime
-archive. Build instructions and development procedures live in the README
-and [AGENTS.md](../AGENTS.md#build-and-test).
+archive. [`sash-trace`](../sash-trace/README.md) is a separate
+workspace that reads only serialized IR and imports no compiler code. Build
+instructions and development procedures live in the README and
+[AGENTS.md](../AGENTS.md#build-and-test).
 
 Compilation provides static checks, not a sandbox or a proof that an
 author's validation predicate is sufficient. Forced reads (`:!`) and
@@ -56,8 +58,9 @@ safebash source (.sb)
     signal planning
     immutable regex / direct redirect proofs + caught-scratch read checks
     terminal/entry checks + dead-variable checks
-        +-- --emit-ir / --manifest: inspection output
+        +-- --manifest: dependency inspection
         `-- SSA taint verification
+              +-- --emit-ir -> prepared JSON source tree + linked facts
               +-- target Cranelift ISA -> object -> linker + sash-rt -> static ELF
               `-- --emit-c -> C source
 ```
@@ -65,6 +68,10 @@ safebash source (.sb)
 The hand-written parser uses a logos lexer and recursive descent. It
 produces the AST directly: there is no compiler CST or Bash-coercion pass.
 The code calls this AST its **IR**; it is distinct from the later SSA.
+C-style loops retain initialization,
+condition, update and body as separate sections. Shared loop lowering gives
+body fall-through and targeted `continue` edges one update destination;
+omitted source clauses remain omitted in artifacts.
 Structural refusals precede command resolution so an unsupported form
 gets its own diagnostic rather than an error about its leftover tokens.
 
@@ -73,10 +80,189 @@ semantic analysis. Lexical resolution then creates a compiler copy with
 distinct binding identities. The pre-binding AST and original source remain
 available for artifacts and source-facing names.
 
+`SourceNames` retains binding/source-name records
+and a deterministic function/capture/predicate ownership graph. Namespace
+generation uses that graph rather than decoding mangled identifiers.
+Structural bodies add no scope; main/EXIT/ERR share global identities.
+Owner records link to the corresponding main body, function definition,
+capture, or predicate node.
+
+Each identified source occurrence also records its lexical context, not
+necessarily the owner of the binding it references. A named function owns
+its `args`/A-E input context; captures and predicates inherit those inputs
+independently of their private-name ownership. Scratch facts link to the
+actual declarator or constructing statement, keeping diagnostic spans
+separate. Binding occurrences retain explicit ordinary, argument-collection
+or slot references and their operand roles. Name operands, collection
+arguments, targets and ordinary values stay distinct; a role is not a
+read/write-effect summary. Arithmetic literal operands share the validator's
+denotation rule instead of being mistaken for local names.
+
+Lowering preserves source-body roots through named and anonymous body
+carriers. Its existing origin records link actual meaningful-zero private
+initializations to the body entries that produced them, including repeated
+calls and self-tail entry. Globals, arguments, slots and live enclosing
+locals keep their existing lifetimes. This retains the existing producer's
+answer rather than introducing another lifetime analysis. The
+[JSON artifact](IR.md) exposes these retained facts separately from its
+source-shaped tree.
+
+The independent
+[`sash-to-cpp`](https://github.com/dan4thewin/safebash/blob/7049ad4b96da26707b20b77df11f011b41739ca4/sash-cpp/transpiler/README.md)
+Rust consumer remains on `cpp-current-main-integration`; `sash-cpp/` is not
+part of main's tree. It reads the shared JSON contract without importing
+compiler internals or linking the native runtime. Its supported slice emits
+real C++17 functions, typed references, structured control and private EXIT/ERR
+callbacks over the separate C++ runtime. The linked capability manifest, not
+that runtime's wider API inventory, defines admission. Preserved
+[`notes-exp/`](../notes-exp/) records retain the experiment's historical
+evidence and unfinished owners; their consolidation is postponed.
+
+Statement, body-entry and redirect-proof origins now also retain their
+actual AST node metadata. Parent origin IDs identify lowering occurrences,
+not source nodes: repeated calls stay distinct. Body entries keep their
+call-site diagnostic spans separately from the source body's identity.
+
+Actual stdout-storage captures also retain source-body links and the
+enclosing lowering origin. `CaptureStart` keeps those links beside its
+selected buffer/kernel route; direct external captures retain them on the
+pipeline's value destination. Repeated calls and unused function templates
+can lower one source body differently, so these are occurrence facts, not
+one transport inferred from a source ID or lexical capture scope.
+Integer returns and intrinsic values do not gain fictitious storage-capture
+sites. A sole echo now uses the ordinary anonymous buffered-body route, so
+its real storage site is retained and capture completion removes trailing LF
+just as for other stdout bodies. The former concatenation shortcut bypassed
+that completion. Direct value/stdout selections, statement-entry result
+contexts and contextual output/reader observations remain separate facts,
+not one guessed capture classification.
+
+The retained frontend `TaintAnalysis` keeps its actual function summaries
+and output classifier. Existing capture/file classification queries record
+their source IDs and origins: direct values distinguish new input taint,
+output bodies distinguish buffer eligibility, and file reads remain explicit.
+A classification that introduces no new taint does not prove its operands
+clean; buffer eligibility is not proof that lowering allocated a buffer.
+Missing records are unavailable facts, not clean defaults.
+Function stdout summaries retain unowned paths, innermost shared owners and
+symbolic stdin dependence. These are ownership witnesses, not transport or
+descriptor-isolation proofs. Analysis survives taint bypass, including its
+unenforced diagnostics, while enforcement remains separately recorded.
+
+The shared intrinsic classifier distinguishes presence (`arg`/`getenv`),
+match (`match`/`sub`/`gsub`) and creation (`mkdtemp`) verdicts. Checked command
+operations retain that answer; defaulted lookups have no presence verdict.
+Existing capture checks use the same classification without conflating
+creation's checking policy with mandatory explicit lookup/regex handling.
+This is partial result metadata, not a resultless classification for every
+operation without an intrinsic verdict. Source discard, handling, negation
+and best-effort remain distinct from an SSA command's operational check flag.
+
+The shared `BindingFacts` record retains actual const declaration targets,
+scratch construction facts and contextual ERR imports. Lowering consumes
+the retained identities instead of rescanning declarations or imports.
+Source preparation retains the canonical import set after successful source
+checking; the existing late ERR gate consumes it. Missing facts are not an
+empty set. These are independent properties:
+const and scratch can overlap, while an ERR import is readonly only in that
+handler context, not universally immutable.
+
+Source checking also rejects scratch mutation through collection arguments,
+using the canonical mutation inventory and existing forwarded-slot summaries.
+That inventory includes `unset` and writes inside capture bodies. The native
+SSA scratch check remains a lowering backstop; caught-scratch read permissions
+still depend on native regex proof.
+
+Parser-assigned node IDs travel directly with statements, bodies, declaration
+targets, expressions, arithmetic and tests through cloning and resolution.
+Their origins distinguish exact half-open line/byte-column ranges, enclosing
+locations for reconstructed text, and generated nodes; diagnostic spans stay
+separate. PATH resolution also retains the original command spelling.
+IDs identify occurrences within one parse, not across source edits. JSON
+version 9 links these source occurrences to the retained checked facts;
+canonical binding IDs and lowering-origin IDs have distinct namespaces.
+
 `CheckedTypes` is the type checker's result, not a hint to a second inference
-pass. Lowering consumes it and builds one `SsaProgram`. Signal planning and
-handler checks operate on that program; native and C emission both run the
-SSA taint backstop on it, subject to the explicit taint switch.
+pass. The driver's `prepare_source` retains the readable and
+bound trees, canonical `SourceNames`, const/scratch facts, contextual ERR
+imports, actual checked types, source global identities, source-FD reservations,
+resolved command dependencies/exec targets and shared function/semantic analyses in
+`CheckedSource`, without invoking native lowering. `prepare_program` adds the
+final `SsaProgram` and existing lower-dependent admission checks. Lowering consumes
+those same source facts and keeps a name-table copy for its existing consumers.
+The canonical global, descriptor and ERR-import collectors run after source
+checking; lowering does not reconstruct their sets. JSON exports those source
+facts and projects global storage categories through the actual `CheckedTypes`.
+Command facts come from the canonical source resolver. Native lowering consumes
+its resolved heads and source-keyed exec targets instead of resolving again;
+JSON and manifests use its dependency set, including absolute exec targets.
+The synthetic success shared by omitted C-for conditions and background-list
+placeholders is the in-process `:`, not a PATH-dependent external `true`.
+Lowering-created immutable identities still come from SSA, separately from
+source const/scratch declarations and contextual ERR imports.
+Signal planning and handler checks retain their existing order. The IR producer
+may keep these native dependencies: the C++ consumer receives validated IR and
+does not require a separate native-free source-to-IR implementation.
+
+The package records source-taint enforcement separately from the SSA gate.
+IR, native and C output reach the shared backstop; `--no-taint` records
+bypass rather than successful verification. `--no-taint-cst` bypasses source
+enforcement only. Source taint analysis is still computed under bypass.
+Manifest retains its earlier admission boundary. One driver-prepared IR/
+manifest bundle supplies standalone IR output or native embedding; codegen
+does not serialize independently. JSON qualifies producer-filesystem command
+resolution and native Linux lowering observations, and explicitly marks
+portable signal plans unavailable. Regex syntax belongs to the selected
+consumer engine; JSON carries no regex certificate or check-history protocol.
+None of these records authenticates edited JSON or establishes target support.
+
+The existing loop-control validator also retains lexical `break`/`continue`
+destinations, linked to source nodes and kept beside taint analysis in
+`SemanticAnalysis`. Count validation precedes the shared clamping decoder.
+C-for initialization belongs to the enclosing context; condition, body and
+update belong to the new loop. Named and anonymous executable bodies start
+fresh. These facts include structurally visited unused/dead source; they
+are neither reachability claims nor CFG block identities. Shared `lower_body`
+independently saves, clears and restores the executable loop stack so counted
+transfers cannot escape into a caller or bypass capture completion.
+
+`CheckedTypes` also retains the checker's full
+collection signatures. Lowering borrows the result, copying its binding maps
+into the existing working state. The driver keeps the original facts: no
+call-site signature, known zero collection arguments, and unknown forwarded
+slot types are distinct.
+
+The checker also retains actual user-function call occurrences, linked to
+their source nodes and definitions. Collection actuals preserve canonical
+caller identities, original argument positions and callee-slot order, including
+forwarded input slots. Arithmetic discovery shares the resolver's interpreted
+walk: repeated calls remain distinct, while intrinsic literal operands and
+grouped local reads do not become phantom calls. Missing source IDs stay
+missing. Arithmetic calls cannot supply collections, so a callee requiring
+them receives SB5066 with capture-first guidance.
+
+`CheckedTypes.operations` retains command and interpreted arithmetic
+invocation targets through the same resolver classification: builtin,
+intrinsic, user function or external. Records keep actual source occurrences,
+builtin spellings and resolved external paths; user calls join the retained
+definition/signature records. This is target identity, not proof of admission,
+complete result-channel classification or a target-capability guarantee.
+The JSON artifact exports these records as linked operation facts.
+
+Scalar word classifications also link to source IDs. The checker records its
+shared classifier's answers in the final scoped environments; unconstrained
+slot reads/defaults stay explicitly unknown. Structural collection/test
+carriers have no scalar entry. Arithmetic intrinsic arguments retain their
+source identity through the shared word reconstruction, so a numeric word
+is not mislabeled integer merely because its surrounding expression is
+arithmetic. Binding-valued operand roles remain separate from word types.
+
+`FunctionFacts` retains scalar argument signatures,
+definition defects, exit summaries, and effective result classes. The driver
+and lowering share this immutable table instead of repeating named-function
+arity and exit-summary inference. Contextual return checks and anonymous-body
+analyses remain; the JSON artifact exposes the retained named-function facts
+rather than re-inferring them in its renderer.
 
 `codegen::compile_to_object` accepts the already-built program and SSA.
 It is **not** a source-validation entry point and must not reconstruct a
@@ -90,9 +276,10 @@ that a source program passes the real compiler.
 | [`parse/`](../sash/src/parse/) | Tokens, source origins, statements, words, expansions and arithmetic parsing |
 | [`ir.rs`](../sash/src/ir.rs) | AST definitions, shared traversal and source-form classification |
 | [`resolve.rs`](../sash/src/resolve.rs) | Command resolution and shared call discovery |
-| [`bindings.rs`](../sash/src/bindings.rs) | Lexical identities and restoration of source names |
+| [`bindings.rs`](../sash/src/bindings.rs) | Lexical identities, retained ownership, and source-name restoration |
 | [`validate.rs`](../sash/src/validate.rs) | Structural and semantic checks, taint summaries and source-level flow |
 | [`type_check.rs`](../sash/src/type_check.rs) | Scalar/element types, collection signatures and `CheckedTypes` |
+| [`function_facts.rs`](../sash/src/function_facts.rs) | Shared scalar signatures, exit summaries and effective function results |
 | [`transform/`](../sash/src/transform/) | Typed AST lowering, inlining, control flow, captures and pipelines |
 | [`ssa.rs`](../sash/src/ssa.rs) | Values, instructions, blocks, versions and process/handler metadata |
 | [`signals.rs`](../sash/src/signals.rs), [`terminal.rs`](../sash/src/terminal.rs), [`ssa_taint.rs`](../sash/src/ssa_taint.rs) | Signal checkpoint planning, readonly ERR-import checks and SSA taint verification |
@@ -467,6 +654,13 @@ The Plan 9 regex engine is built into the compiler for literal-pattern
 validation and into the runtime for matching and substitution; both build
 scripts must track its shared C sources and headers.
 
+The C++ route uses `sash --emit-ir --skip-regex-validation`: the shared
+frontend retains language, immutability, `r?` flow and taint checks, while the
+independent consumer validates direct literal uses with a helper built by
+its selected C++ toolchain. The flag is IR-only, without `--emit-c` or
+`--manifest`. Runtime `r?` uses that same target engine. No target-proof
+records or second consumer-side flow checker are needed.
+
 `r?` uses that same engine through a quiet
 compilation entry. The runtime rejects counted interior NUL, copies
 exactly the candidate's bytes into a terminated buffer, and releases both
@@ -485,6 +679,14 @@ logical storage identities, copy equality, indexed-read dependencies, present
 elements and alternative lexical proof scopes. Writes and lifetime starts
 invalidate dependent facts; complete scalar quoting preserves identity, while
 byte-changing composition requires validation of the finished value.
+
+The syntax-skip export route also refuses automatic certification of literal
+function arguments: a parameter used as a pattern needs actual `r?` proof,
+even when the caller supplied a valid literal. A malformed literal candidate
+may therefore reach an authored `r?` false path. Genuine caller-side proof
+still propagates through unchanged immutable values. Ordinary native/C and
+default export retain their old automatic argument certification until the
+[native follow-up](../notes/tasks/regex-literal-argument-validation.md).
 
 Inlined helper and capture control flow carries these facts without adding
 source-level regex types. Background/pipeline children inherit at their actual
@@ -608,23 +810,47 @@ The C backend emits source using the same runtime ABI; the spec harness
 compiles and links it as a differential oracle. Agreement between backends
 cannot exclude a bug in their shared frontend, SSA or runtime.
 
+`--trace` ([DD#138](../notes/decisions/DD138-trace-runtime-and-nb.md))
+selects the runtime's debug variant, `sash-rt/target/trace/release/`, built
+with the `trace` feature. It records directory changes, forks, exec argv and
+failures, reaps, exit status and `NB` notes to fd 99, or to a private `/tmp`
+file when fd 99 is not open at launch. Codegen lowers `NB` like `echo`'s
+words into `sash_trace_begin`/`part`/`end`, without touching status; both
+runtime variants define those functions, and only the trace variant records.
+`NB` is refused outside native `--trace`, and the IR embedded in a traced
+binary is prepared with its notes removed. The independent
+[`sash-trace-augment`](../sash-trace/README.md) writes such notes
+automatically: it prints equivalent source from `--emit-ir` with notes at
+function entries, branch arms, loop bodies and scalar stores.
+Concurrent processes can record in either order; in particular a child's
+`exec` record can precede its parent's `fork` record. Tracing adds no
+cross-process synchronization.
+
 Native executables embed source, IR and command-manifest text.
-`--extract` retrieves these artifacts. `--emit-ir` renders the pre-binding
-AST as inert Janet data, not executable Janet code; `--manifest` reports
-external dependencies collected during lowering. These inspection exits
-follow the frontend checks but do not run the executable backends' SSA
-taint gate. Neither inspection output is a proof of executable acceptance.
-IR schema 4 includes an explicit `:best-effort` marker on every
-command; an older consumer must refuse it rather than erase recovery semantics.
+`--extract` retrieves their original bytes. `--emit-ir` renders inert
+[JSON version 9](IR.md): the pre-binding source-shaped tree plus linked
+compiler facts, after the shared SSA taint gate. It retains handlers,
+best-effort markers, compound updates and C-style loop sections.
+Consumers must refuse unknown versions and unsupported constructs rather
+than erase their semantics. `--manifest` reports dependencies retained by
+shared source resolution and still exits before that final gate. Neither
+artifact establishes target-toolchain availability or authenticates externally
+edited content; successful JSON emission does not itself produce an executable.
 
 Both x86-64 and AArch64 Linux compilers emit either native target.
 All four host/target combinations have full native/C spec acceptance:
 ordinary x86-64 execution, x86-64-to-ARM under QEMU, and native ARM hardware
 compiling for itself and for an x86-64 execution host. ARM runtime
 ABI/startup/regex controls also execute under QEMU, including dynamic
-arithmetic, EXIT/ERR and enabled/disabled tracing.
+arithmetic and EXIT/ERR.
 [Journal 692](../notes/journal/692-aarch64-compiler-host-matrix.md) records
-the matrix, compiler-kernel CLI checks and harness-snapshot qualifications;
+the original matrix, compiler-kernel CLI checks and harness-snapshot qualifications.
+The subsequent [trace adoption](../notes/journal/694-main-ir-and-trace-adoption.md)
+adds paired ordinary/trace archive staging, fresh dual-CPU ARM ABI controls,
+focused x86-to-ARM trace/regex execution and ARM-hosted trace execution.
+Guest controls prove read-only guest-local archive identity and actual
+ordinary/trace default selection without runtime overrides. This is a bounded
+extension, not a fresh full-matrix or hardware campaign;
 [DD129](../notes/decisions/DD129-runtime-syscall-layer.md) defines the contract.
 `--sysroot` changes command-resolution checks; it does not select an output
 ISA or supply a target runtime and linker.

@@ -1429,6 +1429,7 @@ fn check_value_use(
         | SsaValue::RequireValue {
             source: left,
             message: right,
+            ..
         } => {
             check_value_use(left, taint, errors, context, names);
             check_value_use(right, taint, errors, context, names);
@@ -1594,10 +1595,7 @@ mod tests {
     }
 
     fn e(kind: ExprKind) -> Expr {
-        Expr {
-            kind,
-            span: Span::new(1, 1),
-        }
+        Expr::new(kind, Span::new(1, 1))
     }
 
     fn names_read_by(kind: ExprKind) -> Vec<String> {
@@ -1725,7 +1723,13 @@ mod tests {
     // stays a deliberate answer rather than an accident of the lift ordering.
     #[test]
     fn a_cmdsub_body_reports_nothing_from_the_value_walk() {
-        assert!(errors_for(&SsaValue::CmdSubstBody { body: Vec::new() }, &tainted("v")).is_empty());
+        assert!(errors_for(
+            &SsaValue::CmdSubstBody {
+                body: crate::ir::Body::default(),
+            },
+            &tainted("v"),
+        )
+        .is_empty());
     }
 
     // Both guards in `cmd_subst_taint`'s head resolution. SB5011 rewrites or

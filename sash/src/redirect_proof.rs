@@ -1,6 +1,6 @@
 //! DD119: source-local, nontransitive redirect exemptions.
 
-use crate::ir::{Expr, ExprKind, TestExpr, VarType};
+use crate::ir::{Expr, ExprKind, TestExpr, TestExprKind, VarType};
 use crate::ssa::{BlockId, SsaProgram, VersionState};
 
 pub(crate) fn target_binding(expr: &Expr) -> Option<&str> {
@@ -8,7 +8,11 @@ pub(crate) fn target_binding(expr: &Expr) -> Option<&str> {
 }
 
 fn test_binding(test: &TestExpr) -> Option<&str> {
-    let TestExpr::Unary { op, operand } = test else {
+    let TestExpr {
+        kind: TestExprKind::Unary { op, operand },
+        ..
+    } = test
+    else {
         return None;
     };
     if !matches!(
@@ -78,7 +82,7 @@ pub(crate) fn record_target(
     if !ssa.source_bindings.contains(name) || state.lookup(name).var_type != VarType::String {
         return false;
     }
-    let parent = ssa.enter_source(expr.span, None, false, block);
+    let parent = ssa.enter_source(expr.span, Some(expr.source), None, false, block);
     let origin = ssa
         .current_origin
         .expect("the redirect just entered its origin");

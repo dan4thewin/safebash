@@ -92,6 +92,20 @@ total value walker and retention helpers, not a second recursive evaluator.
 General argument-list ordering, the status rows and attached redirects remain
 open; this delivery is bounded to the defaulted-lookup path.
 
+The independent C++ compound-update increment, measured on December 9 with
+integration HEAD `f85f444c` and the frozen native compiler recorded in
+journal 092, adds another witness.
+In `sash-cpp/tests/generated/compound-order.sb`, a String RHS changes its
+target from `A` to `changed` before returning `x`; an Int RHS changes its
+target from 10 to 100 before returning 5. Native prints
+`scalar:changedx:105`, while retained-left-value evaluation requires
+`scalar:Ax:15`. The C++ corpus asserts both outputs independently rather than
+turning the native ordering defect into a target contract.
+[Experiment journal 092](../../notes-exp/journal/092-compound-updates-and-substrings.md)
+records the source and controls. This is native execution evidence, not a fresh
+C-backend measurement or a native repair; compound scalar reads belong to this
+existing ordering owner.
+
 `[[ && || ]]` operands and DD66 dispatch patterns are already lazy, since
 F8 (B87, journal 550) and F9 (B86, journal 551): one that is never reached
 never runs. Preserve that while repairing the order inside each reached

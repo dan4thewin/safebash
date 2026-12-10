@@ -3,9 +3,10 @@
 //! `lower_one` is the main dispatch — each StmtKind variant is handled.
 //! SECURITY: This is where commands become SsaInst::Command with resolved names.
 
-use super::control_flow::{flatten_elif, lower_case, lower_for, lower_if, lower_while};
+use super::control_flow::{flatten_elif, lower_case, lower_for, lower_if, lower_loop};
 use super::expressions::{arg_to_value, expr_to_value, literal_name_of};
-use super::functions::{classify, exit_summary, lift_int_func_calls, Absent};
+use super::functions::lift_int_func_calls;
+use crate::function_facts::{classify, Absent, ArityDefect};
 use crate::ir::*;
 use crate::ssa::*;
 
@@ -19,11 +20,11 @@ pub(super) fn lower_stmts(
         return block;
     };
     // Only the last statement supplies the surrounding condition's result.
-    let in_condition = std::mem::replace(&mut state.in_condition, 0);
+    let result_context = std::mem::take(&mut state.result_context);
     for stmt in prefix {
         block = lower_one(stmt, ssa, state, block);
     }
-    state.in_condition = in_condition;
+    state.result_context = result_context;
     lower_one(last, ssa, state, block)
 }
 
@@ -38,26 +39,27 @@ pub(super) fn lower_one(
     block: BlockId,
 ) -> BlockId {
     let enclosing = std::mem::replace(&mut state.stmt_span, stmt.span);
-    let origin = ssa.enter_source(
+    let parent = ssa.enter_source(
         stmt.span,
+        Some(stmt.source),
         source_attest_span(stmt),
         matches!(stmt.kind, StmtKind::For(_)),
         block,
     );
+    let origin = ssa
+        .current_origin
+        .expect("the statement just entered its source origin");
+    ssa.origins[origin].result_context = Some(state.result_context);
     let constructions: std::collections::HashSet<_> = crate::scratch::constructions(stmt)
         .into_iter()
         .map(|construction| construction.name)
         .filter(|name| state.scratch.contains(name))
         .collect();
     if !constructions.is_empty() {
-        ssa.scratch_constructions.insert(
-            ssa.current_origin
-                .expect("the statement just entered its source origin"),
-            constructions,
-        );
+        ssa.scratch_constructions.insert(origin, constructions);
     }
     let block = lower_stmt_kind(stmt, ssa, state, block);
-    ssa.leave_source(origin, block);
+    ssa.leave_source(parent, block);
     state.flush_expr_diagnostics();
     state.stmt_span = enclosing;
     block
@@ -188,7 +190,8 @@ fn lower_stmt_kind(
             let flattened = flatten_elif(i);
             lower_if(&flattened, ssa, state, block)
         }
-        StmtKind::While(w) => lower_while_stmt(w, ssa, state, block),
+        StmtKind::While(w) => lower_loop(w.loop_parts(), ssa, state, block),
+        StmtKind::CFor(f) => lower_loop(f.loop_parts(stmt.span), ssa, state, block),
         StmtKind::For(f) => lower_for(f, ssa, state, block),
         StmtKind::Pipeline(p) => super::stmt_handlers::handle_pipeline(p, stmt, ssa, state, block),
         StmtKind::List(l) => lower_list_stmt(l, stmt, ssa, state, block),
@@ -223,12 +226,12 @@ fn lower_return_producer(
     if let Some(after) = try_producer_tail_call(inner, ssa, state, block) {
         return after;
     }
-    // The producer is consumed by the return (like a condition): bump
-    // in_condition so a `[[ … ]]`/`(( … ))` producer isn't flagged
+    // The producer is consumed by the return (like a condition), so a
+    // `[[ … ]]`/`(( … ))` producer isn't flagged
     // must-consume (SB4018), and uncheck its command so it doesn't abort.
-    state.in_condition += 1;
+    let result_context = std::mem::replace(&mut state.result_context, ResultContext::Return);
     let block = lower_one(inner, ssa, state, block);
-    state.in_condition -= 1;
+    state.result_context = result_context;
     super::entry::uncheck_last_condition_inst(&mut ssa.block_mut(block).insts);
     // The producer already left its status in $?/test_result; terminate the
     // function (Goto the return target when inlined, else Return).
@@ -268,27 +271,10 @@ fn try_producer_tail_call(
     // DD#81 Part B checks arity at every call site, and a self tail-call is
     // one. It used to be checked only because the `fn_` template inlined it
     // as an ordinary call; the template now loops, so the check is made here.
-    let body = state
-        .function_bodies
-        .get(&func)
-        .cloned()
-        .expect("a tail loop is entered only for a registered function body");
-    super::cmd_handlers::check_callee_arity(&func, &body, &new_args, state);
+    super::cmd_handlers::check_callee_arity(&func, &new_args, state);
     let after = super::functions::emit_tail_call(header, &aname, new_args, ssa, state, block);
     state.stmt_span = enclosing;
     Some(after)
-}
-
-/// `while`/`until`. Both forms lower through `lower_while`, which applies the
-/// `until` negation itself — it is the only place that knows which block the
-/// condition actually finishes in (see the comment there).
-fn lower_while_stmt(
-    w: &While,
-    ssa: &mut SsaProgram,
-    state: &mut VersionState,
-    block: BlockId,
-) -> BlockId {
-    lower_while(w, ssa, state, block)
 }
 
 /// Function definition. Registers the body for inline expansion at call sites,
@@ -315,7 +301,12 @@ fn lower_function_stmt(
         ));
     }
     state.function_bodies.insert(f.name.clone(), f.body.clone());
-    let exits = exit_summary(f, |n| state.known_functions.contains(n));
+    let exits = state
+        .function_facts
+        .exits
+        .get(&f.name)
+        .expect("every source function has a retained exit summary")
+        .clone();
     state.exits_in_force.insert(f.name.clone(), exits);
     state.class_in_force = classify(&state.exits_in_force, Absent::Status);
     report_arity_defects(f, stmt, state);
@@ -341,7 +332,7 @@ fn lower_function_stmt(
 /// those labels as function names.
 fn lower_fn_template(
     name: &str,
-    body: &[Statement],
+    body: &Body,
     ssa: &mut SsaProgram,
     state: &mut VersionState,
     fn_entry: BlockId,
@@ -355,10 +346,11 @@ fn lower_fn_template(
     let saved_ro = fns::enter_fn_body_scope(state);
     let saved_counter = state.args_counter;
     fns::setup_callee_args(&[], ssa, state, fn_entry);
-    let header = ssa.new_checkpoint_block(&format!("call_{}", name));
+    let header =
+        ssa.new_checkpoint_block(&format!("call_{}", name), CheckpointKind::FunctionTemplate);
     ssa.block_mut(fn_entry).terminator = Terminator::Goto(header);
     let saved_tail = state.enter_tail_loop(name, header);
-    let fn_exit = fns::lower_body(body, SourceBody::Function, ssa, state, header);
+    let fn_exit = fns::lower_body(body, SourceBody::Function, None, ssa, state, header);
     state.tail_loop = saved_tail;
     state.args_counter = saved_counter;
     fns::exit_fn_body_scope(state, saved_ro);
@@ -373,16 +365,21 @@ fn lower_fn_template(
 /// DD#81 rule (a) contiguity + DD#84 mixing / optional-trailing: emit each
 /// structural defect of the fixed-arity `args` signature at the definition.
 fn report_arity_defects(f: &Function, stmt: &Statement, state: &mut VersionState) {
-    for defect in super::functions::analyze_arity(&f.body).1 {
+    let signature = state
+        .function_facts
+        .scalars
+        .get(&f.name)
+        .expect("every source function has a retained scalar signature");
+    for defect in &signature.defects {
         let (line, col, name) = (stmt.span.line, stmt.span.col, &f.name);
         let msg = match defect {
-            super::functions::ArityDefect::Hole(i) => format!(
+            ArityDefect::Hole(i) => format!(
                 "{line}:{col}: error [SB5044] function '{name}' reads args non-contiguously — argument {i} is unused; read args in order from index 0, or use @args for a variable number"
             ),
-            super::functions::ArityDefect::Mixed(i) => format!(
+            ArityDefect::Mixed(i) => format!(
                 "{line}:{col}: error [SB5047] function '{name}' reads argument {i} both as required (${{args[{i}]}}) and optional (${{args[{i}]:-}}/`:~`) — a positional is one or the other; drop the bare read or give every read a disposition"
             ),
-            super::functions::ArityDefect::RequiredAfterOptional(i) => format!(
+            ArityDefect::RequiredAfterOptional(i) => format!(
                 "{line}:{col}: error [SB5048] function '{name}' has a required argument {i} after an optional one — optional args (`:-`/`:~`) must be trailing; reorder so required args come first"
             ),
         };
@@ -416,7 +413,7 @@ fn lower_redirected_stmt(
         (r.redirects.clone(), true)
     } else {
         (
-            spill_scalar_redirect_targets(&r.redirects, ssa, state, &mut block),
+            spill_scalar_redirect_targets(&r.redirects, ssa, state, &mut block).0,
             body_calls_user_function(&r.body, state),
         )
     };
@@ -483,7 +480,7 @@ fn lower_redirects(
         return body(ssa, state, block);
     };
     let redirects =
-        spill_scalar_redirect_targets(std::slice::from_ref(redirect), ssa, state, &mut block);
+        spill_scalar_redirect_targets(std::slice::from_ref(redirect), ssa, state, &mut block).0;
     let site = state.alloc_redirect_site();
     let fds = vec![redirect.resolved_fd()];
     ssa.block_mut(block).insts.push(SsaInst::RedirectPush {
@@ -492,8 +489,9 @@ fn lower_redirects(
         checked,
     });
     let before = state.snapshot();
-    let opened = ssa.new_checkpoint_block("redirect_body");
-    let restore = ssa.new_checkpoint_block("redirect_restore");
+    let opened = ssa.new_checkpoint_block("redirect_body", CheckpointKind::RedirectBody { site });
+    let restore =
+        ssa.new_checkpoint_block("redirect_restore", CheckpointKind::RedirectRestore { site });
     ssa.block_mut(block).terminator = Terminator::Branch {
         condition: "redirect".to_string(),
         true_block: opened,
@@ -522,7 +520,7 @@ pub(super) fn lower_permanent_redirects(
 ) -> BlockId {
     lower_redirects(
         redirects,
-        state.in_condition == 0,
+        !state.result_context.consumes_result(),
         RedirectClose::KeepAndBindOnSuccess,
         ssa,
         state,
@@ -592,18 +590,21 @@ pub(super) fn spill_scalar_redirect_targets(
     ssa: &mut SsaProgram,
     state: &mut VersionState,
     block: &mut BlockId,
-) -> Vec<Redirect> {
+) -> (Vec<Redirect>, Vec<bool>) {
     let mut out = Vec::with_capacity(redirects.len());
+    let mut spilled = Vec::with_capacity(redirects.len());
     for redir in redirects {
         let needs_proof = crate::redirect_proof::record_target(&redir.target, ssa, state, *block);
         // Bare proof-carrying reads also need their actual reaching taint version.
-        if !needs_proof && !target_needs_spill(&redir.target.kind) {
+        let spill = needs_proof || target_needs_spill(&redir.target.kind);
+        spilled.push(spill);
+        if !spill {
             out.push(redir.clone());
             continue;
         }
         out.push(spill_redirect_target(redir, ssa, state, block, out.len()));
     }
-    out
+    (out, spilled)
 }
 
 fn spill_redirect_target(
@@ -627,10 +628,7 @@ fn spill_redirect_target(
     Redirect {
         fd: redir.fd,
         op: redir.op,
-        target: Expr {
-            kind: ExprKind::SimpleExpansion(name),
-            span: Span::default(),
-        },
+        target: Expr::new(ExprKind::SimpleExpansion(name), Span::default()),
     }
 }
 
@@ -751,10 +749,10 @@ fn lower_arith_test_stmt(
     } else {
         expr
     };
-    let ir_expr = crate::ir::Expr {
-        kind: crate::ir::ExprKind::Arithmetic(Box::new(expr.clone())),
-        span: stmt.span,
-    };
+    let ir_expr = crate::ir::Expr::new(
+        crate::ir::ExprKind::Arithmetic(Box::new(expr.clone())),
+        stmt.span,
+    );
     let val = expr_to_value(&ir_expr, state);
     // DD#55 2026-10-30: `- (( … ))` discards the test's status, not its operands'.
     let val =
@@ -787,32 +785,48 @@ fn hoist_arith_mutations(
         return residual;
     }
     match a {
-        ArithExpr::BinOp { left, op, right } => ArithExpr::BinOp {
+        ArithExpr {
+            kind: ArithExprKind::BinOp { left, op, right },
+            ..
+        } => ArithExpr::generated(ArithExprKind::BinOp {
             left: Box::new(hoist_arith_mutations(left, span, ssa, state, block)),
             op: *op,
             right: Box::new(hoist_arith_mutations(right, span, ssa, state, block)),
-        },
-        ArithExpr::UnaryOp { op, operand } => ArithExpr::UnaryOp {
+        }),
+        ArithExpr {
+            kind: ArithExprKind::UnaryOp { op, operand },
+            ..
+        } => ArithExpr::generated(ArithExprKind::UnaryOp {
             op: *op,
             operand: Box::new(hoist_arith_mutations(operand, span, ssa, state, block)),
-        },
-        ArithExpr::Ternary {
-            cond,
-            true_val,
-            false_val,
-        } => ArithExpr::Ternary {
+        }),
+        ArithExpr {
+            kind:
+                ArithExprKind::Ternary {
+                    cond,
+                    true_val,
+                    false_val,
+                },
+            ..
+        } => ArithExpr::generated(ArithExprKind::Ternary {
             cond: Box::new(hoist_arith_mutations(cond, span, ssa, state, block)),
             true_val: Box::new(hoist_arith_mutations(true_val, span, ssa, state, block)),
             false_val: Box::new(hoist_arith_mutations(false_val, span, ssa, state, block)),
-        },
-        ArithExpr::Paren(inner) => ArithExpr::Paren(Box::new(hoist_arith_mutations(
+        }),
+        ArithExpr {
+            kind: ArithExprKind::Paren(inner),
+            ..
+        } => ArithExpr::generated(ArithExprKind::Paren(Box::new(hoist_arith_mutations(
             inner, span, ssa, state, block,
-        ))),
-        ArithExpr::Comma(es) => ArithExpr::Comma(
+        )))),
+        ArithExpr {
+            kind: ArithExprKind::Comma(es),
+            ..
+        } => ArithExpr::generated(ArithExprKind::Comma(
             es.iter()
                 .map(|e| hoist_arith_mutations(e, span, ssa, state, block))
                 .collect(),
-        ),
+        )),
         other => other.clone(),
     }
 }
@@ -832,23 +846,39 @@ fn hoist_mutation_node(
     block: &mut BlockId,
 ) -> Option<ArithExpr> {
     match a {
-        ArithExpr::Assign { var, value } => {
+        ArithExpr {
+            kind: ArithExprKind::Assign { var, value },
+            ..
+        } => {
             let rhs = hoist_arith_mutations(value, span, ssa, state, block);
             emit_arith_store(var.clone(), None, rhs, span, ssa, state, block);
-            Some(ArithExpr::Var(var.clone()))
+            Some(ArithExpr::generated(ArithExprKind::Var(var.clone())))
         }
-        ArithExpr::CompoundAssign { var, op, value } => {
+        ArithExpr {
+            kind: ArithExprKind::CompoundAssign { var, op, value },
+            ..
+        } => {
             let rhs = hoist_arith_mutations(value, span, ssa, state, block);
-            let full = ArithExpr::BinOp {
-                left: Box::new(ArithExpr::Var(var.clone())),
+            let full = ArithExpr::generated(ArithExprKind::BinOp {
+                left: Box::new(ArithExpr::generated(ArithExprKind::Var(var.clone()))),
                 op: *op,
                 right: Box::new(rhs),
-            };
+            });
             emit_arith_store(var.clone(), None, full, span, ssa, state, block);
-            Some(ArithExpr::Var(var.clone()))
+            Some(ArithExpr::generated(ArithExprKind::Var(var.clone())))
         }
-        ArithExpr::PreIncDec { .. } => unreachable!("{}", crate::ir::PREFIX_INCDEC_INVARIANT),
-        ArithExpr::PostIncDec { .. } | ArithExpr::SubscriptAssign { .. } => {
+        ArithExpr {
+            kind: ArithExprKind::PreIncDec { .. },
+            ..
+        } => unreachable!("{}", crate::ir::PREFIX_INCDEC_INVARIANT),
+        ArithExpr {
+            kind: ArithExprKind::PostIncDec { .. },
+            ..
+        }
+        | ArithExpr {
+            kind: ArithExprKind::SubscriptAssign { .. },
+            ..
+        } => {
             unreachable!("{}", crate::ir::ARITH_TEST_HOISTABLE_INVARIANT)
         }
         _ => None,
@@ -866,18 +896,15 @@ fn emit_arith_store(
     state: &mut VersionState,
     block: &mut BlockId,
 ) {
-    let stmt = Statement {
-        kind: StmtKind::Assignment(Assignment {
+    let stmt = Statement::new(
+        StmtKind::Assignment(Assignment {
             name,
             index,
             op: AssignOp::Set,
-            value: crate::ir::Expr {
-                kind: crate::ir::ExprKind::Arithmetic(Box::new(value)),
-                span,
-            },
+            value: crate::ir::Expr::new(crate::ir::ExprKind::Arithmetic(Box::new(value)), span),
         }),
         span,
-    };
+    );
     *block = lower_one(&stmt, ssa, state, *block);
 }
 
@@ -1041,10 +1068,7 @@ fn uninitialized_value(
 /// The empty-string initializer a bare scalar declaration (`str s`, `int n`)
 /// lowers to. `int` turns it into a zero via `int_literal_or_zero_init`.
 fn empty_literal() -> Expr {
-    Expr {
-        kind: ExprKind::Literal(String::new()),
-        span: Span { line: 0, col: 0 },
-    }
+    Expr::new(ExprKind::Literal(String::new()), Span { line: 0, col: 0 })
 }
 
 /// True for an explicit empty collection literal: `array arr=()` / `map m=()`.
@@ -1140,7 +1164,7 @@ fn lower_list_stmt(
         return done;
     }
     // DD#55: in a *caught* position — an `if`/`while` condition, or the left
-    // operand of an enclosing `&&`/`||` (both bump `in_condition`) — the whole
+    // operand of an enclosing `&&`/`||` — the whole
     // aggregate's status is consumed, so the RIGHT operand's failure is caught,
     // not aborted. The LEFT operand is always a guard: its block ends in the
     // short-circuit `Branch`, so `mark_unchecked_in_conditions` already unchecks
@@ -1151,7 +1175,7 @@ fn lower_list_stmt(
     // unchecked, so its completing says nothing about success, and `||`'s
     // top-level reset would turn a failed right side into status 0
     // (`- /bin/false || /bin/false` exited 0, B84).
-    let caught = state.in_condition > 0 || state.suppressed > 0;
+    let caught = state.result_context.consumes_result() || state.suppressed > 0;
     match l.op {
         ListOp::And | ListOp::Or => lower_short_circuit(l, ssa, state, block, caught),
         ListOp::Background => lower_background(l, ssa, state, block),
@@ -1171,9 +1195,9 @@ fn lower_short_circuit(
     let is_and = matches!(l.op, ListOp::And);
     let tag = if is_and { "and" } else { "or" };
 
-    state.in_condition += 1;
+    let result_context = std::mem::replace(&mut state.result_context, ResultContext::LogicalGuard);
     block = lower_one(&l.left, ssa, state, block);
-    state.in_condition -= 1;
+    state.result_context = result_context;
 
     let right_block = ssa.new_block(&format!("{tag}.right"));
     let merge_block = ssa.new_block(&format!("{tag}.merge"));
@@ -1299,7 +1323,14 @@ fn map_from_array_parts(
     // For `:?` the abort MESSAGE rides in the key slot (the runtime prints it);
     // for `:-` it is the supplied KEY. Neither is used by `:~`/`:!~`.
     let key = match pe.operand.as_deref() {
-        Some(w) if mode == 0 || mode == 1 => expr_to_value(w, state),
+        Some(w) if mode == 0 => expr_to_value(w, state),
+        // An omitted or empty `:?` message still names the array (DD#77).
+        _ if mode == 1 => super::expressions::abort_message(pe, state).unwrap_or_else(|| {
+            SsaValue::Literal(format!(
+                "{}: odd number of elements for map pairs",
+                super::expressions::authored_name(&pe.name, state)
+            ))
+        }),
         _ => SsaValue::Literal(String::new()),
     };
     Some((pe.name.clone(), mode, key, message, pe.taint_off))
@@ -1321,7 +1352,7 @@ mod invariant_tests {
     #[test]
     fn redirect_scope_classification_declines_non_commands() {
         let (_, mut state, _) = fixtures();
-        state.function_bodies.insert("f".into(), vec![]);
+        state.function_bodies.insert("f".into(), Body::default());
         let command =
             Statement::command(Expr::literal("f", Span::default()), vec![], Span::default());
         let wrapped = stmt(StmtKind::Negated(Box::new(command)));
@@ -1352,10 +1383,7 @@ mod invariant_tests {
     }
 
     fn stmt(kind: StmtKind) -> Statement {
-        Statement {
-            kind,
-            span: Span::new(1, 1),
-        }
+        Statement::new(kind, Span::new(1, 1))
     }
 
     #[test]
@@ -1365,11 +1393,9 @@ mod invariant_tests {
         // `StmtKind::Negated` is only ever a non-leading pipeline *stage*,
         // and `push_pipeline_stage` peels it there.
         let inner = stmt(StmtKind::Command(Command {
+            source_name: None,
             best_effort: false,
-            name: Expr {
-                kind: ExprKind::Literal("true".to_string()),
-                span: Span::new(1, 1),
-            },
+            name: Expr::new(ExprKind::Literal("true".to_string()), Span::new(1, 1)),
             args: vec![],
         }));
         let (mut ssa, mut state, block) = fixtures();
@@ -1381,26 +1407,26 @@ mod invariant_tests {
     #[should_panic(expected = "prefix ++/-- never survives the parser")]
     fn hoist_mutation_node_rejects_prefix_incdec() {
         let (mut ssa, mut state, mut block) = fixtures();
-        let a = ArithExpr::PreIncDec {
+        let a = ArithExpr::generated(ArithExprKind::PreIncDec {
             var: "x".to_string(),
             inc: true,
-        };
+        });
         hoist_mutation_node(&a, Span::new(1, 1), &mut ssa, &mut state, &mut block);
     }
 
     #[test]
     fn hoist_mutation_node_rejects_the_non_hoistable_mutations() {
         let cases = [
-            ArithExpr::PostIncDec {
+            ArithExpr::generated(ArithExprKind::PostIncDec {
                 var: "x".to_string(),
                 inc: true,
-            },
-            ArithExpr::SubscriptAssign {
+            }),
+            ArithExpr::generated(ArithExprKind::SubscriptAssign {
                 name: "a".to_string(),
-                index: Box::new(ArithExpr::Literal(0)),
+                index: Box::new(ArithExpr::generated(ArithExprKind::Literal(0))),
                 op: None,
-                value: Box::new(ArithExpr::Literal(1)),
-            },
+                value: Box::new(ArithExpr::generated(ArithExprKind::Literal(1))),
+            }),
         ];
         for a in cases {
             let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
@@ -1426,10 +1452,7 @@ mod redirect_attach_tests {
         vec![Redirect {
             fd: None,
             op: RedirectOp::Write,
-            target: Expr {
-                kind: ExprKind::Literal("/tmp/x".into()),
-                span: Span::new(1, 1),
-            },
+            target: Expr::new(ExprKind::Literal("/tmp/x".into()), Span::new(1, 1)),
         }]
     }
 

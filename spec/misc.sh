@@ -2,8 +2,9 @@
 # spec/misc.sh — miscellaneous compiler tests (DD#5, DD#6, DD#15, DD#20, DD#32, DD#37, DD#38, DD#52)
 set -eu
 . common.sh
+ir_check=$PWD/ir-json.py
 setup misc
-plan=139
+plan=154
 echo "1..$plan" >&3
 
 set +e
@@ -19,26 +20,18 @@ run_sash 'x=HOME; echo ${!x}'
 [[ $rc != 0 && -z $out && -n $err ]]; chk 6.1
 
 # ── DD#104: --emit-ir, the structural IR capture ──────────────────────────
-# An inert data literal — data, not a program. These pin the CLI surface and
-# shape; they deliberately do NOT shell out to an interpreter, so the suite
-# carries no runtime dependency (the emitter's parseability is verified
-# separately, over the whole corpus, not per-commit).
+# Inert JSON with linked checked facts. Parse it rather than matching layout.
 run_sash_emit_ir() {
+    local source=$1
+    shift
     rc=-1 out="" err=""
-    echo "$1" > .input.sash
-    # `${SASH:-sash}`, not a bare `sash`: every other helper honours the
-    # override, and this one silently did not. Standalone (`bash misc.sh`)
-    # that meant these eight tests ran the *installed* binary rather than the
-    # tree's, so a stale ~/.local/bin/sash failed 104.5 with the very
-    # `:end-block nil` regression the test exists to catch — a failure with
-    # nothing to do with the working tree. Under run.sh it happened to work,
-    # because run.sh prepends target/release to PATH.
-    timeout "${SPEC_COMPILE_TIMEOUT:-$SPEC_TIMEOUT}" ${SASH:-sash} --emit-ir .input.sash \
-        </dev/null > out 2> err
+    printf '%s\n' "$source" > .input.sash
+    timeout "${SPEC_COMPILE_TIMEOUT:-$SPEC_TIMEOUT}" "${SASH:-sash}" --emit-ir "$@" .input.sash \
+        </dev/null > ir.json 2> err
     rc=$?
-    out=$(<out)
+    out=$(<ir.json)
     err=$(<err)
-    rm -f .input.sash out err
+    rm -f .input.sash err
 }
 
 # --- 104.x: --emit-ir capture ---
@@ -46,40 +39,34 @@ run_sash_emit_ir() {
 # directly, a backend-independent CLI surface that terminates before any
 # codegen. c mode would re-run identical commands. Audited 2026-09-13.
 
-# 104.1 --emit-ir accepted, and stamps a version a consumer can refuse on
+# Schema and both absent handlers are explicit.
 if in_modes native; then
     run_sash_emit_ir 'echo hello'
-    [[ $rc = 0 && -z $err && $out == *":ir-version 4"* \
-       && $out == *":exit-block nil"* && $out == *":err-block nil"* ]]; chk errmig.48
+    [[ $rc = 0 && -z $err ]] && python3 "$ir_check" envelope ir.json; chk jir.1
 else
-    skip_chk errmig.48
+    skip_chk jir.1
 fi
 
-# 104.2 the capture is structural — IR node names, not an interpretation.
-#       `echo` is a :command named "echo", not a dedicated :echo form.
+# The structural command and its resolved meaning stay separate and linked.
 if in_modes native; then
     run_sash_emit_ir 'echo hello'
-    [[ $rc = 0 && $out == *":kind :command"* && $out == *'"echo"'* ]]; chk 104.2
+    [[ $rc = 0 && -z $err ]] && python3 "$ir_check" command ir.json; chk jir.2
 else
-    skip_chk 104.2
+    skip_chk jir.2
 fi
 
-# 104.3 arithmetic and loops are captured. A capture has no semantics to defer,
-#       so it is complete from the start. This is the property that
-#       distinguishes it.
+# Arithmetic and loops retain their source structure.
 if in_modes native; then
     run_sash_emit_ir 'int n=3
 while (( n > 0 )); do
   n=$(( n - 1 ))
 done'
-    [[ $rc = 0 && $out == *":kind :while"* && $out == *":kind :arith-binop"* \
-       && $out != *"TODO"* ]]; chk 104.3
+    [[ $rc = 0 && -z $err ]] && python3 "$ir_check" arithmetic_loop ir.json; chk jir.3
 else
-    skip_chk 104.3
+    skip_chk jir.3
 fi
 
-# Both handlers have their own structural fields, not synthetic definitions
-# in :statements. Schema 4 also preserves the explicit ERR attempt marker.
+# Handlers are distinct roots; explicit discard and an ERR attempt differ.
 if in_modes native; then
     run_sash_emit_ir 'fn cleanup { echo cleanup }
 echo hi
@@ -87,13 +74,9 @@ EXIT {
 echo bye
 }
 ERR { - echo failed; : cleanup }'
-    [[ $rc = 0 && -z $err && $out == *":ir-version 4"* \
-       && $out == *":exit-block [{:kind :command"* \
-       && $out == *":err-block [{:kind :suppressed"* \
-       && $out == *":best-effort true"* && $out == *":best-effort false"* \
-       && $out != *":end-block"* ]]; chk errmig.49
+    [[ $rc = 0 && -z $err ]] && python3 "$ir_check" handlers ir.json; chk jir.4
 else
-    skip_chk errmig.49
+    skip_chk jir.4
 fi
 
 # 104.6-104.8 the capture never holds an arithmetic `++`/`--` or `a[i]`
@@ -108,9 +91,9 @@ fi
 # 104.6 `(( a++ ))` is captured as an assignment of `a + 1`, not an incdec node
 if in_modes native; then
     run_sash_emit_ir 'int a=1; (( a++ )); echo $a'
-    [[ $rc = 0 && -z $err && $out == *":kind :assignment"* && $out == *":kind :arith-binop"* && $out != *"incdec"* ]]; chk 104.6
+    [[ $rc = 0 && -z $err ]] && python3 "$ir_check" increment ir.json; chk jir.5
 else
-    skip_chk 104.6
+    skip_chk jir.5
 fi
 
 # A compound cell assignment retains its operator and one index expression;
@@ -120,21 +103,22 @@ if in_modes native; then
 int array v=(1 2)
 (( v[(key)] += 5 ))
 echo $v[0]'
-    [[ $rc = 0 && -z $err && $out == *':assign {:name "v" :op :add'* \
-       && $out == *':value {:kind :arithmetic :expr {:kind :arith-literal :value 5}'* \
-       && $(grep -o ':kind :arith-funcall' <<< "$out" | wc -l) = 1 \
-       && $out != *':kind :arith-subscript'* ]]; chk ircell.3
+    [[ $rc = 0 && -z $err ]] && python3 "$ir_check" cell ir.json; chk jir.6
 else
-    skip_chk ircell.3
+    skip_chk jir.6
 fi
 
-# 104.8 a C-style `for` header is desugared at parse time into a group holding
-#       the init assignment and a while, so its `i++` is an assignment too
+# C-for retains four source sections, including omission. Header mutation
+# still uses the shared arithmetic normalization instead of an incdec node.
 if in_modes native; then
     run_sash_emit_ir 'int i=0; for (( i=0; i<2; i++ )); do echo $i; done'
-    [[ $rc = 0 && -z $err && $out == *":kind :group"* && $out == *":kind :while"* && $out != *"incdec"* ]]; chk 104.8
+    full_ok=0
+    [[ $rc = 0 && -z $err ]] && cp ir.json full-loop.json && full_ok=1
+    run_sash_emit_ir 'for (( ;; )) { echo hi; break }'
+    [[ $full_ok = 1 && $rc = 0 && -z $err ]] \
+        && python3 "$ir_check" c_for ir.json full-loop.json; chk jir.7
 else
-    skip_chk 104.8
+    skip_chk jir.7
 fi
 
 # 104.4 a literal containing a quote and a backslash is escaped for the data
@@ -145,9 +129,124 @@ fi
 #       end-of-source. That used to compile silently; it is SB4057 now.
 if in_modes native; then
     run_sash_emit_ir "x='a\\\"b'; echo \$x"
-    [[ $rc = 0 && $out == *'\\"'* ]]; chk 104.4
+    [[ $rc = 0 && -z $err ]] && python3 "$ir_check" escaping ir.json; chk jir.8
 else
-    skip_chk 104.4
+    skip_chk jir.8
+fi
+
+# These are producer checks too, not measurements of the C backend.
+if in_modes native; then
+    run_sash_emit_ir "int big=\$((9007199254740993)) low=\$((-9223372036854775808))
+str empty='' nul=\$'\\@' unicode=\$'\\u00e9' digits=00042
+echo \"\$big\" \"\$low\" \"\$empty\" \"\$nul\" \"\$unicode\" \"\$digits\""
+    [[ $rc = 0 && -z $err ]] && python3 "$ir_check" exact_values ir.json; chk jir.12
+else
+    skip_chk jir.12
+fi
+
+if in_modes native; then
+    collection_source='fn fill { A+=($1) }
+fn relay { fill $1 =A }
+fn sizes { echo $(len A) $(len B) $(len C) $(len D) }
+fn unconstrained { echo "${A[0]}" }
+fn relay_unknown { unconstrained =A }
+fn optional { echo "$1" "${2:-fallback}" }
+fn variadic { /bin/echo "$1" @args }
+array words=(first)
+int array nums=(2)
+map names=([k]=v)
+int map counts=([k]=3)
+sizes =words =nums =names =counts
+relay next =words
+for word in @words { echo "$word" }'
+    run_sash_emit_ir "$collection_source"
+    [[ $rc = 0 && -z $err ]] && python3 "$ir_check" collections ir.json; chk jir.13
+    cp ir.json first.json
+    deterministic=1
+    for attempt in 1 2 3; do
+        run_sash_emit_ir "$collection_source"
+        [[ $rc = 0 && -z $err ]] && cmp -s ir.json first.json || deterministic=0
+    done
+    [[ $deterministic = 1 ]] &&
+        python3 "$ir_check" envelope first.json; chk jir.14
+else
+    skip_chk jir.13
+    skip_chk jir.14
+fi
+
+if in_modes native; then
+    run_sash_emit_ir 'fn number -> int { return 7 }
+fn predicate { return [[ $1 == yes ]] }
+fn write_text { echo text }
+int n=$(number) m=$((number))
+str upper=$(toupper abc) text=$(write_text)
+str fallback=$(getenv IR_JSON_ABSENT fallback)
+attest fallback [[ -n $fallback ]]
+str raw=$(- getenv IR_JSON_ABSENT)
+attest raw [[ $raw == "" ]]
+if predicate yes { echo "$n" "$m" "$upper" "$text" "$fallback" "$raw" }'
+    [[ $rc = 0 && -z $err ]] && python3 "$ir_check" capture_results ir.json; chk jir.15
+else
+    skip_chk jir.15
+fi
+
+if in_modes native; then
+    run_sash_emit_ir 'str kernel=$(/bin/echo input)
+attest kernel [[ $kernel == input ]]
+str buffered=$(echo text)
+str reader=$(if readline row { attest row [[ -n $row ]]; echo "$row" })
+echo "$kernel" "$buffered" "$reader"'
+    [[ $rc = 0 && -z $err ]] && python3 "$ir_check" observations ir.json; chk jir.16
+else
+    skip_chk jir.16
+fi
+
+if in_modes native; then
+    run_sash_emit_ir 'echo hello' --no-taint-cst
+    [[ $rc = 0 && -z $err ]] \
+        && python3 "$ir_check" provenance ir.json bypassed enforced; chk jir.17
+else
+    skip_chk jir.17
+fi
+
+if in_modes native; then
+    unsafe_source='str input=$(- getenv IR_JSON_ABSENT); echo "$input"'
+    run_sash_emit_ir "$unsafe_source" --no-taint-cst
+    refused=0
+    [[ $rc != 0 && $err == *'SSA taint backstop'* && ! -s ir.json ]] && refused=1
+    timeout 10 "${SASH:-sash}" --manifest --no-taint-cst -c "$unsafe_source" >manifest.out 2>manifest.err
+    manifest_rc=$?
+    run_sash_emit_ir "$unsafe_source" --no-taint
+    [[ $refused = 1 && $manifest_rc = 0 && ! -s manifest.err && $rc = 0 && -z $err ]] \
+        && python3 "$ir_check" provenance ir.json bypassed bypassed; chk jir.18
+else
+    skip_chk jir.18
+fi
+
+if in_modes native; then
+    run_sash_emit_ir 'const fixed=yes
+    fn private { str item=local; echo "$fixed" "$item" }
+    fn second { int item=2; echo "$fixed" "$item" }
+    str captured=$(str item=capture; echo "$fixed" "$item")
+array _fresh=(one)
+private 7>/dev/null 9>&7
+    second
+    echo "$fixed" "$captured" "$(join _fresh)"
+EXIT {}
+ERR {}'
+    [[ $rc = 0 && -z $err ]] && python3 "$ir_check" storage ir.json; chk jir.19
+else
+    skip_chk jir.19
+fi
+
+if in_modes native; then
+    run_sash_emit_ir 'str empty="" text=abc
+array letters=(a b)
+echo "${empty:-}" "${text:?needed}" "${text:1:2}" "${text:!}" ${empty:~}
+/bin/echo @{letters:-} @{letters:~} @{letters:?} @{letters:!~}'
+    [[ $rc = 0 && -z $err ]] && python3 "$ir_check" modifiers ir.json; chk jir.20
+else
+    skip_chk jir.20
 fi
 
 # 20.30 lastpipe always on
@@ -418,6 +517,26 @@ echo "[$x]"'
 attest x [[ -n $x ]]
 echo $(strlen $x)'
   [[ $rc = 0 && $out = "3" && -z $rerr ]]; chk cap.5
+
+  # Single-echo captures must complete like every other stdout body.
+  run_sash 'str text=$(echo $'"'"'a\n\n'"'"')
+echo "[$text]"'
+  [[ $rc = 0 && $out = "[a]" && -z $rerr ]]; chk captrim.1
+
+  run_sash 'str input=$'"'"'a\@b\r\n\n'"'"'
+str text=$(echo prefix "$input")
+if [[ $text == $'"'"'prefix a\@b\r'"'"' ]] { echo "exact:$(strlen $text)" }'
+  [[ $rc = 0 && $out = "exact:11" && -z $rerr ]]; chk captrim.2
+
+  run_sash 'str only=$'"'"'\n\n'"'"'
+str empty=$(echo "$only")
+str interior=$(echo "$only" suffix)
+echo "empty:[$empty]:$(strlen $interior)"'
+  [[ $rc = 0 && $out = "empty:[]:9" && -z $rerr ]]; chk captrim.3
+
+  run_sash 'str input=$'"'"'word\n\n'"'"'
+echo "operand:[$(echo "$input")]"'
+  [[ $rc = 0 && $out = "operand:[word]" && -z $rerr ]]; chk captrim.4
 
   # cap.6 capturing a user function's stdout goes through a different
   # runtime entry point (sash_capture_end). A NON-REGRESSION guard, not a
@@ -993,6 +1112,28 @@ echo "$s"'
 run_sash 'x=$(< a b)
 echo "$x"'
 [[ $rc != 0 && $err == *"SB4014"* && $err == *"expected ')'"* ]]; chk sl.14
+
+# Counted filenames must not select the prefix before an interior NUL.
+printf 'wrong-file\n' > slurp-nul
+run_sash 'str text=old
+text=$(<$'"'"'slurp-nul\@suffix'"'"')
+attest text -n
+echo unexpected
+ERR { - echo "ERR:$?:${text:!}" }'
+[[ $rc = 1 && $out = ERR:1:old && -z $err &&
+   $rerr == *"cannot read file"*"Invalid argument"* ]]; chk sl.15
+
+printf 'slurp-nul\0suffix\n' > slurp-nul-name
+run_sash 'str text=old
+if readline path <slurp-nul-name {
+    attest path -n
+    text=$(<$path)
+    attest text -n
+    echo unexpected
+}
+ERR { - echo "ERR:$?:${text:!}" }'
+[[ $rc = 1 && $out = ERR:1:old && -z $err &&
+   $rerr == *"cannot read file"*"Invalid argument"* ]]; chk sl.16
 
 # ---- non-ASCII source bytes round-trip (mojibake bug) ----------------------
 # Every byte-at-a-time literal scanner built its String with

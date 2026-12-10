@@ -12,6 +12,7 @@ object = "0.38"
 target-lexicon = "0.13"
 tempfile = "3"
 logos = "0.16"
+serde_json = { version = "1.0.149", features = ["preserve_order"] }
 
 [build-dependencies]
 cc = "1"

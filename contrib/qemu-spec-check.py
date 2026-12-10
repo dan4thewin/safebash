@@ -2,6 +2,7 @@
 """Opt-in controls of the actual QEMU spec bridge, outside measured spec history."""
 
 import datetime
+import hashlib
 import importlib.util
 import json
 import os
@@ -30,6 +31,9 @@ CASES = {
     "malformed-status": "unacknowledged=",
     "malformed-report": "malformed compiler bridge completion",
     "resident-input": "guest-resident compiler inputs do not match the selected artifacts",
+    "resident-trace-input": "guest-resident compiler inputs do not match the selected artifacts",
+    "resident-target-trace-input": "guest-resident compiler inputs do not match the selected artifacts",
+    "runtime-defaults": None,
     "closed-output": "unacknowledged=",
     "missing-tool": "tools: sash-spec-missing-control",
     "missing-compiler-tool": "tools: sash-spec-missing-compiler-control",
@@ -41,6 +45,11 @@ CASES = {
 OUT1, OUT2 = b"O1\0\xff\n", b"O2\n"
 ERR1, ERR2 = b"E1\0\xfe\n", b"E2\n"
 TARGETS = {"x86_64": (62, "dup2", "open"), "aarch64": (183, "dup3", "openat")}
+RESIDENT_INPUTS = {
+    "resident-input": ("compiler_runtime", "compiler/sash-rt/target/release"),
+    "resident-trace-input": ("compiler_trace_runtime", "compiler/sash-rt/target/trace/release"),
+    "resident-target-trace-input": ("trace_runtime", "repo/sash-rt/target/trace/release"),
+}
 
 
 def adapter(path=None):
@@ -101,6 +110,80 @@ def client_status_controls(root):
                 child.wait()
             child.stdout.close()
             child.stderr.close()
+
+
+def trace_runtime_arguments(module, work):
+    runtime = work / "repo/sash-rt/target/release/libsash_rt.a"
+    trace = work / "repo/sash-rt/target/trace/release/libsash_rt.a"
+    for target in TARGETS:
+        for flags, output, selected in (
+            ([], "out", runtime),
+            (["--trace"], "out", trace),
+            ([], "--trace", runtime),
+        ):
+            arguments, _, _ = module.sash_arguments(
+                [*flags, "-c", ":", "-o", output], work, work, None, runtime, "ld", target)
+            assert f"--runtime-lib={selected}" in arguments, (target, arguments, selected)
+
+
+def trace_runtime_artifacts(module, root):
+    from unittest.mock import patch
+
+    root.mkdir()
+    repo = root / "repo"
+    (repo / "spec").mkdir(parents=True)
+    paths = ["spec/common.sh", "spec/trace.sh", *(f"spec/{name}" for name in module.HOST_FILES)]
+    for name in paths:
+        (repo / name).write_text("plan=1\n")
+    (repo / "contrib").mkdir()
+    shutil.copy2(ROOT / "contrib/qemu-spec-init.sh", repo / "contrib/qemu-spec-init.sh")
+    config = {}
+    for key in ("compiler", "converter", "expand", "runtime", "trace_runtime",
+                "compiler_runtime", "compiler_trace_runtime", "kernel", "initrd", "modules", "qemu"):
+        path = root / key
+        path.write_text(key + "\n")
+        path.chmod(0o700)
+        config[key] = str(path)
+    image = root / "image"
+    (image / "bin").mkdir(parents=True)
+    for name in ("cc", "ld"):
+        (image / "bin" / name).write_text(name + "\n")
+        (image / "bin" / name).chmod(0o700)
+    config.update(
+        compiler_location="guest", compiler_machine="aarch64", target="aarch64",
+        compiler_root="/compiler-build", guest_root=str(image), target_root=str(image),
+        cc="/bin/cc", linker="/bin/ld", host_path=module.SYSTEM_PATH,
+        target_path=module.SYSTEM_PATH, spec_timeout=10, spec_compile_timeout=10,
+        expected_skips=[])
+    run = root / "run"; run.mkdir()
+    with patch.object(module, "ROOT", repo), \
+            patch.object(module.subprocess, "check_output", return_value="\0".join(paths).encode()), \
+            patch.object(module, "elf"):
+        work, _, runtime, _, _ = module.stage(config, run)
+        assert runtime == work / "repo/sash-rt/target/release/libsash_rt.a"
+        identities = module.compiler_inputs(work)
+        manifest = module.snapshot(config)["artifacts"]
+        for location, prefix in (("repo", ""), ("compiler", "compiler_")):
+            for key, variant in (("runtime", "release"), ("trace_runtime", "trace/release")):
+                name = f"{location}/sash-rt/target/{variant}/libsash_rt.a"
+                data = (prefix + key + "\n").encode()
+                assert (work / name).is_file(), f"runtime archive was not staged: {name}"
+                assert (work / name).read_bytes() == data, name
+                expected = hashlib.sha256(data).hexdigest()
+                assert identities.get(name) == expected, f"resident identity omitted {name}"
+                assert manifest.get(prefix + key, {}).get("sha256") == expected, (
+                    f"input provenance omitted {prefix + key}")
+    profile = root / "profile.json"
+    for key in ("trace_runtime", "compiler_trace_runtime"):
+        for value in (None, str(root / "absent")):
+            profile.write_text(json.dumps(dict(config, **{key: value})))
+            with patch.object(module.shutil, "which", return_value=sys.executable):
+                try:
+                    module.load_config(profile)
+                except ValueError as error:
+                    assert key in str(error), str(error)
+                else:
+                    raise AssertionError(f"accepted absent {key}: {value!r}")
 
 
 def host_controls():
@@ -198,7 +281,8 @@ def host_controls():
         assert output.read_bytes() == b"staged compiler bridge\nselected runtime tool\n"
         profile = {
             key: sys.executable for key in
-            ("compiler", "converter", "expand", "runtime", "kernel", "initrd", "modules", "cc", "linker")
+            ("compiler", "converter", "expand", "runtime", "trace_runtime",
+             "kernel", "initrd", "modules", "cc", "linker")
         }
         profile.update(guest_root=str(root), expected_skips=[])
         profile_path = root / "path-profile.json"
@@ -225,6 +309,8 @@ def host_controls():
         _, output, _ = module.sash_arguments(
             arguments, work, work, None, work / "runtime.a", "ld", "aarch64")
         assert output == translated
+        trace_runtime_arguments(module, work)
+        trace_runtime_artifacts(module, root / "trace-artifacts")
         target_root = root / "target-root"
         target_root.mkdir()
         command_root = module.stage_command_root(
@@ -264,7 +350,7 @@ def host_controls():
         else:
             raise AssertionError("bridge accepted an unacknowledged guest request")
         client_status_controls(root / "client-status")
-    print("QEMU bridge history, pathname, exception and client-status controls passed", flush=True)
+    print("QEMU bridge history, pathname, trace-runtime, exception and client-status controls passed", flush=True)
 
 
 def execute(args, **kwargs):
@@ -423,6 +509,55 @@ def transport(work):
           f"{target} directory-open injection prevents enumeration")
 
 
+def runtime_defaults(work):
+    module = adapter(work / "repo/contrib/qemu-spec.py")
+    config = json.loads((work / "control/control-tools.json").read_text())
+    assert os.uname().machine == config["compiler_machine"] == "aarch64"
+    mounts = {}
+    for line in Path("/proc/self/mountinfo").read_text().splitlines():
+        fields, filesystem = line.split(" - ", 1)
+        fields = fields.split()
+        path = re.sub(r"\\([0-7]{3})", lambda match: chr(int(match[1], 8)), fields[4])
+        mounts[path] = (fields[3], fields[5].split(","), filesystem.split()[0])
+    resident = {}
+    for root in ("compiler", "repo"):
+        for directory in ("target/release", "target/trace/release"):
+            relative = f"{root}/sash-rt/{directory}"
+            mount = mounts[str(work / relative)]
+            assert mount[0] == "/sash-spec-inputs/" + relative, (relative, mount)
+            assert "ro" in mount[1] and mount[2] != "9p", (relative, mount)
+            resident[relative] = mount
+    results = []
+    for traced in (False, True):
+        name = "trace" if traced else "ordinary"
+        program = Path.cwd() / name
+        log = Path.cwd() / f"{name}.opens"
+        sink = Path.cwd() / f"{name}.trace"
+        source = ("NB default-runtime\n" if traced else "") + "echo default-runtime\n"
+        command = [config["compiler"], *(["--trace"] if traced else []),
+                   "-c", source, "-o", str(program)]
+        execute(["strace", "-f", "-e", "trace=open,openat", "-o", str(log), *command])
+        relative = "sash-rt/target/" + ("trace/" if traced else "") + "release/libsash_rt.a"
+        opened = re.findall(r'(?:open|openat)\([^\n]*"([^"]*libsash_rt\.a)"[^=\n]*=\s*\d+',
+                            log.read_text())
+        assert opened and all(Path(path).resolve() == (work / "compiler" / relative).resolve()
+                              for path in opened), (name, opened)
+        module.elf(program, TARGETS["aarch64"][0])
+        result = execute(["bash", "-c", 'exec 99>"$1"; exec "$2"', "_", str(sink), str(program)])
+        assert result.stdout == b"default-runtime\n" and not result.stderr, result
+        records = sink.read_text()
+        if traced:
+            assert " NB default-runtime\n" in records, "default trace runtime produced no NB record"
+        else:
+            assert not records, "ordinary default unexpectedly recorded a trace"
+        results.append({"command": command, "opened": opened, "trace": records,
+                        "runtime_sha256": module.digest(work / "compiler" / relative)})
+    (work / "control/runtime-defaults.json").write_text(json.dumps({
+        "resident": resident, "runs": results,
+    }, indent=2) + "\n")
+    check(True, "guest-local read-only runtimes and actual omitted-option runtime selection")
+
+
 def guest_case(case):
     work = Path(os.environ["SASH_QEMU_WORK"])
     cwd = work / "tmp" / f"bridge-control-{os.environ['SASH_MODE']}"
@@ -431,6 +566,9 @@ def guest_case(case):
     Path(os.environ["SPEC_TSV"]).touch()
     if case == "transport":
         transport(work)
+        return
+    if case == "runtime-defaults":
+        runtime_defaults(work)
         return
     if case == "omitted-check":
         return
@@ -574,9 +712,10 @@ def control_case(case, profile):
     config = module.load_config(profile)
     if case == "malformed-response" and module.file_context(config, selected[0])[0] != "guest":
         selected = ["cli.sh"]
-    if case == "resident-input":
+    if case in RESIDENT_INPUTS:
         assert config["compiler_location"] == "guest"
-        with Path(config["compiler_runtime"]).open("rb") as stream:
+        key, resident_path = RESIDENT_INPUTS[case]
+        with Path(config[key]).open("rb") as stream:
             header = stream.read(68)
         assert header[:8] == b"!<arch>\n" and header[36:42] == b"0     ", header
         original_cpio = module.cpio
@@ -589,7 +728,7 @@ def control_case(case, profile):
                     assert data.count(old) == 1
                     # Change only archive ownership metadata, leaving the linker inputs usable.
                     data = data.replace(old, (
-                        b'        if [[ $path == compiler/sash-rt/target/release ]]; then\n'
+                        f'        if [[ $path == {resident_path} ]]; then\n'.encode() +
                         b'            printf 1 | dd of="/sash-spec-inputs/$path/libsash_rt.a" '
                         b'bs=1 seek=36 count=1 conv=notrunc status=none\n'
                         b'        fi\n' + old))
@@ -687,9 +826,14 @@ def controls(profile, selected):
     config = module.load_config(profile)
     if not selected:
         selected = [case for case in CASES
-                    if case != "resident-input" or config["compiler_location"] == "guest"]
-    if "resident-input" in selected and config["compiler_location"] != "guest":
-        raise ValueError("resident-input requires a guest compiler")
+                    if (case not in RESIDENT_INPUTS or config["compiler_location"] == "guest")
+                    and (case != "runtime-defaults" or
+                         (config["compiler_location"] == "guest" and config["target"] == "aarch64"))]
+    if any(case in RESIDENT_INPUTS for case in selected) and config["compiler_location"] != "guest":
+        raise ValueError("resident-input controls require a guest compiler")
+    if "runtime-defaults" in selected and (config["compiler_location"] != "guest"
+                                         or config["target"] != "aarch64"):
+        raise ValueError("runtime-defaults requires an AArch64 guest compiler and target")
     parent = ROOT / "target/qemu-spec"
     parent.mkdir(parents=True, exist_ok=True)
     root = Path(tempfile.mkdtemp(prefix="controls-", dir=parent))

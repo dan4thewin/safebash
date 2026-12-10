@@ -108,8 +108,16 @@ on a consequential fork violates Decision authority.
 - **sash-convert/** — bash → sash-native converter
 - **sash-expand/** — expansion utilities
 - **sash-getopt/** — option-parsing helper (`mk sash-getopt-test`)
+- **C++ transpiler** — maintained on `cpp-current-main-integration`, not included
+  in main's tree; its independent Rust consumer reads the shared JSON IR
+- **sash-trace/** — independent IR→source trace augmentor (`sash-trace-augment`,
+  DD#138 `NB` notes); a separate Cargo workspace that reads only `--emit-ir`
+  JSON. Test with `cd sash-trace && mk -p 1 test CORPUS=…` after `mk corpus`
+  (a spec campaign); see its README
 - **docs/** — GUIDE, REVIEW, TIMELINE, sash.1
 - **notes/** — iwe knowledge graph: journal, decisions, tasks, status, architecture
+- **notes-exp/** — preserved C++ and trace experiment records; consolidation is
+  postponed, and historical branch-relative references are not main's delivery status
 - **audit/** — adversarial audit findings and remediation
 - **contrib/** — contributed scripts/tools
 - **exp/** — git submodule → safebash-exp (historical experiments, not needed for build)
@@ -138,6 +146,13 @@ defined in `ir.rs`) → structural validation → command resolution →
 lexical binding resolution → semantic validation (taint + positionals +
 argv-splat) → type check → transform (AST→SSA) → fold → codegen (Cranelift)
 → link → static ELF
+
+Parser-created AST nodes carry IDs and origins
+in `NodeSource`, assigned once before resolution. Preserve that metadata
+through cloning and source-preserving rewrites; use the canonical source
+walker rather than a pass-local traversal. Diagnostic spans are separate,
+and reconstructed text keeps enclosing origins rather than invented exact
+ranges. Lowering-only nodes do not acquire a source identity.
 
 `bindings.rs` resolves lexical identities once for all semantic/type/SSA
 passes (DD#86). Do not reintroduce unqualified local-name maps or rebuild
@@ -197,11 +212,10 @@ preprocessor and global `ARITH_MAP` are gone.)
   - `expressions.rs` — expr_to_value
   - `functions.rs` — int-func lifting, inlining
   - `pipelines.rs` — pipeline decomposition
-  - `resolution.rs` — DD#23 command resolution
   - `helpers.rs` — phi insertion, positional scanning
   - `stmt_handlers.rs` / `cmd_handlers.rs` / `expr_handlers.rs` — the
     per-kind arms split out of the dispatchers above
-- `resolve.rs` — DD#23 command resolution (absolute paths, manifest)
+- `resolve.rs` — DD#23 source command resolution, dependencies and exec targets
 - `ssa.rs` — SSA representation (and printing)
 - `codegen/` — Cranelift code generation
   - `entry.rs` — compile_to_object, compile_ssa, lower_inst dispatch,
@@ -224,7 +238,9 @@ preprocessor and global `ARITH_MAP` are gone.)
 - `emit_c.rs` — C backend (`--emit-c`), the differential oracle: the spec
   suite runs twice, `SASH_MODE=native` and `SASH_MODE=c`, and a divergence
   localises a bug to one backend
-- `emit_ir.rs` — `--emit-ir`, the IR as inert Janet data (DD#104)
+- `emit_ir.rs` / `emit_ir/` — `--emit-ir`, inert JSON source structure and
+  retained checked facts after the SSA backstop (DD#104; `docs/IR.md`).
+  One driver-prepared artifact also supplies native embedding.
 
 **Gone, despite what older notes say:** `emit_janet.rs` (the in-tree Janet
 backend, removed by DD#104 in favour of the `--emit-ir` seam),
@@ -314,6 +330,22 @@ Do not delete or regenerate the working checkout's locks for that control.
 
 `notes/tasks/track-cargo-lockfiles.md` owns tracking and locked-build
 enforcement; journal 615 records the choice. That rollout remains pending.
+
+### Linked integration worktrees
+
+Keep compiler and runtime target directories, both local lockfiles, indexnudge
+databases, and spec databases worktree-local. Build the compiler in the
+worktree that owns its companion runtime; moving a binary does not change
+its compiled-in default archive path. When carrying spec history into a new
+worktree, use an independent SQLite backup and record its source row boundary,
+not a symlink or hard link. Serialize sweeps across worktrees.
+
+Git configuration is shared by default. A common
+`core.hooksPath=.githooks` resolves the tracked hooks in each worktree.
+Check the effective setting and `git rev-parse --git-path hooks/pre-commit`;
+an absent `.git/hooks/pre-commit` does not mean hooks are inactive.
+Do not silently change other worktrees' effective settings. C++ experiment
+records remain under `notes-exp/`.
 
 ### Spec tests
 

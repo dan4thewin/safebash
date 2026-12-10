@@ -50,15 +50,18 @@ Supply `SASH_QEMU_CONFIG` as the pathname of a JSON profile:
   "linker": "/absolute/path/to/ld.lld",
   "expand": "/absolute/path/to/aarch64/sash-expand",
   "runtime": "/absolute/path/to/aarch64/libsash_rt.a",
+  "trace_runtime": "/absolute/path/to/aarch64/trace/libsash_rt.a",
   "kernel": "/absolute/path/to/arm64-linux",
   "initrd": "/absolute/path/to/userspace.cpio.gz",
   "modules": "/absolute/path/to/module-load.txt",
   "guest_root": "/absolute/path/to/matching-userspace-root",
   "cpu": "cortex-a57",
   "expected_skips": [
-    "c:104.2", "c:104.3", "c:104.4", "c:104.6", "c:104.8",
     "c:32.1", "c:32.2", "c:57.46a", "c:57.46b", "c:57.46c",
-    "c:errmig.48", "c:errmig.49", "c:ircell.3"
+    "c:jir.1", "c:jir.2", "c:jir.3", "c:jir.4", "c:jir.5",
+    "c:jir.6", "c:jir.7", "c:jir.8", "c:jir.12", "c:jir.13",
+    "c:jir.14", "c:jir.15", "c:jir.16", "c:jir.17", "c:jir.18",
+    "c:jir.19", "c:jir.20"
   ]
 }
 ```
@@ -76,6 +79,13 @@ runtime and linker options; cross-kernel command lookup uses the matching
 target command root. Same-kernel compilation uses its real filesystem.
 Staging builds a static target `sash-regex` with the selected C compiler,
 alongside the bridge client and the supplied target `sash-expand`.
+The supplied target helper must also be a static `ET_EXEC`, not a PIE or
+dynamically linked binary; staging rejects the wrong ELF shape before boot.
+Supply matching ordinary and `--features trace` runtime archives for the
+selected target. The runner stages both but does not build them. Native
+`--trace` requests select `trace_runtime`; ordinary native and C requests
+retain `runtime`. Trace selection recognizes the option, not an operand
+that happens to contain `--trace`.
 
 ### ARM-hosted compilation
 
@@ -88,6 +98,7 @@ Keep the preceding kernel, module, skip-list and userspace inputs, and set:
   "compiler": "/host/path/to/arm64/sash",
   "converter": "/host/path/to/arm64/sash-convert",
   "compiler_runtime": "/host/path/to/arm64/libsash_rt.a",
+  "compiler_trace_runtime": "/host/path/to/arm64/trace/libsash_rt.a",
   "compiler_root": "/original/compiler/build/checkout",
   "cc": "/usr/bin/gcc",
   "linker": "/usr/bin/ld",
@@ -96,17 +107,18 @@ Keep the preceding kernel, module, skip-list and userspace inputs, and set:
 ```
 
 These fields extend the complete profile above; they are not a standalone
-profile. Compiler artifacts, `expand`, both runtime inputs and image files
+profile. Compiler artifacts, `expand`, all four runtime inputs and image files
 are supplied as controller-visible paths. Guest `cc`/`linker` instead name
 executables **inside the guest image**. Their validation follows image
 symlinks within that image, never onto the controller's `/usr`.
 
 `compiler_root` is the checkout used when building the ARM compiler.
-The guest creates its compiled-in default runtime pathname there, pointing
-to `compiler_runtime`. This permits genuine omitted-option CLI checks;
+The guest creates its compiled-in ordinary and trace runtime pathnames
+there, pointing to `compiler_runtime` and `compiler_trace_runtime`.
+This permits genuine omitted-option CLI checks;
 the runner does not replace them with explicit native options.
 The init fixture also supplies guest `/bin/ld` for `PATH=/bin` checks.
-Compiler binaries and both selected runtime inputs are copied into guest
+Compiler binaries and all four selected runtime inputs are copied into guest
 RAM, bound read-only at the same guest paths, and checked against the
 controller's staged hashes. Source, outputs, protocol records and xtraces
 remain shared evidence; no host mounts or permissions are changed.
@@ -119,12 +131,14 @@ For reverse cross-compilation, also set:
   "cc": "/usr/bin/x86_64-linux-gnu-gcc",
   "linker": "/usr/bin/x86_64-linux-gnu-ld",
   "runtime": "/host/path/to/x86_64/libsash_rt.a",
+  "trace_runtime": "/host/path/to/x86_64/trace/libsash_rt.a",
   "expand": "/host/path/to/static-x86_64/sash-expand",
   "target_root": "/host/path/to/private-x86_64-command-root"
 }
 ```
 
-`compiler_runtime` stays ARM; `runtime` and `expand` follow the output
+`compiler_runtime` and `compiler_trace_runtime` stay ARM;
+`runtime`, `trace_runtime` and `expand` follow the output
 target. Reverse execution requires an x86_64 controller. `target_root` must
 match its controlled runtime PATH, plus the staged target tools.
 `target_path` optionally selects that PATH as absolute, nonempty directories;
@@ -252,7 +266,14 @@ policy refusal that happens to have a nonzero status.
 Malformed compiler completion reports are refused too. Guest-compiler
 profiles also check resident-input integrity by changing only a copied
 archive's ownership metadata before its read-only binding; the selected
-controller artifact stays unchanged. The positive transport case has a
+controller artifact stays unchanged. `resident-trace-input` and
+`resident-target-trace-input` independently pin the compiler-host and target
+trace archive checks. For an ARM guest compiling for itself, `runtime-defaults`
+checks all four guest-local read-only runtime mounts and invokes the real
+compiler without target, linker or runtime overrides. It traces actual archive
+opens, executes both ordinary and traced outputs, and requires NB records only
+from the latter. These controls are included for compatible profiles.
+The positive transport case has a
 900-second limit for the instrumented ARM compiler, while individual
 negative cases retain 420-second limits.
 Cancellation and server-deadline controls require evidence that the actual

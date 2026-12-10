@@ -1,0 +1,33 @@
+SASH=../target/release/sash
+AUGMENT=target/release/sash-trace-augment
+CORPUS=../target/trace-corpus
+
+
+build:V:
+	cargo build --release --locked
+
+check:V:
+	cargo fmt --check &&
+	cargo clippy --release --locked --all-targets -- -D warnings
+
+# Harvest real programs from the spec suite. Serialize with spec campaigns.
+corpus:V:
+	bash tests/harvest.sh $SASH $CORPUS
+
+cli-test:V: build
+	python3 tests/cli.py --augment $AUGMENT --sash $SASH
+
+roundtrip:V: build
+	rm -rf $CORPUS/work/roundtrip $CORPUS/work/compile &&
+	python3 tests/roundtrip.py --allow tests/known-exceptions.list --augment $AUGMENT --sash $SASH --work $CORPUS/work/roundtrip $CORPUS/ir/*.json &&
+	python3 tests/roundtrip.py --trace --allow tests/known-exceptions.list --augment $AUGMENT --sash $SASH --work $CORPUS/work/compile $CORPUS/ir/*.json
+
+execute:V: build
+	rm -rf $CORPUS/work/execute &&
+	python3 tests/execute.py --allow tests/known-exceptions.list --augment $AUGMENT --sash $SASH --src $CORPUS/src --work $CORPUS/work/execute $CORPUS/ir/*.json
+
+controls:V: build
+	rm -rf $CORPUS/work/controls &&
+	python3 tests/controls.py --crate . --sash $SASH --src $CORPUS/src --ir $CORPUS/ir --work $CORPUS/work/controls
+
+test:V: check cli-test roundtrip execute

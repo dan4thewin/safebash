@@ -5,9 +5,15 @@ use crate::diagnostic::Diagnostic;
 use crate::ir::*;
 use std::collections::{BTreeMap, HashSet};
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Bindings {
-    pub(crate) sites: BTreeMap<String, Span>,
+    pub(crate) sites: BTreeMap<String, ConstructionSite>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct ConstructionSite {
+    pub(crate) span: Span,
+    pub(crate) node: Option<NodeId>,
 }
 
 impl Bindings {
@@ -22,6 +28,7 @@ pub(crate) fn source_name(name: &str) -> bool {
 
 pub(crate) struct Construction<'a> {
     pub(crate) name: String,
+    node: Option<NodeId>,
     initializer: Initializer<'a>,
 }
 
@@ -35,15 +42,9 @@ impl Construction<'_> {
     pub(crate) fn initializer(&self, span: Span) -> Option<Statement> {
         let value = match self.initializer {
             Initializer::Value(value) => value?.clone(),
-            Initializer::Words(words) => Expr {
-                kind: ExprKind::Array(words.to_vec()),
-                span,
-            },
+            Initializer::Words(words) => Expr::new(ExprKind::Array(words.to_vec()), span),
             Initializer::Command(command) => {
-                return Some(Statement {
-                    kind: StmtKind::Command(command.clone()),
-                    span,
-                });
+                return Some(Statement::new(StmtKind::Command(command.clone()), span));
             }
         };
         Some(value_initializer(value, span))
@@ -51,23 +52,23 @@ impl Construction<'_> {
 }
 
 fn value_initializer(value: Expr, span: Span) -> Statement {
-    Statement {
-        kind: StmtKind::Assignment(Assignment {
+    Statement::new(
+        StmtKind::Assignment(Assignment {
             name: "_".to_string(),
             index: None,
             op: AssignOp::Set,
             value,
         }),
         span,
-    }
+    )
 }
 
 pub(crate) fn redirect_initializer(r: &Redirected, span: Span) -> Statement {
     value_initializer(
-        Expr {
-            kind: ExprKind::Array(r.redirects.iter().map(|r| r.target.clone()).collect()),
+        Expr::new(
+            ExprKind::Array(r.redirects.iter().map(|r| r.target.clone()).collect()),
             span,
-        },
+        ),
         span,
     )
 }
@@ -95,6 +96,7 @@ pub(crate) fn constructions(stmt: &Statement) -> Vec<Construction<'_>> {
             }
             vec![Construction {
                 name: a.name.clone(),
+                node: stmt.source.id,
                 initializer: Initializer::Value(Some(&a.value)),
             }]
         }
@@ -103,11 +105,13 @@ pub(crate) fn constructions(stmt: &Statement) -> Vec<Construction<'_>> {
             .iter()
             .map(|a| Construction {
                 name: a.name.clone(),
+                node: a.source.id,
                 initializer: Initializer::Value(a.value.as_ref()),
             })
             .collect(),
         StmtKind::For(f) => vec![Construction {
             name: f.variable.clone(),
+            node: stmt.source.id,
             initializer: Initializer::Words(&f.words),
         }],
         StmtKind::Command(c) => {
@@ -119,6 +123,7 @@ pub(crate) fn constructions(stmt: &Statement) -> Vec<Construction<'_>> {
                 .into_iter()
                 .map(|name| Construction {
                     name,
+                    node: stmt.source.id,
                     initializer: Initializer::Command(c),
                 })
                 .collect()
@@ -126,6 +131,7 @@ pub(crate) fn constructions(stmt: &Statement) -> Vec<Construction<'_>> {
         StmtKind::Pipeline(_)
         | StmtKind::If(_)
         | StmtKind::While(_)
+        | StmtKind::CFor(_)
         | StmtKind::Case(_)
         | StmtKind::Function(_)
         | StmtKind::Redirected(_)
@@ -166,11 +172,17 @@ fn record_constructions(
                 format!(
                     "scratch `{}` already has a construction site at {}:{}; \
                      use a different name for a new immutable result",
-                    construction.name, first.line, first.col
+                    construction.name, first.span.line, first.span.col
                 ),
             ));
         } else {
-            bindings.sites.insert(construction.name, stmt.span);
+            bindings.sites.insert(
+                construction.name,
+                ConstructionSite {
+                    span: stmt.span,
+                    node: construction.node,
+                },
+            );
         }
     }
 }
@@ -215,7 +227,7 @@ fn write_failure(
 ) -> Option<Diagnostic> {
     let name = crate::ssa::instruction_write(inst).filter(|name| bindings.contains(name))?;
     if crate::ssa::instruction_target(inst)
-        .is_some_and(|target| program.private_initializations.contains(target))
+        .is_some_and(|target| program.private_initializations.contains_key(target))
         || origin
             .and_then(|id| program.scratch_constructions.get(&id))
             .is_some_and(|names| names.contains(name))

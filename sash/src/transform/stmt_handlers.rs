@@ -5,7 +5,6 @@ use super::expressions::{
     test_to_ssa,
 };
 use super::functions::{lift_int_func_args, lift_int_func_calls, needs_lift};
-use super::resolution::resolve_pipeline_command;
 use super::statements::{lower_one, spill_scalar_redirect_targets};
 use crate::ir::*;
 use crate::ssa::*;
@@ -148,9 +147,18 @@ fn lower_test_tree(
     block: BlockId,
 ) -> BlockId {
     match test {
-        TestExpr::And(left, right) => lower_test_junction(left, right, true, ssa, state, block),
-        TestExpr::Or(left, right) => lower_test_junction(left, right, false, ssa, state, block),
-        TestExpr::Not(inner) if test_has_junction(inner) => {
+        TestExpr {
+            kind: TestExprKind::And(left, right),
+            ..
+        } => lower_test_junction(left, right, true, ssa, state, block),
+        TestExpr {
+            kind: TestExprKind::Or(left, right),
+            ..
+        } => lower_test_junction(left, right, false, ssa, state, block),
+        TestExpr {
+            kind: TestExprKind::Not(inner),
+            ..
+        } if test_has_junction(inner) => {
             // DD#70's sigil follows the operand it negates and flips both the
             // result and `$?`, as `!` does for a pipeline.
             let end = lower_test_tree(inner, ssa, state, block);
@@ -161,17 +169,43 @@ fn lower_test_tree(
             ));
             end
         }
-        TestExpr::Not(_) | TestExpr::Unary { .. } | TestExpr::Binary { .. } => {
-            lower_test_operand(test, ssa, state, block)
+        TestExpr {
+            kind: TestExprKind::Not(_),
+            ..
         }
+        | TestExpr {
+            kind: TestExprKind::Unary { .. },
+            ..
+        }
+        | TestExpr {
+            kind: TestExprKind::Binary { .. },
+            ..
+        } => lower_test_operand(test, ssa, state, block),
     }
 }
 
 fn test_has_junction(test: &TestExpr) -> bool {
     match test {
-        TestExpr::And(..) | TestExpr::Or(..) => true,
-        TestExpr::Not(inner) => test_has_junction(inner),
-        TestExpr::Unary { .. } | TestExpr::Binary { .. } => false,
+        TestExpr {
+            kind: TestExprKind::And(..),
+            ..
+        }
+        | TestExpr {
+            kind: TestExprKind::Or(..),
+            ..
+        } => true,
+        TestExpr {
+            kind: TestExprKind::Not(inner),
+            ..
+        } => test_has_junction(inner),
+        TestExpr {
+            kind: TestExprKind::Unary { .. },
+            ..
+        }
+        | TestExpr {
+            kind: TestExprKind::Binary { .. },
+            ..
+        } => false,
     }
 }
 
@@ -239,7 +273,7 @@ fn lower_test_operand(
 /// Same rule and same remedy as SB4016 on a `-> int` function — `- wait` is
 /// the "reap one, I don't care which" spelling.
 ///
-/// Unlike the function case there is no `in_condition` escape. A boolean
+/// Unlike the function case there is no consuming-context escape. A boolean
 /// context consumes a *status*, and `wait`'s value is a pid: `if wait { … }`
 /// would read "the pid was 0", which is never true. That is DD#74's reasoning
 /// for int functions, applied to the one int builtin.
@@ -264,7 +298,7 @@ fn check_non_void_bare_wait(kind: BuiltinCmd, stmt: &Statement, state: &mut Vers
 fn check_non_void_bare_call(name: &str, stmt: &Statement, state: &mut VersionState) {
     // DD#70 addendum: `- f` discards the returned value, like any other
     // result, and a condition handles it.
-    if state.suppressed > 0 || state.in_condition > 0 {
+    if state.suppressed > 0 || state.result_context.consumes_result() {
         return;
     }
     // DD#74: an `-> int` function is rejected in *every* boolean context
@@ -303,7 +337,7 @@ fn check_boolean_must_consume(kind: BuiltinCmd, stmt: &Statement, state: &mut Ve
         BuiltinCmd::Test => "[[ … ]]",
         _ => return,
     };
-    if state.in_condition > 0 || state.suppressed > 0 {
+    if state.result_context.consumes_result() || state.suppressed > 0 {
         return;
     }
     state.diagnostics.push(format!(
@@ -361,10 +395,7 @@ pub(super) fn push_attest_convert_bind(
     span: crate::ir::Span,
 ) {
     let value = expr_to_value(
-        &Expr {
-            kind: ExprKind::Arithmetic(Box::new(value.clone())),
-            span,
-        },
+        &Expr::new(ExprKind::Arithmetic(Box::new(value.clone())), span),
         state,
     );
     let target = state.define(target_name);
@@ -522,14 +553,14 @@ pub(super) fn push_attest_retag(
 }
 
 /// The loop-stack entry a `break`/`continue` count selects, or `None` during
-/// pass 1 of `lower_while`.
+/// pass 1 of `lower_loop`.
 ///
 /// `break` and `continue` are twins here — same count, same clamp, same stack —
 /// so they share this rather than keeping two copies of it. The copies had
 /// already drifted: `continue N` was uncovered by any spec while `break 2` was
 /// specified, which is how the count faults SB5097 now rejects survived in both.
 ///
-/// **An empty stack is not an error.** `lower_while` lowers the body twice —
+/// **An empty stack is not an error.** `lower_loop` lowers the body twice —
 /// pass 1 only to discover which variables the body modifies, its instructions
 /// then discarded — and pushes the loop context after pass 1, just before the
 /// condition (which belongs to the loop as much as the body does). So a
@@ -641,7 +672,10 @@ fn lower_int_tail_call(
     state: &mut VersionState,
     block: &mut BlockId,
 ) -> Option<BlockId> {
-    let SsaValue::IntFuncCall { name, args, colls } = val else {
+    let SsaValue::IntFuncCall {
+        name, args, colls, ..
+    } = val
+    else {
         return None;
     };
     // DD#100: the tail loop rebinds only `args`, not the collection slots, so a
@@ -659,12 +693,7 @@ fn lower_int_tail_call(
     // DD#81 Part B checks arity at *every* call site. A self-tail call lowers
     // to this back edge rather than through `inline_int_func`, so it is
     // checked here.
-    let body = state
-        .function_bodies
-        .get(name)
-        .cloned()
-        .expect("a self-tail loop is open only while its own function body is lowered");
-    super::cmd_handlers::check_callee_arity(name, &body, args, state);
+    super::cmd_handlers::check_callee_arity(name, args, state);
     let lifted = lift_int_func_args(args.clone(), ssa, state, block);
     Some(super::functions::emit_tail_call(
         header, &aname, lifted, ssa, state, *block,
@@ -879,9 +908,9 @@ pub(super) fn handle_pipeline(
         return lower_pipeline_body(p, ssa, state, block);
     }
     check_negation_must_consume(stmt, state);
-    state.in_condition += 1;
+    let result_context = std::mem::replace(&mut state.result_context, ResultContext::Negation);
     let block = lower_pipeline_body(p, ssa, state, block);
-    state.in_condition -= 1;
+    state.result_context = result_context;
     ssa.block_mut(block).insts.push(SsaInst::internal(
         BuiltinCmd::NegateTestResult,
         vec![],
@@ -1017,7 +1046,7 @@ impl<'a> FinalStage<'a> {
 /// `-` scope (`- { ! cmd }`), which discards it; a bare result is SB4018.
 /// `- ! cmd` itself is SB4019 at parse, so the advice drops the `!`.
 fn check_negation_must_consume(stmt: &Statement, state: &mut VersionState) {
-    if state.in_condition > 0 || state.suppressed > 0 {
+    if state.result_context.consumes_result() || state.suppressed > 0 {
         return;
     }
     state.diagnostics.push(format!(
@@ -1071,7 +1100,7 @@ fn build_pipeline_inst(
     SsaInst::Pipeline {
         stages,
         capture: reader_site.map_or(PipelineCapture::None, PipelineCapture::ReadFd),
-        checked: state.in_condition == 0 && state.suppressed == 0,
+        checked: !state.result_context.consumes_result() && state.suppressed == 0,
         suppressed,
         negated,
     }
@@ -1085,14 +1114,13 @@ fn build_pipeline_inst(
 /// builders.
 fn push_command_stage(
     c: &Command,
-    redirects: Vec<Redirect>,
+    redirects: (Vec<Redirect>, Vec<Redirect>),
     idx: usize,
     ssa: &mut SsaProgram,
     state: &mut VersionState,
-    block: &mut BlockId,
     stages: &mut Vec<(String, Vec<SsaValue>, Vec<Redirect>)>,
 ) {
-    let (redirects, scoped) = prepare_stage_redirects(redirects, ssa, state, block);
+    let (redirects, scoped) = redirects;
     let name = literal_name_of(&c.name);
     if state.known_functions.contains(name) {
         if let Some(stage) = build_function_pipeline_stage(name, c, &scoped, ssa, state, idx) {
@@ -1116,25 +1144,29 @@ fn push_command_stage(
     }
     let args: Vec<SsaValue> = c.args.iter().map(|a| arg_to_value(a, state)).collect();
     // DD#99: a `write` stage is an `echo -n` stage (see rewrite_write_as_echo).
-    let (name, args) = super::cmd_handlers::rewrite_write_as_echo(name, args);
-    let command = resolve_pipeline_command(&name, state);
+    let (command, args) = super::cmd_handlers::rewrite_write_as_echo(name, args);
     let (stage, args) = command_pipeline_stage(command, args, &scoped, ssa, state, idx);
     stages.push((stage, args, redirects));
 }
 
 fn prepare_stage_redirects(
+    source: NodeSource,
     redirects: Vec<Redirect>,
     ssa: &mut SsaProgram,
     state: &mut VersionState,
     block: &mut BlockId,
 ) -> (Vec<Redirect>, Vec<Redirect>) {
     if super::statements::redirect_targets_execute(&redirects) {
+        ssa.record_stage_redirects(
+            source,
+            StageRedirectTiming::AfterArguments,
+            vec![false; redirects.len()],
+        );
         (vec![], redirects)
     } else {
-        (
-            spill_scalar_redirect_targets(&redirects, ssa, state, block),
-            vec![],
-        )
+        let (redirects, spilled) = spill_scalar_redirect_targets(&redirects, ssa, state, block);
+        ssa.record_stage_redirects(source, StageRedirectTiming::BeforeArguments, spilled);
+        (redirects, vec![])
     }
 }
 
@@ -1201,7 +1233,7 @@ fn lower_pipe_consumer(
             .map(|(&id, _)| id)
             .filter(|&id| id != done)
             .collect(),
-        checked: state.in_condition == 0 && state.suppressed == 0,
+        checked: !state.result_context.consumes_result() && state.suppressed == 0,
         verdict_joins: stage.verdict_joins(),
     });
     done
@@ -1297,7 +1329,8 @@ fn lower_one_pipeline_stage(
     let StmtKind::Command(c) = inner else {
         unreachable!("{COMPOUND_STAGE_IS_REJECTED_AT_PARSE}");
     };
-    push_command_stage(c, redirects, idx, ssa, state, block, stages);
+    let redirects = prepare_stage_redirects(stmt.source, redirects, ssa, state, block);
+    push_command_stage(c, redirects, idx, ssa, state, stages);
 }
 
 /// Every pipeline stage is a `Command`, because the *parser* says so — this is
@@ -1346,7 +1379,10 @@ fn build_function_pipeline_stage(
             "[SB4030] int function `{name}` used as a pipeline stage — integer values are not process statuses, even with `-`"
         ));
     }
-    let entry = ssa.new_checkpoint_block(&format!("pipe_fn_{}_{}", name, idx));
+    let entry = ssa.new_checkpoint_block(
+        &format!("pipe_fn_{}_{}", name, idx),
+        CheckpointKind::StageEntry { index: idx },
+    );
     let parent = state.enter_forked_child();
     let scope = state.pending_redirect_scope.replace(redirects.to_vec());
     let end = super::cmd_handlers::inline_function_call(name, &body, c, ssa, state, entry);
@@ -1381,7 +1417,10 @@ fn command_pipeline_stage(
     }
     // The label omits the command: a head too dynamic to judge (`*?[$`) may
     // contain `*/`, and the C backend prints block labels inside a comment.
-    let entry = ssa.new_checkpoint_block(&format!("pipe_cmd_{idx}"));
+    let entry = ssa.new_checkpoint_block(
+        &format!("pipe_cmd_{idx}"),
+        CheckpointKind::StageEntry { index: idx },
+    );
     let parent = state.enter_forked_child();
     let mut block = entry;
     let args = lift_int_func_args(args, ssa, state, &mut block);
@@ -1635,11 +1674,16 @@ fn handle_plain_assign(
     if let Some(b) = maybe_capture_condition(a, &val, state, ssa, block) {
         return b;
     }
-    if let SsaValue::FuncCall { name: fname, .. } = &val {
+    if let SsaValue::FuncCall {
+        name: fname,
+        capture_source,
+        ..
+    } = &val
+    {
         // A string function's result is its stdout; inline-capture it.
         // (An `-> int` function is an IntFuncCall here, not a FuncCall — it
         // falls through to lift_int_func_calls, capturing the return value.)
-        return capture_inline(a, fname, state, ssa, block);
+        return capture_inline(a, fname, *capture_source, state, ssa, block);
     }
     // DD#58 / Option C: lift IntFuncCall (from `$(f)` / `$((f))`) into a temp.
     let val = lift_int_func_calls(val, ssa, state, &mut block);
@@ -1652,7 +1696,9 @@ fn handle_plain_assign(
 }
 
 fn assignment_value(a: &Assignment, state: &VersionState) -> SsaValue {
-    if state.in_condition > 0 && matches!(&a.value.kind, ExprKind::CommandSubstitution(_)) {
+    if state.result_context.consumes_result()
+        && matches!(&a.value.kind, ExprKind::CommandSubstitution(_))
+    {
         return super::expr_handlers::capture_value(&a.value, state);
     }
     expr_to_value(&a.value, state)
@@ -1664,7 +1710,7 @@ fn assignment_value(a: &Assignment, state: &VersionState) -> SsaValue {
 /// External stdout remains tainted; handling grants no validation. Returns
 /// `Some(block)` when it consumed the assignment. Guarded on a
 /// command-substitution source expr so an arithmetic mutation `x=1` inside
-/// `(( … ))` — also lowered via `handle_plain_assign` with `in_condition` set —
+/// `(( … ))` — also lowered via `handle_plain_assign` in a consuming context —
 /// is untouched. Rejected captures still lower their already-classified value,
 /// preserving independent recursion/arity errors without new handling advice.
 fn maybe_capture_condition(
@@ -1677,7 +1723,7 @@ fn maybe_capture_condition(
     let ExprKind::CommandSubstitution(body) = &a.value.kind else {
         return None;
     };
-    if state.in_condition == 0 {
+    if !state.result_context.consumes_result() {
         return None;
     }
     if super::AttemptSites::status_capture(body, |name| state.call_class(name)) {
@@ -1704,9 +1750,14 @@ fn try_capture_condition(
     block: BlockId,
 ) -> Option<BlockId> {
     let value = match val {
-        SsaValue::CmdSubst { argv, .. } => SsaValue::CmdSubst {
+        SsaValue::CmdSubst {
+            argv,
+            capture_source,
+            ..
+        } => SsaValue::CmdSubst {
             argv: argv.clone(),
             suppressed: true,
+            capture_source: *capture_source,
         },
         SsaValue::RegexReplace {
             capture_status: true,
@@ -1739,7 +1790,7 @@ fn try_capture_condition(
 
 fn capture_condition_body(
     name: &str,
-    body: &[Statement],
+    body: &Body,
     state: &mut VersionState,
     ssa: &mut SsaProgram,
     block: BlockId,
@@ -1814,6 +1865,7 @@ fn peel_capture_wrappers(kind: &StmtKind) -> &StmtKind {
 fn capture_inline(
     a: &Assignment,
     fname: &str,
+    capture_source: Option<NodeSource>,
     state: &mut VersionState,
     ssa: &mut SsaProgram,
     block: BlockId,
@@ -1825,7 +1877,15 @@ fn capture_inline(
     // argument and `s=$(f =q)` left the slot unbound.
     let (scalar_args, coll_args) = super::functions::split_call_args(&func_args);
     let arg_values: Vec<SsaValue> = scalar_args.iter().map(|e| arg_to_value(e, state)).collect();
-    capture_func_into(&a.name, fname, &arg_values, &coll_args, state, ssa, block)
+    capture_func_into(
+        &a.name,
+        fname,
+        (&arg_values, &coll_args),
+        capture_source,
+        state,
+        ssa,
+        block,
+    )
 }
 
 /// Inline the body of function `fname` (with `func_args` bound to its
@@ -1838,8 +1898,8 @@ fn capture_inline(
 pub(super) fn capture_func_into(
     target_name: &str,
     fname: &str,
-    arg_values: &[SsaValue],
-    coll_args: &[String],
+    (arg_values, coll_args): (&[SsaValue], &[String]),
+    capture_source: Option<NodeSource>,
     state: &mut VersionState,
     ssa: &mut SsaProgram,
     block: BlockId,
@@ -1856,7 +1916,7 @@ pub(super) fn capture_func_into(
     }
     // DD#81 Part B: arity-check the `$( )` capture path too (it now carries the
     // call's args), matching the plain-call and pipeline-stage paths.
-    super::cmd_handlers::check_callee_arity(fname, &body, arg_values, state);
+    super::cmd_handlers::check_callee_arity(fname, arg_values, state);
     let mut block = block;
     let arg_values =
         super::functions::lift_int_func_args(arg_values.to_vec(), ssa, state, &mut block);
@@ -1869,9 +1929,13 @@ pub(super) fn capture_func_into(
         &state.function_bodies,
         &state.function_int_typed,
     );
-    ssa.block_mut(block)
-        .insts
-        .push(SsaInst::CaptureStart { site, buffered });
+    let source = ssa.capture_source(capture_source);
+    state.record_capture_result(capture_source, CaptureResultKind::Stdout);
+    ssa.block_mut(block).insts.push(SsaInst::CaptureStart {
+        site,
+        buffered,
+        source,
+    });
     // DD#81: capture uses the same args-array model as inline_function_call
     // (save_caller_args + setup_callee_args), not the old $1..$9 positional
     // model — so the callee body's `${args[i]}` / `$N` resolve to the passed
@@ -1883,9 +1947,16 @@ pub(super) fn capture_func_into(
 
     super::functions::setup_callee_args(&arg_values, ssa, state, block);
 
-    let call_block = ssa.new_checkpoint_block(&format!("cap_{}", fname));
+    let invocation = capture_source.map(CallSource::Capture);
+    let call_block = ssa.new_checkpoint_block(
+        &format!("cap_{}", fname),
+        CheckpointKind::CallEntry(invocation),
+    );
     ssa.block_mut(block).terminator = Terminator::Goto(call_block);
-    let restore_block = ssa.new_checkpoint_block(&format!("capret_{}", fname));
+    let restore_block = ssa.new_checkpoint_block(
+        &format!("capret_{}", fname),
+        CheckpointKind::CallReturn(invocation),
+    );
     // The captured body's own self tail-calls loop to call_block, inside the
     // capture; `$(f)` inside `f` is recursion, like any other call.
     state.inlining.push(fname.to_string());
@@ -1930,7 +2001,7 @@ pub(super) fn capture_func_into(
 /// survived a capture was decided by which statement form you used.
 pub(super) fn capture_body_into(
     target_name: &str,
-    body: &[Statement],
+    body: &Body,
     state: &mut VersionState,
     ssa: &mut SsaProgram,
     block: BlockId,
@@ -1941,9 +2012,13 @@ pub(super) fn capture_body_into(
         &state.function_bodies,
         &state.function_int_typed,
     );
-    ssa.block_mut(block)
-        .insts
-        .push(SsaInst::CaptureStart { site, buffered });
+    let source = ssa.capture_source(Some(body.source));
+    state.record_capture_result(Some(body.source), CaptureResultKind::Stdout);
+    ssa.block_mut(block).insts.push(SsaInst::CaptureStart {
+        site,
+        buffered,
+        source,
+    });
 
     let call_block = ssa.new_block("cap_body");
     ssa.block_mut(block).terminator = Terminator::Goto(call_block);
@@ -1962,12 +2037,12 @@ pub(super) fn capture_body_into(
     // reason), so its failing pipeline must abort as it does elsewhere. A
     // capture *condition* consumes the status through `state.suppressed`,
     // which stays in force for the commands the body runs.
-    let saved_condition = std::mem::take(&mut state.in_condition);
+    let saved_context = std::mem::take(&mut state.result_context);
     let failed_attests = std::mem::take(&mut state.failed_attests);
     let exit_block =
-        super::functions::lower_body(body, SourceBody::Capture, ssa, state, call_block);
+        super::functions::lower_body(body, SourceBody::Capture, None, ssa, state, call_block);
     state.failed_attests = failed_attests;
-    state.in_condition = saved_condition;
+    state.result_context = saved_context;
     state.tail_loop = saved_tail;
     state.pipe_reader = pipe_reader;
     state.return_target = saved_return_target;
@@ -1996,7 +2071,7 @@ pub(super) fn capture_body_into(
 /// `StmtKind::Redirected`, which the canonical test deliberately *declines*
 /// so a redirected capture falls to `CmdSubstBody` and keeps its redirect.
 fn extract_func_args(value: &Expr) -> Vec<Expr> {
-    let Some((_, _, c)) = super::expr_handlers::single_command_subst(value) else {
+    let Some((_, _, _, c)) = super::expr_handlers::single_command_subst(value) else {
         unreachable!(
             "capture_inline runs only when expr_to_value produced a FuncCall, \
              and single_command_subst is the only route to one"
@@ -2019,10 +2094,7 @@ mod invariant_tests {
     use std::collections::HashMap;
 
     fn lit(s: &str) -> Expr {
-        Expr {
-            kind: ExprKind::Literal(s.to_string()),
-            span: Span::new(1, 1),
-        }
+        Expr::new(ExprKind::Literal(s.to_string()), Span::new(1, 1))
     }
 
     fn fixtures() -> (SsaProgram, VersionState, BlockId) {
@@ -2034,6 +2106,7 @@ mod invariant_tests {
 
     fn ice_on(name: &str, args: Vec<Expr>, want: &str) {
         let c = Command {
+            source_name: None,
             best_effort: false,
             name: lit(name),
             args,
@@ -2042,7 +2115,7 @@ mod invariant_tests {
             let (mut ssa, mut state, block) = fixtures();
             match name {
                 "[[" => {
-                    state.in_condition = 1;
+                    state.result_context = ResultContext::Condition;
                     let stmt = Statement::command(c.name.clone(), c.args.clone(), Span::new(1, 1));
                     handle_command(&c, &stmt, &mut ssa, &mut state, block)
                 }
@@ -2077,13 +2150,13 @@ mod invariant_tests {
     fn a_compound_pipeline_stage_is_a_loud_ice() {
         let (mut ssa, mut state, mut block) = fixtures();
         let mut stages = vec![];
-        let stmt = Statement {
-            kind: StmtKind::Pipeline(Pipeline {
+        let stmt = Statement::new(
+            StmtKind::Pipeline(Pipeline {
                 commands: vec![],
                 negated: false,
             }),
-            span: Span::new(1, 1),
-        };
+            Span::new(1, 1),
+        );
         lower_one_pipeline_stage(&stmt, 0, &mut ssa, &mut state, &mut block, &mut stages);
     }
 
@@ -2099,21 +2172,18 @@ mod invariant_tests {
     fn a_negated_final_loop_stage_is_not_a_reader_loop() {
         let (mut ssa, mut state, block) = fixtures();
         let span = Span::new(1, 1);
-        let reader_loop = Statement {
-            kind: StmtKind::While(While {
-                condition: vec![],
-                body: vec![],
+        let reader_loop = Statement::new(
+            StmtKind::While(While {
+                condition: (vec![]).into(),
+                body: (vec![]).into(),
                 until: false,
             }),
             span,
-        };
+        );
         let p = Pipeline {
             commands: vec![
                 Statement::command(lit("/bin/echo"), vec![lit("x")], span),
-                Statement {
-                    kind: StmtKind::Negated(Box::new(reader_loop)),
-                    span,
-                },
+                Statement::new(StmtKind::Negated(Box::new(reader_loop)), span),
             ],
             negated: false,
         };
@@ -2127,13 +2197,13 @@ mod invariant_tests {
 
     #[test]
     fn a_malformed_test_cannot_fall_through_or_drop_arguments() {
-        let test = Expr {
-            kind: ExprKind::Test(TestExpr::Unary {
+        let test = Expr::new(
+            ExprKind::Test(TestExpr::generated(TestExprKind::Unary {
                 op: "-n".to_string(),
                 operand: Box::new(lit("word")),
-            }),
-            span: Span::new(1, 1),
-        };
+            })),
+            Span::new(1, 1),
+        );
         for args in [
             vec![],
             vec![lit("word")],
@@ -2178,25 +2248,28 @@ mod invariant_tests {
     /// from the original over `Redirected`.
     #[test]
     fn extract_func_args_rejects_every_shape_single_command_subst_declines() {
-        let cmd = Statement {
-            kind: StmtKind::Command(Command {
+        let cmd = Statement::new(
+            StmtKind::Command(Command {
+                source_name: None,
                 best_effort: false,
                 name: lit("f"),
                 args: vec![],
             }),
-            span: Span::new(1, 1),
+            Span::new(1, 1),
+        );
+        let subst = |stmts: Vec<Statement>| {
+            Expr::new(
+                ExprKind::CommandSubstitution((stmts).into()),
+                Span::new(1, 1),
+            )
         };
-        let subst = |stmts: Vec<Statement>| Expr {
-            kind: ExprKind::CommandSubstitution(stmts),
-            span: Span::new(1, 1),
-        };
-        let redirected = Statement {
-            kind: StmtKind::Redirected(crate::ir::Redirected {
+        let redirected = Statement::new(
+            StmtKind::Redirected(crate::ir::Redirected {
                 body: Box::new(cmd.clone()),
                 redirects: vec![],
             }),
-            span: Span::new(1, 1),
-        };
+            Span::new(1, 1),
+        );
         let shapes = [
             // not a command substitution at all
             lit("plain"),

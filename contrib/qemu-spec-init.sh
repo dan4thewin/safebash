@@ -32,15 +32,20 @@ printf 'sash-spec\n' >/etc/hostname
 compiler_root=${config[4]:-}
 if [[ -n $compiler_root ]]; then
     # Keep compiler inputs resident without changing their guest pathnames.
-    for path in compiler/target/release compiler/sash-rt/target/release repo/sash-rt/target/release; do
+    for path in compiler/target/release compiler/sash-rt/target/release \
+        compiler/sash-rt/target/trace/release repo/sash-rt/target/release \
+        repo/sash-rt/target/trace/release; do
         mkdir -p "/sash-spec-inputs/${path%/*}"
         cp -a "$work/$path" "/sash-spec-inputs/$path"
         mount --bind "/sash-spec-inputs/$path" "$work/$path"
         mount -o remount,bind,ro "$work/$path"
     done
-    mkdir -p "$compiler_root/sash" "$compiler_root/sash-rt/target/release"
+    mkdir -p "$compiler_root/sash" "$compiler_root/sash-rt/target/release" \
+        "$compiler_root/sash-rt/target/trace/release"
     ln -s "$work/compiler/sash-rt/target/release/libsash_rt.a" \
         "$compiler_root/sash-rt/target/release/libsash_rt.a"
+    ln -s "$work/compiler/sash-rt/target/trace/release/libsash_rt.a" \
+        "$compiler_root/sash-rt/target/trace/release/libsash_rt.a"
     if [[ ! -e /bin/ld ]]; then
         ln -s /usr/bin/ld /bin/ld
     fi
