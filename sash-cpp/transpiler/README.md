@@ -190,7 +190,8 @@ larger than this manifest.
 | `body`, `declaration_target`, `declaration`, `assignment` | Checked string/int scalars and string/int arrays/maps, including const and retained scratch construction. Set assignments and whole-array append build privately before publication; scratch expires its preceding instance before operand evaluation. Scalar/cell `+=` concatenates strings or adds checked integers. Normalized arithmetic cell updates retain the selected index/key and original value before RHS effects, then publish only the completed result. Writes remain resultless. Whole-map append and export declarations refuse. |
 | `literal`, `single_quoted`, `simple_expansion`, `double_quoted`, `concat` | Counted decoded UTF-8 bytes, including NUL, empty strings, scalar references and function positionals. Components and argument words evaluate explicitly in source order. Supported list positions share splat/default/require/elision expansion; populated empty cells survive and an explicit empty splat fallback gives one empty word. Literal-star sugar is limited to array/append/for lists. |
 | `parameter_expansion`, `subscript` | Scalar/cell references, including trusted reads. String scalar/cell word `:-` and `:?` retain the subject once with literal fallback/message text; counted NUL is not empty. String substrings use normalized signed literal bounds and count bytes: omitted length returns the remainder, explicit empty/zero length returns empty, and signed bounds clamp. List `:~` elides empty strings but keeps rendered integer `0`. Required-value failure uses source status 1. Map keys are checked strings; array indexes are checked integers or exact i64 literals. Admitted key/index captures run once before the read or RHS. Compound textual array indexes, unsupported integer/managed-argument modifiers and arithmetic string conversion refuse. |
-| `array`, `assoc_array` | Typed literal constructors for assignment/declaration and whole-array append; associative entries retain source order and last-write behavior. String array lists compose ordinary words, splats and literal-star batches. Construct privately and swap for replacement or append a completed batch. Reader/argv/slice/regex/selector fills are listed separately; whole array/map copy/conversion families refuse. |
+| `array`, `assoc_array` | Typed literal constructors for assignment/declaration and whole-array append; associative entries retain source order and last-write behavior. String array lists compose ordinary words, splats and literal-star batches. Construct privately and swap for replacement or append a completed batch. A checked empty Map also accepts the producer's normalized empty Array initializer. Reader/argv/slice/keys/regex/selector fills and pairwise conversion are listed separately; other whole collection copy/conversion families refuse. |
+| String Array-to-Map | Checked pairwise construction/replacement from ordinary String Arrays, function `args` or checked collection slots. `:-KEY` supplies an odd trailing value's literal key, including an explicit empty key; `:~` drops the trailing element; `:?MSG` requires even population. Omitted/empty requirement messages identify the source and odd-count failure; failure uses source status 1 and cannot be caught by an outer call's discard. Empty input replaces with an empty Map. Sparse input pairs present elements in target traversal order, duplicate keys keep the last value, and counted bytes survive. The source stays unchanged; only a completed private Map replaces the destination. Scratch expiry precedes construction. Other source/destination kinds refuse. |
 | `function`, `command`, `return_producer` | Real named functions with meaningful-zero fresh locals, shared static globals, owned scalar arguments and typed collection references/forwarding. Void/status/int results and compatible forwarding remain distinct. Status forwarding includes admitted tests, arithmetic predicates, negation, lazy lists and capture conditions, retaining numeric status separately from truth. Unknown collection signatures and self-tail calls refuse; constant results are legal. |
 | `if`, `while`, `c_for` | Ordinary branches, while/until and a four-section C-for. They are statement forms, not fabricated result producers. Until uses the same truth/status negation as `while ! COND`. Continue executes the C-for update. |
 | `for` | Owned word lists with shared splat/glob expansion, argv slice snapshots, source Array value traversal and structural `keys MAP` iteration. Array value loops advance by ordinal through the current population; their private adapter reacquires traversal and copies each value after body mutations. This is not the public library's next-greater-key range. Map loops use a sorted entry snapshot with live body lookups. All binder types come from actual checked facts. Array-key iteration and unsupported binder shapes refuse. |
@@ -202,7 +203,7 @@ larger than this manifest.
 | `case` | Source dispatch with `==` or `=~`, not Bash case/esac. Retain the subject once, evaluate only reached patterns, execute only the first matched arm, and preserve explicit default. Admitted subject/pattern captures obey those same evaluation boundaries. |
 | `match`, `matchall`, `sub`, `gsub` | Scalar captures of match/sub/gsub retain text and matched truth. Command match optionally fills a string array; matchall requires one. Private capture batches append to ordinary targets or publish after fresh scratch construction. Misses preserve ordinary targets. Conditions, legal explicit discard and compatible forwarding retain their result kind. |
 | `read`, `readline` | `readline TARGET` fills a string scalar; `read TARGET` fills a string array from its retained stdin/pipeline input; `read VALUE TARGET` splits an admitted counted string on NUL. Bulk results append complete private batches or publish after retained scratch expiry. EOF truth is independent of numeric status and survives named-function forwarding. Attached reader redirects temporarily suspend the lexical pipe reader. Unsupported value operands and target types refuse. |
-| `argv`, `slice` | Argv fills publish a private string batch; argv value slices/loops are not out-array reader targets. Slice snapshots ordinal present positions of checked string/int Arrays or args into a dense typed private batch, with optional count. Numeric operands evaluate once in source order; negative bounds fail. Ordinary destinations append, scratch destinations expire before operands, and source/destination aliasing does not expose a partial batch. Map slicing and unsupported target kinds refuse. |
+| `argv`, `slice`, `keys` | Argv fills publish a private string batch; argv value slices/loops are not out-array reader targets. Slice snapshots ordinal present positions of checked string/int Arrays or args into a dense typed private batch, with optional count. Numeric operands evaluate once in source order; negative bounds fail. Command `keys MAP TARGET` snapshots checked String/Int Map keys into a dense, independently owned, sorted String Array batch. Ordinary destinations append, scratch destinations expire before operands, and source/destination aliasing does not expose a partial batch. Map slicing, Array `keys` and unsupported target kinds refuse. |
 | `glob`, `rglob` | Shared owned directory enumeration produces lexical absolute paths, sorts each pattern batch bytewise, preserves duplicates and publishes only after every pattern succeeds. Glob permits one basename star, literal directory prefixes and explicit leading-dot matching; rglob applies actual target regexes to basenames without an extra dotfile filter. Empty pattern lists do not enumerate. No-match succeeds; directory errors are not empty success. Ordinary targets accumulate; scratch expires before operands. |
 | `cd`, `getcwd`, `mkdtemp` | Checked cwd change with ordinary handling/discard, counted cwd lookup, and `mkdtemp [parent]` (default `/tmp`) with text-plus-creation status. Creation allocates result storage before making an owner-only directory; caught failure publishes this attempt's empty value, while interrupted operands leave the target untouched. |
 | `echo`, `write`, `:` | Existing output formatting and operand effects; no-op still evaluates its words. No inferred success can hide a runtime failure. |
@@ -392,7 +393,7 @@ select explicit products; the native comparison passes its runtime through
 validator selection is not overwritten. Ordinary runtime tests also pin
 empty, malformed, long and unreadable input against that actual local helper.
 
-The 144 [source fixtures](../tests/generated/) have 211 C++ executions:
+The 148 [source fixtures](../tests/generated/) have 221 C++ executions:
 fresh locals and typed calls, C-for continuation, four collection slot types,
 snapshot versus live lookup, exact counted values, capture/status handling,
 atomic target publication, source descriptors, ordered redirects, inputs,
@@ -437,9 +438,14 @@ Compound fixtures add scalar/cell String and Int append, normalized arithmetic
 cell updates, retained keys/old values across RHS mutations and eleven failure
 routes. Substring fixtures distinguish omitted/empty/zero lengths and retain
 negative bounds, signed extremes, counted NUL/high bytes and typed cell reads.
+Pair-conversion and Keys fixtures add dense/empty/sparse pairs, duplicate and
+empty keys, odd-tail dispositions, forwarded/swapped slots, function arguments,
+forced reads, scratch revisits and seven required-conversion failure routes.
+They pin source preservation, complete-only replacement, append versus snapshot
+ownership, default diagnostics and ERR-visible publication state.
 A producer/consumer handshake distinguishes streaming from eager spooling;
 large output and early-close SIGPIPE are also asserted.
-210 executions also run natively; the target-specific regex fixture
+220 executions also run natively; the target-specific regex fixture
 has independent C++ expectations instead. Assertions in [generated.py](../tests/generated.py)
 are independent expected bytes/status/file state, not regenerated goldens.
 Only native collection-order chunks are normalized; C++ order is asserted.
@@ -461,6 +467,13 @@ live-key range is not substituted for that source rule.
 C++ snapshots the earlier values. `compound-failure`'s negative-index route
 asserts C++'s DD07 refusal before RHS effects and native's completed negative
 cell store as distinct target expectations.
+`collection-pairs` separately asserts the native
+[sparse-conversion defect](../../notes/tasks/bug-map-from-sparse-array.md);
+C++ pairs present elements rather than reading missing numeric indices.
+`collection-keys` retains the intentional native-versus-sorted snapshot order.
+The [quoted empty-key literal loss](../../notes/tasks/bug-map-literal-drops-elements.md)
+occurs before JSON export; the Keys fixture supplies that key through an explicit
+cell store, without claiming a producer repair.
 The named native defect expectations are not common-contract agreement; the
 collection-order and negative-index differences are intentional. No blanket
 skip or output normalization conceals the differences.
@@ -471,15 +484,22 @@ corpus. The preceding GNU ASan campaign generated and executed its own corpus.
 External fixture paths must exist on each execution host;
 the fixtures use shared `/usr/bin/printf`, `/usr/bin/true`, `/bin/cat` and
 `/bin/test` paths.
-The current harness has 270 boundary-control groups and four
+The current harness has 279 boundary-control groups and four
 actual-helper I/O controls. The runtime has 106 groups.
-The latest ordinary GCC 9.4.0/C++17 run covers those counts and all 144
+The latest ordinary GCC 9.4.0/C++17 run covers those counts and all 148
 fixtures; no new Clang, Apple or sanitizer run is claimed.
+[Journal 093](../../notes-exp/journal/093-map-pairs-and-keys.md)
+records pairwise Map conversion and command Keys, original-consumer refusals
+and eight compiled regression mechanisms. Its original four-versus-five
+early-publication prediction mismatch and corrected confirmation are retained.
+All 144 predecessor JSON inputs reproduce their frozen C++ exactly with silent
+`--check`; their manifest, 432 payloads and 144 executable identities are preserved.
 [Journal 092](../../notes-exp/journal/092-compound-updates-and-substrings.md)
-records compound/substring emission, frozen-before refusals and five compiled
-regression mechanisms, including the corrected early-publication prediction.
-All 139 predecessor JSON inputs reproduce their frozen C++ exactly with silent
-`--check`; their manifest, payloads and executable identities are preserved.
+records the preceding compound/substring emission, frozen-before refusals and
+five compiled regression mechanisms, including the corrected early-publication
+prediction.
+That campaign preserved its 139 predecessor JSON inputs, manifest, payloads
+and executable identities.
 [Journal 091](../../notes-exp/journal/091-core-collections-filesystems.md)
 records the preceding core increment, three coupled native repairs, compiled
 consumer/runtime loss controls and ten calibrated directory-fault injections with

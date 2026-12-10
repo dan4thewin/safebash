@@ -1,0 +1,36 @@
+array pairs=(key value tail)
+map target=([old]=kept)
+int round=0
+str mode=$(- arg 1)
+attest mode [[ -n $mode ]]
+ERR {
+    - echo "ERR:$?:$(len target):${target[old]}:$(len declared):$(len _fresh):$round:$(len pairs)"
+    exit 31
+}
+fn required {
+    A=@B:?slot-required
+}
+fn discarded {
+    target=@pairs:?discarded-required
+    return 0
+}
+if [[ $mode == existing ]] {
+    target=@pairs:?existing-required
+} elif [[ $mode == declared ]] {
+    map declared=@pairs:?declared-required
+} elif [[ $mode == scratch ]] {
+    array current=(key value)
+    for (( round=0; round<2; round++ )) {
+        map _fresh=@current:?scratch-required
+        current=(key value tail)
+    }
+} elif [[ $mode == slot ]] {
+    required =target =pairs
+} elif [[ $mode == discard ]] {
+    - discarded
+} elif [[ $mode == omitted ]] {
+    target=@pairs:?
+} elif [[ $mode == empty ]] {
+    target=@{pairs:?''}
+}
+echo unreachable

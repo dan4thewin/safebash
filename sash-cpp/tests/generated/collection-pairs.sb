@@ -1,0 +1,29 @@
+array pairs=(b old a one b two tail)
+map dropped=@pairs:~
+map filled=@pairs:-last
+map duplicate=@pairs:-b
+map empty_key=@{pairs:-}
+echo "pairs:$(len pairs):$(join pairs ,)"
+echo "drop:$(len dropped):${dropped[a]}:${dropped[b]}"
+echo "fill:$(len filled):${filled[last]}"
+echo "duplicate:$(len duplicate):${duplicate[b]}"
+echo "empty-key:$(len empty_key):${empty_key[""]}"
+
+array even=(key "" other value)
+map required=@even:?unused
+echo "required:$(len required):[${required[key]}]:${required[other]}"
+array empty=()
+required=@empty:?
+filled=@empty:-unused
+echo "empty:$(len required):$(len filled):$(len empty)"
+
+array bytes=($'k\@x' $'v\@y' "" $'\@')
+map binary=@bytes:~
+echo "binary:${binary[$'k\@x']}:${binary[""]}"
+
+array sparse=()
+sparse[1]=key
+sparse[4]=value
+sparse[9]=tail
+map sparse_map=@sparse:-end
+echo "sparse:$(len sparse):$(len sparse_map):${sparse_map[key]}:${sparse_map[end]}"

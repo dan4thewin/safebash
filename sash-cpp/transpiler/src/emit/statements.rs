@@ -699,7 +699,9 @@ impl Emitter<'_> {
             }
             Builtin::Match | Builtin::MatchAll => self.regex_command(node, builtin, args, usage),
             Builtin::Read => self.reader_command(node, args, usage),
-            Builtin::Argv | Builtin::Slice => self.collection_fill(node, builtin, args, usage),
+            Builtin::Argv | Builtin::Slice | Builtin::Keys => {
+                self.collection_fill(node, builtin, args, usage)
+            }
             Builtin::Cd => self.chdir_command(node, args, usage),
             Builtin::Glob | Builtin::Rglob => self.select_command(node, builtin, args, usage),
             Builtin::Wait => {

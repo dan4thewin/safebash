@@ -18,6 +18,15 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / "tests" / "generated"
 WIRE_VERSION = 9
 EXPECTED = {
+    "collection-pairs": b"pairs:7:b,old,a,one,b,two,tail\ndrop:2:one:two\n"
+    b"fill:3:tail\nduplicate:2:tail\nempty-key:3:tail\nrequired:2:[]:value\n"
+    b"empty:0:0:0\nbinary:v\0y:\0\nsparse:3:2:value:tail\n",
+    "collection-pairs-contexts": b"slot:2:value:last:gone:3\nprivate:2:value:tail\n"
+    b"args:2:one:two\nforced:value:2\nscratch:1:value\nscratch:0:\n",
+    "collection-pairs-failure": b"ERR:1:1:kept:0:0:0:3\n",
+    "collection-keys": b"snapshot:4:prefix,,a,z\nappend:7:prefix,,a,z,,a,m\n"
+    b"no-keys:7\nautomatic:a,b\nslots:before,a,b\nscratch:2:a,b\nscratch:0:\n"
+    b"binary:a\0k,b\0k\n",
     "compound-values": b"scalar:prefix\0tail:7\narray:Az:z:[]:4\nintegers:12:10:3\n"
     b"map:Mz:z:3\ncounts:7:3:0:4\n",
     "compound-arithmetic": b"values:9:-1:3:-3:-2\nsizes:2:3\n"
@@ -320,6 +329,15 @@ NATIVE_FILES = {
     "exec-argument-order": {"argument.out": b""},
 }
 NATIVE_EXPECTED = {
+    # Native map conversion reads dense indices, not present sparse elements.
+    # Repair owner: notes/tasks/bug-map-from-sparse-array.md.
+    "collection-pairs": b"pairs:7:b,old,a,one,b,two,tail\ndrop:2:one:two\n"
+    b"fill:3:tail\nduplicate:2:tail\nempty-key:3:tail\nrequired:2:[]:value\n"
+    b"empty:0:0:0\nbinary:v\0y:\0\nsparse:3:2::\n",
+    # Native Map keys retain insertion order; C++ snapshots sort keys (DD07).
+    "collection-keys": b"snapshot:4:prefix,z,a,\nappend:7:prefix,z,a,,a,,m\n"
+    b"no-keys:7\nautomatic:b,a\nslots:before,b,a\nscratch:2:b,a\nscratch:0:\n"
+    b"binary:b\0k,a\0k\n",
     # Native scalar append still lifts RHS effects before reading its left value.
     "compound-order": b"array:1:1:15:200\nmap:2:second:Lx:kept\nscalar:changedx:105\n"
     b"int-map:3:second:7:200\narithmetic:4:32:4\ntext-array:5:1:beforex:after\n",
@@ -351,11 +369,20 @@ PID_FILES = {
 }
 NATIVE_REFUSALS = {"regex-target": b"SB5023"}
 CASES = [
+    ("collection-pairs-contexts", ["key", "value"], 0, None),
     ("collection-attests", [], 0, None),
     ("core-lookups", ["argument", ""], 0, None),
     ("collection-argv", ["one", "", "last"], 0, None),
     ("collection-iteration", ["alpha", "two words"], 0, None),
     ("directory-operands", [], 7, None),
+] + [
+    ("collection-pairs-failure", [mode], 31, diagnostic)
+    for mode, diagnostic in (
+        ("existing", b"existing-required"), ("declared", b"declared-required"),
+        ("scratch", b"scratch-required"), ("slot", b"slot-required"),
+        ("discard", b"discarded-required"),
+        ("omitted", b"pairs: odd number of elements for map pairs"),
+        ("empty", b"pairs: odd number of elements for map pairs"))
 ] + [
     ("compound-failure", [mode], 31, diagnostic)
     for mode, diagnostic in (
@@ -374,7 +401,8 @@ CASES = [
         ("redirected", b"arg"), ("discarded", b"arg"))
 ] + [
     (name, [], 0, None)
-    for name in ("compound-values", "compound-arithmetic", "compound-order", "core-substring",
+    for name in ("collection-pairs", "collection-keys",
+                 "compound-values", "compound-arithmetic", "compound-order", "core-substring",
                  "core-strings", "core-shapes", "collection-slices", "collection-unset",
                  "core-lists", "directory-glob", "directory-rglob", "directory-lists",
                  "directory-publication",
@@ -565,6 +593,8 @@ def check_result(name, args, expected_status, diagnostic, result, *, native=Fals
         lines[9:11] = sorted(lines[9:11])
         output = b"".join(lines)
     expected_output = NATIVE_EXPECTED.get(name, EXPECTED[name]) if native else EXPECTED[name]
+    if name == "collection-pairs-failure" and args == ["scratch"]:
+        expected_output = b"ERR:1:1:kept:0:0:1:3\n"
     if name == "compound-failure":
         if native and args == ["negative"]:
             expected_output = (

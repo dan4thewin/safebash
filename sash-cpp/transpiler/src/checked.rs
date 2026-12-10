@@ -792,10 +792,7 @@ impl<'a> Checked<'a> {
                 }
                 AssignmentValue::Collection { from_array, .. } => {
                     if let Some(name) = from_array {
-                        ensure(
-                            self.binding_type(name)?.collection.is_some(),
-                            "copy source is not a collection",
-                        )?;
+                        self.validate_conversion_source(*node, name)?;
                     }
                 }
             }

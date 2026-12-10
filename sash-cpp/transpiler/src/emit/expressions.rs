@@ -255,7 +255,7 @@ impl Emitter<'_> {
     ) -> Result<String, String> {
         let Some(AssignmentValue::Collection {
             target: Some(checked),
-            from_array: None,
+            from_array,
         }) = self.checked.assignments.get(&id(expr)?)
         else {
             return self.unsupported(expr, "collection assignment interpretation");
@@ -264,8 +264,12 @@ impl Emitter<'_> {
             ValueType::from_collection(checked) == target,
             "collection assignment/type disagreement",
         )?;
+        if from_array.is_some() {
+            return self.map_pairs(expr, target);
+        }
         let batch = self.temp(&format!("{}{{}}", cpp_type(target)));
         match (&expr.kind, target.collection) {
+            (ExprKind::Array { items }, Some(CollectionKind::Map)) if items.is_empty() => {}
             (ExprKind::Array { items }, Some(CollectionKind::Array)) => {
                 for item in items {
                     self.array_item(&batch, item, target)?;

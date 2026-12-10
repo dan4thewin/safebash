@@ -1,0 +1,33 @@
+fn convert {
+    A=@B:-tail
+}
+fn forward {
+    convert =B =A
+}
+fn private {
+    array pairs=(private value tail)
+    map made=@pairs:-last
+    echo "private:$(len made):${made[private]}:${made[last]}"
+}
+fn arguments {
+    map made=@args:~
+    echo "args:$(len made):${made[first]}:${made[second]}"
+}
+array input=(key value last)
+map output=([old]=discarded)
+forward =input =output
+echo "slot:$(len output):${output[key]}:${output[tail]}:${output[old]:-gone}:$(len input)"
+private
+arguments first one second two discarded
+
+array copied
+argv 1 copied
+map trusted=@copied:!~
+echo "forced:${trusted[key]:!}:$(len copied)"
+
+int round
+for (( round=0; round<2; round++ )) {
+    map _fresh=@input:~
+    echo "scratch:$(len _fresh):${_fresh[key]}"
+    input=()
+}

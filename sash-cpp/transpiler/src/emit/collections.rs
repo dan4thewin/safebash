@@ -8,6 +8,45 @@ fn argv_start(expr: &Expr) -> Result<String, String> {
 }
 
 impl Emitter<'_> {
+    pub(super) fn map_pairs(&mut self, expr: &Expr, target: ValueType) -> Result<String, String> {
+        ensure(
+            target.collection == Some(CollectionKind::Map) && target.scalar == Scalar::String,
+            "map conversion target is not a string map",
+        )?;
+        let ExprKind::ParameterExpansion {
+            name,
+            operator: Some(operator),
+            operand,
+            index: None,
+            ..
+        } = &expr.kind
+        else {
+            return self.unsupported(expr, "map conversion expression");
+        };
+        let (source, _) = self.reference(id(expr)?)?;
+        let call = match (operator.as_str(), operand.as_deref()) {
+            ("arrvals_default", None) => format!("sash::map_pairs_elided({source})"),
+            ("arrvals_default", Some(key)) => format!(
+                "sash::map_pairs_or({source}, [] {{ return {}; }})",
+                string(literal(key)?)
+            ),
+            ("arrvals_abort", operand) => {
+                let message = operand.map(literal).transpose()?.unwrap_or("");
+                let message = if message.is_empty() {
+                    format!("{name}: odd number of elements for map pairs")
+                } else {
+                    message.to_owned()
+                };
+                format!(
+                    "source_require([&] {{ return sash::map_pairs_required({source}, [] {{ return {}; }}); }})",
+                    string(&message)
+                )
+            }
+            _ => return self.unsupported(expr, "map conversion disposition"),
+        };
+        Ok(self.temp(&call))
+    }
+
     pub(super) fn words(&mut self, args: &[Expr]) -> Result<String, String> {
         let words = self.temp("std::vector<std::string>{}");
         for expr in args {
@@ -205,6 +244,14 @@ impl Emitter<'_> {
                     target,
                 )
             }
+            (Builtin::Keys, [source, target]) => {
+                let (source, ty) = self.reference(id(source)?)?;
+                ensure(
+                    ty.collection == Some(CollectionKind::Map),
+                    "keys source is not a map",
+                )?;
+                (self.temp(&format!("sash::snapshot_keys({source})")), target)
+            }
             (Builtin::Slice, [source, start, tail @ ..]) if matches!(tail.len(), 1 | 2) => {
                 let (source, source_type) = self.reference(id(source)?)?;
                 let target = tail.last().ok_or("slice has no target")?;
@@ -230,7 +277,7 @@ impl Emitter<'_> {
         let (target, ty) = self.reference(id(target)?)?;
         ensure(
             ty.collection == Some(CollectionKind::Array)
-                && (builtin != Builtin::Argv || ty.scalar == Scalar::String),
+                && (builtin == Builtin::Slice || ty.scalar == Scalar::String),
             "collection filler target type disagrees",
         )?;
         self.line(&format!(

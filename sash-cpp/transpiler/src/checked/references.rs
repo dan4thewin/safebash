@@ -1,6 +1,20 @@
 use super::*;
 
 impl<'a> Checked<'a> {
+    pub(super) fn validate_conversion_source(&self, node: u64, name: &str) -> Result<(), String> {
+        let reference = &self.reference(node)?.reference;
+        let expected = match reference {
+            BindingRef::Ordinary { binding } => binding.as_str(),
+            _ => self.reference_name(reference)?,
+        };
+        ensure(name == expected, "conversion source/reference disagreement")?;
+        let ty = self.reference_type(reference)?;
+        ensure(
+            ty.collection == Some(CollectionKind::Array) && ty.scalar == Scalar::String,
+            "map conversion source is not a string array",
+        )
+    }
+
     pub(super) fn reader_target(&self, node: u64, target: &str) -> Result<&'a BindingRef, String> {
         let parent = self.tree.parents[&node].ok_or("reader head has no command")?;
         let AnyNode::Stmt(stmt) = self.tree.get(parent)? else {

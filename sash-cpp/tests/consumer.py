@@ -161,6 +161,36 @@ def mutated(document, path, value):
     return json.dumps(result).encode()
 
 
+def conversion_controls(suite, documents):
+    for kind, fixture in (
+        ("ordinary", "collection-pairs"),
+        ("slot", "collection-pairs-contexts"),
+        ("arguments", "collection-pairs-contexts"),
+    ):
+        document = copy.deepcopy(documents[fixture])
+        references = {row["node"]: row["value"]["reference"]
+                      for row in document["facts"]["references"]}
+        values = document["facts"]["types"]["assignment_values"]
+        row = next(row for row in values
+                   if row["value"]["kind"] == "collection"
+                   and row["value"]["from_array"] is not None
+                   and references[row["node"]]["kind"] == kind)
+        row["value"]["from_array"] = "empty" if kind == "ordinary" else "A"
+        name = "conversion-source-" + kind
+        data = json.dumps(document).encode()
+        suite.case(name, lambda: suite.refuse(
+            name, data, "invalid IR: conversion source/reference disagreement"))
+    for field, value in (("collection", "map"), ("scalar_or_element", "int")):
+        document = copy.deepcopy(documents["collection-pairs"])
+        binding = next(row for row in document["facts"]["types"]["bindings"]
+                       if row["binding"] == "pairs")
+        binding[field] = value
+        name = "conversion-source-type-" + field
+        data = json.dumps(document).encode()
+        suite.case(name, lambda: suite.refuse(
+            name, data, "invalid IR: map conversion source is not a string array"))
+
+
 def positive(suite, name, path, data=None):
     expected = path.with_suffix(".cpp").read_bytes()
     result = run([*suite.consumer, path if data is None else "-"],
@@ -728,6 +758,7 @@ def main():
                    lambda: source_handler_control(suite, name, documents[name]))
     suite.case("source-handler-imports", lambda: source_handler_imports(suite, documents["terminal"]))
     lowered_storage_controls(suite, documents)
+    conversion_controls(suite, documents)
     predicate_controls(suite, documents)
     source_capture_refusals(suite, documents["captures"])
     data = json.dumps(documents["functions"]).encode()

@@ -1,5 +1,5 @@
 title: C++ transpiler status
-modified: 2026-12-09
+modified: 2026-12-10
 
 # Current status
 
@@ -35,6 +35,13 @@ append, normalized arithmetic cell updates and String scalar/cell substring.
 Updates retain the key and old value before RHS effects and publish only
 completed results. Substrings reuse the counted-byte runtime, preserving
 omitted versus empty/zero length. No producer, wire or runtime change is needed.
+[Journal 093](journal/093-map-pairs-and-keys.md) adds pairwise String
+Array-to-Map construction/replacement and command-form Map `keys` fills.
+Checked ordinary/slot/args references feed existing private-batch helpers.
+Odd-tail dispositions, required-failure status/default messages, source
+preservation and scratch expiry remain explicit. Keys snapshots are sorted,
+independently owned and append only after completion. Checked empty Maps also
+accept the producer's normalized empty Array initializer.
 The [capability manifest](../sash-cpp/transpiler/README.md) owns precise subform
 limits. Core/collection completion stays open.
 
@@ -216,7 +223,7 @@ their separate semantics.
 `--emit-ir --skip-regex-validation` delegates literal syntax to the selected
 C++ engine; shared frontend language, immutable-value `r?` proof and taint
 checks remain. No regex certificates or consumer flow checker are added.
-The corpus has 144 sources, 211 C++ executions and 210 native comparisons, with
+The corpus has 148 sources, 221 C++ executions and 220 native comparisons, with
 five explicit native-only file expectations for the pending ordering repair.
 `operand-order` separately asserts native's existing hoisted-word output and
 C++'s required preservation of earlier values.
@@ -228,6 +235,11 @@ sorted storage under source-ordinal traversal.
 the original values. The negative-index mode of `compound-failure` separately
 pins DD07's C++ refusal before RHS effects versus native's completed negative
 cell write. This is an intentional target difference, not an ordering defect.
+`collection-pairs` separately asserts the native
+[sparse-conversion defect](../notes/tasks/bug-map-from-sparse-array.md);
+C++ pairs present elements. `collection-keys` retains intentional snapshot
+ordering differences. The [quoted empty-key literal loss](../notes/tasks/bug-map-literal-drops-elements.md)
+is a producer defect; the final fixture uses an explicit empty-key cell store.
 Forwarded external/exec setup and captured-predicate setup also have explicit
 native expectations and repair owners. DG's existing direction keeps correct
 C++ forwarding instead of copying the native defect; DD88 already settles
@@ -238,19 +250,23 @@ groups. Runtime/generated execution passes on all three and supported GNU
 ASan, with 100 runtime groups and four helper I/O cases; that ASan campaign
 independently generates its own corpus.
 Those cross-toolchain measurements are historical, not evidence for the latest
-increment. Journal 092's ordinary GCC 9.4.0/C++17 campaign passes 270 consumer
-boundary cases, four helper I/O cases, 106 runtime groups and all 211 generated
-executions. Five compiled consumer regressions are restored and match their
-final predictions; the original two-versus-five early-publication prediction
-mismatch is retained separately. All 139 predecessor JSON inputs reproduce
+increment. Journal 093's ordinary GCC 9.4.0/C++17 campaign passes 279 consumer
+boundary cases, four helper I/O cases, 106 runtime groups and all 221 generated
+executions. Eight compiled regression mechanisms are restored and match their
+final predictions; the original four-versus-five early-publication prediction
+mismatch is retained separately. All 144 predecessor JSON inputs reproduce
 their exact frozen C++ with silent `--check`, preserving their original
-manifest, 417 payloads and 139 executables.
+manifest, 432 payloads and 144 executables.
+Journal 092 retains the preceding compound/substring controls and its original
+early-publication prediction correction.
 Journal 091 retains the preceding runtime/native repairs, ten calibrated
 directory-fault injections and compiled consumer/runtime controls. Its accepted
 producer and final compiler identities remain distinct; no old corpus is relabeled.
-The latest native gate has 13,794 checks, preserving all 13,794 preceding
-identities/statuses and the same 22 C skips, with no new IDs, flips or
-retirements. Its block is 8652818-8666611; units remain 307/27/20. See the
+The latest native gate has 13,841 checks, preserving all 13,789 retained
+identities/statuses and the same 22 C skips. Its 52 new IDs and five
+retirements are the adopted trace changes; this consumer increment changes
+no native specs. No status flips occur. The block is 8666612-8680452;
+units are 309/27/20. See the
 [capability manifest](../sash-cpp/transpiler/README.md),
 [wire reference](../docs/IR.md) and
 [journal 075](journal/075-sole-reader-pipeline-captures.md) for the sole-reader
@@ -293,8 +309,8 @@ The [signal](tasks/ir-signal-plan-export.md) and
 source/runtime behavior without requiring native scheduling observations.
 Signal support remains explicitly unavailable until their implementation and
 execution gates pass.
-Arithmetic defaults/requirements/calls and conversion, remaining typed
-construction/conversion and keys fillers, converting attest,
+Arithmetic defaults/requirements/calls and conversion, other typed
+construction/conversion and Array-key forms, converting attest,
 `-t`, self-tail calls and remaining values/control forms retain
 [language completion](tasks/cpp-language-completion.md), as recorded in the
 inventory. ERR attempts remain there too.

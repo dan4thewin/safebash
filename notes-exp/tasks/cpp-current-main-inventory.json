@@ -270,8 +270,8 @@
       "covers": ["stmt:Assignment", "stmt:Declaration", "assign-op:Set", "assign-op:Append", "decl-keyword:Declare", "decl-keyword:Readonly"],
       "rule": "DD35/DD86: scalar/collection type and constness come from checked declarations; writes and discarded value sinks do not invent a source status.",
       "facts": ["binding", "type", "operand", "publication", "result"],
-      "cpp": "Scalar and typed literal collection declarations/set assignments use checked target kinds and sequenced operands. Scalar/cell append concatenates String or adds checked Int, retaining the old value before RHS effects. Whole-array append builds a private batch. Scratch expires before operands; ordinary publication follows RHS completion.",
-      "gap": "Compound capture conditions, whole-map append and export declarations refuse. Other typed construction/conversion families retain their language-completion owner.",
+      "cpp": "Scalar and typed literal collection declarations/set assignments use checked target kinds and sequenced operands. Scalar/cell append concatenates String or adds checked Int, retaining the old value before RHS effects. Whole-array append and pairwise String Array-to-Map replacement build private batches. Scratch expires before operands; ordinary publication follows RHS completion.",
+      "gap": "Compound capture conditions, whole-map append and export declarations refuse. Remaining typed construction/conversion families retain their language-completion owner.",
       "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
       "evidence": ["sash/src/parse/parser.rs#declaration_axes", "sash/src/type_check.rs", "sash/src/transform/statements.rs", "sash-cpp/transpiler/src/emit/statements.rs#updated_value", "sash-cpp/tests/generated/compound-values.sb", "sash-cpp/tests/generated/compound-failure.sb"],
       "acceptance": "Int += is checked arithmetic, String += is counted concatenation, and failed updates preserve prior publication without undoing completed RHS mutations."
@@ -292,11 +292,11 @@
       "covers": ["expr:Array", "expr:AssocArray"],
       "rule": "DD75/DD76/DD100: string/int arrays and maps have meaningful empty values and checked element types; C++ ordering is deliberately sorted.",
       "facts": ["binding", "type", "operand", "publication"],
-      "cpp": "Typed literal arrays/maps build a private batch and swap for replacement, retaining checked element types and source-order entries. String array lists compose scalar words, splats and literal-star batches; typed whole-array append uses the same private publication path.",
-      "gap": "Whole collection copy/conversion families remain explicit limits, not generic constructor fallbacks. Retained scratch sites expire before operand evaluation; reader, argv, slice, regex and selector fills have their own admitted paths.",
+      "cpp": "Typed literal arrays/maps build a private batch and swap for replacement, retaining checked element types and source-order entries. String array lists compose scalar words, splats and literal-star batches; typed whole-array append shares private publication. Checked String Array-to-Map construction/replacement joins ordinary, slot or args source references and reuses map_pairs_* for odd-tail dispositions, source status 1 and omitted/empty default messages. A normalized empty Array initializer is accepted only for an actually checked Map target.",
+      "gap": "Other whole collection copy/conversion families remain explicit limits, not generic constructor fallbacks. Retained scratch sites expire before operand evaluation; reader, argv, slice, keys, regex and selector fills have their own admitted paths. Native sparse pair conversion remains a separately recorded defect, not an ordering difference.",
       "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
-      "evidence": ["sash/src/type_check.rs", "sash-cpp/include/sash/runtime.hpp"],
-      "acceptance": "Typed empty arrays/maps, sparse integer keys and string/int elements behave correctly across assignment and slot forwarding."
+      "evidence": ["sash/src/type_check.rs", "sash-cpp/include/sash/runtime.hpp", "sash-cpp/transpiler/src/checked/references.rs#validate_conversion_source", "sash-cpp/transpiler/src/emit/collections.rs#map_pairs", "sash-cpp/tests/generated/collection-pairs.sb", "sash-cpp/tests/generated/collection-pairs-contexts.sb", "sash-cpp/tests/generated/collection-pairs-failure.sb"],
+      "acceptance": "Typed empty arrays/maps and sparse cells retain actual types. Pair conversion preserves the source and replaces only after completion; every odd-tail disposition, empty key, duplicate, counted byte, forwarded slot, args source and fresh scratch failure has an independent assertion."
     },
     {
       "id": "cell-read-and-write",
@@ -457,11 +457,11 @@
       "covers": ["stmt:For", "builtin:keys"],
       "rule": "DD75/DD16: $(keys MAP) snapshots once at entry; C++ sorts that snapshot. Mutations never change the saved sequence, but body lookups see current values.",
       "facts": ["binding", "type", "operand", "control", "publication"],
-      "cpp": "Generated map-key loops select snapshot_keys once at entry; insert/delete/replacement cannot change the saved order and body cell reads stay live.",
-      "gap": "Array-key loops and command-form keys fillers refuse. LiveRange remains a separate runtime API, not source key-loop semantics.",
+      "cpp": "Generated map-key loops select snapshot_keys once at entry; insert/delete/replacement cannot change the saved order and body cell reads stay live. Command keys snapshots String/Int Map keys into a dense sorted private String Array batch, appending to ordinary targets or publishing after fresh scratch expiry, including implicit targets and slots.",
+      "gap": "Array-key loops and Array keys fillers refuse. LiveRange remains a separate runtime API, not source key-loop semantics.",
       "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
-      "evidence": ["sash/src/transform/control_flow.rs#try_dispatch_array", "sash-cpp/include/sash/runtime.hpp#snapshot_keys"],
-      "acceptance": "Delete/reinsert a saved key and insert a new key: saved keys appear once in sorted order, new keys do not, and body lookups observe the mutations."
+      "evidence": ["sash/src/transform/control_flow.rs#try_dispatch_array", "sash-cpp/include/sash/runtime.hpp#snapshot_keys", "sash-cpp/transpiler/src/emit/collections.rs#collection_fill", "sash-cpp/tests/generated/collection-keys.sb"],
+      "acceptance": "Loop snapshots ignore later key insertion while body lookups remain live. Keys fillers retain prior ordinary contents, own their saved keys independently, append nothing for an empty Map and clear the previous scratch instance on a repeated empty construction."
     },
     {
       "id": "word-and-value-for",

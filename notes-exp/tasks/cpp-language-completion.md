@@ -74,8 +74,8 @@ The filesystem increment includes predicates, source basename/dirname,
 `getcwd`, `cd`, `mkdtemp [parent]`, and the common `glob`/`rglob` selector,
 including literal-star sugar in array/append/for lists.
 
-These are delivered subforms, not whole-family completion. Remaining typed
-collection construction/conversion and keys fillers, arithmetic defaults/requirements/
+These are delivered subforms, not whole-family completion. Other typed
+collection construction/conversion and Array-key forms, arithmetic defaults/requirements/
 calls, converting attests, `-t`, self-tail calls, generated signals and ERR
 attempts remain explicit limits. The [capability manifest](../../sash-cpp/transpiler/README.md)
 defines the exact admitted positions. The new campaign is Linux GCC/C++17;
@@ -95,6 +95,33 @@ No producer, JSON or runtime change is needed.
 Compound capture conditions, whole-map append, general arithmetic calls/
 conversion and the other limits above remain explicit. The added subforms close
 specific refusal gaps, not either broad core or collection/filesystem owner.
+
+## Pairwise Map conversion and Keys increment - 2026-12-10
+
+[Journal 093](../journal/093-map-pairs-and-keys.md) adds checked String
+Array-to-Map construction/replacement and command-form Map `keys` fills.
+Conversion joins the existing ordinary, slot or argument-collection reference
+with actual checked source/target types, preserving all three odd-tail
+dispositions and otherwise-legal forced reads. Existing runtime helpers build
+the private result; source requirement failures use status 1 and generated
+default messages when the literal message is absent or empty. Completed-only
+replacement and scratch expiry reuse existing emission.
+
+Keys takes an independently owned, dense sorted snapshot of a checked
+String/Int Map and appends the completed batch to a String Array, including
+implicit targets and slots. Repeated scratch construction expires prior keys,
+including on an empty result. Checked empty Map construction accepts the
+producer's normalized empty Array initializer.
+
+Four new source fixtures add ten executions and five malformed-fact controls.
+The GCC/C++17 campaign passes 148 fixtures, 221 generated executions, 220
+native comparisons, 279 boundary cases, 106 runtime groups and four helper
+cases. Eight independently compiled regression mechanisms are restored.
+Native sparse conversion and quoted empty-key literal loss have native
+repair owners; sorted Keys order is an intentional target difference.
+No producer, JSON, runtime or native spec implementation changes are included.
+Remaining constructors/conversions, Array-key forms and the limits above keep
+this owner and both implementation workstreams open.
 
 Completion updates the coordinator, the documented operation vocabulary,
 capability manifest, examples, and current status together. Historical

@@ -36,3 +36,13 @@ grammar. Coordinate with
 and [collection operand lexing](bug-array-literal-elements-not-operand-words.md).
 Those records do not currently cover this silent-loss path. The predicate
 implementation does not modify these parser functions.
+
+The C++ collection work reproduced this with the rebuilt producer at
+`c7073b57` on 2026-12-10: `map source=([z]=last [a]=first [""]=empty)`
+exports only the `z` and `a` entries in JSON9, and native `keys` consequently
+returns two keys. The loss is already present in the parsed/exported literal;
+the consumer cannot reconstruct the omitted element. The generated `keys`
+fixture now introduces its empty key with the legal `source[""]=empty` cell
+assignment so it actually tests a three-entry snapshot. This does not repair
+or certify the literal spelling. The original source, JSON and native result
+remain in session evidence `cpp-map-keys-20261210/focused-2/corpus/`.
