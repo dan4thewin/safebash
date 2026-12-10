@@ -274,7 +274,8 @@ echo $(( ${bad:-0} + 1 ))
 
 
 A string enters arithmetic only with a stated plan for when it is not a
-number: `:-N` substitutes `N`, `:?MESSAGE` stops the program.
+number: `:-N` substitutes `N`, `:?MESSAGE` stops the program. A bare `:?`
+says which variable failed, and why.
 
 Writing `$(( good + 1 ))` is a compile error.
 
@@ -303,7 +304,8 @@ before after
 These *dispositions* say what an empty value means:
 
 * `:-WORD` substitutes `WORD`;
-* `:?MESSAGE` stops the program with `MESSAGE`;
+* `:?MESSAGE` stops the program with `MESSAGE`, or, without one, names
+  the empty variable;
 * `:~` drops the word entirely.
 
 The braces are optional outside double quotes.
