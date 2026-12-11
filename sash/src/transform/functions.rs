@@ -61,6 +61,7 @@ pub(super) fn retain_args(
             SsaValue::ArraySplat { .. } => SsaValue::ArraySplat {
                 array: materialize_args(&[arg], ssa, state, block),
                 disposition: None,
+                int_cells: false,
             },
             SsaValue::ElideEmpty { source, taint_off } => SsaValue::ElideEmpty {
                 source: Box::new(retain_scalar(*source, ssa, state, block)),
@@ -373,7 +374,11 @@ pub(super) fn lift_int_func_calls(
             is_integer_key,
             is_integer_value,
         },
-        SsaValue::ArraySplat { array, disposition } => SsaValue::ArraySplat {
+        SsaValue::ArraySplat {
+            array,
+            disposition,
+            int_cells,
+        } => SsaValue::ArraySplat {
             array,
             disposition: disposition.map(|d| ArraySplatDisposition {
                 word: lift_boxed(*d.word, ssa, state, block),
@@ -381,6 +386,7 @@ pub(super) fn lift_int_func_calls(
                 abort: d.abort,
                 taint_off: d.taint_off,
             }),
+            int_cells,
         },
 
         // ── multi-operand values ──────────────────────────────────────
@@ -460,6 +466,7 @@ pub(super) fn lift_int_func_calls(
             SsaValue::ArraySplat {
                 array: target,
                 disposition: None,
+                int_cells: false,
             }
         }
 
@@ -632,6 +639,7 @@ fn lift_glob_list(
             SsaValue::ArraySplat {
                 array: target,
                 disposition: None,
+                int_cells: false,
             }
         })
         .collect();

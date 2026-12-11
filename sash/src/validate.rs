@@ -6859,7 +6859,7 @@ fn check_argv_splat_expr(expr: &Expr, diags: &mut Vec<Diagnostic>) {
         ExprKind::DoubleQuoted(parts) | ExprKind::Array(parts) => {
             check_argv_splat_seq(parts, diags)
         }
-        ExprKind::AssocArray(pairs) => check_argv_splat_seq(pairs.iter().map(|(_, v)| v), diags),
+        ExprKind::AssocArray(pairs) => check_pair_value_splats(pairs, diags),
         ExprKind::Subscript { index, .. } => check_argv_splat_expr(index, diags),
         ExprKind::ParameterExpansion(pe) => {
             check_argv_splat_opt(pe.index.as_deref(), diags);
@@ -6867,6 +6867,16 @@ fn check_argv_splat_expr(expr: &Expr, diags: &mut Vec<Diagnostic>) {
         }
         ExprKind::Test(t) => check_argv_splat_test(t, diags),
         _ => {}
+    }
+}
+
+/// A map literal's pair value is one cell, so it is a scalar position. It was
+/// walked like a list element, where a named splat is legal, so `([k]=@s)`
+/// silently stored the joined text and `([k]=@{s:-z})` reached a lowering
+/// that has no answer for it.
+fn check_pair_value_splats(pairs: &[(String, Expr)], diags: &mut Vec<Diagnostic>) {
+    for (_, v) in pairs {
+        check_scalar_position_splat(v, diags);
     }
 }
 

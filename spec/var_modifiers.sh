@@ -5,7 +5,7 @@
 set -eu
 . common.sh
 setup var_modifiers
-plan=196
+plan=199
 echo "1..$plan" >&3
 
 set +e
@@ -873,6 +873,30 @@ run_sash 'array s=(p q)
 str x=@s
 echo "$x"'
 [[ $rc != 0 && -z $out && $err == *SB5025* && $err != *SB5061* ]]; chk af.18
+
+# af.31 af.17's advised form is a working program (journal 703; it was
+# SB4030 "non-numeric element in int collection" until then)
+run_sash 'int array s=(1 2)
+int array x=(@s)
+echo "$(len x) $(join x ,)"'
+[[ $rc = 0 && $out = '2 1,2' && -z $err ]]; chk af.31
+
+# af.32 `@args` is an array source: the list form, never the keys advice
+run_sash 'fn f {
+  array x=@args
+  echo "$(len x)"
+}
+f p q'
+[[ $rc != 0 && -z $out && $err == *SB5061* && $err == *'`array x=(@args)`'* &&
+   $err != *keys* ]]; chk af.32
+
+# af.33 control: …and that form runs
+run_sash 'fn f {
+  array x=(@args)
+  echo "$(len x) $(join x ,)"
+}
+f p q'
+[[ $rc = 0 && $out = '2 p,q' && -z $err ]]; chk af.33
 
 # ── journal 702: a fill target is an array for whole assignment ────────────
 # `keys m b` makes `b` an array (DD#86), but the shape rules consulted only

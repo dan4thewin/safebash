@@ -774,17 +774,22 @@ pub(super) fn canonicalize_numeric_default(v: SsaValue) -> SsaValue {
     else {
         return v;
     };
-    let SsaValue::Literal(default) = *default else {
+    SsaValue::DefaultValue {
+        source,
+        default: Box::new(canonical_int_literal(*default)),
+        is_integer,
+    }
+}
+
+/// A checked DD#72 default literal, rewritten as the decimal the integer
+/// lowerings read. Also the int splat's `:-` word in an int literal.
+pub(super) fn canonical_int_literal(default: SsaValue) -> SsaValue {
+    let SsaValue::Literal(default) = default else {
         unreachable!("numeric default must lower to a literal value");
     };
     let default = crate::parse::parse_dd72_literal(&default)
         .expect("numeric default must be a validated DD#72 integer literal");
-    let default = Box::new(SsaValue::Literal(default.to_string()));
-    SsaValue::DefaultValue {
-        source,
-        default,
-        is_integer,
-    }
+    SsaValue::Literal(default.to_string())
 }
 
 /// In arithmetic context, a bare name is either a known int-typed

@@ -1305,7 +1305,7 @@ pub fn type_check(program: &Program) -> Result<CheckedTypes, Vec<Diagnostic>> {
     run_stmt_pass(program, &env, &mut diagnostics, check_assignment_shape);
 
     if diagnostics.is_empty() {
-        env.types.checked_defaults = defaults.literals;
+        env.types.checked_defaults.extend(defaults.literals);
         env.types.scalar_types = checked_scalar_types(program, &env);
         let mut arithmetic_inputs = Vec::new();
         run_stmt_pass(
@@ -2634,12 +2634,85 @@ fn check_collection_elements(
     errors: &mut Vec<TypeError>,
 ) {
     let elems: Vec<&Expr> = match &value.kind {
+        ExprKind::Array(es) if element == VarType::Int => {
+            return check_int_list_elements(es, name, span, env, errors);
+        }
         ExprKind::Array(es) => es.iter().collect(),
         ExprKind::AssocArray(pairs) => pairs.iter().map(|(_, v)| v).collect(),
         _ => return,
     };
     for e in elems {
         check_collection_element(e, name, element, span, env, errors);
+    }
+}
+
+/// An int list literal (DD#76): an int collection's splat contributes its
+/// cells, which are already ints; every other element is one int value.
+fn check_int_list_elements(
+    elems: &[Expr],
+    name: &str,
+    span: Span,
+    env: &mut TypeEnv,
+    errors: &mut Vec<TypeError>,
+) {
+    for e in elems {
+        match int_collection_splat(e, env) {
+            Some(pe) => check_int_splat_element(e, pe, name, env, errors),
+            None => check_collection_element(e, name, VarType::Int, span, env, errors),
+        }
+    }
+}
+
+/// `@s`, `@{s:-D}`, `@{s:?M}`, `@{s:~}` or `@{s:!…}` over an int array or
+/// map: a splat that copies the cells as they are. A per-element operator
+/// (`@{s^^}`) yields text, so it is not one.
+fn int_collection_splat<'a>(value: &'a Expr, env: &TypeEnv) -> Option<&'a ParameterExpansion> {
+    let ExprKind::ParameterExpansion(pe) = &value.kind else {
+        return None;
+    };
+    let copies = matches!(
+        pe.operator.as_deref(),
+        Some("arrvals" | "arrvals_default" | "arrvals_abort")
+    );
+    let int_source = env.is_collection(&pe.name) && env.var_type(&pe.name) == VarType::Int;
+    (copies && int_source).then_some(pe)
+}
+
+/// An int splat's `:-` default is the one element it contributes when its
+/// source is empty, so in an int collection it must be an integer literal,
+/// as an int scalar's default must be. Its checked value is retained.
+fn check_int_splat_element(
+    value: &Expr,
+    pe: &ParameterExpansion,
+    name: &str,
+    env: &mut TypeEnv,
+    errors: &mut Vec<TypeError>,
+) {
+    record_scalar_assignment(value, name, VarType::Int, env);
+    if pe.operator.as_deref() != Some("arrvals_default") || pe.operand.is_none() {
+        return;
+    }
+    let mut checks = DefaultChecks::default();
+    if check_default_literal(pe.operand.as_deref(), &mut checks) {
+        env.types.checked_defaults.extend(checks.literals);
+        return;
+    }
+    errors.push(int_splat_default_error(pe, name, value.span));
+}
+
+/// SB4030 for a non-integer int-splat default, spelled as written (`:-` or
+/// `:!-`).
+fn int_splat_default_error(pe: &ParameterExpansion, name: &str, span: Span) -> TypeError {
+    let src = &pe.name;
+    let bang = if pe.taint_off { "!" } else { "" };
+    TypeError {
+        message: format!(
+            "default for `@{{{src}:{bang}-…}}` in int collection `{name}` must be an \
+             integer literal (decimal or `0x`/`0o`/`0b`, e.g. `@{{{src}:{bang}-0}}`) — \
+             when `{src}` is empty the default is the one element the splat \
+             contributes, so it must itself be an int, not a string or empty default."
+        ),
+        span,
     }
 }
 

@@ -1,11 +1,11 @@
 title: "SB5061 answers every non-map declaration of a splat as `array x = @m`: a scalar declaration is told it built an array, and an array source is told to iterate its keys"
-status: open
+status: done
 priority: P3
 kind: bug
 depends: [bug-int-splat-into-int-collection-literal]
 gates:
   - "[DONE journal 702, spec af.18 for `str`; `int`, `const`, a disposition and `@args` by probe] a `str`, `int` or `const` declaration whose value is a named splat is SB5025, the diagnostic `x=@s` gets for a scalar target"
-  - "[DONE journal 702 for a string array (spec af.11) and `@args` (probe); PENDING bug-int-splat-into-int-collection-literal for an int array, whose advised `int array x=(@s)` (af.17) is SB4030] `array x = @s` over an array (or `@args`) names it as an array and advises a form that compiles, such as `array x=(@s)`; it never advises `$(keys …)`"
+  - "[DONE journal 702 for a string array (spec af.11); DONE journal 703 for an int array, whose advised `int array x=(@s)` (af.17) runs (spec af.31), and for `@args` (specs af.32 and af.33)] `array x = @s` over an array (or `@args`) names it as an array and advises a form that compiles, such as `array x=(@s)`; it never advises `$(keys …)`"
   - "[DONE journal 702, specs af.1 and af.2, which now assert the map text] `array a = @m` over a map keeps DD#99 stage 8's SB5061 and its keys advice (af.1, af.2)"
   - "[DONE journal 702, native and c; stubs A, B and D] the new specs are red on the pre-fix compiler, and a reversion stub turns them red"
 
@@ -29,6 +29,14 @@ collection" on `e24f3ed4` and after 702. That is
 [`bug-int-splat-into-int-collection-literal`](bug-int-splat-into-int-collection-literal.md).
 Close this task with it, and add a spec there for `@args`, which a probe
 covers today.
+
+## Progress (journal 703)
+
+[Journal 703](../journal/703-the-cells-as-they-are.md) fixed
+[`bug-int-splat-into-int-collection-literal`](bug-int-splat-into-int-collection-literal.md),
+so SB5061's advice for an int array source, `int array x=(@s)`, now runs
+(af.31). `array x=@args` in a function is spec af.32, and the advised
+`array x=(@args)` is af.33. Every gate is met.
 
 ## Found
 

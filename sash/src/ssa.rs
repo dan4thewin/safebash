@@ -1621,13 +1621,20 @@ pub enum SsaValue {
     /// DD#20/DD#22: `@a` (= `${a[@]}`) in command-argument position.
     /// Expands to one verbatim argv entry per array element at codegen
     /// time — NO word splitting within an element, empty array → zero
-    /// args. Only valid in command-arg position (the backends' argv
-    /// builders intercept it); elsewhere `@a` keeps its joined meaning.
+    /// args. Only valid in command-arg position and as an array-literal
+    /// element (the backends' argv and literal builders intercept it);
+    /// elsewhere `@a` keeps its joined meaning.
     ArraySplat {
         array: VarRef,
         /// DD#69 external-splat empty-disposition (`@{a:-WORD}` /
         /// `@{a:?WORD}`). `None` = bare `@a` (empty → zero args).
         disposition: Option<ArraySplatDisposition>,
+        /// DD#76: an element of an `int array` literal, whose source is an
+        /// int collection — the cells are already ints, so the copy keeps
+        /// them raw instead of rendering them as text. Set only by
+        /// `transform::statements::wrap_int_cells`; every other splat (argv,
+        /// a string literal) is `false` and renders each cell.
+        int_cells: bool,
     },
 }
 
@@ -1687,7 +1694,9 @@ impl SsaValue {
             | Self::ArithExpr { var, .. }
             | Self::ParamExpansion { var, .. }
             | Self::Subscript { array: var, .. } => f(var),
-            Self::ArraySplat { array, disposition } => {
+            Self::ArraySplat {
+                array, disposition, ..
+            } => {
                 if !disposition.as_ref().is_some_and(|d| d.taint_off) {
                     f(array);
                 }
@@ -3283,13 +3292,15 @@ pub(crate) struct ParentContext {
 
 /// `IntCell` is a **storage** annotation, never an expression.
 ///
-/// It is built at exactly four sites — the two `int`-collection literal
-/// wrappers and the two `int`-cell subscript-assignment RHS arms — and each
-/// produces a value on its way *into* a table cell. Both string-context
-/// lowerers (`codegen::values::lower_value`, `emit_c::lower_value`) strip the
-/// wrapper and recurse on the inner value, and no site wraps a value that is
-/// already an `IntCell`, so nesting cannot occur either. An `IntCell` can
-/// therefore never arrive in **int** context.
+/// It is built only for a value on its way *into* a table cell: by the
+/// `int`-collection literal wrappers (`transform::statements::wrap_int_cells`,
+/// including the `:-` word an int splat contributes to an int literal) and by
+/// the `int`-cell subscript-assignment RHS (`handle_subscript_assign`). Both
+/// string-context lowerers (`codegen::values::lower_value`,
+/// `emit_c::lower_value_as_str`) strip the wrapper and lower the inner value
+/// as an int, and no site wraps a value that is already an `IntCell`, so
+/// nesting cannot occur either. An `IntCell` can therefore never arrive in
+/// **int** context.
 ///
 /// The arms that used to handle it there simply unwrapped and recursed, which
 /// is the right answer and is exactly what made them worth removing: a correct
@@ -3556,6 +3567,7 @@ mod unlowerable_value_tests {
                 SsaValue::ArraySplat {
                     array: super::VarRef::new("a", 1),
                     disposition: None,
+                    int_cells: false,
                 },
                 "ArraySplat (@a) must be expanded by the argv builder",
             ),
@@ -3862,6 +3874,7 @@ mod value_walk_tests {
             SsaValue::ArraySplat {
                 array: var(),
                 disposition: None,
+                int_cells: false,
             },
             SsaValue::ArraySplat {
                 array: var(),
@@ -3871,6 +3884,7 @@ mod value_walk_tests {
                     abort: false,
                     taint_off: false,
                 }),
+                int_cells: false,
             },
         ];
         for value in &mut values {
@@ -3928,6 +3942,7 @@ mod value_walk_tests {
                     abort: false,
                     taint_off: false,
                 }),
+                int_cells: false,
             },
             SsaValue::TableValue {
                 array: var("values"),

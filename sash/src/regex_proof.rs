@@ -851,9 +851,9 @@ impl Checker<'_> {
                 source,
                 taint_off: false,
             } => self.element_certificate(source, true, facts),
-            SsaValue::ArraySplat { array, disposition } => {
-                self.splat_certificate(array, disposition.as_ref(), true, facts)
-            }
+            SsaValue::ArraySplat {
+                array, disposition, ..
+            } => self.splat_certificate(array, disposition.as_ref(), true, facts),
             SsaValue::TableValue { array, .. } if self.immutable(&array.name) => {
                 facts.get(&Place::collection(&array.name, false))
             }
@@ -977,7 +977,10 @@ impl Checker<'_> {
         before: &Facts,
         after: &mut Facts,
     ) -> Certificates {
-        if let SsaValue::ArraySplat { array, disposition } = value {
+        if let SsaValue::ArraySplat {
+            array, disposition, ..
+        } = value
+        {
             return self.copy_splat(
                 name,
                 index,
@@ -1303,7 +1306,9 @@ fn stable_index(value: &SsaValue) -> bool {
 
 fn element_count(value: &SsaValue, facts: &Facts) -> Option<usize> {
     let (array, disposition) = match value {
-        SsaValue::ArraySplat { array, disposition } => (array, disposition),
+        SsaValue::ArraySplat {
+            array, disposition, ..
+        } => (array, disposition),
         SsaValue::ElideEmpty { .. } => return None,
         _ => return Some(1),
     };

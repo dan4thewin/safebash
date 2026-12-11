@@ -1,18 +1,29 @@
 title: "An int collection's splat cannot fill an int collection literal: `int array x=(@s)`, which SB5061 advises, is SB4030 \"non-numeric element in int collection\""
-status: open
+status: done
 priority: P2
 kind: bug
 depends: []
 gates:
-  - "`int array x=(@s)`, `x=(@s)`, `x+=(@s)` and `(@{s:~} 7)` from an int array, and `(@m)` from an int map, compile and copy the source's integers, in native and in c"
-  - "function slots bound to int collections (`A=(@B)`, `A+=(@B 7)`) do the same"
-  - "the copies are int cells: `${x[i]}`, arithmetic and a further int splat read the integers, and nothing renders them as text on the way"
-  - "in an int collection literal, an int splat's `:-` default must be an integer literal, as an int scalar's default must be: `@{s:-5}` runs, `@{s:-}` and `@{s:-x}` are rejected"
-  - "a string array's splat into an int literal stays SB4030"
-  - "SB5061's advice for an int array source, `int array x=(@s)` (af.17), compiles and runs; close bug-sb5061-misdescribes-declarations with this task"
-  - "the new specs are red on the pre-fix compiler, and a reversion stub turns them red"
+  - "[DONE journal 703, specs ivc.23-ivc.26 and ivc.29] `int array x=(@s)`, `x=(@s)`, `x+=(@s)` and `(@{s:~} 7)` from an int array, and `(@m)` from an int map, compile and copy the source's integers, in native and in c"
+  - "[DONE journal 703, specs ivc.36 and ivc.37] function slots bound to int collections (`A=(@B)`, `A+=(@B 7)`) do the same"
+  - "[DONE journal 703, specs ivc.23-ivc.25 and ivc.28; stubs T1, T5n and T5c] the copies are int cells: `${x[i]}`, arithmetic and a further int splat read the integers, and nothing renders them as text on the way"
+  - "[DONE journal 703, specs ivc.30-ivc.34] in an int collection literal, an int splat's `:-` default must be an integer literal, as an int scalar's default must be: `@{s:-5}` runs, `@{s:-}` and `@{s:-x}` are rejected"
+  - "[DONE journal 703, spec ivc.35] a string array's splat into an int literal stays SB4030"
+  - "[DONE journal 703, spec af.31; the SB5061 task closes with this one] SB5061's advice for an int array source, `int array x=(@s)` (af.17), compiles and runs; close bug-sb5061-misdescribes-declarations with this task"
+  - "[DONE journal 703, native and c: 20 of the 23 new ids red on e4c5c9b5, af.32 red on e24f3ed4, ivc.35 and af.33 controls; eight reversion stubs] the new specs are red on the pre-fix compiler, and a reversion stub turns them red"
 
 # An int splat cannot fill an int collection literal
+
+## Progress (journal 703)
+
+Fixed by [journal 703](../journal/703-the-cells-as-they-are.md), along the
+direction below. In an int literal, `check_int_list_elements` types an int
+collection's splat as an int element and holds its `:-` default to the
+DD#72 literal rule. The lowering marks that splat `int_cells`, and both
+backends copy its cells through the new runtime entry `sash_table_cell`, so
+no cell passes through text. Tracing the element walks found
+[`bug-map-literal-pair-value-splat`](bug-map-literal-pair-value-splat.md)
+(P1), fixed in the same unit.
 
 ## Found
 
@@ -74,16 +85,6 @@ Each step needs specs in both modes. Take the id high-water mark from
 
 ## Questions for DG
 
-Before fixing, I would like DG's view on two related behaviours. Both are
-accepted today, so changing either changes the language surface:
-
-- `int array s=(10 20); array x=(@s)` compiles in both modes and gives
-  `10,20`. Yet `array x=(${s[0]})` and `array x=($n)` are SB4030, "cannot
-  assign int value to string variable `x` — quote it to convert int to
-  string". DD#76 rule 2 requires an initializer to satisfy the element type,
-  and a splat cannot be quoted. Is the conversion through a splat
-  deliberate?
-- If it stays, `array x=(@{s:-x})` over an empty int array gives one element
-  `x`. An int scalar's `${n:-x}` is SB4030 in every context, including
-  `echo`. Should an int splat's default be an integer in a string context
-  too?
+Moved, with a third question about `(@m)`, to
+[`q-collection-splat-conversions`](q-collection-splat-conversions.md).
+Journal 703 left the forms they ask about unchanged.

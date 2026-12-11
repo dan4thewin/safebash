@@ -430,6 +430,11 @@ fn emit_prologue(out: &mut String) {
     .unwrap();
     writeln!(
         out,
+        "extern const char* sash_table_cell(SashTable* t, i64 idx, i64* out_len);"
+    )
+    .unwrap();
+    writeln!(
+        out,
         "extern const char* sash_table_join(const SashTable* t, const char* sep, i64 sep_len, i64* out_len);"
     )
     .unwrap();
@@ -2760,7 +2765,10 @@ fn cache_splat_tables_c(
 ) -> Vec<(String, String)> {
     let mut splat_lens: Vec<(String, String)> = Vec::new();
     for arg in args {
-        let SsaValue::ArraySplat { array, disposition } = arg else {
+        let SsaValue::ArraySplat {
+            array, disposition, ..
+        } = arg
+        else {
             continue;
         };
         let raw = lookup_table_var(&array.name, types);
@@ -4614,18 +4622,17 @@ fn emit_pipeline_exec(
 // Phase 5: Arrays, maps, subscripts, read
 // ═══════════════════════════════════════════════════════════════
 
-/// Indexed array literal (val0, val1, …). Mirrors
-/// lower_indexed_array_value (codegen/values.rs:836). Creates a
-/// SashTable with int keys 0..N-1. The table pointer goes in the
-/// var's _ptr slot; _len is 0.
 /// One `@a` element of an array literal: append every element of the splat's
 /// (disposition-resolved) table, mirroring the native `emit_splat_append`.
+/// `int_cells` copies an int collection's cells raw into an int literal
+/// (DD#76); otherwise each cell is read as text.
 fn emit_array_splat_element(
     e: &mut Emit,
     t: &str,
     si: usize,
     array: &str,
     disposition: Option<&crate::ssa::ArraySplatDisposition>,
+    int_cells: bool,
     types: &VarTypes,
 ) {
     let raw = lookup_table_var(array, types);
@@ -4633,16 +4640,24 @@ fn emit_array_splat_element(
         None => raw,
         Some(d) => emit_splat_disposition_c(e, "    ", t, si, &raw, d, types),
     };
+    let read = if int_cells {
+        "sash_table_cell"
+    } else {
+        "sash_table_value"
+    };
     let iv = format!("{t}_si{si}");
     writeln!(
         e.out,
         "    for (i64 {iv} = 0; {iv} < sash_table_len((SashTable*){tbl}); {iv}++) {{ \
-         i64 {t}_el; const char* {t}_ep = sash_table_value((SashTable*){tbl}, {iv}, &{t}_el); \
+         i64 {t}_el; const char* {t}_ep = {read}((SashTable*){tbl}, {iv}, &{t}_el); \
          i64 {t}_k = {t}_w; sash_table_set({t}_tbl, (const char*)&{t}_k, 8, {t}_ep, {t}_el); {t}_w++; }}"
     )
     .unwrap();
 }
 
+/// Indexed array literal (val0, val1, …). Mirrors native
+/// `lower_indexed_array_value`. Creates a SashTable with int keys 0..N-1.
+/// The table pointer goes in the var's _ptr slot; _len is 0.
 fn emit_indexed_array(e: &mut Emit, elems: &[SsaValue], types: &VarTypes) -> CStr {
     let t = e.fresh();
     let capacity = std::cmp::max(elems.len() * 2, 8);
@@ -4661,8 +4676,20 @@ fn emit_indexed_array(e: &mut Emit, elems: &[SsaValue], types: &VarTypes) -> CSt
         // A splat contributes its ELEMENTS (mirrors the native
         // `emit_splat_append`); anything else is one element.
         match val_ssa {
-            SsaValue::ArraySplat { array, disposition } => {
-                emit_array_splat_element(e, &t, si, &array.name, disposition.as_ref(), types);
+            SsaValue::ArraySplat {
+                array,
+                disposition,
+                int_cells,
+            } => {
+                emit_array_splat_element(
+                    e,
+                    &t,
+                    si,
+                    &array.name,
+                    disposition.as_ref(),
+                    *int_cells,
+                    types,
+                );
                 si += 1;
             }
             _ => emit_array_scalar_element(e, &t, val_ssa, types),

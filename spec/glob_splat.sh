@@ -10,7 +10,7 @@
 set -eu
 . common.sh
 setup glob_splat
-plan=81
+plan=85
 echo "1..$plan" >&3
 
 set +e
@@ -197,6 +197,23 @@ run_sash 'array a=(x); if [[ -n @a ]] { echo T }'
 # ice.16 a splat as a redirect target is SB5025, not a silent misdirection
 run_sash 'array a=(o1 o2); echo hi > @a'
 [[ $rc != 0 && $err == *SB5025* ]]; chk ice.16
+
+# ice.17 a splat as a map literal's pair VALUE is SB5025 too (journal 703). It
+#        escaped the check: `[k]=@s` silently stored the joined "a b"…
+run_sash 'array s=(a b); map y=([k]=@s); echo "$(len y) [${y[k]}]"'
+[[ $rc != 0 && -z $out && $err == *SB5025* && $err == *'is not a scalar'* ]]; chk ice.17
+
+# ice.18 …and a dispositioned one ICEd both backends
+run_sash 'array s=(a b); map y=([k]=@{s:-z}); echo "$(len y) [${y[k]}]"'
+[[ $rc != 0 && -z $out && $err == *SB5025* && $err != *ICE* ]]; chk ice.18
+
+# ice.19 the statement form, beside an ordinary pair
+run_sash 'array s=(a b); map y; y=([k]=@s [j]=q); echo "$(len y) [${y[k]}]"'
+[[ $rc != 0 && -z $out && $err == *SB5025* ]]; chk ice.19
+
+# ice.20 an int map's pair value is the same mistake, not an int splat
+run_sash 'int array s=(5 6); int map y=([k]=@s); echo "$(len y)"'
+[[ $rc != 0 && -z $out && $err == *SB5025* ]]; chk ice.20
 
 # gs.36 SB5030's own advice must be a form the compiler accepts. It used to
 #       read `echo $(join @a)`, which is SB5062 — a diagnostic recommending a

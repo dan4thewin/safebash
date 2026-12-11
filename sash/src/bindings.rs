@@ -2052,6 +2052,7 @@ fn convert {
 fn relay { convert =A =B =C =D }
 array words=(alpha beta)
 int array values=(0 6)
+int array copied=(@{values:-0b111} 5)
 map text=([key]=bad)
 int map counts=([key]=0)
 relay =words =values =text =counts
@@ -2062,7 +2063,7 @@ int keep=${picked:?0x99}
 int result=$(number)
 str empty=""
 str nested=$(int local_default=0; echo "${local_default:-0o12}")
-echo "$keep $boundary $result $nested ${empty:-0o13}"
+echo "$keep $boundary $result $nested ${empty:-0o13} $(( copied[0] ))"
 echo "$(( (strlen ${empty:-0xff}) ))"
 slice words 0000 +0001 selected
 slice words $zero $picked typed_selected
@@ -2190,6 +2191,7 @@ exit 0
             ("$picked", integer),
             ("0007", literal(7)),
             ("0b100", default(4)),
+            ("0b111", default(7)),
             ("-0004", literal(-4)),
             ("0", literal(0)),
         ]

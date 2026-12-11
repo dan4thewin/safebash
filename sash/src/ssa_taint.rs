@@ -1084,9 +1084,9 @@ fn value_is_tainted(
         // DD#91: `@{a:!DISP}` (disposition.taint_off) is a forced
         // splat read → classified Clean; any other splat inherits the array's
         // taint.
-        SsaValue::ArraySplat { array, disposition } => {
-            splat_taint(array, disposition, taint, user_functions)
-        }
+        SsaValue::ArraySplat {
+            array, disposition, ..
+        } => splat_taint(array, disposition, taint, user_functions),
 
         // Always-tainted: program argv is external input by construction; a
         // multi-statement/pipeline `$(…)` body captures external output; and
@@ -1371,9 +1371,9 @@ fn check_value_use(
             check_tainted_array(array, context, taint, errors, names);
             check_value_use(index, taint, errors, context, names);
         }
-        SsaValue::ArraySplat { array, disposition } => {
-            check_splat_use(array, disposition, taint, errors, context, names)
-        }
+        SsaValue::ArraySplat {
+            array, disposition, ..
+        } => check_splat_use(array, disposition, taint, errors, context, names),
 
         // ── DD#91 forced reads: explicit per-read taint overrides ──────
         SsaValue::Trusted { .. } => {}

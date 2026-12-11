@@ -1165,7 +1165,11 @@ fn lower_indexed_array_value(
             // stringifies as the joined array — so `f @a` passed a function a
             // single "x y z", and `(@a q)` built a 2-element array. Silently
             // lossy: `("a b" "c")` and `(a b c)` both collapsed to "a b c".
-            SsaValue::ArraySplat { array, disposition } => {
+            SsaValue::ArraySplat {
+                array,
+                disposition,
+                int_cells,
+            } => {
                 let eff = super::commands::resolve_splat_table(
                     &array.name,
                     disposition.as_ref(),
@@ -1176,7 +1180,7 @@ fn lower_indexed_array_value(
                     externs,
                     exit_status_var,
                 );
-                emit_splat_append(builder, module, externs, table_ptr, widx, eff);
+                emit_splat_append(builder, module, externs, table_ptr, widx, eff, *int_cells);
             }
             _ => {
                 let (val_ptr, val_len) = lower_value(
@@ -1198,6 +1202,8 @@ fn lower_indexed_array_value(
 
 /// Append every element of `src` to `dst` at the running write index — the
 /// array-building counterpart of the argv builder's `emit_splat_fill`.
+/// `int_cells` copies an int collection's cells raw into an int literal
+/// (DD#76); otherwise each cell is read as text.
 fn emit_splat_append(
     builder: &mut FunctionBuilder,
     module: &mut ObjectModule,
@@ -1205,7 +1211,13 @@ fn emit_splat_append(
     dst: cranelift_codegen::ir::Value,
     widx: Variable,
     src: cranelift_codegen::ir::Value,
+    int_cells: bool,
 ) {
+    let read = if int_cells {
+        externs.table_cell
+    } else {
+        externs.table_value
+    };
     let len_ref = module.declare_func_in_func(externs.table_len, builder.func);
     let call = builder.ins().call(len_ref, &[src]);
     let len = builder.inst_results(call)[0];
@@ -1228,7 +1240,7 @@ fn emit_splat_append(
     builder.seal_block(body);
     let iv2 = builder.use_var(i);
     let (out_slot, out_addr) = alloc_out_slot(builder);
-    let tv_ref = module.declare_func_in_func(externs.table_value, builder.func);
+    let tv_ref = module.declare_func_in_func(read, builder.func);
     let call = builder.ins().call(tv_ref, &[src, iv2, out_addr]);
     let elem_ptr = builder.inst_results(call)[0];
     let elem_len = builder.ins().stack_load(I64, out_slot, 0);
