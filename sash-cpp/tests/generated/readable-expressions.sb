@@ -1,0 +1,26 @@
+str user=reader
+str host=local
+str log="/home/$user/.log/$host-tnl"
+str copy=$log
+str bytes=$'A\@B'
+int count=3
+int next=$(( count + 4 ))
+int doubled=$(( (count + 4) * 2 ))
+int divisor=0
+int lazy=$(( 0 ? 1 / divisor : 7 ))
+int shorted=$(( 0 && 1 / divisor ))
+int lazy_sequence=7
+if [[ $user == nobody && "$(( 1 / divisor, 7 ))" == 7 ]] {
+    lazy_sequence=99
+}
+int shorted_sequence=0
+if [[ $user == reader || "$(( 1 / divisor, 7 ))" == 7 ]] {
+    shorted_sequence=1
+}
+fn show {
+    echo "$1/$2"
+}
+echo "$log" "$copy" "$next" "$bytes"
+show $user $host
+/bin/echo $user $host
+echo "$lazy/$shorted/$doubled/$lazy_sequence/$shorted_sequence"

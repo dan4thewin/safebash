@@ -30,6 +30,11 @@ Source calls stay qualified inside the generated-program namespace to exclude
 C++ argument-dependent lookup. Source-identifier `#undef`s follow the support
 include; do not undefine generator-owned macros such as `INT64_C`.
 
+Expression emission uses `emit/values.rs::Value` to distinguish retained values,
+delayed reads and ordered evaluations. Keep ordinary composition direct; use
+the shared sequencing helpers before later effects can invalidate a read or
+overtake a checked failure. Reached discarded arithmetic must still execute.
+
 Develop producer and consumer together in a linked integration worktree owned
 by the native repository, not by copying native edits into the old experiment
 clone. The compiler stays under `../sash/`; the consumer still crosses only

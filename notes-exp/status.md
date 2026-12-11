@@ -16,10 +16,12 @@ Further capability expansion is paused. The
 and [source-name increment](journal/097-readable-source-names.md) are complete:
 generated programs include `sash/source.hpp` rather than copying the adapters,
 and ordinary names/underscores survive with collision-safe lexical allocation.
-The inspection-only example is now 183 lines/9,310 bytes, retaining names such
-as `expire_logs`; namespace and macro hygiene add lines to the support-only
-result. Expression, control-flow and integrated readability repairs remain
-open; these first two increments do not complete them.
+The [expression-first increment](journal/098-expression-first-emission.md)
+is also complete: ordinary composition and fixed argument lists render
+directly, with selective snapshots/sequencing for effects, checked failures
+and lazy alternatives. Its actual-output controls and 155-fixture Linux
+campaign preserve behavior. Structured control flow and integrated readability
+acceptance remain open; these three increments do not complete them.
 
 Continue DG's authorized [current-main roadmap](tasks/cpp-current-main-roadmap.md)
 in `/home/dg/src/safebash-cpp-work`, branch `cpp-current-main-integration`.

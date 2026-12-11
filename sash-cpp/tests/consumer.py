@@ -257,6 +257,36 @@ def source_name_controls(suite, documents):
             "reader callback parameter shadows its source target")
 
 
+def expression_controls(suite, document):
+    result = run([*suite.consumer, "-"], suite.build / "readable-expressions",
+                 data=json.dumps(document).encode())
+    succeeded(result, "readable expressions")
+    require(not result.stderr, "expression translation emitted diagnostics")
+    code = result.stdout
+    for assignment in (
+            b'user = std::string("reader", 6);',
+            b'log = (std::string("/home/", 6) + user + std::string("/.log/", 6)'
+            b' + host + std::string("-tnl", 4));',
+            b"copy = log;",
+            b"next = sash::add(count, INT64_C(4));",
+            b"doubled = sash::mul(sash::add(count, INT64_C(4)), INT64_C(2));"):
+        require(assignment in code, "unnecessarily materialized expression: " +
+                assignment.decode())
+    require(b"std::vector<std::string>{log, copy, std::to_string(next), bytes}" in code,
+            "fixed output arguments were not rendered as an ordered initializer list")
+    require(b"::sash_generated::show(std::vector<std::string>{user, host})" in code,
+            "ordinary function arguments were unnecessarily materialized")
+    require(b'std::string("A\\000B", 3)' in code,
+            "direct literal lost counted NUL bytes")
+    for name in (b"lazy", b"shorted"):
+        assignment = re.search(rb"^\s*" + name + rb" = (.+);$", code, re.MULTILINE)
+        require(assignment is not None and b"sash::div(" in assignment[1]
+                and b"[&]" not in assignment[1],
+                "simple lazy expression acquired a statement lambda")
+    require(b".push_back(" not in code and b" += " not in code,
+            "simple words still use incremental construction")
+
+
 def source_entry_control(suite, name, document):
     require(document["facts"]["native_lowering"]["private_initializations"],
             name + ": private-entry control has no native initializations")
@@ -828,6 +858,8 @@ def main():
     suite.case("shared-source-support",
                lambda: shared_source_support(suite, documents["functions"]))
     suite.case("readable-source-names", lambda: source_name_controls(suite, documents))
+    suite.case("readable-expressions",
+               lambda: expression_controls(suite, documents["readable-expressions"]))
     for name, fixture, path, value, message in MUTATIONS:
         data = mutated(documents[fixture], path, value)
         suite.case(name, lambda: suite.refuse(name, data, message))

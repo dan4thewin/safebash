@@ -189,6 +189,7 @@ impl Emitter<'_> {
                         usage == Use::Statement,
                         "unsupported: arithmetic result context",
                     )?;
+                    self.discard_arithmetic(value);
                     Ok(None)
                 }
             }
@@ -277,14 +278,20 @@ impl Emitter<'_> {
         }
         ensure(usage == Use::Statement, "assignment is resultless")?;
         if let Some(index) = index {
-            let index = self.index(index, ty.collection.ok_or("indexed scalar assignment")?)?;
-            let value = self.updated_value(
-                op,
-                &format!("sash::cell({target}, {index})"),
-                value,
-                ty.scalar,
-            )?;
-            self.line(&format!("sash::set_cell({target}, {index}, {value});"));
+            let mut index = self.index(index, ty.collection.ok_or("indexed scalar assignment")?)?;
+            if op != AssignOp::Set {
+                self.retain(&mut index, "cell_index");
+            }
+            let current = Value::ordered(format!("sash::cell({target}, {index})"));
+            let value = self.next_value(std::slice::from_mut(&mut index), |this| {
+                this.updated_value(op, current, value, ty.scalar)
+            })?;
+            let mut operands = [index, value];
+            self.sequence_operands(&mut operands);
+            self.line(&format!(
+                "sash::set_cell({target}, {}, {});",
+                operands[0], operands[1]
+            ));
         } else if ty.collection.is_some() {
             ensure(
                 op == AssignOp::Set
@@ -300,7 +307,7 @@ impl Emitter<'_> {
                 self.line(&format!("{target}.swap({batch});"));
             }
         } else {
-            let value = self.updated_value(op, &target, value, ty.scalar)?;
+            let value = self.updated_value(op, Value::read(target.clone()), value, ty.scalar)?;
             self.line(&format!("{target} = {value};"));
         }
         Ok(None)
@@ -309,10 +316,10 @@ impl Emitter<'_> {
     fn updated_value(
         &mut self,
         op: AssignOp,
-        current: &str,
+        mut current: Value,
         value: &Expr,
         scalar: Scalar,
-    ) -> Result<String, String> {
+    ) -> Result<Value, String> {
         let operator = match op {
             AssignOp::Set => return self.assignment_value(value, scalar),
             AssignOp::Append if scalar == Scalar::String => None,
@@ -332,13 +339,17 @@ impl Emitter<'_> {
             operator.is_none() || scalar == Scalar::Int,
             "arithmetic assignment target is not integer typed",
         )?;
-        // The RHS may mutate the value or replace the entire collection.
-        let left = self.temp(current);
-        let right = self.assignment_value(value, scalar)?;
-        Ok(match operator {
-            Some(operator) => expressions::binary(operator, &left, &right),
-            None => format!("{left} + {right}"),
-        })
+        let right = self.next_value(std::slice::from_mut(&mut current), |this| {
+            this.assignment_value(value, scalar)
+        })?;
+        let mut operands = [current, right];
+        self.sequence_operands(&mut operands);
+        let [left, right] = &operands;
+        let expression = match operator {
+            Some(operator) => expressions::binary(operator, left, right),
+            None => format!("({left} + {right})"),
+        };
+        Ok(Value::ordered(expression))
     }
 
     fn for_loop(&mut self, stmt: &Stmt, words: &[Expr], body: &Body) -> Result<(), String> {
@@ -427,7 +438,7 @@ impl Emitter<'_> {
         node: &Stmt,
         args: &[Expr],
     ) -> Result<(Option<String>, ResultKind), String> {
-        let (invocation, result) = self.prepare_function_call(node, args)?;
+        let (invocation, result) = self.prepare_function_call(node, args, false)?;
         Ok(self.invoke_function_call(&invocation, result))
     }
 
@@ -435,6 +446,7 @@ impl Emitter<'_> {
         &mut self,
         node: &Stmt,
         args: &[Expr],
+        retain_arguments: bool,
     ) -> Result<(String, ResultKind), String> {
         let call = *self
             .checked
@@ -446,13 +458,15 @@ impl Emitter<'_> {
             positions.len() == call.arguments.len() && positions.iter().all(|i| *i < args.len()),
             "collection argument positions disagree with command",
         )?;
-        let words = self.temp("std::vector<std::string>{}");
-        let mut expands = false;
-        for (index, arg) in args.iter().enumerate() {
-            if positions.contains(&index) {
-                continue;
-            }
-            expands |= self.append_word(&words, arg)?;
+        let scalar_args = || {
+            args.iter()
+                .enumerate()
+                .filter_map(|(index, arg)| (!positions.contains(&index)).then_some(arg))
+        };
+        let expands = scalar_args().any(collections::expands_word);
+        let mut words = self.words(scalar_args())?;
+        if retain_arguments {
+            self.retain(&mut words, "call_arguments");
         }
         let scalar_count = args.len() - positions.len();
         let function = self.checked.function(&call.callee)?;
@@ -466,7 +480,7 @@ impl Emitter<'_> {
             }
             (true, _) => {}
         }
-        let mut arguments = vec![words];
+        let mut arguments = vec![words.into_code()];
         for argument in &call.arguments {
             arguments.push(
                 self.reference(
@@ -648,7 +662,10 @@ impl Emitter<'_> {
         let operation = self.checked.operation(id(node)?)?;
         match operation.target {
             CommandTarget::External {} => {
-                let words = self.words(args)?;
+                let mut words = self.words(args)?;
+                if !redirects.is_empty() {
+                    self.retain(&mut words, "stage_arguments");
+                }
                 self.apply_stage_redirects(redirects)?;
                 self.line(&format!(
                     "stage.exec({}, {words});",
@@ -656,7 +673,8 @@ impl Emitter<'_> {
                 ));
             }
             CommandTarget::Function {} => {
-                let (invocation, kind) = self.prepare_function_call(node, args)?;
+                let (invocation, kind) =
+                    self.prepare_function_call(node, args, !redirects.is_empty())?;
                 self.apply_stage_redirects(redirects)?;
                 let (value, kind) = self.invoke_function_call(&invocation, kind);
                 match kind {
@@ -673,7 +691,10 @@ impl Emitter<'_> {
             CommandTarget::Builtin {
                 builtin: builtin @ (Builtin::Echo | Builtin::Write | Builtin::Noop),
             } => {
-                let words = self.words(args)?;
+                let mut words = self.words(args)?;
+                if !redirects.is_empty() {
+                    self.retain(&mut words, "stage_arguments");
+                }
                 self.apply_stage_redirects(redirects)?;
                 self.output_command(builtin, &words, Use::Discard)?;
                 self.line("return last_status;");
@@ -731,7 +752,7 @@ impl Emitter<'_> {
                     "unsupported: consumed terminal operation",
                 )?;
                 let value = match args {
-                    [] => number(if builtin == Builtin::Fail { 1 } else { 0 }),
+                    [] => Value::retained(number(if builtin == Builtin::Fail { 1 } else { 0 })),
                     [arg] => self.integer_operand(arg)?,
                     _ => return Err("terminal operation has invalid arity".into()),
                 };
@@ -831,6 +852,7 @@ impl Emitter<'_> {
         usage: Use,
     ) -> Result<Option<String>, String> {
         if builtin == Builtin::Noop {
+            self.line(&format!("(void)({words});"));
             self.line("last_status = 0;");
         } else {
             self.line(&format!(
@@ -877,13 +899,14 @@ impl Emitter<'_> {
         };
         let operation = self.checked.operation(id(inner)?)?;
         if matches!(operation.target, CommandTarget::Function {}) {
-            let (invocation, result) = self.prepare_function_call(inner, args)?;
+            let (invocation, result) = self.prepare_function_call(inner, args, true)?;
             return self.redirected_result(redirects, usage, |this| {
                 let (value, kind) = this.invoke_function_call(&invocation, result);
                 this.call_result(inner, value, kind, usage)
             });
         }
-        let words = self.words(args)?;
+        let mut words = self.words(args)?;
+        self.retain(&mut words, "command_arguments");
         self.redirected_result(redirects, usage, |this| match &operation.target {
             CommandTarget::Builtin {
                 builtin: builtin @ (Builtin::Echo | Builtin::Write | Builtin::Noop),
@@ -960,7 +983,10 @@ impl Emitter<'_> {
             program.starts_with('/') && !program.contains('\0'),
             "unsupported: exec target needs a retained resolved absolute path",
         )?;
-        let words = self.words(args)?;
+        let mut words = self.words(args)?;
+        if !redirects.is_empty() {
+            self.retain(&mut words, "exec_arguments");
+        }
         let result = self.temp_name();
         self.open(&format!(
             "const auto {result} = [&]() -> sash::CommandResult"

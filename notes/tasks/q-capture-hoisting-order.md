@@ -106,6 +106,20 @@ records the source and controls. This is native execution evidence, not a fresh
 C-backend measurement or a native repair; compound scalar reads belong to this
 existing ordering owner.
 
+The C++ expression-emission increment adds two native witnesses on December 11
+at integration HEAD `a2b06d80`, without changing native sources or products.
+In `sash-cpp/tests/generated/expression-failures.sb`, the `effect` case runs
+the later capture before the earlier required-value failure, so ERR observes
+`completed=9` instead of 0. The `comma` case silently drops the reached
+`1 / zero` in `$(( 1 / zero, 7 ))`, publishes 7 and continues instead of
+raising the checked division failure. Read-only value sequencing must evaluate
+each reached operand even when only the last value is retained; visiting a
+discarded value without emitting its checked computation is insufficient.
+The independent C++ expectations require the failure and preserve the old
+assignment target. Native expectations record its distinct current output;
+they are not authority for the repaired expression emitter. This is native
+execution evidence, not a new C-backend measurement or native repair.
+
 `[[ && || ]]` operands and DD66 dispatch patterns are already lazy, since
 F8 (B87, journal 550) and F9 (B86, journal 551): one that is never reached
 never runs. Preserve that while repairing the order inside each reached

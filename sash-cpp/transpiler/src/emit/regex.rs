@@ -4,17 +4,25 @@ impl Emitter<'_> {
     pub(super) fn comparison(
         &mut self,
         op: &str,
-        subject: &str,
+        mut subject: Value,
         pattern: &Expr,
     ) -> Result<String, String> {
+        let pattern = self.next_value(std::slice::from_mut(&mut subject), |this| {
+            if op == "=~" {
+                let pattern = this.regex_pattern(pattern)?;
+                Ok(Value::ordered(format!("sash::compile_regex({pattern})")))
+            } else {
+                let (pattern, ty) = this.word(pattern)?;
+                ensure(ty == Scalar::String, "test operand is not string typed")?;
+                Ok(pattern)
+            }
+        })?;
+        let mut operands = [subject, pattern];
+        self.sequence_operands(&mut operands);
+        let [subject, pattern] = &operands;
         if op == "=~" {
-            let pattern = self.regex_pattern(pattern)?;
-            return Ok(self.temp(&format!(
-                "sash::match({subject}, sash::compile_regex({pattern}))"
-            )));
+            return Ok(self.temp(&format!("sash::match({subject}, {pattern})")));
         }
-        let (pattern, ty) = self.word(pattern)?;
-        ensure(ty == Scalar::String, "test operand is not string typed")?;
         let file_test = match op {
             "-nt" => Some(format!("sash::file_newer({subject}, {pattern})")),
             "-ot" => Some(format!("sash::file_newer({pattern}, {subject})")),
@@ -41,8 +49,9 @@ impl Emitter<'_> {
         items: &[CaseItem],
     ) -> Result<(), String> {
         ensure(matches!(op, "==" | "=~"), "unsupported: dispatch operator")?;
-        let (subject, ty) = self.word(value)?;
+        let (mut subject, ty) = self.word(value)?;
         ensure(ty == Scalar::String, "dispatch subject is not string typed")?;
+        self.retain(&mut subject, "dispatch_subject");
         let matched = self.temp("false");
         for item in items {
             self.open(&format!("if (!{matched})"));
@@ -57,7 +66,7 @@ impl Emitter<'_> {
                 ensure(!item.patterns.is_empty(), "dispatch arm has no patterns")?;
                 for pattern in &item.patterns {
                     self.open(&format!("if (!{matched})"));
-                    let result = self.comparison(op, &subject, pattern)?;
+                    let result = self.comparison(op, subject.clone(), pattern)?;
                     self.line(&format!("{matched} = {result};"));
                     self.close("");
                 }
@@ -71,7 +80,7 @@ impl Emitter<'_> {
         Ok(())
     }
 
-    pub(super) fn regex_pattern(&mut self, expr: &Expr) -> Result<String, String> {
+    pub(super) fn regex_pattern(&mut self, expr: &Expr) -> Result<Value, String> {
         self.check_regex_word(expr)?;
         let (value, scalar) = self.word(expr)?;
         ensure(
@@ -122,18 +131,21 @@ impl Emitter<'_> {
             }
             _ => return self.unsupported(node, "regex value argument shape"),
         };
-        let (subject, scalar) = self.word(subject)?;
+        let (mut subject, scalar) = self.word(subject)?;
         ensure(
             scalar == Scalar::String,
             "regex subject is not string typed",
         )?;
-        let pattern = self.regex_pattern(pattern)?;
+        self.retain(&mut subject, "regex_subject");
+        let mut pattern = self.regex_pattern(pattern)?;
+        self.retain(&mut pattern, "regex_pattern");
         let replacement = if let Some(replacement) = replacement {
-            let (value, scalar) = self.word(replacement)?;
+            let (mut value, scalar) = self.word(replacement)?;
             ensure(
                 scalar == Scalar::String,
                 "regex replacement is not string typed",
             )?;
+            self.retain(&mut value, "regex_replacement");
             format!(", source_replacement({value})")
         } else {
             String::new()
@@ -169,11 +181,12 @@ impl Emitter<'_> {
             }
             _ => return self.unsupported(node, "regex command argument shape"),
         };
-        let (subject, scalar) = self.word(subject)?;
+        let (mut subject, scalar) = self.word(subject)?;
         ensure(
             scalar == Scalar::String,
             "regex subject is not string typed",
         )?;
+        self.retain(&mut subject, "regex_subject");
         let pattern = self.regex_pattern(pattern)?;
         let pattern = self.temp(&format!("sash::compile_regex({pattern})"));
         let matched = if let Some(target) = target {

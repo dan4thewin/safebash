@@ -19,6 +19,9 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / "tests" / "generated"
 WIRE_VERSION = 9
 EXPECTED = {
+    "readable-expressions": b"/home/reader/.log/local-tnl /home/reader/.log/local-tnl 7 A\0B\n"
+    b"reader/local\nreader local\n7/0/14/7/1\n",
+    "expression-failures": b"ERR:0:old\n",
     "source-names": b"position:collection:local:source-pending:local-slot:local-arguments\n"
     b"one:global-temp:stored-loop\nkeyword:literal-suffix\nbinding:binding\n"
     b"begin:argument\nnamed-main\nnull-call\n"
@@ -428,8 +431,16 @@ CASES = [
         ("slice-count", b"slice"), ("mkdtemp", b"mkdtemp"),
         ("redirected", b"arg"), ("discarded", b"arg"))
 ] + [
+    ("expression-failures", [mode], 31, diagnostic)
+    for mode, diagnostic in (
+        ("words", b"first-required"), ("concat", b"first-required"),
+        ("arithmetic", b"overflow"), ("effect", b"first-required"),
+        ("comma", b"division by zero"),
+        ("call", b"first-required"), ("discard", b"first-required"),
+        ("lookup-key", b"first-required"), ("lookup-default", b"first-required"))
+] + [
     (name, [], 0, None)
-    for name in ("source-names", "source-name-scopes",
+    for name in ("readable-expressions", "source-names", "source-name-scopes",
                  "attest-convert-values", "attest-convert-contexts",
                  "collection-pairs", "collection-keys",
                  "compound-values", "compound-arithmetic", "compound-order", "core-substring",
@@ -613,6 +624,11 @@ def check_result(name, args, expected_status, diagnostic, result, *, native=Fals
         # DD07 rejects negative C++ indices; native accepts the negative-key write.
         expected_status = 0
         diagnostic = None
+    if native and name == "expression-failures" and args == ["comma"]:
+        # Native drops the unused division; C++ must still evaluate every operand.
+        # Repair owner: notes/tasks/q-capture-hoisting-order.md.
+        expected_status = 0
+        diagnostic = None
     require(result.returncode == expected_status,
             f"{label}: status {result.returncode}, expected {expected_status}")
     output = result.stdout
@@ -623,6 +639,12 @@ def check_result(name, args, expected_status, diagnostic, result, *, native=Fals
         lines[9:11] = sorted(lines[9:11])
         output = b"".join(lines)
     expected_output = NATIVE_EXPECTED.get(name, EXPECTED[name]) if native else EXPECTED[name]
+    if native and name == "expression-failures" and args == ["effect"]:
+        # Native hoists the later capture before the earlier required-value check.
+        # Repair owner: notes/tasks/q-capture-hoisting-order.md.
+        expected_output = b"ERR:9:old\n"
+    if native and name == "expression-failures" and args == ["comma"]:
+        expected_output = b"unreachable\n"
     if name == "attest-convert-failure":
         if args == ["overflow"]:
             expected_output = b"ERR:2:77:9223372036854775807\n"

@@ -1,13 +1,13 @@
 use super::*;
 
 pub(super) struct CapturedValue {
-    pub(super) value: String,
+    pub(super) value: Value,
     pub(super) scalar: Scalar,
     pub(super) condition: Option<String>,
 }
 
 impl Emitter<'_> {
-    pub(super) fn word(&mut self, expr: &Expr) -> Result<(String, Scalar), String> {
+    pub(super) fn word(&mut self, expr: &Expr) -> Result<(Value, Scalar), String> {
         let scalar = self.checked.scalar(expr)?;
         let value = match &expr.kind {
             ExprKind::Literal { value } | ExprKind::SingleQuoted { value } => {
@@ -15,17 +15,20 @@ impl Emitter<'_> {
                     scalar == Scalar::String,
                     "literal word has contradictory scalar type",
                 )?;
-                string(value)
+                Value::read(string(value))
             }
             ExprKind::SimpleExpansion { name } => self.expansion(expr, name)?,
             ExprKind::DoubleQuoted { parts } | ExprKind::Concat { parts } => {
                 ensure(scalar == Scalar::String, "constructed word is not a string")?;
-                let value = self.temp("std::string{}");
-                for part in parts {
-                    let (part, ty) = self.word(part)?;
-                    self.line(&format!("{value} += {};", text(&part, ty)));
-                }
-                return Ok((value, scalar));
+                let mut values = self.word_values(parts)?;
+                self.sequence_operands(&mut values);
+                let parts: Vec<_> = values.iter().map(ToString::to_string).collect();
+                let value = match parts.as_slice() {
+                    [] => "std::string{}".to_owned(),
+                    [part] => part.clone(),
+                    _ => format!("({})", parts.join(" + ")),
+                };
+                Value::composed(value, &values)
             }
             ExprKind::Subscript { index, .. } => self.cell_read(expr, index)?,
             ExprKind::ParameterExpansion {
@@ -49,10 +52,10 @@ impl Emitter<'_> {
                     "file-read capture is not a string",
                 )?;
                 let (path, ty) = self.word(path)?;
-                format!(
+                Value::ordered(format!(
                     "source_capture(source_read([&] {{ return sash::read_file({}); }}))",
                     text(&path, ty)
-                )
+                ))
             }
             ExprKind::Arithmetic { expression } => {
                 ensure(
@@ -65,7 +68,7 @@ impl Emitter<'_> {
                 return self.unsupported(expr, "scalar expression")
             }
         };
-        Ok((self.temp(&value), scalar))
+        Ok((value, scalar))
     }
 
     pub(super) fn parameter(
@@ -74,7 +77,7 @@ impl Emitter<'_> {
         index: Option<&Expr>,
         operator: Option<&str>,
         operand: Option<&Expr>,
-    ) -> Result<String, String> {
+    ) -> Result<Value, String> {
         let (value, scalar) = self.reference_value(expr, index)?;
         if operator.is_some() && scalar != Scalar::String {
             return self.unsupported(expr, "integer parameter operator");
@@ -91,18 +94,17 @@ impl Emitter<'_> {
                     None => "",
                 };
                 let value = self.temp(&value);
-                Ok(format!(
+                Ok(Value::read(format!(
                     "({value}.empty() ? {} : {value})",
                     string(fallback)
-                ))
+                )))
             }
             Some(":?") => {
                 let message = operand.map(literal).transpose()?.unwrap_or("");
-                let value = self.temp(&value);
-                Ok(format!(
+                Ok(Value::ordered(format!(
                     "source_require([&] {{ return sash::required_value({value}, [] {{ return {}; }}); }})",
                     string(message)
-                ))
+                )))
             }
             Some("substring") => {
                 let operand = literal(operand.ok_or("missing substring operand")?)?;
@@ -115,13 +117,15 @@ impl Emitter<'_> {
                     .transpose()?
                     .map(|length| format!(", {length}"))
                     .unwrap_or_default();
-                Ok(format!("sash::substring({value}, {offset}{length})"))
+                Ok(Value::ordered(format!(
+                    "sash::substring({value}, {offset}{length})"
+                )))
             }
             Some(_) => self.unsupported(expr, "parameter operator"),
         }
     }
 
-    fn expansion(&self, expr: &Expr, name: &str) -> Result<String, String> {
+    fn expansion(&self, expr: &Expr, name: &str) -> Result<Value, String> {
         let reference = &self.checked.reference(id(expr)?)?.reference;
         if let BindingRef::Arguments { owner } = reference {
             let current = self
@@ -136,17 +140,20 @@ impl Emitter<'_> {
                 .parse::<i64>()
                 .map_err(|_| "unsupported: nonnumeric positional expansion")?;
             ensure(index > 0, "invalid function positional index")?;
-            return Ok(format!("argument(arguments, {})", number(index)));
+            return Ok(Value::ordered(format!(
+                "argument(arguments, {})",
+                number(index)
+            )));
         }
         let (value, ty) = self.reference(id(expr)?)?;
         ensure(
             ty.collection.is_none() && ty.scalar == self.checked.scalar(expr)?,
             "scalar read disagrees with checked binding",
         )?;
-        Ok(value)
+        Ok(Value::read(value))
     }
 
-    fn cell_read(&mut self, expr: &Expr, index: &Expr) -> Result<String, String> {
+    fn cell_read(&mut self, expr: &Expr, index: &Expr) -> Result<Value, String> {
         let (value, scalar) = self.reference_value(expr, Some(index))?;
         ensure(
             scalar == self.checked.scalar(expr)?,
@@ -159,22 +166,22 @@ impl Emitter<'_> {
         &mut self,
         expr: &Expr,
         index: Option<&Expr>,
-    ) -> Result<(String, Scalar), String> {
+    ) -> Result<(Value, Scalar), String> {
         let (binding, ty) = self.reference(id(expr)?)?;
         let value = if let Some(index) = index {
             let index = self.index(index, ty.collection.ok_or("cell read from scalar binding")?)?;
-            format!("sash::cell({binding}, {index})")
+            Value::ordered(format!("sash::cell({binding}, {index})"))
         } else {
             ensure(
                 ty.collection.is_none(),
                 "scalar read from collection binding",
             )?;
-            binding
+            Value::read(binding)
         };
         Ok((value, ty.scalar))
     }
 
-    pub(super) fn index(&mut self, expr: &Expr, kind: CollectionKind) -> Result<String, String> {
+    pub(super) fn index(&mut self, expr: &Expr, kind: CollectionKind) -> Result<Value, String> {
         match kind {
             CollectionKind::Map => {
                 let (value, scalar) = self.word(expr)?;
@@ -186,7 +193,7 @@ impl Emitter<'_> {
                     let integer = value
                         .parse::<i64>()
                         .map_err(|_| "unsupported: compound textual array index")?;
-                    return Ok(number(integer));
+                    return Ok(Value::retained(number(integer)));
                 }
                 let (value, scalar) = self.word(expr)?;
                 ensure(scalar == Scalar::Int, "array index is not integer typed")?;
@@ -199,7 +206,7 @@ impl Emitter<'_> {
         &mut self,
         expr: &Expr,
         target: Scalar,
-    ) -> Result<String, String> {
+    ) -> Result<Value, String> {
         let fact =
             self.checked.assignments.get(&id(expr)?).ok_or_else(|| {
                 format!("missing assignment interpretation at node {:?}", expr.id)
@@ -220,16 +227,16 @@ impl Emitter<'_> {
                 target == Scalar::Int,
                 "integer literal assigned to a string",
             )?;
-            return Ok(number(*value));
+            return Ok(Value::retained(number(*value)));
         }
         let (value, actual) = self.word(expr)?;
         ensure(actual == target, "assignment expression/type disagreement")?;
         Ok(value)
     }
 
-    pub(super) fn integer_operand(&mut self, expr: &Expr) -> Result<String, String> {
+    pub(super) fn integer_operand(&mut self, expr: &Expr) -> Result<Value, String> {
         match self.checked.integers.get(&id(expr)?) {
-            Some(IntegerOperand::Literal { value }) => Ok(number(*value)),
+            Some(IntegerOperand::Literal { value }) => Ok(Value::retained(number(*value))),
             Some(IntegerOperand::TypedValue {}) => {
                 let (value, scalar) = self.word(expr)?;
                 ensure(
@@ -340,7 +347,7 @@ impl Emitter<'_> {
                         "mkdtemp capture is not string typed",
                     )?;
                     let value = self.mkdtemp_value(statement, args, usage)?;
-                    return Ok(self.capture_result((value, Scalar::String), usage));
+                    return Ok(self.capture_result((Value::retained(value), Scalar::String), usage));
                 }
                 if matches!(operation.name.as_str(), "arg" | "getenv")
                     && matches!(operation.target, CommandTarget::Intrinsic { .. })
@@ -359,7 +366,7 @@ impl Emitter<'_> {
                         "regex capture value/type disagreement",
                     )?;
                     let value = self.regex_value(statement, &operation.name, args, usage)?;
-                    return Ok(self.capture_result(value, usage));
+                    return Ok(self.capture_result((Value::retained(value.0), value.1), usage));
                 }
                 ensure(
                     usage != Use::Discard,
@@ -376,7 +383,10 @@ impl Emitter<'_> {
                             result == ResultKind::Int,
                             "captured function result disagrees",
                         )?;
-                        (value.ok_or("integer call has no value")?, Scalar::Int)
+                        (
+                            Value::retained(value.ok_or("integer call has no value")?),
+                            Scalar::Int,
+                        )
                     }
                     CommandTarget::Builtin { .. } | CommandTarget::Intrinsic { .. } => {
                         self.intrinsic(statement, &operation.name, args)?
@@ -406,7 +416,14 @@ impl Emitter<'_> {
         }
     }
 
-    fn capture_result(&mut self, (value, scalar): (String, Scalar), usage: Use) -> CapturedValue {
+    fn capture_result(
+        &mut self,
+        (mut value, scalar): (Value, Scalar),
+        usage: Use,
+    ) -> CapturedValue {
+        if usage == Use::Condition {
+            self.retain(&mut value, "captured_value");
+        }
         CapturedValue {
             value,
             scalar,
@@ -473,7 +490,7 @@ impl Emitter<'_> {
             format!("{outcome}.truth")
         });
         Ok(CapturedValue {
-            value: self.temp(&format!("source_capture(std::move({captured}))")),
+            value: Value::retained(self.temp(&format!("source_capture(std::move({captured}))"))),
             scalar: Scalar::String,
             condition,
         })
@@ -514,7 +531,7 @@ impl Emitter<'_> {
             "stdout capture is not string typed",
         )?;
         let value = self.temp(&format!("source_capture(std::move({captured}.output))"));
-        Ok(self.capture_result((value, Scalar::String), usage))
+        Ok(self.capture_result((Value::retained(value), Scalar::String), usage))
     }
 
     fn intrinsic(
@@ -522,14 +539,14 @@ impl Emitter<'_> {
         node: &Stmt,
         name: &str,
         args: &[Expr],
-    ) -> Result<(String, Scalar), String> {
+    ) -> Result<(Value, Scalar), String> {
         if args.is_empty() {
             if let Some(slot) = Self::state_slot(name) {
-                return Ok((self.temp(slot), Scalar::Int));
+                return Ok((Value::read(slot.to_owned()), Scalar::Int));
             }
         }
         let (expression, scalar) = match (name, args) {
-            ("wait", args) => return Ok((self.wait_word(args)?, Scalar::Int)),
+            ("wait", args) => return Ok((Value::retained(self.wait_word(args)?), Scalar::Int)),
             ("argc", []) => (
                 "static_cast<std::int64_t>(program_argc)".into(),
                 Scalar::Int,
@@ -561,7 +578,7 @@ impl Emitter<'_> {
                     ensure(ty == Scalar::String, "join separator is not string typed")?;
                     value
                 } else {
-                    string(" ")
+                    Value::read(string(" "))
                 };
                 (
                     format!("sash::join({collection}, {separator})"),
@@ -575,7 +592,7 @@ impl Emitter<'_> {
                 )
             }
         };
-        Ok((self.temp(&expression), scalar))
+        Ok((Value::ordered(expression), scalar))
     }
 
     fn lookup_value(
@@ -589,21 +606,23 @@ impl Emitter<'_> {
             return self.unsupported(node, "lookup argument shape");
         };
         ensure(rest.len() <= 1, "lookup has invalid arity")?;
-        let call = if name == "arg" {
-            let index = self.integer_operand(key)?;
-            format!("sash::lookup_arg(program_argc, program_argv, {index})")
+        let mut key = if name == "arg" {
+            self.integer_operand(key)?
         } else {
             let (key, ty) = self.word(key)?;
             ensure(ty == Scalar::String, "environment name is not string typed")?;
-            format!("sash::lookup_env({key})")
+            key
         };
         let fallback = if let Some(fallback) = rest.first() {
             ensure(
                 usage == Use::Statement,
                 "defaulted lookup has no status result",
             )?;
-            let (fallback, ty) = self.word(fallback)?;
+            let (mut fallback, ty) =
+                self.next_value(std::slice::from_mut(&mut key), |this| this.word(fallback))?;
             ensure(ty == Scalar::String, "lookup default is not string typed")?;
+            self.retain(&mut key, "lookup_key");
+            self.retain(&mut fallback, "lookup_default");
             Some(fallback)
         } else {
             ensure(
@@ -612,6 +631,11 @@ impl Emitter<'_> {
             )?;
             None
         };
+        let call = if name == "arg" {
+            format!("sash::lookup_arg(program_argc, program_argv, {key})")
+        } else {
+            format!("sash::lookup_env({key})")
+        };
         let lookup = self.temp(&call);
         let value = if let Some(fallback) = fallback {
             self.temp(&format!("{lookup}.value_or({fallback})"))
@@ -619,7 +643,7 @@ impl Emitter<'_> {
             self.line(&format!("last_status = {lookup}.has_value() ? 0 : 1;"));
             self.temp(&format!("{lookup}.value_or(std::string{{}})"))
         };
-        Ok(self.capture_result((value, Scalar::String), usage))
+        Ok(self.capture_result((Value::retained(value), Scalar::String), usage))
     }
 
     pub(super) fn state_slot(name: &str) -> Option<&'static str> {
@@ -633,7 +657,7 @@ impl Emitter<'_> {
 
     pub(super) fn wait_word(&mut self, args: &[Expr]) -> Result<String, String> {
         let selector = match args {
-            [] => number(0),
+            [] => Value::retained(number(0)),
             [arg] => self.integer_operand(arg)?,
             _ => return Err("wait has invalid arity".into()),
         };
@@ -665,19 +689,21 @@ impl Emitter<'_> {
         }
     }
 
-    fn state_operation(&mut self, arith: &Arith, operation: &Operation) -> Result<String, String> {
+    fn state_operation(&mut self, arith: &Arith, operation: &Operation) -> Result<Value, String> {
         self.admit_state_operation(arith, operation)?;
         if operation.name == "wait" {
             let selector = match &arith.kind {
                 ArithKind::ArithCall { args, .. } if args.len() == 1 => {
                     self.arithmetic(&args[0])?
                 }
-                _ => number(0),
+                _ => Value::retained(number(0)),
             };
-            Ok(self.temp(&format!("source_wait({selector})")))
+            Ok(Value::retained(
+                self.temp(&format!("source_wait({selector})")),
+            ))
         } else {
             let slot = Self::state_slot(&operation.name).ok_or("missing state getter")?;
-            Ok(self.temp(slot))
+            Ok(Value::read(slot.to_owned()))
         }
     }
 
@@ -708,7 +734,7 @@ impl Emitter<'_> {
                     left_type == Scalar::String,
                     "test subject is not string typed",
                 )?;
-                self.comparison(op, &left, right)
+                self.comparison(op, left, right)
             }
             TestKind::TestNot { expression } => {
                 let value = self.test(expression)?;
@@ -727,12 +753,12 @@ impl Emitter<'_> {
         }
     }
 
-    pub(super) fn arithmetic(&mut self, arith: &Arith) -> Result<String, String> {
+    pub(super) fn arithmetic(&mut self, arith: &Arith) -> Result<Value, String> {
         if let Some(operation) = self.checked.operations.get(&id(arith)?) {
             return self.state_operation(arith, operation);
         }
         let expression = match &arith.kind {
-            ArithKind::ArithLiteral { value } => number(*value),
+            ArithKind::ArithLiteral { value } => return Ok(Value::retained(number(*value))),
             ArithKind::ArithVar { .. } | ArithKind::ArithDollarVar { .. } => {
                 let node = id(arith)?;
                 let scalar = self
@@ -740,25 +766,30 @@ impl Emitter<'_> {
                     .arithmetic_inputs
                     .get(&node)
                     .and_then(|scalar| **scalar);
-                self.arithmetic_reference(node, scalar)?
+                return Ok(Value::read(self.arithmetic_reference(node, scalar)?));
             }
             ArithKind::ArithBinary { op, left, right } => {
-                let left = self.arithmetic(left)?;
+                let mut left = self.arithmetic(left)?;
                 if matches!(op, BinaryOp::And | BinaryOp::Or) {
-                    let right =
-                        self.expression_block("std::int64_t", |this| this.arithmetic(right))?;
+                    let right = self.expression_block("std::int64_t", |this| {
+                        Ok(this.arithmetic(right)?.into_code())
+                    })?;
                     let op = if *op == BinaryOp::And { "&&" } else { "||" };
                     format!("std::int64_t(({left} != 0) {op} (({right}) != 0))")
                 } else {
-                    let right = self.arithmetic(right)?;
-                    binary(*op, &left, &right)
+                    let right = self.next_value(std::slice::from_mut(&mut left), |this| {
+                        this.arithmetic(right)
+                    })?;
+                    let mut operands = [left, right];
+                    self.sequence_operands(&mut operands);
+                    binary(*op, &operands[0], &operands[1])
                 }
             }
             ArithKind::ArithUnary { op, operand } => {
                 let value = self.arithmetic(operand)?;
                 match op {
                     UnaryOp::Neg => format!("sash::neg({value})"),
-                    UnaryOp::Pos => value,
+                    UnaryOp::Pos => return Ok(value),
                     UnaryOp::Not => format!("std::int64_t({value} == 0)"),
                     UnaryOp::BitNot => format!("~{value}"),
                 }
@@ -769,10 +800,13 @@ impl Emitter<'_> {
                 r#else,
             } => {
                 let condition = self.arithmetic(condition)?;
-                let then = self.expression_block("std::int64_t", |this| this.arithmetic(then))?;
-                let other =
-                    self.expression_block("std::int64_t", |this| this.arithmetic(r#else))?;
-                format!("({condition} != 0) ? ({then}) : ({other})")
+                let then = self.expression_block("std::int64_t", |this| {
+                    Ok(this.arithmetic(then)?.into_code())
+                })?;
+                let other = self.expression_block("std::int64_t", |this| {
+                    Ok(this.arithmetic(r#else)?.into_code())
+                })?;
+                format!("(({condition} != 0) ? ({then}) : ({other}))")
             }
             ArithKind::ArithParen { expression } => return self.arithmetic(expression),
             ArithKind::ArithExpansion { expression } => {
@@ -800,7 +834,7 @@ impl Emitter<'_> {
                 )?;
                 let value = self.arithmetic(value)?;
                 self.line(&format!("{name} = {value};"));
-                name
+                return Ok(Value::read(name));
             }
             ArithKind::ArithCompoundAssign { op, value, .. } => {
                 let (name, ty) = self.reference(id(arith)?)?;
@@ -808,21 +842,29 @@ impl Emitter<'_> {
                     ty == ValueType::INT,
                     "integer write has a non-integer binding",
                 )?;
-                let left = self.temp(&name);
-                let value = self.arithmetic(value)?;
-                self.line(&format!("{name} = {};", binary(*op, &left, &value)));
-                name
+                let mut left = Value::read(name.clone());
+                let value = self.next_value(std::slice::from_mut(&mut left), |this| {
+                    this.arithmetic(value)
+                })?;
+                let mut operands = [left, value];
+                self.sequence_operands(&mut operands);
+                self.line(&format!(
+                    "{name} = {};",
+                    binary(*op, &operands[0], &operands[1])
+                ));
+                return Ok(Value::read(name));
             }
             ArithKind::ArithComma { items } => {
-                let mut last = None;
-                for item in items {
-                    last = Some(self.arithmetic(item)?);
+                let (last, earlier) = items.split_last().ok_or("empty arithmetic comma")?;
+                for item in earlier {
+                    let value = self.arithmetic(item)?;
+                    self.discard_arithmetic(value);
                 }
-                return last.ok_or_else(|| "empty arithmetic comma".into());
+                return self.arithmetic(last);
             }
             ArithKind::ArithCall { .. } => return self.unsupported(arith, "arithmetic call"),
         };
-        Ok(self.temp(&expression))
+        Ok(Value::ordered(expression))
     }
 
     fn arithmetic_reference(&self, node: u64, scalar: Option<Scalar>) -> Result<String, String> {

@@ -39,7 +39,7 @@ impl Emitter<'_> {
             } else {
                 let (value, ty) = self.word(source)?;
                 ensure(ty == Scalar::String, "read source is not string typed")?;
-                value
+                value.into_code()
             };
             format!("sash::read({source})")
         } else {
@@ -100,9 +100,10 @@ impl Emitter<'_> {
             return Err("redirected reader is not a command".into());
         };
         let source = if let [source, _] = args.as_slice() {
-            let (value, ty) = self.word(source)?;
+            let (mut value, ty) = self.word(source)?;
             ensure(ty == Scalar::String, "read source is not string typed")?;
-            Some(value)
+            self.retain(&mut value, "read_source");
+            Some(value.into_code())
         } else {
             None
         };

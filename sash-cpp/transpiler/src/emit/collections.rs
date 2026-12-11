@@ -7,6 +7,11 @@ fn argv_start(expr: &Expr) -> Result<String, String> {
         .map_err(|_| "invalid literal argv offset".into())
 }
 
+pub(super) fn expands_word(expr: &Expr) -> bool {
+    matches!(&expr.kind, ExprKind::ParameterExpansion { operator: Some(op), .. }
+        if matches!(op.as_str(), "arrvals" | "arrvals_default" | "arrvals_abort" | ":~"))
+}
+
 impl Emitter<'_> {
     pub(super) fn map_pairs(&mut self, expr: &Expr, target: ValueType) -> Result<String, String> {
         ensure(
@@ -47,12 +52,35 @@ impl Emitter<'_> {
         Ok(self.temp(&call))
     }
 
-    pub(super) fn words(&mut self, args: &[Expr]) -> Result<String, String> {
+    pub(super) fn words<'a>(
+        &mut self,
+        args: impl IntoIterator<Item = &'a Expr>,
+    ) -> Result<Value, String> {
+        let args: Vec<_> = args.into_iter().collect();
+        if !args.iter().any(|expr| expands_word(expr)) {
+            return self.fixed_words(args);
+        }
         let words = self.temp("std::vector<std::string>{}");
         for expr in args {
             self.append_word(&words, expr)?;
         }
-        Ok(words)
+        Ok(Value::retained(words))
+    }
+
+    pub(super) fn fixed_words<'a>(
+        &mut self,
+        args: impl IntoIterator<Item = &'a Expr>,
+    ) -> Result<Value, String> {
+        let values = self.word_values(args)?;
+        let items = values
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        Ok(Value::composed(
+            format!("std::vector<std::string>{{{items}}}"),
+            &values,
+        ))
     }
 
     pub(super) fn append_word(&mut self, words: &str, expr: &Expr) -> Result<bool, String> {
@@ -109,6 +137,12 @@ impl Emitter<'_> {
     }
 
     pub(super) fn list_words(&mut self, args: &[Expr]) -> Result<String, String> {
+        if !args.iter().any(|expr| {
+            expands_word(expr)
+                || matches!(&expr.kind, ExprKind::Literal { value } if value.contains('*'))
+        }) {
+            return Ok(self.fixed_words(args)?.into_code());
+        }
         let words = self.temp("std::vector<std::string>{}");
         for expr in args {
             if let Some(batch) = self.glob_word(expr)? {
@@ -261,14 +295,21 @@ impl Emitter<'_> {
                         && source_type == target_type,
                     "slice collection types disagree",
                 )?;
-                let start = self.integer_operand(start)?;
+                let mut start = self.integer_operand(start)?;
                 let count = if tail.len() == 2 {
-                    self.integer_operand(&tail[0])?
+                    self.next_value(std::slice::from_mut(&mut start), |this| {
+                        this.integer_operand(&tail[0])
+                    })?
                 } else {
-                    "std::nullopt".to_owned()
+                    Value::retained("std::nullopt".to_owned())
                 };
+                let mut operands = [start, count];
+                self.sequence_operands(&mut operands);
                 (
-                    self.temp(&format!("sash::slice({source}, {start}, {count})")),
+                    self.temp(&format!(
+                        "sash::slice({source}, {}, {})",
+                        operands[0], operands[1]
+                    )),
                     target,
                 )
             }

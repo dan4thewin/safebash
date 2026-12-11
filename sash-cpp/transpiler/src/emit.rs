@@ -14,6 +14,9 @@ mod names;
 mod readers;
 mod regex;
 mod statements;
+mod values;
+
+use values::Value;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Use {
@@ -499,7 +502,13 @@ impl<'a> Emitter<'a> {
         let parent = std::mem::take(&mut self.output);
         let indent = self.indent;
         self.indent = 1;
-        let value = body(self)?;
+        let value = body(self);
+        if self.output.is_empty() || value.is_err() {
+            self.output = parent;
+            self.indent = indent;
+            return value;
+        }
+        let value = value?;
         self.line(&format!("return {value};"));
         let inner = std::mem::replace(&mut self.output, parent);
         self.indent = indent;

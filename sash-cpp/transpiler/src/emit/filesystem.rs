@@ -38,13 +38,20 @@ impl Emitter<'_> {
                 (target, format!("sash::try_glob({patterns})"))
             }
             (Builtin::Rglob, [target, directory, patterns @ ..]) => {
-                let (directory, ty) = self.word(directory)?;
+                let (mut directory, ty) = self.word(directory)?;
                 ensure(ty == Scalar::String, "rglob directory is not string typed")?;
                 for pattern in patterns {
                     self.check_regex_word(pattern)?;
                 }
-                let patterns = self.words(patterns)?;
-                (target, format!("sash::try_rglob({directory}, {patterns})"))
+                let patterns = self.next_value(std::slice::from_mut(&mut directory), |this| {
+                    this.words(patterns)
+                })?;
+                let mut operands = [directory, patterns];
+                self.sequence_operands(&mut operands);
+                (
+                    target,
+                    format!("sash::try_rglob({}, {})", operands[0], operands[1]),
+                )
             }
             _ => return self.unsupported(node, "selector argument shape"),
         };
@@ -88,7 +95,7 @@ impl Emitter<'_> {
         usage: Use,
     ) -> Result<String, String> {
         let parent = match args {
-            [] => string("/tmp"),
+            [] => Value::read(string("/tmp")),
             [parent] => {
                 let (parent, ty) = self.word(parent)?;
                 ensure(ty == Scalar::String, "mkdtemp parent is not string typed")?;

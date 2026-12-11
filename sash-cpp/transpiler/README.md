@@ -12,8 +12,9 @@ This is not the whole language or a
 replacement for `sash --emit-c`.
 
 Generated C++ must also be a human-comprehensible oracle. Current output
-preserves ordinary source names, but still over-materializes expressions and
-flattens simple loop headers. [Readability rehabilitation](../../notes-exp/tasks/cpp-readable-oracle-output.md)
+preserves ordinary source names and renders simple expressions and fixed
+argument lists directly, retaining explicit sequencing where required. Simple
+loop headers still need rehabilitation. [Readability rehabilitation](../../notes-exp/tasks/cpp-readable-oracle-output.md)
 takes priority over further capability expansion; the hand-written examples
 are the style target, not evidence that the generator already meets it.
 
@@ -100,6 +101,14 @@ source calls exclude C++ argument-dependent lookup. After the support include,
 the file undefines its emitted source identifiers so target-header macros
 cannot rewrite them. Generator-owned macros such as `INT64_C` stay reserved.
 These are output-naming rules, not new source-language restrictions.
+
+Literal/read composition, concatenation and simple lazy arithmetic remain
+expressions. Checked arithmetic still calls the runtime helpers, and strings
+retain their counted-byte representation. Fixed argument lists use ordered
+braced initialization; effectful operands retain earlier reads before later
+mutations or failures. Captures, dynamic list expansion and multi-step lazy
+operands keep the local sequencing they require. Assignment publishes only a
+completed value, and discarding an arithmetic value does not skip its checks.
 
 Private declarations come from the body's checked lexical owner and each
 owned binding's checked type, with ordinary C++ value initialization at entry.

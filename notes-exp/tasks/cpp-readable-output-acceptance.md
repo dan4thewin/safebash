@@ -34,3 +34,16 @@ remain useful models but cannot certify what `sash-to-cpp` produces.
 DG's operational example may be regenerated privately for inspection only,
 without execution or modification of the original files. The ordinary output,
 not a separate display mode, must satisfy both portability and oracle roles.
+
+## Partial evidence, 2026-12-11
+
+Shared-support, source-name and expression-first increments now have actual
+generated-output assertions in the existing consumer harness. The expression
+increment adds inert scalar composition, checked arithmetic, fixed lists,
+qualified calls, counted NUL data and lazy operands, plus failure/publication
+witnesses. Its full Linux campaign and original-emitter controls are recorded
+in [journal 098](../journal/098-expression-first-emission.md).
+
+This is not integrated acceptance: natural function signatures and structured
+loop headers still belong to the unfinished structured-control owner. The
+remaining representative review and platform qualifications above still apply.
