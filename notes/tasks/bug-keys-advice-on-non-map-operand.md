@@ -1,5 +1,5 @@
 title: "SB5025's `keys` advice names a for-in or fill that SB4030 rejects when the operand is not a map"
-status: open
+status: done
 priority: P3
 kind: bug
 depends: []
@@ -54,3 +54,54 @@ indexed array, so the keys advice would need a map set beside it, and the
 walker would need it threaded through. A narrower alternative is to name the
 map requirement in the sentence itself ("if `s` is a map, …"), which needs
 no kinds but is weaker advice.
+
+## Resolution (journal 705)
+
+The walker now knows what each name is. `SplatCx` carries the kinds, the
+bulk-fill targets and the bindings' `SourceNames`, and SB5073's
+`check_commands` resolves through `KeysScope`: main, each function body, a
+capture's own declarations, and attest binders. SB5025, SB5062, SB5073 and
+the type checker's SB4030 share one reason, `type_check::keys_non_map_reason`:
+
+- a map gets the repairs, as before;
+- a function's collection slot (`A`..`E`) gets the repairs plus the
+  condition: "`keys` needs a map, so each call must pass one as `A`";
+- anything else gets no repair, only the reason ("In any form, `keys` needs
+  a map: …").
+
+Sibling functions that use one spelling for a map and an indexed array now
+get different advice. The for-in SB4030 no longer advises `$(len a)`
+(SB4035) and names its actual operand.
+
+SB5062, which rejects every operand spelling but a bare name, now answers on
+the same terms through `SplatCx`, walking every body with its function scope.
+`keys @m k` and `$(keys $m)` advise `keys m k` and `keys m` only for a map,
+or for a slot with the condition; for any other name they give only the
+reason. An operand that is no name, such as `keys 1 k`, gets the
+template `keys m k`, never a literal quoted back as a name. Its `len` and
+`join` advice has the same fault and predates 705:
+[b15](bug-builtin-advice-quotes-non-collection.md).
+
+Every probe in the table above still fails to compile. One rejection is
+deliberately relaxed: an uncalled function's `keys A k` now compiles, since
+no call fixes what `A` is. A called function's slot is still judged by what
+its calls pass.
+
+Following the advice to `A`..`E` and `args`, which have no declaration,
+found positions that nothing checked. These are all fixed in 705:
+
+- at top level, a slot is SB5065 and `args` is SB5024 at every read and
+  write (`check_unbound_inputs`). This retires a core dump (`unset A[0]`),
+  three ICEs, and `A + 1` silently reading 0;
+- SB5064 covers every scalar-sigil read of a collection, including `${a}`,
+  dispositions, slots and `args`; `/bin/echo ${a}` printed pointer bytes;
+- arithmetic rejects a collection as a number (SB4030), and descends into a
+  user function's and `wait`'s arguments and into a nullary `(s)`;
+- SB5080 is structural and also covers attest binders;
+- `f =args` advises copying into an array.
+
+Found and filed on the way: [b13](bug-attest-binder-shadows-visible-name.md),
+[b14](bug-arith-strlen-operand-skips-taint.md) and
+[b15](bug-builtin-advice-quotes-non-collection.md). m12, a `keys` ICE inside
+a capture body, is already a row of
+[the capture-body splat task](bug-splat-check-skips-capture-bodies.md).

@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup taint
-plan=561
+plan=563
 echo "1..$plan" >&3
 
 set +e
@@ -1355,6 +1355,19 @@ run_sash 'x=$(printf 123)
 attest x (( y = 5 ))
 echo $(( y ))'
 [[ $rc != 0 && -z $out && $err == *SB5054* && $err != *SB4020* ]]; chk 93.42
+# 93.64-93.65 (journal 705) a parenthesized operand references the attested
+# name too. The 93.42 check walked past it and asked for a reference that was
+# already there (SB5054).
+# 93.64 a valid integer binds
+run_sash 'str s=$(- arg 1)
+attest s (( n = (s) ))
+echo $(( n ))' 5
+[[ $rc = 0 && $out = 5 && -z $err ]]; chk 93.64
+# 93.65 …and anything else fails the gate
+run_sash 'str s=$(- arg 1)
+attest s (( n = (s) ))
+echo $(( n ))' x
+[[ $rc != 0 && -z $out && -z $err && $rerr == *"attest: s = 'x' failed the gate"* ]]; chk 93.65
 # 93.43 …and the predicate must be an assignment at all
 run_sash 'x=$(printf 123)
 attest x (( x ))

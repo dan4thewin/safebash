@@ -5,7 +5,7 @@
 set -eu
 . common.sh
 setup control_flow
-plan=171
+plan=176
 echo "1..$plan" >&3
 
 set +e
@@ -386,6 +386,48 @@ run_sash 'fn f { for args in @A; do echo "$args"; done; }; array a=(1 2); f =a'
 # cf.n16 a lowercase name that merely looks like a slot is fine
 run_sash 'array b=(1 2); for e in @b; do echo "$e"; done'
 [[ $rc = 0 && $out = $'1\n2' && -z $err ]]; chk cf.n16
+
+# The same two names as an `attest` binder (journal 705), which SB5080 did
+# not gate: inside a function `$A` read the binder while `len A` read the slot.
+
+# cf.n24 a slot letter as an attest-all binder (this printed 3, the slot's
+# length)
+run_sash 'fn f { array a=(x); attest A in a [[ $A == x ]]; echo "$(len A)"; }
+array b=(1 2 3)
+f =b'
+[[ $rc != 0 && -z $out && $err == *SB5080* \
+   && $err == *'`A` is a reserved collection-slot name (DD#100)'* ]]; chk cf.n24
+
+# cf.n25 …a map attest-all's value binder
+run_sash 'fn f { map m=([a]=1); attest k A in m [[ -n $k && -n $A ]]; echo "$(len A)"; }
+array b=(1 2 3)
+f =b'
+[[ $rc != 0 && -z $out && $err == *SB5080* \
+   && $err == *'`A` is a reserved collection-slot name'* ]]; chk cf.n25
+
+# cf.n26 …and a caught attest's binder
+run_sash 'fn f {
+  array a=(x)
+  if attest A in a [[ $A == x ]]; then echo "$(len A)"; else exit 1; fi
+}
+array b=(1 2 3)
+f =b'
+[[ $rc != 0 && -z $out && $err == *SB5080* \
+   && $err == *'`A` is a reserved collection-slot name'* ]]; chk cf.n26
+
+# cf.n27 `args` as a binder gave the immutable argument array a second
+# meaning: `$args` read the binder, `${args[0]}` the array
+run_sash 'fn f { array a=(p); attest args in a [[ $args == p ]]; echo "${args[0]:-none}"; }
+f'
+[[ $rc != 0 && -z $out && $err == *SB5080* \
+   && $err == *'`args` is the reserved function-argument array (DD#92)'* ]]; chk cf.n27
+
+# cf.n28 …at top level too, where the name is reserved all the same
+run_sash 'array a=(x)
+attest args in a [[ $args == x ]]
+echo ok'
+[[ $rc != 0 && -z $out && $err == *SB5080* \
+   && $err == *'`args` is the reserved function-argument array'* ]]; chk cf.n28
 
 # --- SB5081: break/continue with no enclosing loop ------------------
 # An empty loop_stack made both a silent no-op that compiled and did nothing.

@@ -1810,19 +1810,13 @@ fn arith_int_operand_step(a: &ArithExpr) -> ArithStep<'_> {
             kind: ArithExprKind::SubscriptAssign { index, value, .. },
             ..
         } => ArithStep::Children(vec![index, value]),
-        // NOT descended: a sexpr argument is not an int operand. `(strlen
-        // ${a[1]})` and `${#s}` = `len(s)` pass a *string*, and the intrinsic's
-        // own signature is what types it — flagging either would be a false
-        // positive. Verified by specs `sx.26`/`sx.28`/`sx.35`, which are exactly
-        // the shape that regressed when the imported view first descended here.
-        //
-        // Nothing to report either for a literal (no name) or an inc/dec target
-        // (a mutation lvalue, tracked as an arith-native int).
         ArithExpr {
-            kind: ArithExprKind::FuncCall { .. },
+            kind: ArithExprKind::FuncCall { name, args },
             ..
-        }
-        | ArithExpr {
+        } => sexpr_operand_step(name, args),
+        // Nothing to report for a literal (no name) or an inc/dec target (a
+        // mutation lvalue, tracked as an arith-native int).
+        ArithExpr {
             kind: ArithExprKind::Literal(_),
             ..
         }
@@ -1835,6 +1829,39 @@ fn arith_int_operand_step(a: &ArithExpr) -> ArithStep<'_> {
             ..
         } => ArithStep::Children(Vec::new()),
     }
+}
+
+/// [`arith_int_operand_step`] for a DD#58 sexpr `(name args…)`. Which of its
+/// parts are int operands is lowering's answer (`funccall_to_ssa`), stated by
+/// a predicate kept beside that lowering, in step by hand, not restated here:
+///
+/// - `(x)` with no arguments, naming no compiler intrinsic, is arithmetic
+///   *grouping* around a read of `x` (`resolve_nullary_sexpr`), so it is the
+///   bare operand `x`. A nullary user function `(f)` lands here too: telling
+///   the two apart needs the function table, and nothing needs it told —
+///   every consumer is keyed on a *variable* name, and SB4019 forbids a
+///   variable and a function sharing one, so visiting `f` is inert.
+/// - `wait` and a user function lower each argument as an arithmetic value
+///   ([`sexpr_args_are_int_operands`]), so each argument is an int operand:
+///   `(g s)` is the same string→int crossing as `s` (DD#77 D1), and `(g q)`
+///   the same collection-as-number fault as `q`. Not descending here let
+///   both compile in silence, `(wait q)` and `(wait s)` included.
+/// - Every other compiler name is not descended. `len`/`strlen` take a name
+///   or a *string* operand that the intrinsic's own signature types —
+///   `(len q)`, `(strlen ${a[1]})` — so visiting it would be a false
+///   positive (specs `sx.26`/`sx.28`/`sx.35`, the shape that regressed when
+///   the imported view first descended here); the rest are rejected with
+///   arguments before any consumer could care.
+///
+/// [`sexpr_args_are_int_operands`]: crate::transform::expr_handlers::sexpr_args_are_int_operands
+fn sexpr_operand_step<'a>(name: &'a str, args: &'a [ArithExpr]) -> ArithStep<'a> {
+    if args.is_empty() && !crate::resolve::is_intrinsic(name) {
+        return ArithStep::Leaf(ArithOperand::Bare(name));
+    }
+    if crate::transform::expr_handlers::sexpr_args_are_int_operands(name) {
+        return ArithStep::Children(args.iter().collect());
+    }
+    ArithStep::Children(Vec::new())
 }
 
 /// The one traversal of the int-operand positions of an `ArithExpr`.
@@ -1862,10 +1889,13 @@ fn walk_arith_int_operands<'a>(a: &'a ArithExpr, f: &mut impl FnMut(ArithOperand
     }
 }
 
-/// DD#77 D1: invoke `f(name)` for each bare variable *read* (`x` / `$x`) in an
-/// `ArithExpr` tree. Does NOT descend into `Expansion` (a `${…}` disposition or
-/// subscript is not a bare operand) and does NOT visit assignment/inc-dec
-/// targets (those are mutation lvalues, tracked as arith-native ints).
+/// DD#77 D1: invoke `f(name)` for each bare variable *read* (`x` / `$x` /
+/// the grouping `(x)`) in an int-operand position of an `ArithExpr` tree,
+/// including the arguments of `wait` and of a user-function sexpr. Does NOT
+/// descend into `Expansion` (a `${…}` disposition or subscript is not a bare
+/// operand) or into an intrinsic's name operand (`(len q)`), and does NOT
+/// visit assignment/inc-dec targets (those are mutation lvalues, tracked as
+/// arith-native ints).
 pub fn walk_arith_var_reads(a: &ArithExpr, f: &mut impl FnMut(&str)) {
     walk_arith_int_operands(a, &mut |op| {
         if let ArithOperand::Bare(name) = op {
@@ -1878,9 +1908,10 @@ pub fn walk_arith_var_reads(a: &ArithExpr, f: &mut impl FnMut(&str)) {
 /// **value-import sitting in an int-operand position**, at its root.
 ///
 /// Distinct from [`walk_arith_expansion_roots`], which visits every embedded
-/// `${…}` anywhere in the tree *including* sexpr arguments. The difference is
-/// the whole point: `(strlen ${a[1]})` contains an expansion but not an
-/// integer operand.
+/// `${…}` anywhere in the tree *including* every sexpr argument. The
+/// difference is the whole point: `(strlen ${a[1]})` contains an expansion
+/// but not an integer operand, where `(g ${a[1]})` and `(wait ${p[0]})` hold
+/// one each.
 pub(crate) fn walk_arith_imported_operands<'a>(a: &'a ArithExpr, f: &mut impl FnMut(&'a Expr)) {
     walk_arith_int_operands(a, &mut |op| {
         if let ArithOperand::Imported(e) = op {

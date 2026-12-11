@@ -18,7 +18,7 @@ set -eu
 ir_check=$PWD/ir-json.py
 setup collparam
 set +e
-plan=186
+plan=203
 echo "1..$plan" >&3
 
 # ── Part A: binding and reading ───────────────────────────────────
@@ -361,6 +361,116 @@ array q=(3 1 4)
 str t=$(f =q)
 echo "t=$t"'
 [[ $rc = 0 && $err != *SB5050* ]]; chk 100.45
+
+# ── 100.46-100.55: slot and `args` spellings no check saw (journal 705) ──
+# At top level, where neither exists, a slot spelling compiled; in a
+# function, `$A` and `$args` read as empty scalars; and `=args` was advised
+# a write to the immutable array.
+
+# 100.46 `unset A[0]` at top level compiled; the binary dumped core
+run_sash 'unset A[0]'
+[[ $rc != 0 && -z $out && $err == *SB5065* \
+   && $err == *'it does not exist at top level'* ]]; chk 100.46
+
+# 100.47 an arithmetic read of a top-level `A` printed 1…
+run_sash 'int n=0
+(( n = A + 1 ))
+echo $n'
+[[ $rc != 0 && -z $out && $err == *SB5065* ]]; chk 100.47
+
+# 100.48 …and so did a `$A` import
+run_sash 'echo $(( $A + 1 ))'
+[[ $rc != 0 && -z $out && $err == *SB5065* ]]; chk 100.48
+
+# 100.49 `unset A` compiled
+run_sash 'unset A
+echo ok'
+[[ $rc != 0 && -z $out && $err == *SB5065* ]]; chk 100.49
+
+# 100.50 a top-level `args` in arithmetic was "assigned nowhere" (SB5031);
+# like `${args[0]}`, it is now told where the command line is
+run_sash 'echo $(( args + 1 ))'
+[[ $rc != 0 && -z $out && $err == *SB5024* \
+   && $err == *'use $(argv) / $(arg N) / $(argc)'* && $err != *SB5031* ]]; chk 100.50
+
+# 100.51 a function's `$A` read the slot as an empty scalar
+run_sash 'fn f { echo "[$A]"; }
+array a=(1 2)
+f =a'
+[[ $rc != 0 && -z $out && $err == *SB5064* \
+   && $err == *'`$A` reads the collection `A`'* ]]; chk 100.51
+
+# 100.52 …and `${A:-d}` took the default
+run_sash 'fn f { echo ${A:-d}; }
+array a=(1 2)
+f =a'
+[[ $rc != 0 && -z $out && $err == *SB5064* \
+   && $err == *'`${A…}` reads the collection `A`'* ]]; chk 100.52
+
+# 100.53 a function's `$args` printed `[]`
+run_sash 'fn f { echo "[$args]"; }
+f'
+[[ $rc != 0 && -z $out && $err == *SB5064* \
+   && $err == *'`$args` reads the collection `args`'* ]]; chk 100.53
+
+# 100.54 `=args` is not a collection argument. The advice was to declare it
+# `array args=(…)`, a write to the immutable array (DD#92)
+run_sash 'fn g { echo "$(len A)"; }
+fn f { g =args; }
+f p q'
+[[ $rc != 0 && -z $out && $err == *SB5066* \
+   && $err == *'copy it into one (`array a=(@args)`) and pass `=a`'* \
+   && $err != *'array args='* ]]; chk 100.54
+
+# 100.55 control: …and that copy is the repair
+run_sash 'fn g { echo "$(len A)"; }
+fn f { array a=(@args); g =a; }
+f p q'
+[[ $rc = 0 && $out = 2 && -z $err ]]; chk 100.55
+
+# ── 100.56-100.62: the same names in the remaining operand positions ──
+# The resolver now records a top-level slot or `args` wherever it resolves
+# a name. These positions had no check of their own: three ICE'd in codegen,
+# and four drew advice meant for an ordinary variable.
+
+# 100.56 a top-level `$(join A ,)` ICE'd ("no codegen slot for `A_0`")
+run_sash 'echo "$(join A ,)"'
+[[ $rc != 0 && -z $out && $err == *SB5065* \
+   && $err == *'it does not exist at top level'* ]]; chk 100.56
+
+# 100.57 …so did `(len A)` in arithmetic…
+run_sash '(( n = (len A) ))
+echo $n'
+[[ $rc != 0 && -z $out && $err == *SB5065* \
+   && $err == *'it does not exist at top level'* ]]; chk 100.57
+
+# 100.58 …and an `A[0]` operand
+run_sash 'echo $(( A[0] + 1 ))'
+[[ $rc != 0 && -z $out && $err == *SB5065* \
+   && $err == *'it does not exist at top level'* ]]; chk 100.58
+
+# 100.59 `keys A k` was told `A` is an indexed array (SB4030)
+run_sash 'keys A k'
+[[ $rc != 0 && -z $out && $err == *SB5065* \
+   && $err == *'it does not exist at top level'* && $err != *SB4030* ]]; chk 100.59
+
+# 100.60 `keys args k` was told `args` is not a map (SB4030)
+run_sash 'keys args k'
+[[ $rc != 0 && -z $out && $err == *SB5024* \
+   && $err == *'use $(argv) / $(arg N) / $(argc)'* && $err != *SB4030* ]]; chk 100.60
+
+# 100.61 `$(join args ,)` was advised to declare `args` with `array`/`map`,
+# a write to the immutable array (DD#92)
+run_sash 'echo "$(join args ,)"'
+[[ $rc != 0 && -z $out && $err == *SB5024* \
+   && $err == *'use $(argv) / $(arg N) / $(argc)'* && $err != *SB4030* ]]; chk 100.61
+
+# 100.62 `(len args)` in arithmetic was "assigned nowhere" (SB5031), like
+# 100.50
+run_sash '(( n = (len args) ))
+echo $n'
+[[ $rc != 0 && -z $out && $err == *SB5024* \
+   && $err == *'use $(argv) / $(arg N) / $(argc)'* && $err != *SB5031* ]]; chk 100.62
 
 # One inferred signature includes both structure and element type.
 run_sash 'fn measure { echo $(( ${A[0]} )) }

@@ -63,6 +63,19 @@ pub(crate) struct SourceNames {
     pub(crate) scopes: Vec<ScopeOwner>,
     pub(crate) node_scopes: HashMap<NodeId, ScopeId>,
     pub(crate) references: HashMap<NodeId, BindingUse>,
+    /// Occurrences of `A`..`E` or `args` that no function supplies, in source
+    /// order — SB5065 / SB5024's evidence. Diagnostic-only: a valid program
+    /// has none, and they are not part of the `--emit-ir` reference map.
+    pub(crate) unbound_inputs: Vec<UnboundInput>,
+}
+
+/// A slot or `args` named where there is no caller to have supplied it: at
+/// top level, in a top-level capture or predicate, or in an EXIT/ERR handler.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct UnboundInput {
+    pub(crate) name: String,
+    pub(crate) role: BindingRole,
+    pub(crate) span: Span,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -84,6 +97,7 @@ impl Default for SourceNames {
             }],
             node_scopes: HashMap::new(),
             references: HashMap::new(),
+            unbound_inputs: Vec::new(),
         }
     }
 }
@@ -149,8 +163,12 @@ impl SourceNames {
 }
 
 pub(crate) fn resolve(program: &Program, source: &str) -> (Program, SourceNames) {
+    // A top-level binder of a slot or `args` is rejected (SB5065 / SB5052);
+    // binding one as a global would make every function's own input resolve
+    // to it, and hide the top-level occurrences the rejection depends on.
     let globals: Scope = global_names(program)
         .into_iter()
+        .filter(|n| !is_function_input(n))
         .map(|n| (n.clone(), n))
         .collect();
     let mut resolver = Resolver {
@@ -162,6 +180,7 @@ pub(crate) fn resolve(program: &Program, source: &str) -> (Program, SourceNames)
             .collect(),
         names: SourceNames::default(),
         next_capture: 0,
+        span: Span::default(),
     };
     resolver.names.scopes[ScopeId::GLOBAL.0].node = program.statements.source.id;
     for name in globals.keys().filter(|name| !is_discard_binder(name)) {
@@ -204,12 +223,22 @@ pub(crate) fn owned_names(body: &[Statement], visible: impl Fn(&str) -> bool) ->
     owned
 }
 
+/// Where a name occurs: its source identity, and the span a diagnostic
+/// about it reports.
+#[derive(Clone, Copy)]
+struct Site {
+    source: NodeSource,
+    span: Span,
+}
+
 struct Resolver {
     globals: Scope,
     functions: HashSet<String>,
     used: HashSet<String>,
     names: SourceNames,
     next_capture: usize,
+    /// The innermost enclosing source span, for a generated node's site.
+    span: Span,
 }
 
 impl Resolver {
@@ -240,18 +269,34 @@ impl Resolver {
             .add_scope(ScopeKind::Capture { parent, ordinal }, node)
     }
 
-    fn binder(&mut self, name: &mut String, scope: &Scope, owner: ScopeId, source: NodeSource) {
+    /// Where `node` occurs. A generated node has no span of its own — the
+    /// parser lowers `(( v++ ))` to `v = v + 1`, and the read of `v` is
+    /// generated — so it reports at its nearest enclosing source node's.
+    fn site<K>(&self, node: &Node<K>) -> Site {
+        let span = if node.span == Span::default() {
+            self.span
+        } else {
+            node.span
+        };
+        Site {
+            source: node.source,
+            span,
+        }
+    }
+
+    fn binder(&mut self, name: &mut String, scope: &Scope, owner: ScopeId, site: Site) {
         if is_discard_binder(name) {
             *name = self.local(owner, "_");
         } else {
             rename(name, scope);
         }
-        self.reference(source, name, owner, BindingRole::Target);
+        self.reference(site, name, owner, BindingRole::Target);
     }
 
-    fn reference(&mut self, source: NodeSource, name: &str, owner: ScopeId, role: BindingRole) {
+    fn reference(&mut self, site: Site, name: &str, owner: ScopeId, role: BindingRole) {
         // Resolution precedes semantic diagnosis; unknown names remain unresolved.
-        if let (Some(node), Some(binding)) = (source.id, self.names.binding_reference(name, owner))
+        if let (Some(node), Some(binding)) =
+            (site.source.id, self.names.binding_reference(name, owner))
         {
             assert!(
                 self.names
@@ -261,6 +306,20 @@ impl Resolver {
                 "each binding occurrence has one reference"
             );
         }
+        self.unbound_input(site.span, name, owner, role);
+    }
+
+    /// Record a slot or `args` occurrence that no enclosing function supplies.
+    /// A subscripted literal operand (`unset A[0]`) names its base.
+    fn unbound_input(&mut self, span: Span, name: &str, owner: ScopeId, role: BindingRole) {
+        let base = name.split_once('[').map_or(name, |(base, _)| base);
+        if is_function_input(base) && self.names.binding_reference(base, owner).is_none() {
+            self.names.unbound_inputs.push(UnboundInput {
+                name: base.to_string(),
+                role,
+                span,
+            });
+        }
     }
 
     fn rename_reference(
@@ -268,11 +327,11 @@ impl Resolver {
         name: &mut String,
         scope: &Scope,
         owner: ScopeId,
-        source: NodeSource,
+        site: Site,
         role: BindingRole,
     ) {
         rename(name, scope);
-        self.reference(source, name, owner, role);
+        self.reference(site, name, owner, role);
     }
 
     fn scope(&mut self, body: &mut Body, parent: &Scope, owner: ScopeId) {
@@ -306,20 +365,23 @@ impl Resolver {
     /// Total over `StmtKind`; do not add a wildcard.
     fn statement(&mut self, stmt: &mut Statement, scope: &Scope, owner: ScopeId) {
         self.own_node(stmt.source, owner);
+        let site = self.site(stmt);
+        let outer = std::mem::replace(&mut self.span, site.span);
         match &mut stmt.kind {
             StmtKind::Function(f) => {
                 self.function(f, stmt.source.id);
+                self.span = outer;
                 return;
             }
             StmtKind::Assignment(a) => {
-                self.binder(&mut a.name, scope, owner, stmt.source);
+                self.binder(&mut a.name, scope, owner, site);
                 self.optional_expr(a.index.as_mut(), scope, owner);
                 self.expr(&mut a.value, scope, owner);
             }
-            StmtKind::Declaration(d) => self.declaration(d, scope, owner),
+            StmtKind::Declaration(d) => self.declaration(d, scope, owner, site.span),
             StmtKind::Command(c) => self.command(c, scope, owner, stmt.source.id),
             StmtKind::For(f) => {
-                self.binder(&mut f.variable, scope, owner, stmt.source);
+                self.binder(&mut f.variable, scope, owner, site);
                 self.exprs(&mut f.words, scope, owner);
             }
             StmtKind::Case(c) => {
@@ -339,6 +401,7 @@ impl Resolver {
             | StmtKind::ReturnProducer(_) => {}
         }
         self.structural_children(stmt, scope, owner);
+        self.span = outer;
     }
 
     fn structural_children(&mut self, stmt: &mut Statement, scope: &Scope, owner: ScopeId) {
@@ -358,10 +421,16 @@ impl Resolver {
         self.scope(&mut f.body, &globals, owner);
     }
 
-    fn declaration(&mut self, d: &mut Declaration, scope: &Scope, owner: ScopeId) {
+    /// `span` is the declaration statement's: a declared name has no span of
+    /// its own.
+    fn declaration(&mut self, d: &mut Declaration, scope: &Scope, owner: ScopeId, span: Span) {
         for a in &mut d.assignments {
             self.own_node(a.source, owner);
-            self.binder(&mut a.name, scope, owner, a.source);
+            let site = Site {
+                source: a.source,
+                span,
+            };
+            self.binder(&mut a.name, scope, owner, site);
             self.optional_expr(a.value.as_mut(), scope, owner);
         }
     }
@@ -402,15 +471,7 @@ impl Resolver {
         node: Option<NodeId>,
     ) -> (Scope, ScopeId) {
         let mut scope = scope.clone();
-        let Some((form, _)) = classify_attest(&c.args)
-            .filter(|_| crate::type_check::expr_to_name(&c.name) == "attest")
-        else {
-            return (scope, owner);
-        };
-        let binders: Vec<_> = attest_binders(form)
-            .into_iter()
-            .filter(|binder| local_name(binder))
-            .collect();
+        let binders = predicate_binders(c);
         let owner = if binders.is_empty() {
             owner
         } else {
@@ -452,7 +513,8 @@ impl Resolver {
             },
         };
         if let Some(name) = name {
-            self.reference(expr.source, &name, owner, role);
+            let site = self.site(expr);
+            self.reference(site, &name, owner, role);
         }
     }
 
@@ -465,18 +527,20 @@ impl Resolver {
         role: BindingRole,
     ) {
         self.own_node(expr.source, owner);
+        let site = self.site(expr);
+        let outer = std::mem::replace(&mut self.span, site.span);
         self.literal_reference(expr, owner, role);
         match &mut expr.kind {
             ExprKind::SimpleExpansion(name) => {
-                self.rename_reference(name, scope, owner, expr.source, role)
+                self.rename_reference(name, scope, owner, site, role)
             }
             ExprKind::ParameterExpansion(pe) => {
-                self.rename_reference(&mut pe.name, scope, owner, expr.source, role);
+                self.rename_reference(&mut pe.name, scope, owner, site, role);
                 self.optional_expr(pe.index.as_deref_mut(), scope, owner);
                 self.optional_expr(pe.operand.as_deref_mut(), scope, owner);
             }
             ExprKind::Subscript { name, index } => {
-                self.rename_reference(name, scope, owner, expr.source, role);
+                self.rename_reference(name, scope, owner, site, role);
                 self.expr(index, scope, owner);
             }
             ExprKind::CommandSubstitution(body) => {
@@ -492,6 +556,7 @@ impl Resolver {
             ExprKind::Test(t) => self.test(t, scope, owner),
             ExprKind::Literal(_) | ExprKind::SingleQuoted(_) => {}
         }
+        self.span = outer;
     }
 
     fn assoc_values(&mut self, pairs: &mut [(String, Expr)], scope: &Scope, owner: ScopeId) {
@@ -546,18 +611,19 @@ impl Resolver {
         role: Option<BindingRole>,
     ) {
         self.own_node(a.source, owner);
-        let source = a.source;
+        let site = self.site(a);
+        let outer = std::mem::replace(&mut self.span, site.span);
         match a {
             ArithExpr { kind: ArithExprKind::Var(name), .. }
-            | ArithExpr { kind: ArithExprKind::DollarVar(name), .. } => self.arith_reference(name, scope, owner, source, role),
+            | ArithExpr { kind: ArithExprKind::DollarVar(name), .. } => self.arith_reference(name, scope, owner, site, role),
             ArithExpr { kind: ArithExprKind::PostIncDec { var: name, .. }, .. }
-            | ArithExpr { kind: ArithExprKind::PreIncDec { var: name, .. }, .. } => self.rename_reference(name, scope, owner, source, BindingRole::Target),
+            | ArithExpr { kind: ArithExprKind::PreIncDec { var: name, .. }, .. } => self.rename_reference(name, scope, owner, site, BindingRole::Target),
             ArithExpr { kind: ArithExprKind::Assign { var, value }, .. } | ArithExpr { kind: ArithExprKind::CompoundAssign { var, value, .. }, .. } => {
-                self.binder(var, scope, owner, source);
+                self.binder(var, scope, owner, site);
                 self.arith(value, scope, owner);
             }
             ArithExpr { kind: ArithExprKind::Subscript { name, index }, .. } => {
-                self.arith_reference(name, scope, owner, source, role);
+                self.arith_reference(name, scope, owner, site, role);
                 self.arith(index, scope, owner);
             }
             ArithExpr { kind: ArithExprKind::SubscriptAssign { .. }, .. } => unreachable!(
@@ -586,11 +652,12 @@ impl Resolver {
                 self.arith_parts(parts, scope, owner);
             }
             ArithExpr { kind: ArithExprKind::FuncCall { name, args }, .. } => {
-                self.arith_call(name, args, scope, owner, source);
+                self.arith_call(name, args, scope, owner, site);
             }
             ArithExpr { kind: ArithExprKind::Expansion(e), .. } => self.expr_with_role(e, scope, owner, role.unwrap_or(BindingRole::Value)),
             ArithExpr { kind: ArithExprKind::Literal(_), .. } => {}
         }
+        self.span = outer;
     }
 
     fn arith_reference(
@@ -598,11 +665,11 @@ impl Resolver {
         name: &mut String,
         scope: &Scope,
         owner: ScopeId,
-        source: NodeSource,
+        site: Site,
         role: Option<BindingRole>,
     ) {
         if let Some(role) = role {
-            self.rename_reference(name, scope, owner, source, role);
+            self.rename_reference(name, scope, owner, site, role);
         }
     }
 
@@ -612,13 +679,13 @@ impl Resolver {
         args: &mut [ArithExpr],
         scope: &Scope,
         owner: ScopeId,
-        source: NodeSource,
+        site: Site,
     ) {
         if args.is_empty()
             && !self.functions.contains(name)
             && crate::resolve::arith_denotation(name).is_none()
         {
-            self.rename_reference(name, scope, owner, source, BindingRole::Value);
+            self.rename_reference(name, scope, owner, site, BindingRole::Value);
         }
         self.arith_call_args(name, args, scope, owner);
     }
@@ -645,6 +712,11 @@ impl Resolver {
     }
 }
 
+/// `A`..`E` and `args`: the names a named function's caller supplies.
+fn is_function_input(name: &str) -> bool {
+    is_collection_slot(name) || name == "args"
+}
+
 pub(crate) fn local_name(name: &str) -> bool {
     is_plain_identifier(name)
         && !is_discard_binder(name)
@@ -657,6 +729,22 @@ fn rename(name: &mut String, scope: &Scope) {
     if let Some(qualified) = scope.get(name) {
         *name = qualified.clone();
     }
+}
+
+/// The names an `attest` command's predicate binds (DD#61): an element's
+/// binder, or a map entry's key and value. They are in scope for the whole
+/// command and shadow an enclosing binding of the same name. Shared with
+/// `validate`, which rebuilds this scope before resolution has run.
+pub(crate) fn predicate_binders(c: &Command) -> Vec<String> {
+    let Some((form, _)) =
+        classify_attest(&c.args).filter(|_| crate::type_check::expr_to_name(&c.name) == "attest")
+    else {
+        return vec![];
+    };
+    attest_binders(form)
+        .into_iter()
+        .filter(|binder| local_name(binder))
+        .collect()
 }
 
 fn attest_binders(form: AttestForm<'_>) -> Vec<String> {

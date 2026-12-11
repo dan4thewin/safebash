@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup types
-plan=574
+plan=606
 echo "1..$plan" >&3
 
 set +e
@@ -1424,9 +1424,11 @@ run_sash 's=hi; echo $(len "$s")'
 # 75.32 a subscript cell is not a name — silently read as 0
 run_sash 'array a=(x y); echo $(len ${a[0]})'
 [[ $rc != 0 && -z $out && $err == *SB5062* ]]; chk 75.32
-# 75.33 a quoted literal is not a name — silently read as 0
+# 75.33 a quoted literal is not a name — silently read as 0. The advice
+# also offered `len $a`, which SB5064 or SB4030 rejects (journal 705)
 run_sash 'echo $(len "lit")'
-[[ $rc != 0 && -z $out && $err == *SB5062* ]]; chk 75.33
+[[ $rc != 0 && -z $out && $err == *SB5062* \
+   && $err == *'Use a collection name (`len a`)'* && $err != *'len $a'* ]]; chk 75.33
 # 75.34 `join $a` silently produced empty output (only bare `a`/`@a` resolve)
 run_sash 'array a=(x y); echo $(join $a ",")'
 [[ $rc != 0 && -z $out && $err == *SB5062* ]]; chk 75.34
@@ -1448,9 +1450,12 @@ run_sash 'array a=(x y z); echo $(len @a)'
 # 75.171 `join @a SEP` likewise
 run_sash 'array a=(x y z); echo $(join @a ",")'
 [[ $rc != 0 && -z $out && $err == *SB5062* && $err == *"not a splat"* ]]; chk 75.171
-# 75.37 `keys $m` ICEd the same way
+# 75.37 `keys $m` ICEd the same way. `$m` is no splat, and the advice now
+# says what it is (journal 705)
 run_sash 'map m=([k]=v); for k in $(keys $m); do echo "$k"; done'
-[[ $rc != 0 && -z $out && $err == *SB5062* ]]; chk 75.37
+[[ $rc != 0 && -z $out && $err == *SB5062* \
+   && $err == *'(`keys m`) — `$m` expands to a value, which has no keys'* \
+   && $err != *'a splat carries values'* ]]; chk 75.37
 # 75.38 control: every spelling that survives still works. Three that used to
 # be here no longer exist: `len s` / `len $s` are `strlen` now (a scalar is not
 # a collection), and `len @a` / `join @a SEP` are gone with DD#100 Part D.
@@ -1486,6 +1491,19 @@ run_sash 'array a=(x y z); echo $(len $a)'
 run_sash 'array a=(x y z); str s=hi
 echo "${a[1]} $(len a) $(join a ",") $s $(strlen $s)"'
 [[ $rc = 0 && $out = "y 3 x,y,z hi 2" && -z $err ]]; chk 75.43
+
+# 75.222 the braced spelling of 75.39 compiled, and on both backends printed
+# a pointer's raw bytes
+run_sash 'array a=(1 2)
+/bin/echo ${a}'
+[[ $rc != 0 && -z $out && $err == *SB5064* \
+   && $err == *'`${a}` reads the collection `a`'* ]]; chk 75.222
+
+# 75.223 an operator form read a map as an unset scalar and took the default
+run_sash 'map m=([k]=v)
+echo "${m:-d}"'
+[[ $rc != 0 && -z $out && $err == *SB5064* \
+   && $err == *'`${m…}` reads the collection `m`'* ]]; chk 75.223
 
 # ── SB5064 must see AUTO-declared collections too (P0, 2026-09-28) ──
 # `read`, `argv` and the 3-argument `match`/`matchall` auto-declare their
@@ -2825,6 +2843,205 @@ array x=\$(keys 1)"
 run_sash "$MAPKV
 echo \$(keys m[alpha])"
 [[ $rc != 0 && -z $out && $err == *SB5062* && $err != *SB5025* ]]; chk 75.197
+
+# ── 75.198-75.221, 75.224-75.229: `keys` on an operand that is not a map (705) ──
+# Every `keys` diagnostic offered the map repairs — `for k in $(keys a)`,
+# `keys a k` — whatever the operand was; on an indexed array, a scalar or
+# `args`, following them only reached SB4030. Each site now resolves the
+# operand in the scope it is written in and says first that `keys` needs a
+# map. The map repairs stay for a map, and for a slot, whose kind each call
+# chooses.
+# 75.198 SB5025: an indexed array in argument position
+run_sash 'array s=(a b)
+echo $(keys s)'
+[[ $rc != 0 && -z $out && $err == *SB5025* \
+   && $err == *'`s` is an indexed array — its keys are 0..len-1'* \
+   && $err == *'`for (( i=0; i < (len s); i++ ))`'* \
+   && $err != *'keys s k'* && $err != *'for k in $(keys s)'* ]]; chk 75.198
+# 75.199 …and as a declaration's value
+run_sash 'array s=(a b)
+array x=$(keys s)'
+[[ $rc != 0 && -z $out && $err == *SB5025* \
+   && $err == *'`array x=$(keys s)` is not an array snapshot'* \
+   && $err == *'`s` is an indexed array'* && $err != *'keys s x'* ]]; chk 75.199
+# 75.200 a scalar has no keys at all
+run_sash 's=abc
+echo $(keys s)'
+[[ $rc != 0 && -z $out && $err == *SB5025* \
+   && $err == *'`s` is not a map — only maps have keys'* \
+   && $err != *'keys s k'* ]]; chk 75.200
+# 75.201 a slot keeps the map repairs, with the obligation they put on calls
+run_sash "fn f { echo \$(keys A); }
+$MAPKV
+f =m"
+[[ $rc != 0 && -z $out && $err == *SB5025* \
+   && $err == *'`keys` needs a map, so each call must pass one as `A`'* ]]; chk 75.201
+# 75.202 `args` is an indexed array
+run_sash 'fn f { echo $(keys args); }
+f'
+[[ $rc != 0 && -z $out && $err == *SB5025* \
+   && $err == *'`args` is an indexed array'* && $err == *'(len args)'* \
+   && $err == *'${args[$i]}'* && $err != *'keys args k'* ]]; chk 75.202
+# 75.203 the declaration advice is a program inside a function too. The
+# semantic batch sees a local by its bound name, which begins `__`, so the
+# advice took `x` for a scratch name and omitted its declaration; run that
+# way, the fill appends (DD131) and prints `1 3`, then `2 6`.
+run_sash "$MAPKV
+fn f { array x=\$(keys m); echo \"\${x[0]}\"; }
+f"
+fix=$(sed -n 's/.*use the out-param form: `\(.*\)`$/\1/p' <<< "$err")
+run_sash "$MAPKV
+fn f { for i in 1 2 { $fix; echo \"\$i \$(len x)\" } }
+f"
+[[ $fix = 'array x; keys m x' && $rc = 0 && $out = $'1 3\n2 3' && -z $err ]]; chk 75.203
+# 75.204 control: a local scratch name is still filled without a declaration,
+# which would be a second construction site (SB5103)
+run_sash "$MAPKV
+fn f { array _x=\$(keys m); echo \"\${_x[0]}\"; }
+f"
+[[ $rc != 0 && -z $out && $err == *SB5025* && $err == *'`keys m _x`'* \
+   && $err != *'array _x;'* ]]; chk 75.204
+# 75.205 SB5073: a bare statement on an indexed array
+run_sash 'array a=(x y)
+keys a'
+[[ $rc != 0 && -z $out && $err == *SB5073* \
+   && $err == *'In any form, `keys` needs a map: `a` is an indexed array'* \
+   && $err == *'(len a)'* && $err != *'keys a k'* ]]; chk 75.205
+# 75.206 …on a scalar
+run_sash 's=1
+keys s'
+[[ $rc != 0 && -z $out && $err == *SB5073* \
+   && $err == *'`s` is not a map — only maps have keys'* \
+   && $err != *'keys s k'* ]]; chk 75.206
+# 75.207 …on a slot
+run_sash 'fn f { keys A; }'
+[[ $rc != 0 && -z $out && $err == *SB5073* && $err == *'`keys A k`'* \
+   && $err == *'`keys` needs a map, so each call must pass one as `A`'* ]]; chk 75.207
+# 75.208 …on `args`
+run_sash 'fn f { keys args; }
+f'
+[[ $rc != 0 && -z $out && $err == *SB5073* \
+   && $err == *'`args` is an indexed array'* && $err == *'(len args)'* \
+   && $err != *'keys args k'* ]]; chk 75.208
+# 75.209 the operand resolves in its own function: each sibling declares an
+# `m`, one a map and one an indexed array, and each gets its own answer
+# (both were told the map repairs)
+run_sash 'fn f { map m=([a]=1); keys m; }
+fn g { array m=(1); keys m; }
+f
+g'
+[[ $rc != 0 && -z $out && $(grep -c SB5073 <<< "$err") = 2 \
+   && $(grep -c '`keys m k`' <<< "$err") = 1 \
+   && $(grep -c '`m` is an indexed array' <<< "$err") = 1 ]]; chk 75.209
+# 75.210 a splat spelling still names the collection it splats
+run_sash 'array a=(x y)
+keys @a'
+[[ $rc != 0 && -z $out && $err == *SB5073* \
+   && $err == *'`a` is an indexed array'* && $err != *'keys m k'* ]]; chk 75.210
+# 75.211 a literal names nothing, so the repairs use a template name rather
+# than quote `keys 1 k` back
+run_sash 'keys 1'
+[[ $rc != 0 && -z $out && $err == *SB5073* && $err == *'`keys m k`'* \
+   && $err != *'keys 1 k'* ]]; chk 75.211
+# 75.212 one statement among several inside `$( … )`
+run_sash 's=1
+x=$(keys s; true)'
+[[ $rc != 0 && -z $out && $err == *SB5073* \
+   && $err == *'not one statement among several'* \
+   && $err == *'`s` is not a map — only maps have keys'* \
+   && $err != *'keys s k'* && $err != *'for k in $(keys s)'* ]]; chk 75.212
+# 75.213 a capture's own declarations are in scope inside it…
+run_sash 'y=$(array ca=(1); keys ca; echo hi)
+echo "$y"'
+[[ $rc != 0 && -z $out && $err == *SB5073* \
+   && $err == *'`ca` is an indexed array'* && $err != *'keys ca k'* ]]; chk 75.213
+# 75.214 …and do not outlive it
+run_sash 'fn f { y=$(map cm=([a]=1); echo); keys cm; }
+f'
+[[ $rc != 0 && -z $out && $err == *SB5073* \
+   && $err == *'`cm` is not a map'* && $err != *'keys cm k'* ]]; chk 75.214
+# 75.215 SB4030: the for-in source. The old advice iterated with
+# `$(len a)`, which is no arithmetic operand (DD#72 rule 3, SB4035)
+run_sash 'array s=(a b)
+for k in $(keys s) { echo "$k" }'
+[[ $rc != 0 && -z $out && $err == *SB4030* \
+   && $err == *'`keys` needs a map — `s` is an indexed array'* \
+   && $err == *'`for (( i=0; i < (len s); i++ ))`'* && $err != *'$(len'* ]]; chk 75.215
+# 75.216 …and a slot names itself (the old advice named `a`, whatever the
+# operand was)
+run_sash 'fn f { for k in $(keys A) { echo "$k" } }
+array a=(x)
+f =a'
+[[ $rc != 0 && -z $out && $err == *SB4030* \
+   && $err == *'`A` is an indexed array'* && $err == *'(len A)'* \
+   && $err == *'${A[$i]}'* && $err != *'$(len'* ]]; chk 75.216
+# 75.217 …as does `args` in the out-param form
+run_sash 'fn f { keys args k; echo "$(len k)"; }
+f'
+[[ $rc != 0 && -z $out && $err == *SB4030* \
+   && $err == *'`args` is an indexed array'* && $err == *'(len args)'* \
+   && $err != *'$(len'* ]]; chk 75.217
+# 75.218 SB5062: a splat operand was looked up by an empty name ("`` is
+# not a map"); `keys` takes a variable name. The advice keeps the author's
+# target
+run_sash "$MAPKV
+keys @m names"
+[[ $rc != 0 && -z $out && $err == *SB5062* \
+   && $err == *'Use a bare map name (`keys m names`) — a splat carries values, which have no keys'* \
+   && $err != *SB4030* ]]; chk 75.218
+# 75.219 …and so is a literal
+run_sash 'keys 1 k'
+[[ $rc != 0 && -z $out && $err == *SB5062* \
+   && $err == *'Use a bare map name (`keys m k`)'* && $err != *SB4030* ]]; chk 75.219
+# 75.220 …with a slot named for itself, and the condition its calls must meet
+run_sash 'fn f { keys @A k; echo "$(len k)"; }'
+[[ $rc != 0 && -z $out && $err == *SB5062* && $err == *'`keys A k`'* \
+   && $err == *'. `keys` needs a map, so each call must pass one as `A`'* ]]; chk 75.220
+# 75.224 …and a target that is no name either gets the template `k`: SB5063
+# rejects the quoted target, so the advice must not echo it, quoted or not
+run_sash "$MAPKV
+keys @m \"x\""
+[[ $rc != 0 && -z $out && $err == *SB5062* && $err == *SB5063* \
+   && $err == *'Use a bare map name (`keys m k`)'* \
+   && $err != *'keys m "x"'* && $err != *'keys m x'* ]]; chk 75.224
+# 75.225 …but only a name with keys is quoted back. An indexed array's splat
+# was told `keys q names`, which SB4030 rejects as written; it gets the reason
+run_sash 'array q=(1 2)
+keys @q names'
+[[ $rc != 0 && -z $out && $err == *SB5062* \
+   && $err == *'a splat carries values, which have no keys. In any form, `keys` needs a map: `q` is an indexed array'* \
+   && $err != *'bare map name'* ]]; chk 75.225
+# 75.226 …as a scalar's `$s` does: the capture form had the same false repair
+run_sash 'str s=x
+echo $(keys $s)'
+[[ $rc != 0 && -z $out && $err == *SB5062* \
+   && $err == *'`$s` expands to a value, which has no keys. In any form, `keys` needs a map: `s` is not a map'* \
+   && $err != *'bare map name'* ]]; chk 75.226
+# 75.227 …and a function's own argument array
+run_sash 'fn f { keys @args names; echo "$(join names ,)"; }
+f a'
+[[ $rc != 0 && -z $out && $err == *SB5062* \
+   && $err == *'`keys` needs a map: `args` is an indexed array'* \
+   && $err != *'bare map name'* ]]; chk 75.227
+# 75.228 …and a name introduced nowhere
+run_sash 'keys @nosuch names'
+[[ $rc != 0 && -z $out && $err == *SB5062* && $err == *SB5031* \
+   && $err == *'`keys` needs a map: `nosuch` is not a map'* \
+   && $err != *'bare map name'* ]]; chk 75.228
+# 75.229 each function's `m` answers for its own binding: the local map gets
+# the repair, and a same-spelled local array elsewhere gets the reason
+run_sash 'fn f { map m=([a]=1); keys @m k; echo "$(join k ,)"; }
+fn g { array m=(1); keys @m k; echo "$(join k ,)"; }
+f
+g'
+[[ $rc != 0 && -z $out && $(grep -c SB5062 <<< "$err") = 2 \
+   && $(grep -c 'Use a bare map name (`keys m k`)' <<< "$err") = 1 \
+   && $(grep -c '`m` is an indexed array' <<< "$err") = 1 ]]; chk 75.229
+# 75.221 an uncalled function's `keys A k` compiles: no call has chosen the
+# slot's kind, so there is nothing to reject (it was judged an indexed array)
+run_sash 'fn f { keys A k; echo $(join k ,); }
+echo hi'
+[[ $rc = 0 && $out = hi && -z $err ]]; chk 75.221
 
 # ── 75.148-75.156: one diagnostic per error, and the hole that hid ────────
 # `check_subscript_in_stmt` was a private fork of `check_command`'s operand

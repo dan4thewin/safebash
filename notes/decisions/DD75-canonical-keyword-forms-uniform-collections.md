@@ -143,7 +143,9 @@ handler — which silently returned 0 — be deleted.)
   to sit in the line above described a form that did not exist.
 - `keys <indexed array>` / `keys <scalar>` → **compile error**. An indexed
   array's keys are trivially `0..len-1`; iterate positions with a C-style
-  `for (( i=0; i < $(len a); i++ ))` (supported) or values with `@a`.
+  ~~`for (( i=0; i < $(len a); i++ ))` (supported)~~
+  `for (( i=0; i < (len a); i++ ))` (a nested `$( … )` is not an arithmetic
+  operand: DD#72 rule 3, SB4035) or values with `@a`.
 
 Map access is symmetric and both forms already work: **`$(keys m)`** splats the
 string keys, **`@m`** splats the values; `${m[$k]}` reads one value by key. No

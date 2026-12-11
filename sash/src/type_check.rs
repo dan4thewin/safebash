@@ -294,9 +294,7 @@ fn check_arith_expr_rules(
     checks: &mut DefaultChecks,
 ) {
     check_arith_sexpr(a, span, env, &mut checks.errors);
-    if !disposition_exempt {
-        check_arith_string_operands(a, span, env, &mut checks.errors);
-    }
+    check_arith_scalar_operands(a, span, disposition_exempt, env, &mut checks.errors);
     check_arith_default_literals(a, checks);
     check_arith_bare_map_subscript(a, span, env, &mut checks.errors);
     check_arith_expansion_string_cell(a, span, env, &mut checks.errors);
@@ -403,7 +401,9 @@ fn check_bare_cell(
 ///
 /// A disposition-carrying cell (`${s[0]:-7}`, `${s[0]:?msg}`) is exempt, but
 /// `${s[0]:!}` only overrides taint and still owes the conversion. A cell passed
-/// to a sexpr (`(strlen ${a[1]})`) is not an int operand and is not visited.
+/// to `len`/`strlen` (`(strlen ${a[1]})`) is not an int operand and is not
+/// visited; one passed to `wait` or a user function (`(g ${s[0]})`) is one,
+/// because lowering converts each such argument as it would `${s[0]} + 0`.
 fn check_arith_expansion_string_cell(
     a: &ArithExpr,
     span: Span,
@@ -535,33 +535,91 @@ fn check_sexpr_intrinsic_operands(
     check_string_intrinsic_operands(&cmd, span, env, errors);
 }
 
-/// DD#77 D1: a bare string-typed variable used as an arithmetic operand is a
-/// compile error — the string→int crossing must carry a disposition
-/// (`${s:-N}` default / `${s:?msg}` abort). Only KNOWN-string vars are flagged;
-/// arith-native counters (`for (( i=0; … ))`, `(( x = 5 ))`) and undeclared
-/// names are untyped and pass.
-fn check_arith_string_operands(
+/// The variables an arithmetic tree reads as integer operands (`x`, `$x`,
+/// `${x}`) must each have one integer value.
+///
+/// - A **collection** has none. `$(( q + 1 ))` on `int array q=(5)` silently
+///   answered 1, reading the collection as 0, and so did a slot or `args` in a
+///   function. A string collection drew the DD#77 D1 advice below, whose
+///   `${q:-N}` is itself rejected (SB5064).
+/// - DD#77 D1: a bare string-typed variable is a compile error — the
+///   string→int crossing must carry a disposition (`${s:-N}` default /
+///   `${s:?msg}` abort). Only KNOWN-string vars are flagged; arith-native
+///   counters (`for (( i=0; … ))`, `(( x = 5 ))`) and undeclared names are
+///   untyped and pass. `disposition_exempt` waives only this rule.
+fn check_arith_scalar_operands(
     a: &ArithExpr,
     span: Span,
+    disposition_exempt: bool,
     env: &TypeEnv,
     errors: &mut Vec<TypeError>,
 ) {
-    crate::ir::walk_arith_var_reads(a, &mut |name| {
-        check_string_scalar_operand(name, span, env, errors);
-    });
+    let mut check = |name: &str| check_arith_operand(name, span, disposition_exempt, env, errors);
+    crate::ir::walk_arith_var_reads(a, &mut |name| check(name));
     crate::ir::walk_arith_imported_operands(a, &mut |e| {
-        check_scalar_import_operand(e, span, env, errors);
+        scalar_import_name(e).into_iter().for_each(&mut check)
     });
 }
 
-fn check_scalar_import_operand(e: &Expr, span: Span, env: &TypeEnv, errors: &mut Vec<TypeError>) {
-    let ExprKind::ParameterExpansion(pe) = &e.kind else {
-        return;
-    };
-    if pe.operator.is_some() || pe.index.is_some() {
-        return;
+fn check_arith_operand(
+    name: &str,
+    span: Span,
+    disposition_exempt: bool,
+    env: &TypeEnv,
+    errors: &mut Vec<TypeError>,
+) {
+    if env.is_collection(name) {
+        errors.push(collection_operand_error(name, span, env));
+    } else if !disposition_exempt {
+        check_string_scalar_operand(name, span, env, errors);
     }
-    check_string_scalar_operand(&pe.name, span, env, errors);
+}
+
+/// The variable a `${name}` value-import reads whole; `None` for a cell or a
+/// disposition, which have their own rules.
+fn scalar_import_name(e: &Expr) -> Option<&str> {
+    let ExprKind::ParameterExpansion(pe) = &e.kind else {
+        return None;
+    };
+    (pe.operator.is_none() && pe.index.is_none()).then_some(pe.name.as_str())
+}
+
+/// Advice in the collection's own terms: a string element needs the DD#77 D1
+/// disposition, and an uncalled function's slot has no known kind.
+fn collection_operand_error(name: &str, span: Span, env: &TypeEnv) -> TypeError {
+    let (kind, item, key, measure) = collection_terms(name, env);
+    let disposition = element_disposition(name, env);
+    TypeError {
+        message: format!(
+            "`{name}` is {kind}, not a number — use one {item} \
+             (`${{{name}[{key}]{disposition}}}`) or its {measure} (`(len {name})`)"
+        ),
+        span,
+    }
+}
+
+/// How the advice names the collection, one member, its key and its count.
+fn collection_terms(
+    name: &str,
+    env: &TypeEnv,
+) -> (&'static str, &'static str, &'static str, &'static str) {
+    if env.is_slot(name) {
+        ("a collection", "element", "i", "length")
+    } else if env.assoc_arrays.contains(name) {
+        ("a map", "value", "KEY", "size")
+    } else {
+        ("an array", "element", "i", "length")
+    }
+}
+
+/// A string member needs DD#77 D1's disposition to become a number; an int
+/// one, or a slot's member of unknown kind, is shown bare.
+fn element_disposition(name: &str, env: &TypeEnv) -> &'static str {
+    if env.is_slot(name) || env.var_type(name) == VarType::Int {
+        ""
+    } else {
+        ":-N"
+    }
 }
 
 fn check_string_scalar_operand(name: &str, span: Span, env: &TypeEnv, errors: &mut Vec<TypeError>) {
@@ -2236,22 +2294,31 @@ fn check_keys_operand(c: &Command, span: Span, env: &TypeEnv, errors: &mut Vec<T
         return;
     };
     let name = expr_to_name(arg);
-    // A non-name operand is SB5062 and an unpassed slot is SB5066, both from
-    // validate, so `name` is always a real name here and a passed slot is
-    // always in `assoc_arrays` or `collections`.
-    if env.assoc_arrays.contains(&name) {
+    // validate's SB5062 rejects every operand spelling but a bare name, so
+    // `name` is a real name here. A slot of an uncalled function has no kind
+    // to judge, as at every other slot check in this pass.
+    if env.assoc_arrays.contains(&name) || env.is_slot(&name) {
         return;
     }
-    let what = if env.collections.contains(&name) {
-        "an indexed array — its keys are 0..len-1; iterate with \
-         `for (( i=0; i < $(len a); i++ ))` or values with `@a`"
-    } else {
-        "not a map — only maps have keys"
-    };
+    let reason = keys_non_map_reason(&name, env.collections.contains(&name));
     errors.push(TypeError {
-        message: format!("`keys` needs a map — `{name}` is {what}"),
+        message: format!("`keys` needs a map — {reason}"),
         span,
     });
+}
+
+/// Why `keys NAME` has no keys to give, for a `NAME` that is not a map.
+/// Shared with validate's `keys` advice so the two cannot drift.
+pub(crate) fn keys_non_map_reason(name: &str, indexed: bool) -> String {
+    if indexed {
+        format!(
+            "`{name}` is an indexed array — its keys are 0..len-1; iterate positions \
+             with `for (( i=0; i < (len {name}); i++ ))` and read `${{{name}[$i]}}`, \
+             or its values with `for x in @{name}`"
+        )
+    } else {
+        format!("`{name}` is not a map — only maps have keys")
+    }
 }
 
 /// DD#75: `join`'s array operand (the first argument — `join arr [sep]`)

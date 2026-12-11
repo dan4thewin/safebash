@@ -1076,6 +1076,24 @@ pub(crate) fn is_arith_int_intrinsic(name: &str) -> bool {
     name == "len" || name == "strlen"
 }
 
+/// Does the sexpr `(name args…)` lower each argument as an arithmetic
+/// *value* — an int operand of the expression it sits in? [`funccall_to_ssa`]
+/// is the authority this answers for: `wait` ([`try_arith_wait`]) and a user
+/// function (the closing `IntFuncCall`) run every argument through
+/// `arith_to_ssa`, so `(g s)` converts `s` exactly as `s + 0` would.
+///
+/// No other compiler name does. `len`/`strlen` rebuild theirs as a command
+/// operand ([`try_arith_int_intrinsic`]), and every remaining intrinsic is
+/// rejected with arguments before lowering: a `Str`/`Statement` denotation by
+/// type_check, an argument to a nullary `Int` one by SB4045. An unknown name
+/// answers `true` and is rejected by validate's unknown-callee check, which
+/// is the right answer if that rule ever relaxed — it would become a user
+/// function. A new `Int` intrinsic that takes a value argument must be added
+/// here alongside its `funccall_to_ssa` arm, or its operands go unchecked.
+pub(crate) fn sexpr_args_are_int_operands(name: &str) -> bool {
+    name == "wait" || !crate::resolve::is_intrinsic(name)
+}
+
 /// One arith sexpr operand as the `ExprKind` the intrinsic builder expects.
 /// `None` for a shape that cannot be rebuilt — `validate::check_arith_sexpr_arity`
 /// (SB4045) rejects those, so this never silently yields a wrong answer.

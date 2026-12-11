@@ -793,6 +793,10 @@ fn run_structural_checks(
         &bindings::SourceNames::default(),
     );
     reserved.extend(validate::check_duplicate_function_definitions(program));
+    // SB5080: a `for` variable or `attest` binder named `A`..`E` or `args`.
+    // The resolver localises neither (they are not local names), so a later
+    // pass would read such a binder as the slot or argument array it shadows.
+    reserved.extend(validate::check_reserved_input_binders(program));
     if !reserved.is_empty() {
         print_diags(input, &reserved);
         std::process::exit(1);
@@ -895,22 +899,22 @@ fn run_semantic_checks(
     }
     tdiags.extend(validate::check_positionals(program));
     tdiags.extend(validate::check_dollar_at(program));
-    tdiags.extend(validate::check_argv_splat(program));
+    tdiags.extend(validate::check_argv_splat(program, names));
     tdiags.extend(validate::check_undeclared_reads(program));
     tdiags.extend(validate::check_len_operands(program));
     tdiags.extend(validate::check_join_form(program));
-    tdiags.extend(validate::check_operand_spelling(program));
+    tdiags.extend(validate::check_operand_spelling(program, names));
     tdiags.extend(validate::check_fill_target(program));
-    tdiags.extend(validate::check_collection_scalar_read(program));
+    tdiags.extend(validate::check_collection_scalar_read(program, names));
     tdiags.extend(validate::check_scalar_subscript(program, names));
     tdiags.extend(validate::check_collection_splat_operands(program));
     tdiags.extend(validate::check_scalar_splat(program, names));
+    tdiags.extend(validate::check_unbound_inputs(names));
     tdiags.extend(validate::check_collection_slots(program));
     tdiags.extend(validate::check_collection_args(program));
     tdiags.extend(validate::check_arg_calls(program));
     tdiags.extend(validate::check_elide_positions(program));
     tdiags.extend(validate::check_args_immutable(program));
-    tdiags.extend(validate::check_reserved_loop_var(program));
     // SB5092 (DD#125) / SB4019 (DD#58), the *command out-param* half. Sits
     // in this batch, not with the binding half in `run_structural_checks`,
     // because it reads a name out of a shape an earlier check may already
