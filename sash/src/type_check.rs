@@ -2974,16 +2974,7 @@ fn collection_fill_error(
     // keys 0, 1, 2 …, and writing those into a string-keyed table yields a key
     // of eight NUL bytes — a DD#87 breach reachable from ordinary safe code.
     if env.assoc_arrays.contains(name) {
-        return Some(format!(
-            "cannot fill the map `{}` with `{}` — a bulk fill writes the \
-                 indexed keys 0, 1, 2 …, not the string keys a map holds; \
-                 DD#99: maps are built by assignment, not by `{}`. Fill an \
-                 indexed array and convert it pairwise: `map {} = @{{a:-EXTRA}}`",
-            name,
-            expr_to_name(&c.name),
-            expr_to_name(&c.name),
-            name
-        ));
+        return Some(map_fill_error(c, name, env.var_type(name)));
     }
     match env.types.vars.get(name) {
         Some(&actual) if actual != element => {
@@ -2991,6 +2982,26 @@ fn collection_fill_error(
         }
         _ => None,
     }
+}
+
+/// The repair depends on the map's element type: DD#99's pairwise conversion
+/// yields strings, so it cannot build an int map.
+fn map_fill_error(c: &Command, name: &str, element: VarType) -> String {
+    let command = expr_to_name(&c.name);
+    let repair = match element {
+        VarType::String => {
+            format!("Fill an indexed array and convert it pairwise: `map {name} = @{{a:-EXTRA}}`")
+        }
+        VarType::Int => format!(
+            "An int map is built from `([key]=value)` pairs, or by assigning its \
+             cells: `{name}[key]=value`"
+        ),
+    };
+    format!(
+        "cannot fill the map `{name}` with `{command}` — a bulk fill writes the \
+         indexed keys 0, 1, 2 …, not the string keys a map holds; DD#99: maps \
+         are built by assignment, not by `{command}`. {repair}"
+    )
 }
 
 fn collection_element_error(c: &Command, name: &str, actual: VarType, element: VarType) -> String {

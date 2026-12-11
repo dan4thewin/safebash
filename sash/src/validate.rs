@@ -2597,6 +2597,22 @@ fn decl_target_kind(d: &Declaration) -> TargetKind {
     }
 }
 
+/// A collection declaration's head as written, through its `=`: `array x=`,
+/// `int array x=`, `map y=` or `int map y=`, the only four (DD#76).
+fn collection_decl_head(d: &Declaration, name: &str) -> String {
+    let int = if d.var_type == VarType::Int {
+        "int "
+    } else {
+        ""
+    };
+    let structure = if decl_target_kind(d) == TargetKind::Map {
+        "map"
+    } else {
+        "array"
+    };
+    format!("{int}{structure} {name}=")
+}
+
 /// The sentence for a value whose shape contradicts its target's kind, or
 /// `None` when the two agree.
 ///
@@ -2645,13 +2661,14 @@ fn shape_mismatch_msg(name: &str, lhs: &str, kind: TargetKind, value: &Expr) -> 
 /// `Some(diag)` when the initializer's shape contradicts the declared kind.
 fn decl_shape_diag(a: &DeclAssignment, kind: TargetKind) -> Option<Diagnostic> {
     let value = a.value.as_ref()?;
-    // `array a=$(argv …)` is a scalar into a collection, but SB5025 says
-    // something SB4064 cannot: use the out-param form `argv N a`. SB4064's
-    // own advice — "write `a=(…)`" — is actively wrong there, because
-    // `array a=($(argv 1))` is rejected in turn (SB5021/SB5025). SB4064 runs
-    // in an earlier phase that exits before SB5025's, so deferring is what
-    // keeps the better diagnostic reachable at all.
-    if kind != TargetKind::Scalar && is_argv_splat_expr(value) {
+    // `array a=$(argv …)` and `array k=$(keys m)` are splats, not scalars, and
+    // SB5025 says something SB4064 cannot: name the out-param fill (`argv a`,
+    // `keys m k`). SB4064's own advice — "write `a=(…)`" — is actively wrong
+    // there, because `array a=($(argv 1))` is rejected in turn (SB5021/SB5025).
+    // SB4064 runs in an earlier phase that exits before SB5025's, so deferring
+    // is what keeps the better diagnostic reachable at all. A keys operand
+    // that is not a bare name is deferred too: SB5062 names that mistake.
+    if kind != TargetKind::Scalar && is_array_splat_source(value) {
         return None;
     }
     // `map m=(x y)` is SB4031's (DD#33), which names the `[key]=value` form the
@@ -2815,8 +2832,8 @@ fn assign_shape_deferred(kind: TargetKind, value: &Expr) -> bool {
     if kind == TargetKind::Scalar {
         return true;
     }
-    // SB5025 owns argv captures and names their out-param alternative.
-    is_argv_splat_expr(value)
+    // SB5025 owns argv and keys splats and names their out-param fills.
+    is_array_splat_source(value)
 }
 
 /// SB5091: `+=` on a map. DG, 2026-10-08 — a map has no end to append to, and
@@ -6409,9 +6426,12 @@ fn dollar_at_diag(span: Span, sigil: &str, in_fn: bool, diags: &mut Vec<Diagnost
 }
 
 //
-// `$(argv)` / `$(argv N)` are array-returning splats. They are legal only
-// as the sole source of a for-in header or as the right-hand side of an
-// `array a=$(argv …)` snapshot. Every other appearance is SB5025. Quoting
+// `$(argv)` / `$(argv N)` / `$(keys m)` are array-returning splats. They are
+// legal only as the sole source of a for-in header. Every other appearance is
+// SB5025, including the whole value of a collection declaration: a command
+// substitution does not yield an array, so `array a=$(argv …)` and
+// `array k=$(keys m)` are told the out-param fill that snapshots the same
+// sequence (DD#60's 2026-06-17 revision, DD#75's 2026-10-02 addendum). Quoting
 // any array splat ("${a[@]}" / "$a[@]" / "$(argv)") is SB5026 (DD#22:
 // quotes always yield a single string). A for-in header that mixes a
 // tainted argv splat with any other word is SB5027.
@@ -6622,29 +6642,106 @@ fn bare_arrvals_splat_name(kind: &ExprKind) -> Option<&str> {
     (pe.operator.as_deref() == Some("arrvals")).then_some(pe.name.as_str())
 }
 
-/// DD#60 revision: `array a=$(argv …)` is no longer a snapshot — a command
-/// substitution does not yield an array. Reject it (directing to the
-/// out-param `argv [N] a`); every other assignment value (and subscript
+/// DD#60 revision, DD#75 addendum 2026-10-02: `array a=$(argv …)` and
+/// `array k=$(keys m)` are not snapshots — a command substitution does not
+/// yield an array. [`collection_decl_splat_diag`] rejects them with the
+/// out-param fill that is; every other assignment value (and subscript
 /// index) is checked for splat misuse.
 fn check_argv_splat_decl(d: &Declaration, diags: &mut Vec<Diagnostic>) {
-    let is_array_decl = d.flags.iter().any(|fl| fl == "-a" || fl == "-A");
     for a in &d.assignments {
         let Some(value) = &a.value else {
             continue;
         };
-        if is_array_decl && is_argv_splat_expr(value) {
-            diags.push(Diagnostic::error_span(
-                value.span,
-                "SB5025",
-                "`array a=$(argv …)` is not an array snapshot — a command \
-                 substitution does not yield an array; use the out-param form \
-                 `argv a`, or `argv N a` to start at argument N"
-                    .to_string(),
-            ));
-            continue;
+        match collection_decl_splat_diag(d, &a.name, value) {
+            Some(diag) => diags.push(diag),
+            None => check_argv_splat_expr(value, diags),
         }
-        check_argv_splat_expr(value, diags);
     }
+}
+
+/// The out-param fill that snapshots what an `argv` or `keys` splat yields.
+struct SplatFill {
+    /// The fill without its target, as the splat was written: `argv`,
+    /// `argv N` or `keys m`.
+    command: String,
+    /// The array the DDs' own examples fill: `argv a`, `keys m k`.
+    array: &'static str,
+}
+
+/// The fill for `$(argv)`, `$(argv N)` or `$(keys m)`. `None` for any other
+/// value, and for a keys operand that is not a bare map name: that program
+/// can never work, and SB5062 names why.
+fn splat_fill(value: &Expr) -> Option<SplatFill> {
+    if let Some(c) = argv_splat_command(value) {
+        let command = match c.args.first() {
+            Some(index) => format!("argv {}", expr_literal_str(index)),
+            None => "argv".to_string(),
+        };
+        return Some(SplatFill {
+            command,
+            array: "a",
+        });
+    }
+    let map = keys_splat_map_name(keys_splat_command(value)?)?;
+    Some(SplatFill {
+        command: format!("keys {map}"),
+        array: "k",
+    })
+}
+
+/// SB5025 for an `argv`/`keys` splat as the whole value of a collection
+/// declaration, quoted back as written. `None` for a scalar declaration,
+/// whose splat is the ordinary scalar-position SB5025, and for any value
+/// [`splat_fill`] does not render.
+///
+/// The repair depends on the declared kind, because the fill suits only one:
+///
+/// * A string array is declared, then filled: `array x; keys m x`. Keeping
+///   the declaration is what keeps the meaning. A fill appends to an
+///   ordinary array (DD131), so in a loop a bare `keys m x` would accumulate
+///   where the declaration started each pass empty. A scratch name is the
+///   exception: the fill itself constructs it, and declaring it as well is a
+///   second construction site (SB5103).
+/// * An int array cannot take the fill's string elements (SB4030).
+/// * A map takes no bulk fill at all (SB4030). A string map converts an
+///   indexed array pairwise (DD#99); that conversion yields strings, so an
+///   int map is built from pairs or cells instead.
+fn collection_decl_splat_diag(d: &Declaration, name: &str, value: &Expr) -> Option<Diagnostic> {
+    let fill = splat_fill(value)?;
+    let int = d.var_type == VarType::Int;
+    let written = format!("{}$({})", collection_decl_head(d, name), fill.command);
+    let (command, array) = (&fill.command, fill.array);
+    let msg = match (decl_target_kind(d), int) {
+        (TargetKind::Scalar, _) => return None,
+        (TargetKind::Array, false) => {
+            let declare = if crate::scratch::source_name(name) {
+                String::new()
+            } else {
+                format!("array {name}; ")
+            };
+            format!(
+                "`{written}` is not an array snapshot — a command substitution \
+                 does not yield an array; use the out-param form: \
+                 `{declare}{command} {name}`"
+            )
+        }
+        (TargetKind::Array, true) => format!(
+            "`{written}` is not an array snapshot — a command substitution does \
+             not yield an array, and the out-param form `{command} {array}` \
+             fills a string array; fill one and convert its elements explicitly"
+        ),
+        (TargetKind::Map, false) => format!(
+            "`{written}` is not a map — a command substitution does not yield \
+             a collection; fill an indexed array with `{command} {array}` and \
+             convert it pairwise (DD#99): `map {name}=@{{{array}:-EXTRA}}`"
+        ),
+        (TargetKind::Map, true) => format!(
+            "`{written}` is not a map — a command substitution does not yield \
+             a collection, and an int map is built from `([key]=value)` pairs \
+             or by assigning its cells: `{name}[key]=value`"
+        ),
+    };
+    Some(Diagnostic::error_span(value.span, "SB5025", msg))
 }
 
 /// Validate a for-in header: reject quoted splats (SB5026), and require a
@@ -6694,14 +6791,12 @@ fn check_for_source_word(w: &Expr, diags: &mut Vec<Diagnostic>) -> Option<String
 /// any other word, including the dispositioned and quoted splats, which have
 /// their own diagnostics (SB5034, SB5026).
 fn for_splat_source_label(w: &Expr) -> Option<String> {
-    if let Some(c) = argv_splat_command(w) {
-        let index = c.args.first().map(expr_literal_str);
-        return Some(index.map_or_else(|| "$(argv)".to_string(), |n| format!("$(argv {n})")));
+    if let Some(fill) = splat_fill(w) {
+        return Some(format!("$({})", fill.command));
     }
-    if let Some(c) = keys_splat_command(w) {
-        // A non-literal operand is SB5062's to report.
-        let map = keys_splat_map_name(c).unwrap_or("…");
-        return Some(format!("$(keys {map})"));
+    // A keys operand that is not a bare map name is SB5062's to report.
+    if keys_splat_command(w).is_some() {
+        return Some("$(keys …)".to_string());
     }
     bare_named_splat_label(w)
 }
@@ -6810,10 +6905,10 @@ fn argv_splat_self_diag(expr: &Expr) -> Option<Diagnostic> {
 }
 
 /// The map name in `$(keys config)`. `keys` resolves its operand as a bare
-/// map name (DD#75 §3), so a literal is the only spelling that can ever be
-/// valid — and the only one this diagnostic may quote, because it quotes it
-/// back as *advice*. Every other spelling is SB5062's to report; paraphrasing
-/// one here would suggest a `for` line that is itself rejected.
+/// map name (DD#75 §3), so a plain identifier is the only spelling that can
+/// ever be valid — and the only one this diagnostic may quote, because it
+/// quotes it back as *advice*. Every other spelling is SB5062's to report;
+/// paraphrasing one here would suggest a `for` line that is itself rejected.
 ///
 /// Takes the `Command` rather than the `Expr` on purpose. This used to
 /// re-derive it: destructure `CommandSubstitution`, unwrap `Redirected`, match
@@ -6825,7 +6920,14 @@ fn argv_splat_self_diag(expr: &Expr) -> Option<Diagnostic> {
 /// discard the `touch`. Its caller's guard masked the difference, so the copy
 /// was wrong and harmless at the same time — which is how a fork survives.
 fn keys_splat_map_name(c: &Command) -> Option<&str> {
-    match &c.args.first()?.kind {
+    let operand = c.args.first()?;
+    // SB5062 accepts exactly the `Bare` form, and every other spelling is its
+    // to report — including literals that are no name at all (`keys 1`,
+    // `keys m[a]`). Deriving from its classification keeps the two in step.
+    if !matches!(classify_operand(operand), OperandForm::Bare) {
+        return None;
+    }
+    match &operand.kind {
         ExprKind::Literal(name) => Some(name),
         _ => None,
     }
@@ -6834,6 +6936,10 @@ fn keys_splat_map_name(c: &Command) -> Option<&str> {
 /// SB5025 for a `$(keys m)` splat outside a for-in source. `None` when the
 /// operand is not a bare map name — that program has a more fundamental
 /// error, and SB5062 names it.
+///
+/// Names both repairs, as SB5073's `keys` wordings do (DD#75 addendum
+/// 2026-10-02), and as the `argv` sibling names `argv a`: the for-in that
+/// iterates the keys, and the out-param fill that snapshots them.
 fn keys_splat_diag(span: Span, c: &Command) -> Option<Diagnostic> {
     let map = keys_splat_map_name(c)?;
     Some(Diagnostic::error_span(
@@ -6842,7 +6948,8 @@ fn keys_splat_diag(span: Span, c: &Command) -> Option<Diagnostic> {
         format!(
             "`$(keys {map})` is an array splat — it is valid only as the sole \
              source of a for-in loop (`for k in $(keys {map})`); it cannot be \
-             joined into a scalar or passed as a command argument"
+             joined into a scalar or passed as a command argument. To snapshot \
+             the keys into an array, use the out-param form `keys {map} k`"
         ),
     ))
 }
@@ -13704,12 +13811,7 @@ fn declaration_splat_diag(
         TargetKind::Map => (pe.operator.as_deref() == Some("arrvals"))
             .then(|| map_disposition_diag(span, &pe.name, &a.name)),
         TargetKind::Array => {
-            let int = if d.var_type == VarType::Int {
-                "int "
-            } else {
-                ""
-            };
-            let lhs = format!("{int}array {}=", a.name);
+            let lhs = collection_decl_head(d, &a.name);
             let source_is_map = kinds.get(&pe.name) == Some(&true);
             Some(array_from_splat_diag(span, &lhs, pe, source_is_map))
         }

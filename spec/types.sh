@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup types
-plan=562
+plan=574
 echo "1..$plan" >&3
 
 set +e
@@ -2755,6 +2755,76 @@ run_sash 'fn f {
 }
 f'
 [[ $rc != 0 && -z $out && $err == *SB5052* ]]; chk 75.147
+
+# ── 75.186-75.197: a keys splat as a collection's value (journal 704) ─────
+# `array k=$(keys m)` was SB4064, whose advice — write `k=(…)` — leads to
+# `k=($(keys m))`, rejected in turn (SB5021/SB5025). It was deferred for
+# `$(argv)` only; SB5025 now names the out-param fill for both, rendered
+# against the declaration as written, with the repair its kind can take.
+# 75.186 a string array is declared, then filled
+run_sash "$MAPKV
+array x=\$(keys m)"
+[[ $rc != 0 && -z $out && $err == *SB5025* && $err == *'`array x; keys m x`'* && $err != *SB4064* ]]; chk 75.186
+# 75.187 a scratch name is constructed by the fill itself; declaring it too
+# is a second construction site (SB5103), so the advice omits the declaration
+run_sash "$MAPKV
+array _x=\$(keys m)"
+[[ $rc != 0 && -z $out && $err == *SB5025* && $err == *'`keys m _x`'* && $err != *'array _x;'* && $err != *SB4064* ]]; chk 75.187
+# 75.188 an int array cannot take the fill's string elements (SB4030), so it
+# is not told to fill itself
+run_sash "$MAPKV
+int array x=\$(keys m)"
+[[ $rc != 0 && -z $out && $err == *SB5025* && $err == *'`int array x=$(keys m)`'* && $err == *'fills a string array'* && $err != *'keys m x'* && $err != *SB4064* ]]; chk 75.188
+# 75.189 a map takes no bulk fill (SB4030); a string map converts an indexed
+# array pairwise (DD#99)
+run_sash "$MAPKV
+map y=\$(keys m)"
+[[ $rc != 0 && -z $out && $err == *SB5025* && $err == *'`keys m k`'* && $err == *'`map y=@{k:-EXTRA}`'* && $err != *SB4064* ]]; chk 75.189
+# 75.190 the argv sentence was fixed text quoting `array a=$(argv …)`
+# whatever was written. Pairwise conversion yields strings, so an int map is
+# pointed at pairs and cells instead.
+run_sash 'int map y=$(argv)'
+[[ $rc != 0 && -z $out && $err == *SB5025* && $err == *'`int map y=$(argv)`'* && $err == *'`y[key]=value`'* && $err != *'array a='* && $err != *'@{'* ]]; chk 75.190
+# 75.191 an argv index is carried into the advised fill
+run_sash 'array x=$(argv 2)'
+[[ $rc != 0 && -z $out && $err == *SB5025* && $err == *'`array x; argv 2 x`'* ]]; chk 75.191
+# 75.192 the statement form names both repairs, as SB5073 does (DD#75
+# addendum 2026-10-02), and SB5090 no longer co-fires on the one mistake
+run_sash "$MAPKV
+array x=(o)
+x=\$(keys m)
+echo \"\${x[0]}\""
+[[ $rc != 0 && -z $out && $err == *SB5025* && $err == *'`for k in $(keys m)`'* && $err == *'`keys m k`'* && $err != *SB5090* ]]; chk 75.192
+# 75.193 a quoted operand is deferred too, so the more fundamental SB5062 is
+# reachable instead of hidden behind the structural phase's SB4064
+run_sash "$MAPKV
+array x=\$(keys \"m\")"
+[[ $rc != 0 && -z $out && $err == *SB5062* && $err != *SB4064* && $err != *SB5025* ]]; chk 75.193
+# 75.194 a fill into an int map was pointed at the pairwise conversion, which
+# yields strings and cannot build one
+run_sash "$MAPKV
+int map y
+keys m y"
+[[ $rc != 0 && -z $out && $err == *SB4030* && $err == *'`y[key]=value`'* && $err != *'@{a:-EXTRA}'* ]]; chk 75.194
+# 75.195 the advice is a program: 75.186's spelling, run twice in a loop.
+# Each pass starts empty, as the declaration did; a bare `keys m x` appends
+# (DD131) and would print 3, then 6.
+run_sash "$MAPKV
+array x=\$(keys m)"
+fix=$(sed -n 's/.*use the out-param form: `\(.*\)`$/\1/p' <<< "$err")
+run_sash "$MAPKV
+for i in 1 2 { $fix; echo \"\$i \$(len x)\" }"
+[[ -n $fix && $rc = 0 && $out = $'1 3\n2 3' && -z $err ]]; chk 75.195
+# 75.196 a literal that is no name at all is SB5062's alone — not SB4064's,
+# which hid it, nor SB5025's, whose fill would quote `keys 1` back as advice
+run_sash "$MAPKV
+array x=\$(keys 1)"
+[[ $rc != 0 && -z $out && $err == *SB5062* && $err != *SB5025* && $err != *SB4064* ]]; chk 75.196
+# 75.197 ... and in argument position, where SB5025 advised
+# `for k in $(keys m[alpha])`, a line SB5062 rejects
+run_sash "$MAPKV
+echo \$(keys m[alpha])"
+[[ $rc != 0 && -z $out && $err == *SB5062* && $err != *SB5025* ]]; chk 75.197
 
 # ── 75.148-75.156: one diagnostic per error, and the hole that hid ────────
 # `check_subscript_in_stmt` was a private fork of `check_command`'s operand
