@@ -1,4 +1,7 @@
-// Generated from checked sash JSON IR version 9.
+#ifndef SASH_CPP_SOURCE_HPP
+#define SASH_CPP_SOURCE_HPP
+
+// Source-language adapters for generated programs, not the public host-library API.
 #include "sash/runtime.hpp"
 #include <limits>
 
@@ -188,3 +191,5 @@ template <typename Body> std::string source_stdout_capture(Body &&body) {
         sash::check(result);
 }
 } // namespace
+
+#endif

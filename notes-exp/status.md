@@ -5,6 +5,19 @@ modified: 2026-12-11
 
 ## Focus
 
+**Readable-oracle rehabilitation is the current priority.** DG's actual
+22-line example became 358 C++ lines, including a 190-line generic preamble
+and 70 numbered temporaries. The [rehabilitation coordinator](tasks/cpp-readable-oracle-output.md)
+now owns shared support packaging, source names, expression-first emission,
+natural control flow and actual generated-output acceptance. Both portable
+execution and the human-comprehensible oracle are requirements.
+Further capability expansion is paused. The
+[shared-support increment](journal/096-readable-oracle-rehabilitation.md)
+is complete: generated programs include `sash/source.hpp` instead of copying
+the adapter definitions. The example is now 170 lines/8,444 bytes with an
+unchanged program body. Expression, naming, control-flow and integrated
+readability repairs remain open; the smaller preamble does not complete them.
+
 Continue DG's authorized [current-main roadmap](tasks/cpp-current-main-roadmap.md)
 in `/home/dg/src/safebash-cpp-work`, branch `cpp-current-main-integration`.
 Main adopted the non-C++ changes at `f86d530c`; `sash-cpp/` remains separate.
@@ -28,7 +41,7 @@ CFG or consumer-private validity checker is needed as a prerequisite.
 Keep source-shaped C++, library/runtime-owned behavior and the delivered
 source-fact improvements. Existing upstream safety checks are retained.
 
-DG's current focus is core language and collections/filesystems, not signals
+The preceding focus was core language and collections/filesystems, not signals
 or ERR attempts. [Journal 091](journal/091-core-collections-filesystems.md)
 delivers scalar lookups, string/shape helpers, shared list dispositions,
 typed collection construction/append/slice/unset/iteration, caught test
@@ -169,7 +182,7 @@ JSON9 reader uses frontend facts, not `native_lowering`. Future trace-language
 and runtime changes remain that track's assignment; the acknowledgment is
 historical, not standing clearance for shared edits.
 
-The independent Rust CLI emits readable C++17 from checked JSON9, selecting
+The independent Rust CLI emits C++17 from checked JSON9, selecting
 real memory or kernel transport from retained acquisition facts. Memory output
 uses counted string copies without capture descriptors or stdout rebinding.
 Mixed nesting restores the enclosing destination; generated children detach
@@ -268,7 +281,13 @@ groups. Runtime/generated execution passes on all three and supported GNU
 ASan, with 100 runtime groups and four helper I/O cases; that ASan campaign
 independently generates its own corpus.
 Those cross-toolchain measurements are historical, not evidence for the latest
-increment. Journal 095's ordinary GCC 9.4.0/C++17 campaign passes 288 consumer
+increment. Journal 096's fresh GCC 9.4.0/C++17 campaign passes 289 consumer
+boundary groups, four helper I/O cases, 106 runtime groups, 229 generated
+executions and 228 native comparisons. All 151 frozen inputs retain their
+program bodies and silent checks after only the preamble replacement.
+The new header participates in runtime-source provenance; an omission control
+rejects it without changing either accepted corpus.
+Journal 095's preceding GCC 9.4.0/C++17 campaign passes 288 consumer
 boundary groups, four helper I/O cases, 106 runtime groups and all 229 generated
 executions. Six compiled consumer regression mechanisms are restored and match
 their predictions; the earlier ineffective scope-restoration control is
@@ -288,9 +307,10 @@ Journal 091 retains the preceding runtime/native repairs, ten calibrated
 directory-fault injections and compiled consumer/runtime controls. Its accepted
 producer and final compiler identities remain distinct; no old corpus is relabeled.
 The latest native gate has 13,853 checks: 13,831 passing and the same 22 C
-skips, preserving all 13,841 preceding identities/statuses. Exactly twelve
-first-ever IDs are the six dual-mode `aconv` regressions; no flips or
-retirements occur. The block is 8680453-8694305; units are 309/27/20.
+skips, preserving all 13,853 preceding identities/statuses with no new IDs,
+flips or retirements. The block is 8694306-8708158; units are 309/27/20.
+Journal 095's preceding gate added the twelve dual-mode `aconv` identities
+at rows 8680453-8694305; those additions are not part of this packaging change.
 The preceding gate's 52 additions and five retirements were adopted trace
 changes, not scalar-attest tests. See the
 [capability manifest](../sash-cpp/transpiler/README.md),
@@ -313,6 +333,11 @@ with journals [070](journal/070-ordered-operand-captures.md),
 [068](journal/068-general-kernel-captures.md).
 
 ## Next deliveries
+
+Continue source-name, expression-first and structured-control emission under
+the [rehabilitation coordinator](tasks/cpp-readable-oracle-output.md), then
+integrated generated-output acceptance. Shared support is complete; the
+capability expansion below remains paused behind the readability work.
 
 [Process/reader generation](tasks/cpp-process-reader-emission.md) is complete
 within the documented admitted surface.

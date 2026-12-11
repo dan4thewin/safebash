@@ -72,7 +72,8 @@ impl<'a> Emitter<'a> {
 
     pub fn render(mut self) -> Result<String, String> {
         self.admit()?;
-        self.output.push_str(include_str!("support.cpp"));
+        self.line("// Generated from checked sash JSON IR version 9.");
+        self.line("#include \"sash/source.hpp\"");
         self.line("");
         for binding in self.checked.bindings.values().copied().collect::<Vec<_>>() {
             if binding.owner == self.checked.global_scope {

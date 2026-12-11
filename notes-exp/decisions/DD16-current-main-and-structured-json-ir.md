@@ -62,6 +62,11 @@ of consumer support beyond the delivered capability manifest.
    including first-class C-style loops. Keep source names and honest
    locations visible beside capture-local identities. Separate structural
    nodes from linked semantic facts; do not substitute SSA or runtime calls.
+   Generated C++ serves both portable execution and a human-comprehensible
+   oracle. DG reaffirmed this on December 11: the actual default output must
+   meet the source-shaped hand-written examples, not merely compile and run.
+   [Readability rehabilitation](../tasks/cpp-readable-oracle-output.md)
+   owns the correction; a separate pretty-output mode is not the remedy.
    Carry node identities and origins directly on the shared AST, including
    arithmetic and tests, rather than in a parallel structural-path index.
    Assign identities before resolution and preserve them through cloning

@@ -4,6 +4,7 @@ status: open
 priority: P2
 kind: feature
 depends:
+  - cpp-readable-oracle-output
   - cpp-transpiler-runtime-before-ir
   - cpp-regex-target-alignment
   - ir-signal-checkpoint-emission
@@ -18,6 +19,12 @@ This is the final consumer-coverage owner under the
 [coordinator](cpp-current-main-roadmap.md), not a prerequisite for the
 [first generated slice](cpp-first-generated-slice.md). It can develop
 independent operation families while its completion prerequisites progress.
+
+As of 2026-12-11, further feature expansion is paused behind
+[readable-oracle rehabilitation](cpp-readable-oracle-output.md), at DG's
+direction. Preserve the supported behavior below while correcting the actual
+emitted C++; source-shaped output is a delivery requirement, not a separate
+pretty-printing option.
 
 - [ ] Work from the operation-level baseline inventory, shared producer
   facts, and explicit capability refusals. Assign every remaining entry to

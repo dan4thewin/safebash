@@ -203,6 +203,17 @@ def positive(suite, name, path, data=None):
     require(not result.stdout and not result.stderr, name + ": --check output")
 
 
+def shared_source_support(suite, document):
+    result = run([*suite.consumer, "-"], suite.build / "shared-source-support",
+                 data=json.dumps(document).encode())
+    succeeded(result, "shared source support")
+    require(b'#include "sash/source.hpp"\n' in result.stdout,
+            "generated program does not include shared source support")
+    require(not re.search(rb"^(?:template <|struct Source|enum class TransferKind\b)",
+                          result.stdout, re.MULTILINE),
+            "generated program still embeds generic source support definitions")
+
+
 def source_entry_control(suite, name, document):
     require(document["facts"]["native_lowering"]["private_initializations"],
             name + ": private-entry control has no native initializations")
@@ -771,6 +782,8 @@ def main():
         require(digest(path) == manifest["fixtures"][name]["json"], name + ": changed JSON")
         documents[name] = json.loads(path.read_bytes())
         suite.case("positive-" + name, lambda: positive(suite, name, path))
+    suite.case("shared-source-support",
+               lambda: shared_source_support(suite, documents["functions"]))
     for name, fixture, path, value, message in MUTATIONS:
         data = mutated(documents[fixture], path, value)
         suite.case(name, lambda: suite.refuse(name, data, message))

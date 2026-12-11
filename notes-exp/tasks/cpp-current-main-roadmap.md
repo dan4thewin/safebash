@@ -5,6 +5,7 @@ priority: P1
 kind: feature
 depends:
   - cpp-language-completion
+  - cpp-readable-oracle-output
 gates:
   - "the pinned current-main contract inventory accounts for every admitted source operation"
   - "one readable versioned JSON capture supplies shared compiler facts without private re-inference"
@@ -23,6 +24,15 @@ clarification permits an upstream producer to generate and validate the IR
 using the native pipeline. A native-free source-to-IR path is not required.
 Source-shaped output and library/runtime-owned behavior remain the consumer
 contract; the consumer does not repeat source-language checking.
+
+**Current priority, 2026-12-11:** DG directed
+[readable-oracle rehabilitation](cpp-readable-oracle-output.md). Generated
+C++ must serve both portable execution, including the macOS route, and a
+human-comprehensible oracle. Further capability expansion is paused while
+shared support packaging, source names, expression rendering and ordinary
+control flow are corrected and assessed on actual generated programs.
+The existing functional deliveries remain valid; they did not establish
+that the output met the hand-written examples' readability standard.
 
 Starting provenance:
 

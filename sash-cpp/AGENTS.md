@@ -15,6 +15,13 @@ DD16's December 9 clarification supersedes
 `../notes-exp/tasks/cpp-backend-independent-frontend.md`; do not resume that
 frontend redesign as a transpiler prerequisite.
 
+Generated C++ is also the human-comprehensible oracle. Review actual default
+translations against `examples/*.cpp`, not only their execution results.
+Reusable source adapters belong in `include/sash/source.hpp`, separate from
+the public host-library API; do not copy their definitions into generated
+files. The readability rehabilitation owner is
+`../notes-exp/tasks/cpp-readable-oracle-output.md`.
+
 Develop producer and consumer together in a linked integration worktree owned
 by the native repository, not by copying native edits into the old experiment
 clone. The compiler stays under `../sash/`; the consumer still crosses only

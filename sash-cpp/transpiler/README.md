@@ -1,7 +1,7 @@
 # sash-to-cpp
 
 An independent Rust consumer of [sash JSON IR version 9](../../docs/IR.md),
-emitting readable C++17 against [sash-cpp](../README.md). It imports neither
+emitting C++17 against [sash-cpp](../README.md). It imports neither
 the compiler crate nor its AST and does not link the native Rust runtime.
 This is the signal-free first slice plus regex, bounded generated pipelines
 and parent readers, background jobs and wait latches, plus close, lazy
@@ -10,6 +10,12 @@ compiler-managed buffer captures in admitted word positions and eligible
 named-predicate capture conditions and ordinary checked file slurps.
 This is not the whole language or a
 replacement for `sash --emit-c`.
+
+Generated C++ must also be a human-comprehensible oracle. Current output
+still over-materializes expressions, mangles ordinary names and flattens
+simple loop headers. [Readability rehabilitation](../../notes-exp/tasks/cpp-readable-oracle-output.md)
+takes priority over further capability expansion; the hand-written examples
+are the style target, not evidence that the generator already meets it.
 
 ## Build and use
 
@@ -33,6 +39,11 @@ built alone with `cargo build --release --locked` in this directory.
 Runtime-only `mk build` and `mk test` in `sash-cpp/` do not require Rust.
 Compilation of already generated C++ on another host needs only that host's
 C++17 compiler and matching sash-cpp runtime, not the producer or consumer.
+Generated programs include `sash/source.hpp`, which owns the source-language
+adapters and includes `sash/runtime.hpp`. Copy the matching include tree and
+link the matching runtime archive; the generated file no longer embeds that
+support implementation. The adapters preserve source-specific status and
+ownership rules without changing the public host-library contracts.
 Resolved external command paths must also exist on the execution host.
 
 ```text
