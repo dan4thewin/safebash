@@ -6576,30 +6576,34 @@ fn check_argv_splat_decl(d: &Declaration, diags: &mut Vec<Diagnostic>) {
     }
 }
 
-/// Validate a for-in header: reject quoted splats (SB5026), and require an
-/// argv splat to be the sole source (SB5027). The argv-splat word itself
-/// is an allowed source and is not flagged SB5025.
+/// Validate a for-in header: reject quoted splats (SB5026), and require a
+/// splat to be the header's sole source (SB5027 — DD#60's no-mixing, DD#69
+/// rule 5). The splat word itself is an allowed source and is not flagged
+/// SB5025.
 fn check_for_header_splat(f: &For, diags: &mut Vec<Diagnostic>) {
-    let mut argv_splats = 0;
+    let mut first_splat = None;
     for w in &f.words {
-        argv_splats += usize::from(check_for_source_word(w, diags));
+        let label = check_for_source_word(w, diags);
+        first_splat = first_splat.or(label.map(|label| (w.span, label)));
     }
-    if argv_splats > 0 && f.words.len() > 1 {
-        diags.push(Diagnostic::error_span(
-            f.words[0].span,
-            "SB5027",
-            "a for-in over $(argv) must use $(argv) as its sole source — it \
+    let Some((span, label)) = first_splat.filter(|_| f.words.len() > 1) else {
+        return;
+    };
+    diags.push(Diagnostic::error_span(
+        span,
+        "SB5027",
+        format!(
+            "a for-in over `{label}` must use `{label}` as its sole source — it \
              cannot be mixed with other words or sources"
-                .to_string(),
-        ));
-    }
+        ),
+    ));
 }
 
-/// Validate one for-in source word, reporting whether it is an argv splat so
-/// the caller can enforce the sole-source rule (SB5027).
-fn check_for_source_word(w: &Expr, diags: &mut Vec<Diagnostic>) -> bool {
-    if is_array_splat_source(w) {
-        return true;
+/// Validate one for-in source word, returning the spelling of a splat source
+/// so the caller can enforce the sole-source rule (SB5027).
+fn check_for_source_word(w: &Expr, diags: &mut Vec<Diagnostic>) -> Option<String> {
+    if let Some(label) = for_splat_source_label(w) {
+        return Some(label);
     }
     if is_disposition_splat(w) {
         // DD#69 addendum: the empty-disposition is command-argument-only;
@@ -6611,7 +6615,33 @@ fn check_for_source_word(w: &Expr, diags: &mut Vec<Diagnostic>) -> bool {
         // Catches a quoted splat word (SB5026) and any nested misuse.
         check_argv_splat_expr(w, diags);
     }
-    false
+    None
+}
+
+/// The spelling of a splat that is legal as a for-in source, as SB5027 quotes
+/// it back: `$(argv)`, `$(argv N)`, `$(keys m)`, `@a` or `@{a:!}`. `None` for
+/// any other word, including the dispositioned and quoted splats, which have
+/// their own diagnostics (SB5034, SB5026).
+fn for_splat_source_label(w: &Expr) -> Option<String> {
+    if let Some(c) = argv_splat_command(w) {
+        let index = c.args.first().map(expr_literal_str);
+        return Some(index.map_or_else(|| "$(argv)".to_string(), |n| format!("$(argv {n})")));
+    }
+    if let Some(c) = keys_splat_command(w) {
+        // A non-literal operand is SB5062's to report.
+        let map = keys_splat_map_name(c).unwrap_or("…");
+        return Some(format!("$(keys {map})"));
+    }
+    bare_named_splat_label(w)
+}
+
+/// `@a` / `@{a:!}` — a named splat with no disposition, the only named form a
+/// for-in header accepts.
+fn bare_named_splat_label(w: &Expr) -> Option<String> {
+    let ExprKind::ParameterExpansion(pe) = &w.kind else {
+        return None;
+    };
+    (pe.operator.as_deref() == Some("arrvals")).then(|| advised_splat(&pe.name, pe.taint_off))
 }
 
 /// Whole-name splat assignments are checked with the target's collection kind.
@@ -6957,8 +6987,17 @@ fn quoted_at_splat_diag(span: Span, text: &str, advice: &str) -> Diagnostic {
 /// answered SB5025, whose advice is to write `argv N a`: the form the author
 /// had already written.
 fn is_argv_splat_expr(expr: &Expr) -> bool {
-    matches!(&expr.kind, ExprKind::CommandSubstitution(stmts)
-        if sole_cmdsub_command(stmts, "argv").is_some_and(argv_command_is_splat))
+    argv_splat_command(expr).is_some()
+}
+
+/// The `argv` command of a `$(argv)` / `$(argv N)` splat. Like
+/// [`keys_splat_command`], the predicate is defined in terms of it, so the
+/// SB5027 rendering cannot drift from what [`is_argv_splat_expr`] accepts.
+fn argv_splat_command(expr: &Expr) -> Option<&Command> {
+    let ExprKind::CommandSubstitution(stmts) = &expr.kind else {
+        return None;
+    };
+    sole_cmdsub_command(stmts, "argv").filter(|c| argv_command_is_splat(c))
 }
 
 /// `argv` / `argv N` — the splat spelling, as opposed to DD#60's out-param

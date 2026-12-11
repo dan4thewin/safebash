@@ -123,6 +123,23 @@ cl2's unconverted `${#b[@]}` is
 cl4 drops bash's `-g`, the explicit form of
 [`q-converter-implicit-function-globals`](q-converter-implicit-function-globals.md).
 
+**Splats beside other words in a for-in list.** Found by
+[journal 700](../journal/700-the-splat-sb5027-did-not-count.md), which made
+SB5027 hold every splat to DD#69 rule 5: a named splat, `$(argv)` or
+`$(keys m)` is a `for` header's sole source. Journal 699's `57.235` marker
+covers a bracket splat in this position; these routes have none.
+
+| Id | Bash | Converted | First error |
+|---|---|---|---|
+| sw1 | `f() { for v in x "$@"; do echo "[$v]"; done; }; f p q` | `for v in x @args` | SB5027 "a for-in over `@args` must use `@args` as its sole source" |
+| sw2 | `f() { for v in "$@" "$@"; do echo "[$v]"; done; }; f p q` | `for v in @args @args` | SB5027, the same |
+| sw3 | `for v in x "$@"; do echo "[$v]"; done` | `for v in x $(argv 1)`, under the attest-predicate MANUAL | SB5027, naming `$(argv 1)` |
+| sw4 | `declare -A m=([k]=1)` / `for k in x "${!m[@]}"; …` | `map m=([k]=1)` / `for k in x $(keys m); …` | SB5027, naming `$(keys m)` |
+
+On `a1ee7758`, sw1 and sw2 compiled and ran their splat as one joined
+word, printing `[x]`, `[p q]` and `[p q]`, `[p q]`. sw3 and sw4 were
+SB5027 there too, with a message naming `$(argv)`.
+
 ## Fix
 
 Recommendation (made during D1, not yet ruled), by group:
@@ -151,6 +168,14 @@ Recommendation (made during D1, not yet ruled), by group:
   (spec 35.2) and no `export` (DD53), so cl3, cl3b and cl5 get a
   `# MANUAL:` marker. cl9, cl11 and cl12 need their list or loop
   restructured, or a marker.
+- **Splats beside other words** (journal 700, not yet ruled): extend
+  `57.235`'s for-in marker from `convert_bracket_splat` to `"$@"`
+  (`convert_function_args` can reach the context through
+  `splat_word_context`) and to `"${!m[@]}"`. For sw1 and sw2 a temporary
+  array would keep the conversion automatic, as a separate choice:
+  `array t=(x @args)`, then `for v in @t`, compiles and prints bash's
+  `[x]`, `[p]`, `[q]`. `$(keys m)` cannot enter an array literal (SB5025),
+  so sw4 has no such shortcut.
 
 ## Related
 

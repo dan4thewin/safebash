@@ -6,7 +6,7 @@
 set -eu
 . common.sh
 setup argv
-plan=81
+plan=87
 echo "1..$plan" >&3
 
 set +e
@@ -235,6 +235,41 @@ run_sash 'for x in $(argv) $(argv 1); do echo "$x"; done'
 # av.m3 named array + argv in one for-in header is rejected
 run_sash 'array a=(x y); for x in @a $(argv); do echo "$x"; done'
 [[ $rc != 0 && -z $out && $err == *SB5020* && $err == *SB5027* ]]; chk av.m3
+
+# A named splat is held to the same rule (DD#69 rule 5: "A named `for` source
+# is the sole, bare splat"). Only `$(argv)` and `$(keys m)` were counted, so a
+# clean `@a` beside another word compiled and ran as ONE word, its elements
+# joined: `for v in x @a` printed `[x]` then `[p q]`. Each spec asserts the
+# splat SB5027 names — the message was fixed text about `$(argv)`, whatever
+# fired it.
+
+# av.m4 a named splat after a word
+run_sash 'array a=(p q); for v in x @a; do echo "[$v]"; done'
+[[ $rc != 0 && -z $out && $err == *SB5027* && $err != *SB5020* \
+   && $err == *'for-in over `@a` must use `@a` as its sole source'* ]]; chk av.m4
+
+# av.m5 two named splats
+run_sash 'array a=(p q); array b=(r); for v in @a @b; do echo "[$v]"; done'
+[[ $rc != 0 && -z $out && $err == *SB5027* && $err == *'for-in over `@a`'* ]]; chk av.m5
+
+# av.m6 a function's `@args` beside a word — what `for v in x "$@"` converts to
+run_sash 'f() { for v in x @args; do echo "[$v]"; done; }; f p q'
+[[ $rc != 0 && -z $out && $err == *SB5027* && $err == *'for-in over `@args`'* ]]; chk av.m6
+
+# av.m7 beside a glob: globs compose in a for list (DD#69 rule 2), and that
+# does not broaden where a named splat may stand. This one iterated per element
+mkdir -p m7 && : > m7/f1
+run_sash "array a=(p q); for v in @a $PWD/m7/*; do echo \"[\$v]\"; done"
+[[ $rc != 0 && -z $out && $err == *SB5027* && $err == *'for-in over `@a`'* ]]; chk av.m7
+
+# av.m8 `$(keys m)` is named as itself, not as `$(argv)`
+run_sash 'map m=([k]=1); for k in x $(keys m); do echo "[$k]"; done'
+[[ $rc != 0 && -z $out && $err == *SB5027* \
+   && $err == *'for-in over `$(keys m)` must use `$(keys m)`'* && $err != *'$(argv)'* ]]; chk av.m8
+
+# av.m9 a vouched `@{a:!}` is a named splat too, and is named with its modifier
+run_sash 'array a=(p q); for v in @{a:!} x; do echo "[$v]"; done'
+[[ $rc != 0 && -z $out && $err == *SB5027* && $err == *'for-in over `@{a:!}`'* ]]; chk av.m9
 
 # ── DD#46 positionals inside (( )) / $(( )) ──────────────────────
 # $#/$1.. are function-local but legal inside arithmetic there; the

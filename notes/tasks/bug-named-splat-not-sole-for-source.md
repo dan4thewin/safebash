@@ -1,15 +1,41 @@
 title: "A named splat beside other words in a for-in header compiles, and runs as one joined word"
-status: open
+status: done
 priority: P2
 kind: bug
 depends: []
 gates:
-  - "a for-in header with a named splat (`@a`, `@args`) and any other source is rejected at compile time (DD#69 rule 5)"
-  - "the diagnostic names the splat kind it found: today SB5027's message says `$(argv)` even when `$(keys m)` fired it"
-  - "a bare `@a` as the sole source, `$(argv)` and `$(keys m)` as sole sources, and glob lists keep their current behaviour"
-  - "native and C specs fail on the base binary and under a reversion stub"
+  - "[DONE journal 700, specs av.m4-av.m7, av.m9] a for-in header with a named splat (`@a`, `@args`) and any other source is rejected at compile time (DD#69 rule 5)"
+  - "[DONE journal 700, spec av.m8] the diagnostic names the splat kind it found: today SB5027's message says `$(argv)` even when `$(keys m)` fired it"
+  - "[DONE journal 700] a bare `@a` as the sole source, `$(argv)` and `$(keys m)` as sole sources, and glob lists keep their current behaviour; `@a` beside a glob is rejected, per DG's 2026-11-17 glob settlement"
+  - "[DONE journal 700, stubs A-C] native and C specs fail on the base binary and under a reversion stub"
 
 # A named splat beside other words in a for-in header compiles
+
+## Resolution (journal 700)
+
+Done. `check_for_header_splat` counts every splat a `for` header accepts as
+its sole source: `$(argv)`, `$(argv N)`, `$(keys m)`, `@a` and `@{a:!}`.
+When the header has another word, SB5027 fires at the first such splat and
+names it: "a for-in over `@a` must use `@a` as its sole source — it cannot
+be mixed with other words or sources". n1, n2, n7, n8, n3 and n9 are now
+SB5027, naming `@a` or `@args`, and n5 names `$(keys m)`. n4 and the sole
+`$(argv)` and `$(keys m)` forms are unchanged, and so are glob lists
+without a named splat.
+
+`@a` beside a glob ran element by element, because `try_dispatch_glob`
+lowers the whole list as an array literal. DG's 2026-11-17 settlement
+([`q-glob-semantics`](q-glob-semantics.md)) says glob composition "does
+not broaden named-splat/keys placement", so it is SB5027 too. A
+dispositioned, quoted or per-element splat keeps its own diagnostic
+(SB5034, SB5026, SB5033) and does not also raise SB5027.
+
+Specs av.m4-av.m9 were red on `a1ee7758` in both modes, and each turns red
+under at least one reversion stub. A function's converted
+`for v in x "$@"`, which ran joined, is now loud; it and three other
+conversions are rows `sw1`-`sw4` of
+[`bug-convert-output-fails-to-compile`](bug-convert-output-fails-to-compile.md).
+
+## Found
 
 Found by journal 699: the converter's bracket-splat rework
 ([`bug-convert-bracket-splat-multiword`](bug-convert-bracket-splat-multiword.md))
