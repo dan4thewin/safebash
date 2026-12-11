@@ -17,6 +17,10 @@ status: implemented
 7. `epochseconds` and `epochuseconds` are nullary integer intrinsics reading
    Unix wall-clock time in seconds and microseconds respectively. They are
    clean values, not monotonic timers or status producers.
+8. A function's name is never a variable. Binding it in any form or scope is
+   SB4019, and so is reading it as a variable, a splat or a collection
+   operand. A bare word inside `$(( ))` is the nullary call, so a string
+   function there is SB4030, as `(f)` is.
 
 ---
 
@@ -198,6 +202,36 @@ DD#86 governs scope and shadowing. Function names are global and each has
 one source definition, not local shadows or source-order replacements.
 Duplicate rejection is implemented by the early SB5109 guard (journal 681),
 following DG's 2026-11-06 decision (journal 582).
+
+### Every binder, every read (2026-12-11, journal 695)
+
+~~The rule was enforced in one place: the transform's plain-assignment
+handler.~~ Only `f=3` reached that check. A declaration, a `for` or read
+target, or an attest binder bound the name silently, and then `$(( f ))`
+meant the function while `$f` meant the variable. Reads were never checked
+at all: the read sink merged function names into its in-scope set, so that
+a nullary `(g)` would pass, and with them `$f`. `$f` read a variable that
+does not exist, `$(( f ))` on a string function was a silent 0, and
+`(len f)` and `attest f -n` reached the backend and ICEd.
+
+The task left one choice open: which diagnostic each position gets. DD#125
+had already settled it ("a rule satisfiable only by breaking another rule is
+not advice"). SB5031 would advise assigning `f`, and SB5039, SB4030 and
+SB5066 would advise declaring it, but each of those is now SB4019 itself. So:
+
+| position | diagnostic |
+|---|---|
+| any binder: assignment, declaration, `for`, read/`argv`/`match`/`keys` target, attest predicate binder; any scope | SB4019 "{form} 'f' collides with function 'f' — rename one" |
+| `$f`, `${f…}` (no `${f:-…}` opt-out), `@f`, `$(( $f ))`, `$(( f[i] ))`, `(len f)`, an attest subject | SB4019 "`f` is a function, not a variable — call it with `$(f)`", plus ", or a bare `f` inside `$(( … ))`" for an int function |
+| a collection operand: `len f`, `join f`, `attest … in f`, `=f` | the same SB4019; the positional rule stands down |
+| a bare `f` inside `$(( ))` | the nullary call: an int function's value, else SB4030 as for `(f)` |
+| `unset f` | SB4030 naming the function, not advising `f=""` |
+
+The binder check shares DD#125's guard (`validate::check_reserved_names`)
+and the read check shares its classifier (`classify_read`), so reserved
+names and function names cannot drift apart. A declared clash is reported
+once, by the guard; the later reads of the declared name are not a second
+fault. Pinned by `58.7` and `58.68`-`58.92` in `spec/types.sh`.
 
 ## Interaction with existing syntax
 

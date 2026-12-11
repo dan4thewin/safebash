@@ -478,6 +478,22 @@ fn check_arith_sexpr(a: &ArithExpr, span: Span, env: &TypeEnv, errors: &mut Vec<
         }
         check_sexpr_intrinsic_operands(name, args, span, env, errors);
     });
+    check_bare_string_calls(a, span, env, errors);
+}
+
+/// DD#58: a bare word naming a user function is the same nullary call as
+/// `(f)`, so a string function there gets the same SB4030. It used to read a
+/// variable that does not exist, and `$(( f ))` was a silent 0. The value
+/// walk skips `len`'s name operand, which is validate's SB4019.
+fn check_bare_string_calls(a: &ArithExpr, span: Span, env: &TypeEnv, errors: &mut Vec<TypeError>) {
+    crate::ir::walk_arith_value_nodes(a, &mut |n| {
+        let ArithExprKind::Var(name) = &n.kind else {
+            return;
+        };
+        if env.funcs.get(name) == Some(&VarType::String) {
+            errors.push(string_callee_error(name, span));
+        }
+    });
 }
 
 /// DD#75 §2 / DD#102: the `len` / `strlen` operand rules apply to the DD#58
@@ -3035,10 +3051,27 @@ fn check_unset_target(name: &str, span: Span, env: &TypeEnv, errors: &mut Vec<Ty
     if env.is_collection(name) || env.is_slot(name) {
         return;
     }
-    errors.push(TypeError {
-        message: format!("unset on scalar '{name}' is not allowed — use {name}=\"\" to clear",),
-        span,
-    });
+    let message = match unset_owner(name, env) {
+        Some(owner) => format!(
+            "`unset {name}` — `{name}` is {owner}, not a variable; `unset` removes \
+             an array or map, or one of its elements (DD#30)"
+        ),
+        None => format!("unset on scalar '{name}' is not allowed — use {name}=\"\" to clear"),
+    };
+    errors.push(TypeError { message, span });
+}
+
+/// DD#58 / DD#125: a function's name, or the compiler's, has no variable to
+/// clear — and the scalar advice would send the author to a binding the
+/// naming guard rejects (SB4019 / SB5092).
+fn unset_owner(name: &str, env: &TypeEnv) -> Option<&'static str> {
+    if env.funcs.contains_key(name) {
+        Some("a function")
+    } else if crate::resolve::is_reserved_name(name) {
+        Some("the compiler's name (DD#125)")
+    } else {
+        None
+    }
 }
 
 fn check_for(f: &For, source: NodeSource, env: &mut TypeEnv, errors: &mut Vec<TypeError>) {

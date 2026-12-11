@@ -1222,10 +1222,15 @@ fn check_sexpr_arg_reads(
     sink: &mut ReadSink,
 ) {
     for a in args {
-        if sexpr_arg_is_literal_operand(name, a) {
-            continue;
+        match (name, &a.kind) {
+            _ if sexpr_arg_is_literal_operand(name, a) => {}
+            // `len` takes a collection *name*: the bare word in `(len f)` is
+            // never a nullary call, so it is recorded as the read it is — even
+            // when it names a function, which `check_arith_reads` would take
+            // for a call and leave to reach the backend (B80).
+            ("len", ArithExprKind::Var(operand)) => sink.record(operand, span, known),
+            _ => check_arith_reads(a, span, known, sink),
         }
-        check_arith_reads(a, span, known, sink);
     }
 }
 
@@ -9626,11 +9631,9 @@ pub fn check_undeclared_reads(program: &Program) -> Vec<Diagnostic> {
     for body in program.bodies() {
         collect_scope_names(body, &mut globals);
     }
-    // DD#58: a bare name in arithmetic may be a nullary int-function call
-    // (`$((f))`), so a defined function name is a valid reference — collect
-    // them so the B2 arith-read check doesn't flag them as undeclared.
-    let funcs: HashSet<_> = program.function_defs().map(|f| f.name.clone()).collect();
-    globals.extend(funcs.iter().cloned());
+    // DD#58: function names stay out of `globals` — a function is not a
+    // variable. The sink tells a bare arithmetic call (`$(( g ))`) from a read.
+    let funcs = function_returns(program);
     let mut sink = ReadSink {
         mode: SinkMode::Flag(&mut diags),
         funcs: &funcs,
@@ -9638,7 +9641,7 @@ pub fn check_undeclared_reads(program: &Program) -> Vec<Diagnostic> {
     for body in program.bodies() {
         check_reads_in_scope(body, &globals, &mut sink);
     }
-    diags
+    dedup_identical(diags)
 }
 
 /// DD#100: which collection slots a function touches. A slot is bound by the
@@ -9989,7 +9992,7 @@ fn push_read_target_writes(c: &Command, span: Span, out: &mut Vec<(String, Span)
 /// so `collect_value_fn_operands` adds them.
 fn collect_reads(stmts: &[Statement], set: &mut HashSet<String>) {
     let empty = HashSet::new();
-    let no_funcs = HashSet::new();
+    let no_funcs = HashMap::new();
     let mut sink = ReadSink {
         mode: SinkMode::Collect(set),
         funcs: &no_funcs,
@@ -10071,8 +10074,9 @@ pub fn check_len_operands(program: &Program) -> Vec<Diagnostic> {
     for body in program.bodies() {
         collect_scope_names(body, &mut globals);
     }
+    let funcs: HashSet<&str> = program.function_defs().map(|f| f.name.as_str()).collect();
     for body in program.bodies() {
-        check_len_in_scope(body, &globals, false, &mut diags);
+        check_len_in_scope(body, &globals, false, &funcs, &mut diags);
     }
     diags
 }
@@ -10937,7 +10941,10 @@ fn check_slot_count(fname: &str, passed: usize, span: Span, diags: &mut Vec<Diag
 /// The passed name must be a collection: a declared/filled one, or a slot the
 /// enclosing function itself received (`fn g { f =A }`).
 fn check_slot_operand(name: &str, span: Span, cx: &CallArgCx, diags: &mut Vec<Diagnostic>) {
-    if cx.colls.contains(name) || is_collection_slot(name) {
+    if cx.colls.contains(name)
+        || is_collection_slot(name)
+        || read_sink_answers(name, cx.funcs.contains(name))
+    {
         return;
     }
     diags.push(Diagnostic::error_span(
@@ -12317,6 +12324,7 @@ fn check_len_in_scope(
     stmts: &[Statement],
     known: &HashSet<String>,
     in_function: bool,
+    funcs: &HashSet<&str>,
     diags: &mut Vec<Diagnostic>,
 ) {
     for stmt in stmts {
@@ -12324,17 +12332,29 @@ fn check_len_in_scope(
             // A new scope: the function's own introductions + enclosing names.
             let mut fn_known = known.clone();
             collect_scope_names(&f.body, &mut fn_known);
-            check_len_in_scope(&f.body, &fn_known, true, diags);
+            check_len_in_scope(&f.body, &fn_known, true, funcs, diags);
             continue;
         }
-        stmt.direct_exprs(&mut |e| {
-            crate::ir::walk_expr_tree(e, &mut |sub| {
-                flag_len_cmdsub(sub, known, in_function, diags);
-            });
+        check_len_in_stmt(stmt, known, in_function, funcs, diags);
+    }
+}
+
+/// One non-function statement's `$(len …)` operands, then its child bodies,
+/// which share its scope.
+fn check_len_in_stmt(
+    stmt: &Statement,
+    known: &HashSet<String>,
+    in_function: bool,
+    funcs: &HashSet<&str>,
+    diags: &mut Vec<Diagnostic>,
+) {
+    stmt.direct_exprs(&mut |e| {
+        crate::ir::walk_expr_tree(e, &mut |sub| {
+            flag_len_cmdsub(sub, known, in_function, funcs, diags);
         });
-        for body in stmt.child_bodies() {
-            check_len_in_scope(body, known, in_function, diags);
-        }
+    });
+    for body in stmt.child_bodies() {
+        check_len_in_scope(body, known, in_function, funcs, diags);
     }
 }
 
@@ -12343,6 +12363,7 @@ fn flag_len_cmdsub(
     expr: &Expr,
     known: &HashSet<String>,
     in_function: bool,
+    funcs: &HashSet<&str>,
     diags: &mut Vec<Diagnostic>,
 ) {
     let Some((builtin, name)) = len_cmdsub_operand(expr) else {
@@ -12357,7 +12378,10 @@ fn flag_len_cmdsub(
         flag_function_local_operand(&name, expr.span, in_function, diags);
         return;
     }
-    if known.contains(&name) || handled_elsewhere(&name) {
+    if known.contains(&name)
+        || handled_elsewhere(&name)
+        || read_sink_answers(&name, funcs.contains(name.as_str()))
+    {
         return;
     }
     diags.push(Diagnostic::error_span(
@@ -12441,13 +12465,14 @@ enum SinkMode<'a> {
 
 struct ReadSink<'a> {
     mode: SinkMode<'a>,
-    /// Program-wide function names. `known` deliberately merges functions with
-    /// variables so a nullary sexpr `(g)` is not flagged as an undeclared read —
-    /// but DD#103's with-args rule has to tell them apart again, because a
-    /// function is callable and a variable is not. Empty in `Collect` mode,
-    /// where every branch records the name and the distinction cannot matter
-    /// (the same reasoning that lets `collect_reads` pass an empty `known`).
-    funcs: &'a HashSet<String>,
+    /// Program-wide function names and return types, kept apart from `known`:
+    /// a function is callable and a variable is not. A bare arithmetic word
+    /// naming one is a nullary call, a read of one is SB4019 (DD#58), and
+    /// DD#103's with-args rule needs to know what is callable. Empty in
+    /// `Collect` mode, where every branch records the name and the distinction
+    /// cannot matter (the same reasoning that lets `collect_reads` pass an
+    /// empty `known`).
+    funcs: &'a HashMap<String, VarType>,
 }
 
 impl ReadSink<'_> {
@@ -12457,7 +12482,7 @@ impl ReadSink<'_> {
 
     /// DD#103: is `name` a legal *callee* for an arith sexpr `(name …)`?
     fn is_sexpr_callee(&self, name: &str) -> bool {
-        crate::resolve::is_intrinsic(name) || self.funcs.contains(name)
+        crate::resolve::is_intrinsic(name) || self.funcs.contains_key(name)
     }
 
     /// Record a name only for dead-var (Collect mode); a no-op for SB5031
@@ -12476,6 +12501,23 @@ impl ReadSink<'_> {
         self.collect_only(name);
         if let SinkMode::Discard(diags) = &mut self.mode {
             flag_discard_name(name, span, diags);
+        }
+    }
+
+    /// A collection operand — `len`/`join NAME`, `attest … in NAME`, `=NAME`
+    /// — in Flag mode. A genuinely unintroduced operand stays with its
+    /// position's own rule (SB5039, SB4030, SB5066), whose wording names the
+    /// position. Each of those advises declaring the name, and declaring a
+    /// function's or a reserved name is itself an error (SB4019, SB5092), so
+    /// those two get the verdict `$x` and `@a` get (DD#58, DD#125). Collect
+    /// and Discard reach these operands by their own routes.
+    fn flag_operand_name(&mut self, name: &str, span: Span, known: &HashSet<String>) {
+        let SinkMode::Flag(diags) = &mut self.mode else {
+            return;
+        };
+        match classify_read(name, span, known, self.funcs) {
+            ReadVerdict::Reserved(d) | ReadVerdict::Function(d) => diags.push(d),
+            ReadVerdict::Silent | ReadVerdict::Undefined => {}
         }
     }
 
@@ -12524,11 +12566,13 @@ impl ReadSink<'_> {
             SinkMode::Collect(set) => {
                 set.insert(name.to_string());
             }
-            SinkMode::Flag(diags) if name != "args" => match classify_read(name, span, known) {
-                ReadVerdict::Silent => {}
-                ReadVerdict::Reserved(d) => diags.push(d),
-                ReadVerdict::Undefined => diags.push(undefined_splat_diag(name, span)),
-            },
+            SinkMode::Flag(diags) if name != "args" => {
+                match classify_read(name, span, known, self.funcs) {
+                    ReadVerdict::Silent => {}
+                    ReadVerdict::Reserved(d) | ReadVerdict::Function(d) => diags.push(d),
+                    ReadVerdict::Undefined => diags.push(undefined_splat_diag(name, span)),
+                }
+            }
             SinkMode::Flag(_) => {}
         }
     }
@@ -12539,9 +12583,9 @@ impl ReadSink<'_> {
             SinkMode::Collect(set) => {
                 set.insert(name.to_string());
             }
-            SinkMode::Flag(diags) => match classify_read(name, span, known) {
+            SinkMode::Flag(diags) => match classify_read(name, span, known, self.funcs) {
                 ReadVerdict::Silent => {}
-                ReadVerdict::Reserved(d) => diags.push(d),
+                ReadVerdict::Reserved(d) | ReadVerdict::Function(d) => diags.push(d),
                 // The `${x:-…}` opt-out applies only here, and only to a name
                 // that is genuinely the author's — see `ReadVerdict::Reserved`.
                 ReadVerdict::Undefined if !opt_out => diags.push(undefined_scalar_diag(name, span)),
@@ -12562,22 +12606,59 @@ enum ReadVerdict {
     /// DD#125: the compiler owns the name, so neither sink's advice is
     /// takeable — SB5093 answers with advice that is.
     Reserved(Diagnostic),
+    /// DD#58: the name is a user function's. It has no variable to read, and
+    /// the naming guard forbids binding one, so — as for `Reserved` — SB5031's
+    /// advice is not takeable and `${f:-…}` is no opt-out.
+    Function(Diagnostic),
     /// The author's own name, genuinely unintroduced — the caller's rule.
     Undefined,
 }
 
-/// Classify one read. The reserved check sits *after* the scope guards (a
-/// name the program declared is SB5092's to report, once) and *before* any
-/// opt-out: `${getpid:-5}` is not an intentional default, it is a read of a
-/// name that can never be bound, and it quietly produced the default.
-fn classify_read(name: &str, span: Span, known: &HashSet<String>) -> ReadVerdict {
+/// Classify one read. The reserved and function checks sit *after* the scope
+/// guards (a name the program declared is the naming guard's to report, once)
+/// and *before* any opt-out: `${getpid:-5}` is not an intentional default, it
+/// is a read of a name that can never be bound, and it quietly produced the
+/// default.
+fn classify_read(
+    name: &str,
+    span: Span,
+    known: &HashSet<String>,
+    funcs: &HashMap<String, VarType>,
+) -> ReadVerdict {
     if !is_plain_identifier(name) || handled_elsewhere(name) || known.contains(name) {
         return ReadVerdict::Silent;
+    }
+    if let Some(&ret) = funcs.get(name) {
+        return ReadVerdict::Function(function_read_diag(name, ret, span));
     }
     match crate::resolve::reserved_read_advice(name) {
         Some(advice) => ReadVerdict::Reserved(Diagnostic::error_span(span, "SB5093", advice)),
         None => ReadVerdict::Undefined,
     }
+}
+
+/// SB4019 (DD#58): a read of a function's name, with the spellings that do
+/// call it. Before this, `$f` / `${f:-d}` / `$(( $f ))` read a variable that
+/// does not exist and `${f[0]}` / `@f` / `$(( f[0] ))` / `(len f)` reached
+/// the backend and ICEd.
+fn function_read_diag(name: &str, ret: VarType, span: Span) -> Diagnostic {
+    let bare = match ret {
+        VarType::Int => format!(", or a bare `{name}` inside `$(( … ))`"),
+        VarType::String => String::new(),
+    };
+    Diagnostic::error_span(
+        span,
+        "SB4019",
+        format!("`{name}` is a function, not a variable — call it with `$({name})`{bare}"),
+    )
+}
+
+/// The function table a `ReadSink` consults: each name and its return type.
+fn function_returns(program: &Program) -> HashMap<String, VarType> {
+    program
+        .function_defs()
+        .map(|f| (f.name.clone(), f.return_type))
+        .collect()
 }
 
 /// SB5031: a scalar read of a name nothing introduces.
@@ -12677,11 +12758,13 @@ fn attest_scope(
         crate::ir::AttestForm::Indexed { binder, array } => {
             attest_known.insert(binder.to_string());
             sink.separately_checked(array, span);
+            sink.flag_operand_name(array, span, known);
         }
         crate::ir::AttestForm::Map { key, val, map } => {
             attest_known.insert(key.to_string());
             attest_known.insert(val.to_string());
             sink.separately_checked(map, span);
+            sink.flag_operand_name(map, span, known);
         }
         crate::ir::AttestForm::Scalar { .. } => {}
     }
@@ -12693,6 +12776,7 @@ fn attest_scope(
 fn check_stmt_exprs_and_bodies(stmt: &Statement, known: &HashSet<String>, sink: &mut ReadSink) {
     if let StmtKind::Command(c) = &stmt.kind {
         check_discard_command(c, sink);
+        flag_collection_operands(c, known, sink);
     }
     if let StmtKind::Assignment(a) = &stmt.kind {
         check_assignment_reads(a, stmt.span, known, sink);
@@ -12730,13 +12814,56 @@ fn check_assignment_reads(
     }
 }
 
+/// A command's collection operands, for `ReadSink::flag_operand_name`.
+fn flag_collection_operands(c: &Command, known: &HashSet<String>, sink: &mut ReadSink) {
+    for (name, span) in collection_operands(c, sink.funcs) {
+        sink.flag_operand_name(&name, span, known);
+    }
+}
+
+/// The bare name `len`/`join` takes, and each `=NAME` at a user-function
+/// call. A sigilled operand (`$f`, `@f`) is an expansion the generic scan
+/// classifies.
+fn collection_operands(c: &Command, funcs: &HashMap<String, VarType>) -> Vec<(String, Span)> {
+    let callee = expr_literal_str(&c.name);
+    if matches!(callee, "len" | "join") {
+        c.args
+            .first()
+            .and_then(bare_name_operand)
+            .into_iter()
+            .collect()
+    } else if funcs.contains_key(callee) {
+        c.args
+            .iter()
+            .filter_map(|a| crate::ir::collection_arg_name(a).map(|n| (n, a.span)))
+            .collect()
+    } else {
+        Vec::new()
+    }
+}
+
+fn bare_name_operand(a: &Expr) -> Option<(String, Span)> {
+    match &a.kind {
+        ExprKind::Literal(s) if is_plain_identifier(s) => Some((s.clone(), a.span)),
+        _ => None,
+    }
+}
+
+/// A name `ReadSink::flag_operand_name` answers wherever it is read: a
+/// function's (SB4019, DD#58) or a reserved one (SB5093, DD#125). A positional
+/// rule whose advice is "declare it" stands down for both, since declaring
+/// either is itself an error.
+fn read_sink_answers(name: &str, is_function: bool) -> bool {
+    is_function || crate::resolve::reserved_read_advice(name).is_some()
+}
+
 fn check_discard_command(c: &Command, sink: &mut ReadSink) {
     let SinkMode::Discard(diags) = &mut sink.mode else {
         return;
     };
     let mut reads = HashSet::new();
     record_value_fn_operand(c, &mut reads);
-    if sink.funcs.contains(expr_literal_str(&c.name)) {
+    if sink.funcs.contains_key(expr_literal_str(&c.name)) {
         reads.extend(collection_args(&c.args));
     }
     for name in reads {
@@ -12787,6 +12914,10 @@ fn check_arith_reads(
 ) {
     use crate::ir::ArithExprKind::*;
     match &a.kind {
+        // DD#58: a bare word naming a function is a nullary call, not a read.
+        // An int function yields its value; a string one is type_check's
+        // SB4030, the same answer as `(f)`. `$f` is still a read (SB4019).
+        Var(name) if sink.funcs.contains_key(name) => sink.separately_checked(name, span),
         Var(name) | DollarVar(name) => sink.record(name, span, known),
         // A bare int-array cell read: the array name is read, and the index is
         // a read position too.
@@ -13157,7 +13288,7 @@ fn is_nonnumeric_index_literal(e: &Expr) -> bool {
 /// SB5056: reject any read of the don't-care binder `_`.
 pub fn check_discard_reads(program: &Program) -> Vec<Diagnostic> {
     let mut diags = Vec::new();
-    let funcs = program.function_defs().map(|f| f.name.clone()).collect();
+    let funcs = function_returns(program);
     let mut sink = ReadSink {
         mode: SinkMode::Discard(&mut diags),
         funcs: &funcs,
@@ -13843,8 +13974,8 @@ fn reserved_loop_var_diag(name: &str, span: Span) -> Option<Diagnostic> {
     Some(Diagnostic::error_span(span, "SB5080", msg))
 }
 
-/// Which half of DD#125 to check. The two run in different phases, and the
-/// split is not cosmetic.
+/// Which half of the naming guard (DD#125, and DD#58's function names) to
+/// check. The two run in different phases, and the split is not cosmetic.
 ///
 /// `Bindings` reads a name straight off a well-formed node (an assignment
 /// LHS, a declaration, a `for` variable, a `fn` name), so nothing can
@@ -13882,65 +14013,144 @@ pub fn check_duplicate_function_definitions(program: &Program) -> Vec<Diagnostic
     diags
 }
 
-/// DD#125: a name the compiler already understands is not the user's to
+/// DD#125 / DD#58: a name that already means something is not the user's to
 /// bind. Walks every site that *introduces* a name — the same set
 /// `collect_scope_names` enumerates (assignment LHS, declarations, `for`
 /// variables, read/`argv`/`match`/`keys` out-params, DD#93 attest-convert
-/// targets) plus `fn` names — and rejects a reserved one with SB5092.
+/// targets) plus `fn` names and DD#61 attest predicate binders — and rejects:
 ///
-/// Without this, `is_reserved_name`'s three resolution positions disagree:
-/// `fn getpid -> int { return 42 }` yielded the *intrinsic* in
-/// `$(( (getpid) ))` and `42` in `$(getpid)`, in one program. Reserving is
-/// also what makes a bare arithmetic word unambiguous, so `$(( wait ))` can
-/// name the intrinsic rather than an undeclared variable.
-pub fn check_reserved_names(program: &Program, scope: ReservedScope) -> Vec<Diagnostic> {
+/// - a **reserved** name with SB5092. Without this, `is_reserved_name`'s three
+///   resolution positions disagree: `fn getpid -> int { return 42 }` yielded
+///   the *intrinsic* in `$(( (getpid) ))` and `42` in `$(getpid)`, in one
+///   program. Reserving is also what makes a bare arithmetic word
+///   unambiguous, so `$(( wait ))` can name the intrinsic rather than an
+///   undeclared variable.
+/// - a user **function's** name with SB4019 (DD#58, "Name collision"). A bare
+///   arithmetic word resolves to the function, so `int f=3` beside `fn f`
+///   meant the function in `$(( f ))` and the variable in `$f`. Every binder
+///   form and every scope is covered: the check used to live in the
+///   transform's plain-assignment handler, which saw neither a declaration
+///   nor a `for`/`read`/attest binder.
+///
+/// `names` restores a bound program's local names (`__{owner}_{name}`) to the
+/// spelling the author wrote. The structural batch checks the source program
+/// and passes the identity (`SourceNames::default()`).
+pub(crate) fn check_reserved_names(
+    program: &Program,
+    scope: ReservedScope,
+    names: &crate::bindings::SourceNames,
+) -> Vec<Diagnostic> {
+    let guard = NameGuard {
+        scope,
+        functions: program.function_defs().map(|f| f.name.as_str()).collect(),
+        names,
+    };
     let mut diags = Vec::new();
     for stmt in program.bodies().flatten() {
-        check_reserved_names_stmt(stmt, scope, &mut diags);
+        guard.check_stmt(stmt, &mut diags);
     }
-    diags
+    dedup_identical(diags)
 }
 
-fn check_reserved_names_stmt(stmt: &Statement, scope: ReservedScope, diags: &mut Vec<Diagnostic>) {
-    let span = stmt.span;
-    match (&stmt.kind, scope) {
-        (StmtKind::Assignment(a), ReservedScope::Bindings) => {
-            flag_reserved(&a.name, "variable", span, diags)
+/// Drop byte-identical repeats. A pass that reports per occurrence can meet
+/// one fact twice at one location: `for (( f = 0; …; f++ ))` binds `f` in two
+/// clauses that both carry the loop's span, and the reads in `"$x ${x}"` both
+/// carry the word's. A second identical line tells the author nothing.
+fn dedup_identical(diags: Vec<Diagnostic>) -> Vec<Diagnostic> {
+    let mut unique: Vec<Diagnostic> = Vec::with_capacity(diags.len());
+    for d in diags {
+        if !unique.contains(&d) {
+            unique.push(d);
         }
-        (StmtKind::Declaration(d), ReservedScope::Bindings) => flag_declared_names(d, span, diags),
-        (StmtKind::For(f), ReservedScope::Bindings) => {
-            flag_reserved(&f.variable, "`for` variable", span, diags)
-        }
-        (StmtKind::Function(f), ReservedScope::Bindings) => {
-            flag_reserved(&f.name, "function", span, diags)
-        }
-        (StmtKind::Command(c), ReservedScope::CommandTargets) => {
-            flag_command_bindings(c, span, diags)
-        }
-        _ => {}
     }
-    for s in stmt.child_bodies().into_iter().flatten() {
-        check_reserved_names_stmt(s, scope, diags);
+    unique
+}
+
+struct NameGuard<'a> {
+    scope: ReservedScope,
+    functions: HashSet<&'a str>,
+    names: &'a crate::bindings::SourceNames,
+}
+
+impl NameGuard<'_> {
+    fn check_stmt(&self, stmt: &Statement, diags: &mut Vec<Diagnostic>) {
+        let span = stmt.span;
+        match (&stmt.kind, self.scope) {
+            (StmtKind::Assignment(a), ReservedScope::Bindings) => {
+                self.flag(&a.name, "variable", span, diags)
+            }
+            // `int a=1, b=2` binds both.
+            (StmtKind::Declaration(d), ReservedScope::Bindings) => {
+                for a in &d.assignments {
+                    self.flag(&a.name, "variable", span, diags);
+                }
+            }
+            (StmtKind::For(f), ReservedScope::Bindings) => {
+                self.flag(&f.variable, "`for` variable", span, diags)
+            }
+            // The definition is what the other binders are compared against;
+            // a second definition of the same name is SB5109's.
+            (StmtKind::Function(f), ReservedScope::Bindings) => {
+                flag_reserved(&f.name, "function", span, diags)
+            }
+            (StmtKind::Command(c), ReservedScope::CommandTargets) => {
+                self.flag_command_bindings(c, span, diags)
+            }
+            _ => {}
+        }
+        for s in stmt.child_bodies().into_iter().flatten() {
+            self.check_stmt(s, diags);
+        }
+    }
+
+    /// Names a *command* introduces: `read`/`readline`/`argv`/`match`/`keys`
+    /// out-params, DD#93's attest-convert target, and DD#61's predicate
+    /// binders. Sorted, because two bindings in one command would otherwise be
+    /// diagnosed in hash order.
+    ///
+    /// The predicate binders are not in `command_bound_names`: they are local
+    /// to the predicate, so scope collection and SB4044 must not see them.
+    fn flag_command_bindings(&self, c: &Command, span: Span, diags: &mut Vec<Diagnostic>) {
+        let mut set = HashSet::new();
+        command_bound_names(c, &mut set);
+        let mut targets: Vec<_> = set.into_iter().map(|t| (t, "variable")).collect();
+        targets.extend(
+            attest_predicate_binders(c)
+                .into_iter()
+                .map(|b| (b.to_string(), "predicate binder")),
+        );
+        targets.sort();
+        for (name, what) in targets {
+            self.flag(&name, what, span, diags);
+        }
+    }
+
+    /// SB5092 for a reserved name, else SB4019 for a function's. `what` names
+    /// the binding form so the message says which one to rename.
+    fn flag(&self, name: &str, what: &str, span: Span, diags: &mut Vec<Diagnostic>) {
+        let name = self.names.original(name);
+        if crate::resolve::is_reserved_name(name) {
+            flag_reserved(name, what, span, diags);
+        } else if self.functions.contains(name) {
+            diags.push(Diagnostic::error_span(
+                span,
+                "SB4019",
+                format!("{what} '{name}' collides with function '{name}' — rename one"),
+            ));
+        }
     }
 }
 
-/// Every name a typed declaration introduces — `int a=1, b=2` binds both.
-fn flag_declared_names(d: &Declaration, span: Span, diags: &mut Vec<Diagnostic>) {
-    for a in &d.assignments {
-        flag_reserved(&a.name, "variable", span, diags);
+/// DD#61: the predicate-local binders of an attest-all, `attest x in a [[ … ]]`
+/// (one) or `attest k v in m [[ … ]]` (two). A scalar attest binds nothing.
+fn attest_predicate_binders(c: &Command) -> Vec<&str> {
+    if expr_literal_str(&c.name) != "attest" {
+        return Vec::new();
     }
-}
-
-/// Names a *command* introduces: `read`/`readline`/`argv`/`match`/`keys`
-/// out-params, and DD#93's attest-convert target. Sorted, because two
-/// bindings in one command would otherwise be diagnosed in hash order.
-fn flag_command_bindings(c: &Command, span: Span, diags: &mut Vec<Diagnostic>) {
-    let mut set = HashSet::new();
-    command_bound_names(c, &mut set);
-    let mut targets: Vec<_> = set.into_iter().collect();
-    targets.sort();
-    for t in targets {
-        flag_reserved(&t, "variable", span, diags);
+    match crate::ir::classify_attest(&c.args) {
+        Some((crate::ir::AttestForm::Indexed { binder, .. }, _)) => vec![binder],
+        Some((crate::ir::AttestForm::Map { key, val, .. }, _)) => vec![key, val],
+        Some((crate::ir::AttestForm::Scalar { .. }, _)) | None => Vec::new(),
     }
 }
 
@@ -14381,7 +14591,7 @@ mod tests {
     #[should_panic(expected = "SB4020 rejects an assignment")]
     fn check_arith_reads_rejects_a_subscript_assign() {
         use crate::ir::ArithExpr;
-        let funcs = HashSet::new();
+        let funcs = HashMap::new();
         let mut diags = Vec::new();
         let mut sink = ReadSink {
             mode: SinkMode::Flag(&mut diags),

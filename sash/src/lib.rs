@@ -787,7 +787,11 @@ fn run_structural_checks(
     //
     // `CommandTargets` deliberately stays in the later batch — see
     // `ReservedScope`.
-    let mut reserved = validate::check_reserved_names(program, validate::ReservedScope::Bindings);
+    let mut reserved = validate::check_reserved_names(
+        program,
+        validate::ReservedScope::Bindings,
+        &bindings::SourceNames::default(),
+    );
     reserved.extend(validate::check_duplicate_function_definitions(program));
     if !reserved.is_empty() {
         print_diags(input, &reserved);
@@ -906,15 +910,17 @@ fn run_semantic_checks(
     tdiags.extend(validate::check_elide_positions(program));
     tdiags.extend(validate::check_args_immutable(program));
     tdiags.extend(validate::check_reserved_loop_var(program));
-    // SB5092 (DD#125), the *command out-param* half. Sits in this batch, not
-    // with the binding half in `run_structural_checks`, because it reads a
-    // name out of a shape an earlier check may already have rejected —
-    // `read -a arr -d :` is SB5057, and the read-target extractor hands back
-    // the `-d` flag's argument `:`. From the earlier batch it masked the
-    // arity error entirely and asked the user to rename a delimiter.
+    // SB5092 (DD#125) / SB4019 (DD#58), the *command out-param* half. Sits
+    // in this batch, not with the binding half in `run_structural_checks`,
+    // because it reads a name out of a shape an earlier check may already
+    // have rejected — `read -a arr -d :` is SB5057, and the read-target
+    // extractor hands back the `-d` flag's argument `:`. From the earlier
+    // batch it masked the arity error entirely and asked the user to rename a
+    // delimiter. This program is bound, so `names` restores local spellings.
     tdiags.extend(validate::check_reserved_names(
         program,
         validate::ReservedScope::CommandTargets,
+        names,
     ));
     let mut semantics = SemanticAnalysis {
         taint: taint_analysis,

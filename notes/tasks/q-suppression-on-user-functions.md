@@ -721,6 +721,10 @@ stage or a job.
   | a4 | `(( f ))` then `echo "after $?"` | `after 1` |
   | a8 | `int n=0` then `(( n = f + 2 ))` then `echo "n=$n"` | `n=2` |
 
+  Fixed 2026-12-11 ([journal 695](../journal/695-function-names-every-binder-every-read.md)):
+  u07, u08, u11, u14, a3, a4 and a8 now get u09's SB4030. u03 and u10 were
+  already SB5108 for their `: $(( f ))` spelling, before that change.
+
 - B121 (new): a void function escapes SB4037 when its call is redirected
   (y05, y06, y12, y18, y19). It is not a suppression question;
   `bug-peel-family-classifiers` holds it.

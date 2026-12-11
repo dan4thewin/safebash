@@ -1440,7 +1440,8 @@ fn command_pipeline_stage(
     (ssa.compound_stages.record(entry, &command), vec![])
 }
 
-/// Handle StmtKind::Assignment — variable assignment with optional function collision check.
+/// Handle StmtKind::Assignment. A binding that collides with a function's name
+/// never arrives: validate's naming guard rejects it (SB4019, DD#58).
 pub(super) fn handle_assignment(
     a: &Assignment,
     stmt: &Statement,
@@ -1453,7 +1454,6 @@ pub(super) fn handle_assignment(
         name: resolve_args_name(&a.name, state),
         ..a.clone()
     };
-    check_var_func_collision(&a.name, stmt, state);
     check_bare_collection_literal(a, stmt, state);
     if let Some(ref idx) = a.index {
         return handle_subscript_assign(a, idx, state, ssa, block);
@@ -1490,16 +1490,6 @@ fn check_bare_collection_literal(a: &Assignment, stmt: &Statement, state: &mut V
          for string keys); the keyword is what makes it a collection",
         stmt.span.line, stmt.span.col, a.name, a.name, a.name
     ));
-}
-
-/// DD#58: emit SB4019 if a variable name collides with a known function.
-fn check_var_func_collision(name: &str, stmt: &Statement, state: &mut VersionState) {
-    if state.known_functions.contains(name) {
-        state.diagnostics.push(format!(
-            "{}:{}: error [SB4019] variable '{}' collides with function '{}' — rename one",
-            stmt.span.line, stmt.span.col, name, name
-        ));
-    }
 }
 
 /// `arr[i] = val` / `map[key] = val` — subscript assignment. The

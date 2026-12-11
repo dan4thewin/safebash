@@ -1500,18 +1500,23 @@ claims with program-level helpers.
 ### 19. DD58 collisions
 
 - [x] **B75** (duplicate; DD58). Same finding as B79.
-- [ ] **B77** (open; DD58, DD125). Function names exempt every read from
+- [x] **B77** (fixed; DD58, DD125). Function names exempted every read from
   SB5031.
   - Extended 2026-10-28 in `q-suppression-on-user-functions` (Related):
     `: $(( f ))`, Q2's replacement for `- f` on an `-> int` function,
     reads a non-int `f` as 0 without calling it.
   - Still live on `09a5bd49`, native and C: `$f` is empty and bare
     arithmetic `f` is zero. Backlog: `bug-function-name-read-as-variable`.
-- [ ] **B78** (open; DD58). DD58's variable/function collision is checked
+  - Fixed 2026-12-11 (journal 695): a read is SB4019, and a bare `f` in
+    `$(( ))` or `(( ))` is the call `(f)` is (SB4030 for a string
+    function); pinned by `58.77`-`58.85` and `58.92`.
+- [x] **B78** (fixed; DD58). DD58's variable/function collision was checked
   only for a plain assignment.
   - Still live on `09a5bd49`: `int f=3` and `str f=3` compile in both
     modes while `f=3` gets SB4019. Same backlog:
     `bug-function-name-read-as-variable`.
+  - Fixed 2026-12-11 (journal 695): DD#125's naming guard gives every binder
+    form SB4019; pinned by `58.7` and `58.68`-`58.76`.
 - [ ] **B79** (open; DD58, DD55). An int function as a pipeline stage: its
   value is read as an exit status, so `fn f -> int { echo hi; return 256 };
   f | readline s` succeeds; a subsequent echo prints `[hi]`.
@@ -1521,10 +1526,13 @@ claims with program-level helpers.
     status results are distinct types, so an int stage is SB4030 even with
     `-` (DD58, journal 573). Implementation remains open in
     `q-int-function-pipeline-status`; this finding is not fixed.
-- [ ] **B80** (open; DD58, DD75). `(len f)` on a function name ICEs in
-  native and yields garbage in C.
+- [x] **B80** (fixed; DD58, DD75). `(len f)` on a function name ICEd in
+  native and yielded garbage in C.
   - Still live on `09a5bd49`: native compilation exits 1 with
     `ICE: undefined arrlen: f`; C executes and prints an arbitrary integer.
     The ordinary `$(len f)` spelling already gets SB5039. Same backlog:
     `bug-function-name-read-as-variable`; the fix must choose the proper
     source diagnostic rather than supply a backend default.
+  - Fixed 2026-12-11 (journal 695): `(len f)` is a located SB4019 read, and
+    so is `len f`, instead of SB5039's "declare it"; pinned by `58.81` and
+    `58.87`.

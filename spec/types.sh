@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup types
-plan=523
+plan=548
 echo "1..$plan" >&3
 
 set +e
@@ -803,10 +803,197 @@ run_sash 'fn f -> int { return 42; }
 x=$(f); echo $x'
 [[ $rc = 0 && $out = "42" && -z $err ]]; chk 58.6
 
-# 58.7 function/variable name collision is error
+# 58.7 function/variable name collision is error. SB4019 has several sites
+#      (parse rules among them), so the message pins this one.
 run_sash 'fn x { echo hi; }
 x=hello'
-[[ $rc != 0 && -z $out && -n $err ]]; chk 58.7
+[[ $rc != 0 && -z $out && $err == *':2:1: error [SB4019]'* \
+   && $err == *"variable 'x' collides with function 'x' — rename one"* ]]; chk 58.7
+
+# --- a function's name is never a variable (DD#58, "Name collision") ---
+#
+# The collision check used to live in the transform's plain-assignment
+# handler, so only `x=hello` (58.7) reached it. A declaration, a `for` or
+# `read` target, or an attest binder bound the name silently, and then
+# `$(( f ))` meant the function while `$f` meant the variable. The naming
+# guard now covers every binder in every scope.
+
+# 58.68 a typed declaration, and its later `$f` is not a second report:
+#       a declared clash is the guard's alone (it printed v=3)
+run_sash 'fn f { echo hi; }
+int f=3
+echo "v=$f"'
+[[ $rc != 0 && -z $out && $err == *':2:1: error [SB4019]'* \
+   && $err == *"variable 'f' collides with function 'f' — rename one"* \
+   && $(grep -c SB4019 <<< "$err") = 1 ]]; chk 58.68
+
+# 58.69 likewise a string declaration
+run_sash 'fn f { echo hi; }
+str f=3
+echo "v=$f"'
+[[ $rc != 0 && -z $out && $err == *':2:1: error [SB4019]'* \
+   && $err == *"variable 'f' collides with function 'f' — rename one"* ]]; chk 58.69
+
+# 58.70 every name of a multi-name declaration, not just the first
+run_sash 'fn f { echo hi; }
+int a=1, f=2'
+[[ $rc != 0 && -z $out && $err == *':2:1: error [SB4019]'* \
+   && $err == *"variable 'f' collides with function 'f' — rename one"* ]]; chk 58.70
+
+# 58.71 a `for` variable, named as one so the author knows which to rename
+run_sash 'fn f { echo hi; }
+for f in a b { echo $f }'
+[[ $rc != 0 && -z $out && $err == *':2:1: error [SB4019]'* \
+   && $err == *"\`for\` variable 'f' collides with function 'f' — rename one"* ]]; chk 58.71
+
+# 58.72 a function-local declaration, reported under its source spelling
+#       (DD#86 renames the local before this check runs)
+run_sash 'fn f { echo hi; }
+fn g { str f=1; echo $f; }
+g'
+[[ $rc != 0 && -z $out && $err == *':2:8: error [SB4019]'* \
+   && $err == *"variable 'f' collides with function 'f' — rename one"* ]]; chk 58.72
+
+# 58.73 a command's out-parameter, here a function-local `readline` target
+run_sash 'fn f { echo hi; }
+fn g { readline f; }
+g'
+[[ $rc != 0 && -z $out && $err == *':2:8: error [SB4019]'* \
+   && $err == *"variable 'f' collides with function 'f' — rename one"* ]]; chk 58.73
+
+# 58.74 a C-style `for` binds `f` in two clauses carrying the loop's span;
+#       one fact at one place is reported once
+run_sash 'fn f { echo hi; }
+for (( f = 0; f < 2; f++ )) { echo x }'
+[[ $rc != 0 && -z $out && $err == *':2:1: error [SB4019]'* \
+   && $(grep -c SB4019 <<< "$err") = 1 ]]; chk 58.74
+
+# 58.75 a DD#61 attest predicate binder
+run_sash 'fn f { echo hi; }
+array a=(1 2)
+attest f in a [[ -n $f ]]'
+[[ $rc != 0 && -z $out && $err == *':3:1: error [SB4019]'* \
+   && $err == *"predicate binder 'f' collides with function 'f' — rename one"* ]]; chk 58.75
+
+# 58.76 and either binder of the map form
+run_sash 'fn v { echo hi; }
+map m=([k]=x)
+attest k v in m [[ -n $k && -n $v ]]'
+[[ $rc != 0 && -z $out && $err == *':3:1: error [SB4019]'* \
+   && $err == *"predicate binder 'v' collides with function 'v' — rename one"* ]]; chk 58.76
+
+# 58.77 reading a function's name: there is no variable to read (it printed
+#       v=). SB5031's "assign it first" is no advice, since that is SB4019.
+run_sash 'fn f { echo hi; }
+echo "v=$f"'
+[[ $rc != 0 && -z $out && $err == *':2:6: error [SB4019]'* \
+   && $err == *'`f` is a function, not a variable — call it with `$(f)`'* \
+   && $err != *SB5031* ]]; chk 58.77
+
+# 58.78 `${f:-…}` is no opt-out: it is not an intentional default, it reads
+#       a name that can never be bound
+run_sash 'fn f { echo hi; }
+echo "${f:-d}"'
+[[ $rc != 0 && -z $out && $err == *SB4019* \
+   && $err == *'`f` is a function, not a variable'* ]]; chk 58.78
+
+# 58.79 the splat read
+run_sash 'fn f { echo hi; }
+for x in @f { echo $x }'
+[[ $rc != 0 && -z $out && $err == *':2:10: error [SB4019]'* \
+   && $err == *'`f` is a function, not a variable'* ]]; chk 58.79
+
+# 58.80 inside `$(( ))` only the bare word is a call (58.1); `$f` is a read
+run_sash 'fn f { echo hi; }
+int n=$(( $f + 1 ))
+echo $n'
+[[ $rc != 0 && -z $out && $err == *SB4019* \
+   && $err == *'`f` is a function, not a variable'* ]]; chk 58.80
+
+# 58.81 `len` takes a collection name, so `(len f)` is a read, never a call.
+#       It was a native ICE (`undefined arrlen: f`) and a C garbage value.
+run_sash 'fn f { echo hi; }
+int n=$(( (len f) ))
+echo "$n"'
+[[ $rc != 0 && -z $out && $err == *':2:7: error [SB4019]'* \
+   && $err == *'`f` is a function, not a variable'* && $err != *ICE* ]]; chk 58.81
+
+# 58.82 an int function is also advised to its bare arithmetic call
+run_sash 'fn g -> int { return 1; }
+echo "v=$g"'
+[[ $rc != 0 && -z $out && $err == *SB4019* \
+   && $err == *'call it with `$(g)`, or a bare `g` inside `$(( … ))`'* ]]; chk 58.82
+
+# 58.83 the attest subject is a read too; it was an ICE (no codegen slot)
+run_sash 'fn f { echo hi; }
+attest f -n'
+[[ $rc != 0 && -z $out && $err == *':2:1: error [SB4019]'* \
+   && $err == *'`f` is a function, not a variable'* && $err != *ICE* ]]; chk 58.83
+
+# 58.84 a bare string function in `$(( ))` is the same nullary call as `(f)`
+#       and gets the same SB4030. It read a variable that does not exist, so
+#       it printed n=0 and never ran f.
+run_sash 'fn f { echo hi; }
+int n=$(( f ))
+echo "n=$n"'
+[[ $rc != 0 && -z $out && $err == *':2:7: error [SB4030]'* \
+   && $err == *"\`f\` can't be called in an arithmetic sexpr — it yields a string"* ]]; chk 58.84
+
+# 58.85 two reads in one word share its span; one report
+run_sash 'fn f { echo hi; }
+echo "$f ${f}"'
+[[ $rc != 0 && -z $out && $err == *SB4019* \
+   && $(grep -c SB4019 <<< "$err") = 1 ]]; chk 58.85
+
+# 58.86 `unset` of a function names it, rather than advising `f=""`, which
+#       is SB4019
+run_sash 'fn f { echo hi; }
+unset f'
+[[ $rc != 0 && -z $out && $err == *SB4030* \
+   && $err == *'`unset f` — `f` is a function, not a variable; `unset` removes an array or map'* \
+   && $err != *'f=""'* ]]; chk 58.86
+
+# 58.87 a collection operand: SB5039 advised declaring `f`, which is SB4019
+run_sash 'fn f { echo hi; }
+int n=$(len f)
+echo $n'
+[[ $rc != 0 && -z $out && $err == *':2:13: error [SB4019]'* \
+   && $err == *'`f` is a function, not a variable'* && $err != *SB5039* ]]; chk 58.87
+
+# 58.88 `join`'s operand
+run_sash 'fn f { echo hi; }
+str s=$(join f ,)
+echo $s'
+[[ $rc != 0 && -z $out && $err == *':2:14: error [SB4019]'* \
+   && $err == *'`f` is a function, not a variable'* && $err != *SB4030* ]]; chk 58.88
+
+# 58.89 an attest-all's collection
+run_sash 'fn f { echo hi; }
+attest x in f [[ -n $x ]]'
+[[ $rc != 0 && -z $out && $err == *':2:1: error [SB4019]'* \
+   && $err == *'`f` is a function, not a variable'* && $err != *SB4030* ]]; chk 58.89
+
+# 58.90 a passed collection: SB5066 advised `array f=(…)`
+run_sash 'fn f { echo hi; }
+fn g { echo $(len A); }
+g =f'
+[[ $rc != 0 && -z $out && $err == *':3:3: error [SB4019]'* \
+   && $err == *'`f` is a function, not a variable'* && $err != *SB5066* ]]; chk 58.90
+
+# 58.91 control: the read check knows every function, not only those defined
+#       so far -- a bare call to one defined later still runs
+run_sash 'fn g { echo $(( h * 2 )); }
+fn h -> int { return 3; }
+g'
+[[ $rc = 0 && $out = "6" && -z $err ]]; chk 58.91
+
+# 58.92 the `(( … ))` statement is the same bare call, by its own entry: it
+#       read a variable that does not exist, so the else branch ran and f
+#       never did
+run_sash 'fn f { echo hi; }
+if (( f > 0 )) { echo t; } else { echo e; }'
+[[ $rc != 0 && -z $out && $err == *':2:4: error [SB4030]'* \
+   && $err == *"\`f\` can't be called in an arithmetic sexpr — it yields a string"* ]]; chk 58.92
 
 # 58.8 $(( (f) + 1 )) sexpr in expression
 run_sash 'fn f -> int { return 10; }

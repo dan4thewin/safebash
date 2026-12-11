@@ -7,7 +7,7 @@ set -eu
 . common.sh
 setup scope
 set +e
-plan=113
+plan=119
 echo "1..$plan" >&3
 
 # 86.1 `str s` with no initializer declares a string, meaningful-zero ""
@@ -785,6 +785,46 @@ run_sash 'for x in @keys { echo $x }'
 run_sash 'int status=5
 echo $(( status ))'
 [[ $rc != 0 && -z $out && $err == *SB5092* && $err != *SB5012* ]]; chk 125.22
+
+# 125.23 a DD#61 attest predicate binder binds a name too. It compiled, and
+#        the predicate's `$getpid` read the binder.
+run_sash 'array a=(1 2)
+attest getpid in a [[ -n $getpid ]]'
+[[ $rc != 0 && -z $out && $err == *':2:1: error [SB5092]'* \
+   && $err == *'cannot also be a predicate binder (DD#125)'* ]]; chk 125.23
+
+# 125.24 `unset` names the owner instead of advising `status=""` (SB5092)
+run_sash 'unset status'
+[[ $rc != 0 && -z $out && $err == *SB4030* \
+   && $err == *"\`status\` is the compiler's name (DD#125), not a variable"* \
+   && $err != *'status=""'* ]]; chk 125.24
+
+# --- the collection operands: a third read sink ---
+#
+# `len`/`join NAME`, `attest … in NAME` and `=NAME` each had a positional
+# rule whose advice was to declare the name -- SB5092 again. They now get
+# SB5093, as `$getpid` (125.16) and `@keys` (125.21) do.
+
+# 125.25 `len`'s operand: SB5039 said "Declare it"
+run_sash 'int n=$(len getpid)'
+[[ $rc != 0 && -z $out && $err == *':1:13: error [SB5093]'* \
+   && $err == *'`getpid` is a sash intrinsic'* && $err != *SB5039* ]]; chk 125.25
+
+# 125.26 `join`'s operand: SB4030 said "declare it with `array`/`map`"
+run_sash 'str s=$(join getpid)'
+[[ $rc != 0 && -z $out && $err == *':1:14: error [SB5093]'* \
+   && $err != *SB4030* ]]; chk 125.26
+
+# 125.27 an attest-all's map: SB4030 said "declare it"
+run_sash 'attest k v in status [[ -n $k && -n $v ]]'
+[[ $rc != 0 && -z $out && $err == *':1:1: error [SB5093]'* \
+   && $err != *SB4030* ]]; chk 125.27
+
+# 125.28 a passed collection: SB5066 said "declare it `array getpid=(…)`"
+run_sash 'fn g { echo $(len A); }
+g =getpid'
+[[ $rc != 0 && -z $out && $err == *':2:3: error [SB5093]'* \
+   && $err != *SB5066* ]]; chk 125.28
 
 bad=0
 for keyword in str int const; do

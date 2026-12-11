@@ -306,13 +306,38 @@ different phases:
   program binds `status` no other diagnostic about `status` is trustworthy.
   Reporting the cause alone is the same judgement the SB5002 retain makes for
   a heredoc's cascade.
-- **`CommandTargets`** — `read`/`argv`/`match`/`keys` out-params and the
-  DD#93 attest-convert target. Stays in the second batch, for the reason
-  above.
+- **`CommandTargets`** — `read`/`argv`/`match`/`keys` out-params, the
+  DD#93 attest-convert target and DD#61's predicate binders. Stays in the
+  second batch, for the reason above.
 
 Pinned by `125.22`, which asserts SB5092 **and** the absence of SB5012.
 
+### Amendment 2026-12-11: predicate binders, operands and `unset`
+
+Applying DD#58's function-name rule to this guard (journal 695) found
+three positions this DD's rule had not reached:
+
+- **Predicate binders.** `attest getpid in a [[ -n $getpid ]]` compiled
+  clean. DD#61's binders are local to the predicate, so they are rightly
+  absent from `command_bound_names`, and `CommandTargets` never saw them.
+  They are now SB5092 as a "predicate binder", at the attest.
+- **Collection operands.** `len`, `join`, `attest … in NAME` and the `=NAME`
+  slot argument name a collection without a `$`. Neither sink above saw them,
+  and SB5039, SB4030 and SB5066 each advised declaring `getpid`. A third
+  sink, `flag_operand_name`, shares `classify_read`: a reserved operand is
+  SB5093, a function's is DD#58's SB4019, and the positional rule stands
+  down for any name the sink answered (`read_sink_answers`).
+- **`unset`.** `unset status` advised `status=""`, the binding SB5092
+  rejects. It now says that `status` is the compiler's name, not a variable.
+
+The same guard now enforces DD#58: a binder of a function's name is
+SB4019, in the same walk, so no binding form can be covered by one rule and
+missed by the other. Names are restored through `SourceNames` before the
+check, so a DD#86-renamed local is reported by its source name.
+
 ### Coverage
 
-`58.54`-`58.67` (bare words, in `spec/arithmetic.sh`) and `125.16`-`125.22`
-(SB5093 and the gate split, in `spec/scope.sh`).
+`58.54`-`58.67` (bare words, in `spec/arithmetic.sh`) and `125.16`-`125.28`
+(SB5093, the gate split, predicate binders, `unset` and the collection
+operands, in `spec/scope.sh`). DD#58's side is `58.68`-`58.92` in
+`spec/types.sh`.

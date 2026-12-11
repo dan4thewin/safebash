@@ -627,8 +627,8 @@ echo "$n"'
 # `[[ … ]]`. A bare boolean is a compile error; if/&&/|| consume it;
 # `|| :` and `-` both discard it (DD#70 addendum 2026-09-09 — `-` is an
 # explicit discard, so it carries the same weight as `|| :`).
-# SB4018/SB4019 are transform diagnostics — native-only (not surfaced on
-# --emit-c yet).
+# SB4018 is a transform diagnostic and this file's SB4019 (`- !`) a parse
+# one; --emit-c surfaces both, so these run in both modes.
 
 # e.b70.tbare a bare `[[ … ]]` result is unused → SB4018
 # e.b70.tdash `-` on a `[[ … ]]` discards the result — legal
