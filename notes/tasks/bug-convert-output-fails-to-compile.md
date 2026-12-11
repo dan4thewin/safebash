@@ -50,6 +50,13 @@ kin in `[[ ]]` are SB5019.
 | g04 | `n="3"` / `[ "$n" -gt 2 ] && echo big` | `[[ $n -gt 2 ]]`, under a MANUAL marker | SB5019 |
 | x10 | `declare -i n=4` / `[[ $((n)) -gt 3 ]] && echo big` | unchanged, under a MANUAL marker | SB5019 |
 | g03 | `declare -i n=3` / `[ $n -eq 3 -a $n -lt 5 ] && echo both` | `[[ $n -eq 3 -a $n -lt 5 ]]` | SB4014 "expected ']]'" |
+| nb1 | `n=2` / `[[ "$n " -lt 3 ]] && echo lt` | unchanged | SB5019 |
+
+nb1 is from journal 699, with the same result on `7652c548`.
+`try_numeric_comparison` splits the test on whitespace, so a quoted operand
+holding a blank (`"$n "`, `" ${n}"`) becomes two words, and the test is not
+taken for a numeric one. Without the blank, `"${n}"` gets the "too complex"
+marker, as g04 does.
 
 **`$#` in a function.** A bash function takes any number of arguments; a
 sash function's arity comes from the arguments it reads.
@@ -70,6 +77,9 @@ sash function's arity comes from the arguments it reads.
 | cf4 | `x=$(( $(echo 3) + 1 ))` | unchanged | SB4035 "a nested `$( … )` or `$(( … ))` is not an arithmetic operand" |
 | m9 | `/bin/true` / `x=$(( $( [[ $? == 0 ]] && echo 1 ) + 1 ))` | two statements: a spurious `(( $( [[ $? == 0 ]] && echo 1 ) + 1 ))`, then `x=$(( $( [[ "$(status)" == 0 ]] && echo 1 ) + 1 ))` | SB4035 on each |
 | ng1 | `a=(p q); echo "${a[-1]}"` | `array a=(p q)`, the read unchanged | SB4030 "negative literal index on indexed array 'a' — indices do not count from the end" |
+| lc1 | `[ \` / `  1 = 1 ] && echo y` (a line continuation inside a test) | `[[ \ 1 == 1 ]] && echo y`, on one line | SB4014 "expected ']]'" |
+| ev1 | `echo "${HOME}"` | unchanged (`"$HOME"` becomes a `getenv` hoist; `"${HOME}"` does not) | SB5018 "$HOME is not available directly — use $(getenv HOME)" |
+| aq1 | `x=2` / `echo $(( "$x" + 1 ))` | `echo $(( "${x:?x is not an integer}" + 1 ))` | SB4035 "invalid numeric literal '"'" |
 
 m9 is the one that is more than a missing conversion. The extra statement
 repeats the capture, with its `$?` unconverted. It is loud today only because
@@ -77,7 +87,16 @@ SB4035 rejects both lines. If they ever compiled, the capture would run
 twice. cf6 and s16 have the same shape. Without the `$?` (m10), without the
 arithmetic (m11), or as `echo $((…))` (m12), there is no extra statement.
 
-ng1 is also from journal 698, with the same result on `89213fc5`.
+ng1 is also from journal 698, with the same result on `89213fc5`. lc1 is
+from journal 699, with the same result on `7652c548`; `if [ 1 = 1 \` /
+`  ]; then …` gives `[[ 1 == 1 \ ]]` and SB4014 the same way. Folding the
+two lines into one also moves every later CHECK, MANUAL or hoist line down a
+line: [`bug-convert-prefix-line-misplaced`](bug-convert-prefix-line-misplaced.md).
+
+ev1 and aq1 are also from journal 699, with the same result on `7652c548`.
+An unquoted `echo ${HOME}` is left as written too, under only the SC2086
+CHECK. Bash removes aq1's quotes inside arithmetic, and sash reads the `"` as
+a numeric literal; `(( "$x" > 1 ))` fails the same way.
 
 **Collections and fills.** Found by
 [journal 698](../journal/698-sb5055-in-every-scope.md); `f.txt` holds two

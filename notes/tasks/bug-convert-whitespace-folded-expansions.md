@@ -1,16 +1,51 @@
 title: "The converter skips an expansion whose node absorbed the preceding whitespace"
-status: open
+status: done
 priority: P2
 kind: bug
 depends: []
 gates:
-  - "`f2` and `f3` print bash's ` y` and `a y` in both backends"
-  - "every other row below converts as its separator-free control does, keeping the separator byte for byte"
-  - "no patch span starts on the folded whitespace: a fix that relaxes only the text test reintroduces journal 289's `\"$1 $1\"` → `\"$a$a\"`"
-  - "existing `spec/convert.sh` text and round-trip specs keep their results"
-  - "round-trip specs (convert, compile, run, compare with bash) cover the backtick and one braced family, and fail before the repair and under its reversion"
+  - "[DONE journal 699, spec 57.226] `f2` and `f3` print bash's ` y` and `a y` in both backends"
+  - "[DONE journal 699] every other row below converts as its separator-free control does, keeping the separator byte for byte"
+  - "[DONE journal 699, stub B] no patch span starts on the folded whitespace: a fix that relaxes only the text test reintroduces journal 289's `\"$1 $1\"` → `\"$a$a\"`"
+  - "[DONE journal 699] existing `spec/convert.sh` text and round-trip specs keep their results"
+  - "[DONE journal 699, specs 57.226-57.229] round-trip specs (convert, compile, run, compare with bash) cover the backtick and one braced family, and fail before the repair and under its reversion"
 
 # The converter skips an expansion whose node absorbed the preceding whitespace
+
+## Resolution (journal 699)
+
+Done. `own_start` takes a node's start from its opening token (`$`, `${`,
+`$(`, a backtick, `$((`, `$[`), whose end is exact; `own_text` reads from
+there. Every text test and every patch start in the converter uses them,
+including journal 289's simple-expansion case (`expansion_start` is gone).
+Of the 40 probe rows, 39 now print what bash prints or fail as their
+separator-free control does, in both backends. The 40th,
+`[[ " ${n}" -lt 3 ]]`, loses its control's MANUAL marker because
+`try_numeric_comparison` splits the test on whitespace. A blank in any
+quoted operand does that, with or without the fold (catalogued as `nb1`).
+Specs 57.226-57.229 pin the backtick, braced and special, `$\`
+escape and `$[ ]` families; each was red on `7652c548`, and the
+reversion stubs that put the blank back into the text or the start turned
+them red again.
+
+The same probes found three more faults, each filed separately:
+
+- [`bug-convert-dollar-bracket-arithmetic`](bug-convert-dollar-bracket-arithmetic.md)
+  (done): `$[ … ]` was left for sash to print as text.
+- [`bug-convert-bracket-splat-multiword`](bug-convert-bracket-splat-multiword.md)
+  (done): a bracket splat in a list became a one-word join.
+- [`bug-convert-prefix-line-misplaced`](bug-convert-prefix-line-misplaced.md)
+  (open): a CHECK, MANUAL or hoisted line can land inside a string or
+  heredoc, or a line away from the statement it serves.
+
+The bracket-splat work also found a compiler gap:
+[`bug-named-splat-not-sole-for-source`](bug-named-splat-not-sole-for-source.md).
+
+Checking the rows against their controls found three loud conversions that
+the fold does not cause. They are now rows `nb1`, `ev1` and `aq1` of
+[`bug-convert-output-fails-to-compile`](bug-convert-output-fails-to-compile.md).
+
+## Found
 
 Found by [journal 698](../journal/698-sb5055-in-every-scope.md). Every result
 below is the same on `89213fc5` and after journal 698; the silent rows are

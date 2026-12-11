@@ -68,7 +68,7 @@ before any sugar is implemented** — no ad-hoc keep/drop. Candidates:
 | nested `` `…` `` | `$(…)` | drop/reject (§2) |
 | `[ … ]` (single bracket) | `[[ … ]]` | drop — different quoting/word-splitting |
 | `let x=…` | `(( x = … ))` | review |
-| `$[ … ]` (old arith) | `$(( … ))` | review |
+| `$[ … ]` (old arith) | `$(( … ))` | review — no verdict in the ratified table; sash-convert rewrites it (journal 699); [`q-dollar-bracket-literal`](q-dollar-bracket-literal.md) |
 | `for x; do` (no `in`) | `for x in "$@"` | review |
 | `${var-x}` (no colon) | `${var:-x}` | check converter (already handled, spec 57.7) |
 

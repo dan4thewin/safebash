@@ -6,7 +6,7 @@ set -eu
 # Run only in native mode to avoid 3× redundancy.
 [[ ${SASH_MODE:-native} != native ]] && exit 0
 setup convert
-plan=280
+plan=290
 echo "1..$plan" >&3
 
 set +e
@@ -797,9 +797,9 @@ echo "${a[@]}"'
 
 # ── DD#75 retired bracket forms ──────────────────────────────
 # `${a[@]}` / `${a[*]}` / `${!a[@]}` are rejected by the compiler (SB4038).
-# What replaces one depends on context: `@a` is a splat and is legal only as
-# a for-in source, `$(join a)` is a scalar, and `$(keys m)` is a splat that
-# cannot be joined at all (SB5025).
+# What replaces one depends on context: `@a` is a splat, legal as a for-in
+# source or an array-literal element, `$(join a)` is a scalar, and `$(keys m)`
+# is a splat that cannot be joined at all (SB5025).
 
 # 57.93 a for-in source becomes the bare splat, quotes and all
 run_convert '#!/bin/bash
@@ -2506,6 +2506,183 @@ for mode in native c; do
     [[ $rc = 0 && -z $err && -z $rerr && $out = q ]] || bad=1
 done
 [[ $bad = 0 ]]; chk 57.225
+
+
+# ── Blanks the grammar folds into an expansion ───────────────
+# Stock tree-sitter-bash starts an expansion inside a double-quoted string on
+# the blank before it, when that blank follows the opening quote or another
+# expansion. Replacing that span deleted the blank, and testing its text
+# missed the construct, which then passed through unconverted (journal 699).
+
+# 57.226 a backtick substitution after a folded blank still becomes `$( )`,
+# and the blank survives
+run_convert "$(cat <<'EOF'
+echo " `echo y`"
+s=a; echo "$s `echo y`"
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted == *'echo " $(echo y)"'* \
+   && $converted == *'echo "$s $(echo y)"'* ]] || bad=1
+for mode in native c; do
+    SASH_MODE=$mode run_sash "$converted"
+    [[ $rc = 0 && -z $err && -z $rerr && $out = $' y\na y' ]] || bad=1
+done
+[[ $bad = 0 ]]; chk 57.226
+
+# 57.227 so do braced and special expansions, which were left unconverted
+# for the compiler to reject
+run_convert "$(cat <<'EOF'
+f() { echo "$1 ${#}"; }
+f a
+s=ab; echo "$s ${#s}"
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted == *'echo "$1 $#"'* \
+   && $converted == *'echo "$s $(strlen $s)"'* ]] || bad=1
+for mode in native c; do
+    SASH_MODE=$mode run_sash "$converted"
+    [[ $rc = 0 && -z $err && -z $rerr && $out = $'a 1\nab 2' ]] || bad=1
+done
+[[ $bad = 0 ]]; chk 57.227
+
+# 57.228 a bash `$\` escape after a folded blank keeps the blank
+run_convert "$(cat <<'EOF'
+echo " $\a"
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted == *'echo " $'*'\x24\x5c\x61'* ]] || bad=1
+for mode in native c; do
+    SASH_MODE=$mode run_sash "$converted"
+    [[ $rc = 0 && -z $err && -z $rerr && $out = ' $\a' ]] || bad=1
+done
+[[ $bad = 0 ]]; chk 57.228
+
+# 57.229 bash's deprecated `$[ … ]` is `$(( … ))` under an older spelling, and
+# sash printed it as literal text. Only the delimiters change, so what is
+# inside is still converted; a folded blank survives
+run_convert "$(cat <<'EOF'
+echo $[1+2]
+echo " $[1+2]"
+i=1; echo "$[i+1] $[i+2]"
+echo "$[i+1]x"
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted == *'echo $((1+2))'* \
+   && $converted == *'echo " $((1+2))"'* && $converted != *'$['* ]] || bad=1
+for mode in native c; do
+    SASH_MODE=$mode run_sash "$converted"
+    [[ $rc = 0 && -z $err && -z $rerr && $out = $'3\n 3\n2 3\n2x' ]] || bad=1
+done
+[[ $bad = 0 ]]; chk 57.229
+
+# ── A retired bracket splat in a list ────────────────────────
+# Bash makes one word per element of `"${a[@]}"`, and of an unquoted
+# `${a[@]}` or `${a[*]}`, in every list — a for-in header, an array literal,
+# a command's arguments. Only a quoted `"${a[*]}"` is one joined word.
+
+# 57.230 an array-literal element becomes the splat — it was joined into one
+# element. A map entry's value is a single word, and keeps the join
+run_convert "$(cat <<'EOF'
+a=(p q); e=()
+b=("${a[@]}"); c=(x "${a[@]}" y); d=("${e[@]}")
+declare -A m=([k]="x ${a[@]}")
+echo "${#b[@]} ${#c[@]} ${c[3]} ${#d[@]} ${m[k]}"
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted == *'array b=(@a); array c=(x @a y); array d=(@e)'* \
+   && $converted == *'map m=([k]="x $(join a)")'* ]] || bad=1
+for mode in native c; do
+    SASH_MODE=$mode run_sash "$converted"
+    [[ $rc = 0 && -z $err && -z $rerr && $out = '2 4 y 0 x p q' ]] || bad=1
+done
+[[ $bad = 0 ]]; chk 57.230
+
+# 57.231 a quoted `"${a[*]}"` is one joined word even spliced into a larger
+# for-in word — it was emitted as a literal `@a`. Sash then rejects the
+# one-iteration loop, as it would a hand-written one (SB5009)
+run_convert "$(cat <<'EOF'
+a=(p q); for v in "x ${a[*]}"; do echo "[$v]"; done
+EOF
+)"
+bad=0
+[[ $rc = 0 && -z $err && $out == *'for v in "x $(join a)";'* ]] || bad=1
+SASH_MODE=native run_sash "$out"
+[[ $bad = 0 && $rc != 0 && $err == *SB5009* ]]; chk 57.231
+
+# 57.232 spliced into a larger word, a splat makes one word per element, the
+# surrounding text joined to the first and last. Sash has no such form, so
+# each stays behind a MANUAL rather than become a join, which changed how
+# many words the list held — the folded blank of `" ${a[@]}"` included
+run_convert "$(cat <<'EOF'
+a=(p q)
+printf '%s\n' "x ${a[@]}"
+printf '%s\n' " ${a[@]}"
+for v in "x ${a[@]}"; do echo "[$v]"; done
+b=("x${a[@]}")
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err \
+   && $(grep -c '^# MANUAL: .* inside a larger word' <<<"$converted") = 4 \
+   && $(grep -v '^#' <<<"$converted" | grep -cF '${a[@]}') = 4 ]] || bad=1
+SASH_MODE=native run_sash "$converted"
+[[ $bad = 0 && $rc != 0 && $err == *SB4038* ]]; chk 57.232
+
+# 57.233 an unquoted `${a[*]}` command argument is one word per element, as
+# `"${a[@]}"` is, and needs the same explicit empty case (SB5032) — it was
+# joined into one argument
+run_convert "$(cat <<'EOF'
+a=(p q); printf '%s\n' ${a[*]}
+EOF
+)"
+[[ $rc = 0 && -z $err && $out == *'# MANUAL: `${a[*]}` as a command argument'*SB5032* \
+   && $out != *"'%s\\n' \$(join a)"* ]]; chk 57.233
+
+# 57.234 an unquoted splat in a for-in header or an array literal becomes the
+# splat with a CHECK: bash goes on to split and glob each element
+run_convert "$(cat <<'EOF'
+a=(p q); for v in ${a[@]}; do echo "[$v]"; done
+b=(${a[*]}); echo "${#b[@]}"
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err \
+   && $(grep -c '^# CHECK: unquoted .* re-splits each element' <<<"$converted") = 2 \
+   && $converted == *'for v in @a;'* && $converted == *'array b=(@a);'* ]] || bad=1
+for mode in native c; do
+    SASH_MODE=$mode run_sash "$converted"
+    [[ $rc = 0 && -z $err && -z $rerr && $out = $'[p]\n[q]\n2' ]] || bad=1
+done
+[[ $bad = 0 ]]; chk 57.234
+
+# 57.235 a splat beside other words in a for-in list: a sash splat must be the
+# header's sole source (DD#69), so the conversion says so — `for v in x @a`
+# compiled, and ran the splat as one joined word
+run_convert "$(cat <<'EOF'
+a=(p q)
+for v in x "${a[@]}"; do echo "[$v]"; done
+for v in "${a[@]}" "${a[@]}"; do echo "[$v]"; done
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err \
+   && $(grep -c '^# MANUAL: .* beside other words in a for-in list' <<<"$converted") = 2 \
+   && $converted != *'in x @a'* && $converted != *'in @a @a'* ]] || bad=1
+SASH_MODE=native run_sash "$converted"
+[[ $bad = 0 && $rc != 0 && $err == *SB4038* ]]; chk 57.235
 
 set -e
 tally

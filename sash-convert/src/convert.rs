@@ -35,13 +35,14 @@ impl Patch {
 
     /// Replace `node`'s source span with `replacement`. `original` is
     /// captured for --annotate; pass None when the original isn't
-    /// already in hand.
+    /// already in hand. The span starts at [`own_start`], so a blank the
+    /// grammar folded into the node survives the replacement.
     fn replace_node(
         node: tree_sitter::Node,
         replacement: String,
         original: Option<String>,
     ) -> Self {
-        Patch::replace_span(node.start_byte(), node.end_byte(), replacement, original)
+        Patch::replace_span(own_start(node), node.end_byte(), replacement, original)
     }
 
     /// Replace an explicit byte range. Needed when the span to replace is
@@ -148,7 +149,7 @@ fn preserve_bash_dollar_escape(node: Node, source: &str) -> Option<Patch> {
             .is_none_or(u8::is_ascii_whitespace);
         // Keep the continuation and its source line; only encode the literal dollar.
         return (quoted || boundary).then(|| {
-            Patch::replace_span(node.start_byte(), node.end_byte(), "$'\\x24'".into(), None)
+            Patch::replace_span(own_start(node), node.end_byte(), "$'\\x24'".into(), None)
         });
     }
     let slash = if quoted && !matches!(escaped, '\\' | '"' | '$' | '`') {
@@ -162,7 +163,7 @@ fn preserve_bash_dollar_escape(node: Node, source: &str) -> Option<Patch> {
         format!("\\U{:08x}", u32::from(escaped))
     };
     Some(Patch::replace_span(
-        node.start_byte(),
+        own_start(node),
         node.end_byte() + 1 + escaped.len_utf8(),
         format!("$'\\x24{slash}{character}'"),
         None,
@@ -283,7 +284,7 @@ fn walk_node(
         && (is_string_test_operand(node, source)
             || is_string_collection_element(node, source, collections))
     {
-        patches.push(Patch::insert_at(node.start_byte(), "\""));
+        patches.push(Patch::insert_at(own_start(node), "\""));
         patches.push(Patch::insert_at(node.end_byte(), "\""));
     }
     match node.kind() {
@@ -330,7 +331,7 @@ fn walk_node(
                         patches.push(Patch::replace_node(
                             node,
                             d,
-                            Some(node_text(node, source).to_string()),
+                            Some(own_text(node, source).to_string()),
                         ));
                         return;
                     }
@@ -360,7 +361,7 @@ fn walk_node(
                             patches.push(Patch::replace_node(
                                 node,
                                 d,
-                                Some(node_text(node, source).to_string()),
+                                Some(own_text(node, source).to_string()),
                             ));
                             return;
                         }
@@ -369,6 +370,11 @@ fn walk_node(
             }
             convert_expansion(node, source, patches, prefix_lines, collections);
         }
+        // Bash's deprecated `$[ … ]` is `$(( … ))` under an older spelling;
+        // sash has only the second, and leaves the first as literal text.
+        // Only the delimiters are replaced, so the recursion below still
+        // converts what is inside.
+        "arithmetic_expansion" => convert_dollar_bracket(node, patches),
         "for_statement" if node.child(0).is_some_and(|c| c.kind() == "select") => {
             let line = node.start_position().row;
             prefix_lines.push((
@@ -428,11 +434,11 @@ fn walk_node(
         }
         // tree-sitter-bash 0.25 cannot parse a nested subscript — `${a[a[0]]}`
         // yields an ERROR node spanning the whole expansion instead of an
-        // `expansion`. The text is still exact, so the DD#80 rewrite applies
-        // unchanged. Returning early skips the recursion, which would
-        // otherwise patch the malformed children underneath this span.
+        // `expansion`. Its own text is still the expansion's, so the DD#80
+        // rewrite applies unchanged. Returning early skips the recursion, which
+        // would otherwise patch the malformed children underneath this span.
         "ERROR" => {
-            let text = node_text(node, source);
+            let text = own_text(node, source);
             if let Some(inner) = text.strip_prefix("${").and_then(|t| t.strip_suffix('}')) {
                 if let Some(replacement) = subscript_expansion(inner, collections) {
                     patches.push(Patch::replace_node(
@@ -1259,18 +1265,21 @@ fn herestring_producer(
 
 /// The command inside a here-string word that is nothing but a command
 /// substitution — `$(ls)` or `"$(ls)"`. Returns the substituted command,
-/// which becomes the pipeline's producer.
+/// which becomes the pipeline's producer. `" $(ls)"` is not one: the
+/// grammar folds its blank into the substitution, and the blank is data.
 fn sole_command_substitution<'a>(word: Node<'a>, source: &[u8]) -> Option<Node<'a>> {
     let sub = match word.kind() {
         "command_substitution" => word,
         "string" if word.named_child_count() == 1 => {
             let only = word.named_child(0)?;
-            (only.kind() == "command_substitution" && only.end_byte() + 1 == word.end_byte())
-                .then_some(only)?
+            (only.kind() == "command_substitution"
+                && own_start(only) == word.start_byte() + 1
+                && only.end_byte() + 1 == word.end_byte())
+            .then_some(only)?
         }
         _ => return None,
     };
-    let text = node_text(sub, source);
+    let text = own_text(sub, source);
     let inner = text.strip_prefix("$(")?.strip_suffix(')')?;
     (!inner.trim().is_empty()).then_some(())?;
     // The substituted command is every named child between `$(` and `)`;
@@ -1939,7 +1948,7 @@ fn is_int_expansion(node: Node, source: &[u8], int_typed: &HashSet<String>) -> b
             }
         }),
         "expansion" => {
-            let text = node_text(node, source);
+            let text = own_text(node, source);
             let inner = text
                 .strip_prefix("${")
                 .and_then(|t| t.strip_suffix('}'))
@@ -2022,7 +2031,7 @@ fn is_bare_braced_read(node: Node, source: &[u8]) -> bool {
     if node.named_child_count() != 1 {
         return false;
     }
-    let text = node_text(node, source);
+    let text = own_text(node, source);
     let Some(inner) = text.strip_prefix("${").and_then(|t| t.strip_suffix('}')) else {
         return false;
     };
@@ -2179,7 +2188,7 @@ fn convert_function_args(
             start,
             end,
             "$(join args)".to_string(),
-            Some(node_text(node, source).to_string()),
+            Some(own_text(node, source).to_string()),
         ));
     };
     match name {
@@ -2193,7 +2202,7 @@ fn convert_function_args(
                     start,
                     end,
                     "$#".to_string(),
-                    Some(node_text(node, source).to_string()),
+                    Some(own_text(node, source).to_string()),
                 ));
             }
         }
@@ -2261,10 +2270,10 @@ fn args_splat_context(node: Node, source: &[u8]) -> bool {
 /// quoting wrappers only. `None` when the node is the command name itself, or
 /// is not in command-argument position at all.
 ///
-/// Stricter than [`enclosing_command_name`], which keeps walking through any
-/// ancestor: a `$@` on an assignment right-hand side has a `command` ancestor
-/// in tree-sitter-bash, and treating that as an argument slot would emit a
-/// splat where a joined string is meant.
+/// Only the quoting wrappers are looked through, not any ancestor: a `$@` on
+/// an assignment right-hand side has a `command` ancestor in tree-sitter-bash,
+/// and treating that as an argument slot would emit a splat where a joined
+/// string is meant.
 fn argument_command_name(node: Node, source: &[u8]) -> Option<String> {
     let mut cur = node;
     while let Some(p) = cur.parent() {
@@ -2294,10 +2303,10 @@ fn convert_simple_expansion(
     // they are the caller's args (clean) and pass through unchanged; only
     // top-level positionals are rewritten to the argv/arg/argc builtins.
     let in_function = has_ancestor_kind(node, "function_definition");
+    let start = own_start(node);
+    let end = node.end_byte();
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        let start = expansion_start(node, child, source);
-        let end = node.end_byte();
         match child.kind() {
             "variable_name" => {
                 let name = node_text(child, source);
@@ -2337,7 +2346,7 @@ fn convert_simple_expansion(
                         start,
                         end,
                         keyword.to_string(),
-                        Some(node_text(node, source).to_string()),
+                        Some(own_text(node, source).to_string()),
                     ));
                     continue;
                 }
@@ -2371,27 +2380,6 @@ fn convert_simple_expansion(
             }
             _ => {}
         }
-    }
-}
-
-/// The byte offset of the `$` that opens this expansion.
-///
-/// Not `node.start_byte()`. Stock tree-sitter-bash 0.25 gives the second and
-/// later `simple_expansion` nodes inside one double-quoted string a span that
-/// includes the preceding whitespace: in `"$1 $1"` the second node spans
-/// `" $1"` and in `"$HOME $HOME"` it spans `" $HOME"`. Replacing that span
-/// deletes the separator, so `echo "$1 $1"` converted to `echo "$a$a"` — a
-/// silent change to the program's output, in every expansion family the
-/// converter rewrites.
-///
-/// The name child's own start is exact, and a `simple_expansion` is always a
-/// `$` immediately followed by the name, so step back one byte and check.
-fn expansion_start(node: Node, child: Node, source: &[u8]) -> usize {
-    let candidate = child.start_byte().saturating_sub(1);
-    if source.get(candidate) == Some(&b'$') {
-        candidate
-    } else {
-        node.start_byte()
     }
 }
 
@@ -2543,7 +2531,8 @@ fn convert_expansion(
     prefix_lines: &mut Vec<(usize, String)>,
     collections: &Names,
 ) {
-    let text = node_text(node, source);
+    let text = own_text(node, source);
+    let start = own_start(node);
 
     // ${1}, ${2}, etc. → $(- arg N); ${@} → $(argv); ${#} → user-arg count.
     // Function-local positionals (inside a function body) pass through.
@@ -2552,11 +2541,12 @@ fn convert_expansion(
         let in_function = has_ancestor_kind(node, "function_definition");
         // The braced spellings are the same positionals as the bare ones, so
         // they take the same treatment — hoist + placeholder attest, the
-        // argv[1:] slice, and the `(argc)` sexpr. `${…}` is matched on its own
-        // text here, so its span is exact and needs no `expansion_start`.
+        // argv[1:] slice, and the `(argc)` sexpr. Every span starts at
+        // `own_start`, never `node.start_byte()`: in `"$1 ${1}"` the second
+        // node begins on the blank, and replacing from there deletes it.
         if inner.chars().all(|c| c.is_ascii_digit()) {
             if !in_function {
-                patches.push(positional_hoist(node.start_byte(), node.end_byte(), inner));
+                patches.push(positional_hoist(start, node.end_byte(), inner));
             }
             return;
         }
@@ -2565,14 +2555,14 @@ fn convert_expansion(
                 convert_function_args(
                     node,
                     inner,
-                    node.start_byte(),
+                    start,
                     node.end_byte(),
                     source,
                     patches,
                     prefix_lines,
                 );
             } else {
-                convert_splat(node, node.start_byte(), source, patches, prefix_lines);
+                convert_splat(node, start, source, patches, prefix_lines);
             }
             return;
         }
@@ -2581,7 +2571,7 @@ fn convert_expansion(
                 convert_function_args(
                     node,
                     inner,
-                    node.start_byte(),
+                    start,
                     node.end_byte(),
                     source,
                     patches,
@@ -2686,9 +2676,17 @@ fn bracket_splat(inner: &str) -> Option<(&str, char)> {
 }
 
 /// What replaces a retired bracket form depends on where it sits, because the
-/// sash spellings are not interchangeable: `@a` is a splat and is legal only
-/// as a for-in source, `$(join a)` is a scalar, and `$(keys m)` is a splat
-/// that cannot be joined at all (SB5025).
+/// sash spellings are not interchangeable: `@a` is a splat, legal as a for-in
+/// source or an array-literal element, `$(join a)` is a scalar, and
+/// `$(keys m)` is a splat that cannot be joined at all (SB5025).
+///
+/// Bash's `"${a[@]}"` and the unquoted `${a[@]}` / `${a[*]}` make one word per
+/// element; only a quoted `"${a[*]}"` is one joined word. In a list — a for-in
+/// source, an array literal, a command's arguments — a form that is a whole
+/// word converts to the splat. Spliced into a larger word (`"x ${a[@]}"`,
+/// `x${a[@]}y`) it joins the surrounding text to the first and last elements,
+/// which sash cannot express, so it stays unconverted behind a MANUAL: a join
+/// there would silently change how many words the list holds.
 fn convert_bracket_splat(
     node: Node,
     name: &str,
@@ -2698,24 +2696,21 @@ fn convert_bracket_splat(
     prefix_lines: &mut Vec<(usize, String)>,
     collections: &Names,
 ) {
-    // A form that is a whole quoted word carries its quotes into the rewrite —
-    // `"@a"` is rejected (SB5026) and `"$(join a)"` would be redundant. A form
-    // spliced into a larger string (`"pre${a[@]}"`) is not a whole word, and
-    // only the expansion itself is replaced.
-    let target = match node.parent() {
-        Some(p) if p.kind() == "string" && p.child_count() == 3 => p,
+    let spelling = own_text(node, source);
+    let line = hint_line(node);
+    // A form that is a whole quoted string carries its quotes into the
+    // rewrite — `"@a"` is rejected (SB5026) and `"$(join a)"` would be
+    // redundant. A form spliced into a larger string (`"pre${a[@]}"`, or
+    // `" ${a[@]}"`, whose blank the grammar folds into the expansion) is not,
+    // and only the expansion itself is replaced.
+    let quoted = node.parent().filter(|p| p.kind() == "string");
+    let target = match quoted {
+        Some(p) if p.child_count() == 3 && own_start(node) == p.start_byte() + 1 => p,
         _ => node,
     };
-    let whole_arg = target
-        .parent()
-        .is_some_and(|p| p.kind() == "command" || p.kind() == "for_statement");
-    let quoted_join = target.id() != node.id() && kind == '*';
-    let in_for = for_in_header_loop(node).is_some();
-    let discarded = whole_arg && enclosing_command_name(node, source) == Some(":");
-    let line = node.start_position().row;
 
     if kind == '!' {
-        if !in_for {
+        if for_in_header_loop(node).is_none() {
             prefix_lines.push((
                 line,
                 format!(
@@ -2744,47 +2739,122 @@ fn convert_bracket_splat(
         return;
     }
 
-    // `"${a[*]}"` is the joined string even in a for-in header — it is one
-    // word, so the loop runs once. `${a[@]}` and unquoted `${a[*]}` are the
-    // elements.
-    if (in_for || discarded) && !quoted_join {
-        patches.push(Patch::replace_node(target, format!("@{name}"), None));
+    let join = format!("$(join {name})");
+    // `"${a[*]}"` is one joined word wherever it sits; in a for-in header the
+    // loop runs once.
+    if kind == '*' && quoted.is_some() {
+        patches.push(Patch::replace_node(target, join, None));
         return;
     }
-
-    // A command splat needs an explicit empty case (SB5032). `echo` instead
-    // requires a join (SB5030); `[*]` is already the joined-string form.
-    if kind == '@' && whole_arg && enclosing_command_name(node, source).is_some_and(|c| c != "echo")
-    {
-        prefix_lines.push((
+    let (word, list) = splat_word_context(target, source);
+    let whole = word.id() == target.id();
+    match list {
+        // `echo` joins its arguments anyway, and rejects a splat (SB5030).
+        SplatList::Command(c) if c == "echo" => {
+            patches.push(Patch::replace_node(target, join, None));
+        }
+        // `:` discards its arguments, so any legal spelling will do.
+        SplatList::Command(c) if c == ":" => {
+            let rewrite = if whole { format!("@{name}") } else { join };
+            patches.push(Patch::replace_node(target, rewrite, None));
+        }
+        // A command splat needs an explicit empty case (SB5032).
+        SplatList::Command(_) if whole => prefix_lines.push((
             line,
             format!(
-                "# MANUAL: `${{{name}[@]}}` as a command argument — an empty array would run the \
+                "# MANUAL: `{spelling}` as a command argument — an empty array would run the \
              command with zero arguments. Choose explicitly: `@{{{name}:~}}` passes zero arguments, \
              `@{{{name}:-}}` passes one empty argument, `@{{{name}:-WORD}}` passes one fallback \
              argument, and `@{{{name}:?WORD}}` aborts (SB5032). Use `$(join {name})` if one joined \
              argument was meant"
             ),
-        ));
-        return;
+        )),
+        // DD#69: a splat is a for-in header's sole source.
+        SplatList::ForIn { sole: false } if whole => prefix_lines.push((
+            line,
+            format!(
+                "# MANUAL: `{spelling}` beside other words in a for-in list — a sash splat \
+             must be the header's sole source (DD#69). Build the list as an array first \
+             (`array all=(… @{name} …)`) and iterate `@all`"
+            ),
+        )),
+        SplatList::ForIn { sole: true } | SplatList::Array if whole => {
+            // Like an unquoted `$@` (see `convert_function_args`): bash goes on
+            // to split and glob each element, and the splat does neither.
+            if quoted.is_none() {
+                prefix_lines.push((
+                    line,
+                    format!(
+                        "# CHECK: unquoted `{spelling}` — bash re-splits each element on IFS \
+                     and expands any glob in it, `@{name}` passes the elements as they are. \
+                     Equivalent unless an element contains whitespace or a glob character; \
+                     `\"${{{name}[@]}}\"` was the exact form"
+                    ),
+                ));
+            }
+            patches.push(Patch::replace_node(target, format!("@{name}"), None));
+        }
+        SplatList::ForIn { .. } | SplatList::Array | SplatList::Command(_) => prefix_lines.push((
+            line,
+            format!(
+                "# MANUAL: `{spelling}` inside a larger word — bash makes one word per element \
+             there, joining the surrounding text to the first and last, and sash has no such \
+             form. Rewrite as a loop over `@{name}`, or use `$(join {name})` if one joined word \
+             was what you meant"
+            ),
+        )),
+        SplatList::Other => patches.push(Patch::replace_node(target, join, None)),
     }
-    patches.push(Patch::replace_node(target, format!("$(join {name})"), None));
 }
 
-/// The name of the command this node is an argument of, if it is one.
-fn enclosing_command_name<'a>(node: Node, source: &'a [u8]) -> Option<&'a str> {
-    let mut current = node.parent();
-    while let Some(p) = current {
-        if p.kind() == "command" {
-            let mut cursor = p.walk();
-            let name = p
-                .children(&mut cursor)
-                .find(|c| c.kind() == "command_name")?;
-            return Some(node_text(name, source));
-        }
-        current = p.parent();
+/// The list a retired bracket form's word belongs to, if any.
+enum SplatList {
+    /// A for-in (or `select`) word list; `sole` when the word is its only
+    /// element.
+    ForIn { sole: bool },
+    /// An array literal's elements. A `[key]=value` entry is not one: its
+    /// value is a single word, like an assignment's right-hand side.
+    Array,
+    /// The arguments of the named command.
+    Command(String),
+    /// A slot that takes one word: an assignment, a test operand, a
+    /// here-string, a redirect target, a `case` subject.
+    Other,
+}
+
+/// The word `target` is part of — climbing out through quotes and
+/// concatenation — and the list that word is an element of.
+fn splat_word_context<'tree>(target: Node<'tree>, source: &[u8]) -> (Node<'tree>, SplatList) {
+    let mut word = target;
+    while let Some(p) = word
+        .parent()
+        .filter(|p| matches!(p.kind(), "string" | "concatenation"))
+    {
+        word = p;
     }
-    None
+    let Some(parent) = word.parent() else {
+        return (word, SplatList::Other);
+    };
+    let list = match parent.kind() {
+        "for_statement" => {
+            let mut cursor = parent.walk();
+            let sole = parent.children_by_field_name("value", &mut cursor).count() == 1;
+            SplatList::ForIn { sole }
+        }
+        "array" => {
+            let prefix = &source[word.start_byte()..own_start(target).max(word.start_byte())];
+            if prefix.starts_with(b"[") && prefix.windows(2).any(|w| w == b"]=") {
+                SplatList::Other
+            } else {
+                SplatList::Array
+            }
+        }
+        "command" => {
+            argument_command_name(word, source).map_or(SplatList::Other, SplatList::Command)
+        }
+        _ => SplatList::Other,
+    };
+    (word, list)
 }
 
 /// DD#80: `${a[K]}` takes a **direct** key — an integer literal, `$var`, an
@@ -4084,6 +4154,45 @@ fn node_text<'a>(node: Node, source: &'a [u8]) -> &'a str {
     node.utf8_text(source).unwrap_or("")
 }
 
+/// The byte offset where `node`'s own text begins.
+///
+/// Not always `node.start_byte()`. Stock tree-sitter-bash 0.25 starts an
+/// expansion inside a double-quoted string on the blank before it, whenever
+/// that blank follows the opening quote or another expansion: in `" ${x}"` the
+/// `expansion` spans ` ${x}`, and in `"$1 $1"` the second `simple_expansion`
+/// spans ` $1`. Spaces, tabs and a backslash-newline all fold, into every
+/// expansion family — `$x`, `${…}`, `$(…)`, backticks, `$((…))`, `$[…]`, a bare
+/// `$`, and the ERROR node a nested subscript yields. Replacing the folded span
+/// deletes the separator, and testing its text misses the construct, which
+/// then passes through unconverted (journals 289 and 699).
+///
+/// The opening token folds with its node, but the token's end is exact and an
+/// anonymous token's kind is its text, so the real start is the token's end
+/// less its length. For a node that did not fold, that is its start.
+fn own_start(node: Node) -> usize {
+    let opener = if is_expansion_opener(node) {
+        Some(node)
+    } else {
+        node.child(0).filter(|c| is_expansion_opener(*c))
+    };
+    opener.map_or(node.start_byte(), |t| {
+        t.end_byte()
+            .saturating_sub(t.kind().len())
+            .max(node.start_byte())
+    })
+}
+
+fn is_expansion_opener(node: Node) -> bool {
+    !node.is_named()
+        && !node.is_missing()
+        && matches!(node.kind(), "$" | "${" | "$(" | "`" | "$((" | "$[")
+}
+
+/// `node`'s text from [`own_start`], without a folded leading blank.
+fn own_text<'a>(node: Node, source: &'a [u8]) -> &'a str {
+    std::str::from_utf8(&source[own_start(node)..node.end_byte()]).unwrap_or("")
+}
+
 fn sig_to_num(name: &str) -> Option<u8> {
     let s = name.strip_prefix("SIG").unwrap_or(name);
     match s {
@@ -4140,9 +4249,9 @@ fn has_descendant_kind(node: Node, kind: &str) -> bool {
 
 fn convert_backtick_substitution(node: Node, source: &[u8], patches: &mut Vec<Patch>) {
     // Only convert backtick-style command substitutions, not $() ones
-    let text = node_text(node, source);
+    let text = own_text(node, source);
     if text.starts_with('`') && text.ends_with('`') {
-        let start = node.start_byte();
+        let start = own_start(node);
         let end = node.end_byte();
         // Replace opening backtick with $(
         patches.push(Patch {
@@ -4160,6 +4269,28 @@ fn convert_backtick_substitution(node: Node, source: &[u8], patches: &mut Vec<Pa
             original: None,
         });
     }
+}
+
+/// `$[ … ]` → `$(( … ))`. Only the delimiters are replaced.
+fn convert_dollar_bracket(node: Node, patches: &mut Vec<Patch>) {
+    let (Some(open), Some(close)) = (
+        node.child(0),
+        node.child_count()
+            .checked_sub(1)
+            .and_then(|i| node.child(i)),
+    ) else {
+        return;
+    };
+    if open.kind() != "$[" || close.kind() != "]" || close.is_missing() {
+        return;
+    }
+    patches.push(Patch::replace_span(
+        own_start(open),
+        open.end_byte(),
+        "$((".to_string(),
+        None,
+    ));
+    patches.push(Patch::replace_node(close, "))".to_string(), None));
 }
 
 fn extract_command_name(node: Node, source: &[u8]) -> Option<String> {
