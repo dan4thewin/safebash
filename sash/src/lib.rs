@@ -902,8 +902,9 @@ fn run_semantic_checks(
     tdiags.extend(validate::check_operand_spelling(program));
     tdiags.extend(validate::check_fill_target(program));
     tdiags.extend(validate::check_collection_scalar_read(program));
-    tdiags.extend(validate::check_scalar_subscript(program));
-    tdiags.extend(validate::check_scalar_splat(program));
+    tdiags.extend(validate::check_scalar_subscript(program, names));
+    tdiags.extend(validate::check_collection_splat_operands(program));
+    tdiags.extend(validate::check_scalar_splat(program, names));
     tdiags.extend(validate::check_collection_slots(program));
     tdiags.extend(validate::check_collection_args(program));
     tdiags.extend(validate::check_arg_calls(program));

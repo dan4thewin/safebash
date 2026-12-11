@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup types
-plan=548
+plan=562
 echo "1..$plan" >&3
 
 set +e
@@ -1607,6 +1607,45 @@ run_sash 'f() { echo "${args[0]}"; }
 f one'
 [[ $rc = 0 && $out = "one" && -z $err ]]; chk 75.54
 
+# --- SB5068 in a `$( … )` body and an attest predicate (journal 701) ---
+# The check's "introduced" set enumerated main, the handlers and function
+# bodies -- never a capture's own locals or a predicate binder. Such a scalar
+# was "introduced nowhere", so SB5068 stayed silent while the capture's own
+# scope satisfied SB5031, and native read the scalar as a collection table.
+
+# 75.172 a subscript write to a capture-local scalar asked for ~14 GB
+run_sash 'x=$(a[1]=q; echo hi)
+echo "$x"'
+[[ $rc != 0 && -z $out && $err == *SB5068* ]]; chk 75.172
+
+# 75.173 a subscript read of a capture-local scalar segfaulted
+run_sash 'x=$(s=abc; echo ${s[0]})
+echo "$x"'
+[[ $rc != 0 && -z $out && $err == *SB5068* ]]; chk 75.173
+
+# 75.174 ... and of a capture-local int, an ICE in codegen
+run_sash 'x=$(int n=3; echo ${n[0]})
+echo "$x"'
+[[ $rc != 0 && -z $out && $err == *SB5068* ]]; chk 75.174
+
+# 75.175 a capture nested in a capture owns its locals too
+run_sash 'x=$(echo $(s=abc; echo ${s[0]}))
+echo "$x"'
+[[ $rc != 0 && -z $out && $err == *SB5068* ]]; chk 75.175
+
+# 75.176 sibling captures each own an `s`: the array one subscripts, the
+# scalar one is SB5068 -- decided per binding, not per spelling
+run_sash 'x=$(array s; s[0]=1; echo ${s[0]})
+y=$(s=abc; echo ${s[0]})
+echo "$x $y"'
+[[ $rc != 0 && -z $out && $(grep -cE 'SB5068' <<< "$err") = 1 ]]; chk 75.176
+
+# 75.177 an attest predicate's binder is a scalar element, not a collection
+run_sash 'argv a
+attest v in a [[ ${v[0]} == p ]]
+echo ok'
+[[ $rc != 0 && -z $out && $err == *SB5068* ]]; chk 75.177
+
 # ── DD#75 §2 / DD#102: `strlen` names the byte-length question, of a VALUE ──
 # `len` dispatched on the operand's TYPE — bytes for a scalar, elements for a
 # collection — so two different questions shared one spelling with nothing at
@@ -2070,6 +2109,38 @@ echo $x
 }'
 [[ $rc = 0 && $out == *"v"* && $out == *"w"* && -z $err ]]; chk 75.87
 
+# 75.178 SB5079 had SB5068's blind spot (journal 701): a capture-local scalar
+# splat segfaulted
+run_sash 'x=$(s=abc; for v in @s { echo $v })
+echo "$x"'
+[[ $rc != 0 && -z $out && $err == *SB5079* ]]; chk 75.178
+
+# 75.179 ... and so did one in a value intrinsic nested in the capture
+run_sash 'x=$(s=hi; echo $(strlen @s))
+echo "$x"'
+[[ $rc != 0 && -z $out && $err == *SB5079* ]]; chk 75.179
+
+# 75.180 a function body is visited once: both diagnostics were printed twice
+run_sash 'fn f {
+str s=abc
+echo ${s[0]}
+str t=hi
+for v in @t {
+echo $v
+}
+}
+f'
+[[ $rc != 0 && -z $out && $(grep -cE 'SB5068' <<< "$err") = 1 \
+   && $(grep -cE 'SB5079' <<< "$err") = 1 ]]; chk 75.180
+
+# 75.181 control: a capture's own collections still subscript and splat, and
+# a nested capture still reads its enclosing capture's array
+run_sash 'x=$(array s=(p q); echo ${s[1]})
+y=$(array t=(p q); for v in @t { echo $v })
+z=$(array u=(p); w=$(echo ${u[0]}); echo $w)
+echo "$x|$y|$z"'
+[[ $rc = 0 && $out = $'q|p\nq|p' && -z $err ]]; chk 75.181
+
 # 75.88 strlen of a collection splat is REJECTED (SB5070). DD#102 made strlen
 # take a value like toupper, but SB5070's operand set -- written before that
 # decision -- still classed it with the name-taking `len`/`join`, so `strlen @a`
@@ -2102,6 +2173,16 @@ echo $(toupper @s)'
 # 75.91 an unintroduced subject is SB5031, not SB5070
 run_sash 'echo $(toupper @nosuch)'
 [[ $rc != 0 && -z $out && $err == *SB5031* && $err != *SB5070* ]]; chk 75.91
+
+# 75.184 ... even when another function has an array of the same spelling.
+# SB5070 asked a program-wide union of spellings, so `f`'s array made `g`'s
+# scalar an "array splat" and advised a `join` that is itself rejected; it now
+# asks the bound program (journal 701).
+run_sash 'fn f { array s=(1); /bin/echo @{s:-z} }
+fn g { str s=x; /bin/echo $(toupper @s) }
+f
+g'
+[[ $rc != 0 && -z $out && $err == *SB5079* && $err != *SB5070* ]]; chk 75.184
 
 # 75.92 a DD#100 collection slot has no declaration in scope but IS a
 # collection, so SB5070 still claims it
@@ -2400,7 +2481,7 @@ echo ok'
 [[ $rc != 0 && -z $out && $err == *SB5070* ]]; chk 75.114
 
 # 75.115 the statement scan must reach nested bodies and if-conditions --
-# `child_bodies()` is what carries it into the function and the condition
+# the structural recursion carries it into the function and the condition
 run_sash 'array a=(b)
 fn f {
 str s=abc
@@ -2410,12 +2491,31 @@ f'
 [[ $rc != 0 && -z $out && $err == *SB5070* ]]; chk 75.115
 
 # 75.116 the `$( )` half must still report EXACTLY once -- the statement walk
-# does not descend into command-substitution bodies, so nothing is doubled
+# leaves out the one value command that the `$( )` form reports
 run_sash 'array a=(b)
 str s=abc
 str r=$(match "$s" @a)
 echo "$r"'
 [[ $rc != 0 && -z $out && $(grep -c SB5070 <<< "$err") = 1 ]]; chk 75.116
+
+# 75.182 every OTHER statement in a capture body is an ordinary statement, but
+# the walk skipped them all, so this ICEd native lowering (journal 701)
+run_sash 'array a=(/tmp)
+x=$(cd @a; echo in)
+echo "$x"'
+[[ $rc != 0 && -z $out && $err == *SB5070* ]]; chk 75.182
+
+# 75.183 ... including a must-consume `match` in a capture's if-condition
+run_sash 'array a=(p)
+x=$(if match @a "^p" { echo m })
+echo "$x"'
+[[ $rc != 0 && -z $out && $err == *SB5070* ]]; chk 75.183
+
+# 75.185 a suppressed value command is still the value command: reported once
+run_sash 'array a=(p q)
+x=$(- toupper @a)
+echo "$x"'
+[[ $rc != 0 && -z $out && $(grep -cE 'SB5070' <<< "$err") = 1 ]]; chk 75.185
 
 # 75.117-75.127 the bulk-fill TARGET TYPE. A fill writes the DD#33 raw-8-byte
 # i64 keys 0, 1, 2 …; a map is string-keyed, so filling one wrote a key of

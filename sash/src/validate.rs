@@ -85,34 +85,17 @@ pub(crate) fn validate(program: &Program, syntax: Syntax) -> Vec<Diagnostic> {
     check_fn_placement(program, &mut diags);
     // SB5072 (DD#86): a `const` binding inside a loop body.
     check_const_in_loop(&blocks, &mut diags);
-    // SB5070 speaks only about *collection* splats. A splat of a scalar or of
-    // an unintroduced name is SB5079/SB5031's to report, and SB5070's remedy
-    // (`join s SEP`) is itself rejected for those — so it must not claim
-    // them. Over-approximated program-wide: sash forbids shadowing, so one
-    // name has one meaning everywhere.
-    let mut collections = HashSet::new();
-    for scope in program_scopes(program) {
-        collect_subscriptable_names(scope, &mut collections);
-    }
     for &block in &blocks {
-        check_block_value_rules(block, &collections, &mut diags);
+        check_block_value_rules(block, &mut diags);
     }
     diags
 }
 
 /// SB4045 (a fixed-arity value-intrinsic called via `$( )` with the wrong
 /// number of arguments) and the two SB4020 rules, over one block.
-fn check_block_value_rules(
-    block: &[Statement],
-    collections: &HashSet<String>,
-    diags: &mut Vec<Diagnostic>,
-) {
+fn check_block_value_rules(block: &[Statement], diags: &mut Vec<Diagnostic>) {
     for stmt in block {
-        check_stmt_value_rules(stmt, collections, diags);
-        // SB5070: an array splat in a scalar operand of a *statement* command
-        // (`cd @a`, `if match S @a`). The `$( )` half runs inside
-        // `check_stmt_value_rules`'s expression walk.
-        check_stmt_splat_operand(stmt, collections, diags);
+        check_stmt_value_rules(stmt, diags);
         // SB4020 (bug #3): a `(( … ))` statement / condition whose embedded
         // mutation the transform can't hoist (`++`/`--`, `a[i]`, or under
         // `&&`/`||`/`?:`).
@@ -1414,29 +1397,69 @@ fn splat_join_remedy(name: &str, collection: &str, nargs: usize, in_cmdsub: bool
     }
 }
 
-/// Every command statement in a block, recursively, for the statement half of
-/// [`check_command_splat_operand`]. `child_bodies()` is total, so this reaches
-/// the if/while conditions and `&&`/`||` sides where a `match` must live.
-/// It does **not** descend into `$( )` bodies — those are expressions, and
-/// [`check_cmdsub_splat_operand`] already scans them, so nothing is reported
-/// twice.
-fn check_stmt_splat_operand(
-    stmt: &Statement,
+/// SB5070 in both positions: the `$( … )` value form and the statement form
+/// (`cd @a`, `if match S @a`).
+///
+/// It runs on the bound program, so whether a subject is a collection is
+/// decided per lexical identity. A union of source spellings let a function's
+/// local `array s` make a sibling function's scalar `@s` an "array splat", and
+/// the advised `join s SEP` was itself rejected; SB5079 is that program's
+/// diagnostic (journal 701).
+pub fn check_collection_splat_operands(program: &Program) -> Vec<Diagnostic> {
+    let collections = program_subscriptable_names(program);
+    let mut diags = Vec::new();
+    for block in program.bodies() {
+        check_splat_operands_in(block, None, &collections, &mut diags);
+    }
+    diags
+}
+
+/// Every statement of a body and of its function, control-flow and `$( … )`
+/// bodies. `value` is the enclosing capture's value command, which
+/// [`check_cmdsub_splat_operand`] scans with the value form's remedy; only that
+/// command is left out of the statement scan, so nothing is reported twice.
+/// Every other statement in a capture body is an ordinary statement. Leaving
+/// them all unscanned let `x=$(cd @a; pwd)` and `if match @a …` inside a
+/// capture reach native lowering and ICE there (journal 701).
+fn check_splat_operands_in(
+    stmts: &[Statement],
+    value: Option<&Command>,
     collections: &HashSet<String>,
     diags: &mut Vec<Diagnostic>,
 ) {
-    if let StmtKind::Command(c) = &stmt.kind {
+    for stmt in stmts {
+        check_stmt_splat_operands(stmt, value, collections, diags);
+    }
+}
+
+fn check_stmt_splat_operands(
+    stmt: &Statement,
+    value: Option<&Command>,
+    collections: &HashSet<String>,
+    diags: &mut Vec<Diagnostic>,
+) {
+    if let Some(c) = statement_form_command(stmt, value) {
         check_command_splat_operand(c, collections, false, diags);
     }
-    // `structural_bodies`: `check_cmdsub_splat_operand` handles a `$( … )`
-    // body itself, and passes `in_cmdsub = true` — a scalar-operand intrinsic
-    // is legal there and nowhere else, so reaching the same command through
-    // the plain recursion would reject it.
+    crate::ir::walk_own_exprs(stmt, &mut |e| {
+        check_cmdsub_splat_operand(e, collections, diags);
+    });
     for body in stmt.structural_bodies() {
-        for inner in body {
-            check_stmt_splat_operand(inner, collections, diags);
-        }
+        check_splat_operands_in(body, value, collections, diags);
     }
+    for body in stmt.cmdsub_bodies() {
+        let value = crate::ir::single_value_command(body);
+        check_splat_operands_in(body, value, collections, diags);
+    }
+}
+
+/// A statement's command, unless it is the capture value command that the
+/// `$( … )` form scans instead.
+fn statement_form_command<'a>(stmt: &'a Statement, value: Option<&Command>) -> Option<&'a Command> {
+    let StmtKind::Command(c) = &stmt.kind else {
+        return None;
+    };
+    (!value.is_some_and(|v| std::ptr::eq(v, c))).then_some(c)
 }
 
 /// Whether a splat subject is a collection, and so SB5070's to claim. The
@@ -3699,16 +3722,11 @@ fn collect_attest_arith_predicates(stmt: &Statement, out: &mut Vec<*const Expr>)
 /// emits the store — so it is not a `$(( … ))` rvalue and SB4020 must not see
 /// it. Collected recursively, since `if attest n (( c = n ))` nests one inside
 /// an `If`.
-fn check_stmt_value_rules(
-    stmt: &Statement,
-    collections: &HashSet<String>,
-    diags: &mut Vec<Diagnostic>,
-) {
+fn check_stmt_value_rules(stmt: &Statement, diags: &mut Vec<Diagnostic>) {
     let attest_preds = attest_arith_predicates(stmt);
     walk_all_exprs(stmt, &mut |expr| {
         check_cmdsub_arity(expr, diags);
         check_arith_sexpr_arity(expr, diags);
-        check_cmdsub_splat_operand(expr, collections, diags);
         if !attest_preds.contains(&(expr as *const Expr)) {
             check_arith_value_mutation(expr, diags);
         }
@@ -10359,30 +10377,38 @@ pub fn check_collection_scalar_read(program: &Program) -> Vec<Diagnostic> {
 ///
 /// A name introduced nowhere is left to SB5031 — an undefined variable is a
 /// different mistake with its own diagnostic.
-pub fn check_scalar_subscript(program: &Program) -> Vec<Diagnostic> {
-    let mut subscriptable = HashSet::new();
-    let mut introduced = HashSet::new();
-    for block in program_scopes(program) {
-        collect_subscriptable_names(block, &mut subscriptable);
-        collect_scope_names(block, &mut introduced);
-    }
+///
+/// "Introduced" is the resolver's binding set, not a scope enumeration of this
+/// pass's own. A name first introduced inside a `$( … )` capture, or bound by an
+/// attest predicate, is a local of that scope (DD#86), and an enumeration of
+/// the top level and function bodies alone missed both: the subscript reached
+/// codegen and read a scalar as a table there (journal 701). The program is
+/// bound, so every local carries its own identity and one program-wide set is
+/// exact.
+pub fn check_scalar_subscript(
+    program: &Program,
+    names: &crate::bindings::SourceNames,
+) -> Vec<Diagnostic> {
+    let subscriptable = program_subscriptable_names(program);
     let mut diags = Vec::new();
-    for block in program_scopes(program) {
+    // `walk_stmt_tree` already enters function and capture bodies, so each
+    // statement is visited — and each subject reported — once.
+    for block in program.bodies() {
         crate::ir::walk_stmt_tree(block, &mut |stmt| {
-            flag_scalar_subscripts(stmt, &subscriptable, &introduced, &mut diags);
+            flag_scalar_subscripts(stmt, &subscriptable, names, &mut diags);
         });
     }
     diags
 }
 
-/// The top-level statement blocks, plus every function body — so a
-/// program-wide union covers names introduced inside functions too. Sound
-/// because sash forbids shadowing: one name, one meaning, program-wide.
-fn program_scopes(program: &Program) -> Vec<&[Statement]> {
-    program
-        .bodies()
-        .chain(program.function_defs().map(|f| f.body.as_slice()))
-        .collect()
+/// Every name the program may subscript or splat. `walk_stmt_tree` reaches
+/// function and capture bodies, so the union covers their declarations too.
+fn program_subscriptable_names(program: &Program) -> HashSet<String> {
+    let mut subscriptable = HashSet::new();
+    for block in program.bodies() {
+        collect_subscriptable_names(block, &mut subscriptable);
+    }
+    subscriptable
 }
 
 /// Names a subscript may legitimately address: `-a`/`-A` declarations, plus the
@@ -10402,7 +10428,7 @@ fn collect_subscriptable_names(stmts: &[Statement], set: &mut HashSet<String>) {
 fn flag_scalar_subscripts(
     stmt: &Statement,
     subscriptable: &HashSet<String>,
-    introduced: &HashSet<String>,
+    names: &crate::bindings::SourceNames,
     diags: &mut Vec<Diagnostic>,
 ) {
     let mut subjects = Vec::new();
@@ -10410,7 +10436,7 @@ fn flag_scalar_subscripts(
     diags.extend(
         subjects
             .iter()
-            .filter(|(n, _)| subscript_subject_is_scalar(n, subscriptable, introduced))
+            .filter(|(n, _)| subscript_subject_is_scalar(n, subscriptable, names))
             .map(|(n, span)| scalar_subscript_diag(n, *span)),
     );
 }
@@ -10443,13 +10469,14 @@ fn push_arith_subjects(a: &crate::ir::ArithExpr, span: Span, out: &mut Vec<(Stri
 }
 
 /// `args` and the DD#100 slots `A`..`E` are collections with no declaration in
-/// scope; an unintroduced name belongs to SB5031, not here.
+/// scope; a name with no binding is introduced nowhere and belongs to SB5031,
+/// not here.
 fn subscript_subject_is_scalar(
     name: &str,
     subscriptable: &HashSet<String>,
-    introduced: &HashSet<String>,
+    names: &crate::bindings::SourceNames,
 ) -> bool {
-    introduced.contains(name)
+    names.bindings.contains_key(name)
         && !subscriptable.contains(name)
         && !is_collection_slot(name)
         && name != "args"
@@ -10480,19 +10507,19 @@ fn scalar_subscript_diag(name: &str, span: Span) -> Diagnostic {
 /// reached codegen and ICE'd there too. It is rejected here under SB5031's own
 /// code, matching `splat_not_subscriptable_diag`, which already reports a
 /// splat misuse that way.
-pub fn check_scalar_splat(program: &Program) -> Vec<Diagnostic> {
-    let mut splattable = HashSet::new();
-    let mut introduced = HashSet::new();
-    for block in program_scopes(program) {
-        collect_subscriptable_names(block, &mut splattable);
-        collect_scope_names(block, &mut introduced);
-    }
+///
+/// Introduction and the single walk are `check_scalar_subscript`'s.
+pub fn check_scalar_splat(
+    program: &Program,
+    names: &crate::bindings::SourceNames,
+) -> Vec<Diagnostic> {
+    let splattable = program_subscriptable_names(program);
     let mut diags = Vec::new();
-    for block in program_scopes(program) {
+    for block in program.bodies() {
         crate::ir::walk_stmt_tree(block, &mut |stmt| {
             stmt.direct_exprs(&mut |e| {
                 crate::ir::walk_expr_tree(e, &mut |x| {
-                    flag_scalar_splat(x, &splattable, &introduced, &mut diags);
+                    flag_scalar_splat(x, &splattable, names, &mut diags);
                 });
             });
         });
@@ -10503,13 +10530,13 @@ pub fn check_scalar_splat(program: &Program) -> Vec<Diagnostic> {
 fn flag_scalar_splat(
     expr: &Expr,
     splattable: &HashSet<String>,
-    introduced: &HashSet<String>,
+    names: &crate::bindings::SourceNames,
     diags: &mut Vec<Diagnostic>,
 ) {
     let Some(name) = splat_subject(expr) else {
         return;
     };
-    if subscript_subject_is_scalar(name, splattable, introduced) {
+    if subscript_subject_is_scalar(name, splattable, names) {
         diags.push(scalar_splat_diag(name, expr.span));
     }
 }

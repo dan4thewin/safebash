@@ -73,3 +73,14 @@ body. A `$(keys m)` that is legitimately the for-in source inside a capture,
 Both ICEs are real `unreachable!` guards doing their job: each names a gate
 that did not run. Fix the traversal; keep the guards.
 
+
+## Sibling check repaired, 2026-12-11
+
+The sibling audit this task asks for found one: SB5070's statement scan also
+skipped every capture-body statement except the value command, so
+`x=$(cd @a; echo in)` gave the same `ArraySplat … argv builder` ICE. Journal
+701 fixed that pass alone
+([`bug-collection-splat-operand-capture-body`](bug-collection-splat-operand-capture-body.md)).
+It now recurses into structural and capture bodies alike, and leaves out only
+the capture's value command, which it identifies by pointer. The argv-splat
+pass here is unchanged, and the rows above still ICE.
