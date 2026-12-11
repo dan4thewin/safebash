@@ -212,3 +212,8 @@ the ten first-ever ids are `57.226`-`57.235`, as predicted. Its `mk test`
 phase passes 309 compiler unit tests and 27 converter and 20 expand tests.
 The label `7652c548` is the pre-commit HEAD under which the working-tree
 sweep ran.
+
+The commit hook's `cargo fmt --check` then refused one expression in
+`convert_dollar_bracket`, and rustfmt reflowed it over three lines. That
+change is layout only. The rebuilt converter passes its 27 tests and all
+290 of `spec/convert.sh`'s specs.
