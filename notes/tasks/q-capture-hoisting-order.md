@@ -106,6 +106,29 @@ records the source and controls. This is native execution evidence, not a fresh
 C-backend measurement or a native repair; compound scalar reads belong to this
 existing ordering owner.
 
+The out-array `match`/`matchall` repair
+([journal 696](../journal/696-match-operands-that-capture.md), 2026-12-11)
+lifts its subject and pattern left to right, through the shared
+`functions::lift_operands_in_order`. An operand is retained only when a later
+one needs a lift, and the last operand never is. The pattern is last, so
+SB5106 can still read its certificate. `matchcap.8`, `.9` and independent
+order/retention reversions pin this in both backends.
+
+The two-argument form still takes the general argument path, and the
+argument lists themselves remain open. Measured 2026-12-11 on that fix,
+native and C both print `n2 x=zz`; left to right requires `y2`:
+
+```
+fn i -> int { x=zz; return 0 }
+array _patterns=("a(b)"); attest p in _patterns [[ r? $p ]]
+x=ab
+if match $x "${_patterns[$(i)]:?missing}" { echo y2 } else { echo "n2 x=$x" }
+```
+
+`lift_int_func_args` retains nothing. `lift_operands_in_order` is a
+candidate for the general repair. Whether it fits argument lists that splat
+or elide has not been checked.
+
 `[[ && || ]]` operands and DD66 dispatch patterns are already lazy, since
 F8 (B87, journal 550) and F9 (B86, journal 551): one that is never reached
 never runs. Preserve that while repairing the order inside each reached

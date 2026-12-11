@@ -92,13 +92,19 @@ fn try_handle_match_into(
     c: &Command,
     ssa: &mut SsaProgram,
     state: &mut VersionState,
-    block: BlockId,
+    mut block: BlockId,
 ) -> Option<BlockId> {
     if !matches!(kind, BuiltinCmd::Match | BuiltinCmd::MatchAll) || c.args.len() != 3 {
         return None;
     }
-    let subject = expr_to_value(&c.args[0], state);
-    let pattern = expr_to_value(&c.args[1], state);
+    let operands = c.args[..2]
+        .iter()
+        .map(|arg| expr_to_value(arg, state))
+        .collect();
+    let [subject, pattern]: [SsaValue; 2] =
+        super::functions::lift_operands_in_order(operands, ssa, state, &mut block)
+            .try_into()
+            .expect("lifting retains one value per match operand");
     let destination = super::expressions::fill_target_name(&c.args[2], state);
     let array = super::statements::collection_fill_target(&destination, false, ssa, state, block);
     ssa.block_mut(block).insts.push(SsaInst::MatchInto {

@@ -6,7 +6,7 @@
 set -eu
 . common.sh
 setup regex
-plan=321
+plan=332
 echo "1..$plan" >&3
 
 set +e
@@ -449,6 +449,85 @@ n=5" && -z $err ]]; chk fillmig.5
 run_sash 'if match abc "a" { - echo hit }
 echo "$(len a)"'
 [[ $rc != 0 && -z $out && $err == *SB5039* ]]; chk 63.mi5
+
+# ── matchcap.1-11 DD#63/DD#86: out-array operands that capture ────────────
+# The two-argument `match S P` lifted its operands like any command; the
+# out-array form `match S P ARR` did not. A `$(f)` user-function capture, a
+# `$(/bin/cmd)` substitution or an int-function `$(i)` subscript in either
+# operand reached codegen unlowered and the compiler died with an ICE. The
+# operands now lift left to right (DD#86); the subject is retained before the
+# pattern's lift can run a call that changes what the subject read, and the
+# operands' own status is checked even under `-` (DD#55 2026-10-30).
+
+# matchcap.1 a user-function capture as the subject of `if`
+run_sash 'fn f { echo ab }
+if match $(f) "a(b)" m { echo "${m[1]}" }'
+[[ $rc = 0 && $out = "b" && -z $err ]]; chk matchcap.1
+
+# matchcap.2 the same as a `-` statement
+run_sash 'fn f { echo ab }
+- match $(f) "a(b)" m
+echo "${m[1]}"'
+[[ $rc = 0 && $out = "b" && -z $err ]]; chk matchcap.2
+
+# matchcap.3 the same as the left side of `||`
+run_sash 'fn f { echo ab }
+match $(f) "a(b)" m || echo no
+echo "${m[1]}"'
+[[ $rc = 0 && $out = "b" && -z $err ]]; chk matchcap.3
+
+# matchcap.4 `matchall` in a `while` condition fills every match
+run_sash 'fn f { echo abab }
+while matchall $(f) "(b)" m { echo "$(len m) ${m[0]} ${m[1]}"; break }'
+[[ $rc = 0 && $out = "2 b b" && -z $err ]]; chk matchcap.4
+
+# matchcap.5 an external substitution as the subject (kernel-backed, so
+# tainted: --no-taint isolates the lowering from SB5020)
+SASH_CFLAGS=--no-taint run_sash 'match $(/bin/echo ab) "a(b)" m && echo "${m[1]}"'
+[[ $rc = 0 && $out = "b" && -z $err ]]; chk matchcap.5
+
+# matchcap.6 quoted, with the substitution's own status discarded
+SASH_CFLAGS=--no-taint run_sash 'if match "$(- /bin/echo ab)" "a(b)" m { echo "${m[1]}" }'
+[[ $rc = 0 && $out = "b" && -z $err ]]; chk matchcap.6
+
+# matchcap.7 an int-function subscript in a certified pattern (SB5106
+# accepts an element of an attested `_patterns` array)
+run_sash 'fn i -> int { return 0 }
+array _patterns=("a(b)"); attest p in _patterns [[ r? $p ]]
+if match ab "${_patterns[$(i)]:?missing}" m { echo "${m[1]}" }'
+[[ $rc = 0 && $out = "b" && -z $err ]]; chk matchcap.7
+
+# matchcap.8 left to right: the subject is read before the pattern's call
+# reassigns it
+run_sash 'fn i -> int { x=zz; return 0 }
+array _patterns=("a(b)"); attest p in _patterns [[ r? $p ]]
+x=ab
+if match $x "${_patterns[$(i)]:?missing}" m { echo "${m[1]} x=$x" } else { echo "no x=$x" }'
+[[ $rc = 0 && $out = "b x=zz" && -z $err ]]; chk matchcap.8
+
+# matchcap.9 both operands call, and both calls write a global: the subject's
+# capture runs first and the pattern's call writes last
+run_sash 'str g=ab
+fn f { g=zz; echo cd }
+fn i -> int { g=qq; return 0 }
+array _p=("(..)(..)"); attest p in _p [[ r? $p ]]
+if match "$(f)$g" "${_p[$(i)]:?missing}" m { echo "${m[1]} ${m[2]} g=$g" }'
+[[ $rc = 0 && $out = "cd zz g=qq" && -z $err ]]; chk matchcap.9
+
+# matchcap.10 `-` discards only the match status: an operand capture that
+# fails still stops the program
+SASH_CFLAGS=--no-taint run_sash '- match $(/bin/false) "a(b)" m
+echo "after $(len m)"'
+[[ $rc != 0 && -z $out && -z $err && $rerr == *"/bin/false: command failed"* ]]; chk matchcap.10
+
+# matchcap.11 a capture in a `while` condition runs again on every test,
+# and each batch appends to the declared array (DD#131 rule 5)
+run_sash 'array m=()
+int n=0
+fn f { n=$((n + 1)); echo "a$n" }
+while match $(f) "a([0-9])" m { if (( n == 3 )) { break } }
+echo "$n $(join m ,)"'
+[[ $rc = 0 && $out = "3 a1,1,a2,2,a3,3" && -z $err ]]; chk matchcap.11
 
 # ── 39.20-39.31 DD#39 counted repetition: the instruction buffer ──────────
 #

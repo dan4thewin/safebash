@@ -1,5 +1,5 @@
 title: "ICE: a capture as the subject or pattern of the out-array `match`/`matchall`"
-status: open
+status: done
 priority: P1
 kind: bug
 depends: []
@@ -58,3 +58,24 @@ Lift both operands before building `MatchInto`, through the lifting the
 other operand paths already use. Do not write a private lifter (see the
 shared-walker rule in AGENTS.md). A taint-enabled spec can pin only the
 function-capture forms; the external forms need `--no-taint`.
+
+## Resolution, 2026-12-11
+
+Fixed in [journal 696](../journal/696-match-operands-that-capture.md).
+`try_handle_match_into` now lifts both operands left to right through the
+shared `functions::lift_operands_in_order`. It clears the `-` counter, as
+`lift_int_func_args` does, and retains the subject when the pattern needs a
+lift. `matchcap.1`-`.11` (`spec/regex.sh`) pin the forms in both backends,
+including external captures under `--no-taint`.
+
+Some rows of the table above changed classification through later
+diagnostics, not through this fix:
+
+- A pattern capture such as `$(p)` is now SB5106, which requires an
+  `r?`-validated immutable pattern. The pattern-side calls that compile are
+  certified subscripts such as `"${_patterns[$(i)]:?missing}"`.
+- `y=$(match $(f) "a(b)")` is now SB4018.
+
+The two-argument form still reads its subject after the pattern's call.
+That residual belongs to
+[`q-capture-hoisting-order`](q-capture-hoisting-order.md).

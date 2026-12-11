@@ -955,6 +955,49 @@ pub(super) fn lift_int_func_args(
     unsuppressed(state, |state| lift_each(args, ssa, state, block))
 }
 
+/// DD#86 left to right over a fixed operand list: lift each operand in
+/// source order, retaining it before a later operand's lift can run a
+/// capture that mutates its sources. As in [`lift_int_func_args`], the
+/// operands are checked even under `-` (DD#55 2026-10-30).
+pub(super) fn lift_operands_in_order(
+    operands: Vec<SsaValue>,
+    ssa: &mut SsaProgram,
+    state: &mut VersionState,
+    block: &mut BlockId,
+) -> Vec<SsaValue> {
+    let retain: Vec<bool> = (1..=operands.len())
+        .map(|next| operands[next..].iter().any(needs_lift))
+        .collect();
+    unsuppressed(state, |state| {
+        operands
+            .into_iter()
+            .zip(retain)
+            .map(|(operand, retain)| {
+                let lifted = lift_int_func_calls(operand, ssa, state, block);
+                retain_if(retain, lifted, ssa, state, *block)
+            })
+            .collect()
+    })
+}
+
+/// Retain `value` as [`retain_args`] would, when a later operand's lift can
+/// change what it read.
+fn retain_if(
+    retain: bool,
+    value: SsaValue,
+    ssa: &mut SsaProgram,
+    state: &mut VersionState,
+    block: BlockId,
+) -> SsaValue {
+    if !retain {
+        return value;
+    }
+    let [kept]: [SsaValue; 1] = retain_args(vec![value], ssa, state, block)
+        .try_into()
+        .expect("retain_args keeps one value per argument");
+    kept
+}
+
 /// Run `lower` with the `-` counter cleared, then restore it. `-` discards
 /// one operation's own status (DD#55); what the operation evaluates on the
 /// way is checked as it is anywhere else (DD#55 2026-10-30).
