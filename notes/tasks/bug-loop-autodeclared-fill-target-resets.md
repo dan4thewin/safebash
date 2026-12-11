@@ -1,5 +1,5 @@
 title: "Top-level loops reset an auto-declared fill target every iteration"
-status: open
+status: done
 priority: P2
 kind: bug
 depends: []
@@ -79,3 +79,23 @@ function-body registration hides it now.
 valid on every iteration" control and predates DD131's append rule. Under
 DD131 the output is `n=1 n=2 n=3`. Move the assertion to a fresh id rather
 than flip `14.39` in place.
+
+## Resolution, 2026-12-11
+
+Fixed in [journal 697](../journal/697-global-fill-targets-append.md) by
+the candidate above: `autodeclare_bulk_target` emits no `Assign` for a
+target that `ssa.globals` records as a table. Both of the candidate's
+checks hold. A fill-only name is in `ssa.globals`, and both backends give
+every table global zero-initialized storage that is already an empty table.
+
+The reset was wider than loops. Function bodies are lowered under their
+own state, so the first top-level fill site emptied a global that earlier
+calls had filled: `f 1; f 2; - match b1 … G` printed `b1,1`. Loops in an
+`EXIT` handler and `while readline` loops fed by a pipeline reset too. The
+same change fixes all of them.
+
+`fillacc.32`-`.45` (`spec/fillers.sh`) pin the fix in both backends; `.44`
+and `.45` are the zero-trip, scratch and function-private controls. Four
+existing specs also pinned the reset. Each moved to a fresh id with the same
+program, asserting accumulation: `14.39` became `14.72`, and the
+reader-ownership specs `pipeown.2`, `.36` and `.38` became `pipeown.44`-`.46`.

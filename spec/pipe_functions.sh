@@ -600,12 +600,16 @@ run_sash '/usr/bin/printf "one\ntwo\n" | while readline a {
 }'
 [[ $rc = 0 && $out = $'one inner\ntwo inner' && -z $rerr ]]; chk pipeown.1
 
+# pipeown.44: each inner reader drains its own pipe, and its complete batch
+# appends to the ordinary target (DD131 rule 5). Its predecessor, pipeown.2,
+# asserted two:2: the auto-declaration re-emptied the global target on every
+# iteration (bug-loop-autodeclared-fill-target-resets).
 run_sash '/usr/bin/printf "one\ntwo\n" | while readline a {
   attest a [[ -n $a ]]
   /usr/bin/printf "x\0y\0" | read b
   echo "$a:$(len b)"
 }'
-[[ $rc = 0 && $out = $'one:2\ntwo:2' && -z $rerr ]]; chk pipeown.2
+[[ $rc = 0 && $out = $'one:2\ntwo:4' && -z $err && -z $rerr ]]; chk pipeown.44
 
 run_sash 'fn inner {
   echo child | readline b
@@ -933,6 +937,9 @@ echo pipe | while (( n < 1 )) {
 echo $n'
 [[ $rc = 0 && $out = $'value:pipe\n\n1' && -z $rerr ]]; chk pipeown.35
 
+# pipeown.45 (was pipeown.36, which asserted two:1:6 under the same reset):
+# a bounded loop's bulk read takes its own pipe's record on every outer
+# iteration and appends it.
 run_sash '/usr/bin/printf "one\ntwo\n" | while readline a {
   attest a [[ -n $a ]]
   int n=0
@@ -943,7 +950,7 @@ run_sash '/usr/bin/printf "one\ntwo\n" | while readline a {
     (( n++ ))
   }
 }'
-[[ $rc = 0 && $out = $'one:1:6\ntwo:1:6' && -z $rerr ]]; chk pipeown.36
+[[ $rc = 0 && $out = $'one:1:6\ntwo:2:6' && -z $err && -z $rerr ]]; chk pipeown.45
 
 printf 'from-file\n' > reader-line-input
 run_sash '/usr/bin/printf "one\ntwo\n" | while readline a {
@@ -954,6 +961,9 @@ run_sash '/usr/bin/printf "one\ntwo\n" | while readline a {
 }'
 [[ $rc = 0 && $out = $'one:from-file\ntwo:from-file' && -z $rerr ]]; chk pipeown.37
 
+# pipeown.46 (was pipeown.38, which asserted two:from-file under the same
+# reset): a redirected bulk read inside a reader loop reads its file, not the
+# loop's pipe, and appends.
 printf 'from-file\0' > reader-array-input
 run_sash '/usr/bin/printf "one\ntwo\n" | while readline a {
   attest a [[ -n $a ]]
@@ -961,7 +971,7 @@ run_sash '/usr/bin/printf "one\ntwo\n" | while readline a {
   attest e in b [[ -n $e ]]
   echo "$a:$(join b)"
 }'
-[[ $rc = 0 && $out = $'one:from-file\ntwo:from-file' && -z $rerr ]]; chk pipeown.38
+[[ $rc = 0 && $out = $'one:from-file\ntwo:from-file from-file' && -z $err && -z $rerr ]]; chk pipeown.46
 
 printf 'stdin-one\nstdin-two\n' > reader-stdin
 run_sash 'fn f {

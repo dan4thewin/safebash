@@ -881,16 +881,23 @@ fn handle_glob(
 /// creates the versioned `name_0` slot — so the fill (`argv`/`read`) and any
 /// later `len`/iteration/element read resolve without a prior `array
 /// name=()`. Without this the codegen `find_array_slot` panics (ICE).
+///
+/// A global table needs no Assign: its storage already starts as its own
+/// empty table (`define_globals`) and lives for the whole program. DD131 makes
+/// the empty table the target's state before its *first* fill, and every fill
+/// then appends. An Assign emitted at the fill would run again each time an
+/// enclosing loop (or a repeated call) reached it, discarding earlier batches.
 pub(super) fn autodeclare_bulk_target(
     name: &str,
     ssa: &mut SsaProgram,
     state: &mut VersionState,
     block: BlockId,
 ) {
-    if state.collections.contains(name) {
+    if !state.collections.insert(name.to_string())
+        || ssa.globals.get(name) == Some(&GlobalType::Table)
+    {
         return;
     }
-    state.collections.insert(name.to_string());
     let target = state.define(name);
     ssa.block_mut(block).insts.push(SsaInst::Assign {
         target,

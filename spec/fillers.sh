@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup fillers
-plan=35
+plan=49
 echo "1..$plan" >&3
 
 set +e
@@ -219,5 +219,114 @@ echo ready
 read \$'$batch' a
 echo unexpected"
 [[ $rc = 1 && $out = $'ready\nold::400' && -z $err && $rerr == *"out of memory (requested 40960 bytes)"* ]]; chk appendperf.4
+
+# ── Re-executed fill sites keep accumulating ─────────────────────────────
+# An auto-declared ordinary target is empty before its first fill, and every
+# later batch appends (DD131 rule 5). A global's own storage starts as that
+# empty collection. The auto-declaration used to be lowered as an
+# empty-table assignment at the fill site. That assignment re-ran on every
+# loop iteration, and at the first fill after a function had filled the same
+# global, discarding the earlier batches.
+
+# fillacc.32 while body: each iteration appends one complete batch
+run_sash 'int i=0
+while (( i < 3 )) { (( i++ )); - match "a$i" "a([0-9])" m; write "$(len m) " }
+echo "end=$(join m ,)"'
+[[ $rc = 0 && $out = '2 4 6 end=a1,1,a2,2,a3,3' && -z $err && -z $rerr ]]; chk fillacc.32
+
+# fillacc.33 until, C-style for, and a fill nested under `if` in a loop body
+run_sash 'int i=0
+until (( i == 2 )) { (( i++ )); - match "u$i" "u([0-9])" u }
+for (( k = 1; k <= 2; k++ )) { - match "c$k" "c([0-9])" c }
+int j=0
+while (( j < 2 )) { (( j++ )); if (( j > 0 )) { - match "f$j" "f([0-9])" f } }
+echo "$(join u ,) $(join c ,) $(join f ,)"'
+[[ $rc = 0 && $out = 'u1,1,u2,2 c1,1,c2,2 f1,1,f2,2' && -z $err && -z $rerr ]]; chk fillacc.33
+
+# fillacc.34 nested loops: inner-loop batches accumulate across outer iterations
+run_sash 'int i=0
+while (( i < 2 )) { (( i++ )); int j=0; while (( j < 2 )) { (( j++ )); - match "a$i$j" "a([0-9]+)" m } }
+echo "$(join m ,)"'
+[[ $rc = 0 && $out = 'a11,11,a12,12,a21,21,a22,22' && -z $err && -z $rerr ]]; chk fillacc.34
+
+# fillacc.35 a fill in the loop condition, re-evaluated on every pass
+run_sash 'int n=0
+while match "a$n" "a([0-9])" m { n=$((n + 1)); if (( n == 3 )) { break } }
+echo "$n $(join m ,)"'
+[[ $rc = 0 && $out = '3 a0,0,a1,1,a2,2' && -z $err && -z $rerr ]]; chk fillacc.35
+
+# fillacc.36 read's split form
+run_sash 'int i=0
+while (( i < 3 )) { (( i++ )); read "r$i" ARR }
+echo "$(join ARR ,)"'
+[[ $rc = 0 && $out = 'r1,r2,r3' && -z $err && -z $rerr ]]; chk fillacc.36
+
+# fillacc.37 argv
+run_sash 'int n=0
+while (( n < 3 )) { (( n++ )); argv 1 q }
+attest v in q [[ $v == zz ]]
+echo "$(join q ,)"' zz
+[[ $rc = 0 && $out = 'zz,zz,zz' && -z $err && -z $rerr ]]; chk fillacc.37
+
+# fillacc.38 keys
+run_sash 'map t=([k]=v)
+int i=0
+while (( i < 3 )) { (( i++ )); keys t ks }
+echo "$(join ks ,)"'
+[[ $rc = 0 && $out = 'k,k,k' && -z $err && -z $rerr ]]; chk fillacc.38
+
+# fillacc.39 matchall
+run_sash 'int i=0
+while (( i < 2 )) { (( i++ )); - matchall "a${i}a${i}" "a([0-9])" m }
+echo "$(join m ,)"'
+[[ $rc = 0 && $out = '1,1,2,2' && -z $err && -z $rerr ]]; chk fillacc.39
+
+# fillacc.40 glob and rglob
+mkdir -p fill-loop && : > fill-loop/x.fl && : > fill-loop/y.fl
+run_sash 'int i=0
+while (( i < 3 )) { (( i++ )); glob g "fill-loop/*.fl"; rglob r fill-loop "^x[.]fl$" }
+echo "$(len g) $(len r)"'
+[[ $rc = 0 && $out = '6 3' && -z $err && -z $rerr ]]; chk fillacc.40
+
+# fillacc.41 a function's fills of an undeclared global survive the first
+# top-level fill site, which used to empty it
+run_sash 'fn f { - match "a$1" "a([0-9])" G }
+f 1
+f 2
+- match "b1" "b([0-9])" G
+echo "$(join G ,)"'
+[[ $rc = 0 && $out = 'a1,1,a2,2,b1,1' && -z $err && -z $rerr ]]; chk fillacc.41
+
+# fillacc.42 an EXIT handler's loop
+run_sash 'EXIT { int j=0; while (( j < 2 )) { (( j++ )); - match "e$j" "e([0-9])" q }; echo "exit=$(join q ,)" }
+echo main'
+[[ $rc = 0 && $out = $'main\nexit=e1,1,e2,2' && -z $err && -z $rerr ]]; chk fillacc.42
+
+# fillacc.43 a pipeline's reading loop
+run_sash '/usr/bin/printf "p1\nq2\n" | while readline l {
+  attest l [[ $l =~ ^[a-z][0-9]$ ]]
+  - match "$l" "([a-z])([0-9])" m
+  echo "in=$(join m ,)"
+}'
+[[ $rc = 0 && $out = $'in=p1,p,1\nin=p1,p,1,q2,q,2' && -z $err && -z $rerr ]]; chk fillacc.43
+
+# fillacc.44 controls: a zero-trip loop leaves its target empty, and a
+# leading-underscore scratch target is still constructed fresh per execution
+run_sash 'int i=0
+while (( i < 0 )) { - match "z1" "z([0-9])" z }
+while (( i < 3 )) { (( i++ )); - match "a$i" "a([0-9])" _m; write "${_m[1]}:$(len _m) " }
+echo "zero=$(len z)"'
+[[ $rc = 0 && $out = '1:2 2:2 3:2 zero=0' && -z $err && -z $rerr ]]; chk fillacc.44
+
+# fillacc.45 control: a function-private target accumulates within a call,
+# and each call still starts a fresh private lifetime (DD86 rule 3)
+run_sash 'fn f {
+  int i=0
+  while (( i < 2 )) { (( i++ )); - match "a$i" "a([0-9])" m }
+  echo "$(join m ,)"
+}
+f
+f'
+[[ $rc = 0 && $out = $'a1,1,a2,2\na1,1,a2,2' && -z $err && -z $rerr ]]; chk fillacc.45
 
 tally

@@ -494,7 +494,10 @@ while (( n < 1 )) {
 }'
 [[ $rc = 0 && $out = "e=p q" && -z $rerr ]]; chk 14.38
 
-# 14.39 the slot stays valid on every iteration, not just the first
+# 14.72 the slot stays valid on every iteration, not just the first, and
+# each iteration appends its batch (DD131 rule 5). Its predecessor, 14.39,
+# asserted n=1 three times: the auto-declaration re-emptied the global
+# target on every iteration (bug-loop-autodeclared-fill-target-resets).
 run_sash '/usr/bin/printf "x y" > wl2.txt
 int n=0
 while (( n < 3 )) {
@@ -503,8 +506,8 @@ while (( n < 3 )) {
   echo "n=$(len ARR)"
 }'
 [[ $rc = 0 && $out = "n=1
-n=1
-n=1" && -z $rerr ]]; chk 14.39
+n=2
+n=3" && -z $err && -z $rerr ]]; chk 14.72
 
 # 14.40 control: an explicit declaration in the same position was never
 # affected — it emits its own Assign, which pass 2 re-emits
