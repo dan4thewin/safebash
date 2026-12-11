@@ -2949,9 +2949,12 @@ run_sash 'str s=a; s+=([b]=2); echo "$s"'
 run_sash 'array a=([b]=2); echo "${a[0]}"'
 [[ $rc != 0 && -z $out && $err == *SB4064* ]]; chk decl.44
 
-# decl.45-decl.46 SB5090 defers to the better diagnostic, as SB4064 does
+# decl.45-decl.46 SB5090 defers to the better diagnostic, as SB4064 does. For
+# a whole-value splat that is SB5061's list form (journal 702); it was SB5025's
+# "not a scalar", which is beside the point for an array.
 run_sash 'array a=(x); a=@{b:-}; echo "${a[0]}"'
-[[ $rc != 0 && -z $out && $err == *SB5025* ]]; chk decl.45
+[[ $rc != 0 && -z $out && $err == *SB5061* && $err == *'`a=(@{b:-})`'* &&
+   $err != *SB5090* && $err != *SB5025* ]]; chk decl.45
 run_sash 'array a=(x); a=$(argv 1); echo "${a[0]}"' x y z
 [[ $rc != 0 && -z $out && $err != *SB5090* ]]; chk decl.46
 
@@ -3252,7 +3255,8 @@ run_sash 'array a=(key value); map m; m=@a; echo $(len m)'
 [[ $rc = 1 && $err == *SB5058* && $err == *'odd element count'* ]]; chk mapassign.6
 
 run_sash 'array a=(key value); array b; b=@a:~; echo $(len b)'
-[[ $rc = 1 && $err == *SB5025* ]]; chk mapassign.7
+[[ $rc = 1 && $err == *SB5061* && $err == *'`b=(@{a:~})`'* &&
+   $err != *SB5025* ]]; chk mapassign.7
 
 run_sash 'array a=(key value); map m; m[key]=@a:~; echo ${m[key]}'
 [[ $rc = 1 && $err == *SB5025* ]]; chk mapassign.8

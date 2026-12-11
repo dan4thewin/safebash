@@ -5,7 +5,7 @@
 set -eu
 . common.sh
 setup var_modifiers
-plan=176
+plan=196
 echo "1..$plan" >&3
 
 set +e
@@ -719,19 +719,24 @@ echo "$(len m):${m[k1]}"'
 # guessing a flatten order for the author is the same silent mis-pairing that
 # DD#69/DD#99 make you state a disposition to avoid.
 
-# af.1 the bare form
+# af.1 the bare form. From a map source SB5061 keeps DD#75's answer and the
+# traversal advice, never the `( … )` list form an array source gets (journal
+# 702: the two texts share the code, so the code alone pins neither)
 run_sash 'array p=(k1 v1)
 map m = @{p:~}
 array a = @m
 echo "$(len a)"'
-[[ $rc != 0 && -z $out && $err == *SB5061* ]]; chk af.1
+[[ $rc != 0 && -z $out && $err == *SB5061* &&
+   $err == *'`m` is a map, and assigning a map to an array is rejected (DD#75)'* &&
+   $err == *'`for k in $(keys m)` for its keys'* && $err != *'(@m)'* ]]; chk af.1
 
 # af.2 …and with a disposition, which does not make it meaningful
 run_sash 'array p=(k1 v1)
 map m = @{p:~}
 array a = @{m:~}
 echo "$(len a)"'
-[[ $rc != 0 && -z $out && $err == *SB5061* ]]; chk af.2
+[[ $rc != 0 && -z $out && $err == *SB5061* &&
+   $err == *'`array a=@{m:~}` — `m` is a map'* && $err != *'(@{m:~})'* ]]; chk af.2
 
 # af.3 control: an ordinary array literal is untouched
 run_sash 'array a=(x y)
@@ -801,6 +806,173 @@ for k in $(keys m2) { echo "remapped key: $k" }'
 values: v1,v2
 remapped entries: 1
 remapped key: v1" && -z $err ]]; chk af.10
+
+# ── journal 702: a whole-value splat into an array ─────────────────────────
+# An array's value is a `( … )` list. A bare splat as the WHOLE value is how a
+# map is built from an array (DD#99), so `x=@s` on an array is not "the
+# elements of s". SB5061 now says so and shows the list form. It used to name
+# only the declaration spelling, said "the reverse is not defined" whatever
+# the source was, and a statement assignment got SB5025's "not a scalar".
+
+# af.11 the declaration shows the list form
+run_sash 'array s=(p q)
+array x=@s
+echo "$(len x)"'
+[[ $rc != 0 && -z $out && $err == *SB5061* &&
+   $err == *'bare splat as the whole value is how a map is built from an array'* &&
+   $err == *'`array x=(@s)`'* ]]; chk af.11
+
+# af.12 a disposition is kept, braced, in both renderings
+run_sash 'array s=(p q)
+array x=@{s:?boom}
+echo "$(len x)"'
+[[ $rc != 0 && -z $out && $err == *SB5061* && $err == *'`array x=@{s:?boom}`'* &&
+   $err == *'`array x=(@{s:?boom})`'* ]]; chk af.12
+
+# af.13 control: the advised form is a working program
+run_sash 'array s=(p q)
+array x=(@{s:?boom})
+echo "$(len x) $(join x ,)"'
+[[ $rc = 0 && $out = '2 p,q' && -z $err ]]; chk af.13
+
+# af.14 a statement assignment to an array gets the same answer, not SB5025
+run_sash 'array s=(p q)
+array x=(z)
+x=@s
+echo "$(len x)"'
+[[ $rc != 0 && -z $out && $err == *SB5061* && $err == *'`x=(@s)`'* &&
+   $err != *SB5025* ]]; chk af.14
+
+# af.15 …and an append keeps its operator
+run_sash 'array s=(p q)
+array x=(z)
+x+=@s
+echo "$(len x)"'
+[[ $rc != 0 && -z $out && $err == *SB5061* && $err == *'`x+=(@s)`'* &&
+   $err != *SB5025* ]]; chk af.15
+
+# af.16 a map source keeps DD#75's answer, with no list form to offer
+run_sash 'array p=(k v)
+map m=@{p:~}
+array x=(z)
+x=@m
+echo "$(len x)"'
+[[ $rc != 0 && -z $out && $err == *SB5061* &&
+   $err == *'`m` is a map, and assigning a map to an array is rejected (DD#75)'* &&
+   $err != *'(@m)'* ]]; chk af.16
+
+# af.17 the declared type is part of the rendering
+run_sash 'int array s=(1 2)
+int array x=@s
+echo "$(len x)"'
+[[ $rc != 0 && -z $out && $err == *SB5061* && $err == *'`int array x=@s`'* &&
+   $err == *'`int array x=(@s)`'* ]]; chk af.17
+
+# af.18 a scalar declaration is SB5025's case; SB5061 is about arrays
+run_sash 'array s=(p q)
+str x=@s
+echo "$x"'
+[[ $rc != 0 && -z $out && $err == *SB5025* && $err != *SB5061* ]]; chk af.18
+
+# ── journal 702: a fill target is an array for whole assignment ────────────
+# `keys m b` makes `b` an array (DD#86), but the shape rules consulted only
+# declared collections, so `b=x` compiled and `$(len b)` read a pointer.
+
+# af.19 a scalar into a fill target
+run_sash 'map m=([k]=v)
+keys m b
+b=x
+echo "$(len b)"'
+[[ $rc != 0 && -z $out && $err == *SB5090* && $err == *'write `b=(x)`'* ]]; chk af.19
+
+# af.20 …from a function body, through the same global
+run_sash 'map m=([k]=v)
+keys m b
+fn f { b=y }
+f
+echo "$(len b)"'
+[[ $rc != 0 && -z $out && $err == *SB5090* && $err == *'write `b=(y)`'* ]]; chk af.20
+
+# af.21 an append keeps its operator in the hint
+run_sash 'map m=([k]=v)
+keys m b
+b+=x
+echo "$(len b)"'
+[[ $rc != 0 && -z $out && $err == *SB5090* && $err == *'write `b+=(x)`'* ]]; chk af.21
+
+# af.22 map-literal pairs into an array fill target
+run_sash 'map m=([k]=v)
+keys m b
+b=([j]=w)
+echo "$(len b)"'
+[[ $rc != 0 && -z $out && $err == *SB5090* &&
+   $err == *'`([key]=value)` pairs need a `map`'* ]]; chk af.22
+
+# af.29 a bare splat into a fill target is SB5061's, not "not a scalar"
+run_sash 'array s=(p q)
+map m=([k]=v)
+keys m b
+b=@s
+echo "$(len b)"'
+[[ $rc != 0 && -z $out && $err == *SB5061* && $err == *'`b=(@s)`'* &&
+   $err != *SB5025* ]]; chk af.29
+
+# af.30 …from a map, DD#75's answer alone: no map is being built here
+run_sash 'array p=(k v)
+map n=@{p:~}
+map m=([k]=v)
+keys m b
+b=@n
+echo "$(len b)"'
+[[ $rc != 0 && -z $out && $err == *SB5061* &&
+   $err == *'`n` is a map, and assigning a map to an array is rejected (DD#75)'* &&
+   $err != *'array-to-map conversion'* ]]; chk af.30
+
+# ── journal 702: `${…}` is a scalar unless it is a named-array splat ───────
+# Every `${…}` form was classified as a splat, so an array declared or assigned
+# from `${y:-z}` passed both shape rules and read a pointer.
+
+# af.23 a declaration
+run_sash 'str y
+array a=${y:-z}
+echo "$(len a)"'
+[[ $rc != 0 && -z $out && $err == *SB4064* && $err == *'write `a=(…)`'* ]]; chk af.23
+
+# af.24 a statement assignment
+run_sash 'str y=z
+array a=(q)
+a=${y:-w}
+echo "$(len a)"'
+[[ $rc != 0 && -z $out && $err == *SB5090* && $err == *'write `a=(…)`'* ]]; chk af.24
+
+# af.25 control: a scalar declared from `${…}` is untouched
+run_sash 'str y
+str z=${y:-w}
+echo "$z"'
+[[ $rc = 0 && $out = w && -z $err ]]; chk af.25
+
+# ── journal 702: SB5064 sees a fill target a literal re-assigned ───────────
+# af.26 `$b` on that array printed an empty line
+run_sash 'map m=([k]=v)
+keys m b
+b=(y z)
+echo $b'
+[[ $rc != 0 && -z $out && $err == *SB5064* &&
+   $err == *'`$b` reads the collection `b`'* ]]; chk af.26
+
+# af.27 control: the same array through its intrinsics
+run_sash 'map m=([k]=v)
+keys m b
+b=(y z)
+echo "$(len b) $(join b ,)"'
+[[ $rc = 0 && $out = '2 y,z' && -z $err ]]; chk af.27
+
+# af.28 control: a bare splat into a MAP is still the conversion (DD#99)
+run_sash 'array p=(k v)
+map m=([a]=b)
+m=@{p:~}
+echo "$(len m):${m[k]}"'
+[[ $rc = 0 && $out = '1:v' && -z $err ]]; chk af.28
 
 
 # ── SB5070: an array splat in a scalar operand of a value intrinsic ───────

@@ -1,7 +1,7 @@
 #!/bin/bash
 # DD128/DD136: checked handlers and terminal failures outside attempts.
 . common.sh
-plan=79
+plan=85
 setup terminal
 
 set +e
@@ -513,6 +513,47 @@ cleanup
 
 run_sash 'ERR { int n=5; - echo "${n:0:1}" }'
 [[ $rc != 0 && $err == *SB4030* && $err == *'substring of int variable'* ]]; chk handler128.5
+
+# Handler bodies get main's parse-time rejections (journal 702). The parser
+# returned an EXIT/ERR body without `check_rejected`, so a foreign or retired
+# `${…}` operator reached codegen as an ICE, and a backtick ran as text.
+run_sash 'str x=hi
+echo $x
+EXIT { echo `date` }'
+[[ $rc != 0 && -z $out && $err == *SB5076* &&
+   $err == *'no backtick command substitution'* ]]; chk handler128.18
+
+run_sash 'str x=hi
+EXIT { echo ${x^^} }
+echo $x'
+[[ $rc != 0 && -z $out && $err == *SB4034* &&
+   $err == *'the `^^` parameter operator'* && $err != *ICE* ]]; chk handler128.19
+
+run_sash 'str x=hi
+str y=x
+echo $x $y
+EXIT { echo ${!y} }'
+[[ $rc != 0 && -z $out && $err == *SB4003* && $err == *'indirect expansion'* &&
+   $err != *ICE* ]]; chk handler128.20
+
+run_sash 'array s=(p q)
+EXIT { /bin/echo ${s[@]} }
+echo hi'
+[[ $rc != 0 && -z $out && $err == *SB4038* && $err == *'array splat'* &&
+   $err != *ICE* ]]; chk handler128.21
+
+run_sash 'str x=hi
+ERR { - echo ${x,,} }
+echo $x
+fail'
+[[ $rc != 0 && -z $out && $err == *SB4034* &&
+   $err == *'the `,,` parameter operator'* && $err != *ICE* ]]; chk handler128.22
+
+run_sash 'str x=hi
+EXIT { echo ${x&y} }
+echo $x'
+[[ $rc != 0 && -z $out && $err == *SB4047* &&
+   $err == *'unrecognized content `&y`'* && $err != *ICE* ]]; chk handler128.23
 
 # Selection uses the full integer and the cause, not the final exit byte.
 run_sash 'fail 256

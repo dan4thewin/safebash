@@ -2531,9 +2531,10 @@ fn validate_declaration(d: &Declaration, diags: &mut Vec<Diagnostic>) {
 /// * `str s=(x)` accepted an array literal into a scalar and silently produced
 ///   the empty string (bash yields `x`).
 ///
-/// A `ParameterExpansion` is allowed on a collection because that is the
-/// DD#99 splat form (`map m=@{a:-}`); its own rules are enforced by
-/// `check_map_decl_splats` and SB5025.
+/// A named-array splat passes, because it is the DD#99 map-from-array form
+/// (`map m=@{a:-}`) and [`check_declaration_splats`] owns every declaration
+/// whose value is one. Any other parameter expansion is a scalar value, judged
+/// here exactly as `$y` is.
 fn check_decl_value_shape(d: &Declaration, diags: &mut Vec<Diagnostic>) {
     let kind = decl_target_kind(d);
     for a in &d.assignments {
@@ -2545,10 +2546,17 @@ fn check_decl_value_shape(d: &Declaration, diags: &mut Vec<Diagnostic>) {
 
 /// What kind of thing an assignment's value denotes.
 ///
-/// `Splat` is none of the literals: `map m=@{a:-}` is the DD#99 fill-from-array
-/// form, whose own rules live in `check_map_decl_splats` and SB5025, and a
-/// plain `$x` on a scalar is the ordinary case. Both must pass through here
+/// `Splat` is a named-array splat (`@a`, `@{a:…}`) and nothing else. It is
+/// none of the literals: `map m=@{a:-}` is the DD#99 fill-from-array form,
+/// whose rules are [`check_declaration_splats`]'s on a declaration and
+/// `assignment_splat_diag`'s on a statement, so it passes through here
 /// untouched.
+///
+/// Every other parameter expansion is a `Scalar`. `${y}`, `${y:-z}` and
+/// `${y:!}` each yield one string, exactly as `$y` does. They used to be
+/// classified by their AST variant instead, as `Splat`, so `array a=${y:-z}`
+/// passed both SB4064 and SB5090, compiled clean, and `len a` read
+/// uninitialised memory (journal 702).
 ///
 /// An array literal and a map literal are **separate** shapes. Folding them
 /// into one `Collection` was DD#117's own blind spot: `array a=([b]=2)` and
@@ -2565,7 +2573,7 @@ fn init_shape(value: &Expr) -> InitShape {
     match &value.kind {
         ExprKind::Array(_) => InitShape::ArrayLit,
         ExprKind::AssocArray(_) => InitShape::AssocLit,
-        ExprKind::ParameterExpansion(_) => InitShape::Splat,
+        _ if is_named_array_splat(value) => InitShape::Splat,
         _ => InitShape::Scalar,
     }
 }
@@ -2596,14 +2604,17 @@ fn decl_target_kind(d: &Declaration) -> TargetKind {
 /// that `array a=x` and a later `a=x` cannot drift apart. They are one mistake
 /// written in two places, and DD#117 only ever reached the first.
 ///
+/// `lhs` is the assignment's head as written (`a=`, `a+=`), so the advice
+/// keeps the author's operator.
+///
 /// **Total over `(TargetKind, InitShape)` on purpose — do not add a wildcard.**
 /// The pair is the whole rule; a `_` arm here is a silent accept.
-fn shape_mismatch_msg(name: &str, kind: TargetKind, value: &Expr) -> Option<String> {
+fn shape_mismatch_msg(name: &str, lhs: &str, kind: TargetKind, value: &Expr) -> Option<String> {
     match (kind, init_shape(value)) {
         (TargetKind::Array, InitShape::Scalar) => Some(format!(
             "`{name}` is an array, so its value must be a `( … )` literal — a \
              scalar does not become a one-element collection in sash; write \
-             `{name}=({})` if that is what you meant",
+             `{lhs}({})` if that is what you meant",
             decl_value_brief(value),
         )),
         (TargetKind::Array, InitShape::AssocLit) => Some(format!(
@@ -2649,7 +2660,7 @@ fn decl_shape_diag(a: &DeclAssignment, kind: TargetKind) -> Option<Diagnostic> {
     if kind == TargetKind::Map && matches!(init_shape(value), InitShape::ArrayLit) {
         return None;
     }
-    let msg = shape_mismatch_msg(&a.name, kind, value)?;
+    let msg = shape_mismatch_msg(&a.name, &format!("{}=", a.name), kind, value)?;
     Some(Diagnostic::error_span(value.span, "SB4064", msg))
 }
 
@@ -2691,41 +2702,68 @@ fn decl_value_brief(value: &Expr) -> String {
 /// end to append to, and `m[key]=value` says what the author means.
 pub fn check_assign_value_shape(program: &Program) -> Vec<Diagnostic> {
     let mut kinds = HashMap::new();
+    let mut filled = HashSet::new();
     for block in program_blocks(program) {
         crate::type_check::collect_collection_kinds(block, &mut kinds);
+        collect_auto_collection_targets(block, &mut filled);
     }
     let mut diags = Vec::new();
-    let mut visit = |stmt: &Statement| {
-        let StmtKind::Assignment(a) = &stmt.kind else {
-            return;
-        };
-        // Slots need the type checker's per-function signature.
-        if is_collection_slot(&a.name) {
-            return;
-        }
-        diags.extend(assign_shape_diag(a, kinds.get(&a.name).copied()));
-    };
+    let mut visit = |stmt: &Statement| diags.extend(statement_shape_diag(stmt, &kinds, &filled));
     for block in program_blocks(program) {
         crate::ir::walk_stmt_tree(block, &mut visit);
     }
     diags
 }
 
+/// `check_assign_value_shape`'s judgment of one statement, given the
+/// program's declared collection kinds and its fill targets.
+fn statement_shape_diag(
+    stmt: &Statement,
+    kinds: &HashMap<String, bool>,
+    filled: &HashSet<String>,
+) -> Option<Diagnostic> {
+    let StmtKind::Assignment(a) = &stmt.kind else {
+        return None;
+    };
+    // Slots need the type checker's per-function signature. A fill target
+    // needs its binding order: `keys m b; b=x` writes a scalar into the
+    // array `keys` made, while `b=x; keys m b` is a type change at the
+    // fill (DD#86). Only the type checker knows which bound `b` first.
+    if is_collection_slot(&a.name) || (filled.contains(&a.name) && !kinds.contains_key(&a.name)) {
+        return None;
+    }
+    let is_map = |name: &str| kinds.get(name) == Some(&true);
+    assign_shape_diag(a, kinds.get(&a.name).copied(), is_map)
+}
+
 /// `Some(diag)` when a statement assignment's value contradicts the target's
 /// checked kind, including the current function's collection-slot signature.
-pub(crate) fn assign_shape_diag(a: &Assignment, collection: Option<bool>) -> Option<Diagnostic> {
+/// `is_map` answers for a splat's source, which SB5061 words differently.
+pub(crate) fn assign_shape_diag(
+    a: &Assignment,
+    collection: Option<bool>,
+    is_map: impl Fn(&str) -> bool,
+) -> Option<Diagnostic> {
     // `a[i]=v` assigns to a *cell*, and a scalar is exactly what belongs
     // there. The kind of the collection says nothing about the cell's value.
     if a.index.is_some() {
         return None;
     }
     let kind = assign_target_kind(collection);
-    match (kind, &a.op) {
-        (TargetKind::Map, AssignOp::Append) => Some(map_append_diag(a)),
-        _ if is_named_array_splat(&a.value) => map_assignment_splat_diag(a, kind),
+    match (kind, &a.op, named_splat(&a.value)) {
+        (TargetKind::Map, AssignOp::Append, _) => Some(map_append_diag(a)),
+        (_, _, Some(pe)) => assignment_splat_diag(a, pe, kind, is_map),
         _ if assign_shape_deferred(kind, &a.value) => None,
-        _ => shape_mismatch_msg(&a.name, kind, &a.value)
+        _ => shape_mismatch_msg(&a.name, &assign_lhs(a), kind, &a.value)
             .map(|msg| Diagnostic::error_span(a.value.span, "SB5090", msg)),
+    }
+}
+
+/// The head of a statement assignment as written: `name=` or `name+=`.
+fn assign_lhs(a: &Assignment) -> String {
+    match a.op {
+        AssignOp::Append => format!("{}+=", a.name),
+        AssignOp::Set | AssignOp::Arith(_) => format!("{}=", a.name),
     }
 }
 
@@ -2739,20 +2777,35 @@ fn assign_target_kind(collection: Option<bool>) -> TargetKind {
     }
 }
 
-fn map_assignment_splat_diag(a: &Assignment, kind: TargetKind) -> Option<Diagnostic> {
+/// A named splat as the whole value of a statement assignment. A map takes
+/// one that states its odd-count disposition (DD#99, SB5058), and so does a
+/// slot whose kind is unknown because its function is never called. An array
+/// never takes one (SB5061), and a scalar holds one string (SB5025).
+fn assignment_splat_diag(
+    a: &Assignment,
+    pe: &ParameterExpansion,
+    kind: TargetKind,
+    is_map: impl Fn(&str) -> bool,
+) -> Option<Diagnostic> {
     match (kind, &a.op) {
-        (TargetKind::Map, AssignOp::Set) => {}
-        (TargetKind::Scalar, AssignOp::Set) if is_collection_slot(&a.name) => {}
-        _ => return Some(named_splat_scalar_diag(a.value.span)),
-    }
-    let ExprKind::ParameterExpansion(pe) = &a.value.kind else {
-        unreachable!("named splats are parameter expansions");
-    };
-    match pe.operator.as_deref() {
-        Some("arrvals") => Some(map_disposition_diag(a.value.span, &pe.name, &a.name)),
-        Some("arrvals_default" | "arrvals_abort") => None,
+        (TargetKind::Array, AssignOp::Set | AssignOp::Append) => Some(array_from_splat_diag(
+            a.value.span,
+            &assign_lhs(a),
+            pe,
+            is_map(&pe.name),
+        )),
+        (TargetKind::Map, AssignOp::Set) => map_splat_disposition_diag(a, pe),
+        (TargetKind::Scalar, AssignOp::Set) if is_collection_slot(&a.name) => {
+            map_splat_disposition_diag(a, pe)
+        }
         _ => Some(named_splat_scalar_diag(a.value.span)),
     }
+}
+
+/// SB5058 when a map-building splat states no disposition.
+fn map_splat_disposition_diag(a: &Assignment, pe: &ParameterExpansion) -> Option<Diagnostic> {
+    (pe.operator.as_deref() == Some("arrvals"))
+        .then(|| map_disposition_diag(a.value.span, &pe.name, &a.name))
 }
 
 /// Shapes SB5090 leaves to a diagnostic that says more than it can.
@@ -7095,8 +7148,7 @@ fn check_echo_splat(c: &Command, diags: &mut Vec<Diagnostic>) {
 /// `@a` / `${a[@]}` / `$a[@]` — a named-array value/key splat. Unlike
 /// [`is_splat_form`] this excludes `$(argv)` (already SB5025).
 fn is_named_array_splat(expr: &Expr) -> bool {
-    matches!(&expr.kind, ExprKind::ParameterExpansion(pe)
-        if is_arrvals_splat_op(pe.operator.as_deref()))
+    named_splat(expr).is_some()
 }
 
 /// A bare splat form: `$(argv …)`, an `arrvals` parameter expansion
@@ -10655,6 +10707,10 @@ fn insert_auto_collection_target(kind: &StmtKind, set: &mut HashSet<String>) {
 /// An explicit `-a`/`-A` declaration is deliberately NOT filtered this way:
 /// there the keyword is authoritative, so `array a=(1); a=x; echo $a` must
 /// keep reporting SB5064 as it always has.
+///
+/// A bare assignment of a `( … )` literal binds a collection, not a scalar, so
+/// it does not count either. Counting it let `keys m b; b=(y z); echo $b`
+/// escape SB5064 and print an empty line (journal 702).
 fn collect_scalar_bindings(stmts: &[Statement], set: &mut HashSet<String>) {
     for stmt in stmts {
         insert_scalar_binding(&stmt.kind, set);
@@ -10671,8 +10727,15 @@ fn insert_scalar_binding(kind: &StmtKind, set: &mut HashSet<String>) {
                 set.insert(a.name.clone());
             }
         }
-        // `a[i]=v` writes an element, so it binds nothing.
-        StmtKind::Assignment(a) if a.index.is_none() => {
+        // `a[i]=v` writes an element and `a=( … )` binds a collection, so
+        // neither binds a scalar.
+        StmtKind::Assignment(a)
+            if a.index.is_none()
+                && !matches!(
+                    init_shape(&a.value),
+                    InitShape::ArrayLit | InitShape::AssocLit
+                ) =>
+        {
             set.insert(a.name.clone());
         }
         StmtKind::For(f) => {
@@ -13583,96 +13646,158 @@ fn readline_diag(span: Span, what: &str) -> Diagnostic {
     )
 }
 
-// ── SB5058 (DD#99): a map built from an array must state its disposition ──
+// ── SB5058 / SB5061 (DD#99): a named splat as a whole declaration value ──
 //
 // `map m = @{a:DISP}` consumes the array PAIRWISE. An odd count leaves a
 // trailing element with no partner, and — exactly as DD#69 requires of an
 // external-command splat whose array may be empty — the splat site must say
 // what happens. A silently mis-paired map is the same shape of hazard as a
 // silently-empty argument list.
+//
+// That is the only declaration a bare splat value belongs to. On an array it
+// is SB5061, and on a scalar it is SB5025 like every other scalar position.
 
-/// SB5058: a `map m = @a` with no disposition.
-pub fn check_map_from_array(program: &Program) -> Vec<Diagnostic> {
-    let mut diags = Vec::new();
+/// SB5058 / SB5061 / SB5025: a declaration whose value is a named splat.
+///
+/// Until journal 702 every declaration that was not a `map` got SB5061's
+/// array text, so `str x=@s` was told about `array x = @s` and advised to
+/// iterate a map it never named.
+pub fn check_declaration_splats(program: &Program) -> Vec<Diagnostic> {
+    let mut kinds = HashMap::new();
     for block in program_blocks(program) {
-        check_map_from_array_in(block, &mut diags);
+        crate::type_check::collect_collection_kinds(block, &mut kinds);
+    }
+    let mut diags = Vec::new();
+    let mut visit = |stmt: &Statement| {
+        let StmtKind::Declaration(d) = &stmt.kind else {
+            return;
+        };
+        for a in &d.assignments {
+            diags.extend(declaration_splat_diag(d, a, stmt.span, &kinds));
+        }
+    };
+    for block in program_blocks(program) {
+        crate::ir::walk_stmt_tree(block, &mut visit);
     }
     diags
 }
 
-fn check_map_from_array_in(stmts: &[Statement], diags: &mut Vec<Diagnostic>) {
-    for stmt in stmts {
-        if let StmtKind::Declaration(d) = &stmt.kind {
-            check_map_decl_splats(d, stmt.span, diags);
+fn declaration_splat_diag(
+    d: &Declaration,
+    a: &DeclAssignment,
+    span: Span,
+    kinds: &HashMap<String, bool>,
+) -> Option<Diagnostic> {
+    let value = a.value.as_ref()?;
+    let pe = named_splat(value)?;
+    match decl_target_kind(d) {
+        TargetKind::Map => (pe.operator.as_deref() == Some("arrvals"))
+            .then(|| map_disposition_diag(span, &pe.name, &a.name)),
+        TargetKind::Array => {
+            let int = if d.var_type == VarType::Int {
+                "int "
+            } else {
+                ""
+            };
+            let lhs = format!("{int}array {}=", a.name);
+            let source_is_map = kinds.get(&pe.name) == Some(&true);
+            Some(array_from_splat_diag(span, &lhs, pe, source_is_map))
         }
-        for body in stmt.child_bodies() {
-            check_map_from_array_in(body, diags);
-        }
+        TargetKind::Scalar => Some(named_splat_scalar_diag(value.span)),
     }
 }
 
-/// Each assignment of a `map` declaration whose value is a BARE array splat.
-fn check_map_decl_splats(d: &Declaration, span: Span, diags: &mut Vec<Diagnostic>) {
-    if d.flags.iter().any(|f| f == "-A") {
-        check_map_target_splats(d, span, diags);
-    } else {
-        check_array_target_splats(d, span, diags);
-    }
-}
-
-/// `map m = @a` — the supported direction, but the disposition is mandatory
-/// (DD#99): a bare `@a` is SB5058.
-fn check_map_target_splats(d: &Declaration, span: Span, diags: &mut Vec<Diagnostic>) {
-    for a in &d.assignments {
-        let Some(value) = &a.value else {
-            continue;
-        };
-        if let Some(source) = bare_arrvals_splat_name(&value.kind) {
-            diags.push(map_disposition_diag(span, source, &a.name));
-        }
-    }
-}
-
-/// DD#99 stage 8: `array a = @m` is the reverse direction and is not a thing.
-/// It was ACCEPTED and silently produced an EMPTY array — the "gives an
-/// undefined answer to input it accepted" shape. A map is built FROM an
-/// array; flattening one back was never specified, and guessing a pair order
-/// for the author is exactly the silent mis-pairing DD#69/DD#99 make you
-/// state a disposition to avoid.
-fn check_array_target_splats(d: &Declaration, span: Span, diags: &mut Vec<Diagnostic>) {
-    for a in &d.assignments {
-        let Some(source) = a.value.as_ref().and_then(any_splat_source) else {
-            continue;
-        };
-        diags.push(array_from_map_diag(span, source, &a.name));
-    }
+/// The named-array splat an expression is — `@a`, `@{a:!}`, `@{a:-WORD}`,
+/// `@{a:?…}` or `@{a:~}` — or `None`.
+fn named_splat(expr: &Expr) -> Option<&ParameterExpansion> {
+    let ExprKind::ParameterExpansion(pe) = &expr.kind else {
+        return None;
+    };
+    is_arrvals_splat_op(pe.operator.as_deref()).then_some(pe)
 }
 
 /// The subject of ANY `@name` splat (with or without a disposition).
 pub(crate) fn any_splat_source(value: &Expr) -> Option<&str> {
-    let ExprKind::ParameterExpansion(pe) = &value.kind else {
-        return None;
-    };
-    let op = pe.operator.as_deref()?;
-    if op == "arrvals" || op.starts_with("arrvals_") {
-        Some(pe.name.as_str())
+    named_splat(value).map(|pe| pe.name.as_str())
+}
+
+/// SB5061: a named splat as the whole value of an array, quoted back with
+/// `lhs`, the assignment's head as written.
+///
+/// A bare splat value is how a map is built (DD#99), so on an array it is
+/// never what was meant. From an array source the elements belong inside the
+/// list, which is the advice. From a map source it is a different mistake:
+/// DD#75 rejects assigning a map to an array, so `(@m)` is not advised.
+fn array_from_splat_diag(
+    span: Span,
+    lhs: &str,
+    pe: &ParameterExpansion,
+    source_is_map: bool,
+) -> Diagnostic {
+    let splat = splat_spelling(pe);
+    let message = if source_is_map {
+        format!(
+            "`{lhs}{splat}` — `{src}` is a map, and assigning a map to an array \
+             is rejected (DD#75): it reads as the inverse of building a map \
+             from an array (DD#99) but is not one, because `@{src}` splats only \
+             the values. Traverse the map explicitly: `for k in $(keys {src})` \
+             for its keys, or `for v in @{src}` for its values",
+            src = pe.name,
+        )
     } else {
-        None
+        format!(
+            "`{lhs}{splat}` — an array's value is a `( … )` list, and a bare \
+             splat as the whole value is how a map is built from an array \
+             (DD#99), not an array. To take its elements, write the splat \
+             inside the list: `{lhs}({splat})`"
+        )
+    };
+    Diagnostic::error_span(span, "SB5061", message)
+}
+
+/// A named splat as the author can write it. The brace-less `@a:~` is lexed
+/// into the braced word, so the braced spelling is the canonical one.
+///
+/// Parsing leaves exactly three splat operators: every other `arrvals_<op>`
+/// is a per-element transform (SB4034) or a retired bracket form (SB4038),
+/// and a parse rejection is fatal. Reaching the last arm means that gate let
+/// one through.
+fn splat_spelling(pe: &ParameterExpansion) -> String {
+    let name = &pe.name;
+    let bang = if pe.taint_off { "!" } else { "" };
+    match (pe.operator.as_deref(), pe.operand.as_deref()) {
+        (Some("arrvals"), _) => advised_splat(name, pe.taint_off),
+        (Some("arrvals_default"), None) => format!("@{{{name}:{bang}~}}"),
+        (Some("arrvals_default"), Some(word)) => {
+            format!("@{{{name}:{bang}-{}}}", disposition_word(word))
+        }
+        (Some("arrvals_abort"), None) => format!("@{{{name}:{bang}?}}"),
+        // `@{a:?}` is the wordless abort, so an empty message needs its quotes.
+        (Some("arrvals_abort"), Some(word)) if disposition_word(word).is_empty() => {
+            format!("@{{{name}:{bang}?''}}")
+        }
+        (Some("arrvals_abort"), Some(word)) => {
+            format!("@{{{name}:{bang}?{}}}", disposition_word(word))
+        }
+        (op, _) => unreachable!(
+            "splat operator {op:?} reached validation; SB4034/SB4038 reject it at parse"
+        ),
     }
 }
 
-fn array_from_map_diag(span: Span, source: &str, target: &str) -> Diagnostic {
-    Diagnostic::error_span(
-        span,
-        "SB5061",
-        format!(
-            "`array {target} = @{source}` — an array is not built from a splat \
-             (DD#99). A map is built FROM an array (`map m = @{{a:DISP}}`); the \
-             reverse is not defined, and this silently produced an empty \
-             array. Build the elements directly, or iterate the map with \
-             `for k in $(keys {source})`."
-        ),
-    )
+/// A disposition WORD as written. Parsing strips one pair of enclosing single
+/// quotes, and a `$` is only legal inside them (SB4070), so either case needs
+/// the quotes restored.
+fn disposition_word(word: &Expr) -> String {
+    let ExprKind::Literal(text) = &word.kind else {
+        unreachable!("a splat disposition WORD is parsed as a literal");
+    };
+    let quoted = text.len() >= 2 && text.starts_with('\'') && text.ends_with('\'');
+    if quoted || text.contains('$') {
+        format!("'{text}'")
+    } else {
+        text.clone()
+    }
 }
 
 fn map_disposition_diag(span: Span, source: &str, target: &str) -> Diagnostic {
@@ -14764,6 +14889,23 @@ mod tests {
             op: None,
         });
         check_arith_reads(&a, Span::new(1, 1), &HashSet::new(), &mut sink);
+    }
+
+    /// `splat_spelling` renders only the three splat operators parsing leaves.
+    /// `${a[@]}` is `arrvals_retired` (SB4038) and a per-element form is
+    /// `arrvals_<op>` (SB4034); both are parse rejections, which are fatal,
+    /// so neither can reach SB5061's renderer. The panic is that claim.
+    #[test]
+    #[should_panic(expected = "SB4034/SB4038 reject it at parse")]
+    fn splat_spelling_rejects_a_retired_splat() {
+        let pe = ParameterExpansion {
+            name: "a".to_string(),
+            operator: Some("arrvals_retired".to_string()),
+            operand: None,
+            index: None,
+            taint_off: false,
+        };
+        let _ = splat_spelling(&pe);
     }
 
     // Typing rejects string-array arithmetic; test the taint pass independently

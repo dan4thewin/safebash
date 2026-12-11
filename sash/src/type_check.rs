@@ -94,6 +94,10 @@ struct TypeEnv {
     /// Scalars the author explicitly declared `str`. Distinct from
     /// `vars[name] == String`, which is also what an unrecorded name returns.
     declared_str: HashSet<String>,
+    /// Names a bulk fill (`read`, `keys`, `argv` …) made collections. Never
+    /// cleared: a fill fixes the name's kind for the whole program (DD#86),
+    /// and `check_assignment_shape` judges whole assignments to it.
+    filled: HashSet<String>,
 }
 
 impl TypeEnv {
@@ -128,6 +132,7 @@ impl TypeEnv {
             known_slots: HashSet::new(),
             assoc_arrays: HashSet::new(),
             declared_str: HashSet::new(),
+            filled: HashSet::new(),
         }
     }
 
@@ -1522,16 +1527,22 @@ fn record_scalar_type_at(
     types.push((node, ty));
 }
 
+/// Judges the whole assignments validation leaves to type checking: a slot,
+/// whose kind is the function's inferred signature, and a fill target, whose
+/// kind depends on whether the fill bound it first (DD#86). Until journal 702
+/// a fill target was judged by neither, so `keys m b; b=x` compiled and
+/// `len b` read garbage.
 fn check_assignment_shape(stmt: &Statement, env: &TypeEnv, errors: &mut Vec<Diagnostic>) {
     let StmtKind::Assignment(a) = &stmt.kind else {
         return;
     };
-    if !is_collection_slot(&a.name) {
+    if !is_collection_slot(&a.name) && !env.filled.contains(&a.name) {
         return;
     }
     let collection = (env.is_collection(&a.name) && !env.is_slot(&a.name))
         .then(|| env.assoc_arrays.contains(&a.name));
-    if let Some(error) = crate::validate::assign_shape_diag(a, collection) {
+    let is_map = |name: &str| env.assoc_arrays.contains(name);
+    if let Some(error) = crate::validate::assign_shape_diag(a, collection, is_map) {
         errors.push(error);
     }
 }
@@ -2601,17 +2612,34 @@ fn check_collection_value(
             },
         );
     }
-    if let Some(source) = from_array {
-        check_map_conversion_types(source, name, collection_type.element, span, env, errors);
+    let Some(source) = from_array else {
+        check_collection_elements(value, name, collection_type.element, span, env, errors);
         return;
+    };
+    // An array never takes a bare splat: `check_assignment_shape` reports it
+    // as SB5061, which this conversion's own wording would only obscure.
+    if collection_type.is_map || env.is_slot(name) {
+        check_map_conversion_types(source, name, collection_type.element, span, env, errors);
     }
+}
+
+/// Check each element of a `( … )` or `([k]=v …)` literal against the
+/// collection's element type. Any other value has no elements to check.
+fn check_collection_elements(
+    value: &Expr,
+    name: &str,
+    element: VarType,
+    span: Span,
+    env: &mut TypeEnv,
+    errors: &mut Vec<TypeError>,
+) {
     let elems: Vec<&Expr> = match &value.kind {
         ExprKind::Array(es) => es.iter().collect(),
         ExprKind::AssocArray(pairs) => pairs.iter().map(|(_, v)| v).collect(),
         _ => return,
     };
     for e in elems {
-        check_collection_element(e, name, collection_type.element, span, env, errors);
+        check_collection_element(e, name, element, span, env, errors);
     }
 }
 
@@ -2803,6 +2831,7 @@ fn register_collection_target(
         return;
     }
     env.declare(&name, element);
+    env.filled.insert(name.clone());
     env.collections.insert(name);
 }
 

@@ -1360,6 +1360,13 @@ impl Program {
             .chain(&mut self.err_block)
     }
 
+    pub(crate) fn handler_mut(&mut self, kind: HandlerKind) -> &mut Option<Body> {
+        match kind {
+            HandlerKind::Exit => &mut self.exit_block,
+            HandlerKind::Err => &mut self.err_block,
+        }
+    }
+
     pub(crate) fn handlers(&self) -> impl Iterator<Item = (HandlerKind, &[Statement])> {
         self.exit_block
             .as_ref()

@@ -46,6 +46,12 @@ fn take_handler(
             return;
         }
     };
+    // A handler body gets the main list's rejected-construct check: without
+    // it a backtick printed its placeholder, and every dropped operator
+    // reached codegen as an ICE.
+    for stmt in body.iter() {
+        check_rejected(stmt, diags);
+    }
     match spans.get(&kind) {
         Some(prev) => diags.push(parse_error(
             span,
@@ -59,10 +65,7 @@ fn take_handler(
         )),
         None => {
             spans.insert(kind, span);
-            match kind {
-                HandlerKind::Exit => program.exit_block = Some(body),
-                HandlerKind::Err => program.err_block = Some(body),
-            }
+            *program.handler_mut(kind) = Some(body);
         }
     }
 }

@@ -931,7 +931,7 @@ fn run_semantic_checks(
     tdiags.extend(validate::check_readline_arity(program));
     tdiags.extend(validate::check_match_arity(program));
     tdiags.extend(validate::check_argv_form(program));
-    tdiags.extend(validate::check_map_from_array(program));
+    tdiags.extend(validate::check_declaration_splats(program));
     tdiags.extend(validate::check_assign_value_shape(program));
     tdiags.extend(validate::check_attest_predicate_code(program));
     if !tdiags.is_empty() {

@@ -2,14 +2,33 @@ title: "SB5061 answers every non-map declaration of a splat as `array x = @m`: a
 status: open
 priority: P3
 kind: bug
-depends: []
+depends: [bug-int-splat-into-int-collection-literal]
 gates:
-  - "a `str`, `int` or `const` declaration whose value is a named splat is SB5025, the diagnostic `x=@s` gets for a scalar target"
-  - "`array x = @s` over an array (or `@args`) names it as an array and advises a form that compiles, such as `array x=(@s)`; it never advises `$(keys …)`"
-  - "`array a = @m` over a map keeps DD#99 stage 8's SB5061 and its keys advice (af.1, af.2)"
-  - "the new specs are red on the pre-fix compiler, and a reversion stub turns them red"
+  - "[DONE journal 702, spec af.18 for `str`; `int`, `const`, a disposition and `@args` by probe] a `str`, `int` or `const` declaration whose value is a named splat is SB5025, the diagnostic `x=@s` gets for a scalar target"
+  - "[DONE journal 702 for a string array (spec af.11) and `@args` (probe); PENDING bug-int-splat-into-int-collection-literal for an int array, whose advised `int array x=(@s)` (af.17) is SB4030] `array x = @s` over an array (or `@args`) names it as an array and advises a form that compiles, such as `array x=(@s)`; it never advises `$(keys …)`"
+  - "[DONE journal 702, specs af.1 and af.2, which now assert the map text] `array a = @m` over a map keeps DD#99 stage 8's SB5061 and its keys advice (af.1, af.2)"
+  - "[DONE journal 702, native and c; stubs A, B and D] the new specs are red on the pre-fix compiler, and a reversion stub turns them red"
 
 # SB5061 misdescribes scalar declarations and array sources
+
+## Progress (journal 702)
+
+Every row under What is fixed. `check_declaration_splats` dispatches on the
+declared kind: a scalar declaration of a named splat is SB5025, an array
+declaration is SB5061 worded by its source, and a map declaration is
+unchanged (SB5058 when the splat states no disposition). q3, q5, r4, r3 and
+r7 are SB5025. q2 now advises `array x=(@s)`, which runs.
+`array x=@args` advises `array x=(@args)`, which runs. A map source now
+names DD#75 and keeps the keys advice: af.1 asserts both, and af.2 the text
+with a disposition. Both had asserted only the code, which the two texts
+share. The statement forms `x=@s` and `x+=@s` give the same SB5061.
+
+One case the table does not list remains: an int array source. SB5061
+advises `int array x=(@s)`, which is SB4030 "non-numeric element in int
+collection" on `e24f3ed4` and after 702. That is
+[`bug-int-splat-into-int-collection-literal`](bug-int-splat-into-int-collection-literal.md).
+Close this task with it, and add a spec there for `@args`, which a probe
+covers today.
 
 ## Found
 
