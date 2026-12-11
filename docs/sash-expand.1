@@ -77,7 +77,9 @@ A='hello'\e world
 Both are errors; use a double-quoted word instead.
 Other unsupported forms include unquoted tilde, ANSI-C and translated
 strings, positional/special parameters, arithmetic and indirect expansion.
-Input NUL bytes and non-UTF-8 input or inherited variables are errors.
+Input containing NUL bytes or invalid UTF-8 is rejected.
+Inherited environment variables are accepted, but their names and values
+must also be valid UTF-8.
 Evaluator nesting is limited to 64 levels.
 .SH EXPANSIONS
 .TP

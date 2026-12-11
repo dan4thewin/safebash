@@ -67,3 +67,7 @@ gates also green.
 
 DD54, the manual, GUIDE and the loader owner record the new serialization
 contract. Changes remain within `sash-expand/` and notes/docs.
+
+DG subsequently caught ambiguous manual wording that appeared to reject all
+inherited variables. The manual now states explicitly that inherited variables
+are accepted, but their names and values must be valid UTF-8. Behavior is unchanged.
