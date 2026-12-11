@@ -22,6 +22,14 @@ the public host-library API; do not copy their definitions into generated
 files. The readability rehabilitation owner is
 `../notes-exp/tasks/cpp-readable-oracle-output.md`.
 
+The emitter's `Names` allocator maps canonical identities within checked
+lexical scopes; never recover identity from a C++ spelling. Keep fixed
+emitter/support identifiers in `emit/names.rs::GENERATED`, and allocate
+dynamic temporaries, traversal elements and reader names through `Names`.
+Source calls stay qualified inside the generated-program namespace to exclude
+C++ argument-dependent lookup. Source-identifier `#undef`s follow the support
+include; do not undefine generator-owned macros such as `INT64_C`.
+
 Develop producer and consumer together in a linked integration worktree owned
 by the native repository, not by copying native edits into the old experiment
 clone. The compiler stays under `../sash/`; the consumer still crosses only

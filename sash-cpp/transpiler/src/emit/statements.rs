@@ -151,7 +151,7 @@ impl Emitter<'_> {
                 ensure(!negated, "unsupported: whole-pipeline negation")?;
                 ensure(commands.len() >= 2, "unsupported: degenerate pipeline")?;
                 if let Some(verdict_joins) = self.checked.reader_pipeline(commands)? {
-                    return self.reader_pipeline(stmt, commands, verdict_joins, usage);
+                    return self.reader_pipeline(commands, verdict_joins, usage);
                 }
                 let stages = self.pipeline_stages(commands)?;
                 let result = self.temp(&format!("sash::try_run_stages({stages})"));
@@ -361,7 +361,7 @@ impl Emitter<'_> {
         } else {
             self.for_values(words)?
         };
-        let entry = format!("loop_value{}", id(stmt)?);
+        let entry = self.names.generated("loop_value");
         self.open(&format!("for (const auto& {entry} : {values})"));
         let value = if ty.scalar == Scalar::String {
             text(&entry, scalar)
@@ -479,7 +479,7 @@ impl Emitter<'_> {
             );
         }
         let invocation = format!(
-            "{}({})",
+            "::sash_generated::{}({})",
             self.function_name(&call.callee)?,
             arguments.join(", ")
         );

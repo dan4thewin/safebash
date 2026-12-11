@@ -19,7 +19,7 @@ pub fn translate_with_validator(
     let document = wire::decode(bytes).map_err(classify)?;
     let checked = checked::Checked::new(&document).map_err(classify)?;
     emit::Emitter::new(checked, validator)
-        .render()
+        .and_then(emit::Emitter::render)
         .map_err(classify)
 }
 

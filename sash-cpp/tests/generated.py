@@ -3,6 +3,7 @@
 
 import argparse
 import base64
+from contextlib import ExitStack
 import hashlib
 import json
 import os
@@ -18,6 +19,15 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / "tests" / "generated"
 WIRE_VERSION = 9
 EXPECTED = {
+    "source-names": b"position:collection:local:source-pending:local-slot:local-arguments\n"
+    b"one:global-temp:stored-loop\nkeyword:literal-suffix\nbinding:binding\n"
+    b"begin:argument\nnamed-main\nnull-call\n"
+    b"visible:library:end-marker:error-marker:constant\n"
+    b"source-status:source-shutdown:source-helper:std-binding:sash-binding\n"
+    b"lower:upper:double\nexit:source-shutdown:source-status\n",
+    "source-name-scopes": b"first:capture:nested:local-temp:capture-temp:"
+    b"capture-keyword:enclosing:nested-literal\n"
+    b"sibling:global:local-temp:first\nsecond:global\nelement:read:preserved\n",
     "attest-convert-values": b"wider:0x2a:168\nconst:+0o17:16\nlazy:0:7\nlogical:0:1\n"
     b"integer:0:0\ninteger:+0:0\ninteger:-0:0\ninteger:00017:17\ninteger:+17:17\n"
     b"integer:-0x80:-128\ninteger:0B101:5\ninteger:0o17:15\n"
@@ -419,7 +429,8 @@ CASES = [
         ("redirected", b"arg"), ("discarded", b"arg"))
 ] + [
     (name, [], 0, None)
-    for name in ("attest-convert-values", "attest-convert-contexts",
+    for name in ("source-names", "source-name-scopes",
+                 "attest-convert-values", "attest-convert-contexts",
                  "collection-pairs", "collection-keys",
                  "compound-values", "compound-arithmetic", "compound-order", "core-substring",
                  "core-strings", "core-shapes", "collection-slices", "collection-unset",
@@ -684,6 +695,13 @@ def check_result(name, args, expected_status, diagnostic, result, *, native=Fals
         )
 
 
+def check_timestamps(expected, label):
+    for path, timestamps in expected.items():
+        observed = path.stat()
+        require((observed.st_atime_ns, observed.st_mtime_ns) == timestamps,
+                f"{label}: timestamp preconditions failed for {path.name}")
+
+
 def execute(binaries, *, native=False):
     require(set(EXPECTED) == {name for name, *_ in CASES},
             "generated source/execution inventories disagree")
@@ -694,9 +712,21 @@ def execute(binaries, *, native=False):
         label = name + ("-" + args[0] if args else "")
         work = binaries / (label + ".work")
         work.mkdir(exist_ok=True)
-        result = run([binaries / name, *args], binaries / (label + ".run"),
-                     limit=10, cwd=work, data=INPUTS.get(name, b""),
-                     env=ENVIRONMENTS.get(name))
+        with ExitStack() as fixtures:
+            timestamps = {}
+            if name == "filesystem-tests":
+                # Closing newly created files can trigger asynchronous atime changes.
+                for filename, modified in (("old", 1577836800), ("newer", 1577836860)):
+                    path = work / filename
+                    fixtures.enter_context(path.open("wb"))
+                    timestamps[path] = (1577836800 * 1_000_000_000,
+                                        modified * 1_000_000_000)
+                    os.utime(path, ns=timestamps[path])
+            check_timestamps(timestamps, label)
+            result = run([binaries / name, *args], binaries / (label + ".run"),
+                         limit=10, cwd=work, data=INPUTS.get(name, b""),
+                         env=ENVIRONMENTS.get(name))
+            check_timestamps(timestamps, label)
         check_result(name, args, status, diagnostic, result, native=native)
         files = NATIVE_FILES.get(name, FILES.get(name, {})) if native else FILES.get(name, {})
         if name == "redirected-barriers":

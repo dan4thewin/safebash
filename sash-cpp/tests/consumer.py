@@ -214,6 +214,49 @@ def shared_source_support(suite, document):
             "generated program still embeds generic source support definitions")
 
 
+def source_name_controls(suite, documents):
+    outputs = {}
+    for name in ("functions", "source-names", "source-name-scopes"):
+        result = run([*suite.consumer, "-"], suite.build / ("names-" + name),
+                     data=json.dumps(documents[name]).encode())
+        succeeded(result, name + ": readable source names")
+        require(not result.stderr, name + ": naming diagnostics")
+        outputs[name] = result.stdout
+
+    functions = outputs["functions"]
+    require(b"std::string shared{};" in functions,
+            "ordinary global name is not preserved")
+    require(b"static void forward_void(" in functions,
+            "ordinary underscore-containing function name is not preserved")
+    require(functions.count(b"std::string same{};") == 2,
+            "independent function scopes cannot reuse their source local name")
+
+    names = outputs["source-names"]
+    for name in ("display_name", "remove", "EOF", "errno", "class_", "temp0", "_lower"):
+        require(("std::string " + name + "{};").encode() in names,
+                name + ": ordinary source spelling was unnecessarily changed")
+    for name in ("show_name", "same_name", "begin", "main", "NULL"):
+        require(("static void " + name + "(").encode() in names,
+                name + ": source function spelling was unnecessarily changed")
+    require(b"auto temp0 " not in names, "temporary shadows the source global temp0")
+
+    scopes = outputs["source-name-scopes"]
+    require(scopes.count(b"std::string local_value{};") == 2,
+            "function-local source names were not reused")
+    require(scopes.count(b"std::string capture_local{};") == 2,
+            "sibling captures cannot reuse their private source name")
+    for name in ("temp1", "temp2", "temp3"):
+        require(("auto " + name + " ").encode() not in scopes,
+                name + ": temporary shadows a function/capture/predicate binding")
+    for name in ("array_element", "attest_element"):
+        require(("for (const auto& " + name + " :").encode() not in scopes,
+                name + ": generated traversal shadows a source binding")
+    require(b"auto reader_result =" not in scopes,
+            "reader result shadows a source binding")
+    require(b"sash::LineReader& reader)" not in scopes,
+            "reader callback parameter shadows its source target")
+
+
 def source_entry_control(suite, name, document):
     require(document["facts"]["native_lowering"]["private_initializations"],
             name + ": private-entry control has no native initializations")
@@ -784,6 +827,7 @@ def main():
         suite.case("positive-" + name, lambda: positive(suite, name, path))
     suite.case("shared-source-support",
                lambda: shared_source_support(suite, documents["functions"]))
+    suite.case("readable-source-names", lambda: source_name_controls(suite, documents))
     for name, fixture, path, value, message in MUTATIONS:
         data = mutated(documents[fixture], path, value)
         suite.case(name, lambda: suite.refuse(name, data, message))

@@ -29,7 +29,7 @@ operations own process, I/O, failure and resource mechanics.
 | Owner | Outcome |
 |---|---|
 | [Shared generated support](cpp-generated-support-library.md) | **Done:** include reusable source adapters rather than printing their implementation |
-| [Source names](cpp-source-name-emission.md) | Recognizable names with necessary collision/keyword disambiguation |
+| [Source names](cpp-source-name-emission.md) | **Done:** recognizable names with necessary collision/keyword disambiguation |
 | [Expression-first emission](cpp-expression-first-emission.md) | Ordinary expressions and argument lists; selective sequencing |
 | [Structured programs](cpp-structured-control-emission.md) | Natural function signatures, conditions and loop headers |
 | [Readable-output acceptance](cpp-readable-output-acceptance.md) | Actual generated examples, structural regressions and behavioral preservation |

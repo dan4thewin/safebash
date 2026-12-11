@@ -161,7 +161,7 @@ impl Emitter<'_> {
                         if *checked == target.scalar),
                 "array splat assignment/type disagreement",
             )?;
-            let entry = format!("array_element{}", id(item)?);
+            let entry = self.names.generated("array_element");
             self.open(&format!("for (const auto& {entry} : {source})"));
             let value = format!("{entry}.second");
             let value = if target.scalar == Scalar::String {

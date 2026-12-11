@@ -12,8 +12,8 @@ This is not the whole language or a
 replacement for `sash --emit-c`.
 
 Generated C++ must also be a human-comprehensible oracle. Current output
-still over-materializes expressions, mangles ordinary names and flattens
-simple loop headers. [Readability rehabilitation](../../notes-exp/tasks/cpp-readable-oracle-output.md)
+preserves ordinary source names, but still over-materializes expressions and
+flattens simple loop headers. [Readability rehabilitation](../../notes-exp/tasks/cpp-readable-oracle-output.md)
 takes priority over further capability expansion; the hand-written examples
 are the style target, not evidence that the generator already meets it.
 
@@ -89,6 +89,17 @@ carriers; reconstruction retains the carrier's identity. Calls use retained
 targets, effective void/status/int results and typed collection-slot mappings.
 Status results retain numeric status separately from condition truth;
 integer results remain distinct checked i64 values.
+
+Ordinary function and binding spellings, including underscores, also survive
+in the generated C++. Independent lexical scopes reuse their local names.
+C++ keywords, reserved spellings and collisions with fixed emitter/support
+names receive safe escapes or suffixes; source names take precedence over
+dynamic temporaries and traversal/reader scaffolding. A `sash_generated`
+namespace isolates source globals from library declarations, and qualified
+source calls exclude C++ argument-dependent lookup. After the support include,
+the file undefines its emitted source identifiers so target-header macros
+cannot rewrite them. Generator-owned macros such as `INT64_C` stay reserved.
+These are output-naming rules, not new source-language restrictions.
 
 Private declarations come from the body's checked lexical owner and each
 owned binding's checked type, with ordinary C++ value initialization at entry.

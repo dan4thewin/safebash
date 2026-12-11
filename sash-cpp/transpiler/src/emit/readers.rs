@@ -145,7 +145,6 @@ impl Emitter<'_> {
 
     pub(super) fn reader_pipeline(
         &mut self,
-        node: &Stmt,
         commands: &[Stmt],
         verdict_joins: bool,
         usage: Use,
@@ -155,8 +154,8 @@ impl Emitter<'_> {
         self.begin_construction(id(consumer)?)?;
         let stages = self.pipeline_stages(producers)?;
         let verdict = self.temp("false");
-        let result = format!("reader_result{}", id(node)?);
-        let reader = format!("reader{}", id(node)?);
+        let result = self.names.generated("reader_result");
+        let reader = self.names.generated("reader");
         self.line(&format!(
             "auto {result} = sash::try_read_stages({stages}, [&](\
              [[maybe_unused]] sash::LineReader& {reader}) {{"

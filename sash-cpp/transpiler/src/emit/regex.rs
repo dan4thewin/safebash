@@ -215,7 +215,7 @@ impl Emitter<'_> {
             .iter()
             .filter(|binding| binding.node == Some(node))
         {
-            let name = &self.names[binding.binding.as_str()];
+            let name = &self.names.bindings[binding.binding.as_str()];
             let ty = cpp_type(self.checked.binding_type(&binding.binding)?);
             self.line(&format!("{name} = {ty}{{}};"));
         }

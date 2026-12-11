@@ -1,4 +1,4 @@
-/bin/sh -c 'mkdir data; printf x >regular; : >empty; ln regular alias; ln -s regular link; ln -s absent dangling; mkfifo fifo; chmod 6600 regular; chmod 1700 data; touch -t 202001010000 old; touch -t 202001010001 newer'
+/bin/sh -c 'mkdir data; printf x >regular; : >empty; ln regular alias; ln -s regular link; ln -s absent dangling; mkfifo fifo; chmod 6600 regular; chmod 1700 data'
 if [[ -e regular && -f regular && -s regular && -r regular && -w regular ]] {
     echo regular
 }

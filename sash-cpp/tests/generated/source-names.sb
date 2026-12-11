@@ -1,0 +1,60 @@
+str display_name=visible
+str remove=library
+str EOF=end-marker
+str errno=error-marker
+str INT64_C=constant
+str class_=literal-suffix
+str temp0=global-temp
+str last_status=source-status
+str shutdown=source-shutdown
+str source_read=source-helper
+str same_name=binding
+str std=std-binding
+str sash=sash-binding
+str _lower=lower
+str _Upper=upper
+str two__parts=double
+str loop_value=stored-loop
+EXIT { echo "exit:$shutdown:$last_status" }
+
+fn class {
+    echo "keyword:$class_"
+}
+
+fn same_name {
+    echo "binding:$same_name"
+}
+
+fn begin {
+    echo "begin:$1"
+}
+
+fn main {
+    echo named-main
+}
+
+fn NULL {
+    echo null-call
+}
+
+fn show_name {
+    str arguments=local
+    str pending=source-pending
+    str slot0=local-slot
+    str source_arguments=local-arguments
+    echo "$1:${A[0]}:$arguments:$pending:$slot0:$source_arguments"
+    for item in one {
+        echo "$item:$temp0:$loop_value"
+    }
+}
+
+array slots=(collection)
+show_name position =slots
+class
+same_name
+begin argument
+main
+NULL
+echo "$display_name:$remove:$EOF:$errno:$INT64_C"
+echo "$last_status:$shutdown:$source_read:$std:$sash"
+echo "$_lower:$_Upper:$two__parts"

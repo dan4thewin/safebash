@@ -13,10 +13,13 @@ natural control flow and actual generated-output acceptance. Both portable
 execution and the human-comprehensible oracle are requirements.
 Further capability expansion is paused. The
 [shared-support increment](journal/096-readable-oracle-rehabilitation.md)
-is complete: generated programs include `sash/source.hpp` instead of copying
-the adapter definitions. The example is now 170 lines/8,444 bytes with an
-unchanged program body. Expression, naming, control-flow and integrated
-readability repairs remain open; the smaller preamble does not complete them.
+and [source-name increment](journal/097-readable-source-names.md) are complete:
+generated programs include `sash/source.hpp` rather than copying the adapters,
+and ordinary names/underscores survive with collision-safe lexical allocation.
+The inspection-only example is now 183 lines/9,310 bytes, retaining names such
+as `expire_logs`; namespace and macro hygiene add lines to the support-only
+result. Expression, control-flow and integrated readability repairs remain
+open; these first two increments do not complete them.
 
 Continue DG's authorized [current-main roadmap](tasks/cpp-current-main-roadmap.md)
 in `/home/dg/src/safebash-cpp-work`, branch `cpp-current-main-integration`.
@@ -254,7 +257,7 @@ their separate semantics.
 `--emit-ir --skip-regex-validation` delegates literal syntax to the selected
 C++ engine; shared frontend language, immutable-value `r?` proof and taint
 checks remain. No regex certificates or consumer flow checker are added.
-The corpus has 151 sources, 229 C++ executions and 228 native comparisons, with
+The corpus has 153 sources, 231 C++ executions and 230 native comparisons, with
 five explicit native-only file expectations for the pending ordering repair.
 `operand-order` separately asserts native's existing hoisted-word output and
 C++'s required preservation of earlier values.
@@ -281,7 +284,15 @@ groups. Runtime/generated execution passes on all three and supported GNU
 ASan, with 100 runtime groups and four helper I/O cases; that ASan campaign
 independently generates its own corpus.
 Those cross-toolchain measurements are historical, not evidence for the latest
-increment. Journal 096's fresh GCC 9.4.0/C++17 campaign passes 289 consumer
+increment. Journal 097's fresh GCC 9.4.0/C++17 campaign passes 292 consumer
+boundary groups, four helper I/O cases, 106 runtime groups, 231 generated
+executions and 230 native comparisons. Both new naming fixtures preserve their
+independent expected behavior; the actual-name assertion fails on the frozen
+original consumer. All 459 fixture payloads and 153 generated executables match
+their recorded hashes. The timestamp fixture now establishes and verifies its
+exact preconditions before and after execution; failed earlier cohorts and
+both timestamp refusal controls are retained.
+Journal 096's preceding GCC 9.4.0/C++17 campaign passes 289 consumer
 boundary groups, four helper I/O cases, 106 runtime groups, 229 generated
 executions and 228 native comparisons. All 151 frozen inputs retain their
 program bodies and silent checks after only the preamble replacement.
@@ -308,9 +319,9 @@ directory-fault injections and compiled consumer/runtime controls. Its accepted
 producer and final compiler identities remain distinct; no old corpus is relabeled.
 The latest native gate has 13,853 checks: 13,831 passing and the same 22 C
 skips, preserving all 13,853 preceding identities/statuses with no new IDs,
-flips or retirements. The block is 8694306-8708158; units are 309/27/20.
+flips or retirements. The block is 8708159-8722011; units are 309/27/20.
 Journal 095's preceding gate added the twelve dual-mode `aconv` identities
-at rows 8680453-8694305; those additions are not part of this packaging change.
+at rows 8680453-8694305; those additions are not part of the readability work.
 The preceding gate's 52 additions and five retirements were adopted trace
 changes, not scalar-attest tests. See the
 [capability manifest](../sash-cpp/transpiler/README.md),
@@ -334,10 +345,10 @@ with journals [070](journal/070-ordered-operand-captures.md),
 
 ## Next deliveries
 
-Continue source-name, expression-first and structured-control emission under
+Continue expression-first and structured-control emission under
 the [rehabilitation coordinator](tasks/cpp-readable-oracle-output.md), then
-integrated generated-output acceptance. Shared support is complete; the
-capability expansion below remains paused behind the readability work.
+integrated generated-output acceptance. Shared support and source names are
+complete; capability expansion below remains paused behind the readability work.
 
 [Process/reader generation](tasks/cpp-process-reader-emission.md) is complete
 within the documented admitted surface.

@@ -10,6 +10,7 @@ mod collections;
 mod control;
 mod expressions;
 mod filesystem;
+mod names;
 mod readers;
 mod regex;
 mod statements;
@@ -24,7 +25,7 @@ enum Use {
 
 pub(crate) struct Emitter<'a> {
     checked: Checked<'a>,
-    names: BTreeMap<&'a str, String>,
+    names: names::Names<'a>,
     predicate_types: BTreeMap<String, ValueType>,
     converted_integer: Option<(String, String)>,
     output: String,
@@ -40,19 +41,9 @@ pub(crate) struct Emitter<'a> {
 }
 
 impl<'a> Emitter<'a> {
-    pub fn new(checked: Checked<'a>, validator: &std::ffi::OsStr) -> Self {
-        let names = checked
-            .bindings
-            .values()
-            .enumerate()
-            .map(|(index, binding)| {
-                (
-                    binding.id.as_str(),
-                    format!("v{index}_{}", identifier(&binding.name)),
-                )
-            })
-            .collect();
-        Self {
+    pub fn new(checked: Checked<'a>, validator: &std::ffi::OsStr) -> Result<Self, String> {
+        let names = names::Names::new(&checked)?;
+        Ok(Self {
             checked,
             names,
             predicate_types: BTreeMap::new(),
@@ -67,7 +58,7 @@ impl<'a> Emitter<'a> {
             reader_depth: 0,
             job: false,
             regex: crate::regex::Validator::new(validator),
-        }
+        })
     }
 
     pub fn render(mut self) -> Result<String, String> {
@@ -75,12 +66,21 @@ impl<'a> Emitter<'a> {
         self.line("// Generated from checked sash JSON IR version 9.");
         self.line("#include \"sash/source.hpp\"");
         self.line("");
+        let source_names: Vec<_> = self.names.source_names().into_iter().cloned().collect();
+        if !source_names.is_empty() {
+            self.line("// Header macros must not rewrite source identifiers.");
+            for name in source_names {
+                self.line(&format!("#undef {name}"));
+            }
+            self.line("");
+        }
+        self.open("namespace sash_generated");
         for binding in self.checked.bindings.values().copied().collect::<Vec<_>>() {
             if binding.owner == self.checked.global_scope {
                 self.line(&format!(
                     "[[maybe_unused]] static {} {}{{}};",
                     cpp_type(self.checked.binding_type(&binding.id)?),
-                    self.names[binding.id.as_str()]
+                    self.names.bindings[binding.id.as_str()]
                 ));
             }
         }
@@ -135,7 +135,7 @@ impl<'a> Emitter<'a> {
             }
         }
         self.line("");
-        self.open("int main(int argc, char** argv)");
+        self.open("int script_main(int argc, char** argv)");
         self.line("program_argc = argc;");
         self.line("program_argv = argv;");
         let fds = self
@@ -170,6 +170,11 @@ impl<'a> Emitter<'a> {
             }
         ));
         self.indent -= 1;
+        self.close("");
+        self.close(" // namespace sash_generated");
+        self.line("");
+        self.open("int main(int argc, char** argv)");
+        self.line("return sash_generated::script_main(argc, argv);");
         self.close("");
         Ok(self.output)
     }
@@ -384,12 +389,11 @@ impl<'a> Emitter<'a> {
     }
 
     fn function_name(&self, name: &str) -> Result<String, String> {
-        let definition = self
-            .checked
-            .definitions
+        self.names
+            .functions
             .get(name)
-            .ok_or_else(|| format!("unknown function {name:?}"))?;
-        Ok(format!("f{}_{}", id(definition)?, identifier(name)))
+            .cloned()
+            .ok_or_else(|| format!("unknown function {name:?}"))
     }
 
     fn private_entry(&mut self, body: &Body) -> Result<(), String> {
@@ -405,7 +409,7 @@ impl<'a> Emitter<'a> {
             self.line(&format!(
                 "[[maybe_unused]] {} {}{{}};",
                 cpp_type(self.checked.binding_type(&binding.id)?),
-                self.names[binding.id.as_str()]
+                self.names.bindings[binding.id.as_str()]
             ));
         }
         Ok(())
@@ -420,7 +424,7 @@ impl<'a> Emitter<'a> {
             _ => self.checked.reference_type(reference)?,
         };
         let name = match reference {
-            BindingRef::Ordinary { binding } => self.names[binding.as_str()].clone(),
+            BindingRef::Ordinary { binding } => self.names.bindings[binding.as_str()].clone(),
             BindingRef::Slot { index, .. } => format!("slot{index}"),
             BindingRef::Arguments { owner } => {
                 ensure(
@@ -473,9 +477,13 @@ impl<'a> Emitter<'a> {
     }
 
     fn temp_name(&mut self) -> String {
-        let name = format!("temp{}", self.next_temp);
-        self.next_temp += 1;
-        name
+        loop {
+            let name = format!("temp{}", self.next_temp);
+            self.next_temp += 1;
+            if self.names.reserve(&name) {
+                return name;
+            }
+        }
     }
 
     fn temp(&mut self, expression: &str) -> String {
@@ -554,18 +562,6 @@ impl<'a> Emitter<'a> {
         }
         self.unsupported(arith, "arithmetic mutation used as a value")
     }
-}
-
-fn identifier(text: &str) -> String {
-    text.bytes()
-        .map(|byte| {
-            if byte.is_ascii_alphanumeric() {
-                char::from(byte).to_string()
-            } else {
-                format!("x{byte:02x}")
-            }
-        })
-        .collect()
 }
 
 fn cpp_type(ty: ValueType) -> String {

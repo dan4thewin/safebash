@@ -381,7 +381,7 @@ impl<'a> Checked<'a> {
         Ok(())
     }
 
-    fn scope_parent(&self, id: u64) -> Result<Option<u64>, String> {
+    pub fn scope_parent(&self, id: u64) -> Result<Option<u64>, String> {
         Ok(match self.scope(id)?.owner {
             ScopeKind::Global {} => None,
             ScopeKind::Function { .. } => Some(self.global_scope),

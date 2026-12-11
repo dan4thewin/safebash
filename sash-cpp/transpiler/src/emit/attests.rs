@@ -102,7 +102,7 @@ impl Emitter<'_> {
             "attest subject/type disagreement",
         )?;
         let result = self.temp("true");
-        let entry = format!("attest_element{}", id(node)?);
+        let entry = self.names.generated("attest_element");
         self.open(&format!("for (const auto& {entry} : {collection})"));
         let previous = std::mem::take(&mut self.predicate_types);
         let emitted: Result<(), String> = (|| {
@@ -188,7 +188,7 @@ impl Emitter<'_> {
         self.line(&format!(
             "[[maybe_unused]] const {}& {} = {value};",
             cpp_type(ty),
-            self.names[binding.as_str()]
+            self.names.bindings[binding.as_str()]
         ));
         Ok(())
     }
