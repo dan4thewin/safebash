@@ -29,9 +29,14 @@ it a string.
 | x04 | `declare -a a` / `let a[1]=5` | `array a` / `(( a[1]=5 ))` | SB4030, the same for `a` |
 | s12 | `declare -a a=(0)` / `let "a[0] += 4"` | `array a=(0)` / `(( a[0] += 4 ))` | SB4030 twice, then "string cell `a[…]` in arithmetic" |
 | g05 | `x=2; y=$(( -x ))` | unchanged | SB4030 "bare string `x` in arithmetic" |
+| cl8 | `i=1; a[i]=x; echo "${a[1]}"` | `i=1; array a; a[i]=x; …` | SB4030 "non-integer index on indexed array 'a'" |
+| e1c | `a=(p q); i=1; echo "${a[i]}"` | `array a=(p q); i=1; echo "${a[$i]}"` | SB4030 "non-integer index on indexed array 'a' — `$i` is not int-typed" |
+| cl10 | `for i in a b; do :; done; for ((i=0;i<2;i++)); do :; done; echo "$i"` | unchanged | SB4030 "cannot assign int value to string variable `i`" |
 
 g05 is the odd one: m5's `m=$(( n * 2 ))` gets its `${n:?…}`, but an operand
-after a unary `-` does not.
+after a unary `-` does not. e1c is cl8's read, found by
+[journal 698](../journal/698-sb5055-in-every-scope.md) with the same result on
+`89213fc5`.
 
 **Numeric test operators.** sash compares numbers in `(( ))`; `-eq` and its
 kin in `[[ ]]` are SB5019.
@@ -64,12 +69,40 @@ sash function's arity comes from the arguments it reads.
 | m5 | `x=$RANDOM` | unchanged | SB5017 "$RANDOM does not exist in sash" |
 | cf4 | `x=$(( $(echo 3) + 1 ))` | unchanged | SB4035 "a nested `$( … )` or `$(( … ))` is not an arithmetic operand" |
 | m9 | `/bin/true` / `x=$(( $( [[ $? == 0 ]] && echo 1 ) + 1 ))` | two statements: a spurious `(( $( [[ $? == 0 ]] && echo 1 ) + 1 ))`, then `x=$(( $( [[ "$(status)" == 0 ]] && echo 1 ) + 1 ))` | SB4035 on each |
+| ng1 | `a=(p q); echo "${a[-1]}"` | `array a=(p q)`, the read unchanged | SB4030 "negative literal index on indexed array 'a' — indices do not count from the end" |
 
 m9 is the one that is more than a missing conversion. The extra statement
 repeats the capture, with its `$?` unconverted. It is loud today only because
 SB4035 rejects both lines. If they ever compiled, the capture would run
 twice. cf6 and s16 have the same shape. Without the `$?` (m10), without the
 arithmetic (m11), or as `echo $((…))` (m12), there is no extra statement.
+
+ng1 is also from journal 698, with the same result on `89213fc5`.
+
+**Collections and fills.** Found by
+[journal 698](../journal/698-sb5055-in-every-scope.md); `f.txt` holds two
+lines. HEAD before that work (`89213fc5`) gives the same first error for
+every row but cl3, whose `const a=(x y)` was SB4064, and cl9, whose
+`array b=(p) && array a+=(q)` was SB4065.
+
+| Id | Bash | Converted | First error |
+|---|---|---|---|
+| cl1 | `f() { local a; a=(x y); echo "${#a[@]}"; }; f` | `f() { a; array a=(x y); …` | SB5011 "command 'a' not found" |
+| cl2 | `f() { local a b; a=(x); b=(y z); echo "${#a[@]} ${#b[@]}"; }; f` | `a b;` as a command, and `${#b[@]}` unconverted after the space | SB4038 "the `${#…}` length sugar … is retired" |
+| cl3 | `readonly a=(x y); echo "${a[1]}"` | `const array a=(x y); …` | SB4014 "expected variable name in declaration" |
+| cl3b | `declare -ra a=(x y); echo "${a[1]}"` | the same | SB4014, the same |
+| cl4 | `f() { declare -g a=(x y); }; f; echo "${a[1]}"` | `f() { array a=(x y); }; …`, `f`'s local | SB5031 "'$a' is assigned nowhere" at main's read |
+| cl5 | `export a=(x y); echo "${a[1]}"` | `export array a=(x y); …`, under a MANUAL marker about `export` | SB4014 "expected expression" |
+| cl6 | `true && mapfile -t a < f.txt; echo "${#a[@]}"` | `true && /usr/bin/tr "\n" "\0" \| read a < f.txt; …` | SB4022 "a redirect on `read` isn't allowed when it is a pipeline's last stage" |
+| cl7 | `if ! mapfile -t e <<< "x"; then echo no; fi; echo "${#e[@]}"` | `if ! echo "x" \| /usr/bin/tr "\n" "\0" \| read e; …` | SB4040 "`!` may only negate the final stage of a pipeline" |
+| cl9 | `b=(p) && a+=(q); echo "${b[0]} ${a[0]}"` | `array a`, then `array b=(p) && a+=(q); …` | SB4025 "a declaration … cannot be used as a condition" |
+| cl11 | `i=0; while mapfile -t a < f.txt && [ $i -lt 2 ]; do i=$((i+1)); done; echo "${#a[@]}"` | `… while /usr/bin/tr "\n" "\0" < f.txt \| read a && (( i < 2 )); do …` | SB4023 "`&&` / `\|\|` on a pipeline isn't allowed" |
+| cl12 | `while mapfile -t a < f.txt; do echo "${#a[@]}"; break; done` | `while /usr/bin/tr "\n" "\0" < f.txt \| read a; do …` | SB5069 "`while read …` never terminates" |
+
+cl2's unconverted `${#b[@]}` is
+[`bug-convert-whitespace-folded-expansions`](bug-convert-whitespace-folded-expansions.md).
+cl4 drops bash's `-g`, the explicit form of
+[`q-converter-implicit-function-globals`](q-converter-implicit-function-globals.md).
 
 ## Fix
 
@@ -89,7 +122,16 @@ Recommendation (made during D1, not yet ruled), by group:
   table at sash-convert/src/convert.rs:1898 still says `$#` becomes
   `$(len args)`; the code (1935) keeps `$#` per DD#46, so the table is stale.
 - **Singletons:** `${?}` like `$?`; m9 emits one statement; x05, m5 and cf4
-  get a `# MANUAL:` marker naming the change.
+  get a `# MANUAL:` marker naming the change. So does ng1 (journal 698):
+  bash counts a negative index back from the highest index, which a
+  converter cannot compute from `len` without knowing the array is dense.
+- **Collections and fills** (journal 698, not yet ruled): a valueless
+  `local` declares rather than becoming a command (cl1, cl2); a fill's
+  redirect goes on its first stage, and its `!` on the last (cl6, cl7);
+  `-g` keeps a function's array global (cl4). sash has no constant array
+  (spec 35.2) and no `export` (DD53), so cl3, cl3b and cl5 get a
+  `# MANUAL:` marker. cl9, cl11 and cl12 need their list or loop
+  restructured, or a marker.
 
 ## Related
 

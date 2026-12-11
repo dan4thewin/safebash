@@ -123,6 +123,8 @@ pub(super) fn collection_fill_target(
     state: &mut VersionState,
     block: BlockId,
 ) -> String {
+    // DD#97 rule 3: a fill introduces its target from here on.
+    state.introduced_collections.insert(name.to_string());
     if is_assoc && !state.scratch.contains(name) {
         return name.to_string();
     }

@@ -188,6 +188,22 @@ pub(crate) fn global_names(program: &Program) -> HashSet<String> {
     globals
 }
 
+/// The names a function or capture body owns, sorted: those it introduces
+/// that are local-eligible and not already visible from its parent. Position
+/// plays no part — a capture inherits a name its enclosing body introduces
+/// after the capture as surely as one introduced before it (DD#86). This is
+/// the resolver's rule, shared with the validator so the two cannot drift.
+pub(crate) fn owned_names(body: &[Statement], visible: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut introduced = HashSet::new();
+    crate::validate::collect_scope_names(body, &mut introduced);
+    let mut owned: Vec<_> = introduced
+        .into_iter()
+        .filter(|name| local_name(name) && !visible(name))
+        .collect();
+    owned.sort();
+    owned
+}
+
 struct Resolver {
     globals: Scope,
     functions: HashSet<String>,
@@ -260,15 +276,9 @@ impl Resolver {
     }
 
     fn scope(&mut self, body: &mut Body, parent: &Scope, owner: ScopeId) {
-        let mut introduced = HashSet::new();
-        crate::validate::collect_scope_names(body, &mut introduced);
-        let mut introduced: Vec<_> = introduced.into_iter().collect();
-        introduced.sort();
         let mut scope = parent.clone();
-        for name in introduced {
-            if local_name(&name) && !scope.contains_key(&name) {
-                scope.insert(name.clone(), self.local(owner, &name));
-            }
+        for name in owned_names(body, |name| parent.contains_key(name)) {
+            scope.insert(name.clone(), self.local(owner, &name));
         }
         self.body(body, &scope, owner);
     }

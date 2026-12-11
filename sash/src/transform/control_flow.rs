@@ -506,8 +506,12 @@ pub(super) fn lower_loop(
     // different path and emits different code. `collections`/`assoc_arrays`
     // are the guard-then-emit pair: `autodeclare_bulk_target` skips the
     // empty-collection Assign once the name is registered, which would leave
-    // a bulk-read target (`read ARR`) with no table to fill.
+    // a bulk-read target (`read ARR`) with no table to fill. A fill's DD#97
+    // introduction is rolled back with them, so pass 2 judges SB5055 by what
+    // precedes each assignment, as pass 1 did, instead of relying on pass 1's
+    // diagnostics surviving.
     let pre_collections = state.collections.clone();
+    let pre_introduced = state.introduced_collections.clone();
     let pre_assoc_arrays = state.assoc_arrays.clone();
     let pre_jumps = state.loop_jumps.clone();
     let body_exit_1 = lower_stmts(w.body, ssa, state, body_block);
@@ -532,6 +536,7 @@ pub(super) fn lower_loop(
     ssa.block_mut(body_block).insts.clear();
     ssa.block_mut(header).insts.clear();
     state.collections = pre_collections;
+    state.introduced_collections = pre_introduced;
     state.assoc_arrays = pre_assoc_arrays;
 
     // The condition runs inside the loop as much as the body does: a `break`

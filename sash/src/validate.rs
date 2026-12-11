@@ -636,28 +636,96 @@ fn const_reassign_diag(span: Span, name: &str) -> Diagnostic {
 /// SB5049 (DD#86, same-scope): a *typed* declaration (`str`/`int`/`array`/
 /// `map`/`const`) of a name already declared in the **same** scope.
 ///
-/// The companion rule to `check_no_shadow`, which handles the *cross*-scope
-/// case. Together they say: one name, one declaration, per scope. What stays
-/// legal is what lives in a genuinely different scope — two sibling functions
-/// may each declare `str x`, and a `for` variable is not a `Declaration` at
-/// all, so repeating `for x` is untouched.
+/// The companion rule to `check_no_shadow`, which handles a function's
+/// declaration of a global. Together they say: one name, one declaration, per
+/// scope. What stays legal is what lives in a genuinely different scope — two
+/// sibling functions may each declare `str x`, and a `for` variable is not a
+/// `Declaration` at all, so repeating `for x` is untouched.
 ///
 /// This deliberately fires on a re-declaration that matches the original type
 /// (`str x` twice), one that *changes* it (`str x` then `int x`), and one that
 /// *acquires* `const` — all three were accepted before, and the latter two
 /// silently changed a variable's contract.
+///
+/// A capture is scanned in place, from its enclosing scope's maps, because it
+/// runs where it is written. What it inherits is the resolver's set, not the
+/// maps': every binding its enclosing body introduces, before **or after** the
+/// capture. A capture's typed declaration of such a name would declare the
+/// enclosing binding (SB5049), and its write to one introduces that binding
+/// for the enclosing scan (SB5082). Both used to reach the type checker, which
+/// panicked when the two introductions disagreed about the type.
 fn check_redeclaration(program: &Program, diags: &mut Vec<Diagnostic>) {
+    let globals = crate::bindings::global_names(program);
+    let main = RedeclScope::main(&globals);
     // Handler declarations belong to the same global scope as main.
     let mut seen: HashMap<String, Span> = HashMap::new();
     let mut bound: HashMap<String, Span> = HashMap::new();
     for body in program.bodies() {
-        scan_scope_redecl(body, &mut seen, &mut bound, diags);
+        scan_scope_redecl(body, &main, &mut seen, &mut bound, diags);
+    }
+}
+
+/// What a scope can see, for [`check_redeclaration`]: the binding resolver's
+/// own position-independent scope ([`crate::bindings::owned_names`]).
+struct RedeclScope<'a> {
+    globals: &'a HashSet<String>,
+    /// Every name visible here.
+    visible: HashSet<String>,
+    /// The enclosing bindings a declaration here would shadow. Empty in main
+    /// and in a function body, whose shadowed globals are `check_no_shadow`'s.
+    inherited: HashSet<String>,
+    in_function: bool,
+}
+
+impl<'a> RedeclScope<'a> {
+    fn main(globals: &'a HashSet<String>) -> Self {
+        Self {
+            globals,
+            visible: globals.clone(),
+            inherited: HashSet::new(),
+            in_function: false,
+        }
+    }
+
+    fn function(globals: &'a HashSet<String>, body: &[Statement]) -> Self {
+        let mut visible = globals.clone();
+        visible.extend(crate::bindings::owned_names(body, |name| {
+            globals.contains(name)
+        }));
+        Self {
+            globals,
+            visible,
+            inherited: HashSet::new(),
+            in_function: true,
+        }
+    }
+
+    /// Inside a function, a capture's declaration of a global is reported
+    /// once, by `check_no_shadow`.
+    fn capture(&self, body: &[Statement]) -> Self {
+        let mut visible = self.visible.clone();
+        visible.extend(crate::bindings::owned_names(body, |name| {
+            self.visible.contains(name)
+        }));
+        let inherited = self
+            .visible
+            .iter()
+            .filter(|name| !(self.in_function && self.globals.contains(*name)))
+            .cloned()
+            .collect();
+        Self {
+            globals: self.globals,
+            visible,
+            inherited,
+            in_function: self.in_function,
+        }
     }
 }
 
 /// DD#86 (SB5082): record a name introduced WITHOUT a declaration — a bare
-/// assignment, an attest conversion, or a `for` header. Only the first
-/// introduction counts, and a name already declared is not an introduction.
+/// assignment, a reader or fill target, an attest conversion, or a `for`
+/// header. Only the first introduction counts, and a name already declared is
+/// not an introduction.
 fn note_binding(
     name: &str,
     span: Span,
@@ -672,21 +740,22 @@ fn note_binding(
 
 /// Walk one scope. Control-flow bodies are part of the enclosing scope (sash
 /// has no block scope), so they share `seen`; a function body is a new scope
-/// and gets a fresh map. Captures inherit the enclosing bindings for the
-/// no-shadow rule, but never export their own local introductions.
+/// and gets a fresh map.
 fn scan_scope_redecl(
     stmts: &[Statement],
+    scope: &RedeclScope,
     seen: &mut HashMap<String, Span>,
     bound: &mut HashMap<String, Span>,
     diags: &mut Vec<Diagnostic>,
 ) {
     for stmt in stmts {
-        scan_stmt_redecl(stmt, seen, bound, diags);
+        scan_stmt_redecl(stmt, scope, seen, bound, diags);
     }
 }
 
 fn scan_stmt_redecl(
     stmt: &Statement,
+    scope: &RedeclScope,
     seen: &mut HashMap<String, Span>,
     bound: &mut HashMap<String, Span>,
     diags: &mut Vec<Diagnostic>,
@@ -694,37 +763,62 @@ fn scan_stmt_redecl(
     // A function body is a new scope, so it starts from an empty map and its
     // names never reach the caller's.
     if let StmtKind::Function(f) = &stmt.kind {
-        let mut inner = HashMap::new();
-        let mut inner_bound = HashMap::new();
-        scan_scope_redecl(&f.body, &mut inner, &mut inner_bound, diags);
+        let inner = RedeclScope::function(scope.globals, &f.body);
+        let (mut inner_seen, mut inner_bound) = (HashMap::new(), HashMap::new());
+        scan_scope_redecl(&f.body, &inner, &mut inner_seen, &mut inner_bound, diags);
         return;
     }
     match &stmt.kind {
-        StmtKind::Declaration(d) => flag_redecl(d, stmt.span, seen, bound, diags),
+        StmtKind::Declaration(d) => flag_redecl(d, stmt.span, scope, seen, bound, diags),
         // Non-declaration bindings fix the name's type too (DD#86).
         StmtKind::Assignment(a) if a.index.is_none() => {
             note_binding(&a.name, stmt.span, seen, bound)
         }
         StmtKind::For(f) => note_binding(&f.variable, stmt.span, seen, bound),
         StmtKind::ArithTest(e) => note_arith_bindings(e, stmt.span, seen, bound),
-        StmtKind::Command(c) => note_attest_binding(c, stmt.span, seen, bound),
+        StmtKind::Command(c) => note_command_bindings(c, stmt.span, seen, bound),
         _ => {}
     }
     for body in stmt.structural_bodies() {
-        scan_scope_redecl(body, seen, bound, diags);
+        scan_scope_redecl(body, scope, seen, bound, diags);
     }
     for body in stmt.cmdsub_bodies() {
-        scan_scope_redecl(body, &mut seen.clone(), &mut bound.clone(), diags);
+        scan_capture_redecl(body, scope, seen, bound, diags);
     }
 }
 
-fn note_attest_binding(
+/// A capture starts from its enclosing scope's maps and keeps its own locals.
+/// Its write to an inherited binding introduces THAT binding, so it returns to
+/// the enclosing maps: a later enclosing declaration is late (SB5082), exactly
+/// as after the same write in place.
+fn scan_capture_redecl(
+    body: &[Statement],
+    scope: &RedeclScope,
+    seen: &HashMap<String, Span>,
+    bound: &mut HashMap<String, Span>,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let inner = scope.capture(body);
+    let (mut inner_seen, mut inner_bound) = (seen.clone(), bound.clone());
+    scan_scope_redecl(body, &inner, &mut inner_seen, &mut inner_bound, diags);
+    for (name, span) in inner_bound {
+        if inner.inherited.contains(&name) && !seen.contains_key(&name) {
+            bound.entry(name).or_insert(span);
+        }
+    }
+}
+
+/// Every name the command binds, from the one shared list: reader and fill
+/// targets as well as an attest conversion's.
+fn note_command_bindings(
     c: &Command,
     span: Span,
     seen: &HashMap<String, Span>,
     bound: &mut HashMap<String, Span>,
 ) {
-    if let Some(target) = attest_convert_target(c) {
+    let mut targets = HashSet::new();
+    command_bound_names(c, &mut targets);
+    for target in &targets {
         note_binding(target, span, seen, bound);
     }
 }
@@ -741,6 +835,7 @@ fn note_arith_bindings(
 fn flag_redecl(
     d: &Declaration,
     span: Span,
+    scope: &RedeclScope,
     seen: &mut HashMap<String, Span>,
     bound: &mut HashMap<String, Span>,
     diags: &mut Vec<Diagnostic>,
@@ -749,11 +844,30 @@ fn flag_redecl(
         match (seen.get(&a.name), bound.get(&a.name)) {
             (Some(prev), _) => diags.push(redecl_diag(span, &a.name, prev.line)),
             (None, Some(prev)) => diags.push(late_decl_diag(span, &a.name, prev.line)),
+            (None, None) if scope.inherited.contains(&a.name) => {
+                diags.push(capture_shadow_diag(span, &a.name))
+            }
             (None, None) => {
                 seen.insert(a.name.clone(), span);
             }
         }
     }
+}
+
+/// SB5049 (DD#86): a capture's typed declaration of a name its enclosing scope
+/// introduces later. An earlier introduction is [`redecl_diag`]'s or
+/// [`late_decl_diag`]'s, with its line.
+fn capture_shadow_diag(span: Span, name: &str) -> Diagnostic {
+    Diagnostic::error_span(
+        span,
+        "SB5049",
+        format!(
+            "cannot declare `{name}` inside a `$( … )` capture whose enclosing scope also \
+             binds `{name}` — a capture inherits every enclosing binding, so this would \
+             declare that one rather than a new local, and sash has no variable shadowing \
+             (DD#86). Write it with a bare assignment `{name} = …`, or rename this one"
+        ),
+    )
 }
 
 /// SB5082 (DD#86): a typed declaration of a name that an earlier binding
@@ -785,38 +899,18 @@ fn redecl_diag(span: Span, name: &str, prev_line: usize) -> Diagnostic {
     )
 }
 
-/// SB5049 (DD#86): no shadowing. A name declared at top level is a **global**;
-/// a *typed* re-declaration (`str`/`int`/`array`/`map`/`const`) of that name
-/// inside a function is a redeclaration error — there is no way to create a
-/// local that shadows a global. A *bare* assignment inside a function writes
-/// the global (allowed, and not flagged here).
+/// SB5049 (DD#86): no shadowing. Every name introduced at top level is a
+/// **global** — the binding resolver's own set, so a reader target or loop
+/// variable counts exactly as a declaration does. A *typed* re-declaration
+/// (`str`/`int`/`array`/`map`/`const`) of that name inside a function is a
+/// redeclaration error — there is no way to create a local that shadows a
+/// global, and the resolver binds such a declaration to the global. A *bare*
+/// assignment inside a function writes the global (allowed, and not flagged
+/// here).
 fn check_no_shadow(program: &Program, diags: &mut Vec<Diagnostic>) {
-    let mut globals: HashSet<String> = HashSet::new();
-    for body in program.bodies() {
-        collect_top_level_decls(body, &mut globals);
-    }
+    let globals = crate::bindings::global_names(program);
     for body in program.bodies() {
         scan_fn_shadow(body, &globals, diags);
-    }
-}
-
-/// Collect the names declared/assigned at top level (the globals), NOT
-/// descending into function bodies.
-fn collect_top_level_decls(stmts: &[Statement], globals: &mut HashSet<String>) {
-    for stmt in stmts {
-        match &stmt.kind {
-            // A function body is its own scope — its names are not globals.
-            StmtKind::Function(_) => {}
-            StmtKind::Declaration(d) => insert_decl_names(d, globals),
-            StmtKind::Assignment(a) => {
-                globals.insert(a.name.clone());
-            }
-            _ => {
-                for body in stmt.child_bodies() {
-                    collect_top_level_decls(body, globals);
-                }
-            }
-        }
     }
 }
 

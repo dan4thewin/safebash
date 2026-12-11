@@ -976,3 +976,33 @@ boundary", now holds where the transform lowers a body too (DD55's
 2026-10-29 addendum).
 
 Specs `control_flow.sh` cf.n19-cf.n21; journal 542.
+
+## Addendum (2026-12-11): one set of bindings for SB5049 and SB5082
+
+SB5049 and SB5082 now use the binding resolver's model of a scope (rule 7)
+in place of three narrower private ones. Before, the type checker could be
+handed two introductions of one binding. Where their types differed it was
+an ICE ("checked binding cannot change type"); where they agreed, a capture's
+or function's "local" silently merged into the enclosing variable.
+
+- A global is every name the main statement list introduces by any binder,
+  wherever it sits: a declaration, an assignment, a reader or fill target,
+  or a loop variable (`bindings::global_names`). A function's typed
+  declaration of such a name is SB5049 (rule 2). SB5049's private list held
+  only declarations and assignments, and also took names from argument
+  captures (`86.71`-`86.74`).
+- A capture inherits every binding of its enclosing body, including one the
+  body introduces after the capture. A capture's typed declaration of such a
+  name is SB5049 (`86.75`-`86.79`). A sibling capture's own name is not
+  inherited (`86.80`).
+- A capture's bare write to an inherited binding is an earlier binding for
+  the enclosing body's later declaration, which is SB5082, as after the same
+  write in place (`86.81`, `86.82`).
+- Every binder counts for SB5082, not only attest conversions. A reader or
+  fill target followed by a declaration is SB5082 (`86.83`, `86.84`).
+
+Rule 1's "captures inherit live enclosing bindings" is read here as the
+resolver reads it: every binding of the enclosing body, wherever it sits.
+DG has not yet ruled on that reading.
+
+Specs `spec/scope.sh` `86.71`-`86.84`; journal 698.

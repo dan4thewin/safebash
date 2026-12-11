@@ -182,12 +182,15 @@ pub(super) fn restore_caller_args(saved: String, state: &mut VersionState) {
 /// `autodeclare_bulk_target`'s dedup. If the template's registration leaked into
 /// the inlined call, the inline would skip the table-allocating `Assign` and the
 /// runtime read would fill a NULL table (segfault). Snapshot those too so each
-/// lowering re-allocates its own table.
+/// lowering re-allocates its own table. The introductions a body makes
+/// (DD#97) end with it as well, so each lowering judges SB5055 from its
+/// caller's introductions alone.
 ///
 /// A call's readers use its stdin, not an enclosing loop's lexical pipe binding.
 pub(super) struct FnBodyScope {
     readonly_vars: std::collections::HashSet<String>,
     collections: std::collections::HashSet<String>,
+    introduced_collections: std::collections::HashSet<String>,
     assoc_arrays: std::collections::HashSet<String>,
     pipe_reader: Option<i64>,
 }
@@ -196,6 +199,7 @@ pub(super) fn enter_fn_body_scope(state: &mut VersionState) -> FnBodyScope {
     FnBodyScope {
         readonly_vars: state.readonly_vars.clone(),
         collections: state.collections.clone(),
+        introduced_collections: state.introduced_collections.clone(),
         assoc_arrays: state.assoc_arrays.clone(),
         pipe_reader: state.pipe_reader.take(),
     }
@@ -204,6 +208,7 @@ pub(super) fn enter_fn_body_scope(state: &mut VersionState) -> FnBodyScope {
 pub(super) fn exit_fn_body_scope(state: &mut VersionState, saved: FnBodyScope) {
     state.readonly_vars = saved.readonly_vars;
     state.collections = saved.collections;
+    state.introduced_collections = saved.introduced_collections;
     state.assoc_arrays = saved.assoc_arrays;
     state.pipe_reader = saved.pipe_reader;
 }
@@ -1229,9 +1234,16 @@ fn initialize_body_locals(
             && !state.live_locals.contains(name)
     });
     let inherited = state.live_locals.clone();
+    // DD#97: as for globals, a body's declarations introduce its collections
+    // up front; a fill-introduced local is introduced where the fill lowers.
+    let mut declared = std::collections::HashMap::new();
+    crate::type_check::collect_collection_kinds(body, &mut declared);
     let mut locals: Vec<_> = locals.into_iter().collect();
     locals.sort();
     for name in locals {
+        if declared.contains_key(&name) {
+            state.introduced_collections.insert(name.clone());
+        }
         state.live_locals.insert(name.clone());
         let value = local_initial_value(&name, state);
         let target = state.define_initial(&name);

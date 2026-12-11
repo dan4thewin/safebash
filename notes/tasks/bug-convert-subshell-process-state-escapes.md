@@ -1,0 +1,125 @@
+title: "Converted `cd`, `exit` and `exec` redirections inside a command substitution act on the whole program"
+status: open
+priority: P2
+kind: bug
+depends: []
+gates:
+  - "`cd1` and `cd3` keep the caller's working directory in both backends, or the compiler rejects their converted text"
+  - "`ex2` and `ex3` print `[a]` and `after`, or the compiler rejects their converted text"
+  - "`fd1` keeps stderr after the substitution, or the compiler rejects its converted text"
+  - "`sub1`, `um1`, `tr1`, `sh1`, `xp2` and `pl3` stay loud"
+  - "no conversion that is loud on the base becomes silent"
+  - "round-trip specs (convert, compile, run, compare with bash) fail before the repair and under its reversion"
+
+# Converted `cd`, `exit` and `exec` redirections inside a command substitution act on the whole program
+
+Found while filing journal 698's follow-ups. Silent, with the same converted
+text and output on `89213fc5` and after journal 698, for both converters and
+compilers, in both backends (`--no-taint`).
+
+The sibling [capture-writes task](bug-convert-capture-writes-persist.md) has
+the same cause for variable writes. `cd3` is the common script-directory
+idiom, so this is probably the most widely reachable of the silent
+converter faults measured so far.
+
+## Measured
+
+| Id | Bash | Bash output | Converted |
+|---|---|---|---|
+| `cd3` | the script-directory idiom, then `echo hi > out.txt`, run from `work/` | writes `work/out.txt` | **writes `bin/out.txt`** |
+| `cd1` | `d=$(cd / && pwd)`, then `pwd` | `/`, then the original directory | **`/` twice** |
+| `ex3` | `x=$(echo a; exit 0)`, then two `echo`s | `[a]`, `after` | **nothing; exit 0** |
+| `ex2` | `ex3` with `exit 3` | `[a]`, `after` | **nothing; exit 3, no diagnostic** |
+| `fd1` | `x=$(exec 2>/dev/null; echo a)`, then a failing `ls` and `echo after` | `[a]`, ls's error, `after` | **`[a]`; exit 2, no diagnostic** |
+
+In `fd1` the converted program's own abort message also goes to
+`/dev/null`.
+
+```sh
+# cd3: bin/c3.sh, run as `bash ../bin/c3.sh` from a sibling directory work/
+here=$(cd "$(dirname "$0")" && pwd)
+echo hi > out.txt
+
+# cd1
+d=$(cd / && pwd)
+echo "$d"
+pwd
+
+# ex3 (ex2 is the same with exit 3)
+x=$(echo a; exit 0)
+echo "[$x]"
+echo after
+
+# fd1
+x=$(exec 2>/dev/null; echo a)
+echo "[$x]"
+ls /nonexistent-zz
+echo after
+```
+
+`cd3` converts to:
+
+```sh
+arg0=$(- arg 0); attest arg0 [[ -n $arg0 ]]  # MANUAL: tighten this predicate — sash-convert cannot know what $0 must look like
+here=$(cd "$(dirname "$arg0")" && pwd)
+attest here [[ $here =~ ^[\w./\-]+$ ]]  # auto: directory component
+echo hi > out.txt
+```
+
+The converter recognises the idiom to choose that attest, but not its
+working-directory effect. The other rows convert unchanged apart from
+`# ATTEST:` comments.
+
+Other process state in a substitution is already loud with both converters
+and must stay so:
+
+```sh
+(cd / && pwd)                       # sub1: MANUAL marker, SB4014
+x=$(umask 077; echo a)              # um1: SB5011
+x=$(trap "echo bye" EXIT; echo a)   # tr1: MANUAL marker, SB4043
+f() {                               # sh1: SB5011
+  y=$(shift; echo "$1")
+  echo "$y $1"
+}
+f a b
+x=$(export ZQ=1; echo a)            # xp2: MANUAL marker, SB5011
+echo a | cd /                       # pl3: SB4022
+```
+
+## Cause
+
+Bash runs a command substitution in a subshell, so `cd`, `exit` and
+`exec` redirections inside it end with it. Sash's semantics are deliberate
+and different. `cd` is legal in a capture body (DD86, journal 444). A
+capture runs in the same process with no rollback, and `exit` stays terminal
+(DD88). An `exec` that only redirects does not replace the process, so its
+descriptors persist.
+
+DD38's coercion table already names the treatment for bash's directory
+isolation: save and restore the working directory around the body. DD57
+moved bash conversion into the converter. The converter applies neither
+that coercion nor a rejection to `$( )` bodies; it does reject `( … )`.
+
+## Repair options
+
+To decide when the task is worked:
+
+- **`cd`.**
+  - (a) DD38's save and restore around the body. Sash has no
+    descriptor-based way to save the working directory. A `pwd` text save
+    is a tainted capture and fails if the directory is renamed or removed.
+    This may need a language or runtime facility, which is DG's decision.
+  - (b) Loud: a `# MANUAL:` marker plus a form the compiler rejects, as
+    `( … )` already gets.
+  - (c) For the script-directory idiom only, a cwd-neutral equivalent. It
+    must keep `pwd`'s logical path; a `realpath`-style rewrite resolves
+    symlinks, as `pwd -P` does.
+  - Lean: (b), plus (c) if an exact equivalent exists.
+- **`exit`.** Bash ends only the substitution; sash ends the program.
+  Dropping a trailing `exit 0` is faithful. No other status has a faithful
+  spelling, because a capture body cannot return a status (DD86,
+  2026-11-06). Lean: loud, with the `exit 0` drop optional.
+- **`exec` redirections.** Moving the redirection onto the body's remaining
+  commands is faithful. Lean: loud first.
+
+A `# MANUAL:` marker alone is a comment and compiles, so it is not enough.

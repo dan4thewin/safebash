@@ -1494,7 +1494,7 @@ fn check_bare_collection_literal(a: &Assignment, stmt: &Statement, state: &mut V
     if a.index.is_some() || !matches!(a.value.kind, ExprKind::Array(_) | ExprKind::AssocArray(_)) {
         return;
     }
-    if state.collections.contains(&a.name) || is_collection_slot(&a.name) {
+    if state.introduced_collections.contains(&a.name) || is_collection_slot(&a.name) {
         return;
     }
     state.diagnostics.push(format!(

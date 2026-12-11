@@ -81,21 +81,31 @@ pub(crate) fn ir_to_ssa_typed(
     (ssa, diags)
 }
 
+/// Every global the checker typed as a collection has a table for the whole
+/// program (`source_globals`), so lowering knows its kind before any fill. Only
+/// the declarations introduce one up front (DD#97): the checker's provisional
+/// bare-literal types do not (SB5055), and a fill introduces its target where
+/// it is lowered.
 fn seed_global_collections(program: &Program, ssa: &SsaProgram, state: &mut VersionState) {
+    for (name, &map) in state
+        .checked_collections
+        .iter()
+        .filter(|(name, _)| ssa.globals.contains_key(*name))
+    {
+        state.collections.insert(name.clone());
+        if map {
+            state.assoc_arrays.insert(name.clone());
+        }
+    }
     let mut declared = std::collections::HashMap::new();
     for body in program.bodies() {
         crate::type_check::collect_collection_kinds(body, &mut declared);
     }
-    // The checker's provisional bare-literal types are not declarations (SB5055).
-    for (name, map) in declared
-        .into_iter()
-        .filter(|(name, _)| ssa.globals.contains_key(name))
-    {
-        state.collections.insert(name.clone());
-        if map {
-            state.assoc_arrays.insert(name);
-        }
-    }
+    state.introduced_collections.extend(
+        declared
+            .into_keys()
+            .filter(|name| ssa.globals.contains_key(name)),
+    );
 }
 
 fn source_globals(

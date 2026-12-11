@@ -7,7 +7,7 @@
 set -eu
 . common.sh
 setup undeclared
-plan=37
+plan=55
 echo "1..$plan" >&3
 
 set +e
@@ -182,6 +182,139 @@ run_sash 'array a=(x y); attest k v in a [[ -n $k && -n $v ]]; echo ok'
 # ud.37 a declared collection attests normally — the new check is inert
 run_sash 'array a=(x y); attest e in a [[ -n $e ]]; echo "n=$(len a)"'
 [[ $rc = 0 && $out = "n=2" && -z $err ]]; chk ud.37
+
+# ── DD#97 in every scope ──────────────────────────────────────────────
+# SB5055 read the transform's collection registry, which function bodies and
+# captures seeded from the checker's kinds — including the provisional kind a
+# bare literal gives its own target. So the rule held only at top level:
+# inside a body or a capture the reject compiled. The registry was also the
+# type fact `unset` needs, so a global unset before its first fill was an ICE.
+# The two are now separate: the checked kinds in every scope, and DD#97's
+# introductions in lowering order (a declaration anywhere in scope, or a fill
+# already lowered), which only SB5055 reads.
+
+# ud.38 a bare literal in a function body is SB5055, as at top level (ud.22)
+run_sash 'fn f { a=(x y); echo "$(len a)" }
+f'
+[[ $rc != 0 && -z $out && $err == *SB5055* \
+   && $err == *'`a` is given a collection value without a collection declaration'* ]]; chk ud.38
+
+# ud.39 …and so is an append (ud.25)
+run_sash 'fn f { a+=(x); echo "$(len a)" }
+f'
+[[ $rc != 0 && -z $out && $err == *SB5055* \
+   && $err == *'`a` is given a collection value without a collection declaration'* ]]; chk ud.39
+
+# ud.40 a fill introduces its target from there on, not before
+run_sash 'fn f { m=(q); - match ab "(a)" m; echo "$(join m ,)" }
+f'
+[[ $rc != 0 && -z $out && $err == *SB5055* \
+   && $err == *'`m` is given a collection value without a collection declaration'* ]]; chk ud.40
+
+# ud.41 a body is judged where it is defined, called or not
+run_sash 'fn f { a=(x y); echo "$(join a ,)" }
+echo ok'
+[[ $rc != 0 && -z $out && $err == *SB5055* \
+   && $err == *'`a` is given a collection value without a collection declaration'* ]]; chk ud.41
+
+# ud.42 a loop body's first iteration precedes its own fill
+run_sash 'fn f {
+  for i in 1 2 { m=(q); - match "a$i" "(a)" m; echo "j=$(join m ,)" }
+}
+f'
+[[ $rc != 0 && -z $out && $err == *SB5055* \
+   && $err == *'`m` is given a collection value without a collection declaration'* ]]; chk ud.42
+
+# ud.43 a capture body likewise
+run_sash 'str y=$(a=(x y); echo "$(join a ,)")
+echo "$y"'
+[[ $rc != 0 && -z $out && $err == *SB5055* \
+   && $err == *'`a` is given a collection value without a collection declaration'* ]]; chk ud.43
+
+# ud.44 …including a fill that follows inside the capture
+run_sash 'str y=$(m=(q); - match ab "(a)" m; echo "$(join m ,)")
+echo "$y"'
+[[ $rc != 0 && -z $out && $err == *SB5055* \
+   && $err == *'`m` is given a collection value without a collection declaration'* ]]; chk ud.44
+
+# ud.45 …and a capture inside a function body
+run_sash 'fn f {
+  str y=$(a=(x y); echo "$(join a ,)")
+  echo "$y"
+}
+f'
+[[ $rc != 0 && -z $out && $err == *SB5055* \
+   && $err == *'`a` is given a collection value without a collection declaration'* ]]; chk ud.45
+
+# ud.46 a slot write is a write to its actual (DD#100): before a body's fill
+# introduces the actual, the write is SB5055, as it already was at top level
+run_sash 'fn f { A=(x) }
+fn g {
+  f =m
+  - match ab "(a)" m
+  echo "$(join m ,)"
+}
+g'
+[[ $rc != 0 && -z $out && $err == *SB5055* \
+   && $err == *'`m` is given a collection value without a collection declaration'* ]]; chk ud.46
+
+# ud.47 control: after a body's fill, re-assigning the target is legal
+run_sash 'fn f { - match ab "(a)" m; m=(q); echo "$(join m ,)" }
+f'
+[[ $rc = 0 && $out = 'q' && -z $err && -z $rerr ]]; chk ud.47
+
+# ud.48 control: a fill inside a loop still introduces it after the loop
+run_sash 'fn f {
+  for i in 1 2 { - match "a$i" "a([0-9])" m }; m=(z); echo "$(join m ,)"
+}
+f'
+[[ $rc = 0 && $out = 'z' && -z $err && -z $rerr ]]; chk ud.48
+
+# ud.49 control: a capture's fill of a body local introduces it afterwards
+run_sash 'fn f { str y=$(- match ab "(a)" m; echo x); m=(q); echo "$y $(join m ,)" }
+f'
+[[ $rc = 0 && $out = 'x q' && -z $err && -z $rerr ]]; chk ud.49
+
+# ud.50 control: a declared local re-assigns and appends (ud.28/ud.29)
+run_sash 'fn f { array a=(x); a=(y z); a+=(w); echo "$(join a ,)" }
+f'
+[[ $rc = 0 && $out = 'y,z,w' && -z $err && -z $rerr ]]; chk ud.50
+
+# ud.51 control: a capture writes a declared local it inherits (DD#86)
+run_sash 'fn f {
+  array a=(p)
+  str y=$(a=(x y); echo "$(join a ,)")
+  echo "$y $(join a ,)"
+}
+f'
+[[ $rc = 0 && $out = 'x,y x,y' && -z $err && -z $rerr ]]; chk ud.51
+
+# ud.52 control: a slot write after the body's fill introduces the actual
+run_sash 'fn f { A=(x) }
+fn g {
+  - match ab "(a)" m
+  f =m
+  echo "$(join m ,)"
+}
+g'
+[[ $rc = 0 && $out = 'x' && -z $err && -z $rerr ]]; chk ud.52
+
+# ud.53 `unset` of a global before its first fill (DD#30) was an ICE
+# ("unset requires a collection name"): the name was a collection by type
+# but not yet in the registry
+run_sash 'unset m
+- match "a1" "a([0-9])" m
+echo "j=$(join m ,)"'
+[[ $rc = 0 && $out = 'j=a1,1' && -z $err && -z $rerr ]]; chk ud.53
+
+# ud.54 …and in a loop
+run_sash 'for i in 1 2 { unset m; - match "a$i" "a([0-9])" m; echo "j=$(join m ,)" }'
+[[ $rc = 0 && $out = $'j=a1,1\nj=a2,2' && -z $err && -z $rerr ]]; chk ud.54
+
+# ud.55 …and in an EXIT handler
+run_sash 'EXIT { unset m; - match ab "(a)" m; echo "h=$(join m ,)" }
+echo main'
+[[ $rc = 0 && $out = $'main\nh=a,a' && -z $err && -z $rerr ]]; chk ud.55
 
 set -e
 tally

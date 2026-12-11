@@ -5,7 +5,7 @@
 /// sash-native source.
 use crate::known_externals;
 use crate::ScFinding;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use tree_sitter::Node;
 
 /// A source-level patch: insert or replace text.
@@ -211,20 +211,10 @@ pub fn convert(source: &str, sc_findings: &[ScFinding], annotate: bool) -> Strin
     // names are collections (`${#a}` means something different if `a` is one
     // — see `length_expansion`), and where bash declared one implicitly so a
     // DD#97 keyword has to be introduced.
-    let mut pass = CollectionPass {
-        patches: &mut patches,
-        prefix_lines: &mut prefix_lines,
-        names: HashSet::new(),
-        maps: HashSet::new(),
-        declared: HashSet::new(),
-    };
+    let mut pass = CollectionPass::new(tree.root_node());
     pass.walk(tree.root_node(), src);
-    let mut collections = Names {
-        all: pass.names,
-        maps: pass.maps,
-        ints: collect_int_names(tree.root_node(), src),
-        int_typed: HashSet::new(),
-    };
+    let mut collections = pass.finish(&mut patches, &mut prefix_lines);
+    collections.ints = collect_int_names(tree.root_node(), src);
     collections.int_typed = collect_int_typed(tree.root_node(), src, &collections.ints);
 
     // Walk the CST
@@ -595,11 +585,15 @@ fn convert_declaration(
     if flags.contains(&"-i".to_string()) {
         parts.push("int");
     }
-    if flags.contains(&"-A".to_string()) {
-        parts.push("map");
-    } else if flags.contains(&"-a".to_string()) {
-        parts.push("array");
+    let collection = collections.declarations.get(&node.start_byte()).copied();
+    if let Some(Some(keyword)) = collection {
+        parts.push(keyword);
     }
+    // A repeated `declare -a a` changes nothing in bash, and sash has no
+    // second declaration to write (SB5049): the bare name would be a command.
+    let redundant = collection == Some(None)
+        && parts.is_empty()
+        && !children.iter().any(|c| c.kind() == "variable_assignment");
 
     // For bare `declare x=5` / `typeset x=5` / `local x=5` (no flags) → a bare
     // assignment (DD#86: `local` stripped, the keyword-less form is auto-local).
@@ -623,7 +617,7 @@ fn convert_declaration(
     // The value side can hold anything the converter rewrites — a known env
     // var, a positional, `$?` — so it has to be the converted text.
     let mut sub_prefix = Vec::new();
-    let assign_text = assign_start.map(|start| {
+    let assign_text = assign_start.filter(|_| !redundant).map(|start| {
         render_range(
             node,
             source,
@@ -2950,6 +2944,10 @@ pub(crate) struct Names {
     /// The subset declared `declare -A` / `local -A`, i.e. maps. A map
     /// subscript is a key, not an arithmetic index (DD#80).
     maps: HashSet<String>,
+    /// Each collection declaration, by its start byte: the keyword it
+    /// converts with, or `None` when its scope already declared every name it
+    /// lists — see [`CollectionPass::finish`].
+    declarations: HashMap<usize, Option<&'static str>>,
     /// Names declared `declare -i` / `local -i` / `typeset -i`, which convert
     /// to sash `int`. Arithmetic on these needs no disposition — see
     /// [`arith_disposition`].
@@ -2959,36 +2957,160 @@ pub(crate) struct Names {
     int_typed: HashSet<String>,
 }
 
-/// The pre-pass state: what names are collections, and which constructs need
-/// a DD#97 keyword introduced.
-struct CollectionPass<'a> {
-    patches: &'a mut Vec<Patch>,
-    prefix_lines: &'a mut Vec<(usize, String)>,
-    /// Every name used as a collection anywhere in the script, for
-    /// [`length_expansion`].
-    names: HashSet<String>,
-    /// The subset of `names` declared `declare -A` / `local -A`, i.e. maps.
-    /// A map subscript is a key, not an arithmetic index, so it converts
-    /// differently (DD#80) — see [`subscript_expansion`].
-    maps: HashSet<String>,
-    /// Names that already carry a keyword at this point in the source, so the
-    /// keyword is introduced once, at the first construct that mentions each.
-    declared: HashSet<String>,
+/// How a construct introduces a collection, which decides where its DD#97
+/// keyword goes.
+enum Introduction {
+    /// `a=(x y z)` takes the keyword inline, at this byte.
+    Inline(usize),
+    /// `a[0]=x`, `a+=(x)`, `mapfile -t a` and `read -a a` cannot carry it —
+    /// an append has no previous value to extend in a declaration (SB4065) —
+    /// so `array a` goes in front of a statement (see [`Write`]): on a line
+    /// of its own before `row`, indented like it, when nothing precedes the
+    /// statement there…
+    Line { row: usize, indent: String },
+    /// …and otherwise as a statement of its own, inserted at this byte.
+    Statement(usize),
+    /// `declare -a a` and `local a=(x y)` are declarations already:
+    /// [`convert_declaration`] writes the keyword, unless the declaration
+    /// starting at `at` repeats one.
+    Declaration { at: usize, keyword: &'static str },
 }
 
-impl CollectionPass<'_> {
+/// What a write that cannot carry the keyword does to the array, which
+/// decides how far in front of it the keyword goes.
+#[derive(Clone, Copy)]
+enum Write {
+    /// `a[0]=x` and `a+=(x)` keep what the array already holds, so the
+    /// keyword goes once, before the outermost statement in the scope. One
+    /// inside a loop, a list or a conditional would empty the array on every
+    /// pass, or split the list.
+    Accumulate,
+    /// `mapfile -t a` and `read -a a` replace it in bash, but an ordinary
+    /// sash fill appends (DD#131). The keyword stays with the statement, so
+    /// the declaration resets the array each time the fill runs — except
+    /// out of a condition, which takes no declaration (SB4025).
+    Fill,
+}
+
+/// What a construct does to the collection it names, which decides whether
+/// it can introduce one — see [`CollectionPass::carry`].
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    /// `a=(x y z)` replaces the whole value.
+    Replace,
+    /// `a[0]=x` writes one element.
+    Element,
+    /// `a+=(x)` extends the value.
+    Append,
+    /// `mapfile -t a` and `read -a a`, which replace the value in bash.
+    Fill,
+    /// `declare -a a`, or with `valued`, `declare -a a=(x)` and
+    /// `local a=(x)`.
+    Declare { valued: bool },
+}
+
+/// One construct that writes or declares `name`.
+struct Mention {
+    name: String,
+    kind: Kind,
+    /// The scope the construct sits in.
+    lexical: usize,
+    /// The scope its keyword would land in — `lexical`, unless a one-line
+    /// function passes it out (see [`CollectionPass::place`]) — and how.
+    scope: usize,
+    how: Introduction,
+    /// The construct's first byte, where an append's keyword goes when it
+    /// has to carry it inline after all (see [`Carry::Rejected`]).
+    start: usize,
+}
+
+impl Mention {
+    /// Whether it replaces the whole value: the only write a keyword can
+    /// introduce after a function may already have stored to the name.
+    fn replaces(&self) -> bool {
+        matches!(self.kind, Kind::Replace | Kind::Declare { valued: true })
+    }
+}
+
+/// Whether a mention carries its name's keyword.
+#[derive(Clone, Copy, PartialEq)]
+enum Carry {
+    /// It writes the name bare.
+    No,
+    /// It is introduced as [`Mention::how`] says.
+    Yes,
+    /// `array a+=(x)`, which sash rejects (SB4065): the honest conversion
+    /// of an append where `array a` in front of it would change what the
+    /// program computes.
+    Rejected,
+}
+
+/// A DD#86 scope: the main program (always index 0), a function body or a
+/// capture.
+struct Scope<'t> {
+    parent: usize,
+    /// A function sees globals but not its caller's locals; a capture also
+    /// sees the live bindings around it (DD#86 rule 1).
+    function: bool,
+    /// The program, function definition or command substitution.
+    node: Node<'t>,
+    /// The id of the node whose children are the scope's statements.
+    container: usize,
+}
+
+/// The pre-pass state: what names are collections, and which constructs need
+/// a DD#97 keyword introduced.
+struct CollectionPass<'t> {
+    scopes: Vec<Scope<'t>>,
+    /// The scopes enclosing the node being walked, innermost last.
+    open: Vec<usize>,
+    mentions: Vec<Mention>,
+    /// See [`Names::maps`].
+    maps: HashSet<String>,
+}
+
+impl<'t> CollectionPass<'t> {
+    fn new(root: Node<'t>) -> Self {
+        CollectionPass {
+            scopes: vec![Scope {
+                parent: 0,
+                function: false,
+                node: root,
+                container: root.id(),
+            }],
+            open: vec![0],
+            mentions: Vec::new(),
+            maps: HashSet::new(),
+        }
+    }
+
     /// DD#97: a collection is introduced by the `array`/`map` keyword, but
     /// bash declares implicitly — `a=(x y z)`, `a[0]=x`, `mapfile -t a` and
     /// `read -a a` all create an array with no declaration to convert. Left
     /// alone they convert to a program that does not compile: SB5055 for the
     /// literal, SB5068 for the subscript.
     ///
-    /// `declare -a`/`-A` already convert to `array`/`map`
-    /// (see `convert_declaration`), so names they cover are left alone.
-    ///
-    /// Pre-order recursion is source order, which is what "first mention"
-    /// means here.
-    fn walk(&mut self, node: Node, source: &[u8]) {
+    /// The keyword is owed once per DD#86 scope, so this records each
+    /// construct that writes or declares a collection, with the scope it
+    /// sits in and where its keyword would go, and [`finish`](Self::finish)
+    /// decides which carry one. Pre-order recursion is source order, which
+    /// is what "first" means there.
+    fn walk(&mut self, node: Node<'t>, source: &[u8]) {
+        let opens = matches!(node.kind(), "function_definition" | "command_substitution");
+        if opens {
+            let function = node.kind() == "function_definition";
+            let container = match function {
+                true => node.child_by_field_name("body").unwrap_or(node),
+                false => node,
+            };
+            self.scopes.push(Scope {
+                parent: self.current(),
+                function,
+                node,
+                container: container.id(),
+            });
+            self.open.push(self.scopes.len() - 1);
+        }
         match node.kind() {
             "variable_assignment" => self.assignment(node, source),
             "declaration_command" => self.declaration(node, source),
@@ -2999,79 +3121,154 @@ impl CollectionPass<'_> {
         for child in node.children(&mut cursor) {
             self.walk(child, source);
         }
-    }
-
-    /// Record `name` as a collection. Returns whether this mention is the one
-    /// that has to carry the keyword.
-    fn introduce(&mut self, name: &str) -> bool {
-        self.names.insert(name.to_string());
-        self.declared.insert(name.to_string())
-    }
-
-    /// `array a` on its own line, for the forms that cannot take the keyword
-    /// inline — a subscripted assignment or a command that fills an array.
-    fn declare_before(&mut self, node: Node, name: &str) {
-        if self.introduce(name) {
-            self.prefix_lines
-                .push((node.start_position().row, format!("array {}", name)));
+        if opens {
+            self.open.pop();
         }
     }
 
-    /// `a=(x y z)` takes the keyword inline; `a[0]=x` needs its own line.
-    fn assignment(&mut self, node: Node, source: &[u8]) {
+    fn current(&self) -> usize {
+        *self.open.last().expect("the main scope never closes")
+    }
+
+    fn mention(&mut self, name: String, kind: Kind, start: usize, place: (usize, Introduction)) {
+        let (scope, how) = place;
+        self.mentions.push(Mention {
+            name,
+            kind,
+            lexical: self.current(),
+            scope,
+            how,
+            start,
+        });
+    }
+
+    /// Where the keyword for `node`, a write that cannot carry it, would go:
+    /// see [`Write`] for which statement it goes in front of.
+    ///
+    /// A function that opens on that statement's row passes it out to the
+    /// enclosing scope, in front of the definition, which makes the name a
+    /// global: a one-line `f() { a[0]=x; }` has always converted that way,
+    /// its keyword line landing in front of the whole row, and a multi-line
+    /// function's stays in its body (see
+    /// `notes/tasks/q-converter-implicit-function-globals.md`). A capture
+    /// keeps its own — bash ran it in a subshell.
+    fn place(&self, node: Node<'t>, write: Write, source: &[u8]) -> (usize, Introduction) {
+        let (mut node, mut scope, mut write) = (node, self.current(), write);
+        loop {
+            let anchor = self.anchor(node, scope, write);
+            let at = anchor.start_byte();
+            let start = anchor.start_position();
+            let indent = &source[at - start.column..at];
+            if indent.iter().all(|b| matches!(b, b' ' | b'\t')) {
+                let indent = String::from_utf8_lossy(indent).into_owned();
+                let how = Introduction::Line {
+                    row: start.row,
+                    indent,
+                };
+                return (scope, how);
+            }
+            let enclosing = &self.scopes[scope];
+            if !enclosing.function || enclosing.node.start_position().row != start.row {
+                return (scope, Introduction::Statement(at));
+            }
+            (node, scope, write) = (enclosing.node, enclosing.parent, Write::Accumulate);
+        }
+    }
+
+    /// The statement in `scope` that `node`'s keyword goes in front of. An
+    /// accumulating write climbs to the scope's own statement; a fill climbs
+    /// only out of the statement it is part of (a redirect, a list, a
+    /// pipeline, a negation) and out of an `if`, `elif`, `while` or `until`
+    /// condition, which cannot hold a declaration (SB4025). An `elif`
+    /// condition's goes in front of the whole `if`.
+    fn anchor(&self, node: Node<'t>, scope: usize, write: Write) -> Node<'t> {
+        let container = self.scopes[scope].container;
+        let mut anchor = node;
+        while let Some(parent) = anchor.parent() {
+            if parent.id() == container {
+                break;
+            }
+            anchor = match (write, parent.kind()) {
+                (Write::Accumulate, _) => parent,
+                (Write::Fill, "redirected_statement" | "list" | "pipeline" | "negated_command") => {
+                    parent
+                }
+                (Write::Fill, "if_statement" | "while_statement")
+                    if in_condition(parent, anchor) =>
+                {
+                    parent
+                }
+                (Write::Fill, "elif_clause") if in_condition(parent, anchor) => {
+                    match parent.parent() {
+                        Some(statement) => statement,
+                        None => break,
+                    }
+                }
+                (Write::Fill, _) => break,
+            };
+        }
+        anchor
+    }
+
+    /// `a=(x y z)` takes the keyword inline; `a[0]=x` and `a+=(x)` need their
+    /// own statement.
+    fn assignment(&mut self, node: Node<'t>, source: &[u8]) {
         let mut cursor = node.walk();
         let children: Vec<Node> = node.children(&mut cursor).collect();
         let Some(target) = children.first() else {
             return;
         };
+        let start = node.start_byte();
         if target.kind() == "subscript" {
             if let Some(name) = child_variable_name(*target, source) {
-                self.declare_before(node, &name);
+                let place = self.place(node, Write::Accumulate, source);
+                self.mention(name, Kind::Element, start, place);
             }
             return;
         }
-        if target.kind() != "variable_name" || !children.iter().any(|c| c.kind() == "array") {
+        if target.kind() != "variable_name" || !assigns_array(node) {
             return;
         }
         let name = node_text(*target, source).to_string();
-        if self.introduce(&name) {
+        if children.iter().any(|c| c.kind() == "+=") {
+            let place = self.place(node, Write::Accumulate, source);
+            self.mention(name, Kind::Append, start, place);
+        } else {
             // A zero-width insert, so patches on words *inside* the literal
             // (tilde expansion, say) still apply.
-            self.patches
-                .push(Patch::insert_at(node.start_byte(), "array "));
+            let place = (self.current(), Introduction::Inline(start));
+            self.mention(name, Kind::Replace, start, place);
         }
     }
 
-    /// `declare -a`/`-A`, including combined flags like `-ra`, and the
-    /// `declare -a a=(x y)` form that nests the name in an assignment.
+    /// `declare -a`/`-A` (combined flags like `-ra` included), `local
+    /// a=(x y)`, and the `declare -a a=(x y)` form that nests the name in an
+    /// assignment.
     fn declaration(&mut self, node: Node, source: &[u8]) {
-        let mut cursor = node.walk();
-        let children: Vec<Node> = node.children(&mut cursor).collect();
-        let flag = children.iter().find_map(|c| {
-            let t = node_text(*c, source);
-            (c.kind() == "word" && t.starts_with('-') && t.contains(['a', 'A'])).then_some(t)
-        });
-        let Some(flag) = flag else {
+        let Some(keyword) = declared_collection(node, source) else {
             return;
         };
-        let is_map = flag.contains('A');
-        for child in &children {
-            let name = match child.kind() {
-                "variable_name" => Some(node_text(*child, source).to_string()),
-                "variable_assignment" => child_variable_name(*child, source),
-                _ => None,
+        let at = node.start_byte();
+        let mut cursor = node.walk();
+        let children: Vec<Node> = node.children(&mut cursor).collect();
+        for child in children {
+            let (name, valued) = match child.kind() {
+                "variable_name" => (Some(node_text(child, source).to_string()), false),
+                "variable_assignment" => (child_variable_name(child, source), assigns_array(child)),
+                _ => (None, false),
             };
             if let Some(name) = name {
-                if is_map {
+                if keyword == "map" {
                     self.maps.insert(name.clone());
                 }
-                self.introduce(&name);
+                let place = (self.current(), Introduction::Declaration { at, keyword });
+                self.mention(name, Kind::Declare { valued }, at, place);
             }
         }
     }
 
     /// `mapfile`/`readarray` fill an array, and so does `read -a`.
-    fn command(&mut self, node: Node, source: &[u8]) {
+    fn command(&mut self, node: Node<'t>, source: &[u8]) {
         let mut cursor = node.walk();
         let children: Vec<Node> = node.children(&mut cursor).collect();
         let Some(name_node) = children.iter().find(|c| c.kind() == "command_name") else {
@@ -3093,10 +3290,217 @@ impl CollectionPass<'_> {
         for word in words {
             let t = node_text(*word, source).to_string();
             if !t.starts_with('-') && t.chars().all(|c| c.is_alphanumeric() || c == '_') {
-                self.declare_before(node, &t);
+                let place = self.place(node, Write::Fill, source);
+                self.mention(t, Kind::Fill, node.start_byte(), place);
             }
         }
     }
+
+    /// Place the keywords [`carry`](Self::carry) chooses, in source order.
+    /// A declaration keeps its own, except that a second in one scope is
+    /// SB5049, so it converts as an assignment. One that only an enclosing
+    /// scope made keeps its keyword: that was a bash `local` shadowing the
+    /// name, which sash rejects (SB5049) rather than letting it write the
+    /// outer variable.
+    fn finish(self, patches: &mut Vec<Patch>, prefix_lines: &mut Vec<(usize, String)>) -> Names {
+        let carry = self.carry();
+        let mut declared: Vec<HashSet<&str>> = vec![HashSet::new(); self.scopes.len()];
+        let mut declarations = HashMap::new();
+        // `b=(x) && a+=(y)` can want both inserts at one byte; `array a; `
+        // has to come first, and patches at one byte keep their push order.
+        let mut statements = Vec::new();
+        let mut keywords = Vec::new();
+        for (m, carry) in self.mentions.iter().zip(carry) {
+            let name = m.name.as_str();
+            match (&m.how, carry) {
+                (Introduction::Declaration { at, keyword }, _) => {
+                    let fresh = declared[m.scope].insert(name);
+                    let entry = declarations.entry(*at).or_insert(None);
+                    if fresh {
+                        *entry = Some(*keyword);
+                    }
+                }
+                (_, Carry::No) => {}
+                (_, Carry::Rejected) => {
+                    declared[m.lexical].insert(name);
+                    keywords.push(Patch::insert_at(m.start, "array "));
+                }
+                (Introduction::Inline(at), Carry::Yes) => {
+                    declared[m.scope].insert(name);
+                    keywords.push(Patch::insert_at(*at, "array "));
+                }
+                (Introduction::Line { row, indent }, Carry::Yes) => {
+                    declared[m.scope].insert(name);
+                    prefix_lines.push((*row, format!("{indent}array {name}")));
+                }
+                (Introduction::Statement(at), Carry::Yes) => {
+                    declared[m.scope].insert(name);
+                    statements.push(Patch::insert_at(*at, &format!("array {name}; ")));
+                }
+            }
+        }
+        patches.extend(statements);
+        patches.extend(keywords);
+        Names {
+            all: self.mentions.iter().map(|m| m.name.clone()).collect(),
+            maps: self.maps,
+            declarations,
+            ints: HashSet::new(),
+            int_typed: HashSet::new(),
+        }
+    }
+
+    /// Which mentions introduce their name, by index. bash makes an array
+    /// global unless a function declares it `local`, and runs a capture in
+    /// a subshell; a sash keyword makes it local to the scope it sits in,
+    /// and a capture shares its enclosing bindings, writes included
+    /// (DD#86). No one placement serves every script, so each name is
+    /// decided over all its mentions — wherever they sit, as sash resolves
+    /// them — and where no placement keeps what the program computes, the
+    /// conversion is left to fail loudly:
+    ///
+    /// 1. A name only captures write is each one's own, as bash's subshell
+    ///    copy was: every capture that does not inherit it introduces it at
+    ///    its first mention.
+    /// 2. When the main program's first mention replaces the whole value,
+    ///    it introduces the global and functions write it bare — but not
+    ///    beside a fill or a capture write, which would then quietly append
+    ///    (DD#131) or persist (DD#86 rule 8) where bash's did not.
+    /// 3. Otherwise the first mention carries it, as it always has. For an
+    ///    append that means `array a` in front of it, which is right only
+    ///    for a global with no fill or capture write beside it: in a
+    ///    multi-line function it would empty the array on every call, where
+    ///    bash's accumulates. Anywhere else the append carries it inline,
+    ///    and is rejected (SB4065).
+    /// 4. A function or capture whose first mention replaces a name it
+    ///    cannot see from outside introduces its own, as `local` would.
+    ///
+    /// A keyword the compiler then finds shadowing a binding — a function's
+    /// on a global, a capture's on an inherited name — is SB5049, loud too.
+    fn carry(&self) -> Vec<Carry> {
+        let mut names: HashMap<&str, Vec<usize>> = HashMap::new();
+        for (i, m) in self.mentions.iter().enumerate() {
+            names.entry(m.name.as_str()).or_default().push(i);
+        }
+        let mut carry = vec![Carry::No; self.mentions.len()];
+        for ids in names.values() {
+            self.carry_name(ids, &mut carry);
+        }
+        carry
+    }
+
+    /// [`carry`](Self::carry) for the mentions of one name, `ids`, which
+    /// are in source order.
+    fn carry_name(&self, ids: &[usize], carry: &mut [Carry]) {
+        let at = |i: usize| &self.mentions[i];
+        let mentioned: HashSet<usize> = ids.iter().map(|&i| at(i).lexical).collect();
+        let mut seen = HashSet::new();
+        let firsts: Vec<usize> = ids
+            .iter()
+            .copied()
+            .filter(|&i| seen.insert(at(i).lexical))
+            .collect();
+        let captured = ids
+            .iter()
+            .filter(|&&i| self.captured(at(i).lexical))
+            .count();
+        if captured == ids.len() {
+            for i in firsts {
+                if !self.inherits(at(i).lexical, &mentioned) {
+                    carry[i] = Carry::Yes;
+                }
+            }
+            return;
+        }
+        let filled = ids.iter().any(|&i| at(i).kind == Kind::Fill);
+        let captured = captured > 0;
+        let main = ids.iter().copied().find(|&i| at(i).lexical == 0);
+        if let Some(i) = main.filter(|&i| at(i).replaces() && !filled && !captured) {
+            carry[i] = Carry::Yes;
+            return;
+        }
+        let first = ids[0];
+        carry[first] = match at(first).kind {
+            Kind::Append if at(first).scope != 0 || filled || captured => Carry::Rejected,
+            _ => Carry::Yes,
+        };
+        let global = main.is_some() || (carry[first] == Carry::Yes && at(first).scope == 0);
+        for &i in &firsts[1..] {
+            if at(i).kind == Kind::Replace && !global && !self.inherits(at(i).lexical, &mentioned) {
+                carry[i] = Carry::Yes;
+            }
+        }
+    }
+
+    /// Whether `scope`, a capture, inherits the name from a scope around it
+    /// that `mentioned` says binds it — through any captures between, but
+    /// not past a function, which sees globals only (DD#86 rule 1).
+    fn inherits(&self, mut scope: usize, mentioned: &HashSet<usize>) -> bool {
+        while scope != 0 && !self.scopes[scope].function {
+            scope = self.scopes[scope].parent;
+            if mentioned.contains(&scope) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Whether `scope` runs inside a capture — in bash, a subshell.
+    fn captured(&self, mut scope: usize) -> bool {
+        while scope != 0 {
+            if !self.scopes[scope].function {
+                return true;
+            }
+            scope = self.scopes[scope].parent;
+        }
+        false
+    }
+}
+
+/// Whether `child` sits in the condition of `parent`, an `if`, `elif`,
+/// `while` or `until`: everything before its `then` or its `do` body.
+fn in_condition(parent: Node, child: Node) -> bool {
+    let mut cursor = parent.walk();
+    let body = parent
+        .children(&mut cursor)
+        .find(|c| matches!(c.kind(), "then" | "do_group"));
+    body.is_some_and(|b| child.start_byte() < b.start_byte())
+}
+
+/// The collection keyword a bash declaration converts with, if it declares a
+/// collection: `-A` makes a map and `-a` an array, and so does an array value
+/// with neither — bash's `local a=(x y)` creates exactly the array `local -a`
+/// would. `export` declares nothing here: it converts to a MANUAL note
+/// (DD#53).
+fn declared_collection(node: Node, source: &[u8]) -> Option<&'static str> {
+    let mut cursor = node.walk();
+    let children: Vec<Node> = node.children(&mut cursor).collect();
+    if children
+        .first()
+        .is_some_and(|keyword| node_text(*keyword, source) == "export")
+    {
+        return None;
+    }
+    let flags: String = children
+        .iter()
+        .filter(|c| c.kind() == "word")
+        .map(|c| node_text(*c, source))
+        .filter(|t| t.starts_with('-'))
+        .collect();
+    if flags.contains('A') {
+        Some("map")
+    } else if flags.contains('a') || children.iter().any(|c| assigns_array(*c)) {
+        Some("array")
+    } else {
+        None
+    }
+}
+
+/// Whether `node` is an assignment of an array literal, `a=(x)` or
+/// `a+=(x)`.
+fn assigns_array(node: Node) -> bool {
+    let mut cursor = node.walk();
+    node.kind() == "variable_assignment" && node.children(&mut cursor).any(|v| v.kind() == "array")
 }
 
 /// The `variable_name` a node holds directly, as an owned string — the cursor

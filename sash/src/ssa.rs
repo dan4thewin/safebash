@@ -2835,8 +2835,14 @@ pub struct VersionState {
     pub reserved_names: std::collections::HashSet<String>,
     /// Variables known to be associative arrays (vs indexed).
     pub assoc_arrays: std::collections::HashSet<String>,
-    /// Variables known to be any collection (array or map) — for unset semantics.
+    /// Names in scope that are collections (array or map): the checker's kinds
+    /// for every global and live local, plus compiler collection temporaries.
+    /// Order-insensitive; DD#97's introduction rule is `introduced_collections`.
     pub collections: std::collections::HashSet<String>,
+    /// DD#97: names introduced as collections so far in lowering order — by a
+    /// declaration anywhere in their scope, or by a fill already lowered. Only
+    /// SB5055 reads it.
+    pub(crate) introduced_collections: std::collections::HashSet<String>,
     /// Variables declared readonly — error on reassignment.
     pub readonly_vars: std::collections::HashSet<String>,
     /// Loop context stack: (continue_block, exit_block); C-for continues update first.
@@ -3038,6 +3044,7 @@ impl VersionState {
             reserved_names,
             assoc_arrays: std::collections::HashSet::new(),
             collections: std::collections::HashSet::new(),
+            introduced_collections: std::collections::HashSet::new(),
             readonly_vars: std::collections::HashSet::new(),
             loop_stack: Vec::new(),
             loop_jumps: HashMap::new(),

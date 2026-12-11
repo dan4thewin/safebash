@@ -2,13 +2,15 @@ title: DD#97 — a collection is introduced by the `array`/`map` keyword
 status: accepted
 
 1. An ordinary collection assignment or append requires an already
-   introduced collection. Explicit introductions use `array` or `map`;
+   introduced collection, in every scope: top level, function bodies
+   (called or not), captures and loops, including a write through a
+   DD#100 collection slot. Explicit introductions use `array` or `map`;
    a scalar assignment does not infer a collection from its value.
 2. Reassignment of mutable collections and append to mutable arrays
    retain their ordinary kind, value-shape and element-type checks (DD#124).
 3. Unambiguous collection-fill commands may auto-declare eligible targets
-   under their own contracts. They may not retype an existing scalar or
-   incompatible collection (DD#86/DD#100).
+   under their own contracts, introducing them from the fill onward. They
+   may not retype an existing scalar or incompatible collection (DD#86/DD#100).
 
 ---
 
@@ -115,9 +117,41 @@ a signal to carry it.
   DD#99 supplies the current `read` form; DD#104 removes the in-tree
   Janet backend.
 
+## Every scope (2026-12-11)
+
+Rule 1 held only at top level until journal 698. Function bodies, captures
+and loops compiled the bare literal that top level rejects. `unset` of a
+global before its first fill was an ICE.
+
+- SB5055 applies in every scope: a function body, called or not
+  (`ud.38`-`ud.41`); a loop, whose first iteration precedes its own fill
+  (`ud.42`); and a capture, at top level or inside a function
+  (`ud.43`-`ud.45`).
+- A DD#100 slot write is a write to the caller's actual. Before the actual
+  is introduced it is SB5055 (`ud.46`); after, it is legal (`ud.52`).
+- Introduction follows source order within a scope. A declaration
+  introduces its name for its whole scope; a bare write before it is
+  SB5082 (DD#86). A fill introduces its target from the fill onward,
+  including after a loop that fills it and after a capture that fills a
+  body local (`ud.47`-`ud.49`).
+- A declared collection re-assigns and appends in every scope, including
+  from a capture that inherits it (`ud.50`, `ud.51`).
+- Whether a name is a collection is the checker's kind, which does not
+  depend on order. So `unset` of a fill target before its first fill is
+  legal (DD#30 rule 4): at top level, in a loop and in an `EXIT` handler
+  (`ud.53`-`ud.55`).
+
+Two points remain open. A function body is judged against the main
+introductions that precede its definition, although functions are hoisted
+(DD#86 rule 6); DG's question is
+`notes/tasks/q-sb5055-function-body-judging.md`. A function's fill does not
+introduce its global for main after the call, which is
+`notes/tasks/bug-function-fill-does-not-introduce-global.md`.
+
 ## Specs
 
 `spec/undeclared.sh` ud.22–ud.29 (the reject, its message, the former ICE, and
-the two "declared re-assignment stays legal" controls) and `spec/glob.sh`
+the two "declared re-assignment stays legal" controls), ud.38–ud.55 (every
+scope, journal 698) and `spec/glob.sh`
 g.7–g.9 (`len` on a glob array; `len` and `join` agreeing; a zero-match glob
 being a real empty array).

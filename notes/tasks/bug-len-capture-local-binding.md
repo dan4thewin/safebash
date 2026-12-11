@@ -2,7 +2,8 @@ title: "len rejects a collection declared inside an anonymous capture"
 status: open
 priority: P2
 kind: bug
-depends: []
+depends:
+  - bug-convert-capture-writes-persist
 gates:
   - "len accepts actual collection bindings owned by anonymous and nested capture bodies"
   - "enclosing collections remain visible without leaking sibling or expired private bindings"
@@ -10,6 +11,7 @@ gates:
   - "genuinely unknown operands still receive SB5039, including a name introduced only in a different capture or only in a function body"
   - "the check reaches capture bodies through the canonical child scope (`check_cmdsub_reads`), not a second private walk"
   - "real CLI native/C regressions fail before the repair and under its compiled reversion"
+  - "the converted `cof`, `cof3`, `f8`, `cap3`, `cap4`, `n2` and `n2b` (Converted programs, below) print bash's output in both backends, and `nest` does not become silently wrong"
 
 # len rejects a collection declared inside an anonymous capture
 
@@ -90,3 +92,36 @@ assert its message or position, not the bare code.
 `check_cmdsub_reads`'s doc comment still says a capture "runs in a
 subshell". DD86 retired that model: legal writes to inherited bindings
 persist, and only first introductions are local. Correct it with the fix.
+
+## Converted programs, 2026-12-11
+
+[Journal 698](../journal/698-sb5055-in-every-scope.md)'s converter rule 1
+puts a capture's own `array a` inside the capture, as bash's subshell copy
+was. These ten bash programs now convert to sash that stops at this SB5039
+on a `len` of the capture's array (`f.txt` holds two lines):
+
+| Id | Bash | Bash prints | HEAD's converter |
+|---|---|---|---|
+| `cof` | `f() { x=$(a=(p q); echo "${#a[@]}"); echo "$x"; }; f; f`, multi-line | `2`, `2` | SB5039 |
+| `cof3` | `cof` with `a+=(p q)` | `2`, `2` | SB4065 |
+| `f8` | `x=$(a+=(q); echo "${#a[@]}"); echo "$x"` | `1` | SB4065 |
+| `cap3` | `x=$(a[2]=q; echo "${#a[@]}")`; `echo "$x"` | `1` | bash's output |
+| `cap4` | `x=$(mapfile -t a < f.txt; echo "${#a[@]}")`; `echo "$x"` | `2` | bash's output |
+| `n2` | `f() { x=$(mapfile -t a < f.txt; echo "${#a[@]}"); echo "$x"; }; f` | `2` | bash's output |
+| `n2b` | `n2` called twice | `2`, `2` | `2`, `4` |
+| `nest` | `x=$(a=(p); y=$(a+=(q); echo "${#a[@]}"); n=${#a[@]}; echo "$y $n")`; `echo "$x"` | `2 1` | SB5039 |
+| `cap2` | `f() { a=(x y); }; f; n=$(a+=(z); echo "${#a[@]}"); echo "$n"`, multi-line | `3` | SB5039 |
+| `d1c` | `f() { a=(x); }; f; x=$(a=(p q); echo "${#a[@]}"); echo "$x"`, multi-line | `2` | SB5039 |
+
+HEAD's converter put the keyword in front of the line and got `cap3`, `cap4`
+and `n2` right, so those three moved from correct to loud.
+
+With `$(join a ,)` in place of `$(len a)`, the scope model is already right
+for seven of them: `cof`, `cof3`, `f8`, `cap3`, `cap4`, `n2` and `n2b`
+compute bash's output. Of the other three, `cap2` stops at SB5055 and `d1c`
+at SB5050 (a function's private `array a=(x)` that nothing reads), both
+loud. `nest`'s outer capture sees its inner capture's append, `p,q` where
+bash's still holds `p` (`2 2` against `2 1`, DD86 rule 8). Fixing this check
+alone would make `nest` silently wrong, so
+[`bug-convert-capture-writes-persist`](bug-convert-capture-writes-persist.md)
+comes first; the last gate records both requirements.

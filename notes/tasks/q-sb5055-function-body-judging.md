@@ -1,0 +1,69 @@
+title: "Judge a function body's SB5055 at its definition or in execution order?"
+status: open
+priority: P3
+kind: question
+depends: []
+gates:
+  - "DG has chosen between judging a function body at its definition (I) and in execution order (E)"
+  - "DD97's every-scope section records the choice, and `bug-function-fill-does-not-introduce-global` is updated to match"
+
+# Judge a function body's SB5055 at its definition or in execution order?
+
+Found by [journal 698](../journal/698-sb5055-in-every-scope.md), which made
+SB5055 hold in every scope.
+
+## Measured
+
+A function body is judged against the main-program introductions that
+precede its definition. Functions are hoisted (DD86 rule 6), so a
+definition's position does not otherwise matter. These results are the same
+on `89213fc5` and after journal 698:
+
+| Id | Order | Result |
+|---|---|---|
+| `q1` | `fn h`, then the fill, then `h` | SB5055 at `g=(q)` |
+| `q1m` | the fill, then `fn h`, then `h` | prints `q` |
+| `q1d` | `array g`, then `fn h`, then the fill, then `h` | prints `q` |
+
+```sh
+# q1
+fn h { g=(q) }
+- match ab "(a)" g
+h
+echo "$(join g ,)"
+
+# q1m
+- match ab "(a)" g
+fn h { g=(q) }
+h
+echo "$(join g ,)"
+
+# q1d
+array g
+fn h { g=(q) }
+- match ab "(a)" g
+h
+echo "$(join g ,)"
+```
+
+`q1` never assigns `g` before the fill at run time, yet it is rejected;
+`q1m` differs only in where the definition sits.
+
+## Options
+
+- **(I) At the definition.** This is the current behaviour, and HEAD's. A
+  body is judged once, where it sits, against what precedes it, which is
+  also how an uncalled body is judged (`ud.41`). A reader can check a body
+  without tracing calls, and the remedy is the declaration DD97 asks for
+  anyway (`q1d`). The cost is that moving a definition changes the verdict.
+- **(E) In execution order.** Each call is judged against what precedes
+  that call, so `q1` compiles. One body can be legal at one call site and
+  SB5055 at another. An uncalled body still needs (I) or a rule of its own,
+  and calls through other functions and recursion need a transitive order.
+
+Recommendation: (I), for its locality and because it matches `ud.41`.
+
+Either answer decides
+[`bug-function-fill-does-not-introduce-global`](bug-function-fill-does-not-introduce-global.md):
+that program is legal under both, but the point where a body's fill
+introduces its global differs.

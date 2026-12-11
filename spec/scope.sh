@@ -7,7 +7,7 @@ set -eu
 . common.sh
 setup scope
 set +e
-plan=119
+plan=133
 echo "1..$plan" >&3
 
 # 86.1 `str s` with no initializer declares a string, meaningful-zero ""
@@ -661,6 +661,158 @@ str g=1
 str s=$(if [[ $g == 1 ]] { x=two }; echo hi)
 echo "$s $x"'
 [[ $rc = 0 && $out = "hi two" && -z $err ]]; chk 86.70
+
+# ── One binding, one introduction: the validator sees the resolver's scope ──
+# The resolver binds names position-independently: a global is every name main
+# introduces by ANY binder, and a capture inherits every binding of its
+# enclosing body, including one introduced after the capture (DD#86 rule 1).
+# SB5049 and SB5082 each kept a private, narrower idea of the same scope, so
+# the type checker was handed two introductions of one binding. Where their
+# types differed it panicked ("checked binding cannot change type"); where they
+# agreed it silently merged a "local" into the enclosing variable.
+
+# 86.71 a global introduced by a fill. The old global list held only
+#       declarations and assignments, so this function's `array a` WAS the
+#       global: it replaced main's `argv` elements, and main printed 1.
+run_sash 'fn f {
+  array a=(x)
+  echo "f:$(len a)"
+}
+argv a
+f
+echo "main:$(len a)"' p q
+[[ $rc != 0 && -z $out && $err == *SB5049* \
+   && $err == *'cannot redeclare global `a` inside a function'* ]]; chk 86.71
+
+# 86.72 a global introduced by a reader target: the function's `int` met the
+#       collection, and the type checker panicked.
+run_sash 'fn f {
+  int n=7
+}
+f
+/usr/bin/printf "%s\n" 5 | read n
+echo "$(len n)"'
+[[ $rc != 0 && -z $out && $err == *SB5049* \
+   && $err == *'cannot redeclare global `n` inside a function'* ]]; chk 86.72
+
+# 86.73 a global introduced by a `for` header: the function overwrote the
+#       loop variable, printing `f:x m:x` twice.
+run_sash 'fn f {
+  str i=x
+  echo "f:$i"
+}
+for i in 1 2 {
+  f
+  echo "m:$i"
+}'
+[[ $rc != 0 && -z $out && $err == *SB5049* \
+   && $err == *'cannot redeclare global `i` inside a function'* ]]; chk 86.73
+
+# 86.74 control: a name a capture declares is the capture's own local, not a
+#       global, so a function may declare it too. The old list descended into
+#       an argument's capture and rejected this.
+run_sash 'echo "$(str t=1; echo "$t")"
+fn f {
+  str t=2
+  echo "f:$t"
+}
+f'
+[[ $rc = 0 && $out = "1
+f:2" && -z $err ]]; chk 86.74
+
+# 86.75 a capture declaration of a name main introduces LATER. The capture
+#       inherits main's `s`, so this declared it as int ahead of main's `str`:
+#       an ICE.
+run_sash 'x=$(int s=1; echo "$s")
+echo "$x"
+str s=r
+echo "$s"'
+[[ $rc != 0 && -z $out && $err == *SB5049* \
+   && $err == *'cannot declare `s` inside a `$( … )` capture'* ]]; chk 86.75
+
+# 86.76 the same with agreeing types compiled silently: two declarations of
+#       one binding, the reverse of 86.31's order.
+run_sash 'x=$(int s=1; echo "$s")
+echo "$x"
+int s=3
+echo "$s"'
+[[ $rc != 0 && -z $out && $err == *SB5049* \
+   && $err == *'cannot declare `s` inside a `$( … )` capture'* ]]; chk 86.76
+
+# 86.77 inside a function, the enclosing binding is the function's local
+run_sash 'fn f {
+  x=$(int t=1; echo "$t")
+  echo "$x"
+  str t=r
+  echo "$t"
+}
+f'
+[[ $rc != 0 && -z $out && $err == *SB5049* \
+   && $err == *'cannot declare `t` inside a `$( … )` capture'* ]]; chk 86.77
+
+# 86.78 and inside a nested capture, the enclosing capture's local
+run_sash 'x=$(y=$(int s=1; echo "$s"); echo "$y"; str s=r; echo "$s")
+echo "$x"'
+[[ $rc != 0 && -z $out && $err == *SB5049* \
+   && $err == *'cannot declare `s` inside a `$( … )` capture'* ]]; chk 86.78
+
+# 86.79 a collection: main's later bare `a=(m n)` was the capture's "local"
+#       array, which printed `q` and then 2.
+run_sash 'x=$(array a=(q); echo "${a[0]}")
+echo "$x"
+a=(m n)
+echo "$(len a)"'
+[[ $rc != 0 && -z $out && $err == *SB5049* \
+   && $err == *'cannot declare `a` inside a `$( … )` capture'* ]]; chk 86.79
+
+# 86.80 control: sibling captures are separate scopes, so each may declare
+#       the name its enclosing scope never introduces.
+run_sash 'x=$(int s=1; echo "$s")
+echo "$x"
+y=$(str s=r; echo "$s")
+echo "$y"'
+[[ $rc = 0 && $out = "1
+r" && -z $err ]]; chk 86.80
+
+# 86.81 a capture's bare write to an inherited name introduces that binding,
+#       so main's later declaration is late (SB5082), as after the same write
+#       in place (86.47). This was an ICE.
+run_sash 'x=$(s=foo; echo "$s")
+echo "$x"
+int s=3
+echo "$s"'
+[[ $rc != 0 && -z $out && $err == *SB5082* \
+   && $err == *'earlier binding (line 1)'* ]]; chk 86.81
+
+# 86.82 a reader target in a capture introduces it the same way (an ICE
+#       under --no-taint; with taint on, the unattested read's SB5020 came
+#       first)
+printf 'l1\n' > 86.lines
+run_sash 'x=$(readline s < 86.lines; echo "$s")
+echo "$x"
+int s=3
+echo "$s"'
+[[ $rc != 0 && -z $out && $err == *SB5082* \
+   && $err == *'earlier binding (line 1)'* ]]; chk 86.82
+
+# 86.83 every binder is an introduction for SB5082, not only an attest
+#       conversion: a `readline` target followed by `int` was an ICE under
+#       --no-taint (SB5020 first with taint on) ...
+run_sash 'readline s < 86.lines
+echo "$s"
+int s=3
+echo "$s"'
+[[ $rc != 0 && -z $out && $err == *SB5082* \
+   && $err == *'earlier binding (line 1)'* ]]; chk 86.83
+
+# 86.84 ... and a fill followed by a declaration silently reset the filled
+#       array, printing 3 (the program name, p and q) and then 1.
+run_sash 'argv a
+echo "$(len a)"
+array a=(z)
+echo "$(len a)"' p q
+[[ $rc != 0 && -z $out && $err == *SB5082* \
+   && $err == *'earlier binding (line 1)'* ]]; chk 86.84
 
 # ---- DD#125: a name the compiler already understands is not the user's ----
 # The reserved set is keywords + BuiltinCmd names + INTRINSICS. Three groups,

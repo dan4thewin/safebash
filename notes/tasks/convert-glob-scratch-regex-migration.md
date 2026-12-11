@@ -52,3 +52,21 @@ Present consequential policy choices to DG when undertaking this work.
 The native accumulation/scratch contract, regex engine and result kinds are
 settled. This task does not reopen them or own
 [regex allocation/reuse](dd39-precompile-literal-regex.md).
+
+## More evidence, 2026-12-11
+
+[Journal 698](../journal/698-sb5055-in-every-scope.md) found the same
+accumulation through a function called twice. Both conversions compile
+with `--no-taint` and give the same output under HEAD's converter and the
+new one (`f.txt` holds two lines):
+
+| Bash | Converted | Bash prints | Sash prints |
+|---|---|---|---|
+| `f() { mapfile -t a < f.txt; echo "${#a[@]}"; }`, then `f`, `f` | `array a` in front of the definition; the body reads `/usr/bin/tr "\n" "\0" < f.txt \| read a` | `2`, `2` | `2`, `4` |
+| `a=(r)`, a multi-line `f` that only runs the `mapfile`, `f`, `f`, then `echo "${#a[@]}"` | `array a=(r)`; the same body | `2` | `5` |
+
+The second appends both batches to main's `r`. In both programs the target
+is a global in bash, and the converted `read` appends to whatever it
+already holds (DD131). A keyword placement that made it local would reset
+it, but would hide it from any later reader. Translating `mapfile`'s
+replacement is this task's question.
