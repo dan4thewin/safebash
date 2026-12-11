@@ -1,12 +1,12 @@
 title: "sash-expand corrupts UTF-8 literals and panics while stripping UTF-8 values"
-status: open
+status: done
 priority: P2
 kind: bug
 depends: []
 gates:
   - "real sash-expand CLI preserves UTF-8 literal and substituted values without byte-to-character corruption"
   - "all four prefix/suffix stripping operations handle UTF-8 values without slicing inside a character"
-  - "focused specs fail on the original binary and pass after the repair; retained ASCII behavior is pinned separately from intentional quoting/output migrations"
+  - "focused real-CLI tests fail on the original binary and pass after the repair; retained ASCII behavior is pinned separately from intentional quoting/output migrations"
   - "the predicted ordinary gate passes and the public command manual's UTF-8 bug warning is reconciled"
 
 ## Evidence
@@ -31,8 +31,9 @@ substituted Unicode values able to panic.
 
 The exact inputs, binary identities and output are retained in the session's
 `files/companion-manpages-20261111/initial-controls.json` and sibling fixtures.
-No repair or new spec is claimed by this filing. End-to-end coverage belongs
-in the existing `spec/` harness, driving the real helper command.
+No repair or new test was claimed by this filing. DG's 2026-12-11 direction
+places end-to-end coverage in the existing `sash-expand/tests` CLI suite:
+the helper is not part of the safebash language spec.
 
 ## Boundaries
 
@@ -53,3 +54,15 @@ The lone-quote crash retains its own input-boundary evidence in
 [bug-expand-lone-quote](bug-expand-lone-quote.md).
 Stdout failure handling remains with
 [bug-stdout-write-failure-panics](bug-stdout-write-failure-panics.md).
+
+## Delivery, 2026-12-11
+
+The [loader rework](sash-expand-bash-assignment-loader.md) replaces byte-wise
+literal conversion and slices only at Unicode character boundaries for all
+four stripping operations. Real CLI coverage includes escaped and unescaped
+UTF-8, inherited values, nonmatching patterns and matching removals in both
+directions. Pattern `?` matches one Unicode scalar.
+The original helper fails these assertions; independently restoring
+byte-boundary stripping also turns the focused test red.
+The public manual's obsolete bug warnings are removed.
+[Journal 696](../journal/696-sash-expand-assignment-loader.md) records delivery.
