@@ -9,9 +9,14 @@ status: implemented
    and unsupported constructs, including inside unselected operands.
 3. Evaluate assignments against inherited variables and preceding assignments.
    Emit each input-assigned name once, in first-assignment order with its final
-   value, as raw key/value text. Read, split and construct collections using
-   DD99's reader and array-to-map contracts.
-4. Kernel-read configuration remains tainted and requires the ordinary
+   value, as key/value records. Evaluation preserves literal newlines in both
+   quote forms and in inherited/expanded values.
+4. Default output replaces each final-value LF with one ASCII space and
+   terminates each record with LF. `-0` / `--null` preserves values exactly
+   and terminates each record with NUL, without additional LF. Neither mode
+   changes evaluation; do not trim, collapse whitespace or alter CR/tabs.
+5. Read, split and construct collections using DD99's reader and array-to-map
+   contracts. Kernel-read configuration remains tainted and requires the ordinary
    adjacent attest/forced-read discipline.
 
 ---
@@ -44,6 +49,11 @@ There is no word splitting or pathname expansion.
 
 The entire input is checked and evaluated before output. `--help`, stdin
 with no filename or `-`, and DD133 stdout handling are implemented.
+DG's 2026-12-11 refinement makes default output line-safe by replacing each
+value LF with one space. `-0` / `--null` is the lossless NUL-delimited format.
+This transformation occurs only after evaluation, never while assigning or
+matching patterns. Removed backslash-newline continuations remain removed.
+This replaces the initial loader's raw LF-delimited representation.
 The [manual](../../docs/sash-expand.1) records the exact subset, including
 stock-parser limitations. The helper is not part of the safebash language:
 DG directed its real-CLI coverage to `sash-expand/tests`, not `spec/`.

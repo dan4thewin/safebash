@@ -20,7 +20,11 @@ struct Character {
     quoted: bool,
 }
 
-pub fn load(source: &str, mut vars: HashMap<String, String>) -> Result<String, String> {
+pub fn load(
+    source: &str,
+    mut vars: HashMap<String, String>,
+    null_terminated: bool,
+) -> Result<String, String> {
     let tree = parse(source)?;
     let mut assignments = Vec::new();
     collect(tree.root_node(), source, &mut assignments)?;
@@ -37,8 +41,13 @@ pub fn load(source: &str, mut vars: HashMap<String, String>) -> Result<String, S
     for name in names {
         output.push_str(&name);
         output.push('=');
-        output.push_str(&vars[&name]);
-        output.push('\n');
+        if null_terminated {
+            output.push_str(&vars[&name]);
+            output.push('\0');
+        } else {
+            output.extend(vars[&name].chars().map(|c| if c == '\n' { ' ' } else { c }));
+            output.push('\n');
+        }
     }
     Ok(output)
 }
@@ -141,12 +150,7 @@ fn compile(
             let double = node.kind() == "string";
             let mut end = node.start_byte() + usize::from(double);
             for child in node.named_children(&mut node.walk()) {
-                if !source[end..child.start_byte()]
-                    .replace("\\\n", "")
-                    .is_empty()
-                {
-                    return Err(fail(node, "unsupported gap in assignment word"));
-                }
+                append_gap(&mut result, node, &source[end..child.start_byte()], double)?;
                 result.extend(compile(
                     child,
                     source,
@@ -157,9 +161,7 @@ fn compile(
                 end = child.end_byte();
             }
             let limit = node.end_byte() - usize::from(double);
-            if !source[end..limit].replace("\\\n", "").is_empty() {
-                return Err(fail(node, "unsupported trailing assignment text"));
-            }
+            append_gap(&mut result, node, &source[end..limit], double)?;
         }
         "raw_string" => {
             let value = raw(node, source);
@@ -193,6 +195,22 @@ fn compile(
         }
     }
     Ok(result)
+}
+
+fn append_gap(
+    result: &mut Word,
+    node: Node<'_>,
+    gap: &str,
+    double_quoted: bool,
+) -> Result<(), String> {
+    let literal = gap.replace("\\\n", "");
+    if !literal.is_empty() {
+        if !double_quoted || !literal.chars().all(|c| c == '\n') {
+            return Err(fail(node, "unsupported gap in assignment word"));
+        }
+        result.push(Part::Text(literal, true));
+    }
+    Ok(())
 }
 
 fn literal(node: Node<'_>, source: &str, quoted: bool, pattern: bool) -> Result<Word, String> {

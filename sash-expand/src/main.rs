@@ -9,11 +9,13 @@ use std::io::{self, Read, Write};
 use std::process::ExitCode;
 
 const HELP: &str = "\
-Usage: sash-expand [FILE]
+Usage: sash-expand [-0|--null] [FILE]
 
 Load a restricted Bash assignment file without executing commands.
 Read stdin when FILE is omitted or is -. Use -- before a dash-prefixed path.
 Print each assigned name once, in first-assignment order, with its final value.
+Default: replace each value LF with a space and end each record with LF.
+-0, --null: preserve values exactly and end each record with NUL.
 
 Supports shell quoting, simple variables, ${VAR:-WORD}, ${VAR:+WORD},
 and prefix/suffix stripping (#, ##, %, %%) with * and ? patterns.
@@ -41,27 +43,31 @@ fn run() -> Result<(), String> {
         Err(rustix::io::Errno::BADF) => true,
         Err(error) => return Err(format!("stdout: {error}")),
     };
-    let mut args = env::args_os().skip(1);
-    let first = args.next();
-    if first.as_deref() == Some(std::ffi::OsStr::new("--help")) {
-        if args.next().is_some() {
-            return Err("usage: sash-expand [FILE]".into());
+    let usage = "usage: sash-expand [-0|--null] [FILE]";
+    let mut path = None;
+    let mut null_terminated = false;
+    let mut help = false;
+    let mut options = true;
+    for arg in env::args_os().skip(1) {
+        match arg.to_str() {
+            Some("--") if options => options = false,
+            Some("-0" | "--null") if options => null_terminated = true,
+            Some("--help") if options => help = true,
+            _ => {
+                if options && arg.as_encoded_bytes().starts_with(b"-") && arg != "-" {
+                    return Err(format!("unknown option; {usage}"));
+                }
+                if path.replace(arg).is_some() {
+                    return Err(usage.into());
+                }
+            }
+        }
+    }
+    if help {
+        if path.is_some() {
+            return Err(usage.into());
         }
         return output(HELP, discard);
-    }
-    let path = if first.as_deref() == Some(std::ffi::OsStr::new("--")) {
-        args.next()
-    } else {
-        if first
-            .as_ref()
-            .is_some_and(|s| s.as_encoded_bytes().starts_with(b"-") && s != "-")
-        {
-            return Err("unknown option; usage: sash-expand [FILE]".into());
-        }
-        first
-    };
-    if args.next().is_some() {
-        return Err("usage: sash-expand [FILE]".into());
     }
     let label = path
         .as_ref()
@@ -87,7 +93,8 @@ fn run() -> Result<(), String> {
             .map_err(|_| format!("inherited variable {name} is not UTF-8"))?;
         vars.insert(name, value);
     }
-    let rendered = assignments::load(&source, vars).map_err(|error| format!("{label}:{error}"))?;
+    let rendered = assignments::load(&source, vars, null_terminated)
+        .map_err(|error| format!("{label}:{error}"))?;
     output(&rendered, discard)
 }
 

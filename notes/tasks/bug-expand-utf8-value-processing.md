@@ -44,7 +44,8 @@ both literal copying and all four stripping operations are proved fixed.
 The original narrow-repair instruction to retain the old quoting and
 nonrecursive operand behavior is superseded by that scope.
 
-Preserve raw key/value output and the no-execution boundary; distinguish
+Preserve key/value framing under DD54's output-mode contract and the
+no-execution boundary; distinguish
 retained ASCII behavior from the rework's intentional grammar/output changes.
 If fixing the byte-oriented pattern matcher requires selecting what `?`
 means for Unicode, state it against the expansion contract rather than

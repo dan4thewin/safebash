@@ -3,6 +3,7 @@
 sash-expand \- expand a restricted KEY=value configuration file
 .SH SYNOPSIS
 .B sash-expand
+.RB [ \-0 | \-\-null ]
 .RI [ FILE ]
 .br
 .B sash-expand \-\-help
@@ -23,6 +24,17 @@ prints usage.
 Use
 .B \-\-
 before a filename beginning with a dash.
+.SH OPTIONS
+.TP
+.BR \-0 ", " \-\-null
+Preserve evaluated values exactly and terminate each assignment record with
+NUL instead of LF.
+Without this option, replace each LF in the final value with one ASCII
+space and terminate each record with LF.
+This option affects output only, not assignment evaluation or help text.
+.TP
+.B \-\-help
+Print usage and exit.
 .SH INPUT FORMAT
 Accept only simple
 .B NAME=value
@@ -44,6 +56,8 @@ dollar, backtick, double quote, backslash or newline in that context.
 Unquoted backslash quotes the following character.
 Backslash-newline pairs are removed where the parser represents them cleanly.
 Adjacent quoted and unquoted pieces form one value.
+Literal newlines inside either quote form are preserved during evaluation;
+the output mode determines their serialization.
 Assignment values undergo neither word splitting nor pathname expansion.
 Spaces in ordinary values must therefore be quoted or escaped.
 .PP
@@ -108,26 +122,41 @@ Only input-assigned names are printed, once each, in first-assignment order,
 using their final values. An export marker is neither needed nor accepted.
 Each record is
 .B KEY=value
-followed by a newline.
+followed by LF by default, or NUL with
+.BR \-0 / \-\-null .
 Unrelated inherited variables are not printed.
 Values are not shell-quoted or escaped.
 Do not source or evaluate this output as shell code.
 .PP
+Default output replaces each LF in a final value with one ASCII space,
+guaranteeing one assignment record per output line.
+The replacement applies equally to newlines from single quotes, double
+quotes, inherited variables and expansions.
+Consecutive newlines become consecutive spaces; no trimming or whitespace
+collapsing occurs. Carriage returns, tabs and existing spaces are unchanged.
+This representation is intentionally lossy.
+.PP
+With
+.BR \-0 / \-\-null ,
+values are preserved exactly, including embedded newlines.
+Each record ends with one NUL and no additional LF.
+Input and environment values cannot contain NUL, so record boundaries
+are unambiguous. Split each record at its first equals sign.
+Neither output mode changes values used by subsequent assignments,
+default/alternate selection or pattern stripping.
+A backslash-newline pair already removed as shell syntax is not restored
+by null mode.
+.PP
 The entire input is validated and evaluated before output begins.
 Input errors produce no assignment output; a stdout failure can still
 leave partial output and does not roll back bytes already written.
-Embedded newlines from variable values are not escaped, so values are
-not guaranteed to occupy a single output line.
 .PP
-The output is newline-delimited text, not the NUL-delimited field format
-used by
-.BR sash-getopt (1).
 In safebash,
 .B readline
-reads a line into a scalar;
+reads a default-output line into a scalar;
 .B read
-reads NUL-delimited array elements, not KEY=value map entries.
-Constructing a map requires explicit parsing.
+can read null-mode records as NUL-delimited array elements.
+Neither directly constructs a KEY=value map; that requires explicit parsing.
 Pipe input remains tainted and must satisfy the application's normal
 validation or explicit forced-read rules.
 .SH EXIT STATUS
@@ -166,6 +195,20 @@ ROOT=/srv/demo
 BIN=/srv/demo/bin
 LABEL=two words
 .EE
+.PP
+For a literal multiline value:
+.PP
+.EX
+LABEL='first
+second'
+.EE
+.PP
+Default output is
+.BR "LABEL=first second" ,
+followed by LF.
+Null output is the bytes
+.BR "LABEL=first\ensecond\e0" ,
+where \en denotes the preserved LF and \e0 denotes the record's NUL.
 .SH SEE ALSO
 .BR sash (1),
 .BR sash-getopt (1),

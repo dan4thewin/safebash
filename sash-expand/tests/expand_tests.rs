@@ -247,11 +247,14 @@ fn file_stdin_and_dash_agree() {
 #[test]
 fn help_and_argument_errors() {
     let help = success(command().arg("--help").output().unwrap());
-    assert!(help.contains("Usage: sash-expand [FILE]"));
+    assert!(help.contains("Usage: sash-expand [-0|--null] [FILE]"));
+    assert!(help.contains("replace each value LF with a space"));
     for args in [
         vec!["--unknown"],
         vec!["--help", "extra"],
         vec!["one", "two"],
+        vec!["-0", "one", "two"],
+        vec!["--null=on"],
     ] {
         let output = command().args(args).output().unwrap();
         assert_eq!(output.status.code(), Some(1));
@@ -341,7 +344,7 @@ fn bash_compatible_owned_fixtures() {
         let fixture = Fixture::new(input.as_bytes());
         let mut script = ". \"$1\";".to_string();
         for name in names {
-            script.push_str(&format!(" printf '%s=%s\\n' {name} \"${name}\";"));
+            script.push_str(&format!(" printf '%s=%s\\0' {name} \"${name}\";"));
         }
         let reference = Command::new("bash")
             .env_clear()
@@ -352,7 +355,11 @@ fn bash_compatible_owned_fixtures() {
             .expect("Bash reference");
         assert!(reference.status.success(), "Bash fixture: {input:?}");
         assert!(reference.stderr.is_empty(), "Bash fixture: {input:?}");
-        let actual = file_output(input);
+        let actual = command()
+            .arg("--null")
+            .arg(fixture.path())
+            .output()
+            .unwrap();
         assert!(
             actual.status.success(),
             "fixture: {input:?}, error: {}",
@@ -361,6 +368,80 @@ fn bash_compatible_owned_fixtures() {
         assert!(actual.stderr.is_empty(), "fixture: {input:?}");
         assert_eq!(actual.stdout, reference.stdout, "fixture: {input:?}");
     }
+}
+
+#[test]
+fn default_output_replaces_each_lf_without_trimming_other_whitespace() {
+    let input = "S='first\nsecond'\nD=\"first\nsecond\"\n\
+                 EDGE=\"\n\n  x \t\n\"\nEQUAL='a=\nb'\nEMPTY=\nCR='a\r\nb'\n";
+    let expected = "S=first second\nD=first second\nEDGE=    x \t \nEQUAL=a= b\nEMPTY=\nCR=a\r b\n";
+    assert_eq!(expand(input), expected);
+    assert_eq!(success(stdin_output(input.as_bytes(), &[], &[])), expected);
+}
+
+#[test]
+fn null_output_preserves_final_values_across_input_and_option_forms() {
+    let input = "A=\"one\ntwo\"\nB=\nA=\"final\nvalue\"\nC='x=y'\n";
+    let expected = "A=final\nvalue\0B=\0C=x=y\0";
+    let fixture = Fixture::new(input.as_bytes());
+    for flag in ["-0", "--null"] {
+        assert_eq!(
+            success(command().arg(flag).arg(fixture.path()).output().unwrap()),
+            expected
+        );
+        assert_eq!(
+            success(command().arg(fixture.path()).arg(flag).output().unwrap()),
+            expected
+        );
+        for args in [vec![flag], vec![flag, "-"], vec![flag, "--", "-"]] {
+            assert_eq!(
+                success(stdin_output(input.as_bytes(), &args, &[])),
+                expected
+            );
+        }
+        assert_eq!(success(stdin_output(b"", &[flag], &[])), "");
+        let output = stdin_output(b"A='\n", &[flag], &[]);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        assert!(String::from_utf8(output.stderr).unwrap().contains("syntax"));
+    }
+    std::fs::rename(fixture.path(), fixture.0.join("--null")).unwrap();
+    let output = command()
+        .current_dir(&fixture.0)
+        .args(["--", "--null"])
+        .output()
+        .unwrap();
+    std::fs::rename(fixture.0.join("--null"), fixture.path()).unwrap();
+    assert_eq!(success(output), "A=final value\nB=\nC=x=y\n");
+}
+
+#[test]
+fn framing_does_not_change_intermediate_values_or_parameter_evaluation() {
+    let input = b"A=$INHERITED\nB=${A%\"$BREAK\"}\nC=${MISSING:-${A}}\n\
+                  D=${A:+${BREAK}}\nS=\"first\n\"\nT=${S%\"$BREAK\"}\n";
+    let environment = [("INHERITED", "first\n"), ("BREAK", "\n")];
+    assert_eq!(
+        success(stdin_output(input, &[], &environment)),
+        "A=first \nB=first\nC=first \nD= \nS=first \nT=first\n"
+    );
+    assert_eq!(
+        success(stdin_output(input, &["--null"], &environment)),
+        "A=first\n\0B=first\0C=first\n\0D=\n\0S=first\n\0T=first\0"
+    );
+}
+
+#[test]
+fn double_quoted_newline_gaps_and_continuations_remain_distinct() {
+    let input = b"A=\"\n$X\n\n${Y:-fallback}\n\"\nB=\"a\\\nb\"\nC='a\\\nb'\n";
+    let environment = [("X", "one")];
+    assert_eq!(
+        success(stdin_output(input, &[], &environment)),
+        "A= one  fallback \nB=ab\nC=a\\ b\n"
+    );
+    assert_eq!(
+        success(stdin_output(input, &["-0"], &environment)),
+        "A=\none\n\nfallback\n\0B=ab\0C=a\\\nb\0"
+    );
 }
 
 #[test]
@@ -471,12 +552,11 @@ fn input_errors_and_nesting_limit() {
 
 #[test]
 fn stdout_policy_covers_help_delivery_and_reporting_errors() {
-    for help in [false, true] {
+    for args in [vec![], vec!["-0"], vec!["--help"], vec!["-0", "--help"]] {
         let fixture = Fixture::new(b"A=ok\n");
         let mut cmd = command();
-        if help {
-            cmd.arg("--help");
-        } else {
+        cmd.args(&args);
+        if !args.contains(&"--help") {
             cmd.arg(fixture.path());
         }
         let (reader, writer) = std::io::pipe().expect("owned pipe");

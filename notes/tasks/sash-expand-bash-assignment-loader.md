@@ -49,10 +49,13 @@ repeat keys.
   silently treating their contents as literal text. Assignment values do
   not undergo command-argument word splitting or pathname expansion.
 - Seed evaluation from inherited variables and apply assignments in source
-  order. Emit raw `KEY=value` records for file-assigned names only, once per
+  order. Emit `KEY=value` records for file-assigned names only, once per
   name with the final value. A later assignment wins; ordinary assignments
   need no export marker to appear. Do not dump unrelated inherited variables
-  or emit an intermediate-assignment event stream.
+  or emit an intermediate-assignment event stream. DG's 2026-12-11 output
+  refinement maps each final-value LF to one space in default LF-delimited
+  output; `-0` / `--null` preserves values with NUL record separators.
+  Neither output mode changes evaluation or other whitespace.
 - Reject actual commands, command substitutions and other unsupported
   syntax, including when nested in a value. Quoted text which merely
   resembles executable syntax remains data. Unsupported input must not
@@ -148,3 +151,7 @@ assertion and ids rather than adding helper tests to the language suite.
 the original-binary controls, independent reversions, compatibility corpus
 and predicted consumer gate. This closes the two linked input defects;
 the shared stdout owner remains open for sash and sash-convert.
+
+The output-format refinement and double-quoted literal-newline repair are
+recorded in [journal 697](../journal/697-sash-expand-newline-framing.md).
+This supersedes the first delivery's always-raw LF-delimited output.
