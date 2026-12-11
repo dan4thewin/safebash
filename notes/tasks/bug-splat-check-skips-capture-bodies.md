@@ -41,3 +41,35 @@ function instead. No native guard repair is included in that fixture correction.
 The six CLI source controls and original failing corpus remain in the session
 evidence `cpp-core-collections-20261209/native-admission-*` and
 `selector-corpus-3/`.
+
+## More evidence, 2026-12-11
+
+While probing SB5055 parity, I found that the same gap lets the one-argument
+`$(argv)` and `$(keys m)` splats through when they sit inside another
+capture. In that position the transform reaches them as ordinary statements
+and hits an `unreachable!` whose premise is the missing check. Native and C
+give the same results on `0a614409`, with `map k=([p]=1)` declared first for
+the `keys` rows:
+
+| Program | Result | Same program at top level |
+|---|---|---|
+| `str y=$(echo "$(keys k)")` | ICE `stmt_handlers.rs:781`, "SB5073/SB4045 reject every `keys` statement but `keys m k`" | `echo "$(keys k)"` is SB5026 |
+| `str y=$(echo $(keys k))` | the same ICE | `echo $(keys k)` is SB5025 |
+| `str y=$(str z=$(keys k); echo "$z")` | the same ICE | `str z=$(keys k)` is SB5025 |
+| `str y=$(echo "$(argv)")` | ICE `stmt_handlers.rs:737`, "SB4045 rejects a zero-argument `argv`" | `echo "$(argv)"` is SB5026 |
+
+Placing a form in a named function body changes nothing. Directly in the
+body, `str z=$(keys k)` is SB5025: the `Function` statement reaches its body
+through `check_argv_splat_stmt`'s fallback arm. Nested in a capture there,
+`fn f { str y=$(echo "$(keys k)"); … }` hits the same ICE. That arm and the
+`Redirected` arm are the only ones that recurse, through
+`check_argv_splat_children` → `child_bodies()`. The `Command`, `Declaration`
+and `Assignment` arms check their own expressions with
+`check_argv_splat_expr`, which stops at `CommandSubstitution`, and never
+visit the statement's capture bodies. The `For` arm visits only the loop
+body. A `$(keys m)` that is legitimately the for-in source inside a capture,
+`str y=$(for x in $(keys k) { echo $x })`, compiles and must keep compiling.
+
+Both ICEs are real `unreachable!` guards doing their job: each names a gate
+that did not run. Fix the traversal; keep the guards.
+

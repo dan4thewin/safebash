@@ -156,9 +156,11 @@ though DD86 puts `n` in the capture's own scope. The same happens for
 `$(join n ,)` in the same position compiles. `check_len_operands` runs a
 private walker that hands capture bodies the enclosing scope. The SB5031
 walker fixed the identical false positive in `check_cmdsub_reads`, and the
-fork never received that fix. Filed as
-[`bug-sb5039-ignores-capture-local-introductions`](../tasks/bug-sb5039-ignores-capture-local-introductions.md),
-next in the chain after the SB5055 item.
+fork never received that fix. It is the pre-existing
+[`bug-len-capture-local-binding`](../tasks/bug-len-capture-local-binding.md),
+found on 2026-12-02. I first filed a duplicate, then merged its fill-form
+repros and walker trace into that task. It is next in the chain after the
+SB5055 item.
 
 ## Gate
 

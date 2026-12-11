@@ -33,8 +33,9 @@ come next, before the peel-family classifiers:
 [top-level loops reset an auto-declared fill target](tasks/bug-loop-autodeclared-fill-target-resets.md)
 (done, [journal 697](journal/697-global-fill-targets-append.md)) and
 [SB5055 is not enforced in function bodies](tasks/bug-sb5055-not-enforced-in-function-bodies.md).
-Journal 697 found a third, which follows the SB5055 item:
-[SB5039 rejects a `len` operand that its own capture introduces](tasks/bug-sb5039-ignores-capture-local-introductions.md).
+Journal 697 met a third, which follows the SB5055 item:
+[`len` rejects a collection declared inside an anonymous capture](tasks/bug-len-capture-local-binding.md)
+(SB5039).
 
 **Shared JSON IR and native tracing are adopted on `main`; C++ stays separate.**
 DG authorized the changes outside `sash-cpp/` from

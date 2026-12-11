@@ -6,7 +6,9 @@ depends: []
 gates:
   - "len accepts actual collection bindings owned by anonymous and nested capture bodies"
   - "enclosing collections remain visible without leaking sibling or expired private bindings"
-  - "genuinely unknown operands still receive SB5039"
+  - "the same holds when the capture introduces the collection by an `argv` or `match` fill, at top level, in a function body and after a preceding loop"
+  - "genuinely unknown operands still receive SB5039, including a name introduced only in a different capture or only in a function body"
+  - "the check reaches capture bodies through the canonical child scope (`check_cmdsub_reads`), not a second private walk"
   - "real CLI native/C regressions fail before the repair and under its compiled reversion"
 
 # len rejects a collection declared inside an anonymous capture
@@ -46,3 +48,45 @@ This is independent of the C emitter's integer-collection storage mismatch:
 the attempted fixture never reaches that emitter, so its refusal is not a
 negative control for the C repair. The final C regression uses the legal
 named-body case. This frontend repair remains queued.
+
+## More evidence, 2026-12-11
+
+[Journal 697](../journal/697-global-fill-targets-append.md) found the same
+false positive independently and briefly filed a duplicate, now merged here.
+On `0a614409` each program below is rejected with SB5039
+(`` `len n` — `n` is introduced nowhere ``) in both backends:
+
+| Program | Introduction |
+|---|---|
+| `str y=$(array n=(a b); echo "in=$(len n)")` | declaration |
+| `str y=$(argv 0 b; echo "in=$(len b)")` | `argv` fill |
+| `str y=$(- match "b1" "b([0-9])" n; echo "in=$(len n)")` | `match` fill |
+| the `match` form inside `fn f { … }` | `match` fill, function body |
+| the `match` form after a top-level `for` loop | `match` fill |
+
+The same captures with `$(join n ,)` in place of `$(len n)` compile and run,
+so the scope model is right and only the `len` check is wrong.
+
+The walker path is `check_len_operands` → `check_len_in_scope` →
+`check_len_in_stmt` → `flag_len_cmdsub`. `check_len_in_stmt` hands the
+enclosing `known` set to every `child_bodies()` entry, which includes
+`$( … )` bodies, and walks direct expressions against that same set. The
+SB5031 walker does not have this fault: `check_stmt_exprs_and_bodies` takes
+only `structural_bodies()` and reaches a capture through `check_expr_reads`
+→ `check_cmdsub_reads`, which adds `collect_scope_names(body)` first. Its
+comment records the identical false positive, `s=$(argv 0 b; echo @b)`,
+fixed there and never here — the private-fork failure that
+[`sweep-private-duplicates-of-shared-walkers`](sweep-private-duplicates-of-shared-walkers.md)
+describes.
+
+Preferred repair: the canonical walker already visits every `len` operand.
+`flag_collection_operands` → `ReadSink::flag_operand_name` reports reserved
+and function names but leaves `ReadVerdict::Undefined` silent. Raising SB5039
+there for `len` would let the private walker be deleted. Check first that this
+preserves the `args` and `A`-`E` handling in `flag_len_cmdsub` and every
+existing SB5039 position. SB5039 has several raise sites, so specs must
+assert its message or position, not the bare code.
+
+`check_cmdsub_reads`'s doc comment still says a capture "runs in a
+subshell". DD86 retired that model: legal writes to inherited bindings
+persist, and only first introductions are local. Correct it with the fix.
