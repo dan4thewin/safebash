@@ -1,0 +1,33 @@
+fn convert {
+    str local=$1
+    if attest local (( _number = local * 3 )) {
+        echo "local:$local:$_number"
+    } else {
+        echo "local:false:$?:$_number"
+    }
+}
+convert 7
+convert bad
+str captured=$(str local=11; attest local (( number = local * 2 )); echo "$local:$number")
+echo "capture:$captured"
+str second=$(str local=5; attest local (( number = $local + 1 )); echo "$local:$number")
+echo "second:$second"
+for text in 3 bad 0 4 {
+    if attest text (( _fresh = text + 2 )) {
+        echo "fresh:$text:$_fresh"
+    } else {
+        echo "fresh:false:$?:$_fresh"
+    }
+}
+str incoming=$(arg 1 17)
+attest incoming (( parsed = incoming * 2 ))
+echo "input:$incoming:$parsed"
+str rejected=bad
+if ! attest rejected (( negative = rejected )) {
+    echo "negated:$?:$negative"
+}
+str accepted=8
+attest accepted (( chained = accepted + 1 )) || fail 1
+echo "resolved:$chained"
+attest rejected (( failed = rejected )) || echo "or:$?:$failed"
+echo "unchanged:$accepted:${rejected:!}"

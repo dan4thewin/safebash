@@ -1,5 +1,5 @@
 title: C++ transpiler status
-modified: 2026-12-10
+modified: 2026-12-11
 
 # Current status
 
@@ -7,10 +7,15 @@ modified: 2026-12-10
 
 Continue DG's authorized [current-main roadmap](tasks/cpp-current-main-roadmap.md)
 in `/home/dg/src/safebash-cpp-work`, branch `cpp-current-main-integration`.
-The protected native main (`85299be9`), original experiment checkout
-(`6b65b662`) and detached reference worktrees remain unchanged. Worktree
-indexes, locks, databases and build products stay independent. Main adoption
-and removal of the old checkout are not part of this authorization.
+Main adopted the non-C++ changes at `f86d530c`; `sash-cpp/` remains separate.
+DG then authorized the ordinary merge `660e8390` into this integration branch
+and continued C++ implementation. The merge preserves the C++ subtree and
+inherits main's adoption/harness records. The protected main checkout,
+independent trace checkout, original experiment checkout (`6b65b662`) and
+detached references stay untouched by this increment. Worktree indexes,
+locks, databases and build products remain independent. Later branch changes
+are not automatically adopted on main; `notes-exp/` consolidation and removal
+of the old checkout remain deferred.
 
 **The transpiler works for its documented subset; language/runtime completion remains.**
 DG clarified on December 9 that removing the native backend was hyperbole:
@@ -42,6 +47,14 @@ Odd-tail dispositions, required-failure status/default messages, source
 preservation and scratch expiry remain explicit. Keys snapshots are sorted,
 independently owned and append only after completion. Checked empty Maps also
 accept the producer's normalized empty Array initializer.
+[Journal 095](journal/095-scalar-converting-attests.md) adds standalone and
+caught scalar converting attests. Checked canonical identities/types select
+the source-only parsed-integer view; source storage is preserved, caught
+targets start at zero and only a completed RHS is published. Repeated scratch
+targets retain fresh lifetimes. Two coupled native repairs accept signed
+minimum conversion and reject unrelated String arithmetic operands.
+DG's relative-path request also moves the fixed `errors.sh` fixtures into
+the harness's existing private cwd, without changing its assertions or IDs.
 The [capability manifest](../sash-cpp/transpiler/README.md) owns precise subform
 limits. Core/collection completion stays open.
 
@@ -216,8 +229,9 @@ catching callback failures. Raw runtime bytes retain NUL/CR/final LF; source
 captures remove trailing LF. Existing process replacement and generated ERR
 terminal handling remain, without introducing ERR attempts.
 The coupled native runtime repair rejects filename NUL instead of opening
-its prefix. It and the preceding single-echo repair remain in the integration
-branch, not protected main. No checked fact or JSON schema change was needed.
+its prefix. It and the preceding single-echo repair were adopted on main in
+`f86d530c`. No checked fact or JSON schema change was needed. Later scalar
+attest repairs remain integration-branch work, not an update to main.
 
 DG's arguments-first rule applies throughout the admitted consumer, ahead of
 the native repair. Native timing rows remain observations, not C++ placement
@@ -227,7 +241,7 @@ their separate semantics.
 `--emit-ir --skip-regex-validation` delegates literal syntax to the selected
 C++ engine; shared frontend language, immutable-value `r?` proof and taint
 checks remain. No regex certificates or consumer flow checker are added.
-The corpus has 148 sources, 221 C++ executions and 220 native comparisons, with
+The corpus has 151 sources, 229 C++ executions and 228 native comparisons, with
 five explicit native-only file expectations for the pending ordering repair.
 `operand-order` separately asserts native's existing hoisted-word output and
 C++'s required preservation of earlier values.
@@ -254,23 +268,31 @@ groups. Runtime/generated execution passes on all three and supported GNU
 ASan, with 100 runtime groups and four helper I/O cases; that ASan campaign
 independently generates its own corpus.
 Those cross-toolchain measurements are historical, not evidence for the latest
-increment. Journal 093's ordinary GCC 9.4.0/C++17 campaign passes 279 consumer
+increment. Journal 095's ordinary GCC 9.4.0/C++17 campaign passes 288 consumer
+boundary groups, four helper I/O cases, 106 runtime groups and all 229 generated
+executions. Six compiled consumer regression mechanisms are restored and match
+their predictions; the earlier ineffective scope-restoration control is
+retained separately. All 148 predecessor JSON inputs reproduce their exact
+frozen C++ with silent `--check`, preserving their manifest, 444 payloads and
+148 executables. The gate's clean runtime rebuild matches the restored native
+control archive; pre-gate and accepted product identities remain distinct.
+Journal 093's preceding campaign passed 279 consumer
 boundary cases, four helper I/O cases, 106 runtime groups and all 221 generated
-executions. Eight compiled regression mechanisms are restored and match their
-final predictions; the original four-versus-five early-publication prediction
-mismatch is retained separately. All 144 predecessor JSON inputs reproduce
-their exact frozen C++ with silent `--check`, preserving their original
-manifest, 432 payloads and 144 executables.
+executions. Its eight compiled regression mechanisms and original
+four-versus-five early-publication prediction mismatch remain historical
+evidence. That campaign preserved 144 predecessor inputs, their manifest,
+432 payloads and 144 executables.
 Journal 092 retains the preceding compound/substring controls and its original
 early-publication prediction correction.
 Journal 091 retains the preceding runtime/native repairs, ten calibrated
 directory-fault injections and compiled consumer/runtime controls. Its accepted
 producer and final compiler identities remain distinct; no old corpus is relabeled.
-The latest native gate has 13,841 checks, preserving all 13,789 retained
-identities/statuses and the same 22 C skips. Its 52 new IDs and five
-retirements are the adopted trace changes; this consumer increment changes
-no native specs. No status flips occur. The block is 8666612-8680452;
-units are 309/27/20. See the
+The latest native gate has 13,853 checks: 13,831 passing and the same 22 C
+skips, preserving all 13,841 preceding identities/statuses. Exactly twelve
+first-ever IDs are the six dual-mode `aconv` regressions; no flips or
+retirements occur. The block is 8680453-8694305; units are 309/27/20.
+The preceding gate's 52 additions and five retirements were adopted trace
+changes, not scalar-attest tests. See the
 [capability manifest](../sash-cpp/transpiler/README.md),
 [wire reference](../docs/IR.md) and
 [journal 075](journal/075-sole-reader-pipeline-captures.md) for the sole-reader

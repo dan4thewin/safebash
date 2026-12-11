@@ -364,6 +364,37 @@ def objects(value):
             yield from objects(child)
 
 
+def scalar_attest_controls(suite, documents):
+    document = documents["attest-convert-values"]
+    facts = document["facts"]
+    nodes = {node["id"]: node for node in objects(document["program"]) if "id" in node}
+    references = facts["references"]
+    subject = next(i for i, row in enumerate(references)
+                   if row["value"]["reference"].get("binding") == "source"
+                   and row["value"]["role"]["kind"] == "attest_subject")
+    assignment = next(node for node in nodes.values() if node["kind"] == "arith_assign")
+    target = next(i for i, row in enumerate(references) if row["node"] == assignment["id"])
+    read = next(i for i, row in enumerate(facts["types"]["arithmetic_inputs"])
+                if nodes[row["node"]].get("name") == "source")
+    for name, path, value, message in (
+        ("subject-role", ("facts", "references", subject, "value", "role", "kind"), "value",
+         "literal binding operand has a value role"),
+        ("missing-subject", ("facts", "references", subject), REMOVE,
+         "missing binding reference"),
+        ("missing-target", ("facts", "references", target), REMOVE,
+         "missing binding reference"),
+        ("missing-read-type", ("facts", "types", "arithmetic_inputs", read), REMOVE,
+         "missing or contradictory arithmetic input type"),
+        ("unknown-read-type", ("facts", "types", "arithmetic_inputs", read, "value"), None,
+         "missing or contradictory arithmetic input type"),
+        ("conflicting-read-type", ("facts", "types", "arithmetic_inputs", read, "value"), "int",
+         "missing or contradictory arithmetic input type"),
+    ):
+        data = mutated(document, path, value)
+        name = "scalar-attest-" + name
+        suite.case(name, lambda: suite.refuse(name, data, "invalid IR: " + message))
+
+
 def predicate_controls(suite, documents):
     document = documents["collection-attests"]
     facts = document["facts"]
@@ -760,6 +791,7 @@ def main():
     lowered_storage_controls(suite, documents)
     conversion_controls(suite, documents)
     predicate_controls(suite, documents)
+    scalar_attest_controls(suite, documents)
     source_capture_refusals(suite, documents["captures"])
     data = json.dumps(documents["functions"]).encode()
     version = f'"ir_version": {WIRE_VERSION}'.encode()

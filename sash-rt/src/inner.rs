@@ -39,11 +39,12 @@ pub fn atoi_checked(bytes: &[u8]) -> Option<i64> {
     } else {
         parse_decimal_magnitude_checked(&bytes[i..])?
     };
-    if negative {
-        magnitude.checked_neg()
+    let value = if negative {
+        -(magnitude as i128)
     } else {
-        Some(magnitude)
-    }
+        magnitude as i128
+    };
+    i64::try_from(value).ok()
 }
 
 /// Detect a `0x`/`0o`/`0b` prefix (case-insensitive). Returns (radix, prefix
@@ -167,29 +168,27 @@ pub fn integer_shaped(bytes: &[u8]) -> bool {
 }
 
 /// Parse leading decimal digits; stops at the first non-digit. Leading zeros
-/// are ordinary decimal digits (no octal).
-/// Parse leading decimal digits; stops at the first non-digit. Leading zeros
-/// are ordinary decimal digits (no octal). None on i64 overflow.
-fn parse_decimal_magnitude_checked(bytes: &[u8]) -> Option<i64> {
-    let mut result: i64 = 0;
+/// are ordinary decimal digits (no octal). The caller checks the signed range.
+fn parse_decimal_magnitude_checked(bytes: &[u8]) -> Option<u64> {
+    let mut result: u64 = 0;
     for &b in bytes {
         if !b.is_ascii_digit() {
             break;
         }
-        result = result.checked_mul(10)?.checked_add((b - b'0') as i64)?;
+        result = result.checked_mul(10)?.checked_add((b - b'0') as u64)?;
     }
     Some(result)
 }
 
 /// Parse leading digits in `radix` (2/8/16); stops at the first invalid digit.
-/// None on i64 overflow.
-fn parse_radix_magnitude_checked(bytes: &[u8], radix: u32) -> Option<i64> {
-    let mut result: i64 = 0;
+/// The caller checks the signed range.
+fn parse_radix_magnitude_checked(bytes: &[u8], radix: u32) -> Option<u64> {
+    let mut result: u64 = 0;
     for &b in bytes {
         let Some(d) = (b as char).to_digit(radix) else {
             break;
         };
-        result = result.checked_mul(radix as i64)?.checked_add(d as i64)?;
+        result = result.checked_mul(radix as u64)?.checked_add(d as u64)?;
     }
     Some(result)
 }

@@ -1570,14 +1570,14 @@ n=0" && -z $err && -z $rerr ]]; chk 55.64
 # 55.65/55.66 the guard does not disturb a redirect that opens fine.
   # DD#99 `read ARR` splits the whole stream on NUL, so two NUL-terminated
   # fields are two elements.
-  printf 'alpha\0beta\0' > /tmp/sash_spec_55_65.txt
-  run_sash 'read a < /tmp/sash_spec_55_65.txt
+  printf 'alpha\0beta\0' > sash_spec_55_65.txt
+  run_sash 'read a < sash_spec_55_65.txt
 echo "n=$(len a)"'
   [[ $rc = 0 && $out = "n=2" && -z $err ]]; chk 55.65
 
   # 55.66 likewise for the scalar read (newline-delimited, so its own file)
-  printf 'alpha beta\n' > /tmp/sash_spec_55_66.txt
-  run_sash 'readline v < /tmp/sash_spec_55_66.txt
+  printf 'alpha beta\n' > sash_spec_55_66.txt
+  run_sash 'readline v < sash_spec_55_66.txt
 attest v [[ -n $v ]]
 echo "v=$v"'
   [[ $rc = 0 && $out = "v=alpha beta" && -z $err ]]; chk 55.66
@@ -2306,43 +2306,43 @@ run_sash 'echo $(echo hi)'
 # file and writes nothing into it; sash used to parse the redirect and then
 # discard it in the transform, diverging silently (the file was never made).
 # rdr.1 a bare arithmetic test
-run_sash '(( 1 + 1 )) > /tmp/sash_rdr_should_not_exist'
+run_sash '(( 1 + 1 )) > sash_rdr_should_not_exist'
 [[ $rc != 0 && $err == *SB4046* && $err == *"arithmetic test"* ]]; chk rdr.1
 # rdr.2 suppressed with `-` — the suppression wraps the redirect, so the
 # redirect still lands on the arithmetic test
-run_sash '- (( 1 + 1 )) > /tmp/sash_rdr_should_not_exist'
+run_sash '- (( 1 + 1 )) > sash_rdr_should_not_exist'
 [[ $rc != 0 && $err == *SB4046* ]]; chk rdr.2
 # rdr.3 as a return producer inside a function
-run_sash 'fn g { return (( 1 + 1 )) > /tmp/sash_rdr_should_not_exist
+run_sash 'fn g { return (( 1 + 1 )) > sash_rdr_should_not_exist
 }
 - g'
 [[ $rc != 0 && $err == *SB4046* ]]; chk rdr.3
 # rdr.4 as the right operand of `&&` — the redirect binds to the operand
 run_sash 'str s = "y"
-[[ $s == x ]] && (( 1 + 1 )) > /tmp/sash_rdr_should_not_exist'
+[[ $s == x ]] && (( 1 + 1 )) > sash_rdr_should_not_exist'
 [[ $rc != 0 && $err == *SB4046* ]]; chk rdr.4
 # rdr.5 a `[[ … ]]` test as a return producer
-run_sash 'fn g { return [[ -f /etc/passwd ]] > /tmp/sash_rdr_should_not_exist
+run_sash 'fn g { return [[ -f /etc/passwd ]] > sash_rdr_should_not_exist
 }
 - g'
 [[ $rc != 0 && $err == *SB4046* && $err == *"test"* ]]; chk rdr.5
 # rdr.6 a bare `[[ … ]]` with a redirect reports the redirect (SB4046), not
 # the unused result (SB4018) — the redirect is caught at parse time
-run_sash '[[ -f /etc/passwd ]] > /tmp/sash_rdr_should_not_exist'
+run_sash '[[ -f /etc/passwd ]] > sash_rdr_should_not_exist'
 [[ $rc != 0 && $err == *SB4046* ]]; chk rdr.6
 # rdr.7 without the redirect the same test is still SB4018 — SB4046 did not
 # swallow the unused-result rule
 run_sash '[[ -f /etc/passwd ]]'
 [[ $rc != 0 && $err == *SB4018* ]]; chk rdr.7
 # rdr.8 the file is never created, because the program never compiles
-[[ ! -e /tmp/sash_rdr_should_not_exist ]]; chk rdr.8
+[[ ! -e sash_rdr_should_not_exist ]]; chk rdr.8
 # rdr.9 control: a redirect on a real command still compiles and writes
-run_sash '/bin/echo hi > /tmp/sash_rdr_ok'
+run_sash '/bin/echo hi > sash_rdr_ok'
 [[ $rc = 0 && -z $err ]]; chk rdr.9
 # rdr.10 control: a redirect inside an if body is untouched
-run_sash 'if [[ -f /etc/passwd ]] { /bin/echo y > /tmp/sash_rdr_ok }'
+run_sash 'if [[ -f /etc/passwd ]] { /bin/echo y > sash_rdr_ok }'
 [[ $rc = 0 && -z $err ]]; chk rdr.10
-rm -f /tmp/sash_rdr_ok
+rm -f sash_rdr_ok
 
 # ── SB4046 part 2: the no-output *builtins* ──────────────────────────
 # DG 2026-10-11, extending the rule above from statement kinds to command
@@ -2363,110 +2363,110 @@ rm -f /tmp/sash_rdr_ok
 # `redirect_reject_noun` — an ICE whose own doc said no source text could
 # reach it. All three operators crashed.
 run_sash 'str s = "x"
-attest s [[ -n $s ]] > /tmp/sash_rdr_should_not_exist
+attest s [[ -n $s ]] > sash_rdr_should_not_exist
 echo "$s"'
 [[ $rc != 0 && -z $out && $err == *SB4046* && $err == *attest* \
    && $err != *ICE* && $err != *panic* ]]; chk rdr.11
 run_sash 'str s = "x"
-attest s [[ -n $s ]] 2> /tmp/sash_rdr_should_not_exist
+attest s [[ -n $s ]] 2> sash_rdr_should_not_exist
 echo "$s"'
 [[ $rc != 0 && $err == *SB4046* && $err != *panic* ]]; chk rdr.12
 run_sash 'str s = "x"
-attest s [[ -n $s ]] < /tmp/sash_rdr_should_not_exist
+attest s [[ -n $s ]] < sash_rdr_should_not_exist
 echo "$s"'
 [[ $rc != 0 && $err == *SB4046* && $err != *panic* ]]; chk rdr.13
 # rdr.14 the DD#93 Part B shorthand reaches the same gate
 run_sash 'str s = "x"
-attest s -n > /tmp/sash_rdr_should_not_exist
+attest s -n > sash_rdr_should_not_exist
 echo "$s"'
 [[ $rc != 0 && $err == *SB4046* && $err != *panic* ]]; chk rdr.14
 # rdr.15 `cd` — bash creates the file; sash rejects rather than copy the wart
-run_sash 'cd /tmp > /tmp/sash_rdr_should_not_exist
+run_sash 'cd /tmp > sash_rdr_should_not_exist
 echo done'
 [[ $rc != 0 && -z $out && $err == *SB4046* && $err == *cd* ]]; chk rdr.15
 # rdr.16 `exit`
-run_sash 'exit 0 > /tmp/sash_rdr_should_not_exist'
+run_sash 'exit 0 > sash_rdr_should_not_exist'
 [[ $rc != 0 && $err == *SB4046* && $err == *exit* ]]; chk rdr.16
 # rdr.17 `close`
-run_sash 'close 2 > /tmp/sash_rdr_should_not_exist'
+run_sash 'close 2 > sash_rdr_should_not_exist'
 [[ $rc != 0 && $err == *SB4046* && $err == *close* ]]; chk rdr.17
 # rdr.18 `unset`
 run_sash 'map m
 m[q]=1
 echo "$(len m)"
-unset m[q] > /tmp/sash_rdr_should_not_exist'
+unset m[q] > sash_rdr_should_not_exist'
 [[ $rc != 0 && $err == *SB4046* && $err == *unset* ]]; chk rdr.18
 # rdr.19 `return` inside a function
-run_sash 'fn g { return 0 > /tmp/sash_rdr_should_not_exist
+run_sash 'fn g { return 0 > sash_rdr_should_not_exist
 }
 - g'
 [[ $rc != 0 && $err == *SB4046* && $err == *return* ]]; chk rdr.19
 # rdr.20 `match` where its result IS used, so SB4018 cannot be what fires
 run_sash 'str s = "ab"
-if match "$s" /a/ > /tmp/sash_rdr_should_not_exist { echo y }'
+if match "$s" /a/ > sash_rdr_should_not_exist { echo y }'
 [[ $rc != 0 && -z $out && $err == *SB4046* && $err == *match* ]]; chk rdr.20
 # rdr.21 a value-only intrinsic
 run_sash 'str s = "ab"
-strlen "$s" > /tmp/sash_rdr_should_not_exist'
+strlen "$s" > sash_rdr_should_not_exist'
 [[ $rc != 0 && $err == *SB4046* ]]; chk rdr.21
 # rdr.22 none of the above ever created its file
-[[ ! -e /tmp/sash_rdr_should_not_exist ]]; chk rdr.22
+[[ ! -e sash_rdr_should_not_exist ]]; chk rdr.22
 
 # ── the allow-list: these must keep working ──────────────────────────
 # rdr.23 `:` is DG's deliberate exception. It produces no output like the
 # rest, but `: >f` is the universal truncate idiom, so it HONOURS its
 # redirect instead of being rejected. It used to drop it silently.
-rm -f /tmp/sash_rdr_trunc
+rm -f sash_rdr_trunc
 run_sash 'echo before
-: > /tmp/sash_rdr_trunc
+: > sash_rdr_trunc
 echo after'
-[[ $rc = 0 && $out = $'before\nafter' && -z $err && -e /tmp/sash_rdr_trunc ]]; chk rdr.23
+[[ $rc = 0 && $out = $'before\nafter' && -z $err && -e sash_rdr_trunc ]]; chk rdr.23
 # rdr.24 and it truncates an existing file to empty, which is the whole point
-printf 'CONTENT\n' > /tmp/sash_rdr_trunc
-run_sash ': > /tmp/sash_rdr_trunc'
-[[ $rc = 0 && -z $err && -e /tmp/sash_rdr_trunc && ! -s /tmp/sash_rdr_trunc ]]; chk rdr.24
-rm -f /tmp/sash_rdr_trunc
+printf 'CONTENT\n' > sash_rdr_trunc
+run_sash ': > sash_rdr_trunc'
+[[ $rc = 0 && -z $err && -e sash_rdr_trunc && ! -s sash_rdr_trunc ]]; chk rdr.24
+rm -f sash_rdr_trunc
 # rdr.25 `exec CMD >f` was the worst of the set: it produced WRONG OUTPUT
 # rather than a missing side effect, printing to the terminal while the file
 # was never made. `exec` replaces the process with one that does produce
 # output, so it honours the redirect — bash's semantics.
-rm -f /tmp/sash_rdr_exec
-run_sash 'exec /bin/echo hi > /tmp/sash_rdr_exec'
-[[ $rc = 0 && -z $out && -z $err && $(cat /tmp/sash_rdr_exec) = "hi" ]]; chk rdr.25
-rm -f /tmp/sash_rdr_exec
+rm -f sash_rdr_exec
+run_sash 'exec /bin/echo hi > sash_rdr_exec'
+[[ $rc = 0 && -z $out && -z $err && $(cat sash_rdr_exec) = "hi" ]]; chk rdr.25
+rm -f sash_rdr_exec
 # rdr.26 the no-argument `exec` fd-manipulation form is untouched
-rm -f /tmp/sash_rdr_exec
-run_sash 'exec > /tmp/sash_rdr_exec
+rm -f sash_rdr_exec
+run_sash 'exec > sash_rdr_exec
 echo hi'
-[[ $rc = 0 && -z $out && $(cat /tmp/sash_rdr_exec) = "hi" ]]; chk rdr.26
-rm -f /tmp/sash_rdr_exec
+[[ $rc = 0 && -z $out && $(cat sash_rdr_exec) = "hi" ]]; chk rdr.26
+rm -f sash_rdr_exec
 # rdr.27 `echo`/`write` and an external command are unaffected
-rm -f /tmp/sash_rdr_ok
-run_sash 'echo hi > /tmp/sash_rdr_ok'
-[[ $rc = 0 && -z $err && $(cat /tmp/sash_rdr_ok) = "hi" ]]; chk rdr.27
-run_sash 'write hi > /tmp/sash_rdr_ok'
-[[ $rc = 0 && -z $err && $(cat /tmp/sash_rdr_ok) = "hi" ]]; chk rdr.28
+rm -f sash_rdr_ok
+run_sash 'echo hi > sash_rdr_ok'
+[[ $rc = 0 && -z $err && $(cat sash_rdr_ok) = "hi" ]]; chk rdr.27
+run_sash 'write hi > sash_rdr_ok'
+[[ $rc = 0 && -z $err && $(cat sash_rdr_ok) = "hi" ]]; chk rdr.28
 # rdr.29 `readline` consumes input, so it takes a redirect too
-printf 'hello\n' > /tmp/sash_rdr_in
+printf 'hello\n' > sash_rdr_in
 run_sash 'str s = ""
-readline s < /tmp/sash_rdr_in
+readline s < sash_rdr_in
 attest s [[ -n $s ]]
 echo "got:$s"'
 [[ $rc = 0 && $out = "got:hello" && -z $err ]]; chk rdr.29
-rm -f /tmp/sash_rdr_in /tmp/sash_rdr_ok
+rm -f sash_rdr_in sash_rdr_ok
 # rdr.30 a user function is not a builtin, so it keeps its redirect
-rm -f /tmp/sash_rdr_ok
+rm -f sash_rdr_ok
 run_sash 'fn g { echo fromfn
 }
-g > /tmp/sash_rdr_ok'
-[[ $rc = 0 && -z $out && $(cat /tmp/sash_rdr_ok) = "fromfn" ]]; chk rdr.30
-rm -f /tmp/sash_rdr_ok
+g > sash_rdr_ok'
+[[ $rc = 0 && -z $out && $(cat sash_rdr_ok) = "fromfn" ]]; chk rdr.30
+rm -f sash_rdr_ok
 # rdr.31 an expansion head is not judged here — its value is unknown at parse
 # and it is an external command anyway, so it is left to SB5011
 run_sash 'str c = "/bin/echo"
-$c hi > /tmp/sash_rdr_ok'
+$c hi > sash_rdr_ok'
 [[ $err != *SB4046* ]]; chk rdr.31
-rm -f /tmp/sash_rdr_ok
+rm -f sash_rdr_ok
 # rdr.32 EVERY value-producing intrinsic rejects a redirect, not just the
 # `BuiltinCmd` ones. `BuiltinCmd::from_name` maps all twelve `resolve`
 # intrinsics to `Other`, and `may_take_redirect` read `Other` as
@@ -2521,12 +2521,12 @@ echo $x'
 # missed, took the fast path, and built a `CmdSubst` carrying no redirects
 # at all. The redirect was dropped in silence, in both backends. The guard
 # was non-transitive while the peel beneath it was transitive.
-rm -f /tmp/sash_rdr_sup
-run_sash 'str s = $(- /bin/sh -c "echo E >&2; echo OUT" 2>/tmp/sash_rdr_sup)
+rm -f sash_rdr_sup
+run_sash 'str s = $(- /bin/sh -c "echo E >&2; echo OUT" 2>sash_rdr_sup)
 attest s [[ -n $s ]]
 echo "got:$s"'
-[[ $rc = 0 && $out = "got:OUT" && -z $err && $(cat /tmp/sash_rdr_sup) = "E" ]]; chk rdr.37
-rm -f /tmp/sash_rdr_sup
+[[ $rc = 0 && $out = "got:OUT" && -z $err && $(cat sash_rdr_sup) = "E" ]]; chk rdr.37
+rm -f sash_rdr_sup
 # rdr.38 and the same spelling aimed at /dev/null really does suppress — the
 # tell for the dropped redirect was `E` arriving on the terminal
 run_sash 'str s = $(- /bin/sh -c "echo E >&2; echo OUT" 2>/dev/null)
@@ -2542,18 +2542,18 @@ return /bin/sh -c "echo E >&2; exit 3" 2>/dev/null
 f || echo "rc=$?"'
 [[ $rc = 0 && $out = "rc=3" && $rerr != *E* ]]; chk rdr.39
 run_sash 'fn f {
-return 3 > /tmp/sash_rdr_rn
+return 3 > sash_rdr_rn
 }
 f'
-[[ $err == *SB4046* && ! -e /tmp/sash_rdr_rn ]]; chk rdr.40
+[[ $err == *SB4046* && ! -e sash_rdr_rn ]]; chk rdr.40
 # rdr.41 an APPENDING redirect on a pipeline stage accumulates across
 # statements rather than truncating each time
-rm -f /tmp/sash_rdr_ap
-run_sash '/bin/echo one >> /tmp/sash_rdr_ap | /bin/cat
-/bin/echo two >> /tmp/sash_rdr_ap | /bin/cat
-/bin/cat /tmp/sash_rdr_ap'
+rm -f sash_rdr_ap
+run_sash '/bin/echo one >> sash_rdr_ap | /bin/cat
+/bin/echo two >> sash_rdr_ap | /bin/cat
+/bin/cat sash_rdr_ap'
 [[ $rc = 0 && $out = $'one\ntwo' && -z $err ]]; chk rdr.41
-rm -f /tmp/sash_rdr_ap
+rm -f sash_rdr_ap
 # rdr.42 a redirect does not erase the exit status. SB5012's
 # `leaf_status_after` asked `is_command_like`, which lists `Command` /
 # `Pipeline` / `List` / `ArithTest` but not `Redirected`, so a redirected
@@ -2562,19 +2562,19 @@ rm -f /tmp/sash_rdr_ap
 # two sibling predicates (`stmt_backgrounds_job`, `stmt_reaps_child`) both
 # peel the wrapper already, and the first of those carries a doc recording
 # this exact fault being fixed for `$!`.
-rm -f /tmp/sash_rdr_st
-run_sash '/bin/echo hi > /tmp/sash_rdr_st
+rm -f sash_rdr_st
+run_sash '/bin/echo hi > sash_rdr_st
 int x = $(status)
 echo "st=$x"'
 [[ $rc = 0 && $out = "st=0" && -z $err ]]; chk rdr.42
-run_sash '/bin/echo hi > /tmp/sash_rdr_st
+run_sash '/bin/echo hi > sash_rdr_st
 echo $?'
 [[ $rc = 0 && $out = "0" && -z $err ]]; chk rdr.43
 # rdr.44 the status is still readable when the `$?` is itself inside the
 # redirected statement
 run_sash '/bin/true
-/bin/echo $? > /tmp/sash_rdr_st
-/bin/cat /tmp/sash_rdr_st'
+/bin/echo $? > sash_rdr_st
+/bin/cat sash_rdr_st'
 [[ $rc = 0 && $out = "0" && -z $err ]]; chk rdr.44
 # rdr.45 suppression is NOT peeled, and must not be. DD#55: "`$?` is not
 # available after `- cmd` — reading `$?` after `-` is a compile error. You
@@ -2585,10 +2585,10 @@ run_sash '/bin/true
 run_sash '- /bin/sh -c "exit 7"
 echo $?'
 [[ $err == *SB5012* ]]; chk rdr.45
-run_sash '- /bin/echo hi > /tmp/sash_rdr_st
+run_sash '- /bin/echo hi > sash_rdr_st
 echo $?'
 [[ $err == *SB5012* ]]; chk rdr.46
-rm -f /tmp/sash_rdr_st
+rm -f sash_rdr_st
 # rdr.47 a trailing redirect on a pipeline, which DD#55 names as legal
 # alongside `cmd && a | b` and `a | b &`. It had no end-to-end spec at all —
 # the only matches in the suite were sash-convert *rendering* assertions.
@@ -2604,22 +2604,22 @@ rm -f /tmp/sash_rdr_st
 # These specs therefore do NOT reach `attach_redirects_to_last_inst`'s
 # `SsaInst::Pipeline` arm; that arm is unreachable by construction. Measured,
 # not assumed: the arm was replaced with a panic and this file still passed.
-rm -f /tmp/sash_rdr_pl
-run_sash '/bin/echo hi | /bin/cat > /tmp/sash_rdr_pl'
-[[ $rc = 0 && -z $out && -z $err && $(cat /tmp/sash_rdr_pl) = "hi" ]]; chk rdr.47
+rm -f sash_rdr_pl
+run_sash '/bin/echo hi | /bin/cat > sash_rdr_pl'
+[[ $rc = 0 && -z $out && -z $err && $(cat sash_rdr_pl) = "hi" ]]; chk rdr.47
 # rdr.48 appending, and accumulating across two pipelines rather than
 # truncating — the stage-level spelling is rdr.41
-rm -f /tmp/sash_rdr_pl
-run_sash '/bin/echo one | /bin/cat >> /tmp/sash_rdr_pl
-/bin/echo two | /bin/cat >> /tmp/sash_rdr_pl
-/bin/cat /tmp/sash_rdr_pl'
+rm -f sash_rdr_pl
+run_sash '/bin/echo one | /bin/cat >> sash_rdr_pl
+/bin/echo two | /bin/cat >> sash_rdr_pl
+/bin/cat sash_rdr_pl'
 [[ $rc = 0 && $out = $'one\ntwo' && -z $err ]]; chk rdr.48
 # rdr.49 an input redirect binds to the final stage, so it reads the file and
 # not the pipe — bash's behaviour
-printf 'in1\nin2\n' > /tmp/sash_rdr_in
-run_sash '/bin/cat | /bin/cat < /tmp/sash_rdr_in'
+printf 'in1\nin2\n' > sash_rdr_in
+run_sash '/bin/cat | /bin/cat < sash_rdr_in'
 [[ $rc = 0 && $out = $'in1\nin2' && -z $err ]]; chk rdr.49
-rm -f /tmp/sash_rdr_pl /tmp/sash_rdr_in
+rm -f sash_rdr_pl sash_rdr_in
 
 # rdr.50-rdr.57 (journal 537): a redirect after a `!`-negated test, assignment,
 # declaration or attest is SB4046, as it is without the `!`: none of them
@@ -2673,9 +2673,9 @@ echo after'
 # apart.
 
 # csfx.1 a redirect on a compound
-run_sash '{ /bin/echo a | /bin/cat; } >/tmp/sash_csfx'
+run_sash '{ /bin/echo a | /bin/cat; } >sash_csfx'
 [[ $rc != 0 && -z $out && $err == *SB4021* && $err == *'wrap the compound'* \
-   && ! -e /tmp/sash_csfx ]]; chk csfx.1
+   && ! -e sash_csfx ]]; chk csfx.1
 
 # csfx.2 `&&` / `||` on a compound
 run_sash 'for x in a b; do /bin/echo "$x"; done && /bin/echo y'
@@ -2684,7 +2684,7 @@ run_sash 'for x in a b; do /bin/echo "$x"; done && /bin/echo y'
 # csfx.3 `&` on a compound — the case the rdr.47 comment misnamed as SB4022
 run_sash 'while false; do :; done &'
 [[ $rc != 0 && -z $out && $err == *SB4024* && $err != *SB4022* ]]; chk csfx.3
-rm -f /tmp/sash_csfx
+rm -f sash_csfx
 
 # csfx.4-csfx.11 (journal 537): the same suffixes after a `!`-negated group,
 # and on a comma list in a return producer. Either way the group was hidden

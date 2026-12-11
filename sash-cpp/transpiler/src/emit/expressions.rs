@@ -734,17 +734,13 @@ impl Emitter<'_> {
         let expression = match &arith.kind {
             ArithKind::ArithLiteral { value } => number(*value),
             ArithKind::ArithVar { .. } | ArithKind::ArithDollarVar { .. } => {
-                ensure(
-                    self.checked.arithmetic_inputs.get(&id(arith)?).copied()
-                        == Some(&Some(Scalar::Int)),
-                    "missing or contradictory arithmetic input type",
-                )?;
-                let (name, ty) = self.reference(id(arith)?)?;
-                ensure(
-                    ty == ValueType::INT,
-                    "arithmetic binding is not integer typed",
-                )?;
-                name
+                let node = id(arith)?;
+                let scalar = self
+                    .checked
+                    .arithmetic_inputs
+                    .get(&node)
+                    .and_then(|scalar| **scalar);
+                self.arithmetic_reference(node, scalar)?
             }
             ArithKind::ArithBinary { op, left, right } => {
                 let left = self.arithmetic(left)?;
@@ -827,6 +823,27 @@ impl Emitter<'_> {
             ArithKind::ArithCall { .. } => return self.unsupported(arith, "arithmetic call"),
         };
         Ok(self.temp(&expression))
+    }
+
+    fn arithmetic_reference(&self, node: u64, scalar: Option<Scalar>) -> Result<String, String> {
+        let (name, ty) = self.reference(node)?;
+        ensure(
+            ty.collection.is_none() && scalar == Some(ty.scalar),
+            "missing or contradictory arithmetic input type",
+        )?;
+        if let Some((converted_binding, value)) = &self.converted_integer {
+            if matches!(
+                &self.checked.reference(node)?.reference,
+                BindingRef::Ordinary { binding } if binding == converted_binding
+            ) {
+                return Ok(value.clone());
+            }
+        }
+        ensure(
+            ty == ValueType::INT,
+            "unsupported: arithmetic string conversion",
+        )?;
+        Ok(name)
     }
 }
 

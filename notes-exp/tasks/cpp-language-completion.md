@@ -74,10 +74,11 @@ The filesystem increment includes predicates, source basename/dirname,
 `getcwd`, `cd`, `mkdtemp [parent]`, and the common `glob`/`rglob` selector,
 including literal-star sugar in array/append/for lists.
 
-These are delivered subforms, not whole-family completion. Other typed
-collection construction/conversion and Array-key forms, arithmetic defaults/requirements/
-calls, converting attests, `-t`, self-tail calls, generated signals and ERR
-attempts remain explicit limits. The [capability manifest](../../sash-cpp/transpiler/README.md)
+These are delivered subforms, not whole-family completion. At that point,
+other typed collection construction/conversion and Array-key forms, arithmetic
+defaults/requirements/calls, converting attests, `-t`, self-tail calls, generated signals and ERR
+attempts remained explicit limits; the later increments below refine that list.
+The [capability manifest](../../sash-cpp/transpiler/README.md)
 defines the exact admitted positions. The new campaign is Linux GCC/C++17;
 earlier Clang, Apple and sanitizer runs do not certify this increment.
 
@@ -122,6 +123,40 @@ repair owners; sorted Keys order is an intentional target difference.
 No producer, JSON, runtime or native spec implementation changes are included.
 Remaining constructors/conversions, Array-key forms and the limits above keep
 this owner and both implementation workstreams open.
+
+## Scalar converting attest increment - 2026-12-11
+
+[Journal 095](../journal/095-scalar-converting-attests.md) adds standalone and
+caught scalar converting attests, using checked canonical subject/target
+identities and arithmetic-read types. The existing integer parser supplies
+the source-only RHS view; source bytes/type remain unchanged. Caught targets
+are zeroed before the attempt, and both forms publish only a completed RHS.
+Scratch targets reuse fresh-instance construction. Arithmetic faults and
+uncaught helper-body attests are not converted into false results.
+
+Three generated fixtures add eight executions and six malformed-fact controls.
+All three documents refuse on the original consumer in translation and
+`--check`; six independent compiled regression mechanisms fail their predicted
+groups and restore positive. The Int-source post-attest increment distinguishes
+actual storage from a leaked parsed-value view.
+
+The coupled native minimum-conversion and source-exemption repairs have six
+dual-mode specs with original/reversion proof. DG's relative-path fixture
+repair preserves all 732 `errors.sh` assertions in each mode. Native gate
+rows 8680453-8694305 pass 13,853 checks with twelve new IDs, no flips or
+retirements and the same 22 skips.
+
+Fresh GCC 9.4/C++17 acceptance passes 151 fixtures, 229 generated executions,
+228 native comparisons, 288 boundary groups, 106 runtime groups and four
+helper cases. All 148 predecessor JSON inputs preserve exact generated C++
+and silent `--check`, with their frozen payload/executable identities intact.
+No new platform or sanitizer campaign is claimed.
+
+Collection-converting, discarded and forwarded attests still refuse.
+General arithmetic String conversion/defaults/requirements/calls, remaining
+typed collection and Array-key forms, `-t` and self-tail calls remain.
+Generated signals, immediate failure-unit timing and ERR attempts are
+separate unfinished work. Neither broad implementation workstream closes.
 
 Completion updates the coordinator, the documented operation vocabulary,
 capability manifest, examples, and current status together. Historical

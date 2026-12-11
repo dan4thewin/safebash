@@ -18,6 +18,18 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / "tests" / "generated"
 WIRE_VERSION = 9
 EXPECTED = {
+    "attest-convert-values": b"wider:0x2a:168\nconst:+0o17:16\nlazy:0:7\nlogical:0:1\n"
+    b"integer:0:0\ninteger:+0:0\ninteger:-0:0\ninteger:00017:17\ninteger:+17:17\n"
+    b"integer:-0x80:-128\ninteger:0B101:5\ninteger:0o17:15\n"
+    b"integer:9223372036854775807:9223372036854775807\n"
+    b"integer:-9223372036854775808:-9223372036854775808\n"
+    + b"invalid:1:0\n" * 13
+    + b"braced:12:36\ntyped:22:42:23\nprior:statement:170\nprior:caught:2\nprior:failed:0\n",
+    # DD121 normalizes if ! attest into swapped unnegated arms, including status.
+    "attest-convert-contexts": b"local:7:21\nlocal:false:1:0\ncapture:11:22\nsecond:5:6\n"
+    b"fresh:3:5\nfresh:false:1:0\nfresh:0:2\nfresh:4:6\ninput:17:34\n"
+    b"negated:1:0\nresolved:9\nor:1:0\nunchanged:8:bad\n",
+    "attest-convert-failure": b"ERR:1:77:bad\n",
     "collection-pairs": b"pairs:7:b,old,a,one,b,two,tail\ndrop:2:one:two\n"
     b"fill:3:tail\nduplicate:2:tail\nempty-key:3:tail\nrequired:2:[]:value\n"
     b"empty:0:0:0\nbinary:v\0y:\0\nsparse:3:2:value:tail\n",
@@ -376,6 +388,12 @@ CASES = [
     ("collection-iteration", ["alpha", "two words"], 0, None),
     ("directory-operands", [], 7, None),
 ] + [
+    ("attest-convert-failure", [mode], 31, diagnostic)
+    for mode, diagnostic in (
+        ("standalone", b"failed the gate"), ("condition", b"failed the gate"),
+        ("discard", b"failed the gate"), ("overflow", b"arithmetic overflow"),
+        ("caught-overflow", b"arithmetic overflow"), ("divide", b"division by zero"))
+] + [
     ("collection-pairs-failure", [mode], 31, diagnostic)
     for mode, diagnostic in (
         ("existing", b"existing-required"), ("declared", b"declared-required"),
@@ -401,7 +419,8 @@ CASES = [
         ("redirected", b"arg"), ("discarded", b"arg"))
 ] + [
     (name, [], 0, None)
-    for name in ("collection-pairs", "collection-keys",
+    for name in ("attest-convert-values", "attest-convert-contexts",
+                 "collection-pairs", "collection-keys",
                  "compound-values", "compound-arithmetic", "compound-order", "core-substring",
                  "core-strings", "core-shapes", "collection-slices", "collection-unset",
                  "core-lists", "directory-glob", "directory-rglob", "directory-lists",
@@ -593,6 +612,13 @@ def check_result(name, args, expected_status, diagnostic, result, *, native=Fals
         lines[9:11] = sorted(lines[9:11])
         output = b"".join(lines)
     expected_output = NATIVE_EXPECTED.get(name, EXPECTED[name]) if native else EXPECTED[name]
+    if name == "attest-convert-failure":
+        if args == ["overflow"]:
+            expected_output = b"ERR:2:77:9223372036854775807\n"
+        elif args == ["caught-overflow"]:
+            expected_output = b"ERR:2:0:9223372036854775807\n"
+        elif args == ["divide"]:
+            expected_output = b"ERR:2:0:3\n"
     if name == "collection-pairs-failure" and args == ["scratch"]:
         expected_output = b"ERR:1:1:kept:0:0:1:3\n"
     if name == "compound-failure":

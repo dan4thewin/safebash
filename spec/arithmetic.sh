@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup arithmetic
-plan=484
+plan=490
 echo "1..$plan" >&3
 
 set +e
@@ -154,6 +154,48 @@ subtract -9000000000000000000 1000000000000000000'
 # 25.7 i64::MIN echoes correctly — itoa must not panic on negation
 run_sash 'int x=-9223372036854775808; echo $x'
 [[ $rc = 0 && $out = "-9223372036854775808" ]]; chk 25.7
+
+# The attest gate and its conversion must agree at the signed lower bound.
+run_sash 'for source in -9223372036854775808 -0x8000000000000000 {
+    attest source (( number = source ))
+    echo "$number"
+}'
+[[ $rc = 0 && $out = $'-9223372036854775808\n-9223372036854775808' && -z $err && -z $rerr ]]; chk aconv.1
+
+run_sash 'for source in -0o1000000000000000000000 -0b1000000000000000000000000000000000000000000000000000000000000000 {
+    attest source (( number = source ))
+    echo "$number"
+}'
+[[ $rc = 0 && $out = $'-9223372036854775808\n-9223372036854775808' && -z $err && -z $rerr ]]; chk aconv.2
+
+run_sash 'for source in -9223372036854775808 -9223372036854775809 {
+    if attest source (( number = source )) {
+        echo "valid:$number"
+    } else {
+        echo "invalid:$number"
+    }
+}'
+[[ $rc = 0 && $out = $'valid:-9223372036854775808\ninvalid:0' && -z $err && -z $rerr ]]; chk aconv.3
+
+run_sash 'str source=3 other=bad
+attest source (( number = source + other ))
+echo "$number"'
+[[ $rc = 1 && $err == *SB4030* && $err == *'bare string `other`'* ]]; chk aconv.4
+
+run_sash 'fn convert {
+    str source=$1 other=bad
+    attest source (( number = $source + $other ))
+    echo "$number"
+}
+convert 3'
+[[ $rc = 1 && $err == *SB4030* && $err == *'bare string `other`'* ]]; chk aconv.5
+
+run_sash 'str other=4
+attest other (( previous = other ))
+str source=3
+attest source (( number = ${source} + ${other} ))
+echo "$previous:$number"'
+[[ $rc = 1 && $err == *SB4030* && $err == *'bare string `other`'* ]]; chk aconv.6
 
 # 25.9 Pow overflow traps (was: saturated to i64::MAX silently)
 run_sash 'fn p { int a=$(($1)); int b=$(($2)); (( c = a ** b )); echo $c; }

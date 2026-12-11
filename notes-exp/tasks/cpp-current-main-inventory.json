@@ -381,7 +381,7 @@
       "rule": "DD31/DD79: legal scalar/cell mutation is statement work; parser normalization does not license a value result from a write.",
       "facts": ["binding", "type", "operand", "control", "publication"],
       "cpp": "Generated scalar arithmetic assignment/compound assignment uses checked operators in statement context, including C-for clauses. Parser-normalized arithmetic cell assignment/compound statements use the checked assignment path, retaining key and old value before RHS effects.",
-      "gap": "Only statement writes are admitted; mutation-as-value and unnormalized arithmetic cell-expression carriers refuse. The source parser does not admit **=; a wire enum variant does not add source syntax.",
+      "gap": "Ordinary mutations remain statement-only; the checked root assignment of a scalar converting attest uses the dedicated attest path. Other mutation-as-value and unnormalized arithmetic cell-expression carriers refuse. The source parser does not admit **=; a wire enum variant does not add source syntax.",
       "first_slice": "required", "owner": "notes-exp/tasks/cpp-first-generated-slice.md",
       "evidence": ["sash/src/parse/arith.rs", "sash/src/ir.rs#ArithExprKind", "sash-cpp/include/sash/runtime.hpp", "sash-cpp/transpiler/src/emit/statements.rs#updated_value", "sash-cpp/tests/generated/compound-arithmetic.sb"],
       "acceptance": "C-for update and cell compound assignment execute once, and a fault leaves the old target value visible."
@@ -589,11 +589,11 @@
       "covers": ["attest-form:Indexed", "attest-form:Map", "attest-predicate:ArithConvert"],
       "rule": "DD93/DD100: collection attest-all is lazy over checked element/key roles; conversion binds an int target and does not change the source's type.",
       "facts": ["binding", "type", "operand", "result", "validation"],
-      "cpp": "Standalone and caught Array/Map test attests use checked collection/key/value roles, scoped predicate binders and canonical read types. Predicates stop at the first failure; empty collections pass and caught numeric status is 0/1.",
-      "gap": "Converting attest remains refused. Supplied predicate binding/type/owner facts retain consistency checks; valid IR is an upstream precondition, not an excuse to invent missing read types.",
+      "cpp": "Standalone and caught Array/Map test attests use checked collection/key/value roles, scoped predicate binders and canonical read types. Predicates stop at the first failure; empty collections pass and caught numeric status is 0/1. Scalar conversion parses the checked String/Int source, scopes its canonical integer view to the call-free RHS and publishes only a completed Int target. Source bytes/type stay unchanged; caught attempts zero the target first, while statement attempts retain an existing value until publication.",
+      "gap": "Collection-converting, discarded and forwarded attests remain refused. Supplied predicate binding/type/owner facts retain consistency checks; valid IR is an upstream precondition, not an excuse to invent missing read types. General arithmetic String defaults/requirements/conversion remain separately unsupported.",
       "first_slice": "required", "owner": "notes-exp/tasks/cpp-language-completion.md",
-      "evidence": ["sash/src/ir.rs#AttestForm", "sash/src/ir.rs#AttestPredicate", "sash/src/type_check.rs"],
-      "acceptance": "The first failed cell stops later predicates, and conversion creates the checked int target without writing a const source."
+      "evidence": ["sash/src/ir.rs#AttestForm", "sash/src/ir.rs#AttestPredicate", "sash/src/type_check.rs", "sash-cpp/transpiler/src/emit/attests.rs#attest_convert", "sash-cpp/transpiler/src/emit/expressions.rs#arithmetic_reference", "sash-cpp/tests/generated/attest-convert-values.sb", "sash-cpp/tests/generated/attest-convert-contexts.sb", "sash-cpp/tests/generated/attest-convert-failure.sb"],
+      "acceptance": "The first failed cell stops later predicates. Scalar conversion accepts zero and signed MIN, skips the RHS on invalid input, preserves const/source storage and restores ordinary arithmetic reads afterward. ERR observes the prior statement target or caught zero when the RHS faults; only a completed RHS is published."
     },
     {
       "id": "output-and-noop",

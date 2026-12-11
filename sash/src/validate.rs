@@ -3561,7 +3561,7 @@ fn attest_arith_near_miss(c: &Command) -> Option<ArithNearMiss<'_>> {
 /// An attest's `(( … ))` predicate is not a `$(( … ))` rvalue. The parser
 /// constructs literal lead names; every malformed arithmetic predicate is
 /// rejected by `check_attest_convert_names` (SB5054), not by rvalue rules.
-pub fn attest_arith_predicate(stmt: &Statement) -> Option<&Expr> {
+pub fn attest_arith_predicate(stmt: &Statement) -> Option<(&Expr, &Command)> {
     let StmtKind::Command(c) = &stmt.kind else {
         return None;
     };
@@ -3569,21 +3569,24 @@ pub fn attest_arith_predicate(stmt: &Statement) -> Option<&Expr> {
         return None;
     }
     let last = c.args.last()?;
-    matches!(&last.kind, ExprKind::Arithmetic(_)).then_some(last)
+    matches!(&last.kind, ExprKind::Arithmetic(_)).then_some((last, c))
 }
 
-/// Every attest arith predicate anywhere in `stmt`, including nested bodies
-/// and conditions — `if attest n (( c = n ))` puts one inside an `If`, and the
-/// expression walkers reach it there, so the exemption has to as well.
-pub fn attest_arith_predicates(stmt: &Statement) -> Vec<*const Expr> {
-    let mut out = Vec::new();
+/// Every attest arith predicate and its command, including nested bodies and
+/// conditions. Type checking needs the command's canonical subject to exempt
+/// that source alone; the value-mutation rule exempts the whole predicate.
+pub fn attest_arith_predicates(stmt: &Statement) -> HashMap<*const Expr, &Command> {
+    let mut out = HashMap::new();
     collect_attest_arith_predicates(stmt, &mut out);
     out
 }
 
-fn collect_attest_arith_predicates(stmt: &Statement, out: &mut Vec<*const Expr>) {
-    if let Some(p) = attest_arith_predicate(stmt) {
-        out.push(p as *const Expr);
+fn collect_attest_arith_predicates<'a>(
+    stmt: &'a Statement,
+    out: &mut HashMap<*const Expr, &'a Command>,
+) {
+    if let Some((predicate, command)) = attest_arith_predicate(stmt) {
+        out.insert(predicate as *const Expr, command);
     }
     for body in stmt.child_bodies() {
         for s in body {
@@ -3610,7 +3613,7 @@ fn check_stmt_value_rules(
         check_cmdsub_arity(expr, diags);
         check_arith_sexpr_arity(expr, diags);
         check_cmdsub_splat_operand(expr, collections, diags);
-        if !attest_preds.contains(&(expr as *const Expr)) {
+        if !attest_preds.contains_key(&(expr as *const Expr)) {
             check_arith_value_mutation(expr, diags);
         }
     });
@@ -7502,7 +7505,7 @@ fn attest_clear_names(c: &Command) -> Vec<&str> {
     names
 }
 
-fn attest_subject(c: &Command) -> Option<&str> {
+pub(crate) fn attest_subject(c: &Command) -> Option<&str> {
     attest_clear_names(c).first().copied()
 }
 

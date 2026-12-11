@@ -196,7 +196,7 @@ larger than this manifest.
 | `if`, `while`, `c_for` | Ordinary branches, while/until and a four-section C-for. They are statement forms, not fabricated result producers. Until uses the same truth/status negation as `while ! COND`. Continue executes the C-for update. |
 | `for` | Owned word lists with shared splat/glob expansion, argv slice snapshots, source Array value traversal and structural `keys MAP` iteration. Array value loops advance by ordinal through the current population; their private adapter reacquires traversal and copies each value after body mutations. This is not the public library's next-greater-key range. Map loops use a sorted entry snapshot with live body lookups. All binder types come from actual checked facts. Array-key iteration and unsupported binder shapes refuse. |
 | `list`, `suppressed`, `negated`, `pipeline` | Lazy `and`/`or`, admitted result discard and one-command condition negation, including compatible named-status forwarding. Logical forwarding outside a status function explicitly refuses. Real pipelines admit external, echo/write/no-op and void/status function stages with per-stage discard/negation and attached redirects, plus final parent `read`/`readline` or reader-loop consumers. Arguments run inside each child after plumbing and are retained before attached targets/redirects. Marks affect contributions, not execution or raw outcomes. Aggregate status selects the first effective failure in source order; parent setup/cleanup errors take precedence outside marks, while recoverable child errors participate. Reader selection and verdict participation come from checked source operations and stage marks, not native completion visits. Background lists launch admitted bodies without an implicit wait; inherited lexical inputs remain accessible, while parent loop/reader/return destinations do not. Integer stages refuse; no compound-discard shortcut. |
-| `arith_test`, `arithmetic` | Checked integer expression/condition evaluation, compatible arithmetic-predicate status forwarding and statement mutation. Scalar `arith_assign`/`arith_compound_assign` may occur only under statement parentheses/comma carriers, not as values. |
+| `arith_test`, `arithmetic` | Checked integer expression/condition evaluation, compatible arithmetic-predicate status forwarding and statement mutation. Ordinary scalar `arith_assign`/`arith_compound_assign` writes occur under statement parentheses/comma carriers, not as values. The checked scalar converting-attest root assignment is admitted separately below. |
 | Arithmetic children | `arith_literal`, `arith_var`, `arith_dollar_var`, `arith_binary`, `arith_unary`, `arith_ternary`, `arith_comma`, `arith_paren`, `arith_expansion`, `arith_subscript`, plus the statement writes above. Checked arithmetic preserves i64 faults; lazy branches evaluate only reached operands. Direct arithmetic subscripts require int arrays. Retained `wait`, `status`, `getcpid` and `waitstatus` operations admit their arithmetic call/nullary carriers. Other `arith_call` forms, arithmetic string conversion and legacy implicit return conversion refuse. |
 | `test`, `test_unary`, `test_binary`, `test_not`, `test_and`, `test_or` | Unary `-n`/`-z`/`r?`/`i?`/`p?`/`g?`/`0?`/`cpath?`, the file predicates below, binary exact-string comparisons and `=~`, with lazy Boolean composition. Only `=~` is regex matching. Tests are consumed conditions, compatible status forwarding or explicit discard, not standalone results; `-t` refuses. |
 | Filesystem predicates | `-e`, `-f`, `-d`, `-r`, `-w`, `-x`, `-s`, `-L`/`-h`, `-c`, `-p`, `-k`, `-b`, `-g`, `-u`, `-G`, `-O`, `-S`, `-N`, plus binary `-nt`/`-ot`/`-ef`. Evaluate operands in source order and reject filename NUL before lookup. `-N` uses inclusive whole-second comparison; `-nt`/`-ot` retain nanoseconds and missing-side behavior; `-ef` compares device/inode. |
@@ -211,7 +211,7 @@ larger than this manifest.
 | `close` | One literal nonnegative i32 fd present in the retained source-FD inventory. Bare failure checks status 1; conditions, explicit discard and status forwarding preserve the result. Closing does not rebind saved invoker channels. |
 | `exec` | Fd-only redirects and empty exec, including in functions and handlers. Admitted persistent targets, including arithmetic, evaluate lazily immediately before application. Operand failures propagate independently of setup handling; the whole list commits descriptor bindings and invoker channels only after successful setup, without rolling back earlier file effects. Command-bearing exec uses the retained absolute, NUL-free JSON9 target in main, named/integer functions, handlers, jobs and function-stage bodies. Authored bare names use that retained external path. Replacement preserves the current PID without another fork. Its attached redirects are temporary, arguments-first and applied one target at a time. Recoverable setup is status 1 and supports compatible handling/forwarding; discard still checks it. Source argv/NUL errors (1) and exec syscall failures (127) are terminal, not inspectable results. |
 | `exit`, `fail`, `return`, `break`, `continue` | Current cause-based terminal routes, matching named-function returns and resultless anonymous-capture returns/void forwarding. Counted loop transfers use retained destinations within the executable body, including across nested reader callbacks. Readers close/wait and check producer outcomes before resuming pending return/break/continue; C-for continue executes the destination's update once. Unresolved or body-external destinations refuse, never target the nearest loop implicitly. |
-| `attest`, `unset` | Standalone and caught scalar/Array/Map test attests retain checked subjects, owners and typed predicate reads. Collection predicates evaluate once per reached cell and stop at the first failure; empty collections pass. Caught truth projects to numeric status 0/1. Converting/discarded/forwarded attests refuse. Cell and whole-collection unset preserve typed identity; scalar unset refuses. |
+| `attest`, `unset` | Standalone and caught scalar/Array/Map test attests retain checked subjects, owners and typed predicate reads. Collection predicates evaluate once per reached cell and stop at the first failure; empty collections pass. Scalar converting attests parse a checked String/Int source, evaluate the call-free integer RHS only on success and publish its completed Int target. The source's bytes/type stay unchanged. Caught conversion resets the target to zero before the attempt; statement conversion retains an existing target until publication. Caught truth projects to numeric status 0/1. Collection-converting, discarded and forwarded attests refuse. Cell and whole-collection unset preserve typed identity; scalar unset refuses. |
 | `command_substitution` | Admitted sole commands/pipelines and structured general stdout bodies, including nested captures and attached redirects, in otherwise-supported word positions: binding RHSs, arguments, interpolation, collection elements, keys/indexes and test/dispatch operands. Direct integer function values and admitted value intrinsics are distinct from stdout; regex values and parser-normalized substitution sugar/chains remain admitted. Retained acquisition facts select real memory buffering or kernel storage; the consumer does not infer eligibility. Reached operands evaluate once in source order into owned values; outer condition/discard does not handle their failures. General bodies run in-process with fresh private entry, inherited lexical arguments/slots and independent loop/reader/return destinations. Eligible single-producer named-predicate conditions, including redirected calls, preserve bytes, full status and actual truth independently. Completed true/false attempts publish their bytes, even when empty. Bare return and compatible void forwarding are supported; result-bearing anonymous returns/forwarding and multi-statement capture conditions refuse. |
 | `slurp_file` | Ordinary checked `$(<file)` in otherwise-admitted word positions. Evaluate the filename once in source order, render admitted integer filenames, read in-process, close successfully, then strip trailing LF and publish the owning string. Empty input succeeds; counted NUL/CR data survives. Filename NUL rejects. File-I/O errors project to source status 1 without catching operand/allocation failures or replacing the receiving value. Direct slurp capture conditions remain outside this slice. |
 | Value intrinsics | Bare/defaulted `arg` and `getenv`, `argc`, `status`, `getcpid`, `waitstatus`, `len`, `strlen`, `join`, `toupper`, `tolower`, source-regex `basename`/`dirname`, and the path/regex values above use retained operand/value facts. Bare lookups keep text plus presence; defaults select on absence, not present-empty. Source getenv's counted-name/first-match adapter is distinct from the stricter public library helper. Arbitrary statement spellings and remaining intrinsic families refuse. |
@@ -261,6 +261,18 @@ Substring emission decodes the producer's normalized decimal fields, not source
 syntax. The existing counted-byte runtime handles negative offsets/lengths and
 signed extremes without negating INT64_MIN. String scalars, Array/Map cells and
 forwarded collection slots share this path; missing-cell reads do not insert.
+
+Scalar `attest SOURCE (( TARGET = EXPR ))` uses the existing complete signed-i64
+parser, including zero and INT64_MIN. Only the canonical source receives a
+temporary parsed-integer view while rendering the RHS; its retained checked
+type and ordinary storage do not change. Const sources, private/capture-local
+names and repeated scratch targets reuse their existing identity/lifetime
+paths. A failed parse skips the RHS and returns false/status 1 when caught,
+or raises the ordinary attest failure when uncaught. Arithmetic faults remain
+fatal and do not become false attest results. Completed RHS publication is
+separate from the caught target's initial reset, so ERR observes the correct
+prior or zero value. General arithmetic String defaults/requirements/conversion
+remain outside this increment.
 
 Named-predicate capture conditions carry captured bytes, full signed status
 and actual Boolean truth separately. A forwarded reader can return false at
@@ -393,7 +405,7 @@ select explicit products; the native comparison passes its runtime through
 validator selection is not overwritten. Ordinary runtime tests also pin
 empty, malformed, long and unreadable input against that actual local helper.
 
-The 148 [source fixtures](../tests/generated/) have 221 C++ executions:
+The 151 [source fixtures](../tests/generated/) have 229 C++ executions:
 fresh locals and typed calls, C-for continuation, four collection slot types,
 snapshot versus live lookup, exact counted values, capture/status handling,
 atomic target publication, source descriptors, ordered redirects, inputs,
@@ -443,9 +455,14 @@ empty keys, odd-tail dispositions, forwarded/swapped slots, function arguments,
 forced reads, scratch revisits and seven required-conversion failure routes.
 They pin source preservation, complete-only replacement, append versus snapshot
 ownership, default diagnostics and ERR-visible publication state.
+Scalar-conversion fixtures add signed extrema, zero, invalid input, const
+sources, prior-target reads, repeated scratch construction and named/capture
+contexts. They pin caught zeroing, source-only substitution and its scope,
+delayed publication, arithmetic-fault precedence and uncaught helper-body
+failure.
 A producer/consumer handshake distinguishes streaming from eager spooling;
 large output and early-close SIGPIPE are also asserted.
-220 executions also run natively; the target-specific regex fixture
+228 executions also run natively; the target-specific regex fixture
 has independent C++ expectations instead. Assertions in [generated.py](../tests/generated.py)
 are independent expected bytes/status/file state, not regenerated goldens.
 Only native collection-order chunks are normalized; C++ order is asserted.
@@ -484,16 +501,23 @@ corpus. The preceding GNU ASan campaign generated and executed its own corpus.
 External fixture paths must exist on each execution host;
 the fixtures use shared `/usr/bin/printf`, `/usr/bin/true`, `/bin/cat` and
 `/bin/test` paths.
-The current harness has 279 boundary-control groups and four
+The current harness has 288 boundary-control groups and four
 actual-helper I/O controls. The runtime has 106 groups.
-The latest ordinary GCC 9.4.0/C++17 run covers those counts and all 148
+The latest ordinary GCC 9.4.0/C++17 run covers those counts and all 151
 fixtures; no new Clang, Apple or sanitizer run is claimed.
+[Journal 095](../../notes-exp/journal/095-scalar-converting-attests.md)
+records scalar converting attests, original-consumer refusals and six compiled
+regression mechanisms, plus the coupled native minimum/type-check repairs.
+The first scope-restoration control was ineffective; the corrected permanent
+fixture changes Int source storage after the attest and detects the stale view.
+All 148 predecessor JSON inputs reproduce their frozen C++ exactly with silent
+`--check`; their manifest, 444 payloads and 148 executable identities are preserved.
 [Journal 093](../../notes-exp/journal/093-map-pairs-and-keys.md)
-records pairwise Map conversion and command Keys, original-consumer refusals
+records the preceding pairwise Map conversion and command Keys, original-consumer refusals
 and eight compiled regression mechanisms. Its original four-versus-five
 early-publication prediction mismatch and corrected confirmation are retained.
-All 144 predecessor JSON inputs reproduce their frozen C++ exactly with silent
-`--check`; their manifest, 432 payloads and 144 executable identities are preserved.
+That campaign preserved its 144 predecessor JSON inputs with exact C++ and
+silent `--check`, plus their manifest, 432 payloads and 144 executable identities.
 [Journal 092](../../notes-exp/journal/092-compound-updates-and-substrings.md)
 records the preceding compound/substring emission, frozen-before refusals and
 five compiled regression mechanisms, including the corrected early-publication

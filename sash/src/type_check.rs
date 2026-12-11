@@ -264,48 +264,41 @@ fn command_substitution_type(parts: &[Statement], env: &TypeEnv) -> VarType {
 /// a `$()` capture. Walks every `$(( ))` expr and bare `(( ))` test in the
 /// statement (and its nested bodies).
 /// Every `$(( … ))` expression in `stmt`, checked with the DD#93 Part D
-/// attest predicates exempted from the disposition rule.
+/// attest sources exempted from the disposition rule.
 fn check_stmt_arith_exprs(stmt: &Statement, env: &TypeEnv, checks: &mut DefaultChecks) {
     let attest_preds = crate::validate::attest_arith_predicates(stmt);
     walk_own_exprs(stmt, &mut |e| {
         if let ExprKind::Arithmetic(a) = &e.kind {
-            let exempt = attest_preds.contains(&(e as *const Expr));
-            check_arith_expr_rules(a, e.span, exempt, env, checks);
+            let exempt_source = attest_preds
+                .get(&(e as *const Expr))
+                .and_then(|c| crate::validate::attest_subject(c));
+            check_arith_expr_rules(a, e.span, exempt_source, env, checks);
         }
     });
 }
 
 /// The arithmetic rules that apply to one `$(( … ))` / `(( … ))` tree.
 ///
-/// `disposition_exempt` skips the DD#77 D1 bare-string rule for a DD#93 Part D
-/// attest predicate: the bare source needs no `${s:-N}` / `${s:?msg}` there
-/// precisely because the `attest` supplies the accountability — that is the
-/// whole point of the form, and the conversion is gated on `i?`.
+/// DD#93 Part D exempts only the attested source from DD#77 D1: its conversion
+/// is gated on `i?`. Other string operands still need their own dispositions.
 fn check_arith_expr_rules(
     a: &ArithExpr,
     span: Span,
-    disposition_exempt: bool,
+    exempt_source: Option<&str>,
     env: &TypeEnv,
     checks: &mut DefaultChecks,
 ) {
     check_arith_sexpr(a, span, env, &mut checks.errors);
-    if !disposition_exempt {
-        check_arith_string_operands(a, span, env, &mut checks.errors);
-    }
+    check_arith_string_operands(a, span, exempt_source, env, &mut checks.errors);
     check_arith_default_literals(a, checks);
     check_arith_bare_map_subscript(a, span, env, &mut checks.errors);
     check_arith_expansion_string_cell(a, span, env, &mut checks.errors);
 }
 
 fn check_sexpr_string_producers(stmt: &Statement, env: &TypeEnv, checks: &mut DefaultChecks) {
-    // DD#93 Part D: an attest's `(( TARGET = SOURCE ))` predicate is exempt
-    // from the DD#77 D1 disposition rule. The bare source needs no `${s:-N}` /
-    // `${s:?msg}` precisely because the `attest` supplies the accountability —
-    // that is the whole point of the form, and the conversion is gated on `i?`
-    // so it cannot misread or overflow.
     check_stmt_arith_exprs(stmt, env, checks);
     if let StmtKind::ArithTest(a) = &stmt.kind {
-        check_arith_expr_rules(a, stmt.span, false, env, checks);
+        check_arith_expr_rules(a, stmt.span, None, env, checks);
     }
     // arith-subscript model B: `(( m[k] = … ))` lowers to an assignment with an
     // *arithmetic* index; a map target there is the bare-`m[k]` write form.
@@ -522,29 +515,45 @@ fn check_sexpr_intrinsic_operands(
 fn check_arith_string_operands(
     a: &ArithExpr,
     span: Span,
+    exempt_source: Option<&str>,
     env: &TypeEnv,
     errors: &mut Vec<TypeError>,
 ) {
     crate::ir::walk_arith_var_reads(a, &mut |name| {
-        check_string_scalar_operand(name, span, env, errors);
+        check_string_scalar_operand(name, span, exempt_source, env, errors);
     });
     crate::ir::walk_arith_imported_operands(a, &mut |e| {
-        check_scalar_import_operand(e, span, env, errors);
+        check_scalar_import_operand(e, span, exempt_source, env, errors);
     });
 }
 
-fn check_scalar_import_operand(e: &Expr, span: Span, env: &TypeEnv, errors: &mut Vec<TypeError>) {
+fn check_scalar_import_operand(
+    e: &Expr,
+    span: Span,
+    exempt_source: Option<&str>,
+    env: &TypeEnv,
+    errors: &mut Vec<TypeError>,
+) {
     let ExprKind::ParameterExpansion(pe) = &e.kind else {
         return;
     };
     if pe.operator.is_some() || pe.index.is_some() {
         return;
     }
-    check_string_scalar_operand(&pe.name, span, env, errors);
+    check_string_scalar_operand(&pe.name, span, exempt_source, env, errors);
 }
 
-fn check_string_scalar_operand(name: &str, span: Span, env: &TypeEnv, errors: &mut Vec<TypeError>) {
-    if env.types.vars.contains_key(name) && env.var_type(name) == VarType::String {
+fn check_string_scalar_operand(
+    name: &str,
+    span: Span,
+    exempt_source: Option<&str>,
+    env: &TypeEnv,
+    errors: &mut Vec<TypeError>,
+) {
+    if Some(name) != exempt_source
+        && env.types.vars.contains_key(name)
+        && env.var_type(name) == VarType::String
+    {
         errors.push(TypeError {
             message: format!(
                 "bare string `{name}` in arithmetic — a string→int conversion must \

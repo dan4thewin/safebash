@@ -95,11 +95,10 @@ of consumer support beyond the delivered capability manifest.
 
 ## Baseline and authority
 
-The inspected native baseline is
+The original inspected native baseline was
 [`85299be94d072227b63c53cdc0bff3f57b4a3b41`](https://github.com/dan4thewin/safebash/tree/85299be94d072227b63c53cdc0bff3f57b4a3b41),
-not the experiment checkout's local `main`. Its IR is Janet schema 4.
-The next format must use a new version and reject unsupported versions;
-choose the next unused version against the actual implementation base.
+not the experiment checkout's local `main`. Its IR was Janet schema 4.
+The replacement uses a new version and rejects unsupported versions.
 
 The C++ runtime at `3dddff75b981d485ef41fd2ab50bdf73d84bc9d3`
 last compared its pairs with native `09a5bd497cae238b7412ea8357943e541b590c1d`.
@@ -108,17 +107,25 @@ The native implementation carried in this experiment stops at
 provenance points. Refresh the implementation base and record it per
 milestone without rewriting the preserved experiment history.
 
-The protected native-main baseline still emits Janet. The integration branch
-now implements JSON version 9 and coherently updates DD104/DD109, CLI/docs,
-fixtures and artifact assertions. See the [wire reference](../../docs/IR.md)
+Main adopted the non-C++ changes as
+[`f86d530c`](https://github.com/dan4thewin/safebash/commit/f86d530c871fead022c55a226850400032c17cc9)
+on December 10, including JSON version 9, shared checked-source facts, native
+tracing and the independent trace augmentor. DD104/DD109, CLI/docs, fixtures
+and artifact assertions are reconciled on main. See the [wire reference](../../docs/IR.md)
 and [producer delivery](../journal/054-structured-json-ir.md). The independent
 consumer now compiles and executes the same frozen representative corpus on
 Linux GCC/Clang and real Apple Clang/libc++;
 [journal 055](../journal/055-first-generated-cpp-slice.md) records that
 separate first-slice result; [journal 057](../journal/057-target-regex-alignment.md)
 records the regex extension. The [capability manifest](../../sash-cpp/transpiler/README.md)
-limits admission to the actual implemented subforms. Protected main still
-does not emit JSON; no main adoption or full-language completion is implied.
+limits admission to the actual implemented subforms. The adoption excludes
+`sash-cpp/` and preserves all experiment records without consolidating them;
+[native journal 694](../../notes/journal/694-main-ir-and-trace-adoption.md)
+records its exact boundary. DG then authorized ordinary merge `660e8390`
+back into `cpp-current-main-integration` before continued C++ implementation.
+That merge preserves the C++ subtree; later branch work is not automatically
+adopted on main. Neither adoption nor synchronization claims whole-language
+transpiler completion.
 
 The retained regex differences require target-consistent validation.
 A Plan 9 validity result cannot certify ECMAScript execution. Literal

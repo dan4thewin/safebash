@@ -1,0 +1,47 @@
+str source=0x2a
+int target=9
+attest source (( target = ($source + source) * 2 ))
+echo "wider:$source:$target"
+const frozen=+0o17
+attest frozen (( constant = frozen + 1 ))
+echo "const:$frozen:$constant"
+str zero=0
+attest zero (( lazy = zero ? 1 / zero : 7 ))
+echo "lazy:$zero:$lazy"
+attest zero (( lazy_and = zero && 1 / zero ))
+int denominator=0
+attest frozen (( lazy_or = frozen || 1 / denominator ))
+echo "logical:$lazy_and:$lazy_or"
+
+for candidate in 0 +0 -0 00017 +17 -0x80 0B101 0o17 9223372036854775807 -9223372036854775808 {
+    if attest candidate (( number = candidate )) {
+        echo "integer:$candidate:$number"
+    } else {
+        echo invalid-integer
+    }
+}
+for invalid in "" word " 1" "1 " + - 0x 0b2 0o8 1.0 9223372036854775808 -9223372036854775809 $'7\@9' {
+    int divisor=0
+    if attest invalid (( rejected = invalid / divisor )) {
+        echo invalid-accepted
+    } else {
+        echo "invalid:$?:$rejected"
+    }
+}
+str braced=12
+attest braced (( expanded = ${braced} + $braced + braced ))
+echo "braced:$braced:$expanded"
+int already=21
+attest already (( copied = already * 2 ))
+(( already += 1 ))
+echo "typed:$already:$copied:$(( already + 1 ))"
+str added=2
+attest added (( target = target + added ))
+echo "prior:statement:$target"
+for next in 2 bad {
+    if attest next (( target = target + next )) {
+        echo "prior:caught:$target"
+    } else {
+        echo "prior:failed:$target"
+    }
+}

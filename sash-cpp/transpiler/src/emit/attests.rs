@@ -11,19 +11,24 @@ impl Emitter<'_> {
             matches!(usage, Use::Statement | Use::Condition),
             "unsupported: discarded or forwarded attest",
         )?;
-        let [lead @ .., Expr {
-            kind: ExprKind::Test { expression },
-            ..
-        }] = args
-        else {
-            return self.unsupported(node, "converting attest");
-        };
-        let passed = match lead {
-            [_] => self.test(expression)?,
-            [binder, subject] => self.attest_collection(node, &[binder], subject, expression)?,
-            [key, value, subject] => {
-                self.attest_collection(node, &[key, value], subject, expression)?
-            }
+        let passed = match args {
+            [subject, Expr {
+                kind: ExprKind::Arithmetic { expression },
+                ..
+            }] => self.attest_convert(subject, expression, usage)?,
+            [lead @ .., Expr {
+                kind: ExprKind::Test { expression },
+                ..
+            }] => match lead {
+                [_] => self.test(expression)?,
+                [binder, subject] => {
+                    self.attest_collection(node, &[binder], subject, expression)?
+                }
+                [key, value, subject] => {
+                    self.attest_collection(node, &[key, value], subject, expression)?
+                }
+                _ => return self.unsupported(node, "attest form"),
+            },
             _ => return self.unsupported(node, "attest form"),
         };
         if usage == Use::Condition {
@@ -35,6 +40,47 @@ impl Emitter<'_> {
             self.close("");
             Ok(None)
         }
+    }
+
+    fn attest_convert(
+        &mut self,
+        subject: &Expr,
+        predicate: &Arith,
+        usage: Use,
+    ) -> Result<String, String> {
+        let ArithKind::ArithAssign { value, .. } = &predicate.kind else {
+            return Err("converting attest has no assignment".into());
+        };
+        let source_reference = self.checked.reference(id(subject)?)?;
+        let BindingRef::Ordinary { binding } = &source_reference.reference else {
+            return Err("converting attest source is not an ordinary binding".into());
+        };
+        let (source, source_type) = self.reference(id(subject)?)?;
+        let (target, target_type) = self.reference(id(predicate)?)?;
+        ensure(
+            source_type.collection.is_none()
+                && target_type == ValueType::INT
+                && source_reference.role == BindingRole::AttestSubject {},
+            "converting attest subject/target type disagreement",
+        )?;
+        if usage == Use::Condition {
+            self.line(&format!("{target} = 0;"));
+        }
+        let parsed = self.temp(&match source_type.scalar {
+            Scalar::String => format!("sash::parse_int({source})"),
+            Scalar::Int => format!("std::optional<std::int64_t>{{{source}}}"),
+        });
+        let passed = self.temp(&format!("{parsed}.has_value()"));
+        self.open(&format!("if ({passed})"));
+        let previous = self
+            .converted_integer
+            .replace((binding.clone(), format!("*{parsed}")));
+        let emitted = self.arithmetic(value);
+        self.converted_integer = previous;
+        let value = emitted?;
+        self.line(&format!("{target} = {value};"));
+        self.close("");
+        Ok(passed)
     }
 
     fn attest_collection(

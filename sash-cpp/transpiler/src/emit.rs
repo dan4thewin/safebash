@@ -26,6 +26,7 @@ pub(crate) struct Emitter<'a> {
     checked: Checked<'a>,
     names: BTreeMap<&'a str, String>,
     predicate_types: BTreeMap<String, ValueType>,
+    converted_integer: Option<(String, String)>,
     output: String,
     indent: usize,
     next_temp: usize,
@@ -55,6 +56,7 @@ impl<'a> Emitter<'a> {
             checked,
             names,
             predicate_types: BTreeMap::new(),
+            converted_integer: None,
             output: String::new(),
             indent: 0,
             next_temp: 0,
@@ -526,6 +528,26 @@ impl<'a> Emitter<'a> {
                     kind: StmtKind::ArithTest { .. },
                     ..
                 }) => return Ok(()),
+                AnyNode::Expr(Expr {
+                    kind: ExprKind::Arithmetic { expression },
+                    ..
+                }) if expression.id == arith.id => {
+                    let owner = self.checked.tree.ancestors(parent).next();
+                    if owner
+                        .and_then(|owner| self.checked.operations.get(&owner))
+                        .is_some_and(|operation| {
+                            matches!(
+                                operation.target,
+                                CommandTarget::Builtin {
+                                    builtin: Builtin::Attest
+                                }
+                            )
+                        })
+                    {
+                        return Ok(());
+                    }
+                    break;
+                }
                 _ => break,
             }
         }
