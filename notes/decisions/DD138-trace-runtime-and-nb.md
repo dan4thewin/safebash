@@ -1,8 +1,8 @@
-title: "DD#138 — `--trace` debug runtime and NB trace notes (trial)"
-status: partial
+title: "DD#138 — `--trace` debug runtime and NB trace notes"
+status: accepted
 depends: [DD32, DD55, DD109, DD126, DD127]
 
-1. Trial. `sash --trace` is native-only: it links the debug variant of the
+1. `sash --trace` is native-only: it links the debug variant of the
    runtime (`sash-rt` built with the `trace` feature). There is no runtime
    switch; a binary built without `--trace` records nothing.
 2. The trace runtime records, one line per record: changing directory,
@@ -36,6 +36,9 @@ depends: [DD32, DD55, DD109, DD126, DD127]
 DG decided this on 2026-12-08/09 while reviewing the IR-driven trace
 augmentor experiment (`notes-exp/tasks/ir-trace-augmentor.md`). It replaces
 DD#32's branch/loop tracing, which DG judged unhelpful.
+DG authorized adoption onto main on 2026-12-10, retaining the note-free
+interim wire contract and postponing consolidation of the experiment records.
+[Journal 694](../journal/694-main-ir-and-trace-adoption.md) records delivery.
 
 ## DG's decisions
 
@@ -90,8 +93,12 @@ SB5110 and this decision). `mk build` builds the trace archive at
 ## Limits
 
 - Native x86_64/AArch64 Linux only; no C backend or C++ runtime support.
-- The ARM QEMU spec gate does not yet stage the trace archive.
+- The ARM QEMU spec gate takes explicitly supplied ordinary/trace archives
+  for the target and, when hosted in the guest, for the compiler host too.
+  Staging, guest-local residency and omitted-option selection are covered;
+  the trace extension is not a fresh full four-way matrix campaign.
 - Records from concurrent processes interleave whole lines, with no total
   order beyond each process's own sequence and the timestamps.
+  A child's exec record may therefore precede its parent's fork record.
 - An unreaped background child has no reap record.
 - Exported IR cannot represent a traced program's notes (clause 8).

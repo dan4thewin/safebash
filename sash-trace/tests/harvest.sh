@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build the augmentor's corpus from real programs: every source the native
-# spec suite compiles successfully, plus the C++ generated corpus and tour.
+# spec suite compiles successfully and the tour, plus C++ fixtures when present.
 # Each program is exported to checked JSON IR with the given compiler.
 #
 # usage: harvest.sh SASH CORPUS
@@ -38,7 +38,10 @@ for f in *.sh; do
     PATH="$release:$PATH" SASH="$wrapper" SASH_MODE=native \
         timeout 600 bash "$f" >/dev/null 2>&1 3>/dev/null || true
 done
-cp "$root"/sash-cpp/tests/generated/*.sb "$root"/docs/tour/*.sb "$corpus/src/"
+cp "$root"/docs/tour/*.sb "$corpus/src/"
+if [ -e "$root/sash-cpp" ] || [ -L "$root/sash-cpp" ]; then
+    cp "$root"/sash-cpp/tests/generated/*.sb "$corpus/src/"
+fi
 
 exported=0 skipped=0
 for src in "$corpus"/src/*.sb; do

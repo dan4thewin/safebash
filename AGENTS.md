@@ -108,14 +108,16 @@ on a consequential fork violates Decision authority.
 - **sash-convert/** — bash → sash-native converter
 - **sash-expand/** — expansion utilities
 - **sash-getopt/** — option-parsing helper (`mk sash-getopt-test`)
-- **sash-cpp/** — independent C++17 runtime experiment; the Rust IR consumer is planned
-- **sash-trace/** — experimental IR→source trace augmentor (`sash-trace-augment`,
-  trial DD#138 `NB` notes); a separate Cargo workspace that reads only `--emit-ir`
+- **C++ transpiler** — maintained on `cpp-current-main-integration`, not included
+  in main's tree; its independent Rust consumer reads the shared JSON IR
+- **sash-trace/** — independent IR→source trace augmentor (`sash-trace-augment`,
+  DD#138 `NB` notes); a separate Cargo workspace that reads only `--emit-ir`
   JSON. Test with `cd sash-trace && mk -p 1 test CORPUS=…` after `mk corpus`
   (a spec campaign); see its README
 - **docs/** — GUIDE, REVIEW, TIMELINE, sash.1
 - **notes/** — iwe knowledge graph: journal, decisions, tasks, status, architecture
-- **notes-exp/** — C++ experiment journal, decisions, tasks, and status
+- **notes-exp/** — preserved C++ and trace experiment records; consolidation is
+  postponed, and historical branch-relative references are not main's delivery status
 - **audit/** — adversarial audit findings and remediation
 - **contrib/** — contributed scripts/tools
 - **exp/** — git submodule → safebash-exp (historical experiments, not needed for build)
@@ -145,7 +147,7 @@ lexical binding resolution → semantic validation (taint + positionals +
 argv-splat) → type check → transform (AST→SSA) → fold → codegen (Cranelift)
 → link → static ELF
 
-On the C++ integration branch, parser-created AST nodes carry IDs and origins
+Parser-created AST nodes carry IDs and origins
 in `NodeSource`, assigned once before resolution. Preserve that metadata
 through cloning and source-preserving rewrites; use the canonical source
 walker rather than a pass-local traversal. Diagnostic spans are separate,

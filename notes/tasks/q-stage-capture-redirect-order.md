@@ -68,7 +68,7 @@ The native external-stage and builtin-stage fixtures
 `pipeline-redirect-builtin-arguments.sb` create `early.err` and `early.out`
 before their argument failure; the required result leaves both absent.
 All four discrepancies have explicit native-only file expectations in the
-[generated corpus](../../sash-cpp/tests/generated.py), not a blanket ordering
+[generated corpus](https://github.com/dan4thewin/safebash/blob/7049ad4b96da26707b20b77df11f011b41739ca4/sash-cpp/tests/generated.py), not a blanket ordering
 skip. These are native execution observations, not fresh C-backend results.
 
 DG directed the independent C++ consumer to apply the settled rule consistently

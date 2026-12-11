@@ -5,7 +5,7 @@ A real IR document is produced by the compiler, then mutated. Each mutation
 must be refused with status 1, the expected message, and no stdout: the
 augmentor publishes nothing until the whole document has been rendered.
 """
-import argparse, copy, json, subprocess, sys, tempfile
+import argparse, copy, json, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 SOURCE = '''fn unused {
@@ -45,6 +45,49 @@ def mutations(doc, text):
     yield 'explicit background right', edit(lambda d: in_unused(d)[1]['right']['name'].update(value='/bin/false')),\
         'background list with an explicit right operand'
 
+def harvest_controls(sash, script):
+    with tempfile.TemporaryDirectory(prefix='sash-harvest-') as directory:
+        for name, cpp, tour, succeeds in (
+            ('native-only', None, True, True),
+            ('with-cpp', True, True, True),
+            ('empty-cpp', False, True, False),
+            ('missing-tour', True, False, False),
+        ):
+            root = Path(directory) / name
+            tests = root / 'sash-trace/tests'; tests.mkdir(parents=True)
+            shutil.copy2(script, tests / 'harvest.sh')
+            specs = root / 'spec'; specs.mkdir()
+            scratch = root / 'tmp'; scratch.mkdir()
+            (specs / 'fixture.sh').write_text(
+                '"$SASH" -c "echo harvested" -o "$TMPDIR/harvested"\n')
+            tours = root / 'docs/tour'; tours.mkdir(parents=True)
+            expected = {'echo harvested'}
+            if tour:
+                (tours / 'tour.sb').write_text('echo tour\n')
+                expected.add('echo tour\n')
+            if cpp is not None:
+                generated = root / 'sash-cpp/tests/generated'
+                generated.mkdir(parents=True)
+                if cpp:
+                    (generated / 'cpp.sb').write_text('echo supplement\n')
+                    expected.add('echo supplement\n')
+            corpus = root / 'corpus'
+            result = subprocess.run(
+                ['bash', str(tests / 'harvest.sh'), str(Path(sash).resolve()), str(corpus)],
+                env=dict(os.environ, TMPDIR=str(scratch)), capture_output=True, timeout=30)
+            assert (result.returncode == 0) == succeeds, (
+                name, result.returncode, result.stdout, result.stderr)
+            if succeeds:
+                assert {p.read_text() for p in (corpus / 'src').glob('*.sb')} == expected, name
+                documents = list((corpus / 'ir').glob('*.json'))
+                assert len(documents) == len(expected), (name, documents)
+                for document in documents:
+                    json.loads(document.read_text())
+            else:
+                missing = 'sash-cpp/tests/generated' if not cpp else 'docs/tour'
+                assert missing.encode() in result.stderr, (name, result.stderr)
+    print('Trace corpus controls passed: optional C++ fixtures, required tour inputs.')
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument('--augment', required=True); p.add_argument('--sash', required=True)
@@ -64,6 +107,7 @@ def main():
             print(f'{name}: expected refusal containing {expect!r}; got status {r.returncode}, stdout {len(r.stdout)} bytes, stderr {err.strip()!r}')
             failures += 1
     total = 1 + sum(1 for _ in mutations(doc, text))
+    harvest_controls(a.sash, Path(__file__).with_name('harvest.sh'))
     print({'ok': total - failures, 'failed': failures})
     return 1 if failures else 0
 

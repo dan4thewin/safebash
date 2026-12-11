@@ -1,5 +1,5 @@
 #!/bin/bash
-# spec/trace.sh — trial DD#138: `--trace` debug runtime and `NB` notes.
+# spec/trace.sh — DD#138: `--trace` debug runtime and `NB` notes.
 #
 # `sash --trace` links the debug variant of the runtime. It records fork,
 # exec (argv), exec failure, child reaping, directory changes, exit and `NB`
@@ -128,6 +128,9 @@ nb_run 'cd /tmp
 - /bin/false
 exit 2'
 shapes=$(sed -E 's/^(fork|reap) [0-9]+/\1 PID/' <<< "$tl")
+# Either child may exec before its parent records the successful fork.
+shapes=${shapes/$'exec /bin/echo a\\x20b c\nfork PID'/$'fork PID\nexec /bin/echo a\\x20b c'}
+shapes=${shapes/$'exec /bin/false\nfork PID'/$'fork PID\nexec /bin/false'}
 expected='cd /tmp
 fork PID
 exec /bin/echo a\x20b c

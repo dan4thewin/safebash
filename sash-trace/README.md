@@ -1,12 +1,14 @@
 # sash-trace-augment
 
-An experimental, independent tool that reads the compiler's checked
+An independent tool that reads the compiler's checked
 [JSON IR](../docs/IR.md) and prints equivalent sash source. By default it
-also inserts `NB` trace notes (trial
-[DD#138](../notes/decisions/DD138-trace-runtime-and-nb.md)). Compile the
+also inserts `NB` trace notes
+([DD#138](../notes/decisions/DD138-trace-runtime-and-nb.md)). Compile the
 result with `sash --trace`: the debug runtime writes the notes, together with
 its own fork/exec/reap/cd/exit records, to fd 99 or a private `/tmp` file.
-This is the draft owned by [the augmentor task](../notes-exp/tasks/ir-trace-augmentor.md).
+The tool and native trace runtime are adopted on main. The
+[augmentor task](../notes-exp/tasks/ir-trace-augmentor.md) retains their
+experiment history; `notes-exp/` consolidation is postponed.
 
 ```sh
 sash --emit-ir prog.sb > prog.json
@@ -77,8 +79,8 @@ A program that uses fd 99 itself cannot be compiled with `--trace` (SB5112).
 | Target | What it checks |
 |---|---|
 | `build`, `check` | Locked build; `cargo fmt` and clippy with warnings denied |
-| `corpus` | Harvests every program the native spec suite compiles, plus the C++ corpus and tour, and exports their IR. Runs spec files: serialize with other spec campaigns |
-| `cli-test` | Malformed and unsupported documents are refused with no output |
+| `corpus` | Harvests every program the native spec suite compiles and the tour, plus generated C++ fixtures when `sash-cpp/` is present, and exports their IR. Runs spec files: serialize with other spec campaigns |
+| `cli-test` | Malformed and unsupported documents are refused with no output; harvesting works without C++, and missing required inputs still fail |
 | `roundtrip` | Printed source re-exports to the same program tree and checked facts (ignoring locations and authored command spellings), and printing again is stable; augmented source compiles with `--trace` |
 | `execute` | Original, printed and augmented programs give identical stdout, stderr and status; the augmented one runs with fd 99 on a log |
 | `controls` | Disables each mechanism in a private copy and requires the matching harness to fail |

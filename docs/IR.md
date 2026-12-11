@@ -16,11 +16,17 @@ an intrinsic or an attest. An independent consumer implements its own supported
 operation semantics, without importing compiler internals or rediscovering
 binding identities, inferred types, signatures, or operation targets.
 
+This is main's producer contract. The independent C++ consumer remains on
+`cpp-current-main-integration`, outside main's tree; it may rely on the native
+pipeline to generate and validate legal IR. It does not duplicate source-language
+validation or require a native-free producer.
+
 The structural renderer is [emit_ir.rs](../sash/src/emit_ir.rs); fact rendering
 is [facts.rs](../sash/src/emit_ir/facts.rs) and
 [lowering.rs](../sash/src/emit_ir/facts/lowering.rs). The
-[operation inventory](../notes-exp/tasks/cpp-current-main-inventory.json)
-maps source spellings and remaining target work. Structural tags and builtin
+[preserved experiment inventory](../notes-exp/tasks/cpp-current-main-inventory.json)
+maps source spellings and remaining C++ target work at the adoption boundary;
+it is not a main-tree C++ capability claim. Structural tags and builtin
 classification tags below are wire vocabulary, not additional source syntax.
 
 ## Envelope and admission
