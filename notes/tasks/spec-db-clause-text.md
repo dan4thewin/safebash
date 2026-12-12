@@ -1,7 +1,8 @@
 title: "spec.db clause text: 1255 clause ids have no requirement text"
-status: blocked
+status: open
 priority: P3
-kind: effort
+kind: docs
+component: [spec]
 depends: []
 blocked-on: "DG — two DECIDE gates below (id keying, and the `dd` value for named suites)"
 gates:
@@ -156,3 +157,14 @@ it should be decided *before* bulk authoring, not during.
 Until (1) is answered, this task should stay blocked rather than ready —
 listing it as ready invites exactly the half-done authoring that widened the
 gap.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: spec/clauses.tsv is still 225 rows (last changed in
+219a8bca), backing 491 of 14348 tests; 7006 of 7223 distinct clause ids have
+no row. Gate 2's seed was done in 09e894bf. Status `blocked` becomes open.
+
+FLAG for DG: neither DECIDE gate has an answer (author against chronological ids
+now or wait for specification-document's id scheme; what `dd` value named
+suites get). At nearly one unbacked id per check, DG may also want to confirm
+that per-id clause text is still the intended product.

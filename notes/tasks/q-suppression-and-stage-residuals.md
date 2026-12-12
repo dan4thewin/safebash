@@ -2,6 +2,7 @@ title: "Question: the residual `-` forms, `exec` in a forked child, a here-strin
 status: open
 priority: P3
 kind: question
+component: [sash]
 depends: []
 gates:
   - "DG rules on the remaining questions below; Q1, Q2, Q3 and Q5 are settled in DD31/DD55/DD70, with separate implementation tasks"
@@ -342,3 +343,18 @@ be the stage's output.
   taint by whether the pipe's source execs, and a `getenv` stage does not,
   so `getenv HOME | readline x` would read clean although DD#24 counts an
   environment read as a taint source.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: Q1, Q2, Q3 and Q5 are settled policy owned by open
+tasks (reject-control-transfer-suppression, background-external-direct-exec,
+reject-discarded-status-consumers, reject-pointless-statements,
+q-arith-test-statement-status, reject-nonadjacent-suppression,
+bug-peel-family-classifiers, bug-return-status-string-operand). Probes
+unchanged: hs3 SB4050 at 1:1, hs2 SB4021 at 1:1, hs1 SB4050 at 1:3; st1 SB5073
+at 2:15, st3 and st5 at 2:1; st4 SB5073 at 1:1 advising `x=$(- getenv …)`.
+Each SB5073 still says "A bare statement would discard the value".
+
+FLAG for DG: rule on Q4 (a here-string on a compound reports the redirect) and
+Q6 (a value intrinsic as a pipeline stage), each (a) or (b); this can then
+close.

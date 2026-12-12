@@ -2,6 +2,7 @@ title: "P2: splat validation skips captured command bodies"
 status: open
 priority: P2
 kind: bug
+component: [sash]
 depends: []
 gates:
   - "Forbidden echo/write splats reject with SB5030 inside captures as well as ordinary commands."
@@ -84,3 +85,14 @@ skipped every capture-body statement except the value command, so
 It now recurses into structural and capture bodies alike, and leaves out only
 the capture's value command, which it identifies by pointer. The argv-splat
 pass here is unchanged, and the rows above still ICE.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: unchanged. `str result=$(echo prefix
+@{missing:?splat-required})` now ICEs in native and C at ssa.rs:3395 ("lowered
+a value as a scalar, but ArraySplat (@missing) must be expanded by the argv
+builder"), and --emit-ir accepts it (rc 0); the direct form is SB5030. The
+keys rows ICE at stmt_handlers.rs:781 and `$(echo "$(argv)")` at :737; the
+for-in control prints p. Journal 705 adds row m12, `y=$(map cm=([a]=1);
+x=$(keys cm); echo "$x")`, with the same stmt_handlers.rs:781 ICE. Journal 701
+fixed only the SB5070 sibling (bug-collection-splat-operand-capture-body).

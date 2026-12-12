@@ -2,6 +2,7 @@ title: "Bug: in an if/elif/else body or an `&&`/`||` group, a latch read in the 
 status: open
 priority: P2
 kind: bug
+component: [sash]
 depends: []
 gates:
   - "every program in the first table compiles and runs as its top-level twin does, in both backends"
@@ -125,3 +126,18 @@ fix settles for `if`, the `while` body follows. `check_dq_body_branch`'s
 callers are `check_dq_if` and `check_dq_list`, not the loop arms.
 
 Probes: `files/port-f2-probes.tar.gz`, directory `sb5012/` (t1-t9).
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: all five first-table rows still give SB5094 (2:8 + 3:6;
+2:9; 3:6; the else body; the or-group at 2:8), and the controls are unchanged.
+The 2026-12-05 else/arith-wait observation is still SB5094 at 7:15. Distinct
+from bug-sb5012-sb5094-nested-body-flow, which covers captures and nested
+bodies.
+
+The citation DD55:41-47 has moved to rule 4 (line 13, "Status reads are
+confined to the first evaluated handling expression") and §Explicit handling
+(DD55:465-471). The "original status" wording is gone, so the current text
+settles the literal reading: t1's SB5012 (at 1:32) is correct, and t4 (a
+`while` body that still compiles and prints `s 0`) is a missed SB5012 that the
+fix must bring into agreement.

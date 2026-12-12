@@ -2,6 +2,7 @@ title: "Evaluate words and expressions left to right"
 status: open
 priority: P2
 kind: bug
+component: [sash]
 depends: []
 gates:
   - "DD86's left-to-right rule holds across argument lists and within words and reached operands, for captures and value calls, in both backends"
@@ -171,3 +172,15 @@ output request; the two owners must preserve each other's contracts.
   (`q/hn1.sh`, `q/ev5.sh`, `q/ev6.sh`).
 - Related: `bug-sb5012-sb5094-nested-body-flow` owns SB5012 for ev12-ev14
   under the no-inheritance ruling.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c, native and C: the DD86 left-to-right ruling
+(journal 580) is only partly delivered (journals 647/670/674/696); this is
+item 4 of DG's chain in status.md. Order within one word is fixed
+(`"$g$(f)$g"` gives `oldXnew`). Still failing:
+- the argument list: `echo "$g" "$(f)" "$g"` prints `new X new`;
+- `$?` row 1: `/bin/sh -c "exit 3"` or-listed with `echo "[$?]" "$(t)"` prints
+  `[0] ` where DD55 requires 3;
+- `$?` row 2: the swapped row compiles where DD55 requires SB5012;
+- the match row prints `n2 x=zz`; it should print y2.

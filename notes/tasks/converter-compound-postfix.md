@@ -1,5 +1,7 @@
 title: Converter handles compound-command postfix rejections
-status: ready
+status: open
+kind: component
+component: [sash-convert]
 depends: [align-parser-with-decisions]
 gates: []
 
@@ -46,3 +48,21 @@ __if_1 && other
   `# sash-convert: wrapped compound command for postfix operator`
 - For `&` (background), the function call gets `&` appended
 - Group `{ }` is also compound — same treatment
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: the dependency align-parser-with-decisions is done, and
+every form still passes through and fails: `for…done > f` SB4021, `while…done
+| wc -l` SB4022, `if…fi && x` SB4023, `while…done &` SB4024, `while readline
+line; …; done < f.txt` SB4021. Journal 307 ("Open for DG", item 1) cites this
+task as the direction of travel. The frontmatter has no priority, and status
+`ready` becomes open.
+
+Under DD125 rule 3 the proposed `__for_1`/`__compound_N` names are ordinary
+source names, not reserved, so a generated name can collide with a user
+definition and be rejected by rule 2's unique-definition restriction.
+
+FLAG for DG: this is the same generated-name decision as
+convert-brace-forms-passthrough ("do not pick a scheme without DG") and
+converter-shadowing-local-rename. Settle the naming policy, and which task
+owns `{ }` groups, once for all three; please also assign a priority.

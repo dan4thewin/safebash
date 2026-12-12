@@ -1,7 +1,8 @@
 title: "Dedupe the external-head predicates: four functions and two name lists answer one question"
 status: open
 priority: P4
-kind: hardening
+kind: cleanup
+component: [sash]
 depends: []
 gates:
   - "one predicate decides whether a literal command head runs an external program, for the validator's taint walk, the transform's clean-pipe test and SB4025's capture classification"
@@ -73,3 +74,19 @@ bare-name half. Its `is_external_source` asks `command_execs`: a head
 containing `/`, `exec CMD`, or a function that reaches exec. That relies on
 resolution having run, and it is W2's to port. The other three predicates
 and both lists are unchanged on the branch.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: the remaining head classifiers are not merged. In
+resolve.rs: is_external_looking 635 (sole caller
+validate::is_external_command_head 1860, for SB4025/DD88),
+is_resolvable_external 587, is_intrinsic 411 and INTRINSICS 95-110. In
+validate.rs: is_valid_command 5367 (SB5011; sole BUILTINS user at 5379) and
+BUILTINS 4532-4609. Only the tests at validate.rs 15630 and 15649 pin them;
+the reverse-inclusion test is still absent.
+
+Drift: edb524bb (journal 560, DD127 W2a) deleted source_head_execs and
+is_external_source along with the transform clean-pipe consumer, so gate 1's
+named consumers and the "do with W2" ordering are moot. B35 now correctly gets
+SB5020 (outflow.7). The `taint-walker-redesign` branch cited at line 71 was
+deleted with DG's authorization (journal 570).

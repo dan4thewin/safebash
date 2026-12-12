@@ -1,7 +1,8 @@
 title: "`--target-user` — check command paths against a specific user's access, not just any execute bit"
-status: next
+status: open
 priority: P3
-kind: feature
+kind: question
+component: [sash]
 depends: []
 gates:
   - "a mode-0700 root-owned program is rejected for a non-root target user"
@@ -57,3 +58,12 @@ otherwise.
 - `sash/src/resolve.rs` — `command_path_fault` phrases the diagnostic and
   would need to name the user it judged against.
 - CLI plumbing alongside `--sysroot` in `cli_main`.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: status `next` becomes open. DD23 ~249-252 records only
+DG's "maybe add a `--target-user` switch"; the task's three questions (name
+resolution, scope, root) are unanswered. The premise holds:
+PathFacts::is_executable (lib.rs:85-86) and command_path_fault
+(resolve.rs:561/575) test only mode & 0o111, and `sash --help` has no
+--target-user. The filed kind feature maps to question until it is decided.

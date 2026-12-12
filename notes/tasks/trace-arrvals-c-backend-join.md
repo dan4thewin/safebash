@@ -1,7 +1,8 @@
 title: Trace the `arrvals` path through the C backend's join
 status: open
 priority: P2
-kind: investigate
+kind: cleanup
+component: [sash]
 depends: []
 gates:
   - "either a spec drives `arrjoin_separator` with a non-`arrjoin` operator, or the `arrvals` alternative is removed from `emit_c.rs`'s join dispatch"
@@ -61,3 +62,23 @@ dead ones are dead. See journal 334.
 the session had already spent its careful-verification budget on `arrkeys`, and
 guessing at the end of a session is how the first `DoubleQuoted` argument went
 wrong.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: neither gate is met. The C join dispatch still names
+the arrvals alternative (emit_c.rs:3236; arrjoin_separator 4876), and so does
+native (codegen/value_handlers.rs:35; intern_join_separator 89-97). Journal
+522 found the default-space branch cold under the CLI, kept it and pinned it
+with the direct unit test
+the_arrvals_backend_contract_emits_a_space_separated_join (emit_c.rs:5372),
+rather than a spec or removal; no pass-by-pass trace is recorded.
+
+Probes: a bare `@a` parses to arrvals (parse/expr.rs:250) and is refused in
+every scalar position. `str x=@a` and `[[ @a == x ]]` give SB5025; `echo @a`
+and `echo @{a:!}` give SB5030; `cd @a` and `$(toupper @a)` give SB5070. In
+argument position it lowers as a splat, which supports the first hypothesis.
+
+FLAG for DG: journal 522 kept the arms as a unit-tested "backend contract";
+does this gate still stand? AGENTS.md "Cold arms" and DG's 2026-10-06 rule
+against unreachable arms for rejected spellings point to deletion or an ICE
+once the trace proves them unreachable.

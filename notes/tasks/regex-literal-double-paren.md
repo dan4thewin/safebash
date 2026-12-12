@@ -1,6 +1,8 @@
 title: "An unquoted regex containing `((` is rejected as \"expected `]]`\""
-status: blocked
+status: open
 priority: P3
+kind: question
+component: [sash]
 depends:
 gates:
   - "DONE: rejected by a diagnostic that names the real cause (SB4014, 2026-09-13)"
@@ -83,3 +85,13 @@ ambiguity with `$(( ))`.
 
 Worth noting from the fix: the restriction is now **stated** rather than
 merely encountered, which lowers the cost of leaving it in place.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: status `blocked` becomes open, since only a decision is
+pending. Defect 1 was fixed in journal 294 (specs 39.32-39.35, regex.sh
+~632-647); the probe now gives SB4014 "`((` in an unquoted regex is read as
+the arithmetic opener …". Defect 2 (gate 2: may an unquoted =~ pattern contain
+`((` at all) is recorded as "DG's call", and no DD settles it.
+docs-regex-dialect-writeup.md:103-104 still describes the old "expected `]]`"
+rejection.

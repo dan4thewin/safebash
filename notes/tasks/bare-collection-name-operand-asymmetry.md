@@ -1,7 +1,9 @@
 title: "asymmetry: bare collection-name operands to builtins vs user-defined functions"
-status: closed
+status: done
+outcome: decided
 priority: P2
-kind: decision
+kind: question
+component: [sash]
 depends: []
 gates:
   - "DG decides whether a bare collection name to a user function should splat/pass-by-reference like it does to len/join/keys, or stay a literal string requiring @splat — and whether the builtin bare-name form should be kept, deprecated, or unified"
@@ -125,3 +127,11 @@ Note the related cleanup is a *separate* question and still open: removing
 **splats** from builtin operand slots is tracked in
 `dd75-len-collection-only-strlen`. DG has already ruled there that builtins
 take bare names but not splats.
+
+## Backlog grooming, 2026-12-12
+
+Closed: decided. DD100:440-455 records DG's 2026-09-11 ruling to keep the
+asymmetry ("This closes `bare-collection-name-operand-asymmetry`"); specs
+collparam.sh 100.35-100.37. The ruling is explicitly provisional ("With use, I
+may reconsider or have an inspiration", DD100:449-450). The status value is
+normalized.

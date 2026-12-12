@@ -1,7 +1,8 @@
 title: "`[[ ]]` does not explain a comment that ate its `]]`"
-status: todo
+status: open
 priority: P4
-kind: diagnostic
+kind: bug
+component: [sash]
 depends: []
 gates:
   - "must not fire for an ordinary missing `]]` with no comment on the line"
@@ -39,3 +40,14 @@ expose. Three call sites: `parser.rs:1200`, `:1333`, and `:1714` (attest).
 
 Shields: `94.29` (the trap), `94.30` (the working newline form). They assert
 SB4014 only, so adding a hint to the message will not break them.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: status `todo` becomes open; no DG direction is
+recorded. `if [[ $s == a # hi ]] {…}` gives a bare SB4014 "expected ']]'", and
+the attest form gives "expected ']]' in attest", while `(( a = 1 # x ))` gets
+SB4020 with the comment hint. An ordinary missing `]]` gives SB4014 "expected
+expression", so the gate's no-comment control is distinguishable. The sites
+are now parse_test_command (parser.rs:1847), parse_dispatch (1980) and
+parse_attest_predicate (2493); the shield specs 94.29/94.30 are at
+spec/dispatch.sh:286/295. The filed kind was diagnostic.

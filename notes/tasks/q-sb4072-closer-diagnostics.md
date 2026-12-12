@@ -2,6 +2,7 @@ title: "Question: which code and position for a missing command before a closer,
 status: open
 priority: P4
 kind: question
+component: [sash]
 depends: []
 gates:
   - "DG rules on Q1 and Q2; the rulings are recorded in DD#68 beside its F1+F4 addendum"
@@ -49,3 +50,14 @@ position that points at the mistake. Filed under DG's rule for the port that
 questions and uncovered cases become backlog tasks (2026-10-24).
 
 Probes: `files/port-f1f4-probes.tar.gz`, directory `qq/` (o1-o5).
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: no ruling; DD68:417-420 defers the question here
+(journal 537:439). Probes match the task's "With F1+F4" column: o1 `/bin/echo
+a &&` gives SB4056 at 1:13; o2 `/bin/echo a && fi` SB4072 at 1:16; o3 and o4
+(an operator before `}` in an if block) SB4072 at 3:1, naming the pending
+operator; o5 (a pipe into `done`) SB4072 at 1:15.
+
+parse-error-in-function-body-loses-diagnostic's reproducers now land on row
+o4; see that task's FLAG.

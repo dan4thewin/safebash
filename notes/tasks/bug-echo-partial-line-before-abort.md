@@ -2,6 +2,7 @@ title: "Stage echo/write operands and emit one complete write request"
 status: open
 priority: P2
 kind: bug
+component: [sash, sash-rt]
 depends: []
 gates:
   - "each historical argument-failure program below emits none of the builtin's own bytes, to stdout or to its redirect target, and retains its failure message/status in both backends"
@@ -115,3 +116,12 @@ reproducers that the DD#65 and DD#72 addenda cite). It is unrelated to the
 then-active port and was filed under DG's backlog rule. The 2026-11-09
 scope extension is policy/backlog recording only: no new behavior probes,
 test-count predictions or compiler/runtime implementation accompany it.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c, native and C: DG chose a single complete write (DD55,
+journal 605) and kept this a bug; unchanged. `[${x:?m}]` prints `[` then m, rc
+1; `a "${x:?m}" b` prints `a `; `[$(( 1 / z ))]` prints `[`, rc 2; `write`
+prints `[`; the `> out.txt` variant leaves `[` in the file. An strace of `echo
+a "$a" b c` shows six write(1) calls. This task also owns R2 of
+q-f2-residuals.

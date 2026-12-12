@@ -2,6 +2,7 @@ title: "SB5062's `len` and `join` advice quotes a non-collection back as a colle
 status: open
 priority: P3
 kind: bug
+component: [sash]
 depends: []
 gates:
   - "for an operand that is not a collection, SB5062's `len` and `join` sentences do not advise `len NAME` or `join NAME SEP` as a repair"
@@ -73,3 +74,14 @@ closed by hand and
 would keep closed. The audit's outcome lists `$(join n SEP)` as compiling
 clean, which it does for a collection; these rows are the other operand
 kinds.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: P3 in the status chain (journal 705); all rows
+reproduce, and the array control is correct.
+- `str s=x; $(join $s ,)`: SB5062 advises `join s SEP`, and following it gives
+  SB4030 "not a collection".
+- `join @s ,`: SB5062 + SB5079.
+- `len @s`: SB5062 advising `len s`, plus SB5079; `len s` then gives SB4030.
+- `join $nosuch ,`: SB5031 + SB5062 `join nosuch SEP`.
+- `len @nosuch`: SB5031 + SB5039 + SB5062.

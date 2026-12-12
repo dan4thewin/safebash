@@ -2,6 +2,7 @@ title: "Bug: `$(- intrinsic …)`, a nested `keys` and a redirected predicate ca
 status: open
 priority: P1
 kind: bug
+component: [sash]
 depends: []
 gates:
   - "every program in the table is accepted with its control's behaviour or rejected with its control's diagnostic, in both backends — none panics and none prints a wrong value"
@@ -159,3 +160,21 @@ directory. The unredirected `if f` control gets SB4037.
 F6's suppressed-void repair nor the later captured-int-predicate repair
 closes this wrapper gap. Sources and full mode xtraces are in
 `files/port-closeout-probes.tar.gz`.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: partly fixed. 67e99309 (journal 645) fixed B27, B44 and
+B42; ab44e4de (journal 705) makes B46 `$(- len @a)` SB5062; journal 663 fixed
+B47. No spec pins the fixed `$(- len/join/keys …)` rows (B42, B44, B46). Still
+wrong:
+- B43 `x=$(- len nosuch)` ICEs natively at codegen/types.rs:341 ("undefined
+  arrlen") and prints garbage in C.
+- B45 `$(- join …)` panics at transform/expr_handlers.rs:590 and :598.
+- B48a `$(- keys m)` panics at stmt_handlers.rs:781; B48b and B48c are SB5009.
+- B50 prints `a\qc` (control: SB4033).
+- B121's redirected void-predicate calls (y05, y06, y12, y18, y19) compile
+  where their controls get SB4037, because mark_predicate_operand
+  (validate.rs:4739-4755) has no Redirected arm. With `>/nonexistent/d/x`, y05
+  and y06 now abort at run time ("No such file or directory", rc 1, in native
+  and C) instead of printing `e 1`/`h 1`/`after`; a status-returning control
+  `fn g { return 0 }` prints `e 1`.

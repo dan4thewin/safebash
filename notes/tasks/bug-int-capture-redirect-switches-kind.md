@@ -2,6 +2,7 @@ title: Preserve integer-function capture kind through redirects
 status: open
 priority: P2
 kind: bug
+component: [sash]
 depends: []
 gates:
   - "direct integer-function captures consume the returned integer with or without attached redirects, in assignment, argument and interpolation positions"
@@ -80,3 +81,16 @@ The C++ increment supports compatible redirected integer forwarding inside a
 named function, followed by an ordinary direct integer capture of that wrapper.
 That distinct form preserves 257 and stdout routing; it does not repair or
 claim admission of the direct redirected capture above.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: the kind switch persists, though the diagnostics have
+drifted.
+- `int value=$(number hello >number.out)` is still SB4075 at 2:11.
+- For `fn f -> int { …; return 7 }`, `int v=$(f 2>&1)` is no longer SB4016: it
+  is SB5020 (a tainted stdout capture), and under --no-taint SB4030
+  (string-to-int); the redirect still turns the integer call into a string
+  capture.
+- `str v=$(- f 2>&1)` captures [out] with no SB4076 under --no-taint; without
+  it, it stops at SB5020.
+- The controls are correct: `int v=$(f)` gives v=7, and `$(- f)` gives SB4076.

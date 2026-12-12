@@ -1,7 +1,8 @@
 title: "join: support a dynamic (non-literal) separator"
-status: ready
+status: open
 priority: P3
-kind: feature
+kind: compiler
+component: [sash]
 depends: []
 gates:
   - "`$(join a \"$sep\")` joins with the VALUE of `sep`, in native and c"
@@ -50,3 +51,20 @@ transform's `join_intrinsic`.
   it, check whether any new caller wants it before deleting it.
 - Retiring SB5074 means `jsep.1`-`jsep.3` flip from rejection specs to
   behaviour specs; `jsep.4`-`jsep.7` stay as they are.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: status `ready` becomes open. DD106 (lines 60-74)
+records DG's "reject now, support later" and files this task; SB5074 retires
+when it lands. `str sep=-; echo $(join a "$sep")` still gives SB5074 at
+-c:3:15. The filed kind feature maps to compiler.
+
+Delivery must amend DD106 R1 ("expansions are errors") and migrate jsep.8
+(spec/errors.sh ~1336-1341, `"${sep}tail"`) with jsep.1-3. emit_arr_join_loop
+no longer exists. Current consumers: emit_arr_values_joined/arrjoin_separator
+(emit_c.rs:4848/4876), intern_join_separator/emit_array_join_expansion
+(codegen/value_handlers.rs:90/67), join_intrinsic
+(transform/expr_handlers.rs:579), literal_word_text (ir.rs:728) and
+check_join_form/flag_join_separator (validate.rs:10776/10788). The ICE test
+join_non_literal_separator_is_a_loud_ice (expr_handlers.rs:1268) must change.
+sash_table_join (sash-rt lib.rs:2766) already takes a counted separator.

@@ -1,7 +1,8 @@
 title: "Tie the arith sexpr operand predicate to its lowering: `sexpr_args_are_int_operands` and `funccall_to_ssa` agree by hand"
 status: open
 priority: P4
-kind: hardening
+kind: cleanup
+component: [sash]
 depends: []
 gates:
   - "one classification of an arith sexpr decides how its arguments lower, and both `funccall_to_ssa` and `ir::sexpr_operand_step` ask it"
@@ -46,3 +47,12 @@ dispatches on that classification and `sexpr_operand_step` reads it. A
 private second statement of one answer is the hazard that
 [`sweep-private-duplicates-of-shared-walkers`](sweep-private-duplicates-of-shared-walkers.md)
 names.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: filed in journal 705 and unchanged since.
+funccall_to_ssa (transform/expr_handlers.rs:908-934) still probes
+try_arith_wait, try_arith_int_intrinsic and resolve_nullary_sexpr without
+asking sexpr_args_are_int_operands (1093-1095), whose only caller is
+ir::sexpr_operand_step (ir.rs:1857-1865). sx.46, sx.48 and sx.49 exist in
+spec/arithmetic.sh.

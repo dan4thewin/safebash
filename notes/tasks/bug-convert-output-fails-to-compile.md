@@ -2,6 +2,7 @@ title: "BUG: sash-convert emits programs that fail to compile, without a `# MANU
 status: open
 priority: P3
 kind: bug
+component: [sash-convert]
 depends: []
 gates:
   - "every row under What converts to a program that compiles and prints what bash prints, or the failing line carries a `# MANUAL:` marker naming the change the user must make"
@@ -188,3 +189,23 @@ Recommendation (made during D1, not yet ruled), by group:
 Found during the batch-531 port (step D1, converting the D1 corpus and
 checking that each output compiles). Filed under DG's rule for the port that
 questions and uncovered cases become backlog tasks.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: all 46 catalogue rows reproduce with their recorded
+first error, and no gate is met (no MANUAL markers added, m9 still two
+statements, no pinning specs). Drift: the `$#` doc table is now
+convert.rs:2167 (cited 1898), and the DD#46 comment is at 2195 (cited 1935),
+inside convert_function_args 2177-2252.
+
+m9's spurious extra `(( … ))` statement is not caused by `$?`. `/bin/true`
+plus `x=$(( $( [[ 0 == 0 ]] && echo 1 ) + 1 ))` emits it too, as does any `[[
+]]`/`[ ]` test or element write inside the capture. With `[ a = a ]` the extra
+line keeps the unconverted `[ ]`, and with `a[0]=1` it lacks `array a;`. `$(
+true && echo 1 )` does not trigger it. "Without the `$?` (m10) … there is no
+extra statement" therefore holds only if m10 also drops the test. All variants
+give SB4035 on both lines.
+
+FLAG for DG: the Fix section's per-group recommendations are still "not yet
+ruled" (D1; journals 698, 700): int typing, numeric operators, `: @args`,
+collections/fills and splat temporary arrays.

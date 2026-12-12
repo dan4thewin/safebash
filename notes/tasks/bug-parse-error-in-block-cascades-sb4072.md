@@ -2,6 +2,7 @@ title: "BUG: a parse error inside a block also reports SB4072 at the block's clo
 status: open
 priority: P4
 kind: bug
+component: [sash]
 depends: []
 gates:
   - "every still-invalid program under What and Cause reports its own diagnostics and nothing at a block's closing `}` (k4 reports SB4020 alone)"
@@ -182,3 +183,29 @@ whose new errors at a `-` (SB4019, SB4014) cascade the same way.
 Probes: `files/port-f1f4-probes.tar.gz`, directories `bl/` (cs1, cs2), `bk/`
 (ds1), `cz/` (k1, k3, k4, z1, z2, w1), `kw2/` (h1, h3, r7, r8), `kw5/` (m4)
 and `sk/` (c13, c22, c24).
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c (native; C identical for v1 and k4): the cascade is
+unchanged.
+- v1 SB4070 1:19 + SB4072 1:29; w2 SB4020 1:10 + SB4072 1:31.
+- cs1 SB4019 1:8 + SB4072 1:15; cs2 SB4014 1:8 + SB4072 1:43.
+- k4 SB4020 2:5 + SB4072 at 4:1 and 6:1.
+- h1 SB4020 1:4 + SB4072 3:1; c13 SB4027 1:4 + SB4072 1:14; c22 SB4027 3:8 +
+  SB4072 5:1.
+- r8 SB4072 7:3 + SB4072 9:1; k1 gives SB4070 alone; z1/z2 keep their correct
+  SB4072.
+
+Gate 5's coordination is complete: q-clause-on-next-line is done (journal 682;
+clausenl.1-.7), skw.20 is retired, and m4/r7 now compile and run in both
+backends (DD68), which is not evidence for this fix. The cause is intact at
+new lines: parse_body_until (parser.rs:558) still returns the first error via
+`?`; parse_top_level_item is at 205; recover (240) still skips to the next
+newline or `;`; stray_block_keyword (382) keeps its has_recovered guard;
+unrecognized_operator_diag is at 4246.
+
+FLAG for DG: the recovery approach is unruled: (b) brace-aware recovery from
+the statement's starting depth (the recommendation; it fixes both shapes and
+keeps z1/z2), with (a) in-block recovery as a follow-up to report k3's later
+errors; (a) alone; or (c) the one-line has_recovered guard on `}`, which gate
+2 forbids.

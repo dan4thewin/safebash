@@ -1,7 +1,8 @@
 title: emit_c's var-slot fallback is wider than native's, and it is live
-status: ready
+status: open
 priority: P2
-kind: bug?
+kind: bug
+component: [sash]
 depends: []
 gates:
   - explain all 20 exact-version misses in load_var_or_empty_c
@@ -81,3 +82,18 @@ that `map_inst_versioned`'s comment records as having segfaulted once already.
 Delete the tiers before step 1. They are load-bearing today — 20 call sites
 depend on them, and removing them blind turns a green sweep red with no
 information about why.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: emit_c.rs load_var_or_empty_c (3268-3279) still has
+three lookup tiers, while native load_var (codegen/value_handlers.rs:46-53)
+uses types::var_slot (types.rs:116), which ICEs on a miss. The backends still
+make different claims about a missing slot. No output divergence has been
+established, and none of the gate's explanations is recorded. Status `ready`
+becomes open; the filed kind was "bug?".
+
+Drift: the callers are now emit_param_expansion (emit_c.rs:3230) and
+disposition_source_c (3316), and the lower_value caller is gone. The inline
+comment cites a nonexistent `find_var_slot (codegen/types.rs:189)`. The
+coverage line numbers and the "20 exact-version misses" figure need
+re-measuring.

@@ -1,7 +1,8 @@
 title: "Decide explicit multiline regex syntax"
 status: open
 priority: P3
-kind: decision
+kind: question
+component: [sash, sash-rt]
 depends: [bug-regex-line-anchors]
 gates:
   - "DG selects the opt-in spelling and scope before implementation"
@@ -29,3 +30,12 @@ literal-regex caching retain their separate owners.
 See [DD39](../decisions/DD39-glob-regex.md),
 [DD63](../decisions/DD63-regex-quoting-interpolation.md) and
 [journal 642](../journal/642-regex-subject-boundaries.md).
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: the dependency bug-regex-line-anchors is done (journal
+642). The opt-in spelling is still a deferred DG decision (status.md:853;
+DD39:135 and DD63:140 point here). `str s=$'a\nb'` matches neither `^a$` nor
+`^b$`, since anchors match the whole subject, and `^a.b$` does not match
+because `.` excludes newline (DD39:125). The filed `kind: decision` maps to
+question.

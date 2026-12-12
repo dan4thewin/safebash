@@ -1,7 +1,8 @@
 title: "Retire command groups; keep `&&` and `||` blocks as `if` sugar"
 status: open
 priority: P3
-kind: work
+kind: compiler
+component: [sash]
 depends: []
 gates:
   - "implement DD55/DD68/DD70/DD95's accepted conditional-block sugar and general-group retirement in native and C"
@@ -111,3 +112,14 @@ flow task so an earlier syntax error does not masquerade as proof of
 their independent checks. Allocate fresh ids above the database
 high-water marks for changed contracts, then predict additions,
 retirements, flips and totals from the actual fixture migration.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: the DD55/68/70/95 retirement (journal 596) is not
+implemented. A standalone `{ echo z }`, `! { /bin/false } && echo y`, `return
+{ /bin/true }` and `- { … }` still compile through parse_group (now
+parser.rs:1419-1434; cited 1365-1380). Groups are still pinned by bc.g4-g8
+(brace.sh:184-207), 55.51-.56 (errors.sh:1471-1495), 18.8 (functions.sh:85)
+and bng.22/.23. `&&`/or-list blocks stay as `if` sugar. A pipe, redirect or
+`&` on a group is already refused by SB4022/SB4021/SB4024, which is not
+evidence for this retirement.

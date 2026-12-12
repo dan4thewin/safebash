@@ -1,7 +1,8 @@
 title: "Enforce statement boundaries, uniform binding lists and local capture/attest pairs"
 status: open
 priority: P4
-kind: work
+kind: compiler
+component: [sash]
 depends: []
 gates:
   - "DD71's whole-statement boundaries need no extra separator; a value's closer is not a statement boundary, in native and C"
@@ -244,3 +245,17 @@ No separator diagnostic number is selected by this recording.
 Probes: `files/port-f1f4-probes.tar.gz`, directories `bk/` (sp1, sp5, sp8,
 sp9), `sq2/` (d1–d3), `bl/` (g4a–g4c, cs19) and `wr2/` (rt1 is `rpt`, rt2
 is `rpt8` with its two-line twin `rpt4`, rt3 is `rpt3`, and `rpt7`).
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: the DD71/DD121 rules (journal 599; 872cca62 was
+docs-only) are not implemented. `s=x /bin/echo hi` still compiles and prints
+hi, then x. The declaration list `str a=$(- getenv HOME) b=clean; attest a` is
+accepted, and with two captures in a declaration list only the second attest
+gets SB5088. at_declaration_end (parser.rs:1278-1330) defers here.
+
+Plain assignment lists already check attest adjacency per binding (`a=$(…)
+b=clean; attest a` gives SB5088); only declaration lists keep the list-wide
+exemption. Already settled: `int n=1 /bin/echo hi` is SB4014, `int n=1 m=2
+echo hi` is SB5092, `if … { } echo done` compiles, and q-clause-on-next-line
+is done.

@@ -1,7 +1,8 @@
 title: Require explicit regex validation for literal function arguments
 status: open
 priority: P2
-kind: work
+kind: compiler
+component: [sash]
 depends: []
 gates:
   - "literal arguments do not implicitly certify runtime regex parameters"
@@ -75,3 +76,12 @@ Ordinary native enforcement is deferred. The experiment's
 [regex owner](../../notes-exp/tasks/cpp-regex-target-alignment.md) adopts
 the stricter rule on its syntax-deferred export route without making the
 independent consumer reconstruct source proof analysis.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: the DD132 R3 refinement is accepted with "native
+implementation pending (2026-12-04)" (DD132 ~129-137). `fn f { if [[ abc =~ $1
+]] {echo match} }; f "^a"` is still accepted and prints match, though it must
+be rejected; `f "["` gives SB5106 at the call site. Anchors: materialize_args
+is at transform/functions.rs:32; element_certificate and array are in
+regex_proof.rs. The filed kind was work.

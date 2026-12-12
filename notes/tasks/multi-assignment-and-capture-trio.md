@@ -1,8 +1,10 @@
 title: "multiple assignment via return; external capture as (stdout, status, stderr) trio"
-status: closed
+status: done
+outcome: wontfix
 priority: P2
 closed: 2026-09-12
-kind: decision
+kind: question
+component: [sash]
 depends: []
 gates:
   - "DG decides the design of general multiple-value return + multi-target binding, and the external-capture trio (stdout/status/stderr) that reuses it — see the axes below. Blocks any implementation; capture the resolution of the SB4025/DD#55 conflict here too."
@@ -141,3 +143,15 @@ if you don't (`out = $(cmd)`), today's DD#55 abort stays. One rule:
   (predicate functions), DD#24 (function-capture clean).
 - The `$(- cmd)` failing-capture **abort bug** is being fixed independently
   (it contradicts DD#55's *current* spec regardless of this decision).
+
+## Backlog grooming, 2026-12-12
+
+Closed: wontfix, as DG recorded ("CLOSED (DG, 2026-09-12)", added in
+cc9aea51): "DD#88 solved the real problem; the residual capabilities have no
+driver … DG closed it rather than design six axes". DD88 shipped in fac082f0
+(journal 236). The status value is normalized.
+
+Stale elsewhere: DD88:44-46 and :343-347 still say the trio "remains deferred
+to" this task. The closure table's "today" cell is also stale: a straight-line
+`int st=$(status)` after a capture is now SB5012, and status is readable only
+in the capture's or-list or `if` handler (DD55).

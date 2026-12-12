@@ -1,5 +1,7 @@
 title: Extract InstCtx setup boilerplate from codegen handlers
-status: deferred
+status: open
+kind: cleanup
+component: [sash]
 depends: []
 gates: []
 investigated: 2026-06-08
@@ -124,3 +126,13 @@ borrows.
 
 No new evidence; the options remain the two the investigation named (rewrite
 17 handler bodies, or a macro), neither a clear win.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: not done, but the duplication has shrunk. The `let
+vars = &mut *ctx.vars` destructure is now at 7 sites (codegen/dispatch.rs x6,
+inst_handlers.rs x1), down from 17, and it is no longer the top block_dupes
+hotspot. Status `deferred` becomes open.
+
+FLAG for DG: filed with neither option a clear win and no decision recorded;
+at 7 sites, close or keep?

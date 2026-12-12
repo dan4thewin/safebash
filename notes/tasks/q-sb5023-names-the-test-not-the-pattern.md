@@ -1,7 +1,8 @@
 title: "Improve identification of offending static regex patterns in SB5023"
 status: open
 priority: P3
-kind: work
+kind: compiler
+component: [sash]
 depends: []
 gates:
   - "When undertaking the task, evaluate diagnostic approaches, including per-pattern positions, explicit pattern text and a catalogue of unique regexes"
@@ -98,3 +99,15 @@ Found during the batch-531 port (step F15). Its discussion had said SB5023
 would be reported at the regex operand's own span; that holds for operands
 and dispatch arms only. Filed under DG's rule for the port that questions
 and uncovered cases become backlog tasks.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: DG accepted the goal on 2026-11-10 and deferred the
+approach to delivery; DD39 R5 requires identifying the offending pattern, and
+the task says it "is implementation work, not an unanswered question" (the q-
+prefix is historical). Positions are unchanged: SB5023 still reports the test,
+operand or dispatch span. check_regex_literal, check_static_regex_operand and
+check_static_regex no longer exist; the only raise site is check_regex_pattern
+(validate.rs:3274-3301), called from check_test_regex_patterns (3209, test
+span), check_regex_operand (3252, re.span) and check_dispatch_regex_patterns
+(3265, p.span). The filed kind was work.

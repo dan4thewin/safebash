@@ -2,6 +2,7 @@ title: "Converted `cd`, `exit` and `exec` redirections inside a command substitu
 status: open
 priority: P2
 kind: bug
+component: [sash-convert]
 depends: []
 gates:
   - "`cd1` and `cd3` keep the caller's working directory in both backends, or the compiler rejects their converted text"
@@ -123,3 +124,11 @@ To decide when the task is worked:
   commands is faithful. Lean: loud first.
 
 A `# MANUAL:` marker alone is a comment and compiles, so it is not enough.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c. Silent: cd1 prints "/" twice; cd3's binary writes
+bin/out.txt where bash writes work/out.txt; ex3 prints nothing with rc 0; ex2
+exits rc 3; fd1 prints "[a]" with rc 2 and no diagnostic. Loud as recorded:
+sub1 MANUAL+SB4014, um1 SB5011, tr1 MANUAL+SB4043/SB5011, sh1 SB5011, xp2
+MANUAL+SB5011, pl3 SB4022.

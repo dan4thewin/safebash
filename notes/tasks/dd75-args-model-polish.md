@@ -1,8 +1,10 @@
 title: "DD#75 §5 args model — remaining polish (len/join/keys on args, $* removal, $@→@args for >9, recursion guard)"
-status: closed
+status: done
+outcome: pushed
 closed: 2026-09-12
 priority: P3
-kind: task
+kind: compiler
+component: [sash]
 depends: []
 gates:
   - "$(len args) / $(join args) / $(keys args) resolve the implicit args array (currently fall through to external — `args` is not in the intrinsic-recognition collection set)"
@@ -127,3 +129,12 @@ as for any other unknown token in cmd position."* `shift` already gets
 SB5011; once `export`/`declare`/`typeset`/`readonly`/`select` join it, the
 generic message **is** the answer and no per-word hint is wanted. Tracked in
 `notes/tasks/drop-removed-builtin-table.md`.
+
+## Backlog grooming, 2026-12-12
+
+Closed: pushed. Journal 269 records items 1-4 as already delivered, and item 5
+became drop-removed-builtin-table (done); commit cc9aea51 records the task as
+"dissolved". Probes: `$(len args)` gives 3, `$(join args ,)` gives a,b,c,
+`$*`/`$@` give SB5045, non-tail recursion gives SB5037, and shift/select give
+SB5011. Specs 75.23-75.26, 81.14-81.16, cov.168, cov.169, cov.188,
+cov.230-cov.232, rec.3-rec.9, tailcoll.2.

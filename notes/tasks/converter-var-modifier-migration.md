@@ -1,7 +1,8 @@
 title: "sash-convert: migrate dropped ${var:OP} modifiers → native builtins/forms"
-status: ready
+status: open
 priority: P3
-kind: feature
+kind: component
+component: [sash-convert]
 depends: [vet-var-modifiers]
 gates:
   - "`${x^^}`/`${x,,}` → `$(toupper x)`/`$(tolower x)`"
@@ -57,3 +58,22 @@ Note the kept forms are unchanged and need no rewrite: `${x:-default}`
   the DD#63 regex-string family (all already implemented in the compiler).
 - The compiler-side reject (SB4034) is done; this task is purely the
   converter's migration support.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: the dependency vet-var-modifiers is done (DD65), and
+all 13 dropped forms still pass through unchanged with no MANUAL, each giving
+SB4034. Status `ready` becomes open.
+
+New loud row vm1, reproduced: `z=dflt; y=${x:-$z}; echo "$y"` (bash prints
+dflt) passes through unchanged and gives SB4070 with no MANUAL. The
+output-fails-to-compile catalogue has no `:-`/SB4070 row.
+
+Drift: (1) `${x:?msg}` is kept, not dropped. DD65 strikes `:?` from the
+dropped set (DD65:59-63, 85) and DD77 restores it, so the `:?` gate and table
+row (lines 13, 40) are obsolete. (2) The builtin spellings changed: `$(toupper
+"$x")`/`$(tolower "$x")` take a value; `sub`/`gsub` return text plus a
+boolean, so a text-only use needs `$(- sub "$x" re '')` or it is SB4018;
+`basename`/`dirname` take values. (3) `:-` defaults are literal-only (DD65
+rule 1, SB4070), so lines 46-47 ("kept forms … need no rewrite") are false,
+and `${x:=d}` → `x=${x:-d}` holds only for a literal d.

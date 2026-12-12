@@ -2,6 +2,7 @@ title: "Should sash reject bash's `$[ … ]` instead of printing it as text?"
 status: open
 priority: P3
 kind: question
+component: [sash]
 depends: []
 gates:
   - "DG rules: keep `$[` as literal text, reject it with a diagnostic directing to `$(( … ))`, or accept it as sugar"
@@ -34,3 +35,10 @@ Options:
 Recommendation: 2. DD#67 dropped forms that fail its 1-to-1 test, and in
 the forms I see dropped, a familiar bash spelling fails loudly rather than
 meaning something else.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: no ruling. `echo $[1+2]` prints `$[1+2]` and `echo
+"$[3]"` prints `$[3]`. The converter side is done
+(bug-convert-dollar-bracket-arithmetic, journal 699), and
+dd67-bash-sugar-sweep is done with `$[` left as "review — no verdict".

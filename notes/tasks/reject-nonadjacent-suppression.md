@@ -1,7 +1,8 @@
 title: "Require command-adjacent suppression; reject assignment prefixes and whole-list reach"
 status: open
 priority: P3
-kind: bug
+kind: compiler
+component: [sash]
 depends: []
 gates:
   - "Assignment-prefix - receives a located refusal in native and C, independent of taint switches; no implicit rewriting to an inner prefix"
@@ -112,3 +113,15 @@ mark. Prove the focused refusals and barriers against the before binary
 and appropriate reversions, retaining legal preservation controls.
 Measure impact before predicting NEW/RETIRED/FLIPS/TOTAL; the historical
 three-spec B84 block is not a complete impact estimate.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: the DD55 rule (journal 588) is delivered only for the
+lookup subset (journal 663, 51398851, lookup.30/.31/.64/.65). Still compiling:
+`- x=$(/bin/echo hi)`, `- x=$(/bin/false)` (continues with x empty), `- x+=…`,
+`- a[0]=…` and `- x=lit`. Suppression still reaches the whole list (`-
+/bin/false` or-listed with `/bin/false` continues), and errors.sh 55.145-.147
+(4321-4331) pin that. The operand barrier already holds for an integer value
+call (`- (( n += (f) ))` with a failing f aborts); captures in arithmetic are
+SB4035, so the capture half can only be shown on assignment forms. The filed
+kind was bug.

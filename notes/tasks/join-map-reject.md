@@ -1,7 +1,9 @@
 title: "`join <map>` silently drops the keys — reject it (SB4030)"
-status: closed
+status: done
+outcome: not-a-bug
 priority: P2
 kind: bug
+component: [sash]
 depends: []
 gates:
   - "`$(join m)` on a map is a compile error (SB4030), like `keys` on an array"
@@ -78,3 +80,10 @@ No `values` builtin is needed: `join m SEP` gives the values, `keys m` the
 indices.
 
 Specs `spec/var_modifiers.sh` af.5–af.10.
+
+## Backlog grooming, 2026-12-12
+
+Closed: not-a-bug, as DG recorded ("REVERSED 2026-09-11 (DG) — not a bug;
+values-only is correct", task line 48; DD75:353-357; journal 266:138). Specs
+var_modifiers.sh af.5-af.10. Probe: `map m=([k1]=v1 [k2]=v2)` then `echo
+"$(join m ,)"` prints v1,v2. The status value is normalized.

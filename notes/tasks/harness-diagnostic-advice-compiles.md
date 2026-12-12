@@ -1,7 +1,8 @@
 title: "Harness: every diagnostic's suggested spelling compiles, as a standing gate"
-status: ready
+status: open
 priority: P3
-kind: infra
+kind: tooling
+component: [spec, sash]
 depends: []
 gates:
   - "a harness triggers each diagnostic that suggests a spelling and compiles the suggestion"
@@ -62,3 +63,12 @@ decision, not an implementation detail.
 are the current hand-written instances of the pattern the harness would
 generalise. They are the right shape to copy: assert the message text **and
 run the recommended form**.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: not built. `Diagnostic` (sash/src/diagnostic.rs:9-14)
+has no suggestions field, and nothing compiles rendered advice.
+
+FLAG for DG: the approach is still DG's call: (a) a phrasing convention plus
+parser, (b) a structured `suggestions` field on `Diagnostic`, or (c) a
+hand-kept fixture table.

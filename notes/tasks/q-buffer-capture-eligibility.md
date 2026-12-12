@@ -1,6 +1,8 @@
 title: Consider wider compiler-owned capture buffering
-status: backlog
+status: open
 priority: P3
+kind: question
+component: [sash]
 depends: []
 
 DG chose existing buffer paths first for DD127's read boundary (2026-11-02,
@@ -84,3 +86,14 @@ eagerly collecting an arbitrary producer's whole output is not equivalent.
 Measure the benefit and discuss the eligibility change with DG before
 implementation. Do not add dynamic taint tags, descriptor alias guards or
 process isolation as an incidental part of this optimization.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: status `backlog` becomes open; status.md:254 and
+:566-567 say "Negated-test capture buffering remains backlogged". Probe: `fn f
+{ if ! [[ $1 =~ : ]] { echo $1 } }` with `s=$(f warm)` still gives SB5020,
+while the `if [[ ! … ]]` variant compiles and prints warm. Drift:
+parse_negated is now parser.rs:1609-1663 (cited 1590-1595); shape_is_pure is
+capture_purity.rs:68-84. bug-read-source-capture-unlowered is done (journal
+680), and bug-validator-taints-clean-pipe-while-reader is closed as
+superseded.

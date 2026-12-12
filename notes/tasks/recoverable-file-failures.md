@@ -1,7 +1,8 @@
 title: Make path-specific file failures catchable and suppressible
 status: open
 priority: P2
-kind: bug
+kind: compiler
+component: [sash, sash-rt]
 depends: [runtime-failure-classification]
 gates:
   - "sash-owned path-specific file failures identified by the DD130 inventory have real recoverable handling; missing handling support is not relabeled fatal"
@@ -172,3 +173,18 @@ open must not undo or pretend to skip completed argument effects. The
 direct builtin stderr optimization is independently owned by
 `bug-builtin-stderr-backup-restore`; retain its actual-effect proof rather
 than suppressing SB5101 around unused machinery.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: accepted but undelivered: DD130 R3 (path-specific file
+errors are recoverable) and DD88's slurp capture-condition (journal 610);
+status.md:858-862 calls it independent work. `- /bin/true > missing/out; echo
+continued` aborts with rc 1, and `if target=$(< missing/file)` gives SB4025;
+if/or-list handling of a plain redirect failure already works. The filed kind
+was bug, but most of the work is accepted rules.
+
+One live defect is tracked by gate 8: `if target=$(predicate 2>missing/file)`
+enters ERR (prints ERR:1, rc 1), while `if predicate 2>missing/file` takes the
+false branch (rc 0), contradicting the delivered predicate-capture-conditions
+gate ("agree with plain predicate calls"). The dependency
+runtime-failure-classification is open.

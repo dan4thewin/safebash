@@ -1,7 +1,8 @@
 title: "Reject literal NUL in regex patterns; consider banning raw source NUL"
-status: pending
+status: open
 priority: P2
-kind: task
+kind: question
+component: [sash]
 depends: []
 gates:
   - "NUL-valued regex patterns diagnose explicitly rather than compiling a prefix"
@@ -60,3 +61,19 @@ Add focused specs for the exact diagnostic, including bytes after the NUL,
 an empty prefix, and computed patterns. Keep escaped NUL string-value
 controls, and use an independent expected failure rather than another
 backend as the only oracle.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: status `pending` becomes open. The pattern half is
+delivered: SB5023 "pattern contains null byte" (regex_validate.rs:39;
+rxcompile.1 at regex.sh:713-716, added at 2bf0550f, dual-mode); sash_is_regex
+(sash-rt lib.rs:2864-2867) rejects NUL, and DD132 R3 makes r? proof mandatory
+(journals 648/661; regexvalid.4 covers the edge shapes). A literal function
+argument containing NUL gives SB5106, and escaped `$'\x00'` values remain
+supported. Raw NUL in source is accepted: inside a double-quoted echo string
+it compiles and prints the byte, and in a comment it compiles. The filed kind
+task maps to question.
+
+FLAG for DG: only gate 2 is undecided, the scope of a source-wide raw-NUL ban
+(the task says it is "not an adopted policy"). Settle it, or close the task
+since the pattern half is delivered?

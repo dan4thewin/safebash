@@ -2,6 +2,7 @@ title: "BUG: a sed-expansion index on an indexed array gets the capture advice, 
 status: open
 priority: P3
 kind: bug
+component: [sash]
 depends: []
 gates:
   - "a `${k:s/…/…/}` index on an indexed array is still SB4030 in every spelling, with advice the author can follow"
@@ -71,3 +72,14 @@ Two other tasks lead more programs to this message once they land:
 Found during the batch-531 port (step F15, beside finding c22 of the sed
 probes). Filed under DG's rule for the port that questions and uncovered
 cases become backlog tasks.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: a09 and a10 (3:6) and ic6 (3:1) still give SB4030 with
+the capture advice ("Declare the command as an int-returning function… `fn f
+-> int`"); the `str j=${k:s/x/1/}` migration prints 20. The Related section is
+stale: bug-subscript-key-check-skips-positions and
+bug-arith-braced-subscript-index-second-grammar are done (journal 670). ic11
+and a12 now reach this capture message, and a12 adds a second SB4030 ("string
+cell in arithmetic"). The inline `${a[$(( ${k:s/x/1/} ))]}` still prints 20
+because bug-arith-operator-expansion-unconverted is open.

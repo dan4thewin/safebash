@@ -2,6 +2,7 @@ title: "Bug: SB5012/SB5094 check nested executable bodies against the enclosing 
 status: open
 priority: P2
 kind: bug
+component: [sash]
 depends: []
 gates:
   - "anonymous capture bodies start with unavailable status and no inherited latch; caller-derived reads get SB5012/SB5094 regardless of spelling, outer handling or nesting"
@@ -270,3 +271,15 @@ not from this filing's old counts.
   `bug-validator-taints-clean-pipe-while-reader`.
 - Refusing consumed `if`/loop results, including through `!`:
   `q-compound-as-condition` (policy settled, implementation pending).
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: sampled rows unchanged. False rejections: cb1, cb2
+(SB5012 at 1:21), cb3, cl2 (SB5094 at 2:8 and 3:6), p1 and w3 (SB5012 at
+1:49). Misses that compile: cb8, cb13, cl1, cb18, p2 and p5. Controls: cb5
+runs; cb14 is SB5012. The references to
+bug-validator-taints-clean-pipe-while-reader's "false SB5020" (w5) are stale:
+that task is superseded by DD127, so w5's SB5020 is correct and `${x:!}` is
+required handling, not a workaround. bug-sb5012-message-names-no-command is
+done (journal 684); cb2's "no preceding command" text follows from its false
+rejection.

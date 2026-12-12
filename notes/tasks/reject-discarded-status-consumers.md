@@ -1,7 +1,8 @@
 title: Reject source-level consumption of a discarded status
 status: open
 priority: P3
-kind: bug
+kind: compiler
+component: [sash]
 depends: []
 gates:
   - "Directly suppressed results in conditions, logical-list decisions, capture conditions and status return producers receive located refusals in native and C, independent of taint switches"
@@ -107,3 +108,13 @@ Use focused native/C refusals and preservation specs with before/reversion
 controls. Give changed contracts fresh ids above the spec.db historical
 high-water mark. Measure NEW/RETIRED/FLIPS/TOTAL before the full gate;
 do not treat the old table as a fresh impact census.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: the DD55 rule (journal 589) is delivered only for the
+getenv subset (journal 663, lookup.27/.28). Still compiling: `if - /bin/false`
+(takes else), `- /bin/false && echo y`, `if x=$(- /bin/false)`, `while - …`, a
+fully suppressed pipeline as a condition, a suppressed middle clause in an
+or-list, and `return` of an or-list ending in a suppressed command. `return -
+/bin/false` is a pre-existing parse error (SB4014), not coverage. The filed
+kind was bug.

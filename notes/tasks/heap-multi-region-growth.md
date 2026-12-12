@@ -1,7 +1,8 @@
 title: "Grow the heap on demand instead of reserving one fixed region"
-status: ready
+status: open
 priority: P3
-kind: feature
+kind: question
+component: [sash-rt]
 depends: []
 
 # Grow the heap on demand instead of reserving one fixed region
@@ -41,3 +42,17 @@ crash.
   *initial* reservation.
 - `hp.1`-`hp.3` need rework: they pin abort-on-exhaustion via an explicit
   1 MB heap, which on-demand growth would no longer exhaust.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: status `ready` becomes open, and it overstated the
+task. Journal 274 records DG choosing option B (256M NORESERVE plus
+--heap-size, now DD107) and leaving growth (option A) open here; no record
+adopts it. DD107 R1 still says "one fixed reservation", heap4.c is still
+single-region (xStart/pxEnd; sash_heap_init takes one region), and hp.1-7
+(spec/misc.sh ~426-481) pin the fixed-capacity abort. The filed kind feature
+maps to question until a decision exists.
+
+FLAG for DG: delivery contradicts DD107 R1 and changes what R2's --heap-size
+means (an initial region or a hard cap). Adopt growth and amend DD107, or
+close this?

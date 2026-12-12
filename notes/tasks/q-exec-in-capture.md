@@ -1,7 +1,8 @@
 title: "Reject process-replacing exec inside stdout captures"
 status: open
 priority: P3
-kind: bug
+kind: compiler
+component: [sash]
 depends: []
 gates:
   - "Direct and transitive exec PROGRAM in stdout-capture bodies receive a located compile-time refusal in native and C, independently of taint switches"
@@ -116,3 +117,19 @@ Before/reversion evidence must show that the new refusal is doing the
 work. Measure all affected specs before predicting the full gate; this
 recording makes no sweep-count or zero-impact prediction. No compiler,
 runtime or spec implementation has been made by accepting the decision.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: DD86 "No process-replacing exec in a capture" (DG
+2026-11-08, journal 587) is not implemented. `str x=$(exec /bin/echo hi)`
+still compiles, prints only "before" and exits 0 (with --no-taint or an
+attest). A `fn f { exec … }` captured as `$(f)`, and an integer helper whose
+exec runs inside a capture, are also accepted. cap.35/.36 (misc.sh:947-964)
+still pin acceptance; migrate them.
+
+The recorded fd-only control `$(exec >/dev/null)` now gets SB4075 (a capture
+with no writer; 5fb0d462, journal 497). A legal fd-only control is `str
+x=$(exec 2>/dev/null; echo hi)`, which prints `after [hi]` in both backends.
+`fn f -> int { exec /bin/echo hi }` alone gets SB4037, so integer-helper
+fixtures need an explicit return after the exec (see
+q-exec-terminates-integer-function).

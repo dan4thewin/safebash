@@ -1,7 +1,8 @@
 title: "Research: structural defect detectors beyond coverage"
 status: open
 priority: P3
-kind: research
+kind: audit
+component: [sash, repo]
 depends: []
 gates:
   - "a candidate is adopted only if it finds a defect on code where the answer was NOT already known"
@@ -108,3 +109,9 @@ against the labelled set (344 ×2, 346, 347), and run it on HEAD. Adopt into
 `contrib/` and wire to the pre-commit hook **only** if it clears the gate
 above. Note 348's shape (duplicated computation, not duplicated variant sets)
 needs a different signal; none is proposed.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: no detector has been added to contrib/ since filing
+(journal 349). The motivating fall-through shape is still in check_expr_reads,
+now at sash/src/validate.rs:13704 (comment at :13724).

@@ -1,5 +1,7 @@
 title: Audit DDs for scope boundaries stated out loud but never enforced
-status: next
+status: open
+kind: audit
+component: [sash]
 depends: []
 gates:
   - every DD grepped for a sentence that grants a form in another position
@@ -29,3 +31,10 @@ both of DD#117's misses compiled clean.
 
 Not a documentation exercise. Anything found is a bug under the standing
 policy, and gets fixed rather than recorded.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: no journal or commit records the sweep, and the stem is
+referenced nowhere else. The premise is intact: DD117:85-86 still grants
+"Append remains available as a *statement*", and the task's phrase grep hits
+26 DD files, none recorded as probed. Status `next` becomes open.

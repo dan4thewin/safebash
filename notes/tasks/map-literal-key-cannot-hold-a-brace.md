@@ -1,6 +1,8 @@
 title: "A map's literal key cannot contain `}` or `{`, but a runtime key can"
 status: open
 priority: P3
+kind: bug
+component: [sash]
 
 # A map's literal key cannot contain `}` or `{`, but a runtime key can
 
@@ -51,3 +53,23 @@ Needs specs on both sides, and a check of what bash does with
 `m["a}b"]` before committing to accepting it at all; "reject it loudly in
 both places" is also a coherent answer and may be the better one, since a
 brace in a key is unreadable whatever the parser thinks.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: the premise has drifted, and this is now a defect
+against an implemented rule. Under DD80's operand-word keys (DG 2026-11-24),
+`m["a}b"]=w` stores and `"$m["a}b"]"` reads back w, and `${m["a]b"]}` works.
+But `${m["a}b"]}`, quoted or unquoted, fails with SB4057 "unterminated `"`
+string", although DD80 R3 desugars `$a[K]` to `${a[K]}` and R1/R3 share one
+key grammar; the text also wrongly says the string is "never closed". `map
+m=([a}b]=v)` gives SB4014.
+
+The "Why it is low priority" section is now false: a brace-bearing key can be
+written (by element assignment or a runtime key) and read with `$m[...]`, so
+the braced-read failure is observable. Quoted keys in map literals (`map
+m=(["ab"]=v)`) get a misleading SB4031; that belongs to
+bug-map-literal-drops-elements.
+
+FLAG for DG: DD80 (lines 45-48) leaves the `[KEY]=VALUE` literal-entry grammar
+unchanged. May literal-entry keys hold braces (accept, or reject loudly)? The
+braced-read side is no longer a choice under DD80 R1/R3.

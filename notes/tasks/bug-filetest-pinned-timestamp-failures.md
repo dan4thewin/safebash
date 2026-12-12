@@ -2,6 +2,7 @@ title: Intermittent file-test failures with pinned timestamps
 status: open
 priority: P2
 kind: bug
+component: [spec]
 depends: []
 gates:
   - Capture the actual file timestamps and executable identity during a failing run.
@@ -71,3 +72,20 @@ the three expected corrections: 13403 passing and 13 existing skips.
 All 13416 pre-acceptance statuses are restored, with no new or retired IDs.
 This permits slice acceptance without weakening the assertions; the cause
 and repair gates above remain open.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c. dc432e03 (journal 692) repaired the fixtures: `touch
+-c`, whole-second require_times preconditions before ft.2-ft.5, and a
+deterministic `-c`-removal control; journal 691 (83a8c60d) moved ft.5's
+subsecond fixture to /dev/shm. spec.db records two native failures each for
+ft.2/3/5, on 2026-11-26 and 11-28: 2 of 840 runs before the fix (2 of the 36
+in its last ten days) and 0 of 26 since.
+Journal 692 attributes only the ARM reproduction (coreutils 8.30 left atime
+current) and claims no kernel or tool defect repaired; the guard runs before
+compilation, so a later atime change is still unguarded. The body's
+filetest.sh:24-46 reference predates the change.
+
+FLAG for DG: does the fixture repair plus the clean record close this, or do the
+x86 ordinary-gate failures need separate attribution? Either way, status.md's
+"cause is not established" needs reconciling.

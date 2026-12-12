@@ -1,7 +1,8 @@
 title: "Exec single external background jobs directly; reject the redundant exec prefix"
 status: open
 priority: P3
-kind: bug
+kind: compiler
+component: [sash]
 depends: []
 gates:
   - "A single external background job execs directly in its child in native and C; getcpid/$! identifies that command, not a wrapper"
@@ -124,3 +125,12 @@ the independent status/errno coverage. Changed contracts get fresh ids
 above the database's historical high-water mark. Use the real CLI in both
 backends, prove the focused changes against the before binary and
 appropriate reversions, then predict the full gate from measured impact.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: the filed kind bug predates DG's 2026-11-08/09 ruling;
+this task now delivers the accepted DD55 rule (DD55:794-822, "Implementation
+pending" at 819; journals 594/595). Neither half has landed in native or C:
+`/bin/sh -c "exit 3" &` then `- wait $!` still prints the wrapper's "command
+failed (exit 3)", `$!` is a wrapper fork, and `exec /bin/true &` compiles with
+no refusal.

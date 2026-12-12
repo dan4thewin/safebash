@@ -2,6 +2,7 @@ title: "sash-convert emits bash brace forms verbatim — a literal `a{b}` now fa
 status: open
 priority: P2
 kind: bug
+component: [sash-convert]
 depends: []
 gates:
   - "bash `echo a{b}` converts to something `sash` accepts and that still prints `a{b}`"
@@ -62,3 +63,19 @@ invent identifiers at all). **This part is a design call — do not pick a
 scheme without DG.** The alternative is to report the construct as
 unconvertible and let the author write the function: honest, no naming
 problem, but loses automation on a common bash idiom.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: unchanged since the 2026-09-30 measurement. `echo a{b}`
+and `echo a{echo z}` give SB4071; a group redirect gives SB4021; a group pipe
+gives SB4022; a plain group still converts and runs. Brace expansion is still
+untranslated (`a{b,c}` SB4071, `{1..3}` SB5011).
+
+This overlaps converter-compound-postfix, which prescribes the same function
+wrapping for postfix compounds; redirected and piped `{ }` groups need a
+single owner.
+
+FLAG for DG: two calls are unanswered. Synthesize a function (and how to name
+it) for a redirected or piped group, or report it unconvertible? DD125 rule 3
+makes a `__group_N` name ordinary and collidable. And does brace expansion
+belong here or in its own task?

@@ -2,6 +2,7 @@ title: "Converted writes inside a command substitution or a final pipeline stage
 status: open
 priority: P2
 kind: bug
+component: [sash-convert]
 depends: []
 gates:
   - "`i3`, `i4`, `ce`, `nest2`, `sc1`, `sc2` and `us1` print bash's output in both backends, or the compiler rejects their converted text"
@@ -141,3 +142,11 @@ whitespace hint.
 - [diag-introduced-nowhere-in-another-scope](diag-introduced-nowhere-in-another-scope.md):
   a name only a capture introduces, read after it, is rejected with
   typo wording.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c, native and C. Silently wrong: i3 "q q", i4 "z z", ce "2
+2", nest2 "q q", sc1/sc2 "b b", us1 "[] ". Loud: nest SB5039, sc3/pl1 SB4030.
+pl2 prints "[a]" and pl4 "s=ab" with only the readline CHECK. Still a
+prerequisite of bug-len-capture-local-binding (status.md:93); `nest` is still
+SB5039, so the ordering holds.

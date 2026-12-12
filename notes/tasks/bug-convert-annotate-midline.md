@@ -2,6 +2,7 @@ title: "BUG: `sash-convert --annotate` writes its `# was:` comment mid-line, whi
 status: open
 priority: P2
 kind: bug
+component: [sash-convert]
 depends: []
 gates:
   - "with `--annotate`, every program under What converts to one that prints what bash prints, as it already does without `--annotate`"
@@ -50,3 +51,11 @@ the implementer's choice.
 Found during the batch-531 port (step D1, while making `--annotate` keep the
 added quotes intact). Filed under DG's rule for the port that questions and
 uncovered cases become backlog tasks.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: still reproduces. i1 gives SB5050; d2 silently prints
+only "again x=0"; i2 silently prints "rc=0 # was: 0"; i3 gives SB4027; a3
+gives SB4068. There has been no converter commit since 5f98d24c (journal 699).
+Drift: apply_patches is now sash-convert/src/convert.rs:4046-4141 (cited
+:3177), and push_annotation is 4144-4149 (cited 3275).

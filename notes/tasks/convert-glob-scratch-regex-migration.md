@@ -1,7 +1,8 @@
 title: Adapt Bash conversion to accepted glob, scratch and regex contracts
 status: open
 priority: P2
-kind: work
+kind: component
+component: [sash-convert]
 depends: []
 gates:
   - "Select and record the converter migration policy before implementation; do not infer automatic reset, replacement, renaming or annotation from native-language adoption"
@@ -70,3 +71,14 @@ is a global in bash, and the converted `read` appends to whatever it
 already holds (DD131). A keyword placement that made it local would reset
 it, but would hide it from any later reader. Translating `mapfile`'s
 replacement is this task's question.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: DD131/DD132 are accepted and adopted in the compiler
+(journals 654, 661), but the converter is not migrated. Silent in native and
+C: m1 prints first|first (bash: first|second), m2 prints 2|4 (bash 2|2), m3
+prints 5 (bash 2). Loud: u1 SB5103, u2 SB5092, u3 SB5106.
+
+FLAG for DG: gate 1, the converter migration policy (reset, replacement,
+renaming or annotation), must be selected before implementation; m1-m3 are
+silently wrong today.

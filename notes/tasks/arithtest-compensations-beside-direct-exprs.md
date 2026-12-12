@@ -1,7 +1,8 @@
 title: "Eight hand-written `ArithTest` compensations beside `direct_exprs` calls"
-status: next
+status: open
 priority: P3
-kind: hardening
+kind: cleanup
+component: [sash]
 depends: []
 gates:
   - "`StmtKind::ArithTest` either yields its `Expansion` payloads from `direct_exprs` or the eight compensations are justified in writing"
@@ -55,3 +56,27 @@ trimmed callers is a judgement call, not an obvious win — **DG's call**.
 The argument for doing it: a ninth caller written next year will not know to
 write the compensation, and nothing will tell them. That is the failure mode
 this whole cohort keeps producing.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: direct_exprs (ir.rs:485-507) still yields nothing for
+StmtKind::ArithTest, and no DG ruling on yield vs compensate is recorded. Five
+callers compensate fully (ir.rs walk_own_exprs ~636; validate.rs
+check_elide_stmt ~6022, check_positionals_direct ~6311, dollar_at_stmt ~6498,
+check_stmt_exprs_and_bodies ~13618). The rest rely on other rules (an int
+default is SB4030; len is SB4035).
+
+Drift: the line references and the "8 of 13" count are stale. ArithExpr is now
+a struct whose `kind: ArithExprKind` holds Expansion (ir.rs:2664-2729).
+Current direct_exprs callers: ir.rs:632; type_check.rs:712; validate.rs 6018,
+6310, 6497, 6719, 6729, 11034, 11098, 13200, 13614.
+
+The "ninth caller" failure this task predicted has happened:
+subscript_subjects (validate.rs:11028-11035) sees an ArithTest only through
+walk_arith_subscripts, which prunes ArithExprKind::Expansion
+(ir.rs:1930-1936). Filed as bug-arith-test-scalar-subscript-crash (a clean
+compile that segfaults or ICEs).
+
+FLAG for DG: still DG's choice whether direct_exprs yields ArithTest's
+Expansion payloads or the per-caller compensations stay, justified in writing;
+the new bug weighs toward yielding.

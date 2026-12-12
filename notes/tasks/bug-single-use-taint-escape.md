@@ -2,6 +2,7 @@ title: "BUG: single-use taint exemption exceeds legal capture-site transposition
 status: open
 priority: P2
 kind: bug
+component: [sash]
 depends: []
 gates:
   - "single-use capture wrappers and their transposed bodies have the same taint permissions"
@@ -191,3 +192,14 @@ handler inputs and signal/failure precedence remain independent obligations.
 The [uniform caught-attest and prompt-EXIT owner](uniform-caught-attest-prompt-exit.md)
 records the intended resolution/protection change separately. It does not
 grant a named-storage escape.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: bad1-bad4 (the global `load`, the stdout-captured
+`load`, the transposed anonymous capture and the `fill =values` slot) compile
+and print `payload`, `done payload`, `done payload` and a slot value, so the
+overbroad permission is live for named and anonymous bodies and for slots. The
+allowed wrapper capture and the in-body repair compile. Listed in status.md
+Focus item 2. Kept as kind bug: DG's 2026-12-07 rule states the exemption's
+intended extent and the excess is a taint escape, though DD127 still grants
+the broader permission (e4, e8) and reconciling it is part of this task.

@@ -1,7 +1,8 @@
 title: "Refuse overwriting an unresolved acquisition"
 status: open
 priority: P2
-kind: work
+kind: compiler
+component: [sash]
 depends:
   - DD128-exit-err-adjacent-attest
 gates:
@@ -73,3 +74,16 @@ reports `$(argv 1)`'s `1` as a target). The `:!`, failed-acquisition and
 whether an unresolved origin was consumed by a forced read or count, and
 whether it came from a successful acquisition. Helper writes arrive through
 DD127 summaries and must be refused at the call, as SB5020 is.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: DG decided this on 2026-12-09 (recorded in the task);
+journal 694 and status.md ~140-160 list the owner as open. DD128 R9 is not
+amended and still says ordinary writes preserve taint. `str x=$(- getenv A);
+x=$(- getenv B); attest x [[ -n $x ]]` is still accepted. The depends entry
+names a decision file, not a task; the real prerequisite is this task's own
+DD128 amendment gate. The cited validate.rs insertion points still exist:
+SlotCx 11804, taint_scalar_assignment 8537, taint_array_literal_assignment
+8652, taint_command 8977, taint_reader_target 9059, for_pass 8366,
+taint_uncaught_list 8307, taint_if 7981, stmt_taints 5897, block_taints 8279
+and tainted_read_target 9131. The filed kind was work.

@@ -2,6 +2,7 @@ title: "Handle CLI stdout failures consistently, without panics"
 status: open
 priority: P3
 kind: bug
+component: [sash, sash-convert]
 depends: []
 gates:
   - "DD133 holds across stdout paths in sash, sash-expand and sash-convert: EPIPE is quiet exit 1; other write/flush failures are reported exit 1, never a Rust panic"
@@ -137,3 +138,16 @@ batch-531 branch. Measured 2026-10-26 on HEAD `b62c8a7`:
 Choose fresh spec ids from history and predict the full gate after the
 fixture inventory is known. Policy recording supplied neither an
 implementation nor a gate count.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c. DD133 is implemented only for sash-expand (journal
+706). sash still panics with rc 101 when stdout is /dev/full (`--help`,
+`--emit-c`, `--emit-ir`, the completion message), keeping the built binary,
+and on `--emit-c` EPIPE; a closed stdout already exits 0. sash-convert reports
+EPIPE loudly (rc 1, "stdout: Broken pipe").
+
+Line drift in sash/src/lib.rs: usage :736 (check_flags); `--emit-ir` :1009 and
+`--manifest` :1017 (maybe_emit_alt_output; emit_manifest no longer exists);
+`--emit-c` :1055; `--extract` :1087; completion message :1329. The converter
+path is sash-convert/src/main.rs:70-76.

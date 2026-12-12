@@ -2,6 +2,7 @@ title: "Bug: an array literal's elements are lexed as command arguments, against
 status: open
 priority: P3
 kind: bug
+component: [sash]
 depends: []
 gates:
   - "an unquoted `|`, `&`, `&&`, `||`, `{` or `}` inside an indexed element or a map value is a literal character of the element, as it is in a scalar value (m7, ar15, ar16), in both backends"
@@ -101,3 +102,12 @@ list.
   that says to quote it.** Recommended.
 - **(b) Balance parens inside an element.** `array a=(x(y)z)` would then
   hold `x(y)z`, at the cost of a second paren rule.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: all 18 rows still give SB4014 "expected expression" at
+their recorded positions; the scalar twins print their literals.
+
+FLAG for DG: gate 2 needs rulings on Q1 (`<`/`>` inside an element) and Q2
+(parentheses inside an element); neither is recorded in DD71 or any journal
+after 537.

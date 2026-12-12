@@ -1,5 +1,7 @@
 title: Fuzz target for the front-end (differential vs bash)
-status: ready
+status: open
+kind: tooling
+component: [sash]
 depends: []
 gates:
   - tests
@@ -78,3 +80,16 @@ confirmed this session. `[[ -N f ]]` compiles cleanly and returns the wrong
 answer versus bash (`bug-file-test-n-diverges-from-bash`), found by exactly
 the differential-vs-bash method this task proposes, run by hand over one
 operator family. A crash-only or taint-only fuzzer would not have flagged it.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: not started. There is no fuzz target and no
+fuzz/arbitrary/proptest dependency. oracle.rs, the differential backend this
+task assumed, was deleted in 47af1087 (DD104), and AGENTS.md requires any new
+harness to drive the real CLI binary, never compile_to_object.
+
+FLAG for DG: the primary oracle ("accepted means bash-equivalent") conflicts with
+AGENTS.md (byte-identical-to-Bash is not a goal). The oracle needs re-picking
+(native-vs-C differential, crash/ICE-only, or a DD-allowlisted bash diff),
+along with grammar-aware vs coverage-guided generation and whether it gates
+`mk test`.

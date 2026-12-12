@@ -2,6 +2,7 @@ title: "Bug: before `&&`/`||`, an arithmetic comma list is still called a compou
 status: open
 priority: P3
 kind: bug
+component: [sash]
 depends: []
 gates:
   - "DG rules on the question below, and DD#31 records the ruling"
@@ -86,3 +87,19 @@ here.
   a return producer (x01). Do not assume this.
 - Under (b), it becomes that comma-placement diagnostic. The independent
   no-result-write and discarded-status-consumer guards remain.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c, native and C: p2/z1 SB4023 at 2:1, x02 at 2:14, d02 at
+2:3, z4 at 2:4; d05/z3 print y,a=1; z5 prints w1 w2 a=3; w06 is SB5007. The
+SB4023 text still calls the comma list a compound command;
+reject_arith_comma_list_op is still at parser.rs:549. x01/x05 as written (a
+bare call to `f`) are now SB4016 under return-kind enforcement; with `- f`
+they print y,a=1 and a=1. d02 is still SB4023 rather than DD31's 2026-11-08
+`-` refusal, which belongs to q-arith-test-statement-status (`- (( a++ ))`
+still compiles).
+
+FLAG for DG: gate 1 needs the ruling DD31:159 has held since 2026-10-27: (a)
+treat a logical-list operand as a condition position (the task's
+recommendation, since the SB5007 rows and the `!`/return twins already do), or
+(b) a dedicated comma-placement refusal.

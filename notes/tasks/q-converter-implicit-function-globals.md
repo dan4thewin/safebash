@@ -2,6 +2,7 @@ title: "Should the converter make a bash function's assignment without `local` a
 status: open
 priority: P2
 kind: question
+component: [sash-convert]
 depends: []
 gates:
   - "DG has chosen how the converter represents a function's assignment without `local` (A, B or C below)"
@@ -191,3 +192,14 @@ A related diagnostic: when main or another function reads a name that only
 `f` introduces, the rejection is right, but SB5031 and SB5039 say the name
 is introduced or assigned "nowhere". That wording is filed separately as
 [`diag-introduced-nowhere-in-another-scope`](diag-introduced-nowhere-in-another-scope.md).
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: no DG answer is recorded (status.md:93-95), and all
+rows reproduce. Silent: s2 1|1, s3 x|x, igs2one 1|1, igs3one x|x, w2b 1|1.
+Loud: igc1/igc4 SB5039, igc2 SB4065+SB4072, igc3/igc6/cl4 SB5031, igc5
+SB5039+SB5057+MANUAL, gm2 SB4030. Correct: igc3one, w2bone, igc2one, gm1.
+
+FLAG for DG: choose option A, B or C (task line 167); the task recommends A
+because every failure it leaves is loud. dl8 in
+bug-convert-loop-redeclaration-resets also waits on this answer.

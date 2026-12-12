@@ -1,7 +1,8 @@
 title: "A `-` never prefixes a compound (`{`, `if`, `while`, `until`, `for`, `case`)"
 status: open
 priority: P3
-kind: work
+kind: compiler
+component: [sash]
 depends: [q-setup-failure-suppressibility]
 gates:
   - "`dash_prefixes_command` (parser.rs) rejects a `-` before a compound, with a diagnostic that says to put the `-` on the command inside, in both backends"
@@ -43,3 +44,18 @@ silently become a dependency on every failure-class implementation task.
 Any actual recoverable-setup handling gap found during implementation
 belongs with `runtime-failure-classification` and its consumers, not a
 reopening of DG's ban on compound suppression.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: DG's 2026-10-30 rule is not implemented. `- if`, `-
+while`, `- until`, `- for`, `- { }`, a suppressed `while readline` pipeline
+stage, and the DD66 dispatch form `- [[ $s == a {…} … ]]` all still compile;
+dash_prefixes_command (parser.rs:1699-1713) admits them. The only dependency,
+q-setup-failure-suppressibility, is done (DD130).
+
+Drift: `case` is removed (SB4029), so its mention in the title is moot, though
+dash_prefixes_command still lists Tok::Case. The DD66 dispatch form is a
+compound the task does not list. bng.25 is now errors.sh:821, csfx.17
+errors.sh:2780 and p518.23 pipe_functions.sh:554. p518.22 was retired into
+errmig.54 (journal 664; pipe_functions.sh:544-550), which still uses a
+suppressed group around `echo data` piped to `read a`.

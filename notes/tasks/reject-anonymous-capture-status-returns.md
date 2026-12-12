@@ -1,7 +1,8 @@
 title: Reject explicit status returns from anonymous capture bodies
 status: open
 priority: P2
-kind: work
+kind: compiler
+component: [sash]
 depends: []
 gates:
   - "anonymous capture bodies reject explicit status returns, including zero, handling-position return $? and status-producing command/test/pipeline/list or function forwarding"
@@ -65,3 +66,14 @@ No diagnostic code or sweep delta is chosen before the implementation
 inventory. Re-measure affected cases, allocate ids above spec.db history,
 and distinguish new rejection proofs from existing malformed-return
 diagnostics that could mask this rule.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: DD86 "A capture body does not return a status" (DG
+2026-11-06, journal 584) is not implemented. `str text=$(echo data; return
+3)`, `return 0` and the forwarding `return s` inside an anonymous capture all
+still compile; `$(- s)` stays legal. predicate-capture-conditions and
+q-status-function-ceremony are done. A conditional status return in a capture
+currently gets SB4037 ("function `anonymous capture` must supply its status
+result…"), which is the completeness check, not this rule, and does not count
+as coverage.

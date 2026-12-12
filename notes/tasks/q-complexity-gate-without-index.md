@@ -1,7 +1,8 @@
 title: "Require staged/worktree agreement for checked hook inputs"
 status: open
 priority: P3
-kind: work
+kind: tooling
+component: [repo]
 depends: []
 gates:
   - "Worktree-based checks refuse mismatched source/configuration inputs before assessing them, including partial staging and relevant files absent from the staged diff"
@@ -147,3 +148,13 @@ inventing a hard dependency: the two guards can land independently or
 together. Presence of an index does not prove snapshot agreement, and
 snapshot agreement does not supply a missing index. Keep their proof
 cases distinct so one refusal does not falsely stand in for the other.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c. The missing-index half is delivered (4a3286cb, journal
+685; require-complexity-index-for-compiler-commits is done), so the stem and
+title now describe the delivered half. What remains is the accepted
+staged/worktree agreement rule (AGENTS.md "Hook snapshot consistency",
+enforcement pending), covering fmt, clippy, totality-check.py and complexity
+in .githooks/pre-commit. The policy is settled, so this is implementation work
+despite the `q-` stem.

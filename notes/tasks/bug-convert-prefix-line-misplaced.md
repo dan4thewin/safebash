@@ -2,6 +2,7 @@ title: "The converter can write a CHECK, MANUAL or hoisted line inside a string 
 status: open
 priority: P2
 kind: bug
+component: [sash-convert]
 depends: []
 gates:
   - "every program under What converts to one that prints what bash prints, or that fails to compile at the construct its marker names"
@@ -85,3 +86,23 @@ Points to settle while doing it:
   share this one's anchor.
 - [`q-capture-hoisting-order`](q-capture-hoisting-order.md) is about the
   compiler's left-to-right order, not this.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: paused, not finished. Journal 701 paused it for
+bug-scalar-subscript-capture-scope and
+bug-collection-splat-operand-capture-body, both done there, and there has been
+no converter commit since 5f98d24c; status.md still says "(in progress)".
+Reproduces: p1, p2 and t1 silently print the CHECK text as data; p3/h3/t2
+SB5031; h4 SB5024+SB5031; h1 SB4003; h5 SB5045; h2 SB5002; t3 SB4014. The
+cited code is current (convert 195-254, splice_patches 1200-1232,
+apply_patches 4046-4141).
+
+Scope gap: `# ATTEST:` after-line comments also land inside strings. `x="p`
+newline `q$(a[0]=1; echo ${a[0]})"` prints the ATTEST and CHECK lines as
+string text in native and C; the task lists only CHECK, MANUAL and hoisted
+lines.
+
+The test-capture fault that journal 701:7-10 said would be filed with this
+work was never recorded. It is now
+bug-convert-test-capture-drops-collection-keyword.

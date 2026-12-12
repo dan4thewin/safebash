@@ -272,6 +272,34 @@ Quote prose where YAML requires it, and do not mix inline and block lists.
 block. Keep the header contiguous; encode necessary paragraph breaks as
 `\n` in a quoted value. Long narrative normally belongs in the body.
 
+Task headers share one vocabulary (backlog grooming, 2026-12-12, journal 709).
+`status` is `open` or `done`. Blocked, deferred and awaiting-ruling work stays
+`open`, with the reason in the body. A closure records why in `outcome`:
+- `pushed`: its gates landed.
+- `superseded`: `superseded-by:` names the task or DD that owns the work.
+- `obsolete`.
+- `wontfix`: only where DG recorded it.
+- `not-a-bug`.
+- `decided`: a question DG ruled on.
+
+Close only on a recorded source of truth: DG's record, a journal, or commits
+on main. A probe alone leaves the task open, with a note. Open tasks carry a
+`kind`:
+- `compiler`: implement an accepted spec or DD in the native toolchain, which
+  is sash, the C oracle, `--emit-ir` and sash-rt.
+- `component`: the same for another component.
+- `bug`: contradicts a contract, crashes or misreports. A bug awaiting a
+  ruling stays a bug.
+- `question`, `tooling`, `cleanup`, `audit` or `docs`.
+
+Open tasks also carry `component`: an inline list with the primary first,
+drawn from `sash`, `sash-rt`, `sash-convert`, `sash-expand`, `sash-trace`,
+`sash-getopt`, `sash-cpp`, `spec` and `repo`. A note that needs DG's ruling
+on a task of another kind says `FLAG for DG:`. Those flags plus the open
+`question` tasks are everything awaiting him. Tasks already `done` before that
+pass keep their old headers. DG chose `open`/`done` plus an outcome field; the
+value lists are the AI's and remain open to DG's revision.
+
 Every DD body starts with one concise numbered list of its current enforceable
 rules, reconciled against later decisions. Omit retired rules and features;
 scope provisional rules explicitly as trials. Keep nuance and history below,

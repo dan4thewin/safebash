@@ -1,7 +1,8 @@
 title: "Represent NB trace notes in the JSON IR"
 status: open
 priority: P3
-kind: feature
+kind: compiler
+component: [sash, sash-trace, sash-cpp]
 depends:
   - DD138-trace-runtime-and-nb
 gates:
@@ -20,3 +21,14 @@ This is a shared frontend/wire change. Coordinate with the C++ transpiler
 track before editing the producer; the consumer would refuse NB until it has
 its own trace support. Removing the interim also removes the second,
 note-free preparation in `compile_native` and its dead-variable exception.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: DD138 clause 8's interim stands. NB is absent from
+exported and embedded IR, both emit_ir and emit_c ICE on NB, and docs/IR.md is
+still version 9. DG backlogged the wire form on 2026-12-09.
+
+`depends: DD138-trace-runtime-and-nb` names a decision file, not a task.
+Main's sash-trace is a strict `--emit-ir` consumer (sash-trace/src/wire.rs:11
+IR_VERSION=9, rejecting other versions at :75), so a version bump must update
+it in the same change, not only the C++ track.

@@ -2,6 +2,7 @@ title: "BUG: `${n:s/…/…/}` on an `int` compiles, because the desugar writes 
 status: open
 priority: P3
 kind: bug
+component: [sash]
 depends: []
 gates:
   - "`${n:s/…}` on an int-typed scalar or cell is SB4030, as `$(sub $n …)` and `n =~ s/…/` already are"
@@ -65,3 +66,9 @@ Two approaches would work:
 Found during the batch-531 port (step F15), while probing the sed-extent
 family. Filed under DG's rule for the port that questions and uncovered cases
 become backlog tasks.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: unchanged. ai3, ai5 and ai10 print 923 and ai2
+prints 924. Controls hold: ai7 is SB4030 at 2:8 with a single report, and ai12
+prints 923.

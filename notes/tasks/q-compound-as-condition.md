@@ -1,7 +1,8 @@
 title: "Reject using `if`, `while`, `until` and `for` statements as result producers"
 status: open
 priority: P3
-kind: work
+kind: compiler
+component: [sash]
 depends: []
 gates:
   - "DD68's no-result rule rejects consumed control-flow statements through conditions, negation, status returns and logical-list decisions in native and C, independently of taint checking"
@@ -197,3 +198,12 @@ these historical tables.
 
 Probes: `files/port-f1f4-probes.tar.gz`, directories `cq/` (c1–c10, c2b,
 c3t, c9b), `sq3/` (e1–e3) and `wr2/` (g1–g4, g1t; rt1 is `rpt`).
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: the DD68 rule (journal 597; 0eec0d96 was docs-only) is
+not implemented. `if if /bin/true {…} {…}` prints y; `return ! if /bin/false
+{…}` makes `if f` take the true branch; the bng.24 shape `if ! for x in a b
+{…}` with an or-listed `/bin/true` also runs. parse_negated
+(parser.rs:1609-1663) still defers to this task. A compound as the left
+operand of an and/or list is already SB4023.

@@ -1,7 +1,8 @@
 title: "Track both Cargo lockfiles and enforce locked normal builds"
 status: open
 priority: P2
-kind: work
+kind: tooling
+component: [repo]
 depends: []
 gates:
   - "Cargo.lock and sash-rt/Cargo.lock are tracked build inputs for their respective workspaces"
@@ -87,3 +88,11 @@ The completed API repair is not a blocker for this task.
 The existing hook snapshot-consistency policy also applies to lockfiles
 consumed by a check: being generated does not exempt a reviewed build
 input from staged/worktree agreement.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: the policy is accepted (journal 615), but the root and
+sash-rt lockfiles are still untracked (.gitignore `Cargo.lock`) and the mkfile
+has no `--locked`. sash-trace already complies (tracked lock,
+sash-trace/mkfile:7,11 use `--locked`; journal 694). The root lock now also
+carries sash-expand's dependency edges (journal 708).

@@ -1,7 +1,9 @@
 title: "Reject int-function calls as status-producing pipeline stages"
-status: complete
+status: done
+outcome: pushed
 priority: P2
 kind: bug
+component: [sash]
 depends: []
 gates:
   - "direct int-function stages are SB4030 in every otherwise legal stage position, marking and status-handling context"
@@ -82,3 +84,12 @@ explicit predicate alongside the integer-capture preservation controls.
 
 Evidence: `files/port-closeout-probes.tar.gz`, cases `b79-stage-256`,
 `b79-stage-3` and `b77-int-call-control`, with complete mode xtraces.
+
+## Backlog grooming, 2026-12-12
+
+Closed: pushed. Commit 649c19b2 (journal 577) makes a direct integer-function
+pipeline stage SB4030 ("pipeline stage") in every position, suppressed stages
+included. retkind.32-.37 (return_kinds.sh 102-117) pass in native and C.
+Probes: `fn f -> int { echo hi; return 256 }` piped to `readline s`, the same
+with `return 3`, and the suppressed stage `- f` all give SB4030. The status
+value `complete` is normalized.

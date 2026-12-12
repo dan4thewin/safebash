@@ -2,6 +2,7 @@ title: "Should a splat convert an int collection's cells to text, may an int spl
 status: open
 priority: P3
 kind: question
+component: [sash]
 depends: []
 gates:
   - "DG rules on (a): an int collection's splat into a string collection literal stays legal, as a documented DD#76 conversion, or is SB4030 like `array x=(${s[0]})`"
@@ -94,3 +95,10 @@ map. I accepted c2 for parity with c1.
 Recommendation: 1. As I read rule 7, the hazard it names is the bare
 spelling reading as DD#99's inverse, and `(@m)` names the values
 explicitly. Journal 702 read rule 7 the other way, so this is DG's call.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: no ruling since journal 703 (status.md:76-79 lists it
+as asked). Probes unchanged: a1 `array x=(@s)` from an int array gives 10/20;
+b1 gives x and b5 `printf "%s\n" @{e:-x}` gives x; c1 gives p/q and c2 gives
+1/2; c3 `array x=@m` gives SB5061.

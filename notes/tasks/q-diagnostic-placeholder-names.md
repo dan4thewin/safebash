@@ -2,6 +2,7 @@ title: "Should diagnostics name the user's collection instead of a fixed `a`, `a
 status: open
 priority: P4
 kind: question
+component: [sash]
 depends: []
 gates:
   - "DG rules: render the user's own name where the diagnostic knows it, use an unmistakable metavariable such as `ARRAY`, or keep the `a`/`m` convention"
@@ -54,3 +55,16 @@ Options:
 
 I would lean to 1, because it matches the newer diagnostics and makes the
 advice copyable.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: journal 704:102-106 adopted option 1 (the user's name)
+only for its new sentences ("If DG chooses otherwise, these move"), which is
+not a ruling. Journal 705 made SB4030 for `$(keys s)` render the user's `s`,
+so that table row is stale. Fixed placeholders remain: `/bin/echo @s` gives
+SB5032 with `@a`/`@{a:-WORD}`; `echo @s` gives SB5030 with `echo $(join a)`;
+`x=@s` gives SB5025 with `@a`.
+
+The SB5032 evidence at lines 39-41 is also a misdescription a naming ruling
+would not fix (the rule fires on a scalar); filed as
+bug-sb5032-fires-on-scalar-splat.

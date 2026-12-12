@@ -1,7 +1,8 @@
 title: Reject statements that only compute an ignored result
 status: open
 priority: P3
-kind: bug
+kind: compiler
+component: [sash]
 depends: []
 gates:
   - "Known result-only statements receive a located pointless-statement error in native and C, independent of taint switches"
@@ -112,3 +113,11 @@ not any nonzero exit. Prove the new refusals against the before binary
 and suitable independent reversions, allocate changed contracts above
 the spec.db historical high-water mark, and predict the full gate from
 the measured NEW/RETIRED/FLIPS/TOTAL impact.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: the DD70 rule (journal 592) is not implemented. `- [[
+$s == yes ]]`, `[[ … ]]` with an or-list tail of `:`, `- match "$s" "^a"` and
+`- z` (a constant function) all compile, and SB4018's advice still says to
+discard with `-` or an or-list `:` tail. q-for-without-in-list, which owns the
+empty-header refusal, is done (da4efe4d). The filed kind was bug.

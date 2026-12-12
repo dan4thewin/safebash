@@ -2,6 +2,7 @@ title: "The converter reads bash's `$PWD` from the environment, which a sash `cd
 status: open
 priority: P2
 kind: bug
+component: [sash-convert]
 depends: []
 gates:
   - "DG chooses the conversion for `$PWD` and `$OLDPWD` (options below)"
@@ -55,3 +56,14 @@ the only honest conversion.
 
 Recommendation: 1 for `$PWD`, a MANUAL marker for `$OLDPWD`, and `*` in
 place of `+` in the path predicate.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: pw1/pw2 silently print the startup directory; pw3, run
+from /, aborts with "attest: pwd = '/' failed the gate"; `$OLDPWD` becomes
+`$(- getenv OLDPWD)`. The predicate `^/[\w./\-]+$` is still at
+known_externals.rs:45/50/55.
+
+FLAG for DG: gate 1 needs DG's choice of conversion for `$PWD`/`$OLDPWD`
+(options 1-3; the task recommends option 1, a MANUAL for `$OLDPWD`, and `*` in
+the predicate). pw1/pw2 stay silently wrong until then.

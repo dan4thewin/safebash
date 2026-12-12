@@ -1,7 +1,9 @@
 title: "argv with a dynamic slice start (`argv $n a`)"
-status: wontfix
+status: done
+outcome: wontfix
 priority: P3
-kind: feature
+kind: question
+component: [sash]
 depends: []
 gates: []
 
@@ -50,3 +52,10 @@ scalar half of this was never missing.
 
 Shields: `av.f9` (sigilled index rejected), `av.f4`/`av.f5` (quoted),
 `av.f3` (bracketed), `av.f10` (control: a literal start still lowers).
+
+## Backlog grooming, 2026-12-12
+
+Closed: wontfix, as DG ruled (journal 390:10-11: "DG ruled: no. A
+compile-time-constant fill start is the rule. The task closes wontfix.").
+Probe: `argv $n a` gives SB5085, advising `argv a` then `${a[$n]}`. Specs
+av.f3-av.f5, av.f9, av.f10, av.t8i (spec/argv.sh).

@@ -1,7 +1,8 @@
 title: "sash-convert canonicalize mode: rewrite all sugar -> native-only forms"
-status: ready
+status: open
 priority: P3
-kind: feature
+kind: component
+component: [sash-convert]
 depends: [dd68-brace-control-flow, DD67-native-syntax-sugar-policy]
 gates:
   - "sash-convert mode that rewrites ALL accepted sugar to native-only: then…fi / do…done -> { }, name()/function name -> fn name, flat `cmd` -> $(cmd)"
@@ -46,3 +47,22 @@ only this converter mode canonicalizes.
 - DD#67 (native-syntax-sugar policy), DD#68 (brace control flow).
 - `notes/tasks/dd67-bash-sugar-sweep.md` (parent, done),
   `notes/tasks/dd68-brace-control-flow.md` (done).
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: the prerequisites are settled (dd68-brace-control-flow
+done, DD67 accepted), but `sash-convert --help` offers only `[--annotate] [-o
+output] [input.sh]`, with no canonicalize mode. Status `ready` becomes open.
+
+Drift: (1) `depends` names DD67-native-syntax-sugar-policy, a decision file,
+not a task. (2) The backtick bullet is obsolete: DD67 dropped all backticks
+(DG, 2026-09-14; SB5076), and sash-convert already rewrites them to `$( )`.
+The remaining scope is `then…fi`/`do…done` → `{ }` and `name()`/`function
+name` → `fn`. (3) sash-convert parses with stock tree-sitter-bash, which
+cannot read native sash. On a .sb file it emits `# MANUAL: could not parse`
+for `fn h { echo h; }`, so "thin CST rewrites mirroring the existing patch
+model" no longer holds for sash input.
+
+FLAG for DG: decide where the mode lives before work starts. Canonicalizing
+sash input needs a parser that reads sash, for example the compiler's own
+parser with its NodeSource origins.

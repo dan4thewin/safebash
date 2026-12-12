@@ -2,6 +2,7 @@ title: "Question: should the attest shorthand on an int (`attest n -n`, `attest 
 status: open
 priority: P4
 kind: question
+component: [sash]
 depends: []
 gates:
   - "DG rules on the question below; the ruling is recorded as an addendum to DD#93 (Part B)"
@@ -50,3 +51,16 @@ Recommendation (made during D1, not yet ruled): (a).
 Found during the batch-531 port (step D1, when its rule reached the attest
 shorthand). Filed under DG's rule for the port that questions and uncovered
 cases become backlog tasks.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: the task still says "Recommendation (a) … not yet
+ruled", but (a) is documented in DD30's 2026-10-25 addendum (lines 64-80) and
+already ships. `attest n -n` and `attest n i?` on an int give SB4030 with
+"written out in full" advice; `attest n [[ -n "$n" ]]` prints `got 5`. Spec
+30.60 (types.sh:1155) pins `attest n -n`; nothing pins `attest n i?` on an
+int. bug-readline-into-int-ice is done (journal 567), so no measured channel
+taints an int.
+
+FLAG for DG: rule (a) or (b). Ruling (a) needs only a DD93 Part B addendum and
+a spec for `attest n i?`.

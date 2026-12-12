@@ -2,6 +2,7 @@ title: "A function's fill does not introduce its global for the caller"
 status: open
 priority: P3
 kind: bug
+component: [sash]
 depends:
   - q-sb5055-function-body-judging
 gates:
@@ -57,3 +58,9 @@ either answer to the open question.
 including a global's. The restore is what keeps each lowering judging SB5055
 from its caller's introductions alone, so the fix must keep a body's global
 introductions while still dropping its locals'.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: unchanged (q4/q5 SB5055 at 3:1; s6 prints q; s6a prints
+a,a,q; s7 SB4030 at 3:9). It depends on q-sb5055-function-body-judging, which
+waits on DG.

@@ -2,6 +2,7 @@ title: "len rejects a collection declared inside an anonymous capture"
 status: open
 priority: P2
 kind: bug
+component: [sash]
 depends:
   - bug-convert-capture-writes-persist
 gates:
@@ -125,3 +126,10 @@ bash's still holds `p` (`2 2` against `2 1`, DD86 rule 8). Fixing this check
 alone would make `nest` silently wrong, so
 [`bug-convert-capture-writes-persist`](bug-convert-capture-writes-persist.md)
 comes first; the last gate records both requirements.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: all five 2026-12-11 rows and the `sizes` program still
+give SB5039 "introduced nowhere"; the `join` twin prints in=a,b. The
+sash-convert output `cof` still stops at SB5039 2:27. It depends on
+bug-convert-capture-writes-persist (open) and is in the status.md chain.

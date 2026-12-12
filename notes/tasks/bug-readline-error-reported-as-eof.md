@@ -2,6 +2,7 @@ title: "BUG: native readline reports a failed read as ordinary EOF"
 status: open
 priority: P2
 kind: bug
+component: [sash-rt, sash]
 depends: []
 gates:
   - "readline distinguishes a real read failure from EOF and never silently publishes success or an ordinary absent-record result"
@@ -45,3 +46,10 @@ Coordinate the eventual handling/publication repair with
 choose a new status interface or weaken DD130 because the current runtime
 loses the error. Inspect the buffered pipeline reader independently rather
 than assuming this single function accounts for every read path.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: the readline-error row still prints `absent:0`, rc 0,
+with no diagnostic, now also measured in C. Bulk `read values 0<&1` prints
+"sash: read failed", ERR:1:1. sash-rt/src/lib.rs:2137 `if !matches!(n, Ok(1))
+{ break; }` is unchanged.

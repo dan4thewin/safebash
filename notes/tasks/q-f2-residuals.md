@@ -2,6 +2,7 @@ title: "F2 residuals: wait, output and historical END behavior"
 status: open
 priority: P3
 kind: question
+component: [sash, sash-rt]
 depends: []
 gates:
   - "R2's accepted DD55 single-write rule is implemented by bug-echo-partial-line-before-abort; this question record does not duplicate that work"
@@ -99,3 +100,21 @@ diagnostic-quality decision, not a requirement for Bash-identical wording.
 The child inherits END's unchecked status, as the DD56 addendum of
 2026-10-28 records (END runs only in the main process; END is unchecked).
 Question: should a child forked in END be checked like any other child?
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: only R1 (nonpositive wait selectors) is live. The wq2
+probe still prints `r0=1 s=0 q=-1 t=-1`. sash_wait_any
+(sash-rt/src/lib.rs:810-840) treats pid <= 0 as wait-any, although comments at
+codegen/value_handlers.rs:473, emit_c.rs:2226 and sash-rt/src/lib.rs:817 say
+waitpid(0) means "process group", and DD126 defines no nonpositive selector.
+R2 is owned by bug-echo-partial-line-before-abort (open); R3 is delivered
+(default-require-diagnostics, rq.1-rq.16); R4 is obsolete (`END` is SB4054,
+DD128).
+
+bug-wait-pid-selector-truncation cites "DD126's explicit nonpositive selector
+semantics", which no DD records (only notes-exp journals 059 and 064).
+
+FLAG for DG: rule on nonpositive wait selectors (a runtime error, a compile
+error for a literal, or wait-any as today). This can then shrink to R1 or
+close with a DD126 addendum.

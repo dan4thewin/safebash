@@ -1,7 +1,8 @@
 title: "SSA backstop misses taint acquired directly in a map cell write"
 status: open
 priority: P3
-kind: hardening
+kind: bug
+component: [sash]
 depends: []
 gates:
   - "The real native and C CLI reject the reproducer with --no-taint-cst using the SSA backstop; normal compilation continues to report SB5021."
@@ -45,3 +46,17 @@ have not been characterized here.
 Private evidence:
 `files/sb5025-global-map-20261122.cQT5jX/ssa-cell-write-controls.json`,
 `ssa-cell-write-control.sb`, and `taint-retention-probes.json`.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: the reproducer still gets SB5021 normally and is
+accepted (rc 0) with --no-taint-cst, both natively and with --emit-c.
+ssa_taint::definition_taint still returns None for SubscriptAssign
+(ssa_taint.rs:896-908). Filed in journal 668 as P3 defense-in-depth under DG's
+conditional deferral (ssa-taint-full-backstop).
+
+Characterized with --no-taint-cst. The array-cell form `array a=(x); a[0]=$(-
+getenv NAME); echo ${a[0]}` has the same omission. The backstop does reject an
+external capture into a cell, a tainted scalar copied into a cell, and
+`a+=($(- getenv NAME))`. The gap is specifically a fresh intrinsic acquisition
+written directly as a cell's right-hand side.

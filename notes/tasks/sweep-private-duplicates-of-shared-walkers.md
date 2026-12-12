@@ -1,7 +1,8 @@
 title: "Sweep for other private duplicates of shared walkers"
-status: next
+status: open
 priority: P2
-kind: hardening
+kind: cleanup
+component: [sash]
 depends: []
 gates:
   - "every module-private function whose body duplicates a `crate::ir` / `crate::ssa` walker is listed"
@@ -111,3 +112,16 @@ definitions. The shared helper remains; the extra definition root is gone.
   repair never reached type_check's copy: this task's title pattern, a
   third time. All three are gone. `ir::walk_arith_funccalls` runs over
   `ir::walk_arith_nodes`, whose descent is the total `ArithExpr::children`.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: seven instances were fixed one at a time (journals 441,
+456, 538, 539, 541/565/566, 543, 544), and the check_subscript_types instance
+is done (journal 670). Gate 1's enumeration of all module-private duplicates
+has never been done or recorded. Status `next` becomes open.
+
+Open tasks citing this pattern: bug-len-capture-local-binding,
+bug-multi-digit-positionals and tie-sexpr-operand-predicate-to-lowering.
+Another live instance: subscript_subjects' private ArithTest handling
+(validate.rs:11031, 11045-11047) diverges from the walk_expr_tree path that
+`$(( ))` takes; filed as bug-arith-test-scalar-subscript-crash.

@@ -2,6 +2,7 @@ title: "Require explicit arithmetic for return dispositions and finish operand/p
 status: open
 priority: P1
 kind: bug
+component: [sash]
 depends: [bug-expr-type-int-disposition]
 gates:
   - "rt1, rt2, rt3, rt4, rt5, r6, r7 and r8 are SB4030 in both backends, with no ICE, and the message names a return status (not `int_sink_role`'s fallback, \"a positional index\")"
@@ -212,3 +213,19 @@ helper. Check first whether `SsaValue::Expr` reaches that arm with
 non-numeric text. DD89 now records the disposition ruling and corrects the
 historical attribution; the remaining repair still needs focused specs in
 both modes.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: partly met. rt1-rt5, r5, r6, r7 and rt8 are now SB4030
+"`return` takes an integer result…"; `return -1` gives -1; a2, a8, rt10 and x3
+are correct; fname/r1 and fname/r2 are SB4014 under DD125. Unmet: DD89's
+"require explicit" (journal 579) is not enforced for return, the one exception
+to an otherwise implemented sink rule: `str s=abc; return ${s:-7}` gives 7 and
+`str s=5; return ${s:?…}` gives 5. Specs functions.sh 74.57-74.61 are
+unmigrated; a4, s2, a5, a6 and a7 still give SB5011 "command not found".
+
+The prerequisite bug-expr-type-int-disposition is on main (f86d530c, adopted
+in journal 694, intdisp.1-.5), so "implemented on
+cpp-current-main-integration" and "native main is unchanged" are stale. A bare
+user-function call now draws SB4016, so fixtures must consume the status (`if
+f …`).

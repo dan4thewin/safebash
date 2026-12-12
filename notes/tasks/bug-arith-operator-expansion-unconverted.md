@@ -2,6 +2,7 @@ title: "BUG: a substring or sed expansion imported into arithmetic converts to i
 status: open
 priority: P2
 kind: bug
+component: [sash]
 depends: []
 gates:
   - "in arithmetic, a string-typed expansion with any operator but `:-` and `:?` is SB4030, for scalars and cells alike, the sed sugar included"
@@ -100,3 +101,11 @@ SB4030: t1, t3, t4, c07, c14 and t2.
 Found during the batch-531 port (step F15), while probing the arithmetic
 rows of the sed-extent family. Filed under DG's rule for the port that
 questions and uncovered cases become backlog tasks.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c, native and C: unchanged (ao3 1, ap6 1, ao6 1, s2 5, ac1
+1, ac2 1, ai2 924). String-typed expansions still convert to int with no
+disposition (DD77); the `:-`/`:?` controls are unchanged. Related open tasks:
+bug-sed-expansion-extent, bug-sed-sugar-on-int-escapes-dd105 and
+bug-sed-index-capture-advice.

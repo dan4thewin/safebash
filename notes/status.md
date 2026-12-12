@@ -5,6 +5,22 @@ modified: 2026-12-12
 
 ## Focus
 
+**The backlog is groomed (2026-12-12).** DG asked for one status vocabulary,
+an outcome field and an organization by kind. Every task that was not `done`
+now reads `open` or `done`. A closure's `outcome` says why it closed, and
+open tasks carry a `kind` and a `component`; [AGENTS.md](../AGENTS.md) holds
+the vocabulary. Twenty-one tasks close on recorded evidence. Ten are new: nine
+bugs found while rechecking, and one question moved off a closed task. Of 630
+tasks, 153 are open: 70 bugs, 26 compiler, 24 questions, 10 cleanup, 8
+tooling, 6 audit, 6 component and 3 docs. 61 open tasks await a ruling from
+DG: the 24 questions, and 37 others whose recheck carries a FLAG.
+[Journal 709](journal/709-backlog-grooming.md) records
+the scheme, the closures and the questions. Under the bug policy, the new P1
+[`${s[0]}` segfault in an `(( ))` test](tasks/bug-arith-test-scalar-subscript-crash.md)
+joins the queued P1
+[arithmetic `(strlen $t)` taint skip](tasks/bug-arith-strlen-operand-skips-taint.md)
+at the head of the chain below.
+
 **DG directed a fourteen-item backlog chain (2026-12-11).** It is worked in
 order, each item with the full completion procedure:
 
@@ -52,7 +68,7 @@ and found three that come before the rest of 698's:
 [a named splat beside other words in a for-in header compiles](tasks/bug-named-splat-not-sole-for-source.md)
 (done, [journal 700](journal/700-the-splat-sb5027-did-not-count.md)),
 [a converted CHECK, MANUAL or hoisted line can land inside a string](tasks/bug-convert-prefix-line-misplaced.md)
-(in progress)
+(paused at journal 701)
 and [a converted `$PWD` reads the startup environment](tasks/bug-convert-pwd-reads-startup-environment.md),
 which waits on DG's choice of target. It also asks whether sash should
 [reject `$[`](tasks/q-dollar-bracket-literal.md) (P3).
@@ -213,8 +229,9 @@ full sweep is claimed. Independent compiler/program deadlines and fixture
 repairs retain the original runtime limits and assertions.
 [Journals 686-691](journal/686-aarch64-first-cross-compilation-roadmap.md)
 record the roadmap, interface, QEMU readiness, runtime/jump support, native
-driver and first target gate. [Yocto integration](tasks/yocto-cross-compilation-integration.md),
-lockfile enforcement, C-oracle link policy and fresh coverage remain separate.
+driver and first target gate. [Yocto integration](tasks/yocto-cross-compilation-integration.md)
+is unblocked, since both of its prerequisites are delivered. It, lockfile
+enforcement, C-oracle link policy and fresh coverage remain separate.
 
 DG's twenty-item unattended backlog batch is on `main`.
 Nineteen selected owners are complete: duplicate definitions,
@@ -409,6 +426,12 @@ limitation with its guard and the combined-attest guidance.
 
 ## Just completed
 
+- **Backlog groomed.** The 164 tasks that were not `done` now use `open` or
+  `done`; 21 close with a recorded `outcome` and the rest carry a `kind`,
+  `component` and a dated recheck at `e2471a1c`. The recheck found nine bugs,
+  among them a P1 segfault, and moved one question off a closed task.
+  [Journal 709](journal/709-backlog-grooming.md) records the scheme and the
+  closures, and lists the 61 open tasks awaiting DG's rulings.
 - **`sash-expand` adopted on main.** The finished branch merges whole: a
   strictly non-executing Bash assignment loader on stock tree-sitter-bash,
   line-safe default output with exact `-0` / `--null` records, and DD133
@@ -539,9 +562,11 @@ limitation with its guard and the combined-attest guidance.
   Present-empty input, value-only results, taint and literal dispositions
   retain their existing contracts.
   [Journal 674](journal/674-general-lookup-defaults.md) records the delivery.
-  The existing intermittent `-N` timestamp-spec failure now has an explicit
-  [investigation owner](tasks/bug-filetest-pinned-timestamp-failures.md);
-  its cause is not established.
+  The intermittent `-N` timestamp-spec failure has an explicit
+  [investigation owner](tasks/bug-filetest-pinned-timestamp-failures.md).
+  Journals 691-692 repaired its fixtures, and native ft.2/3/5 have passed all
+  26 runs since; DG has yet to say whether that closes it or the earlier x86
+  failures need separate attribution.
 - **Immutable redirect proofs include lexical captures.**
   A nested capture can use the enclosing proof of the same live immutable
   binding, fixing the false SB4030 after an outer attest. Copies, named
@@ -886,19 +911,17 @@ limitation with its guard and the combined-attest guidance.
 
 ## Last recorded gate
 
-The sash-expand adoption gate, recorded in
-[journal 708](journal/708-sash-expand-adoption.md), passes at
-rows 8152924-8167271: 14348 checks, 14326 passing and 22 C skips, with no
-failures, flips, first-ever ids, retirements or ghosts. Native and C
-`54.1`, the helper's only language-suite consumer, pass against the merged
-helper. Compiler/converter/expand units pass 310/27/34. The commit label
-`d695521f` is the merge commit; the sweep ran with the follow-up notes
-uncommitted.
+The backlog-grooming gate, recorded in
+[journal 709](journal/709-backlog-grooming.md), passes at
+rows 8167272-8181619: 14348 checks, 14326 passing and 22 C skips, with no
+failures, flips, first-ever ids, retirements or ghosts. The change touches
+notes and AGENTS.md only. Compiler/converter/expand units pass 310/27/34.
+The sweep ran at `e2471a1c` with the grooming uncommitted.
 
 <!-- BEGIN: mk-status (regenerated by contrib/status-update.sh) -->
 ## Current branch: main
 
-## Spec status: 14326 passing / 0 failing of 14348 (spec.db @ d695521f)
+## Spec status: 14326 passing / 0 failing of 14348 (spec.db @ e2471a1c)
 
 _Regenerated 2026-12-12 by `mk status`. Edits inside this block will be
 overwritten; edit outside the BEGIN/END markers._

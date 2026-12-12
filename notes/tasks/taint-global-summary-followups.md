@@ -1,7 +1,8 @@
 title: "Global-summary precision follow-ups"
 status: open
 priority: P2
-kind: question
+kind: audit
+component: [sash]
 depends: []
 gates:
   - "gflow.20-.22 retain their located SB5020 diagnostics, including under each merge reversion control"
@@ -84,3 +85,16 @@ missing parent-reader case. The separate, intra-process SSA array-timing
 fault exposed by the retired `sflow.5` is fixed in journal 568:
 `sflow.19` now requires acceptance. Unlowered redirect operands and the
 completed-parent view are not covered by that timing repair.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: the remaining items are probes, not DG decisions, and
+none is recorded as done: return-producer and capture final-state unions,
+partial summaries under illegal recursion, and `len A` accepting received
+taint. DD127:788-790 still names this task as their owner. Both example
+programs still give SB5020 (at 5:6 and 4:6), and under --no-taint print "safe
+7" and "safe ok". gflow.20-22 exist in spec/taint.sh.
+
+Drift: reject-duplicate-function-definitions is done (journal 582; SB5109), so
+the first bullet's "Until that guard lands" is stale and DD127:788-790's
+"definition-specific summaries" item is moot.

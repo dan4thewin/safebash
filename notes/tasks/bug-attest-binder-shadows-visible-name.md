@@ -2,6 +2,7 @@ title: "An attest-all binder may reuse a visible name, which DD#61 and DD#86 for
 status: open
 priority: P2
 kind: bug
+component: [sash]
 depends: []
 gates:
   - "an attest-all binder that names a binding visible at the attest is rejected, by a diagnostic that names DD#86's no-shadowing rule"
@@ -63,3 +64,17 @@ scalar that hides the outer name when advising on a `keys` operand
 Declarations are collected program-wide (SB5082), so a global declared after
 the attest is in scope at it. Whether such a later global also counts as
 shadowed is the fix's to settle against DD#86, with specs either way.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: P2 in the status chain (journal 705); every row
+reproduces. The global, local and function-global rows print hello; `if
+attest` prints "ok hello"; the capture row prints `in`; `attest k v in m`
+prints K V; `attest a in a` gives a false SB4030 "introduced nowhere"; `read
+v` + `attest v in v` + `join v` gives SB5020 at 3:23; under --no-taint there
+is a false SB4030 at 2:1; binder-x prints `1 a b c`; sibling binders compile.
+
+A scalar-subject variant has the same root and is covered by gate 1: `str
+v=$(- arg 1)` / `attest v in v [[ -n $v ]]` / `echo "[$v]"` skips the SB4030
+("`attest x in v` requires an array or map — 'v' is a scalar") that fires with
+binder `x`, and reports SB5020 at 3:6 instead.

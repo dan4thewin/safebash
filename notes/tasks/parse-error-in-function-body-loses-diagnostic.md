@@ -1,6 +1,8 @@
 title: "A parse error inside a function body loses its own diagnostic"
 status: open
 priority: P2
+kind: bug
+component: [sash]
 depends:
 gates:
 
@@ -77,3 +79,23 @@ else asserting a bare parse-error code in a nested context should be audited.
 The second keeps recovery local to the construct that knows where its body
 ends. Either is a change to diagnostic behaviour across the whole parser, so it
 wants a before/after audit of parse-error output — DG's call.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: the task's mechanism is wrong. SB4056 is not lost by
+recovery; parse_list_operand (parser.rs:3695-3700) raises it only at EOF.
+Inside a block the `}` becomes the pipe's right operand and gets SB4072
+(stray_block_token, parser.rs:357), whose text since journal 537 (d60e74fb)
+mentions "never right after a `|`". Inside a function or `if` body, pf2, pf3
+and pf5 give only SB4072 at 3:1, which is row o4 of
+q-sb4072-closer-diagnostics. At top level the same shape is SB4056 at 1:8. pf4
+(`return if`) gives SB4014 plus a cascaded SB4072, owned by
+bug-parse-error-in-block-cascades-sb4072.
+
+FLAG for DG: close this as superseded by q-sb4072-closer-diagnostics (its Q1
+decides the code and position)? That task is P4 and says "Neither is a bug",
+so closing would drop this task's P2; raise Q1's priority if the urgency
+should carry over. This task's side request (audit specs that assert a bare
+parse-error code in nested contexts, where the follow-on SB4072 can satisfy
+them) has no other owner; it could move to
+bug-parse-error-in-block-cascades-sb4072.

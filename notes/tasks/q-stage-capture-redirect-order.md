@@ -1,7 +1,8 @@
 title: "Evaluate arguments before attached redirects"
 status: open
 priority: P3
-kind: bug
+kind: compiler
+component: [sash]
 depends: []
 gates:
   - "standalone commands and legal pipeline stages evaluate and retain arguments before evaluating targets or applying their attached redirects, in both backends"
@@ -115,3 +116,13 @@ the sweep rather than carrying forward the historical F2 counts.
 
 - spec/pipe_functions.sh, the `# Order.` block (stgarg.33-36).
 - Journals 539 and 585; notes/tasks/batch-531-findings.md, B81.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: the DD86 arguments-first rule (DG 2026-11-07,
+journal 585) is not implemented. stgarg.33 (got=abc) and stgarg.34 (f:abc)
+still pin the old order (pipe_functions.sh:1294-1322). The standalone case
+`printf keep > argument.out; int z=0; /bin/echo "$(( 1 / z ))" > argument.out`
+still truncates the file before the fatal argument, in native and (newly
+measured) C. The filed kind was bug, but the order was open until the
+2026-11-07 ruling.

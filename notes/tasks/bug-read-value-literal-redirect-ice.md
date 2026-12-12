@@ -2,6 +2,7 @@ title: "Non-executing redirects on value-splitting read reach the native SplitVa
 status: open
 priority: P2
 kind: bug
+component: [sash]
 depends: []
 gates:
   - "The real CLI handles attached literal and nonliteral non-executing redirects on read SOURCE TARGET without a panic, including condition and ordinary statement positions."
@@ -63,3 +64,11 @@ The rejected source and diagnostic are retained under session
 Cover both literal and parameter/default targets when repairing the shared
 routing; keep source evaluation before setup and operand failures outside the
 recoverable setup boundary.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: the ICE persists in native, --emit-c and --emit-ir
+(rc 101) at transform/statements.rs:721: "1 redirect(s) reached an instruction
+that cannot carry them — SB4046 … SplitValue". The `< /dev/null`, `if read
+$data records < missing/file` and `"${path:-reader.out}"` variants ICE the
+same way.

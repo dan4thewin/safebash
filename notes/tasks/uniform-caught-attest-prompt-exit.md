@@ -1,7 +1,8 @@
 title: Uniform caught-attest flow and prompt signal EXIT
 status: open
 priority: P2
-kind: work
+kind: compiler
+component: [sash]
 depends: []
 gates:
   - "ordinary, const and scratch subjects share path-sensitive caught-attest read safety"
@@ -216,3 +217,15 @@ currently carries waiting/resolving guards across the broader regions.
 
 The [single-use transposition repair](bug-single-use-taint-escape.md) remains
 a separate native owner. This change grants no new named-storage escape.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: DG directed this on 2026-12-08 and selected the
+immediate failure-action unit on 2026-12-10; status.md:147-151 says "settled,
+not implemented", and journal 694 says the owner remains open. `str value=$(-
+getenv VALUE); if attest value [[ $value == accepted ]] { echo "$value" }` is
+still SB5089, with or without a trailing `${value:!}`. DD121, DD128 R10 and
+DD132 R5-R6 still state the superseded rule; reconciling them is in scope.
+Anchors: check_caught_resolution (validate.rs:8160), check_signal_entries
+(5456), handler_requirements (5600), ssa_taint::signal_entries (302) and
+terminal_states (315). The filed kind was work.

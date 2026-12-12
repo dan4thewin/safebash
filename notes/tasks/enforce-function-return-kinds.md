@@ -1,7 +1,9 @@
 title: Enforce distinct void, status and integer return kinds
-status: complete
+status: done
+outcome: pushed
 priority: P2
-kind: bug
+kind: compiler
+component: [sash]
 depends: []
 gates:
   - "bare return and fall-through supply no result; explicit return 0 is status-producing in an unannotated function and integer-producing in an -> int function"
@@ -77,3 +79,24 @@ The final ordinary gate passes 11345 checks (11332 passing, 13 skipped).
 Explicit disposition conversion was subsequently settled in journal 579;
 its implementation remains separate. Anonymous-capture status-return
 rejection is also accepted but awaits its separately owned enforcement.
+
+## Backlog grooming, 2026-12-12
+
+Closed: pushed. Commit 649c19b2 (journal 577) enforces distinct void, status
+and integer return kinds. return_kinds.sh retkind.1-.56 and migrateb.1-.9 pass
+in native and C; the gate passed at rowids 6868097-6879441. Probes: `fn f ->
+int { return }` gives SB4037, and an integer function forwarding a void
+function gives SB4030. The status value `complete` is normalized; the filed
+kind was bug.
+
+Found while rechecking: every arithmetic call repeats the body's return-kind
+error (SB4037 three times for one body), filed as
+bug-return-kind-errors-repeat-per-call.
+
+FLAG for DG: journal 577 counts only self-tail and exit/fail as terminating
+for SB4037, so `fn f -> int { exec /bin/echo hi }` needs an unreachable
+`return` after a redirect-free process-replacing exec. A failed replacement is
+already terminal (127), while under DD130 an exec with a redirect can return
+(bug-return-exec-redirect-setup-aborts). Should a redirect-free `exec PROGRAM`
+count as terminating? No record decides it. Filed as the open question
+q-exec-terminates-integer-function.

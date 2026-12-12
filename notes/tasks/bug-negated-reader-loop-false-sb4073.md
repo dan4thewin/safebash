@@ -2,6 +2,7 @@ title: "Bug: a final-stage loop that reads under `!` (`until ! readline x`) is a
 status: open
 priority: P3
 kind: bug
+component: [sash]
 depends: []
 gates:
   - "w5 and w7–w10 compile and read their input in both backends: w5, w7, w8 and w10 print `got a`, `got b`, `after`; w9 prints `after`"
@@ -56,3 +57,19 @@ Treat a one-command negated pipeline (the `!` sugar) as transparent in
 `binds_a_pipe_reader`. The `!` inverts the status, and the reader still
 reads. Then run w5 and w7–w10 to verify, in both backends; the abort path and
 the DD#122 reader cleanup are what to watch.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c, native and C: w7 (1:24), w8 (1:19), w9 (1:24), w10
+(1:24) and w5 (1:26) are still false SB4073 for loops that do read their input
+under `!`; w11 prints got a, got b, after; u1 compiles and runs.
+
+Gate 1's w5 expectation (a pipe-final `- until` compiles) conflicts with DG's
+2026-10-30 ruling that a `-` never prefixes a compound, owned by
+retire-suppression-on-compounds (DD55:1133-1134: "Current resultless-compound
+rules reject those prefixes"). `- while /bin/false { : }` and `- until !
+readline x { ... }` still compile, so w5 should end as that refusal, not as a
+compiling reader.
+
+FLAG for DG: restate gate 1 without w5, or with w5 as
+retire-suppression-on-compounds' refusal?

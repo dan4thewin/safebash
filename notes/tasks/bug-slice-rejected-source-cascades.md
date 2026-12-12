@@ -2,6 +2,7 @@ title: "bug: a rejected `slice` source also reports its destination as not a col
 status: open
 priority: P4
 kind: bug
+component: [sash]
 depends: []
 gates:
   - "a program whose only fault is a rejected `slice` source (s1, s2) reports that SB4030 alone, with no second diagnostic about the destination"
@@ -46,3 +47,9 @@ Fix direction, for the implementer to confirm: still register the
 destination as a collection when the source is rejected. The element type
 is unknown, so an implementation must not let it fabricate a type error of
 its own.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: s1 and s2 still report the slice SB4030 at 2:1 followed
+by the cascaded "`join` needs an array or map… `b` is not a collection" SB4030
+at 3:8; s0 prints 1,2.

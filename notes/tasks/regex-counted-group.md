@@ -1,6 +1,8 @@
 title: "Counted repetition of a group: reject (now) or support?"
-status: blocked
+status: open
 priority: P3
+kind: question
+component: [sash-rt, sash]
 depends:
 gates: DG decides whether `(...)` may carry a counted repetition
 note: the rejection is shipped, specced (39.28/39.29) and documented in
@@ -98,3 +100,14 @@ adversarial input. `(ab)(ab)` is not a hardship.
 `spec/regex.sh` 39.28, 39.29 pin the rejection and reference this file by
 name. 39.30, 39.31 pin the constructs that are *not* affected (`[ab]{4}`,
 `a*{2}`) so a future implementation can't quietly change them.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: status `blocked` becomes open, since nothing blocks it
+and only "should it be supported" is undecided. The rejection shipped in
+journal 290: `[[ $s =~ ^(ab){2}$ ]]` gives SB5023 "counted repetition of a ( )
+group is not supported" (sash-rt/csrc/regcomp.c:743); specs 39.28-39.31.
+
+The "documented in docs/sash.1" note is stale. The manual rewrite c15d14b3
+(journal 623) dropped that text; it survives only at
+7e8150b5:docs/sash.1:1021, in the range specification-document maps for reuse.

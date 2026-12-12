@@ -2,6 +2,7 @@ title: "A converted valueless array declaration inside a loop resets the array"
 status: open
 priority: P2
 kind: bug
+component: [sash-convert]
 depends: []
 gates:
   - "`dl`, `dl2` and `dl5` print bash's output in both backends"
@@ -93,3 +94,10 @@ body would compile, but it would reset `a` on every call, so `dl8` would
 print `1 11` to `4 22` twice, silently. That case belongs to
 [q-converter-implicit-function-globals](q-converter-implicit-function-globals.md),
 and the fix here must leave it loud.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: dl, dl2 and dl5 are still silently wrong in native and
+C; dl3, dl4 and dl6 give the expected output. dl8 now reports SB4065 followed
+by a cascaded SB4072, which bug-parse-error-in-block-cascades-sb4072 owns.
+dl8's gate still waits on q-converter-implicit-function-globals.

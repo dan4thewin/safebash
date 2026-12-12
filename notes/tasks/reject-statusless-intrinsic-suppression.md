@@ -1,7 +1,8 @@
 title: Reject suppression on status-less value-intrinsic captures
 status: open
 priority: P3
-kind: bug
+kind: compiler
+component: [sash]
 depends: []
 gates:
   - "Captured value intrinsics without a separate status receive a located refusal for their source - in native and C, independent of taint switches"
@@ -112,3 +113,13 @@ the refusals against the before binary and relevant independent reversions.
 Allocate changed contracts fresh ids above the spec.db historical
 high-water mark and predict NEW/RETIRED/FLIPS/TOTAL from the actual impact,
 not from this one historical fixture.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: DD55 R3 (journal 590) is delivered only for the SB4076
+getenv-default subset (journal 663, lookup.25/.26). `$(- toupper abc)`, `$(-
+strlen abc)`, `$(- epochseconds)` and `$(- epochuseconds)` still compile; `$(-
+getenv HOME)` stays legal. The historical spec noreach.12
+(errors.sh:4274-4276) still uses `$(- strlen $(/bin/false))`.
+lift_suppressed_capture is at transform/functions.rs:684-709. The filed kind
+was bug.

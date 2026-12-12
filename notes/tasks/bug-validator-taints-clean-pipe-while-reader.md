@@ -1,7 +1,10 @@
 title: "Bug: the validator taints a `while readline` loop fed by a clean pipe, though the SSA backstop binds it clean"
-status: superseded
+status: done
+outcome: superseded
+superseded-by: DD127-taint-across-function-boundaries
 priority: P2
 kind: bug
+component: [sash]
 depends: []
 gates:
   - "l11, l17 and l7 compile with no `:!` and print what l12 and l5 print, in both backends"
@@ -92,3 +95,11 @@ upstream stage execs; a reader in that stage's `while` condition consults it
 instead of tainting its target. The context is suspended wherever the
 transform suspends `pipe_reader` (functions, captures, redirected commands,
 background children), so only the loop's own condition reader sees it.
+
+## Backlog grooming, 2026-12-12
+
+Closed: superseded. DD127 taints every kernel pipe/fd read, including
+builtin-only producers (DD127:681-685), and journal 560 (:74) removed
+`clean_pipe` from both analyses; the task's 2026-11-16 reconciliation already
+records this. Probe: l12 and l11 are both SB5020 at 2:11, consistent with each
+other. The status `superseded` is normalized.

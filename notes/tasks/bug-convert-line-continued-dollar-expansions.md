@@ -2,6 +2,7 @@ title: "Converter: line-continued dollar expansions"
 status: open
 priority: P3
 kind: bug
+component: [sash-convert]
 depends: []
 
 # Converter: line-continued dollar expansions
@@ -37,3 +38,20 @@ adjacent literal text, multiple continuations, and literal single-quoted
 controls. Use fresh spec IDs, actual converted native/C execution and
 before/reversion controls. Do not silently broaden native `$\X` or
 general shell-backslash syntax.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: the converter still returns the reproducer unchanged
+with no MANUAL. The compiler now rejects it with SB4063 (cstring shorthand) at
+2:16, not SB5050, as it does variants l2-l4; the trailing `"$` +
+backslash-newline becomes `"$'\x24'` + backslash-newline per 57.198.
+
+New silent row lc1, reproduced: `x=value` then `printf "%s|" "$`
+backslash-newline `{x}" "$x"` prints `value|value|` in bash. The converter
+emits the literal-dollar form `"$'\x24'` backslash-newline `{x}"`, which
+compiles and prints `${x}|value|` with rc 0 in native and C. This contradicts
+journal 693:83 ("This change does not turn those expansions into literal
+dollars"). Whether journal 693's boundary repair (57.198) caused it is
+unchecked. The unquoted form is SB4063.
+
+FLAG for DG: a silent miscompile is in scope here; raise from P3 to P2?

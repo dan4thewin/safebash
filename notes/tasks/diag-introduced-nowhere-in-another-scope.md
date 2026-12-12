@@ -1,7 +1,8 @@
 title: "SB5031, SB5039 and SB4030 say \"introduced nowhere\" for a name another function or capture introduces"
 status: open
 priority: P3
-kind: diagnostic-quality
+kind: bug
+component: [sash]
 depends: []
 gates:
   - "when another function introduces the name, the message says so and names the function (`d1`, `d2`, `d3`, `d6`, `d7`)"
@@ -98,3 +99,14 @@ At the time of filing:
 Each site needs to know which other scope, if any, introduces the name.
 `bindings.rs` already resolves every scope's own bindings once (DD86 rule
 7), so the lookup belongs there rather than in a private walk.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: journal 698 (~306-313) reconfirms that the rejections
+are intended but the wording sends the reader hunting for a typo. With
+--no-taint, d1-d7u give the texts in the task's table, and d5 also emits
+SB5039 `len a`. Raise sites have moved: undefined_scalar_diag
+(validate.rs:13495), undefined_splat_diag (11154), flag_len_cmdsub (13211) and
+attest_unknown_name_error (type_check.rs:3175). Related open tasks:
+bug-len-capture-local-binding and q-converter-implicit-function-globals. The
+filed kind was diagnostic-quality.

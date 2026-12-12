@@ -2,6 +2,7 @@ title: "Judge a function body's SB5055 at its definition or in execution order?"
 status: open
 priority: P3
 kind: question
+component: [sash]
 depends: []
 gates:
   - "DG has chosen between judging a function body at its definition (I) and in execution order (E)"
@@ -67,3 +68,10 @@ Either answer decides
 [`bug-function-fill-does-not-introduce-global`](bug-function-fill-does-not-introduce-global.md):
 that program is legal under both, but the point where a body's fill
 introduces its global differs.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: awaiting DG. DD97 "Every scope (2026-12-11)" (lines
+144-149) and status.md:42-44 list it as open, and
+bug-function-fill-does-not-introduce-global waits on it. Probes unchanged: q1
+gives SB5055 at 1:8; q1m and q1d print q.

@@ -1,7 +1,8 @@
 title: "The specification document (built from the DDs + spec work)"
-status: deferred
+status: open
 priority: P3
-kind: effort
+kind: docs
+component: [repo]
 depends: []
 gates:
   - "DECIDE: the logical ordering and id scheme (the current DD numbering is chronological, not logical)"
@@ -126,3 +127,13 @@ and the effort remains deferred.
 - `dd70-error-model-contract-spec` — an error-model contract already headed in
   this direction.
 - `docs/GUIDE.md` — the public architecture overview; not normative.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: docs/SPEC-outline.md exists (journal 630, published in
+ff090665), but journal 630 says it does not close this task. Status `deferred`
+becomes open.
+
+FLAG for DG: the DECIDE gates (ordering and id scheme, authoring model,
+normativity) have no recorded answer; spec-db-clause-text waits on the id
+scheme.

@@ -2,6 +2,7 @@ title: "Pairwise map conversion reads dense indices from a sparse Array"
 status: open
 priority: P2
 kind: bug
+component: [sash-rt]
 depends: []
 gates:
   - "Convert present sparse String Array elements pairwise in the native Array traversal order"
@@ -47,3 +48,12 @@ standalone source above was also compiled and executed separately: stdout
 `3:2::` plus newline, status 0 and no runtime diagnostic. Its source, compile
 output and execution bytes are retained as `sparse-repro.*` at the root of
 that session evidence directory. No standalone C execution or repair is claimed.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: native and C both print `3:2::`; the dense control
+prints `3:2:value:tail`. The defect is in the shared runtime helper:
+sash_map_from_array (sash-rt/src/lib.rs:4091) iterates up to sash_table_len
+and reads table_index_get(src,i) and (src,i+1) (lines 4098-4103), i.e. dense
+positions 0..len-1, missing the sparse array's real indices. In the status.md
+chain.

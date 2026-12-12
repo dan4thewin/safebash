@@ -2,6 +2,7 @@ title: Quoted integer cells are refused as redirect filenames
 status: open
 priority: P2
 kind: bug
+component: [sash]
 depends: []
 gates:
   - "quoted integer-cell filenames follow DD119 without requiring a string disposition"
@@ -50,3 +51,11 @@ command captures. Keep that repair's accepted guarded-index behavior.
 Frozen source and compiler diagnostics are retained in the session evidence
 cohort `cpp-stage-redirects-20261204/integer-targets/pipeline-redirects/`.
 No native behavior repair is included in the C++ redirect increment.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: unchanged. SB4030 "undispositioned cell read — a cell
+behaves like a string variable and may be empty" at 3:11, 4:24 and 5:30. A
+reduced `int array p=(1 2 3)` with `>"f-${p[0]}.txt"` is also SB4030, while
+the `int n` + `>"g-$n.txt"` control works. DD119 rule 2 permits quoted integer
+cells.

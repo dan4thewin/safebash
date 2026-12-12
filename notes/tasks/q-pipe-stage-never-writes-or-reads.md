@@ -2,6 +2,7 @@ title: "Question: is a pipe stage known never to write (on the left) or never to
 status: open
 priority: P3
 kind: question
+component: [sash]
 depends: []
 gates:
   - "DG rules (a) or (b); DD#55 or DD#122 records the ruling"
@@ -36,3 +37,14 @@ It cannot land before W2, the batch-531 port's stdout-taint step (not a
 task file of its own). DG's taint remark, that `cmd "$(g)" | cat` should be a taint
 error unless g is known to be clean, is W2's T1 (`batch-531-findings`
 §18), and is already planned there.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: DG's 2026-10-28 statement is a "lean (a)", not a
+ruling. The W2 blocker landed: W2a in journal 560 (outflow.1-.14) and W2b in
+journal 561 (outown.1-.34). Probes unchanged: n1 exits rc 3 with "f: command
+failed (exit 3)"; n2 and n6 print `after`; n4 exits rc 141. The flip list has
+drifted: p518.28/.29 are now h128.p518.28/.29 (pipe_functions.sh:585,591);
+pf.51, p518.10, pipeown.32 and 24.29 still use a `:` stage.
+
+FLAG for DG: the question is ready for a ruling, (a) or (b).

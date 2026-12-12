@@ -2,6 +2,7 @@ title: "Map literals silently drop unrecognized keyed or positional elements"
 status: open
 priority: P2
 kind: bug
+component: [sash]
 depends: []
 gates:
   - "No parsed element disappears when a literal contains a recognized map pair."
@@ -46,3 +47,12 @@ fixture now introduces its empty key with the legal `source[""]=empty` cell
 assignment so it actually tests a three-entry snapshot. This does not repair
 or certify the literal spelling. The original source, JSON and native result
 remain in session evidence `cpp-map-keys-20261210/focused-2/corpus/`.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c, native and C: `map m=([a]=b ["("]=good)` prints 1:b;
+`[z]=last [a]=first [""]=empty` prints 2:last,first; the reversed order prints
+1:b; the mixed forms `([a]=b plain)` and `(plain [a]=b)` silently give 1:b. In
+the status.md chain ("silent wrong data"). Also owns the misleading SB4031 for
+quoted literal keys (`map m=(["ab"]=v)`), noted in
+map-literal-key-cannot-hold-a-brace.

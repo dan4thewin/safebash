@@ -2,6 +2,7 @@ title: "An arithmetic `(strlen $t)` reads a tainted string without attest"
 status: open
 priority: P1
 kind: bug
+component: [sash]
 depends: []
 gates:
   - "`(strlen $t)` in arithmetic with a tainted `t` is SB5020, as `$(strlen $t)` already is (DD#102 rules 2 and 3)"
@@ -63,3 +64,10 @@ and report. One candidate is to judge `strlen`'s operand through the same
 rebuild the transform uses (`intrinsic_operand_kind`), so the two operand
 meanings cannot drift. The fix should also say whether the backstop's
 `StrLen` exemption stays, and correct its DD#60 citation either way.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c, native and C: P1, next in the status.md chain (journal
+705). With a tainted t, `$(( (strlen $t) ))` prints 5 and `(( (strlen $t) > 3
+))` prints long; an int assignment from it is caught only by the SSA backstop,
+while `$(strlen $t)` is SB5020. DD102 rules 2-3 are not met in arithmetic.

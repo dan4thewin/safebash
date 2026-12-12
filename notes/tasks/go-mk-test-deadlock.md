@@ -2,6 +2,7 @@ title: Investigate the installed Go mk dependency scheduler deadlock
 status: open
 priority: P2
 kind: tooling
+component: [repo]
 source: journal 511 (2026-10-16)
 depends: []
 gates:
@@ -37,3 +38,10 @@ Journal 532 (2026-10-24) hit it again on plain `timeout 1800 mk test`:
 sash-getopt checks, before any cargo test, with goroutines blocked in
 `main.mkNode` chan sends under `main.mkNodePrereqs`. `mk -p 1 test` then
 passed 226/27/20. Still no root-cause claim.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: no fix is recorded and the runner is unchanged; the
+last recorded deadlock is journal 552, and later journals use `mk -p 1` as the
+workaround. AGENTS.md's completion checklist still shows `NEW=<n> mk gate`
+without `-p 1`. The recursive `mk build` calls are at mkfile:158 and :167.

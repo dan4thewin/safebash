@@ -1,7 +1,8 @@
 title: "Integrate sash cross-compilation with Yocto recipes and SDKs"
 status: open
 priority: P2
-kind: work
+kind: tooling
+component: [repo, sash]
 depends: [aarch64-qemu-spec-gate]
 gates:
   - "A real Yocto recipe or SDK build uses the host sash executable with explicitly selected target tools and runtime."
@@ -53,3 +54,10 @@ References inspected for the interface decision:
 - [SDK environment generation](https://github.com/openembedded/openembedded-core/blob/master/meta/classes-recipe/toolchain-scripts.bbclass)
 - [Interface decision and boundaries](native-cross-compilation-interface.md)
 - [Journal 687](../journal/687-native-cross-interface-yocto.md)
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: no Yocto recipe or SDK integration exists. Both
+prerequisites are delivered: native-cross-compilation-interface (journal 687)
+and aarch64-qemu-spec-gate (journal 691), so the task is unblocked. sash
+provides `--target`, `--runtime-lib`, `--linker` and `--sysroot`.

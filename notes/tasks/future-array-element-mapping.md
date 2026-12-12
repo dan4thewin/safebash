@@ -1,7 +1,8 @@
 title: "future: element-wise string ops on an array (map over elements)"
-status: deferred
+status: open
 priority: P3
-kind: decision
+kind: question
+component: [sash]
 depends: ["bug-sed-op-on-array-empties-it"]
 gates:
   - "a decision recorded, not necessarily an implementation"
@@ -41,3 +42,14 @@ The clean split is probably: map for the **statement** form (`a =~ s///`,
 target is the array), reject for the **value** form (`$(gsub @a …)`, where
 `@a` in a scalar operand position is arguably the real mistake). That keeps
 one return type per function.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: DG deferred mapping on 2026-09-10 ("add A to list of
+future considerations"), and no later record decides it; status `deferred`
+becomes open. The dependency bug-sed-op-on-array-empties-it is done (journal
+265): it closed (a) with SB5064 and (b) with SB5070, but var_modifiers.sh
+96.12-96.22 pin only SB5070. No spec pins the statement form `a =~ s///` on an
+array, which that task's gate required. The statement form's misleading
+diagnostics are filed as
+bug-sed-statement-on-collection-quotes-desugared-read.

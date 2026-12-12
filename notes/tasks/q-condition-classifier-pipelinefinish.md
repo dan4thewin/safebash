@@ -2,6 +2,7 @@ title: "Question: the condition classifier's `PipelineFinish` arm is unreachable
 status: open
 priority: P4
 kind: question
+component: [sash]
 depends: []
 gates:
   - "DG rules between the options below"
@@ -86,3 +87,21 @@ every `Command` too, so F7 changed nothing here.
   result, or whether any can follow a condition operand in its block. If one
   can, that operand keeps its abort and the sigil gets the redirect guard.
   Measure this when the task is taken up.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: no ruling among (a), (b) and (c) is recorded, and
+DD55:1055-1058 still defers to this task. ssa.rs sets_condition_status
+(2248-2295) still answers `true` for PipelineFinish (2258).
+
+Drift: uncheck_last_condition_inst is transform/entry.rs:232-243
+(PipelineFinish at 239); reader_cleanup finishes 48-65 and install_edge 67-88.
+condition_inst_index (ssa.rs:2218) has a new caller, attempts.rs:236
+split_checks. A new pass, attempts::install (entry.rs:63), runs after
+mark_unchecked_in_conditions (62), and its split_after (attempts.rs:284-311)
+moves instruction tails between blocks. "Nothing after it moves an instruction
+between blocks" is therefore no longer literally true, though the invariant
+appears to hold because the tail keeps its terminator. SignalCheckpoint is now
+explicitly `false` (09a5bd49, DD128), so that part of "Related" is moot.
+
+FLAG for DG: the choice among (a), (b) and (c) is pending.

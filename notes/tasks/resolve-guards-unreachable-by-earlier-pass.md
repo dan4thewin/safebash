@@ -1,6 +1,9 @@
 title: "`resolve.rs` guards made unreachable by `run_structural_checks`"
-status: open
+status: done
+outcome: obsolete
 priority: P4
+kind: cleanup
+component: [sash]
 depends: none
 gates: none
 
@@ -47,3 +50,18 @@ safer default.
 Nothing urgent. If the pass pipeline is ever restructured so resolution can be
 invoked standalone, revisit. Recorded so the coverage ranking does not
 re-surface these two lines as candidates.
+
+## Backlog grooming, 2026-12-12
+
+Closed: obsolete. This was a record, so that the coverage ranking would not
+resurface two cold resolve.rs arms, and neither premise remains. Row 1's
+`name.is_empty()` arm was deleted after SB4074 began rejecting an empty
+command name at parse (DG 2026-10-11; 88a1b3f5 and 120a8777, journal 493;
+qhead.10-12). Row 2's let-else (resolve.rs ~720) keeps its plain return, with
+the cross-pass rationale written in the code (03692c7c). The unit test
+a_non_literal_head_is_left_alone_and_undiagnosed (resolve.rs:890, 6f6a66bc)
+exercises it.
+
+The "revisit if resolution runs standalone" trigger has arrived (test helpers
+call resolve_commands directly, as in transform/entry.rs:260 checked_source),
+and the in-code rationale already covers it.
