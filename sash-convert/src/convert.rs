@@ -649,7 +649,14 @@ fn convert_declaration(
     let original = node_text(node, source).to_string();
 
     if replacement != original {
-        patches.push(Patch::replace_node(node, replacement, Some(original)));
+        if let Some(&before) = collections.declaration_hoists.get(&node.start_byte()) {
+            if !replacement.is_empty() {
+                patches.push(Patch::insert_at(before, &format!("{replacement}; ")));
+            }
+            patches.push(Patch::replace_node(node, String::new(), Some(original)));
+        } else {
+            patches.push(Patch::replace_node(node, replacement, Some(original)));
+        }
         prefix_lines.append(&mut sub_prefix);
         return true;
     }
@@ -3183,6 +3190,7 @@ pub(crate) struct Names {
     /// converts with, or `None` when its scope already declared every name it
     /// lists — see [`CollectionPass::finish`].
     declarations: HashMap<usize, Option<&'static str>>,
+    declaration_hoists: HashMap<usize, usize>,
     /// Names declared `declare -i` / `local -i` / `typeset -i`, which convert
     /// to sash `int`. Arithmetic on these needs no disposition — see
     /// [`arith_disposition`].
@@ -3208,7 +3216,11 @@ enum Introduction {
     /// `declare -a a` and `local a=(x y)` are declarations already:
     /// [`convert_declaration`] writes the keyword, unless the declaration
     /// starting at `at` repeats one.
-    Declaration { at: usize, keyword: &'static str },
+    Declaration {
+        at: usize,
+        keyword: &'static str,
+        before: Option<usize>,
+    },
 }
 
 /// What a write that cannot carry the keyword does to the array, which
@@ -3479,13 +3491,19 @@ impl<'t> CollectionPass<'t> {
     /// `declare -a`/`-A` (combined flags like `-ra` included), `local
     /// a=(x y)`, and the `declare -a a=(x y)` form that nests the name in an
     /// assignment.
-    fn declaration(&mut self, node: Node, source: &[u8]) {
+    fn declaration(&mut self, node: Node<'t>, source: &[u8]) {
         let Some(keyword) = declared_collection(node, source) else {
             return;
         };
         let at = node.start_byte();
         let mut cursor = node.walk();
         let children: Vec<Node> = node.children(&mut cursor).collect();
+        let before = if children.iter().any(|c| c.kind() == "variable_assignment") {
+            None
+        } else {
+            self.outermost_loop(node)
+                .map(|outer| self.anchor(outer, self.current(), Write::Fill).start_byte())
+        };
         for child in children {
             let (name, valued) = match child.kind() {
                 "variable_name" => (Some(node_text(child, source).to_string()), false),
@@ -3496,10 +3514,35 @@ impl<'t> CollectionPass<'t> {
                 if keyword == "map" {
                     self.maps.insert(name.clone());
                 }
-                let place = (self.current(), Introduction::Declaration { at, keyword });
+                let place = (
+                    self.current(),
+                    Introduction::Declaration {
+                        at,
+                        keyword,
+                        before,
+                    },
+                );
                 self.mention(name, Kind::Declare { valued }, at, place);
             }
         }
+    }
+
+    fn outermost_loop(&self, mut node: Node<'t>) -> Option<Node<'t>> {
+        let container = self.scopes[self.current()].container;
+        let mut outer = None;
+        while let Some(parent) = node.parent() {
+            if parent.id() == container {
+                break;
+            }
+            if matches!(
+                parent.kind(),
+                "for_statement" | "c_style_for_statement" | "while_statement" | "until_statement"
+            ) {
+                outer = Some(parent);
+            }
+            node = parent;
+        }
+        outer
     }
 
     /// `mapfile`/`readarray` fill an array, and so does `read -a`.
@@ -3541,6 +3584,7 @@ impl<'t> CollectionPass<'t> {
         let carry = self.carry();
         let mut declared: Vec<HashSet<&str>> = vec![HashSet::new(); self.scopes.len()];
         let mut declarations = HashMap::new();
+        let mut declaration_hoists = HashMap::new();
         // `b=(x) && a+=(y)` can want both inserts at one byte; `array a; `
         // has to come first, and patches at one byte keep their push order.
         let mut statements = Vec::new();
@@ -3548,11 +3592,21 @@ impl<'t> CollectionPass<'t> {
         for (m, carry) in self.mentions.iter().zip(carry) {
             let name = m.name.as_str();
             match (&m.how, carry) {
-                (Introduction::Declaration { at, keyword }, _) => {
+                (
+                    Introduction::Declaration {
+                        at,
+                        keyword,
+                        before,
+                    },
+                    _,
+                ) => {
                     let fresh = declared[m.scope].insert(name);
                     let entry = declarations.entry(*at).or_insert(None);
                     if fresh {
                         *entry = Some(*keyword);
+                    }
+                    if let Some(before) = before {
+                        declaration_hoists.insert(*at, *before);
                     }
                 }
                 (_, Carry::No) => {}
@@ -3581,6 +3635,7 @@ impl<'t> CollectionPass<'t> {
             all: self.mentions.iter().map(|m| m.name.clone()).collect(),
             maps: self.maps,
             declarations,
+            declaration_hoists,
             ints: HashSet::new(),
             int_typed: HashSet::new(),
         }

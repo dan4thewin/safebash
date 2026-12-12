@@ -1,5 +1,6 @@
 title: "A converted valueless array declaration inside a loop resets the array"
-status: open
+status: done
+outcome: pushed
 priority: P2
 kind: bug
 component: [sash-convert]
@@ -101,3 +102,16 @@ Rechecked at e2471a1c: dl, dl2 and dl5 are still silently wrong in native and
 C; dl3, dl4 and dl6 give the expected output. dl8 now reports SB4065 followed
 by a cascaded SB4072, which bug-parse-error-in-block-cascades-sb4072 owns.
 dl8's gate still waits on q-converter-implicit-function-globals.
+
+## Completed on sash-convert-713
+
+[Journal 713.04](../journal/713.04-valueless-loop-declarations.md) records
+the converter-only repair and actual source-reversion evidence.
+Valueless collection declarations move before their outermost loop within
+their own lexical scope, including one-line functions. Valued declarations
+still reset in place. `dl`, `dl2` and `dl5` now match the independent expected
+outputs and Bash in native/C with both annotation settings; `dl3`/`dl6`
+retain their results, and `dl8` remains loud with SB4065 in both backends.
+That preservation satisfies this task's gate without deciding implicit
+function globals. The full gate passes 14474 identities, ten new, with
+zero failures, flips, retirements or ghosts.

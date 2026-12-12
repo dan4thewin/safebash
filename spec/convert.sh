@@ -6,7 +6,7 @@ set -eu
 # Run only in native mode to avoid 3× redundancy.
 [[ ${SASH_MODE:-native} != native ]] && exit 0
 setup convert
-plan=324
+plan=334
 echo "1..$plan" >&3
 
 set +e
@@ -2889,6 +2889,96 @@ cv713_roundtrip '[ "=" ] && echo equal
 source=$'x="a\t b"\n[[ "$x" == "a\t b" ]] && echo exact'
 run_convert "$source"
 [[ $rc = 0 && -z $err && $out = "$source" ]]; chk cv713.34
+
+cv713_roundtrip 'for i in 1 2; do
+  declare -a a
+  a+=(x)
+  echo "${#a[@]} $i"
+done' $'1 1\n2 2'; chk cv713.35
+
+cv713_roundtrip 'f() {
+  for i in 1 2; do
+    local -a a
+    a+=(x)
+    echo "${#a[@]} $i"
+  done
+}
+f
+f' $'1 1\n2 2\n1 1\n2 2'; chk cv713.36
+
+cv713_roundtrip 'for i in 1 2; do
+  for j in 1 2; do
+    declare -a a
+    a+=(x)
+    echo "${#a[@]} $i$j"
+  done
+done' $'1 11\n2 12\n3 21\n4 22'; chk cv713.37
+
+cv713_roundtrip 'for i in 1 2; do
+  declare -a a=()
+  a+=(x)
+  declare -A m=()
+  m[$i]=x
+  echo "${#a[@]} ${#m[@]} $i"
+done' $'1 1 1\n1 1 2'; chk cv713.38
+
+cv713_roundtrip 'for i in 1 2; do
+  a+=(x)
+  echo "${#a[@]} $i"
+done
+for i in 1 2; do
+  for j in 1 2; do
+    b+=(x)
+    echo "${#b[@]} $i$j"
+  done
+done' $'1 1\n2 2\n1 11\n2 12\n3 21\n4 22'; chk cv713.39
+
+# dl8 must not become a fresh private array on every call.
+run_convert 'f() {
+  for i in 1 2; do
+    for j in 1 2; do
+      a+=(x)
+      echo "${#a[@]} $i$j"
+    done
+  done
+}
+f
+f'
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted == *'array a+=(x)'* ]] || bad=1
+for mode in native c; do
+    SASH_MODE=$mode run_sash "$converted"
+    [[ $rc != 0 && $err == *SB4065* ]] || bad=1
+done
+[[ $bad = 0 ]]; chk cv713.40
+
+cv713_roundtrip 'f() { for i in 1 2; do local -a a; a+=(x); echo "${#a[@]} $i"; done; }
+f
+f' $'1 1\n2 2\n1 1\n2 2'; chk cv713.41
+
+cv713_roundtrip 'a=(before)
+for i in 1 2; do
+  declare -a a
+  a+=(x)
+  echo "${#a[@]} $i"
+done' $'2 1\n3 2'; chk cv713.42
+
+cv713_roundtrip 'for i in 1 2; do
+  declare -A m
+  declare -ia n
+  m[$i]=x
+  n+=(7)
+  echo "${#m[@]} ${#n[@]} $i"
+done' $'1 1 1\n2 2 2'; chk cv713.43
+
+cv713_roundtrip 'declare -i i=0
+while (( i < 2 )); do
+  declare -a a
+  a+=(x)
+  echo "${#a[@]}"
+  (( i+=1 ))
+done' $'1\n2'; chk cv713.44
 
 set -e
 tally
