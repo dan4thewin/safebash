@@ -1,29 +1,7 @@
 title: Status
-modified: 2026-12-11
+modified: 2026-12-12
 
 # Current status
-
-## Dedicated sash-expand worktree
-
-The [assignment loader](tasks/sash-expand-bash-assignment-loader.md) and its
-[UTF-8](tasks/bug-expand-utf8-value-processing.md) /
-[lone-quote](tasks/bug-expand-lone-quote.md) repairs are implemented here.
-Stock tree-sitter-bash supplies syntax for a restricted, non-executing assignment
-subset; help/stdin, final bindings, quote-aware expansion and DD133 stdout
-handling are included. Default output now replaces each final-value LF with
-one space; `-0` / `--null` preserves exact values with NUL record separators.
-Both modes preserve literal newlines during evaluation, including inside
-double quotes. DG directed helper CLI coverage to `sash-expand/tests`
-and approved only the existing language integration fixture's quoting fix
-outside this worktree's helper/notes/docs boundary.
-[Journal 697](journal/697-sash-expand-newline-framing.md) records the output
-refinement; [journal 696](journal/696-sash-expand-assignment-loader.md)
-records the initial delivery.
-The predicted 13,903-check gate passes: 13,881 passing, no failures and
-22 existing skips. The output refinement has no new ids, flips or
-retirements; native/C `54.1` recovered in the initial delivery.
-This is worktree-local progress, not a claim of main adoption; the main
-roadmap below is unchanged.
 
 ## Focus
 
@@ -117,6 +95,13 @@ Capture writes must precede the SB5039 item. DG's
 question is also open. A P3
 [wording task](tasks/diag-introduced-nowhere-in-another-scope.md) joins the
 backlog.
+
+**The `sash-expand` assignment loader is adopted on `main`.** DG directed
+merging the finished `sash-expand` branch at `16ded9a7`. Its journals land
+renumbered as [706](journal/706-sash-expand-assignment-loader.md) and
+[707](journal/707-sash-expand-newline-framing.md);
+[journal 708](journal/708-sash-expand-adoption.md) records the merge and
+main's gate.
 
 **Shared JSON IR and native tracing are adopted on `main`; C++ stays separate.**
 DG authorized the changes outside `sash-cpp/` from
@@ -323,7 +308,7 @@ does not claim that repair or select its policy.
 [Regex allocation/reuse](tasks/dd39-precompile-literal-regex.md) remains
 separately owned. The
 [Bash-compatible assignment loader](tasks/sash-expand-bash-assignment-loader.md)
-is implemented in this dedicated worktree, not yet adopted on main.
+is implemented on main ([journal 708](journal/708-sash-expand-adoption.md)).
 [Runtime-key unset](tasks/runtime-indexed-unset.md) and the
 [map-iteration deletion repair](tasks/bug-map-iteration-deletion-skip.md)
 are implemented on main. DG selected snapshot-at-entry for
@@ -424,6 +409,14 @@ limitation with its guard and the combined-attest guidance.
 
 ## Just completed
 
+- **`sash-expand` adopted on main.** The finished branch merges whole: a
+  strictly non-executing Bash assignment loader on stock tree-sitter-bash,
+  line-safe default output with exact `-0` / `--null` records, and DD133
+  helper stdout handling. The UTF-8 and lone-quote defects close; the
+  stdout owner stays open for sash and sash-convert. The branch's journals
+  are renumbered [706](journal/706-sash-expand-assignment-loader.md) and
+  [707](journal/707-sash-expand-newline-framing.md);
+  [journal 708](journal/708-sash-expand-adoption.md) records the merge.
 - **Asking what the name is.** A slot (`A`..`E`) or `args` at top level is
   now SB5065 or SB5024 wherever the resolver meets it: `unset A[0]` had
   dumped core, and `join`, `(len A)`, `A[0]` and the write targets had
@@ -614,13 +607,6 @@ limitation with its guard and the combined-attest guidance.
   Converter hoists, fixtures, current DD/backlog guidance and both tour
   editions agree. [Journal 663](journal/663-symmetric-input-lookups.md)
   records the implementation and its acceptance evidence.
-- **Bash-compatible `sash-expand` rework implemented in this worktree.**
-  Strict stock-parser evaluation, help/stdin and final input-owned bindings
-  replace the physical-line format. The UTF-8 and lone-quote defects close;
-  helper stdout handling follows DD133 without closing the compiler/converter
-  owner. [Journal 696](journal/696-sash-expand-assignment-loader.md) records
-  implementation; [journal 662](journal/662-sash-expand-assignment-loader-backlog.md)
-  preserves the original discussion.
 - **DD131/DD132 accepted and brought to main.**
   DG's adoption settles the former trial boundary. Current DD rules, GUIDE,
   tour and task pointers agree; existing journals and the evaluated trial
@@ -882,9 +868,8 @@ limitation with its guard and the combined-attest guidance.
   [C-oracle link-policy question](tasks/c-backend-link-policy.md) is also
   independently owned rather than blocking the prioritized native roadmap.
 - The [Bash-compatible `sash-expand` loader](tasks/sash-expand-bash-assignment-loader.md)
-  is implemented in this dedicated worktree, using stock tree-sitter-bash
-  syntax and a restricted evaluator, with `/etc/os-release` as the concrete
-  use case. Its
+  is implemented on main, using stock tree-sitter-bash syntax and a
+  restricted evaluator, with `/etc/os-release` as the concrete use case. Its
   [UTF-8 processing](tasks/bug-expand-utf8-value-processing.md) and
   [lone-quote](tasks/bug-expand-lone-quote.md) defects close. The remaining
   [CLI stdout-error](tasks/bug-stdout-write-failure-panics.md) and
@@ -901,22 +886,21 @@ limitation with its guard and the combined-attest guidance.
 
 ## Last recorded gate
 
-The asking-what-the-name-is gate, recorded in
-[journal 705](journal/705-asking-what-the-name-is.md), passes at
-rows 8138576-8152923: 14348 checks, 14326 passing and 22 C skips, with no
-failures, flips, retirements or ghosts. Its 10 first-ever ids are
-`75.225`-`75.229` in both modes; five earlier working-tree gates recorded
-the other 122, and the first-ever ids from row 8066922 on are exactly the
-66 new ids in both modes.
-Compiler/converter/expand units pass 310/27/20. The commit label
-`60582efc` is the pre-commit HEAD under which the working-tree sweep ran.
+The sash-expand adoption gate, recorded in
+[journal 708](journal/708-sash-expand-adoption.md), passes at
+rows 8152924-8167271: 14348 checks, 14326 passing and 22 C skips, with no
+failures, flips, first-ever ids, retirements or ghosts. Native and C
+`54.1`, the helper's only language-suite consumer, pass against the merged
+helper. Compiler/converter/expand units pass 310/27/34. The commit label
+`d695521f` is the merge commit; the sweep ran with the follow-up notes
+uncommitted.
 
 <!-- BEGIN: mk-status (regenerated by contrib/status-update.sh) -->
 ## Current branch: main
 
-## Spec status: 14326 passing / 0 failing of 14348 (spec.db @ 60582efc)
+## Spec status: 14326 passing / 0 failing of 14348 (spec.db @ d695521f)
 
-_Regenerated 2026-12-11 by `mk status`. Edits inside this block will be
+_Regenerated 2026-12-12 by `mk status`. Edits inside this block will be
 overwritten; edit outside the BEGIN/END markers._
 <!-- END: mk-status -->
 

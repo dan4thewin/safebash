@@ -53,7 +53,7 @@ stderr delivery, normal `/dev/null`, closed stdout and an open read-only
 stdout. Independent reversions pin EPIPE status, EPIPE silence and other
 write-error status. DG placed helper coverage in `sash-expand/tests`, not
 the language spec suite.
-[Journal 696](../journal/696-sash-expand-assignment-loader.md) records evidence.
+[Journal 706](../journal/706-sash-expand-assignment-loader.md) records evidence.
 
 This task remains open: sash and sash-convert handling is not changed by
 the helper delivery. The source observations below are historical for

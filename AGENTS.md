@@ -106,7 +106,8 @@ on a consequential fork violates Decision authority.
 - **sash-rt/** — `#![no_std]` runtime: public rustix/Linux Rust syscall shim,
   vendored C regex/allocator code and native assembly; no libc
 - **sash-convert/** — bash → sash-native converter
-- **sash-expand/** — expansion utilities
+- **sash-expand/** — restricted, non-executing Bash assignment-file loader
+  (`docs/sash-expand.1`, DD54); its real-CLI tests live in `sash-expand/tests`
 - **sash-getopt/** — option-parsing helper (`mk sash-getopt-test`)
 - **C++ transpiler** — maintained on `cpp-current-main-integration`, not included
   in main's tree; its independent Rust consumer reads the shared JSON IR
@@ -128,7 +129,8 @@ on a consequential fork violates Decision authority.
 - adversarial audits in `audit/run-N/` (run-1: 5 models, 3 passes, remediation
   done)
 - **tree-sitter**: not used by the main compiler (hand-written parser). The
-  `sash-convert` crate uses **stock** `tree-sitter-bash 0.25` on bash input.
+  `sash-convert` and `sash-expand` crates use **stock** `tree-sitter-bash 0.25`
+  on bash input.
   (The old `~/src/tree-sitter-bash-safebash` fork drove the deleted
   main-compiler pipeline and is no longer part of the build.)
 
@@ -179,8 +181,9 @@ spills; the `__` namespace is not reserved (DD#125).
 
 The compiler has **no tree-sitter dependency and no CST** — the parser
 (`parse/`) yields the AST directly (the codebase calls this AST its
-"IR"). tree-sitter survives only in the separate `sash-convert` crate
-(bash→sash-native conversion). (Removed in commit 1c0e64a, which deleted
+"IR"). tree-sitter survives only in the separate `sash-convert`
+(bash→sash-native conversion) and `sash-expand` (assignment loader) crates.
+(Removed in commit 1c0e64a, which deleted
 `lower/`, `rules/`, the standalone taint pass, and the logos-CST glue.)
 
 DD#58 arithmetic sexpr: `(name args...)` inside `$(( ))` is parsed

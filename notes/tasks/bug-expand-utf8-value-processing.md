@@ -66,4 +66,4 @@ directions. Pattern `?` matches one Unicode scalar.
 The original helper fails these assertions; independently restoring
 byte-boundary stripping also turns the focused test red.
 The public manual's obsolete bug warnings are removed.
-[Journal 696](../journal/696-sash-expand-assignment-loader.md) records delivery.
+[Journal 706](../journal/706-sash-expand-assignment-loader.md) records delivery.

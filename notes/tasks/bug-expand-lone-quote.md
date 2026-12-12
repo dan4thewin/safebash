@@ -56,4 +56,4 @@ literal single quotes and supported expansion within double quotes.
 The original binary fails the lone-quote control; independently disabling
 parser recovery refusal also makes the malformed-input test red.
 The public manual's obsolete panic warning is removed.
-[Journal 696](../journal/696-sash-expand-assignment-loader.md) records delivery.
+[Journal 706](../journal/706-sash-expand-assignment-loader.md) records delivery.

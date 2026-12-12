@@ -134,24 +134,26 @@ contract; do not advertise this backlog as shipped behavior.
 
 ## Delivery, 2026-12-11
 
-Implemented in the dedicated `sash-expand` worktree. Stock syntax trees feed
-a closed, quote-aware evaluator; regex-shaped stripping operands are reparsed
-with the same stock parser before evaluation. No input is executed and no
-parser workaround is added. Final bindings, help/stdin, all four Unicode-safe
-stripping operations, parser recovery refusal and DD133 output handling are
-implemented. Patterns use Unicode scalar `?`, wildcard `*`, and explicit
-quoting; unquoted bracket patterns and tilde are outside the subset.
+Implemented in the dedicated `sash-expand` worktree and adopted on main by
+merge ([journal 708](../journal/708-sash-expand-adoption.md)). Stock syntax
+trees feed a closed, quote-aware evaluator; regex-shaped stripping operands
+are reparsed with the same stock parser before evaluation. No input is
+executed and no parser workaround is added. Final bindings, help/stdin, all
+four Unicode-safe stripping operations, parser recovery refusal and DD133
+output handling are implemented. Patterns use Unicode scalar `?`, wildcard
+`*`, and explicit quoting; unquoted bracket patterns and tilde are outside
+the subset.
 
 Coverage stays in `sash-expand/tests` as directed. DG separately approved
 one line in the existing `spec/misc.sh` integration fixture: quote its
 `GREETING="Hello ${NAME}"` assignment. This preserves the same integration
 assertion and ids rather than adding helper tests to the language suite.
 
-[Journal 696](../journal/696-sash-expand-assignment-loader.md) records
+[Journal 706](../journal/706-sash-expand-assignment-loader.md) records
 the original-binary controls, independent reversions, compatibility corpus
 and predicted consumer gate. This closes the two linked input defects;
 the shared stdout owner remains open for sash and sash-convert.
 
 The output-format refinement and double-quoted literal-newline repair are
-recorded in [journal 697](../journal/697-sash-expand-newline-framing.md).
+recorded in [journal 707](../journal/707-sash-expand-newline-framing.md).
 This supersedes the first delivery's always-raw LF-delimited output.
