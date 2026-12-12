@@ -6,7 +6,7 @@ set -eu
 # Run only in native mode to avoid 3× redundancy.
 [[ ${SASH_MODE:-native} != native ]] && exit 0
 setup convert
-plan=306
+plan=324
 echo "1..$plan" >&3
 
 set +e
@@ -975,10 +975,11 @@ s=abc
 if [ "${#s}" -gt 0 ]; then echo y; fi'
 [[ $rc = 0 && $out == *'$(strlen $s)'* && $out != *'${#s}'* && -z $err ]]; chk 57.119
 
-# 57.120 a test with nothing to splice is untouched by the composition
+# 57.120 a test with nothing to splice folds with visible review guidance
 run_convert '#!/bin/bash
 if [ x = y ]; then echo y; fi'
-[[ $rc = 0 && $out == *'if [[ x == y ]]; then echo y; fi'* && -z $err ]]; chk 57.120
+[[ $rc = 0 && $out == *'folded literal test `[ x = y ]` -> `! :`'* &&
+   $out == *'if ! :; then echo y; fi'* && -z $err ]]; chk 57.120
 
 # ── Every other whole-node replacement, audited after 57.116 (DD#83 note) ──
 # A handler that replaces its whole node must splice its children's patches
@@ -1362,7 +1363,9 @@ run_convert '#!/bin/bash
 # by a converter that flags every line it sees.
 run_convert '#!/bin/bash
 [ a = b ]'
-[[ $rc = 0 && $out == *'[[ a == b ]]'* && $out != *'# MANUAL: could not parse'*    && -z $err ]]; chk 57.174
+[[ $rc = 0 && $out == *'folded literal test `[ a = b ]` -> `! :`'* &&
+   $out == *$'\n! :' && $out != *'# MANUAL: could not parse'* &&
+   -z $err ]]; chk 57.174
 
 # 57.175 only the OUTERMOST ERROR is reported. tree-sitter fragments a bad
 # region into nested ERROR nodes — this input also yields one for the stray
@@ -2795,6 +2798,97 @@ echo "$x"' 1; chk cv713.15
 
 cv713_roundtrip 'printf "%s\n" "$HOME" |
 grep "$HOME"' "$HOME"; chk cv713.16
+
+cv713_roundtrip 'x="  a"
+[[ "$x" == "  a" ]] && echo lead2' lead2; chk cv713.17
+
+cv713_roundtrip 'x="a && b"
+[ "$x" = "a && b" ] && echo same' same; chk cv713.18
+
+cv713_roundtrip '[ "a b" ] && echo nonempty' nonempty
+bad=$?
+run_convert '[ "a b" ] && echo nonempty'
+[[ $bad = 0 && $rc = 0 && -z $err &&
+   $out == *'# CHECK: folded literal test `[ "a b" ]` -> `:`'* &&
+   $out == *'original may be an unintended error'* &&
+   $out == *$'\n: && echo nonempty' ]]; chk cv713.19
+
+cv713_roundtrip $'x="a\tb"\n[ "$x" = "a\tb" ] && echo tab\nx="a\nb"\n[[ $x == "a\nb" ]] && echo nl' \
+    $'tab\nnl'; chk cv713.20
+
+cv713_roundtrip 'x="a  b"
+[[ $x == "a  b" ]] && echo double
+if [ "$x" = "a  b" ]; then echo single; fi
+x=" a"
+[ "$x" = " a" ] && echo blank
+x="a = b"
+[ "$x" = "a = b" ] && echo equal' $'double\nsingle\nblank\nequal'; chk cv713.21
+
+cv713_roundtrip 'x="a || b"
+[ "$x" = "a || b" ] && echo or
+x="!"
+[[ "$x" = "!" ]] && echo bang' $'or\nbang'; chk cv713.22
+
+cv713_roundtrip '[ "$(a[0]=1; echo ${a[0]})" = 1 ] && echo y' y
+bad=$?
+run_convert '[ "$(a[0]=1; echo ${a[0]})" = 1 ] && echo y'
+[[ $bad = 0 && $rc = 0 && -z $err &&
+   $out == *'$(array a; a[0]=1; echo ${a[0]})'* ]]; chk cv713.23
+
+cv713_roundtrip 'if [ -z "$(a[0]=1; echo ${a[0]})" ]; then echo empty; else echo set; fi
+while [ -z "$(b[0]=1; echo ${b[0]})" ]; do echo loop; done
+echo out' $'set\nout'; chk cv713.24
+
+cv713_roundtrip '[[ "$(a[0]=1; echo ${a[0]})" = 1 ]] && echo y' y; chk cv713.25
+
+cv713_roundtrip '[[ "$(a[0]=1; echo ${a[0]})" =~ [-1] ]] && echo y
+x="[-1]"
+[[ "$(b[0]=1; echo ${b[0]})" =~ [-1] && "$x" = "[-1]" ]] && echo preserved' \
+    $'y\npreserved'; chk cv713.26
+
+run_convert '[ "$(a[0]=1; echo ${a[0]})" -eq 1 ] && echo y'
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $out == *'$(array a; '* &&
+   $out == *'# MANUAL: numeric comparison'* ]] || bad=1
+for mode in native c; do
+    SASH_MODE=$mode run_sash "$converted"
+    [[ $rc != 0 && $err == *SB5019* ]] || bad=1
+done
+[[ $bad = 0 ]]; chk cv713.27
+
+cv713_roundtrip 'x=$(a[0]=1; echo ${a[0]})
+echo "$x"
+[[ "$(b[0]=1; echo ${b[0]})" == 1 ]] && echo double
+test "$(c[0]=1; echo ${c[0]})" = 1 && echo command' $'1\ndouble\ncommand'; chk cv713.28
+
+cv713_roundtrip '[ "" ] || echo empty
+[ ! "a b" ] || echo negated
+[[ -z "" ]] && echo zero
+[[ ( "a b" && ! "" ) || "" ]] && echo grouped' $'empty\nnegated\nzero\ngrouped'; chk cv713.29
+
+cv713_roundtrip '[[ "a
+b" == "a
+b" ]] && echo same
+[[ one != one ]] || echo different' $'same\ndifferent'; chk cv713.30
+
+cv713_roundtrip 'x=""
+[ "$x" ] || echo empty
+[[ -n "$(echo hi)" ]] && echo captured' $'empty\ncaptured'; chk cv713.31
+
+cv713_roundtrip 'x="a && b"
+[ "$(echo "$x")" = "$x" ] && echo nested
+x="a  b"
+[[ ${x:-"a || b"} == "a  b" ]] && echo braced' $'nested\nbraced'; chk cv713.32
+
+cv713_roundtrip '[ "=" ] && echo equal
+[[ "!" ]] && echo bang
+[ "a\" b" ] && echo escaped' $'equal\nbang\nescaped'; chk cv713.33
+
+# Exact untouched operand bytes survive even when no rewrite was needed.
+source=$'x="a\t b"\n[[ "$x" == "a\t b" ]] && echo exact'
+run_convert "$source"
+[[ $rc = 0 && -z $err && $out = "$source" ]]; chk cv713.34
 
 set -e
 tally

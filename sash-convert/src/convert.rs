@@ -216,13 +216,14 @@ pub fn convert(source: &str, sc_findings: &[ScFinding], annotate: bool) -> Strin
     collections.ints = collect_int_names(tree.root_node(), src);
     collections.int_typed = collect_int_typed(tree.root_node(), src, &collections.ints);
     add_sc2086_hints(sc_findings, &mut prefix_lines);
-    collections.source_patches = take_prefix_patches(
+    let guidance = take_prefix_patches(
         tree.root_node(),
         source,
         &mut prefix_lines,
         0..source.len() + 1,
     );
-    patches.extend(collections.source_patches.iter().cloned());
+    collections.source_patches = patches.iter().chain(&guidance).cloned().collect();
+    patches.extend(guidance);
 
     // Walk the CST
     walk_node(
@@ -1391,32 +1392,19 @@ fn mapfile_manual_reason(cmd: &str, flags: &[String]) -> String {
 /// Except for a name in `int_typed`: there the quotes are the int→string
 /// conversion sash requires (DD#30), and stripping them is SB4030.
 fn strip_unnecessary_quotes(inner: &str, int_typed: &HashSet<String>) -> String {
-    let mut result = String::with_capacity(inner.len());
-    let chars: Vec<char> = inner.chars().collect();
-    let mut i = 0;
-    while i < chars.len() {
-        if chars[i] == '"' {
-            // Look ahead: is this "...$var..." or just "$var"?
-            if let Some(close) = chars[i + 1..].iter().position(|&c| c == '"') {
-                let close = i + 1 + close;
-                let quoted: String = chars[i + 1..close].iter().collect();
-                // Only strip if the entire quoted content is a single $var or ${var}
-                let is_simple_var = quoted.starts_with('$')
-                    && quoted[1..]
-                        .chars()
-                        .all(|c| c.is_alphanumeric() || c == '_' || c == '{' || c == '}');
-                let name = quoted.get(1..).unwrap_or("").trim_matches(['{', '}']);
-                if is_simple_var && !int_typed.contains(name) {
-                    result.push_str(&quoted);
-                    i = close + 1;
-                    continue;
+    let mut result = inner.to_string();
+    for token in test_tokens(inner).into_iter().rev() {
+        let text = &inner[token.clone()];
+        if let Some(quoted) = text.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+            if let Some(name) = quoted.strip_prefix('$') {
+                let name = name
+                    .strip_prefix('{')
+                    .and_then(|s| s.strip_suffix('}'))
+                    .unwrap_or(name);
+                if is_clean_ident(name) && !int_typed.contains(name) {
+                    result.replace_range(token, quoted);
                 }
             }
-            result.push(chars[i]);
-            i += 1;
-        } else {
-            result.push(chars[i]);
-            i += 1;
         }
     }
     result
@@ -1440,6 +1428,29 @@ fn convert_test_command(
     collections: &Names,
 ) -> bool {
     let raw = node_text(node, source);
+    let single = node.child(0).is_some_and(|open| open.kind() == "[");
+    let width = if single { 1 } else { 2 };
+    let literal = (!node.has_error() && raw.len() >= width * 2)
+        .then(|| literal_test_result(&raw[width..raw.len() - width], single))
+        .flatten();
+    if let Some(answer) = literal {
+        let replacement = if answer { ":" } else { "! :" };
+        prefix_lines.push((
+            hint_line(node),
+            format!(
+                "# CHECK: folded literal test `{}` -> `{replacement}` (always {}); \
+                 original may be an unintended error - review",
+                raw.replace('\n', "\\n"),
+                if answer { "true" } else { "false" },
+            ),
+        ));
+        patches.push(Patch::replace_node(
+            node,
+            replacement.into(),
+            Some(raw.into()),
+        ));
+        return true;
+    }
     // Rendering the children has to happen before the decisions, because
     // they read the text — but its prefix lines are only correct if the
     // replacement is actually emitted, so they are held aside until then.
@@ -1477,43 +1488,24 @@ fn convert_test_command(
         }
     }
 
-    // Only convert [ ... ] to [[ ... ]], not already [[ ... ]]
-    if text.starts_with("[ ") && text.ends_with(" ]") && !text.starts_with("[[ ") {
-        let inner = &text[2..text.len() - 2];
-        // In [[ ]], quoting around simple $var is unnecessary — strip it
-        // to produce idiomatic [[ ]] syntax.
-        let inner = strip_unnecessary_quotes(inner, &collections.int_typed);
-        let inner = fix_test_operators(&inner);
-        let replacement = format!("[[ {} ]]", inner);
-        patches.push(Patch::replace_node(
-            node,
-            replacement,
-            Some(raw.to_string()),
-        ));
-        prefix_lines.append(&mut sub_prefix);
-        return true;
-    }
-
-    // Fix regex patterns: convert POSIX [-...] and [...-] to Plan 9 [\-...]
-    if text.starts_with("[[ ") && text.ends_with(" ]]") && text.contains(" =~ ") {
-        let inner = &text[3..text.len() - 3];
-        if let Some(re_start) = inner.find(" =~ ") {
-            let pattern = &inner[re_start + 4..];
-            let fixed = fix_regex_dashes(pattern);
-            if fixed != pattern {
-                let full = format!("[[ {} =~ {} ]]", &inner[..re_start], fixed);
-                patches.push(Patch::replace_node(node, full, Some(raw.to_string())));
-                prefix_lines.append(&mut sub_prefix);
-                return true;
+    if is_single || is_double {
+        let width = if is_single { 1 } else { 2 };
+        let inner = text[width..text.len() - width].trim();
+        let quoted = if is_single {
+            strip_unnecessary_quotes(inner, &collections.int_typed)
+        } else {
+            inner.to_string()
+        };
+        let mut fixed = fix_test_operators(&quoted);
+        let tokens = test_tokens(&fixed);
+        for pair in tokens.windows(2).rev() {
+            if &fixed[pair[0].clone()] == "=~" {
+                let pattern = &fixed[pair[1].clone()];
+                let replacement = fix_regex_dashes(pattern);
+                fixed.replace_range(pair[1].clone(), &replacement);
             }
         }
-    }
-    // An input that was ALREADY `[[ ]]` skips the branch above, so the DD#118
-    // operator rewrites have to be applied to it here too.
-    if text.starts_with("[[ ") && text.ends_with(" ]]") {
-        let inner = &text[3..text.len() - 3];
-        let fixed = fix_test_operators(inner);
-        if fixed != inner {
+        if is_single || fixed != inner {
             patches.push(Patch::replace_node(
                 node,
                 format!("[[ {} ]]", fixed),
@@ -1576,52 +1568,169 @@ fn fix_regex_dashes(pattern: &str) -> String {
 /// (which always assigns) and the implicit `-n` of a bare word. Rewrite them
 /// to the explicit forms so converted output actually compiles.
 fn fix_test_operators(inner: &str) -> String {
-    let toks: Vec<&str> = inner.split_whitespace().collect();
-    if toks.is_empty() {
-        return inner.to_string();
-    }
-    let mut out: Vec<String> = Vec::new();
-    let mut seg: Vec<&str> = Vec::new();
-    for t in toks {
-        if t == "&&" || t == "||" {
-            out.push(fix_test_segment(&seg));
-            out.push(t.to_string());
-            seg.clear();
-        } else {
-            seg.push(t);
+    let tokens = test_tokens(inner);
+    let mut edits = Vec::new();
+    let mut start = 0;
+    for (i, token) in tokens.iter().enumerate() {
+        if matches!(&inner[token.clone()], "&&" | "||" | "(" | ")") {
+            fix_test_segment(inner, &tokens[start..i], &mut edits);
+            start = i + 1;
         }
     }
-    out.push(fix_test_segment(&seg));
-    out.join(" ")
+    fix_test_segment(inner, &tokens[start..], &mut edits);
+    let mut result = inner.to_string();
+    for edit in edits.into_iter().rev() {
+        result.replace_range(edit.start..edit.end, &edit.replacement);
+    }
+    result
 }
 
 /// One conjunct of a test. A leading `!` is held aside so the operand rules
 /// below see the same shape either way.
-fn fix_test_segment(toks: &[&str]) -> String {
-    if toks.is_empty() {
-        return String::new();
+fn fix_test_segment(inner: &str, mut body: &[std::ops::Range<usize>], edits: &mut Vec<Patch>) {
+    while body
+        .first()
+        .is_some_and(|token| &inner[token.clone()] == "!")
+    {
+        body = &body[1..];
     }
-    let negated = toks[0] == "!";
-    let body = if negated { &toks[1..] } else { toks };
-    if body.is_empty() {
-        return toks.join(" ");
-    }
-    let mut v: Vec<String> = body.iter().map(|s| (*s).to_string()).collect();
     if body.len() == 1 {
-        // A lone operand was bash's implicit `-n`.
-        v.insert(0, "-n".to_string());
-    } else if let Some(i) = body.iter().skip(1).position(|t| *t == "=") {
-        // Only the first standalone `=` can be the operator; a later one is
-        // inside a quoted operand.
-        v[i + 1] = "==".to_string();
+        edits.push(Patch::insert_at(body[0].start, "-n "));
+    } else if body.len() == 3 && &inner[body[1].clone()] == "=" {
+        edits.push(Patch::replace_span(
+            body[1].start,
+            body[1].end,
+            "==".into(),
+            None,
+        ));
     }
-    if negated {
-        let mut r = vec!["!".to_string()];
-        r.extend(v);
-        r.join(" ")
+}
+
+/// Let Bash's parser delimit complete words: quoted operators and nested
+/// expansions are operands, not whitespace-separated test syntax.
+fn test_tokens(inner: &str) -> Vec<std::ops::Range<usize>> {
+    let text = format!("[[ {inner} ]]");
+    let mut parser = tree_sitter::Parser::new();
+    parser
+        .set_language(&tree_sitter_bash::LANGUAGE.into())
+        .expect("Error loading Bash grammar");
+    let tree = parser.parse(&text, None).expect("Failed to parse");
+    let mut tokens = Vec::new();
+    if !tree.root_node().has_error() {
+        collect_test_tokens(tree.root_node(), text.as_bytes(), inner.len(), &mut tokens);
+    }
+    tokens
+}
+
+fn collect_test_tokens(
+    node: Node,
+    source: &[u8],
+    len: usize,
+    tokens: &mut Vec<std::ops::Range<usize>>,
+) {
+    if matches!(
+        node.kind(),
+        "program"
+            | "test_command"
+            | "binary_expression"
+            | "unary_expression"
+            | "parenthesized_expression"
+    ) {
+        let mut cursor = node.walk();
+        for child in node.children(&mut cursor) {
+            collect_test_tokens(child, source, len, tokens);
+        }
     } else {
-        v.join(" ")
+        let start = own_start(node);
+        if start >= 3 && node.end_byte() <= len + 3 && !node_text(node, source).trim().is_empty() {
+            tokens.push(start - 3..node.end_byte() - 3);
+        }
     }
+}
+
+fn literal_test_result(inner: &str, single: bool) -> Option<bool> {
+    let tokens = test_tokens(inner);
+    let words: Vec<_> = tokens.iter().map(|range| &inner[range.clone()]).collect();
+    literal_test_words(&words, single)
+}
+
+fn literal_test_words(words: &[&str], single: bool) -> Option<bool> {
+    for operator in ["||", "&&"] {
+        let mut depth = 0usize;
+        for (i, &word) in words.iter().enumerate() {
+            match word {
+                "(" => depth += 1,
+                ")" => depth = depth.checked_sub(1)?,
+                _ if depth == 0 && word == operator => {
+                    let left = literal_test_words(&words[..i], single)?;
+                    let right = literal_test_words(&words[i + 1..], single)?;
+                    return Some(if operator == "||" {
+                        left || right
+                    } else {
+                        left && right
+                    });
+                }
+                _ => {}
+            }
+        }
+    }
+    if words.first() == Some(&"(") && words.last() == Some(&")") {
+        return literal_test_words(&words[1..words.len() - 1], single);
+    }
+    if words.first() == Some(&"!") {
+        return literal_test_words(&words[1..], single).map(|answer| !answer);
+    }
+    let literal = |word| {
+        let (value, glob) = test_literal(word)?;
+        (!single || !glob).then_some((value, glob))
+    };
+    let answer = match words {
+        [word] => !literal(word)?.0.is_empty(),
+        ["-n", word] => !literal(word)?.0.is_empty(),
+        ["-z", word] => literal(word)?.0.is_empty(),
+        [left, "=" | "==" | "!=", right] => {
+            let (left, _) = literal(left)?;
+            let (right, glob) = literal(right)?;
+            if glob {
+                return None;
+            }
+            (left == right) != (words[1] == "!=")
+        }
+        _ => return None,
+    };
+    Some(answer)
+}
+
+/// Decode only literal shell words. Never evaluate an expansion or a command;
+/// an unquoted glob is tracked separately for [ ] and pattern comparisons.
+fn test_literal(word: &str) -> Option<(String, bool)> {
+    let mut result = String::new();
+    let mut quote = None;
+    let mut glob = false;
+    let mut chars = word.chars();
+    while let Some(ch) = chars.next() {
+        match (quote, ch) {
+            (Some('\''), '\'') | (Some('"'), '"') => quote = None,
+            (Some('\''), _) => result.push(ch),
+            (None, '\'' | '"') => quote = Some(ch),
+            (_, '\\') => {
+                let next = chars.next()?;
+                if next != '\n' {
+                    if quote == Some('"') && !matches!(next, '$' | '`' | '"' | '\\') {
+                        result.push('\\');
+                    }
+                    result.push(next);
+                }
+            }
+            (_, '$' | '`') | (None, '~') => return None,
+            (None, '*' | '?' | '[') => {
+                glob = true;
+                result.push(ch);
+            }
+            _ => result.push(ch),
+        }
+    }
+    quote.is_none().then_some((result, glob))
 }
 
 enum NumericResult {
@@ -1633,7 +1742,8 @@ enum NumericResult {
 /// Try to convert a numeric comparison like `$x -gt 5` to `(( x > 5 ))`.
 /// Only converts when operands are bare $var or integer literals.
 fn try_numeric_comparison(inner: &str) -> NumericResult {
-    let parts: Vec<&str> = inner.split_whitespace().collect();
+    let tokens = test_tokens(inner);
+    let parts: Vec<&str> = tokens.iter().map(|range| &inner[range.clone()]).collect();
     if parts.len() != 3 {
         return NumericResult::NotNumeric;
     }

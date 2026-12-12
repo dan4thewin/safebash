@@ -12,6 +12,10 @@ status: implemented
    without automatically suppressing them or inventing fallbacks.
 6. Preserve type boundaries in converted tests and distinguish actual Bash
    expansions from literal text.
+7. Fold side-effect-free literal string tests to their status, with an
+   unconditional CHECK comment showing the original, the replacement and
+   the constant result, and warning that the original may be an unintended
+   error. Never discard evaluation or side effects to evade DD118.
 
 ---
 
@@ -184,3 +188,24 @@ hoists use the same source-byte anchoring and survive nested renders and
 line-count changes; they are never inserted by converted row number.
 
 Specs `spec/convert.sh` `57.178`-`57.191`; journal 535.
+
+## Addendum (2026-12-12) — literal tests and preserved operands
+
+DG chose literal-test folding, with review guidance, in journal 713.02.
+For example, `[ "a b" ] && echo nonempty` converts to `: && echo nonempty`,
+preceded by a CHECK comment showing the change and flagging the original
+as a possible unintended error. False literal tests use `! :`. This warning
+is present without `--annotate` too; optional `# was:` comments are separate.
+
+The converter evaluates literal emptiness and non-pattern equality tests,
+including negation and entirely literal Boolean groups. It does not execute
+expansions, erase side effects, fold filesystem predicates or reinterpret
+regex/glob matching. Existing numeric conversion remains separate.
+Native DD118 rejection of vacuous string tests is unchanged.
+
+Test rendering uses stock Bash CST operand boundaries rather than splitting
+on whitespace. Only changed tokens are spliced: quoted blanks, tabs,
+newlines, operators and nested expansions remain intact. Regex dash repairs
+touch their own pattern operand, not later quoted operands. Pre-pass
+collection introductions travel through enclosing test rewrites, just as
+guidance already does (journal 713.01).

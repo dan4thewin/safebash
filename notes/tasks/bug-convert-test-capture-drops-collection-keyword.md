@@ -1,5 +1,6 @@
 title: "bug: sash-convert drops a capture's collection keyword when it rewrites the enclosing test"
-status: open
+status: done
+outcome: pushed
 priority: P3
 kind: bug
 component: [sash-convert]
@@ -11,6 +12,15 @@ gates:
   - "spec/convert.sh pins one `[ … ]` row and one `[[ … ]]` operator-fix row, each red under a reversion"
 
 ## What
+
+Fixed on `sash-convert-713`, journal
+[713.03](../journal/713.03-test-operands-and-inner-patches.md). Initial
+collection patches are included in every enclosing subtree render, not
+left to be discarded behind its whole-node replacement. `cv713.23`-`.28`
+pin rewritten and unrewritten captures, regex/operator composition and the
+retained loud numeric boundary. Converted executable rows pass both
+backends and both annotation settings; the grouped source reversion turns
+the targeted cases red. Full gate: 14464 identities, 18 new, zero failures.
 
 Found during backlog grooming on 2026-12-12 (journal 709), at e2471a1c.
 

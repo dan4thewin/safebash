@@ -1,5 +1,6 @@
 title: "BUG: sash-convert collapses whitespace inside a quoted test operand, and splits the operand at `&&` / `||`"
-status: open
+status: done
+outcome: pushed
 priority: P2
 kind: bug
 component: [sash-convert]
@@ -10,6 +11,14 @@ gates:
   - "specs in spec/convert.sh pin w5, w7 and w8; the controls w4 and w9 keep converting as they do today"
 
 ## What
+
+Fixed on `sash-convert-713` in journal
+[713.03](../journal/713.03-test-operands-and-inner-patches.md), including DG's
+literal-folding ruling from journal 713.02. Complete Bash operand spans
+replace whitespace splitting; only changed tokens are spliced. `w8` folds
+with a mandatory original/result warning. Focused native/C execution,
+unchanged controls and source reversion pass; the full gate has 14464
+identities, 18 new, no failures/flips/retirements/ghosts.
 
 When sash-convert rewrites a test (`[ ]` to `[[ ]]`, `=` to `==`, or a lone
 operand to `-n`), it re-tokenises the test's text with `split_whitespace` and
@@ -70,10 +79,12 @@ convert_test_command 1385-1479 (cited 1238); try_numeric_comparison 1586-1609
 
 ## Assigned-batch boundary check, 2026-12-12
 
-FLAG for DG: `w8`'s execution gate needs a converter policy ruling. A
+`w8`'s execution gate needed a converter policy ruling. A
 quote-aware repair would emit `[[ -n "a b" ]]`, which both backends
 deliberately reject with SB5086 under DD118. Choose faithful constant-test
 status lowering, or MANUAL guidance plus a revised rejection gate; do not
 silently evade the native rule by inventing a variable. Evidence and
 tradeoffs: [journal 713.02](../journal/713.02-literal-test-conversion-boundary.md).
-This task and its paired capture-keyword repair remain open.
+DG chose folding with a comment showing the change and warning that the
+original might be unintended. Journal 713.02 records the ruling; the
+implementation and acceptance are recorded in journal 713.03.
