@@ -3,6 +3,28 @@ modified: 2026-12-11
 
 # Current status
 
+## Dedicated sash-expand worktree
+
+The [assignment loader](tasks/sash-expand-bash-assignment-loader.md) and its
+[UTF-8](tasks/bug-expand-utf8-value-processing.md) /
+[lone-quote](tasks/bug-expand-lone-quote.md) repairs are implemented here.
+Stock tree-sitter-bash supplies syntax for a restricted, non-executing assignment
+subset; help/stdin, final bindings, quote-aware expansion and DD133 stdout
+handling are included. Default output now replaces each final-value LF with
+one space; `-0` / `--null` preserves exact values with NUL record separators.
+Both modes preserve literal newlines during evaluation, including inside
+double quotes. DG directed helper CLI coverage to `sash-expand/tests`
+and approved only the existing language integration fixture's quoting fix
+outside this worktree's helper/notes/docs boundary.
+[Journal 697](journal/697-sash-expand-newline-framing.md) records the output
+refinement; [journal 696](journal/696-sash-expand-assignment-loader.md)
+records the initial delivery.
+The predicted 13,903-check gate passes: 13,881 passing, no failures and
+22 existing skips. The output refinement has no new ids, flips or
+retirements; native/C `54.1` recovered in the initial delivery.
+This is worktree-local progress, not a claim of main adoption; the main
+roadmap below is unchanged.
+
 ## Focus
 
 **DG directed a fourteen-item backlog chain (2026-12-11).** It is worked in
@@ -299,8 +321,9 @@ open: unchanged sequential mapfile translations can silently retain old
 entries, and names/proofs/result consumption need adaptation. Adoption
 does not claim that repair or select its policy.
 [Regex allocation/reuse](tasks/dd39-precompile-literal-regex.md) remains
-separately owned, as does the
-[Bash-compatible assignment loader](tasks/sash-expand-bash-assignment-loader.md).
+separately owned. The
+[Bash-compatible assignment loader](tasks/sash-expand-bash-assignment-loader.md)
+is implemented in this dedicated worktree, not yet adopted on main.
 [Runtime-key unset](tasks/runtime-indexed-unset.md) and the
 [map-iteration deletion repair](tasks/bug-map-iteration-deletion-skip.md)
 are implemented on main. DG selected snapshot-at-entry for
@@ -591,13 +614,13 @@ limitation with its guard and the combined-attest guidance.
   Converter hoists, fixtures, current DD/backlog guidance and both tour
   editions agree. [Journal 663](journal/663-symmetric-input-lookups.md)
   records the implementation and its acceptance evidence.
-- **Bash-compatible `sash-expand` rework backlogged.**
-  DG's assignment-file goal and tree-sitter suggestion are captured with
-  strict non-executing evaluation, conventional help/stdin handling and
-  final file-owned variable output. The UTF-8 and lone-quote bug records
-  are coordinated, not closed. No helper behavior has changed.
-  [Journal 662](journal/662-sash-expand-assignment-loader-backlog.md)
-  records the discussion.
+- **Bash-compatible `sash-expand` rework implemented in this worktree.**
+  Strict stock-parser evaluation, help/stdin and final input-owned bindings
+  replace the physical-line format. The UTF-8 and lone-quote defects close;
+  helper stdout handling follows DD133 without closing the compiler/converter
+  owner. [Journal 696](journal/696-sash-expand-assignment-loader.md) records
+  implementation; [journal 662](journal/662-sash-expand-assignment-loader-backlog.md)
+  preserves the original discussion.
 - **DD131/DD132 accepted and brought to main.**
   DG's adoption settles the former trial boundary. Current DD rules, GUIDE,
   tour and task pointers agree; existing journals and the evaluated trial
@@ -859,10 +882,11 @@ limitation with its guard and the combined-attest guidance.
   [C-oracle link-policy question](tasks/c-backend-link-policy.md) is also
   independently owned rather than blocking the prioritized native roadmap.
 - The [Bash-compatible `sash-expand` loader](tasks/sash-expand-bash-assignment-loader.md)
-  is queued, using stock tree-sitter-bash syntax and a restricted evaluator,
-  with `/etc/os-release` as the concrete use case. Its
+  is implemented in this dedicated worktree, using stock tree-sitter-bash
+  syntax and a restricted evaluator, with `/etc/os-release` as the concrete
+  use case. Its
   [UTF-8 processing](tasks/bug-expand-utf8-value-processing.md) and
-  [lone-quote](tasks/bug-expand-lone-quote.md) defects remain open. Existing
+  [lone-quote](tasks/bug-expand-lone-quote.md) defects close. The remaining
   [CLI stdout-error](tasks/bug-stdout-write-failure-panics.md) and
   [converter annotation](tasks/bug-convert-annotate-midline.md) work remains.
 - Accepted DDs are not necessarily implemented; task records carry delivery

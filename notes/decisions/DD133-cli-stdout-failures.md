@@ -17,7 +17,10 @@ DG selected this policy on 2026-11-10 (journal 611):
 > Quiet EPIPE with exit 1; report other write errors with exit 1;
 > allow deliberately closed stdout as discard.
 
-Implementation remains queued in `bug-stdout-write-failure-panics`.
+The 2026-12-11 `sash-expand` loader delivery implements this contract for
+the helper's output and help paths. `sash` and `sash-convert` remain queued
+in [the shared owner](../tasks/bug-stdout-write-failure-panics.md); this
+partial delivery does not mark the cross-tool decision implemented.
 
 ## Scope
 

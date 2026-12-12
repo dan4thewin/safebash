@@ -1,12 +1,12 @@
 title: "sash-expand panics on a value consisting of one quote"
-status: open
+status: done
 priority: P2
 kind: bug
 depends: []
 gates:
   - "real sash-expand CLI rejects lone and other unterminated quotes as input errors, without a Rust panic or silently dropping the input"
   - "empty and nonempty paired quotes follow Bash contexts: single quotes are literal, double quotes permit supported expansion"
-  - "focused before/after specs and the predicted ordinary gate pass; the public command manual's lone-quote warning is reconciled"
+  - "focused before/after real-CLI tests and the predicted ordinary gate pass; the public command manual's lone-quote warning is reconciled"
 
 ## Evidence
 
@@ -41,5 +41,19 @@ Keep this bug open until its actual CLI regressions are proved fixed.
 The parser's recovered tree is not successful validation: both error nodes
 and inserted missing tokens must be refused.
 
+DG's 2026-12-11 direction places these helper CLI tests in
+`sash-expand/tests`, not the safebash language spec suite.
+
 Related independent input defect:
 [bug-expand-utf8-value-processing](bug-expand-utf8-value-processing.md).
+
+## Delivery, 2026-12-11
+
+The [loader rework](sash-expand-bash-assignment-loader.md) rejects lone and
+other unterminated quotes, including tree-sitter's inserted missing delimiters,
+with input-error exit 1 and no panic or partial output. The CLI suite pins
+literal single quotes and supported expansion within double quotes.
+The original binary fails the lone-quote control; independently disabling
+parser recovery refusal also makes the malformed-input test red.
+The public manual's obsolete panic warning is removed.
+[Journal 696](../journal/696-sash-expand-assignment-loader.md) records delivery.

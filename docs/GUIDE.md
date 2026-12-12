@@ -23,6 +23,19 @@ and uses ShellCheck findings to assist conversion. Its mechanical rewrites
 and `CHECK`/`MANUAL` annotations require review; they do not exempt converted
 source from compiler checks.
 
+`sash-expand` is a separate, non-executing assignment-file loader, not a
+language frontend. Stock tree-sitter-bash supplies syntax; a closed evaluator
+accepts only a well-behaved subset of assignment words and safe parameter
+operations. It refuses parser recovery and unsupported constructs, including
+inside unselected operands, rather than sourcing configuration. It reads a
+file or stdin and emits each input-assigned name once with its final value.
+Default line output maps each value LF to one space; `-0` / `--null`
+preserves values exactly with NUL record separators. This is serialization
+only: both modes evaluate the same values.
+The [manual](sash-expand.1) defines quoting, patterns and parser limitations.
+Its real-CLI tests live in `sash-expand/tests`, not the language spec suite.
+This dependency does not reintroduce tree-sitter into the native compiler.
+
 The root Cargo workspace contains `sash`, `sash-convert` and `sash-expand`.
 [`sash-rt`](../sash-rt/) is a separate workspace producing the static runtime
 archive. [`sash-trace`](../sash-trace/README.md) is a separate

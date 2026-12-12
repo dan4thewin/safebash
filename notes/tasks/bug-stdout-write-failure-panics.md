@@ -35,9 +35,31 @@ already-built artifact when its completion message fails.
 
 This is CLI output, not the compiled runtime's I/O or suppression model.
 DD55/DD130 and the separate object-file/linking repair keep their scope.
-No writer ABI, buffering or signal strategy has been selected.
+No cross-tool writer ABI, buffering or signal strategy has been selected;
+the helper-specific implementation below does not prescribe the other CLIs.
 
-## Current evidence
+## Partial delivery: sash-expand, 2026-12-11
+
+The [assignment loader](sash-expand-bash-assignment-loader.md) implements
+DD133 for its final bindings and new help path. It checks inherited stdout
+before opening input and uses unbuffered public-rustix writes: standard
+Rust stdout otherwise treats even an open read-only descriptor's EBADF as
+successful discard. Only an actually closed inherited descriptor is exempt.
+Short writes and EINTR are handled; no buffered destructor can hide delivery
+failure. Error reporting is fallible and never panics.
+
+Real helper CLI controls cover deterministic EPIPE, `/dev/full`, failed
+stderr delivery, normal `/dev/null`, closed stdout and an open read-only
+stdout. Independent reversions pin EPIPE status, EPIPE silence and other
+write-error status. DG placed helper coverage in `sash-expand/tests`, not
+the language spec suite.
+[Journal 696](../journal/696-sash-expand-assignment-loader.md) records evidence.
+
+This task remains open: sash and sash-convert handling is not changed by
+the helper delivery. The source observations below are historical for
+sash-expand.
+
+## Original evidence
 
 Source inspection at `cfb230bc` still finds panicking stdout writes:
 
@@ -47,7 +69,8 @@ Source inspection at `cfb230bc` still finds panicking stdout writes:
 - `:845`: `--extract` (`dump_sash_source`);
 - `:1002`: `--manifest` (`emit_manifest`);
 - `:1086`: the completion message (`compile_native`);
-- `sash-expand/src/main.rs:101`: `writeln!(out, ...).unwrap()`.
+- ~~`sash-expand/src/main.rs:101`: `writeln!(out, ...).unwrap()`.~~
+  Repaired by the helper delivery above.
 
 The converter's converted-output path
 (`sash-convert/src/main.rs:70-75`) checks `write_all`, reports

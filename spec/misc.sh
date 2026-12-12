@@ -346,7 +346,7 @@ run_sash 'x=HELLO; echo ${x,,}'
 # 54.1 sash-expand output parsed into a config map (DD#99: `mapfile -m` is
 # replaced by `matchall` + array->map, which also splits on the FIRST `=`
 # only, so a value may contain one).
-printf 'NAME=Alice\nGREETING=Hello ${NAME}\n' > /tmp/sash_test_config.conf
+printf 'NAME=Alice\nGREETING="Hello ${NAME}"\n' > /tmp/sash_test_config.conf
 EXPAND=$(which sash-expand)
 run_sash "s=\$($EXPAND /tmp/sash_test_config.conf); attest s [[ -n \$s ]]; - matchall \$s \"([^=\\x0a]*)=([^\\x0a]*)\" p; map config = @{p:~}; echo \${config[GREETING]}"
 [[ $rc = 0 && $out = "Hello Alice" && -z $err ]]; chk 54.1
