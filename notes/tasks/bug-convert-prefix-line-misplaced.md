@@ -22,6 +22,12 @@ annotation settings and actual native/C execution, alongside the retained
 controls. Reversion: 16 red / 290 green; restored: 306 green. Full gate:
 14446 identities, 16 new, zero failures/flips/retirements/ghosts.
 
+The final continuation group adds the adjacent-multiline-word boundary:
+retreating to a physical line can enter an earlier word. Anchors now repeat
+syntax and line lifting until stable. `cv713.51` pins actual native/C output
+with both annotation settings; see
+[713.05](../journal/713.05-continued-dollar-expansions.md).
+
 Found by journal 699, while probing
 [`bug-convert-whitespace-folded-expansions`](bug-convert-whitespace-folded-expansions.md).
 Every row below is pre-existing: `7652c548` converts each one byte for byte

@@ -6,7 +6,7 @@ set -eu
 # Run only in native mode to avoid 3× redundancy.
 [[ ${SASH_MODE:-native} != native ]] && exit 0
 setup convert
-plan=334
+plan=346
 echo "1..$plan" >&3
 
 set +e
@@ -2979,6 +2979,76 @@ while (( i < 2 )); do
   echo "${#a[@]}"
   (( i+=1 ))
 done' $'1\n2'; chk cv713.44
+
+cv713_roundtrip 'x=value
+printf "%s|" "$\
+x" $\
+x "$\
+"' 'value|value|$|'; chk cv713.45
+
+cv713_roundtrip 'x=value
+printf "%s|" "$\
+{x}" "$x"' 'value|value|'; chk cv713.46
+
+cv713_roundtrip 'x=value
+printf "%s|" $\
+{x} "$x"' 'value|value|'; chk cv713.47
+
+cv713_roundtrip 'x=value
+printf "%s|" "pre$\
+{x}post" pre$\
+{x}post "$\
+x-tail" $\
+x-tail' 'prevaluepost|prevaluepost|value-tail|value-tail|'; chk cv713.48
+
+cv713_roundtrip 'x=value
+printf "%s|" "$\
+\
+x" $\
+\
+{x} "$\
+\
+"' 'value|value|$|'; chk cv713.49
+
+cv713_roundtrip 'xy=joined
+printf "%s|" "$\
+x\
+y" $\
+x\
+y' 'joined|joined|'; chk cv713.50
+
+cv713_roundtrip 'printf "<%s>|" "before
+$\
+HOME" "$\
+{HOME}"' "<before
+$HOME>|<$HOME>|"; chk cv713.51
+
+cv713_roundtrip 'printf "%s|" "$\
+1" "$\
+{1}"' 'arg|arg|' arg; chk cv713.52
+
+cv713_roundtrip '/bin/true
+printf "%s|" "$\
+?"' '0|'; chk cv713.53
+
+cv713_roundtrip 'x=value
+printf "%s|" "$\
+(echo "$x")"' 'value|'; chk cv713.54
+
+cv713_roundtrip "$(cat <<'EOF'
+printf "%s|" '$\
+x' '$\
+{x}'
+EOF
+)" $'$\\\nx|$\\\n{x}|'; chk cv713.55
+
+cv713_roundtrip 'printf "%s|" "$\
+:" "$\
+." "$\
+ " "$\
+\
+" $\
+ tail' '$:|$.|$ |$|$|tail|'; chk cv713.56
 
 set -e
 tally

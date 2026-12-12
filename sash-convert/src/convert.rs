@@ -146,14 +146,7 @@ fn preserve_bash_dollar_escape(node: Node, source: &str) -> Option<Patch> {
     let escaped = source.get(node.end_byte() + 1..)?.chars().next()?;
     let quoted = node.parent().is_some_and(|p| p.kind() == "string");
     if escaped == '\n' {
-        let boundary = source
-            .as_bytes()
-            .get(node.end_byte() + 2)
-            .is_none_or(u8::is_ascii_whitespace);
-        // Keep the continuation and its source line; only encode the literal dollar.
-        return (quoted || boundary).then(|| {
-            Patch::replace_span(own_start(node), node.end_byte(), "$'\\x24'".into(), None)
-        });
+        return Some(continued_dollar(node, source, quoted));
     }
     let slash = if quoted && !matches!(escaped, '\\' | '"' | '$' | '`') {
         "\\x5c"
@@ -171,6 +164,48 @@ fn preserve_bash_dollar_escape(node: Node, source: &str) -> Option<Patch> {
         format!("$'\\x24{slash}{character}'"),
         None,
     ))
+}
+
+fn continued_dollar(node: Node, source: &str, quoted: bool) -> Patch {
+    let bytes = source.as_bytes();
+    let mut at = node.end_byte();
+    let mut continuations = String::new();
+    while bytes.get(at..at + 2) == Some(b"\\\n") {
+        continuations.push_str("\\\n");
+        at += 2;
+    }
+    let mut expansion = String::from("$");
+    match bytes.get(at) {
+        Some(ch) if ch.is_ascii_alphanumeric() || *ch == b'_' => loop {
+            match bytes.get(at) {
+                Some(ch) if ch.is_ascii_alphanumeric() || *ch == b'_' => {
+                    expansion.push(char::from(*ch));
+                    at += 1;
+                }
+                Some(b'\\') if bytes.get(at + 1) == Some(&b'\n') => {
+                    continuations.push_str("\\\n");
+                    at += 2;
+                }
+                _ => break,
+            }
+        },
+        Some(b'{' | b'(' | b'[') => {}
+        Some(b'\'') if !quoted => {}
+        Some(ch @ (b'?' | b'$' | b'!' | b'@' | b'*' | b'#' | b'-')) => {
+            expansion.push(char::from(*ch));
+            at += 1;
+        }
+        _ => {
+            return Patch::replace_span(own_start(node), node.end_byte(), "$'\\x24'".into(), None);
+        }
+    }
+    // Move zero-width splices, not their newlines, out of the expansion token.
+    Patch::replace_span(
+        own_start(node),
+        at,
+        format!("{continuations}{expansion}"),
+        None,
+    )
 }
 
 // Stock tree-sitter-bash misparses Bash's `for x do`. Add its optional
@@ -2487,20 +2522,8 @@ fn convert_simple_expansion(
                         }
                         patches.push(patch);
                     }
-                } else if let Some(env) = crate::known_externals::lookup_env_var(name) {
-                    // A Bash variable read consumes text without testing presence.
-                    let var = name.to_lowercase();
-                    patches.push(Patch {
-                        start,
-                        end,
-                        before_code: false,
-                        replacement: format!("${}", var),
-                        prefix_line: Some(format!(
-                            "{}=$(- getenv {}); attest {} [[ ${} =~ {} ]]",
-                            var, name, var, var, env.pattern
-                        )),
-                        original: None,
-                    });
+                } else if let Some(patch) = environment_hoist(start, end, name) {
+                    patches.push(patch);
                 }
             }
             "special_variable_name" => {
@@ -2550,6 +2573,22 @@ fn convert_simple_expansion(
             _ => {}
         }
     }
+}
+
+fn environment_hoist(start: usize, end: usize, name: &str) -> Option<Patch> {
+    let env = crate::known_externals::lookup_env_var(name)?;
+    let var = name.to_lowercase();
+    Some(Patch {
+        start,
+        end,
+        before_code: false,
+        replacement: format!("${var}"),
+        prefix_line: Some(format!(
+            "{var}=$(- getenv {name}); attest {var} [[ ${var} =~ {} ]]",
+            env.pattern
+        )),
+        original: None,
+    })
 }
 
 /// The placeholder attest predicate. Permissive enough that the converted
@@ -2710,6 +2749,13 @@ fn convert_expansion(
     if text.starts_with("${") && text.ends_with('}') {
         let inner = &text[2..text.len() - 1];
         let in_function = has_ancestor_kind(node, "function_definition");
+        // Working-directory variables have a separately owned conversion decision.
+        if !matches!(inner, "PWD" | "OLDPWD") {
+            if let Some(patch) = environment_hoist(start, node.end_byte(), inner) {
+                patches.push(patch);
+                return;
+            }
+        }
         // The braced spellings are the same positionals as the bare ones, so
         // they take the same treatment — hoist + placeholder attest, the
         // argv[1:] slice, and the `(argc)` sexpr. Every span starts at
@@ -4263,43 +4309,50 @@ fn prefix_offset(root: Node, source: &str, mut at: usize) -> usize {
     if at == source.len() {
         return at;
     }
-    if let Some(mut node) = root.descendant_for_byte_range(at, at) {
-        loop {
-            if matches!(node.kind(), "string" | "raw_string" | "heredoc_redirect") {
-                at = at.min(node.start_byte());
-            }
-            match node.parent() {
-                Some(parent) => node = parent,
-                None => break,
-            }
-        }
-        if let Some(mut node) = root.descendant_for_byte_range(at, at) {
-            while let Some(parent) = node.parent() {
-                if matches!(
-                    parent.kind(),
-                    "program"
-                        | "compound_statement"
-                        | "do_group"
-                        | "command_substitution"
-                        | "if_statement"
-                        | "elif_clause"
-                        | "else_clause"
-                ) {
-                    break;
-                }
-                if matches!(parent.kind(), "pipeline" | "list" | "test_command") {
-                    at = at.min(parent.start_byte());
-                }
-                node = parent;
-            }
-        }
-    }
     loop {
-        at = source[..at].rfind('\n').map_or(0, |i| i + 1);
-        if at < 2 || source.as_bytes()[at - 2] != b'\\' {
+        let previous = at;
+        if let Some(mut node) = root.descendant_for_byte_range(at, at) {
+            loop {
+                if matches!(node.kind(), "string" | "raw_string" | "heredoc_redirect") {
+                    at = at.min(node.start_byte());
+                }
+                match node.parent() {
+                    Some(parent) => node = parent,
+                    None => break,
+                }
+            }
+            if let Some(mut node) = root.descendant_for_byte_range(at, at) {
+                while let Some(parent) = node.parent() {
+                    if matches!(
+                        parent.kind(),
+                        "program"
+                            | "compound_statement"
+                            | "do_group"
+                            | "command_substitution"
+                            | "if_statement"
+                            | "elif_clause"
+                            | "else_clause"
+                    ) {
+                        break;
+                    }
+                    if matches!(parent.kind(), "pipeline" | "list" | "test_command") {
+                        at = at.min(parent.start_byte());
+                    }
+                    node = parent;
+                }
+            }
+        }
+        loop {
+            at = source[..at].rfind('\n').map_or(0, |i| i + 1);
+            if at < 2 || source.as_bytes()[at - 2] != b'\\' {
+                break;
+            }
+            at -= 1;
+        }
+        // A physical-line start can itself be inside an earlier multiline word.
+        if at == previous {
             return at;
         }
-        at -= 1;
     }
 }
 

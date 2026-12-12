@@ -1,5 +1,6 @@
 title: "Converter: line-continued dollar expansions"
-status: open
+status: done
+outcome: pushed
 priority: P3
 kind: bug
 component: [sash-convert]
@@ -55,3 +56,18 @@ dollars"). Whether journal 693's boundary repair (57.198) caused it is
 unchecked. The unquoted form is SB4063.
 
 FLAG for DG: a silent miscompile is in scope here; raise from P3 to P2?
+
+## Completed on sash-convert-713
+
+[Journal 713.05](../journal/713.05-continued-dollar-expansions.md) records
+the converter-only repair. Continued names and braces remain actual
+expansions; literal dollars and single-quoted data keep their meanings.
+Normalization retains source newlines, and guidance anchors stay outside
+adjacent multiline words. Native cstring/backslash syntax is unchanged.
+
+`cv713.45`-`cv713.56` exercise actual native/C output with both annotation
+settings. The before run and rebuilt source reversion each have ten red
+and 336 green; restoration has all 346 green, including existing `57.198`.
+The full gate passes 14486 identities, twelve new, with zero failures,
+flips, retirements or ghosts. Priority stays P3; this repair does not answer
+the recorded priority FLAG for DG.
