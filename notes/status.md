@@ -5,6 +5,16 @@ modified: 2026-12-12
 
 ## Focus
 
+**Six converter repairs have a separate worktree (2026-12-12).**
+DG requested a parallel converter effort in tmux window 2. The AI selected
+prefix/annotation placement, test whitespace/nested patches, loop
+redeclarations and continued dollar expansions for `sash-convert-713` at
+`/mnt/dg/src/safebash-convert-713`.
+[Journal 713](journal/713-parallel-converter-repairs.md) owns the assignment,
+boundaries and independent history; worker journals use `713.01`, `713.02`,
+and onward. The tasks remain open. No native compiler/runtime edits are
+authorized in that effort, and main's remaining chain is unchanged.
+
 **The `return` operand P1 is fixed (2026-12-12).** DG directed
 [the remaining repair](tasks/bug-return-status-string-operand.md).
 DD89's explicit-conversion rule now covers string return dispositions;
