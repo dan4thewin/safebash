@@ -71,12 +71,19 @@ a struct whose `kind: ArithExprKind` holds Expansion (ir.rs:2664-2729).
 Current direct_exprs callers: ir.rs:632; type_check.rs:712; validate.rs 6018,
 6310, 6497, 6719, 6729, 11034, 11098, 13200, 13614.
 
-The "ninth caller" failure this task predicted has happened:
+The "ninth caller" failure this task predicted happened:
 subscript_subjects (validate.rs:11028-11035) sees an ArithTest only through
 walk_arith_subscripts, which prunes ArithExprKind::Expansion
 (ir.rs:1930-1936). Filed as bug-arith-test-scalar-subscript-crash (a clean
 compile that segfaults or ICEs).
 
+Journal 710 repairs that caller with the existing `ir::walk_own_exprs`,
+which already surfaces those imports. It also collects indexed
+ParameterExpansion subjects, which the callback had omitted in every
+context. This adds no private compensation and does not change
+`direct_exprs`; the broader cleanup and its diagnostic-multiplicity gates
+remain open.
+
 FLAG for DG: still DG's choice whether direct_exprs yields ArithTest's
 Expansion payloads or the per-caller compensations stay, justified in writing;
-the new bug weighs toward yielding.
+the repaired caller remains evidence of the seam's misuse risk.

@@ -122,6 +122,9 @@ has never been done or recorded. Status `next` becomes open.
 
 Open tasks citing this pattern: bug-len-capture-local-binding,
 bug-multi-digit-positionals and tie-sexpr-operand-predicate-to-lowering.
-Another live instance: subscript_subjects' private ArithTest handling
-(validate.rs:11031, 11045-11047) diverges from the walk_expr_tree path that
-`$(( ))` takes; filed as bug-arith-test-scalar-subscript-crash.
+Another instance was subscript_subjects' private expression-walk composition,
+which omitted imports inside ArithTest while the walk_expr_tree path for
+`$(( ))` reached them. Journal 710 replaces that composition with the
+existing `ir::walk_own_exprs` and also recognizes indexed ParameterExpansion
+subjects (bug-arith-test-scalar-subscript-crash). Bare arithmetic subjects
+still need their separate shared walker; no new private traversal remains.

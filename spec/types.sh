@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup types
-plan=606
+plan=619
 echo "1..$plan" >&3
 
 set +e
@@ -1624,6 +1624,70 @@ run_sash 'argv g; echo "${g[0]}"'
 run_sash 'f() { echo "${args[0]}"; }
 f one'
 [[ $rc = 0 && $out = "one" && -z $err ]]; chk 75.54
+
+# SB5068 must see imported cells in arithmetic tests, not only bare subscripts.
+run_sash 'str s=5
+(( ${s[0]} > 0 )) && echo yes'
+[[ $rc = 1 && -z $out && $err == *SB5068* && -z $rerr ]]; chk 75.230
+
+run_sash 'str s=5
+if (( ${s[0]} > 0 )) { echo yes }'
+[[ $rc = 1 && -z $out && $err == *SB5068* && -z $rerr ]]; chk 75.231
+
+run_sash 'int s=5
+(( ${s[0]} > 0 )) && echo yes'
+[[ $rc = 1 && -z $out && $err == *SB5068* && -z $rerr ]]; chk 75.232
+
+run_sash 'str s=5
+int i=0
+while (( ${s[0]} > i )) { (( i += 1 )) }'
+[[ $rc = 1 && -z $out && $err == *SB5068* && -z $rerr ]]; chk 75.233
+
+run_sash 'str s=5
+if (( ${s[0]:-0} > 0 )) { echo yes }'
+[[ $rc = 1 && -z $out && $err == *SB5068* && -z $rerr ]]; chk 75.234
+
+run_sash 'str s=5
+if (( $s[0]:-0 > 0 )) { echo yes }'
+[[ $rc = 1 && -z $out && $err == *SB5068* && -z $rerr ]]; chk 75.235
+
+# The import can be inside a bare collection subscript's arithmetic index.
+run_sash 'str s=0
+int array a=(5)
+if (( a[${s[0]:-0}] > 0 )) { echo yes }'
+[[ $rc = 1 && -z $out && $err == *SB5068* && -z $rerr ]]; chk 75.236
+
+# Statement recursion owns the capture body: report its one mistake once.
+run_sash 'fn f {
+value=$(str s=5; if (( ${s[0]:-0} > 0 )) { echo yes })
+echo "$value"
+}
+f'
+[[ $rc = 1 && -z $out && -z $rerr \
+   && $(grep -cF '[SB5068]' <<< "$err") = 1 ]]; chk 75.237
+
+# A string collection still owes conversion, rather than being called a scalar.
+run_sash 'array s=(5)
+(( ${s[0]} > 0 )) && echo yes'
+[[ $rc = 1 && -z $out && $err == *SB4030* && $err == *'string cell'* \
+   && $err != *SB5068* && -z $rerr ]]; chk 75.238
+
+run_sash 'array s=(5)
+if (( ${s[0]:-0} > 0 )) { echo yes }'
+[[ $rc = 0 && $out = yes && -z $err && -z $rerr ]]; chk 75.239
+
+# Dispositions keep their cell subject in ParameterExpansion, in every context.
+run_sash 'str s=5
+echo "${s[0]:-zero}"'
+[[ $rc = 1 && -z $out && $err == *SB5068* && -z $rerr ]]; chk 75.240
+
+run_sash 'int s=5
+echo $(( ${s[0]:?missing} ))'
+[[ $rc = 1 && -z $out && $err == *SB5068* && -z $rerr ]]; chk 75.241
+
+run_sash 'str s=5
+/bin/echo ${s[0]:!~}'
+[[ $rc = 1 && -z $out && $err == *SB5068* && -z $rerr ]]; chk 75.242
 
 # --- SB5068 in a `$( … )` body and an attest predicate (journal 701) ---
 # The check's "introduced" set enumerated main, the handlers and function

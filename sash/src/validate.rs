@@ -11021,22 +11021,25 @@ fn flag_scalar_subscripts(
 
 /// Every subscript *subject* in a statement, with the span to report it at.
 /// Three walk sites, because the faces are not all reachable from one:
-/// expressions (which carry `[[ ]]` operands and quoted parts), the assignment
-/// lvalue (`s[0]=x` — the subject is a statement field, present in no
-/// expression), and arithmetic (`ArithExpr::Subscript`, which
-/// `walk_arith_var_reads` deliberately skips).
+/// owned expressions (including imports inside arithmetic tests), the
+/// assignment lvalue (`s[0]=x` — the subject is a statement field, present in
+/// no expression), and bare arithmetic subscripts (whose walker deliberately
+/// skips those imports).
 fn subscript_subjects(stmt: &Statement, out: &mut Vec<(String, Span)>) {
     match &stmt.kind {
         StmtKind::Assignment(a) if a.index.is_some() => out.push((a.name.clone(), stmt.span)),
         StmtKind::ArithTest(arith) => push_arith_subjects(arith, stmt.span, out),
         _ => {}
     }
-    stmt.direct_exprs(&mut |e| crate::ir::walk_expr_tree(e, &mut |x| push_expr_subject(x, out)));
+    crate::ir::walk_own_exprs(stmt, &mut |e| push_expr_subject(e, out));
 }
 
 fn push_expr_subject(expr: &Expr, out: &mut Vec<(String, Span)>) {
     match &expr.kind {
         ExprKind::Subscript { name, .. } => out.push((name.clone(), expr.span)),
+        ExprKind::ParameterExpansion(pe) if pe.index.is_some() => {
+            out.push((pe.name.clone(), expr.span));
+        }
         ExprKind::Arithmetic(a) => push_arith_subjects(a, expr.span, out),
         _ => {}
     }
