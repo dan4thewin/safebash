@@ -22,6 +22,12 @@ the earlier byte-identical claim is historical. `regaux.c` and the upstream
 reference remain unchanged. The first-NUL boundary is deliberately retained,
 not an outstanding request to match the suffix.
 
+DG, 2026-12-12, noticed the write-up had gone missing in that rewrite: "if
+gone, it should probably go into the spec doc writeup task". The specification
+task now requires it (its gate 5 and "The regex dialect write-up" section),
+with the corrections found on recheck. This task stays done; its September
+text describes the former manual.
+
 ## What
 
 DG, 2026-09-11:

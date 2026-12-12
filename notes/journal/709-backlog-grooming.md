@@ -303,3 +303,31 @@ the static checks pass. The sweep took 397 s, at rowids 8167272-8181619:
 14348 rows and distinct ids, none failing and 22 skipped. It found no flips,
 new ids, retirements or ghosts, and both comparison controls held. The gate
 passed.
+
+## Addendum: where the regex docs went
+
+DG asked whether the regex documentation had disappeared in a rewrite. As I
+read the history, it had. docs-regex-dialect-writeup delivered it as the
+manual's REGULAR EXPRESSIONS section (c1447640, with DG's group-repeat addition
+in 4fe07a28), and c15d14b3 (journal 623) removed it when the manual became a
+compiler reference. specification-document kept only a pointer to the frozen
+text, 7e8150b5:docs/sash.1 lines 889-1134. At DG's suggestion it now has a
+fifth gate requiring the write-up, and a section listing what only that text
+holds. What survives elsewhere (SPEC-outline §15, the tour, the interior-NUL
+limitation in sash.1) covers use rather than the dialect. regex-counted-group's
+header note, which still pointed at the manual, now points there too.
+
+Rechecking the old claims, I found two that the carried text must correct.
+Its POSIX-class entry names the wrong trailing literal (`]`, not `:]`). And
+the unquoted spelling no longer fails quietly: it fails to parse,
+because DD59's addendum reads a doubled `[[`/`]]` in a word as a test
+delimiter, and in every context I tried the diagnostic names the wrong cause.
+The tour's advice on what to quote does not mention that trigger either. I
+filed it as bug-doubled-bracket-in-word-misdiagnosed (P3) without
+investigating further, with one unverified lead: an assignment followed by a
+test with no separator reached validation, which as I read DD71's 2026-11-09
+rule it should reject.
+
+There are now 631 tasks: 477 done and 154 open, 71 of them bugs. The change
+touches notes only, and the compiler is unchanged since the gate above, so I
+did not rerun it.

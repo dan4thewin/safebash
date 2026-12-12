@@ -5,8 +5,9 @@ kind: question
 component: [sash-rt, sash]
 depends:
 gates: DG decides whether `(...)` may carry a counted repetition
-note: the rejection is shipped, specced (39.28/39.29) and documented in
-  docs/sash.1 as an engine limitation (DG, 2026-09-14). Only "should it be
+note: the rejection is shipped and specced (39.28/39.29). The former
+  docs/sash.1 documented it as an engine limitation (DG, 2026-09-14);
+  specification-document now owns that write-up. Only "should it be
   *supported*" is still open, and nothing is blocked on it.
 
 # Counted repetition of a group: reject (now) or support?
@@ -111,3 +112,5 @@ group is not supported" (sash-rt/csrc/regcomp.c:743); specs 39.28-39.31.
 The "documented in docs/sash.1" note is stale. The manual rewrite c15d14b3
 (journal 623) dropped that text; it survives only at
 7e8150b5:docs/sash.1:1021, in the range specification-document maps for reuse.
+The header note now says so; specification-document's gate 5 requires the
+write-up (journal 709 addendum).

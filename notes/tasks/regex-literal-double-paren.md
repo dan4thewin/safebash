@@ -95,3 +95,8 @@ the arithmetic opener …". Defect 2 (gate 2: may an unquoted =~ pattern contain
 `((` at all) is recorded as "DG's call", and no DD settles it.
 docs-regex-dialect-writeup.md:103-104 still describes the old "expected `]]`"
 rejection.
+
+The `[[`/`]]` analogue, found 2026-12-12, is
+[bug-doubled-bracket-in-word-misdiagnosed](bug-doubled-bracket-in-word-misdiagnosed.md).
+There DD59's addendum already settles the rejection, so only the diagnostic
+is in question.

@@ -15,7 +15,10 @@ tasks, 153 are open: 70 bugs, 26 compiler, 24 questions, 10 cleanup, 8
 tooling, 6 audit, 6 component and 3 docs. 61 open tasks await a ruling from
 DG: the 24 questions, and 37 others whose recheck carries a FLAG.
 [Journal 709](journal/709-backlog-grooming.md) records
-the scheme, the closures and the questions. Under the bug policy, the new P1
+the scheme, the closures and the questions. A follow-up moved the lost regex
+write-up into the [specification task](tasks/specification-document.md) and
+filed one more bug, so 154 tasks are open, 71 of them bugs (journal 709,
+addendum). Under the bug policy, the new P1
 [`${s[0]}` segfault in an `(( ))` test](tasks/bug-arith-test-scalar-subscript-crash.md)
 joins the queued P1
 [arithmetic `(strlen $t)` taint skip](tasks/bug-arith-strlen-operand-skips-taint.md)
