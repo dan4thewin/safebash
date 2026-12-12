@@ -461,21 +461,21 @@ impl Emitter<'_> {
         let outcome = (usage == Use::Condition).then(|| self.temp("SourceStatus{}"));
         let captured = self.temp_name();
         self.open(&format!("auto {captured} = {capture}([&]()"));
-        self.line("[[maybe_unused]] SourceTransfer pending;");
         let parent_loops = std::mem::take(&mut self.loops);
         let parent_reader = self.reader.take();
         let parent_depth = std::mem::take(&mut self.reader_depth);
         let parent_job = std::mem::replace(&mut self.job, false);
         let parent_body = std::mem::replace(&mut self.anonymous_body, true);
-        let result = self.private_entry(body).and_then(|()| {
+        let result = self.transfer_scope(|this| {
+            this.private_entry(body)?;
             if let Some(outcome) = &outcome {
-                let condition = self.condition(body)?;
-                self.line(&format!(
+                let condition = this.condition(body)?;
+                this.line(&format!(
                     "{outcome} = SourceStatus{{last_status, {condition}}};"
                 ));
                 Ok(())
             } else {
-                self.body(body)
+                this.body(body)
             }
         });
         self.loops = parent_loops;
@@ -708,6 +708,11 @@ impl Emitter<'_> {
     }
 
     pub(super) fn test(&mut self, test: &Test) -> Result<String, String> {
+        let expression = self.test_expression(test)?;
+        Ok(self.temp(&expression))
+    }
+
+    pub(super) fn test_expression(&mut self, test: &Test) -> Result<String, String> {
         match &test.kind {
             TestKind::TestUnary { op, operand } => {
                 let (value, ty) = self.word(operand)?;
@@ -726,7 +731,7 @@ impl Emitter<'_> {
                         None => return self.unsupported(test, "unary test"),
                     },
                 };
-                Ok(self.temp(&expression))
+                Ok(expression)
             }
             TestKind::TestBinary { op, left, right } => {
                 let (left, left_type) = self.word(left)?;
@@ -737,18 +742,18 @@ impl Emitter<'_> {
                 self.comparison(op, left, right)
             }
             TestKind::TestNot { expression } => {
-                let value = self.test(expression)?;
-                Ok(self.temp(&format!("!{value}")))
+                let value = self.test_expression(expression)?;
+                Ok(format!("!({value})"))
             }
             TestKind::TestAnd { left, right } | TestKind::TestOr { left, right } => {
-                let left = self.test(left)?;
-                let right = self.expression_block("bool", |this| this.test(right))?;
+                let left = self.expression_block("bool", |this| this.test_expression(left))?;
+                let right = self.expression_block("bool", |this| this.test_expression(right))?;
                 let op = if matches!(test.kind, TestKind::TestAnd { .. }) {
                     "&&"
                 } else {
                     "||"
                 };
-                Ok(self.temp(&format!("{left} {op} ({right})")))
+                Ok(format!("({left}) {op} ({right})"))
             }
         }
     }
@@ -826,32 +831,9 @@ impl Emitter<'_> {
                 let index = self.arithmetic(index)?;
                 format!("sash::cell({name}, {index})")
             }
-            ArithKind::ArithAssign { value, .. } => {
-                let (name, ty) = self.reference(id(arith)?)?;
-                ensure(
-                    ty == ValueType::INT,
-                    "integer write has a non-integer binding",
-                )?;
-                let value = self.arithmetic(value)?;
-                self.line(&format!("{name} = {value};"));
-                return Ok(Value::read(name));
-            }
-            ArithKind::ArithCompoundAssign { op, value, .. } => {
-                let (name, ty) = self.reference(id(arith)?)?;
-                ensure(
-                    ty == ValueType::INT,
-                    "integer write has a non-integer binding",
-                )?;
-                let mut left = Value::read(name.clone());
-                let value = self.next_value(std::slice::from_mut(&mut left), |this| {
-                    this.arithmetic(value)
-                })?;
-                let mut operands = [left, value];
-                self.sequence_operands(&mut operands);
-                self.line(&format!(
-                    "{name} = {};",
-                    binary(*op, &operands[0], &operands[1])
-                ));
+            ArithKind::ArithAssign { .. } | ArithKind::ArithCompoundAssign { .. } => {
+                let (name, expression) = self.arithmetic_write(arith)?;
+                self.line(&format!("{expression};"));
                 return Ok(Value::read(name));
             }
             ArithKind::ArithComma { items } => {
@@ -865,6 +847,52 @@ impl Emitter<'_> {
             ArithKind::ArithCall { .. } => return self.unsupported(arith, "arithmetic call"),
         };
         Ok(Value::ordered(expression))
+    }
+
+    fn arithmetic_write(&mut self, arith: &Arith) -> Result<(String, String), String> {
+        let (name, ty) = self.reference(id(arith)?)?;
+        ensure(
+            ty == ValueType::INT,
+            "integer write has a non-integer binding",
+        )?;
+        let value = match &arith.kind {
+            ArithKind::ArithAssign { value, .. } => self.arithmetic(value)?.into_code(),
+            ArithKind::ArithCompoundAssign { op, value, .. } => {
+                let mut left = Value::read(name.clone());
+                let value = self.next_value(std::slice::from_mut(&mut left), |this| {
+                    this.arithmetic(value)
+                })?;
+                let mut operands = [left, value];
+                self.sequence_operands(&mut operands);
+                binary(*op, &operands[0], &operands[1])
+            }
+            _ => return Err("arithmetic write has no assignment".into()),
+        };
+        Ok((name.clone(), format!("{name} = {value}")))
+    }
+
+    pub(super) fn arithmetic_header(&mut self, arith: &Arith) -> Result<String, String> {
+        match &arith.kind {
+            ArithKind::ArithParen { expression } => self.arithmetic_header(expression),
+            ArithKind::ArithComma { items } => {
+                ensure(!items.is_empty(), "empty arithmetic comma")?;
+                items
+                    .iter()
+                    .map(|item| self.arithmetic_header(item))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map(|items| items.join(", "))
+            }
+            _ => self.expression_block("std::int64_t", |this| {
+                if matches!(
+                    arith.kind,
+                    ArithKind::ArithAssign { .. } | ArithKind::ArithCompoundAssign { .. }
+                ) {
+                    Ok(this.arithmetic_write(arith)?.1)
+                } else {
+                    Ok(this.arithmetic(arith)?.into_code())
+                }
+            }),
+        }
     }
 
     fn arithmetic_reference(&self, node: u64, scalar: Option<Scalar>) -> Result<String, String> {

@@ -89,6 +89,9 @@ UNSUPPORTED = {
     "signals": "signal 2 EXIT\necho safe\n",
     "err-attempt": "fn attempt { /bin/false }\nERR { : attempt }\nfail\n",
     "unknown-signature": "fn unused { echo safe }\necho ready\n",
+    "command-group": "{ echo unsupported; }\n",
+    "cfor-body-group": "int index=0\nfor (( index=0; index<1; index+=1 )) {\n"
+                       "    { echo unsupported; }\n}\n",
 }
 
 
@@ -285,6 +288,77 @@ def expression_controls(suite, document):
                 "simple lazy expression acquired a statement lambda")
     require(b".push_back(" not in code and b" += " not in code,
             "simple words still use incremental construction")
+
+
+def control_translation(suite, name, document):
+    result = run([*suite.consumer, "-"], suite.build / ("shape-" + name),
+                 data=json.dumps(document).encode())
+    succeeded(result, name + ": readable control flow")
+    require(not result.stderr, name + ": control translation emitted diagnostics")
+    return result.stdout
+
+
+def ordinary_control(suite, document):
+    code = control_translation(suite, "readable-control", document)
+    for signature in (
+            b"static void walk()",
+            b"static std::int64_t number()",
+            b"static SourceStatus verdict()",
+            b"static void count_items([[maybe_unused]] sash::Array<std::string>& slot0)"):
+        require(signature in code, "unnecessary scalar arguments: " + signature.decode())
+    for call in (b"::sash_generated::walk()", b"::sash_generated::number()",
+                 b"::sash_generated::verdict()", b"::sash_generated::count_items(values)"):
+        require(call in code, "call does not match the source-shaped signature")
+    require(re.search(rb"for \(index = [^\n;]+; [^\n;]*index < [^\n;]+;"
+                      rb" index = sash::add\(index, [^\n]+\)\) \{", code),
+            "ordinary C-for sections moved out of their header")
+    require(re.search(rb"while \(source_test\([^\n]*remaining > [^\n]+\) \{", code),
+            "ordinary while condition moved out of its header")
+    require(re.search(rb"while \(source_test\(![^\n]*remaining >= [^\n]+\) \{", code),
+            "until condition is not a recognizable negated while header")
+    require(b"continue;" in code and b"break;" in code,
+            "ordinary loop transfers are not structured")
+    require(b"std::int64_t index{};" in code, "fresh function-local initialization lost")
+    for scaffolding in (b"SourceTransfer", b"TransferKind::", b"goto loop_",
+                        b"while (true)", b"for (;;)", b"& arguments"):
+        require(scaffolding not in code,
+                "ordinary functions carry unnecessary machinery: " + scaffolding.decode())
+
+
+def effectful_control(suite, document):
+    code = control_translation(suite, "control-header-effects", document)
+    require(re.search(rb"while \(\[&\]\(\) -> bool \{\s*"
+                      rb"::sash_generated::advance_attempts\(\);\s*return source_test\(", code),
+            "condition-prefix effects are not kept inside the repeated header")
+    require(code.count(b"while (true)") == 1 and
+            re.search(rb"while \(true\) \{\s*::sash_generated::advance_step\(\);", code),
+            "an escaping condition transfer lost its necessary statement scope")
+    require(re.search(rb"while \(source_test\([^\n]*hits[^\n]*&& \(\[&\]", code),
+            "lazy condition work moved out of the reached operand")
+    require(re.search(rb"for \(index = [^\n;]+, sum = [^\n;]+;"
+                      rb"[^\n;]+; index = sash::add\([^\n]+, sum = sash::add\(", code),
+            "ordered multi-write C-for sections lost their header")
+    require(b"SourceTransfer" not in code and b"goto loop_" not in code,
+            "header effects introduced unnecessary transfer machinery")
+
+
+def counted_control(suite, documents):
+    code = control_translation(suite, "control-counted", documents["control-counted"])
+    for kind in (b"Break", b"Continue"):
+        targets = re.findall(rb"goto loop_" + kind + rb"_(\d+);", code)
+        require(targets, "counted transfer lost its lexical destination")
+        for target in targets:
+            require(code.count(b"loop_" + kind + b"_" + target + b":;") == 1,
+                    "counted transfer does not have one matching destination")
+    require(b"continue;" in code and b"SourceTransfer" not in code,
+            "same-scope counted transfers unnecessarily use pending callback state")
+    reader = control_translation(suite, "reader-transfers", documents["reader-transfers"])
+    require(reader.count(b"SourceTransfer pending;") == 2,
+            "pending state is not confined to bodies crossing reader callbacks")
+    require(b"pending = {TransferKind::Return" in reader and
+            b"pending = {TransferKind::Continue" in reader and
+            b"pending = {TransferKind::Break" in reader,
+            "reader callback transfers were replaced by direct C++ transfers")
 
 
 def source_entry_control(suite, name, document):
@@ -860,6 +934,11 @@ def main():
     suite.case("readable-source-names", lambda: source_name_controls(suite, documents))
     suite.case("readable-expressions",
                lambda: expression_controls(suite, documents["readable-expressions"]))
+    suite.case("readable-control",
+               lambda: ordinary_control(suite, documents["readable-control"]))
+    suite.case("control-header-effects",
+               lambda: effectful_control(suite, documents["control-header-effects"]))
+    suite.case("control-counted", lambda: counted_control(suite, documents))
     for name, fixture, path, value, message in MUTATIONS:
         data = mutated(documents[fixture], path, value)
         suite.case(name, lambda: suite.refuse(name, data, message))

@@ -19,6 +19,11 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / "tests" / "generated"
 WIRE_VERSION = 9
 EXPECTED = {
+    "readable-control": b"for:4:5\nwhile:2\nwhile:0\nuntil:2\nnumber:42\nstatus:256:0\nfalse:1\nsize:2\n",
+    "control-header-effects": b"prefix:5:10\nbody:3\nstep:4\nhit:1\nhit:2\nlazy:2\n"
+    b"index:0\nindex:1\nindex:3\nupdate:4:10\n",
+    "control-counted": b"0:one\n1:one\n2:one\nouter:3\n1:one\n1:two\n2:one\nround:2\n"
+    b"capture:a:c\n",
     "readable-expressions": b"/home/reader/.log/local-tnl /home/reader/.log/local-tnl 7 A\0B\n"
     b"reader/local\nreader local\n7/0/14/7/1\n",
     "expression-failures": b"ERR:0:old\n",
@@ -440,7 +445,8 @@ CASES = [
         ("lookup-key", b"first-required"), ("lookup-default", b"first-required"))
 ] + [
     (name, [], 0, None)
-    for name in ("readable-expressions", "source-names", "source-name-scopes",
+    for name in ("readable-control", "control-header-effects", "control-counted",
+                 "readable-expressions", "source-names", "source-name-scopes",
                  "attest-convert-values", "attest-convert-contexts",
                  "collection-pairs", "collection-keys",
                  "compound-values", "compound-arithmetic", "compound-order", "core-substring",

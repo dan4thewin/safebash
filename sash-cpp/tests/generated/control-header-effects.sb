@@ -1,0 +1,32 @@
+int attempts=0
+int total=0
+fn advance_attempts { (( attempts += 1 )) }
+while advance_attempts; (( attempts < 5 )) {
+    (( total += attempts ))
+}
+echo "prefix:$attempts:$total"
+
+int step=0
+fn advance_step { (( step += 1 )) }
+while advance_step; if (( step < 3 )) { continue }; (( step < 4 )) {
+    echo "body:$step"
+}
+echo "step:$step"
+
+int hits=0
+fn next_value {
+    (( hits += 1 ))
+    echo yes
+}
+while [[ "$hits" != 2 && $(next_value) == yes ]] {
+    echo "hit:$hits"
+}
+echo "lazy:$hits"
+
+int index=0
+int sum=0
+for (( index=0, sum=0; index<4; index+=1, sum+=index )) {
+    if (( index == 2 )) { continue }
+    echo "index:$index"
+}
+echo "update:$index:$sum"

@@ -163,6 +163,7 @@ impl Emitter<'_> {
         ));
         self.indent += 1;
         let enclosing = self.reader.replace(reader);
+        let enclosing_pending = std::mem::take(&mut self.pending);
         self.reader_depth += 1;
         match &consumer.kind {
             StmtKind::While { .. } => {
@@ -193,6 +194,7 @@ impl Emitter<'_> {
         }
         self.reader_depth -= 1;
         self.reader = enclosing;
+        let transfers = std::mem::replace(&mut self.pending, enclosing_pending);
         self.indent -= 1;
         self.line("});");
         let result_use = if usage == Use::Forward && verdict_joins {
@@ -201,10 +203,12 @@ impl Emitter<'_> {
             usage
         };
         let outcome = self.process_result(&result, result_use)?;
-        self.open("if (pending.kind != TransferKind::None)");
-        self.line("last_status = pending.value.status;");
-        self.close("");
-        self.resume_transfer()?;
+        if !transfers.is_empty() {
+            self.open("if (pending.kind != TransferKind::None)");
+            self.line("last_status = pending.value.status;");
+            self.close("");
+            self.resume_transfer(transfers)?;
+        }
         Ok(match (usage, verdict_joins) {
             (Use::Condition, true) => Some(self.temp(&format!(
                 "{} && {verdict}",

@@ -35,6 +35,12 @@ delayed reads and ordered evaluations. Keep ordinary composition direct; use
 the shared sequencing helpers before later effects can invalidate a read or
 overtake a checked failure. Reached discarded arithmetic must still execute.
 
+Control rendering uses checked scalar signatures and retained lexical jump
+destinations. Direct break/continue requires a matching actual C++ scope;
+callback transfers resume only after reader cleanup and producer checks.
+Preserve C-for update-on-continue and keep full numeric status distinct from
+condition truth. Do not allocate transfer state in bodies that do not need it.
+
 Develop producer and consumer together in a linked integration worktree owned
 by the native repository, not by copying native edits into the old experiment
 clone. The compiler stays under `../sash/`; the consumer still crosses only

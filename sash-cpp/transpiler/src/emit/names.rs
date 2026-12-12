@@ -27,6 +27,7 @@ const GENERATED: &[&str] = &[
     "program_argc",
     "program_argv",
     "SourceStatus",
+    "source_test",
     "SourceTransfer",
     "TransferKind",
     "source_error_handler",

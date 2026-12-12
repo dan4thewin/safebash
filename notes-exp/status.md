@@ -1,5 +1,5 @@
 title: C++ transpiler status
-modified: 2026-12-11
+modified: 2026-12-12
 
 # Current status
 
@@ -19,9 +19,14 @@ and ordinary names/underscores survive with collision-safe lexical allocation.
 The [expression-first increment](journal/098-expression-first-emission.md)
 is also complete: ordinary composition and fixed argument lists render
 directly, with selective snapshots/sequencing for effects, checked failures
-and lazy alternatives. Its actual-output controls and 155-fixture Linux
-campaign preserve behavior. Structured control flow and integrated readability
-acceptance remain open; these three increments do not complete them.
+and lazy alternatives. The
+[structured-control increment](journal/099-structured-control-emission.md)
+is complete: ordinary signatures, conditions and while/until/C-for headers
+are recognizable C++, with direct transfers where lexical C++ scopes permit
+them. Counted destinations and reader cleanup retain explicit routing.
+The fresh 158-fixture Linux campaign preserves behavior. All implementation
+prerequisites are complete; integrated readability acceptance remains open
+and is the next rehabilitation task.
 
 Continue DG's authorized [current-main roadmap](tasks/cpp-current-main-roadmap.md)
 in `/home/dg/src/safebash-cpp-work`, branch `cpp-current-main-integration`.
@@ -259,7 +264,7 @@ their separate semantics.
 `--emit-ir --skip-regex-validation` delegates literal syntax to the selected
 C++ engine; shared frontend language, immutable-value `r?` proof and taint
 checks remain. No regex certificates or consumer flow checker are added.
-The corpus has 153 sources, 231 C++ executions and 230 native comparisons, with
+The corpus has 158 sources, 244 C++ executions and 243 native comparisons, with
 five explicit native-only file expectations for the pending ordering repair.
 `operand-order` separately asserts native's existing hoisted-word output and
 C++'s required preservation of earlier values.
@@ -286,7 +291,15 @@ groups. Runtime/generated execution passes on all three and supported GNU
 ASan, with 100 runtime groups and four helper I/O cases; that ASan campaign
 independently generates its own corpus.
 Those cross-toolchain measurements are historical, not evidence for the latest
-increment. Journal 097's fresh GCC 9.4.0/C++17 campaign passes 292 consumer
+increment. Journal 099's fresh Linux GCC 9.4.0/C++17 campaign passes 303
+consumer-boundary groups, four regex-helper cases, 106 runtime groups,
+244 generated executions and 243 native comparisons. All three new generated
+shape assertions fail on the frozen original consumer; four independent
+compiled regressions detect their predicted control-flow failures. The native
+preservation gate passes rows 8735865-8749717 with 13,831 passes, 22 existing
+skips and no additions, flips or retirements.
+Journal 098 records the preceding expression-first campaign.
+Journal 097's preceding GCC 9.4.0/C++17 campaign passes 292 consumer
 boundary groups, four helper I/O cases, 106 runtime groups, 231 generated
 executions and 230 native comparisons. Both new naming fixtures preserve their
 independent expected behavior; the actual-name assertion fails on the frozen
@@ -321,7 +334,7 @@ directory-fault injections and compiled consumer/runtime controls. Its accepted
 producer and final compiler identities remain distinct; no old corpus is relabeled.
 The latest native gate has 13,853 checks: 13,831 passing and the same 22 C
 skips, preserving all 13,853 preceding identities/statuses with no new IDs,
-flips or retirements. The block is 8708159-8722011; units are 309/27/20.
+flips or retirements. The block is 8735865-8749717; units are 309/27/20.
 Journal 095's preceding gate added the twelve dual-mode `aconv` identities
 at rows 8680453-8694305; those additions are not part of the readability work.
 The preceding gate's 52 additions and five retirements were adopted trace

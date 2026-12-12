@@ -21,7 +21,7 @@ impl Emitter<'_> {
         self.sequence_operands(&mut operands);
         let [subject, pattern] = &operands;
         if op == "=~" {
-            return Ok(self.temp(&format!("sash::match({subject}, {pattern})")));
+            return Ok(format!("sash::match({subject}, {pattern})"));
         }
         let file_test = match op {
             "-nt" => Some(format!("sash::file_newer({subject}, {pattern})")),
@@ -30,7 +30,7 @@ impl Emitter<'_> {
             _ => None,
         };
         if let Some(expression) = file_test {
-            return Ok(self.temp(&expression));
+            return Ok(expression);
         }
         let operator = match op {
             "==" | "=" => "==",
@@ -39,7 +39,7 @@ impl Emitter<'_> {
             ">" => ">",
             _ => return Err(format!("unsupported: comparison {op:?}")),
         };
-        Ok(self.temp(&format!("{subject} {operator} {pattern}")))
+        Ok(format!("{subject} {operator} {pattern}"))
     }
 
     pub(super) fn dispatch(

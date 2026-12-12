@@ -12,11 +12,12 @@ This is not the whole language or a
 replacement for `sash --emit-c`.
 
 Generated C++ must also be a human-comprehensible oracle. Current output
-preserves ordinary source names and renders simple expressions and fixed
-argument lists directly, retaining explicit sequencing where required. Simple
-loop headers still need rehabilitation. [Readability rehabilitation](../../notes-exp/tasks/cpp-readable-oracle-output.md)
-takes priority over further capability expansion; the hand-written examples
-are the style target, not evidence that the generator already meets it.
+preserves ordinary source names and renders simple expressions, fixed argument
+lists, function signatures and loop headers directly, retaining sequencing
+and transfer machinery where required. The implementation increments are
+complete; [integrated readability acceptance](../../notes-exp/tasks/cpp-readable-output-acceptance.md)
+still takes priority over further capability expansion. The hand-written
+examples are the style target, not a substitute for reviewing actual output.
 
 ## Build and use
 
@@ -109,6 +110,16 @@ braced initialization; effectful operands retain earlier reads before later
 mutations or failures. Captures, dynamic list expansion and multi-step lazy
 operands keep the local sequencing they require. Assignment publishes only a
 completed value, and discarding an arithmetic value does not skip its checks.
+
+Ordinary conditions and while/until/C-for headers remain recognizable C++.
+Headers with setup or nonlocal transfers retain the local sequencing they
+need. Checked scalar signatures omit unused argument-vector parameters;
+typed collection references and void/status/int results remain distinct.
+Direct break/continue is used only when its retained lexical destination
+matches the actual C++ scope. Counted transfers and reader callbacks retain
+explicit routing, and reader cleanup/producer checks precede the resumed
+transfer. C-for continue still executes the destination's update once.
+Bodies without relevant transfers do not declare pending-transfer state.
 
 Private declarations come from the body's checked lexical owner and each
 owned binding's checked type, with ordinary C++ value initialization at entry.
@@ -436,7 +447,7 @@ select explicit products; the native comparison passes its runtime through
 validator selection is not overwritten. Ordinary runtime tests also pin
 empty, malformed, long and unreadable input against that actual local helper.
 
-The 151 [source fixtures](../tests/generated/) have 229 C++ executions:
+The 158 [source fixtures](../tests/generated/) have 244 C++ executions:
 fresh locals and typed calls, C-for continuation, four collection slot types,
 snapshot versus live lookup, exact counted values, capture/status handling,
 atomic target publication, source descriptors, ordered redirects, inputs,
@@ -491,9 +502,13 @@ sources, prior-target reads, repeated scratch construction and named/capture
 contexts. They pin caught zeroing, source-only substitution and its scope,
 delayed publication, arithmetic-fault precedence and uncaught helper-body
 failure.
+Readability fixtures pin lexical source spellings, direct expressions and fixed
+lists, natural signatures/conditions/loop headers and needed-only transfer
+machinery. Lazy/effectful headers, counted destinations and reader callbacks
+retain independent execution expectations alongside those shape assertions.
 A producer/consumer handshake distinguishes streaming from eager spooling;
 large output and early-close SIGPIPE are also asserted.
-228 executions also run natively; the target-specific regex fixture
+243 executions also run natively; the target-specific regex fixture
 has independent C++ expectations instead. Assertions in [generated.py](../tests/generated.py)
 are independent expected bytes/status/file state, not regenerated goldens.
 Only native collection-order chunks are normalized; C++ order is asserted.
@@ -532,12 +547,21 @@ corpus. The preceding GNU ASan campaign generated and executed its own corpus.
 External fixture paths must exist on each execution host;
 the fixtures use shared `/usr/bin/printf`, `/usr/bin/true`, `/bin/cat` and
 `/bin/test` paths.
-The current harness has 288 boundary-control groups and four
+The current harness has 303 boundary-control groups and four
 actual-helper I/O controls. The runtime has 106 groups.
-The latest ordinary GCC 9.4.0/C++17 run covers those counts and all 151
+The latest ordinary GCC 9.4.0/C++17 run covers those counts and all 158
 fixtures; no new Clang, Apple or sanitizer run is claimed.
+[Journal 099](../../notes-exp/journal/099-structured-control-emission.md)
+records structured-control rendering, three original-emitter shape failures
+and four independently compiled control-flow regressions.
+[Journal 098](../../notes-exp/journal/098-expression-first-emission.md)
+records the preceding expression-first increment;
+[journal 097](../../notes-exp/journal/097-readable-source-names.md) and
+[journal 096](../../notes-exp/journal/096-readable-oracle-rehabilitation.md)
+record source names and shared support. Integrated readability review remains
+open despite completion of these implementation increments.
 [Journal 095](../../notes-exp/journal/095-scalar-converting-attests.md)
-records scalar converting attests, original-consumer refusals and six compiled
+records the earlier scalar converting attests, original-consumer refusals and six compiled
 regression mechanisms, plus the coupled native minimum/type-check repairs.
 The first scope-restoration control was ineffective; the corrected permanent
 fixture changes Int source storage after the attest and detects the stale view.

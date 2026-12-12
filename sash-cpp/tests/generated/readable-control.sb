@@ -1,0 +1,38 @@
+fn walk {
+    int index=0
+    int total=0
+    for (( index=0; index<6; index+=1 )) {
+        if (( index == 1 )) {
+            continue
+        }
+        if (( index == 4 )) {
+            break
+        }
+        (( total += index ))
+    }
+    echo "for:$index:$total"
+    int remaining=3
+    while (( remaining > 0 )) {
+        (( remaining -= 1 ))
+        if (( remaining == 1 )) {
+            continue
+        }
+        echo "while:$remaining"
+    }
+    until (( remaining >= 2 )) {
+        (( remaining += 1 ))
+    }
+    echo "until:$remaining"
+}
+fn number -> int { return 42 }
+fn verdict { return 256 }
+fn count_items { echo "size:$(len A)" }
+walk
+echo "number:$(number)"
+if verdict { echo wrong } else {
+    int full_status=$?
+    if (( full_status == 256 )) { echo "status:$full_status:$?" }
+    if [[ "$full_status" == 0 ]] { echo wrong } else { echo "false:$?" }
+}
+array values=(one two)
+count_items =values

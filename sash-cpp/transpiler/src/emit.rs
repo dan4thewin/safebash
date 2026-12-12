@@ -16,6 +16,7 @@ mod regex;
 mod statements;
 mod values;
 
+use control::{LoopFrame, PendingTransfers};
 use values::Value;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -36,7 +37,10 @@ pub(crate) struct Emitter<'a> {
     next_temp: usize,
     function: Option<&'a str>,
     anonymous_body: bool,
-    loops: Vec<(u64, usize)>,
+    loops: Vec<LoopFrame>,
+    loop_labels: Vec<(u64, TransferKind)>,
+    pending: PendingTransfers,
+    needs_pending: bool,
     reader: Option<String>,
     reader_depth: usize,
     job: bool,
@@ -57,6 +61,9 @@ impl<'a> Emitter<'a> {
             function: None,
             anonymous_body: false,
             loops: Vec::new(),
+            loop_labels: Vec::new(),
+            pending: PendingTransfers::default(),
+            needs_pending: false,
             reader: None,
             reader_depth: 0,
             job: false,
@@ -98,10 +105,11 @@ impl<'a> Emitter<'a> {
             self.function = Some(name);
             self.line("");
             self.open(&self.function_signature(name)?);
-            self.line("[[maybe_unused]] SourceTransfer pending;");
-            self.prepare_argument_collection(body)?;
-            self.private_entry(body)?;
-            self.body(body)?;
+            self.transfer_scope(|this| {
+                this.prepare_argument_collection(body)?;
+                this.private_entry(body)?;
+                this.body(body)
+            })?;
             if self.checked.function(name)?.result != ResultKind::Void {
                 self.line("throw std::logic_error(\"checked non-void function fell through\");");
             }
@@ -126,11 +134,10 @@ impl<'a> Emitter<'a> {
                     "static void {name}(const sash::Shutdown& shutdown)"
                 ));
                 self.line("last_status = shutdown.status;");
-                self.line("[[maybe_unused]] SourceTransfer pending;");
                 if error_handler {
                     self.open("source_error_handler([&]()");
                 }
-                self.body(body)?;
+                self.transfer_scope(|this| this.body(body))?;
                 if error_handler {
                     self.close(");");
                 }
@@ -155,8 +162,7 @@ impl<'a> Emitter<'a> {
         ));
         self.indent += 1;
         self.open("[]() -> std::int64_t");
-        self.line("[[maybe_unused]] SourceTransfer pending;");
-        self.body(&self.checked.document.program.body)?;
+        self.transfer_scope(|this| this.body(&this.checked.document.program.body))?;
         self.line("return last_status;");
         self.close(",");
         self.line(&format!(
@@ -278,7 +284,7 @@ impl<'a> Emitter<'a> {
 
     fn admit_statement(&self, stmt: &Stmt) -> Result<(), String> {
         match &stmt.kind {
-            StmtKind::Group { .. } => self.unsupported(stmt, "command groups"),
+            StmtKind::Group { .. } => self.admit_header_group(stmt),
             StmtKind::Command {
                 best_effort: true, ..
             } => self.unsupported(stmt, "ERR recovery attempts"),
@@ -366,8 +372,10 @@ impl<'a> Emitter<'a> {
             ResultKind::Status => "SourceStatus",
             ResultKind::Int => "std::int64_t",
         };
-        let mut arguments =
-            vec!["[[maybe_unused]] const std::vector<std::string>& arguments".to_owned()];
+        let mut arguments = Vec::new();
+        if self.function_needs_arguments(name)? {
+            arguments.push("const std::vector<std::string>& arguments".to_owned());
+        }
         for (index, slot) in self
             .checked
             .signature(name)?
@@ -397,6 +405,13 @@ impl<'a> Emitter<'a> {
             .get(name)
             .cloned()
             .ok_or_else(|| format!("unknown function {name:?}"))
+    }
+
+    fn function_needs_arguments(&self, name: &str) -> Result<bool, String> {
+        Ok(!matches!(
+            self.checked.function(name)?.scalars.arity,
+            Arity::Fixed { min: 0, max: 0 }
+        ))
     }
 
     fn private_entry(&mut self, body: &Body) -> Result<(), String> {

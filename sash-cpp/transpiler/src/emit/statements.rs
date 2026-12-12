@@ -83,13 +83,13 @@ impl Emitter<'_> {
                     usage == Use::Statement,
                     "unsupported: consumed compound statement",
                 )?;
-                let condition = self.condition(condition)?;
+                let condition = self.if_condition(condition)?;
                 self.open(&format!("if ({condition})"));
                 self.body(then)?;
                 self.close("");
                 for clause in elifs {
                     self.open("else");
-                    let condition = self.condition(&clause.condition)?;
+                    let condition = self.if_condition(&clause.condition)?;
                     self.open(&format!("if ({condition})"));
                     self.body(&clause.body)?;
                     self.close("");
@@ -307,10 +307,21 @@ impl Emitter<'_> {
                 self.line(&format!("{target}.swap({batch});"));
             }
         } else {
-            let value = self.updated_value(op, Value::read(target.clone()), value, ty.scalar)?;
-            self.line(&format!("{target} = {value};"));
+            let expression = self.scalar_assignment(&target, op, value, ty.scalar)?;
+            self.line(&format!("{expression};"));
         }
         Ok(None)
+    }
+
+    pub(super) fn scalar_assignment(
+        &mut self,
+        target: &str,
+        op: AssignOp,
+        value: &Expr,
+        scalar: Scalar,
+    ) -> Result<String, String> {
+        let value = self.updated_value(op, Value::read(target.to_owned()), value, scalar)?;
+        Ok(format!("{target} = {value}"))
     }
 
     fn updated_value(
@@ -480,7 +491,12 @@ impl Emitter<'_> {
             }
             (true, _) => {}
         }
-        let mut arguments = vec![words.into_code()];
+        let mut arguments = Vec::new();
+        if self.function_needs_arguments(&call.callee)? {
+            arguments.push(words.into_code());
+        } else if scalar_count != 0 {
+            self.line(&format!("(void)({words});"));
+        }
         for argument in &call.arguments {
             arguments.push(
                 self.reference(

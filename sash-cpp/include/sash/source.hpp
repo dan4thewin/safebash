@@ -54,6 +54,11 @@ struct SourceTransfer {
     SourceStatus value;
 };
 
+[[maybe_unused]] bool source_test(bool value) noexcept {
+    last_status = value ? 0 : 1;
+    return value;
+}
+
 // Source value loops advance an ordinal through the current population, not a saved key.
 template <typename Collection> struct SourceValues {
     const Collection &collection;
