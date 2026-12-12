@@ -1559,13 +1559,10 @@ fn parse_return_value_form(scanner: &mut Scanner, after: &Tok) -> Result<Stateme
 
 fn parse_return(scanner: &mut Scanner) -> Result<Statement, Diagnostic> {
     let after = scanner.peek_n(1).token.clone();
-    // A word is a status value only if an int sink would take it as a
-    // literal, so `return -1` is the value -1, as `return $(( -1 ))` is.
-    // Any other word heads a producer and is looked up as a command, as
-    // `return abc` is. That includes a number beyond i64, which as a value
-    // reached native int lowering and ICE'd.
+    // Out-of-range numerals are still values: SB4030 owns their rejection.
+    // A nonnumeral such as `-x` can still name an external producer.
     let is_producer = matches!(after, Tok::DblBracketOpen | Tok::DblParen | Tok::Bang)
-        || matches!(&after, Tok::Word(w) if !is_int_sink_literal(w));
+        || matches!(&after, Tok::Word(w) if !is_decimal_numeral(w));
     if !is_producer {
         return parse_return_value_form(scanner, &after);
     }

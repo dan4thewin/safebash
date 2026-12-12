@@ -2336,14 +2336,13 @@ pub(crate) fn validated_fd_number(target: &Expr) -> i64 {
     i64::from(parsed.expect("SB4048/SB4052 validated a literal descriptor in 0..2147483647"))
 }
 
-/// An unquoted word an int sink takes as a literal: decimal, optionally
-/// signed, within i64 (`exit 1`, `exit -1`). The int-sink check in
-/// `type_check` and `parse_return`'s value/producer split share it, so a
-/// `return` word is a status value exactly when a sink would accept it as one.
-pub(crate) fn is_int_sink_literal(text: &str) -> bool {
-    int_sink_literal_value(text).is_some()
+/// Numeral shape for value/producer parsing; integer admission checks the range.
+pub(crate) fn is_decimal_numeral(text: &str) -> bool {
+    let digits = text.strip_prefix(['+', '-']).unwrap_or(text);
+    !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
 }
 
+/// An unquoted decimal word admitted by an integer sink.
 pub(crate) fn int_sink_literal_value(text: &str) -> Option<i64> {
     text.parse().ok()
 }

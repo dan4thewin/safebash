@@ -2124,9 +2124,9 @@ EXIT { int ending=19; ending=20; echo "$ending $global" }
     int returned=0
     return ${returned:-0x10}
 }
-fn old_status {
-    str legacy_text=0
-    return ${legacy_text:-03}
+fn converted_status {
+    str status_text=0
+    return $(( ${status_text:-3} ))
 }
 fn forward_status { return ${early:?required} }
 fn unused_sinks { - wait -0003; fail +0009 }
@@ -2165,7 +2165,7 @@ attest seventh [[ $seventh == absent ]]
 echo "$seventh"
 early=$late
 late=$((0))
-if old_status { echo old-ok }
+if converted_status { echo converted-ok }
 if forward_status { echo forward-ok }
 EXIT { int final=0; echo "${final:-0b100}" }
 ERR { exit -0004 }
@@ -2183,6 +2183,7 @@ exit 0
             ExprKind::Literal(text) => text.clone(),
             ExprKind::SimpleExpansion(name) => format!("${}", names.original(name)),
             ExprKind::ParameterExpansion(pe) => format!("${{{}}}", names.original(&pe.name)),
+            ExprKind::Arithmetic(_) => "$((...))".to_string(),
             _ => panic!("unexpected numeric fact carrier: {expr:?}"),
         }
     }
@@ -2248,17 +2249,15 @@ exit 0
 
     #[test]
     fn retained_numeric_inputs_preserve_word_types_and_checked_admissions() {
-        use crate::type_check::IntegerOperand::{LegacyReturnDisposition, Literal, TypedValue};
+        use crate::type_check::IntegerOperand::{Literal, TypedValue};
         let (bound, names, types) = checked_source(NUMERIC_INPUTS_SOURCE);
         let literal = |value| vec![(Some(VarType::String), Some(Literal(value)), None)];
         let default = |value| vec![(Some(VarType::String), None, Some(value))];
         let integer = vec![(Some(VarType::Int), Some(TypedValue), None)];
         let expected = [
             ("${returned}", integer.clone()),
-            (
-                "${legacy_text}",
-                vec![(Some(VarType::String), Some(LegacyReturnDisposition), None)],
-            ),
+            ("$((...))", integer.clone()),
+            ("3", default(3)),
             ("${early}", integer.clone()),
             ("-0003", literal(-3)),
             ("+0009", literal(9)),
@@ -2338,7 +2337,7 @@ exit 0
     int from_arith=$(( ${A[0]:-0x2a} ))
     echo "$from_arith ${A[0]:-fallback}"
     for cell in @A { echo "$cell" }
-    return ${A[0]:-7}
+    return $(( ${A[0]:-7} ))
 }
 fn dormant { - sink =A }
 echo ready
@@ -2346,7 +2345,7 @@ echo ready
 
     #[test]
     fn retained_numeric_inputs_do_not_type_unconstrained_slots() {
-        use crate::type_check::IntegerOperand::LegacyReturnDisposition;
+        use crate::type_check::IntegerOperand::TypedValue;
         let (bound, names, types) = checked_source(UNKNOWN_NUMERIC_INPUTS_SOURCE);
         assert_eq!(
             numeric_value_facts(&bound, &names, &types),
@@ -2356,8 +2355,12 @@ echo ready
                     vec![(Some(VarType::String), None, Some(42))]
                 ),
                 (
-                    "${A}".to_string(),
-                    vec![(None, Some(LegacyReturnDisposition), None)]
+                    "$((...))".to_string(),
+                    vec![(Some(VarType::Int), Some(TypedValue), None)]
+                ),
+                (
+                    "7".to_string(),
+                    vec![(Some(VarType::String), None, Some(7))]
                 ),
             ]
             .into_iter()

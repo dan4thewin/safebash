@@ -1753,7 +1753,7 @@ fn emit_itoa_temp(e: &mut Emit, int_expr: &str) -> CStr {
 /// Lower an `SsaValue` to a C i64 expression for arith / comparison
 /// context. Mirrors `lower_value_as_int` from codegen/values.rs:877.
 /// String vars go through `sash_atoi`; int vars pass through;
-/// literals parse as i64 if numeric, else `sash_atoi` over the bytes.
+/// literals must be checked i64 values or lowering-only zero initializers.
 /// ArithExpr / ArithBinOp recurse through `arith_op_c`.
 /// A `Var` in C int context: `$?` computed; an int var passes through; a
 /// string var goes through `sash_atoi`. (`getpid` is a stateless intrinsic
@@ -1835,10 +1835,7 @@ fn lower_value_as_int(e: &mut Emit, value: &SsaValue, types: &VarTypes) -> Strin
         return s;
     }
     match value {
-        SsaValue::Literal(s) | SsaValue::Expr(s) => s
-            .parse::<i64>()
-            .map(c_int_literal)
-            .unwrap_or_else(|_| format!("sash_atoi(\"{}\", {})", c_escape(s), s.len())),
+        SsaValue::Literal(s) | SsaValue::Expr(s) => c_int_literal(int_literal_or_zero_init(s)),
         SsaValue::Var(vref) => lower_var_as_int_c(vref),
         SsaValue::ParamExpansion { var, operator, .. } if operator == "arrlen" => {
             let table = lookup_table_var(&var.name, types);
@@ -5046,6 +5043,28 @@ fn emit_read_array_body(e: &mut Emit, array: &str, fd: i64, types: &VarTypes) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_noninteger_ssa_literal_must_not_turn_into_zero() {
+        for text in ["1x", "9223372036854775808"] {
+            for value in [SsaValue::Literal(text.into()), SsaValue::Expr(text.into())] {
+                let payload = std::panic::catch_unwind(|| {
+                    lower_value_as_int(&mut Emit::new(), &value, &VarTypes::new())
+                })
+                .expect_err("non-integer SSA must not emit C");
+                let message = payload
+                    .downcast_ref::<String>()
+                    .map(String::as_str)
+                    .or_else(|| payload.downcast_ref::<&str>().copied())
+                    .expect("the invariant reports text");
+                assert!(
+                    message.contains(&format!("non-integer literal `{text}`")),
+                    "{message}"
+                );
+                assert!(message.contains("SB4030"), "{message}");
+            }
+        }
+    }
 
     // `ice_unreachable_command` is the c backend's "this variant cannot be a
     // command by the time codegen runs" guard. Every one of its arms is

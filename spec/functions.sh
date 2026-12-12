@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup functions
-plan=266
+plan=277
 echo "1..$plan" >&3
 
 set +e
@@ -1077,56 +1077,52 @@ g || echo "b=$?"'
 [[ $rc = 0 && $out = "a=2
 b=5" && -z $err ]]; chk migrateb.6
 
-# 74.57 DD#77: `return`'s status is an INT sink, so a string operand's
-# disposition uses the arith trigger ("not a valid integer"), not the word
-# trigger (unset-or-empty, DD#65). s is set and non-empty but not numeric, so
-# `:-` must supply the default. Native lowered the value as a *string* and then
-# leniently atoi'd it, silently yielding 0 while the c backend yielded 7.
+# 74.70 DD#89 requires explicit arithmetic for a string return disposition.
+# Preserve 74.57's arithmetic trigger: nonnumeric, nonempty s takes the default.
 run_sash 'f() {
 str s=abc
-return ${s:-7}
+return $(( ${s:-7} ))
 }
 f || echo "rc=$?"'
-[[ $rc = 0 && $out = "rc=7" && -z $err ]]; chk 74.57
+[[ $rc = 0 && $out = "rc=7" && -z $err ]]; chk 74.70
 
-# 74.58 ...and `:?` must ABORT rather than silently return 0. This is the
+# 74.71 ...and `:?` must ABORT rather than silently return 0. This is the
 # safety-relevant half: the author wrote an explicit "not an integer" guard.
 run_sash 'f() {
 str s=abc
-return ${s:?not an int}
+return $(( ${s:?not an int} ))
 }
 f || echo "rc=$?"'
-[[ $rc = 1 && $rerr == *"not an int"* && $out != *rc=* ]]; chk 74.58
+[[ $rc = 1 && $rerr == *"not an int"* && $out != *rc=* ]]; chk 74.71
 
-# 74.59 a VALID integer string converts to its own value, not to the default
+# 74.72 a VALID integer string converts to its own value, not to the default
 run_sash 'f() {
 str s=5
-return ${s:-7}
+return $(( ${s:-7} ))
 }
 f || echo "rc=$?"'
-[[ $rc = 0 && $out = "rc=5" && -z $err ]]; chk 74.59
+[[ $rc = 0 && $out = "rc=5" && -z $err ]]; chk 74.72
 
-# 74.60 ...and passes the `:?` gate without aborting
+# 74.73 ...and passes the `:?` gate without aborting
 run_sash 'f() {
 str s=5
-return ${s:?not an int}
+return $(( ${s:?not an int} ))
 }
 f || echo "rc=$?"'
-[[ $rc = 0 && $out = "rc=5" && -z $err ]]; chk 74.60
+[[ $rc = 0 && $out = "rc=5" && -z $err ]]; chk 74.73
 
-# 74.61 the disposition reaches the caller's control flow, not just `$?`
+# 74.74 the disposition reaches the caller's control flow, not just `$?`
 # (DD#74 keeps test_result in sync). The default is 1, not 0, so the two
 # answers differ: converted -> 1 -> "no"; the old lenient atoi("abc") -> 0 ->
 # "yes". A `:-0` here would have been vacuous.
 run_sash 'f() {
 str s=abc
-return ${s:-1}
+return $(( ${s:-1} ))
 }
 if f; then echo yes; else echo no; fi'
-[[ $rc = 0 && $out = "no" && -z $err ]]; chk 74.61
+[[ $rc = 0 && $out = "no" && -z $err ]]; chk 74.74
 
-# 74.67 a signed decimal literal is a status VALUE, as it is to `exit`: a
-# word is a value when an int sink would take it as a literal, so
+# 74.67 a signed decimal literal is a status VALUE, as it is to `exit`:
 # `return -1` returns -1, as `return $(( -1 ))` does. Both words used to be
 # looked up as commands (SB5011 "command '-1' not found").
 run_sash 'fn f { return -1 }
@@ -1136,18 +1132,94 @@ g || echo "g=$?"'
 [[ $rc = 0 && $out = "f=-1
 g=1" && -z $err ]]; chk 74.67
 
-# 74.68 ...but a number past i64 is not one. It heads a producer and is
-# looked up as a command, as `return abc` is (74.54). As a value it reached
-# native int lowering and ICE'd, and C aborted at run time with "arithmetic
-# overflow".
+# 74.75 a decimal past i64 is still a value: the integer sink rejects it,
+# rather than looking for a command or reaching either backend's lowering.
 run_sash 'fn f { return 9223372036854775808 }
-f'
-[[ $rc != 0 && $err == *SB5011*"command '9223372036854775808' not found"* ]]; chk 74.68
+- f'
+[[ $rc = 1 && $err == *SB4030*'`return` takes an integer result'*'`9223372036854775808` is not a decimal integer'* && $err != *SB5011* && $err != *ICE* ]]; chk 74.75
 
 # 74.69 ...and a sign does not make a word a value: `-x` is a command.
 run_sash 'fn f { return -x }
 f'
 [[ $rc != 0 && $err == *SB5011*"command '-x' not found"* ]]; chk 74.69
+
+# 74.76 numeral shape, not i64 range, decides the value/producer split.
+bad=0
+for operand in +9223372036854775808 -9223372036854775809 99999999999999999999 -99999999999999999999; do
+    run_sash "fn f { return $operand }; - f"
+    [[ $rc = 1 && $err == *SB4030*'`return` takes an integer result'*"\`$operand\` is not a decimal integer"* && $err != *SB5011* && $err != *ICE* ]] || ((bad++))
+done
+[[ $bad = 0 ]]; chk 74.76
+
+# 74.77-80 string dispositions need explicit conversion in both result kinds,
+# even when the string already contains a valid decimal integer.
+run_sash 'fn f { str s=abc; return ${s:-7} }; - f'
+[[ $rc = 1 && $err == *SB4030*'`return` takes an integer result'*'Convert explicitly'* && $err != *ICE* ]]; chk 74.77
+
+run_sash 'fn f { str s=5; return ${s:?bad} }; - f'
+[[ $rc = 1 && $err == *SB4030*'`return` takes an integer result'*'Convert explicitly'* && $err != *ICE* ]]; chk 74.78
+
+run_sash 'fn f -> int { str s=5; return ${s:-7} }; - f'
+[[ $rc = 1 && $err == *SB4030*'`return` takes an integer result'*'Convert explicitly'* && $err != *ICE* ]]; chk 74.79
+
+run_sash 'fn f -> int { str s=abc; return ${s:?bad} }; - f'
+[[ $rc = 1 && $err == *SB4030*'`return` takes an integer result'*'Convert explicitly'* && $err != *ICE* ]]; chk 74.80
+
+# 74.81 the rule follows a string cell's type through a collection slot.
+run_sash 'fn f { return ${A[0]:?bad} }
+array a=(5)
+- f =a'
+[[ $rc = 1 && $err == *SB4030*'`return` takes an integer result'*'Convert explicitly'* && $err != *ICE* ]]; chk 74.81
+
+# 74.82 already-integer dispositions are not implicit string conversions.
+run_sash 'fn defaulted { int n=0; return ${n:-7} }
+fn required { int n=0; return ${n:?bad} }
+fn ivalue -> int { int n=5; return ${n:?bad} }
+fn idefault -> int { int n=-4; return ${n:-7} }
+defaulted || echo "default=$?"
+if required { echo "required=$?" }
+echo "$(ivalue) $(idefault)"'
+[[ $rc = 0 && $out = "default=7
+required=0
+5 -4" && -z $err && -z $rerr ]]; chk 74.82
+
+# 74.83 an integer collection cell retains its type through the same slot.
+run_sash 'fn f { return ${A[0]:?bad} }
+int array a=(7)
+f =a || echo "rc=$?"'
+[[ $rc = 0 && $out = "rc=7" && -z $err && -z $rerr ]]; chk 74.83
+
+# 74.84 both i64 boundaries remain values, including C's minimum literal.
+run_sash 'fn low { return -9223372036854775808 }
+fn high { return 9223372036854775807 }
+low || echo "lo=$?"
+high || echo "hi=$?"'
+[[ $rc = 0 && $out = "lo=-9223372036854775808
+hi=9223372036854775807" && -z $err && -z $rerr ]]; chk 74.84
+
+# 74.85 signs alone do not turn nonnumerals into values. These are legal
+# external filenames, not DD125-invalid source function definitions.
+mkdir return-producers
+for name in -x --1 +-1 -1x 9223372036854775808; do
+    cp /bin/false "return-producers/$name"
+done
+PATH="$PWD/return-producers:$PATH" run_sash 'fn a { return -x }
+fn b { return --1 }
+fn c { return +-1 }
+fn d { return -1x }
+a || echo "a=$?"
+b || echo "b=$?"
+c || echo "c=$?"
+d || echo "d=$?"'
+[[ $rc = 0 && $out = "a=1
+b=1
+c=1
+d=1" && -z $err && -z $rerr ]]; chk 74.85
+
+# 74.86 an explicit path remains a producer even with a numeric basename.
+run_sash "fn f { return $PWD/return-producers/9223372036854775808 }
+f || echo \"rc=\$?\""
+[[ $rc = 0 && $out = "rc=1" && -z $err && -z $rerr ]]; chk 74.86
 
 # 74.62 a predicate whose body is a `{ }` GROUP ending in `return`. The
 # "does every path return?" walk has to descend into the group, or the group

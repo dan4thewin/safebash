@@ -267,7 +267,7 @@ owners and identities.
 | `scalar_words` | Node rows of `"int"`, `"string"` or null |
 | `arithmetic_inputs` | Node rows of the pre-conversion scalar/cell type, or null |
 | `assignment_values` | Node rows of the assignment interpretation below |
-| `integer_operands` | Node rows of `literal {value: i64}`, `typed_value`, or `legacy_return_disposition` |
+| `integer_operands` | Node rows of `literal {value: i64}` or `typed_value` |
 | `checked_defaults` | Node rows of exact checked integer default values |
 | `for_bindings` | Node rows of the actual checked binder type |
 

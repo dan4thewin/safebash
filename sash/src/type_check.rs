@@ -44,7 +44,6 @@ pub struct CheckedTypes {
 pub(crate) enum IntegerOperand {
     Literal(i64),
     TypedValue,
-    LegacyReturnDisposition,
 }
 
 #[derive(Default)]
@@ -1831,13 +1830,8 @@ fn check_test_operand(
     });
 }
 
-/// `exit`, `wait` and `arg` take a *number*: a status, a pid, a positional
-/// index. Each silently coerced a string operand through the runtime's atoi,
-/// and `arg` was the worst of the three — `$(arg $s)` on a string yielded
-/// **argv[0]**, a wrong answer rather than a diagnostic.
-///
-/// Only the first operand is an int sink. `arg N default` takes a string
-/// default in slot 1, checked by `check_string_intrinsic_operands`.
+/// Only the first operand is numeric. `arg N default` takes a string default
+/// in slot 1, checked by `check_string_intrinsic_operands`.
 fn int_sink_slots(name: &str) -> Option<usize> {
     match name {
         "exit" | "fail" | "return" | "wait" | "arg" => Some(1),
@@ -1857,7 +1851,7 @@ fn integer_operand(arg: &Expr, env: &TypeEnv) -> Option<IntegerOperand> {
     (expr_type(arg, env) == VarType::Int).then_some(IntegerOperand::TypedValue)
 }
 
-/// Reject non-int sink operands (SB4030), retaining return's legacy dispositions.
+/// Reject non-int sink operands (SB4030).
 fn check_int_sink_operands(
     c: &Command,
     span: Span,
@@ -1869,7 +1863,7 @@ fn check_int_sink_operands(
         return;
     };
     for arg in c.args.iter().take(slots) {
-        if let Some(value) = int_sink_operand(&name, arg, env) {
+        if let Some(value) = integer_operand(arg, env) {
             record_integer_operand(arg, value, env);
             continue;
         }
@@ -1880,23 +1874,10 @@ fn check_int_sink_operands(
     }
 }
 
-fn int_sink_operand(name: &str, arg: &Expr, env: &TypeEnv) -> Option<IntegerOperand> {
-    integer_operand(arg, env).or_else(|| {
-        legacy_return_disposition(name, arg).then_some(IntegerOperand::LegacyReturnDisposition)
-    })
-}
-
 fn record_integer_operand(arg: &Expr, value: IntegerOperand, env: &mut TypeEnv) {
     if let Some(id) = arg.source.id {
         env.types.integer_operands.insert(id, value);
     }
-}
-
-fn legacy_return_disposition(name: &str, arg: &Expr) -> bool {
-    // Preserve the conversion until bug-return-status-string-operand is implemented.
-    name == "return"
-        && matches!(&arg.kind, ExprKind::ParameterExpansion(pe)
-            if matches!(pe.operator.as_deref(), Some(":-" | ":?")))
 }
 
 /// The SB4030 message for a non-int operand of an int sink, naming what the

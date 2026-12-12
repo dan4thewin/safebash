@@ -1395,13 +1395,23 @@ impl CheckedArithOp {
     }
 }
 
+/// Integer literals after checking, including the lowering-only empty initializer.
+/// Invalid nonempty literals must not fall back to the runtime's lenient atoi.
+pub(crate) fn int_literal_or_zero_init(s: &str) -> i64 {
+    if s.is_empty() {
+        return 0;
+    }
+    s.parse::<i64>().unwrap_or_else(|_| {
+        panic!("non-integer literal `{s}` reached int lowering; type_check (SB4030) should have rejected it")
+    })
+}
+
 /// A value in SSA — either a literal or a variable reference.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SsaValue {
     Literal(String),
     Var(VarRef),
-    /// Complex expression (not yet decomposed — placeholder for
-    /// quoted strings, parameter expansions, etc.)
+    /// A compiler-generated arithmetic integer rendered as decimal text.
     Expr(String),
     /// DD#81: call a user function in `$( )`, capturing its stdout as a
     /// string. Carries its argument values so the capture sets up the callee's

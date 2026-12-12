@@ -1,5 +1,6 @@
 title: "Require explicit arithmetic for return dispositions and finish operand/producer parsing"
-status: open
+status: done
+outcome: pushed
 priority: P1
 kind: bug
 component: [sash]
@@ -16,6 +17,39 @@ gates:
   - "native and C agree on a non-numeric literal in an int position: neither silently reads it as 0"
   - "DD89's accepted explicit-conversion rule is enforced and focused specs pin each repaired case in both modes; its historical return-row attribution is already corrected"
 
+## Resolution (journal 712)
+
+DD89's explicit-conversion rule is enforced for status and `-> int`
+returns, including string cells passed through collection slots. The
+return-only disposition exception and its retained-IR admission tag are
+removed. Already-integer dispositions keep their type; explicit arithmetic
+keeps the original default, abort and caller-control-flow behavior.
+
+The parser recognizes an optional sign followed by decimal digits without
+using i64 range as its value/producer discriminator. The integer sink now
+rejects oversized numerals with SB4030 and the existing "`return` takes an
+integer result" message. Nonnumeral external producer names remain legal;
+an explicit path can name an executable with a numeric basename. DD125's
+invalid-function-name rejection is independent of those checks.
+
+Native and C share `ssa::int_literal_or_zero_init`. The internal empty
+initializer remains zero; an invalid nonempty literal is an ICE in either
+backend, never C's lenient `sash_atoi`. All production `SsaValue::Expr`
+constructors produce decimal i64 text. The disposition lowerings remain
+live through explicit arithmetic and already-integer subjects.
+
+`74.57`-`74.61` migrate to `74.70`-`74.74` without weakening their assertions.
+`74.68` is replaced by `74.75`; `74.76`-`74.86` add the remaining refusals
+and controls. The pre-fix compiler and an actual reversion stub each fail
+exactly seven checks per mode. Both backend invariant tests detect a
+lenient literal-backstop stub. The historical task matrix also passes in
+both modes.
+
+The serialized unit, full spec and pre-commit gates pass. The full sweep
+records 14,430 checks, 34 new IDs, 12 predicted retirements and no flips or
+failures. See [journal 712](../journal/712-return-is-an-integer-sink.md)
+for the construction evidence and acceptance record.
+
 ## Decision, 2026-11-06
 
 DG chose **"require explicit"** (DD89, journal 579). `return` is not an
@@ -26,12 +60,12 @@ Neither widening implicit conversion everywhere nor retaining a
 return-only exception was selected.
 
 Already-integer dispositions keep their type. The prerequisite
-`bug-expr-type-int-disposition` is implemented on
-`cpp-current-main-integration` as of 2026-12-02
+`bug-expr-type-int-disposition` first landed on
+`cpp-current-main-integration` on 2026-12-02
 ([experiment journal 042](../../notes-exp/journal/042-integer-require-types.md)).
-Its native/C control preserves a handled integer `:?` return.
-The return-only string-disposition exception and this task's remaining gates
-are still open; the prerequisite does not implement this policy.
+It was adopted on main in journal 694. That typing repair preserved a handled
+integer `:?` return but did not remove the string-disposition exception;
+journal 712 completes the policy and the remaining gates.
 
 **Function-name decision, 2026-11-09:** DD125 now requires
 `[A-Za-z_][A-Za-z0-9_]*` for source function names. The `fname/r1` and
@@ -136,7 +170,7 @@ spelling* column. Nothing ever made a bare `return $s` a type error, and
 out. The `undispositioned-string-to-int-sites` task (done) repeats the claim
 ("`return` (journal 411 …)" among the sites "closed first").
 
-## Cause (read, not yet confirmed by a fix)
+## Historical cause analysis (pre-fix)
 
 - `return VALUE` is a plain `return` Command (`parse_return_value_form`,
   parser.rs 1362-1368), so `check_command` → `check_int_sink_operands` sees
@@ -173,7 +207,7 @@ Settled:
   everywhere else in sash"). Journal 577 migrated that fixture to
   `migrateb.6`, preserving its output through explicit arithmetic.
 
-**The disposition forms are now settled too.** The current compiler still
+**The disposition forms are now settled too.** The pre-repair compiler still
 converts `return ${s:-7}` with DD#77's arithmetic trigger (journal 411;
 74.57-74.61): `abc` is not an integer, so the default applies (r1). This is
 the exception to remove. Other integer sinks already require explicit

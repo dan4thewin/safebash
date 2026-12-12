@@ -14,6 +14,9 @@ status: accepted
    narrow full-call abandonment boundary, never a boundary inside a helper.
 5. Constant results are legal. Anonymous stdout bodies may return void, not
    explicit statuses; source `-` cannot prefix a return.
+6. Numeric value returns follow DD89. Signed decimal numerals remain values
+   beyond i64, where SB4030 rejects them. String values require explicit
+   arithmetic conversion; nonnumeral external producer names remain legal.
 
 ---
 
@@ -291,16 +294,26 @@ was looked up as a command, so `return -1` and `return +1` were SB5011
 returned -1. Worse, a number past i64 was taken as a value: native int
 lowering ICE'd on it and C aborted at run time with "arithmetic overflow".
 
-`N` is now exactly the word an int sink takes as a literal, a decimal that is
+~~`N` is now exactly the word an int sink takes as a literal, a decimal that is
 optionally signed and fits in i64. `parse_return` and the int-sink check in
 `type_check` share one predicate, `ir::is_int_sink_literal`, so the two cannot
 disagree. `return -1` returns -1 and `return +1` returns 1. Every other word
 heads a producer, as `return abc` does (74.54): `return 9223372036854775808`
-and `return -x` are SB5011 at compile time.
+and `return -x` are SB5011 at compile time.~~
 
 This was a bug, fixed because `parse_return` is a function the F1+F4 port
-modifies (DG 2026-10-26). A string operand (`return $s`) is still not an int
+modifies (DG 2026-10-26). ~~A string operand (`return $s`) is still not an int
 sink. That bug is `bug-return-status-string-operand`, which also carries the
-question for DG.
+question for DG.~~
 
-Specs: functions.sh 74.67-74.69. Journal 537.
+Journal 712 completes the operand/producer split: an optional sign followed
+by decimal digits identifies a value, independently of range. The integer
+sink rejects an unrepresentable numeral with SB4030, not command lookup.
+`-x`, `--1`, `+-1` and `-1x` remain producer names: they work when a legal
+external resolves, otherwise they get the ordinary resolution diagnostic.
+A numeric external basename remains callable through an explicit path.
+DD89 governs string operands, including dispositions: conversion must be
+explicit; an already-integer operand needs none.
+
+Specs: functions.sh 74.67, 74.69-74.86. Journals 537 and 712; 74.68 is
+retired in favor of 74.75's integer-sink rejection.

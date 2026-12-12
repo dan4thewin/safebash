@@ -170,7 +170,6 @@ fn integer_operand(value: &IntegerOperand) -> Value {
     match value {
         IntegerOperand::Literal(n) => json!({"kind": "literal", "value": n}),
         IntegerOperand::TypedValue => json!({"kind": "typed_value"}),
-        IntegerOperand::LegacyReturnDisposition => json!({"kind": "legacy_return_disposition"}),
     }
 }
 
