@@ -8616,7 +8616,7 @@ fn reject_scalar_rhs_read(
         // arithmetic disposition converts (DD#77); only `attest s (( n = s ))`
         // converts *and* declassifies (DD#93 Part D).
         ExprKind::Arithmetic(a) => {
-            crate::ir::walk_arith_expansion_roots(a, &mut |e| {
+            walk_arith_taint_operands(a, &mut |e| {
                 reject_scalar_rhs_read(e, tainted, output, diags)
             });
         }
@@ -9654,7 +9654,7 @@ fn is_taint_source(expr: &Expr, output: &OutputTaint) -> bool {
                     .as_deref()
                     .is_some_and(|e| is_taint_source(e, output))
         }
-        // `$(( … ))` reaches its operands through expansion leaves, like
+        // `$(( … ))` reaches its word operands, like
         // [`arith_uses_tainted`]. No source can reach one today (a bare
         // `$(( $(getenv X) ))` is SB4020 at parse), but see the note above
         // about wildcards staying harmless.
@@ -9673,11 +9673,11 @@ fn is_taint_source(expr: &Expr, output: &OutputTaint) -> bool {
     }
 }
 
-/// `$(( … ))` reaches its operands through expansion leaves; the source-side
+/// `$(( … ))` reaches its word operands; the source-side
 /// twin of [`arith_uses_tainted`].
 fn arith_is_taint_source(arith: &ArithExpr, output: &OutputTaint) -> bool {
     let mut found = false;
-    crate::ir::walk_arith_expansion_roots(arith, &mut |e| {
+    walk_arith_taint_operands(arith, &mut |e| {
         found = found || is_taint_source(e, output);
     });
     found
@@ -9777,11 +9777,11 @@ fn expr_uses_tainted(expr: &Expr, tainted: &HashSet<String>) -> bool {
     }
 }
 
-/// `$(( … ))` reaches its reads through expansion leaves; mirrors
+/// `$(( … ))` reaches its word reads; mirrors
 /// [`check_arith_taint`], which is the diagnostic-emitting twin of this.
 fn arith_uses_tainted(arith: &ArithExpr, tainted: &HashSet<String>) -> bool {
     let mut found = false;
-    crate::ir::walk_arith_expansion_roots(arith, &mut |e| {
+    walk_arith_taint_operands(arith, &mut |e| {
         found = found || expr_uses_tainted(e, tainted);
     });
     found
@@ -9905,23 +9905,52 @@ fn check_parts_taint(
     }
 }
 
-/// DD#24: reads inside `$(( … ))` / `(( … ))` are use-sites like any other.
+/// Visit embedded expressions and scalar intrinsic word operands once each.
+/// DD#102's `(strlen $s)` reads a string without a disposition; `(strlen s)`
+/// is literal text. Reuse lowering's reconstruction rather than classifying
+/// those operands again. `len` retains its separate cardinality exemption.
 ///
-/// A bare name in arithmetic needs no arm: a *string* one is SB4030 (DD#77
-/// requires a disposition, which lands in the `Expansion` leaf this does
-/// visit), and an *int* one cannot be tainted — every construction route is
-/// refused first (`int n=$(getenv X)`/`$(arg N)`/`$(cmd)` are SB4030, and
-/// `read` targets an array, DD#99). If a tainted int ever becomes
-/// constructible, this is the function that needs the extra arm.
+/// Outside word operands, a bare string is SB4030 (DD#77) and an int cannot
+/// acquire taint: its source construction or ordinary read is rejected first.
+fn walk_arith_taint_operands(arith: &ArithExpr, f: &mut impl FnMut(&Expr)) {
+    crate::ir::walk_arith_nodes_pruned(arith, &mut |node| {
+        if let ArithExprKind::Expansion(expr) = &node.kind {
+            f(expr);
+            return false;
+        }
+        let ArithExprKind::FuncCall { name, args } = &node.kind else {
+            return true;
+        };
+        if !is_scalar_operand_intrinsic(name) {
+            return true;
+        }
+        visit_intrinsic_taint_operands(args, f);
+        false
+    });
+}
+
+fn visit_intrinsic_taint_operands(args: &[ArithExpr], f: &mut impl FnMut(&Expr)) {
+    for arg in args {
+        // SB4045 rejects operands that cannot be reconstructed.
+        let Some(kind) = crate::transform::expr_handlers::intrinsic_operand_kind(arg) else {
+            continue;
+        };
+        f(&Expr {
+            kind,
+            span: arg.span,
+            source: arg.source,
+        });
+    }
+}
+
+/// DD#24: reads inside `$(( … ))` / `(( … ))` are use-sites like any other.
 fn check_arith_taint(
     arith: &ArithExpr,
     tainted: &HashSet<String>,
     output: &OutputTaint,
     diags: &mut Vec<Diagnostic>,
 ) {
-    crate::ir::walk_arith_expansion_roots(arith, &mut |e| {
-        check_expr_taint(e, tainted, output, diags)
-    });
+    walk_arith_taint_operands(arith, &mut |e| check_expr_taint(e, tainted, output, diags));
 }
 
 /// Taint-check the operands of a `[[ … ]]` test — each is a read position.
@@ -10018,7 +10047,7 @@ fn check_value_index_reads(
         // `${x:-…}` — the default is a value position (DD#78), the index is a
         // read position, and `!` overrides neither of the *inner* reads.
         ExprKind::ParameterExpansion(pe) => pexp_value_index_reads(pe, tainted, output, diags),
-        // `$(( … ))` reaches its operands through expansion leaves.
+        // `$(( … ))` reaches its word operands.
         ExprKind::Arithmetic(a) => arith_value_index_reads(a, tainted, output, diags),
         // Nothing to descend: a bare variable read is `expr_uses_tainted`'s
         // question, a `$( )` body is walked as statements, `$(<f)` has no
@@ -10074,7 +10103,7 @@ fn arith_value_index_reads(
     output: &OutputTaint,
     diags: &mut Vec<Diagnostic>,
 ) {
-    crate::ir::walk_arith_expansion_roots(arith, &mut |e| {
+    walk_arith_taint_operands(arith, &mut |e| {
         check_value_index_reads(e, tainted, output, diags);
     });
 }

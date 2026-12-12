@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup taint
-plan=563
+plan=580
 echo "1..$plan" >&3
 
 set +e
@@ -1734,11 +1734,10 @@ run_sash 'x=$(- arg 1); array z=($(( ${x:-0} ))); if [[ ${z[0]} == 7 ]]; then ec
 run_sash 'int n=5; int array z=($(( n + 1 ))); echo "${z[0]}"'
 [[ $rc = 0 && $out = "6" && -z $err ]]; chk atint.16
 # ── The SB4030 shield ────────────────────────────────────────────────
-# `check_arith_taint` has no arm for a BARE name in arithmetic
-# (`ArithExpr::Var` / `DollarVar`), and `walk_arith_expansion_roots` hands it
-# none, because neither variant carries an `Expr`. Both rely on the same
-# claim: **a tainted int is not constructible**, so a bare name in arithmetic
-# is either clean or not an int. That claim lived only in a doc comment.
+# Numeric operands (`ArithExpr::Var` / `DollarVar`) rely on the claim that
+# **a tainted int is not constructible**, so a bare name in arithmetic is
+# either clean or not an int. A scalar intrinsic's word operand is different:
+# `(strlen $x)` reads a string value and owes the ordinary taint check.
 # These pin it. If any of atint.17-atint.21 starts COMPILING, the comment is
 # wrong and both walkers need the arm they currently do without.
 
@@ -1772,6 +1771,94 @@ run_sash 'int n=$(- getenv SASH_SPEC_NOPE); echo "$(( n ))"'
 # array, which makes this the route an attacker would actually try.)
 run_sash 'read arr; int n=${arr[0]}; echo "$(( n ))"'
 [[ $rc != 0 && -z $out && $err == *"SB5020"* ]]; chk atint.21
+
+# DD#102: arithmetic strlen reads its value just as the capture spelling does.
+run_sash 't=$(- arg 1)
+echo $(( (strlen $t) ))' hello
+[[ $rc != 0 && -z $out \
+   && $err == *':2:6: error [SB5020] tainted variable $t used without attest'* ]]; chk atint.22
+
+run_sash 't=$(- arg 1)
+echo $(( 1 + (strlen (($t))) ))' hello
+[[ $rc != 0 && -z $out && $err == *SB5020* && $err == *'$t'* ]]; chk atint.23
+
+run_sash 't=$(- arg 1)
+int n=$(( (strlen $t) ))
+echo $n' hello
+[[ $rc != 0 && -z $out && $err == *SB5020* && $err == *'$t'* ]]; chk atint.24
+
+run_sash 't=$(- arg 1)
+int n=0
+(( n = (strlen $t) ))
+echo $n' hello
+[[ $rc != 0 && -z $out && $err == *SB5020* && $err == *'$t'* ]]; chk atint.25
+
+run_sash 't=$(- arg 1)
+if (( (strlen $t) > 3 )) { echo long }' hello
+[[ $rc != 0 && -z $out && $err == *SB5020* && $err == *'$t'* ]]; chk atint.26
+
+run_sash 't=$(- arg 1)
+while (( (strlen $t) > 3 )) { echo long; break }' hello
+[[ $rc != 0 && -z $out && $err == *SB5020* && $err == *'$t'* ]]; chk atint.27
+
+# The C-style loop slots lower differently: assignments versus a condition.
+run_sash 't=$(- arg 1)
+int n=0
+for (( n = (strlen $t); n < 1; n++ )) { echo $n }' hello
+[[ $rc != 0 && -z $out && $err == *SB5020* && $err == *'$t'* ]]; chk atint.28
+
+run_sash 't=$(- arg 1)
+int n=0
+for (( ; n < (strlen $t); n++ )) { echo $n }' hello
+[[ $rc != 0 && -z $out && $err == *SB5020* && $err == *'$t'* ]]; chk atint.29
+
+run_sash 't=$(- arg 1)
+int n=0
+for (( ; n < 1; n += (strlen $t) )) { echo $n }' hello
+[[ $rc != 0 && -z $out && $err == *SB5020* && $err == *'$t'* ]]; chk atint.30
+
+# Collection stores use the sibling taint predicate, not the scalar reporter.
+run_sash 't=$(- arg 1)
+int array a=($(( (strlen $t) )))
+echo ${a[0]}' hello
+[[ $rc != 0 && -z $out && $err == *SB5021* ]]; chk atint.31
+
+run_sash 't=$(- arg 1)
+int map m=([k]=0)
+m[k]=$(( (strlen $t) ))
+echo ${m[k]}' hello
+[[ $rc != 0 && -z $out && $err == *SB5021* ]]; chk atint.32
+
+run_sash 't=$(- arg 1)
+int array a=(0 1 2 3 4 5)
+echo $(( a[(strlen $t)] ))' hello
+[[ $rc != 0 && -z $out && $err == *SB5020* && $err == *'$t'* ]]; chk atint.33
+
+# Attest, explicit per-read overrides, and len's cardinality exception remain.
+run_sash 't=$(- arg 1)
+attest t [[ $t == hello ]]
+int n=$(( (strlen ($t)) ))
+echo "$(strlen $t):$n"' hello
+[[ $rc = 0 && $out = '5:5' && -z $err && -z $rerr ]]; chk atint.34
+
+run_sash 't=$(- arg 1)
+int n=$(( (strlen ${t:!}) ))
+echo "$(strlen ${t:!}):$n"' hello
+[[ $rc = 0 && $out = '5:5' && -z $err && -z $rerr ]]; chk atint.35
+
+run_sash 'argv 1 a
+echo "$(len a):$(( (len a) ))"' hello world
+[[ $rc = 0 && $out = '2:2' && -z $err && -z $rerr ]]; chk atint.36
+
+run_sash 't=$(- arg 1)
+echo "$(( (strlen t) )):${t:!}"' hello
+[[ $rc = 0 && $out = '1:hello' && -z $err && -z $rerr ]]; chk atint.37
+
+SASH_CFLAGS=--no-taint run_sash 't=$(- arg 1)
+int n=$(( (strlen $t) ))
+echo $n' hello
+[[ $rc = 0 && $out = 5 && -z $err && -z $rerr ]]; chk atint.38
+
 # 61.1-61.7 DD#61: a tainted value must not reach an array/map element through
 # a `:-` default. These were the specs that closed a real hole, and they still
 # pin the same programs -- but the mechanism under them changed on 2026-09-30.

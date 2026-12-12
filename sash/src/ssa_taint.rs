@@ -1108,12 +1108,8 @@ fn value_is_tainted(
         // Var-rooted: taint inherited from the named variable's status.
         SsaValue::Var(vref) | SsaValue::ArithExpr { var: vref, .. } => taint_of_var(taint, vref),
 
-        // DD#60: a length/count operator measures the variable rather than
-        // reading it, so it is clean even on a tainted one — the same rule
-        // `check_param_expansion_use` applies at a sink, and the same verdict
-        // `cmd_subst_taint` gives `len`/`strlen` spelled as a capture. Before
-        // the bulk fills carried taint this arm was unreachable for a
-        // collection, which is how the two sides came to disagree.
+        // DD#24 exempts `len`'s collection cardinality, not element reads.
+        // Propagation and sink checks must agree on that exemption.
         SsaValue::ParamExpansion {
             var: vref,
             operator,
@@ -1342,7 +1338,7 @@ const ASSIGN_ONLY_VALUE: &str = "ICE: an Assign-only SsaValue reached check_valu
 /// The recursion is written out rather than delegated to
 /// `SsaValue::child_values()`. That getter is now total too, so the original
 /// reason (it ended in a wildcard) is gone — but the arms here are not a
-/// uniform "visit every child": `Trusted` and `StrLen` stop, `ElideEmpty`
+/// uniform "visit every child": `Trusted` stops, `ElideEmpty`
 /// descends only without a forced read, and five shapes are an ICE.
 /// Delegating would flatten those decisions into one.
 fn check_value_use(
@@ -1376,19 +1372,10 @@ fn check_value_use(
         } => check_splat_use(array, disposition, taint, errors, context, names),
 
         // ── DD#91 forced reads: explicit per-read taint overrides ──────
-        SsaValue::Trusted { .. } => {}
-        SsaValue::ElideEmpty { source, taint_off } => {
-            if !taint_off {
-                check_value_use(source, taint, errors, context, names);
-            }
-        }
-
-        // ── DD#60: length exposes no element data ───────────────────────
-        // Asymmetric with `value_is_tainted`, which treats `StrLen` as
-        // tainted-if-subject-is. That direction is conservative (it over-taints
-        // a derived value); rejecting here would contradict DD#60 and the
-        // front-end pass, and a backstop false positive is a user-facing ICE.
-        SsaValue::StrLen { .. } => {}
+        SsaValue::Trusted { .. }
+        | SsaValue::ElideEmpty {
+            taint_off: true, ..
+        } => {}
 
         // ── Leaves with no read ─────────────────────────────────────────
         SsaValue::Literal(_) | SsaValue::Expr(_) => {}
@@ -1405,6 +1392,11 @@ fn check_value_use(
         // rather than inherited (see `value_is_tainted`).
         SsaValue::SlurpFile(inner)
         | SsaValue::IntCell(inner)
+        | SsaValue::StrLen { subject: inner }
+        | SsaValue::ElideEmpty {
+            source: inner,
+            taint_off: false,
+        }
         | SsaValue::CaseConvert { subject: inner, .. }
         | SsaValue::Substring { source: inner, .. } => {
             check_value_use(inner, taint, errors, context, names)
@@ -1456,9 +1448,9 @@ fn check_value_use(
     }
 }
 
-/// DD#60: a length/count operator (`${#a[@]}` / `len a`, `${#s}`) exposes
-/// only the element count or byte length, not any tainted element data — so
-/// it is clean even on a tainted array.
+/// DD#24: `len a` exposes only collection cardinality, not element data,
+/// so it is clean even on a tainted array. DD#102's `strlen` reads a value
+/// and has no such exemption.
 ///
 /// Shared by both taint sides on purpose. `check_param_expansion_use` gates a
 /// sink and `value_is_tainted` gates propagation; when only the former knew
@@ -1468,8 +1460,8 @@ fn is_measurement_op(operator: &str) -> bool {
     operator == "arrlen"
 }
 
-/// The propagation half of the DD#60 rule above: a measurement yields a count,
-/// not the measured bytes, so it is Clean regardless of the variable's status.
+/// The propagation half of the DD#24 rule above: collection cardinality is
+/// Clean regardless of the variable's status.
 fn param_expansion_taint(var: &VarRef, operator: &str, taint: &HashMap<String, Taint>) -> Taint {
     if is_measurement_op(operator) {
         Taint::Clean
@@ -1608,6 +1600,18 @@ mod tests {
         let mut errors = Vec::new();
         check_value_use(value, taint, &mut errors, "a sink", &SourceNames::default());
         errors
+    }
+
+    // Source validation rejects this shape; SSA must catch a lowering regression.
+    #[test]
+    fn strlen_backstop_rejects_an_unchecked_subject() {
+        let value = SsaValue::StrLen {
+            subject: Box::new(SsaValue::Var(vref("v"))),
+        };
+        assert_eq!(
+            errors_for(&value, &tainted("v")),
+            ["tainted variable v_1 used as a sink without attest (SSA taint backstop)"]
+        );
     }
 
     fn pexp(name: &str, taint_off: bool) -> ExprKind {

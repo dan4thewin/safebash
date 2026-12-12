@@ -1014,12 +1014,10 @@ pub(crate) fn walk_arith_expansion_roots<'a>(arith: &'a ArithExpr, f: &mut impl 
         // `Expr`") has nothing to give. Checked against `ArithExpr::children()`
         // below, which is total and is the ground truth for this enum.
         //
-        // The wildcard was sound. It is gone anyway because the cost of being
-        // wrong went up: there are now *three* callers, all taint checks
-        // (`check_arith_taint`, `arith_uses_tainted`, `reject_scalar_rhs_read`),
-        // so an `ArithExpr` variant added later with an `Expr` inside it would
-        // silently skip taint in three places at once and compile. That is the
-        // exact shape that produced the SB5021 oracle in journal 423.
+        // The original taint callers now use `walk_arith_nodes_pruned` to
+        // include scalar-intrinsic word operands, not just expansion roots.
+        // This helper retains its expansion-only contract; a new Expr-bearing
+        // variant must still be classified for every remaining caller.
         //
         // `PreIncDec` cannot arrive at all — `reject_prefix_incdec` raises
         // SB4020 in the *parser* (PREFIX_INCDEC_INVARIANT). It stays a no-op
