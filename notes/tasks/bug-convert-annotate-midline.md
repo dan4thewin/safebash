@@ -1,5 +1,6 @@
 title: "BUG: `sash-convert --annotate` writes its `# was:` comment mid-line, which comments out the rest of the line"
-status: open
+status: done
+outcome: pushed
 priority: P2
 kind: bug
 component: [sash-convert]
@@ -10,6 +11,14 @@ gates:
   - "specs in spec/convert.sh pin i2 and d2 (the silent shapes) and i3 (a loud one); 57.187 keeps passing"
 
 ## What
+
+Fixed on `sash-convert-713`, journal
+[713.01](../journal/713.01-source-anchored-converter-guidance.md).
+Annotations now occupy separate lines above safe source anchors; multiline
+originals encode their line breaks. `cv713.5`-`cv713.9` cover i1, d2, i2,
+i3 and a3 in both backends and annotation settings; `57.187` stays green.
+The grouped reversion turns all sixteen new placement checks red; the full
+gate passes with 14446 identities, 16 new and no flips or retirements.
 
 `sash-convert --annotate` records each rewrite as `  # was: ORIGINAL`, written
 right after the converted span (`apply_patches`,

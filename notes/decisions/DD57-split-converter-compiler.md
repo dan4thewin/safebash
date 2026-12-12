@@ -175,10 +175,12 @@ arithmetic, as arithmetic, so a `$?` there became the DD#58 sexpr `(status)`
 and a string read gained an integer abort disposition. Unquoted, that
 `[[ (status) == $e ]]` was a loud SB4068; quoted, it would have compiled and
 compared `$e` against the literal text `(status)`. Only a `for`'s header is
-arithmetic now, and a command substitution's body never is. `--annotate`
-writes its `# was:` comment after the added closing quote, so the comment
-cannot become part of the operand. A mid-line annotation still comments out
-the rest of its line, which is pre-existing
-(`notes/tasks/bug-convert-annotate-midline.md`).
+arithmetic now, and a command substitution's body never is. ~~`--annotate` writes its `# was:` comment after the added closing quote, so
+the comment cannot become part of the operand. A mid-line annotation still
+comments out the rest of its line.~~ Journal 713.01 fixes that remaining
+placement fault: each annotation occupies its own line above a safe source
+anchor, and original newlines are encoded as literal `\n`. Guidance and
+hoists use the same source-byte anchoring and survive nested renders and
+line-count changes; they are never inserted by converted row number.
 
 Specs `spec/convert.sh` `57.178`-`57.191`; journal 535.

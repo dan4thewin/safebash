@@ -1,5 +1,6 @@
 title: "The converter can write a CHECK, MANUAL or hoisted line inside a string or heredoc"
-status: open
+status: done
+outcome: pushed
 priority: P2
 kind: bug
 component: [sash-convert]
@@ -11,6 +12,15 @@ gates:
   - "specs in spec/convert.sh pin p1, p2 and t1 (the silent shapes) and h3 (loud today); each fails on the base binary"
 
 # The converter can write a CHECK, MANUAL or hoisted line inside a string
+
+Fixed on `sash-convert-713`, journal
+[713.01](../journal/713.01-source-anchored-converter-guidance.md).
+Safe source-byte anchors replace converted-row insertion; nested renders
+carry their guidance and after-hints follow complete assignments. Includes
+the recorded ATTEST-in-string gap. `cv713.1`-`cv713.16` exercise both
+annotation settings and actual native/C execution, alongside the retained
+controls. Reversion: 16 red / 290 green; restored: 306 green. Full gate:
+14446 identities, 16 new, zero failures/flips/retirements/ghosts.
 
 Found by journal 699, while probing
 [`bug-convert-whitespace-folded-expansions`](bug-convert-whitespace-folded-expansions.md).

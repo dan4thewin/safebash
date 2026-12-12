@@ -67,3 +67,13 @@ in convert.rs: fix_test_operators 1529-1547 (cited 1301); fix_test_segment
 1551-1576 (cited 1323); the `[[ ]]` call site is 1466, inside
 convert_test_command 1385-1479 (cited 1238); try_numeric_comparison 1586-1609
 (cited 1358).
+
+## Assigned-batch boundary check, 2026-12-12
+
+FLAG for DG: `w8`'s execution gate needs a converter policy ruling. A
+quote-aware repair would emit `[[ -n "a b" ]]`, which both backends
+deliberately reject with SB5086 under DD118. Choose faithful constant-test
+status lowering, or MANUAL guidance plus a revised rejection gate; do not
+silently evade the native rule by inventing a variable. Evidence and
+tradeoffs: [journal 713.02](../journal/713.02-literal-test-conversion-boundary.md).
+This task and its paired capture-keyword repair remain open.

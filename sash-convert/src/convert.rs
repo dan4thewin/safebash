@@ -13,6 +13,7 @@ use tree_sitter::Node;
 struct Patch {
     start: usize,
     end: usize,
+    before_code: bool,
     replacement: String,
     /// If set, insert this line *before* the line containing start.
     prefix_line: Option<String>,
@@ -27,6 +28,7 @@ impl Patch {
         Patch {
             start: at,
             end: at,
+            before_code: false,
             replacement: replacement.to_string(),
             prefix_line: None,
             original: None,
@@ -57,6 +59,7 @@ impl Patch {
         Patch {
             start,
             end,
+            before_code: false,
             replacement,
             prefix_line: None,
             original,
@@ -200,12 +203,7 @@ pub fn convert(source: &str, sc_findings: &[ScFinding], annotate: bool) -> Strin
     let mut patches: Vec<Patch> = Vec::new();
     let mut prefix_lines: Vec<(usize, String)> = Vec::new(); // (line_number, text)
 
-    // Ordering matters: `inject_attest_hints` places a hint *after* the
-    // line it refers to (line + 1), while `walk_node` and the SC2086 pass
-    // place theirs *before* (line). Those are the same insertion point,
-    // and `apply_patches` keeps intra-line hints in push order — so the
-    // after-hints must go in first or a MANUAL note reads as belonging to
-    // the preceding command.
+    // After-hints precede before-hints when they share an insertion point.
     inject_attest_hints(tree.root_node(), src, &mut prefix_lines);
 
     // Two things have to be settled before any expansion is rewritten: which
@@ -217,6 +215,14 @@ pub fn convert(source: &str, sc_findings: &[ScFinding], annotate: bool) -> Strin
     let mut collections = pass.finish(&mut patches, &mut prefix_lines);
     collections.ints = collect_int_names(tree.root_node(), src);
     collections.int_typed = collect_int_typed(tree.root_node(), src, &collections.ints);
+    add_sc2086_hints(sc_findings, &mut prefix_lines);
+    collections.source_patches = take_prefix_patches(
+        tree.root_node(),
+        source,
+        &mut prefix_lines,
+        0..source.len() + 1,
+    );
+    patches.extend(collections.source_patches.iter().cloned());
 
     // Walk the CST
     walk_node(
@@ -227,9 +233,6 @@ pub fn convert(source: &str, sc_findings: &[ScFinding], annotate: bool) -> Strin
         annotate,
         &collections,
     );
-
-    // Add CHECK hints from shellcheck SC2086 findings
-    add_sc2086_hints(sc_findings, &mut prefix_lines);
 
     // Collect prefix lines from patches (e.g., env var getenv+attest)
     for patch in &patches {
@@ -250,7 +253,7 @@ pub fn convert(source: &str, sc_findings: &[ScFinding], annotate: bool) -> Strin
     }
 
     // Apply patches to source
-    apply_patches(source, &patches, &prefix_lines, annotate)
+    apply_patches(source, tree.root_node(), &patches, &prefix_lines, annotate)
 }
 
 fn walk_node(
@@ -1133,7 +1136,7 @@ fn render_subtree(
     annotate: bool,
     collections: &Names,
 ) -> String {
-    let mut sub = Vec::new();
+    let mut sub = source_patches(node, collections);
     walk_node(node, source, &mut sub, prefix_lines, annotate, collections);
     splice_patches(
         node_text(node, source),
@@ -1141,6 +1144,8 @@ fn render_subtree(
         &mut sub,
         source,
         prefix_lines,
+        root_node(node),
+        annotate,
     )
 }
 
@@ -1154,7 +1159,7 @@ fn render_children(
     annotate: bool,
     collections: &Names,
 ) -> String {
-    let mut sub = Vec::new();
+    let mut sub = source_patches(node, collections);
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
         walk_node(child, source, &mut sub, prefix_lines, annotate, collections);
@@ -1165,6 +1170,8 @@ fn render_children(
         &mut sub,
         source,
         prefix_lines,
+        root_node(node),
+        annotate,
     )
 }
 
@@ -1184,14 +1191,38 @@ fn render_range(
     annotate: bool,
     collections: &Names,
 ) -> String {
-    let mut sub = Vec::new();
+    let mut sub = source_patches(node, collections);
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
         walk_node(child, source, &mut sub, prefix_lines, annotate, collections);
     }
     sub.retain(|p| p.start >= from && p.end <= to);
     let text = std::str::from_utf8(&source[from..to]).unwrap_or("");
-    splice_patches(text, from, &mut sub, source, prefix_lines)
+    splice_patches(
+        text,
+        from,
+        &mut sub,
+        source,
+        prefix_lines,
+        root_node(node),
+        annotate,
+    )
+}
+
+fn source_patches(node: Node, collections: &Names) -> Vec<Patch> {
+    collections
+        .source_patches
+        .iter()
+        .filter(|p| p.start > node.start_byte() && p.end < node.end_byte())
+        .cloned()
+        .collect()
+}
+
+fn root_node(mut node: Node) -> Node {
+    while let Some(parent) = node.parent() {
+        node = parent;
+    }
+    node
 }
 
 /// Apply `patches` (absolute byte offsets) to `text`, which starts at
@@ -1200,9 +1231,11 @@ fn render_range(
 fn splice_patches(
     text: &str,
     base: usize,
-    patches: &mut [Patch],
+    patches: &mut Vec<Patch>,
     source: &[u8],
     prefix_lines: &mut Vec<(usize, String)>,
+    root: Node,
+    annotate: bool,
 ) -> String {
     // A spliced patch never reaches `convert`'s hoist loop, so carry its
     // own prefix line across here — `$HOME` inside a `[ … ]` still needs
@@ -1215,8 +1248,24 @@ fn splice_patches(
                 .count();
             prefix_lines.push((line, pl.clone()));
         }
+        if annotate {
+            if let Some(original) = &patch.original {
+                let line = source[..patch.start]
+                    .iter()
+                    .filter(|&&b| b == b'\n')
+                    .count();
+                prefix_lines.push((line, format!("# was: {}", original.replace('\n', "\\n"))));
+            }
+        }
     }
-    patches.sort_by_key(|p| (p.start, p.end));
+    let hints = take_prefix_patches(
+        root,
+        std::str::from_utf8(source).expect("conversion source is UTF-8"),
+        prefix_lines,
+        base + 1..base + text.len(),
+    );
+    patches.extend(hints);
+    patches.sort_by_key(|p| (p.start, p.end, !p.before_code));
     let mut out = String::with_capacity(text.len());
     let mut pos = base;
     for patch in patches.iter() {
@@ -1694,6 +1743,7 @@ fn convert_tilde_word(
     patches.push(Patch {
         start: node.start_byte(),
         end: node.end_byte(),
+        before_code: false,
         replacement: format!("$home{}", &w[1..]),
         prefix_line: Some(format!(
             "home=$(- getenv HOME); attest home [[ $home =~ {} ]]",
@@ -2326,6 +2376,7 @@ fn convert_simple_expansion(
                     patches.push(Patch {
                         start,
                         end,
+                        before_code: false,
                         replacement: format!("${}", var),
                         prefix_line: Some(format!(
                             "{}=$(- getenv {}); attest {} [[ ${} =~ {} ]]",
@@ -2370,6 +2421,7 @@ fn convert_simple_expansion(
                         patches.push(Patch {
                             start,
                             end,
+                            before_code: false,
                             replacement: "$(( (argc) - 1 ))".to_string(),
                             prefix_line: None,
                             original: None,
@@ -2399,6 +2451,7 @@ fn positional_hoist(start: usize, end: usize, index: &str) -> Patch {
     Patch {
         start,
         end,
+        before_code: false,
         replacement: format!("${var}"),
         prefix_line: Some(format!(
             "{var}=$(- arg {index}); attest {var} [[ {PLACEHOLDER_PREDICATE} ${var} ]]  \
@@ -2469,6 +2522,7 @@ fn convert_splat(
             target.start_byte()
         },
         end: target.end_byte(),
+        before_code: false,
         replacement: "$(argv 1)".to_string(),
         prefix_line: None,
         original: None,
@@ -3009,6 +3063,7 @@ fn length_operand(rest: &str) -> Option<(&str, Option<&str>)> {
 
 /// What the pre-pass learned about names, threaded through the rewrite walk.
 pub(crate) struct Names {
+    source_patches: Vec<Patch>,
     /// Every name used as a collection anywhere in the script.
     all: HashSet<String>,
     /// The subset declared `declare -A` / `local -A`, i.e. maps. A map
@@ -3412,6 +3467,7 @@ impl<'t> CollectionPass<'t> {
         patches.extend(statements);
         patches.extend(keywords);
         Names {
+            source_patches: Vec::new(),
             all: self.mentions.iter().map(|m| m.name.clone()).collect(),
             maps: self.maps,
             declarations,
@@ -3779,7 +3835,7 @@ fn inject_attest_hints(node: Node, source: &[u8], prefix_lines: &mut Vec<(usize,
         });
 
         if let (Some(var), true) = (var_name, has_cmdsub) {
-            let line = node.start_position().row;
+            let line = after_hint_line(node);
             // Try to identify the command
             for child in &children {
                 if let Some(cmd_name) = extract_command_name(*child, source) {
@@ -3788,7 +3844,7 @@ fn inject_attest_hints(node: Node, source: &[u8], prefix_lines: &mut Vec<(usize,
                     if let Some(known) = known_externals::lookup_command(&cmd_name, &arg_refs) {
                         // Known external → real attest line
                         prefix_lines.push((
-                            line + 1,
+                            line,
                             format!(
                                 "attest {} [[ ${} =~ {} ]]  # auto: {}",
                                 var, var, known.pattern, known.description
@@ -3796,7 +3852,7 @@ fn inject_attest_hints(node: Node, source: &[u8], prefix_lines: &mut Vec<(usize,
                         ));
                     } else {
                         // Unknown external → hint
-                        prefix_lines.push((line + 1, format!(
+                        prefix_lines.push((line, format!(
                             "# ATTEST: {} is assigned from '{}' — add a attest with appropriate pattern",
                             var, cmd_name
                         )));
@@ -3835,7 +3891,7 @@ fn push_read_attest_hints(
     source: &[u8],
     prefix_lines: &mut Vec<(usize, String)>,
 ) {
-    let line = node.start_position().row;
+    let line = after_hint_line(node);
     let cmd = node_text(name_node, source);
     let (flags, names, _) = read_args(node, name_node, source);
     let collection = cmd != "read" || flags.iter().any(|f| f.contains('a'));
@@ -3846,7 +3902,7 @@ fn push_read_attest_hints(
     };
     for target in names {
         prefix_lines.push((
-            line + 1,
+            line,
             format!(
                 "# ATTEST: {} is read from input — add `{}`",
                 target,
@@ -4026,6 +4082,62 @@ fn hint_line(node: Node) -> usize {
     line
 }
 
+fn after_hint_line(mut node: Node) -> usize {
+    let mut current = node.parent();
+    while let Some(parent) = current {
+        if matches!(parent.kind(), "string" | "heredoc_redirect") {
+            node = parent;
+        }
+        current = parent.parent();
+    }
+    node.end_position().row + 1
+}
+
+/// A comment/hoist cannot split a literal, heredoc or continued source line.
+fn prefix_offset(root: Node, source: &str, mut at: usize) -> usize {
+    if at == source.len() {
+        return at;
+    }
+    if let Some(mut node) = root.descendant_for_byte_range(at, at) {
+        loop {
+            if matches!(node.kind(), "string" | "raw_string" | "heredoc_redirect") {
+                at = at.min(node.start_byte());
+            }
+            match node.parent() {
+                Some(parent) => node = parent,
+                None => break,
+            }
+        }
+        if let Some(mut node) = root.descendant_for_byte_range(at, at) {
+            while let Some(parent) = node.parent() {
+                if matches!(
+                    parent.kind(),
+                    "program"
+                        | "compound_statement"
+                        | "do_group"
+                        | "command_substitution"
+                        | "if_statement"
+                        | "elif_clause"
+                        | "else_clause"
+                ) {
+                    break;
+                }
+                if matches!(parent.kind(), "pipeline" | "list" | "test_command") {
+                    at = at.min(parent.start_byte());
+                }
+                node = parent;
+            }
+        }
+    }
+    loop {
+        at = source[..at].rfind('\n').map_or(0, |i| i + 1);
+        if at < 2 || source.as_bytes()[at - 2] != b'\\' {
+            return at;
+        }
+        at -= 1;
+    }
+}
+
 fn contains_node(haystack: Node, needle: Node) -> bool {
     haystack.start_byte() <= needle.start_byte() && needle.end_byte() <= haystack.end_byte()
 }
@@ -4043,19 +4155,67 @@ fn add_sc2086_hints(findings: &[ScFinding], prefix_lines: &mut Vec<(usize, Strin
 
 // ── Patch application ─────────────────────────────────────────
 
+fn take_prefix_patches(
+    root: Node,
+    source: &str,
+    prefix_lines: &mut Vec<(usize, String)>,
+    range: std::ops::Range<usize>,
+) -> Vec<Patch> {
+    let line_starts: Vec<_> = std::iter::once(0)
+        .chain(source.match_indices('\n').map(|(i, _)| i + 1))
+        .collect();
+    let mut hints = Vec::new();
+    let mut seen = HashSet::new();
+    prefix_lines.retain(|(line, text)| {
+        let at = prefix_offset(
+            root,
+            source,
+            line_starts.get(*line).copied().unwrap_or(source.len()),
+        );
+        if !range.contains(&at) {
+            return true;
+        }
+        if seen.insert((at, text.clone())) {
+            let separator = if at == source.len() && !source.ends_with('\n') {
+                "\n"
+            } else {
+                ""
+            };
+            let mut hint = Patch::insert_at(at, &format!("{separator}{text}\n"));
+            hint.before_code = true;
+            hints.push(hint);
+        }
+        false
+    });
+    hints
+}
+
 fn apply_patches(
     source: &str,
+    root: Node,
     patches: &[Patch],
     prefix_lines: &[(usize, String)],
     annotate: bool,
 ) -> String {
-    // Sort patches by start position
-    let mut sorted: Vec<&Patch> = patches.iter().collect();
+    let mut prefix_lines = prefix_lines.to_vec();
+    if annotate {
+        for patch in patches {
+            if let Some(original) = &patch.original {
+                prefix_lines.push((
+                    source[..patch.start].matches('\n').count(),
+                    format!("# was: {}", original.replace('\n', "\\n")),
+                ));
+            }
+        }
+    }
+    let hints = take_prefix_patches(root, source, &mut prefix_lines, 0..source.len() + 1);
+    // Hints precede code insertions at the same source position.
+    let mut sorted: Vec<&Patch> = patches.iter().chain(&hints).collect();
     // Tie-break on `end` so a zero-width insertion at X is emitted before
     // a replacement that starts at X and consumes forward. Without it the
     // here-string rewrite (insert the producer at the statement start,
     // rewrite the consumer in place) depends on push order.
-    sorted.sort_by_key(|p| (p.start, p.end));
+    sorted.sort_by_key(|p| (p.start, p.end, !p.before_code));
     // Backstop: a patch inside an earlier patch's span cannot be expressed
     // in the output. Emitting it anyway re-emits source the outer patch
     // already consumed — which is silent corruption, not an error, and is
@@ -4073,79 +4233,17 @@ fn apply_patches(
         });
     }
 
-    // Build line→prefix_lines map
-    let mut line_prefixes: std::collections::BTreeMap<usize, Vec<&str>> =
-        std::collections::BTreeMap::new();
-    for (line, text) in prefix_lines {
-        line_prefixes.entry(*line).or_default().push(text);
-    }
-
-    // Apply patches to get the source with replacements
-    let bytes = source.as_bytes();
     let mut result = String::with_capacity(source.len() + patches.len() * 32);
     let mut pos = 0;
-    // An annotation waits for the zero-width insertions at its patch's end:
-    // those close the converted text (the quotes around a DD#30 test
-    // operand), and a `# was:` written inside the quotes would become part
-    // of the operand rather than a comment.
-    let mut pending: Option<&str> = None;
-
     for patch in &sorted {
-        if !(patch.start == patch.end && patch.start == pos) {
-            push_annotation(&mut result, pending.take());
-        }
         if patch.start > pos {
-            result.push_str(std::str::from_utf8(&bytes[pos..patch.start]).unwrap_or(""));
+            result.push_str(&source[pos..patch.start]);
         }
         result.push_str(&patch.replacement);
-        if annotate {
-            if let Some(ref orig) = patch.original {
-                pending = Some(orig);
-            }
-        }
         pos = patch.end;
     }
-    push_annotation(&mut result, pending.take());
-    if pos < bytes.len() {
-        result.push_str(std::str::from_utf8(&bytes[pos..]).unwrap_or(""));
-    }
-
-    // Now insert prefix lines
-    if line_prefixes.is_empty() {
-        return result;
-    }
-
-    let lines: Vec<&str> = result.lines().collect();
-    let mut final_out = String::with_capacity(result.len() + prefix_lines.len() * 80);
-    for (i, line) in lines.iter().enumerate() {
-        if let Some(prefixes) = line_prefixes.get(&i) {
-            for p in prefixes {
-                final_out.push_str(p);
-                final_out.push('\n');
-            }
-        }
-        final_out.push_str(line);
-        final_out.push('\n');
-    }
-    // Handle prefix lines after the last source line
-    for (line_num, prefixes) in &line_prefixes {
-        if *line_num >= lines.len() {
-            for p in prefixes {
-                final_out.push_str(p);
-                final_out.push('\n');
-            }
-        }
-    }
-
-    final_out
-}
-
-/// Write a pending `--annotate` comment for a converted span.
-fn push_annotation(out: &mut String, original: Option<&str>) {
-    if let Some(orig) = original {
-        out.push_str("  # was: ");
-        out.push_str(orig);
-    }
+    result.push_str(&source[pos..]);
+    result
 }
 
 // ── Helpers ───────────────────────────────────────────────────
@@ -4257,6 +4355,7 @@ fn convert_backtick_substitution(node: Node, source: &[u8], patches: &mut Vec<Pa
         patches.push(Patch {
             start,
             end: start + 1,
+            before_code: false,
             replacement: "$(".to_string(),
             prefix_line: None,
             original: None,
@@ -4264,6 +4363,7 @@ fn convert_backtick_substitution(node: Node, source: &[u8], patches: &mut Vec<Pa
         patches.push(Patch {
             start: end - 1,
             end,
+            before_code: false,
             replacement: ")".to_string(),
             prefix_line: None,
             original: None,

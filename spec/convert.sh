@@ -6,7 +6,7 @@ set -eu
 # Run only in native mode to avoid 3× redundancy.
 [[ ${SASH_MODE:-native} != native ]] && exit 0
 setup convert
-plan=290
+plan=306
 echo "1..$plan" >&3
 
 set +e
@@ -2683,6 +2683,118 @@ bad=0
    && $converted != *'in x @a'* && $converted != *'in @a @a'* ]] || bad=1
 SASH_MODE=native run_sash "$converted"
 [[ $bad = 0 && $rc != 0 && $err == *SB4038* ]]; chk 57.235
+
+# Journal 713: compare actual converted execution in both backends and with
+# annotations enabled, so comments cannot silently become data or eat code.
+cv713_roundtrip() {
+    local source=$1 expected=$2 annotation mode converted bad=0
+    shift 2
+    local bash_out bash_rc
+    bash_out=$(bash -c "$source" bash "$@")
+    bash_rc=$?
+    [[ $bash_rc = 0 && $bash_out = "$expected" ]] || bad=1
+    for annotation in no yes; do
+        if [[ $annotation = yes ]]; then
+            run_convert_annotate "$source"
+        else
+            run_convert "$source"
+        fi
+        converted=$out
+        [[ $rc = 0 && -z $err ]] || bad=1
+        for mode in native c; do
+            SASH_MODE=$mode run_sash "$converted" "$@"
+            [[ $rc = 0 && -z $err && -z $rerr && $out = "$expected" ]] || bad=1
+        done
+    done
+    [[ $bad = 0 ]]
+}
+
+cv713_roundtrip 'f() { printf "<%s>" "a
+b" $@; echo; }; f p q' $'<a\nb><p><q>'; chk cv713.1
+
+cv713_roundtrip 'x=1; echo "a
+b" $x' $'a\nb 1'; chk cv713.2
+
+cv713_roundtrip 'trap "" INT TERM
+x=1
+echo "a
+b"
+echo $x' $'a\nb\n1'; chk cv713.3
+
+cv713_roundtrip 'echo "a
+$HOME" | wc -l' 2; chk cv713.4
+
+cv713_roundtrip '/bin/true
+echo "rc=$?"' rc=0; chk cv713.5
+
+cv713_roundtrip '/bin/true; x=$?; echo "first x=$x"
+echo "again x=$x"' $'first x=0\nagain x=0'; chk cv713.6
+
+cv713_roundtrip '/bin/true
+if [ $? = 0 ]; then echo yes2; fi' yes2; chk cv713.7
+
+cv713_roundtrip '/bin/true
+[[ $? == 0 ]] && echo ok' ok; chk cv713.8
+
+cv713_roundtrip '/bin/true
+x=$?; echo "after x=$x"' 'after x=0'; chk cv713.9
+
+cv713_roundtrip 'x="p
+q$(a[0]=1; echo ${a[0]})"
+echo "$x"' $'p\nq1'
+bad=$?
+converted=$(printf '%s' 'x=$(id -u)' |
+    timeout "${SPEC_COMPILE_TIMEOUT:-$SPEC_TIMEOUT}" sash-convert 2>err)
+[[ $bad = 0 && $? = 0 && ! -s err &&
+   $converted == 'x=$(id -u)'$'\nattest x '* ]]; chk cv713.10
+
+# These bashisms remain rejected, but their guidance must precede the
+# complete literal/heredoc rather than being embedded in its data.
+bad=0
+for source in 'x=y; y=1; echo "a
+${!x}"' 'f() { printf "<%s>" "a
+$@"; echo; }; f p q' 'cat <<EOF
+ab
+$(echo hi)
+EOF'; do
+    run_convert "$source"
+    [[ $rc = 0 && -z $err && $out == '# MANUAL:'* ]] || bad=1
+    converted=$out
+    for mode in native c; do
+        SASH_MODE=$mode run_sash "$converted"
+        [[ $rc != 0 && $err == *SB40* || $rc != 0 && $err == *SB50* ]] || bad=1
+    done
+done
+[[ $bad = 0 ]]; chk cv713.11
+
+# A multi-line rewrite contracts the source; a later hint must not drift.
+run_convert '[ \
+  1 = 1 ] && echo y
+x=1
+echo $x "a
+b"'
+[[ $rc = 0 && -z $err && $out == *$'# CHECK:'* &&
+   $out != *$'"a\n# CHECK:'* ]]; chk cv713.12
+
+cv713_roundtrip 'declare -a a=(
+one two
+)
+x=1
+echo "a
+b" $x
+echo "${#a[@]}"' $'a\nb 1\n2'; chk cv713.13
+
+cv713_roundtrip 'printf "<%s>" "a
+b" "$HOME" | wc -c' "$(printf '<%s>' $'a\nb' "$HOME" | wc -c)"; chk cv713.14
+
+cv713_roundtrip 'declare x=$(
+  n=1
+  echo $n
+)
+echo "$x"' 1; chk cv713.15
+
+cv713_roundtrip 'printf "%s\n" "$HOME" |
+grep "$HOME"' "$HOME"; chk cv713.16
 
 set -e
 tally
