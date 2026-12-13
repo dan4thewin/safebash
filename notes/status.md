@@ -1,5 +1,5 @@
 title: Status
-modified: 2026-12-12
+modified: 2026-12-13
 
 # Current status
 
@@ -63,6 +63,8 @@ are complete on the integration branch, followed by
 and [structured control flow](../notes-exp/journal/099-structured-control-emission.md).
 Integrated readability acceptance remains unfinished; this C++ increment
 does not change the shared producer or native implementation.
+The [before-and-after sample](../notes-exp/journal/100-readable-cpp-before-and-after.md)
+shows the actual generated output across all four rehabs.
 
 Native [single-use taint escape](tasks/bug-single-use-taint-escape.md),
 [uniform caught-attest/prompt EXIT](tasks/uniform-caught-attest-prompt-exit.md)

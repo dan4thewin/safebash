@@ -1,5 +1,5 @@
 title: C++ transpiler status
-modified: 2026-12-12
+modified: 2026-12-13
 
 # Current status
 
@@ -27,6 +27,11 @@ them. Counted destinations and reader cleanup retain explicit routing.
 The fresh 158-fixture Linux campaign preserves behavior. All implementation
 prerequisites are complete; integrated readability acceptance remains open
 and is the next rehabilitation task.
+
+[Journal 100](journal/100-readable-cpp-before-and-after.md) shows one inert
+14-line source program and both complete default translations: 265 C++ lines
+before all four rehabs, 49 now, with numbered temporaries reduced from 25 to
+zero. It records the improvement without closing that integrated review.
 
 Continue DG's authorized [current-main roadmap](tasks/cpp-current-main-roadmap.md)
 in `/home/dg/src/safebash-cpp-work`, branch `cpp-current-main-integration`.
