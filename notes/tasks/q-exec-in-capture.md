@@ -6,7 +6,7 @@ component: [sash]
 depends: []
 gates:
   - "Direct and transitive exec PROGRAM in stdout-capture bodies receive a located compile-time refusal in native and C, independently of taint switches"
-  - "Capture placement, conditional paths, wrappers, nested captures and forked child bodies cannot bypass the prohibition"
+  - "Capture placement, conditional paths, wrappers, nested captures and forked child bodies cannot bypass the prohibition. The one exception is `$(exec f)`'s forked child (DD139 rule 7, DG 2026-12-13), owned by capture-exec-fork; a capture inside that child, and a function stage of a capture's pipeline producer, still refuse"
   - "Ordinary external captures, fd-only exec, exec outside captures and DD58's direct integer-value-call contracts are preserved"
   - "Changed cap.35/cap.36 contracts use fresh global ids; focused before/reversion evidence and a full gate pass with measured predictions"
 
@@ -145,14 +145,24 @@ task's rule and divides its surface three ways
   cap.35's `$(exec /bin/echo hi)`, moves to
   [enforce-capture-single-producer](enforce-capture-single-producer.md). It
   retires cap.35 at a fresh id.
-- `exec PROGRAM` inside `$(exec f)`'s forked child is FLAG F2, owned by
-  [capture-exec-fork](capture-exec-fork.md). It stays rejected for now.
+- `exec PROGRAM` inside `$(exec f)`'s forked child is allowed: DG ruled F2
+  on 2026-12-13, and [capture-exec-fork](capture-exec-fork.md) owns it. A
+  `$(g)` inside that child still refuses `exec` in `g` and its callees, and
+  stays with this task.
 
 Anonymous capture bodies are refused under DD139 rule 2, so gate 2's
 "capture placement, conditional paths, wrappers, nested captures and forked
 child bodies" now means the bodies of functions reached from `$(f)`,
-including their callees and the captures inside them. Gate 3's fd-only `exec`
-lives in functions and at top level.
+including their callees and the captures inside them. It also covers the
+function stages of a capture's pipeline producer. Each of those forks
+(DD122 rule 4), and F2's allowance does not reach them (DD139's rulings
+section has the AI's reading, for DG's veto). Gate 3's fd-only `exec` lives
+in functions and at top level.
+
+On 5f27c28d, `fn g { /bin/cat; exec /bin/echo replaced }` with
+`str y=$(/bin/echo hi | g)` compiles and collects `hi` and `replaced`
+(journal 714, probe p2). The stage's `exec` is one of the shapes this task
+must refuse.
 
 The legal fd-only control recorded in the grooming note,
 `str x=$(exec 2>/dev/null; echo hi)`, is a statement list and becomes a

@@ -45,8 +45,11 @@ depends: [DD14, DD55, DD58, DD86, DD88, DD122, DD126, DD127, DD128]
    `x=$(P)` has exactly the effects of running P at that point, plus the
    assignment. A capture has no scope, binding, status, latch, condition,
    loop, tail or return context of its own. The producer's operands read the
-   surrounding context, including `$?` and `$!`. A called function keeps its
-   own fresh contexts.
+   surrounding context, including `$?` and `$!`, with the adjacency a direct
+   read in the enclosing statement has. A status is readable only in the
+   first evaluated handling expression (DD55 rule 4, SB5012). A latch is
+   readable only in the immediately following statement (DD126 rule 4,
+   SB5094). A called function keeps its own fresh contexts.
 5. `$(f ARGS…)` runs `f` in this process. Its effects persist (DD86). Its
    result kind, taint and capture-condition eligibility are unchanged (DD58,
    DD88, DD101, DD127).
@@ -63,11 +66,14 @@ depends: [DD14, DD55, DD58, DD86, DD88, DD122, DD126, DD127, DD128]
      `wait` never see it.
    - EXIT and ERR never run in the child (DD128).
    - Integer functions are rejected.
-7. Process-replacing `exec PROGRAM` stays rejected in `$(f)` and in every
-   function it calls (DD86, 2026-11-08). For now it is also rejected in
-   `$(exec f)`'s child (FLAG F2 below). A capture headed by `exec` whose
-   operand is not a user function is rejected; capture the external command
-   directly.
+7. Process-replacing `exec PROGRAM` stays rejected in every function a
+   capture's producer calls, directly or transitively, including a pipeline
+   producer's stages (DD86, 2026-11-08). The exception is `$(exec f)`: in its
+   forked child, `f` and its callees may `exec`, because the parent, not the
+   replaced child, collects the output (DG, 2026-12-13). A capture inside
+   that child is judged on its own: `$(g)` there still rejects `exec` in `g`
+   and its callees. A capture headed by `exec` whose operand is not a user
+   function is rejected; capture the external command directly.
 
 ---
 
@@ -78,7 +84,7 @@ depends: [DD14, DD55, DD58, DD86, DD88, DD122, DD126, DD127, DD128]
   owns rules 1-5 and rule 7's refusal of an `exec`-headed capture whose
   operand is not a user function.
 - [`capture-exec-fork`](../tasks/capture-exec-fork.md) owns rule 6 and rule
-  7 in the child.
+  7's allowance in the child.
 - [`q-exec-in-capture`](../tasks/q-exec-in-capture.md) keeps rule 7's
   transitive refusal in `$(f)` and its callees.
 - [`convert-capture-hoisting`](../tasks/convert-capture-hoisting.md) owns
@@ -114,6 +120,10 @@ conversation, the spec conversions DG asked for and their measurements.
 - "keep the conversions as part of the upcoming commit; any failures should
   inform the DD"
 - "true is : and false is !:"
+- "F1: accept while preserving that $(status)/$? must be read right after
+  the status is produced; F2 allow; F3 reject; F4 always exec, with comment
+  on exec vs no exec; F5 by meaning" (2026-12-13; see
+  [DG's rulings](#dgs-rulings-on-the-flags-2026-12-13)).
 
 ## Why
 
@@ -186,7 +196,8 @@ kernel, so their text needs an attest before use.
   values. Effects of evaluating an operand, such as a nested `$(g)` that
   writes a global, stay in the child. A reap in an operand finds none of
   the parent's children, as in a forked stage today: `echo "$(wait $p)" |
-  /bin/cat` prints `-1`.
+  /bin/cat` prints `-1`. A `$?` or latch read in an operand reads the
+  surrounding context under rule 4's adjacency, as `$(f "$?")` does.
 - **Status.** The status is `f`'s returned status, or zero when a void `f`
   completes. A failure that aborts the child is a nonzero exit, which the
   parent's implicit check reports unless `-` or a capture condition handles
@@ -204,7 +215,14 @@ kernel, so their text needs an attest before use.
   applies, because the producer is another process.
 - **Integer functions.** `int n=$(exec f)` is rejected because an integer
   result cannot cross back. To capture an integer function's stdout instead,
-  wrap the call: `fn out { - f }`, then `$(exec out)` (FLAG F3).
+  wrap the call: `fn out { - f }`, then `$(exec out)`. DG rejected a
+  stdout-only meaning for `$(exec f)` on an integer `f` (F3).
+- **Process replacement.** `exec PROGRAM` in `f`, or in a function it calls,
+  replaces the child (F2). The text is what the child wrote before the
+  replacement, followed by PROGRAM's output; the status is PROGRAM's exit
+  status. A `$(g)` inside the child is an ordinary capture, so rule 7 still
+  rejects `exec` in `g` and its callees: there the replaced process is the
+  one collecting `g`'s output.
 - **Non-function operands.** `$(exec /bin/echo hi)` and `$(exec
   >/dev/null)` are rejected; capture the external directly.
 
@@ -218,11 +236,13 @@ The following are struck in place in their DDs, with a pointer here.
 - **DD55/DD74/DD86, 2026-11-06.** Anonymous bodies may return void but not
   statuses. `return` is now rejected in a capture.
 - **DD55/DD86, 2026-11-07.** Capture bodies do not inherit status. The
-  producer's operands now read the surrounding context (FLAG F1); a called
+  producer's operands now read the surrounding context, with DD55 rule 4's
+  and DD126 rule 4's adjacency (F1, accepted by DG on 2026-12-13); a called
   function still starts fresh.
 - **DD86/DD14/DD55, 2026-11-08.** Its anonymous-body part is replaced by
-  rule 2 and rule 7's non-function `exec` refusal. The transitive callee rule
-  stands (rule 7).
+  rule 2 and rule 7's non-function `exec` refusal. Its "forked child bodies
+  cannot bypass" clause no longer reaches `$(exec f)`'s child (F2). The
+  transitive callee rule stands for `$(f)` (rule 7).
 - **DD86, 10-29 and 12-11.** Loop enclosure inside a capture body, and the
   capture rows of the binding checks.
 - **DD126 rule 5.** Fresh latches for anonymous bodies.
@@ -274,40 +294,79 @@ The following are struck in place in their DDs, with a pointer here.
    Enclosing locals, positionals and `$?` become arguments. Enclosing
    collection slots are forwarded with `=name` and renumbered: the hoisted
    function's first forwarded collection is its own `A` (DD100).
+8. The F4 comment. Each hoisted site gets a `# CHECK:` line, always emitted
+   rather than only under `--annotate`, like the converter's other
+   behavioural notes. It says that `$(exec f)` keeps bash's subshell
+   isolation, at the cost of a fork and tainted text. `$(f)` would share
+   f's effects (`cd`, writes, descriptors) and avoid the fork; it also
+   avoids the taint when f's output is a compiler-owned buffer copy (DD127
+   rule 1). The line is placed like the converter's other prefix lines
+   ([bug-convert-prefix-line-misplaced](../tasks/bug-convert-prefix-line-misplaced.md)).
 
-## FLAGs for DG
+## DG's rulings on the FLAGs, 2026-12-13
 
-- **F1, status entry.** Rule 4 has the producer's operands read the
-  surrounding `$?` and `$!`. That reverses the example in DD55's 2026-11-07
-  ruling, `/bin/sh -c "exit 3" || echo "$(echo "$?")"`, which was to require
-  SB5012 but was never enforced; today it prints 3. It follows from "a string
-  assignment and not a subshell". Recommendation: accept.
-- **F2, process replacement in the isolated child.** Rule 7 keeps `exec
-  PROGRAM` rejected in `$(exec f)`'s child, as the 11-08 ruling's "forked
-  child bodies cannot bypass" clause says. The ruling's reason was that the
-  process that would finish the capture is the one `exec` replaces. That does
-  not hold in a forked child: the parent stays to collect the output, as in
-  bash's `$(exec cmd)`. Recommendation: allow it there.
-- **F3, integer functions under `exec`.** Rule 6 rejects them. The
-  alternative is a stdout-only meaning for `$(exec f)` when `f` returns an
-  integer. Recommendation: reject, with the `fn out { - f }` wrapper above.
-- **F4, the converter's default.** Always emit `$(exec f)` for a hoisted bash
-  body, which is faithful to bash's subshell but makes every result tainted
-  and adds a fork. Or emit `$(f)` when the converter can show the body has no
-  effect that escapes. Recommendation: always `$(exec f)`; it is
-  bash-faithful, and the attests are already needed for most converted
-  captures.
-- **F5, the single-use transposition.** DG's 2026-12-07 rule bounds DD127's
-  single-use exemption by "that function's body being written at the
-  capture site". Under rule 2, that spelling exists only for a one-producer
-  body. Read literally (A), a multi-statement single-use function's
-  kernel-read output could no longer be attested by its caller, as for a
-  shared producer (SB5100). Read by meaning (B), the transposition bounds
-  what crosses, not the body's syntax: the caller attests the captured
-  output, and no named storage or internal read crosses. Recommendation:
-  B, which keeps DD127 rule 2 and does not hobble functions.
+DG: "F1: accept while preserving that $(status)/$? must be read right after
+the status is produced; F2 allow; F3 reject; F4 always exec, with comment on
+exec vs no exec; F5 by meaning".
+
+- **F1, status entry: accepted, with adjacency preserved.** The producer's
+  operands read the surrounding `$?` and `$!` (rule 4). This reverses the
+  example in DD55's 2026-11-07 ruling, `/bin/sh -c "exit 3" || echo "$(echo
+  "$?")"`, which was to require SB5012 but was never enforced; it prints 3
+  and stays legal.
+
+  The AI's reading, reported for veto: DG's condition is DD55 rule 4 and
+  DD126 rule 4, unchanged. A read in a capture's operands belongs to the
+  statement that holds the capture. It is legal only where the same read,
+  written directly in that statement, would be. Within a statement, DD55's
+  2026-11-06 left-to-right ruling makes an earlier capture an intervening
+  evaluation.
+
+  F1 needs no new machinery. Journal 714's probes show today's SB5012 and
+  SB5094 already judging capture operands this way. A capture's `$?` in the
+  second statement of a handling branch is SB5012, and its `$!` after an
+  intervening statement is SB5094. Two `$?` rows of
+  [q-capture-hoisting-order](../tasks/q-capture-hoisting-order.md) stay open
+  there:
+  - `cmd || echo "$(t)" "$?"` compiles where it must be SB5012;
+  - `cmd || echo "[$?]" "$(t)"` reads `$(t)`'s status where it must read
+    `cmd`'s.
+- **F2, process replacement in the isolated child: allowed.** The 11-08
+  refusal is structural, but its motivating failure was an `exec` replacing
+  the process that would finish the capture. In `$(exec f)`'s child the
+  parent stays to collect the output, as in bash's `$(exec cmd)`. Rule 7 and
+  "`$(exec f)` in detail" state the result.
+
+  The AI's reading, reported for veto: the allowance covers `$(exec f)`
+  alone, as ruled. A function stage of a pipeline producer stays refused
+  under 11-08's "forked child bodies" clause, although F2's reason applies
+  to it equally. Every function stage forks (DD122 rule 4); with `g` ending
+  in `exec /bin/echo replaced`, `$(/bin/echo hi | g)` captures both lines
+  today. Extending the allowance later would relax a refusal and break no
+  program.
+- **F3, integer functions under `exec`: rejected.** The `fn out { - f }`
+  wrapper captures an integer function's stdout.
+- **F4, the converter's default: always `$(exec f)`, with a comment.** It is
+  faithful to bash's subshell. Every hoisted result costs a fork and is
+  tainted; most converted captures need an attest anyway. The comment
+  contrasts `$(exec f)` with `$(f)` (decision 8 below).
+- **F5, the single-use transposition: by meaning.** DG's 2026-12-07 rule
+  bounds DD127's single-use exemption by "that function's body being written
+  at the capture site". Under rule 2 that spelling exists only for a
+  one-producer body. Read by meaning, the transposition bounds what crosses,
+  not the body's syntax. The caller may attest a single-use function's
+  captured output, whatever its body; no named storage or internal read
+  crosses. DD127 rule 2's wording stands. The literal reading, which would
+  treat a multi-statement single-use function's output like a shared
+  producer's (SB5100), is not taken.
   [bug-single-use-taint-escape](../tasks/bug-single-use-taint-escape.md)
   has the probes.
+
+Still open: enforcement's retirement fork.
+[enforce-capture-single-producer](../tasks/enforce-capture-single-producer.md)
+sets out four options: narrow the capture's type in the parser, narrow it
+after validation, keep `Vec<Statement>` with ICEs, or narrow only the
+lowering.
 
 ## Measurement
 

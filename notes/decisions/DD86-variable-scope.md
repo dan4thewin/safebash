@@ -36,7 +36,8 @@ status: accepted
    `$(f)` runs `f` in this process, and its legal writes persist under
    rule 1. Process-replacing `exec` is rejected in `$(f)` and in every
    function it calls; ordinary externals and fd-only `exec` retain their
-   contracts there. `$(exec f)` isolates one call in a forked child.
+   contracts there. `$(exec f)` isolates one call in a forked child, where
+   `f` and its callees may `exec`.
    Direct integer calls and intrinsic getters keep their value contracts.
 9. Evaluate reached words and their components left-to-right and retain
    earlier values before later effects. Unreached lazy operands do not run.
@@ -759,8 +760,11 @@ assignment, argument or interpolation. Conditional paths, nested captures,
 redirects, suppression and forked child bodies do not provide exceptions.
 It is a structural rejection, independent of taint checking, not a claim
 that every particular process arrangement would lose the captured output.
-DD139 rule 7 keeps it for `$(exec f)`'s forked child until DG rules on
-that DD's FLAG F2.
+~~DD139 rule 7 keeps it for `$(exec f)`'s forked child until DG rules on
+that DD's FLAG F2.~~ DG allowed it in `$(exec f)`'s forked child on
+2026-12-13 (DD139 rule 7): the parent, not the replaced child, collects the
+output. The other forked child bodies, such as a function stage of a
+pipeline producer, still provide no exception.
 
 The distinction is the **source command**, not the `execve` syscall.
 Ordinary external commands inside captures remain legal: their execution
@@ -817,9 +821,11 @@ Specs `spec/errors.sh` csc.11–csc.34; journal 444.
 ### Status entry is fresh too (DG, 2026-11-07)
 
 **Superseded by [DD139](DD139-capture-single-producer.md) rule 4
-(2026-12-13), subject to its FLAG F1.** A capture has no status context of
-its own: the producer's operands, including `$?` and `$!`, read the
-surrounding context, and a called function still starts fresh.
+(2026-12-13), accepted by DG with the adjacency kept.** A capture has no
+status context of its own: the producer's operands, including `$?` and
+`$!`, read the surrounding context, and a called function still starts
+fresh. Such a read keeps a direct read's adjacency in the enclosing
+statement (DD55 rule 4, DD126 rule 4).
 
 ~~DG chose **no inheritance** of the caller's status by an anonymous capture
 body (DD55, journal 586). The body starts without permission to read `$?`;

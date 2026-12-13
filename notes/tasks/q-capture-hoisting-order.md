@@ -190,10 +190,11 @@ item 4 of DG's chain in status.md. Order within one word is fixed
 [DD139](../decisions/DD139-capture-single-producer.md) rule 4 makes a
 capture an assignment from one producer, not a body
 ([journal 714](../journal/714-captures-hold-one-producer.md)). The
-producer's operands read the surrounding context, including `$?` and `$!`.
-Pending DG's ruling on FLAG F1, that supersedes the "Capture entry is
-separately settled" paragraph: no capture body starts fresh. A called
-function's body still does.
+producer's operands read the surrounding context, including `$?` and `$!`,
+with the adjacency a direct read has there. DG accepted that on 2026-12-13
+(DD139's F1), so it supersedes the "Capture entry is separately settled"
+paragraph: no capture body starts fresh. A called function's body still
+does. The two `$?` rows above are where that adjacency still fails.
 
 Left-to-right order therefore also decides what a later capture's operand
 reads. bug-sb5012-sb5094-nested-body-flow's ev14 and ev13 join the two `$?`

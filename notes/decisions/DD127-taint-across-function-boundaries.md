@@ -1009,6 +1009,22 @@ The following remain:
   DG selected **existing buffer paths first**, rather than extending their
   eligibility during W2a. This replaces the earlier reaches-stdout/pathname
   approach, not the independent name summaries.
+- 2026-12-07. DG bounded the single-use exemption:
+
+  > a single-use function is the equivalent of that function's body being
+  > written at the capture site - only what is legal with that transposition
+  > is the extent of the exemption
+
+  Named storage and internal reads do not cross to the caller. Reconciling
+  e4 and the names-outward text with it is
+  [`bug-single-use-taint-escape`](../tasks/bug-single-use-taint-escape.md)'s
+  work.
+- 2026-12-13 ([DD139](DD139-capture-single-producer.md), journal 714). A
+  capture now holds one producer, so the 12-07 transposition can be spelled
+  only for a one-producer body. DG ruled it is read by meaning ("F5 by
+  meaning"). It bounds what crosses, not the body's syntax, so the caller
+  may attest any single-use function's captured output. Rule 2's wording
+  stands.
 - Decided by the AI and reported (DG may veto): a new DD rather than an
   addendum to DD#100; inward errors reported at the call, with the code the
   statement would raise; attesting a clean received name stays legal; zero

@@ -9,7 +9,7 @@ gates:
   - "only the output and the exit status return: no binding, taint resolution, working directory, descriptor, signal disposition or latch crosses back"
   - "the text is tainted; the status behaves as an external's: implicitly checked, discarded by `-`, and a DD88 capture-condition producer"
   - "the capture reaps its child privately, so `$!`, `getcpid`, `waitstatus` and `wait` never see it; EXIT and ERR never run in the child"
-  - "integer functions and `exec PROGRAM` in the child follow DG's rulings on DD139 FLAGs F3 and F2"
+  - "integer functions are refused with the `fn out { - f }` repair (DD139 F3); `exec PROGRAM` in `f` or its callees is allowed and replaces the child, keeping the text written before it, while a nested `$(g)` in the child still refuses it (rule 7, F2)"
   - "a child failure, abort or diagnostic reaches the parent's check; jobs the child starts belong to the child"
   - "real-CLI specs in both modes with reversion controls; the predicted ordinary gate passes"
 
@@ -38,13 +38,22 @@ its output comes back as the value.
 - `f` is checked as an ordinary function. Nothing it binds or resolves
   returns, so its DD127 single-use permission has nothing to map back.
 
-FLAG for DG: DD139's FLAGs F2 and F3 await DG's rulings.
-- **F2:** `exec PROGRAM` in the child. Rule 7 rejects it for now. The
-  recommendation is to allow it, since the parent remains to collect the
-  output.
-- **F3:** integer functions. Rule 6 rejects them. The wrapper `fn out { -
-  f }` captures an integer function's stdout instead. Today `str y=$(- f)`
-  on an integer `f` gets SB4030, and the wrapper works.
+DG ruled DD139's F2 and F3 on 2026-12-13 ("F2 allow; F3 reject"):
+- **F2, process replacement: allowed in the child.** `exec PROGRAM` in `f`
+  or a function it calls replaces the child, and the parent still collects
+  the output (rule 7). The text is what the child wrote before the
+  replacement, followed by PROGRAM's output; the status is PROGRAM's exit
+  status. Spec all three, including text an `echo` wrote just before the
+  `exec`. A forked pipeline stage already behaves this way: `fn f { echo
+  a; exec /bin/echo b }` with `f | /bin/cat` prints `a` then `b` today.
+  With `exec /bin/sh -c "echo b; exit 4"` instead, the unhandled pipeline
+  aborts with `f: command failed (exit 4)`, so the stage's status is
+  PROGRAM's (journal 714, e1 and e4). A
+  `$(g)` inside the child stays a refusal for `exec` in `g` and its callees
+  ([q-exec-in-capture](q-exec-in-capture.md)).
+- **F3, integer functions: rejected.** The wrapper `fn out { - f }`
+  captures an integer function's stdout instead. Today `str y=$(- f)` on an
+  integer `f` gets SB4030, and the wrapper works.
 
 ## Boundaries
 
@@ -66,4 +75,4 @@ sash-rt changes need `(cd sash-rt && cargo build --release)` before a
 C-mode link.
 
 [convert-capture-hoisting](convert-capture-hoisting.md) depends on this
-task, because its recommended default (FLAG F4) emits `$(exec f)`.
+task, because its default emits `$(exec f)` (DG's F4 ruling, 2026-12-13).

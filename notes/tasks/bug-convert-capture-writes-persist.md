@@ -167,8 +167,8 @@ The Cause's "writes persist" (DD86 rule 8, DD88) now holds only for
 `$(f)`, and gate 2 still binds the hoist. An in-process hoist of `nest`
 (`fn f2 { A+=(q); echo "$(len A)" }`, called from `f1` as
 `str y=$(f2 =a)`) prints `2 2` in native and C at 755ab7be under
-`--no-taint`. The hoist needs `$(exec f)` here, as DD139's FLAG F4
-recommends for every converted body.
+`--no-taint`. The hoist needs `$(exec f)` here. DG ruled on 2026-12-13
+(DD139's F4) that every converted body is called that way.
 
 [bug-len-capture-local-binding](bug-len-capture-local-binding.md) closed
 as superseded by the enforcement task: capture-local bindings no longer

@@ -7,7 +7,7 @@ depends: []
 gates:
   - "every DD139 rule 2 shape and every rule 3 refused builtin inside `$( … )` gets one located compile-time refusal naming the repair, in native, C and `--emit-ir`, with taint checking on and off"
   - "every rule 1 producer keeps its result, taint, status, transport and capture-condition eligibility, including redirects, a leading `-` or `!`, `$(<FILE)`, `$(:)`, `$(! :)` and `$(wait)`"
-  - "no anonymous body survives validation: scope, status, latch, loop, tail and return context are the surrounding body's, and the producer's operands read its `$?` and `$!` (rule 4, FLAG F1)"
+  - "no anonymous body survives validation: scope, status, latch, loop, tail and return context are the surrounding body's, and the producer's operands read its `$?` and `$!` with a direct read's adjacency, SB5012 and SB5094 included (rule 4; DG accepted F1 on 2026-12-13)"
   - "an `exec`-headed capture whose operand is not a user function is refused (rule 7); the transitive callee rule stays with q-exec-in-capture and `$(exec f)` with capture-exec-fork"
   - "SB4045 keeps the lone fill, SB5073's multi-statement refusals fold into the new code, and a parse error inside a capture stays a parse error"
   - "bare return, named status functions and their call-site handling, DD88 named-predicate capture conditions, direct integer captures (DD58) and DD101 lookup handling keep their contracts"
@@ -65,14 +65,67 @@ The machinery that exists only for anonymous bodies becomes unreachable:
 - the capture rows of DD86's binding checks.
 
 How to retire it is an implementation-strategy fork with IR-schema
-consequences (DD104, `docs/IR.md`). One option narrows the AST/IR type
-after validation, so a later pass cannot see a multi-statement capture.
-The other keeps `Vec<Statement>`, with ICEs that name this rule. Either
-way, follow AGENTS.md's "Cold arms: ICE or answer?".
+consequences (DD104, `docs/IR.md`). Whichever option is chosen, follow
+AGENTS.md's "Cold arms: ICE or answer?".
+
+Gate 3 follows DG's acceptance of DD139's F1 on 2026-12-13. Operands read
+the surrounding `$?`, reversing DD55's 2026-11-07 capture-body ruling, with
+the adjacency a direct read in the enclosing statement has. Today's SB5012
+and SB5094 already judge capture operands that way (journal 714, probes
+a1-a8). [q-capture-hoisting-order](q-capture-hoisting-order.md) owns the two
+in-statement order rows that still fail.
+
+### Retirement options
 
 FLAG for DG: this retirement fork needs DG's choice before implementing.
-Gate 3 also follows DG's ruling on DD139's FLAG F1: operands read the
-surrounding `$?`, reversing DD55's 2026-11-07 capture-body ruling.
+
+Facts at 5f27c28d:
+- The AST holds a capture as `ExprKind::CommandSubstitution(Body)`, a
+  statement list. 72 non-comment lines in 18 files name it, 24 in
+  validate.rs. `$?`, `$!` and `$$` are captures of `status`, `getcpid`
+  and `getpid` (DD111). Two desugars build captures internally: `${x//a/b}`
+  (`build_one_sed_sub`) and `suppressed_capture_value` in the transform.
+- One producer statement can still need the body path. `capture_value`
+  sends a pipeline, a redirected or suppressed producer, a statement
+  builtin, or a command whose arguments run value calls to
+  `SsaValue::CmdSubstBody { body: Vec<Statement> }`. `lower_body(…,
+  SourceBody::Capture, …)` lowers it. A narrowed type must still carry that
+  one statement.
+- The parser cannot tell a builtin, a function and an external apart;
+  command resolution does. Any parse diagnostic stops compilation before
+  resolution and validation.
+- `--emit-ir` (JSON IR version 9) emits `command_substitution {body}`, with
+  a `capture {parent, ordinal}` scope owner. sash-cpp and sash-trace consume
+  it; jir.19 pins it.
+
+Options:
+- **A. Narrow in the parser.** The AST holds one producer from the start,
+  so every pass sees the narrow type. But a parse refusal stops compilation
+  before any later check, and rule 3's builtin table still needs a check
+  after resolution. csc.1-csc.10's precedence shifts, and the internal
+  desugars must build the narrow form.
+- **B. Validate, then narrow.** The validator refuses rule 2's shapes with
+  located, repair-naming diagnostics. A conversion after those checks gives
+  the later passes a one-producer type. This is the strongest
+  guarantee: no later pass can hold a refused shape. The type change
+  reaches those 72 lines. `ScopeKind::Capture`, `SourceBody::Capture` and
+  `CmdSubstBody`'s list are deleted. The IR moves to version 10, which
+  affects sash-cpp, sash-trace and jir.19.
+- **C. Validate and keep `Vec<Statement>`.** The anonymous-body machinery
+  becomes ICEs naming DD139, or is deleted where a safe fallback exists.
+  This is the smallest diff, with no IR change. But by AGENTS.md's
+  orthogonality test, an ICE over the AST the validator inspected
+  duplicates the gate. Later passes keep a type that can express rule 2's
+  refused shapes.
+- **D. Hybrid.** Keep the AST's `Body` and narrow SSA's `CmdSubstBody` to
+  one producer with no body scope, and optionally the IR. Alternatively,
+  keep IR version 9's shape and let the `capture` scope owner fall vacant.
+  Lowering gets the narrow type; binding resolution and type checking
+  still walk a list.
+
+Recommendation: B, or D if an IR version bump is unwelcome now. Under any
+option, classify once in a shared place with no private walker, preserve
+`NodeSource`, and have `capture_purity` consume the classification.
 
 ## Inventory at the DD139 commit
 

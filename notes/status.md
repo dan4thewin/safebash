@@ -19,10 +19,19 @@ passes with no flips. The compiler is unchanged until
 coordinates with the `sash-convert-713` batch.
 [SB5050's capture-write gap](tasks/bug-sb5050-capture-writes.md) waits on
 enforcement. The `len` capture-local and anonymous status-return tasks
-closed as superseded. DD139's FLAGs F1-F5 and enforcement's retirement fork
-await DG. [Journal 714](journal/714-captures-hold-one-producer.md) records
-the census, the 35 subject specs a mechanical hoist would flip, and the
-probes. A P4
+closed as superseded. DG ruled DD139's FLAGs on 2026-12-13: capture
+operands read `$?`/`$!` with a direct read's adjacency (F1); `exec PROGRAM`
+is allowed in `$(exec f)`'s child (F2); integer functions are rejected
+under `exec` (F3); the converter always hoists to `$(exec f)` with a
+`# CHECK:` comment (F4); the single-use transposition is by meaning (F5).
+Enforcement's retirement fork, four options with a recommendation of B
+(validate, then narrow the type), awaits his choice.
+[Journal 714](journal/714-captures-hold-one-producer.md) records the
+census, the 35 subject specs a mechanical hoist would flip, the rulings and
+the probes. Explaining one probe exposed a pre-existing
+[missed SB5012](tasks/bug-sb5012-misses-all-suppressed-pipeline.md): a `$?`
+after an all-suppressed pipeline reads 0. Under the bug policy it comes next,
+ahead of enforcement. A P4
 [docs task](tasks/docs-dd-examples-bare-lookups.md) records DD examples that
 still spell bare lookups.
 
@@ -48,9 +57,9 @@ The arithmetic `strlen` and scalar-subscript P1s remain closed
 [710](journal/710-cells-inside-arithmetic-tests.md)); the peel-family
 classifiers, broader `direct_exprs` cleanup and remaining chain stay open.
 
-**Backlog handoff.** Of 636 tasks, 482 are done and 154 open: 68 bugs,
+**Backlog handoff.** Of 637 tasks, 482 are done and 155 open: 69 bugs,
 27 compiler, 24 questions, 10 cleanup, 8 tooling, 7 component, 6 audit and
-4 docs. 65 open tasks await DG's ruling: the 24 questions and 41 other
+4 docs. 62 open tasks await DG's ruling: the 24 questions and 38 other
 FLAGs. [Journal 709](journal/709-backlog-grooming.md) records the grooming;
 [AGENTS.md](../AGENTS.md) holds the status/outcome/kind vocabulary. The lost
 regex write-up is required by the

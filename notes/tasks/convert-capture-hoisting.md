@@ -6,7 +6,7 @@ component: [sash-convert]
 depends:
   - capture-exec-fork
 gates:
-  - "a bash `$( … )` whose body is not one DD139 producer converts to a top-level function and a one-producer capture, `$(exec f)` by default (DD139 FLAG F4, pending DG)"
+  - "a bash `$( … )` whose body is not one DD139 producer converts to a top-level function and a one-producer capture, always `$(exec f)` (DG's F4 ruling), with a `# CHECK:` line contrasting it with `$(f)` (DD139 decision 8)"
   - "the function is defined after the functions it calls and before its first use (SB5041), never between a taint and its adjacent attest (DD121), and only at the top level (SB5071)"
   - "enclosing locals, positionals and `$?` reach the function as arguments, and enclosing collection slots are forwarded and renumbered, under names that cannot collide with the source's names"
   - "convert.sh 57.207, 57.212, 57.220, 57.222, 57.224 and 57.225, and the rows `cof`, `cof3`, `f8`, `cap3`, `cap4`, `n2`, `n2b`, `nest`, `cap2` and `d1c`, print bash's output in both backends or are refused loudly"
@@ -37,13 +37,25 @@ hoisted function's first forwarded collection is its own `A`: intdisp.4's
 `B` becomes `A`, called as `$(f =B)`. The `__` prefix is not reserved
 (DD125), so the converter must choose a name absent from the source.
 
-FLAG for DG: DD139's FLAG F4 is DG's to decide. The recommendation is
-always `$(exec f)`, which is faithful to bash's subshell and adds a fork;
-its text is tainted, and most converted captures already need an attest.
-The alternative emits `$(f)` when the converter can show that no effect
-escapes the body. `$(exec f)`'s status is implicitly checked, while bash
-continues after `x=$(…; exit 3)` unless the status is tested. `ex2` needs
-the conversion to handle the status as bash does, with `$(- exec f)`
+DG ruled DD139's F4 on 2026-12-13: "F4 always exec, with comment on exec
+vs no exec". A hoisted capture is always `$(exec f)`, which is faithful to
+bash's subshell. It costs a fork, and its text is tainted; most converted
+captures already need an attest. The converter does not try to show that
+no effect escapes the body.
+
+The comment is DD139 decision 8 (the AI's, reported for veto). Each hoisted
+site gets a `# CHECK:` prefix line, emitted unconditionally like the
+converter's other CHECK lines; `--annotate` only adds the original text
+(`apply_patches`). The line says that `$(exec f)` keeps bash's subshell
+isolation at the cost of a fork and tainted text, while `$(f)` would share
+`f`'s effects (`cd`, writes, descriptors) and avoid the fork. This task
+settles the wording.
+[bug-convert-prefix-line-misplaced](bug-convert-prefix-line-misplaced.md)
+governs its placement.
+
+`$(exec f)`'s status is implicitly checked, while bash continues after
+`x=$(…; exit 3)` unless the status is tested. `ex2` needs the conversion to
+handle the status as bash does, with `$(- exec f)`
 ([capture-exec-fork](capture-exec-fork.md) keeps `-` legal for a void
 `f`).
 

@@ -104,7 +104,8 @@ lands. That supersedes the paragraph above on their void and status
 returns. `reject-anonymous-capture-status-returns` closed as superseded by
 the enforcement task, which inherits its preservation obligations. The
 named adapter `fn output_f { - f }` becomes the only spelling for an
-integer function's stdout. DD139's FLAG F3 recommends the same wrapper for
-`$(exec f)`. `$(f 2>&1)` and `$(- f 2>&1)` are each one producer with a
+integer function's stdout. DG ruled the same for `$(exec f)` on 2026-12-13
+(DD139's F3): an integer `f` is refused there, and the wrapper is the
+repair. `$(f 2>&1)` and `$(- f 2>&1)` are each one producer with a
 redirect, so this task's gates stand
 ([journal 714](../journal/714-captures-hold-one-producer.md)).

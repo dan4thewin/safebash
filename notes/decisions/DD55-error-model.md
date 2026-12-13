@@ -13,7 +13,8 @@ status: implemented
 4. Status reads are confined to the first evaluated handling expression.
    Evaluation is left-to-right; function bodies start with fresh status and
    latch availability. A capture is not a body: its producer's operands,
-   like direct intrinsic reads, use the surrounding context (DD139).
+   like direct intrinsic reads, use the surrounding context, with the same
+   adjacency (DD139).
 5. Every returning function path supplies its declared/inferred kind.
    Compatible forwarding preserves kind; constant results are legal, and
    non-void call results require compatible consumption or explicit discard.
@@ -23,9 +24,10 @@ status: implemented
    Bare `arg`/`getenv` lookup status likewise requires handling or discard;
    defaulted forms return only tainted text (DD101).
 6. A capture holds one producer and never a `return` (DD139).
-   Process-replacing exec is excluded from `$(f)` and its callees; the
-   status of `$(exec f)` is checked like an external command's. Direct
-   integer captures retain their integer channel through redirects.
+   Process-replacing exec is excluded from `$(f)` and its callees but
+   allowed in `$(exec f)`'s child; the status of `$(exec f)` is checked
+   like an external command's. Direct integer captures retain their integer
+   channel through redirects.
 7. Pipelines aggregate the worst unsuppressed stage status. Consuming the
    aggregate requires an unsuppressed stage; direct integer calls are not stages.
    Capturing output preserves otherwise-legal stage eligibility, including
@@ -515,9 +517,10 @@ the surrounding status.
 ### Capture bodies do not inherit status (DG, 2026-11-07)
 
 **Superseded by [DD139](DD139-capture-single-producer.md) rule 4
-(2026-12-13), subject to its FLAG F1.** The example below was never
-enforced; it prints `3` today and stays legal: the operand `$?` is the
-first expression evaluated in the handling branch.
+(2026-12-13), accepted by DG with rule 4's adjacency kept.** The example
+below was never enforced; it prints `3` today and stays legal: the operand
+`$?` is the first expression evaluated in the handling branch. A capture's
+`$?` anywhere a direct `$?` would be refused is refused too (SB5012).
 
 ~~DG chose **no inheritance**. An anonymous capture body starts with status
 unavailable, like a named function body. It cannot read the caller's `$?`,
@@ -966,7 +969,9 @@ capture headed by `exec` unless it names a user function.
 
 This is a source restriction, not a new failure class or a change to
 DD128's `exit`/`fail` routing. Enforcement remains pending in
-`q-exec-in-capture` (journal 587).
+`q-exec-in-capture` (journal 587). DG allowed `exec PROGRAM` in
+`$(exec f)`'s forked child on 2026-12-13 (DD139 rule 7, owned by
+`capture-exec-fork`): there the parent collects the output.
 
 ### Bare call of int-typed function
 

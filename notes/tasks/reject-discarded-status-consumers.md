@@ -125,3 +125,11 @@ kind was bug.
 bodies, so `- cmd; return 0` can no longer be a capture's text. The
 fresh-result guidance above applies to functions, including one called as
 `$(f)` or in a capture condition.
+
+## Related, 2026-12-13
+
+[bug-sb5012-misses-all-suppressed-pipeline](bug-sb5012-misses-all-suppressed-pipeline.md):
+a `$?` read after an all-suppressed pipeline reads 0 instead of drawing
+SB5012, and `return $?` forwards it. That is status availability, outside
+this task's consumer positions, but it needs this task's all-suppressed
+classification. Land the classification once and use it in both.

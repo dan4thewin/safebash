@@ -292,3 +292,107 @@ under the lock at `755ab7be`, with these changes uncommitted, and passed.
 
 Every spec edit predates the sweep, and the binary is the 01:45 build of
 `755ab7be`. The census tools and scratch trees remain session-local.
+
+## DG's rulings, 2026-12-13
+
+DG answered the FLAGs and asked for the enforcement options: "F1: accept
+while preserving that $(status)/$? must be read right after the status is
+produced; F2 allow; F3 reject; F4 always exec, with comment on exec vs no
+exec; F5 by meaning; what are the enforcement options?"
+
+DD139's "DG's rulings on the FLAGs" records each ruling; rules 4 and 7 and
+decision 8 now state them. DD55, DD86 and DD127 carry the consequences. The
+FLAGs in capture-exec-fork, convert-capture-hoisting and
+bug-single-use-taint-escape became rulings, and the tasks they touch follow
+them. The AI's readings, reported for veto:
+- F1's condition is DD55 rule 4 and DD126 rule 4, unchanged. A read in a
+  capture's operands belongs to the statement that holds the capture. It is
+  legal only where the same read, written directly in that statement, would
+  be, and an earlier capture in the statement is an intervening evaluation
+  (DD55's 2026-11-06 left-to-right ruling).
+- F2 covers `$(exec f)`'s child alone. A `$(g)` inside that child stays
+  refused, and so does a function stage of a capture's pipeline producer,
+  under DD86's 2026-11-08 "forked child bodies" clause, although F2's reason
+  applies to the stage as well (p2). Extending it later would relax a
+  refusal and break no program.
+- F4's `# CHECK:` comment is unconditional, on every hoisted capture.
+- F5 is option B. A multi-statement single-use function's caller attest
+  stays legal, and DD127 rule 2's wording stands.
+
+### Probes
+
+Native, `--no-taint`, with the 01:45 build of `755ab7be`; no compiler file
+changed between it and `5f27c28d`. Below, `cmd` is `/bin/sh -c "exit 3"` and
+`t` is `fn t { /bin/true }`.
+
+| Id | Program | Result |
+|---|---|---|
+| a1 | `cmd \|\| echo "$(echo "$?")"` | `3` |
+| a2 | `cmd \|\| echo "$(t)" "in=$?"` | ` in=0`; SB5012 required |
+| a3 | `cmd \|\| echo "[$?]" "$(t)"` | `[0] `; `[3]` required |
+| a4 | `if ! cmd { echo first ⏎ echo "$(echo "$?")" }` | SB5012 at 3:16, "already been consumed" |
+| a5 | `fn g { echo "got $1" }`, then `cmd \|\| echo "$(g "$?")"` | `got 3` |
+| a6 | `- /bin/sleep 0 &` ⏎ `str p=$(echo "$!")` ⏎ `echo "${p:!}" >/dev/null` ⏎ `echo ok` | `ok` |
+| a7 | a6 with `echo between` before the capture | SB5094 at 3:14 |
+| a8 | `cmd \|\| echo "$(status)"` | `3` |
+
+a2 and a3 are the two rows q-capture-hoisting-order owns. The rest already
+behave as F1 requires.
+
+| Id | Program | Result |
+|---|---|---|
+| e1 | `fn f { echo a; exec /bin/echo b }` ⏎ `f \| /bin/cat` ⏎ `echo after` | `a`, `b`, `after` |
+| e2 | `fn f { echo a; exec /bin/sh -c "echo b; exit 4" }` ⏎ `- f \| /bin/cat` ⏎ `echo "st=$?"` | `a`, `b`, `st=0` |
+| e4 | e2 without the `-`, then `echo after` | `a`, `b`, then `f: command failed (exit 4)`, exit 4 |
+| e5 | `- /bin/sh -c "exit 4" \| /bin/cat` ⏎ `echo "st=$?"` | `st=0` |
+| p1 | `str x=orig`; `fn g { x=changed; /bin/cat }`; `/bin/echo hi \| g`, `str y=$(/bin/echo hi \| g)`, and `fn h { x=h1; echo "h-out" }` with `str z=$(h \| /bin/cat)` | `hi`, `y=hi`, `z=h-out`; `x` is `orig` after each |
+| p2 | `fn g { /bin/cat; exec /bin/echo replaced }` ⏎ `str y=$(/bin/echo hi \| g)` | `y` is `hi⏎replaced` |
+
+e2's `st=0` is `/bin/cat`'s status: `-` suppresses only `f`'s stage, as e5
+shows without the function. e4 shows the replaced stage's own status
+reaching the aggregate.
+
+### Correction
+
+While weighing F2, the AI claimed that DD122 could put a pipeline's function
+stage in the collecting process. p1 disproves it: every function stage
+forks, at top level and in a capture, and the stage's write to `x` never
+reaches the caller. The notes follow p1.
+
+### Incidental findings
+
+- Explaining e2 exposed a pre-existing gap. A `$?` read after a pipeline
+  whose every stage is suppressed reads 0 instead of drawing SB5012, and
+  `return $?` forwards that 0. DD55 makes the read a compile error.
+  [bug-sb5012-misses-all-suppressed-pipeline](../tasks/bug-sb5012-misses-all-suppressed-pipeline.md)
+  (P2) records it. It needs the all-suppressed classification that
+  reject-discarded-status-consumers also needs, so it is filed rather than
+  fixed in isolation.
+- A second suspicion was wrong. `if /bin/true { /bin/true; echo "st=$?" }`
+  draws SB5012, while the same two lines at top level, in a function or in a
+  `for` body print `st=0`. In a handling branch that is DD55 rule 4's
+  first-expression rule, already recorded as t1 in
+  [bug-handling-branch-drops-latch](../tasks/bug-handling-branch-drops-latch.md),
+  whose 2026-12-12 grooming reads it as correct; the `while` twin, t4, is the
+  missed SB5012 there. Nothing new was filed.
+
+### Enforcement options
+
+[enforce-capture-single-producer](../tasks/enforce-capture-single-producer.md)'s
+"Retirement options" sets out four, with the facts at `5f27c28d`:
+- A, narrow the capture's type in the parser;
+- B, refuse rule 2's shapes in the validator with located diagnostics, then
+  convert to a one-producer type for the later passes (IR version 10);
+- C, keep `Vec<Statement>` and turn the anonymous-body paths into ICEs;
+- D, narrow only SSA's `CmdSubstBody`, and optionally the IR.
+
+The AI recommends B, or D if an IR version bump is unwelcome now. The
+choice is DG's, and implementation waits for it.
+
+The three FLAG markers that the rulings answered are gone, and the
+enforcement fork keeps its marker. 62 open tasks now await DG: 24 open
+questions, and 38 other tasks with a FLAG.
+
+These changes touch notes only. `mk -p 1 gate-static` passed under the lock
+at `5f27c28d` with them uncommitted, and every edited or new header parses
+as bare YAML.

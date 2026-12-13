@@ -5,7 +5,7 @@ kind: bug
 component: [sash]
 depends: []
 gates:
-  - "single-use capture wrappers and their transposed bodies have the same taint permissions"
+  - "single-use capture wrappers and their transposed bodies have the same taint permissions; by DD139's F5 ruling a multi-statement wrapper's caller-attested output stays legal"
   - "neither named nor anonymous bodies return normally with their own unresolved global or slot taint"
   - "caller attestation of captured output cannot authorize an unchecked read inside the producer"
   - "legal adjacent caller attests of single-use output and internal named-storage resolution remain supported"
@@ -223,24 +223,25 @@ argv[0], DD60). e8's named form prints `clean`, then `x /home/zz` under
 `HOME=/home/zz`. Its in-body repair, attesting `t` inside `g`, also
 compiles and prints the same.
 
-FLAG for DG: DG's rule compares `foo=$(f)` with `foo=$(BODY)`, and under
-DD139 that spelling exists only when `BODY` is one producer. Two readings:
-- **A, literal.** The exemption covers only a single-use function whose
-  body is one producer. `fn f { /bin/echo a; /bin/echo b }` with
-  `str x=$(f)` and `attest x [[ -n $x ]]` compiles today and prints both
-  lines. Under A, the caller's attest would be refused as for a shared
-  producer. Called twice, that program draws SB5100 today: "`f` is shared
-  … Capture and attest inside `f`, then export through a compiler-owned
-  buffer". A matches DG's 2026-10-31 motivating case, "encapsulating a
-  command/pipeline as the sole body of a function" (DD127).
-- **B, by meaning.** The transposition bounds what crosses, not the body's
-  syntax. The caller's adjacent attest covers the single-use function's
-  captured output; no named storage and no internal read cross. The
-  multi-statement program stays legal, and bad1, bad2 and bad4 stay
-  refusals.
+DG ruled DD139's F5 on 2026-12-13: "F5 by meaning". DG's rule compares
+`foo=$(f)` with `foo=$(BODY)`, and under DD139 that spelling exists only
+when `BODY` is one producer. Read by meaning, the transposition bounds what
+crosses, not the body's syntax. The caller's adjacent attest covers a
+single-use function's captured output, whatever its body; no named storage
+and no internal read cross. So:
+- `fn f { /bin/echo a; /bin/echo b }` with `str x=$(f)` and `attest x [[ -n
+  $x ]]` stays legal; it compiles today and prints both lines. Called twice,
+  the same program draws SB5100 ("`f` is shared … Capture and attest inside
+  `f`, then export through a compiler-owned buffer"), which stays right for
+  a shared producer.
+- bad1, bad2 and bad4 stay refusals; bad3 becomes a DD139 rule 2 refusal.
+- The literal reading, which would refuse the multi-statement wrapper's
+  caller attest as for a shared producer, is not taken. It would have
+  matched DG's 2026-10-31 motivating case, "encapsulating a
+  command/pipeline as the sole body of a function" (DD127). The AI's
+  recommendation of B cited DG's "I don't want to hobble the expressive
+  power of a function" against it.
 
-Recommendation: B. It keeps DD127 rule 2's wording, and DG's 2026-12-13
-"I don't want to hobble the expressive power of a function" weighs against
-A. Under either reading, gate 1's "transposed bodies" can be spelled only
-for one-producer bodies; under B, pin the multi-statement wrapper directly.
-This is DD139's FLAG F5.
+DD127 rule 2's wording stands, and DD127's Provenance now records both
+rulings. Gate 1's transposed form can be spelled only for one-producer
+bodies, so pin the multi-statement wrapper directly as an allowed case.
