@@ -1,5 +1,6 @@
 title: "`walk_node` is cc 39 / cog 44, outside the gate by scope"
-status: open
+status: done
+outcome: pushed
 priority: P4
 kind: cleanup
 component: [sash-convert, repo]
@@ -63,3 +64,16 @@ convert_command 40/31, apply_patches 19/28.
 
 FLAG for DG: should the complexity gate cover sash-convert (the task's open
 question)?
+
+## Cleanup completed on the converter branch, 2026-12-13
+
+[Journal 713.09](../journal/713.09-shallow-converter-walker.md) records
+per-kind extraction: before cc/cog 50/52; afterward traversal 4/3 and
+dispatcher 24/3, with small helpers at most 6/4. Rebuilt source reversion
+and restoration each pass all 394 converter specs and 564 exact CLI-output
+comparisons against the pre-cleanup binary. No behavior or gate-policy
+change is intended.
+
+The unresolved scope question above remains open in
+[q-converter-complexity-gate-scope](q-converter-complexity-gate-scope.md).
+This closure covers only the requested behavior-preserving cleanup.

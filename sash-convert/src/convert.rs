@@ -303,6 +303,25 @@ fn walk_node(
     annotate: bool,
     collections: &Names,
 ) {
+    if convert_option_flags(node, source, prefix_lines) {
+        return;
+    }
+    add_conditional_capture_hint(node, source, prefix_lines);
+    quote_integer_operand(node, source, patches, collections);
+    if convert_node(node, source, patches, prefix_lines, annotate, collections) {
+        return;
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        walk_node(child, source, patches, prefix_lines, annotate, collections);
+    }
+}
+
+fn convert_option_flags(
+    node: Node,
+    source: &[u8],
+    prefix_lines: &mut Vec<(usize, String)>,
+) -> bool {
     if matches!(node.kind(), "simple_expansion" | "expansion")
         && node.named_child(0).is_some_and(|name| {
             name.kind() == "special_variable_name" && node_text(name, source) == "-"
@@ -314,9 +333,12 @@ fn walk_node(
              review this use rather than treating it as literal text"
                 .into(),
         ));
-        return;
+        return true;
     }
-    add_conditional_capture_hint(node, source, prefix_lines);
+    false
+}
+
+fn quote_integer_operand(node: Node, source: &[u8], patches: &mut Vec<Patch>, collections: &Names) {
     // DD#30/DD#76: string tests and string-collection elements require strings.
     // Bash draws no such line, so an operand the converted script
     // holds as an int is quoted, which is sash's int→string conversion. The
@@ -329,91 +351,59 @@ fn walk_node(
         patches.push(Patch::insert_at(own_start(node), "\""));
         patches.push(Patch::insert_at(node.end_byte(), "\""));
     }
+}
+
+/// True means the handler already owns recursion over this source span.
+fn convert_node(
+    node: Node,
+    source: &[u8],
+    patches: &mut Vec<Patch>,
+    prefix_lines: &mut Vec<(usize, String)>,
+    annotate: bool,
+    collections: &Names,
+) -> bool {
     match node.kind() {
         "function_definition" => add_function_name_hint(node, source, prefix_lines),
         "declaration_command" => {
-            if convert_declaration(node, source, patches, prefix_lines, annotate, collections) {
-                return;
-            }
+            return convert_declaration(node, source, patches, prefix_lines, annotate, collections);
         }
         "command" => {
-            if convert_command(node, source, patches, prefix_lines, annotate, collections) {
-                return;
-            }
+            return convert_command(node, source, patches, prefix_lines, annotate, collections);
         }
         "unset_command" => {
-            if convert_unset_command(node, source, patches) {
-                return;
-            }
+            return convert_unset_command(node, source, patches);
         }
         "test_command" => {
-            if convert_test_command(node, source, patches, prefix_lines, annotate, collections) {
-                return;
-            }
+            return convert_test_command(
+                node,
+                source,
+                patches,
+                prefix_lines,
+                annotate,
+                collections,
+            );
         }
         "subshell" => {
             // Subshell: mark as MANUAL for now (mechanical conversion is complex)
             let line = node.start_position().row;
-            let text = node_text(node, source);
             prefix_lines.push((
                 line,
                 "# MANUAL: subshell ( ... ) — convert to function with local vars, or remove"
                     .to_string(),
             ));
-            let _ = text; // pass through unchanged
         }
         // A read in arithmetic needs an explicit string→int disposition
         // (SB4030). These three arms are the three spellings of one read:
         // `$i`, `${i}` and bare `i`. Each returns without recursing, because
         // the patch already covers the whole span.
         "simple_expansion" => {
-            if let Some(name_node) = node.child_by_field_name("name").or_else(|| node.child(1)) {
-                if name_node.kind() == "variable_name" {
-                    if let Some(d) = arith_disposition(name_node, node, source, collections) {
-                        patches.push(Patch::replace_node(
-                            node,
-                            d,
-                            Some(own_text(node, source).to_string()),
-                        ));
-                        return;
-                    }
-                }
-            }
-            convert_simple_expansion(node, source, patches, prefix_lines);
+            return convert_simple_read(node, source, patches, prefix_lines, collections);
         }
         "variable_name" => {
-            if let Some(d) = arith_disposition(node, node, source, collections) {
-                patches.push(Patch::replace_node(
-                    node,
-                    d,
-                    Some(node_text(node, source).to_string()),
-                ));
-                return;
-            }
+            return patch_arithmetic_read(node, node, source, patches, collections);
         }
         "expansion" => {
-            if modifiers::convert(node, source, patches, prefix_lines, collections) {
-                return;
-            }
-            // `${i}` — a bare braced read. The node text has to be tested,
-            // not just the child count: `${#s}` is also one `variable_name`
-            // child, and treating it as a plain read drops the length
-            // operator and silently changes what the program computes.
-            if is_bare_braced_read(node, source) {
-                if let Some(inner) = node.named_child(0) {
-                    if inner.kind() == "variable_name" {
-                        if let Some(d) = arith_disposition(inner, node, source, collections) {
-                            patches.push(Patch::replace_node(
-                                node,
-                                d,
-                                Some(own_text(node, source).to_string()),
-                            ));
-                            return;
-                        }
-                    }
-                }
-            }
-            convert_expansion(node, source, patches, prefix_lines, collections);
+            return convert_braced_read(node, source, patches, prefix_lines, collections);
         }
         // Bash's deprecated `$[ … ]` is `$(( … ))` under an older spelling;
         // sash has only the second, and leaves the first as literal text.
@@ -450,7 +440,7 @@ fn walk_node(
         }
         "case_statement" => {
             cases::convert(node, source, patches, prefix_lines, annotate, collections);
-            return;
+            return true;
         }
         "word" => {
             convert_tilde_word(node, source, patches, prefix_lines);
@@ -463,7 +453,7 @@ fn walk_node(
         // again here would collide with the deletion below.
         "herestring_redirect" => {
             convert_herestring(node, source, patches, prefix_lines, annotate, collections);
-            return;
+            return true;
         }
         // tree-sitter-bash 0.25 cannot parse a nested subscript — `${a[a[0]]}`
         // yields an ERROR node spanning the whole expansion instead of an
@@ -471,55 +461,113 @@ fn walk_node(
         // rewrite applies unchanged. Returning early skips the recursion, which
         // would otherwise patch the malformed children underneath this span.
         "ERROR" => {
-            let text = own_text(node, source);
-            if let Some(inner) = text.strip_prefix("${").and_then(|t| t.strip_suffix('}')) {
-                if let Some(replacement) = subscript_expansion(inner, collections) {
-                    patches.push(Patch::replace_node(
-                        node,
-                        replacement,
-                        Some(text.to_string()),
-                    ));
-                    return;
-                }
-            }
-            // Any other ERROR is a construct the grammar could not parse, so
-            // no conversion arm ever sees it and the text is emitted verbatim.
-            // That is not harmless silence: `[ a=b ]` parses as an assignment
-            // prefix plus a command named `]`, so it survives conversion and
-            // then *compiles*, with DD#23 resolving `[` to the external
-            // /usr/bin/[. The user asked for a conversion and got a fork.
-            // Nothing is unsound — the manifest discloses the external and
-            // coreutils `[` is what bash's builtin implements — but a
-            // downgrade has to be disclosed rather than inferred.
-            //
-            // Only the OUTERMOST ERROR is reported. tree-sitter fragments a
-            // malformed region into nested ERRORs — `if [ a=b ]; then …`
-            // yields one for the whole statement and another for the stray
-            // `; then` inside it — and the inner spans are artefacts of the
-            // failed parse, not separate things the user has to fix.
-            //
-            // The guard suppresses only the note: recursion continues, so a
-            // recognisable construct nested deeper inside the bad span (a
-            // DD#80 subscript, say) is still rewritten.
-            if !has_ancestor_kind(node, "ERROR") {
-                let line = node.start_position().row;
-                prefix_lines.push((
-                    line,
-                    format!(
-                        "# MANUAL: could not parse `{}` — passed through unconverted",
-                        summarize_span(text)
-                    ),
-                ));
-            }
+            return convert_error_node(node, source, patches, prefix_lines, collections);
         }
         _ => {}
     }
 
-    // Recurse into children
-    let mut cursor = node.walk();
-    for child in node.children(&mut cursor) {
-        walk_node(child, source, patches, prefix_lines, annotate, collections);
+    false
+}
+
+fn patch_arithmetic_read(
+    name: Node,
+    node: Node,
+    source: &[u8],
+    patches: &mut Vec<Patch>,
+    collections: &Names,
+) -> bool {
+    let Some(disposition) = arith_disposition(name, node, source, collections) else {
+        return false;
+    };
+    let original = if node.kind() == "variable_name" {
+        node_text(node, source)
+    } else {
+        own_text(node, source)
+    };
+    patches.push(Patch::replace_node(
+        node,
+        disposition,
+        Some(original.to_string()),
+    ));
+    true
+}
+
+fn convert_simple_read(
+    node: Node,
+    source: &[u8],
+    patches: &mut Vec<Patch>,
+    prefix_lines: &mut Vec<(usize, String)>,
+    collections: &Names,
+) -> bool {
+    if node
+        .child_by_field_name("name")
+        .or_else(|| node.child(1))
+        .is_some_and(|name| {
+            name.kind() == "variable_name"
+                && patch_arithmetic_read(name, node, source, patches, collections)
+        })
+    {
+        return true;
     }
+    convert_simple_expansion(node, source, patches, prefix_lines);
+    false
+}
+
+fn convert_braced_read(
+    node: Node,
+    source: &[u8],
+    patches: &mut Vec<Patch>,
+    prefix_lines: &mut Vec<(usize, String)>,
+    collections: &Names,
+) -> bool {
+    if modifiers::convert(node, source, patches, prefix_lines, collections) {
+        return true;
+    }
+    // `${#s}` has the same child shape as `${s}`, but is a length, not a read.
+    if is_bare_braced_read(node, source)
+        && node.named_child(0).is_some_and(|name| {
+            name.kind() == "variable_name"
+                && patch_arithmetic_read(name, node, source, patches, collections)
+        })
+    {
+        return true;
+    }
+    convert_expansion(node, source, patches, prefix_lines, collections);
+    false
+}
+
+fn convert_error_node(
+    node: Node,
+    source: &[u8],
+    patches: &mut Vec<Patch>,
+    prefix_lines: &mut Vec<(usize, String)>,
+    collections: &Names,
+) -> bool {
+    let text = own_text(node, source);
+    if let Some(inner) = text.strip_prefix("${").and_then(|t| t.strip_suffix('}')) {
+        if let Some(replacement) = subscript_expansion(inner, collections) {
+            patches.push(Patch::replace_node(
+                node,
+                replacement,
+                Some(text.to_string()),
+            ));
+            return true;
+        }
+    }
+    // An unparsed region can otherwise silently downgrade to an external
+    // command (`[ a=b ]`, for example). Report only the outermost ERROR:
+    // nested errors can be artifacts of the same failed parse. Recursion
+    // continues so recognizable inner constructs still get converted.
+    if !has_ancestor_kind(node, "ERROR") {
+        prefix_lines.push((
+            node.start_position().row,
+            format!(
+                "# MANUAL: could not parse `{}` — passed through unconverted",
+                summarize_span(text)
+            ),
+        ));
+    }
+    false
 }
 
 fn add_function_name_hint(node: Node, source: &[u8], prefix_lines: &mut Vec<(usize, String)>) {
