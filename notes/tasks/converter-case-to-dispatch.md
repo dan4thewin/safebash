@@ -1,5 +1,6 @@
 title: "sash-convert: mechanically rewrite bash `case…esac` → `[[ ]]` dispatch"
-status: open
+status: done
+outcome: pushed
 priority: P3
 kind: component
 component: [sash-convert]
@@ -122,3 +123,11 @@ helper must be written fresh. (2) The example at line 86, `[[ $x == a { … } ]]
 || { … }`, does not compile (SB4023 + SB4072). The default goes before the
 closing `]]`, as the mapping at line 59 has it: `[[ $x == a { … } b c { … } ||
 { … } ]]` compiles and runs correctly (DD66).
+
+## Completed on the converter branch, 2026-12-13
+
+Implemented on `sash-convert-713`; [journal 713.06](../journal/713.06-literal-case-dispatch.md)
+records the mechanical/review boundary, 21 real-CLI identities, rebuilt
+source-reversion controls and the passing 14507-identity full gate.
+Status-consuming contexts retain the original with review guidance because
+DD66 dispatch has no status. Native compiler/runtime sources are unchanged.

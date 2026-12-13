@@ -6,7 +6,7 @@ set -eu
 # Run only in native mode to avoid 3× redundancy.
 [[ ${SASH_MODE:-native} != native ]] && exit 0
 setup convert
-plan=346
+plan=367
 echo "1..$plan" >&3
 
 set +e
@@ -3049,6 +3049,112 @@ cv713_roundtrip 'printf "%s|" "$\
 \
 " $\
  tail' '$:|$.|$ |$|$|tail|'; chk cv713.56
+
+cv713_roundtrip 'x=b
+case $x in a) echo a;; b) echo b;; esac' b; chk cv713.57
+
+cv713_roundtrip 'x=c
+case "$x" in (a|b|c) echo alt;; *) echo other;; esac' alt; chk cv713.58
+
+cv713_roundtrip 'x=z
+case $x in a) echo a;; *) echo default;; esac' default; chk cv713.59
+
+cv713_roundtrip 'x=z
+case $x in a) echo a;; esac
+echo after' after; chk cv713.60
+
+cv713_roundtrip 'declare -i n=2
+case $n in 1) echo one;; 2) echo two;; esac
+case $(( n + 1 )) in 3) echo three;; esac' $'two\nthree'; chk cv713.61
+
+cv713_roundtrip 'x=a
+case $x in a)
+  declare -a a=(one two)
+  case "${a[0]}" in one) echo "${#a[@]} $HOME";; esac
+;; esac' "2 $HOME"; chk cv713.62
+
+cv713_roundtrip 'f() { case "$1" in "*") echo star;; "a b"|"x|y") echo quoted;; esac; }
+f "*"
+f "a b"
+f "x|y"' $'star\nquoted\nquoted'; chk cv713.63
+
+cv713_roundtrip 'x=""
+case "$x" in "") ;; *) echo wrong;; esac
+echo empty' empty; chk cv713.64
+
+cv713_roundtrip 'x=z
+case "$x" in *) echo only;; esac' only; chk cv713.65
+
+cv713_roundtrip 'x=z
+case "$x" in *) echo first;; z) echo unreachable;; esac' first; chk cv713.66
+
+cv713_case_review() {
+    local source=$1 needle=$2 annotation mode converted bad=0
+    local original_case="case ${1#*case }"
+    for annotation in no yes; do
+        if [[ $annotation = yes ]]; then
+            run_convert_annotate "$source"
+        else
+            run_convert "$source"
+        fi
+        converted=$out
+        [[ $rc = 0 && -z $err && $converted == *"$original_case"* &&
+           $converted == *'# sash-convert: review'* &&
+           $converted == *"$needle"* && $converted != *'# MANUAL:'* ]] || bad=1
+        for mode in native c; do
+            SASH_MODE=$mode run_sash "$converted"
+            [[ $rc != 0 && $err == *SB4029* ]] || bad=1
+        done
+    done
+    [[ $bad = 0 ]]
+}
+
+cv713_case_review 'x=a.sh
+case $x in *.sh) echo shell;; esac' '^.*\.sh$'; chk cv713.67
+
+cv713_case_review 'x=b.log
+case $x in a|b) echo exact;; *.log) echo log;; *) :;; esac' '^(a|b)$'; chk cv713.68
+
+cv713_case_review 'x=a
+case $x in a) echo a;& b) echo b;; esac' 'fall-through'; chk cv713.69
+
+cv713_case_review 'x=a
+case $x in a) echo a;;& b) echo b;; esac' 'fall-through'; chk cv713.70
+
+cv713_case_review 'x=a
+p="a*"
+case $x in $p) echo expanded;; esac' 'expanded pattern'; chk cv713.71
+
+run_convert 'case x in a) echo a'
+[[ $rc = 0 && -z $err && $out == *'# MANUAL:'* ]]; chk cv713.72
+
+cv713_roundtrip 'x=unused
+case "$x" in esac
+echo after' after; chk cv713.73
+
+cv713_roundtrip "$(cat <<'EOF'
+x="can't"
+case "$x" in "can't") echo apostrophe;; esac
+x='a
+b'
+case "$x" in 'a
+b') echo newline;; esac
+EOF
+)" $'apostrophe\nnewline'; chk cv713.74
+
+cv713_roundtrip "$(cat <<'EOF'
+x='(a)'
+case "$x" in "(a)") echo parens;; esac
+x='a b'
+case "$x" in $'a\x20b') echo cstring;; esac
+EOF
+)" $'parens\ncstring'; chk cv713.75
+
+cv713_case_review 'x=a
+if case $x in a) true;; esac; then echo yes; fi' 'statement/status context'; chk cv713.76
+
+cv713_case_review 'x="a*x"
+case $x in "a*"?) echo mixed;; [!a-c-]) echo class;; esac' '^a\*.$'; chk cv713.77
 
 set -e
 tally

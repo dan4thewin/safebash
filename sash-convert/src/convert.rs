@@ -8,6 +8,8 @@ use crate::ScFinding;
 use std::collections::{HashMap, HashSet};
 use tree_sitter::Node;
 
+mod cases;
+
 /// A source-level patch: insert or replace text.
 #[derive(Debug, Clone)]
 struct Patch {
@@ -443,20 +445,8 @@ fn walk_node(
             convert_arith_side_effect(node, source, patches, prefix_lines);
         }
         "case_statement" => {
-            // DD#66 removed `case`/`esac` — the `[[ ]]` dispatch form replaces
-            // it. A faithful mechanical rewrite (one dispatch op across mixed
-            // exact/glob arms, glob→regex, nested arm-body patches) is a design
-            // decision, so annotate for now like `subshell`. Recursion below
-            // still converts inner constructs. (followup task:
-            // converter-case-to-dispatch)
-            let line = node.start_position().row;
-            prefix_lines.push((
-                line,
-                "# MANUAL: case removed (DD#66) — use the [[ ]] dispatch form: \
-                 `[[ $x == pat { … } other { … } || { … } ]]` (exact) or \
-                 `[[ $x =~ regex { … } ]]` (regex)"
-                    .into(),
-            ));
+            cases::convert(node, source, patches, prefix_lines, annotate, collections);
+            return;
         }
         "word" => {
             convert_tilde_word(node, source, patches, prefix_lines);
@@ -1773,6 +1763,18 @@ fn test_literal(word: &str) -> Option<(String, bool)> {
         }
     }
     quote.is_none().then_some((result, glob))
+}
+
+fn native_string(value: &str) -> String {
+    if !value.contains(['\'', '\n', '\r']) {
+        return format!("'{value}'");
+    }
+    let escaped = value
+        .replace('\\', "\\\\")
+        .replace('\'', "\\'")
+        .replace('\n', "\\n")
+        .replace('\r', "\\r");
+    format!("$'{escaped}'")
 }
 
 enum NumericResult {
