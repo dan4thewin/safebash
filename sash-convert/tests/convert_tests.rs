@@ -342,3 +342,156 @@ fn after_hints_sort_before_the_next_lines_before_hints() {
         out
     );
 }
+
+struct OutputFixture(std::path::PathBuf);
+
+impl OutputFixture {
+    fn new(name: &str) -> Self {
+        let dir =
+            std::env::temp_dir().join(format!("sash-convert-output-{}-{name}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        std::fs::write(dir.join("input.sh"), "echo ok\n").unwrap();
+        Self(dir)
+    }
+
+    fn command(&self) -> Command {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_sash-convert"));
+        command.arg(self.0.join("input.sh"));
+        command
+    }
+}
+
+impl Drop for OutputFixture {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(self.0.join("input.sh"));
+        let _ = std::fs::remove_file(self.0.join("converted"));
+        let _ = std::fs::remove_dir(&self.0);
+    }
+}
+
+#[test]
+fn stdout_broken_pipe_is_quiet_failure() {
+    let fixture = OutputFixture::new("pipe");
+    for annotate in [false, true] {
+        let mut command = fixture.command();
+        if annotate {
+            command.arg("--annotate");
+        }
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let output = command.stdout(writer).output().unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stderr.is_empty(), "{:?}", output.stderr);
+    }
+}
+
+#[test]
+fn stdout_delivery_and_reporting_errors_do_not_panic() {
+    use std::fs::{File, OpenOptions};
+    use std::process::Stdio;
+    let fixture = OutputFixture::new("errors");
+    for annotate in [false, true] {
+        let mut command = fixture.command();
+        if annotate {
+            command.arg("--annotate");
+        }
+        for (destination, cause) in [
+            (
+                OpenOptions::new().write(true).open("/dev/full").unwrap(),
+                "No space left",
+            ),
+            (File::open("/dev/null").unwrap(), "Bad file descriptor"),
+        ] {
+            let output = command
+                .stdout(destination)
+                .stderr(Stdio::piped())
+                .output()
+                .unwrap();
+            assert_eq!(output.status.code(), Some(1));
+            let error = String::from_utf8(output.stderr).unwrap();
+            assert!(
+                error.contains("stdout:") && error.contains(cause),
+                "{error}"
+            );
+            assert!(!error.contains("panicked"), "{error}");
+        }
+        let output = command
+            .stdout(OpenOptions::new().write(true).open("/dev/full").unwrap())
+            .stderr(OpenOptions::new().write(true).open("/dev/full").unwrap())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let output = command.stdout(writer).output().unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        let output = command
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        assert!(output.stderr.is_empty());
+    }
+}
+
+#[test]
+fn stdout_discard_preserves_bytes_files_and_independent_errors() {
+    use std::fs::OpenOptions;
+    use std::process::Stdio;
+    let fixture = OutputFixture::new("discard");
+    let output = fixture.command().output().unwrap();
+    assert!(output.status.success());
+    assert_eq!(output.stdout, b"echo ok\n");
+    assert!(output.stderr.is_empty());
+
+    let closed = |input: &std::path::Path| {
+        let mut command = Command::new("bash");
+        command
+            .args(["-c", "exec \"$@\" 1>&-", "closed-stdout"])
+            .arg(env!("CARGO_BIN_EXE_sash-convert"))
+            .arg(input);
+        command
+    };
+    let output = closed(&fixture.0.join("input.sh")).output().unwrap();
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    let output = closed(&fixture.0.join("missing")).output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8(output.stderr)
+        .unwrap()
+        .contains("missing"));
+
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let output = fixture
+        .command()
+        .arg("-o")
+        .arg(fixture.0.join("converted"))
+        .stdout(writer)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    assert_eq!(
+        std::fs::read(fixture.0.join("converted")).unwrap(),
+        b"echo ok\n"
+    );
+    let output = fixture
+        .command()
+        .args(["-o", "/dev/full"])
+        .stderr(OpenOptions::new().write(true).open("/dev/full").unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+
+    let output = fixture
+        .command()
+        .arg("--help")
+        .stdout(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert!(output.stdout.is_empty());
+    assert!(String::from_utf8(output.stderr).unwrap().contains("Usage:"));
+}

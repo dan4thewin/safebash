@@ -18,9 +18,12 @@ DG selected this policy on 2026-11-10 (journal 611):
 > allow deliberately closed stdout as discard.
 
 The 2026-12-11 `sash-expand` loader delivery implements this contract for
-the helper's output and help paths. `sash` and `sash-convert` remain queued
-in [the shared owner](../tasks/bug-stdout-write-failure-panics.md); this
-partial delivery does not mark the cross-tool decision implemented.
+the helper's output and help paths. The converter-branch delivery
+([713.08](../journal/713.08-converter-stdout-delivery.md)) implements converted
+stdout and fallible diagnostic reporting, preserving help on stderr.
+`sash` remains queued in
+[the shared owner](../tasks/bug-stdout-write-failure-panics.md); these partial
+deliveries do not mark the cross-tool decision implemented.
 
 ## Scope
 

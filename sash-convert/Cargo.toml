@@ -4,5 +4,6 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+rustix = { version = "1", features = ["std"] }
 tree-sitter = "0.25"
 tree-sitter-bash = "0.25"

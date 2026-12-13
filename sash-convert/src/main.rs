@@ -1,10 +1,32 @@
 use std::io::{self, Read, Write};
-use std::process::Command;
+use std::process::{Command, ExitCode};
 
 mod convert;
 mod known_externals;
 
-fn main() {
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            if !error.is_empty() {
+                report(format_args!("sash-convert: {error}"));
+            }
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn report(message: impl std::fmt::Display) {
+    let _ = writeln!(io::stderr().lock(), "{message}");
+}
+
+fn run() -> Result<(), String> {
+    // Capture explicit discard before input or child pipes can reuse fd 1.
+    let discard = match rustix::io::fcntl_getfd(io::stdout()) {
+        Ok(_) => false,
+        Err(rustix::io::Errno::BADF) => true,
+        Err(error) => return Err(format!("stdout: {error}")),
+    };
     let args: Vec<String> = std::env::args().collect();
 
     let mut input_file: Option<&str> = None;
@@ -20,19 +42,17 @@ fn main() {
                 if i < args.len() {
                     output_file = Some(&args[i]);
                 } else {
-                    eprintln!("sash-convert: -o requires an argument");
-                    std::process::exit(1);
+                    return Err("-o requires an argument".into());
                 }
             }
             "-h" | "--help" => {
-                eprintln!("Usage: sash-convert [--annotate] [-o output] [input.sh]");
-                eprintln!("  Converts bash scripts to sash-native source.");
-                eprintln!("  Reads stdin if no input file given.");
-                std::process::exit(0);
+                report("Usage: sash-convert [--annotate] [-o output] [input.sh]");
+                report("  Converts bash scripts to sash-native source.");
+                report("  Reads stdin if no input file given.");
+                return Ok(());
             }
             arg if arg.starts_with('-') => {
-                eprintln!("sash-convert: unknown flag: {}", arg);
-                std::process::exit(1);
+                return Err(format!("unknown flag: {arg}"));
             }
             _ => input_file = Some(&args[i]),
         }
@@ -41,16 +61,12 @@ fn main() {
 
     // Read input
     let source = if let Some(path) = input_file {
-        std::fs::read_to_string(path).unwrap_or_else(|e| {
-            eprintln!("sash-convert: {}: {}", path, e);
-            std::process::exit(1);
-        })
+        std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?
     } else {
         let mut buf = String::new();
-        io::stdin().read_to_string(&mut buf).unwrap_or_else(|e| {
-            eprintln!("sash-convert: stdin: {}", e);
-            std::process::exit(1);
-        });
+        io::stdin()
+            .read_to_string(&mut buf)
+            .map_err(|e| format!("stdin: {e}"))?;
         buf
     };
 
@@ -62,18 +78,31 @@ fn main() {
 
     // Write output
     if let Some(path) = output_file {
-        std::fs::write(path, &output).unwrap_or_else(|e| {
-            eprintln!("sash-convert: {}: {}", path, e);
-            std::process::exit(1);
-        });
+        std::fs::write(path, &output).map_err(|e| format!("{path}: {e}"))?;
     } else {
-        io::stdout()
-            .write_all(output.as_bytes())
-            .unwrap_or_else(|e| {
-                eprintln!("sash-convert: stdout: {}", e);
-                std::process::exit(1);
-            });
+        write_stdout(&output, discard)?;
     }
+    Ok(())
+}
+
+fn write_stdout(output: &str, discard: bool) -> Result<(), String> {
+    if discard {
+        return Ok(());
+    }
+    // Stdout silently accepts EBADF on an open read-only descriptor.
+    // Raw, unbuffered writes preserve that error and need no later flush.
+    let stdout = io::stdout();
+    let mut remaining = output.as_bytes();
+    while !remaining.is_empty() {
+        match rustix::io::write(&stdout, remaining) {
+            Ok(0) => return Err("stdout: write returned zero bytes".into()),
+            Ok(written) => remaining = &remaining[written..],
+            Err(rustix::io::Errno::INTR) => continue,
+            Err(rustix::io::Errno::PIPE) => return Err(String::new()),
+            Err(error) => return Err(format!("stdout: {error}")),
+        }
+    }
+    Ok(())
 }
 
 /// A single shellcheck finding.
@@ -103,7 +132,9 @@ fn run_shellcheck(path: Option<&str>, source: &str) -> Vec<ScFinding> {
     let mut child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("sash-convert: warning: shellcheck not available: {}", e);
+            report(format_args!(
+                "sash-convert: warning: shellcheck not available: {e}"
+            ));
             return Vec::new();
         }
     };

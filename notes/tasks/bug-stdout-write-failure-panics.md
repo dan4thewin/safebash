@@ -60,6 +60,20 @@ This task remains open: sash and sash-convert handling is not changed by
 the helper delivery. The source observations below are historical for
 sash-expand.
 
+## Partial delivery: sash-convert, 2026-12-13
+
+The converter branch implements DD133 using public-rustix unbuffered writes
+and fallible stderr reporting. It preserves help on stderr, successful
+conversion bytes and `-o` behavior. Three real-CLI tests cover deterministic
+EPIPE, other delivery/reporting errors, explicit discard and independent
+errors; four independent rebuilt mutations pin status, silence and reporting.
+[Journal 713.08](../journal/713.08-converter-stdout-delivery.md) records the
+controls, dependency-edge-only lock reconciliation and full acceptance.
+
+This task remains open for `sash`. The converter observations below now
+describe its pre-repair behavior; no native compiler/runtime source is changed
+by the converter delivery.
+
 ## Original evidence
 
 Source inspection at `cfb230bc` still finds panicking stdout writes:
