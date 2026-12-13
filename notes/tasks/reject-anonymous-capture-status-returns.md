@@ -1,5 +1,8 @@
 title: Reject explicit status returns from anonymous capture bodies
-status: open
+status: done
+outcome: superseded
+superseded-by: enforce-capture-single-producer
+closed: 2026-12-13
 priority: P2
 kind: compiler
 component: [sash]
@@ -77,3 +80,19 @@ q-status-function-ceremony are done. A conditional status return in a capture
 currently gets SB4037 ("function `anonymous capture` must supply its status
 result…"), which is the completeness check, not this rule, and does not count
 as coverage.
+
+## DD139, 2026-12-13
+
+Superseded by [DD139](../decisions/DD139-capture-single-producer.md). DG
+removed anonymous capture bodies: a capture holds one producer, and
+`return` is among the refused builtins (rule 3). `$(echo data; return 3)`
+is refused as a statement list, not specially as a status return. The
+2026-11-06 contract is subsumed, not reversed: a body that needs to return
+a status is still a named function, called as `$(f)` or `$(- f)`.
+
+The preservation gates above move to
+[enforce-capture-single-producer](enforce-capture-single-producer.md),
+restated for functions: a capture no longer has a body, so `$(return)` is
+refused, and bare `return` and fall-through stay legal in functions.
+retkind.31, `$(echo good; return 0)`, which compiles clean and prints
+`good` today, is one of its subjects.

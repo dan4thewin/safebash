@@ -3214,7 +3214,8 @@ echo "$x"'
 run_sash 'str x=clean
 x=$(/bin/echo dirty)
 str selector=yes
-if [[ $selector == yes || "$(x=safe; echo no)" == yes ]] { echo "$x" }'
+fn f { x=safe; echo no; }
+if [[ $selector == yes || "$(f)" == yes ]] { echo "$x" }'
 [[ $rc != 0 && $err == *SB5020* ]]; chk gflow.20
 
 # A later operand's value call cannot erase an earlier argument read.
@@ -3260,7 +3261,7 @@ echo "$x"'
 [[ $rc != 0 && $err == *SB5020* && $err != *backstop* ]]; chk outflow.3
 
 # Even builtin-only output is tainted when its capture drains a memfd.
-run_sash 'str x=$(echo discarded >/dev/null; echo internal)
+run_sash 'fn f { echo discarded >/dev/null; echo internal; }; str x=$(f)
 echo "$x"'
 [[ $rc != 0 && $err == *SB5020* && $err != *backstop* ]]; chk outflow.4
 
@@ -3480,7 +3481,8 @@ raw'
 
 # The nested capture is not an output path of the outer capture.
 run_sash 'fn raw { /bin/echo inner }
-str x=$(str y=$(raw); echo "${y:!}"; /bin/echo outer)
+fn f { str y=$(raw); echo "${y:!}"; /bin/echo outer; }
+str x=$(f)
 attest x [[ -n $x ]]
 echo "$x"
 raw'

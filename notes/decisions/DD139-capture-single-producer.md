@@ -1,0 +1,414 @@
+title: "DD#139 — A capture holds one producer; `$(exec f)` isolates a function call"
+status: accepted
+depends: [DD14, DD55, DD58, DD86, DD88, DD122, DD126, DD127, DD128]
+
+1. A `$( … )` capture holds exactly one producer:
+   - a user-function call;
+   - an external command;
+   - a pipeline whose stages are function calls, external commands, `echo`,
+     `write` or `:`;
+   - one value-producing builtin (rule 3);
+   - a file slurp, `$(<FILE)`;
+   - `$(exec f ARGS…)` (rule 6).
+
+   Redirects attached to the producer or its stages keep their existing
+   meanings and restrictions, as do a leading `-` or `!`. Pipeline stages keep
+   their existing process placement (DD122).
+2. Anything else in a capture is rejected with one located diagnostic. It
+   names the repair: move the work into a function, then capture `$(f)` to
+   share its effects or `$(exec f)` to isolate them. This covers:
+   - declarations and assignments;
+   - statement lists and `&&`/`||` lists;
+   - groups, `if`, `case` and `[[ … { … } ]]`;
+   - loops, including `cmd | while readline …`;
+   - tests, `attest` and `NB`;
+   - background jobs;
+   - an empty `$()`.
+3. The builtins allowed alone are those that only produce a value:
+   - output: `echo`, `write`, `:`;
+   - strings and collections: `len`, `strlen`, `join`, `sub`, `gsub`,
+     `toupper`, `tolower`, `basename`, `dirname`, and the value forms of
+     `keys`, `match` and `argv`;
+   - lookups and process state: `arg`, `argc`, `getenv`, `status`, `getpid`,
+     `getppid`, `getcpid`, `waitstatus`, `signum`, `getcwd`, `epochseconds`,
+     `epochuseconds`;
+   - generators and reaping: `random`, `mkdtemp`, `wait`.
+
+   A builtin is rejected if it binds, unbinds or validates a name, or changes
+   descriptors, signal dispositions, the working directory, the process or
+   control flow. That rejects `unset`, `read`, `readline`,
+   `mapfile`/`readarray`, every fill form, `matchall`, `slice`, `glob`,
+   `rglob`, `attest`, `cd`, `close`, `signal`, `exec` (rule 7), `exit`,
+   `fail`, `break`, `continue`, `return`, `[[ ]]` and `NB`. Each allowed
+   builtin keeps its existing operand, position and result rules.
+4. A capture is an assignment from its producer, not a body or a subshell.
+   `x=$(P)` has exactly the effects of running P at that point, plus the
+   assignment. A capture has no scope, binding, status, latch, condition,
+   loop, tail or return context of its own. The producer's operands read the
+   surrounding context, including `$?` and `$!`. A called function keeps its
+   own fresh contexts.
+5. `$(f ARGS…)` runs `f` in this process. Its effects persist (DD86). Its
+   result kind, taint and capture-condition eligibility are unchanged (DD58,
+   DD88, DD101, DD127).
+6. `$(exec f ARGS…)`, as the whole capture, isolates one call.
+   - A forked child evaluates the operands and runs user function `f` with
+     stdout on the capture.
+   - Only the output and the exit status come back. No binding, taint
+     resolution, working directory, descriptor, signal disposition or latch
+     crosses back.
+   - The text is tainted.
+   - The status behaves as an external command's: it is implicitly checked,
+     can be discarded with `-`, and is a DD88 capture-condition producer.
+   - The capture reaps the child privately; `$!`, `getcpid`, `waitstatus` and
+     `wait` never see it.
+   - EXIT and ERR never run in the child (DD128).
+   - Integer functions are rejected.
+7. Process-replacing `exec PROGRAM` stays rejected in `$(f)` and in every
+   function it calls (DD86, 2026-11-08). For now it is also rejected in
+   `$(exec f)`'s child (FLAG F2 below). A capture headed by `exec` whose
+   operand is not a user function is rejected; capture the external command
+   directly.
+
+---
+
+# DD#139 — A capture holds one producer; `$(exec f)` isolates a function call
+
+**Accepted, implementation pending.**
+- [`enforce-capture-single-producer`](../tasks/enforce-capture-single-producer.md)
+  owns rules 1-5 and rule 7's refusal of an `exec`-headed capture whose
+  operand is not a user function.
+- [`capture-exec-fork`](../tasks/capture-exec-fork.md) owns rule 6 and rule
+  7 in the child.
+- [`q-exec-in-capture`](../tasks/q-exec-in-capture.md) keeps rule 7's
+  transitive refusal in `$(f)` and its callees.
+- [`convert-capture-hoisting`](../tasks/convert-capture-hoisting.md) owns
+  the converter.
+
+Until they land, the compiler still accepts anonymous capture bodies under
+the superseded rulings listed below. That acceptance is a gap, not an
+exception.
+
+DG decided this on 2026-12-12/13.
+[Journal 714](../journal/714-captures-hold-one-producer.md) records the
+conversation, the spec conversions DG asked for and their measurements.
+
+## DG's decisions
+
+- "I want to revisit captures; declaring variables within seems dubious;
+  perhaps captures should only permit function calls, builtins, and external
+  commands/pipelines."
+- "I want to reason about a capture as a string assignment and not as a
+  subshell. I don't want to hobble the expressive power of a function."
+- "I think complex $( ) hamper reasoning. I thought the f & and wait was
+  sufficient for isolation, but now I think something explicit for a capture
+  might help, say x=$(exec f) where f must be a function and the exec is an
+  explicit fork/exec (thus subshell equivalent)."
+- "need to clarify what I meant by cmd | while readline - I meant that
+  introduces no new scope when written as a statement on its own, not within
+  a capture. putting a while loop in a capture is the sort of thing the new
+  rule should disallow. when I say builtins within a capture, I mean only the
+  value producing ones like len, strlen, random, etc.; not ones that have
+  alter the program."
+- "allow $(wait); the specs are already convertible without code change,
+  yes?"
+- "keep the conversions as part of the upcoming commit; any failures should
+  inform the DD"
+- "true is : and false is !:"
+
+## Why
+
+DG's reason is readability: a capture should read as a string assignment,
+and a complex `$( … )` hampers reasoning. A function is the unit of scope
+and effects, and it keeps its full power.
+
+The history supports this. Since DD86 (2026-09-28) modelled a capture as an
+anonymous function body, nearly every question about that body has needed
+its own ruling:
+- its locals and inherited bindings (DD86, 2026-09-28/29 and 10-18);
+- status returns (11-06);
+- status entry (11-07);
+- process replacement (11-08);
+- latches (DD126 rule 5);
+- loop and tail borrowing (DD27 rule 5, DD86 10-29);
+- single-use taint (DD127);
+- redeclaration and binding checks (DD86, 12-11).
+
+Each ruling then needed its own enforcement. The backlog still holds the gaps
+(see [Tasks](#tasks)): status returns are accepted, status entry is not
+checked, `len` and SB5050 miss capture-owned names, and the splat check skips
+capture bodies. Every answer those rulings gave already holds for a named
+function. Removing the construct removes the questions.
+
+## The model
+
+- `x=$(P)` runs P with its stdout collected, then assigns. Reading the
+  capture means reading P. There is no second place to look for scope,
+  status or control flow.
+- `$(f)` shares effects: f runs here, as if called as a statement. `$(exec
+  f)` isolates them: f runs in a child, as `f &` does, but its output comes
+  back as the value. DG's earlier `f &` plus `wait` gave isolation without a
+  captured value.
+- A standalone `cmd | while readline x { … }` is unchanged. It introduces no
+  scope (DG); only its appearance inside a capture is rejected.
+- `$(wait)` is allowed. A capture is not a body, so the reap happens in the
+  surrounding body and sets that body's DD126 latches, as a direct
+  `int r=$(wait $p)` statement does today.
+- `true` is `:` and `false` is `! :` (DG). `$(:)` captures an empty string
+  with status zero, and `$(! :)` is the failing producer.
+
+## Examples
+
+```sash
+# Rejected: a declaration and a statement list inside a capture
+str y=$(array n=(a b); echo "in=$(len n)")
+
+# Legal: the function owns the binding; y is "in=2"
+fn h { array n=(a b); echo "in=$(len n)" }
+str y=$(h)
+
+fn build { cd "$1"; /bin/pwd; echo built }
+# $(f) shares effects: afterwards this process is in $dir too
+str shared=$(build "$dir")
+# Planned (capture-exec-fork): the cd stays in the child; only the
+# output and the status come back
+str isolated=$(exec build "$dir")
+```
+
+Today the first spelling fails with a false `len` diagnostic (SB5039),
+and the function form captures `in=2`. Both captures of `build` read the
+kernel, so their text needs an attest before use.
+
+## `$(exec f)` in detail
+
+- **Operands.** The child evaluates the operands, as forked pipeline stages
+  do (DD122 rule 3), so everything after `exec` happens in the child. The
+  child starts as a copy of the surrounding context; reads see the same
+  values. Effects of evaluating an operand, such as a nested `$(g)` that
+  writes a global, stay in the child. A reap in an operand finds none of
+  the parent's children, as in a forked stage today: `echo "$(wait $p)" |
+  /bin/cat` prints `-1`.
+- **Status.** The status is `f`'s returned status, or zero when a void `f`
+  completes. A failure that aborts the child is a nonzero exit, which the
+  parent's implicit check reports unless `-` or a capture condition handles
+  it. The child's own diagnostics go to the inherited stderr. `exit N` or
+  `fail N` in the child ends only the child, with status N, as in DG's
+  "subshell equivalent"; neither EXIT nor ERR runs there. `-` applies even
+  to a void `f`, whose child can still exit nonzero. Today `$(- f)` on a void
+  `f` draws SB4076 ("returns nothing, so `-` has nothing to discard");
+  `$(- exec f)` must not.
+- **Taint.** The bytes arrive through a kernel read, so they are tainted
+  (DD127); attest after the capture as usual. `f` is checked as an ordinary
+  function. Nothing it binds or resolves returns, so its single-use
+  call-site permission (DD127) has nothing to map back.
+- **Transport.** Always kernel-backed. A compiler-owned buffer copy never
+  applies, because the producer is another process.
+- **Integer functions.** `int n=$(exec f)` is rejected because an integer
+  result cannot cross back. To capture an integer function's stdout instead,
+  wrap the call: `fn out { - f }`, then `$(exec out)` (FLAG F3).
+- **Non-function operands.** `$(exec /bin/echo hi)` and `$(exec
+  >/dev/null)` are rejected; capture the external directly.
+
+## Superseded rulings
+
+The following are struck in place in their DDs, with a pointer here.
+- **DD86, 2026-09-28/29 and 10-18.** A capture as an anonymous function
+  body, owning its new locals and inheriting live bindings, and accepting
+  ordinary function-body statements. The "writes persist" ruling survives,
+  as a property of the called function in `$(f)`.
+- **DD55/DD74/DD86, 2026-11-06.** Anonymous bodies may return void but not
+  statuses. `return` is now rejected in a capture.
+- **DD55/DD86, 2026-11-07.** Capture bodies do not inherit status. The
+  producer's operands now read the surrounding context (FLAG F1); a called
+  function still starts fresh.
+- **DD86/DD14/DD55, 2026-11-08.** Its anonymous-body part is replaced by
+  rule 2 and rule 7's non-function `exec` refusal. The transitive callee rule
+  stands (rule 7).
+- **DD86, 10-29 and 12-11.** Loop enclosure inside a capture body, and the
+  capture rows of the binding checks.
+- **DD126 rule 5.** Fresh latches for anonymous bodies.
+- **DD27 rule 5.** A capture body borrowing a tail loop; moot.
+- **DD127.** Anonymous single-use bodies. `$(f)` is a call site of `f` and
+  counts toward its single-use permission.
+- **DD111 rule 1.** "Elsewhere in a capture body"; moot.
+- **DD137 rule 10.** Slice inside an ordinary capture body. `slice` is now
+  rejected in a capture.
+- **DD88 rule 4.** Multi-statement bodies. These are rejected outright
+  instead of being refused only as capture conditions.
+- **DD58, DD121 and DD24.** Their anonymous-body clauses; moot.
+- **DD119 rules 3-4.** A redirect proof crossing into a capture body, or
+  established inside one. A capture's producer and redirects belong to the
+  surrounding body, and a capture holds no test.
+
+## Decisions the AI made, reported for veto
+
+1. Table membership beyond DG's examples:
+   - `mkdtemp` produces a value, although it creates a directory;
+   - the slurp `$(<FILE)`;
+   - `echo`, `write` and `:` as lone producers and as pipeline stages;
+   - `wait`, per DG.
+2. `-` and `!` keep their meanings at the head of a capture: `$(- f)`,
+   `$(! :)`. Redirects attached to the producer belong to it. Today's other
+   rules on them stand, for example
+   [`reject-statusless-intrinsic-suppression`](../tasks/reject-statusless-intrinsic-suppression.md).
+3. One new diagnostic code, with text chosen by shape:
+   - a compound or several statements: "move this into a function; capture
+     `$(f)` to share its effects or `$(exec f)` to isolate them";
+   - a lone rejected builtin: "NAME produces no captured value; run it as a
+     statement".
+4. Precedence:
+   - SB4045's specific "fill produces no output" text keeps a lone fill such
+     as `$(keys m k)`;
+   - SB5073's multi-statement value-intrinsic refusals fold into the new
+     code;
+   - parse errors inside a capture stay parse errors.
+5. `$()` is rejected. It compiles today as an empty string; the repair is
+   `""`.
+6. `$(exec f)`'s operands are evaluated in the child (DD122 rule 3), not
+   before the fork.
+7. Converter placement. A hoisted capture becomes a top-level function:
+   - defined after the functions it calls, and before its first use (a use
+     before the `fn` resolves as an external, then SB5041);
+   - never between a taint and its adjacent attest (DD121);
+   - always at the top level (definitions are main-list-only, SB5071).
+
+   Enclosing locals, positionals and `$?` become arguments. Enclosing
+   collection slots are forwarded with `=name` and renumbered: the hoisted
+   function's first forwarded collection is its own `A` (DD100).
+
+## FLAGs for DG
+
+- **F1, status entry.** Rule 4 has the producer's operands read the
+  surrounding `$?` and `$!`. That reverses the example in DD55's 2026-11-07
+  ruling, `/bin/sh -c "exit 3" || echo "$(echo "$?")"`, which was to require
+  SB5012 but was never enforced; today it prints 3. It follows from "a string
+  assignment and not a subshell". Recommendation: accept.
+- **F2, process replacement in the isolated child.** Rule 7 keeps `exec
+  PROGRAM` rejected in `$(exec f)`'s child, as the 11-08 ruling's "forked
+  child bodies cannot bypass" clause says. The ruling's reason was that the
+  process that would finish the capture is the one `exec` replaces. That does
+  not hold in a forked child: the parent stays to collect the output, as in
+  bash's `$(exec cmd)`. Recommendation: allow it there.
+- **F3, integer functions under `exec`.** Rule 6 rejects them. The
+  alternative is a stdout-only meaning for `$(exec f)` when `f` returns an
+  integer. Recommendation: reject, with the `fn out { - f }` wrapper above.
+- **F4, the converter's default.** Always emit `$(exec f)` for a hoisted bash
+  body, which is faithful to bash's subshell but makes every result tainted
+  and adds a fork. Or emit `$(f)` when the converter can show the body has no
+  effect that escapes. Recommendation: always `$(exec f)`; it is
+  bash-faithful, and the attests are already needed for most converted
+  captures.
+- **F5, the single-use transposition.** DG's 2026-12-07 rule bounds DD127's
+  single-use exemption by "that function's body being written at the
+  capture site". Under rule 2, that spelling exists only for a one-producer
+  body. Read literally (A), a multi-statement single-use function's
+  kernel-read output could no longer be attested by its caller, as for a
+  shared producer (SB5100). Read by meaning (B), the transposition bounds
+  what crosses, not the body's syntax: the caller attests the captured
+  output, and no named storage or internal read crosses. Recommendation:
+  B, which keeps DD127 rule 2 and does not hobble functions.
+  [bug-single-use-taint-escape](../tasks/bug-single-use-taint-escape.md)
+  has the probes.
+
+## Measurement
+
+Measured on 2026-12-12/13 at `755ab7be`, with the real CLI in both backends;
+journal 714 has the method.
+
+- **Static census.** 193 rejected capture bodies in 181 spec programs.
+  - Reasons: 151 statement lists, 12 compounds (9 `if`, 2 `while`, 1 `for`),
+    4 declarations, 1 assignment, 3 `&&`/`||` lists, 2 tests, 3 fills,
+    1 background job, and 16 lone rejected builtins (`unset` 4, `cd` 3,
+    `read` 2, one each of `attest`, `break`, `close`, `fail`, `mapfile`,
+    `signal`, `slice`).
+  - Not hoistable mechanically: 23 that need enclosing locals, positionals
+    or `$?` passed explicitly; 4 empty or malformed bodies; 1 `$(exec
+    /bin/echo hi)`.
+- **Vehicles and subjects.** Only 15 programs use a complex capture as an
+  incidental vehicle for some other claim. All 15 were converted to
+  functions in the same commit as this DD, with no change to any
+  expectation, and pass in both modes.
+  - `dqbound.1` was rewritten to a single producer.
+  - The other ~92% are subjects: they pin the anonymous-body model itself.
+    They stay unconverted for `enforce-capture-single-producer` to migrate.
+  - Four first classified as vehicles (`lookup.12`, `outown.26`,
+    `pipeown.41`, `slice.49`) proved to be subjects, though their function
+    forms pass.
+- **No vehicle failed.** Hoisting every body in a scratch tree changed 35
+  results in 34 subject programs (`via.21` and `via.22` share one). They
+  inform this DD:
+  - 26 are still rejected, with a different code, message or column.
+    In `86.81`/`86.82` the hoisted body's `s` resolves to a later global
+    `int s`, so SB5082 becomes SB4030.
+    `88.29`/`88.30` appeared to move from SB4025 to SB5020, but the hoisted
+    spelling's unhandled `$x` fires SB5020 first and masks the rest. With
+    `${x:!}` or `--no-taint`, the function form still draws SB4025, with
+    DD88's text that a named function must return a status.
+  - 2 are converter placement artifacts: `atpred.4` (a function placed
+    between a taint and its attest, SB5088) and `adjresolve.18` (hoisted into
+    an `else` block, SB5071). They gave decision 7.
+  - 7 are semantic:
+    - `csc.1`-`csc.4` (for example `echo $(int x=1)`) compile clean because
+      SB5050's write collection never enters a capture. The function form
+      draws SB5050. DD139 closes this by construction: no write spelling
+      survives in a producer's operands (`${x:=…}` is SB4034, an arithmetic
+      mutation SB4020).
+      [`bug-sb5050-capture-writes`](../tasks/bug-sb5050-capture-writes.md)
+      tracks it.
+    - `retkind.31`, `$(echo good; return 0)`, compiles clean, and with
+      `return 1` the status is silently dropped. The function form draws
+      SB4016 (a status "which a capture cannot handle"). This is the
+      reject-anonymous-capture-status-returns gap.
+    - `redirproof.37`: a DD119 proof at the capture site does not reach the
+      function body (SB4030). The repair is `${path:?msg}` inside `f`.
+    - `intdisp.4`: the body reads its function's collection slot `B`, and
+      the plain hoist drew SB5066. A hoisted function receives slots
+      positionally, so the body's `B` becomes `A` and the call forwards it:
+      `$(f =B)` prints the original `5 7 5 8`.
+- **Dynamic census.** 7359 distinct programs reached the compiler in a full
+  sweep. It found 13 rejected captures that the static scan cannot see:
+  - six `sash-convert` outputs (`57.207`-`57.225`);
+  - `via.29`, `redirproof.40`, three `mkd.*` and `75.143`.
+
+  89 programs did not scan, almost all deliberate parse-error specs. Programs
+  built by wrapper functions are attributed to the next `chk`, a known blind
+  spot.
+- **Collisions.** `cap.35`/`cap.36` pin today's `$(exec /bin/echo hi)` and
+  `$(f)`-with-`exec` acceptance. The first spelling now means rule 7's
+  refusal, so those specs are enforcement subjects. `jir.19` pins the IR's
+  `capture` scope owner (`docs/IR.md`, DD104), which becomes vacant.
+- **Related findings.**
+  - `$(! :)` is tainted, because a one-stage `!` pipeline takes the forked
+    path (`capture_purity.rs`).
+  - `if x=$(:)` and `if x=$(! :)` are SB4025, because builtins are not DD88
+    producers.
+
+## Tasks
+
+New:
+- [`enforce-capture-single-producer`](../tasks/enforce-capture-single-producer.md)
+- [`capture-exec-fork`](../tasks/capture-exec-fork.md)
+- [`convert-capture-hoisting`](../tasks/convert-capture-hoisting.md)
+- [`bug-sb5050-capture-writes`](../tasks/bug-sb5050-capture-writes.md)
+
+Closed as superseded:
+- `reject-anonymous-capture-status-returns`
+- `bug-len-capture-local-binding`. The `len` false positive is capture-only;
+  the same bodies in functions and reader loops compile.
+
+Annotated, with their surviving scope noted:
+- `q-exec-in-capture`
+- `bug-sb5012-sb5094-nested-body-flow`
+- `bug-splat-check-skips-capture-bodies`
+- `diag-introduced-nowhere-in-another-scope`
+- `q-capture-hoisting-order`
+- `q-compound-as-condition`
+- `bug-sb4025-advice-misdescribes-rhs`
+- `bug-single-use-taint-escape`
+- `bug-convert-capture-writes-persist`
+- `bug-convert-subshell-process-state-escapes`
+- `q-buffer-capture-eligibility`
+- `taint-global-summary-followups`
+- `bug-attest-binder-shadows-visible-name`
+- `reject-discarded-status-consumers`
+- `bug-int-capture-redirect-switches-kind`
+- `sweep-private-duplicates-of-shared-walkers`

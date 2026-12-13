@@ -8,8 +8,8 @@ status: implemented
    replacement does not return or run terminal handlers.
 4. `close` takes one literal descriptor in the OS descriptor range; its
    operational failure follows DD55/DD130.
-5. DD55 governs direct background command identity and DD86 excludes process
-   replacement inside stdout-capture bodies, including their callees.
+5. DD55 governs direct background command identity. DD86 and DD139 exclude
+   process replacement in `$(f)` and its callees.
 
 ---
 

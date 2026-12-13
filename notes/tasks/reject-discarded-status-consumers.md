@@ -118,3 +118,10 @@ fully suppressed pipeline as a condition, a suppressed middle clause in an
 or-list, and `return` of an or-list ending in a suppressed command. `return -
 /bin/false` is a pre-existing parse error (SB4014), not coverage. The filed
 kind was bug.
+
+## DD139, 2026-12-13
+
+[DD139](../decisions/DD139-capture-single-producer.md) removes capture
+bodies, so `- cmd; return 0` can no longer be a capture's text. The
+fresh-result guidance above applies to functions, including one called as
+`$(f)` or in a capture condition.

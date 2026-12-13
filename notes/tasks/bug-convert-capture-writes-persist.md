@@ -150,3 +150,29 @@ Rechecked at e2471a1c, native and C. Silently wrong: i3 "q q", i4 "z z", ce "2
 pl2 prints "[a]" and pl4 "s=ab" with only the readline CHECK. Still a
 prerequisite of bug-len-capture-local-binding (status.md:93); `nest` is still
 SB5039, so the ordering holds.
+
+## DD139, 2026-12-13
+
+[DD139](../decisions/DD139-capture-single-producer.md) rule 2 refuses
+every capture row's converted text once
+[enforce-capture-single-producer](enforce-capture-single-producer.md)
+lands. `i3`, `i4`, `ce`, `nest2`, `nest`, `sc1`, `sc2`, `us1` and `sc3`
+each keep a multi-statement capture. That meets gate 1's "or the compiler
+rejects" branch, loudly. Faithfulness then moves to
+[convert-capture-hoisting](convert-capture-hoisting.md): each body is
+hoisted into a function called as `$(exec f)`, which runs it in a child as
+bash does ([journal 714](../journal/714-captures-hold-one-producer.md)).
+
+The Cause's "writes persist" (DD86 rule 8, DD88) now holds only for
+`$(f)`, and gate 2 still binds the hoist. An in-process hoist of `nest`
+(`fn f2 { A+=(q); echo "$(len A)" }`, called from `f1` as
+`str y=$(f2 =a)`) prints `2 2` in native and C at 755ab7be under
+`--no-taint`. The hoist needs `$(exec f)` here, as DD139's FLAG F4
+recommends for every converted body.
+
+[bug-len-capture-local-binding](bug-len-capture-local-binding.md) closed
+as superseded by the enforcement task: capture-local bindings no longer
+exist. Its dependency on this task (Related, and the 2026-12-12 grooming)
+and gate 2's "len repair" are moot; `nest` stays loud until the hoist.
+`sc3` keeps its catalogue m1 dependency. The pipeline rows (`pl1`, `pl2`,
+`pl4`) are statements, not captures, and DD139 leaves them unchanged.

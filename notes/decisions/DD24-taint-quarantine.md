@@ -34,7 +34,8 @@ A binding acquires taint from:
 - `array a=$(argv)` / `array a=$(argv N)` — whole/sliced argv snapshot (DD#60)
 - `read ARR` or `readline x` from any fd, including a builtin-produced pipe
 - any kernel-backed `$( … )`, whether it captures an external command,
-  a user function or an anonymous body
+  a user function~~ or an anonymous body~~ or an isolated `$(exec f)` call
+  (DD139)
 
 DD101 requires bare `arg`/`getenv` presence status to be handled or explicitly
 discarded. A default instead resolves absence and makes the lookup

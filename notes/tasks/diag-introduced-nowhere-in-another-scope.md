@@ -110,3 +110,21 @@ SB5039 `len a`. Raise sites have moved: undefined_scalar_diag
 attest_unknown_name_error (type_check.rs:3175). Related open tasks:
 bug-len-capture-local-binding and q-converter-implicit-function-globals. The
 filed kind was diagnostic-quality.
+
+## DD139, 2026-12-13
+
+d4 (`y=$(s=x; echo "$s")`) and d5 (`y=$(array a=(x y); echo "$(len a)")`)
+are statement lists, so
+[DD139](../decisions/DD139-capture-single-producer.md) rule 2 refuses them
+([journal 714](../journal/714-captures-hold-one-producer.md)). The refusal
+belongs to [enforce-capture-single-producer](enforce-capture-single-producer.md).
+Once it lands, a capture introduces no name, so gate 2 has nothing to
+describe and the "other scope" is always a function. Hoisted into `g()` and
+captured as `y=$(g)`, d4 and d5 become d1's and d3's case. With `--no-taint`
+on 755ab7be they draw exactly d1's and d3's SB5031 texts, and d5's body
+reads `len a` without the capture false positive.
+
+[bug-len-capture-local-binding](bug-len-capture-local-binding.md), cited in
+the table's d5 row and in the grooming note's related tasks, closed on
+2026-12-13 as superseded by DD139. Its `flag_len_cmdsub` raise site is
+unchanged.

@@ -496,7 +496,8 @@ echo "${a[0]}"'
 # Lifting a command stage's argument creates a child too, not just fn stages.
 run_sash 'array a=()
 argv 1 a
-/bin/echo $(a=(safe); echo ready) | /bin/cat
+fn f { a=(safe); echo ready; }
+/bin/echo $(f) | /bin/cat
 echo "${a[0]}"' dirty
 [[ $rc != 0 && -z $out && $err == *"tainted array a[...]"* && $err == *"SSA taint backstop"* ]]; chk procflow.12
 

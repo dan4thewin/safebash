@@ -982,7 +982,8 @@ fail'
 
 # Failed caught scratch releases the signal guard without cleaning the value.
 run_sash_under 'signal 15 EXIT
-str _x=$(echo bad; /bin/true)
+fn f { echo bad; /bin/true; }
+str _x=$(f)
 if attest _x [[ $_x == ok ]] { echo wrong } else {
   /bin/true
   echo delayed

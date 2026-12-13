@@ -853,7 +853,8 @@ fn zed { echo z }
 if both a b { echo t1 }
 if both a c { echo bad } else { echo f1 }
 y=q
-x=$(if [[ $y == b || $(zed) == z ]] { echo cap })
+fn f { if [[ $y == b || $(zed) == z ]] { echo cap }; }
+x=$(f)
 echo "[$x]"'
 [[ $rc = 0 && $out = $'t1\nf1\n[cap]' && -z $err && -z $rerr ]]; chk lazy.10
 

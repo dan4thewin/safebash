@@ -94,3 +94,17 @@ drifted.
 - `str v=$(- f 2>&1)` captures [out] with no SB4076 under --no-taint; without
   it, it stops at SB5020.
 - The controls are correct: `int v=$(f)` gives v=7, and `$(- f)` gives SB4076.
+
+## DD139, 2026-12-13
+
+[DD139](../decisions/DD139-capture-single-producer.md) rule 2 refuses
+anonymous capture bodies once
+[enforce-capture-single-producer](enforce-capture-single-producer.md)
+lands. That supersedes the paragraph above on their void and status
+returns. `reject-anonymous-capture-status-returns` closed as superseded by
+the enforcement task, which inherits its preservation obligations. The
+named adapter `fn output_f { - f }` becomes the only spelling for an
+integer function's stdout. DD139's FLAG F3 recommends the same wrapper for
+`$(exec f)`. `$(f 2>&1)` and `$(- f 2>&1)` are each one producer with a
+redirect, so this task's gates stand
+([journal 714](../journal/714-captures-hold-one-producer.md)).

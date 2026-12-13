@@ -1,9 +1,30 @@
 title: Status
-modified: 2026-12-12
+modified: 2026-12-13
 
 # Current status
 
 ## Focus
+
+**Captures hold one producer (DD139, 2026-12-13).** DG redesigned `$( … )`
+as a string assignment from one producer, not a subshell or scope: a
+function call, an external command or pipeline, one value builtin,
+`$(<FILE)`, or `$(exec f)`, which runs one call in a forked child.
+[DD139](decisions/DD139-capture-single-producer.md) is accepted; fourteen
+DDs and `docs/SPEC-outline.md` are struck or reconciled. Fifteen spec
+vehicles and `dqbound.1` no longer use anonymous bodies, and the gate
+passes with no flips. The compiler is unchanged until
+[enforcement](tasks/enforce-capture-single-producer.md) lands.
+[`$(exec f)`](tasks/capture-exec-fork.md) and the converter's
+[hoisting](tasks/convert-capture-hoisting.md) follow; the hoisting
+coordinates with the `sash-convert-713` batch.
+[SB5050's capture-write gap](tasks/bug-sb5050-capture-writes.md) waits on
+enforcement. The `len` capture-local and anonymous status-return tasks
+closed as superseded. DD139's FLAGs F1-F5 and enforcement's retirement fork
+await DG. [Journal 714](journal/714-captures-hold-one-producer.md) records
+the census, the 35 subject specs a mechanical hoist would flip, and the
+probes. A P4
+[docs task](tasks/docs-dd-examples-bare-lookups.md) records DD examples that
+still spell bare lookups.
 
 **Six converter repairs have a separate worktree (2026-12-12).**
 DG requested a parallel converter effort in tmux window 2. The AI selected
@@ -27,9 +48,9 @@ The arithmetic `strlen` and scalar-subscript P1s remain closed
 [710](journal/710-cells-inside-arithmetic-tests.md)); the peel-family
 classifiers, broader `direct_exprs` cleanup and remaining chain stay open.
 
-**Backlog handoff.** Of 631 tasks, 480 are done and 151 open: 68 bugs,
-26 compiler, 24 questions, 10 cleanup, 8 tooling, 6 audit, 6 component and
-3 docs. 61 open tasks await DG's ruling: the 24 questions and 37 other
+**Backlog handoff.** Of 636 tasks, 482 are done and 154 open: 68 bugs,
+27 compiler, 24 questions, 10 cleanup, 8 tooling, 7 component, 6 audit and
+4 docs. 65 open tasks await DG's ruling: the 24 questions and 41 other
 FLAGs. [Journal 709](journal/709-backlog-grooming.md) records the grooming;
 [AGENTS.md](../AGENTS.md) holds the status/outcome/kind vocabulary. The lost
 regex write-up is required by the
@@ -51,7 +72,8 @@ order, each item with the full completion procedure:
    [unresolved-taint overwrite](tasks/refuse-overwrite-of-unresolved-taint.md),
    [uniform caught attest](tasks/uniform-caught-attest-prompt-exit.md) and the
    [DD24 use-site audit](tasks/audit-dd24-use-site-list.md).
-3. [Splat checks in capture bodies](tasks/bug-splat-check-skips-capture-bodies.md).
+3. [Splat checks in capture bodies](tasks/bug-splat-check-skips-capture-bodies.md),
+   which DD139 moves to producer operands.
 4. Silent wrong data:
    [sparse map conversion](tasks/bug-map-from-sparse-array.md),
    [map-literal drops](tasks/bug-map-literal-drops-elements.md),
@@ -67,7 +89,7 @@ come next, before the peel-family classifiers:
 (done, [journal 698](journal/698-sb5055-in-every-scope.md)).
 Journal 697 met a third:
 [`len` rejects a collection declared inside an anonymous capture](tasks/bug-len-capture-local-binding.md)
-(SB5039). Journal 698 found five bugs, which come first:
+(SB5039; superseded by DD139). Journal 698 found five bugs, which come first:
 [expansions after whitespace in a string stay unconverted](tasks/bug-convert-whitespace-folded-expansions.md)
 (done, [journal 699](journal/699-blanks-the-grammar-folds.md)),
 [a function's fill does not introduce its global](tasks/bug-function-fill-does-not-introduce-global.md),
@@ -121,7 +143,7 @@ collection read as a scalar or a number, went unjudged. It found that
 [SB5062's `len` and `join` advice quotes a non-collection](tasks/bug-builtin-advice-quotes-non-collection.md)
 (P3). It asks DG whether `f =args` should be legal, and files a P4
 [hardening task](tasks/tie-sexpr-operand-predicate-to-lowering.md).
-Capture writes must precede the SB5039 item. DG's
+DD139 closed the SB5039 item, so capture writes no longer gate it. DG's
 [implicit function globals](tasks/q-converter-implicit-function-globals.md)
 question is also open. A P3
 [wording task](tasks/diag-introduced-nowhere-in-another-scope.md) joins the
@@ -926,19 +948,20 @@ limitation with its guard and the combined-attest guidance.
 
 ## Last recorded gate
 
-The backlog-grooming gate, recorded in
-[journal 709](journal/709-backlog-grooming.md), passes at
-rows 8167272-8181619: 14348 checks, 14326 passing and 22 C skips, with no
+The DD139 gate, recorded in
+[journal 714](journal/714-captures-hold-one-producer.md), passes at
+rows 8239240-8253669: 14430 checks, 14408 passing and 22 C skips, with no
 failures, flips, first-ever ids, retirements or ghosts. The change touches
-notes and AGENTS.md only. Compiler/converter/expand units pass 310/27/34.
-The sweep ran at `e2471a1c` with the grooming uncommitted.
+specs, notes and `docs/SPEC-outline.md` only. Compiler/converter/expand
+units pass 312/27/34. The sweep ran at `755ab7be` with the changes
+uncommitted.
 
 <!-- BEGIN: mk-status (regenerated by contrib/status-update.sh) -->
-## Current branch: main
+## Current branch: safebash-tmp
 
-## Spec status: 14408 passing / 0 failing of 14430 (spec.db @ d23625f9)
+## Spec status: 14408 passing / 0 failing of 14430 (spec.db @ 755ab7be)
 
-_Regenerated 2026-12-12 by `mk status`. Edits inside this block will be
+_Regenerated 2026-12-13 by `mk status`. Edits inside this block will be
 overwritten; edit outside the BEGIN/END markers._
 <!-- END: mk-status -->
 

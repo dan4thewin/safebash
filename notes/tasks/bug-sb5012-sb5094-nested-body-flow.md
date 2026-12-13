@@ -283,3 +283,58 @@ that task is superseded by DD127, so w5's SB5020 is correct and `${x:!}` is
 required handling, not a workaround. bug-sb5012-message-names-no-command is
 done (journal 684); cb2's "no preceding command" text follows from its false
 rejection.
+
+## DD139, 2026-12-13
+
+[DD139](../decisions/DD139-capture-single-producer.md) makes a capture an
+assignment from one producer, not a body (rules 1, 2 and 4; journal 714).
+Rule 4 lets a producer's operands read the surrounding `$?` and `$!`. That
+reverses the 2026-11-07 entry rule above, so it waits on DG's FLAG F1 there.
+The header's gates are left as filed until that ruling.
+
+- Each capture row whose capture holds a statement list or a compound
+  becomes a rule 2 refusal owned by
+  [enforce-capture-single-producer](enforce-capture-single-producer.md),
+  not a nested-flow fix:
+  - the false rejections cb1-cb4, cl2 and cl9;
+  - the misses cb8, cb9, cb18, cl3 and cl7;
+  - the control cb5.
+
+  Their `fn g` twins keep their verdicts and are the oracle for the hoisted
+  forms. The required positive controls become the twins cb6, cl4 and cl10.
+- The capture-entry table's required refusals are superseded for its
+  single-producer rows, pending F1. cb13, cb16, cl1 and ev12 capture one
+  `echo` whose operand reads the surrounding context. On 755ab7be they print
+  `in=0`, `in=3`, `nonempty` and `in=3` in native and C, which are rule 4's
+  answers.
+- ev14 and ev13 have the shapes of
+  [q-capture-hoisting-order](q-capture-hoisting-order.md)'s two `$?` rows:
+  - ev14 must read 3; with `--no-taint` it already prints `in=3`. Row 1
+    itself still prints `[0] `, because its `$?` is a plain word.
+  - ev13 must be SB5012; with `--no-taint` it prints ` in=0`, the status
+    `$(t)` left.
+
+  By default both stop earlier at SB5020 on `$(t)` (B114). Left-to-right
+  evaluation owns both.
+- cb21 stays SB5012: its `echo` operand reads the top-level context, where
+  no command precedes it. cl5 and cb14 keep their named-body refusals,
+  because a called function keeps its own fresh contexts (rule 4). cb15 is
+  unchanged. All three refusals are the same in native and C on 755ab7be.
+
+Under F1:
+- gate 1 has no anonymous body left to start fresh;
+- gate 3's preserved surrounding context covers every producer operand, not
+  only direct intrinsic reads;
+- gates 4 and 5 lose the capture rows;
+- gate 8 gains DD139 rule 2 refusals beside its group and consumed-compound
+  refusals.
+
+The capture parts of "Why it is a bug" (DD86's anonymous function body),
+"Cause at filing" (a statement holding a capture) and the first two "Fix
+direction" bullets are superseded. Judging one producer's operands against
+the enclosing statement's state is rule 4's model, subject to left-to-right
+order. The remaining scope is independent of DD139:
+- the reader-body rows p1, p2, l3 and b17d;
+- the `-`-wrapped compound rows;
+- the `&&`/`||` shorthands' `if` flow;
+- the negated-compound history.

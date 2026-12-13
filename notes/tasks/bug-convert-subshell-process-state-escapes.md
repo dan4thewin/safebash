@@ -132,3 +132,41 @@ bin/out.txt where bash writes work/out.txt; ex3 prints nothing with rc 0; ex2
 exits rc 3; fd1 prints "[a]" with rc 2 and no diagnostic. Loud as recorded:
 sub1 MANUAL+SB4014, um1 SB5011, tr1 MANUAL+SB4043/SB5011, sh1 SB5011, xp2
 MANUAL+SB5011, pl3 SB4022.
+
+## DD139, 2026-12-13
+
+[DD139](../decisions/DD139-capture-single-producer.md) rule 2 refuses all
+five silent rows' converted text once
+[enforce-capture-single-producer](enforce-capture-single-producer.md)
+lands. `cd1` and `cd3` keep an `&&` list in the capture, and `ex2`, `ex3`
+and `fd1` a `;` list. That meets each gate's "or the compiler rejects"
+branch. [convert-capture-hoisting](convert-capture-hoisting.md) then owns
+faithfulness through `$(exec f)`: the child's `cd`, `exit` and `exec`
+redirections end with it, as in bash's subshell
+([journal 714](../journal/714-captures-hold-one-producer.md)). For
+captures, that makes repair option (a)'s working-directory facility
+unnecessary.
+
+An in-process hoist would stay silent. At 755ab7be under `--no-taint`,
+`fn f { cd / && pwd }` with `str d=$(f)` prints `/` twice, and
+`fn f { echo a; exit 0 }` with `str x=$(f)` prints nothing and exits 0, in
+native and C. An `exec 2>/dev/null` in a function that `$(f)` calls
+persists too.
+
+`ex2` also needs status handling. `$(exec f)` is implicitly checked, so the
+child's `exit 3` would fail the parent's check where bash ignores it. A
+faithful hoist emits `$(- exec f)`. Today `$(- f)` on that void `f` draws
+SB4076 ("returns nothing, so `-` has nothing to discard"). DD139 and
+[capture-exec-fork](capture-exec-fork.md) now say that `$(- exec f)` must
+not.
+
+DD139 leaves no capture bodies. That supersedes the Cause's "`cd` is legal
+in a capture body (DD86, journal 444)" and the repair options' "a capture
+body cannot return a status". `cd` in a function that `$(f)` calls
+persists (DD139 rule 5).
+
+The loud rows stay loud:
+- `um1`, `tr1`, `sh1` and `xp2` are lists, which rule 2 refuses.
+- Their commands stay rejected inside a function. Hoisted, at 755ab7be,
+  `umask`, `export` and `shift` draw SB5011 and `trap` SB4043.
+- `sub1` and `pl3` are not captures.

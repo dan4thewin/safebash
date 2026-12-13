@@ -98,3 +98,13 @@ programs still give SB5020 (at 5:6 and 4:6), and under --no-taint print "safe
 Drift: reject-duplicate-function-definitions is done (journal 582; SB5109), so
 the first bullet's "Until that guard lands" is stale and DD127:788-790's
 "definition-specific summaries" item is moot.
+
+## DD139, 2026-12-13
+
+[DD139](../decisions/DD139-capture-single-producer.md) rule 2 refuses the
+second program's `$(x=safe; echo ok)` once
+[enforce-capture-single-producer](enforce-capture-single-producer.md)
+lands. Its function form keeps the claim: with `fn g { x=safe; echo ok }`
+and `str q=$(g)`, 755ab7be reports SB5020 on the final read of `x` (5:6),
+and `--no-taint` prints `safe ok`. Use that form for any spec of the
+capture union ([journal 714](../journal/714-captures-hold-one-producer.md)).

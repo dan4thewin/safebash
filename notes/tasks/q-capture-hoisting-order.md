@@ -184,3 +184,37 @@ item 4 of DG's chain in status.md. Order within one word is fixed
   `[0] ` where DD55 requires 3;
 - `$?` row 2: the swapped row compiles where DD55 requires SB5012;
 - the match row prints `n2 x=zz`; it should print y2.
+
+## DD139, 2026-12-13
+
+[DD139](../decisions/DD139-capture-single-producer.md) rule 4 makes a
+capture an assignment from one producer, not a body
+([journal 714](../journal/714-captures-hold-one-producer.md)). The
+producer's operands read the surrounding context, including `$?` and `$!`.
+Pending DG's ruling on FLAG F1, that supersedes the "Capture entry is
+separately settled" paragraph: no capture body starts fresh. A called
+function's body still does.
+
+Left-to-right order therefore also decides what a later capture's operand
+reads. bug-sb5012-sb5094-nested-body-flow's ev14 and ev13 join the two `$?`
+rows:
+- ev14, `/bin/sh -c "exit 3" || echo "$(echo "in=$?")" "$(t)"`, has row
+  1's shape and must read 3.
+- ev13, the swapped order with a `t` that leaves status 0, has row 2's
+  shape and must be SB5012.
+
+On 755ab7be all four programs draw SB5020 on `$(t)` by default. With
+`--no-taint`:
+- row 1 prints `[0] ` and row 2 compiles and prints ` [0]`, as recorded
+  above;
+- ev14 already prints `in=3`;
+- ev13 prints ` in=0`.
+
+The specs gate 3 asks for will need `$(t)`'s output handled.
+
+The rows themselves capture only named functions, so DD139 leaves them
+unchanged. `$(f)` runs `f` in this process and its writes persist (rule 5),
+which is the global-mutation row's premise. Gate 4's capture boundary now
+means `$(f)`'s function boundary, plus `$(exec f)`'s process boundary.
+`$(exec f ARGS…)` evaluates its operands left to right in the child (DD139
+decision 6); [capture-exec-fork](capture-exec-fork.md) owns that.

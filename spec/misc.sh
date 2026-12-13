@@ -191,10 +191,11 @@ else
 fi
 
 if in_modes native; then
-    run_sash_emit_ir 'str kernel=$(/bin/echo input)
+    run_sash_emit_ir 'fn read_row { if readline row { attest row [[ -n $row ]]; echo "$row" } }
+str kernel=$(/bin/echo input)
 attest kernel [[ $kernel == input ]]
 str buffered=$(echo text)
-str reader=$(if readline row { attest row [[ -n $row ]]; echo "$row" })
+str reader=$(read_row)
 echo "$kernel" "$buffered" "$reader"'
     [[ $rc = 0 && -z $err ]] && python3 "$ir_check" observations ir.json; chk jir.16
 else
@@ -937,7 +938,8 @@ h:1]" && -z $rerr ]]; chk cap.32
   # the capture anyway, in order.
   run_sash 'fn g -> int { echo G; return 1 }
 fn k -> int { echo "K$1"; return 2 }
-str s=$(echo x; int v=$(k $(g)); echo "$v")
+fn f { echo x; int v=$(k $(g)); echo "$v"; }
+str s=$(f)
 echo "[$s]"'
   [[ $rc = 0 && $out = "[x
 G

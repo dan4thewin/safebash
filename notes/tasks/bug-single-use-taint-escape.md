@@ -203,3 +203,44 @@ allowed wrapper capture and the in-body repair compile. Listed in status.md
 Focus item 2. Kept as kind bug: DG's 2026-12-07 rule states the exemption's
 intended extent and the excess is a taint escape, though DD127 still grants
 the broader permission (e4, e8) and reconciling it is part of this task.
+
+## DD139, 2026-12-13
+
+[DD139](../decisions/DD139-capture-single-producer.md) rule 2 refuses a
+capture that is not one producer, once
+[enforce-capture-single-producer](enforce-capture-single-producer.md)
+lands ([journal 714](../journal/714-captures-hold-one-producer.md)):
+- The transposed `str marker=$( value=$(…); echo done )` example (bad3)
+  becomes a rule 2 refusal. Its claim survives in the named
+  `load`/`marker` form (bad2).
+- DD127's anonymous-body `e8` is struck. Its named form, `fn g { t=$(-
+  getenv HOME); echo x }` with `str q=$(g)` and `attest t` after it, is
+  bad2's shape; DD127's e8 note now says so.
+
+At 755ab7be, bad1-bad4 still compile in native and C, printing `payload`,
+`done payload`, `done payload` and the program path (`argv A` includes
+argv[0], DD60). e8's named form prints `clean`, then `x /home/zz` under
+`HOME=/home/zz`. Its in-body repair, attesting `t` inside `g`, also
+compiles and prints the same.
+
+FLAG for DG: DG's rule compares `foo=$(f)` with `foo=$(BODY)`, and under
+DD139 that spelling exists only when `BODY` is one producer. Two readings:
+- **A, literal.** The exemption covers only a single-use function whose
+  body is one producer. `fn f { /bin/echo a; /bin/echo b }` with
+  `str x=$(f)` and `attest x [[ -n $x ]]` compiles today and prints both
+  lines. Under A, the caller's attest would be refused as for a shared
+  producer. Called twice, that program draws SB5100 today: "`f` is shared
+  … Capture and attest inside `f`, then export through a compiler-owned
+  buffer". A matches DG's 2026-10-31 motivating case, "encapsulating a
+  command/pipeline as the sole body of a function" (DD127).
+- **B, by meaning.** The transposition bounds what crosses, not the body's
+  syntax. The caller's adjacent attest covers the single-use function's
+  captured output; no named storage and no internal read cross. The
+  multi-statement program stays legal, and bad1, bad2 and bad4 stay
+  refusals.
+
+Recommendation: B. It keeps DD127 rule 2's wording, and DG's 2026-12-13
+"I don't want to hobble the expressive power of a function" weighs against
+A. Under either reading, gate 1's "transposed bodies" can be spelled only
+for one-producer bodies; under B, pin the multi-statement wrapper directly.
+This is DD139's FLAG F5.

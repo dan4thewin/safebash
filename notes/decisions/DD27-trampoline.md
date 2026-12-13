@@ -9,7 +9,8 @@ status: implemented
    iteration's arguments. Collection-slot tail rebinding is not supported.
 4. Every fresh private body lifetime is initialized; globals, arguments,
    collection slots and active enclosing bindings remain distinct (DD86).
-5. An anonymous capture body cannot borrow its enclosing function's tail loop.
+5. A capture is never a tail position and has no tail loop of its own; a
+   function it calls starts its own (DD139).
 
 ---
 
@@ -88,5 +89,7 @@ in it is not `g`'s self tail call: the body no longer inherits `g`'s tail
 loop, and the call is SB5037 like any other recursion. It used to branch to
 `g`'s loop header from inside the open capture, and the program printed
 nothing with status 0 (B59). The named-function case, B58, landed with F13.
+DD139 (2026-12-13) rejects `return` and every other statement in a capture,
+so B59's spelling can no longer be written.
 
 Specs `functions.sh` rec.5-rec.9; journal 542.

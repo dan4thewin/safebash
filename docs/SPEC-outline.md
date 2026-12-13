@@ -205,14 +205,14 @@
         2. `$(status)` is the keyword form of `$?`; direct getters use the surrounding context.
     3. Integer producers work as `$(f ...)` values.
         1. An integer-producer capture always consumes its integer, including through redirects; stdout remains an ordinary side effect.
-    4. Stdout bodies execute in the same process, inheriting live bindings; permitted global/enclosing effects persist.
-        1. New names belong to that capture; each invocation gives them meaningful zeros.
-        2. Active enclosing bindings retain their state.
-        3. Fresh status/latch permissions, loop and return context; nested bodies obey the same boundary.
-        4. Anonymous bodies start without caller-status permission.
-        5. Anonymous bodies may return void only; named callees retain their own return kinds.
+    4. A capture holds exactly one producer: a function call, external command, pipeline, value builtin, `$(<PATH)` or `$(exec f ...)`.
+        1. Pipeline stages are function calls, externals, `echo`, `write` or `:`; redirects and a leading `-`/`!` keep their meanings.
+        2. Everything else rejects, naming the repair: declarations, assignments, lists, compound commands, loops, tests, attest, jobs, effect builtins and empty `$()`.
+        3. A capture is not a body: no scope, status, latch, loop, tail or return context; operands, including `$?` and `$!`, read the surrounding context.
+        4. `$(f ...)` runs `f` in this process; its permitted effects persist, and `f` starts its own fresh contexts.
+        5. `$(exec f ...)` forks: the child evaluates the operands and runs `f`; only tainted output and an external-like status return, reaped privately. Integer functions reject.
         6. An enclosing operation's handling/discard does not reach into its operand captures.
-        7. Process-replacing `exec` is forbidden directly and through callees; descriptor-only `exec` and ordinary externals remain legal.
+        7. Process-replacing `exec` is forbidden in captured functions and their callees; descriptor-only `exec` and ordinary externals remain legal.
         8. A potentially connected writer is required after redirects.
     5. No stdout/file-capture word-splitting iteration.
 12. Input, process and generated values
@@ -273,12 +273,12 @@
         5. Forcing a read does not establish NUL-freedom or bypass non-taint checks.
     9. Ordinary caught attest must resolve every continuing path.
         1. Success validates; failure must directly replace the whole mutable subject with clean data, or leave the continuation.
-        2. Replacement permission is subject-specific and does not enter helpers, captures or children.
+        2. Replacement permission is subject-specific and does not enter helpers or children.
         3. Ordinary writes, unset, clean loop rebinding and self-copy through a forced read do not clear live unresolved taint.
         4. Noncontinuing paths retain their real outgoing state and terminal-handler obligations.
     10. Body ownership
         1. Resolve own acquisitions in the producing body, or immediately after its sole syntactic call site.
-        2. Ignore self-tail edges when counting sites; anonymous bodies are single-use.
+        2. Ignore self-tail edges when counting sites; `$(f)` and `$(exec f)` are call sites of `f`.
         3. A body cannot attest received taint.
         4. Shared bodies cannot export unresolved own taint through globals/slots; callers cannot attest their tainted output.
         5. Internally validated, buffer-only output can cross cleanly; a later kernel read is a new acquisition.
@@ -377,8 +377,8 @@
     2. Filename targets are strings and provably nonempty.
         1. Each string variable/cell component needs its own nonempty default or require disposition, except for the direct immutable-scalar proof below; neighboring literals alone do not suffice.
         2. Explicitly quoted integers qualify; direct captures/intrinsics must be bound before use as targets.
-        3. An immutable scalar directly tested by simple `-n`, `cpath?`, `p?`, `g?`, `-e`, `-f`, `-d`, `-r`, `-w`, `-x`, `-s`, `-L` or `-h` may omit its disposition when success holds on every reaching path; lexically nested captures may use the enclosing proof of the same binding.
-        4. Exactly one read of that binding may have literal neighbors added at the redirect site; quotes/braces preserve identity, but copies, derived values, named helpers and cells do not transfer the proof. Capture-local proofs do not escape to parents or siblings.
+        3. An immutable scalar directly tested by simple `-n`, `cpath?`, `p?`, `g?`, `-e`, `-f`, `-d`, `-r`, `-w`, `-x`, `-s`, `-L` or `-h` may omit its disposition when success holds on every reaching path; captures written in that body may use the proof.
+        4. Exactly one read of that binding may have literal neighbors added at the redirect site; quotes/braces preserve identity, but copies, derived values, named helpers and cells do not transfer the proof. A capture holds no test, so it establishes no proof.
         5. Compound predicates, comparisons, false-test deductions and nonempty initializers do not establish this proof; fresh lifetimes need a new test.
         6. Empty defaults, elision, forced reads and taint-disable switches do not establish nonemptiness; ordinary tests do not declassify tainted input.
     3. Redirect/close descriptor numbers are literal integers in `0..2147483647`; `close FD` closes one descriptor.
@@ -416,12 +416,12 @@
         1. Consume its integer or write `- wait`; it does not change `status`.
         2. `$(waitstatus)` reads the reaped outcome, or `-1` when none was reaped.
         3. `$(getcpid)`/`$!` and `waitstatus` are readable only in the immediately following statement under control-flow rules.
-        4. Named/anonymous bodies start without inherited latch permission.
+        4. Function bodies start without inherited latch permission; captures, including `$(wait)`, use the surrounding context.
     8. Pipes, logical connectors, redirects and `&` do not attach backward across a newline.
 20. Capture-conditions
     1. Capture-conditions combine an untyped binding with one eligible producer: `if NAME=$(PRODUCER...) { ... }`, for example.
-        1. Eligible producers: external command, named predicate, otherwise-legal pipeline, bare `arg`/`getenv`, direct `$(<PATH)`, `$(mkdtemp)`, or value-bearing regex producer.
-        2. No typed declaration, general expression, value-only capture, void/integer function or multi-statement-body capture-condition.
+        1. Eligible producers: external command, named predicate, `$(exec f ...)`, otherwise-legal pipeline, bare `arg`/`getenv`, direct `$(<PATH)`, `$(mkdtemp)`, or value-bearing regex producer.
+        2. No typed declaration, general expression, value-only capture or void/integer function capture-condition.
     2. Execute once; bind this attempt's bytes on success and failure, including empty/partial failure output.
         1. Handled `mkdtemp` creation failure binds empty text, never a previous pathname.
     3. Consume the producer's actual result; no assignment status or automatic taint clearance.

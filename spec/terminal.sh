@@ -447,15 +447,17 @@ ERR { int code=$?; - echo "$code:$phase:$n" }
 # EXIT may fault into ERR; fresh buffered captures in either handler are private.
 run_sash '
 str phase=main
+fn f { echo exit; :; }
 EXIT {
-    phase=$(echo exit; :)
+    phase=$(f)
     int n=0
     int zero=0
     n=$(( n / zero ))
 }
+fn g { - echo err; :; }
 ERR {
     int code=$?
-    str report=$(- echo err; :)
+    str report=$(g)
     - echo "$code:$phase:$report"
 }
 '
@@ -473,7 +475,8 @@ fn fill {
 }
 v=$(fill)
 EXIT { echo wrong }
-ERR { str report=$(- echo cleanup; :); - echo "$v:$report" }
+fn f { - echo cleanup; :; }
+ERR { str report=$(f); - echo "$v:$report" }
 '
 [[ $rc = 1 && $out = before:cleanup && -z $err &&
    $rerr == *"out of memory"* ]]; chk errresource.7
@@ -633,7 +636,8 @@ ERR { str result=\$(cap65); - echo \"\$result\" }"
 
 # A second allocation fault after failed startup terminates ERR once.
 run_sash_under '
-ERR { - echo attempted; str report=$(- echo captured; :); - echo "$report" }
+fn f { - echo captured; :; }
+ERR { - echo attempted; str report=$(f); - echo "$report" }
 ' strace -qq -o startup-second.trace -e trace=mmap \
     -e inject=mmap:error=ENOMEM:when=1
 [[ $rc = 1 && $out = attempted && -z $err &&
@@ -644,11 +648,13 @@ ERR { - echo attempted; str report=$(- echo captured; :); - echo "$report" }
 run_sash '
 fn finish { exit 0; - echo unseen }
 str pending=$(finish)
+fn f { int n=1; int zero=0; n=$((n / zero)); echo "$n"; }
 EXIT {
-    str completed=$(int n=1; int zero=0; n=$((n / zero)); echo "$n")
+    str completed=$(f)
     echo "$completed"
 }
-ERR { str report=$(- echo cleanup; :); - echo "${pending:!}:$report" }
+fn g { - echo cleanup; :; }
+ERR { str report=$(g); - echo "${pending:!}:$report" }
 '
 [[ $rc = 2 && $out = :cleanup && -z $err &&
    $rerr == *"division by zero"* ]]; chk errresource.11

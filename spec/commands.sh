@@ -1529,7 +1529,7 @@ echo $(( (f) )) > rarg.out
 /bin/cat rarg.out'
 [[ $rc = 0 && $out = 7 && -z $err && -z $rerr ]]; chk rarg.4
 
-run_sash 'echo $(echo one; echo two) > rarg.out
+run_sash 'fn f { echo one; echo two; }; echo $(f) > rarg.out
 /bin/cat rarg.out'
 [[ $rc = 0 && $out = $'one\ntwo' && -z $err && -z $rerr ]]; chk rarg.5
 

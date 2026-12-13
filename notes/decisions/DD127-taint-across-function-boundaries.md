@@ -7,7 +7,8 @@ status: accepted
 2. Resolve own taint beside its acquisition, or immediately after the body's
    sole call site. A callee cannot attest received taint.
 3. Count syntactic call sites, not executions; exclude self-tail calls.
-   Anonymous bodies are single-use; zero or multiple sites make a body shared.
+   A capture `$(f)` or `$(exec f)` is a call site of f, like a stage or job
+   (DD139); zero or multiple sites make a body shared.
 4. Shared bodies cannot leave their own unresolved taint in globals or slots.
    A shared producer's tainted output cannot be attested by its caller;
    clean buffered output and explicit forced reads remain available.
@@ -53,8 +54,9 @@ checks them.
 
 ## Terms
 
-- **Body** — a named function's body, or an anonymous `$( … )` body (DD#86,
-  2026-09-29: "a body is a function body"). Main, EXIT and ERR follow rule 1
+- **Body** — a named function's body~~, or an anonymous `$( … )` body (DD#86,
+  2026-09-29: "a body is a function body")~~. DD139 (2026-12-13) removes
+  anonymous capture bodies. Main, EXIT and ERR follow rule 1
   like any body. Their entry is not an authored call site, so rules 2 and 3
   do not apply to the roots themselves. DD#128 defines each handler's
   incoming-data contract and requires fresh acquisition before its own attest.
@@ -65,13 +67,13 @@ checks them.
     written, not how often it runs.
   - A self-tail call (DD#27) is the function's loop, not a site.
   - A tail call to another function is a site of that function.
-- **Single-use** — exactly one call site. An anonymous `$( )` body is
-  single-use by construction.
+- **Single-use** — exactly one call site. ~~An anonymous `$( )` body is
+  single-use by construction.~~
 - **Shared** — zero, two or more call sites. Zero counts as shared because
   there is no "after the call" to attest at.
 - **Own taint** — taint produced by a body's own commands, including the
-  commands of the single-use functions it calls and of the `$( )` bodies it
-  contains, all of which are transposed into it.
+  commands of the single-use functions it calls~~ and of the `$( )` bodies it
+  contains, all of which are~~, which are transposed into it.
 - **Received taint** — taint a name already carries when a body is entered.
 
 ## Channels
@@ -135,8 +137,8 @@ name itself:
 
 Each is reported at the call, naming the line in `f`. A body's verdicts
 therefore do not depend on its callers: each definition has an independent
-summary, reused at its calls. An anonymous `$( )` body is written where it is
-called, so its errors point at the line in the body.
+summary, reused at its calls. ~~An anonymous `$( )` body is written where it is
+called, so its errors point at the line in the body.~~
 
 ### The read boundary
 
@@ -227,9 +229,10 @@ would have to capture and attest: `x=$(head_id); attest x …; echo "$x"`.
 ### Edge cases
 
 - **A single-use call is a source site of its caller.** A statement that calls
-  a single-use function, or holds a `$( )`, and leaves own taint behind taints
+  a single-use function~~, or holds a `$( )`,~~ and leaves own taint behind taints
   those names exactly as an `argv` statement does: the attest follows it, and
-  in a shared caller it is the site SB5067 reports.
+  in a shared caller it is the site SB5067 reports. (Under DD139 a capture
+  writes names only through the function it calls.)
 - **Attesting a clean name** ~~is a no-op, legal anywhere.~~ changes no taint
   and requires no acquisition adjacency. Other attest-eligibility rules still
   apply, including DD#92's managed-`args` restriction. The doc comment on
@@ -449,8 +452,10 @@ attest v in a [[ -n $v ]]
 show =a
 ```
 
-e8 — an anonymous body taints an outer name; the attest follows the
-statement that holds the body:
+~~e8 — an anonymous body taints an outer name; the attest follows the
+statement that holds the body:~~
+
+<del>
 
 ```
 str t=clean
@@ -459,6 +464,16 @@ str q=$(t=$(getenv HOME); echo x)
 attest t [[ -n $t ]]
 /bin/echo "$q $t"
 ```
+
+</del>
+
+e8 is illegal under DD139 (2026-12-13): a capture cannot hold an assignment
+or a statement list. (Its bare lookup was already SB4018 under DD101.)
+Naming the body, `fn g { t=$(- getenv HOME); echo x }` with `str q=$(g)` and
+the attest of `t` after it, gives e4's names-outward shape reached through a
+capture. It compiles at `755ab7be`. DG's 2026-12-07 clarification rejects it
+(the `load`/`marker` example in `bug-single-use-taint-escape`). The attest
+belongs inside `g`, after its capture of `t`.
 
 c1 — a body writes its own taint into a cell:
 
@@ -501,7 +516,7 @@ below distinguishes what has landed from what remains.
 | e6a | SB5020 at the read | SB5020, reported at `show =a` |
 | e6b | compiles | SB5088, reported at `check =a` |
 | e6r | compiles | legal |
-| e8 | SB5067 | legal |
+| e8 | SB5067 | ~~legal~~ refused by DD139 rule 2 |
 | c1 | SB5021 at the write | SB5021 at the write |
 | c2 | SB5021 at the write | SB5021, reported at `f =a` |
 
@@ -534,7 +549,7 @@ probes, not walks for particular callers.
 The collection-slot analysis relies on DD#100's **strict non-aliasing
 contract**, settled by DG on 2026-11-02. Collection arguments have distinct
 identities and cannot overlap globals accessed by the body or its callees.
-The rule includes forwarding and anonymous bodies, applies statically and
+The rule includes forwarding~~ and anonymous bodies~~, applies statically and
 has no read-only or taint-inert exceptions. It is a language check, not an
 optional taint check.
 
@@ -643,9 +658,13 @@ up. DD128 adjacency and DD135 readonly imports are unchanged.
 
 ### Captures, value calls and child processes
 
-An anonymous capture gets its own return frame, inherits the enclosing taint,
+~~An anonymous capture gets its own return frame, inherits the enclosing taint,
 and merges its resulting taint back. It is single-use, so it has no SB5067
-firewall. Its reads and inherited attests are checked inside the body.
+firewall. Its reads and inherited attests are checked inside the body.~~
+Under DD139 (2026-12-13) a capture has no frame of its own: `$(f)` is an
+ordinary call of f, and `$(exec f)`'s child returns only tainted text. The
+anonymous frame described here remains in the implementation until
+`enforce-capture-single-producer` lands.
 
 Captures and arithmetic/value calls **union** their effects with the
 incoming state, rather than clearing names they resolve. A capture or call
@@ -726,7 +745,7 @@ taint and the producer's ownership; internal validation is not a trusted-pipe
 exception.
 
 Stdin obligations follow DD#122's lexical boundary. A parent reader consumes
-its private pipe; a function or anonymous capture called from that reader's
+its private pipe; a function ~~or anonymous capture~~ called from that reader's
 body uses ordinary stdin instead. Forked stages receive the preceding
 stage's output as stdin. A redirected statement suspends the private reader
 binding; an explicit stdin open introduces a new read source, still tainted,
@@ -795,7 +814,9 @@ The following remain:
 - **Counted jumps escaping an anonymous body:** the lowering defect remains
   `bug-counted-jump-crosses-capture-boundary`. B94's definition-order hole is
   fixed; B106's requested ordinary clean-split declassification is instead
-  superseded by DD#128's deliberate strict rule.
+  superseded by DD#128's deliberate strict rule. DD139 (2026-12-13) rejects
+  loops and counted jumps in a capture, so the anonymous case can no longer
+  be written.
 - **Arithmetic call arity:** a sexpr call with missing collection arguments
   can still escape SB5066 and reach a native ICE or invalid C output
   (`bug-sexpr-call-slot-arity-unchecked`). The mapper does not invent

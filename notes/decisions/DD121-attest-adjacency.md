@@ -218,8 +218,8 @@ on that subject's failed-attest path**. Thus `attest v [[ … ]] || v=8080`
 still works. An unrelated `v=8080`, buffer copy, clean loop binding or
 whole-collection unset changes the value but leaves it unresolved.
 
-Permission is subject-specific and does not enter a named helper, anonymous
-capture or forked child. It survives ordinary control flow within the failed
+Permission is subject-specific and does not enter a named helper, ~~anonymous
+capture~~ or forked child; DD139 removed anonymous capture bodies. It survives ordinary control flow within the failed
 branch, so each continuing branch may write its own clean replacement.
 Whole-collection unset and a clean value split can supply that replacement.
 Scalar unset remains illegal. `+=`, cell writes and cell unsets never
@@ -337,9 +337,10 @@ branch, and R2 requires the branch to resolve it before falling through.
 **The rule (DD#127):** a function with zero, two or more call sites may not
 leave behind taint produced by its own commands, on a global or on a
 collection slot (DD#100). It attests that taint inside itself, adjacently, by
-R1. A function with exactly one call site, and an anonymous `$( … )` body, is
+R1. A function with exactly one call site~~, and an anonymous `$( … )` body,~~ is
 part of the caller's statement: whatever it leaves tainted, the caller attests
-immediately after the call, or a later non-`:!` read is SB5020. Taint a body
+immediately after the call, or a later non-`:!` read is SB5020. (DD139 removes
+anonymous capture bodies; `$(f)` is an ordinary call site of f.) Taint a body
 receives is not its own, so it never makes SB5067, and the body cannot attest
 it either (see "What "adjacent" means, precisely").
 

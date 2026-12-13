@@ -1,0 +1,200 @@
+title: "Enforce DD139: a capture holds one producer"
+status: open
+priority: P2
+kind: compiler
+component: [sash]
+depends: []
+gates:
+  - "every DD139 rule 2 shape and every rule 3 refused builtin inside `$( … )` gets one located compile-time refusal naming the repair, in native, C and `--emit-ir`, with taint checking on and off"
+  - "every rule 1 producer keeps its result, taint, status, transport and capture-condition eligibility, including redirects, a leading `-` or `!`, `$(<FILE)`, `$(:)`, `$(! :)` and `$(wait)`"
+  - "no anonymous body survives validation: scope, status, latch, loop, tail and return context are the surrounding body's, and the producer's operands read its `$?` and `$!` (rule 4, FLAG F1)"
+  - "an `exec`-headed capture whose operand is not a user function is refused (rule 7); the transitive callee rule stays with q-exec-in-capture and `$(exec f)` with capture-exec-fork"
+  - "SB4045 keeps the lone fill, SB5073's multi-statement refusals fold into the new code, and a parse error inside a capture stays a parse error"
+  - "bare return, named status functions and their call-site handling, DD88 named-predicate capture conditions, direct integer captures (DD58) and DD101 lookup handling keep their contracts"
+  - "every subject spec follows its family's disposition below, at fresh ids above spec.db history; the vehicle conversions stay green"
+  - "the SB census is clean in both directions, a real-CLI reversion of the rule turns its specs red, and the predicted ordinary gate passes"
+
+# Enforce DD139: a capture holds one producer
+
+[DD139](../decisions/DD139-capture-single-producer.md) (DG, 2026-12-12/13)
+makes a `$( … )` capture an assignment from one producer, not a body or a
+subshell. This task implements rules 1-5 and rule 7's refusal of an
+`exec`-headed capture. Until it lands, the compiler accepts anonymous
+capture bodies under the superseded rulings; that acceptance is a gap, not
+an exception. [Journal 714](../journal/714-captures-hold-one-producer.md)
+records the decision and the measurements below.
+
+Owned elsewhere:
+- rule 6, `$(exec f ARGS…)`: [capture-exec-fork](capture-exec-fork.md).
+  Today `$(exec f)` gets SB5011 ("`exec` target 'f' not found"), so nothing
+  accepts that spelling in the meantime.
+- rule 7's transitive callee rule, `$(f)` where `f` or a callee runs `exec
+  PROGRAM`: [q-exec-in-capture](q-exec-in-capture.md), with cap.36.
+- the converter: [convert-capture-hoisting](convert-capture-hoisting.md).
+- the dead-write pin: [bug-sb5050-capture-writes](bug-sb5050-capture-writes.md),
+  which depends on this task.
+
+## Contract
+
+Rules 1-4 define the producers, the refused shapes, the builtin table and
+the not-a-body rule. DD139's decisions reported for veto apply:
+- one new diagnostic code, with text by shape. A compound or several
+  statements get "move this into a function; capture `$(f)` to share its
+  effects or `$(exec f)` to isolate them". A lone refused builtin gets
+  "NAME produces no captured value; run it as a statement".
+- precedence: SB4045's "fill produces no output" text keeps a lone fill
+  such as `$(keys m k)` (75.143). SB5073's multi-statement value-intrinsic
+  refusals fold into the new code (mkd.15, mkd.16, via.29). A parse error
+  inside a capture stays a parse error. mkd.40, `$(mkdtemp | /bin/cat)`,
+  is SB5073's builtin-stage refusal, which decision 4 does not cover; keep
+  it unless the shared classification makes folding simpler, and report
+  the choice.
+- `$()` is refused; the repair is `""`.
+- `-` and `!` keep their meanings at the head of a capture.
+
+Classify a capture once, in one shared place. Validation, the type
+checker, capture purity (`capture_purity.rs`) and the transform consume
+that classification. Do not add a private walker (see
+[sweep-private-duplicates-of-shared-walkers](sweep-private-duplicates-of-shared-walkers.md)).
+
+The machinery that exists only for anonymous bodies becomes unreachable:
+- the anonymous path of `transform::functions::lower_body`;
+- DD126 rule 5's fresh capture latches;
+- DD127's anonymous frames and single-use anonymous bodies;
+- DD119's proof crossing into a capture;
+- the capture rows of DD86's binding checks.
+
+How to retire it is an implementation-strategy fork with IR-schema
+consequences (DD104, `docs/IR.md`). One option narrows the AST/IR type
+after validation, so a later pass cannot see a multi-statement capture.
+The other keeps `Vec<Statement>`, with ICEs that name this rule. Either
+way, follow AGENTS.md's "Cold arms: ICE or answer?".
+
+FLAG for DG: this retirement fork needs DG's choice before implementing.
+Gate 3 also follows DG's ruling on DD139's FLAG F1: operands read the
+surrounding `$?`, reversing DD55's 2026-11-07 capture-body ruling.
+
+## Inventory at the DD139 commit
+
+A session-local scanner, run after the vehicle conversions, finds 204
+refused capture sites under 190 chk ids in 23 spec files:
+- 176 that a function can replace directly: 135 statement lists,
+  11 compounds (8 `if`, 2 `while`, 1 `for`), 4 declarations,
+  1 assignment, 3 `&&`/`||` lists, 2 tests, 3 fills, 1 background job, and
+  16 lone refused builtins;
+- 23 that need enclosing locals (12), positionals (5) or `$?` (6) passed;
+- 4 empty or malformed bodies;
+- cap.35's `$(exec /bin/echo hi)`.
+
+By file:
+- errors.sh 39, types.sh 27, taint.sh 25, scope.sh 16, collparam.sh 13 and
+  taint_switch.sh 11;
+- commands.sh, control_flow.sh and coverage.sh 9 each;
+- argv.sh, filetest.sh, functions.sh and undeclared.sh 6 each;
+- capture_cond.sh and return_kinds.sh 4 each, and pipe_functions.sh 3;
+- arith_literals.sh, misc.sh, regex.sh and slice.sh 2 each;
+- optional_args.sh, signals.sh and termination.sh 1 each.
+
+A dynamic census of a full sweep found 13 sites in programs the static scan
+cannot read:
+- six `sash-convert` outputs: convert.sh 57.207, 57.212, 57.220, 57.222,
+  57.224 and 57.225;
+- via.29, redirproof.40 and 75.143;
+- mkd.15, mkd.16 and mkd.40, which the census attributed to mkd.1 because
+  `run_refusal` builds them. That is the scanner's known blind spot.
+
+Once the rule exists, the sweep's own flips are the authoritative census.
+Reconcile them against these counts before predicting the gate.
+
+## Dispositions
+
+Most subjects pin the anonymous-body model itself. Decide each by its
+claim, not its spelling:
+- **The claim survives for a function** (scope, status, latches, taint,
+  slots). Respell it as a named function, unless an existing function-form
+  spec already pins the claim; then retire it as a rival.
+- **The claim is about the anonymous body.** Retire it. Pin the refusal
+  once per rule 2 shape and rule 3 builtin, not once per retired spec.
+- **The claim is about parsing.** Keep it. csc.1-csc.10 pin that a `$( )`
+  closer beats DD71 absorb. After this task, `echo $(int x=1)` is refused,
+  so assert the new refusal at the declaration, not SB4057 "unterminated".
+  cap.22, cap.23 and relex.9 stay parse errors.
+
+Hoisting every body in a scratch tree changed 35 results in 34 subject
+programs; via.21 and via.22 share one (journal 714):
+- 26 were still rejected, with a different code, message or column:
+  - av.c1, av.c2, av.c4, slotty.39, bindscope.41, cf.n19, cf.n20, fs.14;
+  - via.21, via.22, via.25, regexresult.37, csfx.7, csc.30, supval.25;
+  - 75.212, retkind.28, retkind.29, h128.atpred.6;
+  - 86.75, 86.76 and 86.79;
+  - 86.81 and 86.82. Hoisted, the body's `s` resolves to the later
+    top-level `int s`, so SB5082 becomes SB4030. 86.82's unhandled reads
+    show SB5020 first; `--no-taint` reveals its SB4030.
+  - 88.29 and 88.30. The hoist appeared to move them from SB4025 to SB5020,
+    but their unhandled `$x` fires SB5020 first. With `${x:!}`, the void
+    function form still draws SB4025 ("a named function must return a
+    status"), so the claim survives for a function.
+- atpred.4 and adjresolve.18 were placement artifacts of the conversion;
+  they gave DD139 decision 7.
+- csc.1-csc.4 compile clean today; see bug-sb5050-capture-writes.
+- retkind.31, `$(echo good; return 0)`, compiles clean, and with `return 1`
+  the status is silently dropped. The function form draws SB4016. This is
+  the gap reject-anonymous-capture-status-returns owned.
+- redirproof.37: a DD119 proof at the capture site does not reach a
+  function body (SB4030). The function form needs `${path:?msg}`.
+- intdisp.4: the body reads its function's slot `B`, and the plain hoist
+  drew SB5066. Renumbered to `A` and called as `$(f =B)`, it prints the
+  original `5 7 5 8`.
+
+Other specific ids:
+- cap.35 becomes rule 7's refusal at a fresh id; retire it.
+- cap4075.1 and cap4075.2 (capture_cond.sh:370-375) use `$(a >f; b)`.
+  Respell them so the SB4075 claim survives.
+- bodyjump.3 and bodyjump.7 (control_flow.sh:1290, 1350) are counted-jump
+  subjects of the done bug-counted-jump-crosses-capture-boundary. Their
+  capture shapes are refused; retire them, or respell the surviving claim.
+- jir.19 (misc.sh:238) pins the IR's `capture` scope owner (`docs/IR.md`
+  line 389, DD104), which becomes vacant.
+- The six convert.sh outputs follow convert-capture-hoisting if it has
+  landed. Otherwise they become refusals, predicted as flips and recorded
+  in that task. Re-run the dynamic census first: the convert-713 batch
+  (journal 713) may add rows whose output keeps a multi-statement capture,
+  such as bug-convert-test-capture-drops-collection-keyword's
+  `$(array a; a[0]=1; echo ${a[0]})`.
+
+## Inherited from reject-anonymous-capture-status-returns
+
+That task closed as superseded on 2026-12-13, and its preservation
+obligations move here:
+- bare `return` and fall-through stay legal in functions;
+- a named status function keeps its returns, and its call sites keep
+  explicit handling or discard, including `$(- status_f)`;
+- DD88 named-predicate capture conditions consume the callee's status,
+  without carrying condition or suppression context into its body;
+- direct integer captures (DD58) and DD101's lookup-status obligation stay.
+
+Do not silently drop a status or turn one into stdout.
+
+## Documentation
+
+When this lands, update the passages that describe anonymous bodies as
+current:
+- `docs/GUIDE.md` lines 114, 146-148, 185, 236, 276 and 310;
+- `docs/IR.md` line 389;
+- AGENTS.md's "Named and anonymous body lowering" paragraph;
+- `check_cmdsub_reads`'s doc comment (validate.rs), which still says a
+  capture "runs in a subshell".
+
+Then drop DD139's "implementation pending" notes, and the "until
+enforce-capture-single-producer lands" clauses in the DDs it struck.
+
+## Gate
+
+Assert the new code with its distinguishing text, never a bare `-n $err`.
+A code with several raise sites needs the message too. Run the SB census in
+both directions. Prove the rule by reversion: stub the classification to
+accept, rebuild, and count the red specs.
+
+The migration retires many ids, so raise `SPEC_PURGE_MAX` deliberately.
+Predict `NEW`, `RETIRED` and `FLIPS` from the disposition table before
+sweeping.

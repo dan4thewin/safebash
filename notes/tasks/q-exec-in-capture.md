@@ -133,3 +133,32 @@ x=$(exec 2>/dev/null; echo hi)`, which prints `after [hi]` in both backends.
 `fn f -> int { exec /bin/echo hi }` alone gets SB4037, so integer-helper
 fixtures need an explicit return after the exec (see
 q-exec-terminates-integer-function).
+
+## DD139, 2026-12-13
+
+[DD139](../decisions/DD139-capture-single-producer.md) rule 7 keeps this
+task's rule and divides its surface three ways
+([journal 714](../journal/714-captures-hold-one-producer.md)):
+- This task keeps the transitive refusal: `$(f)` where `f` or a callee runs
+  `exec PROGRAM`. That is cap.36's shape and the integer-helper case.
+- An `exec`-headed capture whose operand is not a user function, such as
+  cap.35's `$(exec /bin/echo hi)`, moves to
+  [enforce-capture-single-producer](enforce-capture-single-producer.md). It
+  retires cap.35 at a fresh id.
+- `exec PROGRAM` inside `$(exec f)`'s forked child is FLAG F2, owned by
+  [capture-exec-fork](capture-exec-fork.md). It stays rejected for now.
+
+Anonymous capture bodies are refused under DD139 rule 2, so gate 2's
+"capture placement, conditional paths, wrappers, nested captures and forked
+child bodies" now means the bodies of functions reached from `$(f)`,
+including their callees and the captures inside them. Gate 3's fd-only `exec`
+lives in functions and at top level.
+
+The legal fd-only control recorded in the grooming note,
+`str x=$(exec 2>/dev/null; echo hi)`, is a statement list and becomes a
+rule 2 refusal. Respell it as `fn quiet { exec 2>/dev/null; echo hi }` with
+`str x=$(quiet)`. On 755ab7be that prints `after [hi]` in native and C. The
+redirect persists past the capture (DD139 rule 5): a later
+`- /bin/ls /nonexistent-zz` prints nothing on stderr, while the same
+program without the capture shows ls's error. Assert that persistence too,
+since `$(f)` sharing effects is the contract.
