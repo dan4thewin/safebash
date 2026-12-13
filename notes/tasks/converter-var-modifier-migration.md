@@ -1,17 +1,17 @@
 title: "sash-convert: migrate dropped ${var:OP} modifiers → native builtins/forms"
-status: open
+status: done
+outcome: pushed
 priority: P3
 kind: component
 component: [sash-convert]
 depends: [vet-var-modifiers]
 gates:
-  - "`${x^^}`/`${x,,}` → `$(toupper x)`/`$(tolower x)`"
+  - "`${x^^}`/`${x,,}` → `$(toupper \"$x\")`/`$(tolower \"$x\")`"
   - "`${x^}`/`${x,}` (first-char case) → toupper/tolower on the first char + concat, or MANUAL if not 1-to-1"
-  - "`${x#pat}`/`${x##pat}`/`${x%pat}`/`${x%%pat}` → `$(sub …)` (or `$(basename)`/`$(dirname)` where the pattern is `.*/`/`/[^/]*$`)"
-  - "`${x/pat/rep}`/`${x//pat/rep}` → `$(sub x pat rep)`/`$(gsub x pat rep)` (glob→regex where needed)"
-  - "`${x:=default}` → `x=${x:-default}` (assign-default desugar)"
+  - "Literal scalar prefix/suffix stripping and replacement use text-projected sub/gsub; glob, dynamic and non-1:1 cases get MANUAL"
+  - "Assign-default uses an equivalent same-position assignment only when faithful; other mutation contexts get MANUAL"
   - "`${x:+alt}` → `[[ -n $x ]] && …` form or a conditional; MANUAL if not 1-to-1"
-  - "`${x:?msg}` → an explicit emptiness check + error; MANUAL (murky under sash's no-unset model)"
+  - "Keep literal `:-`/`:?` and substring forms; dynamic disposition operands need explicit MANUAL guidance"
   - "ambiguous/non-1-to-1 cases fall back to a MANUAL annotation (never emit wrong code)"
 
 # sash-convert: migrate the dropped `${var:OP}` modifiers
@@ -38,14 +38,19 @@ migration to the kept forms and the string builtins.
 | `${x/p/r}` `${x//p/r}`    | `$(sub x p r)` / `$(gsub x p r)` (glob→regex) |
 | `${x:=d}`                 | `x=${x:-d}` (assign-default desugar)         |
 | `${x:+a}`                 | `[[ -n $x ]] && a` / conditional, else MANUAL |
-| `${x:?m}`                 | explicit emptiness check + error (MANUAL)    |
+| `${x:?m}`                 | kept for literal messages (DD77)            |
 | `${arr[@]/p/r}` `[@]//`   | `for x in @arr; do … $(sub/gsub $x p r) …; done` |
 | `${arr[@]#p}` `[@]##`     | `for x in @arr; do … $(sub $x '^p_regex' '') …; done` |
 | `${arr[@]%p}` `[@]%%`     | `for x in @arr; do … $(sub $x 'p_regex$' '') …; done` |
 | `${arr[@]^^}` `[@],,`     | `for x in @arr; do … $(toupper/tolower $x) …; done` |
 
-Note the kept forms are unchanged and need no rewrite: `${x:-default}`
-(now a full interpolating word, `:- ≡ "…"`), `${x:off:len}` (substring),
+The table's old variable-name builtin arguments are historical: current
+builtins take values, and `sub`/`gsub` text captures explicitly discard their
+boolean with `$(- …)`. Glob-to-regex and array-loop sketches are not automatic
+equivalences; the MANUAL fallback governs ambiguous cases.
+
+Kept forms include literal `${x:-default}` and `${x:?message}` (DD65/DD77);
+dynamic defaults/messages require explicit control flow. `${x:off:len}` (substring),
 `${x:s/re/sub/[g]}` (sed — stays `/`//` operator internally).
 
 ## Notes
@@ -77,3 +82,12 @@ boolean, so a text-only use needs `$(- sub "$x" re '')` or it is SB4018;
 `basename`/`dirname` take values. (3) `:-` defaults are literal-only (DD65
 rule 1, SB4070), so lines 46-47 ("kept forms … need no rewrite") are false,
 and `${x:=d}` → `x=${x:-d}` holds only for a literal d.
+
+## Completed on the converter branch, 2026-12-13
+
+[Journal 713.07](../journal/713.07-literal-parameter-modifiers.md) records
+the literal-scalar mechanical paths, explicit MANUAL boundaries and current
+DD corrections above. All 394 converter specs pass after rebuilt source
+reversion turns 27 red. The full 14534-identity gate passes with 27 new
+identities and no failures or flips. Delivery is on `sash-convert-713`;
+native compiler/runtime and capture-isolation work are unchanged.

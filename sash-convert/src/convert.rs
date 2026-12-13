@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use tree_sitter::Node;
 
 mod cases;
+mod modifiers;
 
 /// A source-level patch: insert or replace text.
 #[derive(Debug, Clone)]
@@ -391,6 +392,9 @@ fn walk_node(
             }
         }
         "expansion" => {
+            if modifiers::convert(node, source, patches, prefix_lines, collections) {
+                return;
+            }
             // `${i}` — a bare braced read. The node text has to be tested,
             // not just the child count: `${#s}` is also one `variable_name`
             // child, and treating it as a plain read drops the length
@@ -2864,7 +2868,7 @@ fn convert_expansion(
         let inner = &text[2..text.len() - 1];
         if is_param_transform(inner) {
             let line = node.start_position().row;
-            prefix_lines.push((line, "# MANUAL: ${var@X} parameter transformation not supported in sash — use ${var^^}/${var,,} for case".into()));
+            prefix_lines.push((line, "# MANUAL: ${var@X} parameter transformation not supported in sash — use toupper/tolower for case".into()));
         }
     }
 }

@@ -6,7 +6,7 @@ set -eu
 # Run only in native mode to avoid 3× redundancy.
 [[ ${SASH_MODE:-native} != native ]] && exit 0
 setup convert
-plan=367
+plan=394
 echo "1..$plan" >&3
 
 set +e
@@ -591,11 +591,11 @@ echo "${#a}"
 echo "${#a[@]}"'
 [[ $rc = 0 && $out == *'$(strlen ${a[0]})'* && $out == *'$(len a)'* && -z $err ]]; chk 57.78
 
-# 57.79 `${##…}` is a prefix strip, not a length — left alone
+# 57.79 `${##…}` is a prefix strip, not a length.
 run_convert '#!/bin/bash
 p=aabb
 echo "${p##a}"'
-[[ $rc = 0 && $out == *'${p##a}'* && $out != *'strlen'* && $out != *'len '* && -z $err ]]; chk 57.79
+[[ $rc = 0 && $out == *'$(- sub "$p"'* && $out != *'strlen'* && $out != *'len '* && -z $err ]]; chk 57.79
 
 # 57.80 DD#97: bash declares an array implicitly; the keyword is introduced
 run_convert '#!/bin/bash
@@ -3155,6 +3155,55 @@ if case $x in a) true;; esac; then echo yes; fi' 'statement/status context'; chk
 
 cv713_case_review 'x="a*x"
 case $x in "a*"?) echo mixed;; [!a-c-]) echo class;; esac' '^a\*.$'; chk cv713.77
+
+cv713_roundtrip 'x=AbC; echo "${x^^}:${x,,}"' ABC:abc; chk cv713.78
+cv713_roundtrip 'x="a b"; echo "before ${x^^} after"' 'before A B after'; chk cv713.79
+cv713_roundtrip 'x=prepreword; echo "${x#pre}:${x##pre}"' preword:preword; chk cv713.80
+cv713_roundtrip 'x=wordpostpost; echo "${x%post}:${x%%post}"' wordpost:wordpost; chk cv713.81
+cv713_roundtrip 'x="a.b[a]"; echo "${x#"a."}:${x%"[a]"}"' 'b[a]:a.b'; chk cv713.82
+cv713_roundtrip 'x=ababa; echo "${x/a/X}:${x//a/X}"' Xbaba:XbXbX; chk cv713.83
+cv713_roundtrip 'x=ababa; echo "${x/#a/X}:${x/%a/X}"' Xbaba:ababX; chk cv713.84
+cv713_roundtrip 'x=ababa; echo "${x/a}:${x//a}"' baba:bb; chk cv713.85
+cv713_roundtrip "x=aba; echo \"\${x/a/'\\z'}\"" '\zba'; chk cv713.86
+cv713_roundtrip 'x=""; x=${x:=word}; echo "$x"; x=${x:=other}; echo "$x"' $'word\nword'; chk cv713.87
+cv713_roundtrip 'x=abc; echo "${x:-fallback}:${x:?required}:${x:1:2}"' abc:abc:bc; chk cv713.88
+
+cv713_modifier_review() {
+    local source=$1 original=$2 code=$3 annotation mode converted bad=0
+    for annotation in no yes; do
+        if [[ $annotation = yes ]]; then
+            run_convert_annotate "$source"
+        else
+            run_convert "$source"
+        fi
+        converted=$out
+        [[ $rc = 0 && -z $err && $converted = *'# MANUAL: parameter modifier:'* \
+           && $converted = *"$original"* ]] || bad=1
+        for mode in native c; do
+            SASH_MODE=$mode run_sash "$converted"
+            [[ $rc != 0 && $err = *"$code"* ]] || bad=1
+        done
+    done
+    [[ $bad = 0 ]]
+}
+
+cv713_modifier_review 'x=abc; echo "${x^}"' '${x^}' SB4034; chk cv713.89
+cv713_modifier_review 'x=a/b; echo "${x##*/}"' '${x##*/}' SB4034; chk cv713.90
+cv713_modifier_review 'x=abc; echo "${x/a*/z}"' '${x/a*/z}' SB4034; chk cv713.91
+cv713_modifier_review 'x=abc; p=a; echo "${x/$p/z}"' '${x/$p/z}' SB4034; chk cv713.92
+cv713_modifier_review 'x=abc; r=z; echo "${x/a/$r}"' '${x/a/$r}' SB4034; chk cv713.93
+cv713_modifier_review 'x=""; echo "${x:=word}"' '${x:=word}' SB4034; chk cv713.94
+cv713_modifier_review 'x=abc; echo "${x:+yes}"' '${x:+yes}' SB4034; chk cv713.95
+cv713_modifier_review 'a=(abc); echo "${a[@]^^}"' '${a[@]^^}' SB4034; chk cv713.96
+cv713_modifier_review 'a=(abc); echo "${a[0]^^}"' '${a[0]^^}' SB4034; chk cv713.97
+cv713_modifier_review 'z=dflt; y=${x:-$z}; echo "$y"' '${x:-$z}' SB4070; chk cv713.98
+cv713_modifier_review 'z=message; x=abc; echo "${x:?$z}"' '${x:?$z}' SB4070; chk cv713.99
+cv713_modifier_review 'echo "${HOME^^}"' '${HOME^^}' SB4034; chk cv713.100
+cv713_modifier_review 'x=abc; echo "${x^^[ab]}"' '${x^^[ab]}' SB4034; chk cv713.101
+cv713_modifier_review 'declare -i x=0; x=${x:=4}; echo "$x"' '${x:=4}' SB4034; chk cv713.102
+run_convert 'x=abc; echo "${x@U}"'
+[[ $out = *'use toupper/tolower for case'* && $out != *'use ${var^^}'* ]]; chk cv713.103
+cv713_roundtrip 'declare -i n=12; echo "${n^^}"' 12; chk cv713.104
 
 set -e
 tally
