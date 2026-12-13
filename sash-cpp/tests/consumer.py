@@ -325,6 +325,43 @@ def ordinary_control(suite, document):
                 "ordinary functions carry unnecessary machinery: " + scaffolding.decode())
 
 
+def report_control(suite, document):
+    code = control_translation(suite, "readable-report", document)
+    require(b"static void emit_report()" in code and
+            b"::sash_generated::emit_report();" in code,
+            "report function/call lost its natural signature")
+    require(b'report_file = (report_dir + std::string("/daily.txt", 10));' in code,
+            "report path acquired unnecessary construction steps")
+    require(re.search(rb"for \(item = [^\n;]+; [^\n;]*item <= [^\n;]+;"
+                      rb" item = sash::add\(item, [^\n]+\)\) \{", code),
+            "report traversal lost its structured header")
+    require(b"if (source_test(" in code and b"continue;" in code and
+            b"total = sash::add(total, item);" in code,
+            "report selection or checked accumulation lost its source shape")
+    require(b'std::vector<std::string>{(report_file + std::string(":", 1)),'
+            b' std::to_string(total)}' in code,
+            "report output arguments were unnecessarily staged")
+    for scaffolding in (b"SourceTransfer", b"TransferKind::", b"goto loop_",
+                        b"while (true)", b"for (;;)", b".push_back("):
+        require(scaffolding not in code,
+                "simple report carries unnecessary machinery: " + scaffolding.decode())
+
+
+def reader_header_control(suite, documents):
+    pipeline = control_translation(suite, "readers", documents["readers"])
+    require(b"if (sash::readline(local_line)) {" in pipeline,
+            "stdin reader condition was unnecessarily materialized")
+    headers = re.findall(rb"while \([A-Za-z_][A-Za-z_0-9]*\.readline\((\w+)\)\) \{",
+                         pipeline)
+    require(set(headers) == {b"outer", b"head"},
+            "pipeline readers lost direct lexical loop headers")
+    stdin = control_translation(suite, "reader-stdin", documents["reader-stdin"])
+    require(b"if (sash::readline(blank)) {" in stdin,
+            "standalone reader condition acquired a statement lambda")
+    require(b"(void)(sash::readline(first));" in stdin,
+            "unused reader verdict acquired temporary storage or lost execution")
+
+
 def effectful_control(suite, document):
     code = control_translation(suite, "control-header-effects", document)
     require(re.search(rb"while \(\[&\]\(\) -> bool \{\s*"
@@ -936,6 +973,9 @@ def main():
                lambda: expression_controls(suite, documents["readable-expressions"]))
     suite.case("readable-control",
                lambda: ordinary_control(suite, documents["readable-control"]))
+    suite.case("readable-report",
+               lambda: report_control(suite, documents["readable-report"]))
+    suite.case("readable-reader-headers", lambda: reader_header_control(suite, documents))
     suite.case("control-header-effects",
                lambda: effectful_control(suite, documents["control-header-effects"]))
     suite.case("control-counted", lambda: counted_control(suite, documents))

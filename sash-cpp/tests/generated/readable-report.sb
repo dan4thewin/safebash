@@ -1,0 +1,14 @@
+str report_dir=reports
+
+fn emit_report {
+    str report_file="$report_dir/daily.txt"
+    int item=0
+    int total=0
+    for (( item=1; item<=4; item+=1 )) {
+        if (( item == 2 )) { continue }
+        (( total += item ))
+    }
+    echo "$report_file:" $total
+}
+
+emit_report

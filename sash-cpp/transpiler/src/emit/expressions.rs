@@ -840,7 +840,7 @@ impl Emitter<'_> {
                 let (last, earlier) = items.split_last().ok_or("empty arithmetic comma")?;
                 for item in earlier {
                     let value = self.arithmetic(item)?;
-                    self.discard_arithmetic(value);
+                    self.discard_value(value);
                 }
                 return self.arithmetic(last);
             }

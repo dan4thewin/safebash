@@ -1,0 +1,27 @@
+int visit=0
+for (( visit=0; visit<2; visit+=1 )) {
+    if read $'one\@two\@' _batch {
+        echo if $(len _batch)
+    }
+}
+
+for input in $'left\@right\@' $'next\@' "" {
+    if read "$input" _fresh {
+        echo repeat $(len _fresh)
+    } else {
+        echo expired $(len _fresh)
+    }
+}
+
+echo $'left\nright' | while readline _line {
+    echo line "${_line:!}"
+}
+echo "eof:[${_line:!}]"
+
+array ordinary=(prior)
+if read $'new\@' ordinary { echo append $(len ordinary) }
+if read "" ordinary {
+    echo unexpected
+} else {
+    echo empty $(len ordinary)
+}

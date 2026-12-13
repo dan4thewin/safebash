@@ -5,33 +5,29 @@ modified: 2026-12-13
 
 ## Focus
 
-**Readable-oracle rehabilitation is the current priority.** DG's actual
-22-line example became 358 C++ lines, including a 190-line generic preamble
-and 70 numbered temporaries. The [rehabilitation coordinator](tasks/cpp-readable-oracle-output.md)
-now owns shared support packaging, source names, expression-first emission,
-natural control flow and actual generated-output acceptance. Both portable
-execution and the human-comprehensible oracle are requirements.
-Further capability expansion is paused. The
-[shared-support increment](journal/096-readable-oracle-rehabilitation.md)
-and [source-name increment](journal/097-readable-source-names.md) are complete:
-generated programs include `sash/source.hpp` rather than copying the adapters,
-and ordinary names/underscores survive with collision-safe lexical allocation.
-The [expression-first increment](journal/098-expression-first-emission.md)
-is also complete: ordinary composition and fixed argument lists render
-directly, with selective snapshots/sequencing for effects, checked failures
-and lazy alternatives. The
-[structured-control increment](journal/099-structured-control-emission.md)
-is complete: ordinary signatures, conditions and while/until/C-for headers
-are recognizable C++, with direct transfers where lexical C++ scopes permit
-them. Counted destinations and reader cleanup retain explicit routing.
-The fresh 158-fixture Linux campaign preserves behavior. All implementation
-prerequisites are complete; integrated readability acceptance remains open
-and is the next rehabilitation task.
+**Readable-oracle rehabilitation is complete.** The
+[coordinator](tasks/cpp-readable-oracle-output.md) and
+[integrated acceptance owner](tasks/cpp-readable-output-acceptance.md) are
+closed by [journal 101](journal/101-readable-output-acceptance.md). Actual
+default translations now expose source names, direct composition, natural
+signatures and structured control flow, using `sash/source.hpp` for shared
+adapters. Selective sequencing and explicit counted/reader transfers remain
+where effects, lifetimes or cleanup require them.
 
-[Journal 100](journal/100-readable-cpp-before-and-after.md) shows one inert
-14-line source program and both complete default translations: 265 C++ lines
-before all four rehabs, 49 now, with numbered temporaries reduced from 25 to
-zero. It records the improvement without closing that integrated review.
+Simple reader conditions and streaming headers now render directly too.
+Discarded reads still execute, and scratch setup remains per attempt.
+The integrated review also repaired native/C scalar-value reader truth and
+condition classification. The fresh Linux GCC/C++17 campaign covers 160
+fixtures, 246 generated executions, 245 native comparisons and 307 boundary
+groups. No renewed platform campaign or whole-language completion is claimed.
+
+[Journal 100](journal/100-readable-cpp-before-and-after.md) shows the inert
+14-line report before all four implementation rehabs and afterward: 265 C++
+lines become 49, with 25 numbered temporaries becoming zero. Journal 101
+includes the full accepted translation again; it remains byte-identical,
+now protected by permanent corpus and source-shape assertions.
+Both portability and readable-oracle quality remain requirements for the
+separately owned language/runtime work.
 
 Continue DG's authorized [current-main roadmap](tasks/cpp-current-main-roadmap.md)
 in `/home/dg/src/safebash-cpp-work`, branch `cpp-current-main-integration`.
@@ -269,7 +265,7 @@ their separate semantics.
 `--emit-ir --skip-regex-validation` delegates literal syntax to the selected
 C++ engine; shared frontend language, immutable-value `r?` proof and taint
 checks remain. No regex certificates or consumer flow checker are added.
-The corpus has 158 sources, 244 C++ executions and 243 native comparisons, with
+The corpus has 160 sources, 246 C++ executions and 245 native comparisons, with
 five explicit native-only file expectations for the pending ordering repair.
 `operand-order` separately asserts native's existing hoisted-word output and
 C++'s required preservation of earlier values.
@@ -296,13 +292,13 @@ groups. Runtime/generated execution passes on all three and supported GNU
 ASan, with 100 runtime groups and four helper I/O cases; that ASan campaign
 independently generates its own corpus.
 Those cross-toolchain measurements are historical, not evidence for the latest
-increment. Journal 099's fresh Linux GCC 9.4.0/C++17 campaign passes 303
+increment. Journal 101's fresh Linux GCC 9.4.0/C++17 campaign passes 307
 consumer-boundary groups, four regex-helper cases, 106 runtime groups,
-244 generated executions and 243 native comparisons. All three new generated
-shape assertions fail on the frozen original consumer; four independent
-compiled regressions detect their predicted control-flow failures. The native
-preservation gate passes rows 8735865-8749717 with 13,831 passes, 22 existing
-skips and no additions, flips or retirements.
+246 generated executions and 245 native comparisons. Both new generated
+shape groups fail on the pre-rehabilitation consumer; five independent
+compiled regressions detect discarded-read, scratch-renewal, shared-classifier
+and native/C truth failures. The report's complete C++ is in that journal.
+Journal 099 records the preceding structured-control campaign.
 Journal 098 records the preceding expression-first campaign.
 Journal 097's preceding GCC 9.4.0/C++17 campaign passes 292 consumer
 boundary groups, four helper I/O cases, 106 runtime groups, 231 generated
@@ -337,9 +333,10 @@ early-publication prediction correction.
 Journal 091 retains the preceding runtime/native repairs, ten calibrated
 directory-fault injections and compiled consumer/runtime controls. Its accepted
 producer and final compiler identities remain distinct; no old corpus is relabeled.
-The latest native gate has 13,853 checks: 13,831 passing and the same 22 C
-skips, preserving all 13,853 preceding identities/statuses with no new IDs,
-flips or retirements. The block is 8735865-8749717; units are 309/27/20.
+The latest native gate has 13,859 checks: 13,837 passing and the same 22 C
+skips, preserving all 13,853 preceding identities/statuses with six new
+`readval` mode IDs and no flips or retirements. The block is
+8749718-8763576; units are 309/27/20.
 Journal 095's preceding gate added the twelve dual-mode `aconv` identities
 at rows 8680453-8694305; those additions are not part of the readability work.
 The preceding gate's 52 additions and five retirements were adopted trace
@@ -365,10 +362,10 @@ with journals [070](journal/070-ordered-operand-captures.md),
 
 ## Next deliveries
 
-Continue expression-first and structured-control emission under
-the [rehabilitation coordinator](tasks/cpp-readable-oracle-output.md), then
-integrated generated-output acceptance. Shared support and source names are
-complete; capability expansion below remains paused behind the readability work.
+The [rehabilitation coordinator](tasks/cpp-readable-oracle-output.md) and
+integrated generated-output acceptance are complete. Shared support, source
+names, direct expressions, structured control flow and simple reader headers
+no longer block the separately owned capability work below.
 
 [Process/reader generation](tasks/cpp-process-reader-emission.md) is complete
 within the documented admitted surface.

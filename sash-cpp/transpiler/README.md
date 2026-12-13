@@ -14,10 +14,11 @@ replacement for `sash --emit-c`.
 Generated C++ must also be a human-comprehensible oracle. Current output
 preserves ordinary source names and renders simple expressions, fixed argument
 lists, function signatures and loop headers directly, retaining sequencing
-and transfer machinery where required. The implementation increments are
-complete; [integrated readability acceptance](../../notes-exp/tasks/cpp-readable-output-acceptance.md)
-still takes priority over further capability expansion. The hand-written
-examples are the style target, not a substitute for reviewing actual output.
+and transfer machinery where required.
+[Integrated readability acceptance](../../notes-exp/tasks/cpp-readable-output-acceptance.md)
+is complete for the documented subset; later capabilities must preserve that
+standard. The hand-written examples remain the style target, not a substitute
+for reviewing actual output.
 
 ## Build and use
 
@@ -447,7 +448,7 @@ select explicit products; the native comparison passes its runtime through
 validator selection is not overwritten. Ordinary runtime tests also pin
 empty, malformed, long and unreadable input against that actual local helper.
 
-The 158 [source fixtures](../tests/generated/) have 244 C++ executions:
+The 160 [source fixtures](../tests/generated/) have 246 C++ executions:
 fresh locals and typed calls, C-for continuation, four collection slot types,
 snapshot versus live lookup, exact counted values, capture/status handling,
 atomic target publication, source descriptors, ordered redirects, inputs,
@@ -506,9 +507,12 @@ Readability fixtures pin lexical source spellings, direct expressions and fixed
 lists, natural signatures/conditions/loop headers and needed-only transfer
 machinery. Lazy/effectful headers, counted destinations and reader callbacks
 retain independent execution expectations alongside those shape assertions.
+The inert report also pins the complete ordinary source shape. Simple
+reader conditions and streaming headers render directly; scratch attempts
+retain fresh setup, and discarded verdicts do not discard the read.
 A producer/consumer handshake distinguishes streaming from eager spooling;
 large output and early-close SIGPIPE are also asserted.
-243 executions also run natively; the target-specific regex fixture
+245 executions also run natively; the target-specific regex fixture
 has independent C++ expectations instead. Assertions in [generated.py](../tests/generated.py)
 are independent expected bytes/status/file state, not regenerated goldens.
 Only native collection-order chunks are normalized; C++ order is asserted.
@@ -547,19 +551,24 @@ corpus. The preceding GNU ASan campaign generated and executed its own corpus.
 External fixture paths must exist on each execution host;
 the fixtures use shared `/usr/bin/printf`, `/usr/bin/true`, `/bin/cat` and
 `/bin/test` paths.
-The current harness has 303 boundary-control groups and four
+The current harness has 307 boundary-control groups and four
 actual-helper I/O controls. The runtime has 106 groups.
-The latest ordinary GCC 9.4.0/C++17 run covers those counts and all 158
+The latest ordinary GCC 9.4.0/C++17 run covers those counts and all 160
 fixtures; no new Clang, Apple or sanitizer run is claimed.
+[Journal 101](../../notes-exp/journal/101-readable-output-acceptance.md)
+records integrated readability acceptance, the complete generated report,
+direct reader headers and five independently compiled regression controls.
+The coupled native/C scalar-reader repair makes truth describe the current
+input and preserves earlier command checking.
 [Journal 099](../../notes-exp/journal/099-structured-control-emission.md)
-records structured-control rendering, three original-emitter shape failures
+records the preceding structured-control rendering, three original-emitter shape failures
 and four independently compiled control-flow regressions.
 [Journal 098](../../notes-exp/journal/098-expression-first-emission.md)
 records the preceding expression-first increment;
 [journal 097](../../notes-exp/journal/097-readable-source-names.md) and
 [journal 096](../../notes-exp/journal/096-readable-oracle-rehabilitation.md)
-record source names and shared support. Integrated readability review remains
-open despite completion of these implementation increments.
+record source names and shared support. These increments and the integrated
+review close the rehabilitation, not whole-language or platform completion.
 [Journal 095](../../notes-exp/journal/095-scalar-converting-attests.md)
 records the earlier scalar converting attests, original-consumer refusals and six compiled
 regression mechanisms, plus the coupled native minimum/type-check repairs.

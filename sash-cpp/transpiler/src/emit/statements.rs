@@ -189,7 +189,7 @@ impl Emitter<'_> {
                         usage == Use::Statement,
                         "unsupported: arithmetic result context",
                     )?;
-                    self.discard_arithmetic(value);
+                    self.discard_value(value);
                     Ok(None)
                 }
             }

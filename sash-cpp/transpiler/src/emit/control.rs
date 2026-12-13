@@ -109,6 +109,17 @@ impl Emitter<'_> {
                 this.statement(stmt, Use::Statement)?;
             }
             let expression = match &last.kind {
+                StmtKind::Command { args, .. }
+                    if matches!(
+                        this.checked.operation(id(last)?)?.target,
+                        CommandTarget::Builtin {
+                            builtin: Builtin::Read
+                        }
+                    ) =>
+                {
+                    this.begin_construction(id(last)?)?;
+                    return Ok(this.reader_value(last, args, None)?.into_code());
+                }
                 StmtKind::ArithTest { expression } => {
                     format!("({}) != 0", this.arithmetic(expression)?)
                 }

@@ -7,16 +7,26 @@ impl Emitter<'_> {
         args: &[Expr],
         usage: Use,
     ) -> Result<Option<String>, String> {
-        self.prepared_reader(node, args, usage, None)
+        let mut verdict = self.reader_value(node, args, None)?;
+        if matches!(usage, Use::Condition | Use::Forward) {
+            self.retain(&mut verdict, "read_result");
+        }
+        Ok(match usage {
+            Use::Condition => Some(verdict.into_code()),
+            Use::Statement | Use::Discard => {
+                self.discard_value(verdict);
+                None
+            }
+            Use::Forward => Some(self.temp(&format!("SourceStatus{{last_status, {verdict}}}"))),
+        })
     }
 
-    fn prepared_reader(
+    pub(super) fn reader_value(
         &mut self,
         node: &Stmt,
         args: &[Expr],
-        usage: Use,
         prepared: Option<&str>,
-    ) -> Result<Option<String>, String> {
+    ) -> Result<Value, String> {
         let name = self.checked.operation(id(node)?)?.name.as_str();
         let bulk = name == "read";
         ensure(
@@ -73,20 +83,15 @@ impl Emitter<'_> {
         } else {
             operation
         };
-        let result = self.temp(&operation);
-        let verdict = if bulk {
+        Ok(if bulk {
+            let result = self.temp(&operation);
             let nonempty = self.temp(&format!("!{result}.empty()"));
             self.line(&format!(
                 "sash::append_batch({target_name}, std::move({result}));"
             ));
-            nonempty
+            Value::retained(nonempty)
         } else {
-            result
-        };
-        Ok(match usage {
-            Use::Condition => Some(verdict),
-            Use::Statement | Use::Discard => None,
-            Use::Forward => Some(self.temp(&format!("SourceStatus{{last_status, {verdict}}}"))),
+            Value::ordered(operation)
         })
     }
 
@@ -119,9 +124,7 @@ impl Emitter<'_> {
             attempts.push(attempt);
         }
         let enclosing = self.reader.take();
-        let value = self
-            .prepared_reader(node, args, Use::Condition, source.as_deref())?
-            .ok_or("redirected reader has no verdict")?;
+        let value = self.reader_value(node, args, source.as_deref())?;
         self.reader = enclosing;
         self.line(&format!("{verdict} = {value};"));
         for attempt in attempts.into_iter().rev() {

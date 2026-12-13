@@ -962,6 +962,7 @@ fn emit_map_from_array(
 fn emit_split_value(e: &mut Emit, source: &SsaValue, array: &str, types: &VarTypes) {
     let table_expr = lookup_table_var(array, types);
     let (vp, vl) = lower_value_as_str(e, source, types);
+    writeln!(e.out, "    __test_result = ({vl} > 0) ? 1 : 0;").unwrap();
     writeln!(
         e.out,
         "    if ({vp}) sash_split_into_array({vp}, {vl}, 0, 1, (unsigned char*){tbl});",

@@ -1,5 +1,5 @@
 title: Rehabilitate generated C++ as a readable oracle
-status: open
+status: done
 priority: P1
 kind: work
 depends:
@@ -32,13 +32,29 @@ operations own process, I/O, failure and resource mechanics.
 | [Source names](cpp-source-name-emission.md) | **Done:** recognizable names with necessary collision/keyword disambiguation |
 | [Expression-first emission](cpp-expression-first-emission.md) | **Done:** ordinary expressions and fixed argument lists; selective sequencing |
 | [Structured programs](cpp-structured-control-emission.md) | **Done:** natural function signatures, conditions and loop headers; scoped transfer machinery |
-| [Readable-output acceptance](cpp-readable-output-acceptance.md) | Actual generated examples, structural regressions and behavioral preservation |
+| [Readable-output acceptance](cpp-readable-output-acceptance.md) | **Done:** actual generated examples, structural regressions and behavioral preservation |
 
 Support packaging, names and expression rendering are independent work;
 structured headers consume the expression renderer. Acceptance integrates
 them. Delivery may be serial without inventing prerequisite edges.
-Further language-family expansion is paused behind this correction; the
+The correction is complete; the
 [language-completion owner](cpp-language-completion.md) remains open.
+
+## Acceptance, 2026-12-13
+
+[Journal 101](../journal/101-readable-output-acceptance.md) completes the
+integrated review against the hand-written models. The inert report is now
+in the generated corpus, with assertions on its natural function, path
+expression, C-for, selection, checked accumulation and fixed output arguments.
+Its complete 49-line translation remains identical to journal 100's output.
+Simple readers now also render directly in conditions and streaming headers;
+scratch renewal, discarded reads and necessary cleanup retain their semantics.
+
+Fresh Linux GCC/C++17 acceptance covers 160 fixtures and 246 generated
+executions. Original and independently regressed consumers prove the shape
+and behavioral assertions can fail. The coupled native/C scalar-reader fix
+passes the ordinary preservation gate. No whole-language completion, new
+platform campaign or optional pretty-output mode is claimed.
 
 ## Boundaries
 

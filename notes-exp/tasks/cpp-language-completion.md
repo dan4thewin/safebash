@@ -20,11 +20,12 @@ This is the final consumer-coverage owner under the
 [first generated slice](cpp-first-generated-slice.md). It can develop
 independent operation families while its completion prerequisites progress.
 
-As of 2026-12-11, further feature expansion is paused behind
-[readable-oracle rehabilitation](cpp-readable-oracle-output.md), at DG's
-direction. Preserve the supported behavior below while correcting the actual
-emitted C++; source-shaped output is a delivery requirement, not a separate
-pretty-printing option.
+DG's [readable-oracle rehabilitation](cpp-readable-oracle-output.md) is
+complete as of 2026-12-13, with integrated generated-output acceptance in
+[journal 101](../journal/101-readable-output-acceptance.md). It removes that
+prerequisite to further feature expansion, not the remaining work below.
+Preserve source-shaped output alongside behavior in every later increment;
+readability is a delivery requirement, not a separate pretty-printing option.
 
 - [ ] Work from the operation-level baseline inventory, shared producer
   facts, and explicit capability refusals. Assign every remaining entry to

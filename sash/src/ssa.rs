@@ -2250,6 +2250,7 @@ pub(crate) fn sets_condition_status(inst: &SsaInst) -> bool {
         | SsaInst::Test(..)
         | SsaInst::ReadLine { .. }
         | SsaInst::ReadArray { .. }
+        | SsaInst::SplitValue { .. }
         | SsaInst::GlobFill { .. }
         | SsaInst::MatchInto { .. }
         | SsaInst::AttestAll { .. }
@@ -2270,7 +2271,6 @@ pub(crate) fn sets_condition_status(inst: &SsaInst) -> bool {
         | SsaInst::MapFromArray { .. }
         | SsaInst::LifetimeStart { .. }
         | SsaInst::CollectionPublish { .. }
-        | SsaInst::SplitValue { .. }
         | SsaInst::ArgvFill { .. }
         | SsaInst::KeysFill { .. }
         | SsaInst::SliceFill { .. }

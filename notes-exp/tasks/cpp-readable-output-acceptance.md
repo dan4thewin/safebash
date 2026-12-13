@@ -1,5 +1,5 @@
 title: Gate the readability of actual generated C++
-status: open
+status: done
 priority: P1
 kind: work
 depends:
@@ -17,17 +17,17 @@ Acceptance owner for [readable-oracle rehabilitation](cpp-readable-oracle-output
 Execution coverage did not detect the emission drift. Hand-written examples
 remain useful models but cannot certify what `sash-to-cpp` produces.
 
-- [ ] Establish a small representative set: scalar composition, named calls,
+- [x] Establish a small representative set: scalar composition, named calls,
   checked arithmetic, branches/C-for, typed collections and capture/pipeline/
   redirect boundaries. Use safe authored programs and existing fixtures.
-- [ ] Review the generated C++, not hand-edited replacements. Pin meaningful
+- [x] Review the generated C++, not hand-edited replacements. Pin meaningful
   source-shape properties in the existing harness without freezing incidental
   temporary numbering or treating a line-count threshold as readability.
-- [ ] Keep required sequencing visible and explain exceptional scaffolding;
+- [x] Keep required sequencing visible and explain exceptional scaffolding;
   simple cases must not pay every complex case's cost.
-- [ ] Preserve independent execution expectations for common semantics and
+- [x] Preserve independent execution expectations for common semantics and
   explicit target differences. Use the existing before/reversion discipline.
-- [ ] Reconcile the capability manifest, runtime header packaging, examples,
+- [x] Reconcile the capability manifest, runtime header packaging, examples,
   coordinator and current status. Report actual platform evidence; portable
   C++17 emission alone is not a new macOS execution claim.
 
@@ -35,7 +35,7 @@ DG's operational example may be regenerated privately for inspection only,
 without execution or modification of the original files. The ordinary output,
 not a separate display mode, must satisfy both portability and oracle roles.
 
-## Partial evidence, 2026-12-12
+## Prerequisite evidence, 2026-12-12
 
 Shared-support, source-name, expression-first and structured-control increments
 now have actual generated-output assertions in the existing consumer harness.
@@ -52,6 +52,32 @@ counted destinations, premature reader returns and eager conditions.
 [Journal 099](../journal/099-structured-control-emission.md) records its
 158-fixture Linux campaign and preservation gate.
 
-These bounded assertions do not replace the representative integrated review
-above. All implementation prerequisites are complete; this acceptance owner
-and the coordinator remain open. No new macOS execution claim follows.
+Those bounded assertions supplied prerequisites, not the integrated review.
+
+## Delivered, 2026-12-13
+
+[Journal 101](../journal/101-readable-output-acceptance.md) records the
+representative review and includes the complete default translation of
+journal 100's inert report. The report is now a permanent generated fixture
+with independent execution and source-shape assertions. Its 49-line output
+is unchanged from journal 100: this increment closes integrated acceptance
+rather than manufacturing another reduction in that already-readable case.
+
+The review found a remaining simple-reader gap. Reader values now share the
+existing ordered-value machinery, allowing direct `if` and streaming-loop
+headers without losing discarded reads, scratch renewal or cleanup. A coupled
+native/C repair supplies scalar-value reads' current-input truth and prevents
+their conditions from unchecking an earlier command.
+
+Original-consumer shape controls and five independently compiled regressions
+detect the intended failures; all private mutations are restored. The fresh
+Linux GCC 9.4/C++17 campaign passes 160 fixtures, 246 generated executions,
+245 native comparisons, 307 boundary groups, 106 runtime groups and four
+helper controls. The ordinary native gate passes 13,859 checks with 22
+existing skips, six new mode IDs and no flips or retirements.
+
+The acceptance owner and rehabilitation coordinator are complete. The
+hand-written examples remain the style reference; no change to their source
+contracts was required. Whole-language completion, generated signals, ERR
+attempts, renewed platform campaigns and `notes-exp/` consolidation remain
+separate. This is not new macOS execution evidence.

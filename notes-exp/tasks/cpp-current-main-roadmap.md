@@ -25,14 +25,15 @@ using the native pipeline. A native-free source-to-IR path is not required.
 Source-shaped output and library/runtime-owned behavior remain the consumer
 contract; the consumer does not repeat source-language checking.
 
-**Current priority, 2026-12-11:** DG directed
-[readable-oracle rehabilitation](cpp-readable-oracle-output.md). Generated
-C++ must serve both portable execution, including the macOS route, and a
-human-comprehensible oracle. Further capability expansion is paused while
-shared support packaging, source names, expression rendering and ordinary
-control flow are corrected and assessed on actual generated programs.
-The existing functional deliveries remain valid; they did not establish
-that the output met the hand-written examples' readability standard.
+**Readability milestone complete, 2026-12-13:** DG directed
+[readable-oracle rehabilitation](cpp-readable-oracle-output.md), now closed
+by [integrated acceptance](cpp-readable-output-acceptance.md). Shared support,
+source names, direct expressions and structured control flow are assessed
+on actual generated programs, with necessary sequencing and cleanup retained.
+Generated C++ must continue to serve both portable execution, including the
+macOS route, and a human-comprehensible oracle. The existing functional
+deliveries alone had not established that readability. Remaining language
+families retain their owners; this acceptance adds no new platform claim.
 
 Starting provenance:
 

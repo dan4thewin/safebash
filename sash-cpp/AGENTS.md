@@ -33,7 +33,8 @@ include; do not undefine generator-owned macros such as `INT64_C`.
 Expression emission uses `emit/values.rs::Value` to distinguish retained values,
 delayed reads and ordered evaluations. Keep ordinary composition direct; use
 the shared sequencing helpers before later effects can invalidate a read or
-overtake a checked failure. Reached discarded arithmetic must still execute.
+overtake a checked failure. Reached discarded ordered values, including
+arithmetic and reads, must still execute.
 
 Control rendering uses checked scalar signatures and retained lexical jump
 destinations. Direct break/continue requires a matching actual C++ scope;

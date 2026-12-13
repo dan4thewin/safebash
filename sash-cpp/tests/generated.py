@@ -19,6 +19,9 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / "tests" / "generated"
 WIRE_VERSION = 9
 EXPECTED = {
+    "readable-report": b"reports/daily.txt: 8\n",
+    "reader-header-scratch": b"if 2\nif 2\nrepeat 2\nrepeat 1\nexpired 0\n"
+    b"line left\nline right\neof:[]\nappend 2\nempty 2\n",
     "readable-control": b"for:4:5\nwhile:2\nwhile:0\nuntil:2\nnumber:42\nstatus:256:0\nfalse:1\nsize:2\n",
     "control-header-effects": b"prefix:5:10\nbody:3\nstep:4\nhit:1\nhit:2\nlazy:2\n"
     b"index:0\nindex:1\nindex:3\nupdate:4:10\n",
@@ -445,7 +448,8 @@ CASES = [
         ("lookup-key", b"first-required"), ("lookup-default", b"first-required"))
 ] + [
     (name, [], 0, None)
-    for name in ("readable-control", "control-header-effects", "control-counted",
+    for name in ("readable-report", "reader-header-scratch", "readable-control",
+                 "control-header-effects", "control-counted",
                  "readable-expressions", "source-names", "source-name-scopes",
                  "attest-convert-values", "attest-convert-contexts",
                  "collection-pairs", "collection-keys",

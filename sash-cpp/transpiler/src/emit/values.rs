@@ -77,7 +77,7 @@ impl std::ops::Deref for Value {
 }
 
 impl Emitter<'_> {
-    pub(super) fn discard_arithmetic(&mut self, value: Value) {
+    pub(super) fn discard_value(&mut self, value: Value) {
         if value.evaluation == Evaluation::Ordered {
             self.line(&format!("(void)({value});"));
         }
