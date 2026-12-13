@@ -2136,6 +2136,17 @@ pub struct Pipeline {
     pub negated: bool,
 }
 
+impl Pipeline {
+    /// DD#55: does any stage keep its status? The aggregate is the worst
+    /// status over the stages not marked `-`, so a pipeline whose every stage
+    /// is suppressed has no status left to consume. It is still a legal
+    /// statement. Peels with [`Statement::stage_marks`], as lowering's
+    /// per-stage suppression mask does, so the two cannot disagree.
+    pub(crate) fn has_unsuppressed_stage(&self) -> bool {
+        self.commands.iter().any(|stage| !stage.stage_marks().1)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct If {
     pub condition: Body,

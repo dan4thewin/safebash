@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup errors
-plan=732
+plan=735
 echo "1..$plan" >&3
 
 set +e
@@ -4329,6 +4329,47 @@ run_sash 'fn f { /bin/echo in; return 1 }
 # 55.147 a right side that succeeds still exits 0
 run_sash '- /bin/false || /bin/true'
 [[ $rc = 0 && -z $out && -z $err && -z $rerr ]]; chk 55.147
+
+# 55.148-55.150: a pipeline whose every stage is `-` leaves a discarded status,
+# as a lone `- cmd` does (55.15), so a later `$?` is SB5012's discarded
+# refusal. The aggregate covers only unsuppressed stages, and with none left
+# the read compiled and saw a 0 nothing produced. 55.150 is the control: a
+# partial pipeline keeps its aggregate, and an all-suppressed one stays legal.
+#
+# 55.148 at top level, including three stages and a redirected stage
+bad=0
+for flags in '' --no-taint --no-taint-cst; do
+    for source in $'- /bin/sh -c "exit 4" | - /bin/cat\necho "st=$?"' \
+        $'- /bin/echo a | - /bin/cat | - /bin/cat\necho "st=$?"' \
+        $'- /bin/sh -c "exit 4" >/dev/null | - /bin/cat\necho "st=$?"'; do
+        SASH_CFLAGS="$flags" run_sash "$source"
+        [[ $rc != 0 && -z $out && $err == *':2:6: error [SB5012]'* \
+            && $err == *'explicitly discarded'* ]] || bad=1
+    done
+done
+[[ $bad = 0 ]]; chk 55.148
+
+# 55.149 forwarded by `return $?` from a function body
+bad=0
+for flags in '' --no-taint --no-taint-cst; do
+    SASH_CFLAGS="$flags" run_sash $'fn f { - /bin/false | - /bin/false; return $? }\n- f'
+    [[ $rc != 0 && -z $out && $err == *':1:44: error [SB5012]'* \
+        && $err == *'explicitly discarded'* ]] || bad=1
+done
+[[ $bad = 0 ]]; chk 55.149
+
+# 55.150 the handled branch reads the unsuppressed stage's 3, not the
+# suppressed stage's 4
+bad=0
+for flags in '' --no-taint --no-taint-cst; do
+    SASH_CFLAGS="$flags" run_sash '- /bin/sh -c "exit 4" | /bin/cat
+echo "st=$?"
+if - /bin/sh -c "exit 4" | /bin/sh -c "/bin/cat; exit 3" { echo yes } else { echo "st=$?" }
+- /bin/echo a | - /bin/cat
+echo done'
+    [[ $rc = 0 && $out = $'st=0\nst=3\na\ndone' && -z $err && -z $rerr ]] || bad=1
+done
+[[ $bad = 0 ]]; chk 55.150
 
 # relex.1-relex.11: text re-parsed out of a quoted capture, a subscript index
 # or a sed field reports its real source position (batch-531 B3: each re-parse

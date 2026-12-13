@@ -52,6 +52,16 @@ to grant whole-list reach. Coordinate review of errors.sh 55.145-55.147
 and any changed contracts, without duplicate coverage or predicting impact
 from only that three-spec block.
 
+The all-suppressed classification exists as
+`ir::Pipeline::has_unsuppressed_stage`, peeling with `stage_marks` as
+lowering's per-stage mask does. SB5012's `discards_status` and the taint
+abort accounting use it
+([bug-sb5012-misses-all-suppressed-pipeline](bug-sb5012-misses-all-suppressed-pipeline.md),
+journal 715). Use it for the consumer refusals too; do not add a second
+predicate. After that fix, `$?` in a handling branch of an all-suppressed
+condition pipeline draws SB5012 too. The condition itself still compiles;
+rejecting it is this task's work.
+
 ## Required boundaries and preservation controls
 
 Follow the existing shared predicate/statement classification and walkers.

@@ -77,7 +77,10 @@ in-statement order rows that still fail.
 
 ### Retirement options
 
-FLAG for DG: this retirement fork needs DG's choice before implementing.
+DG chose **B** on 2026-12-13: validate, then narrow. Under the bug policy,
+[bug-sb5012-misses-all-suppressed-pipeline](bug-sb5012-misses-all-suppressed-pipeline.md)
+landed first ([journal 715](../journal/715-a-pipeline-with-nothing-left.md)).
+The options are kept below as the record of the choice.
 
 Facts at 5f27c28d:
 - The AST holds a capture as `ExprKind::CommandSubstitution(Body)`, a

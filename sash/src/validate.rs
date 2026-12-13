@@ -4311,7 +4311,7 @@ fn leaf_status_after(stmt: &Statement) -> Option<StatusState> {
     if let StmtKind::Redirected(r) = &stmt.kind {
         return leaf_status_after(&r.body);
     }
-    if is_suppressed(stmt) {
+    if discards_status(stmt) {
         return Some(StatusState::Discarded);
     }
     if is_command_like(stmt) || is_assignment_from_arith(stmt) || is_capture_condition_stmt(stmt) {
@@ -4466,8 +4466,16 @@ fn stmt_uses_status(stmt: &Statement) -> bool {
     !spans.is_empty()
 }
 
-fn is_suppressed(stmt: &Statement) -> bool {
-    matches!(&stmt.kind, StmtKind::Suppressed(_))
+/// `- cmd` discards its result, and so does a pipeline whose every stage is
+/// `-`: its aggregate covers no stage, so `$?` after `- a | - b` would read
+/// a status nobody produced. A partially suppressed pipeline keeps the
+/// aggregate over its other stages.
+fn discards_status(stmt: &Statement) -> bool {
+    match &stmt.kind {
+        StmtKind::Suppressed(_) => true,
+        StmtKind::Pipeline(p) => !p.has_unsuppressed_stage(),
+        _ => false,
+    }
 }
 
 /// A trace note (trial DD#138) is a command that leaves status untouched; its
@@ -8767,7 +8775,7 @@ fn taint_multi_stage_pipeline(
     sx: &SlotCx,
     diags: &mut Vec<Diagnostic>,
 ) {
-    let checked = !sx.handled && p.commands.iter().any(|s| !s.stage_marks().1);
+    let checked = !sx.handled && p.has_unsuppressed_stage();
     if checked {
         sx.record_abort(tainted);
     }

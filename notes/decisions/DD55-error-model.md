@@ -203,7 +203,10 @@ current native/C emitters still write fragments separately.
 `- cmd` suppresses the implicit check. The command runs, its exit
 status is discarded. `$?` is not available after `- cmd` — reading
 `$?` after `-` is a compile error. You said you don't care; you
-don't get to inspect it.
+don't get to inspect it. The same holds after a pipeline whose every
+stage is `-`: its aggregate covers no stage (rule 7). That read compiled
+and saw 0 until 2026-12-13
+([journal 715](../journal/715-a-pipeline-with-nothing-left.md)).
 
 The operation's recoverable attached-redirect failure is discarded too
 (DD130). A fatal fault is never discarded or inverted into a normal

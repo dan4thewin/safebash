@@ -1,5 +1,6 @@
 title: "Bug: `$?` after an all-suppressed pipeline reads a fabricated 0 instead of drawing SB5012"
-status: open
+status: done
+outcome: pushed
 priority: P2
 kind: bug
 component: [sash]
@@ -8,7 +9,30 @@ gates:
   - "A `$?` read after a pipeline whose every stage is suppressed with `-` draws SB5012 with the discarded reason, at top level and in function bodies, including `return $?`, in native and C and independently of taint switches"
   - "Partially suppressed pipelines keep reading their aggregate over the unsuppressed stages, and an all-suppressed pipeline stays a legal statement"
   - "The all-suppressed classification is the one reject-discarded-status-consumers uses, not a private predicate"
-  - "Focused specs pin both refusals and a partial-pipeline control in both backends, each failing on the pre-fix binary; the full gate passes with measured predictions"
+  - "Focused specs pin both refusals, each failing on the pre-fix binary, and a partial-pipeline control, in both backends; the full gate passes with measured predictions"
+
+## Resolution (journal 715)
+
+`ir::Pipeline::has_unsuppressed_stage` is the one all-suppressed
+classification. It peels each stage with `Statement::stage_marks`, as
+lowering's per-stage suppression mask does. `leaf_status_after` now treats
+`- cmd` and a pipeline with no unsuppressed stage alike, through
+`discards_status`, so d6 and n3 draw SB5012 with the discarded reason at the
+`$?` read. `taint_multi_stage_pipeline` replaced its inline copy of the test
+with the shared predicate, and
+[reject-discarded-status-consumers](reject-discarded-status-consumers.md)
+is directed to it.
+
+d1, n7, d2 and d7 are unchanged, an all-suppressed pipeline is still a legal
+statement, and an all-suppressed condition still compiles; refusing it
+remains the consumer task's. `$?` in such a condition's handling branch now
+draws the same discarded SB5012.
+
+errors.sh `55.148` and `55.149` pin the two refusals, at top level and in a
+function's `return $?`, and `55.150` is the partial-pipeline control. Each
+loops over no flag, `--no-taint` and `--no-taint-cst`. The pre-fix binary
+fails the two refusals in both modes and passes the control. The full gate
+passes with six predicted first-ever ids and no flips or retirements.
 
 ## Found
 

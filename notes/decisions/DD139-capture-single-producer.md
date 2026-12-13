@@ -362,11 +362,18 @@ exec vs no exec; F5 by meaning".
   [bug-single-use-taint-escape](../tasks/bug-single-use-taint-escape.md)
   has the probes.
 
-Still open: enforcement's retirement fork.
+Enforcement's retirement fork had four options:
+- narrow the capture's type in the parser;
+- narrow it after validation;
+- keep `Vec<Statement>` with ICEs;
+- narrow only the lowering.
+
 [enforce-capture-single-producer](../tasks/enforce-capture-single-producer.md)
-sets out four options: narrow the capture's type in the parser, narrow it
-after validation, keep `Vec<Statement>` with ICEs, or narrow only the
-lowering.
+sets them out. DG chose B on 2026-12-13: validate, then narrow. The validator
+refuses each shape with a located diagnostic that names the repair; one
+conversion then gives every later pass a one-producer type. The
+anonymous-body machinery is deleted rather than guarded, and the IR moves
+to version 10.
 
 ## Measurement
 
