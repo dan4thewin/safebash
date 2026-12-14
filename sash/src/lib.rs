@@ -893,7 +893,7 @@ fn run_semantic_checks(
     // question, and `--no-taint` must not carry one into lowering, where
     // `VersionState::define` asserts it never arrives.
     let (bindings, mut tdiags) = validate::check_binding_facts(program, names);
-    let mut taint_analysis = validate::check_taint(program, &bindings.scratch);
+    let mut taint_analysis = validate::check_taint(program, &bindings.scratch, &names.discards());
     if source_taint == TaintEnforcement::Enforced {
         tdiags.append(&mut taint_analysis.diagnostics);
     }
@@ -2642,7 +2642,11 @@ echo "$text"
         let prepared = prepare_program("input-contexts.sb", INPUT_CONTEXTS, &[]);
         let mut bound = prepared.source.bound;
         bound.walk_source_nodes_mut(&mut |_, source| source.id = None);
-        let analysis = validate::check_taint(&bound, &scratch::Bindings::default());
+        let analysis = validate::check_taint(
+            &bound,
+            &scratch::Bindings::default(),
+            &prepared.source.names.discards(),
+        );
         assert!(analysis.diagnostics.is_empty());
         assert!(analysis.input_observations.borrow().is_empty());
     }

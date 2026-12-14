@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup taint
-plan=577
+plan=596
 echo "1..$plan" >&3
 
 set +e
@@ -3544,10 +3544,14 @@ echo "$x $y"'
    $err == *':4:1: error [SB5100]'* && $err == *':7:1: error [SB5088]'* &&
    $err == *':7:1: error [SB5100]'* ]]; chk adjpolicy.3
 
+# outown.18, .19, .25 and .28 each end with a second capture of `raw` taken on
+# trust, to keep it shared: a bare call is not an acquisition (journal 718),
+# and with `raw` unshared these preservation specs would pin nothing.
 run_sash 'fn raw { /bin/echo hello }
 str x=$(raw)
 echo "${x:!}"
-raw'
+str z=$(raw)
+echo "${z:!}"'
 [[ $rc = 0 && $out = $'hello\nhello' && -z $err && -z $rerr ]]; chk outown.18
 
 # The nested capture is not an output path of the outer capture.
@@ -3556,7 +3560,8 @@ fn f { str y=$(raw); echo "${y:!}"; /bin/echo outer; }
 str x=$(f)
 attest x [[ -n $x ]]
 echo "$x"
-raw'
+str z=$(raw)
+echo "${z:!}"'
 [[ $rc = 0 && $out = $'inner\nouter\ninner' && -z $err && -z $rerr ]]; chk outown.19
 
 # In-place value calls, unlike nested captures, write to the enclosing capture.
@@ -3626,7 +3631,8 @@ fn consume {
     echo "$x"
 }
 raw | consume
-raw'
+str z=$(raw)
+echo "${z:!}"'
 [[ $rc = 0 && $out = $'file\nhello' && -z $err && -z $rerr ]]; chk outown.25
 
 # Calls and captures in a parent reader's body use stdin, not its private pipe.
@@ -3653,12 +3659,17 @@ echo "${z:!}"'
 [[ $rc != 0 && $err == *':4:1: error [SB5100]'* &&
    $err == *'`raw` is shared (its output reaches the acquisitions at 2:7, 6:7)'* ]]; chk outown.56
 
+# The forced read disposes of the capture (DD#128 rule 9); the replacement
+# still has to drop its owner, or the attest would cover `raw`'s output. The
+# second capture keeps `raw` shared, as in outown.18.
 run_sash 'fn raw { /bin/echo hello }
 str x=$(raw)
+_="${x:!}"
 echo fresh | readline x
 attest x [[ $x == fresh ]]
 echo "$x"
-raw'
+str y=$(raw)
+echo "${y:!}"'
 [[ $rc = 0 && $out = $'fresh\nhello' && -z $err && -z $rerr ]]; chk outown.28
 
 # outown.57 and .60 replace outown.29 and .32, whose second use was a bare call.
@@ -3891,9 +3902,11 @@ echo "$x"'
 [[ $rc != 0 && $err == *':9:6: error [SB5020]'* ]]; chk loopflow.13
 
 # The while condition belongs to its own loop, not the enclosing for.
+# The body is dead but checked as reached, so it must neither write `x` nor
+# loop back to a second acquisition over the first (DD#128 rule 9).
 run_sash 'str x=clean
 for k in a b { _="$k"
-    while x=$(/bin/echo dirty); break { x=clean }
+    while x=$(/bin/echo dirty); break { break }
     attest x [[ $x == dirty ]]
     x=clean
 }
@@ -3977,13 +3990,15 @@ echo "${x:!}"'
    $err == *'`fill`'* ]]; chk loopflow.19
 
 # Quiet inner-loop probes keep the enclosing depth without exporting exits.
+# The forced read disposes of the deposit without resolving it, so
+# `continue 2` still carries taint to the outer header (DD#128 rule 9).
 run_sash 'str x=clean
 for outer in a b { _="$outer"
     x=$(/bin/echo clean)
     attest x [[ $x == clean ]]
     for inner in c d {
         echo "$x"
-        if [[ $inner == c ]] { x=$(/bin/echo dirty); continue 2 }
+        if [[ $inner == c ]] { x=$(/bin/echo dirty); _="${x:!}"; continue 2 }
         x=clean
     }
 }'
@@ -4161,6 +4176,212 @@ if /bin/false { echo wrong } else {
     if attest key value in empty p? { echo "empty:$?" } else { fail }
 }'
 [[ $rc == 0 && $out == $'failed:1\npassed:0\nempty:0' ]]; chk atteststatus.2
+
+# dispose.N: DD#128 rule 9 (SB5114; DG 2026-12-09, with appends and the
+# pipeline failure edge ruled 2026-12-14). A write to a binding that still
+# holds an acquisition nothing has disposed of is refused, whatever kind of
+# write it is. An attest, a forced read (`:!`) or `len` disposes of the
+# acquisition, and so does the acquisition's own failure edge. Each refusal is
+# pinned by location and the codes are counted, so a co-fired diagnostic cannot
+# stand in for the rule. The positives go red only under the reversion stubs
+# recorded in journal 719.
+_sb5114() { # _sb5114 L:C NAME WHERE-ACQUIRED
+    [[ $err == *":$1: error [SB5114] write to '$2' while it holds an acquisition nothing has disposed of ($3) (DD#128)."* ]]
+}
+
+# dispose.1 a plain write is refused, once: the refused write discharges the
+# pending state, so the write after it is not reported again
+run_sash 'str x=$(/bin/echo a)
+x=b
+x=c
+echo "${x:!}"'
+[[ $rc != 0 && -z $out && $(grep -cE 'SB[0-9]{4}' <<<"$err") = 1 ]] \
+    && _sb5114 2:1 x 'acquired at 1:1'; chk dispose.1
+
+# dispose.2 appends count, to a string and to a filled collection (DG 2026-12-14)
+run_sash 'str x=$(/bin/echo p)
+x+=$(/bin/echo q)
+argv v
+argv v
+echo "${x:!} ${v[1]:!}"' p
+[[ $rc != 0 && -z $out && $(grep -cE 'SB[0-9]{4}' <<<"$err") = 2 ]] \
+    && _sb5114 2:1 x 'acquired at 1:1' && _sb5114 4:1 v 'acquired at 3:1'; chk dispose.2
+
+# dispose.3 so do a second acquisition and a `for` binder
+run_sash 'x=$(/bin/echo a)
+x=$(/bin/echo b)
+y=$(/bin/echo c)
+for y in p q { echo "${y:!}" }
+echo "${x:!}"'
+[[ $rc != 0 && -z $out && $(grep -cE 'SB[0-9]{4}' <<<"$err") = 2 ]] \
+    && _sb5114 2:1 x 'acquired at 1:1' && _sb5114 4:1 y 'acquired at 3:1'; chk dispose.3
+
+# dispose.4 …and a cell write, a cell unset and a whole-collection replacement
+run_sash 'argv a
+a[0]=z
+argv b
+unset b[0]
+argv c
+c=(p q)
+echo "${a[0]:!} ${b[1]:!} ${c[0]:!}"' p
+[[ $rc != 0 && -z $out && $(grep -cE 'SB[0-9]{4}' <<<"$err") = 3 ]] \
+    && _sb5114 2:1 a 'acquired at 1:1' && _sb5114 4:1 b 'acquired at 3:1' \
+    && _sb5114 6:1 c 'acquired at 5:1'; chk dispose.4
+
+# dispose.5 a declaration is a write too: re-executed in a loop, it would
+# discard the previous iteration's undisposed fill
+run_sash 'for i in 1 2 {
+  array c
+  argv c
+  if [[ $i == 2 ]] { echo "${c[1]:!}" }
+}' p
+[[ $rc != 0 && -z $out && $(grep -cE 'SB[0-9]{4}' <<<"$err") = 1 ]] \
+    && _sb5114 2:3 c 'acquired at 3:3'; chk dispose.5
+
+# dispose.6 a failed attest disposes of nothing: after `|| continue`, the next
+# iteration's readline would overwrite the line that failed it
+run_sash '/usr/bin/printf "ok1\nbad\nok2\n" | while readline l {
+  attest l [[ $l != bad ]] || continue
+  echo "$l"
+}'
+[[ $rc != 0 && -z $out && $(grep -cE 'SB[0-9]{4}' <<<"$err") = 1 ]] \
+    && _sb5114 1:43 l 'acquired here on an earlier iteration'; chk dispose.6
+
+# dispose.7 the repair: a caught attest's failure branch may replace its subject
+run_sash '/usr/bin/printf "ok1\nbad\nok2\n" | while readline l {
+  attest l [[ $l != bad ]] || { l=; continue; }
+  echo "$l"
+}'
+[[ $rc = 0 && $out == $'ok1\nok2' && -z $err && -z $rerr ]]; chk dispose.7
+
+# dispose.8 a capture's failure edge disposes of what it acquired, so a
+# fallback written there is legal, after `||` or in an `else`
+run_sash 'str x
+x=$(/bin/sh -c "echo partial; exit 3") || x=default
+attest x [[ -n $x ]]
+echo "$x"
+str y
+if y=$(/bin/sh -c "exit 4") { echo "${y:!}" } else { y=fallback }
+attest y [[ -n $y ]]
+echo "$y"'
+[[ $rc = 0 && $out == $'default\nfallback' && -z $err && -z $rerr ]]; chk dispose.8
+
+# dispose.9 so does a pipeline's failure edge, for its unnegated last-stage
+# reader, whichever stage failed. Here the reader read "partial" and the first
+# stage failed, just as a failed capture keeps its partial value
+# (capture-consistent, DG 2026-12-14)
+run_sash 'str x
+if /bin/sh -c "echo partial; exit 3" | readline x { echo "ok:${x:!}" } else { x=default }
+attest x [[ -n $x ]]
+echo "$x"'
+[[ $rc = 0 && $out == default && -z $err && -z $rerr ]]; chk dispose.9
+
+# dispose.10 a failure edge disposes of exactly what may have failed: after
+# `a && b` or `a; b` fails, the else branch may write the later capture's
+# target, but not the earlier one's, which may have succeeded
+run_sash 'if x=$(/bin/echo a) && y=$(/bin/echo b) {
+  echo "${x:!} ${y:!}"
+} else {
+  y=1
+  x=1
+  echo "${x:!} ${y:!}"
+}
+if s=$(/bin/echo a); t=$(/bin/echo b) {
+  echo "${s:!} ${t:!}"
+} else {
+  t=1
+  s=1
+  echo "${s:!} ${t:!}"
+}'
+[[ $rc != 0 && -z $out && $(grep -cE 'SB[0-9]{4}' <<<"$err") = 2 ]] \
+    && _sb5114 5:3 x 'acquired at 1:4' && _sb5114 12:3 s 'acquired at 8:4'; chk dispose.10
+
+# dispose.11 a negated reader is excluded: its success is the pipeline's failure
+run_sash 'str x
+if /bin/echo hi | ! readline x { echo none } else { x=default }
+echo "${x:!}"'
+[[ $rc != 0 && -z $out && $(grep -cE 'SB[0-9]{4}' <<<"$err") = 1 ]] \
+    && _sb5114 2:53 x 'acquired at 2:21'; chk dispose.11
+
+# dispose.12 a forced read disposes of an acquisition, and so does `len`
+run_sash 'x=$(/bin/echo a)
+echo "${x:!}"
+x=$(/bin/echo b)
+attest x [[ $x == b ]]
+argv v
+int n=$(len v)
+argv v
+attest e in v [[ -n $e ]]
+echo "$x $n ${v[1]}"' p q
+[[ $rc = 0 && $out == $'a\nb 3 p' && -z $err && -z $rerr ]]; chk dispose.12
+
+# dispose.13 …even in a forked pipeline stage, before the next readline
+run_sash '/usr/bin/printf "a\nb\n" | while readline l {
+  echo "${l:!}" | /bin/cat
+}'
+[[ $rc = 0 && $out == $'a\nb' && -z $err && -z $rerr ]]; chk dispose.13
+
+# dispose.14 a callee's write over what its caller holds undisposed is
+# reported at the call: through a global, a collection slot and an
+# arithmetic call
+run_sash 'fn reset { line="" }
+fn setit { A[0] = z }
+fn bump -> int { n=1; return 3 }
+readline line
+reset
+array a=()
+read a
+setit =a
+n=$(/bin/echo a)
+int m=$(( (bump) + 1 ))
+echo "${line:!} ${a[0]:!} $m ${n:!}"'
+[[ $rc != 0 && -z $out && $(grep -cE 'SB[0-9]{4}' <<<"$err") = 3 \
+    && $err == *":5:1: error [SB5114] \`reset\`, called here with \`line\` undisposed (acquired at 4:1), reports at 1:12: write to 'line' while it holds an acquisition nothing has disposed of (it arrived unresolved) (DD#128)."* \
+    && $err == *":8:1: error [SB5114] \`setit\`, called here with \`a\` undisposed (acquired at 7:1), reports at 2:12: write to 'A' while it holds"* \
+    && $err == *":10:1: error [SB5114] \`bump\`, called here with \`n\` undisposed (acquired at 9:1), reports at 3:18: write to 'n' while it holds"* ]]
+chk dispose.14
+
+# dispose.15 rule 9 analyses DG's arguments-first order (2026-11-07): the
+# argument's capture writes `x` before the target's forced read can dispose of
+# it. The runtime still reads a scalar target early
+# (q-stage-capture-redirect-order), so this can only over-refuse
+run_sash 'str x=$(arg 1 "fallback")
+fn setx { x=changed; echo y }
+/bin/echo "$(setx)" > "${x:!?missing}"'
+[[ $rc != 0 && -z $out && $(grep -cE 'SB[0-9]{4}' <<<"$err") = 1 \
+    && $err == *":3:14: error [SB5114] \`setx\`, called here with \`x\` undisposed (acquired at 1:1), reports at 2:11: write to 'x' while it holds"* ]]
+chk dispose.15
+
+# dispose.16 `_` and scratch hold nothing to lose: discarded captures and
+# reads, and a scratch fill re-executed in a loop (a new instance, DD#131)
+run_sash '_=$(/bin/echo a)
+_=$(/bin/echo b)
+/usr/bin/printf "a\nb\n" | while readline _ { echo hi }
+int n=0
+while (( n < 2 )) {
+  (( n++ ))
+  argv _a
+  if (( n == 2 )) { echo "${_a[1]:!}" }
+}' p
+[[ $rc = 0 && $out == $'hi\nhi\np' && -z $err && -z $rerr ]]; chk dispose.16
+
+# dispose.17 a scratch loop binding is a new instance each iteration
+# (DD#131): a failed caught attest leaves it undisposed, and the next
+# iteration's binding is not a write over that acquisition
+run_sash 'for _w in $(argv 1) { if attest _w [[ $_w == p ]] { echo "$_w" } }' q p
+[[ $rc = 0 && $out == p && -z $err && -z $rerr ]]; chk dispose.17
+
+# dispose.18 a scratch holds nothing to lose: writing one is refused by
+# SB5103 alone, never also as an overwrite
+run_sash 'argv _a; _a[0]=z; echo "${_a[0]:!}"'
+[[ $rc != 0 && -z $out && $(grep -cE 'SB[0-9]{4}' <<<"$err") = 1 \
+    && $err == *":1:10: error [SB5103] cannot modify immutable scratch \`_a\`; introduce it with a whole-value construction instead"* ]]
+chk dispose.18
+
+# dispose.19 a forced read of one cell disposes of the whole binding: the
+# next iteration's fill is not a write over the previous acquisition
+run_sash 'for i in 1 2 { argv v; echo "$i ${v[1]:!}" }' p
+[[ $rc = 0 && $out == $'1 p\n2 p' && -z $err && -z $rerr ]]; chk dispose.19
 
 set -e
 tally

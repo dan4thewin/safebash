@@ -233,9 +233,10 @@ Scalar unset remains illegal. `+=`, cell writes and cell unsets never
 resolve the whole subject.
 
 A genuine new acquisition gets its own adjacency opportunity, even on an
-already-tainted target. A helper can acquire and resolve its own new input;
-it cannot merely overwrite received taint on its caller's behalf. `:!`
-authorizes one read, not self-copy declassification.
+already-tainted target whose earlier acquisition was disposed of; over an
+undisposed one it is refused (DD128 rule 9). A helper can acquire and
+resolve its own new input; it cannot merely overwrite received taint on its
+caller's behalf. `:!` authorizes one read, not self-copy declassification.
 
 This is not a permanent name blacklist. Clean bindings stay clean, legal
 resolution restores ordinary use, and a new body entry initializes fresh

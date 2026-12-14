@@ -1877,8 +1877,11 @@ of names. Source classification is:
 Within a live binding, only a legal adjacent attest or a clean whole-subject
 replacement written directly on its failed path resolves taint (DD#128).
 Ordinary writes, unset, clean loop binding and self-copy through `:!` retain
-unresolved taint and its owners. Permission is subject-specific and does not
-enter helpers, captures or children. Fresh acquisition gets fresh adjacency;
+unresolved taint and its owners. Over a successful acquisition not yet
+disposed of (by resolution, a `:!` or `len` use, or the acquisition's own
+failure) any write is refused instead: SB5114, DD#128 rule 9. Permission
+is subject-specific and does not enter helpers, captures or children.
+Fresh acquisition gets fresh adjacency;
 new private lifetimes are initialized rather than declassified.
 
 Across a function boundary there is one rule (DD#127): own taint is

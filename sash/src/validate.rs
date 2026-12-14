@@ -5385,6 +5385,7 @@ pub(crate) enum ReaderInput {
 pub(crate) fn check_taint(
     program: &Program,
     scratch_bindings: &crate::scratch::Bindings,
+    discards: &HashSet<String>,
 ) -> TaintAnalysis {
     let mut tainted = Tainted::default();
     let mut diags = Vec::new();
@@ -5404,6 +5405,7 @@ pub(crate) fn check_taint(
     let attempts = crate::transform::AttemptSites::new(program);
     let base = SlotCx {
         scratch: scratch_bindings,
+        discards,
         probing: false,
         map_names: &map_names,
         interface: &interface,
@@ -5650,12 +5652,24 @@ pub(crate) enum TaintOrigin {
 
 pub(crate) type Origins = BTreeSet<TaintOrigin>;
 
+/// DD#128 rule 9: why a tainted name may not yet be written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Pending {
+    /// A successful acquisition at this statement, not yet disposed of.
+    At(Span),
+    /// A function input that arrived unresolved, not yet disposed of.
+    Incoming,
+}
+
 /// Read checks need only the name set. Mutations also maintain ownership;
 /// there is deliberately no mutable dereference to the underlying set.
 #[derive(Clone, Default, PartialEq, Eq)]
 struct Tainted {
     names: HashSet<String>,
     origins: HashMap<String, Origins>,
+    /// DD#128 rule 9: the undisposed acquisitions each name may hold. Its keys
+    /// are always a subset of `names`.
+    pending: HashMap<String, HashSet<Pending>>,
 }
 
 impl std::ops::Deref for Tainted {
@@ -5689,11 +5703,13 @@ impl Tainted {
     fn remove(&mut self, name: &str) {
         self.names.remove(name);
         self.origins.remove(name);
+        self.pending.remove(name);
     }
 
     fn retain(&mut self, keep: impl FnMut(&String) -> bool) {
         self.names.retain(keep);
         self.origins.retain(|name, _| self.names.contains(name));
+        self.pending.retain(|name, _| self.names.contains(name));
     }
 
     fn origins(&self, name: &str) -> Origins {
@@ -5705,6 +5721,9 @@ impl Tainted {
         for (name, origins) in other.origins {
             self.add_origins(&name, origins);
         }
+        for (name, sites) in other.pending {
+            self.pending.entry(name).or_default().extend(sites);
+        }
     }
 
     fn is_subset(&self, other: &Self) -> bool {
@@ -5713,6 +5732,82 @@ impl Tainted {
                 .origins
                 .iter()
                 .all(|(name, origins)| origins.is_subset(&other.origins(name)))
+            && self.pending.iter().all(|(name, sites)| {
+                sites
+                    .iter()
+                    .all(|site| other.pending.get(name).is_some_and(|o| o.contains(site)))
+            })
+    }
+
+    /// DD#128 rule 9: the acquisition `name` just made at `span` must be
+    /// disposed of before `name` is written again.
+    fn acquire(&mut self, name: &str, span: Span) {
+        self.mark_pending(name, Pending::At(span));
+    }
+
+    /// A function input arrives unresolved: the body must dispose of it before
+    /// writing it.
+    fn acquire_incoming(&mut self, name: &str) {
+        self.mark_pending(name, Pending::Incoming);
+    }
+
+    fn mark_pending(&mut self, name: &str, why: Pending) {
+        if self.names.contains(name) {
+            self.pending.insert(name.to_string(), HashSet::from([why]));
+        }
+    }
+
+    fn discharge(&mut self, name: &str) {
+        self.pending.remove(name);
+    }
+
+    fn discharge_all<'n>(&mut self, names: impl IntoIterator<Item = &'n String>) {
+        for name in names {
+            self.discharge(name);
+        }
+    }
+
+    fn is_pending(&self, name: &str) -> bool {
+        self.pending.contains_key(name)
+    }
+
+    /// Whether `name` still holds an input that arrived unresolved.
+    fn holds_incoming(&self, name: &str) -> bool {
+        self.pending
+            .get(name)
+            .is_some_and(|sites| sites.contains(&Pending::Incoming))
+    }
+
+    /// Add what `name` owes, when it is tainted; a set is never left empty.
+    fn add_pending(&mut self, name: &str, sites: &[Pending]) {
+        if self.names.contains(name) && !sites.is_empty() {
+            let owed = self.pending.entry(name.to_string()).or_default();
+            owed.extend(sites.iter().copied());
+        }
+    }
+
+    /// The undisposed acquisitions `name` may hold, in source order; an
+    /// unresolved arrival sorts first.
+    fn pending_sites(&self, name: &str) -> Vec<Pending> {
+        let mut sites: Vec<Pending> = self
+            .pending
+            .get(name)
+            .into_iter()
+            .flatten()
+            .copied()
+            .collect();
+        sites.sort_by_key(|site| match site {
+            Pending::Incoming => (0, 0, 0),
+            Pending::At(span) => (1, span.line, span.col),
+        });
+        sites
+    }
+
+    /// Take the disposals a walk from this state made: a name it left no
+    /// longer pending was attested, consumed or written on its failure edge.
+    fn adopt_disposals(&mut self, after: &Tainted) {
+        self.pending
+            .retain(|name, _| after.pending.contains_key(name));
     }
 }
 
@@ -7548,7 +7643,11 @@ fn taint_attempt(
     sx.body.terminals.borrow_mut().merge(frame.terminals.take());
     let mut failed = frame.aborts.take()?;
     if let StmtKind::Assignment(a) = &stmt.kind {
-        taint_assignment(a, &mut failed, sx, diags);
+        taint_assignment(a, stmt.span, &mut failed, sx, diags);
+        // Not discharged here (DD#128 rule 9): a condition step's failure edge
+        // disposes of the name itself (`failed_acquisitions`), and on every
+        // other route this state merges with the success path's, which holds
+        // the same acquisition.
     }
     if !sx.probing {
         report_abandoned_ownership(stmt.span, &failed, sx, diags);
@@ -7590,14 +7689,18 @@ fn taint_stmt_inner(
     sx: &SlotCx,
     diags: &mut Vec<Diagnostic>,
 ) {
-    taint_statement_inputs(stmt, tainted, sx, diags);
+    // A redirect's targets expand after its call's words, so
+    // `taint_redirected` takes their inputs itself, in that order.
+    if !matches!(stmt.kind, StmtKind::Redirected(_)) {
+        taint_statement_inputs(stmt, tainted, sx, diags);
+    }
     match &stmt.kind {
-        StmtKind::Assignment(a) => taint_assignment(a, tainted, sx, diags),
+        StmtKind::Assignment(a) => taint_checked_assignment(a, stmt.span, tainted, sx, diags),
         StmtKind::Declaration(d) => taint_declaration(d, stmt.span, tainted, sx, diags),
         StmtKind::Command(c) => taint_command(c, stmt.span, tainted, just, sx, diags),
         StmtKind::Function(_) => {}
         StmtKind::Pipeline(p) => taint_pipeline(p, tainted, sx, diags),
-        StmtKind::Redirected(r) => taint_redirected(r, tainted, just, sx, diags),
+        StmtKind::Redirected(r) => taint_redirected(stmt, r, tainted, just, sx, diags),
         StmtKind::Case(c) => taint_case_arms(c, tainted, sx, diags),
         StmtKind::For(f) => taint_for(f, stmt.span, tainted, sx, diags),
         // DD#121: alternative paths clone the set
@@ -7636,6 +7739,7 @@ fn taint_statement_inputs(
     // in `y=$(/bin/echo "$y")` the producer reads the `y` held before, not the
     // one the assignment writes. Declarations interleave initializer evaluation
     // with binding; for words are evaluated at each loop head.
+    tainted.discharge_all(&consumed_names(stmt));
     if !matches!(stmt.kind, StmtKind::Declaration(_) | StmtKind::For(_)) {
         for construction in crate::scratch::constructions(stmt) {
             sx.restart_scratch(&construction.name, tainted);
@@ -7643,6 +7747,46 @@ fn taint_statement_inputs(
         taint_cmdsub_bodies(stmt, tainted, sx, diags);
         taint_arith_calls(stmt, tainted, sx, diags);
     }
+}
+
+/// DD#128 rule 9: the bindings a statement's own words consume — a forced read
+/// (`${x:!}`, of any cell or splat of it) or a count (`len x`, `(len x)`). A
+/// capture's producer is a statement of its own; what it consumes reaches the
+/// enclosing state through [`Tainted::adopt_disposals`].
+fn consumed_names(stmt: &Statement) -> HashSet<String> {
+    let mut names = HashSet::new();
+    crate::ir::walk_own_exprs(stmt, &mut |expr| names.extend(forced_read_name(expr)));
+    crate::ir::walk_own_arith_roots(stmt, &mut |root| {
+        walk_arith_funccalls(root, &mut |name, args| {
+            names.extend(arith_len_operand(name, args));
+        });
+    });
+    if let StmtKind::Command(c) = &stmt.kind {
+        names.extend(len_command_operand(c));
+    }
+    names
+}
+
+fn forced_read_name(expr: &Expr) -> Option<String> {
+    let ExprKind::ParameterExpansion(pe) = &expr.kind else {
+        return None;
+    };
+    pe.taint_off.then(|| pe.name.clone())
+}
+
+fn arith_len_operand(name: &str, args: &[ArithExpr]) -> Option<String> {
+    if name != "len" {
+        return None;
+    }
+    let operand = crate::transform::expr_handlers::intrinsic_operand_kind(args.first()?)?;
+    len_operand_word(&operand)
+}
+
+fn len_command_operand(c: &Command) -> Option<String> {
+    if expr_literal_str(&c.name) != "len" {
+        return None;
+    }
+    len_operand_name(c)
 }
 
 /// Taint-check every capture producer `stmt` owns directly.
@@ -7707,6 +7851,7 @@ fn taint_capture_body(
     let mut body_tainted = tainted.clone();
     taint_block(body, &mut body_tainted, &JustTainted::new(), &inner, diags);
     if taint_falls_through(body, &inner) {
+        tainted.adopt_disposals(&body_tainted);
         tainted.extend(body_tainted);
     }
     tainted.extend(frame.returns.take());
@@ -7809,12 +7954,91 @@ fn taint_condition_step(
     taint_step(stmt, &mut yes, just, &inner, diags);
     let mut no = yes.clone();
     if !sx.attempts.contains(stmt) {
-        no.extend(entry.clone());
+        no.extend(undisposed_entry(entry, &yes));
     }
     if let Some(failed) = aborted.into_inner() {
         no.extend(failed);
     }
+    // DD#128 rule 9: this edge is the failure of the step's own acquisitions.
+    no.discharge_all(&failed_acquisitions(stmt));
     (yes, no)
+}
+
+/// The entry state a failure edge may resume from, less what the step disposed
+/// of before it could fail: a name the step leaves tainted but no longer owes
+/// was consumed by it. A name it resolved keeps what it owed on entry — a
+/// failed attest disposes of nothing.
+fn undisposed_entry(entry: &Tainted, after: &Tainted) -> Tainted {
+    let mut state = entry.clone();
+    state
+        .pending
+        .retain(|name, _| after.is_pending(name) || !after.contains(name));
+    state
+}
+
+/// DD#128 rule 9: the names a condition step acquires into itself, whose
+/// failure is the step's — `x=$(cmd)` or `readline x` failing is that
+/// acquisition failing, and a pipeline's failure is its reader's (see
+/// [`failing_stage`]). A helper's acquisitions are not among them, since it
+/// can fail after they succeed; nor are those of a list or a negation, whose
+/// failure can follow their success. A group or declaration is never a
+/// condition (SB4027, SB4025), nor is any other compound an operand that
+/// reaches here, so those arms answer with nothing: a failure edge that
+/// disposes of nothing refuses more, never less.
+///
+/// Total over `StmtKind`; do not add a wildcard.
+fn failed_acquisitions(stmt: &Statement) -> HashSet<String> {
+    match &stmt.kind {
+        StmtKind::Redirected(r) => failed_acquisitions(&r.body),
+        StmtKind::Suppressed(inner) => failed_acquisitions(inner),
+        StmtKind::Pipeline(p) => failing_stage(p)
+            .map(failed_acquisitions)
+            .unwrap_or_default(),
+        StmtKind::Assignment(_) | StmtKind::Command(_) => own_written_names(stmt),
+        StmtKind::Group(_)
+        | StmtKind::Declaration(_)
+        | StmtKind::For(_)
+        | StmtKind::ArithTest(_)
+        | StmtKind::If(_)
+        | StmtKind::While(_)
+        | StmtKind::CFor(_)
+        | StmtKind::Case(_)
+        | StmtKind::Function(_)
+        | StmtKind::List(_)
+        | StmtKind::Negated(_)
+        | StmtKind::ReturnProducer(_) => HashSet::new(),
+    }
+}
+
+/// The stage whose acquisitions a pipeline's failure disposes of: its last,
+/// when that runs in this shell, whichever stage failed (DD#55). The reader
+/// cannot redirect its own input (SB4022), so what it acquired came from the
+/// pipe, from the production that failed, just as a failed capture's value
+/// does (DG, 2026-12-14). A negated reader (`a | ! readline x`) disposes of
+/// nothing, because its success fails the pipeline: see the `Negated` arm of
+/// [`failed_acquisitions`].
+///
+/// Only a multi-stage pipeline reaches here: `taint_condition` unwraps a
+/// single stage, swapping the edges of `! cmd`, and SB4040 rejects `!` on a
+/// multi-stage pipeline at parse. A negated pipeline's failure edge would be
+/// its reader's success, where disposing of the reader's acquisition is
+/// permissive, so its arrival is a regression rather than a case to answer.
+fn failing_stage(p: &Pipeline) -> Option<&Statement> {
+    assert!(
+        !p.negated,
+        "taint_condition swaps the edges of `! cmd`, and SB4040 rejects `!` on a \
+         multi-stage pipeline, so no negated pipeline reaches a failure edge"
+    );
+    let (last, before) = p.commands.split_last()?;
+    stage_runs_in_parent(&p.commands, before.len()).then_some(last)
+}
+
+fn own_written_names(stmt: &Statement) -> HashSet<String> {
+    let mut names = HashSet::new();
+    stmt_written_names(stmt, &mut |name| {
+        names.insert(name.to_string());
+    });
+    names
 }
 
 fn taint_condition_list(
@@ -8224,8 +8448,9 @@ fn taint_uncaught_list(
 /// - Iterating a stored tainted **array** (`for x in @a` where `a` is
 ///   tainted) is a read of a stored variable — DD#61 rejects it; the array
 ///   must be attest-all'd first. Emitted as SB5020 directing to attest-all.
-/// - A clean source adds no taint, but rebinding cannot discharge an
-///   unresolved acquisition (DD#128), even for `for x in a b c`.
+/// - A clean source adds no taint, and rebinding cannot resolve taint, even
+///   for `for x in a b c` (DD#128): a rebind over an undisposed acquisition is
+///   SB5114, and one over a disposed acquisition keeps its taint.
 fn taint_for(f: &For, span: Span, tainted: &mut Tainted, sx: &SlotCx, diags: &mut Vec<Diagnostic>) {
     let head = loop_entry_fixpoint(tainted, sx, |head, cx, diags| {
         for_pass(f, span, head, cx, diags).0
@@ -8242,9 +8467,11 @@ fn for_pass(
 ) -> (Tainted, Tainted) {
     let mut words = head.clone();
     taint_for_words(&f.words, &mut words, sx, diags);
+    check_overwrite([f.variable.as_str()], span, &words, sx, diags);
     let mut body = words.clone();
     // Rebinding cannot change the zero-trip path.
     sx.restart_scratch(&f.variable, &mut body);
+    body.discharge(&f.variable);
     let from_source = f.words.iter().any(|word| is_taint_source(word, sx.output));
     let mut lead = JustTainted::new();
     if from_source {
@@ -8254,6 +8481,7 @@ fn for_pass(
             .flat_map(|word| source_origins(word, sx))
             .collect();
         body.replace(&f.variable, origins);
+        body.acquire(&f.variable, span);
         lead = JustTainted::from_source(HashSet::from([f.variable.clone()]), span);
     }
     let (_, exits) = sx
@@ -8359,16 +8587,107 @@ fn taint_declaration(
     // binding's capture reads the taint an earlier one left.
     for a in &d.assignments {
         sx.restart_scratch(&a.name, tainted);
-        if let Some(eq) = a.as_assignment() {
-            taint_capture_bodies(eq.value.cmdsub_bodies(), tainted, sx, diags);
-            taint_expr_arith_calls(&eq.value, span, tainted, sx, diags);
-            taint_assignment(&eq, tainted, sx, diags);
-        }
+        taint_declared_binding(a, span, tainted, sx, diags);
     }
+}
+
+/// One binding of a declaration: its initializer is evaluated, the write is
+/// checked (DD#128 rule 9), then the value is bound. A bare binding writes a
+/// meaningful zero, so it is checked too, and leaves nothing pending.
+fn taint_declared_binding(
+    a: &crate::ir::DeclAssignment,
+    span: Span,
+    tainted: &mut Tainted,
+    sx: &SlotCx,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let eq = a.as_assignment();
+    if let Some(eq) = &eq {
+        taint_capture_bodies(eq.value.cmdsub_bodies(), tainted, sx, diags);
+        taint_expr_arith_calls(&eq.value, span, tainted, sx, diags);
+    }
+    check_overwrite([a.name.as_str()], span, tainted, sx, diags);
+    match eq {
+        Some(eq) => taint_assignment(&eq, span, tainted, sx, diags),
+        None => tainted.discharge(&a.name),
+    }
+}
+
+/// An assignment statement: refuse the write (DD#128 rule 9), then apply it.
+fn taint_checked_assignment(
+    a: &Assignment,
+    span: Span,
+    tainted: &mut Tainted,
+    sx: &SlotCx,
+    diags: &mut Vec<Diagnostic>,
+) {
+    check_overwrite([a.name.as_str()], span, tainted, sx, diags);
+    taint_assignment(a, span, tainted, sx, diags);
+}
+
+/// DD#128 rule 9: refuse a write to a binding holding an acquisition nothing
+/// has disposed of; an append counts (DG, 2026-12-14).
+/// `_` and scratch bindings hold nothing to lose, and a caught attest's failure
+/// branch is where rule 8 lets its subject be replaced.
+fn check_overwrite<'n>(
+    names: impl IntoIterator<Item = &'n str>,
+    span: Span,
+    state: &Tainted,
+    sx: &SlotCx,
+    diags: &mut Vec<Diagnostic>,
+) {
+    if sx.probing {
+        return;
+    }
+    let mut refused: Vec<&str> = names
+        .into_iter()
+        .filter(|name| state.is_pending(name) && !overwrite_exempt(name, sx))
+        .collect();
+    refused.sort_unstable();
+    for name in refused {
+        diags.push(overwrite_diag(name, span, &state.pending_sites(name)));
+    }
+}
+
+/// `sx.discards` holds every `_` binder's bound spelling: resolution renames
+/// each one to a fresh local (DD#98), so the source spelling never arrives.
+fn overwrite_exempt(name: &str, sx: &SlotCx) -> bool {
+    sx.discards.contains(name)
+        || sx.scratch.contains(name)
+        || sx.failed_attests.iter().any(|subject| subject == name)
+}
+
+fn overwrite_diag(name: &str, span: Span, sites: &[Pending]) -> Diagnostic {
+    Diagnostic::error_span(
+        span,
+        "SB5114",
+        format!(
+            "write to '{name}' while it holds an acquisition nothing has disposed of \
+             ({}) (DD#128). Attest it, consume it with a forced read (`:!`) or `len`, \
+             or write it only where that acquisition failed or in a caught attest's \
+             failure branch",
+            pending_text(sites, span)
+        ),
+    )
+}
+
+/// Where each undisposed acquisition was made, seen from a write at `here`: a
+/// statement holding its own acquisition is overwriting an earlier iteration's.
+fn pending_text(sites: &[Pending], here: Span) -> String {
+    let held: Vec<String> = sites
+        .iter()
+        .map(|site| match site {
+            Pending::Incoming => "it arrived unresolved".to_string(),
+            Pending::At(at) if *at == here => "acquired here on an earlier iteration".to_string(),
+            Pending::At(at) => format!("acquired at {}:{}", at.line, at.col),
+        })
+        .collect();
+    held.join("; ")
 }
 
 fn taint_assignment(
     a: &Assignment,
+    span: Span,
     tainted: &mut Tainted,
     sx: &SlotCx,
     diags: &mut Vec<Diagnostic>,
@@ -8394,7 +8713,7 @@ fn taint_assignment(
         );
         return;
     }
-    taint_scalar_assignment(a, tainted, sx, diags);
+    taint_scalar_assignment(a, span, tainted, sx, diags);
 }
 
 /// The scalar (or string `+=`) case of an assignment.
@@ -8406,6 +8725,7 @@ fn taint_assignment(
 /// (`z=$(getenv X)`), which taints the target instead of being rejected.
 fn taint_scalar_assignment(
     a: &Assignment,
+    span: Span,
     tainted: &mut Tainted,
     sx: &SlotCx,
     diags: &mut Vec<Diagnostic>,
@@ -8416,11 +8736,15 @@ fn taint_scalar_assignment(
     reject_scalar_rhs_read(&a.value, tainted, sx.output, diags);
     let from_source = is_taint_source(&a.value, sx.output);
     match (a.op == AssignOp::Set, from_source) {
-        (true, true) => tainted.replace(&a.name, source_origins(&a.value, sx)),
-        (true, false) => sx.resolve_replacement(&a.name, tainted),
+        (true, true) => {
+            tainted.replace(&a.name, source_origins(&a.value, sx));
+            tainted.acquire(&a.name, span);
+        }
+        (true, false) => sx.replace_clean(&a.name, tainted),
         (false, true) => {
             tainted.insert(a.name.clone());
             tainted.add_origins(&a.name, source_origins(&a.value, sx));
+            tainted.acquire(&a.name, span);
         }
         (false, false) => {}
     }
@@ -8544,7 +8868,7 @@ fn taint_array_literal_assignment(
         _ => return false,
     }
     if a.index.is_none() && a.op == AssignOp::Set {
-        sx.resolve_replacement(&a.name, tainted);
+        sx.replace_clean(&a.name, tainted);
     }
     true
 }
@@ -8698,7 +9022,14 @@ fn taint_stage(
     }
 }
 
-fn taint_discarded(stmt: &Statement, tainted: &Tainted, sx: &SlotCx, diags: &mut Vec<Diagnostic>) {
+/// A forked stage or background job: its writes stay in the child, but what it
+/// consumes (DD#128 rule 9) has been consumed.
+fn taint_discarded(
+    stmt: &Statement,
+    tainted: &mut Tainted,
+    sx: &SlotCx,
+    diags: &mut Vec<Diagnostic>,
+) {
     let frame = BodyCx::default();
     let inner = SlotCx {
         body: &frame,
@@ -8709,13 +9040,9 @@ fn taint_discarded(stmt: &Statement, tainted: &Tainted, sx: &SlotCx, diags: &mut
         condition_abort: None,
         ..*sx
     };
-    taint_stmt(
-        stmt,
-        &mut tainted.clone(),
-        &JustTainted::new(),
-        &inner,
-        diags,
-    );
+    let mut child = tainted.clone();
+    taint_stmt(stmt, &mut child, &JustTainted::new(), &inner, diags);
+    tainted.adopt_disposals(&child);
     sx.body
         .ownership
         .borrow_mut()
@@ -8725,6 +9052,7 @@ fn taint_discarded(stmt: &Statement, tainted: &Tainted, sx: &SlotCx, diags: &mut
 /// Taint a redirected statement. A redirect target is a read position, so a
 /// tainted target (`echo > $t`) is checked like any other read.
 fn taint_redirected(
+    stmt: &Statement,
     r: &crate::ir::Redirected,
     tainted: &mut Tainted,
     just: &JustTainted,
@@ -8741,16 +9069,16 @@ fn taint_redirected(
         pipe_reader: None,
         ..*sx
     };
-    if taint_redirected_call(&r.body, &r.redirects, tainted, just, sx, &inner, diags) {
+    if taint_redirected_call(&r.body, stmt, tainted, just, sx, &inner, diags) {
         return;
     }
-    taint_redirect_inputs(&r.redirects, tainted, !sx.handled, sx, diags);
+    taint_redirect_inputs(stmt, tainted, !sx.handled, sx, diags);
     taint_stmt(&r.body, tainted, just, &inner, diags);
 }
 
 fn taint_redirected_call(
     stmt: &Statement,
-    redirects: &[Redirect],
+    outer: &Statement,
     tainted: &mut Tainted,
     just: &JustTainted,
     before: &SlotCx,
@@ -8762,7 +9090,7 @@ fn taint_redirected_call(
         handled: after.handled || suppressed || negated,
         ..*after
     };
-    if taint_redirected_command(body, redirects, tainted, just, before, &call_cx, diags) {
+    if taint_redirected_command(body, outer, tainted, just, before, &call_cx, diags) {
         return true;
     }
     let StmtKind::ReturnProducer(inner) = &body.kind else {
@@ -8772,16 +9100,19 @@ fn taint_redirected_call(
         handled: true,
         ..call_cx
     };
-    if !taint_redirected_call(inner, redirects, tainted, just, before, &handled, diags) {
+    if !taint_redirected_call(inner, outer, tainted, just, before, &handled, diags) {
         return false;
     }
     record_exit(tainted, is_self_tail_producer(inner, after.fname), after);
     true
 }
 
+/// A redirected call: its words expand before its targets, so a helper a
+/// target calls (`> ${paths[$(index)]}`) writes after the words' `${x:!}`
+/// (DD#128 rule 9), and a helper a word calls writes before a target's.
 fn taint_redirected_command(
     body: &Statement,
-    redirects: &[Redirect],
+    outer: &Statement,
     tainted: &mut Tainted,
     just: &JustTainted,
     before: &SlotCx,
@@ -8793,7 +9124,7 @@ fn taint_redirected_command(
     };
     taint_statement_inputs(body, tainted, before, diags);
     let recoverable = !after.handled || (after.attempting && after.attempts.contains(body));
-    taint_redirect_inputs(redirects, tainted, recoverable, after, diags);
+    taint_redirect_inputs(outer, tainted, recoverable, before, diags);
     let skipped = tainted.clone();
     taint_command(c, body.span, tainted, just, after, diags);
     if !recoverable {
@@ -8802,16 +9133,17 @@ fn taint_redirected_command(
     true
 }
 
+/// A redirected statement's own inputs, its targets: their captures and
+/// disposals ([`taint_statement_inputs`]), then each target as a read.
 fn taint_redirect_inputs(
-    redirects: &[Redirect],
-    tainted: &Tainted,
+    outer: &Statement,
+    tainted: &mut Tainted,
     recoverable: bool,
     sx: &SlotCx,
     diags: &mut Vec<Diagnostic>,
 ) {
-    for redirect in redirects {
-        check_expr_taint(&redirect.target, tainted, sx.output, diags);
-    }
+    taint_statement_inputs(outer, tainted, sx, diags);
+    outer.direct_exprs(&mut |target| check_expr_taint(target, tainted, sx.output, diags));
     if recoverable {
         sx.record_abort(tainted);
     }
@@ -8858,6 +9190,8 @@ fn taint_command(
     if command_can_abort(name, sx.handled) {
         sx.record_abort(tainted);
     }
+    let written = command_written_names(c);
+    check_overwrite(written.iter().map(String::as_str), span, tainted, sx, diags);
     if name == "attest" {
         taint_attest(c, span, tainted, just, sx, diags);
         return; // Don't check args of attest for taint
@@ -8871,7 +9205,7 @@ fn taint_command(
     }
     taint_call(c, name, span, tainted, sx, diags);
     if let Some(target) = tainted_read_target(c) {
-        taint_reader_target(c, target, tainted, sx);
+        taint_reader_target(c, target, span, tainted, sx);
     }
 }
 
@@ -8928,7 +9262,7 @@ fn command_can_abort(name: &str, handled: bool) -> bool {
     }
 }
 
-fn taint_reader_target(c: &Command, target: &str, tainted: &mut Tainted, sx: &SlotCx) {
+fn taint_reader_target(c: &Command, target: &str, span: Span, tainted: &mut Tainted, sx: &SlotCx) {
     let name = expr_literal_str(&c.name);
     let (input, origins) = reader_origins(name, sx);
     sx.record_input(
@@ -8945,6 +9279,7 @@ fn taint_reader_target(c: &Command, target: &str, tainted: &mut Tainted, sx: &Sl
         tainted.insert(target.to_string());
         tainted.add_origins(target, origins);
     }
+    tainted.acquire(target, span);
 }
 
 fn reader_origins(name: &str, cx: &SlotCx) -> (ReaderInput, Origins) {
@@ -8964,7 +9299,7 @@ fn resolve_unset_replacement(c: &Command, tainted: &mut Tainted, sx: &SlotCx) {
     };
     for target in targets {
         if target.index.is_none() {
-            sx.resolve_replacement(target.name, tainted);
+            sx.replace_clean(target.name, tainted);
         }
     }
 }
@@ -11721,6 +12056,8 @@ fn check_slot_arity(
 #[derive(Clone, Copy)]
 struct SlotCx<'a> {
     scratch: &'a crate::scratch::Bindings,
+    /// DD#98 `_` binders, by their bound spellings.
+    discards: &'a HashSet<String>,
     map_names: &'a HashSet<String>,
     interface: &'a HashSet<String>,
     fns: &'a HashMap<String, CallSites>,
@@ -11772,7 +12109,11 @@ impl SlotCx<'_> {
         }
     }
 
-    fn resolve_replacement(&self, name: &str, tainted: &mut Tainted) {
+    /// A clean write over the whole binding. What it overwrote is gone, so a
+    /// refused write (DD#128 rule 9) is reported once, not again at each later
+    /// write; in a caught attest's failure branch it resolves the subject.
+    fn replace_clean(&self, name: &str, tainted: &mut Tainted) {
+        tainted.discharge(name);
         if self.failed_attests.iter().any(|subject| subject == name) {
             tainted.remove(name);
         }
@@ -11874,6 +12215,9 @@ struct TaintEffects {
     gens: Tainted,
     flows: HashMap<String, HashSet<String>>,
     origin_flows: HashMap<String, HashSet<String>>,
+    /// DD#128 rule 9: the outputs still holding each input's undisposed
+    /// acquisition — the callee neither disposed of it nor replaced it.
+    pending_flows: HashMap<String, HashSet<String>>,
 }
 
 impl TaintEffects {
@@ -11902,16 +12246,31 @@ impl TaintEffects {
                 .cloned()
                 .collect(),
         );
+        self.pending_flows.insert(
+            name.to_string(),
+            state
+                .intersection(interface)
+                .filter(|out| state.holds_incoming(out))
+                .cloned()
+                .collect(),
+        );
     }
 
     fn merge(&mut self, other: Self) {
         self.gens.extend(other.gens);
-        for (name, flow) in other.flows {
-            self.flows.entry(name).or_default().extend(flow);
-        }
-        for (name, flow) in other.origin_flows {
-            self.origin_flows.entry(name).or_default().extend(flow);
-        }
+        merge_keyed(&mut self.flows, other.flows);
+        merge_keyed(&mut self.origin_flows, other.origin_flows);
+        merge_keyed(&mut self.pending_flows, other.pending_flows);
+    }
+}
+
+/// Union two per-name maps, name by name.
+fn merge_keyed<C, T>(target: &mut HashMap<String, C>, other: HashMap<String, C>)
+where
+    C: Default + Extend<T> + IntoIterator<Item = T>,
+{
+    for (name, items) in other {
+        target.entry(name).or_default().extend(items);
     }
 }
 
@@ -11928,6 +12287,10 @@ pub(crate) struct FnSummary {
     normal: TaintEffects,
     aborted: Option<TaintEffects>,
     reads: HashMap<String, Vec<Diagnostic>>,
+    /// DD#128 rule 9: the writes over each input that arrived undisposed.
+    /// Relayed only where the actual still owes its acquisition; a disposed
+    /// one may be written.
+    overwrites: HashMap<String, Vec<Diagnostic>>,
     origin_reads: HashMap<String, Vec<Diagnostic>>,
     stdin_reads: Vec<Diagnostic>,
     pub(crate) stdout: OutputPaths,
@@ -11944,18 +12307,13 @@ impl FnSummary {
             (target @ None, Some(aborted)) => *target = Some(aborted),
             (_, None) => {}
         }
-        for (name, reads) in other.reads {
-            self.reads.entry(name).or_default().extend(reads);
-        }
-        for (name, reads) in other.origin_reads {
-            self.origin_reads.entry(name).or_default().extend(reads);
-        }
+        merge_keyed(&mut self.reads, other.reads);
+        merge_keyed(&mut self.overwrites, other.overwrites);
+        merge_keyed(&mut self.origin_reads, other.origin_reads);
         self.stdin_reads.extend(other.stdin_reads);
         self.stdout.extend(other.stdout);
         self.terminals.merge(other.terminals);
-        for (name, entries) in other.exit_flows {
-            self.exit_flows.entry(name).or_default().extend(entries);
-        }
+        merge_keyed(&mut self.exit_flows, other.exit_flows);
     }
 
     fn own_abandoned_taint(&mut self, owner: &str) {
@@ -12188,6 +12546,7 @@ fn summarise_input(
 ) {
     let mut entry = Tainted::default();
     entry.replace(name, Origins::from([TaintOrigin::Incoming]));
+    entry.acquire_incoming(name);
     let walk = walk_body(f, entry, cx);
     summary.normal.record_input(name, &walk.exit, cx.interface);
     if let Some(aborted) = &mut summary.aborted {
@@ -12204,8 +12563,12 @@ fn summarise_input(
         walk.ownership_reads(&TaintOrigin::Incoming),
     );
     let mut reads = inherited_attest_requirements(&walk, name, "body");
-    reads.extend(diag_difference(walk.diags, base_diags));
+    let (overwrites, others): (Vec<_>, Vec<_>) = diag_difference(walk.diags, base_diags)
+        .into_iter()
+        .partition(|diag| diag.code == "SB5114");
+    reads.extend(others);
     summary.reads.insert(name.to_string(), reads);
+    summary.overwrites.insert(name.to_string(), overwrites);
     summary
         .exit_flows
         .insert(name.to_string(), walk.terminals.exits);
@@ -12478,6 +12841,7 @@ fn apply_call(
         .collect();
     if !cx.probing {
         relay_reads(name, span, &arrived, summary, &bindings, diags);
+        relay_overwrites(name, span, tainted, summary, &bindings, diags);
         relay_ownership(name, span, tainted, &bindings, cx, diags);
         if cx.terminal_live {
             apply_terminal_effects(name, span, summary, &bindings, &arrived, cx);
@@ -12567,6 +12931,25 @@ fn apply_summary_effects(
     for name in arrived {
         let origins = before.origins(bindings[name.as_str()]);
         extend_mapped_origins(tainted, &summary.origin_flows[name], &origins, bindings);
+    }
+    extend_mapped_pending(tainted, summary, arrived, &before, bindings);
+}
+
+/// DD#128 rule 9: what each actual owed before the call, it still owes through
+/// every output that holds its input undisposed.
+fn extend_mapped_pending(
+    tainted: &mut Tainted,
+    summary: &TaintEffects,
+    arrived: &BTreeSet<String>,
+    before: &Tainted,
+    bindings: &SummaryBindings,
+) {
+    for name in arrived {
+        let owed = before.pending_sites(bindings[name.as_str()]);
+        let outs = summary.pending_flows[name].iter();
+        for actual in outs.filter_map(|out| bindings.get(out.as_str())) {
+            tainted.add_pending(actual, &owed);
+        }
     }
 }
 
@@ -12664,20 +13047,44 @@ fn relay_reads(
 ) {
     for name in arrived {
         let reads = summary.reads.get(name).into_iter().flatten();
-        diags.extend(reads.map(|diag| {
-            Diagnostic::error_span(
-                span,
-                diag.code,
-                format!(
-                    "`{fname}`, called here with `{}` tainted, reports at {}:{}: {}",
-                    bindings[name.as_str()],
-                    diag.line,
-                    diag.col,
-                    diag.message
-                ),
-            )
-        }));
+        let held = format!("`{}` tainted", bindings[name.as_str()]);
+        diags.extend(reads.map(|diag| relayed(fname, span, &held, diag)));
     }
+}
+
+/// DD#128 rule 9: a callee's writes over an input are refused at each call
+/// whose actual still owes an acquisition.
+fn relay_overwrites(
+    fname: &str,
+    span: Span,
+    tainted: &Tainted,
+    summary: &FnSummary,
+    bindings: &SummaryBindings,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let owing: BTreeMap<_, _> = bindings
+        .iter()
+        .filter(|&(_, &actual)| tainted.is_pending(actual))
+        .collect();
+    for (formal, actual) in owing {
+        let writes = summary.overwrites.get(*formal).into_iter().flatten();
+        let held = format!(
+            "`{actual}` undisposed ({})",
+            pending_text(&tainted.pending_sites(actual), span)
+        );
+        diags.extend(writes.map(|diag| relayed(fname, span, &held, diag)));
+    }
+}
+
+fn relayed(fname: &str, span: Span, held: &str, diag: &Diagnostic) -> Diagnostic {
+    Diagnostic::error_span(
+        span,
+        diag.code,
+        format!(
+            "`{fname}`, called here with {held}, reports at {}:{}: {}",
+            diag.line, diag.col, diag.message
+        ),
+    )
 }
 
 fn taint_arith_calls(
@@ -13154,19 +13561,20 @@ fn len_cmdsub_operand(expr: &Expr) -> Option<(String, String)> {
 /// (`len @a`). `None` for a subscript cell, a `$`-expansion, a `$(…)`, or a
 /// non-identifier — those are not name-membership-checkable here.
 fn len_operand_name(c: &Command) -> Option<String> {
-    let arg = c.args.first()?;
-    let name = match &arg.kind {
+    len_operand_word(&c.args.first()?.kind)
+}
+
+/// [`len_operand_name`] for one operand word, shared with the arithmetic
+/// spelling `(len NAME)` once its operand is rebuilt as a word.
+fn len_operand_word(word: &ExprKind) -> Option<String> {
+    let name = match word {
         ExprKind::ParameterExpansion(pe) if pe.operator.as_deref() == Some("arrvals") => {
             pe.name.clone()
         }
         ExprKind::Literal(s) => s.clone(),
         _ => return None,
     };
-    if is_plain_identifier(&name) {
-        Some(name)
-    } else {
-        None
-    }
+    is_plain_identifier(&name).then_some(name)
 }
 
 /// Read-recognition sink shared by SB5031 (flag an undeclared read) and the
@@ -15448,19 +15856,39 @@ mod tests {
         let _ = splat_spelling(&pe);
     }
 
+    /// `failing_stage` sees only multi-stage pipelines: `taint_condition`
+    /// unwraps a single stage, swapping the edges of `! cmd`, and SB4040
+    /// rejects `!` on a multi-stage pipeline at parse. The panic is that claim.
+    #[test]
+    #[should_panic(expected = "no negated pipeline reaches a failure edge")]
+    fn failing_stage_rejects_a_negated_pipeline() {
+        let span = Span::new(1, 1);
+        let p = Pipeline {
+            commands: vec![Statement::true_cmd(span), Statement::true_cmd(span)],
+            negated: true,
+        };
+        let _ = failing_stage(&p);
+    }
+
     // Typing rejects string-array arithmetic; test the taint pass independently
     // so retaining the operator cannot hide its implicit read from that pass.
+    // The forced read disposes of the acquisition, so the write is legal
+    // (DD#128 rule 9) and leaves only the read to judge.
     #[test]
     fn arithmetic_cell_updates_preserve_implicit_taint_reads() {
         for (update, expected) in [("= 1", vec![]), ("+= 1", vec!["SB5021"])] {
-            let source = format!("array a\nread a\n(( a[0] {update} ))");
+            let source = format!("array a\nread a\necho \"${{a[0]:!}}\"\n(( a[0] {update} ))");
             let (program, parse_diags) = crate::parse::parse(&source).unwrap();
             assert!(parse_diags.is_empty(), "{parse_diags:?}");
-            let codes: Vec<_> = check_taint(&program, &crate::scratch::Bindings::default())
-                .diagnostics
-                .into_iter()
-                .map(|d| d.code)
-                .collect();
+            let codes: Vec<_> = check_taint(
+                &program,
+                &crate::scratch::Bindings::default(),
+                &HashSet::new(),
+            )
+            .diagnostics
+            .into_iter()
+            .map(|d| d.code)
+            .collect();
             assert_eq!(codes, expected, "{update}");
         }
     }

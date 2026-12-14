@@ -58,7 +58,9 @@ free of defects.
   backstop must inspect the transport actually emitted.
 - [ ] Check legal adjacency, subject identity and ownership at resolution.
   Ordinary overwrite, unset or self-copy through a forced read must not clear
-  unresolved taint. Received taint cannot be attested in a callee, and no
+  unresolved taint, and any write over an undisposed acquisition must be
+  refused, directly or through a helper (DD128 rule 9). Received taint
+  cannot be attested in a callee, and no
   function's own taint may leave through a global or slot. Output attested
   at its acquisition site and a shared producer's ownership (two or more
   sites) have different obligations.

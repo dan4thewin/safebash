@@ -106,6 +106,16 @@ impl SourceNames {
         self.bindings.get(name).map_or(name, |b| b.name.as_str())
     }
 
+    /// DD#98: the bound spelling of every `_` binder. Each occurrence is
+    /// renamed to a fresh local, so the source spelling no longer identifies it.
+    pub(crate) fn discards(&self) -> HashSet<String> {
+        self.bindings
+            .iter()
+            .filter(|(_, binding)| is_discard_binder(&binding.name))
+            .map(|(bound, _)| bound.clone())
+            .collect()
+    }
+
     fn binding_reference(&self, name: &str, owner: ScopeId) -> Option<BindingRef> {
         if self.bindings.contains_key(name) {
             return Some(BindingRef::Ordinary(name.to_string()));

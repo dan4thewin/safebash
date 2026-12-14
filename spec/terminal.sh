@@ -403,6 +403,8 @@ EXIT { echo "$v" }
 ' bad
 [[ $rc = 138 && $out = clean && -z $err ]]; chk sigguard.11
 
+# Disposal is not resolution (DD#128 rule 9): after the forced read, the
+# loop header following the signal stays inside the deferral window.
 DD128_VALUE=bad run_sash '
 str v=initial
 int n=0
@@ -411,6 +413,7 @@ while (( n < 1 )) {
     v=$(- getenv DD128_VALUE)
     (( n++ ))
     /bin/kill -USR1 $$
+    _="${v:!}"
 }
 attest v [[ $v == allowed ]] || v=clean
 /bin/true

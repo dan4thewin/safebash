@@ -5,6 +5,25 @@ modified: 2026-12-14
 
 ## Focus
 
+**A write over an undisposed acquisition is refused (DD128 rule 9,
+2026-12-14).** DG ruled on 2026-12-09 that there is no valid use for
+overwriting a tainted value outside a caught attest's failure branch. On
+2026-12-14 he ruled that appends count and that a pipeline's failure edge is
+capture-consistent. SB5114 now refuses any write over a successful
+acquisition that nothing has disposed of. Resolution, a forced read or `len`
+count, or the acquisition's own failure disposes of it; disposal alone
+resolves nothing.
+[Journal 719](journal/719-disposal-before-overwrite.md) records the rewrites,
+23 reversion stubs and the probes, and
+[the task](tasks/refuse-overwrite-of-unresolved-taint.md) is closed. Eight
+spec fixtures and the tour's checker are newly refused; each was rewritten,
+and the specs keep their ids. Two permissive residuals and a
+gap I could not demonstrate went to a P3
+[follow-up](tasks/rule9-disposal-precision-followups.md). The runtime reads
+a scalar redirect target before the arguments' captures, against DG's
+ruling; [redirect timing](tasks/q-stage-capture-redirect-order.md) holds the
+evidence.
+
 **A function's output is attested where it is acquired (DD127,
 2026-12-14).** DG ruled that SB5100 exists so that one producer's output is
 never judged by differing attests, and that the single-call exception never
@@ -16,7 +35,7 @@ slot: that is SB5067 for every function.
 [Journal 718](journal/718-counting-where-output-lands.md) records the census,
 the spec conversions and the controls, and
 [single-use escape](tasks/bug-single-use-taint-escape.md) is closed. One
-regression awaits DG:
+regression waits, by DG's choice, until after the merge to main:
 [reading stdin through `/dev/stdin`](tasks/bug-stdin-alias-read-evades-output-ownership.md)
 lets a pipeline's consumer and a capture each attest one producer's output,
 which the prechange compiler refused. Its task FLAGs four options. Three
@@ -25,8 +44,6 @@ pre-existing bugs gained tasks:
 (P1, native),
 [an int value call leaks into `$?`](tasks/bug-int-value-call-leaks-into-status.md)
 and [SB5067's advice omits the failed path](tasks/diag-sb5067-advice-omits-failed-path.md).
-[Refusing an overwrite of unresolved taint](tasks/refuse-overwrite-of-unresolved-taint.md)
-is next.
 
 **Captures hold one producer, and the compiler enforces it (DD139,
 2026-12-14).** DG redesigned `$( … )` as a string assignment from one
@@ -97,7 +114,8 @@ order, each item with the full completion procedure:
 2. Taint enforcement:
    [single-use escape](tasks/bug-single-use-taint-escape.md)
    (done, [journal 718](journal/718-counting-where-output-lands.md)),
-   [unresolved-taint overwrite](tasks/refuse-overwrite-of-unresolved-taint.md),
+   [unresolved-taint overwrite](tasks/refuse-overwrite-of-unresolved-taint.md)
+   (done, [journal 719](journal/719-disposal-before-overwrite.md)),
    [uniform caught attest](tasks/uniform-caught-attest-prompt-exit.md) and the
    [DD24 use-site audit](tasks/audit-dd24-use-site-list.md).
 3. [Splat checks in capture bodies](tasks/bug-splat-check-skips-capture-bodies.md),
@@ -224,11 +242,12 @@ and [experiment status](../notes-exp/status.md) retain the separate
 transpiler roadmap. Core language and collections/filesystems remain its focus;
 generated signals and ERR attempts have separate unfinished owners.
 
-Native [single-use taint escape](tasks/bug-single-use-taint-escape.md) is
-closed by [journal 718](journal/718-counting-where-output-lands.md).
+Native [single-use taint escape](tasks/bug-single-use-taint-escape.md) and
+[unresolved-taint overwrite](tasks/refuse-overwrite-of-unresolved-taint.md)
+are closed by journals [718](journal/718-counting-where-output-lands.md) and
+[719](journal/719-disposal-before-overwrite.md).
 [Uniform caught-attest/prompt EXIT](tasks/uniform-caught-attest-prompt-exit.md)
-and [unresolved-taint overwrite](tasks/refuse-overwrite-of-unresolved-taint.md)
-remain open. DG's immediate failure-action unit is settled, not implemented:
+remains open. DG's immediate failure-action unit is settled, not implemented:
 the caught attest plus its immediate call-free fail, uncaught fallback attest
 or legal clean whole-subject replacement is dispatch-free; later recovery is
 interruptible. [Word order](tasks/q-capture-hoisting-order.md),
@@ -492,6 +511,16 @@ limitation with its guard and the combined-attest guidance.
 
 ## Just completed
 
+- **A write over an undisposed acquisition is refused.** At DG's ruling,
+  SB5114 refuses re-acquisition, appends, declarations, `unset`, reader and
+  fill targets and `for` binders over an acquisition nothing has disposed
+  of. Nineteen dispose specs pin the refusals and exemptions, and 23
+  reversion stubs pin each part. Eight spec fixtures and the tour's checker
+  are newly refused; each was rewritten, and the specs keep their ids.
+  Trace runs reconcile exactly with journal 718's harvest; dispose.8's and
+  .9's augmented programs are new known exceptions, since a store note
+  reads an `else` fallback's kept taint.
+  [Journal 719](journal/719-disposal-before-overwrite.md) records it.
 - **Output is attested where it is acquired.** At DG's ruling, SB5100 counts
   where a function's output is acquired instead of how often it is called,
   and SB5067 now refuses own taint left in a global or slot by any function.
@@ -991,23 +1020,20 @@ limitation with its guard and the combined-attest guidance.
 
 ## Last recorded gate
 
-The output-ownership gate passes at rows 8325348-8339677. Its run is
-recorded in [journal 718](journal/718-counting-where-output-lands.md).
-- It ran 14330 checks: 7320 native and 7010 C.
-- 14308 passed, and 22 C checks were skipped.
-- It found no failures, flips, first-ever ids, retirements or ghosts, as
-  predicted. It re-ran the final build after a complexity refactor of the
-  census that was meant to change no behavior.
-- The earlier gate at rows 8311018-8325347 recorded the change's 160
-  first-ever ids and 134 retirements, as predicted.
-- Compiler, converter and expand units pass 316/27/34.
+The disposal gate passes at rows 8339678-8354045. Its run is recorded in
+[journal 719](journal/719-disposal-before-overwrite.md).
+- It ran 14368 checks: 7339 native and 7029 C.
+- 14346 passed, and 22 C checks were skipped.
+- It recorded the 38 first-ever ids predicted, dispose.1-.19 in each mode,
+  and no failures, flips, retirements or ghosts.
+- Compiler, converter and expand units pass 317/27/34.
 
-Both sweeps ran at `33e3fac1`, with the change uncommitted.
+The sweep ran at `ba60e962`, with the change uncommitted.
 
 <!-- BEGIN: mk-status (regenerated by contrib/status-update.sh) -->
 ## Current branch: safebash-tmp
 
-## Spec status: 14308 passing / 0 failing of 14330 (spec.db @ 33e3fac1)
+## Spec status: 14346 passing / 0 failing of 14368 (spec.db @ ba60e962)
 
 _Regenerated 2026-12-14 by `mk status`. Edits inside this block will be
 overwritten; edit outside the BEGIN/END markers._

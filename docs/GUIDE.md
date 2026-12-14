@@ -411,7 +411,8 @@ Array-to-map declarations and existing-map assignments share one lowering
 path, resolving both collection slots before constructing a private map.
 Replacement-form `CollectionPublish` installs it only after conversion
 completes, preserving an old map on failure and leaving new construction
-empty. Ordinary replacement retains unresolved taint; a legal direct
+empty. Ordinary replacement retains unresolved taint, and is refused over an
+undisposed acquisition (DD128 rule 9); a legal direct
 failed-attest replacement uses the existing resolution metadata. A write
 through a slot never starts a new lifetime for its caller's scratch binding.
 
@@ -504,8 +505,11 @@ the transport actually emitted.
 
 Within a live binding, a legal adjacent attest or a clean whole-subject
 replacement directly on its failed path resolves taint. Ordinary writes,
-unset and self-copy through `:!` do not. New private lifetimes start from
-initialized state rather than inheriting expired taint.
+unset and self-copy through `:!` do not. Over a successful acquisition not
+yet disposed of, any write is refused (SB5114, DD128 rule 9); a forced read,
+a `len` count or the acquisition's own failure disposes of it without
+resolving it. New private lifetimes start from initialized state rather
+than inheriting expired taint.
 
 Across bodies, independent per-function summaries carry global/slot flows,
 reads and output ownership. Formal slots are mapped to actual collections

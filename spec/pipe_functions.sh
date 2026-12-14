@@ -625,11 +625,15 @@ run_sash 'fn inner {
 [[ $rc = 0 && $out = $'one child\ntwo child' && -z $rerr ]]; chk pipeown.3
 
 # The shared writer uses real pipes; this checks reader scope, not attest.
+# An inner loop can run zero times, so each level disposes of its own line
+# before reading the next (DD#128 rule 9).
 run_sash 'fn pair { echo a; echo b }
 pair | while readline a {
   pair | while readline b {
     pair | while readline c { echo "${a:!}${b:!}${c:!}" }
+    _="${b:!}"
   }
+  _="${a:!}"
 }'
 [[ $rc = 0 && $out = $'aaa\naab\naba\nabb\nbaa\nbab\nbba\nbbb' && -z $rerr ]]; chk pipeown.4
 

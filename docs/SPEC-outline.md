@@ -275,7 +275,8 @@
         1. Success validates; failure must directly replace the whole mutable subject with clean data, or leave the continuation.
         2. Replacement permission is subject-specific and does not enter helpers or children.
         3. Ordinary writes, unset, clean loop rebinding and self-copy through a forced read do not clear live unresolved taint.
-        4. Noncontinuing paths retain their real outgoing state and terminal-handler obligations.
+        4. Any write over a successful acquisition not yet disposed of is refused, appends and declarations included; resolution, a forced read, a `len` count or the acquisition's own failure disposes of it. A pipeline's failure disposes of its unnegated in-shell last stage's acquisitions, whichever stage failed. A caught attest's failed branch may write its subject, and `_` and scratch are exempt.
+        5. Noncontinuing paths retain their real outgoing state and terminal-handler obligations.
     10. Body ownership
         1. Resolve own acquisitions in the producing body; they never leave it through globals/slots, whatever the call count.
         2. A kernel-backed `$(f)`, `$(exec f)` or reader fed `f`'s output acquires it; attest it beside that acquisition. A bare or redirected call acquires nothing.

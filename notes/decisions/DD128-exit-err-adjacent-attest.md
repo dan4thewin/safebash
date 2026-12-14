@@ -29,9 +29,17 @@ status: accepted
 8. Within a live binding, resolve taint only by legal adjacent attest or a
    clean whole-subject replacement written directly on its failed branch.
    Replacement requires mutability; helpers inherit no clearing permission.
-9. Ordinary writes, unset, rebinding and self-copies through forced reads
-   preserve unresolved taint. Fresh private lifetimes initialize their own
-   values instead.
+9. Refuse (SB5114) a write over an undisposed successful acquisition,
+   directly or through a helper: re-acquisition, assignment of any kind
+   (appends included), declarations, unset, reader and fill targets and
+   `for` binders. Resolution (rule 8), a forced read (`:!`) or count
+   (`len`) of the binding, or the acquisition's own failure disposes of
+   it, so its failure edge (`x=$(cmd) || x=d`, `else`) may write. An
+   unnegated pipeline's failure edge is its in-shell last stage's,
+   whichever stage failed. A caught attest's failed branch may write its
+   subject; `_` and scratch are exempt. Disposal is not resolution: a
+   write over disposed, unresolved taint preserves it, and fresh private
+   lifetimes initialize their own values instead.
 10. Ordinary caught attests must resolve every continuing path; outgoing
     transfers retain their real state and handler obligations.
     Caught immutable-scratch attests instead restrict ordinary reads and
@@ -58,6 +66,11 @@ On 2026-11-06 DG separated explicit orderly termination from explicit failure:
 `exit [N]` selects EXIT for any integer; `fail [N]` selects ERR, including
 `fail 0`. Journal 575 records the decision; journal 576 implements it in
 `explicit-exit-and-fail`, with independent source/SSA checks and native/C gates.
+
+On 2026-12-09 DG ruled that overwriting an unresolved acquisition is refused
+rather than retained (rule 9, §3 "Overwriting an undisposed acquisition").
+On 2026-12-14 he settled appends and pipeline failure edges. Journal 719
+implements the result.
 
 DD130's later 2026-11-06 ruling distinguishes recoverable failures from
 fatal faults and makes fork failure fatal. Sections 7-8 incorporate that
@@ -282,15 +295,16 @@ Existing refusals of reads or cell writes on tainted data remain in force.
 
 Outside that resolution, a clean assignment changes the runtime value but
 does not remove the binding's outstanding taint. This replaces DD121's
-general "assignment kill" rule.
+general "assignment kill" rule. Over an acquisition not yet disposed of,
+the write is refused outright (rule 9, below).
 
 The examples explicitly discard `getenv`'s lookup status (DD101), leaving
 the value's independent taint obligation in view. Under this rule:
 
 ```sash
 v=$(- getenv INPUT)
-v=known
-echo "$v"                       # rejected: v remains unresolved
+v=known                         # rejected (SB5114): overwrites the acquisition
+echo "$v"                       # rejected too: v remains unresolved
 ```
 
 But:
@@ -302,14 +316,16 @@ echo "$v"                       # permitted: both outcomes resolve v
 ```
 
 An acquisition-failure branch is not an attest-failure branch.
-`v=$(cmd) || v=known` does not itself discharge taint under this rule.
-The compound source can still have its legal adjacent attest, as DD121
+`v=$(cmd) || v=known` does not itself resolve taint under this rule.
+The acquisition's failure disposes of it, so the write is legal; the
+compound source still needs its legal adjacent attest, as DD121
 already allows.
 
 This applies equally to scalars, whole collections, implicit rebinding,
 globals and collection slots, and writes performed by helpers. Ordinary
 `unset`, a clean loop binding, a buffer copy or a helper's literal assignment
 must not become an alternative spelling for clearing outstanding taint.
+Over an undisposed acquisition each is refused outright (rule 9).
 The failed-attest replacement must be written directly in that branch.
 Calling a reset helper does not count, even if its independent summary
 proves a clean whole-value replacement: the helper does not inherit the
@@ -338,15 +354,99 @@ destruction at loop exit. Journals 645/651 cover actual global state and
 handler-visible publication as well as local loops.
 
 A genuine new acquisition has its own adjacency opportunity, even if its
-target was already tainted. The acquisition itself does not clear anything;
-its legal attest can resolve the newly acquired value. A literal overwrite
-is not a new taint source and cannot manufacture permission for a late
-attest.
+target was already tainted, provided the earlier acquisition was disposed
+of; otherwise it is refused (rule 9). The acquisition itself does not
+clear anything; its legal attest can resolve the newly acquired value. A
+literal overwrite is not a new taint source and cannot manufacture
+permission for a late attest.
 
 The deliberate cost is that "tainted" means **unresolved under the required
 protocol**, not necessarily that the current bytes are externally supplied.
 Replacing those bytes with a literal is no longer sufficient evidence of
 resolution.
+
+### Overwriting an undisposed acquisition (rule 9)
+
+DG, 2026-12-09: *"there is no valid use for overwriting a tainted value
+outside of the caught attest branch - it should be refused."* The
+retention above still describes a write over disposed, unresolved taint.
+A write over an acquisition not yet disposed of is SB5114, which names
+the acquisition and the fixes.
+
+Every write counts: plain and arithmetic assignment, appends (DG,
+2026-12-14), cell writes, collection replacement, declarations, `unset`,
+reader and fill targets (`read`, `readline`, `argv`, `glob`/`rglob`, the
+`match`, `keys` and `slice` fills, an arithmetic attest's converted
+target), `for` binders and re-acquisition, so `x=$(a); x=$(b); attest x …`
+is refused at `x=$(b)`. A declaration counts because a loop executes it
+again, over the previous iteration's value. A helper's write to its
+caller's binding is refused at the call, naming the helper's write, as its
+reads are (DD127).
+
+An acquisition is disposed of by:
+
+1. resolution under rule 8;
+2. a forced read (`:!`) or `len` count of its binding: DG kept count-only
+   uses legal. A forced read of one cell disposes of the whole binding
+   (dispose.19). A statement disposes of what it, its captures, its forked
+   pipeline stages and the helpers it calls consume this way, so
+   `while readline l { echo "${l:!}" | grep -q p … }` stays legal;
+3. its own failure. A condition's failure edge (the right of `||`, an
+   `else`, a loop exit, with negation swapping the edges) disposes of
+   exactly the acquisitions whose failure produced it. So
+   `x=$(cmd) || x=d` and `if x=$(cmd) { … } else { x=d }` write legally,
+   and a failed `readline l` that ends a loop leaves `l` disposed for the
+   next read. When `if x=$(a) && y=$(b)` or `if x=$(a); y=$(b)` fails, its
+   `else` may write `y` but not `x`: that `else` also runs when `y=$(b)`
+   fails after `x=$(a)` succeeded.
+
+   A pipeline's failure edge disposes of what its last stage acquired, if
+   that stage runs in this shell and is not negated, whichever stage
+   failed: DG chose this capture-consistent edge on 2026-12-14. The reader
+   cannot redirect its own input (SB4022), so what it acquired came from
+   the failed production, just as a failed capture's partial value did.
+   So `if cmd | readline x { … } else { x=d }` writes legally. A negated
+   reader (`cmd | ! readline x`) is excluded: its success fails the
+   pipeline.
+
+A caught attest's failed branch may write its subject, and rule 8 decides
+whether that write resolves it. A failed attest disposes of nothing:
+`attest l [[ … ]] || continue` leaves `l` undisposed, so the loop's next
+`readline l` is refused. Write `|| { l=; continue; }`, or read into a
+scratch binding.
+
+`_` and scratch bindings are exempt: `_` is never read, and executing a
+scratch construction site, a scratch `for` binder included, starts a new
+instance (DD131, dispose.17). Any other write to a scratch binding is
+DD131's SB5103, which SB5114 does not repeat (dispose.18). A fresh private
+lifetime initializes rather than overwrites.
+
+Known residuals. The first two are permissive:
+
+- Disposal is statement-granular. A `:!` or `len` in a lazily evaluated
+  part of one statement (the right of `||` in `[[ -n $y || ${x:!} == a ]]`
+  or in `(( 1 || (len x) ))`) disposes even when that part is skipped,
+  including one inside a capture there.
+- EXIT treats every inherited binding as disposed, so EXIT may write a
+  global that main, or a signal checkpoint, left undisposed. ERR cannot
+  write its inherited bindings at all (DD135).
+
+The other two can only over-refuse:
+
+- Dead code is checked as if reached. A loop body that never runs is still
+  entered and loops back in the analysis, so a write in it, or a
+  re-acquisition it could never repeat, is refused (adjpolicy.7).
+- The analysis follows DG's arguments-first order (2026-11-07): the
+  arguments' captures and disposals come before the redirect targets'.
+  The runtime still reads a scalar target before the arguments
+  (`q-stage-capture-redirect-order`). A `${x:!…}` target therefore
+  disposes earlier at runtime than the analysis assumes (dispose.15).
+
+A refused write over the whole binding counts as replacing what it
+overwrote, so a later write on that path is not reported again (dispose.1).
+A refused cell write or append replaces nothing, and neither does a `for`
+binder on its loop's zero-trip path, so a later write there is reported
+again.
 
 ### Existing locality and escape rules remain
 
@@ -367,7 +467,8 @@ pending in `q-statement-form-residuals`; existing handler ownership,
 failed-attest replacement and `:!` contracts are unchanged.
 
 `:!` authorizes a particular read; it does not clear the source binding.
-In particular, `v=${v:!}` is still an unrelated assignment when written
+It does dispose of the binding's acquisition for rule 9, so `v=${v:!}`
+is a legal write. It is still an unrelated assignment when written
 outside the permitted failed-attest resolution, and leaves v tainted.
 Reading through `:!` into a different clean binding remains the existing
 explicit per-read taint override. DD132 forbids forced reads
@@ -720,8 +821,10 @@ Acceptance needs focused real-CLI specs and reversion controls for:
   overrides, including full-i64 `exit`/`fail`, `fail 0` and signal status.
 - EXIT-to-ERR transfer, no handler re-entry and no child execution of either
   handler.
-- Ordinary overwrite/unset/rebinding not clearing taint, failed-attest
-  replacement resolving only its subject, and helper/slot equivalents.
+- Ordinary overwrite/unset/rebinding not clearing disposed taint, the same
+  writes refused (SB5114) over an undisposed acquisition with each disposal
+  and exemption, failed-attest replacement resolving only its subject, and
+  helper/slot equivalents.
 - Caught-attest exits of every status with and without EXIT clean-use
   requirements, and conservative ERR reads even after normal-path attestation.
 - Signals pending between acquisition and resolution, function return,
@@ -769,6 +872,21 @@ function-shaped EXIT idea was set aside. The implementation is authorized
 as an unattended session on a new branch alongside the already-recorded
 return-kind work; this does not authorize unrelated backlog or coverage work.
 
+On 2026-12-09 DG ruled: *"there is no valid use for overwriting a tainted
+value outside of the caught attest branch - it should be refused."* In the
+same ruling he settled that an acquisition's own failure branch may still
+write without resolving, re-acquisition is refused, a forced read disposes
+without resolving, a failed acquisition leaves no obligation, and count-only
+`len` uses stay legal. Rule 9 and §3 record the result.
+
+On 2026-12-14 DG answered the two questions the implementation raised:
+appends are refused like any other write, and a pipeline's failure edge is
+capture-consistent, disposing of its unnegated in-shell last stage's
+acquisitions whichever stage failed. The AI chose the remaining details
+reported with journal 719: declarations and every other write kind count,
+other failure edges are exact, a failed attest disposes of nothing, and the
+residuals in §3 stay as listed.
+
 ## 11. Companion documents
 
 The affected operative sections are rewritten coherently, rather than
@@ -782,6 +900,9 @@ git:
 - DD127: summary transfer rules, cleanup inputs and preserved ownership.
 - DD24 and DD89: align terminology and references without changing the
   retained source/escape or full-i64 exit rules.
+- DD91, DD121 and DD127 (2026-12-09): a forced read disposes of an
+  acquisition without resolving it, a new acquisition over an undisposed
+  one is refused, and a helper's overwrite is refused at the call.
 - GUIDE, the manual, converter guidance and AGENTS: generated handlers and
   strict resolution replace obsolete END and general-overwrite descriptions.
 

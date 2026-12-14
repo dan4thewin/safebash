@@ -112,7 +112,7 @@ if (( render == 1 )) {
 }
 int count=0 bad=0 slide=1 inside=0 plain_fence=0 start=0 line_number=0
 int frontmatter=0 has_title=0
-str title expected actual result
+str title expected actual result shown
 exec < ${root:?}/docs/tour/tour.md
 while readline line {
     # This is trusted tour source, copied literally for the compiler to check.
@@ -198,6 +198,9 @@ while readline line {
         } else {
             actual=fail
         }
+        # Reading every run's output here disposes of it before the next
+        # fence captures again, even when nothing displays it (DD#128).
+        shown='    | '$(- gsub $output:! $'\n' $'\n    | ')
         result=ok
         if [[ $actual != $expected ]] {
             result=MISMATCH
@@ -206,7 +209,7 @@ while readline line {
         /usr/bin/printf '%-8s slide %2d line %4d  expect %-4s got %-4s  %s\n' \
             $result $slide $start $expected $actual $title
         if (( verbose == 1 )) || [[ $result != ok ]] {
-            echo '    | '$(- gsub $output:! $'\n' $'\n    | ')
+            echo $shown
         }
         if (( render == 1 )) && [[ $result == ok ]] {
             echo $output:! > ${work:?}/output.raw

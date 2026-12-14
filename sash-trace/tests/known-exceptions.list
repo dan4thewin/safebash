@@ -5,9 +5,19 @@
 882bdf9d560c7aad
 e19921ee0cb2de4e
 
-# A store note reads a binding that still holds an unresolved acquisition
-# after an ordinary clean rewrite, which DD#128 rule 9 keeps tainted. The
-# original never reads it there; the note exposing that is deliberate (DG,
-# 2026-12-09). taint.sh's while-condition loop-flow spec, and regexresult.44.
-876fda684ec7442c
+# A store note reads a binding that a clean write over a disposed
+# acquisition left tainted. The write is legal, but disposal is not
+# resolution (DD#128 rule 9): the write preserves the taint, and the note's
+# plain read is SB5020. The originals never read the binding there; the note
+# exposing that is deliberate (DG, 2026-12-09).
+#
+# regexresult.44's forced read `${trusted:!~}` disposes of the acquisition
+# before the helper's rewrite.
 60f8367ce6e57546
+# dispose.8 and dispose.9 write a fallback in the `else` of a failed
+# capture and of a failed pipeline reader; that failure edge disposes of
+# what failed. The note ending the `else` reads the fallback, which keeps
+# the taint until the attest after the `if` (inside the `else`, an attest
+# is SB5088). dispose.8's `|| x=default` gets no note: it is in a list.
+97fd76888baf65e2
+594bd3dca561d39e

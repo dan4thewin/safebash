@@ -606,8 +606,10 @@ attest e in x [[ -n $e ]]
 echo "${x[2]}"' p q
 [[ $rc = 0 && $out = "p" && -z $err ]]; chk fillmig.19
 
-# 86.65 control: two bulk binders on one name agree on the type
+# 86.65 control: two bulk binders on one name agree on the type. Each fill is
+# attested before the next appends (DD#128 rule 9).
 run_sash 'argv x
+attest e in x [[ -n $e ]]
 argv x
 attest e in x [[ -n $e ]]
 echo "${x[1]}"' p q

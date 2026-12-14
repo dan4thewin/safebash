@@ -636,11 +636,12 @@ neither analysis re-walks a callee for a particular caller.
 
 DD#128's strict resolution uses these same transfers and summaries
 (journal 568). Ordinary clean writes preserve unresolved taint and its
-owners. Only a legal adjacent attest or a clean whole-subject replacement
+owners; over an undisposed acquisition any write is refused instead
+(DD128 rule 9). Only a legal adjacent attest or a clean whole-subject replacement
 directly on its failed path resolves it. That replacement permission is
 subject-specific and is reset at named-body, capture and process boundaries.
-A genuine fresh acquisition replaces the old provenance and gets its own
-adjacency; a literal overwrite cannot manufacture one.
+A genuine fresh acquisition over a disposed one replaces the old provenance
+and gets its own adjacency; a literal overwrite cannot manufacture one.
 
 ### Building a name summary
 
@@ -725,6 +726,10 @@ At an ordinary statement call of `f`:
   overwrite does not resolve received taint. A helper may acquire and resolve
   fresh input, but cannot inherit its caller's failed-attest replacement
   permission. Unmapped caller names are unaffected.
+- A received acquisition the caller has not disposed of stays undisposed
+  unless every continuing path of the body disposes of it. The body's
+  writes over it are relayed at the call as SB5114, as its reads are
+  (DD128 rule 9).
 - ~~Add the generators only for a single-use `f`. For a shared `f`, report
   SB5067 inside the definition instead, once per escaping global or slot,
   at its last recorded source. The message distinguishes a global from a

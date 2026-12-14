@@ -126,3 +126,20 @@ still pin the old order (pipe_functions.sh:1294-1322). The standalone case
 still truncates the file before the fatal argument, in native and (newly
 measured) C. The filed kind was bug, but the order was open until the
 2026-11-07 ruling.
+
+## Evidence, 2026-12-14
+
+A plain scalar target is still read before the arguments run, in both
+native and C (Phase 2 working tree on `ba60e962`). With `str x=start` and
+`fn a { x=fromword; echo w }`, `/bin/echo "$(a)" > "${x:?m}"` writes the
+file `start`, although `x` is `fromword` afterwards. A target capture
+already follows the ruling: in `/bin/echo "$(a)" > "${p[$(b)]:?m}"`, `b`
+runs after `a` and sees `fromword`, and regexresult.44 pins that the
+arguments are retained before it. The scalar redirect-target spill running
+ahead of the argument captures may be the mechanism; that is unconfirmed.
+
+DD128 rule 9 (journal 719) analyses the ruled order: the arguments'
+captures and disposals, then the targets'. Until this lands, a
+`${x:!…}` target disposes earlier at runtime than the analysis assumes,
+so SB5114 can only over-refuse there. It never admits a write that the
+runtime makes before the disposal.
