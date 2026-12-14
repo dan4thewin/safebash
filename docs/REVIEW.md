@@ -58,8 +58,10 @@ free of defects.
   backstop must inspect the transport actually emitted.
 - [ ] Check legal adjacency, subject identity and ownership at resolution.
   Ordinary overwrite, unset or self-copy through a forced read must not clear
-  unresolved taint. Received taint cannot be attested in a callee; single-use outward
-  resolution and shared-function ownership have different obligations.
+  unresolved taint. Received taint cannot be attested in a callee, and no
+  function's own taint may leave through a global or slot. Output attested
+  at its acquisition site and a shared producer's ownership (two or more
+  sites) have different obligations.
 - [ ] Check summary application and reaching definitions across calls,
   lazy branches, loop back-edges, counted transfers and returns. Preserve
   formal-to-actual slot mapping without an unused global identity flow

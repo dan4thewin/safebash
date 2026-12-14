@@ -246,11 +246,21 @@ run_sash 'fn remaining { slice args 1 _rest; /bin/echo @_rest }; remaining first
 # Fresh scratch keeps its pins in a function (slice.43), in ERR (slice.52) and
 # at the top level (slice.58).
 
-run_sash 'array source=(clean)
+# Operand order: `$(count)` refills `source` before the slice reads it. Since
+# 2026-12-14 the front end refuses the refill inside `count` itself (DD#127),
+# so the order is observable only to the SSA backstop (slice.64 replaced
+# slice.50, which pinned it at the front end).
+slice_order='array source=(clean)
 fn count -> int { argv 1 source; return 1 }
 slice source 0 $(count) _part
-echo "$(join _part ,)"' dirty
-[[ $rc != 0 && $err == *SB5020* && $err == *'slice of tainted collection'* ]]; chk slice.50
+echo "$(join _part ,)"'
+run_sash "$slice_order" dirty
+front_refused=0
+[[ $rc != 0 && $err == *'2:19: error [SB5067] `count` leaves the global `source` tainted via `argv`'* ]] &&
+    front_refused=1
+SASH_CFLAGS=--no-taint-cst run_sash "$slice_order" dirty
+[[ $front_refused = 1 && $rc != 0 && $err == *'tainted array source[...] used as a slice source'* \
+   && $err == *'SSA taint backstop'* ]]; chk slice.64
 
 run_sash 'array source=(a b); int count=1; int i=0
 ERR { echo "ERR:$(len _part)" }

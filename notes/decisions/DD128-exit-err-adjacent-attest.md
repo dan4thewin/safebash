@@ -351,9 +351,11 @@ resolution.
 ### Existing locality and escape rules remain
 
 Adjacency retains DD121's structural meanings: ordinary statement order,
-condition-to-body/branch positions, for-source-to-body positions, and the
-DD127 single-use-call rule. Shared-function ownership and the prohibition
-on attesting received taint inside another body remain.
+condition-to-body/branch positions, for-source-to-body positions, and ~~the
+DD127 single-use-call rule~~ DD127's capture and reader acquisitions of a
+function's output (2026-12-14). ~~Shared-function ownership~~ Shared-producer
+ownership (SB5100), the firewall on a body's own taint (SB5067) and the
+prohibition on attesting received taint inside another body remain.
 
 DD71's binding lists do not make several acquisitions a joint adjacency
 unit (DG, 2026-11-09). DD121 measures each plain or declared binding
@@ -460,8 +462,9 @@ into EXIT is deferred. This is not a signal mask and does not defer ordinary
 failures, explicit `exit`/`fail` or fatal faults.
 
 The protection follows semantic adjacency, including reader conditions,
-captures, and a single-use function returning taint to its caller's
-adjacent attest. A function-return poll must not split that pair.
+captures, and ~~a single-use function returning taint to its caller's
+adjacent attest~~ a captured function's body and return before its caller's
+adjacent attest (2026-12-14). A function-return poll must not split that pair.
 Pipeline-reader completion includes producer-status handling; failure
 there goes to ERR rather than exposing the unvalidated reader value to
 ordinary EXIT.

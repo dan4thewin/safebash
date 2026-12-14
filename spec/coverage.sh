@@ -1360,15 +1360,15 @@ run_sash 'int a=1; (( 1 + (a++) ))'
 run_sash 'int array v=(1 2 3); (( 1 + (v[0]=9) ))'
 [[ $rc != 0 && -z $out && $err == *SB4020*embedded*'a[i]'* ]]; chk cov.263
 
-# cov.264-270 DD#127: shared functions cannot leave their own taint behind.
-# Pin bulk fills and scalar assignments; the single-use argv case instead
-# passes its taint to the caller's read.
+# cov.264-270 DD#127: a function cannot leave its own taint behind, whether
+# it is called twice (most of these) or once (cov.376, which replaced cov.266
+# on 2026-12-14). Pin bulk fills and scalar assignments.
 run_sash 'str g=""; f() { read g; }; f; f'
 [[ $rc != 0 && $err == *SB5067*leaves\ the\ global* ]]; chk cov.264
 run_sash 'str g=""; f() { readline g; }; f; f'
 [[ $rc != 0 && $err == *SB5067* ]]; chk cov.265
 run_sash 'array g=(); f() { argv g; }; f; for v in @g { /bin/echo $v }'
-[[ $rc != 0 && $err == *SB5020* && $err != *SB5067* ]]; chk cov.266
+[[ $rc != 0 && $err == *'1:19: error [SB5067] `f` leaves the global `g` tainted via `argv`'* ]]; chk cov.376
 run_sash 'str g=""; f() { mapfile g; }; f; f'
 [[ $rc != 0 && $err == *SB5067* ]]; chk cov.267
 run_sash 'str g=""; f() { g=$(- getenv HOME); }; f; f'

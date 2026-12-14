@@ -1882,11 +1882,14 @@ enter helpers, captures or children. Fresh acquisition gets fresh adjacency;
 new private lifetimes are initialized rather than declassified.
 
 Across a function boundary there is one rule (DD#127): own taint is
-attested in the body that produced it, or — when that body has exactly
-one call site — immediately after that call; received taint is never
-attested inside a body. Globals and A-E now share independent per-function
-summaries, mapped at each call; `SlotInfo` is gone. A passed global's unused
-identity flow must be omitted, or it undoes cleanup through its slot.
+attested in the body that produced it, and never leaves it through a global
+or slot (SB5067). A function's output is the exception: it is attested
+where a capture or reader acquires it, unless it reaches two or more
+syntactic acquisition sites, which makes the function shared and its own
+attester (SB5100). Received taint is never attested inside a body. Globals
+and A-E now share independent per-function summaries, mapped at each call;
+`SlotInfo` is gone. A passed global's unused identity flow must be omitted,
+or it undoes cleanup through its slot.
 DD#127's "Implementation status" lists the remaining precision boundaries.
 
 EXIT and ERR are independent executable roots over actual process-global

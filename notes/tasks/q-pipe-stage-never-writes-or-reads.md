@@ -48,3 +48,9 @@ drifted: p518.28/.29 are now h128.p518.28/.29 (pipe_functions.sh:585,591);
 pf.51, p518.10, pipeown.32 and 24.29 still use a `:` stage.
 
 FLAG for DG: the question is ready for a ruling, (a) or (b).
+
+## Note, 2026-12-14
+
+Journal 718 re-expressed 24.29 as 24.31 (taint.sh), whose `readline` now
+targets a local. It still pipes `:`, so 24.31 replaces 24.29 in the flip
+list.

@@ -1,0 +1,99 @@
+title: "bug: reading the inherited stdin through an explicit open (`< /dev/stdin`) evades SB5100"
+status: open
+priority: P2
+kind: bug
+component: [sash]
+depends: []
+gates:
+  - "DG rules how an input open that may name the inherited stdin counts for output ownership (the FLAG below)"
+  - "ds3-ds6 below draw the ruled verdicts in both backends, pinned by fresh-id specs with a before-control and a reversion stub"
+  - "DD127 records the ruling beside its explicit-input-open rule"
+
+## Finding (journal 718)
+
+DD#127 treats an explicit input open (`< FILE`) as a new read source, still
+tainted. `output_taint::redirect_reads_new_input` implements that for both
+the taint walk and the acquisition-site census. When FILE names the
+inherited stdin (`/dev/stdin`, `/dev/fd/0`), the read is in fact the piped
+producer's output. Neither pass can see that. The read's attest is judged as
+the reader's own acquisition, and the read is not counted as one of the
+producer's sites.
+
+Every program below starts with `fn raw { /bin/echo hello }`. "Prechange" is
+the binary at `33e3fac1`, and "current" is journal 718's.
+
+| probe | rest of the program | prechange | current |
+|---|---|---|---|
+| ds0 | `fn consume { readline l; attest l [[ $l == hello ]]; echo "$l" }`, `raw \| consume`, `str z=$(raw)`, `echo "${z:!}"` | SB5100 3:7 | SB5100 3:7 |
+| ds1 | ds0 with `readline l < /dev/stdin` | prints `hello hello` | prints `hello hello` |
+| ds3 | ds1, then `attest z [[ -n $z ]]` and `echo "$z"` instead of `:!` | SB5100 5:1 | prints `hello hello` |
+| ds4 | ds3 reading `< /dev/fd/0` | SB5100 5:1 | prints `hello hello` |
+| ds5 | ds3 with `consume` capturing `str v=$(/bin/cat < /dev/stdin)` | SB5100 5:1 | prints `hello hello` |
+| ds6 | `fn c1 { readline l < /dev/stdin; attest l [[ $l == hello ]]; echo "$l" }`, `fn c2 { readline m < /dev/stdin; attest m [[ -n $m ]]; echo "$m" }`, `raw \| c1`, `raw \| c2` | prints `hello hello` | prints `hello hello` |
+| ds7 | ds6 without the two redirects | SB5100 4:7, 5:7 | SB5100 4:7, 5:7 |
+
+ds8, ds3 with a direct `readline l`, refuses at 3:7 and 5:1.
+
+ds6 is pre-existing. Two differing attests judge one producer's output,
+which is the case DG described SB5100 as solving (DD#127, 2026-12-14).
+ds3-ds5 are new with journal 718 and regress against main. Before it,
+`raw`'s two calls made it shared, so the outside `attest z` was refused.
+The acquisition-site census follows the new-source rule and counts only
+`$(raw)`. Prechange's refusal was a side effect of counting calls. It
+accepted the in-body `attest l` as the reader's own, as the current binary
+still does.
+
+No taint is lost. Every read stays tainted and is attested adjacently. What
+is lost is SB5100's guarantee that a shared producer's output has one
+judgment. ds2, `raw | readline l < /dev/stdin`, is already SB4022, since a
+pipeline's final reader takes no redirect. No spec redirects from a stdin
+alias, and sash-convert emits none.
+
+## Why journal 718 left it
+
+The new-source rule is deliberate. DD#127's stdin paragraph says "an
+explicit stdin open introduces a new read source, still tainted, while
+descriptor dups retain inherited-input obligations. This is source
+ownership, not a physical descriptor-alias or isolation proof." The taint
+walk (`validate::taint_redirected`) and the census (`Feed::redirected` in
+output_taint.rs) both apply it through
+`output_taint::redirect_reads_new_input`. Changing it needs DG's ruling.
+
+A census-only change would restore prechange's single SB5100 at ds3's 5:1.
+The two passes would then disagree about one read, though: `l` would count
+as one of `raw`'s sites and still be judged as the reader's own acquisition.
+The AI rejected that.
+
+## Repair question
+
+FLAG for DG. The options I see each apply to both passes:
+1. Count conservatively. Any explicit input open in a body fed a producer's
+   output may name the inherited stdin. It counts as a site for whatever
+   feeds that stdin, and it carries those origins beside its own. This is
+   sound for any target, including a symlink or `< $p`. It also refuses a
+   plausible consumer that reads a header file and its stdin and attests
+   the stdin line, when the producer has no other site. Neither prechange
+   nor the current binary refuses that shape.
+2. Resolve literal aliases. A read from `/dev/stdin`, `/dev/fd/0`,
+   `/proc/self/fd/0` or `/proc/thread-self/fd/0` reads the inherited stdin,
+   not a new source, so ds3 and ds6 refuse like their direct twins ds8 and
+   ds7. A symlink, a relative path or a dynamic target still evades it.
+3. Refuse literal aliases outright, with a diagnostic that says to read
+   stdin directly. Neither pass changes, because the refused spelling never
+   reaches them. The residual is option 2's, and a new SB code is needed.
+4. Accept it as a documented limitation in DD#127. An attest still guards
+   every read; only the single-judgment property can be evaded, through an
+   alias. ds3-ds5 stay accepted.
+
+My recommendation is option 3, with DD#127 recording option 4's residual for
+non-literal targets. In sash, `< /dev/stdin` reopens the input a direct read
+already reads (from its start, when that input is a regular file). Its only
+analysis effect is to move ownership. Refusing it with advice follows sash's
+habit of one canonical spelling, as SB5018 does for bare `$HOME`. It also
+leaves DD#127's deliberate source-ownership rule intact. If DG prefers to
+keep the spelling, option 2 gives the same coverage by modelling it instead.
+
+DG deferred the splat-check bug until after the merge to main, and the AI
+has handled unrelated pre-existing bugs found along the way the same way.
+ds3-ds5 are different: journal 718's change caused them, and they regress
+against main, so DG may want this one repaired first.

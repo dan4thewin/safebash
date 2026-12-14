@@ -277,10 +277,10 @@
         3. Ordinary writes, unset, clean loop rebinding and self-copy through a forced read do not clear live unresolved taint.
         4. Noncontinuing paths retain their real outgoing state and terminal-handler obligations.
     10. Body ownership
-        1. Resolve own acquisitions in the producing body, or immediately after its sole syntactic call site.
-        2. Ignore self-tail edges when counting sites; `$(f)` and `$(exec f)` are call sites of `f`.
+        1. Resolve own acquisitions in the producing body; they never leave it through globals/slots, whatever the call count.
+        2. A kernel-backed `$(f)`, `$(exec f)` or reader fed `f`'s output acquires it; attest it beside that acquisition. A bare or redirected call acquires nothing.
         3. A body cannot attest received taint.
-        4. Shared bodies cannot export unresolved own taint through globals/slots; callers cannot attest their tainted output.
+        4. A function whose own output reaches two or more acquisition sites, followed through wrappers and pipelines, is shared; callers cannot attest its tainted output.
         5. Internally validated, buffer-only output can cross cleanly; a later kernel read is a new acquisition.
         6. Child effects do not change parent bindings; parent readers retain their own effects.
     11. Disabling taint checks does not waive typing, arity, nonaliasing or predicate structure.

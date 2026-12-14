@@ -64,7 +64,12 @@ valid source program has demonstrated another failure:
   Until that guard lands, the existing union remains an implementation fact.
 - Return-producer traversal and a capture's final-state union may include
   states that do not actually fall through. Keep explicit returns separate
-  when testing this; `gflow.13` already pins the named-function exit union.
+  when testing this; ~~`gflow.13` already pins the named-function exit union~~
+  `gflow.27` pins the named-function exit union (journal 718): only the
+  early return on its attest's failure path leaves the global tainted, and
+  SB5067 refuses that. The old gflow.13 had already stopped isolating the
+  union: under DD128 its fallthrough `x=safe` keeps the unresolved taint, so
+  the prechange compiler refused it without the early return too (SB5020).
 - Illegal inter-function recursion can encounter partial summaries while
   the graph is being built. A probe must remain compile-only and retain the
   real recursion refusal; a zero-progress legal self-tail loop never

@@ -4,20 +4,24 @@ status: accepted
 1. Environment and command-line acquisitions, fd/pipe reads and kernel-backed
    captures introduce taint. Compiler-owned buffer copies introduce none
    and erase none.
-2. Resolve own taint beside its acquisition, or immediately after the body's
-   sole call site. A callee cannot attest received taint.
-3. Count syntactic call sites, not executions; exclude self-tail calls.
-   A capture `$(f)` or `$(exec f)` is a call site of f, like a stage or job
-   (DD139); zero or multiple sites make a body shared.
-4. Shared bodies cannot leave their own unresolved taint in globals or slots.
-   A shared producer's tainted output cannot be attested by its caller;
-   clean buffered output and explicit forced reads remain available.
+2. Resolve own taint in the body that acquired it, beside its acquisition.
+   It never leaves that body in a global or collection slot (SB5067),
+   however many calls the function has. A callee cannot attest received taint.
+3. A function's output is attested where it is acquired. A tainted `$(f)`,
+   `$(exec f)` or `f | reader` is the caller's acquisition, attested beside
+   it as an external command's output would be, unless f is shared.
+4. f is shared when its own output reaches two or more syntactic acquisition
+   sites: kernel-backed captures, and readers fed f's output, counted through
+   wrappers. How often f is called does not matter. A shared producer's
+   tainted output cannot be attested outside it (SB5100); clean buffered
+   output and explicit forced reads remain available.
 5. Apply DD128's strict resolution: ordinary writes do not clear unresolved
    taint or its owners. A fresh acquisition has fresh provenance and adjacency.
 6. Check each function through one independent summary, mapping actual global
    and collection identities at calls. Report inherited-use obligations there.
    Under DD136, distinguish normal and abandoned outcomes;
-   a failure path cannot borrow a later write, attest or fresh acquisition.
+   a failure path cannot borrow a later write, attest or fresh acquisition,
+   and an ERR attempt cannot expose a callee's abandoned own taint (SB5067).
 7. Isolate child-process effects; parent readers retain their own effects.
    EXIT and ERR are independent roots with DD128's incoming-data contracts;
    DD135's readonly ERR imports do not gain taint clearance.
@@ -31,24 +35,49 @@ status: accepted
 
 ## The rule
 
-**Own taint is attested in the body that produced it, or — when that body has
+~~**Own taint is attested in the body that produced it, or — when that body has
 exactly one call site — immediately after that call. Received taint is never
-attested inside a body.**
+attested inside a body.**~~
+
+**Own taint is attested in the body that acquired it, and never leaves that
+body in a name. A function's output is attested where it is acquired, unless
+it reaches two or more acquisitions. Received taint is never attested inside
+a body.**
 
 In full:
 
 1. An attest lives in the body whose command produced the taint, as the
-   immediately following statement, in the same block (DD#121 R1).
-2. A call to a function with exactly one call site is that function's body
+   immediately following statement, in the same block (DD#121 R1). A capture
+   `$(f)` and a reader fed `f`'s output are the caller's own commands: the
+   caller attests their result as it would an external command's.
+2. ~~A call to a function with exactly one call site is that function's body
    transposed into the caller. The call is one compound statement of the
-   caller, so the caller attests immediately after it.
-3. A function with zero, two or more call sites is a firewall. Taint produced
-   by its own commands is attested inside it, and none may leave it.
+   caller, so the caller attests immediately after it.~~ A function whose own
+   output reaches two or more acquisition sites is shared. It captures and
+   attests its output itself; an attest at an outside site is SB5100.
+3. ~~A function with zero, two or more call sites is a firewall.~~ Every
+   function is a firewall for names. Taint produced by its own commands is
+   attested inside it, and none may leave it in a global or a slot (SB5067),
+   however many call sites it has.
 4. Taint a body receives — taint a name already carries when the body is
    entered — is never attested inside that body. The caller attests it before
    the call, or the body reads it with `:!` (DD#91).
 
 DG, 2026-10-23: "I very much want taint/attest to be easy to reason about".
+DG, 2026-12-14, replacing the call count of rules 2 and 3:
+
+> if f is a producer function using an external, and its output is captured
+> in multiple places each with an attest, those attests could differ
+> complicating a security review - that is what SB5100 should solve; on the
+> other hand, if there is only one call and it is captured, then the attest
+> should be adjacent to the capture (this avoids needless ceremony of fn f {
+> out=$(cmd); attest out -n; echo $out } out=$(f); instead it is just fn f {
+> cmd } out=$(f); attest out -n ). The single-call exception is not intended
+> to allow f to break taint adjacency rules within the function iself.
+
+He then chose to count the sites where the output is acquired, not calls or
+attests ("option 1"; see Provenance).
+
 Everything below is a consequence of these four rules, or the mechanism that
 checks them.
 
@@ -57,23 +86,42 @@ checks them.
 - **Body** — a named function's body~~, or an anonymous `$( … )` body (DD#86,
   2026-09-29: "a body is a function body")~~. DD139 (2026-12-13) removes
   anonymous capture bodies. Main, EXIT and ERR follow rule 1
-  like any body. Their entry is not an authored call site, so rules 2 and 3
-  do not apply to the roots themselves. DD#128 defines each handler's
+  like any body. Their entry is not an authored call site and their output
+  is not acquired, so rules 2 and 3 do not apply to the roots themselves.
+  DD#128 defines each handler's
   incoming-data contract and requires fresh acquisition before its own attest.
 - **Call site** — any syntactic call of a function: at the top level, in EXIT/ERR,
   in a body, inside a capture, as a pipeline stage, under `&`, or as an
   arithmetic call `(f …)` (DD#58). Sites are counted per function definition.
+  A summary is applied at each; since 2026-12-14 their number decides nothing.
   - A call inside a loop is one site. The rule is about where an attest is
     written, not how often it runs.
   - A self-tail call (DD#27) is the function's loop, not a site.
   - A tail call to another function is a site of that function.
-- **Single-use** — exactly one call site. ~~An anonymous `$( )` body is
-  single-use by construction.~~
-- **Shared** — zero, two or more call sites. Zero counts as shared because
-  there is no "after the call" to attest at.
-- **Own taint** — taint produced by a body's own commands, including the
-  commands of the single-use functions it calls~~ and of the `$( )` bodies it
-  contains, all of which are~~, which are transposed into it.
+- **Acquisition site** — where a function's output becomes data: a
+  kernel-backed capture `$(f …)` or `$(exec f …)`, or a reader (`read`,
+  `readline`, `mapfile`, including a `while readline` condition) fed its
+  output. A buffered capture introduces no taint and is not one. Nor is a
+  call whose output goes to the program's stdout or a redirect target.
+  - Output is followed through wrappers. A function that calls f as a writer
+    passes f's output on, and an external or `exec` stage passes its input
+    on to wherever its own output goes. A stage that reads its input
+    consumes it, and what it then writes is its own.
+  - Counting is syntactic: a capture inside a loop is one site, and one
+    reader fed by several pipelines is one site.
+  - Every site counts, including one in an uncalled function or in a context
+    another rule refuses, and one whose value is read only with `:!`.
+- ~~**Single-use** — exactly one call site. An anonymous `$( )` body is
+  single-use by construction.~~ Retired 2026-12-14: no rule depends on how
+  often a function is called.
+- **Shared** — ~~zero, two or more call sites. Zero counts as shared because
+  there is no "after the call" to attest at.~~ a function whose own output
+  reaches two or more acquisition sites. Output that reaches one site, or
+  none, is not shared, however often the function is called.
+- **Own taint** — taint produced by a body's own commands~~, including the
+  commands of the single-use functions it calls and of the `$( )` bodies it
+  contains, all of which are transposed into it~~. Its captures and readers
+  are its own commands.
 - **Received taint** — taint a name already carries when a body is entered.
 
 ## Channels
@@ -103,14 +151,26 @@ judged at the source.
 
 ## Rules by channel
 
+<del>
+
 | channel | single-use `f` | shared `f` |
 |---|---|---|
 | stdout | A kernel-backed `$(f)` or `f \| reader` is tainted; a compiler-owned buffer capture introduces no taint. Attest the tainted result where DD#121 puts the attest for an external command. | Capture and attest inside `f`, then export through a compiler-owned buffer. An outside attest of its kernel-read output is rejected, naming `f` and its call sites. The result stays tainted; `:!` at the use stays legal. |
 | names outward | The call taints what `f` leaves own-tainted. Attest immediately after the call, or a later non-`:!` read is SB5020. | SB5067 at the source statement inside `f`, the last one per name. |
 | names inward | A use that would be rejected if the received taint were `f`'s own is rejected with the same code, at the call. | the same |
 
-Where DD#121 puts the attest for an external command — and so for a
-single-use `$(f)` or `f | reader`:
+</del>
+
+Since 2026-12-14, only stdout distinguishes a shared `f`:
+
+| channel | `f`'s output reaches at most one acquisition | shared `f` |
+|---|---|---|
+| stdout | A kernel-backed `$(f)` or `f \| reader` is tainted; a compiler-owned buffer capture introduces no taint. Attest the tainted result where DD#121 puts the attest for an external command. | Capture and attest inside `f`, then export through a compiler-owned buffer. An outside attest of its kernel-read output is SB5100, naming `f` and its acquisition sites. The result stays tainted; `:!` at the use stays legal. |
+| names outward | SB5067 at the source statement inside `f`, the last one per name, however many calls `f` has. | the same |
+| names inward | A use that would be rejected if the received taint were `f`'s own is rejected with the same code, at the call. | the same |
+
+Where DD#121 puts the attest for an external command — and so for ~~a
+single-use~~ an unshared `$(f)` or `f | reader`:
 
 - after `y=$(f)`: the next statement;
 - `if y=$(f) {`: the first statement of each branch (named predicate,
@@ -211,28 +271,44 @@ and status semantics. Wider buffering remains separate from this port.
 
 ### Chains
 
-Transposition composes: a single-use function called from a single-use
-function is transposed twice. ~~An attest after a capture is legal only if every
+~~Transposition composes: a single-use function called from a single-use
+function is transposed twice.~~ ~~An attest after a capture is legal only if every
 function on every path from the capture to the producing command is
 single-use. Otherwise the rejection names, for each offending path, the
 innermost shared function — the one nearest the command, which must hold the
-attest — and its call sites.~~ The read-boundary and ownership rules above
+attest — and its call sites.~~ Ownership follows the output, not the call
+chain. A wrapper that passes another function's output on adds its own
+acquisition sites to that function's; the function judged is the innermost
+one whose own command writes the bytes. A wrapper that writes nothing of its
+own is never shared. The read-boundary and ownership rules above
 qualify this: already-clean buffered output needs no attest, and a harmless
 attest of it remains legal. An actual shared-output rejection still names
-each offending path's innermost shared producer and its call sites.
+each offending path's innermost shared producer and its ~~call~~ acquisition
+sites.
 
-In example e7 below, `current` and `head_id` each have one call site, so the
+In example e7 below, ~~`current` and `head_id` each have one call site, so the
 attest after `$(current)` is legal. If `head_id` gained a second call site,
 `head_id` would have to attest its output. If only `current` did, `current`
-would have to capture and attest: `x=$(head_id); attest x …; echo "$x"`.
+would have to capture and attest: `x=$(head_id); attest x …; echo "$x"`.~~
+`head_id`'s output reaches one acquisition, `$(current)`, so the attest after
+it is legal. Calling either function again as a statement changes nothing. A
+second capture of either gives `head_id` two sites, and SB5100 names
+`head_id`, not `current` (journal 718). The repair belongs in `head_id`. When
+the second capture is of `current`, it can instead be in `current`, by
+capturing, attesting and echoing: `x=$(head_id); attest x …; echo "$x"`. That
+inner capture is then `head_id`'s only site, and each `$(current)` is a
+compiler-owned buffer copy rather than an acquisition.
 
 ### Edge cases
 
-- **A single-use call is a source site of its caller.** A statement that calls
-  a single-use function~~, or holds a `$( )`,~~ and leaves own taint behind taints
+- ~~**A single-use call is a source site of its caller.** A statement that calls
+  a single-use function, or holds a `$( )`, and leaves own taint behind taints
   those names exactly as an `argv` statement does: the attest follows it, and
   in a shared caller it is the site SB5067 reports. (Under DD139 a capture
-  writes names only through the function it calls.)
+  writes names only through the function it calls.)~~ **A call is never a
+  source of names for its caller.** A function that leaves own taint in a
+  global or slot is SB5067 inside it, at the statement that tainted the name.
+  An attest after the call then has nothing of the call's to resolve.
 - **Attesting a clean name** ~~is a no-op, legal anywhere.~~ changes no taint
   and requires no acquisition adjacency. Other attest-eligibility rules still
   apply, including DD#92's managed-`args` restriction. The doc comment on
@@ -241,36 +317,57 @@ would have to capture and attest: `x=$(head_id); attest x …; echo "$x"`.
   not a bypass."
 - **An attest after a call, of a tainted name the call did not taint,** is
   SB5088: it belongs after the statement that did taint it.
-- **A single-use call that re-taints a name** is that name's source. In
+- ~~**A single-use call that re-taints a name** is that name's source. In
   `argv g; f; attest v in g …` with `fn f { argv g }`, the attest is legal. As
   DD#121 puts it, "a second `argv a` is still the operation that taints `a`,
-  even though it changes nothing". The earlier taint, never read, is no error.
-- **A shared function that re-taints a name** is SB5067, even when the name
-  was already tainted on entry.
-- **Changing the number of call sites.** Going from two sites to one never
+  even though it changes nothing". The earlier taint, never read, is no error.~~
+- **A ~~shared~~ function that re-taints a name** is SB5067, even when the name
+  was already tainted on entry, however many calls it has. In
+  `argv g; f; attest v in g …` with `fn f { argv g }`, the attest is also
+  SB5088: it follows the call, not the `argv g` that tainted `g`.
+- ~~**Changing the number of call sites.** Going from two sites to one never
   breaks a program. Going from one to two, or to zero, moves the obligation
   into `f`: SB5067, or the call-site rejection, with a message that names both
-  sites.
+  sites.~~ **Changing the number of acquisition sites.** Going from two to
+  one never breaks a program. Going from one to two moves the attest into
+  `f`: SB5100 at each outside attest, with a message that names both sites.
+  A call whose output goes to stdout or a redirect target adds no site.
 
-## Why single-use and shared differ
+## ~~Why single-use and shared differ~~ Why acquisitions, not calls
 
-Sash inlines every call, so a single-use call is literally the one place
+~~Sash inlines every call, so a single-use call is literally the one place
 where `f`'s commands run. DD#121 measures a compound statement as one
 statement: "`h=$(getenv X) || h=DEF` taints `h`, so the attest below it is
 adjacent." A single-use call is measured the same way — `f`'s body is one
 compound statement of the caller — and the attest after it is adjacent to the
-statement that produced the taint.
+statement that produced the taint.~~
 
-A shared body stands for several places at once. An attest at each call site
+A capture is itself an acquisition. Under the read boundary, `$(f)` is a
+kernel read in the caller, exactly like `$(/usr/bin/git …)`, so the attest
+beside it is ordinary adjacency. No transposition of `f` into the caller is
+needed to justify it, and none is assumed: the names `f` writes are not read
+at the capture, so they stay inside `f`'s own adjacency rules. That is DG's
+2026-12-14 bound: the single-call exception "is not intended to allow f to
+break taint adjacency rules within the function iself".
+
+A shared ~~body stands for several places at once. An attest at each call site
 would give one command several attests, possibly with different predicates,
-none of them beside the command. DG, 2026-10-23: "it only means the
-line-by-line needs to be within the function".
+none of them beside the command~~ producer's output is acquired in several
+places. An attest at each would give one command several attests, possibly
+with different predicates, none of them beside the command — the divergence
+that complicates a security review. DG, 2026-10-23: "it only means the
+line-by-line needs to be within the function". Counting acquisitions rather
+than calls keeps the rule on the bytes being judged: a call whose output
+goes to the terminal or a file is not judged by the program at all, so it
+cannot make two attests disagree.
 
-The inward rule follows from the same picture. Transposed, `f`'s body is a
+The inward rule needs no transposition either. ~~Transposed, `f`'s body is a
 nested block of the caller, and R1 requires the attest in the same block as
-the statement that tainted its subject. An attest inside a nested block, of
-taint produced outside it, is not adjacent; that is already true of an `if`
-block. This program (n1) is SB5088 today:
+the statement that tainted its subject.~~ R1 requires the attest in the same
+block as the statement that tainted its subject, and an attest inside `f`,
+of taint produced before the call, is in a different block. An attest inside
+a nested block, of taint produced outside it, is not adjacent; that is
+already true of an `if` block. This program (n1) is SB5088 today:
 
 ```
 argv a
@@ -287,12 +384,13 @@ taint it passes in, so a body is not a fourth position.
 ## Examples
 
 Each program was compiled at 0149c49b; the verdict table preserves that
-baseline. "W2b" marks the shared-output call-site rejection ~~still to implement.~~
-(Implemented in journal 561.)
+baseline. "W2b" marks the shared-output ~~call-site~~ rejection ~~still to implement.~~
+(Implemented in journal 561.) All of them were recompiled on 2026-12-14 with
+the acquisition-site census (journal 718); only e4's verdict changed.
 
 ### stdout
 
-e1 — a single-use capture, attested after:
+e1 — ~~a single-use capture~~ its output's only acquisition, attested after:
 
 ```
 fn branch { /usr/bin/git branch --show-current }
@@ -326,7 +424,8 @@ c=$(branch)
 ```
 
 e2s — a streaming function attests beside its command, inside the loop
-(legal whatever its number of call sites):
+(~~legal whatever its number of call sites~~ its own attest is legal however
+often it is called or captured):
 
 ```
 fn tracked {
@@ -338,7 +437,7 @@ fn tracked {
 tracked | /usr/bin/head -2
 ```
 
-e7 — a chain of single-use functions:
+e7 — ~~a chain of single-use functions~~ a capture through a wrapper:
 
 ```
 fn head_id { /usr/bin/git rev-parse HEAD }
@@ -375,14 +474,18 @@ s=$(g status)
 /bin/echo "$s"
 ```
 
-A shared pass-through wrapper has three legal spellings: attest inside it
-(one predicate for every use), write the command at each site, or write one
-single-use function per purpose. "No exceptions" (DG, 2026-10-23) means there
-is no wrapper exemption.
+A ~~shared~~ pass-through wrapper whose output is acquired twice has three
+legal spellings: attest inside it (one predicate for every use), write the
+command at each site, or write ~~one single-use function per purpose~~ one
+function per purpose, each acquired once. Statement calls, like w1's, add no
+acquisition. "No exceptions" (DG, 2026-10-23) means there is no wrapper
+exemption.
 
 ### names
 
-e4 — a single-use function fills a slot; the caller attests after the call:
+e4 — a ~~single-use~~ function fills a slot; the caller attests after the call
+(~~legal~~ refused since 2026-12-14: SB5067 in `fill`, and the caller's attest
+of the then-clean `a` is a no-op):
 
 ```
 fn fill { argv A }
@@ -392,7 +495,8 @@ attest v in a [[ -n $v ]]
 /bin/echo "${a[0]:-none}"
 ```
 
-e5 — a shared function leaves a global tainted:
+e5 — a ~~shared~~ function leaves a global tainted (called twice here; since
+2026-12-14 a single call is refused the same way):
 
 ```
 array g=()
@@ -415,7 +519,7 @@ load
 /bin/echo "${g[0]:-none}"
 ```
 
-slot4 — B115's reproducer; a single-use function fills a slot and attests it:
+slot4 — B115's reproducer; a ~~single-use~~ function fills a slot and attests it:
 
 ```
 fn h {
@@ -473,7 +577,8 @@ Naming the body, `fn g { t=$(- getenv HOME); echo x }` with `str q=$(g)` and
 the attest of `t` after it, gives e4's names-outward shape reached through a
 capture. It compiles at `755ab7be`. DG's 2026-12-07 clarification rejects it
 (the `load`/`marker` example in `bug-single-use-taint-escape`). The attest
-belongs inside `g`, after its capture of `t`.
+belongs inside `g`, after its capture of `t`. Since 2026-12-14 it is SB5067
+inside `g`, at the assignment of `t` (journal 718).
 
 c1 — a body writes its own taint into a cell:
 
@@ -502,14 +607,14 @@ below distinguishes what has landed from what remains.
 | example | before W1 | under this DD |
 |---|---|---|
 | e1 | compiles | legal |
-| e2 | compiles | rejected (W2b): `branch` has two call sites |
+| e2 | compiles | rejected (W2b, SB5100): ~~`branch` has two call sites~~ `branch`'s output reaches two acquisitions |
 | e2r | compiles | legal |
 | e2s | compiles | legal |
 | e7 | compiles | legal |
 | w1 | compiles | legal: output to the terminal crosses no boundary |
-| w1c | compiles | rejected (W2b): `g` has two call sites |
+| w1c | compiles | rejected (W2b, SB5100): ~~`g` has two call sites~~ `g`'s output reaches two acquisitions |
 | w1d | compiles; prints git's output unchecked | SB5020 at the read of `$s` |
-| e4 | compiles | legal |
+| e4 | compiles | ~~legal~~ SB5067 in `fill` (2026-12-14) |
 | e5 | SB5067 | SB5067 |
 | e5r | compiles | legal |
 | slot4 | SB5020 at 7:10, a false rejection (B115) | legal |
@@ -585,11 +690,15 @@ keep the enclosing loop depth but cannot write into the real body's exits
 or obligations (DD#121, journal 562).
 
 The census includes command calls and arithmetic calls, including bare
-int-function names, captures and both handlers. Self-tail calls are excluded. DD#27
+int-function names, captures and both handlers. Self-tail calls are excluded.
+Since 2026-12-14 the call census decides no ownership; it orders the
+summaries and supplies the callees. DD#27
 and SB5071 give a call graph with no legal inter-function cycles, so name
-summaries are built bottom-up, without a cross-function fixpoint. A
+summaries are built bottom-up, without a cross-function fixpoint. ~~A
 multiply-defined name is conservatively shared and its definitions' summaries
-are unioned; this does not model which definition is in force at each call.
+are unioned; this does not model which definition is in force at each call.~~
+A multiply-defined name's summaries are unioned, but SB5109 (DD#86, journal
+681) now refuses a second definition, so a checked program has one.
 
 ### Applying a summary
 
@@ -616,11 +725,16 @@ At an ordinary statement call of `f`:
   overwrite does not resolve received taint. A helper may acquire and resolve
   fresh input, but cannot inherit its caller's failed-attest replacement
   permission. Unmapped caller names are unaffected.
-- Add the generators only for a single-use `f`. For a shared `f`, report
+- ~~Add the generators only for a single-use `f`. For a shared `f`, report
   SB5067 inside the definition instead, once per escaping global or slot,
   at its last recorded source. The message distinguishes a global from a
   collection slot, says why the function is shared and lists its call sites
-  when multiple calls, rather than multiple definitions, make it shared.
+  when multiple calls, rather than multiple definitions, make it shared.~~
+  Never add the generators on a normal return. Every definition reports
+  SB5067 inside itself instead, once per escaping global or slot, at its
+  last recorded source, however many calls it has (none included). The
+  message distinguishes a global from a collection slot and names how the
+  taint entered (`via argv`, `via an assignment`, …).
 
 Each definition's own diagnostics are reported independently of its callers.
 Every body entry starts with an empty adjacency set, including singleton
@@ -647,8 +761,12 @@ Apply the abort effects to the state before normal completion. A failed
 attest supplies no clearance, unreachable later statements supply no
 effects, and recovery does not grant replacement permission. A new
 acquisition reached on only some paths cannot make inherited input on the
-others fresh. Preserve shared ownership on abandoned own taint: an ERR
-attempt cannot provide a new exit through a shared body's firewall.
+others fresh. ~~Preserve shared ownership on abandoned own taint: an ERR
+attempt cannot provide a new exit through a shared body's firewall.~~ Every
+function owns its abandoned own taint (IR origin `abandoned`): an ERR attempt
+cannot provide a new exit through any body's firewall. The abort effects add
+the callee's generators with that origin, and SB5067 is reported at the ERR
+attempt that could expose them, naming the owner.
 
 The SSA backstop independently follows exceptional edges and retains
 distinct true/false outcomes through negation and joins. Recovering actual
@@ -718,7 +836,7 @@ provenance; an ordinary clean overwrite, split, unset or `+=` preserves
 unresolved taint and its owners. A permitted failed-attest replacement clears
 both together (DD#128). An attest of a clean name remains
 a no-op. An attest of an owned tainted value is **SB5100**, naming the shared
-producer and its call sites. A forced read (`:!`) remains legal: ownership
+producer and its ~~call~~ acquisition sites. A forced read (`:!`) remains legal: ownership
 does not reject merely capturing or retaining the value.
 
 Each existing function summary additionally holds:
@@ -757,17 +875,66 @@ binding; an explicit stdin open introduces a new read source, still tainted,
 while descriptor dups retain inherited-input obligations. This is source
 ownership, not a physical descriptor-alias or isolation proof.
 
+### Counting acquisition sites
+
+Since 2026-12-14 (journal 718), `OutputTaint::output_sites` decides which
+functions are shared, before any summary is built. It walks every function
+body, main and both handlers syntactically, and records, for each
+acquisition, every function whose own output can arrive there:
+
+- A capture is a site only when the read-boundary classifier
+  (`OutputTaint::classify`) says it introduces taint. Its buffer test,
+  `capture_body_is_pure`, is the predicate the capture's lowering uses to
+  choose a buffer, so a buffered capture is not a site (outown.65). The site
+  is reached by whatever its one producer writes.
+- A reader (`input_read_target`) is a site reached by its stdin, or by the
+  pipe when it is bound to an in-parent final stage (DD#122).
+- Each function owns its own direct output paths, whether or not it is
+  shared, so a call contributes the callee's own output and, through it,
+  that of every function the callee calls as a writer. An external or
+  `exec` passes its stdin through; a function stage passes it only where its
+  own paths do (outown.68). A forked stage is fed its upstream's output.
+- An explicit input open (`< FILE`) starts a new source; a dup keeps the
+  inherited one. This applies the stdin rule above, so a reader behind
+  `< /dev/stdin` is not a site of whatever feeds that stdin, and one
+  producer's output can then be judged twice. Call counting refused that
+  shape only as a side effect, and only where the producer was also
+  captured and attested outside its body. Journal 718's census accepts those
+  cases too. The repair awaits DG's ruling
+  ([task](../tasks/bug-stdin-alias-read-evades-output-ownership.md)).
+- A reader inside a function reads that function's own stdin, a symbolic
+  input that becomes, at each call, whatever the call is fed. Calls,
+  including arithmetic value calls, map it, and the walk repeats until no
+  function's input sites change.
+
+A function is shared when its own output reaches two or more distinct sites.
+`shared_output_sites` supplies them, in source order, for SB5100's message.
+The count is syntactic and deliberately generous: a capture in a loop is one
+site, one reader fed by several pipelines is one site (outown.64), and sites
+in uncalled functions, in contexts another rule refuses, or read only with
+`:!` all count. Over-counting can only refuse an attest; under-counting would
+accept two that might differ.
+
 ## Cost
 
-The obligation depends on the number of call sites, a property of the whole
+~~The obligation depends on the number of call sites, a property of the whole
 program. Adding a second call to a single-use function moves its obligations
 into it: an attest after its capture becomes a rejection, and a name it
 leaves tainted becomes SB5067. Both messages name the call sites, so the
-cause is on the screen.
+cause is on the screen.~~
+
+Where an output attest may be written depends on the number of acquisition
+sites, a property of the whole program. Adding a second capture or reader of
+a function's output moves its attest into it: an attest after its capture
+becomes SB5100, which names both sites, so the cause is on the screen.
+Adding a call whose output goes to the terminal or a file changes nothing.
+The outward name rule no longer depends on the rest of the program: a
+function that leaves own taint in a global or slot is SB5067 however it is
+called.
 
 ## Implementation status
 
-The global/slot summaries, call-site relays, single-use name effects, shared
+The global/slot summaries, call-site relays, ~~single-use name effects, shared~~
 global/slot firewall and validator child isolation above are implemented.
 W1a already fixed local capture ordering and duplicate reads (journal 555).
 DD#100's strict non-aliasing contract is also implemented, as a prerequisite
@@ -778,6 +945,8 @@ W2a replaces producer-based capture/pipe trust with the read boundary,
 sharing the existing buffer predicate with lowering (journal 560).
 W2b implements shared-output ownership, SB5100 and symbolic stdin/name
 attest obligations on the same independent summaries (journal 561).
+Journal 718 (2026-12-14) replaces call counting with the acquisition-site
+census and applies the global/slot firewall to every function.
 W3 implements ordinary loop transfers without replacing those summaries
 (journal 562).
 W4 implements the per-process SSA backstop (journal 563): classify and check
@@ -831,16 +1000,22 @@ The following remain:
 
 ### Landed in W1b-1
 
-- `bfb.18`, `bfb.20`, `bfb.21` now require SB5020 at the later read and no
-  SB5067: each function has one call site.
-- `bfb.23`, `bfb.24`, `bfb.28` are accepted. This replaces DD#121's
-  2026-09-30 anonymous-body firewall with the single-use rule.
-- `cov.266` now requires SB5020 at the read. `cov.264`, `cov.265`,
+- ~~`bfb.18`, `bfb.20`, `bfb.21` now require SB5020 at the later read and no
+  SB5067: each function has one call site.~~ Since 2026-12-14 their programs
+  are SB5067 inside the function, as `bfb.33`-`.35` (journal 718).
+- ~~`bfb.23`, `bfb.24`, `bfb.28` are accepted. This replaces DD#121's
+  2026-09-30 anonymous-body firewall with the single-use rule.~~ DD139
+  retired these anonymous-capture specs; their function forms
+  `bfb.29`, `.30` and `.32` became `bfb.36`-`.38`, SB5067, on 2026-12-14.
+- ~~`cov.266` now requires SB5020 at the read.~~ `cov.266` became `cov.376`,
+  SB5067 in the body (2026-12-14). `cov.264`, `cov.265`,
   `cov.267`-`cov.269` and `cov.341` each gained a second call site and retain
   their SB5067 assertions. `cov.270` is unchanged.
 - `gflow.1`-`gflow.22` pin call-site timing, inherited diagnostics,
   generators, shared-source attribution, capture effects, process isolation,
   returns, self-tail fixpoints, the call census and conservative value merges.
+  (`gflow.4`, `.7` and `.13`-`.17`, which relied on the single-use
+  transposition, were replaced on 2026-12-14; see below.)
 - The other `bfb` cases, `atslot.7`/`.8` and the collection-parameter specs
   retain their verdicts in this globals-only unit.
 
@@ -856,8 +1031,9 @@ The following remain:
 ### Landed in W1b-2
 
 - `100.27` remains SB5020 but moves to the call; `100.28` becomes
-  SB5088 there. `100.29`/`.31`/`.33` retain their verdicts; `100.30`/`.32`
-  remain SB5020 at the read.
+  SB5088 there. `100.29`/~~`.31`/~~`.33` retain their verdicts; ~~`100.30`/`.32`
+  remain SB5020 at the read~~. `100.30`-`.32` became `100.64`-`.66` on
+  2026-12-14: SB5067 in the function that fills the slot.
 - `sflow.1`-`.18` pin mapped cleanup, forwarding/permutation, conditional
   reads and attests, shared-slot sources, preservation of received taint,
   captures, background reads, the fifth slot and local/mixed collections.
@@ -897,6 +1073,7 @@ The following remain:
 - `outown.1`-`.34` pin shared and nested producers, multiple output paths,
   scalar/array/loop readers, caught and converting attests, global/slot
   summary mappings, returns, in-place value calls and symbolic stdin.
+  (Twenty-five of them became `outown.36`-`.60` on 2026-12-14; see below.)
 - Replacement and lexical-scope controls distinguish true origin flow from
   boolean taint, nested captures from in-place calls, and a private reader
   pipe from the ordinary stdin of its calls and captures.
@@ -910,9 +1087,11 @@ The following remain:
 
 - `loopflow.1`-`.21` cover break/continue exits, counted and oversized
   targets, zero-trip binding, while-condition effects, live collection
-  heads, per-iteration rebinding and output ownership.
-- Single-use summaries retain loop-generated globals; shared functions
-  report SB5067 at the original source. Quiet inner-loop probes preserve
+  heads, per-iteration rebinding and output ownership. (`.16`-`.18` became
+  `.22`-`.24` on 2026-12-14.)
+- ~~Single-use summaries retain loop-generated globals; shared functions
+  report~~ Functions report SB5067 at the original source (every function
+  since 2026-12-14). Quiet inner-loop probes preserve
   target depth without exporting their effects.
 - Seventeen cases fail before the change: fifteen missing refusals and
   two false rejections. Four preservation cases pass before; the ordinary
@@ -920,9 +1099,12 @@ The following remain:
 
 ### Landed in W4
 
-- `procflow.1`-`.6` accept clean parent and sibling reads after private
+- ~~`procflow.1`-`.6` accept clean parent and sibling reads after private
   child writes, including background jobs, nested jobs and function stages.
-  Both taint layers remain enabled for these positives.
+  Both taint layers remain enabled for these positives.~~ Since 2026-12-14
+  their helpers leave their own taint in a global, which is SB5067.
+  `procflow.15`-`.20` assert that refusal, then run the same programs with
+  only the SSA backstop, keeping the clean parent and sibling reads pinned.
 - `.7`-`.14` isolate the SSA backstop. Child cleanup and attests cannot
   clean the parent; sibling cleanup cannot clean another child. Inherited
   child taint, grandchild reads and actual parent-side readers remain
@@ -949,7 +1131,8 @@ The following remain:
   `outown.17`, `.33`, `.34` and `loopflow.10` with strict refusals.
   `.7`-`.9` adapt `loopflow.14`, `.15` and `.20` using legal resolution.
   `.9` retains a tainted counted-continue deposit and pins executable phi
-  inputs; it does not attest immediately before that continue.
+  inputs; it does not attest immediately before that continue. (`.4`/`.5`
+  became `.11`/`.12` on 2026-12-14, adding the helper's SB5067.)
 - `adjssa.1`-`.16` independently cover live-binding continuity, named and
   anonymous barriers, full classification convergence, four collection
   timing channels and inherited private taint.
@@ -967,11 +1150,86 @@ The following remain:
   forms.
 - `sigguard.1`-`.15` cover protected adjacency, function/loop/reader polls,
   false-reader entry, pre-acquisition dispatch and transfer precedence.
+  (`.1` accepted a caller's attest of its helper's acquisition. Since
+  2026-12-14 that helper is SB5067, so `sigguard.16` pins the refusal and
+  the backstop's own refusal of EXIT's read; `sigguard.2` is the legal
+  capture form.)
 - `errresource.1`-`.12` cover capture setup failures, heap and arithmetic
   faults, once-only entry, separate live capture stacks and child isolation.
 - Existing END fixtures migrate to fresh `h128.*` identities, retaining
   their relevant assertions under the selected handler's new contract.
   The branch's `endck` surface is not ported as a compatibility alias.
+
+### Landed 2026-12-14 (journal 718)
+
+A spec received a fresh id when its program, verdict, asserted code or site,
+or expected output changed. A message-only change kept its id (`outown.1`).
+Where a spec pinned SB5100 through a second *call*, it was re-expressed with
+a second acquisition taken on trust, `str z=$(raw); echo "${z:!}"`, so the
+producer stays shared and the original claim survives.
+
+- **Census:** `outown.61`-`.68`. A wrapper's capture reaches the innermost
+  writer (`.61`), and sites are syntactic, so either branch of a relay is
+  reached by each capture (`.62`). Neither a call writing to stdout nor a
+  redirected call is an acquisition: the shape of the example DG supplied
+  when he judged SB5100 too broad (`.63`). One reader fed by two pipelines
+  is one site (`.64`), and a buffered capture is not a site (`.65`). An
+  external stage passes its input through, and a capture of a pipeline is a
+  site for each producer it reaches (`.66`). A loop reader in a function is
+  a site, also for a declared local (`.67`). A reading stage consumes its
+  input (`.68`).
+- **No name leaves a body tainted:** `bfb.33`-`.38`, `cov.376`,
+  `100.64`-`.66`, `capwalk.13`, `gflow.24`-`.28`, `.31`,
+  `outown.46`-`.48`, `.50`, `.52`, `.53`, `.58`, `adjpolicy.11`-`.13`,
+  `loopflow.24`, `globintro.4`, `slice.64`, `bodyjump.10`, `errtaint.21`,
+  `.24`, `procflow.15`-`.20` and `sigguard.16` pin SB5067 where a function's
+  own taint used to reach its caller through a global or slot. (`gflow.27`
+  is `attest … || return 1` inside the function: its failure path returns
+  the taint.)
+- **A second acquisition:** `outown.39`-`.45`, `.49`, `.51`, `.54`-`.57`,
+  `.60`, `loopflow.22` and `.23`.
+- **Re-expressed to keep a claim the old program can no longer make:**
+  `24.30`/`.31` (a return reader filling a local), `cforir.22` (received
+  taint), `errtaint.22`/`.23` (a predicate local) and `gflow.29` (a bare
+  integer call relaying an inherited read).
+- **The same program with a new verdict or claim:** `outown.36`-`.38` are
+  accepted now that a bare call is not an acquisition. `outown.59` still
+  refuses its inherited attest (SB5088) but no longer co-fires SB5100.
+  `gflow.30` pinned that two arithmetic calls make a function shared, and
+  now pins one report at the source.
+- **New:** `100.63` (a filler attests its own slot), `cforir.21` (a
+  reachable update reports at the call), `24.32` (the original `24.28`
+  program, now SB5067), `gflow.32` (a failed-path clean replacement before
+  `return` resolves) and `outown.69` (the caller's attest covers only the
+  output it captured, so an unchecked read inside the producer stays
+  SB5020).
+
+The full old→new ledger:
+
+| old | new | | old | new |
+|---|---|---|---|---|
+| `cov.266` | `cov.376` | | `outown.2`-`.4` | `outown.36`-`.38` |
+| `100.30`-`.32` | `100.64`-`.66` | | `outown.5`-`.11` | `outown.39`-`.45` |
+| `cforir.18` | `cforir.22` | | `outown.12`-`.14` | `outown.46`-`.48` |
+| `bodyjump.9` | `bodyjump.10` | | `outown.15`, `.16` | `outown.49`, `.50` |
+| `slice.50` | `slice.64` | | `outown.20`-`.24` | `outown.51`-`.55` |
+| `sigguard.1` | `sigguard.16` | | `outown.27` | `outown.56` |
+| `procflow.1`-`.6` | `procflow.15`-`.20` | | `outown.29`-`.32` | `outown.57`-`.60` |
+| `errtaint.7` | `errtaint.21` | | `adjpolicy.4`, `.5` | `adjpolicy.11`, `.12` |
+| `errtaint.13`, `.14` | `errtaint.22`, `.23` | | `adjpolicy.10` | `adjpolicy.13` |
+| `errtaint.19` | `errtaint.24` | | `loopflow.16`-`.18` | `loopflow.22`-`.24` |
+| `24.28`, `24.29` | `24.30`, `24.31` | | `globintro.1` | `globintro.4` |
+| `bfb.18`, `.20`, `.21` | `bfb.33`-`.35` | | `gflow.4`, `.7` | `gflow.24`, `.25` |
+| `bfb.29`, `.30`, `.32` | `bfb.36`-`.38` | | `gflow.23` | `gflow.26` |
+| `capwalk.8` | `capwalk.13` | | `gflow.13`-`.17` | `gflow.27`-`.31` |
+
+On the prechange binary, 70 ids are red: 69 of the 80 fresh ids, plus
+`outown.1` for its message. Eleven fresh ids are green there because they pin
+behaviour this change keeps: the re-expressions `24.30`, `24.31`,
+`cforir.22`, `errtaint.22`, `errtaint.23` and `gflow.29`; `gflow.30`, whose
+two calls already made `fill` shared; `cforir.21`, the reachable-update
+control for `cforir.22`; the precision guards `100.63` and `gflow.32`; and
+`outown.69`, which the prechange binary already refused but no spec pinned.
 
 ## Open
 
@@ -1004,7 +1262,8 @@ The following remain:
 
   The AI proposed (b): apply the same transposition to names going outward,
   which narrows the 2026-10-23 firewall to shared functions. DG: "go with b -
-  do a full writeup focused on clarity".
+  do a full writeup focused on clarity". (The 2026-12-14 ruling withdraws
+  (b): no function transposes names.)
 - 2026-11-02. After a probe showed an external reopening its parent's saved
   memfd capture even with stdout redirected to `/dev/null`, DG proposed:
 
@@ -1024,18 +1283,38 @@ The following remain:
   Named storage and internal reads do not cross to the caller. Reconciling
   e4 and the names-outward text with it is
   [`bug-single-use-taint-escape`](../tasks/bug-single-use-taint-escape.md)'s
-  work.
+  work, which landed on 2026-12-14 (journal 718).
 - 2026-12-13 ([DD139](DD139-capture-single-producer.md), journal 714). A
   capture now holds one producer, so the 12-07 transposition can be spelled
   only for a one-producer body. DG ruled it is read by meaning ("F5 by
-  meaning"). It bounds what crosses, not the body's syntax, so the caller
+  meaning"). It bounds what crosses, not the body's syntax, ~~so the caller
   may attest any single-use function's captured output. Rule 2's wording
-  stands.
+  stands.~~ and the next day's ruling keeps that for output, now keyed on
+  acquisitions rather than calls: the caller may attest the captured output
+  of any unshared function, whatever its body.
+- 2026-12-14 (journal 718). DG: "the single-call attest exception is not how
+  I intended, and the SB5100 is too broad. they are related." He then gave
+  the bound quoted under The rule, with an example of an SB5100 that is too
+  broad (now `outown.63`). The AI read two claims in it: SB5100 concerns
+  where f's output is acquired and attested, not how often f is called; and
+  f never passes its own taint out through a global or slot. It offered two
+  ways to count: option 1, the capture and reader sites; option 2, the
+  attests. The AI leaned to option 2, which would have ignored a site read
+  only with `:!`. DG: "option 1". He corrected none of the reading, so the
+  AI's listed choices stand, subject to his veto: a call that does not read
+  f's output is not a site; counting follows output through pass-through
+  wrappers; a pipe reader counts like a capture; counting is syntactic; and
+  no function transposes names.
 - Decided by the AI and reported (DG may veto): a new DD rather than an
   addendum to DD#100; inward errors reported at the call, with the code the
-  statement would raise; attesting a clean received name stays legal; zero
-  call sites count as shared; the counting rules under Terms; the chain
-  rejection names the innermost shared function.
+  statement would raise; attesting a clean received name stays legal; ~~zero
+  call sites count as shared;~~ the counting rules under Terms; the chain
+  rejection names the innermost shared function. On 2026-12-14: the site
+  rules under "Counting acquisition sites", including that an uncalled
+  function's sites count, that a buffered capture is not a site, that an
+  external or `exec` stage passes its input on while a reading stage
+  consumes it, and that every function owns its own direct output paths, so
+  a relay with no direct output is never the one shared.
 
 ## What this replaces
 
@@ -1047,15 +1326,17 @@ is in git at 0149c49b.
 - DD#63: ~~"a user-function capture is clean".~~
 - DD#100 Part E: ~~the slot attest "deferred into `f`", inward slot taint as a
   union over call sites, and a callee's diagnostics that depend on which call
-  instantiated it.~~ Outward slot taint is kept for single-use functions.
+  instantiated it.~~ ~~Outward slot taint is kept for single-use functions.~~
+  Since 2026-12-14 no function's own taint leaves it through a slot.
 - DD#121: ~~the fourth structural position ("DD#100 slot arrival → the body"),
   and the 2026-09-30 addendum (SB5067 as a net-effect rule, extended to
   `$( )` bodies).~~ Its successor is the section "SB5067 — what a body may
   leave behind".
 - AGENTS.md's Taint system list, which ~~counted "user function capture" as
   clean.~~
-- The 2026-10-23 reading of T2, ~~under which every body was a firewall for
-  names going outward.~~ It survives for shared functions.
+- ~~The 2026-10-23 reading of T2, under which every body was a firewall for
+  names going outward. It survives for shared functions.~~ Since 2026-12-14
+  that reading is this DD's rule 3 again.
 
 ## See also
 

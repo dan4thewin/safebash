@@ -1985,13 +1985,14 @@ str two=$(buffered)
 str relay_one=$(relay)
 str relay_two=$(relay)
 str redirected=$(buffered 17>/dev/null)
+str rerouted=$(buffered 18>/dev/null)
 str opened=$(file_source)
 attest opened [[ $opened == from-file ]]
 str empty=$(</dev/null)
 attest empty [[ $empty == '' ]]
 str argument=$(arg 1 fallback)
 attest argument [[ $argument == fallback ]]
-echo "$one $two $relay_one $relay_two ${redirected:!} $opened"
+echo "$one $two $relay_one $relay_two ${redirected:!} ${rerouted:!} $opened"
 echo "[$empty] $argument"
 "#;
 

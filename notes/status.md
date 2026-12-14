@@ -5,6 +5,29 @@ modified: 2026-12-14
 
 ## Focus
 
+**A function's output is attested where it is acquired (DD127,
+2026-12-14).** DG ruled that SB5100 exists so that one producer's output is
+never judged by differing attests, and that the single-call exception never
+let a function break taint adjacency inside itself. A function is now shared
+only when its own output reaches two or more acquisition sites (captures or
+fed readers), counted structurally through wrappers and pipelines, however
+often it is called. Own taint never leaves its body through a global or a
+slot: that is SB5067 for every function.
+[Journal 718](journal/718-counting-where-output-lands.md) records the census,
+the spec conversions and the controls, and
+[single-use escape](tasks/bug-single-use-taint-escape.md) is closed. One
+regression awaits DG:
+[reading stdin through `/dev/stdin`](tasks/bug-stdin-alias-read-evades-output-ownership.md)
+lets a pipeline's consumer and a capture each attest one producer's output,
+which the prechange compiler refused. Its task FLAGs four options. Three
+pre-existing bugs gained tasks:
+[a discarded call loses an attested global](tasks/bug-discarded-call-loses-attested-global.md)
+(P1, native),
+[an int value call leaks into `$?`](tasks/bug-int-value-call-leaks-into-status.md)
+and [SB5067's advice omits the failed path](tasks/diag-sb5067-advice-omits-failed-path.md).
+[Refusing an overwrite of unresolved taint](tasks/refuse-overwrite-of-unresolved-taint.md)
+is next.
+
 **Captures hold one producer, and the compiler enforces it (DD139,
 2026-12-14).** DG redesigned `$( … )` as a string assignment from one
 producer, not a subshell or scope: a function call, an external command or
@@ -72,7 +95,8 @@ order, each item with the full completion procedure:
    [`return` status operands](tasks/bug-return-status-string-operand.md)
    (done, [journal 712](journal/712-return-is-an-integer-sink.md)).
 2. Taint enforcement:
-   [single-use escape](tasks/bug-single-use-taint-escape.md),
+   [single-use escape](tasks/bug-single-use-taint-escape.md)
+   (done, [journal 718](journal/718-counting-where-output-lands.md)),
    [unresolved-taint overwrite](tasks/refuse-overwrite-of-unresolved-taint.md),
    [uniform caught attest](tasks/uniform-caught-attest-prompt-exit.md) and the
    [DD24 use-site audit](tasks/audit-dd24-use-site-list.md).
@@ -200,8 +224,9 @@ and [experiment status](../notes-exp/status.md) retain the separate
 transpiler roadmap. Core language and collections/filesystems remain its focus;
 generated signals and ERR attempts have separate unfinished owners.
 
-Native [single-use taint escape](tasks/bug-single-use-taint-escape.md),
-[uniform caught-attest/prompt EXIT](tasks/uniform-caught-attest-prompt-exit.md)
+Native [single-use taint escape](tasks/bug-single-use-taint-escape.md) is
+closed by [journal 718](journal/718-counting-where-output-lands.md).
+[Uniform caught-attest/prompt EXIT](tasks/uniform-caught-attest-prompt-exit.md)
 and [unresolved-taint overwrite](tasks/refuse-overwrite-of-unresolved-taint.md)
 remain open. DG's immediate failure-action unit is settled, not implemented:
 the caught attest plus its immediate call-free fail, uncaught fallback attest
@@ -467,6 +492,13 @@ limitation with its guard and the combined-attest guidance.
 
 ## Just completed
 
+- **Output is attested where it is acquired.** At DG's ruling, SB5100 counts
+  where a function's output is acquired instead of how often it is called,
+  and SB5067 now refuses own taint left in a global or slot by any function.
+  The spec conversion retired 67 ids per mode and added 80; the negative
+  control and three reversion stubs turned the predicted ids red. Trace
+  runs reconcile exactly with journal 717's harvest.
+  [Journal 718](journal/718-counting-where-output-lands.md) records it.
 - **Spec fixtures stay private.** At DG's direction from the C++ branch, six
   spec files name their fixtures relative to `setup()`'s private directory.
   sash-trace's harvested programs no longer share /tmp files, and four
@@ -959,19 +991,23 @@ limitation with its guard and the combined-attest guidance.
 
 ## Last recorded gate
 
-The fixture-port gate passes at rows 8296714-8311017. Its run is recorded
-in [journal 717](journal/717-fixtures-stay-private.md).
-- It ran 14304 checks: 7307 native and 6997 C.
-- 14282 passed, and 22 C checks were skipped.
-- It found no failures, flips, ghosts, first-ever ids or retirements.
+The output-ownership gate passes at rows 8325348-8339677. Its run is
+recorded in [journal 718](journal/718-counting-where-output-lands.md).
+- It ran 14330 checks: 7320 native and 7010 C.
+- 14308 passed, and 22 C checks were skipped.
+- It found no failures, flips, first-ever ids, retirements or ghosts, as
+  predicted. It re-ran the final build after a complexity refactor of the
+  census that was meant to change no behavior.
+- The earlier gate at rows 8311018-8325347 recorded the change's 160
+  first-ever ids and 134 retirements, as predicted.
 - Compiler, converter and expand units pass 316/27/34.
 
-The sweep ran at `ca69511c`, with the port uncommitted.
+Both sweeps ran at `33e3fac1`, with the change uncommitted.
 
 <!-- BEGIN: mk-status (regenerated by contrib/status-update.sh) -->
 ## Current branch: safebash-tmp
 
-## Spec status: 14282 passing / 0 failing of 14304 (spec.db @ ca69511c)
+## Spec status: 14308 passing / 0 failing of 14330 (spec.db @ 33e3fac1)
 
 _Regenerated 2026-12-14 by `mk status`. Edits inside this block will be
 overwritten; edit outside the BEGIN/END markers._

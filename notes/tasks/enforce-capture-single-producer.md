@@ -260,7 +260,8 @@ Other specific ids:
 - bodyjump.3 and bodyjump.7 (control_flow.sh:1290, 1350) are counted-jump
   subjects of the done bug-counted-jump-crosses-capture-boundary. Their
   capture shapes are refused; retire them, or respell the surviving claim.
-  (Journal 716: respelled as bodyjump.8 and bodyjump.9.)
+  (Journal 716: respelled as bodyjump.8 and bodyjump.9; journal 718 moved
+  bodyjump.9 to bodyjump.10.)
 - jir.19 (misc.sh:238) pins the IR's `capture` scope owner (`docs/IR.md`
   line 389, DD104), which becomes vacant. (Journal 716: jir.21 pins the
   function owner and a capture node holding only its producer.)

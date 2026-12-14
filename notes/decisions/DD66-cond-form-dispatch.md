@@ -331,7 +331,8 @@ reports SB5020 at the pattern's position.
 SB5067 forbids a capture body from leaving a global newly tainted, so no
 pattern can read taint the set lacks. It is also conservative: if a
 pattern's capture clears a global's taint, a later pattern gets no credit
-for that.~~ DD127 governs single-use capture effects; DD128 governs resolution.
+for that.~~ DD127 governs ~~single-use~~ capture effects (since 2026-12-14 no
+function's own taint leaves it); DD128 governs resolution.
 
 **Specs.** `control_flow.sh` `dsplazy.1`-`15` and `taint.sh` `dsptaint.1`-`3`
 pin this addendum.

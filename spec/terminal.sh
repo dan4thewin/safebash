@@ -109,8 +109,12 @@ ERR {
 }'
 [[ $rc = 1 && -z $out && -z $err && $rerr == *": odd" ]]; chk errmig.11
 
-# A single-use call owns the acquisition through the caller's adjacent attest.
-DD128_VALUE=bad run_sash '
+# A call is not an acquisition its caller can attest (DD#127, 2026-12-14). The
+# front end refuses the escape inside `acquire`; with no caller-side pair,
+# signal planning has nothing to defer EXIT to, so the backstop alone also
+# refuses EXIT's read. sigguard.2 is the legal capture form. (sigguard.16
+# replaced sigguard.1, which accepted the caller's attest.)
+sigguard_call='
 str v=initial
 fn acquire {
     v=$(- getenv DD128_VALUE)
@@ -122,7 +126,13 @@ attest v [[ $v == allowed ]] || v=clean
 /bin/true
 echo unseen
 EXIT { int code=$?; echo "$code:$v" }'
-[[ $rc = 138 && $out = 138:clean && -z $err ]]; chk sigguard.1
+DD128_VALUE=bad run_sash "$sigguard_call"
+front_refused=0
+[[ $rc != 0 && $err == *'4:5: error [SB5067] `acquire` leaves the global `v` tainted via an assignment'* ]] &&
+    front_refused=1
+DD128_VALUE=bad SASH_CFLAGS=--no-taint-cst run_sash "$sigguard_call"
+[[ $front_refused = 1 && $rc != 0 && $err == *"tainted variable v_"*"used as an argument to 'echo'"* \
+   && $err == *'SSA taint backstop'* ]]; chk sigguard.16
 
 run_sash '
 fn acquire { /bin/kill -USR1 $$; echo bad }

@@ -9,8 +9,10 @@ Version 8 adds retained stage-redirect timing and parent-target snapshots.
 Version 9 adds resolved command-bearing exec targets. Version 10 gives a
 capture its one producer statement instead of a body (DD#139): it removes the
 `capture` scope owner and origin body kinds, and keys a capture's facts by its
-expression. A consumer must recognize the version explicitly; extraction does
-not upgrade old artifacts.
+expression. It also renames the `abandoned_shared` origin to `abandoned`,
+because every function, not only a shared one, now owns the taint its abort
+path leaves behind (DD#127). A consumer must recognize the version
+explicitly; extraction does not upgrade old artifacts.
 
 The document separates the source-shaped `program` from linked, retained
 compiler `facts`. It is inert data, not executable SSA or a C++ runtime-call
@@ -359,7 +361,7 @@ freedom, actual capture transport or a complete value-taint answer.
 The observation is `reader {input, target, origins}` or
 `output {site, paths, stdin, origins}`. Reader input is `arguments`, `stdin`
 or `pipeline`; output site is `capture` or `pipeline_stage`. Origin sets use
-`shared {owner}`, `abandoned_shared {owner}`, `unrefreshed`, `incoming` and
+`shared {owner}`, `abandoned {owner}`, `unrefreshed`, `incoming` and
 `stdin`. These are actual analysis visits, not runtime executions. Equal
 visits deduplicate; distinct contexts are not unioned. Missing visits and
 empty origin sets are not proof of clean input.

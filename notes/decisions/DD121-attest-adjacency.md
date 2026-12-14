@@ -18,10 +18,12 @@ status: accepted
    predicate or explicit `:!`. Forcing a read or overwriting ordinary
    bytes does not clear the source binding. Fresh acquisition supplies
    new adjacency, not automatic resolution.
-5. DD#127 governs ownership: received taint is not attested in a callee;
-   a single-use body's own acquisitions may be resolved immediately
-   after its call, while shared bodies resolve their own taint inside.
-   Branches and loop transfers retain every reaching unresolved obligation.
+5. DD#127 governs ownership: received taint is not attested in a callee,
+   and a body's own taint never leaves it through a global or collection
+   slot (SB5067). A function's output may be attested adjacent to the
+   capture or reader that acquires it, unless that output reaches two or
+   more acquisition sites (SB5100). Branches and loop transfers retain
+   every reaching unresolved obligation.
 6. EXIT and ERR do not acquire adjacency merely by starting. Signals must
    not split legal acquisition/resolution, but ordinary failure and
    explicit transfers keep their own routes (DD#128).
@@ -118,7 +120,8 @@ found:
 - **It breaks the call-graph fixpoint.** A fixpoint converges on a grow-only
   lattice; a set with removals can oscillate. SB5067 was introduced, with no
   DD, only to dodge that. It now has a reason of its own (DD#127): a function
-  with zero, two or more call sites may not leave its own taint behind.
+  ~~with zero, two or more call sites~~ may not leave its own taint behind
+  (every function since 2026-12-14, journal 718).
 - **It creates "at which program point do I read the set?"** —
   `tainted_slots_on_entry` reads the *completed* top-level set, so a trailing
   attest retroactively cleans a slot that was tainted at the call.
@@ -187,13 +190,16 @@ introduced: DD128 protects each legal acquisition/resolution unit.
 The binding-list enforcement and preservation controls are pending in
 `q-statement-form-residuals`; journal 599 records the ruling.
 
-A call to a function with exactly one call site is measured the same way: the
+~~A call to a function with exactly one call site is measured the same way: the
 function's body counts as one compound statement of the caller, so an attest
-immediately below the call is adjacent to whatever the body tainted (DD#127).
-A body is not a position. A call does not produce the taint it passes in, so
-an attest inside a body, of taint the body received, is SB5088, reported at
-the call. This applies to globals and collection slots alike (DD#127,
-journals 557 and 559).
+immediately below the call is adjacent to whatever the body tainted (DD#127).~~
+Since 2026-12-14 a call leaves none of the callee's own taint behind (SB5067,
+DD#127, journal 718). A function's output is acquired by a capture or reader
+in the caller, and the attest adjacent to that acquisition is measured like
+any other. A body is not a position. A call does not produce the taint it
+passes in, so an attest inside a body, of taint the body received, is SB5088,
+reported at the call. This applies to globals and collection slots alike
+(DD#127, journals 557 and 559).
 
 DD#128 applies the same locality rule to EXIT and ERR. An incoming global
 does not become newly acquired merely because a handler starts; its first
@@ -204,8 +210,9 @@ explicitly handled.
 Signal dispatch into EXIT cannot split a legal acquisition/resolution pair.
 The compiler checks pending signals before acquisition, defers dispatch
 through the attest and its required failed-branch resolution, then resumes
-polls. Receipt still records the signal. This includes single-use calls and
-reader completion, not just adjacent instructions in one backend block.
+polls. Receipt still records the signal. This includes ~~single-use calls~~
+function captures (`sigguard.2`) and reader completion, not just adjacent
+instructions in one backend block.
 An ordinary failure or explicit transfer takes its own route before deferred
 dispatch. A path that bypasses the attest, such as a false reader condition,
 must satisfy EXIT's actual incoming-state requirements.
@@ -268,7 +275,7 @@ reproduced capture defect is `bug-counted-jump-crosses-capture-boundary`.
 |---|---|
 | `bug-attest-in-branch-leaks-past-merge` | **fixed** — verified rejected; pinned by `bfb.15`/`bfb.16` |
 | `bug-slot-inward-taint-reads-final-set` | **fixed** — the trailing attest is now SB5088; verified rejected |
-| SB5067 | now DD#127's firewall for functions with zero, two or more call sites; see "SB5067 — what a body may leave behind" below |
+| SB5067 | now DD#127's firewall for ~~functions with zero, two or more call sites~~ every function's own taint (2026-12-14); see "SB5067 — what a body may leave behind" below |
 | `bug-caught-attest-all-fail-path-undefined-handle` | **fixed separately** (journal 449) — a native-codegen defect, not a taint one; DD#121 made it unreachable from safe source, `--no-taint` kept it reachable |
 
 ## Measured cost
@@ -334,19 +341,24 @@ branch, and R2 requires the branch to resolve it before falling through.
 
 ## SB5067 — what a body may leave behind
 
-**The rule (DD#127):** a function with zero, two or more call sites may not
+**The rule (DD#127):** a function ~~with zero, two or more call sites~~ may not
 leave behind taint produced by its own commands, on a global or on a
 collection slot (DD#100). It attests that taint inside itself, adjacently, by
-R1. A function with exactly one call site~~, and an anonymous `$( … )` body,~~ is
+R1. ~~A function with exactly one call site, and an anonymous `$( … )` body, is
 part of the caller's statement: whatever it leaves tainted, the caller attests
-immediately after the call, or a later non-`:!` read is SB5020. (DD139 removes
-anonymous capture bodies; `$(f)` is an ordinary call site of f.) Taint a body
-receives is not its own, so it never makes SB5067, and the body cannot attest
-it either (see "What "adjacent" means, precisely").
+immediately after the call, or a later non-`:!` read is SB5020.~~ Since
+2026-12-14 this binds every function, whatever its call count (journal 718).
+A caller may attest a function's own taint only as output, adjacent to the
+capture or reader that acquires it, and only when that output reaches no
+other acquisition site (SB5100). (DD139 removes anonymous capture bodies;
+`$(f)` is an ordinary call site of f.) Taint a body receives is not its own,
+so it never makes SB5067, and the body cannot attest it either (see "What
+"adjacent" means, precisely").
 
 Before W1 landed, the compiler applied the 2026-09-30 rule recorded under
 History below, and `bfb.17`-`bfb.28`, `cov.264`-`cov.270` and `cov.341` pinned
-that rule.
+that rule. Since 2026-12-14 `bfb.33`-`bfb.38` and `cov.376` pin SB5067 on
+functions with a single call site.
 
 **Why an in-body attest is enough.** The worry about any rule that lets a body
 repair its own taint is that code between the taint and the repair brings back
@@ -355,24 +367,35 @@ immediately below, and R1 is name-agnostic (measured firing identically for a
 local and for a global). There is no order to depend on.
 
 **Diagnosis keeps its span.** Rather than report at body exit — which would
-blame the function and lose the location — the pass gathers syntactic taint
+blame the function and lose the location — ~~the pass gathers syntactic taint
 sites with their spans *before* the walk and passes verdict *after*, reporting
 only sites whose name is still dirty at exit, deduped to the last site per name
-(the one actually responsible). This applies to shared named bodies under
-DD#127. The former single-use `bfb.20` example no longer pins this diagnostic:
-it retains its single call and now asserts SB5020 at the later caller read.
+(the one actually responsible).~~ W1's body walk logs, for each global or slot,
+the last statement that left it tainted, and reports that statement for each
+name still tainted at exit (the one actually responsible). This applies to
+~~shared~~ every named body under DD#127. ~~The former single-use `bfb.20`
+example no longer pins this diagnostic: it retains its single call and now
+asserts SB5020 at the later caller read.~~ `bfb.34`, formerly `bfb.20`, pins
+it with a single call: only the branch that leaves the global tainted is
+reported.
 
 **The number SB5067 is kept** — my call at the time, ratified by DG
 2026-09-30 ("we already reused SB5067? if so, let it stand"). The rule has
 been loosened and re-scoped, not replaced, and reusing the number keeps every
 existing spec assertion structurally valid.
 
-**Each body reports its own sites.** Site collection uses
+**Each body reports its own sites.** ~~Site collection uses
 `walk_scoped_structural_stmts` filtered on `in_fn.is_empty()`, so a nested
 function's sites are not attributed to its parent, and the walk does not
 descend into `$( )` bodies. Under DD#127, a statement that holds a single-use
 call or a `$( )` and leaves own taint behind is itself a source site of the
-enclosing body. W1 decides the span it reports.
+enclosing body. W1 decides the span it reports.~~ The walk skips a nested
+function definition, which is checked as a body of its own, so a nested
+function's sites are not attributed to its parent. A capture or reader is a
+site of the enclosing body, whose acquisition it is. Since 2026-12-14 a
+normal return leaves none of the callee's own taint in the caller (journal
+718). Taint a callee abandons on an ERR abort path is reported at the
+caller's attempt, naming the callee (`errtaint.21`).
 
 ### The SSA backstop is not the authority
 
@@ -417,13 +440,22 @@ description is not its current contract.
   new specs. ~~The extension is what makes `taint_cmdsub_bodies`'s
   clone-and-discard sound.~~ DG observed that `:!` on a body-tainted global is
   no exception, because SB5067 judges the body at its exit and never examines
-  the read. That still holds for shared functions.
+  the read. That still holds, ~~for shared functions~~ for every function since
+  2026-12-14 (`bfb.37`).
 - **2026-10-31, DD#127 replaces both.** A shared function keeps a firewall,
   now on its own taint only. A single-use function and an anonymous body pass
   their own taint to the caller, which attests after the call, so the
   extension to `$( )` bodies is reversed: `bfb.23`, `bfb.24` and `bfb.28`
   become accepted. W1 replaces the clone-and-discard with the body's summary.
-  The text of both earlier rules is in git at 0149c49b.
+  The text of both earlier rules is in git at 0149c49b. (DD139 retired the
+  anonymous bodies, and 2026-12-14 withdrew the single-use pass-through.)
+- **2026-12-14, the firewall covers every function.** DG: "The single-call
+  exception is not intended to allow f to break taint adjacency rules within
+  the function iself." A function's own taint no longer leaves it through a
+  global or slot, whatever its call count; a caller attests only its output,
+  adjacent to the capture or reader. `bfb.18`, `.20` and `.21` became
+  `bfb.33`-`.35`, and the function forms `bfb.29`, `.30` and `.32` became
+  `bfb.36`-`.38`, all SB5067 (DD#127, journal 718).
 
 ## Addendum 2026-10-02 — the negated spelling
 

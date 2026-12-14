@@ -18,7 +18,7 @@ set -eu
 ir_check=$PWD/ir-json.py
 setup collparam
 set +e
-plan=196
+plan=197
 echo "1..$plan" >&3
 
 # ── Part A: binding and reading ───────────────────────────────────
@@ -229,29 +229,41 @@ attest v in a [[ $v =~ ^.*$ ]]
 f =a'
 [[ $rc = 0 && $out = "ok" && -z $err ]]; chk 100.29
 
-# 100.30 outward: a callee that bulk-fills a slot taints the CALLER's
-# collection — this leaked unattested argv to the caller's `echo`
+# 100.64 (was 100.30) outward: a callee that bulk-fills a slot would taint
+# the CALLER's collection — this once leaked unattested argv to the caller's
+# `echo`. The fill is now refused where it happens, in the callee (DD#127,
+# 2026-12-14).
 run_sash 'fn fill { argv A }
 array a=()
 fill =a
 echo "${a[1]}"'
-[[ $rc != 0 && -z $out && $err == *SB5020* ]]; chk 100.30
+[[ $rc != 0 && -z $out && $err == *'1:11: error [SB5067] `fill` leaves the collection slot `A` tainted via `argv`'* ]]; chk 100.64
 
-# 100.31 the caller may attest what the callee filled
+# 100.65 (was 100.31) the caller may not attest what the callee filled: a
+# function attests its own acquisition in its own body, however often it is
+# called (DD#127, 2026-12-14). 100.63 is the legal form.
 run_sash 'fn fill { argv A }
 array a=()
 fill =a
 attest v in a [[ $v =~ ^.*$ ]]
 echo "ok"'
-[[ $rc = 0 && $out = "ok" && -z $err ]]; chk 100.31
+[[ $rc != 0 && -z $out && $err == *'1:11: error [SB5067] `fill` leaves the collection slot `A` tainted via `argv`'* ]]; chk 100.65
 
-# 100.32 outward taint propagates through a forwarding call too
+# 100.66 (was 100.32) a forwarding call does not move the refusal out of the
+# filler
 run_sash 'fn fill { argv A }
 fn outer { fill =A }
 array a=()
 outer =a
 echo "${a[1]}"'
-[[ $rc != 0 && -z $out && $err == *SB5020* ]]; chk 100.32
+[[ $rc != 0 && -z $out && $err == *'1:11: error [SB5067] `fill` leaves the collection slot `A` tainted via `argv`'* ]]; chk 100.66
+
+# 100.63 the filler attests its own slot; its caller then reads the fill clean
+run_sash 'fn fill { argv A; attest v in A [[ $v =~ ^.*$ ]] }
+array a=()
+fill =a
+echo "${a[1]}"' sample
+[[ $rc = 0 && $out = "sample" && -z $err && -z $rerr ]]; chk 100.63
 
 # 100.33 a clean collection stays clean through a slot (no false positive)
 run_sash 'fn f { echo "${A[0]}" }
@@ -1124,8 +1136,7 @@ array b=()
 fill =a
 fill =b
 echo "$(len a) $(len b)"' x
-[[ $rc != 0 && $err == *SB5067* && $err == *'collection slot `A`'* \
-   && $err == *'`fill` is shared'* \
+[[ $rc != 0 && $err == *'1:11: error [SB5067] `fill` leaves the collection slot `A`'* \
    && $(grep -cE 'error \[SB5067\]' <<< "$err") = 1 ]]; chk sflow.8
 
 run_sash 'fn fill { argv 1 A }
@@ -1134,8 +1145,7 @@ argv 1 b
 fill =a
 fill =b
 echo "$(len a) $(len b)"' x
-[[ $rc != 0 && $err == *SB5067* && $err == *'collection slot `A`'* \
-   && $err == *'`fill` is shared'* ]]; chk sflow.9
+[[ $rc != 0 && $err == *'1:11: error [SB5067] `fill` leaves the collection slot `A`'* ]]; chk sflow.9
 
 # Received taint survives a shared metadata-only call without becoming its own.
 run_sash 'fn size { _="$(len A)" }

@@ -231,8 +231,12 @@ text needs an attest before use.
   `$(- exec f)` must not.
 - **Taint.** The bytes arrive through a kernel read, so they are tainted
   (DD127); attest after the capture as usual. `f` is checked as an ordinary
-  function. Nothing it binds or resolves returns, so its single-use
-  call-site permission (DD127) has nothing to map back.
+  function. Nothing it binds or resolves returns, so ~~its single-use
+  call-site permission (DD127) has nothing to map back~~ only its output
+  reaches the caller. Since 2026-12-14 `$(exec f)` is one of `f`'s output
+  acquisition sites, like `$(f)` (DD127 rules 3-4). The site census gains
+  that arm when rule 6 lands
+  ([capture-exec-fork](../tasks/capture-exec-fork.md)).
 - **Transport.** Always kernel-backed. A compiler-owned buffer copy never
   applies, because the producer is another process.
 - **Integer functions.** `int n=$(exec f)` is rejected because an integer
@@ -269,8 +273,9 @@ The following are struck in place in their DDs, with a pointer here.
   capture rows of the binding checks.
 - **DD126 rule 5.** Fresh latches for anonymous bodies.
 - **DD27 rule 5.** A capture body borrowing a tail loop; moot.
-- **DD127.** Anonymous single-use bodies. `$(f)` is a call site of `f` and
-  counts toward its single-use permission.
+- **DD127.** Anonymous single-use bodies. `$(f)` is a call site of `f` ~~and
+  counts toward its single-use permission~~. Since 2026-12-14 a tainted `$(f)`
+  is one of `f`'s output acquisition sites; call counts no longer matter.
 - **DD111 rule 1.** "Elsewhere in a capture body"; moot.
 - **DD137 rule 10.** Slice inside an ordinary capture body. `slice` is now
   rejected in a capture.
@@ -384,11 +389,14 @@ exec vs no exec; F5 by meaning".
   bounds DD127's single-use exemption by "that function's body being written
   at the capture site". Under rule 2 that spelling exists only for a
   one-producer body. Read by meaning, the transposition bounds what crosses,
-  not the body's syntax. The caller may attest a single-use function's
+  not the body's syntax. The caller may attest a ~~single-use~~ function's
   captured output, whatever its body; no named storage or internal read
-  crosses. DD127 rule 2's wording stands. The literal reading, which would
-  treat a multi-statement single-use function's output like a shared
-  producer's (SB5100), is not taken.
+  crosses. ~~DD127 rule 2's wording stands.~~ Since 2026-12-14 the permission
+  is keyed on acquisition sites, not calls: it holds while the output reaches
+  no other acquisition site, and for every function nothing else crosses
+  (DD127, journal 718). The literal reading, which would treat a
+  multi-statement ~~single-use~~ function's output like a shared producer's
+  (SB5100), is not taken.
   [bug-single-use-taint-escape](../tasks/bug-single-use-taint-escape.md)
   has the probes.
 

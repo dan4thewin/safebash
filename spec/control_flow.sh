@@ -5,7 +5,7 @@
 set -eu
 . common.sh
 setup control_flow
-plan=176
+plan=177
 echo "1..$plan" >&3
 
 set +e
@@ -1249,13 +1249,23 @@ count'
 run_sash '/bin/echo x | for (( i=0; i<1; i++ )) { readline row; echo "${row:!}" }'
 [[ $rc != 0 && $err == *SB4022* ]]; chk cforir.16
 
-# A dead continue is not a new reaching path into the update.
-run_sash 'str text=""
+# A dead continue is not a new reaching path into the update. `refill` reads
+# a tainted global, so a reachable update reports its call (cforir.21). (Until
+# 2026-12-14, as cforir.18, `refill` acquired the taint itself; DD#127 now
+# refuses that in its body, so received taint carries the probe.)
+run_sash 'str text=$(/bin/echo dirty)
 int i=0
-fn refill -> int { text=$(/bin/echo dirty); return 0 }
+fn refill -> int { /bin/echo "$text"; return 0 }
 for (( ; i<1; i=(refill) )) { break; continue }
-echo "[$text]"'
-[[ $rc = 0 && $out = '[]' && -z $err && -z $rerr ]]; chk cforir.18
+echo "[${text:!}]"'
+[[ $rc = 0 && $out = '[dirty]' && -z $err && -z $rerr ]]; chk cforir.22
+
+run_sash 'str text=$(/bin/echo dirty)
+int i=0
+fn refill -> int { /bin/echo "$text"; return 1 }
+for (( ; i<1; i=(refill) )) { continue }
+echo "[${text:!}]"'
+[[ $rc != 0 && $err == *'4:1: error [SB5020] `refill`, called here with `text` tainted'* ]]; chk cforir.21
 
 # Counted transfers clamp within a called body, not its caller's loops.
 run_sash 'fn stop {
@@ -1349,9 +1359,13 @@ for outer in once twice {
 echo done'
 [[ $rc = 0 && $out = $'first:a\nlast:a\nfunction-end\nonce\ndone' && -z $err && -z $rerr ]]; chk bodyjump.6
 
-# A counted transfer clamped inside a captured function keeps the caller's
-# adjacent global attest; adjpolicy.10 is the uncounted `break`. (DD#139
-# retired bodyjump.7, which wrote the loop in the capture itself.)
+# A counted transfer clamped inside a captured function still reaches the
+# function's end, carrying the acquisition it left unresolved: since
+# 2026-12-14 that is refused in the body (DD#127), and the caller's attest no
+# longer resolves it (bodyjump.10 replaced the accepting bodyjump.9).
+# adjpolicy.13 is the uncounted `break`; bodyjump.6 pins the clamp at run
+# time. (DD#139 retired bodyjump.7, which wrote the loop in the capture
+# itself.)
 run_sash 'str x=clean
 fn g {
     for j in c d {
@@ -1365,7 +1379,7 @@ for k in a b { _="$k"
     x=clean
 }
 echo "$x $y"'
-[[ $rc = 0 && $out = 'clean hi' && -z $err && -z $rerr ]]; chk bodyjump.9
+[[ $rc != 0 && $err == *'4:28: error [SB5067] `g` leaves the global `x` tainted via an assignment'* ]]; chk bodyjump.10
 
 set -e
 tally

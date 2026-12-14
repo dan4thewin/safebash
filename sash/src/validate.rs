@@ -5290,7 +5290,7 @@ fn resolve_on_path(name: &str) -> bool {
 // "clean list" of variable names. Taint flows through assignment.
 
 use crate::output_taint::{
-    redirect_reads_new_input, stage_runs_in_parent, OutputPaths, OutputTaint,
+    redirect_reads_new_input, stage_runs_in_parent, OutputPaths, OutputTaint, Site,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
@@ -5302,8 +5302,9 @@ use std::collections::HashSet;
 /// DD#127: summarize each function independently of its callers. The empty
 /// entry measures its own taint; singleton global/slot entries measure inherited
 /// flows and conditional diagnostics. Calls apply these summaries in source
-/// order. Only a single-use function may leave its own taint to its caller;
-/// a shared function must remove it before returning (SB5067).
+/// order. No function may leave its own taint in a global or slot (SB5067).
+/// A function whose output reaches two or more acquisitions owns that output
+/// and must attest its own acquisition (SB5100).
 ///
 /// DD#100 slots are mapped to the actual collection identities at each call.
 /// Positional arguments are checked at the call (DD#46).
@@ -5395,6 +5396,7 @@ pub(crate) fn check_taint(
         output: OutputTaint::new(program),
         ..TaintAnalysis::default()
     };
+    let output_sites = analysis.output.output_sites(program);
     let empty = HashMap::new();
     let input = Origins::new();
     let scratch = BodyCx::default();
@@ -5407,6 +5409,7 @@ pub(crate) fn check_taint(
         interface: &interface,
         fns: &census.fns,
         output: &analysis.output,
+        output_sites: &output_sites,
         input_observations: &analysis.input_observations,
         summaries: &empty,
         fname: "",
@@ -5639,7 +5642,7 @@ impl JustTainted {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum TaintOrigin {
     Shared(String),
-    AbandonedShared(String),
+    Abandoned(String),
     Unrefreshed,
     Incoming,
     Stdin,
@@ -7562,16 +7565,18 @@ fn report_abandoned_ownership(
     let names: BTreeSet<_> = failed.intersection(sx.interface).collect();
     for name in names {
         for origin in failed.origins(name) {
-            let TaintOrigin::AbandonedShared(owner) = origin else {
+            let TaintOrigin::Abandoned(owner) = origin else {
                 continue;
             };
             diags.push(Diagnostic::error_span(
                 span,
                 "SB5067",
                 format!(
-                    "ERR attempt can expose unresolved taint in '{name}' from shared \
-                     function '{owner}'; it must attest its own acquisition before \
-                     a recoverable abort"
+                    "ERR attempt can expose unresolved taint in '{name}' from \
+                     function '{owner}': a recoverable abort there, including a \
+                     failed attest, leaves its own acquisition unresolved. Fill a \
+                     local in '{owner}', attest that, and assign the clean value \
+                     to '{name}' (DD#127)"
                 ),
             ));
         }
@@ -7665,9 +7670,10 @@ fn taint_cmdsub_bodies(
     taint_capture_bodies(stmt.cmdsub_bodies(), tainted, &inner, diags);
 }
 
-/// A capture is single-use (DD#127) and its producer runs in place (DD#139),
-/// so its taint can escape. Union is conservative for a capture in a lazy
-/// operand: it may not run, so its kills cannot clear the enclosing state.
+/// A capture's producer runs in place (DD#139), so its effects on the
+/// enclosing state persist, as any statement's do. Union is conservative for
+/// a capture in a lazy operand: it may not run, so its kills cannot clear the
+/// enclosing state.
 fn taint_capture_bodies(
     bodies: Vec<&[Statement]>,
     tainted: &mut Tainted,
@@ -8641,6 +8647,8 @@ fn taint_multi_stage_pipeline(
     }
 }
 
+/// Each stage's output already carries its upstream's when the stage passes
+/// its stdin on, so the next stage reads only that output.
 fn taint_pipeline_stages(
     stages: &[Statement],
     tainted: &mut Tainted,
@@ -8649,7 +8657,7 @@ fn taint_pipeline_stages(
 ) {
     let mut upstream = Origins::new();
     for (i, s) in stages.iter().enumerate() {
-        let in_parent = i + 1 == stages.len() && stage_runs_in_parent(s);
+        let in_parent = stage_runs_in_parent(stages, i);
         let stage = pipe_stage_context(sx, &upstream, i, in_parent);
         taint_stage(s, in_parent, tainted, &stage, diags);
         let output = output_origins(
@@ -8658,7 +8666,7 @@ fn taint_pipeline_stages(
             OutputQuerySite::PipelineStage,
             &stage,
         );
-        upstream.extend(output);
+        upstream = output;
     }
 }
 
@@ -9005,6 +9013,12 @@ fn tainted_read_target(c: &Command) -> Option<&str> {
         .rev()
         .map(expr_literal_str)
         .find(|s| !s.starts_with('-') && !s.is_empty())
+}
+
+/// [`tainted_read_target`] for a reader of its input — stdin or a pipe — that
+/// a DD#127 output producer can feed. `argv` reads the arguments instead.
+pub(crate) fn input_read_target(c: &Command) -> Option<&str> {
+    tainted_read_target(c).filter(|_| expr_literal_str(&c.name) != "argv")
 }
 
 /// The names a predicate may read while still tainted: the attested
@@ -9396,21 +9410,27 @@ fn report_output_ownership(
     for origin in origins {
         match origin {
             TaintOrigin::Shared(name) => {
-                let why = shared_reason(&cx.fns[name])
-                    .expect("an owned output path names a shared function");
+                let sites: Vec<_> = cx
+                    .shared_output_sites(name)
+                    .expect("an owned output path names a function whose output it owns")
+                    .iter()
+                    .map(Site::to_string)
+                    .collect();
                 let mut diag = site.clone();
                 diag.message = format!(
-                    "{}: `{name}` is shared ({why}). Capture and attest inside \
-                     `{name}`, then export through a compiler-owned buffer \
-                     (DD#127). Kernel reads remain tainted; use `:!` at the \
-                     use site to take the result on trust",
-                    site.message
+                    "{}: `{name}` is shared (its output reaches the acquisitions \
+                     at {}). Capture and attest inside `{name}`, then export \
+                     through a compiler-owned buffer (DD#127). Kernel reads \
+                     remain tainted; use `:!` at the use site to take the \
+                     result on trust",
+                    site.message,
+                    sites.join(", ")
                 );
                 diags.push(diag);
             }
             TaintOrigin::Incoming
             | TaintOrigin::Stdin
-            | TaintOrigin::AbandonedShared(_)
+            | TaintOrigin::Abandoned(_)
             | TaintOrigin::Unrefreshed => {
                 cx.body.defer_ownership(origin, site);
             }
@@ -11705,6 +11725,7 @@ struct SlotCx<'a> {
     interface: &'a HashSet<String>,
     fns: &'a HashMap<String, CallSites>,
     output: &'a crate::output_taint::OutputTaint,
+    output_sites: &'a HashMap<String, BTreeSet<Site>>,
     input_observations: &'a InputObservations,
     summaries: &'a HashMap<String, FnSummary>,
     fname: &'a str,
@@ -11761,6 +11782,13 @@ impl SlotCx<'_> {
     fn is_map(&self, name: &str) -> bool {
         self.map_names.contains(name)
     }
+
+    /// The acquisitions `name`'s own output reaches, when they are two or
+    /// more: an attest at each could judge it differently, so the function
+    /// owns its output (DD#127, SB5100).
+    fn shared_output_sites(&self, name: &str) -> Option<&BTreeSet<Site>> {
+        self.output_sites.get(name).filter(|sites| sites.len() > 1)
+    }
 }
 
 /// The names declared as maps anywhere in the program (DD#61 `map m`).
@@ -11780,15 +11808,8 @@ fn collect_map_names(program: &Program) -> HashSet<String> {
 
 #[derive(Default)]
 struct CallSites {
-    defs: usize,
     calls: Vec<Span>,
     int_fn: bool,
-}
-
-impl CallSites {
-    fn single_use(&self) -> bool {
-        self.defs == 1 && self.calls.len() == 1
-    }
 }
 
 #[derive(Default)]
@@ -11834,7 +11855,6 @@ fn take_census(program: &Program) -> Census {
     let mut census = Census::default();
     for f in program.function_defs() {
         let sites = census.fns.entry(f.name.clone()).or_default();
-        sites.defs += 1;
         sites.int_fn |= matches!(f.return_type, VarType::Int);
     }
     for block in program_blocks(program) {
@@ -11945,7 +11965,7 @@ impl FnSummary {
         for name in aborted.gens.names.clone() {
             aborted.gens.add_origins(
                 &name,
-                Origins::from([TaintOrigin::AbandonedShared(owner.to_string())]),
+                Origins::from([TaintOrigin::Abandoned(owner.to_string())]),
             );
         }
     }
@@ -12136,7 +12156,7 @@ fn summarise_def(f: &Function, cx: &SlotCx) -> FnSummary {
     let mut stdout = cx.output.paths(&f.body, &|name| {
         cx.summaries.get(name).map(|summary| summary.stdout.clone())
     });
-    if !cx.fns[&f.name].single_use() {
+    if cx.shared_output_sites(&f.name).is_some() {
         stdout.owned_by(&f.name);
     }
     let mut summary = FnSummary {
@@ -12155,9 +12175,7 @@ fn summarise_def(f: &Function, cx: &SlotCx) -> FnSummary {
     for name in names {
         summarise_input(f, cx, name, &base.diags, &mut summary);
     }
-    if !cx.fns[&f.name].single_use() {
-        summary.own_abandoned_taint(&f.name);
-    }
+    summary.own_abandoned_taint(&f.name);
     summary
 }
 
@@ -12272,44 +12290,25 @@ fn as_function_def(stmt: &Statement) -> Option<(&Function, Span)> {
 fn check_function_def(f: &Function, span: Span, cx: &SlotCx) -> Vec<Diagnostic> {
     let base = walk_body(f, Tainted::default(), cx);
     let mut diags = base.diags.clone();
-    report_shared_names(f, span, &base, cx, &mut diags);
+    report_escaping_taint(f, span, &base, cx, &mut diags);
     diags.sort_by(|a, b| (a.line, a.col, &a.message).cmp(&(b.line, b.col, &b.message)));
     diags
 }
 
-fn report_shared_names(
+/// DD#127: a function attests its own taint before it returns. Only the
+/// output it writes can leave untrusted; no global or slot carries it out.
+fn report_escaping_taint(
     f: &Function,
     span: Span,
     walk: &BodyWalk,
     cx: &SlotCx,
     diags: &mut Vec<Diagnostic>,
 ) {
-    let Some(why) = shared_reason(&cx.fns[&f.name]) else {
-        return;
-    };
     let names: BTreeSet<_> = walk.exit.intersection(cx.interface).collect();
     for name in names {
         let (site, via) = walk.log.site(name, span);
-        diags.push(escaping_taint_diag(site, &f.name, name, &via, &why));
+        diags.push(escaping_taint_diag(site, &f.name, name, &via));
     }
-}
-
-fn shared_reason(sites: &CallSites) -> Option<String> {
-    if sites.single_use() {
-        return None;
-    }
-    if sites.defs != 1 {
-        return Some("it is defined more than once".to_string());
-    }
-    if sites.calls.is_empty() {
-        return Some("it has no call site".to_string());
-    }
-    let calls: Vec<_> = sites
-        .calls
-        .iter()
-        .map(|span| format!("{}:{}", span.line, span.col))
-        .collect();
-    Some(format!("it is called at {}", calls.join(", ")))
 }
 
 fn log_sites(
@@ -12486,17 +12485,10 @@ fn apply_call(
     }
     if let Some(aborted) = &summary.aborted {
         let mut prefix = tainted.clone();
-        apply_summary_effects(aborted, &bindings, &arrived, true, cx.stdin, &mut prefix);
+        apply_summary_effects(aborted, &bindings, &arrived, Some(cx.stdin), &mut prefix);
         cx.record_abort(&prefix);
     }
-    apply_summary_effects(
-        &summary.normal,
-        &bindings,
-        &arrived,
-        cx.fns[name].single_use(),
-        cx.stdin,
-        tainted,
-    );
+    apply_summary_effects(&summary.normal, &bindings, &arrived, None, tainted);
 }
 
 fn apply_terminal_effects(
@@ -12551,12 +12543,15 @@ fn summary_bindings<'a>(summary: &'a FnSummary, passed: &'a [String]) -> Summary
         .collect()
 }
 
+/// A normal return carries none of the callee's own taint: SB5067 rejects
+/// that at the definition. An abort can strand it, so the abort path passes
+/// the call's stdin as `abandoned` and adds that taint, which
+/// `own_abandoned_taint` has marked as the callee's.
 fn apply_summary_effects(
     summary: &TaintEffects,
     bindings: &SummaryBindings,
     arrived: &BTreeSet<String>,
-    single_use: bool,
-    input: &Origins,
+    abandoned: Option<&Origins>,
     tainted: &mut Tainted,
 ) {
     let before = tainted.clone();
@@ -12565,7 +12560,7 @@ fn apply_summary_effects(
     for name in arrived {
         extend_mapped_taint(tainted, &summary.flows[name], bindings);
     }
-    if single_use {
+    if let Some(input) = abandoned {
         extend_mapped_taint(tainted, &summary.gens, bindings);
         extend_generator_origins(tainted, summary, bindings, input);
     }
@@ -12724,7 +12719,7 @@ fn taint_value_call(
     tainted.extend(after);
 }
 
-fn escaping_taint_diag(span: Span, fname: &str, target: &str, via: &str, why: &str) -> Diagnostic {
+fn escaping_taint_diag(span: Span, fname: &str, target: &str, via: &str) -> Diagnostic {
     let kind = if is_collection_slot(target) {
         "collection slot"
     } else {
@@ -12735,11 +12730,10 @@ fn escaping_taint_diag(span: Span, fname: &str, target: &str, via: &str, why: &s
         "SB5067",
         format!(
             "`{fname}` leaves the {kind} `{target}` tainted via {via} — \
-             `{fname}` is shared ({why}), and taint may not escape a shared \
-             body (DD#127), so that a reader can see \
-             where external data enters. Attest it here, in the statement \
-             immediately below (`attest … [[ … ]]`), or fill a local, attest \
-             that, and assign the clean value to `{target}`"
+             taint may not escape a function body (DD#127), so that a reader \
+             can see where external data enters. Attest it here, in the \
+             statement immediately below (`attest … [[ … ]]`), or fill a \
+             local, attest that, and assign the clean value to `{target}`"
         ),
     )
 }

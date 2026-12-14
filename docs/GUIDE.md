@@ -509,11 +509,14 @@ initialized state rather than inheriting expired taint.
 
 Across bodies, independent per-function summaries carry global/slot flows,
 reads and output ownership. Formal slots are mapped to actual collections
-at calls. Own taint may be attested in its producer, or immediately after
-its call when the body has exactly one non-self call site; received taint
-cannot be attested inside the receiving body. Site count is structural, not a count
-of runtime invocations. Shared-output ownership is an additional condition,
-not an exception to kernel reads introducing fresh taint.
+at calls. Own taint is attested in its producer and never leaves it through
+a global or slot; received taint cannot be attested inside the receiving
+body. A function's output is instead attested where a capture or reader
+acquires it, unless that output reaches two or more acquisition sites.
+`output_sites` counts those sites before any summary is built; the count is
+structural, not a count of calls or runtime invocations. Shared-output
+ownership is an additional condition, not an exception to kernel reads
+introducing fresh taint.
 
 Source flow tracks joins, loop heads, break/continue paths and return
 effects. DD136 adds separate normal and abandoned effects to the same

@@ -280,4 +280,5 @@ A mark on a reader no longer changes its taint (DD#24 addendum 2026-10-26).
 
 Specs: pipe_functions.sh pf.35-pf.68 (pf.52, `a | b &`, is DD#55's);
 coverage.sh cov.182 (now pins SB5069 with `&&`, since `read A | read B` is
-SB4022 by pf.46); taint.sh 24.22-24.25, 24.28, 24.29. Journal 537.
+SB4022 by pf.46); taint.sh 24.22-24.25, ~~24.28, 24.29~~ 24.30-24.32
+(re-expressed 2026-12-14, journal 718). Journal 537.

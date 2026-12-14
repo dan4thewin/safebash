@@ -215,8 +215,11 @@ currently carries waiting/resolving guards across the broader regions.
   and [generated execution](../../notes-exp/tasks/ir-signal-checkpoint-emission.md).
   Keep unavailable planning distinct from no signal work.
 
-The [single-use transposition repair](bug-single-use-taint-escape.md) remains
-a separate native owner. This change grants no new named-storage escape.
+~~The [single-use transposition repair](bug-single-use-taint-escape.md) remains
+a separate native owner.~~ The [single-use transposition
+repair](bug-single-use-taint-escape.md) landed on 2026-12-14 (journal 718):
+no function's own taint leaves through a global or slot. This change grants
+no new named-storage escape.
 
 ## Backlog grooming, 2026-12-12
 

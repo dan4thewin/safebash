@@ -384,7 +384,7 @@ fn taint_origins(origins: &Origins) -> Value {
 fn taint_origin(value: &TaintOrigin) -> Value {
     match value {
         TaintOrigin::Shared(owner) => json!({"kind": "shared", "owner": owner}),
-        TaintOrigin::AbandonedShared(owner) => json!({"kind": "abandoned_shared", "owner": owner}),
+        TaintOrigin::Abandoned(owner) => json!({"kind": "abandoned", "owner": owner}),
         TaintOrigin::Unrefreshed => json!({"kind": "unrefreshed"}),
         TaintOrigin::Incoming => json!({"kind": "incoming"}),
         TaintOrigin::Stdin => json!({"kind": "stdin"}),

@@ -427,45 +427,53 @@ map m = @{a:!?e}
 unset SASH_CFLAGS
 
 # DD#127/W4: child definitions belong to that process, not its parent or
-# siblings. These first six programs keep both taint gates enabled.
-run_sash 'str x=clean
+# siblings. Since 2026-12-14 the front end refuses each child's own fill in its
+# body, whatever process runs it (DD#127), so W4 is observable only to the SSA
+# backstop: each program is refused at its fill, then compiled and run with
+# the backstop alone. procflow.7-14 are the backstop's negatives.
+# (procflow.15-20 replaced procflow.1-6, which ran with both gates enabled.)
+w4_child() {
+    local source=$1 expected=$2 refused=0
+    run_sash "$source" dirty
+    [[ $rc != 0 && -z $out && $err == *'2:11: error [SB5067] `fill` leaves the '* ]] &&
+        refused=1
+    SASH_CFLAGS=--no-taint-cst run_sash "$source" dirty
+    [[ $refused = 1 && $rc = 0 && $out = "$expected" && -z $err && -z $rerr ]]
+}
+
+w4_child 'str x=clean
 fn fill { x=$(/bin/echo dirty) }
 - echo hi | fill
-echo "$x"'
-[[ $rc = 0 && $out = clean && -z $err && -z $rerr ]]; chk procflow.1
+echo "$x"' clean; chk procflow.15
 
-run_sash 'array a=(clean)
+w4_child 'array a=(clean)
 fn fill { argv 1 a }
 fill &
 - wait
-echo "${a[0]}"' dirty
-[[ $rc = 0 && $out = clean && -z $err && -z $rerr ]]; chk procflow.2
+echo "${a[0]}"' clean; chk procflow.16
 
-run_sash 'array a=(clean)
+w4_child 'array a=(clean)
 fn fill { argv 1 a }
 fill | /bin/cat
-echo "${a[0]}"' dirty
-[[ $rc = 0 && $out = clean && -z $err && -z $rerr ]]; chk procflow.3
+echo "${a[0]}"' clean; chk procflow.17
 
-run_sash 'array a=(clean)
+w4_child 'array a=(clean)
 fn fill { argv 1 a }
 fn show { echo "${a[0]}" }
 fill &
 show &
 - wait
 - wait
-echo "${a[0]}"' dirty
-[[ $rc = 0 && $out = $'clean\nclean' && -z $err && -z $rerr ]]; chk procflow.4
+echo "${a[0]}"' $'clean\nclean'; chk procflow.18
 
-run_sash 'array a=(clean)
+w4_child 'array a=(clean)
 fn fill { argv 1 a }
 fn middle { fill &; - wait; echo "${a[0]}" }
 middle &
 - wait
-echo "${a[0]}"' dirty
-[[ $rc = 0 && $out = $'clean\nclean' && -z $err && -z $rerr ]]; chk procflow.5
+echo "${a[0]}"' $'clean\nclean'; chk procflow.19
 
-run_sash 'array a=(clean)
+w4_child 'array a=(clean)
 fn fill { argv 1 a; echo ready }
 fn show {
     readline line
@@ -473,8 +481,7 @@ fn show {
     echo "${a[0]}"
 }
 fill | show
-echo "${a[0]}"' dirty
-[[ $rc = 0 && $out = $'clean\nclean' && -z $err && -z $rerr ]]; chk procflow.6
+echo "${a[0]}"' $'clean\nclean'; chk procflow.20
 
 # Exercise the independent backstop, not the validator's existing barrier.
 export SASH_CFLAGS=--no-taint-cst

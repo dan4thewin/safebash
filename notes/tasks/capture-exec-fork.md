@@ -36,7 +36,13 @@ its output comes back as the value.
   ([process-state task](bug-convert-subshell-process-state-escapes.md)).
 - Transport is always kernel-backed; a compiler-owned buffer never applies.
 - `f` is checked as an ordinary function. Nothing it binds or resolves
-  returns, so its DD127 single-use permission has nothing to map back.
+  returns, ~~so its DD127 single-use permission has nothing to map back~~
+  so only its output reaches the caller. Since 2026-12-14 (journal 718) no
+  function's own taint leaves through a global or slot, and its output is
+  attested where a capture or reader acquires it (DD127 rules 3-4). The
+  site census (`output_taint::output_sites`) must count `$(exec f)` as one
+  of `f`'s acquisition sites, so that SB5100 sees it; add that arm with
+  rule 6, not before.
 
 DG ruled DD139's F2 and F3 on 2026-12-13 ("F2 allow; F3 reject"):
 - **F2, process replacement: allowed in the child.** `exec PROGRAM` in `f`
