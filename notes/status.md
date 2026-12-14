@@ -519,7 +519,9 @@ limitation with its guard and the combined-attest guidance.
   are newly refused; each was rewritten, and the specs keep their ids.
   Trace runs reconcile exactly with journal 718's harvest; dispose.8's and
   .9's augmented programs are new known exceptions, since a store note
-  reads an `else` fallback's kept taint.
+  reads an `else` fallback's kept taint. A
+  [P3 task](tasks/trace-values-after-disposal-and-fd99-specs.md) explores
+  tracing such values and moving ex.46/ex.47 off fd 99.
   [Journal 719](journal/719-disposal-before-overwrite.md) records it.
 - **Output is attested where it is acquired.** At DG's ruling, SB5100 counts
   where a function's output is acquired instead of how often it is called,
