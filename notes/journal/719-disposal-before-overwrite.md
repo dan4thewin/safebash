@@ -687,3 +687,33 @@ target. sash-rt, sash-convert, sash-expand and sash-getopt are unchanged.
 The branch is ready for DG's review and the merge to main. After the merge,
 [bug-stdin-alias-read-evades-output-ownership](../tasks/bug-stdin-alias-read-evades-output-ownership.md),
 the regression journal 718 recorded, which DG deferred until then.
+
+## Merged to main, 2026-12-14
+
+Session 80958ae7 had left an uncommitted peel P1 patch in main's worktree,
+and that patch conflicts with DD139. DG chose to preserve it on a branch and
+fast-forward main, which had not moved since `755ab7be`. Before acting I
+confirmed that the session had shut down, and that its files had not changed
+since 2026-12-12. The patch and its untracked `spec/peel.sh` are on
+`peel-wip-80958ae7` at `924a3957`. I made that commit with `git commit-tree`,
+so no hooks ran on it. I checked it byte for byte against the worktree before
+clearing those four paths. Main then fast-forwarded from `755ab7be` to
+`457da06f`. [The peel task](../tasks/bug-peel-family-classifiers.md) records
+the patch, its 34 specs measured on this tree, and a port.
+
+Main's worktree keeps its own spec.db, last swept at `d23625f9`. The branch's
+last sweep produced exactly this tree's 14,368 ids, the plan sum, so I
+predicted main's gate from the two databases:
+- 366 ids first ran on the branch.
+- 428 ids (214 per mode) are in main's registry, and the branch's own sweeps
+  had already retired every one of them.
+- No id's last status differs between the two.
+
+`NEW=366 RETIRED=428 FLIPS=0 mk -p 1 gate` then passed in main's worktree. The
+sweep holds rowids 8239240-8253607 at `457da06f`: 14,346 passing, 22 skipped
+and none failing. It had no ghosts, and both comparison controls passed. The
+unit tests pass 317/27/34 there too.
+
+The deferred
+[stdin-alias regression](../tasks/bug-stdin-alias-read-evades-output-ownership.md)
+is now due. Its task FLAGs four options for DG.

@@ -189,3 +189,63 @@ DD139 tree against base `05a2a9f6`: every row of the table behaves the same,
 in native. B48a's panic moved: a capture's producer is now lowered in place,
 so `$(- keys m)` reaches `is_output_builtin` in `transform/expr_handlers.rs`
 ("a capture of Keys reached the transform") instead of `handle_keys`.
+
+## The uncommitted patch, preserved and measured on DD139, 2026-12-14
+
+Session 80958ae7 left an uncommitted patch for this task in main's worktree.
+It changes `ir.rs`, `transform/control_flow.rs` and `validate.rs`
+(+49/−62) and adds an untracked `spec/peel.sh` with 34 specs. The session
+shut down on 2026-12-14 without committing it. DG chose to preserve it on a
+branch and fast-forward main to the DD139 branch. It is on branch
+`peel-wip-80958ae7` at `924a3957`, whose parent is `755ab7be`, and is
+byte-identical to that worktree. I recorded it with `git commit-tree`, so no
+hooks ran and it is unreviewed and ungated.
+
+The patch adds `WrapperView {Value, Predicate, Stage}`, with
+`Statement::peel_wrappers` and `predicate_body`. It routes `stage_body` and
+`value_command` through the shared peel. It moves these classifiers onto that
+peel: `for_head_keys`, `argv_splat_start`, `sole_cmdsub_command`,
+`join_call`, `len_cmdsub_operand`, `stmt_is_collection_intrinsic`,
+`check_replacement_in_stmt` and `is_argv_splat_stmt`.
+`mark_predicate_operand` reads `predicate_body()`, and validate's
+redirect-only `stmt_command` is deleted. It does not apply to DD139's tree,
+because it calls `ir::single_value_command`, which DD139 removed.
+
+I ran its `spec/peel.sh` without the patch at `457da06f`. It gives 21
+failures and 13 passes, the same in native and C. Every unwrapped control
+gets its expected diagnostic in both modes. Eighteen of the failures are this
+task's open bugs:
+- peel.1 (B43) ICEs natively with "undefined arrlen"; C prints 4294926441.
+- peel.2-4 (B45) panic at `transform/expr_handlers.rs:592` and `:600`.
+- peel.5 (B48a) panics at `expr_handlers.rs:242` (`is_output_builtin`).
+- peel.6-8 (B48b, B48c) are a false SB5009.
+- peel.9: `x=$(- argv 1)` is SB5063 ("argv's target must be a bare name").
+  Its control is SB5025. The table above has no row for it.
+- peel.10-11 (B50) print `a\qc`; peel.11 is the nested `gsub` form.
+- peel.12-18 (B121): the redirected void predicates compile. peel.13 and .14
+  abort at run time ("missing/predicate-out: No such file or directory",
+  rc 1).
+
+The other three, peel.31, .32 and .34, are SB5113 refusals: each captures
+more than one statement. peel.34 pins the patch's own reported regression, a
+false SB5039. Here it and its control are both SB5113, so that regression is
+moot. DD139 leaves B121 untouched: that half is about predicates, not
+captures.
+
+A port onto DD139 changes the same three files (+38/−41):
+- each `single_value_command(stmts)` becomes
+  `capture.producer().value_command()`;
+- `for_head_keys` uses `producer.value_command()?`;
+- the argv unit test `an_argv_slice_does_not_discard_a_producer_wrapper`
+  checks redirected, suppressed-redirect and negated producers.
+
+With the port, 31 of the 34 specs pass in both modes. Only peel.31, .32 and
+.34 fail, with SB5113. The 317 sash unit tests pass. I did not run a full
+sweep or the gate. The diff is
+`/home/dg/.copilot/session-state/3aa7d418-b532-4435-a433-23cc457c36a9/files/peel-p1-ported-onto-dd139.diff`
+(194 lines, without `spec/peel.sh`), and it applies cleanly at `457da06f`.
+Take `spec/peel.sh` from the branch. Before either lands:
+- peel.31, .32 and .34 need re-aiming at one-producer captures, or dropping;
+- the `peel.` ids need the database high-water check.
+
+No `peel.*` id has a row in main's spec.db or in the DD139 branch's.
