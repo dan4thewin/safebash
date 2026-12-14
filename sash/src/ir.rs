@@ -126,9 +126,9 @@ impl Expr {
     /// whose expressions do not all run at one time — a declaration evaluates
     /// and binds each initializer before it evaluates the next.
     pub fn cmdsub_bodies(&self) -> Vec<&[Statement]> {
-        let mut bodies = Vec::new();
-        walk_expr_tree(self, &mut |e| push_cmdsub_body(e, &mut bodies));
-        bodies
+        let mut captures = Vec::new();
+        walk_expr_tree(self, &mut |e| push_capture(e, &mut captures));
+        captures.into_iter().map(Capture::statements).collect()
     }
 }
 
@@ -169,19 +169,19 @@ impl Statement {
     /// Use this as a default recursion mechanism in analyses that only need
     /// custom handling for specific StmtKind variants.
     ///
-    /// **A `$( … )` body is one of these.** DD#86 makes it an anonymous
-    /// function body, so its statements are statements and every statement
-    /// rule applies to them. They used to be reachable only from the
-    /// *expression* side ([`walk_expr_tree`] descended through
-    /// `CommandSubstitution`), which left 42 of the 45 statement walkers in
-    /// `validate.rs` blind to them: `$(unset zz)` and `$(break)` and
-    /// `$(for args in …)` were accepted in silence, `$(mapfile -m q)` slipped
-    /// past its DD#99 retirement, and `$(signal INT ignore)` reached a
-    /// transform that had been promised a validated signal number and
-    /// panicked on it.
+    /// **A capture's producer is one of these**, as a one-statement slice: it
+    /// is a statement (DD#139), and every statement rule applies to it.
+    /// Capture contents were once reachable only from the *expression* side
+    /// ([`walk_expr_tree`] descended through `CommandSubstitution`), which
+    /// left 42 of the 45 statement walkers in `validate.rs` blind to them:
+    /// `$(unset zz)` and `$(break)` and `$(for args in …)` were accepted in
+    /// silence, `$(mapfile -m q)` slipped past its DD#99 retirement, and
+    /// `$(signal INT ignore)` reached a transform that had been promised a
+    /// validated signal number and panicked on it. SB5113 now refuses all of
+    /// those but the retired `mapfile`, which meets its rule here.
     ///
-    /// The two sides are exclusive on purpose. `walk_expr_tree` now stops at
-    /// the substitution node, so a body's expressions are reached exactly once
+    /// The two sides are exclusive on purpose. `walk_expr_tree` stops at the
+    /// substitution node, so a producer's expressions are reached exactly once
     /// — through this recursion — and a diagnostic raised from an expression
     /// callback is emitted once, not depth+1 times (journal 308).
     pub fn child_bodies(&self) -> Vec<&[Statement]> {
@@ -190,20 +190,30 @@ impl Statement {
         bodies
     }
 
-    /// The command-substitution bodies this statement owns directly.
+    /// The producers of the captures this statement owns directly, each as a
+    /// one-statement slice.
     ///
-    /// Split out of [`Self::child_bodies`] for the one analysis that must tell
-    /// the two apart: a value intrinsic is legal as the whole of a `$( … )`
-    /// and nowhere else, so `validate` needs to know which body a statement
-    /// came from. Everything else wants `child_bodies`.
+    /// Split out of [`Self::child_bodies`] for the analyses that must tell the
+    /// two apart: a value intrinsic is legal as a capture's producer and as no
+    /// statement, so `validate` needs to know where a statement came from.
+    /// Everything else wants `child_bodies`.
     ///
-    /// A `$( … $( … ) … )` yields only the outer body: the inner substitution
-    /// belongs to a statement *inside* that body, and is reached when the
+    /// A `$( … $( … ) … )` yields only the outer producer: the inner capture
+    /// belongs to the outer producer's own words, and is reached when the
     /// recursion gets there.
     pub fn cmdsub_bodies(&self) -> Vec<&[Statement]> {
-        let mut bodies = Vec::new();
-        walk_own_exprs(self, &mut |e| push_cmdsub_body(e, &mut bodies));
-        bodies
+        self.captures()
+            .into_iter()
+            .map(Capture::statements)
+            .collect()
+    }
+
+    /// The `$( … )` captures behind [`Self::cmdsub_bodies`], for an analysis
+    /// that reads a capture's one producer rather than walking its statements.
+    pub(crate) fn captures(&self) -> Vec<&Capture> {
+        let mut captures = Vec::new();
+        walk_own_exprs(self, &mut |e| push_capture(e, &mut captures));
+        captures
     }
 
     /// The bodies named by this statement's own syntax — an `if` arm, a loop
@@ -377,20 +387,21 @@ impl Statement {
     /// against [`Self::cmdsub_bodies`] by
     /// `cmdsub_twin_tests::cmdsub_bodies_mut_mirrors_cmdsub_bodies`.
     pub fn cmdsub_bodies_mut(&mut self) -> Vec<&mut [Statement]> {
-        self.cmdsub_body_nodes_mut()
+        self.captures_mut()
             .into_iter()
-            .map(|body| body.as_mut_slice())
+            .map(Capture::statements_mut)
             .collect()
     }
 
-    /// [`Self::cmdsub_bodies_mut`] as whole bodies, for a pass that removes
-    /// statements rather than rewriting them in place.
-    pub(crate) fn cmdsub_body_nodes_mut(&mut self) -> Vec<&mut Body> {
-        let mut bodies = Vec::new();
+    /// The `$( … )` captures behind [`Self::cmdsub_bodies_mut`], for a pass
+    /// that replaces a capture's representation rather than rewriting its
+    /// statements in place (`capture::convert`).
+    pub(crate) fn captures_mut(&mut self) -> Vec<&mut Capture> {
+        let mut captures = Vec::new();
         for root in self.own_expr_roots_mut() {
-            push_cmdsub_bodies_mut(root, &mut bodies);
+            push_cmdsub_bodies_mut(root, &mut captures);
         }
-        bodies
+        captures
     }
 
     /// The roots of the expressions this statement owns itself, mutably: the
@@ -511,29 +522,29 @@ impl Statement {
 /// [`Statement::cmdsub_bodies`] applies at each node [`walk_own_exprs`]
 /// visits, named so that [`push_cmdsub_bodies_mut`] can say which test it
 /// mirrors.
-fn push_cmdsub_body<'a>(e: &'a Expr, bodies: &mut Vec<&'a [Statement]>) {
-    if let ExprKind::CommandSubstitution(stmts) = &e.kind {
-        bodies.push(stmts.as_slice());
+fn push_capture<'a>(e: &'a Expr, captures: &mut Vec<&'a Capture>) {
+    if let ExprKind::CommandSubstitution(capture) = &e.kind {
+        captures.push(capture);
     }
 }
 
-/// Collect, mutably, every `$( … )` body under `e` that [`push_cmdsub_body`]
-/// collects through [`walk_expr_tree`]: the same nodes, in the same order,
-/// stopping at each substitution as that walk does.
+/// Collect, mutably, every `$( … )` capture under `e` that
+/// [`push_capture`] collects through [`walk_expr_tree`]: the same nodes,
+/// in the same order, stopping at each substitution as that walk does.
 ///
 /// A mutable walk cannot hand a callback a node and then descend into it, so
 /// this is the recursion itself rather than a callback on a
 /// `walk_expr_tree_mut`. **Total over `ExprKind`, as that walk is — do not add
 /// a wildcard.**
-fn push_cmdsub_bodies_mut<'a>(e: &'a mut Expr, bodies: &mut Vec<&'a mut Body>) {
+fn push_cmdsub_bodies_mut<'a>(e: &'a mut Expr, captures: &mut Vec<&'a mut Capture>) {
     walk_expr_children_mut(e, &mut |child| match child {
-        ExprChildMut::Body(body) => bodies.push(body),
-        ExprChildMut::Expression(expr) => push_cmdsub_bodies_mut(expr, bodies),
-        ExprChildMut::Arithmetic(arith) => {
-            walk_arith_expansion_roots_mut(arith, &mut |root| push_cmdsub_bodies_mut(root, bodies))
-        }
+        ExprChildMut::Capture(capture) => captures.push(capture),
+        ExprChildMut::Expression(expr) => push_cmdsub_bodies_mut(expr, captures),
+        ExprChildMut::Arithmetic(arith) => walk_arith_expansion_roots_mut(arith, &mut |root| {
+            push_cmdsub_bodies_mut(root, captures)
+        }),
         ExprChildMut::Test(test) => {
-            walk_test_operands_mut(test, &mut |root| push_cmdsub_bodies_mut(root, bodies))
+            walk_test_operands_mut(test, &mut |root| push_cmdsub_bodies_mut(root, captures))
         }
     });
 }
@@ -547,13 +558,13 @@ enum ExprChildMut<'a> {
     Expression(&'a mut Expr),
     Arithmetic(&'a mut ArithExpr),
     Test(&'a mut TestExpr),
-    Body(&'a mut Body),
+    Capture(&'a mut Capture),
 }
 
 /// Immediate children, including non-word nodes. Total; do not add a wildcard.
 fn walk_expr_children_mut<'a>(e: &'a mut Expr, visit: &mut impl FnMut(ExprChildMut<'a>)) {
     match &mut e.kind {
-        ExprKind::CommandSubstitution(body) => visit(ExprChildMut::Body(body)),
+        ExprKind::CommandSubstitution(capture) => visit(ExprChildMut::Capture(capture)),
         ExprKind::DoubleQuoted(parts) | ExprKind::Concat(parts) | ExprKind::Array(parts) => {
             parts
                 .iter_mut()
@@ -652,20 +663,11 @@ pub fn walk_all_exprs<'a>(stmt: &'a Statement, f: &mut impl FnMut(&'a Expr)) {
     }
 }
 
-/// The single command whose value a substitution resolves. Suppression changes
-/// checking, not its value or type; redirects require ordinary body capture.
-pub(crate) fn single_value_command(stmts: &[Statement]) -> Option<&Command> {
-    let [stmt] = stmts else {
-        return None;
-    };
-    value_command(stmt)
-}
-
 /// The command one statement runs, looking through any suppression prefix:
 /// `- argv 1` runs `argv 1` (DD#55 — suppression changes checking, not what
 /// is run or what it yields).
 ///
-/// The shared peel for a capture-shape recogniser: [`single_value_command`]
+/// The shared peel for a capture-shape recogniser: [`Producer::value_command`]
 /// and the signature scan's `cmdsub_reads_whole_args` go through it, so
 /// `$(- join args)` reads the whole argument list just as `$(join args)` does.
 /// A recogniser that matches `StmtKind::Command` itself forgets `Suppressed`;
@@ -674,7 +676,7 @@ pub(crate) fn single_value_command(stmts: &[Statement]) -> Option<&Command> {
 ///
 /// A `Redirected` statement is not peeled, and for these callers there is
 /// nothing to peel: every intrinsic refuses a redirect at parse time (SB4046),
-/// so a redirected body is never one of the commands they look for.
+/// so a redirected producer is never one of the commands they look for.
 pub(crate) fn value_command(stmt: &Statement) -> Option<&Command> {
     match &stmt.kind {
         StmtKind::Command(c) => Some(c),
@@ -684,7 +686,8 @@ pub(crate) fn value_command(stmt: &Statement) -> Option<&Command> {
 }
 
 /// Recognise a nullary intrinsic call — the `$(name)` shape that
-/// `parse::expr::intrinsic_expansion` builds, including a suppression prefix
+/// `parse::expr::intrinsic_expansion` builds, once converted to one producer
+/// (DD#139), including a suppression prefix
 /// which does not change which intrinsic is read. Returns the intrinsic's name.
 ///
 /// **This is the inverse of `parse::expr::intrinsic_expansion` and the two
@@ -699,10 +702,10 @@ pub(crate) fn value_command(stmt: &Statement) -> Option<&Command> {
 /// Requires no arguments: `$(status 5)` is a different thing (SB4045 rejects
 /// it — `status` is a value intrinsic of arity 0), not a status read.
 pub fn intrinsic_call_name(expr: &Expr) -> Option<&str> {
-    let ExprKind::CommandSubstitution(stmts) = &expr.kind else {
+    let ExprKind::CommandSubstitution(capture) = &expr.kind else {
         return None;
     };
-    let c = single_value_command(stmts)?;
+    let c = capture.producer().value_command()?;
     if !c.args.is_empty() {
         return None;
     }
@@ -742,7 +745,7 @@ pub fn literal_word_text(expr: &Expr) -> Option<String> {
 
 /// The one definition of a for-head `$( … )` that iterates a collection:
 /// exactly `$(keys NAME)`. Yields the map argument, or `None` for every other
-/// substitution body.
+/// producer.
 ///
 /// This exists so the transform **reads** the shape instead of re-deriving it.
 /// It used to re-derive it, as four `let … else { unreachable!() }` guards that
@@ -755,13 +758,12 @@ pub fn literal_word_text(expr: &Expr) -> Option<String> {
 ///
 /// `None` is an ordinary answer, not a silent wrong one: it is the same `None`
 /// every non-collection for-in word yields, and it routes to the word-list path
-/// that SB5009 has already vetted. The bodies this rejects do not reach here —
-/// `$(cat f; keys m)` and `$(keys m; keys m)` are SB5073, `$(keys)` is SB4045
-/// (probed 2026-10-05) — and if one ever did, it would be iterated as words
-/// rather than mis-lowered as a collection.
-pub fn for_head_keys(stmts: &[Statement]) -> Option<&Expr> {
-    let [stmt] = stmts else { return None };
-    let StmtKind::Command(c) = &stmt.kind else {
+/// that SB5009 has already vetted. The producers this rejects do not reach
+/// here — `$(keys)` is SB4045 (probed 2026-10-05), and `$(cat f; keys m)` is
+/// SB5113 and has no carrier (DD#139) — and if one ever did, it would be
+/// iterated as words rather than mis-lowered as a collection.
+pub fn for_head_keys(producer: &Producer) -> Option<&Expr> {
+    let StmtKind::Command(c) = &producer.statement().kind else {
         return None;
     };
     let ExprKind::Literal(name) = &c.name.kind else {
@@ -775,12 +777,12 @@ pub fn for_head_keys(stmts: &[Statement]) -> Option<&Expr> {
 
 /// Walk an expression tree, visiting the node and all sub-expressions.
 ///
-/// **Stops at a `$( … )`**: the node is visited, its body is not. DD#86 makes
-/// the body an anonymous function body, so its statements belong to the
-/// statement recursion — [`Statement::child_bodies`] yields it, and that is
-/// where its expressions are reached. Descending here as well would visit
-/// every expression in a body once per enclosing level and emit each
-/// diagnostic depth+1 times (journal 308).
+/// **Stops at a `$( … )`**: the node is visited, its producer is not. The
+/// producer is a statement (DD#139), so it belongs to the statement recursion
+/// — [`Statement::child_bodies`] yields it, and that is where its expressions
+/// are reached. Descending here as well would visit every expression in a
+/// producer once per enclosing level and emit each diagnostic depth+1 times
+/// (journal 308).
 ///
 /// Total over `ExprKind` on purpose — do not add a wildcard.
 pub fn walk_expr_tree<'a>(expr: &'a Expr, f: &mut impl FnMut(&'a Expr)) {
@@ -859,18 +861,17 @@ pub fn walk_scoped_stmts<F: FnMut(&Statement, &str)>(stmts: &[Statement], in_fn:
 }
 
 /// [`walk_scoped_stmts`] restricted to [`Statement::structural_bodies`] — it
-/// does **not** enter a `$( … )` body.
+/// does **not** enter a capture's producer.
 ///
-/// For a visitor that only reads, entering one is right: a body shares the
-/// enclosing function's `args`, so `${args[0]}` inside `$( … )` in `fn g` is
-/// `g`'s first argument, and `in_fn` naming `g` is the true answer.
+/// For a visitor that only reads, entering one is right: a producer runs in
+/// the enclosing function, so `${args[0]}` inside `$( … )` in `fn g` is `g`'s
+/// first argument, and `in_fn` naming `g` is the true answer.
 ///
-/// For a visitor that is building a set of names *in scope*, it is wrong. A
-/// name first introduced inside a body is local to that body (DD#86), so
-/// collecting it as though it were declared in the enclosing scope invents a
-/// binding. `collect_global_names` did exactly that once bodies joined the
-/// statement recursion, and an unrelated function's own local was reported as
-/// tainting a global that does not exist.
+/// A visitor that builds the set of names *in scope* once had to stay out: a
+/// capture body owned the names it introduced (DD#86), so collecting them as
+/// the enclosing scope's names invented bindings. A producer introduces no
+/// name now (SB5113, DD#139); such a visitor reaches producers it needs
+/// explicitly, through [`Statement::cmdsub_bodies`].
 pub fn walk_scoped_structural_stmts<F: FnMut(&Statement, &str)>(
     stmts: &[Statement],
     in_fn: &str,
@@ -1439,7 +1440,10 @@ fn walk_expression_sources(
 ) {
     visit(SourceNodeKind::Expression, &mut expr.source);
     walk_expr_children_mut(expr, &mut |child| match child {
-        ExprChildMut::Body(body) => walk_body_sources(body, visit),
+        ExprChildMut::Capture(Capture::Parsed(body)) => walk_body_sources(body, visit),
+        ExprChildMut::Capture(Capture::Producer(producer)) => {
+            walk_statement_sources(&mut producer.statement, visit)
+        }
         ExprChildMut::Expression(expr) => walk_expression_sources(expr, visit),
         ExprChildMut::Arithmetic(arith) => {
             walk_arith_parts_mut(arith, &mut |part| walk_value_source_part(part, visit));
@@ -2551,6 +2555,98 @@ pub enum GroupOrigin {
     ArithComma,
 }
 
+/// A `$( … )` capture: a string assignment from exactly one producer, not a
+/// body or a subshell (DD139).
+///
+/// The parser builds [`Capture::Parsed`] whatever the parentheses hold, so a
+/// refused shape draws a located diagnostic naming its repair rather than a
+/// parse error. `capture::check` refuses every shape DD139 does not allow
+/// (SB5113), and `capture::convert` then turns each capture into a
+/// [`Capture::Producer`]. Every pass after that holds one producer.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Capture {
+    /// As parsed, before `capture::check` has judged it.
+    Parsed(Body),
+    /// After `capture::convert`: the one producer DD139 allows.
+    Producer(Producer),
+}
+
+/// The one producer a converted capture holds: one statement, which is never
+/// a body. The capture's identity is its `CommandSubstitution` expression's.
+///
+/// Only [`Producer::new`] builds one, and it ICEs on a shape
+/// `capture::check` refuses, so no pass after the conversion can hold one.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Producer {
+    statement: Box<Statement>,
+}
+
+impl Producer {
+    pub(crate) fn new(statement: Statement) -> Self {
+        crate::capture::assert_producer(&statement);
+        Self {
+            statement: Box::new(statement),
+        }
+    }
+
+    /// The one statement.
+    pub fn statement(&self) -> &Statement {
+        &self.statement
+    }
+
+    /// Mutable [`Self::statement`], for a source-preserving rewrite (command
+    /// resolution, binding resolution), which keeps the producer's shape.
+    pub fn statement_mut(&mut self) -> &mut Statement {
+        &mut self.statement
+    }
+
+    /// The command whose value this producer resolves, through a leading `-`
+    /// ([`value_command`]). Suppression changes checking, not the value or its
+    /// type; a pipeline or a redirected command has no value command, because
+    /// its output is what the capture reads.
+    pub(crate) fn value_command(&self) -> Option<&Command> {
+        value_command(&self.statement)
+    }
+}
+
+const UNCONVERTED: &str = "ICE: a capture was read as one producer before `capture::convert`";
+
+impl Capture {
+    /// The statements this capture holds: everything parsed, or its one
+    /// producer.
+    pub fn statements(&self) -> &[Statement] {
+        match self {
+            Self::Parsed(body) => body,
+            Self::Producer(producer) => std::slice::from_ref(&*producer.statement),
+        }
+    }
+
+    /// Mutable [`Self::statements`]. A slice, so no pass can add a second
+    /// statement to a producer or take its only one away.
+    pub fn statements_mut(&mut self) -> &mut [Statement] {
+        match self {
+            Self::Parsed(body) => body,
+            Self::Producer(producer) => std::slice::from_mut(&mut *producer.statement),
+        }
+    }
+
+    /// The one producer. Every pass after `capture::convert` may ask.
+    pub fn producer(&self) -> &Producer {
+        match self {
+            Self::Producer(producer) => producer,
+            Self::Parsed(_) => unreachable!("{UNCONVERTED}"),
+        }
+    }
+
+    /// Mutable [`Self::producer`].
+    pub fn producer_mut(&mut self) -> &mut Producer {
+        match self {
+            Self::Producer(producer) => producer,
+            Self::Parsed(_) => unreachable!("{UNCONVERTED}"),
+        }
+    }
+}
+
 // ── Expression types ──────────────────────────────────────────
 
 /// An expression — anything that produces a value (word, string,
@@ -2582,8 +2678,8 @@ pub enum ExprKind {
     /// Associative array subscript: ${MAP[$KEY]}
     Subscript { name: String, index: Box<Expr> },
 
-    /// $(command)
-    CommandSubstitution(Body),
+    /// `$(producer)` — a string assignment from one producer (DD139).
+    CommandSubstitution(Capture),
 
     /// `$(<file)` — the slurp form. A first-class node, NOT a desugar.
     ///
@@ -3534,9 +3630,9 @@ mod cmdsub_twin_tests {
     }
 
     fn capture(name: &str) -> Box<Expr> {
-        Box::new(word(ExprKind::CommandSubstitution(
+        Box::new(word(ExprKind::CommandSubstitution(super::Capture::Parsed(
             (vec![command(name, vec![])]).into(),
-        )))
+        ))))
     }
 
     /// No parse puts a `$( … )` in a parameter expansion's operand: every

@@ -2126,8 +2126,9 @@ done
 
 # 57.207 a capture keeps its own name's keyword, and keeps it for a name the
 # main program writes too: written bare, the capture's write would persist,
-# where bash's subshell discarded it (DD#86), so sash rejects the conversion
-# (SB5049)
+# where bash's subshell discarded it (DD#86). sash refuses each converted
+# statement-list capture (DD#139's SB5113, which replaced SB5049's refusal)
+# until convert-capture-hoisting hoists the body into a function
 run_convert "$(cat <<'EOF'
 x=$(b=(p q); echo "${b[1]}")
 y=$(a=(s t); echo "${a[0]}")
@@ -2140,7 +2141,10 @@ bad=0
 [[ $rc = 0 && -z $err && $converted == *'x=$(array b=(p q);'* \
    && $converted == *'y=$(array a=(s t);'* && $converted == *$'\na=(r)\n'* ]] || bad=1
 run_sash "$converted"
-[[ $rc != 0 && $err == *'cannot declare `a` inside a `$( … )` capture'* ]] || bad=1
+[[ $rc != 0 && -z $out \
+   && $err == *':1:3: error [SB5113] a capture holds one producer, not a statement list'* \
+   && $err == *':3:3: error [SB5113] a capture holds one producer, not a statement list'* \
+   && $err != *SB5049* ]] || bad=1
 [[ $bad = 0 ]]; chk 57.207
 
 # 57.208 one-line functions each take the keyword inline
@@ -2243,7 +2247,8 @@ done
 [[ $bad = 0 ]]; chk 57.211
 
 # 57.212 captures on one line each declare their own array, as each bash
-# subshell starts from its own empty copy
+# subshell starts from its own empty copy. sash refuses both statement-list
+# captures (DD#139) until convert-capture-hoisting hoists them
 run_convert "$(cat <<'EOF'
 x=$(a+=(q); echo "${a[0]}"); y=$(a+=(r); echo "${a[0]}")
 echo "$x $y"
@@ -2256,7 +2261,8 @@ bad=0
    && $(grep -c '^array a' <<<"$converted") = 0 ]] || bad=1
 for mode in native c; do
     SASH_MODE=$mode run_sash "$converted"
-    [[ $rc = 0 && -z $err && -z $rerr && $out = 'q r' ]] || bad=1
+    [[ $rc != 0 && -z $out && $err == *':1:3: error [SB5113] a capture holds one producer, not a statement list'* \
+       && $err == *':1:41: error [SB5113] a capture holds one producer, not a statement list'* ]] || bad=1
 done
 [[ $bad = 0 ]]; chk 57.212
 
@@ -2471,7 +2477,8 @@ done
 [[ $bad = 0 ]]; chk 57.223
 
 # 57.224 a capture that replaces a name its function binds writes it bare: its
-# own keyword would shadow the function's (SB5049)
+# own keyword would shadow the function's (SB5049). sash refuses the
+# statement-list capture (DD#139) until convert-capture-hoisting hoists it
 run_convert "$(cat <<'EOF'
 f() {
   a=(x)
@@ -2487,11 +2494,14 @@ bad=0
    && $(grep -c 'array a' <<<"$converted") = 1 ]] || bad=1
 for mode in native c; do
     SASH_MODE=$mode run_sash "$converted"
-    [[ $rc = 0 && -z $err && -z $rerr && $out = z ]] || bad=1
+    [[ $rc != 0 && -z $out \
+       && $err == *':3:5: error [SB5113] a capture holds one producer, not a statement list'* ]] || bad=1
 done
 [[ $bad = 0 ]]; chk 57.224
 
-# 57.225 and so does a capture inside a capture that binds it
+# 57.225 and so does a capture inside a capture that binds it. sash refuses
+# both statement-list captures (DD#139) until convert-capture-hoisting hoists
+# them
 run_convert "$(cat <<'EOF'
 x=$(a=(p); y=$(a=(q); echo "${a[0]}"); echo "$y")
 echo "$x"
@@ -2503,7 +2513,8 @@ bad=0
    && $(grep -c 'array a' <<<"$converted") = 1 ]] || bad=1
 for mode in native c; do
     SASH_MODE=$mode run_sash "$converted"
-    [[ $rc = 0 && -z $err && -z $rerr && $out = q ]] || bad=1
+    [[ $rc != 0 && -z $out && $err == *':1:3: error [SB5113] a capture holds one producer, not a statement list'* \
+       && $err == *':1:20: error [SB5113] a capture holds one producer, not a statement list'* ]] || bad=1
 done
 [[ $bad = 0 ]]; chk 57.225
 

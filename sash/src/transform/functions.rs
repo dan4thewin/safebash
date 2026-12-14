@@ -3,8 +3,7 @@
 use std::collections::HashMap;
 
 use crate::function_facts::{
-    body_exit_summary, classify, classify_producer, collect_return_sites, Absent, ProducerStatus,
-    ReturnSites,
+    classify, classify_producer, collect_return_sites, Absent, ProducerStatus, ReturnSites,
 };
 use crate::ir::*;
 use crate::ssa::*;
@@ -73,7 +72,7 @@ pub(super) fn retain_args(
             | SsaValue::FuncCall { .. }
             | SsaValue::IntFuncCall { .. }
             | SsaValue::CmdSubst { .. }
-            | SsaValue::CmdSubstBody { .. }
+            | SsaValue::CmdSubstProducer { .. }
             | SsaValue::SlurpFile(_)
             | SsaValue::ArithExpr { .. }
             | SsaValue::ParamExpansion { .. }
@@ -218,7 +217,7 @@ pub(super) fn exit_fn_body_scope(state: &mut VersionState, saved: FnBodyScope) {
 /// `[[ ]]` test's value operands. `test_to_ssa` builds an `SsaTest` from a
 /// `&VersionState` alone — it has no block to emit a capture into — so the lift
 /// runs here, at the one call site that does. Without it a `$(f)` operand
-/// reached codegen as a bare `FuncCall`/`IntFuncCall`/`CmdSubstBody` and
+/// reached codegen as a bare `FuncCall`/`IntFuncCall`/`CmdSubstProducer` and
 /// panicked (values.rs:81/85/90) even though `v=$(f)` had always worked.
 /// Returns the block to continue in: a capture may open a new one.
 ///
@@ -275,7 +274,7 @@ fn lift_test_operands(
 /// captured into.
 ///
 /// **Total over `SsaValue` on purpose — do not add a wildcard.** A `FuncCall`,
-/// `IntFuncCall` or `CmdSubstBody` that reaches codegen unlifted is an ICE
+/// `IntFuncCall` or `CmdSubstProducer` that reaches codegen unlifted is an ICE
 /// (`codegen/values.rs`, `emit_c.rs`), so every variant owning a sub-value has
 /// to be walked. The `other => other` arm this replaced skipped `IndexedArray`,
 /// `AssocArray`, `Subscript`, `DefaultValue` and a dozen more, so
@@ -307,16 +306,23 @@ pub(super) fn lift_int_func_calls(
             let lifted = lift_int_func_args(args, ssa, state, block);
             lift_str_func_call(name, lifted, colls, capture_source, ssa, state, block)
         }
-        SsaValue::CmdSubstBody { body, .. } => {
-            if let Some(value) = suppressed_capture_value(&body, state) {
+        SsaValue::CmdSubstProducer { source, producer } => {
+            if let Some(value) = suppressed_capture_value(source, producer.statement(), state) {
                 return lift_suppressed_capture(value, ssa, state, block);
             }
-            // A multi-statement/pipeline `$(…)` body: capture its stdout into a
-            // temp (fresh name from the block count), then use the temp. The
-            // capture is tainted (external output).
+            // A pipeline, a redirected command or an output builtin: capture
+            // its stdout into a temp (fresh name from the block count), then
+            // use the temp.
             let temp =
-                state.reserve_temp_name(format!("__bodycap_{}", ssa.blocks.len()), VarType::String);
-            *block = super::stmt_handlers::capture_body_into(&temp, &body, state, ssa, *block);
+                state.reserve_temp_name(format!("__prodcap_{}", ssa.blocks.len()), VarType::String);
+            *block = super::stmt_handlers::capture_producer_into(
+                &temp,
+                source,
+                producer.statement(),
+                state,
+                ssa,
+                *block,
+            );
             SsaValue::Var(state.lookup(&temp))
         }
 
@@ -648,37 +654,34 @@ fn lift_glob_list(
 
 /// Preserve a sole command's value while its prefix scopes that command's
 /// own status (see [`lift_suppressed_capture`]); nested argument captures
-/// stay checked. Redirects stay on ordinary body capture.
-pub(super) fn suppressed_capture_value(body: &Body, state: &VersionState) -> Option<SsaValue> {
-    let [stmt] = body.as_slice() else {
-        return None;
-    };
+/// stay checked. A redirected producer stays on ordinary producer capture.
+/// The rebuilt capture keeps the substitution's identity, `source`.
+pub(super) fn suppressed_capture_value(
+    source: NodeSource,
+    stmt: &Statement,
+    state: &VersionState,
+) -> Option<SsaValue> {
     if !matches!(stmt.kind, StmtKind::Suppressed(_)) {
         return None;
     }
-    let c = crate::ir::single_value_command(body)?;
+    let c = crate::ir::value_command(stmt)?;
     // The rebuilt capture drops the `-`, so it must not be checked again.
-    Some(super::expr_handlers::capture_value(
-        &Expr::new(
-            ExprKind::CommandSubstitution(Body {
-                kind: vec![Statement::command(
-                    c.name.clone(),
-                    c.args.clone(),
-                    stmt.span,
-                )],
-                span: body.span,
-                source: body.source,
-            }),
+    let mut capture = Expr::new(
+        ExprKind::CommandSubstitution(Capture::Producer(Producer::new(Statement::command(
+            c.name.clone(),
+            c.args.clone(),
             stmt.span,
-        ),
-        state,
-    ))
+        )))),
+        stmt.span,
+    );
+    capture.source = source;
+    Some(super::expr_handlers::capture_value(&capture, state))
 }
 
 /// `$(- c)` (DD#55): the `-` discards `c`'s own status and nothing `c`
 /// evaluates on the way (DD#55 2026-10-30). An external capture is lifted
-/// unchecked, its arguments checked. A body capture — a statement builtin,
-/// or a capture whose arguments run value calls — is lowered with the
+/// unchecked, its arguments checked. A producer capture (DD#139) — an output
+/// builtin, or a command whose arguments run value calls — is lowered with the
 /// counter raised, which its operand lifts clear again. Regex values explicitly
 /// discard their boolean; other values are lifted with suppression cleared.
 fn lift_suppressed_capture(
@@ -698,9 +701,9 @@ fn lift_suppressed_capture(
             capture_source,
             ..
         } => lift_cmdsub(argv, true, capture_source, ssa, state, block),
-        body @ SsaValue::CmdSubstBody { .. } => {
+        producer @ SsaValue::CmdSubstProducer { .. } => {
             state.suppressed += 1;
-            let lifted = lift_int_func_calls(body, ssa, state, block);
+            let lifted = lift_int_func_calls(producer, ssa, state, block);
             state.suppressed -= 1;
             lifted
         }
@@ -828,7 +831,7 @@ pub(super) fn needs_lift(val: &SsaValue) -> bool {
         SsaValue::ParamExpansion { operator, .. } if operator == "glob" => true,
         SsaValue::IntFuncCall { .. }
         | SsaValue::FuncCall { .. }
-        | SsaValue::CmdSubstBody { .. }
+        | SsaValue::CmdSubstProducer { .. }
         | SsaValue::Ternary { .. }
         | SsaValue::ArithBinOp {
             op: ArithOp::And | ArithOp::Or,
@@ -1079,14 +1082,7 @@ pub(super) fn lower_inlined_body(
     let CheckpointKind::CallEntry(invocation) = ssa.checkpoint_sites[&call_block] else {
         unreachable!("an inlined body requires its call-entry checkpoint source");
     };
-    let exit_block = lower_body(
-        body,
-        SourceBody::Function,
-        invocation,
-        ssa,
-        state,
-        call_block,
-    );
+    let exit_block = lower_body(body, invocation, ssa, state, call_block);
     state.failed_attests = failed_attests;
     state.suppressed = saved_suppressed;
     state.result_context = saved_context;
@@ -1098,7 +1094,6 @@ pub(super) fn lower_inlined_body(
 
 pub(super) fn lower_body(
     body: &Body,
-    kind: SourceBody,
     invocation: Option<CallSource>,
     ssa: &mut SsaProgram,
     state: &mut VersionState,
@@ -1110,7 +1105,6 @@ pub(super) fn lower_body(
         .current_origin
         .expect("the body just entered its origin");
     ssa.origins[origin].body = Some(SourceBodyEntry {
-        kind,
         source: ssa.origins[origin]
             .node
             .expect("body entries retain their source metadata"),
@@ -1129,16 +1123,18 @@ fn check_body_returns(body: &[Statement], state: &mut VersionState) {
     let name = state
         .tail_loop
         .as_ref()
-        .map_or_else(String::new, |tail| tail.func.clone());
+        .expect("a lowered body is a function's, entered with its own tail loop")
+        .func
+        .clone();
     let name = name.as_str();
-    let Some(expected) = body_class(name, body, state) else {
+    let Some(expected) = body_class(name, state) else {
         return;
     };
     let sites = collect_return_sites(body);
     if expected != FnClass::Void && body_lacks_result(body, &sites) {
         state.error_at_stmt(format!(
             "[SB4037] function `{}` must supply its {} result on every returning path — bare return and fall-through supply no result",
-            body_name(name), class_name(expected)
+            name, class_name(expected)
         ));
     }
     check_return_producers(name, &sites.producers, expected, state);
@@ -1148,17 +1144,13 @@ fn body_lacks_result(body: &[Statement], sites: &ReturnSites<'_>) -> bool {
     sites.values.iter().any(Option::is_none) || !crate::validate::body_always_returns(body)
 }
 
-fn body_class(name: &str, body: &[Statement], state: &VersionState) -> Option<FnClass> {
-    let summary = if name.is_empty() {
-        body_exit_summary(name, body, false, |n| state.known_functions.contains(n))
-    } else {
-        state
-            .function_facts
-            .exits
-            .get(name)
-            .expect("every named body has a retained exit summary")
-            .clone()
-    };
+fn body_class(name: &str, state: &VersionState) -> Option<FnClass> {
+    let summary = state
+        .function_facts
+        .exits
+        .get(name)
+        .expect("every function body has a retained exit summary")
+        .clone();
     let mut exits: HashMap<_, _> = state
         .known_functions
         .iter()
@@ -1194,14 +1186,6 @@ fn class_name(class: FnClass) -> &'static str {
     }
 }
 
-fn body_name(name: &str) -> &str {
-    if name.is_empty() {
-        "anonymous capture"
-    } else {
-        name
-    }
-}
-
 fn check_return_producers(
     name: &str,
     producers: &[&Statement],
@@ -1213,7 +1197,7 @@ fn check_return_producers(
         if let Some(actual) = actual.filter(|actual| *actual != expected) {
             state.error_at_stmt(format!(
                 "[SB4030] function `{}` returns {}, but this return producer supplies {} — return kinds do not implicitly convert",
-                body_name(name), class_name(expected), class_name(actual)
+                name, class_name(expected), class_name(actual)
             ));
         }
     }

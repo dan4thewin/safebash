@@ -18,7 +18,7 @@ set -eu
 ir_check=$PWD/ir-json.py
 setup collparam
 set +e
-plan=203
+plan=196
 echo "1..$plan" >&3
 
 # ── Part A: binding and reading ───────────────────────────────────
@@ -600,13 +600,8 @@ outer =words'
 [[ $rc != 0 && -z $out && $err == *SB4030* && $err == *'function `inner`'* \
    && $err == *'one inferred signature'* ]]; chk slotty.21
 
-# Anonymous bodies and sibling functions have distinct local bindings.
-run_sash 'fn count { echo $(len A) }
-str first=$(array items=(word); count =items)
-str second=$(int array items=(7); count =items)
-echo $first $second'
-[[ $rc != 0 && -z $out && $err == *SB4030* && $err == *'one inferred signature'* ]]; chk slotty.22
-
+# Sibling functions have distinct local bindings. (DD#139 retired the
+# capture-body form, slotty.22: a capture declares nothing.)
 run_sash 'fn count { echo $(len A) }
 fn first { array items=(word); count =items }
 fn second { int array items=(7); count =items }
@@ -695,21 +690,22 @@ count =a
 count =b'
 [[ $rc = 0 && $out = $'1\n2' && -z $err ]]; chk slotty.36
 
+# slotty.41 is slotty.23's positive twin, and slotty.42 keeps one declaration
+# per name per scope inside a function body. DD#139 moved both out of capture
+# bodies (slotty.37, slotty.38); slotty.39's body shared main's scope, and
+# hoisted it is 86.71's global shadow.
 run_sash 'fn string { echo ${A[0]} }
 fn integer { echo $(( ${A[0]} )) }
-str first=$(array items=(word); string =items)
-str second=$(int array items=(7); integer =items)
-echo $first $second'
-[[ $rc = 0 && $out = "word 7" && -z $err ]]; chk slotty.37
+fn words { array items=(word); string =items }
+fn numbers { int array items=(7); integer =items }
+words
+numbers'
+[[ $rc = 0 && $out = $'word\n7' && -z $err ]]; chk slotty.41
 
-run_sash 'str text=$(array items=(one); array items=(two); echo $(len items))
-echo $text'
-[[ $rc != 0 && -z $out && $err == *SB5049* && $err == *'already declared in this scope'* ]]; chk slotty.38
-
-run_sash 'array items=(outer)
-str text=$(array items=(inner); echo $(len items))
-echo $text $(len items)'
-[[ $rc != 0 && -z $out && $err == *SB5049* && $err == *'already declared in this scope'* ]]; chk slotty.39
+run_sash 'fn f { array items=(one); array items=(two); echo $(len items) }
+f'
+[[ $rc != 0 && -z $out \
+   && $err == *':1:27: error [SB5049] `items` is already declared in this scope'* ]]; chk slotty.42
 
 run_sash 'fn counts { array _=(@args); echo "$1:$(len args):$(len A)" }
 array a=(word)
@@ -752,27 +748,9 @@ fn outer { str item=word; echo $item; inner; echo $item }
 outer'
 [[ $rc = 0 && $out = $'word\n7\nword' && -z $err ]]; chk bindscope.6
 
-run_sash 'fn outer {
-str item=before
-str result=$(item=after; echo $item)
-echo $item $result
-}
-outer'
-[[ $rc = 0 && $out = "after after" && -z $err ]]; chk bindscope.7
-
-run_sash 'fn outer {
-str first=$(str middle=$(array items=(word); echo ${items[0]}); echo $middle)
-str second=$(int array items=(7); echo ${items[0]})
-echo $first $second
-}
-outer'
-[[ $rc = 0 && $out = "word 7" && -z $err ]]; chk bindscope.8
-
-run_sash 'str state=before
-fn update { str result=$(state=after; echo changed); echo $result }
-update
-echo $state'
-[[ $rc = 0 && $out = $'changed\nafter' && -z $err ]]; chk bindscope.9
+# DD#139 retired bindscope.7-9, which declared or wrote inside capture bodies:
+# a capture holds one producer and declares nothing. Sibling-function scopes
+# are bindscope.1-6; a captured function's write to a global is 86.85.
 
 run_sash 'fn word { str item=word; echo $(toupper $item) }
 fn number { int item=7; echo $(( item + 1 )) }
@@ -870,9 +848,7 @@ run_sash 'int item=7; unset item[0]; echo $item'
 
 run_sash 'fn first { unset missing[0]; echo done }; first'
 [[ $rc != 0 && $err == *SB4030* && $err == *"'missing'"* ]]; chk bindscope.28
-
-run_sash 'echo $(unset missing[0]; echo done)'
-[[ $rc != 0 && $err == *SB4030* && $err == *"'missing'"* ]]; chk bindscope.29
+# (DD#139 retired bindscope.29, the same `unset` in a capture body.)
 
 run_sash 'fn remove { unset A[0]; echo $(join A ,) }
 array items=(red green)
@@ -922,13 +898,11 @@ forward =items
 echo $(join items ,)'
 [[ $rc = 0 && $out = $'green\ngreen' && -z $err ]]; chk bindscope.37
 
-SASH_CFLAGS="${SASH_CFLAGS:-} --no-taint-cst" \
-run_sash '/bin/echo $(str token=$(- getenv HOME); echo $token)'
-[[ $rc != 0 && -z $out && $err == *'tainted variable token_2 used'* \
-   && $err == *'SSA taint backstop'* && $err != *'__top_capture'* ]]; chk bindscope.41
-
 # A live SSA version can equal another binding's qualified base name.
 # Each body first zero-initializes its locals: the live acquisition is version 4.
+# (DD#139 retired bindscope.41, whose capture body's own local must not have
+# shown its internal `__top_capture` qualifier; functions' qualifiers are
+# pinned here.)
 SASH_CFLAGS="${SASH_CFLAGS:-} --no-taint-cst" \
 run_sash 'fn a { str b_t=$(- getenv HOME); echo $b_t }
 fn a_b { str t_4=$(- getenv HOME); echo $t_4 }

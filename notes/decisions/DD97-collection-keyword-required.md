@@ -3,8 +3,9 @@ status: accepted
 
 1. An ordinary collection assignment or append requires an already
    introduced collection, in every scope: top level, function bodies
-   (called or not), captures and loops, including a write through a
-   DD#100 collection slot. Explicit introductions use `array` or `map`;
+   (called or not) and loops, including a write through a DD#100
+   collection slot. (A capture holds one producer and no assignment,
+   DD#139.) Explicit introductions use `array` or `map`;
    a scalar assignment does not infer a collection from its value.
 2. Reassignment of mutable collections and append to mutable arrays
    retain their ordinary kind, value-shape and element-type checks (DD#124).
@@ -124,18 +125,20 @@ and loops compiled the bare literal that top level rejects. `unset` of a
 global before its first fill was an ICE.
 
 - SB5055 applies in every scope: a function body, called or not
-  (`ud.38`-`ud.41`); a loop, whose first iteration precedes its own fill
-  (`ud.42`); and a capture, at top level or inside a function
-  (`ud.43`-`ud.45`).
+  (`ud.38`-`ud.41`); and a loop, whose first iteration precedes its own fill
+  (`ud.42`). ~~And a capture, at top level or inside a function
+  (`ud.43`-`ud.45`).~~ DD#139 refuses a capture that holds an assignment
+  (SB5113), so those three retired.
 - A DD#100 slot write is a write to the caller's actual. Before the actual
   is introduced it is SB5055 (`ud.46`); after, it is legal (`ud.52`).
 - Introduction follows source order within a scope. A declaration
   introduces its name for its whole scope; a bare write before it is
   SB5082 (DD#86). A fill introduces its target from the fill onward,
-  including after a loop that fills it and after a capture that fills a
-  body local (`ud.47`-`ud.49`).
-- A declared collection re-assigns and appends in every scope, including
-  from a capture that inherits it (`ud.50`, `ud.51`).
+  including after a loop that fills it (`ud.47`, `ud.48`). ~~And after a
+  capture that fills a body local (`ud.49`).~~ Retired by DD#139.
+- A declared collection re-assigns and appends in every scope (`ud.50`).
+  ~~Including from a capture that inherits it (`ud.51`).~~ Retired by
+  DD#139: a capture is not a scope and writes nothing.
 - Whether a name is a collection is the checker's kind, which does not
   depend on order. So `unset` of a fill target before its first fill is
   legal (DD#30 rule 4): at top level, in a loop and in an `EXIT` handler

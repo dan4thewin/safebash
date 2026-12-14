@@ -79,20 +79,29 @@ depends: [DD14, DD55, DD58, DD86, DD88, DD122, DD126, DD127, DD128]
 
 # DD#139 — A capture holds one producer; `$(exec f)` isolates a function call
 
-**Accepted, implementation pending.**
+**Accepted. Rules 1-5 and rule 7's non-function refusal are implemented;
+rule 6 and the rest of rule 7 are pending.**
 - [`enforce-capture-single-producer`](../tasks/enforce-capture-single-producer.md)
-  owns rules 1-5 and rule 7's refusal of an `exec`-headed capture whose
-  operand is not a user function.
+  implemented rules 1-5 and rule 7's refusal of an `exec`-headed capture
+  whose operand is not a user function
+  ([journal 716](../journal/716-one-producer-enforced.md)).
+  `sash/src/capture.rs` refuses every other shape with SB5113, which names
+  the repair. It then narrows each capture to its one producer, so no later
+  pass holds a body. The anonymous-body machinery is deleted, and the JSON IR
+  is version 10.
 - [`capture-exec-fork`](../tasks/capture-exec-fork.md) owns rule 6 and rule
-  7's allowance in the child.
+  7's allowance in the child. Until it lands, `$(exec f)` draws SB5011
+  ("`exec` target 'f' not found"), so no program depends on the spelling.
 - [`q-exec-in-capture`](../tasks/q-exec-in-capture.md) keeps rule 7's
   transitive refusal in `$(f)` and its callees.
 - [`convert-capture-hoisting`](../tasks/convert-capture-hoisting.md) owns
-  the converter.
+  the converter. Until it lands, the compiler refuses the converter's
+  output for a capture body that is not one producer.
 
-Until they land, the compiler still accepts anonymous capture bodies under
+~~Until they land, the compiler still accepts anonymous capture bodies under
 the superseded rulings listed below. That acceptance is a gap, not an
-exception.
+exception.~~ Journal 716 closed that gap: no anonymous capture body
+compiles.
 
 DG decided this on 2026-12-12/13.
 [Journal 714](../journal/714-captures-hold-one-producer.md) records the
@@ -164,7 +173,18 @@ function. Removing the construct removes the questions.
   surrounding body and sets that body's DD126 latches, as a direct
   `int r=$(wait $p)` statement does today.
 - `true` is `:` and `false` is `! :` (DG). `$(:)` captures an empty string
-  with status zero, and `$(! :)` is the failing producer.
+  with status zero~~, and `$(! :)` is the failing producer~~. `$(! :)` has no
+  legal use (journal 716, cap.75), because its `!` keeps its meaning (DD70,
+  DD88):
+  - unattested, its text is tainted (SB5020), since the one-stage `!`
+    pipeline forks;
+  - attested, the unused `!` result is SB4018;
+  - `$(- ! :)` is SB4019;
+  - `if x=$(! :)` is SB4025.
+
+  A failing capture comes from a status function, `fn no { return 1 }`
+  with `if x=$(no) { … } else { … }`, or from an external command, such as
+  `$(/bin/false)`.
 
 ## Examples
 
@@ -184,9 +204,11 @@ str shared=$(build "$dir")
 str isolated=$(exec build "$dir")
 ```
 
-Today the first spelling fails with a false `len` diagnostic (SB5039),
-and the function form captures `in=2`. Both captures of `build` read the
-kernel, so their text needs an attest before use.
+~~Today the first spelling fails with a false `len` diagnostic (SB5039),~~
+The first spelling draws SB5113 at its `$(` ("a capture holds one producer,
+not a statement list — move this into a function; …"), and the function
+form captures `in=2`. Both captures of `build` read the kernel, so their
+text needs an attest before use.
 
 ## `$(exec f)` in detail
 
@@ -258,6 +280,9 @@ The following are struck in place in their DDs, with a pointer here.
 - **DD119 rules 3-4.** A redirect proof crossing into a capture body, or
   established inside one. A capture's producer and redirects belong to the
   surrounding body, and a capture holds no test.
+- **DD68, DD74, DD128, DD131 and DD135.** Their mentions of capture entries,
+  capture locals, capture barriers and anonymous capture bodies; moot
+  (journal 716).
 
 ## Decisions the AI made, reported for veto
 
@@ -270,7 +295,8 @@ The following are struck in place in their DDs, with a pointer here.
    `$(! :)`. Redirects attached to the producer belong to it. Today's other
    rules on them stand, for example
    [`reject-statusless-intrinsic-suppression`](../tasks/reject-statusless-intrinsic-suppression.md).
-3. One new diagnostic code, with text chosen by shape:
+3. One new diagnostic code, SB5113 since journal 716, with text chosen by
+   shape:
    - a compound or several statements: "move this into a function; capture
      `$(f)` to share its effects or `$(exec f)` to isolate them";
    - a lone rejected builtin: "NAME produces no captured value; run it as a
@@ -281,8 +307,12 @@ The following are struck in place in their DDs, with a pointer here.
    - SB5073's multi-statement value-intrinsic refusals fold into the new
      code;
    - parse errors inside a capture stay parse errors.
-5. `$()` is rejected. It compiles today as an empty string; the repair is
-   `""`.
+
+   SB5073's refusal of a value intrinsic as a pipeline stage, `$(mkdtemp |
+   /bin/cat)`, is not a multi-statement case. It keeps its text (mkd.40,
+   journal 716).
+5. `$()` is rejected. ~~It compiles today as an empty string;~~ It compiled
+   as an empty string before journal 716; the repair is `""`.
 6. `$(exec f)`'s operands are evaluated in the child (DD122 rule 3), not
    before the fork.
 7. Converter placement. A hoisted capture becomes a top-level function:
@@ -395,7 +425,10 @@ journal 714 has the method.
   expectation, and pass in both modes.
   - `dqbound.1` was rewritten to a single producer.
   - The other ~92% are subjects: they pin the anonymous-body model itself.
-    They stay unconverted for `enforce-capture-single-producer` to migrate.
+    ~~They stay unconverted for `enforce-capture-single-producer` to
+    migrate.~~ Journal 716 migrated them: 47 were respelled at fresh ids,
+    106 retired and 42 kept. The refusal matrix `cap.38`-`cap.75` pins each
+    rule 2 shape and rule 3 builtin once.
   - Four first classified as vehicles (`lookup.12`, `outown.26`,
     `pipeown.41`, `slice.49`) proved to be subjects, though their function
     forms pass.
@@ -419,7 +452,9 @@ journal 714 has the method.
       survives in a producer's operands (`${x:=…}` is SB4034, an arithmetic
       mutation SB4020).
       [`bug-sb5050-capture-writes`](../tasks/bug-sb5050-capture-writes.md)
-      tracks it.
+      ~~tracks it~~ closed with journal 716. `csc.1`-`csc.4` now assert
+      SB5113 at the declaration. `cap.76` pins SB4034, SB4020 and the
+      function form's SB5050.
     - `retkind.31`, `$(echo good; return 0)`, compiles clean, and with
       `return 1` the status is silently dropped. The function form draws
       SB4016 (a status "which a capture cannot handle"). This is the
@@ -442,19 +477,26 @@ journal 714 has the method.
   `$(f)`-with-`exec` acceptance. The first spelling now means rule 7's
   refusal, so those specs are enforcement subjects. `jir.19` pins the IR's
   `capture` scope owner (`docs/IR.md`, DD104), which becomes vacant.
+  Journal 716 retired `cap.35` as `cap.37`, which pins SB5113 at the
+  `exec` operand; `cap.36` stays with `q-exec-in-capture`. `jir.21`
+  replaces `jir.19`: the function `third` now owns `item`.
 - **Related findings.**
   - `$(! :)` is tainted, because a one-stage `!` pipeline takes the forked
     path (`capture_purity.rs`).
   - `if x=$(:)` and `if x=$(! :)` are SB4025, because builtins are not DD88
     producers.
+  - `cap.75` pins all four refusals of `$(! :)` (journal 716; see "The
+    model").
 
 ## Tasks
 
 New:
-- [`enforce-capture-single-producer`](../tasks/enforce-capture-single-producer.md)
+- [`enforce-capture-single-producer`](../tasks/enforce-capture-single-producer.md),
+  done ([journal 716](../journal/716-one-producer-enforced.md))
 - [`capture-exec-fork`](../tasks/capture-exec-fork.md)
 - [`convert-capture-hoisting`](../tasks/convert-capture-hoisting.md)
-- [`bug-sb5050-capture-writes`](../tasks/bug-sb5050-capture-writes.md)
+- [`bug-sb5050-capture-writes`](../tasks/bug-sb5050-capture-writes.md),
+  done (journal 716)
 
 Closed as superseded:
 - `reject-anonymous-capture-status-returns`

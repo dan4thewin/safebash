@@ -342,11 +342,13 @@ run_sash 'if /bin/printf "a\nb\n" | - while readline x { echo "got ${x:!}" } {
   echo f
 }'
 [[ $rc = 0 && $out = $'got a\ngot b\nt' && -z $rerr ]]; chk pf.48
-# pf.49 (positive) `a | - readline y` in a capture. Native died with the
-#       bare-command bug, and gcc rejected the C output
-run_sash 'x=$(/bin/echo hi | - readline y; echo "${y:!}")
+# pf.84 (positive) `a | - readline y` in a captured function (was pf.49, the
+#       same statements as an anonymous capture body, which DD#139 retired:
+#       native died with the bare-command bug, and gcc rejected the C output)
+run_sash 'fn f { /bin/echo hi | - readline y; echo "${y:!}" }
+x=$(f)
 echo "[${x:!}]"'
-[[ $rc = 0 && $out = "[hi]" && -z $rerr ]]; chk pf.49
+[[ $rc = 0 && $out = "[hi]" && -z $rerr ]]; chk pf.84
 # pf.50 (positive) a negated final `read` in a condition: a native ICE,
 #       and C printed a garbage length
 run_sash 'if /bin/true | ! read ar {
@@ -999,14 +1001,22 @@ run_sash 'fn f {
 }'
 [[ $rc = 0 && $out = $'one\nread:from-file\ntwo\nread:from-file' && -z $rerr ]]; chk pipeown.40
 
-run_sash 'exec 0< reader-stdin
+# pipeown.47 (was pipeown.41, whose capture was an anonymous body, which
+# DD#139 retired): a captured function in a reader's body reads the process's
+# stdin, not the loop's pipe.
+run_sash 'fn rq {
+  readline q
+  attest q [[ -n $q ]]
+  echo $q
+}
+exec 0< reader-stdin
 /usr/bin/printf "one\ntwo\n" | while readline a {
   attest a [[ -n $a ]]
-  str b=$(readline q; attest q [[ -n $q ]]; echo $q)
+  str b=$(rq)
   attest b [[ -n $b ]]
   echo "$a:$b"
 }'
-[[ $rc = 0 && $out = $'one:stdin-one\ntwo:stdin-two' && -z $rerr ]]; chk pipeown.41
+[[ $rc = 0 && $out = $'one:stdin-one\ntwo:stdin-two' && -z $rerr ]]; chk pipeown.47
 
 # ---- Forked stages (batch-531 port, F2). A stage is a forked child: it
 # evaluates its own arguments, leaves with its own status, and the parent
@@ -1150,10 +1160,10 @@ echo done'
 
 # B81: a command stage's arguments are evaluated in the stage's child. A
 # capture in a command stage's arguments (a function's, an external command's,
-# an anonymous body's, or an int function called in its arithmetic) ICE'd at
-# compile time in both backends, and a `:` stage dropped its captures unrun.
-# The child now evaluates them as a function stage's child does: after the
-# stage's redirects, before the exec.
+# an anonymous body's before DD#139, or an int function called in its
+# arithmetic) ICE'd at compile time in both backends, and a `:` stage dropped
+# its captures unrun. The child now evaluates them as a function stage's child
+# does: after the stage's redirects, before the exec.
 
 # stgarg.11 the final stage
 run_sash 'fn g { echo hi }
@@ -1241,10 +1251,11 @@ SASH_CFLAGS=--no-taint run_sash '/bin/echo "a=$(/bin/echo x)" | /bin/cat
 echo done'
 [[ $rc = 0 && $out = $'a=x\ndone' && -z $rerr ]]; chk stgarg.25
 
-# stgarg.26 an anonymous capture body
-run_sash '/bin/echo "a=$(echo x; echo y)" | /bin/cat
+# stgarg.37 an output builtin's capture (was stgarg.26, an anonymous capture
+# body, which DD#139 retired: a capture holds one producer)
+run_sash '/bin/echo "a=$(echo x y)" | /bin/cat
 echo done'
-[[ $rc = 0 && $out = $'a=x\ny\ndone' && -z $rerr ]]; chk stgarg.26
+[[ $rc = 0 && $out = $'a=x y\ndone' && -z $rerr ]]; chk stgarg.37
 
 # stgarg.27 the capture reads the stage's stdin, which is the pipe
 SASH_CFLAGS=--no-taint run_sash 'echo hi | /bin/echo "got=$(/bin/cat)"

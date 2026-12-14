@@ -86,9 +86,6 @@ fn scope(id: usize, owner: &ScopeOwner) -> Value {
     let kind = match &owner.kind {
         ScopeKind::Global => json!({"kind": "global"}),
         ScopeKind::Function(name) => json!({"kind": "function", "name": name}),
-        ScopeKind::Capture { parent, ordinal } => json!({
-            "kind": "capture", "parent": parent.0, "ordinal": ordinal,
-        }),
         ScopeKind::Predicate { parent } => json!({"kind": "predicate", "parent": parent.0}),
     };
     json!({
@@ -411,18 +408,9 @@ fn lowering_origin(id: usize, value: &ssa::SourceOrigin) -> Value {
         "id": id, "source": value.node.map(source), "diagnostic": span(value.span),
         "parent": value.parent, "attest": value.attest.map(span),
         "for_binding": value.for_binding, "nonempty_test": value.nonempty_test,
-        "body": value.body.as_ref().map(|body| json!({
-            "kind": source_body(body.kind), "source": source(body.source),
-        })),
+        "body": value.body.as_ref().map(|body| json!({"source": source(body.source)})),
         "result_context": value.result_context.map(result_context),
     })
-}
-
-fn source_body(value: ssa::SourceBody) -> &'static str {
-    match value {
-        ssa::SourceBody::Function => "function",
-        ssa::SourceBody::Capture => "capture",
-    }
 }
 
 fn result_context(value: ResultContext) -> &'static str {

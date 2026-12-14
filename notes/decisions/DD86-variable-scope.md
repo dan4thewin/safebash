@@ -311,10 +311,13 @@ lands on *another* declared global — fundamentally undetectable, and rare.
    Lowering uses the canonical lexical scope inventory and the type checker's
    actual scalar/element types and collection kinds. One body-entry hook
    emits real zero-value assignments for newly owned locals and starts their
-   fresh taint lifetime. Named bodies, templates and anonymous captures share
-   it; self-tail back edges execute it again. Active enclosing locals, globals
-   and slots are preserved. `flife.1`-`.8` cover values and ownership;
-   `adjssa.16` pins inherited private taint independently of the source gate.
+   fresh taint lifetime. Named bodies and templates share it~~, as did
+   anonymous captures~~ (DD139 removed anonymous captures); self-tail back
+   edges execute it again. Active enclosing locals, globals and slots are
+   preserved. `flife.1`-`.4`, `flife.7` and `flife.8` cover values and
+   ownership. DD139 retired `flife.5`, `flife.6` and `adjssa.16`, which
+   pinned a capture body's own lifetimes and its reset of the enclosing
+   function's locals.
 
 ## Amendment (2026-09-11, DG) — a `fn` must be defined at the top level
 
@@ -598,7 +601,9 @@ This is one of the few places sash does not match bash. Bash forks a subshell
 for `$( )` and the write is discarded; sash has no subshells, so it does not.
 Two specs asserted the bash behaviour and were rewritten, not silenced:
 `commands.sh` 14.3b and `errors.sh` csc.7. DD139's `$(exec f)` now asks
-for that isolation explicitly; `$(f)` keeps the divergence.
+for that isolation explicitly; `$(f)` keeps the divergence. DD139 retired
+14.3b with the capture body (`scope.sh` 86.85 pins a captured function's
+persisting global write), and csc.7 now pins SB5113.
 
 ### No rebinding, including by the bulk binders
 
@@ -610,7 +615,8 @@ and is now SB4030. It used to be accepted, and accepting it is how a
 `notes/tasks/bug-autodeclared-collection-scalar-read-leaks-pointer.md`. Over an
 `int` target it was a compiler ICE.
 
-Specs `spec/scope.sh` 86.59–86.70, `spec/types.sh` 75.101–75.107; journal 434.
+Specs `spec/scope.sh` 86.59–86.65, 86.85 and 86.86 (DD139 retired 86.66–86.70
+with the capture body), `spec/types.sh` 75.101–75.107; journal 434.
 
 ## Evaluation order (DG, 2026-11-06)
 
@@ -736,8 +742,8 @@ the named callee's result, not an anonymous body's return. It changes neither
 lexical scope nor enclosing-binding access: global effects persist on false
 as on true, and the callee starts with its ordinary fresh execution context.
 ~~Enforcement is pending in `reject-anonymous-capture-status-returns`;~~
-That task is superseded by `enforce-capture-single-producer` (DD139);
-journal 584 records the decision.
+That task is superseded by `enforce-capture-single-producer` (DD139),
+implemented in journal 716; journal 584 records the decision.
 
 An eligible ERR-owned named capture-condition also establishes DD136's
 call attempt. Its enclosing capture survives abandonment and
@@ -793,7 +799,9 @@ acceptance of the process-replacing forms is a gap, not an exception.
 `Statement::child_bodies()` yields `structural_bodies()` ++ `cmdsub_bodies()`,
 and the expression walker `walk_expr_tree` **stops** at `CommandSubstitution`.
 A body belongs to exactly one side of the recursion, so a pass cannot visit it
-twice and double its diagnostics.
+twice and double its diagnostics. (DD139: a capture is no body; it
+contributes its one producer to `cmdsub_bodies()` as a one-statement slice,
+and the same exclusivity holds.)
 
 For a new pass:
 
@@ -877,7 +885,9 @@ read too broadly for `type_check.rs`. Two corrections:
 
 DD#30's `unset`-on-a-scalar is the witness: rejected at top level, in a
 function body and in an `if` body, silently accepted inside `$( )` until this
-change. Specs `csc.35`-`csc.40`.
+change. Specs `csc.35`-`csc.40`, which DD139 retired with the capture body:
+`unset` in a capture is now SB5113 (`cap.58`), and `30.40` and `cov.244` pin
+the scalar refusal.
 
 ## Addendum (2026-10-18, DG) — resolve lexical identities once
 
@@ -1016,7 +1026,8 @@ are rejected in a capture, so B60's `break` out of an open capture (a lost
 write) can no longer be written. The function a capture calls starts its
 own loop, tail and condition contexts.
 
-Specs `control_flow.sh` cf.n19-cf.n21; journal 542.
+Specs `control_flow.sh` cf.n19 and cf.n20, which now pin SB5113, and cf.n29,
+the function form of the retired cf.n21; journal 542.
 
 ## Addendum (2026-12-11): one set of bindings for SB5049 and SB5082
 
@@ -1031,7 +1042,7 @@ or function's "local" silently merged into the enclosing variable.
   or a loop variable (`bindings::global_names`). A function's typed
   declaration of such a name is SB5049 (rule 2). SB5049's private list held
   only declarations and assignments, and also took names from argument
-  captures (`86.71`-`86.74`).
+  captures (`86.71`-`86.73`; DD139 retired the capture control `86.74`).
 - ~~A capture inherits every binding of its enclosing body, including one the
   body introduces after the capture. A capture's typed declaration of such a
   name is SB5049 (`86.75`-`86.79`). A sibling capture's own name is not
@@ -1049,4 +1060,5 @@ DG has not yet ruled on that reading.~~ DD139 dissolves the question: a
 capture introduces no bindings, and its producer's operands read the
 surrounding bindings as any other operand does.
 
-Specs `spec/scope.sh` `86.71`-`86.84`; journal 698.
+Specs `spec/scope.sh` `86.71`-`86.73`, `86.83` and `86.84` (DD139 retired
+`86.74`-`86.82` with the capture body); journal 698.

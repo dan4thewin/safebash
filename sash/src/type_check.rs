@@ -223,8 +223,8 @@ fn expression_type(expr: &Expr, env: &TypeEnv) -> ExpressionType {
     match &expr.kind {
         ExprKind::Arithmetic(_) => ExpressionType::Known(VarType::Int),
         ExprKind::SimpleExpansion(var) => binding_expression_type(var, env),
-        ExprKind::CommandSubstitution(parts) => {
-            ExpressionType::Known(command_substitution_type(parts, env))
+        ExprKind::CommandSubstitution(capture) => {
+            ExpressionType::Known(command_substitution_type(capture.producer(), env))
         }
         ExprKind::ParameterExpansion(pe) => parameter_expansion_type(pe, env),
         // DD#76: a subscript of an int-valued collection is an Int element
@@ -251,8 +251,8 @@ fn expression_type(expr: &Expr, env: &TypeEnv) -> ExpressionType {
 /// String: it is a capture of the command's stdout, not an intrinsic call,
 /// which is why `resolve::ArithDenotation::Statement` is about arithmetic
 /// only and says nothing about `$( )`.
-fn command_substitution_type(parts: &[Statement], env: &TypeEnv) -> VarType {
-    let Some(c) = crate::ir::single_value_command(parts) else {
+fn command_substitution_type(producer: &Producer, env: &TypeEnv) -> VarType {
+    let Some(c) = producer.value_command() else {
         return VarType::String;
     };
     let name = expr_to_name(&c.name);
@@ -2390,16 +2390,14 @@ fn check_stmt(stmt: &Statement, env: &mut TypeEnv, errors: &mut Vec<TypeError>) 
         // have their own arm above.
         _ => check_stmt_bodies(stmt, env, errors),
     }
-    // A `$( … )` body is an anonymous function body (DD#86), so every
-    // statement in it is type-checked like one written outside. This is
-    // unconditional rather than part of the `_` arm because the arms that do
-    // NOT reach `check_stmt_bodies` — `Command`, `Declaration`, `Assignment`
-    // — are exactly the ones that carry a substitution. `str s=$(unset zz)`
-    // is a Declaration, and `unset` on a scalar went unchecked because of it.
+    // A capture's producer is a statement (DD#139), type-checked like one
+    // written outside. This is unconditional rather than part of the `_` arm
+    // because the arms that do NOT reach `check_stmt_bodies` — `Command`,
+    // `Declaration`, `Assignment` — are exactly the ones that carry a
+    // capture. `str s=$(unset zz)` is a Declaration, and `unset` on a scalar
+    // once went unchecked because of it (SB5113 now refuses that capture).
     //
-    // `env` is shared with the body, not scoped to it. That matches how
-    // function bodies are already treated here: `check_function` saves and
-    // restores only `args` and the DD#100 slot kinds, never ordinary names.
+    // `env` is shared with the producer: a capture is no scope (DD#139).
     for body in stmt.cmdsub_bodies() {
         for s in body {
             check_stmt(s, env, errors);
@@ -2408,9 +2406,8 @@ fn check_stmt(stmt: &Statement, env: &mut TypeEnv, errors: &mut Vec<TypeError>) 
 }
 
 /// The nested-body half of [`check_stmt`]. Deliberately `structural_bodies`:
-/// this walk MUTATES `env`, so descending into a `$( … )` body would leak the
-/// body's local names into the enclosing scope (DD#86) unless it opened a
-/// child scope the way `check_function` does.
+/// [`check_stmt`] checks every capture's producer itself, so taking them here
+/// as well would check each twice.
 fn check_stmt_bodies(stmt: &Statement, env: &mut TypeEnv, errors: &mut Vec<TypeError>) {
     for s in stmt.structural_bodies().into_iter().flatten() {
         check_stmt(s, env, errors);
@@ -3531,7 +3528,7 @@ mod tests {
 
     #[test]
     fn call_occurrences_preserve_signature_diagnostic_deduplication() {
-        let (program, diagnostics) = crate::parse::parse(
+        let (program, diagnostics) = crate::capture::parse_converted(
             "fn size -> int { return $(len A) }\n\
              array items=(one)\n\
              int count=$(size =items)\n\

@@ -69,7 +69,7 @@ pub(super) fn lower_value(
         }
         SsaValue::FuncCall { .. }
         | SsaValue::IntFuncCall { .. }
-        | SsaValue::CmdSubstBody { .. }
+        | SsaValue::CmdSubstProducer { .. }
         | SsaValue::ArraySplat { .. }
         | SsaValue::ArithExpr { .. }
         | SsaValue::ElideEmpty { .. } => crate::ssa::unlowerable_scalar_value("native", value),

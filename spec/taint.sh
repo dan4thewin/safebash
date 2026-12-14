@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup taint
-plan=580
+plan=566
 echo "1..$plan" >&3
 
 set +e
@@ -220,7 +220,7 @@ run_sash 'x="hello"; echo $x'
 [[ $rc = 0 && $out = "hello" && -z $err ]]; chk 24.15
 
 # 24.16 an attest predicate SHALL NOT run code: no `$( … )`, `$(<…)` or
-# `$(( … ))` in it (SB5098; atpred.1, .3-.8, .13-.31)
+# `$(( … ))` in it (SB5098; atpred.1, .3, .5-.8, .13-.29, .31)
 run_sash 'x=$(- getenv HOME)
 attest x [[ $(echo yes) == yes ]]
 echo $x'
@@ -710,16 +710,18 @@ run_sash 'a=5; b=$a; c=$b; echo $c'
 # ── Multi-statement / pipeline command substitution taint (DG 2026-08-19). The
 # whole body is scanned for externals — a pipeline/multi-stmt body that runs an
 # external captures TAINTED output (was a hole: only stmts.first() was checked,
-# so `$(a | b)` / `$(x=1; cat f)` bypassed the scan). Compile-time, all modes. ──
+# so `$(a | b)` / `$(x=1; cat f)` bypassed the scan). Compile-time, all modes.
+# DD139 leaves a capture one producer, so the statement list moved into a
+# function (mcs.5). mcs.2 and mcs.3 retired with the anonymous body;
+# outflow.10 pins mcs.3's clean builtin-only output for a function. ──
 # mcs.1 pipeline body with an external stage → tainted use rejected
 run_sash 'x=$(cat /etc/hostname | tr a b); echo $x'
 [[ $rc != 0 && -z $out && $err == *SB5020* ]]; chk mcs.1
-# mcs.2 multi-statement body running an external → tainted
-run_sash 'echo $(y=1; cat /etc/hostname)'
-[[ $rc != 0 && -z $out && $err == *SB5020* ]]; chk mcs.2
-# mcs.3 a purely-clean body (builtins only) is NOT tainted — capture is usable
-run_sash 'x=$(echo a; echo b); echo "[$x]"'
-[[ $rc = 0 && $out == $'[a\nb]' && -z $err ]]; chk mcs.3
+# mcs.5 a captured function whose external is not its first statement →
+#       tainted (the whole body is scanned)
+run_sash 'fn g { y=1; cat /etc/hostname }
+echo $(g)'
+[[ $rc != 0 && -z $out && $err == *':2:6: error [SB5020]'* ]]; chk mcs.5
 # mcs.4 attesting the tainted pipeline capture makes it usable
 run_sash 'x=$(/bin/echo hi | /usr/bin/tr h H); attest x [[ -n $x ]]; echo $x'
 [[ $rc = 0 && $out = "Hi" && -z $err ]]; chk mcs.4
@@ -1057,50 +1059,45 @@ attest v in g [[ -n $v ]]
 for v in @g { /bin/echo $v }' one
 [[ $rc = 0 && $out = $'hi\none' && -z $rerr ]]; chk bfb.22
 
-# ── DD#127: an anonymous capture body is single-use ─────────────────────
-# Its writes persist (DD#86); leaving taint is legal, reading it is not.
-# bfb.23 no read follows the write, so no attest is required
+# ── DD#127: a captured call is an ordinary call site ────────────────────
+# A function captured at its one call site is single-use: its writes persist;
+# leaving taint is legal, reading it is not. bfb.23-28 pinned the same for an
+# anonymous capture body, which DD139 retired; bfb.29-32 are their function
+# forms. bfb.17 and bfb.19 already pin bfb.25's adjacent in-body attest, and
+# bfb.27's body-local name has no anonymous body left to own it.
+# bfb.29 no read follows the write, so no attest is required
 run_sash 'str t=clean
 /bin/echo $t
-str q=$(t=$(- getenv HOME); echo x)
+fn g { t=$(- getenv HOME); echo x }
+str q=$(g)
 /bin/echo $q'
-[[ $rc = 0 && $out = $'clean\nx' && -z $err && -z $rerr ]]; chk bfb.23
-# bfb.24 the sanctioned per-use bypass is legal for this single-use body
+[[ $rc = 0 && $out = $'clean\nx' && -z $err && -z $rerr ]]; chk bfb.29
+# bfb.30 the sanctioned per-use bypass is legal after a single-use call
 run_sash 'str t=clean
-str q=$(t=$(- getenv HOME); echo x)
+fn g { t=$(- getenv HOME); echo x }
+str q=$(g)
 /bin/echo $q
 /bin/echo $t:!'
-[[ $rc = 0 && $out == $'x\n'* && -z $err && -z $rerr ]]; chk bfb.24
-# bfb.25 the repair is the same one a function body gets: an ADJACENT in-body
-# attest. The write still escapes (DD#86), and the attest is a real runtime
-# gate, not a compile-time waiver.
+[[ $rc = 0 && $out == $'x\n'* && -z $err && -z $rerr ]]; chk bfb.30
+# bfb.31 a NON-adjacent in-body attest is R1 (SB5088), not SB5067
 run_sash 'str t=clean
-str q=$(t=$(- getenv HOME); attest t [[ -n $t ]]; echo x)
+fn g { t=$(- getenv HOME); echo mid; attest t [[ -n $t ]]; echo x }
+str q=$(g)
 /bin/echo $q
 /bin/echo $t'
-[[ $rc = 0 && $out == x* && -z $err ]]; chk bfb.25
-# bfb.26 a NON-adjacent in-body attest is R1 (SB5088), not SB5067 — the two
-# rules stay distinct inside a body exactly as they do inside a function
-run_sash 'str t=clean
-str q=$(t=$(- getenv HOME); echo mid; attest t [[ -n $t ]]; echo x)
-/bin/echo $q
-/bin/echo $t'
-[[ $rc != 0 && -z $out && $err == *SB5088* ]]; chk bfb.26
-# bfb.27 control: a name the body INTRODUCES is body-local (DD#86), so
-# tainting it is not a global leak and must stay quiet
-run_sash 'str q=$(str L=$(- getenv HOME); attest L [[ -n $L ]]; echo $L)
-/bin/echo $q'
-[[ $rc = 0 && -n $out && -z $err ]]; chk bfb.27
-# bfb.28 both the capture and its enclosing function have one call site;
+[[ $rc != 0 && -z $out && $err == *':2:38: error [SB5088]'* \
+   && $err != *SB5067* ]]; chk bfb.31
+# bfb.32 both the captured function and its caller have one call site;
 # neither requires an in-body attest when nobody reads the tainted global
 run_sash 'str t=clean
 /bin/echo $t
+fn g { t=$(- getenv HOME); echo x }
 fn f {
-    str q=$(t=$(- getenv HOME); echo x)
+    str q=$(g)
     /bin/echo $q
 }
 f'
-[[ $rc = 0 && $out = $'clean\nx' && -z $err && -z $rerr ]]; chk bfb.28
+[[ $rc = 0 && $out = $'clean\nx' && -z $err && -z $rerr ]]; chk bfb.32
 
 # ── DD#91: the `:!` taint-override MODIFIER (orthogonal to the dispositions) ──
 # A forced read — use a tainted value without an attest predicate
@@ -2070,82 +2067,24 @@ for v in @{g:!} { echo "[$v]" }'
 [[ $rc = 0 && $out == "[a]
 [b]" && -z $rerr ]]; chk 91.38
 
-# ── DD#86: the front end taint-checks a `$( … )` body ──────────────────────
-# `check_cmdsub_inner_reads` was the only thing that looked inside a body: it
-# matched `if let StmtKind::Command`, so a Declaration / If / While / Redirected
-# statement was skipped outright, and it measured every read against the OUTER
-# tainted set, which never heard of a name the body itself defined. The net
-# effect was that NOTHING in a body was checked — every case below reached the
-# SSA backstop instead, with no SB code and no span. `taint_stmt` now descends
-# into `cmdsub_bodies()` with a cloned set, exactly as `taint_function_body`
-# does for the construct DD#86 says a body behaves like.
-#
-# Each spec asserts the SB code AND that the diagnostic is located — the
-# message must carry a `:LINE:COL:` span (the leading filename differs by
-# mode — native compiles with `-c`, the c backend from `.input.sash`), because
-# the backstop's
-# message is the thing being replaced and it carries neither a code nor a span. The backstop itself is still tested — see `bkstp.*` in
-# taint_switch.sh, which now turns the front end off to reach it.
+# ── DD#86: the front end taint-checks a capture's producer ─────────────────
+# `check_cmdsub_inner_reads` once matched only `StmtKind::Command` and measured
+# every read against the OUTER tainted set, so nothing in a capture body was
+# checked: every case reached the SSA backstop, with no SB code and no span.
+# cbt.1-cbt.10 pinned the repair statement kind by statement kind. DD139
+# leaves a capture one producer, so two of those positions survive: an
+# argument (capwalk.1 pins it, located and reported once) and a redirect
+# target, below. The backstop itself is still tested — see `bkstp.*` in
+# taint_switch.sh, which turns the front end off to reach it.
 
-# cbt.1 a builtin's argument
-run_sash 'str q=$(str h=$(- getenv HOME); echo "$h")
-attest q [[ -n $q ]]
-/bin/echo "$q"'
-[[ $rc != 0 && -z $out && $err == *SB5020* && $err == *:[0-9]*:[0-9]*:* ]]; chk cbt.1
-# cbt.2 a test operand — an `if` body is not a Command, so the old walk skipped
-#       the whole statement
-run_sash 'str q=$(str h=$(- getenv HOME); if [[ -n $h ]]; then /bin/echo y; fi)
-attest q [[ -n $q ]]
-/bin/echo "$q"'
-[[ $rc != 0 && -z $out && $err == *SB5020* && $err == *:[0-9]*:[0-9]*:* ]]; chk cbt.2
-# cbt.3 a redirect target — the position that let an environment variable
-#       choose a filename (the original P1 report)
-run_sash 'str q=$(str h=$(- getenv HOME); /bin/echo x > $h)
+# cbt.11 a redirect target — the position that let an environment variable
+#        choose a filename (the original P1 report). `2>&1` keeps the capture
+#        fed, so this is not SB4075's always-empty capture.
+run_sash 'str h=$(- getenv HOME)
+str q=$(/bin/echo x 2>&1 > $h)
 attest q [[ -z $q ]]
 /bin/echo "[$q]"'
-[[ $rc != 0 && -z $out && $err == *SB5020* && $err == *:[0-9]*:[0-9]*:* ]]; chk cbt.3
-# cbt.4 a `while` condition
-run_sash 'str q=$(str h=$(- getenv HOME); while [[ -n $h ]]; do break; done; /bin/echo y)
-attest q [[ -n $q ]]
-/bin/echo "$q"'
-[[ $rc != 0 && -z $out && $err == *SB5020* && $err == *:[0-9]*:[0-9]*:* ]]; chk cbt.4
-# cbt.5 a subscript value gets the more specific SB5021, as it does outside
-run_sash 'str q=$(array a=(z); str h=$(- getenv HOME); a[0]=$h; /bin/echo "${a[0]}")
-attest q [[ -n $q ]]
-/bin/echo "$q"'
-[[ $rc != 0 && -z $out && $err == *SB5021* && $err == *:[0-9]*:[0-9]*:* ]]; chk cbt.5
-# cbt.6 the tainted definition must be visible to LATER statements in the same
-#       body — hole 2. The read is two statements after the definition.
-run_sash 'str q=$(str h=$(- getenv HOME); /bin/echo start; /bin/echo "$h")
-attest q [[ -n $q ]]
-/bin/echo "$q"'
-[[ $rc != 0 && -z $out && $err == *SB5020* ]]; chk cbt.6
-# cbt.7 a wrapper statement inside the body recurses like any other
-run_sash 'str v=a
-str q=$(if [[ $v == a ]]; then str h=$(- getenv HOME); /bin/echo "$h"; fi)
-attest q [[ -n $q ]]
-/bin/echo "$q"'
-[[ $rc != 0 && -z $out && $err == *SB5020* ]]; chk cbt.7
-# cbt.8 the duplication guard. `taint_stmt` descends unconditionally while
-#       `taint_child_bodies` still walks `structural_bodies()`; take the body
-#       twice and this prints SB5020 once per path.
-run_sash 'str v=a
-int i=0
-str q=$(while (( i < 1 )); do if [[ $v == a ]]; then str h=$(- getenv HOME); /bin/echo "$h"; fi; i=$(( i + 1 )); done)
-attest q [[ -n $q ]]
-/bin/echo "$q"'
-[[ $rc != 0 && -z $out && $(grep -c SB5020 <<< "$err") = 1 ]]; chk cbt.8
-# cbt.9 attesting INSIDE the body clears it, so the descent is a real taint
-#       walk and not a blanket rejection of bodies that touch a source
-run_sash 'str q=$(str h=$(- getenv HOME); attest h [[ -n $h ]]; /bin/echo "$h")
-attest q [[ -n $q ]]
-/bin/echo "[$q]"'
-[[ $rc = 0 && -n $out && -z $err ]]; chk cbt.9
-# cbt.10 control: a body with no tainted read is untouched by the descent
-run_sash 'str q=$(str h=ok; /bin/echo "$h")
-attest q [[ -n $q ]]
-/bin/echo "$q"'
-[[ $rc = 0 && $out = "ok" && -z $err ]]; chk cbt.10
+[[ $rc != 0 && -z $out && $err == *':2:28: error [SB5020]'* ]]; chk cbt.11
 
 # ── capwalk.1-capwalk.11 — a `$( )` body is walked once, before its statement ──
 # Batch 531's B29/B30. A capture body used to be walked twice: in full by
@@ -2828,7 +2767,10 @@ attest x [[ $x =~ ^[a-z]+$ ]]
 # intrinsics, `getenv`, `$(<file)` and `$(( ))` evaluated in place, so a
 # `getenv` or `$(<file)` comparand blessed whatever the attacker supplied.
 # The skipped ids atpred.2 and .9-.12 pinned in-place evaluation the strict
-# rule removes; their programs are rejected at .17-.19.
+# rule removes; their programs are rejected at .17-.19. atpred.4 and .30 held a
+# statement list in a capture, which DD139 refuses first (SB5113): atpred.8
+# still pins the not-one-plain-command text for a pipeline, and atpred.17 the
+# rule inside a function body.
 
 # atpred.1 a user function in a predicate capture would receive the value
 run_sash 'fn f { echo b }
@@ -2846,29 +2788,23 @@ echo "$n"'
 [[ $rc != 0 && -z $out && $err == *SB5098* \
    && $err == *'its arithmetic calls function `f`'* ]]; chk atpred.3
 
-# atpred.4 a capture body of several statements runs code
-run_sash 'x=$(- arg 1)
-attest x [[ $x == $(y=b; echo $y) ]]
-echo "$x"' b
-[[ $rc != 0 && -z $out && $err == *:2:19:*SB5098* \
-   && $err == *'runs something other than one plain command'* ]]; chk atpred.4
-
-# atpred.5 a suppressed capture lowers as a body, even with an in-place head
+# atpred.5 a suppressed capture runs code, even with an in-place head
 run_sash 'x=$(- arg 1)
 attest x [[ $x == $(- toupper b) ]]
 echo "$x"' B
 [[ $rc != 0 && -z $out && $err == *:2:19:*SB5098* \
    && $err == *'`$(- …)` is a suppressed capture'* ]]; chk atpred.5
 
-# A statement builtin runs code; the predicate rule reaches EXIT.
+# The predicate rule reaches EXIT. (h128.atpred.6 used `$(read y)`, a
+# statement builtin, which DD139 refuses in any capture.)
 run_sash 'EXIT {
   x=$(- getenv HOME)
-  attest x [[ $x == $(read y) ]]
+  attest x [[ $x == $(echo b) ]]
   echo "$x"
 }
 echo main'
 [[ $rc != 0 && -z $out && $err == *:3:21:*SB5098* \
-   && $err == *'`$(read …)` runs `read`'* ]]; chk h128.atpred.6
+   && $err == *'`$(echo …)` runs `echo`'* ]]; chk h128.atpred.7
 
 # atpred.7 a shape rule, not a taint rule: it holds under --no-taint, where
 # SB5020 is silent
@@ -3015,12 +2951,6 @@ echo "ok $x"' no
 [[ $rc = 1 && -z $out && -z $err \
    && $rerr == *"attest: x = 'no' failed the gate"* ]]; chk atpred.29
 
-# atpred.30 the rule reaches an attest inside a capture body
-run_sash 'y=$(x=$(- arg 1); attest x [[ $x == $(echo b) ]]; echo "$x")
-echo "$y"' b
-[[ $rc != 0 && -z $out && $err == *:1:37:*SB5098* \
-   && $err == *'`$(echo …)` runs `echo`'* ]]; chk atpred.30
-
 # atpred.31 the sugar is the one way code reaches a Part D value's `${…}`
 # import; reported at the attest
 run_sash 't=2
@@ -3097,11 +3027,13 @@ attest x [[ $x == dirty ]]
 echo "$result $x"'
 [[ $rc = 0 && $out = "value dirty" && -z $err && -z $rerr ]]; chk gflow.7
 
-# An anonymous capture's taint reaches the next statement.
+# Without that attest, the captured call's taint reaches the next statement.
+# gflow.23 replaces gflow.8, whose capture body made the write itself (DD#139).
 run_sash 'str x=clean
-str result=$(x=$(/bin/echo dirty); echo value)
+fn fill { x=$(/bin/echo dirty); echo value }
+str result=$(fill)
 echo "$result $x"'
-[[ $rc != 0 && $err == *SB5020* && $err != *SB5067* ]]; chk gflow.8
+[[ $rc != 0 && $err == *':4:6: error [SB5020]'* && $err != *SB5067* ]]; chk gflow.23
 
 # B18: a background child cannot clean its parent's global.
 run_sash 'str x=clean
@@ -3551,16 +3483,17 @@ raw'
 [[ $rc = 0 && $out = $'file\nhello' && -z $err && -z $rerr ]]; chk outown.25
 
 # Calls and captures in a parent reader's body use stdin, not its private pipe.
+# outown.35 replaces outown.26, whose capture body read itself (DD#139).
 run_sash 'fn raw { /bin/echo hello }
 fn stdin_only { - readline z; attest z [[ $z == "" ]]; echo empty }
 raw | while readline x {
     echo "${x:!}"
-    str y=$(- readline z; attest z [[ $z == "" ]]; echo empty)
+    str y=$(stdin_only)
     echo "$y"
     stdin_only
 }
 raw'
-[[ $rc = 0 && $out = $'hello\nempty\nempty\nhello' && -z $err && -z $rerr ]]; chk outown.26
+[[ $rc = 0 && $out = $'hello\nempty\nempty\nhello' && -z $err && -z $rerr ]]; chk outown.35
 
 run_sash 'fn raw { /bin/echo hello }
 str x=$(raw)
@@ -3762,20 +3695,22 @@ for k in a b { _="$k"
 echo "$x"'
 [[ $rc = 0 && $out = clean && -z $err && -z $rerr ]]; chk adjpolicy.7
 
-# Nested capture loops do not hide the enclosing body's later cleanup.
+# A captured function's loops do not hide the enclosing loop's later cleanup.
+# adjpolicy.10 replaces adjpolicy.8, whose loops sat in a capture body (DD#139).
 run_sash 'str x=clean
+fn g {
+    for j in c d {
+        if [[ $j == c ]] { x=$(/bin/echo dirty); break }
+    }
+    echo hi
+}
 for k in a b { _="$k"
-    y=$(
-        for j in c d {
-            if [[ $j == c ]] { x=$(/bin/echo dirty); break }
-        }
-        echo hi
-    )
+    y=$(g)
     attest x [[ $x == dirty ]]
     x=clean
 }
 echo "$x $y"'
-[[ $rc = 0 && $out = 'clean hi' && -z $err && -z $rerr ]]; chk adjpolicy.8
+[[ $rc = 0 && $out = 'clean hi' && -z $err && -z $rerr ]]; chk adjpolicy.10
 
 # DD#127 ownership travels with the taint, including diverted paths.
 run_sash 'fn raw { /bin/echo dirty }
@@ -3948,12 +3883,17 @@ run_sash 'x=$(- arg 1)
 attest x [[ $x == allowed ]] || x=$(- arg 2)' dirty other
 [[ $rc != 0 && $err == *':2:1: error [SB5089]'* ]]; chk adjresolve.17
 
-run_sash 'x=$(- arg 1)
+# Failed-path permission does not enter a captured helper: its write is
+# ordinary, so it still reads the inherited taint. adjresolve.19 replaces
+# adjresolve.18, whose capture body made the write itself (DD#139).
+run_sash 'fn g { x=safe; echo "$x" }
+x=$(- arg 1)
 if attest x [[ $x == allowed ]] { : } else {
-  _=$(x=safe; echo "$x")
+  _=$(g)
   x=safe
 }' dirty
-[[ $rc != 0 && $err == *':3:20: error [SB5020]'* ]]; chk adjresolve.18
+[[ $rc != 0 && $err == *':4:7: error [SB5020]'* \
+   && $err == *'`g`, called here with `x` tainted, reports at 1:21'* ]]; chk adjresolve.19
 
 # Implicit loop binders are globals in function summaries, just as in binding resolution.
 run_sash 'fn collect {

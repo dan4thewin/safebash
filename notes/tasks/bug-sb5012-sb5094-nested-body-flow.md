@@ -87,7 +87,7 @@ Controls:
 
 | Program | Result |
 |---|---|
-| cb5 `echo hi ⏎ echo "$(echo a; echo $?)"` (the shape of 23.31) | prints `hi`, `a`, `0` |
+| cb5 `echo hi ⏎ echo "$(echo a; echo $?)"` (the shape of 23.31, which DD139 retired; 23.33 is its function form) | prints `hi`, `a`, `0` |
 | cb21 `x=$(echo "[$(( (status) ))]") ⏎ echo "${x:!}"` | SB5012 1:10 |
 
 Each verdict above is taken from whatever precedes the enclosing statement:
@@ -344,3 +344,17 @@ order. The remaining scope is independent of DD139:
 - the `-`-wrapped compound rows;
 - the `&&`/`||` shorthands' `if` flow;
 - the negated-compound history.
+
+Enforcement landed with
+[journal 716](../journal/716-one-producer-enforced.md), which meets gate 8's
+capture part. I probed the capture rows on that tree, with and without
+`--no-taint`. Each statement-list or compound row draws exactly one
+diagnostic, a located SB5113:
+- cb1 at 1:6 and cb5 at 2:6, the quoted word holding the capture;
+- cb2 and cl2 at 1:3, and cb8, cb9, cl3 and cl9 at 2:3, the `$(`;
+- cb3, cb18 and cl7 at 1:5, the lone `if`;
+- cb4 at 1:10.
+
+cb13, cb16, cl1 and ev12 still print `in=0`, `in=3`, `nonempty` and `in=3`.
+cb21 stays SB5012 at 1:10, cl5 stays SB5094 at 1:13 and cb14 stays SB5012 at
+2:13. The scope listed above remains open.

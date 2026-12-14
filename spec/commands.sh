@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup commands
-plan=232
+plan=229
 echo "1..$plan" >&3
 
 set +e
@@ -26,18 +26,11 @@ run_sash 'x=$(printf hi); echo "$x"'
 run_sash 'x=$(printf hi); attest x [[ -n $x ]]; echo "$x"'
 [[ $rc = 0 && $out = "hi" && -z $err ]]; chk 14.2c
 
-# 14.3 multi-statement / pipeline command substitution (DG 2026-08-19: implement
-#      — run the body, capture stdout). The taint rejects are compile-time.
-# 14.3a a clean multi-statement body captures its full stdout
-run_sash 'x=$(echo a; echo b); echo "[$x]"'
-[[ $rc = 0 && $out == $'[a\nb]' && -z $err ]]; chk 14.3a
-# 14.3b a `$( )` body is an anonymous function, not a subshell (DD#86
-#       addendum, DG 2026-09-28). sash has no subshells, so a write to an
-#       existing global inside the body PERSISTS. Deliberate bash divergence
-#       — bash prints `x=outer`. It also makes the inline body agree with
-#       `y=$(f)`, where the write to a global has always survived.
-run_sash 'x=outer; y=$(x=inner; echo $x); echo "y=$y x=$x"'
-[[ $rc = 0 && $out = "y=inner x=inner" && -z $err ]]; chk 14.3b
+# 14.3 pipeline command substitution (DG 2026-08-19: implement — run the
+#      producer, capture stdout). The taint rejects are compile-time. DD#139
+#      retired the multi-statement body this section also covered (14.3a,
+#      14.3b): a capture holds one producer. A function's full output (rarg.5,
+#      cap.11) and its writes to globals (86.85) are pinned in that form.
 # 14.3c a pipeline body with an external stage captures TAINTED output — using
 #       it without a attest is SB5020 (compile-time, all modes). Closes the
 #       silent `$(...)` placeholder bug.
@@ -157,24 +150,33 @@ echo "$n"'
 [[ $rc = 0 && $out = "1" && -z $err ]]; chk 23.24
 
 # ——— DD#111 a value intrinsic is exempt from SB5073 only when it IS the
-# substitution. `transform::expr_handlers::nullary_magic_var` resolves a bare
-# `$(status)` to the value it produces, and that requires the body to be
-# exactly one statement with no arguments. One statement among several was not
-# resolved, survived as a bare command no backend recognises, and aborted at
-# runtime inside `sash_exec` — printing `sash: bug: bare command passed to
-# sash_exec` into the program's OWN output, with a successful exit.
+# substitution. The transform resolved a bare `$(status)` to the value it
+# produces only when the body was exactly one statement with no arguments. One
+# statement among several was not resolved, survived as a bare command no
+# backend recognises, and aborted at runtime inside `sash_exec` — printing
+# `sash: bug: bare command passed to sash_exec` into the program's OWN output,
+# with a successful exit.
 #
 # (The parse-time `bareword_shortcut_expansion` that used to do this is gone:
 # DD#111 reversed the direction, so `$?` desugars INTO `$(status)` rather than
-# `$(status)` folding into `$?`.) ———
+# `$(status)` folding into `$?`.)
+#
+# DD#139 then retired the multi-statement body: a capture holds one producer,
+# so 23.25-23.29 are SB5113, refused before SB5073 is consulted (DD#139 rule 4
+# folds the capture-body SB5073 into it). They keep their ids as guards against
+# the leak, each asserting SB5113 at its location and no SB5073; 23.33 is the
+# repair the diagnostics name. ———
 
-# 23.25 the shape that used to leak the internal abort message.
+# 23.25 the shape that used to leak the internal abort message. Quoted, the
+# capture reports at the string's opening quote, as every quoted part does.
 run_sash 'echo hi; echo "$(echo a; status)"'
-[[ $rc != 0 && -z $out && $err == *SB5073* ]]; chk 23.25
+[[ $rc != 0 && -z $out && $err == *':1:15: error [SB5113] a capture holds one producer, not a statement list'* \
+    && $err != *SB5073* ]]; chk 23.25
 
 # 23.26 order does not matter — first statement is just as unrewritten.
 run_sash 'echo hi; echo "$(status; echo a)"'
-[[ $rc != 0 && -z $out && $err == *SB5073* ]]; chk 23.26
+[[ $rc != 0 && -z $out && $err == *':1:15: error [SB5113] a capture holds one producer, not a statement list'* \
+    && $err != *SB5073* ]]; chk 23.26
 
 # 23.27 the UNQUOTED spelling too. A sole `$(status)` is rewritten while the
 # word is scanned (try_special_word) and never reaches the string-content
@@ -182,35 +184,38 @@ run_sash 'echo hi; echo "$(status; echo a)"'
 # DD#111 both routes build the identical `$(status)` node, which is why one
 # rule can cover them.
 run_sash 'echo hi; echo $(echo a; status)'
-[[ $rc != 0 && -z $out && $err == *SB5073* ]]; chk 23.27
+[[ $rc != 0 && -z $out && $err == *':1:15: error [SB5113] a capture holds one producer, not a statement list'* \
+    && $err != *SB5073* ]]; chk 23.27
 
 # 23.28 not just `status` — every value intrinsic.
 run_sash 'echo hi; x=$(echo a; getcpid)'
-[[ $rc != 0 && -z $out && $err == *SB5073* ]]; chk 23.28
+[[ $rc != 0 && -z $out && $err == *':1:12: error [SB5113] a capture holds one producer, not a statement list'* \
+    && $err != *SB5073* ]]; chk 23.28
 
 # 23.29 a one-statement body is NOT enough on its own: the intrinsic must be
 # the substitution's own statement. Nested inside an `if` arm the body length
-# is 1 at every level, yet nothing rewrites it.
+# is 1 at every level, yet nothing rewrites it; DD#139 refuses the `if`
+# itself, at the `if`.
 run_sash 'echo hi; x=$(if [[ 1 == 1 ]]; then status; fi)'
-[[ $rc != 0 && -z $out && $err == *SB5073* ]]; chk 23.29
+[[ $rc != 0 && -z $out && $err == *':1:14: error [SB5113] a capture holds one producer, not an `if`'* \
+    && $err != *SB5073* ]]; chk 23.29
 
 # 23.30 the exemption itself still holds — this is what 23.24 protects.
 run_sash 'echo hi; echo "$(status)"'
 [[ $rc = 0 && $out = "hi
 0" && -z $err ]]; chk 23.30
 
-# 23.31 and the spelling the diagnostic steers toward keeps working: `$?` is
-# the punctuation that reads the same intrinsic, and it is legal mid-body.
-run_sash 'echo hi; echo "$(echo a; echo $?)"'
+# 23.33 and the repair the diagnostics name works: the body hoisted into a
+# function (SB5113's advice), the intrinsic read mid-body as a value through
+# its punctuation `$?` rather than as a bare statement (SB5073's), and the
+# function captured. It replaces 23.31, which ran the list in the capture
+# itself; DD#139 retired 23.32 too, a list with no intrinsic, which SB5113
+# refuses like any other.
+run_sash 'fn f { echo a; echo $? }
+echo hi; echo "$(f)"'
 [[ $rc = 0 && $out = "hi
 a
-0" && -z $err ]]; chk 23.31
-
-# 23.32 a multi-statement body with no intrinsic is untouched.
-run_sash 'echo hi; echo "$(echo a; echo b)"'
-[[ $rc = 0 && $out = "hi
-a
-b" && -z $err ]]; chk 23.32
+0" && -z $err ]]; chk 23.33
 
 # --- DD#14 compound redirects ---
 

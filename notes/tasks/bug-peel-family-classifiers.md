@@ -178,3 +178,14 @@ wrong:
   and y06 now abort at run time ("No such file or directory", rc 1, in native
   and C) instead of printing `e 1`/`h 1`/`after`; a status-returning control
   `fn g { return 0 }` prints `e 1`.
+
+## DD139 carrier, 2026-12-13
+
+DD139 (journal 716) converts every capture to one producer before any later
+pass reads it. `ir::single_value_command` is gone; the one peel for a
+capture's value command is `Producer::value_command()`, which goes through
+`ir::value_command`. The fix direction above should use it. Rechecked on the
+DD139 tree against base `05a2a9f6`: every row of the table behaves the same,
+in native. B48a's panic moved: a capture's producer is now lowered in place,
+so `$(- keys m)` reaches `is_output_builtin` in `transform/expr_handlers.rs`
+("a capture of Keys reached the transform") instead of `handle_keys`.

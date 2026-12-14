@@ -59,7 +59,8 @@ DG ruled DD139's F2 and F3 on 2026-12-13 ("F2 allow; F3 reject"):
 
 Today `$(exec f)` gets SB5011 ("`exec` target 'f' not found"); replace that
 for user functions. enforce-capture-single-producer refuses `$(exec
-/bin/echo hi)` and every other non-function operand (rule 7).
+/bin/echo hi)` and every other non-function operand (rule 7) with SB5113
+since journal 716 (cap.37).
 
 Reuse the existing child machinery of background jobs and forked pipeline
 stages (fork, the child's runtime state, private reaping) rather than a new

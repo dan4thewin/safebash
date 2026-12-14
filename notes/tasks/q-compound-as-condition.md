@@ -218,5 +218,5 @@ control flow". An `if` or loop that produces output now runs inside a
 function, and in `$(f)` the function supplies the value, so gate 3's
 "capture output" means a function's output. This task records no capture
 rows. The refusal belongs to
-[enforce-capture-single-producer](enforce-capture-single-producer.md), not
-to this task's result-use rule.
+[enforce-capture-single-producer](enforce-capture-single-producer.md),
+which landed in journal 716, not to this task's result-use rule.

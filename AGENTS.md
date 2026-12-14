@@ -168,10 +168,14 @@ paths and with `--no-taint`; there are no read-only or taint-inert exceptions.
 
 `CheckedTypes` supplies the checker's actual scalar/element types and
 array/map kinds, including implicit reader targets. Do not infer them again.
-Named and anonymous body lowering shares `transform::functions::lower_body`:
+Named body lowering goes through `transform::functions::lower_body`:
 it initializes newly owned locals with real meaningful-zero assignments,
 including on self-tail entry. Preserve globals, slots, arguments and active
 enclosing locals; a fresh private lifetime must not inherit expired taint.
+A `$( … )` capture is neither a body nor a scope (DD#139): structural
+validation (`capture.rs`) refuses anything but one producer with SB5113 and
+narrows the carrier to that `Producer`, which lowers in place and owns no
+locals.
 
 Every synthetic variable must go through `VersionState::reserve_temp_name`,
 with its actual `VarType`, before `define`. A counter or function-name prefix
@@ -208,6 +212,8 @@ preprocessor and global `ARITH_MAP` are gone.)
 - `type_check.rs` — type checking pass
 - `output_taint.rs` — DD#127 read-boundary source classification
 - `capture_purity.rs` — shared buffer eligibility for validation and lowering
+- `capture.rs` — DD#139 one-producer captures: SB5113 refusals, then the
+  narrowing of each capture to its `Producer`
 - `transform/` — IR → SSA transformation
   - `entry.rs` — ir_to_ssa, ir_to_ssa_typed
   - `statements.rs` — lower_one dispatch

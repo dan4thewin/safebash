@@ -7,7 +7,7 @@ set -eu
 . common.sh
 setup scope
 set +e
-plan=133
+plan=121
 echo "1..$plan" >&3
 
 # 86.1 `str s` with no initializer declares a string, meaningful-zero ""
@@ -613,63 +613,42 @@ attest e in x [[ -n $e ]]
 echo "${x[1]}"' p q
 [[ $rc = 0 && $out = "p" && -z $err ]]; chk 86.65
 
-# ── A `$( )` body is an anonymous function, not a subshell ──
+# ── A capture is not a subshell: `$(f)`'s writes persist ──
 # DG, 2026-09-28: "sash doesn't have subshells - so changes to globals, for
-# example, survive unless a fork is required […] a `$( )` capture could be
-# modeled as an anonymous function; all new variables would be local."
-# The compiler used to synthesise a save/restore around a capture body. That
-# contradicted DD#86 (a global is frictionlessly writable from anywhere), it
-# contradicted *itself* (`$(f)` where `f` writes a global always let the write
-# survive), and the save set was not total, so a subscript write escaped it
-# anyway. These are deliberate bash divergences.
+# example, survive unless a fork is required". The compiler once synthesised a
+# save/restore around a capture body. That contradicted DD#86 (a global is
+# frictionlessly writable from anywhere) and contradicted `$(f)`, where `f`'s
+# write to a global always survived; the save set was not total either, so a
+# subscript write escaped it anyway. 86.66-86.70 pinned the anonymous-function
+# body that replaced it, which DD#139 retired in turn: a capture holds one
+# producer and has exactly that producer's effects (rule 4). `$(f)` runs `f` in
+# this process, so its writes persist (rule 5); `$(exec f)` is the explicit
+# fork (rule 6). These are deliberate bash divergences.
 
-# 86.66 a write to an existing global inside the body persists
+# 86.85 a captured function's write to an existing global persists
 run_sash 'str x=one
-str s=$(x=two; echo hi)
+fn f { x=two; echo hi }
+str s=$(f)
 echo "$s $x"'
-[[ $rc = 0 && $out = "hi two" && -z $err ]]; chk 86.66
+[[ $rc = 0 && $out = "hi two" && -z $err ]]; chk 86.85
 
-# 86.67 the inline body and the function call now agree — this was the
-# self-contradiction: same effect, two spellings, two answers
-run_sash 'str x=one
-fn f { x=fn; echo A }
-str p=$(f)
-str q=$(x=inline; echo B)
-echo "$p$q $x"'
-[[ $rc = 0 && $out = "AB inline" && -z $err ]]; chk 86.67
-
-# 86.68 a subscript write persists too — the old save set only ever collected
-# whole-variable assignments and declarations, so this escaped regardless
+# 86.86 so does its subscript write to a global collection
 run_sash 'array a=(one)
-str s=$(a[0]=two; echo hi)
+fn f { a[0]=two; echo hi }
+str s=$(f)
 echo "$s ${a[0]}"'
-[[ $rc = 0 && $out = "hi two" && -z $err ]]; chk 86.68
-
-# 86.69 a name first introduced inside the body is LOCAL to it — that is the
-# other half of the anonymous-function model
-run_sash 'str s=$(int y=5; echo hi)
-echo "$s $y"'
-[[ $rc != 0 && -z $out && $err == *SB5031* ]]; chk 86.69
-
-# 86.70 a write nested inside a block in the body persists as well.
-# The condition compares a variable, not `1 == 1`: SB5086 rejects a comparison
-# the source text already decides, and once `$( … )` bodies joined the
-# statement recursion that rule reaches inside one. The tautology here only
-# ever compiled because nothing walked in.
-run_sash 'str x=one
-str g=1
-str s=$(if [[ $g == 1 ]] { x=two }; echo hi)
-echo "$s $x"'
-[[ $rc = 0 && $out = "hi two" && -z $err ]]; chk 86.70
+[[ $rc = 0 && $out = "hi two" && -z $err ]]; chk 86.86
 
 # ── One binding, one introduction: the validator sees the resolver's scope ──
 # The resolver binds names position-independently: a global is every name main
-# introduces by ANY binder, and a capture inherits every binding of its
-# enclosing body, including one introduced after the capture (DD#86 rule 1).
+# introduces by ANY binder (DD#86 rule 1).
 # SB5049 and SB5082 each kept a private, narrower idea of the same scope, so
 # the type checker was handed two introductions of one binding. Where their
 # types differed it panicked ("checked binding cannot change type"); where they
-# agreed it silently merged a "local" into the enclosing variable.
+# agreed it silently merged a "local" into the enclosing variable. 86.74-86.82
+# pinned the same for a capture body's own scope, which DD#139 retired: a
+# capture binds nothing. Hoisted into a function, their declarations of a
+# global are SB5049, as in 86.71-86.73.
 
 # 86.71 a global introduced by a fill. The old global list held only
 #       declarations and assignments, so this function's `array a` WAS the
@@ -708,96 +687,10 @@ for i in 1 2 {
 [[ $rc != 0 && -z $out && $err == *SB5049* \
    && $err == *'cannot redeclare global `i` inside a function'* ]]; chk 86.73
 
-# 86.74 control: a name a capture declares is the capture's own local, not a
-#       global, so a function may declare it too. The old list descended into
-#       an argument's capture and rejected this.
-run_sash 'echo "$(str t=1; echo "$t")"
-fn f {
-  str t=2
-  echo "f:$t"
-}
-f'
-[[ $rc = 0 && $out = "1
-f:2" && -z $err ]]; chk 86.74
-
-# 86.75 a capture declaration of a name main introduces LATER. The capture
-#       inherits main's `s`, so this declared it as int ahead of main's `str`:
-#       an ICE.
-run_sash 'x=$(int s=1; echo "$s")
-echo "$x"
-str s=r
-echo "$s"'
-[[ $rc != 0 && -z $out && $err == *SB5049* \
-   && $err == *'cannot declare `s` inside a `$( … )` capture'* ]]; chk 86.75
-
-# 86.76 the same with agreeing types compiled silently: two declarations of
-#       one binding, the reverse of 86.31's order.
-run_sash 'x=$(int s=1; echo "$s")
-echo "$x"
-int s=3
-echo "$s"'
-[[ $rc != 0 && -z $out && $err == *SB5049* \
-   && $err == *'cannot declare `s` inside a `$( … )` capture'* ]]; chk 86.76
-
-# 86.77 inside a function, the enclosing binding is the function's local
-run_sash 'fn f {
-  x=$(int t=1; echo "$t")
-  echo "$x"
-  str t=r
-  echo "$t"
-}
-f'
-[[ $rc != 0 && -z $out && $err == *SB5049* \
-   && $err == *'cannot declare `t` inside a `$( … )` capture'* ]]; chk 86.77
-
-# 86.78 and inside a nested capture, the enclosing capture's local
-run_sash 'x=$(y=$(int s=1; echo "$s"); echo "$y"; str s=r; echo "$s")
-echo "$x"'
-[[ $rc != 0 && -z $out && $err == *SB5049* \
-   && $err == *'cannot declare `s` inside a `$( … )` capture'* ]]; chk 86.78
-
-# 86.79 a collection: main's later bare `a=(m n)` was the capture's "local"
-#       array, which printed `q` and then 2.
-run_sash 'x=$(array a=(q); echo "${a[0]}")
-echo "$x"
-a=(m n)
-echo "$(len a)"'
-[[ $rc != 0 && -z $out && $err == *SB5049* \
-   && $err == *'cannot declare `a` inside a `$( … )` capture'* ]]; chk 86.79
-
-# 86.80 control: sibling captures are separate scopes, so each may declare
-#       the name its enclosing scope never introduces.
-run_sash 'x=$(int s=1; echo "$s")
-echo "$x"
-y=$(str s=r; echo "$s")
-echo "$y"'
-[[ $rc = 0 && $out = "1
-r" && -z $err ]]; chk 86.80
-
-# 86.81 a capture's bare write to an inherited name introduces that binding,
-#       so main's later declaration is late (SB5082), as after the same write
-#       in place (86.47). This was an ICE.
-run_sash 'x=$(s=foo; echo "$s")
-echo "$x"
-int s=3
-echo "$s"'
-[[ $rc != 0 && -z $out && $err == *SB5082* \
-   && $err == *'earlier binding (line 1)'* ]]; chk 86.81
-
-# 86.82 a reader target in a capture introduces it the same way (an ICE
-#       under --no-taint; with taint on, the unattested read's SB5020 came
-#       first)
-printf 'l1\n' > 86.lines
-run_sash 'x=$(readline s < 86.lines; echo "$s")
-echo "$x"
-int s=3
-echo "$s"'
-[[ $rc != 0 && -z $out && $err == *SB5082* \
-   && $err == *'earlier binding (line 1)'* ]]; chk 86.82
-
 # 86.83 every binder is an introduction for SB5082, not only an attest
 #       conversion: a `readline` target followed by `int` was an ICE under
 #       --no-taint (SB5020 first with taint on) ...
+printf 'l1\n' > 86.lines
 run_sash 'readline s < 86.lines
 echo "$s"
 int s=3

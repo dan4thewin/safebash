@@ -23,7 +23,7 @@ def load(path):
     raw = pathlib.Path(path).read_bytes()
     assert raw.endswith(b"\n")
     data = json.loads(raw)
-    assert data["ir_version"] == 9
+    assert data["ir_version"] == 10
     assert data["producer"]["name"] == "sash"
     assert data["capabilities"] == {
         "signal_plan": {"status": "unavailable"},
@@ -210,7 +210,13 @@ def capture_results(data):
     facts = data["facts"]
     functions = {row["name"]: row["result"] for row in facts["functions"]}
     assert functions == {"number": "int", "predicate": "status", "write_text": "void"}
-    results = [row["value"]["result"] for row in facts["native_lowering"]["capture_results"]]
+    rows = facts["native_lowering"]["capture_results"]
+    results = [row["value"]["result"] for row in rows]
+    # Version 10 keys a capture's facts by its own expression; it has no body.
+    captures = {node["id"] for node in nodes(data, "command_substitution")}
+    assert {row["node"] for row in rows} == captures
+    assert {row["node"] for row in facts["acquisitions"]
+            if row["value"]["classification"]["kind"] != "file_read"} == captures
     assert {"kind": "value", "type": "int"} in results
     assert {"kind": "value", "type": "string"} in results
     assert {"kind": "stdout"} in results
@@ -256,7 +262,13 @@ def storage(data):
     owners = [facts["scopes"][row["owner"]]["owner"] for row in bindings]
     assert {"kind": "function", "name": "private"} in owners
     assert {"kind": "function", "name": "second"} in owners
-    assert sum(owner["kind"] == "capture" for owner in owners) == 1
+    assert {"kind": "function", "name": "third"} in owners
+    assert {row["owner"]["kind"] for row in facts["scopes"]} == {"global", "function"}
+    captures = nodes(data, "command_substitution")
+    assert len(captures) == 2
+    for capture in captures:
+        assert set(capture) == {"id", "origin", "kind", "producer"}
+        assert capture["producer"]["kind"] == "command"
     assert sorted(types[row["id"]]["scalar_or_element"] for row in bindings) == [
         "int", "string", "string"
     ]
@@ -265,6 +277,7 @@ def storage(data):
         initialization = next(row for row in lower["private_initializations"]
                               if row["target"]["name"] == binding["id"])
         origin = lower["origins"][initialization["body_origin"]]
+        assert set(origin["body"]) == {"source"}
         scope = facts["scopes"][binding["owner"]]
         assert origin["body"]["source"]["node"] == tree[scope["node"]]["body"]["id"]
     global_binding = next(row for row in facts["bindings"] if row["name"] == "fixed")

@@ -198,8 +198,8 @@ pub(crate) fn arith_denotation(name: &str) -> Option<ArithDenotation> {
 /// or of a value intrinsic — a name whose [`arith_denotation`] is `Int` or
 /// `Str` (`strlen`, `join`, `getenv`, `wait`, …), whose arguments are
 /// evaluated before the call. Any other `$( … )` is a **capture**: a string
-/// function, `echo`, an external, a statement builtin, a redirected or
-/// multi-statement body. It runs its whole body, arguments included, inside
+/// function, an output builtin, an external, a pipeline or a redirected
+/// command (DD#139). It runs its whole producer, arguments included, inside
 /// the capture, so a value call there writes to the capture rather than here.
 /// `keys` denotes `Str` but is captured as a statement; the difference is
 /// unobservable because its operand is a bare name (SB5062).
@@ -229,8 +229,8 @@ pub(crate) fn walk_expr_value_calls(
 
 /// [`walk_value_calls`] without its `$( … )` arm: only the arithmetic value
 /// calls in `stmt`'s own expressions and its `(( ))` test. For a caller that
-/// walks capture bodies as statements, and so meets `$(g …)` as the command
-/// `g` inside the body rather than here.
+/// walks capture producers as statements, and so meets `$(g …)` as the command
+/// `g` inside the producer rather than here.
 pub(crate) fn walk_arith_value_calls(
     stmt: &Statement,
     is_value_fn: &dyn Fn(&str) -> bool,
@@ -346,13 +346,13 @@ pub(crate) fn arith_operation_target<'a>(
 
 /// One `$( … )`: a value command's calls — those in its arguments, which are
 /// evaluated first, then its own — or none for a capture
-/// ([`evaluates_args_in_place`]), whose calls belong to its body.
+/// ([`evaluates_args_in_place`]), whose calls belong to its producer.
 fn substitution_value_calls(
-    body: &[Statement],
+    producer: &Producer,
     is_value_fn: &dyn Fn(&str) -> bool,
     visit: &mut dyn FnMut(&str),
 ) {
-    let Some(command) = single_value_command(body) else {
+    let Some(command) = producer.value_command() else {
         return;
     };
     let ExprKind::Literal(head) = &command.name.kind else {
@@ -376,7 +376,9 @@ fn substitution_value_calls(
 fn value_calls_at(e: &Expr, is_value_fn: &dyn Fn(&str) -> bool, visit: &mut dyn FnMut(&str)) {
     match &e.kind {
         ExprKind::Arithmetic(a) => arith_value_calls(a, is_value_fn, visit),
-        ExprKind::CommandSubstitution(body) => substitution_value_calls(body, is_value_fn, visit),
+        ExprKind::CommandSubstitution(capture) => {
+            substitution_value_calls(capture.producer(), is_value_fn, visit)
+        }
         ExprKind::Literal(_)
         | ExprKind::SingleQuoted(_)
         | ExprKind::SimpleExpansion(_)
@@ -656,7 +658,7 @@ fn resolve_stmt(
     resolved: &mut ResolvedCommands,
     diags: &mut Vec<Diagnostic>,
 ) {
-    // A `$( … )` body is a statement list like any other (DD#86). The shared
+    // A capture's producer is a statement like any other (DD#139). The shared
     // twin of the checkers' walk reaches every one this statement owns, so a
     // head `validate` judged is a head this pass resolves. A private copy of
     // that walk once stopped short of a parameter-expansion index, `$(( … ))`

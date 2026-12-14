@@ -128,7 +128,10 @@ capture, since a capture holds one producer. A named status function retains
 these forms, including when ~~called and explicitly handled/discarded inside~~
 a capture calls it and handles or discards its status.
 ~~Enforcement is pending in `reject-anonymous-capture-status-returns`.~~
-Enforcement is pending in `enforce-capture-single-producer`.
+~~Enforcement is pending in `enforce-capture-single-producer`.~~
+`enforce-capture-single-producer` enforces it (journal 716): `$(return 0)`
+draws SB5113 ("`return` produces no captured value"), and a `return` after
+another statement makes a statement list, which is SB5113 too.
 
 The `return` statement itself cannot carry a source `-` (DG,
 2026-11-08; DD55). Reject `- return N`, `- return CMD` and the bare or
@@ -223,7 +226,8 @@ and is not an unused-test statement. The new check remains pending in
 The kind/completeness refinement and SB4017 removal are implemented in
 journal 577 (`enforce-function-return-kinds` and
 `retire-return-ceremony-check`). Shared body lowering enforces the contract
-independently of predicate use, including anonymous capture bodies.
+independently of predicate use~~, including anonymous capture bodies~~.
+DD139 removed anonymous capture bodies (journal 716).
 
 ## Canonical predicates
 

@@ -663,8 +663,9 @@ fn try_int_tail_call(
     block: &mut BlockId,
 ) -> Option<BlockId> {
     let unwrapped;
-    let val = if let SsaValue::CmdSubstBody { body } = val {
-        unwrapped = super::functions::suppressed_capture_value(body, state)?;
+    let val = if let SsaValue::CmdSubstProducer { source, producer } = val {
+        unwrapped =
+            super::functions::suppressed_capture_value(*source, producer.statement(), state)?;
         &unwrapped
     } else {
         val
@@ -1723,15 +1724,16 @@ fn maybe_capture_condition(
     ssa: &mut SsaProgram,
     block: BlockId,
 ) -> Option<BlockId> {
-    let ExprKind::CommandSubstitution(body) = &a.value.kind else {
+    let ExprKind::CommandSubstitution(capture) = &a.value.kind else {
         return None;
     };
     if !state.result_context.consumes_result() {
         return None;
     }
-    if super::AttemptSites::status_capture(body, |name| state.call_class(name)) {
+    let producer = capture.producer().statement();
+    if super::AttemptSites::status_capture(producer, |name| state.call_class(name)) {
         state.suppressed += 1;
-        let after = capture_body_into(&a.name, body, state, ssa, block);
+        let after = capture_producer_into(&a.name, a.value.source, producer, state, ssa, block);
         state.suppressed -= 1;
         // CaptureEnd preserves the call's verdict, including an abnormal fail 0.
         return Some(after);
@@ -1770,14 +1772,23 @@ fn try_capture_condition(
             capture_status: true,
             ..
         } => val.clone(),
-        // A body capture — a pipeline `$(a | b)`, or any command carrying a
-        // redirect, which `single_command_subst` deliberately declines so the
+        // A producer capture — a pipeline `$(a | b)`, or any command carrying
+        // a redirect, which `single_command_subst` deliberately declines so the
         // redirect is lowered by the ordinary statement machinery. Lower it
         // with `state.suppressed` raised, so the commands it runs emit
         // unchecked: the branch consumes their status, so it must not abort.
         // Captures in their operands are lifted checked (DD#55 2026-10-30).
-        SsaValue::CmdSubstBody { body, .. } if !capture_condition_head_is_user_fn(body, state) => {
-            return capture_condition_body(name, body, state, ssa, block);
+        SsaValue::CmdSubstProducer { source, producer }
+            if !capture_condition_head_is_user_fn(producer.statement(), state) =>
+        {
+            return capture_condition_producer(
+                name,
+                *source,
+                producer.statement(),
+                state,
+                ssa,
+                block,
+            );
         }
         _ => return None,
     };
@@ -1791,18 +1802,19 @@ fn try_capture_condition(
     Some(after)
 }
 
-fn capture_condition_body(
+fn capture_condition_producer(
     name: &str,
-    body: &Body,
+    source: NodeSource,
+    producer: &Statement,
     state: &mut VersionState,
     ssa: &mut SsaProgram,
     block: BlockId,
 ) -> Option<BlockId> {
     state.suppressed += 1;
-    let after = match super::functions::suppressed_capture_value(body, state) {
+    let after = match super::functions::suppressed_capture_value(source, producer, state) {
         Some(value) => try_capture_condition(name, &value, state, ssa, block),
         None => {
-            let after = capture_body_into(name, body, state, ssa, block);
+            let after = capture_producer_into(name, source, producer, state, ssa, block);
             push_set_test_from_status(ssa, after, state.suppressed == 0);
             Some(after)
         }
@@ -1834,18 +1846,17 @@ fn reject_resultless_capture_condition(a: &Assignment, state: &mut VersionState)
 
 /// Named status captures use the caller-owned path above; other function
 /// kinds cannot fall through to the external/pipeline capture path.
-fn capture_condition_head_is_user_fn(body: &[Statement], state: &VersionState) -> bool {
-    body.iter()
-        .any(|stmt| match peel_capture_wrappers(&stmt.kind) {
-            StmtKind::Command(c) => {
-                matches!(&c.name.kind, ExprKind::Literal(n)
+fn capture_condition_head_is_user_fn(producer: &Statement, state: &VersionState) -> bool {
+    match peel_capture_wrappers(&producer.kind) {
+        StmtKind::Command(c) => {
+            matches!(&c.name.kind, ExprKind::Literal(n)
                 if state.function_bodies.contains_key(n.as_str()))
-            }
-            _ => false,
-        })
+        }
+        _ => false,
+    }
 }
 
-/// Peel `Redirected` / `Suppressed` wrappers off a capture body statement.
+/// Peel `Redirected` / `Suppressed` wrappers off a capture's producer.
 /// The transform's counterpart to `validate::peel_capture_wrappers`, which
 /// also reports the redirects it stripped; here only the innermost kind
 /// matters, because whether those redirects are legal was settled by SB4075.
@@ -1981,86 +1992,51 @@ pub(super) fn capture_func_into(
     restore_block
 }
 
-/// Capture a **multi-statement / pipeline** `$(…)` body's stdout into
-/// `target_name`. Mirrors `capture_func_into` but for a raw statement list
-/// (no positional/func-arg setup — a cmdsub inherits the caller's positionals).
+/// Capture into `target_name` the stdout of a producer the value path does not
+/// lower — a pipeline, a redirected command, an output builtin, a command whose
+/// arguments run value calls, or a suppressed command. `source` is the
+/// substitution's own identity. Returns the block to continue lowering from.
 /// The buffer/memfd choice also determines the result's taint (DD#127).
-/// Returns the block to continue lowering from.
 ///
-/// The body is an **anonymous function** (DG, 2026-09-28): sash has no
-/// subshells, so a write to a global inside the body persists, and only names
-/// first introduced *in* the body are local to it. Both properties come free
-/// from lowering the statements inline here — the scope rules are DD#86's, and
-/// DD#86 gives control flow and grouping no scope of their own.
-///
-/// This used to snapshot every variable the body assigned and restore it
-/// afterwards, described as "subshell isolation". Three things were wrong with
-/// that. It contradicted DD#86, which makes a write to a global frictionless
-/// from anywhere. It contradicted *itself*: `$(f)` where `f` does `x=two`
-/// already let the write survive, because the function path never snapshotted
-/// — so the same effect persisted or vanished depending on whether it was
-/// spelled inline or behind a call. And the snapshot was not total, so a
-/// subscript assignment (`a[0]=v`) or a builtin write escaped it anyway; what
-/// survived a capture was decided by which statement form you used.
-pub(super) fn capture_body_into(
+/// DD#139: a capture is a string assignment from one producer, neither a body
+/// nor a scope, so the producer is lowered in place, in the enclosing scope, as
+/// the one statement it is. It binds no name and cannot return, break or
+/// continue — SB5113 refuses each — so the enclosing context it runs in needs
+/// no saving, except one thing: a capture in a condition's argument is not
+/// itself in condition position, so its failing pipeline aborts as it does
+/// elsewhere. A capture *condition* consumes the status through
+/// `state.suppressed`, which stays in force for the commands the producer runs.
+pub(super) fn capture_producer_into(
     target_name: &str,
-    body: &Body,
+    source: NodeSource,
+    producer: &Statement,
     state: &mut VersionState,
     ssa: &mut SsaProgram,
     block: BlockId,
 ) -> BlockId {
     let site = state.alloc_capture_site();
     let buffered = crate::capture_purity::capture_body_is_pure(
-        body,
+        std::slice::from_ref(producer),
         &state.function_bodies,
         &state.function_int_typed,
     );
-    let source = ssa.capture_source(Some(body.source));
-    state.record_capture_result(Some(body.source), CaptureResultKind::Stdout);
+    let capture_source = ssa.capture_source(Some(source));
+    state.record_capture_result(Some(source), CaptureResultKind::Stdout);
     ssa.block_mut(block).insts.push(SsaInst::CaptureStart {
         site,
         buffered,
-        source,
+        source: capture_source,
     });
-
-    let call_block = ssa.new_block("cap_body");
-    ssa.block_mut(block).terminator = Terminator::Goto(call_block);
-    let restore_block = ssa.new_block("capbody_ret");
-
-    let saved_return_target = state.return_target;
-    state.return_target = Some(restore_block);
-    let pipe_reader = state.pipe_reader.take();
-    // An anonymous function has no name to tail-call, so no tail loop. One
-    // inherited from the enclosing function turned `return g …` inside a
-    // `$( … )` inside `g` into a back edge out of the open capture; without
-    // it the call reaches the recursion check like any other.
-    let saved_tail = state.tail_loop.take();
-    // Nor does a condition reach inside: a capture in a condition's argument
-    // is not itself in condition position (validate resets it for the same
-    // reason), so its failing pipeline must abort as it does elsewhere. A
-    // capture *condition* consumes the status through `state.suppressed`,
-    // which stays in force for the commands the body runs.
-    let saved_context = std::mem::take(&mut state.result_context);
-    let failed_attests = std::mem::take(&mut state.failed_attests);
-    let exit_block =
-        super::functions::lower_body(body, SourceBody::Capture, None, ssa, state, call_block);
-    state.failed_attests = failed_attests;
-    state.result_context = saved_context;
-    state.tail_loop = saved_tail;
-    state.pipe_reader = pipe_reader;
-    state.return_target = saved_return_target;
-    ssa.block_mut(exit_block).terminator = Terminator::Goto(restore_block);
-
+    let result_context = std::mem::take(&mut state.result_context);
+    let after = super::statements::lower_one(producer, ssa, state, block);
+    state.result_context = result_context;
     let target = state.define_replacement(target_name);
-    ssa.block_mut(restore_block)
-        .insts
-        .push(SsaInst::CaptureEnd {
-            site,
-            buffered,
-            target,
-        });
-
-    restore_block
+    ssa.block_mut(after).insts.push(SsaInst::CaptureEnd {
+        site,
+        buffered,
+        target,
+    });
+    after
 }
 
 /// Re-extract the call args from the original `$(…)` expression. The
@@ -2072,9 +2048,9 @@ pub(super) fn capture_body_into(
 /// `resolve_single_cmdsubst` → `func_call_capture`). It used to be
 /// duplicated here, and the copy had already drifted: it unwrapped
 /// `StmtKind::Redirected`, which the canonical test deliberately *declines*
-/// so a redirected capture falls to `CmdSubstBody` and keeps its redirect.
+/// so a redirected capture falls to `CmdSubstProducer` and keeps its redirect.
 fn extract_func_args(value: &Expr) -> Vec<Expr> {
-    let Some((_, _, _, c)) = super::expr_handlers::single_command_subst(value) else {
+    let Some((_, _, c)) = super::expr_handlers::single_command_subst(value) else {
         unreachable!(
             "capture_inline runs only when expr_to_value produced a FuncCall, \
              and single_command_subst is the only route to one"
@@ -2245,8 +2221,8 @@ mod invariant_tests {
 
     /// `extract_func_args` is reached only from `capture_inline`, which
     /// runs only when `expr_to_value` produced an `SsaValue::FuncCall` — and
-    /// `single_command_subst` is the only route to one. These are the four
-    /// shapes it declines, so none can arrive here. The checks used to be
+    /// `single_command_subst` is the only route to one. These are the shapes
+    /// it declines, so none can arrive here. The checks used to be
     /// duplicated inside `extract_func_args`, and the copy had already drifted
     /// from the original over `Redirected`.
     #[test]
@@ -2260,9 +2236,9 @@ mod invariant_tests {
             }),
             Span::new(1, 1),
         );
-        let subst = |stmts: Vec<Statement>| {
+        let subst = |stmt: Statement| {
             Expr::new(
-                ExprKind::CommandSubstitution((stmts).into()),
+                ExprKind::CommandSubstitution(Capture::Producer(Producer::new(stmt))),
                 Span::new(1, 1),
             )
         };
@@ -2273,14 +2249,20 @@ mod invariant_tests {
             }),
             Span::new(1, 1),
         );
+        let pipeline = Statement::new(
+            StmtKind::Pipeline(crate::ir::Pipeline {
+                commands: vec![cmd.clone(), cmd.clone()],
+                negated: false,
+            }),
+            Span::new(1, 1),
+        );
         let shapes = [
             // not a command substitution at all
             lit("plain"),
-            // zero and two statements
-            subst(vec![]),
-            subst(vec![cmd.clone(), cmd.clone()]),
             // a redirected capture — declined so the redirect survives
-            subst(vec![redirected]),
+            subst(redirected),
+            // a pipeline, whose stages are lowered as a statement
+            subst(pipeline),
         ];
         for shape in shapes {
             let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {

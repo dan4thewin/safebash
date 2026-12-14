@@ -141,10 +141,12 @@ bug-convert-capture-writes-persist (open) and is in the status.md chain.
 
 Superseded by [DD139](../decisions/DD139-capture-single-producer.md). The
 false positive needs a collection introduced inside an anonymous capture.
-Rule 2 refuses every introduction in a capture, so no legal program reaches
-it once [enforce-capture-single-producer](enforce-capture-single-producer.md)
-lands. The same bodies compile in functions and reader loops: `fn h { array
-n=(a b); echo "in=$(len n)" }; str y=$(h)` captures `in=2`.
+Rule 2 refuses every introduction in a capture, so no legal program has
+reached it since
+[enforce-capture-single-producer](enforce-capture-single-producer.md)
+landed (journal 716). The same bodies compile in functions and reader
+loops: `fn h { array n=(a b); echo "in=$(len n)" }; str y=$(h)` captures
+`in=2`.
 
 - The private walker (`check_len_in_scope` → `flag_len_cmdsub`) still
   duplicates the canonical read walk. Deleting it stays with

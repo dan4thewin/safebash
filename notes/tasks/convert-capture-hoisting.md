@@ -17,9 +17,10 @@ gates:
 
 [DD139](../decisions/DD139-capture-single-producer.md) makes a sash capture
 hold one producer. Bash's `$( … )` is a subshell, so a body that is not one
-producer must become a function, and the capture must call it. Once
+producer must become a function, and the capture must call it. Since
 [enforce-capture-single-producer](enforce-capture-single-producer.md)
-lands, the compiler refuses the converter's current output for such a body.
+landed (journal 716), the compiler refuses the converter's current output
+for such a body with SB5113.
 
 ## Contract
 
@@ -27,15 +28,18 @@ DD139 decision 7 (reported for veto) places the function:
 - after the functions it calls, and before its first use, because a use
   before the `fn` resolves as an external command, then SB5041;
 - never between a taint and its adjacent attest (DD121). The conversion of
-  `atpred.4` put a function there and drew SB5088;
+  `atpred.4` (since retired by DD139's enforcement) put a function there and
+  drew SB5088;
 - always at the top level, because definitions are main-list-only (SB5071).
-  Hoisting `adjresolve.18`'s body into an `else` block drew SB5071.
+  Hoisting `adjresolve.18`'s body into an `else` block drew SB5071; its
+  respelling, adjresolve.19, defines the function at the top level.
 
 Enclosing locals, positionals and `$?` become arguments. Enclosing
 collection slots are forwarded with `=name` and renumbered, because the
 hoisted function's first forwarded collection is its own `A`: intdisp.4's
-`B` becomes `A`, called as `$(f =B)`. The `__` prefix is not reserved
-(DD125), so the converter must choose a name absent from the source.
+`B` becomes `A`, called as `$(f =B)`, as its respelling intdisp.6 does. The
+`__` prefix is not reserved (DD125), so the converter must choose a name
+absent from the source.
 
 DG ruled DD139's F4 on 2026-12-13: "F4 always exec, with comment on exec
 vs no exec". A hoisted capture is always `$(exec f)`, which is faithful to
@@ -90,3 +94,25 @@ Two of that batch's tasks meet this one:
   places hoisted lines. A hoisted function definition is one, and must not
   land inside a string or heredoc either, as in that task's
   `x="p⏎q$(a[0]=1; echo ${a[0]})"` row.
+
+## The convert.sh specs while this task is open
+
+DD139's enforcement landed first (journal 716). The converter's output for
+these rows still keeps each body in its capture, so the specs keep their
+ids and their converter-output assertions, and pin the compiler's located
+refusal instead of a run:
+- 57.207: SB5113 at `:1:3` and `:3:3`. This replaced SB5049's "cannot
+  declare `a` inside a `$( … )` capture", a text that no longer exists.
+- 57.212: `:1:3` and `:1:41`, in both backends.
+- 57.224: `:3:5`, in both backends.
+- 57.225: `:1:3` and the inner capture at `:1:20`, in both backends.
+
+57.220 and 57.222 are unchanged. They pin SB4065, a parse error reported
+before SB5113, but their outputs also keep a statement-list capture,
+`x=$(a+=(q); echo "$(len a)")`.
+
+When this task lands, each of the six asserts what its gate requires:
+bash's output in both backends, or a loud refusal of the hoisted program.
+Hoisted as written, 57.207's `array a=(s t)` beside its top-level `a=(r)`
+draws SB5049's surviving rule, "cannot redeclare global `a` inside a
+function" (probed 2026-12-13), so the hoist must rename such a local.

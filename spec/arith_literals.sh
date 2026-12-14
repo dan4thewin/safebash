@@ -6,7 +6,7 @@
 set -eu
 . common.sh
 setup arith_literals
-plan=42
+plan=40
 echo "1..$plan" >&3
 
 set +e
@@ -108,14 +108,14 @@ run_sash 'echo "$(( (strlen 12345) ))" "$(( (strlen 0) ))"'
 [[ $rc = 0 && $out = "5 1" && -z $err && -z $rerr ]]; chk exprcv.2
 
 # DD102 literal operands and DD58 grouped reads retain their lexical meaning.
+# DD#139 retired bindref.2 and bindref.4, which bound the same locals in an
+# anonymous capture body: a capture holds one producer and owns no scope.
+# bindref.1 and bindref.3 keep the function bodies, and sx.27 the grouped
+# `($s)` operand.
 run_sash 'fn show { str token=abcd; echo "$(( (strlen token) )) $(( (strlen $token) ))" }; show'
 [[ $rc = 0 && $out = "5 4" && -z $err && -z $rerr ]]; chk bindref.1
-run_sash 'str result=$(str token=abcd; echo "$(( (strlen token) )) $(( (strlen ($token)) ))"); echo "$result"'
-[[ $rc = 0 && $out = "5 4" && -z $err && -z $rerr ]]; chk bindref.2
 run_sash 'fn show { int count=7; echo "$(( (count) )) $(( count ))" }; show'
 [[ $rc = 0 && $out = "7 7" && -z $err && -z $rerr ]]; chk bindref.3
-run_sash 'str result=$(int count=7; echo "$(( (count) ))"); echo "$result"'
-[[ $rc = 0 && $out = "7" && -z $err && -z $rerr ]]; chk bindref.4
 
 # Minimum values in slots, statuses, arithmetic and substring operands.
 minimum_source='fn minimum_status { return -9223372036854775808; }

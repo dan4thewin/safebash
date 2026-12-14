@@ -1,40 +1,33 @@
 title: Status
-modified: 2026-12-13
+modified: 2026-12-14
 
 # Current status
 
 ## Focus
 
-**Captures hold one producer (DD139, 2026-12-13).** DG redesigned `$( … )`
-as a string assignment from one producer, not a subshell or scope: a
-function call, an external command or pipeline, one value builtin,
-`$(<FILE)`, or `$(exec f)`, which runs one call in a forked child.
-[DD139](decisions/DD139-capture-single-producer.md) is accepted; fourteen
-DDs and `docs/SPEC-outline.md` are struck or reconciled. Fifteen spec
-vehicles and `dqbound.1` no longer use anonymous bodies, and the gate
-passes with no flips. The compiler is unchanged until
-[enforcement](tasks/enforce-capture-single-producer.md) lands.
-[`$(exec f)`](tasks/capture-exec-fork.md) and the converter's
-[hoisting](tasks/convert-capture-hoisting.md) follow; the hoisting
-coordinates with the `sash-convert-713` batch.
-[SB5050's capture-write gap](tasks/bug-sb5050-capture-writes.md) waits on
-enforcement. The `len` capture-local and anonymous status-return tasks
-closed as superseded. DG ruled DD139's FLAGs on 2026-12-13: capture
-operands read `$?`/`$!` with a direct read's adjacency (F1); `exec PROGRAM`
-is allowed in `$(exec f)`'s child (F2); integer functions are rejected
-under `exec` (F3); the converter always hoists to `$(exec f)` with a
-`# CHECK:` comment (F4); the single-use transposition is by meaning (F5).
-For enforcement's retirement fork he chose B: validate, then narrow the
-type. [Journal 714](journal/714-captures-hold-one-producer.md) records the
-census, the 35 subject specs a mechanical hoist would flip, the rulings and
-the probes. Explaining one probe exposed a pre-existing
-[missed SB5012](tasks/bug-sb5012-misses-all-suppressed-pipeline.md), which
-landed first under the bug policy
-([journal 715](journal/715-a-pipeline-with-nothing-left.md)): `$?` after an
-all-suppressed pipeline read 0 and now draws SB5012. Enforcement is next.
-A P4
-[docs task](tasks/docs-dd-examples-bare-lookups.md) records DD examples that
-still spell bare lookups.
+**Captures hold one producer, and the compiler enforces it (DD139,
+2026-12-14).** DG redesigned `$( … )` as a string assignment from one
+producer, not a subshell or scope: a function call, an external command or
+pipeline, one value builtin, `$(<FILE)`, or `$(exec f)`, which runs one call
+in a forked child. [Enforcement](tasks/enforce-capture-single-producer.md)
+landed in [journal 716](journal/716-one-producer-enforced.md) by DG's option
+B. Structural validation refuses every other shape with a located SB5113 that
+names the repair. One conversion then narrows each capture to its producer,
+the anonymous-body machinery is deleted, and `--emit-ir` is version 10. The
+spec migration respelled 47 specs, retired 106 and added 40; two reversion
+controls each turned exactly the 75 predicted ids red.
+[SB5050's capture-write gap](tasks/bug-sb5050-capture-writes.md) closed by
+construction (cap.76). `$(exec f)` still draws SB5011 until
+[capture-exec-fork](tasks/capture-exec-fork.md) lands. The converter's
+[hoisting](tasks/convert-capture-hoisting.md) follows it and coordinates with
+the `sash-convert-713` batch; the peel family comes after. DG's rulings on
+DD139's FLAGs (F1-F5) stand as
+[journal 714](journal/714-captures-hold-one-producer.md) records them. A
+`$(keys k)` or `$(argv)` nested in a producer's operand still ICEs, now at
+the capture-producer guard; the
+[splat-check task](tasks/bug-splat-check-skips-capture-bodies.md) owns it. A
+P4 [docs task](tasks/docs-dd-examples-bare-lookups.md) records DD examples
+that still spell bare lookups.
 
 **Six converter repairs have a separate worktree (2026-12-12).**
 DG requested a parallel converter effort in tmux window 2. The AI selected
@@ -58,8 +51,8 @@ The arithmetic `strlen` and scalar-subscript P1s remain closed
 [710](journal/710-cells-inside-arithmetic-tests.md)); the peel-family
 classifiers, broader `direct_exprs` cleanup and remaining chain stay open.
 
-**Backlog handoff.** Of 637 tasks, 483 are done and 154 open: 68 bugs,
-27 compiler, 24 questions, 10 cleanup, 8 tooling, 7 component, 6 audit and
+**Backlog handoff.** Of 637 tasks, 485 are done and 152 open: 67 bugs,
+26 compiler, 24 questions, 10 cleanup, 8 tooling, 7 component, 6 audit and
 4 docs. 61 open tasks await DG's ruling: the 24 questions and 37 other
 FLAGs. [Journal 709](journal/709-backlog-grooming.md) records the grooming;
 [AGENTS.md](../AGENTS.md) holds the status/outcome/kind vocabulary. The lost
@@ -173,7 +166,7 @@ does not claim the omitted C++ history was merged.
 [Journal 694](journal/694-main-ir-and-trace-adoption.md) records the scope,
 coupled harness repairs and fresh main acceptance.
 
-[JSON9](../docs/IR.md) now supplies the source-shaped tree, canonical
+[JSON10](../docs/IR.md) now supplies the source-shaped tree, canonical
 identities/types/operations and retained source facts on main. Shared source
 preparation owns names, const/scratch facts, contextual ERR imports, globals,
 descriptors and resolved command dependencies/exec targets. Native lowering
@@ -958,20 +951,20 @@ limitation with its guard and the combined-attest guidance.
 
 ## Last recorded gate
 
-The DD139 gate, recorded in
-[journal 714](journal/714-captures-hold-one-producer.md), passes at
-rows 8239240-8253669: 14430 checks, 14408 passing and 22 C skips, with no
-failures, flips, first-ever ids, retirements or ghosts. The change touches
-specs, notes and `docs/SPEC-outline.md` only. Compiler/converter/expand
-units pass 312/27/34. The sweep ran at `755ab7be` with the changes
-uncommitted.
+The DD139 enforcement gate, recorded in
+[journal 716](journal/716-one-producer-enforced.md), passes at
+rows 8268106-8282409: 14304 checks (7307 native, 6997 C), 14282 passing and
+22 C skips, with no failures, flips or ghosts. It records exactly the 174
+predicted first-ever ids and retires the 306 predicted ids.
+Compiler/converter/expand units pass 316/27/34. The sweep ran at `05a2a9f6`
+with the changes uncommitted.
 
 <!-- BEGIN: mk-status (regenerated by contrib/status-update.sh) -->
 ## Current branch: safebash-tmp
 
-## Spec status: 14414 passing / 0 failing of 14436 (spec.db @ 9ddf71a9)
+## Spec status: 14282 passing / 0 failing of 14304 (spec.db @ 05a2a9f6)
 
-_Regenerated 2026-12-13 by `mk status`. Edits inside this block will be
+_Regenerated 2026-12-14 by `mk status`. Edits inside this block will be
 overwritten; edit outside the BEGIN/END markers._
 <!-- END: mk-status -->
 

@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup types
-plan=619
+plan=604
 echo "1..$plan" >&3
 
 set +e
@@ -28,21 +28,24 @@ run_sash 'int n=5
 if [[ ${n:?bad} == 5 ]] { echo wrong }'
 [[ $rc = 1 && $err == *SB4030* && $err == *'int value'* ]]; chk intdisp.3
 
-run_sash 'fn inspect {
-int cell=${A[0]:?bad}
-int array result=(${B[key]:?bad} ${A[0]:?bad})
-str text=$(
-int inner=${B[key]:?bad}
+# ... including a slot forwarded into a function a capture runs. intdisp.6
+# replaces intdisp.4, whose capture body declared `inner` itself (DD#139).
+run_sash 'fn bump {
+int inner=${A[key]:?bad}
 inner+=1
 echo "$inner"
-)
+}
+fn inspect {
+int cell=${A[0]:?bad}
+int array result=(${B[key]:?bad} ${A[0]:?bad})
+str text=$(bump =B)
 echo "$cell ${result[0]} ${result[1]} $text"
 }
 fn relay { inspect =A =B }
 int array numbers=(5)
 int map amounts=([key]=7)
 relay =numbers =amounts'
-[[ $rc = 0 && $out = '5 7 5 8' && -z $err && -z $rerr ]]; chk intdisp.4
+[[ $rc = 0 && $out = '5 7 5 8' && -z $err && -z $rerr ]]; chk intdisp.6
 
 run_sash 'fn inspect { str text=${A[key]:?bad}; echo "$text" }
 int map amounts=([key]=7)
@@ -139,16 +142,15 @@ while (( i < 2 )) {
 }'
 [[ $rc = 0 && $out = $'1\n2' && -z $err && -z $rerr ]]; chk typeflow.15
 
-# Int-function predicates are equally invalid in capture bodies (B7).
+# Int-function predicates are equally invalid in a function body, including
+# one a capture runs. B7 pinned this for capture bodies, which DD#139 retired:
+# typeflow.29 replaces typeflow.16's `if`, and functions.sh's 74.43 covers
+# typeflow.17's `&&` operand.
 run_sash 'fn value -> int { return 1; }
-x=$(if value { echo bad; })
+fn g { if value { echo bad; } }
+x=$(g)
 echo "$x"'
-[[ $rc != 0 && $err == *SB4030* && $err == *'int function `value` used in boolean context'* ]]; chk typeflow.16
-
-run_sash 'fn value -> int { return 1; }
-x=$(value && echo bad)
-echo "$x"'
-[[ $rc != 0 && $err == *SB4030* && $err == *'int function `value` used in boolean context'* ]]; chk typeflow.17
+[[ $rc != 0 && $err == *':2:11: error [SB4030] int function `value` used in boolean context'* ]]; chk typeflow.29
 
 run_sash 'fn value -> int { return 1; }
 EXIT {
@@ -483,12 +485,6 @@ f
 g'
 [[ $rc = 0 && $out = $'1\n2' && -z $err ]]; chk constw.9
 
-# constw.10 two sibling captures, each its own body with its own `z`
-run_sash 'a=$(const z=1; echo "$z")
-b=$(z=2; echo "$z")
-echo "$a$b"'
-[[ $rc = 0 && $out = 12 && -z $err ]]; chk constw.10
-
 # constw.11 a const in a self-tail-calling function, bound once per iteration
 run_sash 'fn f {
   const x=$1
@@ -657,13 +653,23 @@ again x
 again xx'
 [[ $rc = 0 && $out = $'x\nxx\nxx' && -z $err && -z $rerr ]]; chk constval.7
 
-# Sibling captures retain distinct lexical const identities.
-run_sash 'first=$(const text=$(- getenv CONST_VALUE); attest text i?; echo "$text")
-attest first i?
-second=$(const text=$(- getenv CONST_VALUE); attest text -n; echo "$text")
-attest second i?
+# Sibling functions retain distinct lexical const identities. constval.18
+# replaces constval.8, whose sibling captures declared `text` in their own
+# bodies (DD#139).
+run_sash 'fn first_text {
+  const text=$(- getenv CONST_VALUE)
+  attest text i?
+  echo "$text"
+}
+fn second_text {
+  const text=$(- getenv CONST_VALUE)
+  attest text -n
+  echo "$text"
+}
+first=$(first_text)
+second=$(second_text)
 echo "$first:$second"'
-[[ $rc = 0 && $out = 007:007 && -z $err && -z $rerr ]]; chk constval.8
+[[ $rc = 0 && $out = 007:007 && -z $err && -z $rerr ]]; chk constval.18
 
 run_sash 'const text=$(- getenv CONST_BAD)
 attest text i?
@@ -1159,13 +1165,13 @@ run_sash 'fn f { int n=5; [[ $n == 5 ]] && echo y }
 f'
 [[ $rc != 0 && -z $out && $err == *'[SB4030] int value in a `[[ ]]` test'* ]]; chk 30.61
 
-# 30.62 a test inside a capture that is itself an operand is reported once:
-# each operand is checked for its own type only, and the capture's body is
-# visited as a statement of its own
+# 30.66 a capture that is itself an operand is checked for its own type only:
+# its producer is visited as a statement of its own, so a mistake inside it is
+# reported once (30.62 pinned this for a capture body, which DD#139 retired)
 run_sash 'int n=5
-[[ "$( [[ $n == 5 ]] && echo y )" == y ]] && echo outer'
-[[ $rc != 0 && -z $out && $err == *'[SB4030] int value in a `[[ ]]` test'* \
-   && $(grep -cF '[SB4030]' <<<"$err") = 1 ]]; chk 30.62
+[[ "$(toupper ${n:0:1})" == 5 ]] && echo outer'
+[[ $rc != 0 && -z $out && $err == *':2:15: error [SB4030] substring of int variable `n`'* \
+   && $(grep -cF '[SB4030]' <<<"$err") = 1 ]]; chk 30.66
 
 # 30.63 quoting converts: `"$n"` is a string
 run_sash 'int n=5; [[ "$n" == 5 ]] && echo y'
@@ -1657,14 +1663,17 @@ int array a=(5)
 if (( a[${s[0]:-0}] > 0 )) { echo yes }'
 [[ $rc = 1 && -z $out && $err == *SB5068* && -z $rerr ]]; chk 75.236
 
-# Statement recursion owns the capture body: report its one mistake once.
+# Statement recursion owns a capture's producer: report its one mistake once.
+# 75.243 replaces 75.237, whose capture body declared `s` itself (DD#139).
 run_sash 'fn f {
-value=$(str s=5; if (( ${s[0]:-0} > 0 )) { echo yes })
+str s=5
+value=$(/bin/echo $(( ${s[0]:-0} + 1 )))
+attest value -n
 echo "$value"
 }
 f'
-[[ $rc = 1 && -z $out && -z $rerr \
-   && $(grep -cF '[SB5068]' <<< "$err") = 1 ]]; chk 75.237
+[[ $rc = 1 && -z $out && -z $rerr && $err == *':3:19: error [SB5068]'* \
+   && $(grep -cF '[SB5068]' <<< "$err") = 1 ]]; chk 75.243
 
 # A string collection still owes conversion, rather than being called a scalar.
 run_sash 'array s=(5)
@@ -1689,38 +1698,22 @@ run_sash 'str s=5
 /bin/echo ${s[0]:!~}'
 [[ $rc = 1 && -z $out && $err == *SB5068* && -z $rerr ]]; chk 75.242
 
-# --- SB5068 in a `$( … )` body and an attest predicate (journal 701) ---
+# --- SB5068 per binding, and in an attest predicate (journal 701) ---
 # The check's "introduced" set enumerated main, the handlers and function
 # bodies -- never a capture's own locals or a predicate binder. Such a scalar
-# was "introduced nowhere", so SB5068 stayed silent while the capture's own
-# scope satisfied SB5031, and native read the scalar as a collection table.
+# was "introduced nowhere", so SB5068 stayed silent, and native read the
+# scalar as a collection table. DD#139 retired capture bodies, and with them
+# 75.172-75.176; 75.244 keeps their per-binding claim for functions.
 
-# 75.172 a subscript write to a capture-local scalar asked for ~14 GB
-run_sash 'x=$(a[1]=q; echo hi)
-echo "$x"'
-[[ $rc != 0 && -z $out && $err == *SB5068* ]]; chk 75.172
-
-# 75.173 a subscript read of a capture-local scalar segfaulted
-run_sash 'x=$(s=abc; echo ${s[0]})
-echo "$x"'
-[[ $rc != 0 && -z $out && $err == *SB5068* ]]; chk 75.173
-
-# 75.174 ... and of a capture-local int, an ICE in codegen
-run_sash 'x=$(int n=3; echo ${n[0]})
-echo "$x"'
-[[ $rc != 0 && -z $out && $err == *SB5068* ]]; chk 75.174
-
-# 75.175 a capture nested in a capture owns its locals too
-run_sash 'x=$(echo $(s=abc; echo ${s[0]}))
-echo "$x"'
-[[ $rc != 0 && -z $out && $err == *SB5068* ]]; chk 75.175
-
-# 75.176 sibling captures each own an `s`: the array one subscripts, the
+# 75.244 sibling functions each own an `s`: the array one subscripts, the
 # scalar one is SB5068 -- decided per binding, not per spelling
-run_sash 'x=$(array s; s[0]=1; echo ${s[0]})
-y=$(s=abc; echo ${s[0]})
+run_sash 'fn f { array s; s[0]=1; echo ${s[0]} }
+fn g { s=abc; echo ${s[0]} }
+x=$(f)
+y=$(g)
 echo "$x $y"'
-[[ $rc != 0 && -z $out && $(grep -cE 'SB5068' <<< "$err") = 1 ]]; chk 75.176
+[[ $rc != 0 && -z $out && $err == *':2:20: error [SB5068]'* \
+   && $(grep -cE 'SB5068' <<< "$err") = 1 ]]; chk 75.244
 
 # 75.177 an attest predicate's binder is a scalar element, not a collection
 run_sash 'argv a
@@ -2191,16 +2184,9 @@ echo $x
 }'
 [[ $rc = 0 && $out == *"v"* && $out == *"w"* && -z $err ]]; chk 75.87
 
-# 75.178 SB5079 had SB5068's blind spot (journal 701): a capture-local scalar
-# splat segfaulted
-run_sash 'x=$(s=abc; for v in @s { echo $v })
-echo "$x"'
-[[ $rc != 0 && -z $out && $err == *SB5079* ]]; chk 75.178
-
-# 75.179 ... and so did one in a value intrinsic nested in the capture
-run_sash 'x=$(s=hi; echo $(strlen @s))
-echo "$x"'
-[[ $rc != 0 && -z $out && $err == *SB5079* ]]; chk 75.179
+# DD#139 retired 75.178 and 75.179 (SB5079 for a capture body's own scalar
+# splat, journal 701) and their control 75.181: a capture owns no locals now.
+# 75.180 and 75.184 keep the claim for function bodies.
 
 # 75.180 a function body is visited once: both diagnostics were printed twice
 run_sash 'fn f {
@@ -2214,14 +2200,6 @@ echo $v
 f'
 [[ $rc != 0 && -z $out && $(grep -cE 'SB5068' <<< "$err") = 1 \
    && $(grep -cE 'SB5079' <<< "$err") = 1 ]]; chk 75.180
-
-# 75.181 control: a capture's own collections still subscript and splat, and
-# a nested capture still reads its enclosing capture's array
-run_sash 'x=$(array s=(p q); echo ${s[1]})
-y=$(array t=(p q); for v in @t { echo $v })
-z=$(array u=(p); w=$(echo ${u[0]}); echo $w)
-echo "$x|$y|$z"'
-[[ $rc = 0 && $out = $'q|p\nq|p' && -z $err ]]; chk 75.181
 
 # 75.88 strlen of a collection splat is REJECTED (SB5070). DD#102 made strlen
 # take a value like toupper, but SB5070's operand set -- written before that
@@ -2508,29 +2486,16 @@ run_sash 'str s = 5; echo "$s"'
 run_sash 'int n = 5; str s = "$n"; echo "$s"'
 [[ $rc = 0 && $out = 5 && -z $err ]]; chk decl.28
 
-# 75.108 a splat of an array declared in the SAME `$( )` body. `check_scalar_splat`
-# built its `introduced` set from a program-wide `program_scopes` union, which
-# walks `child_bodies()` -- total over StmtKind, so a body hanging off an
-# EXPRESSION can never appear. `a` is declared one statement earlier and was
-# reported "introduced nowhere".
-run_sash '/bin/echo $(array a=( ); array b=( @{a:-z} ); echo $b[0])'
-[[ $rc = 0 && $out = "z" && -z $err ]]; chk 75.108
-
-# 75.109 the same flat union in the other direction, and this one RAN: a
-# function-local array splatted at top level printed its elements. DD#86 makes
-# a name first assigned in a function body local, and the `$y` / `$a[0]`
-# spellings of that read both reject -- only the splat leaked.
+# 75.109 `check_scalar_splat` built its `introduced` set from a program-wide
+# union of scopes, so a function-local array splatted at top level RAN and
+# printed its elements. DD#86 makes a name first assigned in a function body
+# local, and the `$y` / `$a[0]` spellings of that read both reject -- only the
+# splat leaked. (75.108 and 75.110 pinned the same set for a capture's own
+# body, which DD#139 retired.)
 run_sash 'fn f { array a=(1 2); /bin/echo @{a:-z}; }
 f
 /bin/echo @{a:-z}'
 [[ $rc != 0 && -z $out && $err == *SB5031* ]]; chk 75.109
-
-# 75.110 DD#86 rule 2 for a `$( )` body: a name first introduced inside is
-# local to it, so splatting it outside is SB5031. The fix must not widen the
-# scope, only place the check in it.
-run_sash '/bin/echo $(array a=(1 2); echo $a[0])
-/bin/echo @{a:-z}'
-[[ $rc != 0 && -z $out && $err == *SB5031* ]]; chk 75.110
 
 # 75.111 a splat inside the function that declares the array still traverses --
 # guards the scope-aware check against rejecting the in-scope case.
@@ -2580,18 +2545,9 @@ str r=$(match "$s" @a)
 echo "$r"'
 [[ $rc != 0 && -z $out && $(grep -c SB5070 <<< "$err") = 1 ]]; chk 75.116
 
-# 75.182 every OTHER statement in a capture body is an ordinary statement, but
-# the walk skipped them all, so this ICEd native lowering (journal 701)
-run_sash 'array a=(/tmp)
-x=$(cd @a; echo in)
-echo "$x"'
-[[ $rc != 0 && -z $out && $err == *SB5070* ]]; chk 75.182
-
-# 75.183 ... including a must-consume `match` in a capture's if-condition
-run_sash 'array a=(p)
-x=$(if match @a "^p" { echo m })
-echo "$x"'
-[[ $rc != 0 && -z $out && $err == *SB5070* ]]; chk 75.183
+# DD#139 retired 75.182 and 75.183, statements in a capture body that the
+# value-command scan skipped (journal 701); 75.115 pins the scan for function
+# bodies and if-conditions.
 
 # 75.185 a suppressed value command is still the value command: reported once
 run_sash 'array a=(p q)
@@ -3007,23 +2963,13 @@ keys @a'
 run_sash 'keys 1'
 [[ $rc != 0 && -z $out && $err == *SB5073* && $err == *'`keys m k`'* \
    && $err != *'keys 1 k'* ]]; chk 75.211
-# 75.212 one statement among several inside `$( … )`
+# 75.212 one statement among several inside `$( … )` is the statement list
+# SB5113 refuses (DD#139), not a `keys` repair
 run_sash 's=1
 x=$(keys s; true)'
-[[ $rc != 0 && -z $out && $err == *SB5073* \
-   && $err == *'not one statement among several'* \
-   && $err == *'`s` is not a map — only maps have keys'* \
-   && $err != *'keys s k'* && $err != *'for k in $(keys s)'* ]]; chk 75.212
-# 75.213 a capture's own declarations are in scope inside it…
-run_sash 'y=$(array ca=(1); keys ca; echo hi)
-echo "$y"'
-[[ $rc != 0 && -z $out && $err == *SB5073* \
-   && $err == *'`ca` is an indexed array'* && $err != *'keys ca k'* ]]; chk 75.213
-# 75.214 …and do not outlive it
-run_sash 'fn f { y=$(map cm=([a]=1); echo); keys cm; }
-f'
-[[ $rc != 0 && -z $out && $err == *SB5073* \
-   && $err == *'`cm` is not a map'* && $err != *'keys cm k'* ]]; chk 75.214
+[[ $rc != 0 && -z $out \
+   && $err == *':2:3: error [SB5113] a capture holds one producer, not a statement list'* \
+   && $err != *SB5073* ]]; chk 75.212
 # 75.215 SB4030: the for-in source. The old advice iterated with
 # `$(len a)`, which is no arithmetic operand (DD#72 rule 3, SB4035)
 run_sash 'array s=(a b)

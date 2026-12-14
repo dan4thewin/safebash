@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup errors
-plan=735
+plan=714
 echo "1..$plan" >&3
 
 set +e
@@ -1072,12 +1072,8 @@ run_sash 'fn f { return /bin/true && [[ $1 == a { echo d } ]] }
 if f a { echo y }'
 [[ $rc != 0 && -z $out \
    && $err == *':1:28: error [SB4028] the `[[ ]]` dispatch form is a statement, not a boolean'* ]]; chk cnd.17
-# cnd.18 (positive) a dispatch as a capture's whole body is a statement in a
-#        body (DD#86), not a boolean, so it stays legal
-run_sash 'str x=a
-y=$([[ $x == a { echo d } ]])
-echo "[$y]"'
-[[ $rc = 0 && $out = "[d]" && -z $rerr ]]; chk cnd.18
+# DD#139 retired cnd.18, a dispatch as a capture's whole body: a capture holds
+# one producer, so that is SB5113 (misc.sh's cap.46), not a statement in a body.
 # cnd.19 a dispatch in the keyword spelling of `elif` (cnd.9 is the brace
 #        one); it printed `d` and `y`
 run_sash 'str x=a
@@ -1254,15 +1250,16 @@ run_sash 'r=$(match a b c d)
 echo "$r"'
 [[ $rc != 0 && -z $out && $err == *SB4045* && $err == *"exact arity"* ]]; chk via.25
 
-# via.26 the `|| :` spelling the old text invited: it COMPILES, and captures
-# the empty string while filling ARR — migratea.96 inverted. This is the footgun
-# the new wording steers away from, so pin it: if it ever becomes an error,
-# that is a deliberate change and this spec must be updated with it.
+# via.26 the `|| :` spelling the old text invited: it compiled, and captured
+# the empty string while filling ARR — migratea.96 inverted. This was the
+# footgun the new wording steers away from, pinned until it became an error.
+# DD#139 made it one: a capture holds one producer, not a `||` list.
 run_sash 'array m=()
 s=abc
 r=$(match "$s" b m || :)
 echo "[$r][${m[0]}]"'
-[[ $rc = 0 && $out = "[][b]" && -z $err ]]; chk via.26
+[[ $rc != 0 && -z $out \
+   && $err == *':3:5: error [SB5113] a capture holds one producer, not a `||` list'* ]]; chk via.26
 
 # ── via.27-30: SB5073 must not contradict SB5025 ──────────────────────────
 # `keys` is the ONLY collection-valued name in VALUE_ONLY_INTRINSICS (`argv` is
@@ -1287,10 +1284,11 @@ keys m"
 # via.28 ...and does not advise the spelling SB5025 forbids
 [[ $err == *'for k in $(keys m)'* && $err != *'x=$(keys'* ]]; chk via.28
 
-# via.29 one statement among several: same correction
+# via.29 one statement among several is a statement list (DD#139), refused
+# before SB5073 could advise anything
 run_sash "$MAPH
 for k in \$(keys m; /bin/echo e) { echo \"\$k\" }"
-[[ $rc != 0 && $err == *SB5073* && $err == *'for k in $(keys m)'* && $err != *'x=$(keys'* ]]; chk via.29
+[[ $rc != 0 && $err == *':5:10: error [SB5113] a capture holds one producer, not a statement list'* && $err != *SB5073* ]]; chk via.29
 
 # via.30 the operand is named, so the suggestion is copy-pasteable
 run_sash 'map tbl
@@ -3292,34 +3290,37 @@ cleanup" ]]; chk h128.iv.9
 # `$(int x=1)` was reported as SB4057 "unterminated `$(`" with the `)`
 # plainly there. DD#71 makes `)` an absorbable literal in an assignment
 # value, so the value word ate the substitution's own terminator and the
-# body ran to end of input. DD#71 scopes absorb "to whitespace / closer",
+# capture ran to end of input. DD#71 scopes absorb "to whitespace / closer",
 # and `]]` already beats absorb for a `[[ ]]` operand (csc.9) — `)` inside
-# a `$( )` body is the same rule. Scanner now carries `cmd_sub_depth`,
+# a `$( )` is the same rule. Scanner now carries `cmd_sub_depth`,
 # mirroring `arith_depth`.
+#
+# DD#139 refuses a declaration or an assignment as a capture's producer
+# (SB5113). That refusal, located at the declaration, is now the witness: it
+# is reported there only once the `)` has closed the capture.
 run_sash 'echo $(int x=1)'
-[[ $rc = 0 && -z $out && -z $err ]]; chk csc.1
+[[ $rc != 0 && -z $out && $err == *':1:8: error [SB5113] a capture holds one producer, not a declaration'* ]]; chk csc.1
 # the spaced spelling took `)` as the next declarator name and reported
 # SB4014 "expected variable name" on a declaration that was complete
 run_sash 'echo $(int x=1 )'
-[[ $rc = 0 && -z $out && -z $err ]]; chk csc.2
+[[ $rc != 0 && -z $out && $err == *':1:8: error [SB5113] a capture holds one producer, not a declaration'* ]]; chk csc.2
 run_sash 'echo $(str s=a)'
-[[ $rc = 0 && -z $out && -z $err ]]; chk csc.3
+[[ $rc != 0 && -z $out && $err == *':1:8: error [SB5113] a capture holds one producer, not a declaration'* ]]; chk csc.3
 # the quoted spelling had the same fault (journal 422's convergence)
 run_sash 'echo "$(int x=1)"'
-[[ $rc = 0 && -z $out && -z $err ]]; chk csc.4
+[[ $rc != 0 && -z $out && $err == *':1:9: error [SB5113] a capture holds one producer, not a declaration'* ]]; chk csc.4
 # a declaration that is NOT last always worked — the `;` stopped the
-# declaration loop before the `)` was reached
+# declaration loop before the `)` was reached, so two statements parse
 run_sash 'echo $(int x=1; echo $x)'
-[[ $rc = 0 && $out = "1" && -z $err ]]; chk csc.5
-# an array literal inside a body still finds its own `)`
+[[ $rc != 0 && -z $out && $err == *':1:6: error [SB5113] a capture holds one producer, not a statement list'* ]]; chk csc.5
+# an array literal inside a capture still finds its own `)`
 run_sash 'echo $(array a=(1 2); echo ${a[1]})'
-[[ $rc = 0 && $out = "2" && -z $err ]]; chk csc.6
-# the body is an anonymous function, not a subshell — a write to the
-# existing global `x` persists (DD#86 addendum, DG 2026-09-28). Bash prints 1.
+[[ $rc != 0 && -z $out && $err == *':1:6: error [SB5113] a capture holds one producer, not a statement list'* ]]; chk csc.6
+# and an assignment's value stops at the capture's `)` the same way
 run_sash 'int x=1
 echo $(x=2)
 echo $x'
-[[ $rc = 0 && $out = $'\n2' && -z $err ]]; chk csc.7
+[[ $rc != 0 && -z $out && $err == *':2:8: error [SB5113] a capture holds one producer, not an assignment'* ]]; chk csc.7
 # DD#71 absorb is UNCHANGED outside a body — `)` is still a literal there
 run_sash 'str s=a)b
 echo "[$s]"'
@@ -3335,35 +3336,36 @@ run_sash 'echo $(echo hi'
 [[ $rc != 0 && -z $out && $err == *SB4057* ]]; chk csc.10
 
 
-# --- DD#86: a `$( … )` body is an anonymous function body ------------
+# --- a capture's producer is checked like any statement ---------------
 #
-# Two bugs, one shape. A statement builtin as the sole body resolved to
-# nothing, so the backend built an exec argv whose head was a bare builtin
-# name and the program printed `sash: bug: bare command passed to sash_exec`
-# into its own output with a successful exit. And the statement passes never
-# entered a body at all — 42 of the 45 walkers in validate.rs recursed
-# `child_bodies()`, which did not yield one — so what should have been a
-# diagnostic was a silent acceptance, or a compiler panic where `transform`
-# had been promised a validated argument.
+# Two bugs, one shape, from when a `$( … )` capture held a body (DD#86). A
+# statement builtin as the sole body resolved to nothing, so the backend built
+# an exec argv whose head was a bare builtin name and the program printed
+# `sash: bug: bare command passed to sash_exec` into its own output with a
+# successful exit. And the statement passes never entered a body at all — 42
+# of the 45 walkers in validate.rs recursed `child_bodies()`, which did not
+# yield one — so what should have been a diagnostic was a silent acceptance,
+# or a compiler panic where `transform` had been promised a validated
+# argument. DD#139 makes a capture hold one producer and refuses statement
+# builtins there (SB5113, pinned once per builtin by misc.sh's cap.51-cap.70
+# and cap.72).
+# What remains here: the producers, and the checks that reach them. DD#139
+# retired the specs whose capture body held a statement (csc.13,
+# csc.15-csc.20, csc.22-csc.25, csc.28, csc.41) and the type pass's descent
+# into bodies (csc.35-csc.40).
 
-# csc.11 `:` as the sole body captures nothing and does not ICE
+# csc.11 `:` as the whole capture captures nothing and does not ICE
 run_sash 'str s=$(:)
 attest s [[ -z $s ]]
 echo "[$s]"'
 [[ $rc = 0 && $out = "[]" && -z $err ]]; chk csc.11
 
-# csc.12 `write` as the sole body — it has no value lowering, so it is the
-#        body path that makes it work at all
+# csc.12 `write` as the whole capture — it has no value lowering, so it is
+#        the producer path that makes it work at all
 run_sash 'str s=$(write hi)
 attest s [[ -n $s ]]
 echo "[$s]"'
 [[ $rc = 0 && $out = "[hi]" && -z $err ]]; chk csc.12
-
-# csc.13 `cd` as the sole body
-run_sash 'str s=$(cd /tmp)
-attest s [[ -z $s ]]
-echo "[$s]"'
-[[ $rc = 0 && $out = "[]" && -z $err ]]; chk csc.13
 
 # csc.14 `wait` is no longer a capture of a statement's stdout. DD#126 makes
 #        it an int intrinsic yielding the reaped pid, so a `str` target is a
@@ -3372,100 +3374,26 @@ run_sash 'str s=$(wait)
 echo "[$s]"'
 [[ $rc != 0 && $err == *SB4030* ]]; chk csc.14
 
-# csc.15 `attest` as the sole body — and its declassification persists,
-#        because a body is a function body, not a subshell (DD#86)
-run_sash 'str v=abc
-str s=$(attest v [[ -n $v ]])
-attest s [[ -z $s ]]
-echo "[$s][$v]"'
-[[ $rc = 0 && $out = "[][abc]" && -z $err ]]; chk csc.15
-
-# csc.16 DD#60's out-param fill is a statement, and a statement is legal in a
-#        body — `argv N a` fills, `$(argv N)` splats, and one argument
-#        discriminates them
-run_sash 'str s=$(argv 1 b; attest x in b [[ -n $x ]]; /bin/echo @{b:-none})
-attest s [[ -n $s ]]
-echo "[$s]"' a b
-[[ $rc = 0 && $out = "[a b]" && -z $err ]]; chk csc.16
-
-# csc.17 `unset` of an element as the sole body
-run_sash 'array q=(1 2)
-str s=$(unset q[0])
-attest s [[ -z $s ]]
-echo "[$s]$(len q)"'
-[[ $rc = 0 && $out = "[]1" && -z $err ]]; chk csc.17
-
-# csc.18 a `[[ … ]]` body is a clean SB4018 reject, not the `sash: bug:` ICE.
-#        The operand is a variable on purpose: with a literal, SB5086 (constant
-#        test) fires first — which is itself the descent working.
-run_sash 'str v=x
-str s=$([[ -n $v ]])
-attest s [[ -z $s ]]
-echo "[$s]"'
-[[ $rc != 0 && -z $out && $err == *SB4018* ]]; chk csc.18
-
-# csc.19 SB4060: `transform` is promised a validated signal number. Before the
-#        body joined the statement recursion this panicked the compiler.
-run_sash 'str s=$(signal INT ignore)
-attest s [[ -z $s ]]
-echo "[$s]"'
-[[ $rc != 0 && -z $out && $err == *SB4060* ]]; chk csc.19
-
-# csc.20 the same, nested inside an `if` in the body — the descent is
-#        recursive, not just one level
-run_sash 'str s=$(if [[ -n a ]]; then signal INT ignore; fi)
-attest s [[ -z $s ]]
-echo "[$s]"'
-[[ $rc != 0 && -z $out && $err == *SB4060* ]]; chk csc.20
-
 # csc.21 SB5060: DD#99 retired `mapfile`. In a body it was a runtime ICE.
 run_sash 'str s=$(mapfile -m q)
 attest s [[ -z $s ]]
 echo "[$s]"'
 [[ $rc != 0 && -z $out && $err == *SB5060* ]]; chk csc.21
 
-# csc.22 SB4066: `cd` arity, silently accepted in a body
-run_sash 'str s=$(cd /tmp /var)
-attest s [[ -z $s ]]
-echo "[$s]"'
-[[ $rc != 0 && -z $out && $err == *SB4066* ]]; chk csc.22
-
-# csc.23 SB4052: `close` wants a file descriptor
-run_sash 'str s=$(close abc)
-attest s [[ -z $s ]]
-echo "[$s]"'
-[[ $rc != 0 && -z $out && $err == *SB4052* ]]; chk csc.23
-
-# csc.24 SB5081: `break` with no enclosing loop. A body is a function body, so
-#        an enclosing loop OUTSIDE the substitution does not supply one either.
-run_sash 'str s=$(break)
-attest s [[ -z $s ]]
-echo "[$s]"'
-[[ $rc != 0 && -z $out && $err == *SB5081* ]]; chk csc.24
-
-# csc.25 SB5057: a quoted `read` target names nothing
-run_sash 'str s=$(read -a "q")
-attest s [[ -z $s ]]
-echo "[$s]"'
-[[ $rc != 0 && -z $out && $err == *SB5057* ]]; chk csc.25
-
-# csc.26 SB5080: `args` is reserved as a loop variable in a body too
+# csc.26 SB5080: `args` is reserved as a loop variable. The structural
+#        checks raise it before `capture::check` runs, so it stops
+#        compilation before SB5113 refuses the loop itself as a capture's
+#        producer
 run_sash 'str s=$(for args in a b; do /bin/echo $args; done)
 attest s [[ -z $s ]]
 echo "[$s]"'
 [[ $rc != 0 && -z $out && $err == *SB5080* ]]; chk csc.26
 
-# csc.27 SB5011: DD#23 command resolution reaches a body
+# csc.27 SB5011: DD#23 command resolution reaches a capture's producer
 run_sash 'str s=$(nosuchcmd)
 attest s [[ -z $s ]]
 echo "[$s]"'
 [[ $rc != 0 && -z $out && $err == *SB5011* ]]; chk csc.27
-
-# csc.28 a body reached through a `[[ … ]]` operand. The walker this replaced
-#        had arms for Concat/DoubleQuoted/Array/Subscript and nothing else, so
-#        a substitution inside a test operand was never visited at all.
-run_sash 'if [[ -n $(cd /tmp /var) ]]; then echo y; fi'
-[[ $rc != 0 && -z $out && $err == *SB4066* ]]; chk csc.28
 
 # csc.29 control: a value intrinsic IS the right thing when it is the whole
 #        substitution — the descent must not reject what it now walks into
@@ -3474,16 +3402,17 @@ int n=$(status)
 echo "[$n]"'
 [[ $rc = 0 && $out = "[0]" && -z $err ]]; chk csc.29
 
-# csc.30 control: one statement among several is still SB5073, and the wording
-#        is the body one — the statement-position sentence ("only valid inside
-#        a command substitution") would be absurd here
+# csc.30 control: a value intrinsic among several statements is the statement
+#        list SB5113 refuses (DD#139), not SB5073's statement-position sentence
+#        ("only valid inside a command substitution"), which would be absurd here
 run_sash 'str s=$(getenv HOME; /bin/true)
 attest s [[ -z $s ]]
 echo "[$s]"'
-[[ $rc != 0 && -z $out && $err == *"not one statement among several"* ]]; chk csc.30
+[[ $rc != 0 && -z $out && $err == *':1:7: error [SB5113] a capture holds one producer, not a statement list'* && $err != *SB5073* ]]; chk csc.30
 
 
-# csc.31 `validate_expr` reaches a body. Pre-(c) it did, by accident: the
+# csc.31 `validate_expr` reaches a capture's producer, as it once reached a
+#        capture's body. Pre-(c) it did, by accident: the
 #        expression walker descended THROUGH the substitution node into the
 #        body's statements. Moving bodies to the statement side took that away
 #        and nothing in the suite noticed — `$RANDOM` inside a body compiled
@@ -3499,15 +3428,8 @@ attest s [[ -n $s ]]
 echo "[$s]"'
 [[ $rc != 0 && -z $out && $err == *SB5018* ]]; chk csc.32
 
-# Static pattern bounds are checked inside capture bodies too. Quoted stars
-# in ordinary command arguments are now data; explicit glob interprets them.
-run_sash 'str s=$(glob a "a**b"; echo "$(len a)")
-attest s [[ -n $s ]]
-echo "[$s]"'
-[[ $rc != 0 && -z $out && $err == *SB5006* ]]; chk csc.41
-
-# csc.34 the duplication guard. Bodies belong to exactly one side of the
-#        recursion now; if a wrapper statement took them BOTH from
+# csc.34 the duplication guard. A capture's producer belongs to exactly one
+#        side of the recursion; if a wrapper statement took it BOTH from
 #        `validate_nested` and from the unconditional descent, this prints
 #        SB5017 twice. Journal 308 is the precedent — that failure mode
 #        multiplies with nesting depth, so an `if` inside a `while` is the
@@ -3520,61 +3442,6 @@ run_sash 'while [[ -n $(- getenv HOME) ]]; do
     break
 done'
 [[ $rc != 0 && -z $out && $(grep -c SB5017 <<< "$err") = 1 ]]; chk csc.34
-
-# csc.35-csc.40 the TYPE side of the same descent. `validate` reaching a body
-#        (csc.31-csc.34 above) says nothing about `type_check`, which is a
-#        separate pass over the same statements — and its `check_stmt` had the
-#        identical fault: the arms that carry a substitution (`Command`,
-#        `Declaration`, `Assignment`) are leaves that never recursed, so a
-#        capture's body was never type-checked at all. DD#30's `unset`-on-a-
-#        scalar is the witness: rejected everywhere else, silently accepted
-#        inside `$( )`.
-
-# csc.35 the base case
-run_sash 'str s=$(unset zz)
-attest s [[ -z $s ]]
-echo "[$s]"'
-[[ $rc != 0 && -z $out && $err == *SB4030* ]]; chk csc.35
-
-# csc.36 through a wrapper statement inside the body — the body's own
-#        statements recurse like any others once the descent is in
-run_sash 'str v=a
-str s=$(if [[ $v == a ]]; then unset zz; fi)
-attest s [[ -z $s ]]
-echo "[$s]"'
-[[ $rc != 0 && -z $out && $err == *SB4030* ]]; chk csc.36
-
-# csc.37 a body nested inside another body reaches it too
-run_sash 'str s=$(/bin/echo "$(unset zz)")
-attest s [[ -n $s ]] || s=x
-echo "[$s]"'
-[[ $rc != 0 && -z $out && $err == *SB4030* ]]; chk csc.37
-
-# csc.38 the duplication guard for the type pass, matching csc.34. `check_stmt`
-#        descends unconditionally while its `_` arm still walks
-#        `structural_bodies()`; take the body twice and this prints SB4030
-#        once per path.
-run_sash 'str v=a
-int i=0
-str s=$(while (( i < 1 )); do if [[ $v == a ]]; then unset zz; fi; i=$(( i + 1 )); done)
-attest s [[ -z $s ]]
-echo "[$s]"'
-[[ $rc != 0 && -z $out && $(grep -c SB4030 <<< "$err") = 1 ]]; chk csc.38
-
-# csc.39 DD#30's carve-out survives the descent: the subscript form is still
-#        allowed inside a body, exactly as it is outside one
-run_sash 'array q=(1 2)
-str s=$(unset q[0])
-attest s [[ -z $s ]]
-echo "[$s]($(len q))"'
-[[ $rc = 0 && $out == "[](1)" ]]; chk csc.39
-
-# csc.40 and the control: a scalar `unset` at top level was always rejected.
-#        If this ever passes, the diagnostic moved rather than the descent
-#        working.
-run_sash 'unset zz
-echo done'
-[[ $rc != 0 && -z $out && $err == *SB4030* ]]; chk csc.40
 
 # qhead.* A single-quoted command head denotes a literal command name, so a
 # path containing a space can be run at all. Before this there was no spelling
@@ -3941,18 +3808,15 @@ run_sash '- toupper token'
 [[ $rc != 0 && -z $out && $err == *SB5073* && $err == *'A bare statement would discard the value'* ]]; chk supval.24
 
 run_sash 'str x=$(- toupper token; echo trailing); echo "$x"'
-[[ $rc != 0 && -z $out && $err == *SB5073* && $err == *'not one statement among several'* ]]; chk supval.25
+[[ $rc != 0 && -z $out && $err == *':1:7: error [SB5113] a capture holds one producer, not a statement list'* && $err != *SB5073* ]]; chk supval.25
 
 run_sash 'fn speak { echo token }
 if x=$(- speak) { echo "$x" }'
 [[ $rc != 0 && -z $out && $err == *SB4025* &&
    $err == *"an undiscarded status or boolean"* ]]; chk errmig.42
 
-run_sash 'fn count -> int { if (( 1 )) { return 0 }; return 7 }
-int n=$(count; echo token)
-echo "$n"'
-[[ $rc != 0 && -z $out && $err == *SB4030* && $err == *'string'* ]]; chk supval.27
-
+# DD#139 retired supval.27, an `int` capture of a statement list: SB5113
+# refuses the list (supval.25) before its result kind could be weighed.
 run_sash 'fn safe { echo hello; return 1 }
 int choose=1
 if (( choose )) {
@@ -4377,7 +4241,9 @@ done
 # sub-scanner raises is reported rather than dropped (B61). The lexer's
 # `Origin` carries the substring's position into the sub-scanner; see the
 # DD#114 and DD#115 addenda. Each faulty construct sits below line 1, where a
-# substring-relative position cannot coincide with the real one.
+# substring-relative position cannot coincide with the real one. relex.22 and
+# relex.23 respell relex.2 and relex.4, whose two-line captures were statement
+# lists: DD#139 refuses those, so a pipeline now spans the line break.
 
 # relex.1 a quoted capture: `$HOME` is at 3:18, not the substring's 1:6
 run_sash 'echo start
@@ -4385,11 +4251,11 @@ echo start
    echo "[$(echo $HOME)]"'
 [[ $rc != 0 && -z $out && $err == *':3:18: error [SB5018]'* ]]; chk relex.1
 
-# relex.2 the capture spans a line break: its second line is source line 3
+# relex.22 the capture spans a line break: its second line is source line 3
 run_sash 'echo start
-echo "[$(echo a
-  echo $HOME)]"'
-[[ $rc != 0 && -z $out && $err == *':3:8: error [SB5018]'* ]]; chk relex.2
+echo "[$(echo a |
+  /bin/echo $HOME)]"'
+[[ $rc != 0 && -z $out && $err == *':3:13: error [SB5018]'* ]]; chk relex.22
 
 # relex.3 a capture inside a subscript index, which is re-parsed on its own
 run_sash 'map m=([k]=v)
@@ -4397,11 +4263,11 @@ echo "${m[k]}"
 echo "${m[$(nosuchcmd)]}"'
 [[ $rc != 0 && -z $out && $err == *':3:13: error [SB5011]'* ]]; chk relex.3
 
-# relex.4 the same, with the index's capture spanning a line break
+# relex.23 the same, with the index's capture spanning a line break
 run_sash 'map m=([k]=v)
-echo "${m[$(echo k
+echo "${m[$(echo k |
   nosuchcmd)]}"'
-[[ $rc != 0 && -z $out && $err == *':3:3: error [SB5011]'* ]]; chk relex.4
+[[ $rc != 0 && -z $out && $err == *':3:3: error [SB5011]'* ]]; chk relex.23
 
 # relex.5 arithmetic one level inside an index's capture reports its own `$((`
 # (the index expression itself keeps DD#114's re-anchor to its `${`)

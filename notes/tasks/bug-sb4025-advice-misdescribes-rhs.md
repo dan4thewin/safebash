@@ -153,7 +153,8 @@ as v2; sash-convert passes cv1 through unchanged).
 statement list) and v7 (a group) in any position, not only as conditions
 ([journal 714](../journal/714-captures-hold-one-producer.md)). That refusal
 belongs to [enforce-capture-single-producer](enforce-capture-single-producer.md),
-with spec 88.29 (v1's shape) and 88.30 (a compound).
+which landed in journal 716. Specs 88.29 (v1's shape) and 88.30 (a
+compound) now assert SB5113 and no SB4025.
 
 Their function forms, with a void `g` and the read handled as `${x:!}`,
 already get advice that describes the RHS. On 755ab7be both draw SB4025's

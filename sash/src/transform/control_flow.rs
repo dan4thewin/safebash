@@ -645,10 +645,11 @@ fn try_dispatch_argv_splat(
 /// If `word` is `$(argv)` or `$(argv N)`, return the start index
 /// (0 for bare `$(argv)`, N for `$(argv N)` with a literal N).
 ///
-/// **The body must be exactly one undecorated statement.** This was
-/// `stmts.first()`, which made `for x in $(argv; /usr/bin/touch f)` an
-/// argv-slice loop and silently discarded the `touch` — `lower_for_argv_slice`
-/// lowers the slice, not the body.
+/// **The producer must be undecorated.** This was `stmts.first()`, which made
+/// `for x in $(argv; /usr/bin/touch f)` an argv-slice loop and silently
+/// discarded the `touch` — `lower_for_argv_slice` lowers the slice, not the
+/// body. A capture now holds one producer (DD#139), so that shape has no
+/// carrier.
 ///
 /// It also used to look *through* `StmtKind::Redirected`, which was the same
 /// bug wearing the other hat: `for x in $(argv >f)` compiled, iterated the
@@ -656,16 +657,14 @@ fn try_dispatch_argv_splat(
 /// only the half anyone had thought to test. A redirected body now falls to
 /// the `Command` match below and answers `None`.
 ///
-/// `validate` rejects both shapes (SB5025); this is the half that made them
+/// Both shapes are refused before this — a second statement by SB5113, a
+/// redirect on `argv` at parse time (SB4046); this is the half that made them
 /// wrong, and it stays narrow so the two cannot drift back apart.
 fn argv_splat_start(word: &Expr) -> Option<i64> {
-    let ExprKind::CommandSubstitution(stmts) = &word.kind else {
+    let ExprKind::CommandSubstitution(capture) = &word.kind else {
         return None;
     };
-    let [stmt] = stmts.as_slice() else {
-        return None;
-    };
-    let StmtKind::Command(c) = &stmt.kind else {
+    let StmtKind::Command(c) = &capture.producer().statement().kind else {
         return None;
     };
     if literal_name_of(&c.name) != "argv" {
@@ -770,9 +769,9 @@ fn detect_array_iter(kind: &ExprKind) -> Option<ArrayIter> {
             })
         }
         // Sash-native: $(keys arr) in for-loop → array key iteration (DD#41)
-        ExprKind::CommandSubstitution(stmts) => {
+        ExprKind::CommandSubstitution(capture) => {
             // `$(keys m)` has no splat to carry a modifier, so no taint override.
-            let map = crate::ir::for_head_keys(stmts)?;
+            let map = crate::ir::for_head_keys(capture.producer())?;
             Some(ArrayIter {
                 name: literal_name_of(map).to_string(),
                 use_keys: true,
@@ -1121,7 +1120,8 @@ mod invariant_tests {
     }
 
     /// Hand `detect_array_iter` the four for-head shapes SB5009 and SB4045
-    /// reject, and assert each is declined rather than mis-lowered.
+    /// reject, and assert each is declined rather than mis-lowered. A fifth,
+    /// `keys` among several statements, has no carrier since DD#139.
     ///
     /// These ICE'd between 2026-10-04 and 2026-10-05, on the reasoning that a
     /// `return None` would be silently wrong if SB5009 narrowed. The panics
@@ -1137,59 +1137,32 @@ mod invariant_tests {
     /// because every shape here is rejected before transform runs.
     #[test]
     fn a_for_head_cmdsub_that_is_not_keys_is_declined() {
-        let non_command = ExprKind::CommandSubstitution(
-            (vec![Statement::new(
-                StmtKind::Suppressed(Box::new(Statement::true_cmd(sp()))),
-                sp(),
-            )])
-            .into(),
-        );
-        let non_literal_head = ExprKind::CommandSubstitution(
-            (vec![Statement::command(
-                Expr::new(ExprKind::SingleQuoted("keys".to_string()), sp()),
-                vec![Expr::literal("m", sp())],
-                sp(),
-            )])
-            .into(),
-        );
-        let not_keys = ExprKind::CommandSubstitution(
-            (vec![Statement::command(
-                Expr::literal("cat", sp()),
-                vec![Expr::literal("f", sp())],
-                sp(),
-            )])
-            .into(),
-        );
-        let keys_no_args = ExprKind::CommandSubstitution(
-            (vec![Statement::command(
-                Expr::literal("keys", sp()),
-                vec![],
-                sp(),
-            )])
-            .into(),
-        );
-        let two_statements = ExprKind::CommandSubstitution(
-            (vec![
-                Statement::command(
-                    Expr::literal("cat", sp()),
-                    vec![Expr::literal("f", sp())],
-                    sp(),
-                ),
-                Statement::command(
-                    Expr::literal("keys", sp()),
-                    vec![Expr::literal("m", sp())],
-                    sp(),
-                ),
-            ])
-            .into(),
-        );
+        let capture = |stmt| ExprKind::CommandSubstitution(Capture::Producer(Producer::new(stmt)));
+        let non_command = capture(Statement::new(
+            StmtKind::Suppressed(Box::new(Statement::true_cmd(sp()))),
+            sp(),
+        ));
+        let non_literal_head = capture(Statement::command(
+            Expr::new(ExprKind::SingleQuoted("keys".to_string()), sp()),
+            vec![Expr::literal("m", sp())],
+            sp(),
+        ));
+        let not_keys = capture(Statement::command(
+            Expr::literal("cat", sp()),
+            vec![Expr::literal("f", sp())],
+            sp(),
+        ));
+        let keys_no_args = capture(Statement::command(
+            Expr::literal("keys", sp()),
+            vec![],
+            sp(),
+        ));
 
         for (what, kind) in [
             ("a non-command statement (SB5009)", non_command),
             ("a non-literal command name (SB5009)", non_literal_head),
             ("a literal that is not `keys` (SB5009)", not_keys),
             ("a zero-argument `keys` (SB4045)", keys_no_args),
-            ("`keys` among several statements (SB5073)", two_statements),
         ] {
             assert!(
                 detect_array_iter(&kind).is_none(),
@@ -1236,23 +1209,21 @@ mod invariant_tests {
     }
 
     #[test]
-    fn an_argv_slice_does_not_discard_a_substitution_body_or_wrapper() {
+    fn an_argv_slice_does_not_discard_a_producer_wrapper() {
         let argv = Statement::command(Expr::literal("argv", sp()), vec![], sp());
         let suppressed = Statement::new(StmtKind::Suppressed(Box::new(argv.clone())), sp());
         let redirected = Statement::new(
             StmtKind::Redirected(Redirected {
-                body: Box::new(argv.clone()),
+                body: Box::new(argv),
                 redirects: vec![],
             }),
             sp(),
         );
-        for stmts in [
-            vec![],
-            vec![argv, Statement::true_cmd(sp())],
-            vec![suppressed],
-            vec![redirected],
-        ] {
-            let word = Expr::new(ExprKind::CommandSubstitution((stmts).into()), sp());
+        for producer in [suppressed, redirected] {
+            let word = Expr::new(
+                ExprKind::CommandSubstitution(Capture::Producer(Producer::new(producer))),
+                sp(),
+            );
             assert_eq!(argv_splat_start(&word), None, "{word:?}");
         }
     }

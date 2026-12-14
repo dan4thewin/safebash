@@ -109,8 +109,9 @@ rules.
 `break`, `return`, `exit`, and `fail` leave without executing updates of
 loops they exit. An omitted initializer or update does nothing; an omitted
 condition is true. Existing arithmetic parsing, comma normalization,
-operand checks, function/capture barriers, and lexical lifetime rules
-remain unchanged. This does not make C-style loops parent pipeline readers.
+operand checks, function~~/capture~~ barriers (DD139: a capture is not a
+body), and lexical lifetime rules remain unchanged. This does not make
+C-style loops parent pipeline readers.
 
 **Integration implementation, 2026-12-01:** the C++ roadmap's source-retention
 prerequisite replaces the old init-plus-while desugaring with `CFor`.

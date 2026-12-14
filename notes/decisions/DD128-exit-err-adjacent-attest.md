@@ -321,11 +321,13 @@ It is not a permanent blacklist of names. A clean binding remains clean
 after a clean write. Once a valid resolution has cleared its taint, it is
 ordinarily usable until another operation taints it.
 
-The binding's lifetime matters. A new function/capture entry initializes its
+The binding's lifetime matters. A new function~~/capture~~ entry initializes its
 newly owned locals to meaningful zeros and starts fresh private taint state
 (DD86). That is a real value initialization, not a waiver for a still-live
-binding. Globals, collection slots and captured enclosing locals retain their
-existing values and unresolved state.
+binding. ~~Globals, collection slots and captured enclosing locals retain their
+existing values and unresolved state.~~ Globals and collection slots retain
+their existing values and unresolved state. A capture starts no lifetime: it
+is not a body (DD139).
 
 DD131 adds another genuine lifetime boundary: execution of
 an immutable scratch construction site starts a new instance. It cannot
@@ -506,7 +508,8 @@ attest or literal assignment. DD135 additionally makes inherited bindings
 readonly during ERR, including through same-process helpers, captures and
 collection aliases. New working state used solely by ERR is not imported
 merely because it has global backing storage. Existing source scope and
-fresh function/capture locals remain; no public `readonly` operation is added.
+fresh function~~/capture~~ locals remain (a capture owns none, DD139); no
+public `readonly` operation is added.
 
 Genuinely fresh input acquired into writable ERR-owned working state
 may use ordinary adjacent, caught attestation and then ordinary reads.
@@ -669,7 +672,7 @@ replacement from permission to resolve outstanding taint.
 
 Both handlers must participate in parsing, binding, resolution, validation,
 typing, summaries, lowering, emission and artifacts. The B5 typing
-prerequisite closed in journal 565. Both handlers and all capture/function
+prerequisite closed in journal 565. Both handlers and all ~~capture/~~function
 bodies are checked, and lowering uses the checked type map. Collection
 signatures include program-level definitions, calls in every executable
 root and shared global facts. No second definition root or blanket

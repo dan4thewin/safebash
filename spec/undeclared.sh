@@ -7,7 +7,7 @@
 set -eu
 . common.sh
 setup undeclared
-plan=55
+plan=49
 echo "1..$plan" >&3
 
 set +e
@@ -71,17 +71,13 @@ run_sash 'echo ${x:-$undef_y}'
 run_sash '/bin/true; echo $?'
 [[ $rc = 0 && $out = "0" && -z $err ]]; chk ud.14
 
-# ud.15 a typo inside a command substitution is caught (subshell reads see
-#       the enclosing scope, so an unknown name there is still a typo)
+# ud.15 a typo inside a command substitution is caught (a capture's reads
+#       see the enclosing scope, so an unknown name there is still a typo)
 run_sash 'echo $(echo $cs_typo)'
 [[ $rc != 0 && -z $out && $err == *SB5031* ]]; chk ud.15
 
-# ud.16 a command-substitution-local assignment is a valid introduction —
-#       the validator must NOT flag the read of `csx`. Asserts only that
-#       validation is clean (no SB5031); the multi-statement cmdsub runtime
-#       path is a separate known gap (bug-multistatement-cmdsub-placeholder).
-run_sash 'echo $(csx=1; echo $csx)'
-[[ $rc = 0 && $err != *SB5031* ]]; chk ud.16
+# DD#139 retired ud.16, a capture-local introduction: a capture holds one
+# producer and introduces nothing.
 
 # ud.17 `$LINENO` gets no special handling (DG: no magic vars) — an unassigned
 #       magic var is rejected as an undefined variable, like any other name
@@ -225,26 +221,9 @@ f'
 [[ $rc != 0 && -z $out && $err == *SB5055* \
    && $err == *'`m` is given a collection value without a collection declaration'* ]]; chk ud.42
 
-# ud.43 a capture body likewise
-run_sash 'str y=$(a=(x y); echo "$(join a ,)")
-echo "$y"'
-[[ $rc != 0 && -z $out && $err == *SB5055* \
-   && $err == *'`a` is given a collection value without a collection declaration'* ]]; chk ud.43
-
-# ud.44 …including a fill that follows inside the capture
-run_sash 'str y=$(m=(q); - match ab "(a)" m; echo "$(join m ,)")
-echo "$y"'
-[[ $rc != 0 && -z $out && $err == *SB5055* \
-   && $err == *'`m` is given a collection value without a collection declaration'* ]]; chk ud.44
-
-# ud.45 …and a capture inside a function body
-run_sash 'fn f {
-  str y=$(a=(x y); echo "$(join a ,)")
-  echo "$y"
-}
-f'
-[[ $rc != 0 && -z $out && $err == *SB5055* \
-   && $err == *'`a` is given a collection value without a collection declaration'* ]]; chk ud.45
+# DD#139 retired ud.43-ud.45, ud.49 and ud.51, which wrote or filled inside
+# capture bodies: a capture holds one producer and declares nothing. Their
+# function-body forms are ud.38-ud.41 and ud.47-ud.48.
 
 # ud.46 a slot write is a write to its actual (DD#100): before a body's fill
 # introduces the actual, the write is SB5055, as it already was at top level
@@ -270,24 +249,10 @@ run_sash 'fn f {
 f'
 [[ $rc = 0 && $out = 'z' && -z $err && -z $rerr ]]; chk ud.48
 
-# ud.49 control: a capture's fill of a body local introduces it afterwards
-run_sash 'fn f { str y=$(- match ab "(a)" m; echo x); m=(q); echo "$y $(join m ,)" }
-f'
-[[ $rc = 0 && $out = 'x q' && -z $err && -z $rerr ]]; chk ud.49
-
 # ud.50 control: a declared local re-assigns and appends (ud.28/ud.29)
 run_sash 'fn f { array a=(x); a=(y z); a+=(w); echo "$(join a ,)" }
 f'
 [[ $rc = 0 && $out = 'y,z,w' && -z $err && -z $rerr ]]; chk ud.50
-
-# ud.51 control: a capture writes a declared local it inherits (DD#86)
-run_sash 'fn f {
-  array a=(p)
-  str y=$(a=(x y); echo "$(join a ,)")
-  echo "$y $(join a ,)"
-}
-f'
-[[ $rc = 0 && $out = 'x,y x,y' && -z $err && -z $rerr ]]; chk ud.51
 
 # ud.52 control: a slot write after the body's fill introduces the actual
 run_sash 'fn f { A=(x) }

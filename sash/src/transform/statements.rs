@@ -352,7 +352,7 @@ fn lower_fn_template(
         ssa.new_checkpoint_block(&format!("call_{}", name), CheckpointKind::FunctionTemplate);
     ssa.block_mut(fn_entry).terminator = Terminator::Goto(header);
     let saved_tail = state.enter_tail_loop(name, header);
-    let fn_exit = fns::lower_body(body, SourceBody::Function, None, ssa, state, header);
+    let fn_exit = fns::lower_body(body, None, ssa, state, header);
     state.tail_loop = saved_tail;
     state.args_counter = saved_counter;
     fns::exit_fn_body_scope(state, saved_ro);

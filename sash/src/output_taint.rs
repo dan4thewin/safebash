@@ -90,13 +90,19 @@ impl OutputTaint {
         output
     }
 
-    pub fn capture(&self, body: &Body) -> bool {
-        let kind = single_value_command(body)
+    /// Classify the capture whose substitution is `source` and whose one
+    /// producer is `producer` (DD#139).
+    pub fn capture(&self, source: NodeSource, producer: &Statement) -> bool {
+        let kind = value_command(producer)
             .and_then(|c| self.value_source(c))
             .unwrap_or_else(|| AcquisitionKind::Output {
-                buffer_eligible: capture_body_is_pure(body, &self.bodies, &self.value_fns),
+                buffer_eligible: capture_body_is_pure(
+                    std::slice::from_ref(producer),
+                    &self.bodies,
+                    &self.value_fns,
+                ),
             });
-        self.record(body.source, kind)
+        self.record(source, kind)
     }
 
     pub fn file_read(&self, source: NodeSource) -> bool {

@@ -487,13 +487,14 @@ impl AttemptSites {
         if !consumed {
             return false;
         }
-        let ExprKind::CommandSubstitution(body) = &a.value.kind else {
+        let ExprKind::CommandSubstitution(capture) = &a.value.kind else {
             return false;
         };
-        if !Self::status_capture(body, |name| self.classes.get(name).copied()) {
+        let producer = capture.producer().statement();
+        if !Self::status_capture(producer, |name| self.classes.get(name).copied()) {
             return false;
         }
-        self.block(body, owner, true);
+        self.statement(producer, owner, true);
         true
     }
 
@@ -522,23 +523,20 @@ impl AttemptSites {
             StmtKind::Command(c) => self.calls.contains(&c.name.span),
             StmtKind::Redirected(r) => self.contains(&r.body),
             StmtKind::Assignment(a) => {
-                let ExprKind::CommandSubstitution(body) = &a.value.kind else {
+                let ExprKind::CommandSubstitution(capture) = &a.value.kind else {
                     return false;
                 };
-                matches!(body.as_slice(), [call] if self.contains(call))
+                self.contains(capture.producer().statement())
             }
             _ => false,
         }
     }
 
     pub(super) fn status_capture(
-        body: &[Statement],
+        producer: &Statement,
         class: impl Fn(&str) -> Option<FnClass>,
     ) -> bool {
-        let [stmt] = body else {
-            return false;
-        };
-        let (stmt, suppressed, negated) = stmt.stage_marks();
+        let (stmt, suppressed, negated) = producer.stage_marks();
         let stmt = match &stmt.kind {
             StmtKind::Redirected(r) => r.body.as_ref(),
             _ => stmt,

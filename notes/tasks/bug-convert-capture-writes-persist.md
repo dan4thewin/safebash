@@ -153,11 +153,15 @@ SB5039, so the ordering holds.
 
 ## DD139, 2026-12-13
 
-[DD139](../decisions/DD139-capture-single-producer.md) rule 2 refuses
-every capture row's converted text once
+[DD139](../decisions/DD139-capture-single-producer.md) rule 2 has refused
+every capture row's converted text since
 [enforce-capture-single-producer](enforce-capture-single-producer.md)
-lands. `i3`, `i4`, `ce`, `nest2`, `nest`, `sc1`, `sc2`, `us1` and `sc3`
-each keep a multi-statement capture. That meets gate 1's "or the compiler
+landed in journal 716. `i3`, `i4`, `ce`, `nest2`, `nest`, `sc1`, `sc2`,
+`us1` and `sc3` each keep a multi-statement capture. Each still converts
+with status 0, and the compiler then reports only SB5113 "not a statement
+list", with and without taint: once per capture, so twice for `i3`,
+`nest2` and `nest`. Before enforcement, seven compiled silently, `nest`
+drew two SB5039s and `sc3` SB4030. That meets gate 1's "or the compiler
 rejects" branch, loudly. Faithfulness then moves to
 [convert-capture-hoisting](convert-capture-hoisting.md): each body is
 hoisted into a function called as `$(exec f)`, which runs it in a child as

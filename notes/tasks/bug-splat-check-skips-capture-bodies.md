@@ -125,3 +125,24 @@ holds one producer, and that producer's operands may themselves be captures.
 
 Gate 2's "executable capture bodies" now means producer operands, including
 captures nested in them. Gate 3's nested captures are operand captures.
+
+## Enforcement, journal 716
+
+Rechecked after
+[enforce-capture-single-producer](enforce-capture-single-producer.md)
+landed, comparing the binary built at 05a2a9f6 (before) with the enforcement
+build (after). In each build native, C and IR agree, except that IR accepts
+the original row:
+- The original row ICEs in native and C at ssa.rs:3475 (3405 before the
+  rewrite renumbered it), and `--emit-ir` accepts it, before and after.
+- Rows 1, 2 and 4 ICE in all three modes, before and after. They now reach
+  the capture producer guard in `is_output_builtin`
+  (transform/expr_handlers.rs), "a capture of Keys (Argv) reached the
+  transform", instead of stmt_handlers.rs:781 and :737. That guard's
+  comment names this task.
+- Row 3 and m12 ICE'd at stmt_handlers.rs:781 before. They now draw SB5113
+  "not a statement list", row 3 at 2:7 and m12 at 1:3.
+- The `for`-in function control prints `p` in both.
+
+Enforcement neither caused nor fixed the gap. The gates above are
+unchanged.

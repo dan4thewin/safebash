@@ -7,7 +7,7 @@
 set -eu
 . common.sh
 setup filetest
-plan=115
+plan=110
 echo "1..$plan" >&3
 
 set +e
@@ -538,15 +538,8 @@ run_sash 'fn unused {
 echo defined'
 [[ $rc = 0 && -z $err && -z $rerr && $out = defined && ! -e redir-unused-good ]]; chk redirproof.12
 
-run_sash '_text=$(
-    _path=redir-capture
-    attest _path -n
-    echo written > $_path
-    echo captured
-)
-attest _text -n
-echo $_text'
-[[ $rc = 0 && -z $err && -z $rerr && $out = captured && $(<redir-capture) = written ]]; chk redirproof.13
+# DD#139 retired redirproof.13, a proof made and used inside a capture body: a
+# capture holds one producer and no attest. A body's own proof is redirproof.11.
 
 # Attached calls, stages and parent readers share the original target obligation.
 run_sash 'const path=redir-forms
@@ -741,27 +734,9 @@ readfile $_input.absent
 readfile $_input' "$PWD/redir-capture-input"
 [[ $rc = 0 && -z $err && -z $rerr && $out = captured ]]; chk redirproof.36
 
-run_sash 'const path=redir-nested
-attest path -n
-text=$(
-    inner=$(echo nested > "${path}.log"; echo value)
-    attest inner -n
-    echo $inner
-)
-attest text -n
-echo $text'
-[[ $rc = 0 && -z $err && -z $rerr && $out = value && $(<redir-nested.log) = nested ]]; chk redirproof.37
-
-run_sash 'text=$(
-    _path=redir-inner
-    attest _path -n
-    inner=$(echo inherited > $_path; echo inner)
-    attest inner -n
-    echo $inner
-)
-attest text -n
-echo $text'
-[[ $rc = 0 && -z $err && -z $rerr && $out = inner && $(<redir-inner) = inherited ]]; chk redirproof.38
+# DD#139 retired redirproof.37 and redirproof.38, proofs reaching captures
+# nested in a capture body. A capture written in the proving body is
+# redirproof.36 and redirproof.39.
 
 good=1
 for path in "$PWD/redir-capture-input" ""; do
@@ -777,21 +752,9 @@ if attest _path cpath? {
 done
 [[ $good = 1 ]]; chk redirproof.39
 
-# A proof established inside a capture does not escape to its parent or sibling.
-good=1
-for source in \
-    'const path=redir-local-proof; text=$(attest path -n; echo inspected); attest text -n; echo $text > $path' \
-    'const path=redir-sibling-proof; first=$(attest path -n; echo inspected); attest first -n; second=$(echo $first > $path; echo sibling); attest second -n; echo $second'; do
-    run_sash "$source"
-    [[ $rc != 0 && $err == *SB4030*"redirect target"* ]] || good=0
-done
-[[ $good = 1 ]]; chk redirproof.40
-
-run_sash '_path=redir-original
-attest _path -n
-text=$(_copy=$_path; echo wrong > $_copy; echo copied)
-attest text -n
-echo $text'
-[[ $rc != 0 && $err == *SB4030*"redirect target"* && $err == *'`$_copy`'* ]]; chk redirproof.41
+# DD#139 retired redirproof.40 and redirproof.41, which proved or copied inside
+# capture bodies: a capture holds no attest or assignment, so it can neither
+# establish nor carry a proof. Helper boundaries are redirproof.26; copies are
+# redirproof.19.
 
 tally

@@ -101,10 +101,12 @@ the first bullet's "Until that guard lands" is stale and DD127:788-790's
 
 ## DD139, 2026-12-13
 
-[DD139](../decisions/DD139-capture-single-producer.md) rule 2 refuses the
-second program's `$(x=safe; echo ok)` once
+[DD139](../decisions/DD139-capture-single-producer.md) rule 2 has refused
+the second program's `$(x=safe; echo ok)` since
 [enforce-capture-single-producer](enforce-capture-single-producer.md)
-lands. Its function form keeps the claim: with `fn g { x=safe; echo ok }`
-and `str q=$(g)`, 755ab7be reports SB5020 on the final read of `x` (5:6),
-and `--no-taint` prints `safe ok`. Use that form for any spec of the
+landed in journal 716: SB5113 "not a statement list" at 3:7, alone, in
+native and C, with and without taint. Its function form keeps the claim:
+with `fn g { x=safe; echo ok }` and `str q=$(g)`, 755ab7be and the
+enforcing compiler both report SB5020 on the final read of `x` (5:6), and
+`--no-taint` prints `safe ok`. Use that form for any spec of the
 capture union ([journal 714](../journal/714-captures-hold-one-producer.md)).

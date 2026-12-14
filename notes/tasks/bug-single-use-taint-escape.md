@@ -207,11 +207,14 @@ the broader permission (e4, e8) and reconciling it is part of this task.
 ## DD139, 2026-12-13
 
 [DD139](../decisions/DD139-capture-single-producer.md) rule 2 refuses a
-capture that is not one producer, once
+capture that is not one producer
+([journal 714](../journal/714-captures-hold-one-producer.md)). The
+compiler has enforced it since
 [enforce-capture-single-producer](enforce-capture-single-producer.md)
-lands ([journal 714](../journal/714-captures-hold-one-producer.md)):
+landed in journal 716:
 - The transposed `str marker=$( value=$(…); echo done )` example (bad3)
-  becomes a rule 2 refusal. Its claim survives in the named
+  is a rule 2 refusal: SB5113 "not a statement list" at 2:12, alone, in
+  native and C, with and without taint. Its claim survives in the named
   `load`/`marker` form (bad2).
 - DD127's anonymous-body `e8` is struck. Its named form, `fn g { t=$(-
   getenv HOME); echo x }` with `str q=$(g)` and `attest t` after it, is

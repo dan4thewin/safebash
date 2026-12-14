@@ -241,10 +241,10 @@ array source=(a); array dest; copy =source =dest; echo "$(join dest ,)"'
 run_sash 'fn remaining { slice args 1 _rest; /bin/echo @_rest }; remaining first second'
 [[ $rc != 0 && $err == *SB5032* ]]; chk slice.48
 
-run_sash 'array source=(a b c)
-str text=$(slice source 1 _part; echo "$(join _part ,)")
-echo "$text"'
-[[ $rc = 0 && $out = 'b,c' && -z $err && -z $rerr ]]; chk slice.49
+# DD#139 retired slice.49, whose capture body sliced into fresh `_part` scratch
+# that the capture owned: a capture holds one producer and owns no scope.
+# Fresh scratch keeps its pins in a function (slice.43), in ERR (slice.52) and
+# at the top level (slice.58).
 
 run_sash 'array source=(clean)
 fn count -> int { argv 1 source; return 1 }
@@ -286,12 +286,26 @@ slice source 9 dest
 echo "$(len dest):${dest[8]}"'
 [[ $rc = 0 && $out = '1:old' && -z $err && -z $rerr ]]; chk slice.56
 
-# A capture body can collect a bound's stdout without inventing a slice value.
+# A capture cannot hold `slice` (DD#137 rule 10, DD#139 rule 3): it is a
+# resultless filler, not a producer. Before DD#139 this program compiled, and
+# its capture collected only the bound's stdout (slice.63 now pins that).
 run_sash 'fn begin -> int { echo begin; return 1 }
 array source=(a b); array dest
 str output=$(slice source $(begin) dest)
 echo "$output:$(join dest ,)"'
-[[ $rc = 0 && $out = 'begin:b' && -z $err && -z $rerr ]]; chk slice.57
+[[ $rc != 0 && -z $out \
+   && $err == *':3:14: error [SB5113] `slice` produces no captured value; run it as a statement'* \
+   && $(grep -cE 'error \[SB[0-9]{4}\]' <<< "$err") = 1 ]]; chk slice.57
+
+# The bytes a captured function writes are its output, not an array result
+# (DD#137 rule 10): the bound's helper writes `begin`, and the slice fills
+# `dest` without inventing a value.
+run_sash 'fn begin -> int { echo begin; return 1 }
+array source=(a b); array dest
+fn take { slice source $(begin) dest }
+str output=$(take)
+echo "$output:$(join dest ,)"'
+[[ $rc = 0 && $out = 'begin:b' && -z $err && -z $rerr ]]; chk slice.63
 
 run_sash 'array source=(a b)
 /bin/true && slice source 1 _part

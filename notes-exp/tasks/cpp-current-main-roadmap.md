@@ -211,3 +211,14 @@ contract; native scalar append ordering is measured against its existing repair
 owner, not copied into C++. The broad core and collection/filesystem owners
 remain active.
 This coordinator is not complete; adoption onto main remains separate.
+
+## Main moved to JSON10 (2026-12-13)
+
+DD#139 gives a capture exactly one producer statement: a function call, a
+value builtin, an external command or a pipeline of those. Main's IR moves to
+version 10. `command_substitution` carries `producer` instead of `body`, the
+`capture` scope owner and origin body kinds are gone, and a capture's
+acquisition, result and output observations are keyed by the capture
+expression. The consumer on `cpp-current-main-integration` reads version 9;
+it must adopt the `producer` shape before it consumes main's IR. That adoption
+belongs to this coordinator; main's producer change does not perform it.

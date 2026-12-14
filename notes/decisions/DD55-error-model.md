@@ -957,8 +957,8 @@ DD139 rejects anonymous multi-statement bodies outright.
 
 ~~**Accepted, implementation pending** in
 `reject-anonymous-capture-status-returns` (journal 584).~~ That task is
-superseded by `enforce-capture-single-producer`, which owns the DD139
-refusal. `q-status-function-ceremony` is closed as a policy question, not as a fix.
+superseded by `enforce-capture-single-producer`, which implemented the DD139
+refusal (journal 716). `q-status-function-ceremony` is closed as a policy question, not as a fix.
 
 ### Process replacement inside captures (DG, 2026-11-08)
 

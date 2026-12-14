@@ -1,5 +1,6 @@
 title: "Enforce DD139: a capture holds one producer"
-status: open
+status: done
+outcome: pushed
 priority: P2
 kind: compiler
 component: [sash]
@@ -14,14 +15,60 @@ gates:
   - "every subject spec follows its family's disposition below, at fresh ids above spec.db history; the vehicle conversions stay green"
   - "the SB census is clean in both directions, a real-CLI reversion of the rule turns its specs red, and the predicted ordinary gate passes"
 
+## Resolution (journal 716)
+
+DG chose option B. `sash/src/capture.rs` holds the one classification.
+- `capture::check` runs after parsing and heredoc checks, before
+  validation. It refuses every rule 2 shape and rule 3 builtin with SB5113,
+  located at the offending statement and naming the repair.
+- `capture::convert` then turns `Capture::Parsed(Body)` into
+  `Capture::Producer`. Only `Producer::new` builds that carrier, and it ICEs
+  on a refused shape. `CaptureRole` (ssa.rs) is the builtin table.
+- `ScopeKind::Capture`, `SourceBody` and `CmdSubstBody` are deleted. So
+  are the anonymous path of `lower_body` (`capture_body_into`), the
+  anonymous body's exit summary (`body_exit_summary`), the DD119 proof
+  crossing and the capture rows of the binding checks.
+- Two pieces stay. The taint walk keeps its unnamed working frame for the
+  one producer, which gives DD127's union. The `$?` and latch checker
+  already judged a capture's operands in the surrounding context (journal
+  714's a1-a8), so it changed only where `expr_calls_intrinsic` reads the
+  new carrier.
+- A producer lowers through `CmdSubstProducer`. A function capture keeps
+  `capture_func_into`.
+- `--emit-ir` is version 10. sash-trace reads it, and jir.21 replaces jir.19.
+
+The migration followed the dispositions below, with 47 respelled at fresh
+ids, 106 retired and 42 kept. cap.37-cap.72 pin each refused shape and
+builtin once. cap.73-cap.76 pin the codes that keep their place, `$(! :)`
+and writes in a producer's operands. The other choices:
+- SB4045 keeps the lone fill (75.143).
+- mkd.15, mkd.16, via.29 and csc.30 fold into SB5113.
+- mkd.40's builtin-stage refusal stays SB5073, since it is not a
+  multi-statement case.
+- Parse errors stay parse errors (cap.22, cap.23, relex.9, 57.220, 57.222).
+
+Two reversions turned exactly the 75 predicted ids red and no others. The
+first misspelled the code. The second made `check` report nothing, and still
+nothing refused compiled, because three later layers ICE. The conversion
+stops lists and an empty `$()`, and the producer assertion, which reuses the
+check's classifier, stops a lone refused statement. The transform's builtin
+guard stops `$(exec /bin/echo hi)`, which that assertion cannot judge. The
+SB census is clean in both directions. Journal 716 has the gate.
+
+[bug-sb5050-capture-writes](bug-sb5050-capture-writes.md) closed with it.
+Rule 6 remains with [capture-exec-fork](capture-exec-fork.md); the
+transitive refusal remains with [q-exec-in-capture](q-exec-in-capture.md).
+[capture-producer-unreachable-arms](capture-producer-unreachable-arms.md)
+owns the two remnants the enforcement left unreachable on purpose.
+
 # Enforce DD139: a capture holds one producer
 
 [DD139](../decisions/DD139-capture-single-producer.md) (DG, 2026-12-12/13)
 makes a `$( … )` capture an assignment from one producer, not a body or a
 subshell. This task implements rules 1-5 and rule 7's refusal of an
-`exec`-headed capture. Until it lands, the compiler accepts anonymous
+`exec`-headed capture. ~~Until it lands, the compiler accepts anonymous
 capture bodies under the superseded rulings; that acceptance is a gap, not
-an exception. [Journal 714](../journal/714-captures-hold-one-producer.md)
+an exception.~~ Journal 716 closed that gap. [Journal 714](../journal/714-captures-hold-one-producer.md)
 records the decision and the measurements below.
 
 Owned elsewhere:
@@ -203,20 +250,28 @@ programs; via.21 and via.22 share one (journal 714):
   original `5 7 5 8`.
 
 Other specific ids:
-- cap.35 becomes rule 7's refusal at a fresh id; retire it.
-- cap4075.1 and cap4075.2 (capture_cond.sh:370-375) use `$(a >f; b)`.
-  Respell them so the SB4075 claim survives.
+- cap.35 becomes rule 7's refusal at a fresh id; retire it. (Journal 716:
+  cap.37.)
+- ~~cap4075.1 and cap4075.2 (capture_cond.sh:370-375) use `$(a >f; b)`.
+  Respell them so the SB4075 claim survives.~~ The `$(a >f; b)` subject was
+  cap4075.8 (capture_cond.sh:403); cap4075.1 and cap4075.2 are single
+  producers and stay. Journal 716 retired cap4075.8: with one producer, that
+  producer is the only possible writer. 88.27 pins the pipeline analog.
 - bodyjump.3 and bodyjump.7 (control_flow.sh:1290, 1350) are counted-jump
   subjects of the done bug-counted-jump-crosses-capture-boundary. Their
   capture shapes are refused; retire them, or respell the surviving claim.
+  (Journal 716: respelled as bodyjump.8 and bodyjump.9.)
 - jir.19 (misc.sh:238) pins the IR's `capture` scope owner (`docs/IR.md`
-  line 389, DD104), which becomes vacant.
+  line 389, DD104), which becomes vacant. (Journal 716: jir.21 pins the
+  function owner and a capture node holding only its producer.)
 - The six convert.sh outputs follow convert-capture-hoisting if it has
-  landed. Otherwise they become refusals, predicted as flips and recorded
+  landed. Otherwise they become refusals, ~~predicted as flips~~ and recorded
   in that task. Re-run the dynamic census first: the convert-713 batch
   (journal 713) may add rows whose output keeps a multi-statement capture,
   such as bug-convert-test-capture-drops-collection-keyword's
-  `$(array a; a[0]=1; echo ${a[0]})`.
+  `$(array a; a[0]=1; echo ${a[0]})`. Journal 716 kept them at their ids:
+  each asserts its loud SB5113 refusal in the same change, which that task's
+  gate accepts, so none flipped. 57.220 and 57.222 still stop at SB4065.
 
 ## Inherited from reject-anonymous-capture-status-returns
 
@@ -243,6 +298,9 @@ current:
 
 Then drop DD139's "implementation pending" notes, and the "until
 enforce-capture-single-producer lands" clauses in the DDs it struck.
+
+Journal 716 did all of this. GUIDE's line numbers above predate that
+rewrite.
 
 ## Gate
 

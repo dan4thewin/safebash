@@ -81,11 +81,12 @@ binder `x`, and reports SB5020 at 3:6 instead.
 
 ## DD139, 2026-12-13
 
-[DD139](../decisions/DD139-capture-single-producer.md) rule 2 refuses the
-`y=$(str x=in; …)` row once
+[DD139](../decisions/DD139-capture-single-producer.md) rule 2 has refused
+the `y=$(str x=in; …)` row since
 [enforce-capture-single-producer](enforce-capture-single-producer.md)
-lands. Its function form, `fn g { str x=in; attest x in a [[ -n $x ]];
-echo "$x" }` with `str y=$(g)`, still compiles at 755ab7be and prints `in`
-in native and C. That is the function row's shape. Pin the function form,
-so DD139's refusal cannot mask this rule
-([journal 714](../journal/714-captures-hold-one-producer.md)).
+landed in journal 716: SB5113 "not a statement list" at 2:7, alone, in
+native and C, with and without taint. Its function form, `fn g { str x=in;
+attest x in a [[ -n $x ]]; echo "$x" }` with `str y=$(g)`, compiled at
+755ab7be and still does, printing `in` in native and C. That is the
+function row's shape. Pin the function form, so DD139's refusal cannot
+mask this rule ([journal 714](../journal/714-captures-hold-one-producer.md)).

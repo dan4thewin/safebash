@@ -472,7 +472,7 @@ fn emit_prologue(out: &mut String) {
 /// emitting block. Both are per *site* because both constructs nest, and a
 /// single shared slot lets an inner one clobber the enclosing one.
 fn emit_slot_decls(e: &mut Emit, ssa: &SsaProgram) {
-    // Function/multi-statement stdout capture ($(f), $(a; b)): the saved
+    // Function/producer stdout capture ($(f), $(a | b)): the saved
     // stdout fd + capture handle between CaptureStart and CaptureEnd.
     for site in 0..ssa.capture_site_count() {
         writeln!(
@@ -999,12 +999,12 @@ fn emit_array_append_c(e: &mut Emit, array: &str, value: &SsaValue, types: &VarT
 }
 
 /// Capture family sub-dispatcher for `emit_inst` (CaptureStart / CaptureEnd).
-/// A function/multi-statement `$(…)` capture: CaptureStart points stdout at a
-/// memfd (saving the state in `__cap_saved_N`/`__cap_handle_N` for site `N`),
-/// the body runs, and CaptureEnd restores stdout, drains the handle, and stores
-/// the bytes into the target. Mirrors native emit_capture_end. Captures nest,
-/// so the slot pair is per-site — sharing one pair let an inner capture
-/// clobber the enclosing one.
+/// A function or producer `$(…)` capture (DD#139): CaptureStart points stdout
+/// at a memfd (saving the state in `__cap_saved_N`/`__cap_handle_N` for site
+/// `N`), the function or producer runs, and CaptureEnd restores stdout, drains
+/// the handle, and stores the bytes into the target. Mirrors native
+/// emit_capture_end. Captures nest, so the slot pair is per-site — sharing one
+/// pair let an inner capture clobber the enclosing one.
 fn emit_capture_inst(e: &mut Emit, inst: &SsaInst) -> bool {
     match inst {
         SsaInst::CaptureStart {
@@ -1673,7 +1673,7 @@ fn lower_value_as_str_aggregate(e: &mut Emit, value: &SsaValue, types: &VarTypes
         // have turned a lowering bug into a silently empty value.
         SsaValue::FuncCall { .. }
         | SsaValue::IntFuncCall { .. }
-        | SsaValue::CmdSubstBody { .. }
+        | SsaValue::CmdSubstProducer { .. }
         | SsaValue::ArraySplat { .. }
         | SsaValue::ArithExpr { .. }
         | SsaValue::ElideEmpty { .. } => crate::ssa::unlowerable_scalar_value("c", value),
@@ -5372,7 +5372,7 @@ mod tests {
         for kind in [
             crate::ir::ExprKind::Array(vec![]),
             crate::ir::ExprKind::AssocArray(vec![]),
-            crate::ir::ExprKind::CommandSubstitution((vec![]).into()),
+            crate::ir::ExprKind::CommandSubstitution(crate::ir::Capture::Parsed((vec![]).into())),
         ] {
             assert_ice(
                 || {

@@ -68,7 +68,8 @@ Placement rules:
   accepted is safe to record. The compiler still judges every read.
   A pending store note is dropped if it would cross a compound statement or
   a rewrite of its binding. Scratch bindings and `_` are skipped.
-- Nothing is inserted inside `$( … )` bodies.
+- Nothing is inserted inside `$( … )`: a capture holds exactly one producer
+  (DD#139).
 
 A program that uses fd 99 itself cannot be compiled with `--trace` (SB5112).
 

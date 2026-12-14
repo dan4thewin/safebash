@@ -259,13 +259,15 @@ through `&&`/`||` operands and pipeline stages, for `if`, both spellings of
   position, as before.
 
 Unchanged: a dispatch on the left of `&&`/`||` is SB4023 and a dispatch as a
-pipeline stage SB4022 (both are compound-command rules). A dispatch that is a
+pipeline stage SB4022 (both are compound-command rules). ~~A dispatch that is a
 capture's whole body is a statement in a body (DD#86) and stays legal
-(`cnd.18`). The same capture as a condition is SB4025, as before, because a
+(`cnd.18`). The same capture as a condition is SB4025, as before, because a~~
 ~~capture condition takes only a single external command or `$(getenv NAME)`~~.
-DD88 also permits otherwise-legal pipelines and direct file reads.
+~~DD88 also permits otherwise-legal pipelines and direct file reads.~~ DD139
+(2026-12-13) refuses a dispatch as a capture's producer, in a condition too:
+SB5113 (`cap.46`, which retired `cnd.18`).
 
-Specs: `spec/errors.sh` `cnd.8`-`cnd.10`, `cnd.13`-`cnd.19`. Journal 537.
+Specs: `spec/errors.sh` `cnd.8`-`cnd.10`, `cnd.13`-`cnd.17`, `cnd.19`. Journal 537.
 
 ## Addendum (2026-10-31): a dispatch evaluates lazily, in source order
 

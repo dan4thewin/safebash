@@ -121,8 +121,9 @@ parser can actually honour.
 ## Diagnostic
 
 DD139 (2026-12-13) rejects every statement list in a capture outright.
-`enforce-capture-single-producer` folds this message's multi-statement case
-into DD139's single diagnostic; the lone-intrinsic rewrite is unchanged.
+`enforce-capture-single-producer` folded this message's multi-statement case
+into DD139's single diagnostic, SB5113 (journal 716); the lone-intrinsic
+rewrite is unchanged.
 
 Same code, SB5073, because it is the same rule. Different wording: the
 statement-position message says the intrinsic is "only valid inside a command
@@ -148,5 +149,7 @@ Found by the branch-coverage loop, probing `parse/expr.rs:678` — the
 `let [stmt] = stmts` arm itself. The coverage spec for that branch (`cov.204`)
 uses `"$()"`, deliberately, so no spec pins the buggy shape.
 
-Specs `23.25`–`23.32` in `spec/commands.sh`. `23.24`, which pins the exemption,
-is unchanged and still passes.
+Specs `23.25`–`23.30` and `23.33` in `spec/commands.sh`. DD139 made
+`23.25`–`23.29` located SB5113 refusals, retired `23.32` and respelled `23.31`
+as `23.33`, its function form. `23.24`, which pins the exemption, is unchanged
+and still passes.

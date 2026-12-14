@@ -1,4 +1,4 @@
-# JSON IR, version 9
+# JSON IR, version 10
 
 `sash --emit-ir FILE.sb` writes one UTF-8 JSON document, pretty-printed with
 two-space indentation and a final newline. Every native compile embeds the
@@ -6,8 +6,11 @@ same prepared text; `sash --extract PROGRAM ir` returns it verbatim. Versions
 1-5 were Janet data; version 6 introduced JSON. Version 7 removed the
 `regex_dialect` qualification and `target_regex_proofs` placeholder.
 Version 8 adds retained stage-redirect timing and parent-target snapshots.
-Version 9 adds resolved command-bearing exec targets. A consumer must
-recognize the version explicitly; extraction does not upgrade old artifacts.
+Version 9 adds resolved command-bearing exec targets. Version 10 gives a
+capture its one producer statement instead of a body (DD#139): it removes the
+`capture` scope owner and origin body kinds, and keys a capture's facts by its
+expression. A consumer must recognize the version explicitly; extraction does
+not upgrade old artifacts.
 
 The document separates the source-shaped `program` from linked, retained
 compiler `facts`. It is inert data, not executable SSA or a C++ runtime-call
@@ -35,7 +38,7 @@ Every document has these fields:
 
 | Field | Contents |
 |---|---|
-| `ir_version` | Integer `9` |
+| `ir_version` | Integer `10` |
 | `producer` | `name: "sash"`, `version`: compiler package-version string |
 | `validation` | `structure`, `binding_resolution`, `types`: `"enforced"`; `source_taint`, `ssa_taint`: `"enforced"` or `"bypassed"` |
 | `qualifications` | `command_resolution: "producer_filesystem"`, `lowering_observations: "native_linux"` |
@@ -171,7 +174,7 @@ An omitted redirect fd stays null; its operation supplies the default
 | `assoc_array` | `items: [{key: string, value: E}]` |
 | `parameter_expansion` | `name`, `operator: string?`, `taint_off: boolean`, `index: E?`, `operand: E?` |
 | `subscript` | `name`, `index: E` |
-| `command_substitution` | `body: B` |
+| `command_substitution` | `producer: S` |
 | `slurp_file` | `path: E` |
 | `arithmetic` | `expression: A` |
 | `test` | `expression: T` |
@@ -241,8 +244,8 @@ unknown type. Source links retain their own honest origin.
 `scopes` contains `{id, owner, node, inputs}`. Scope IDs are distinct from node
 IDs. `node` is a nullable **integer identifying the carrier**, not a source-link
 object or necessarily its body. Nullable `inputs` identifies the inherited argument/
-slot context. Owner kinds are `global`, `function {name}`, `capture {parent,
-ordinal}` and `predicate {parent}`. Scope zero is global.
+slot context. Owner kinds are `global`, `function {name}` and
+`predicate {parent}`. Scope zero is global. A capture owns no scope.
 
 `bindings` contains `{id, name, owner}`: an opaque canonical string ID, its
 source spelling, and owning scope. Do not parse a mangled name to recover
@@ -255,7 +258,7 @@ maps occurrences to `{reference, role}`:
 | `role` | `value`, `target`, `container`, `collection_argument {slot}`, `attest_subject`, `predicate_binder` |
 
 Each variant is an object with a `kind` field. Slot indices are zero-based;
-source A-E is not a collection type. A function/capture's shared globals
+source A-E is not a collection type. A function's shared globals
 remain the same bindings, while separate private `item` names have different
 owners and identities.
 
@@ -345,7 +348,8 @@ Scratch mutation through collection arguments is now rejected during source
 checking, with the native SSA guard retained. This adds no wire field and
 does not migrate caught-scratch read permissions or the regex proof gate.
 
-`acquisitions` has node rows of `{source, classification}`. Classification is
+`acquisitions` has node rows of `{source, classification}`, keyed by the
+`command_substitution` or `slurp_file` expression. Classification is
 `value {introduces_taint}`, `output {buffer_eligible}`, `file_read` or
 `unresolved`. `function_outputs` contains `{name, paths}`, where paths has
 `direct`, sorted `owners` and `stdin`. Buffer eligibility is not effect
@@ -362,7 +366,7 @@ empty origin sets are not proof of clean input.
 
 `loop_transfers` has node rows of `{source, target, kind: "break" or "continue"}`.
 Targets identify the validator's lexical destination; never count loops
-across a function/capture body boundary.
+across a function body boundary.
 
 `source_fds` is the canonical source descriptor set retained by checked source
 preparation, including unused functions, nested operands, handlers and literal
@@ -378,15 +382,15 @@ descriptor numbers are not source identities.
 
 `native_lowering` preserves actual native decisions, not a second executable
 program, with one legacy-namespace exception: `exec_targets` is now owned by
-shared source resolution. JSON9 retains its existing field location.
+shared source resolution. JSON10 retains its existing field location.
 This object has `origins`, `private_initializations`, `scratch_constructions`,
 `capture_results`, `exec_targets`, `stage_redirects`, `handler_inputs`,
 `observations` and `exiting_signals`.
 
 An origin has `id`, nullable `source`, `diagnostic`, nullable `parent`,
 nullable `attest` diagnostic span, boolean `for_binding` and `nonempty_test`,
-nullable `body`, and nullable `result_context`. `body` is
-`{kind: "function" or "capture", source}`. Context is `statement`, `condition`,
+nullable `body`, and nullable `result_context`. `body` is `{source}`, the
+function body being lowered. Context is `statement`, `condition`,
 `logical_guard`, `negation` or `return`. Origin IDs identify lowering
 occurrences; multiple occurrences can share a source node. Missing context
 is not statement context.
@@ -401,27 +405,27 @@ the carrier and body IDs are different. Scratch construction rows are
 
 The C++ consumer obtains private declarations directly from checked lexical
 owners and binding types, not from these native initialization visits.
-JSON9 still requires `private_initializations`, but an empty array leaves
+JSON10 still requires `private_initializations`, but an empty array leaves
 generated C++ unchanged. Supplied rows must still have consistent origins,
 ownership and native storage types, without duplicate visits. This removes
 the native declaration dependency; other required admission joins remain.
 
-`capture_results` has node rows of `{source, result}`. A result is
-`value {type}` or `stdout`; a sole echo is stdout, not a direct string value.
-These remain native observations. C++ emission instead uses the body-keyed
-`acquisitions` classification and the parent expression's checked `scalar_words`
+`capture_results` has node rows of `{source, result}`, keyed by the
+`command_substitution` expression. A result is `value {type}` or `stdout`; a
+sole echo is stdout, not a direct string value. These remain native
+observations. C++ emission instead uses the capture-keyed `acquisitions`
+classification and the parent expression's checked `scalar_words`
 type: `value` consumes that type, while `output` requires a string and captures
 stdout. `file_read` and `unresolved` are not command-capture classifications.
-JSON9 still requires `capture_results`, but empty evidence leaves generated C++
-unchanged. Supplied rows must have valid unique body identities, matching
-source origins, an actual containing command-substitution expression and the
-same channel/type as those frontend facts.
+JSON10 still requires `capture_results`, but empty evidence leaves generated
+C++ unchanged. Supplied rows must name unique command-substitution expressions,
+with matching source origins and the same channel/type as those frontend facts.
 
 Capture channels are separate from presence/match results, transport and taint.
 `handler_inputs` contains
 `{handler: "exit" or "err", inputs: [{binding, value: native_variable_ref}]}`.
 Handler presence comes from `program`, and C++ global storage comes from
-checked bindings/types. JSON9 still requires `handler_inputs`, but its array
+checked bindings/types. JSON10 still requires `handler_inputs`, but its array
 may be empty even when source handlers are present. Supplied entries must
 name existing handlers; duplicate handlers/bindings, non-global inputs and
 invalid native variable references still refuse. Required ERR-import metadata
@@ -529,7 +533,7 @@ That handle is not an OS descriptor or a portable reader allocation.
 C++ parent-reader selection and verdict participation instead use the final
 checked source operation/loop and stage marks, including captured pipelines.
 Read/readline contributes unless discarded; a final reader loop does not.
-JSON9 still requires `observations`, but empty evidence leaves these programs'
+JSON10 still requires `observations`, but empty evidence leaves these programs'
 generated C++ unchanged. Supplied reader launches require normal completion
 at every site. Repeated visits must agree with one another and the source;
 preserved-status completions do not satisfy normal completion. Discarded

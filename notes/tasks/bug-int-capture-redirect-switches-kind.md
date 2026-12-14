@@ -97,14 +97,14 @@ drifted.
 
 ## DD139, 2026-12-13
 
-[DD139](../decisions/DD139-capture-single-producer.md) rule 2 refuses
-anonymous capture bodies once
+[DD139](../decisions/DD139-capture-single-producer.md) rule 2 has refused
+anonymous capture bodies since
 [enforce-capture-single-producer](enforce-capture-single-producer.md)
-lands. That supersedes the paragraph above on their void and status
-returns. `reject-anonymous-capture-status-returns` closed as superseded by
-the enforcement task, which inherits its preservation obligations. The
-named adapter `fn output_f { - f }` becomes the only spelling for an
-integer function's stdout. DG ruled the same for `$(exec f)` on 2026-12-13
+landed in journal 716. That supersedes the paragraph above on their void
+and status returns. `reject-anonymous-capture-status-returns` closed as
+superseded by the enforcement task, which inherits its preservation
+obligations. The named adapter `fn output_f { - f }` becomes the only
+spelling for an integer function's stdout. DG ruled the same for `$(exec f)` on 2026-12-13
 (DD139's F3): an integer `f` is refused there, and the wrapper is the
 repair. `$(f 2>&1)` and `$(- f 2>&1)` are each one producer with a
 redirect, so this task's gates stand

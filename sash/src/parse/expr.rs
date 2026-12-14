@@ -534,7 +534,7 @@ pub(crate) fn magic_sugar_intrinsic(name: &str) -> Option<&'static str> {
 /// and no arguments. The shape `transform::resolve_single_cmdsubst` recognises.
 pub(crate) fn intrinsic_expansion(name: &str, span: Span) -> Expr {
     Expr::new(
-        ExprKind::CommandSubstitution(
+        ExprKind::CommandSubstitution(Capture::Parsed(
             (vec![Statement::new(
                 StmtKind::Command(Command {
                     source_name: None,
@@ -545,7 +545,7 @@ pub(crate) fn intrinsic_expansion(name: &str, span: Span) -> Expr {
                 span,
             )])
             .into(),
-        ),
+        )),
         span,
     )
 }
@@ -1377,9 +1377,9 @@ fn build_one_sed_sub(
         span,
     );
     Ok(Expr::new(
-        ExprKind::CommandSubstitution(
+        ExprKind::CommandSubstitution(Capture::Parsed(
             (vec![Statement::new(StmtKind::Suppressed(Box::new(cmd)), span)]).into(),
-        ),
+        )),
         span,
     ))
 }
@@ -1624,7 +1624,10 @@ pub fn parse_command_substitution(scanner: &mut Scanner, span: Span) -> Result<E
     let end = closed.ok_or_else(|| unterminated_cmd_sub_diag(span))?;
     let body =
         Body::new(stmts, span_from(scanner, start)).with_origin(scanner.source_range(start, end));
-    Ok(Expr::new(ExprKind::CommandSubstitution(body), span))
+    Ok(Expr::new(
+        ExprKind::CommandSubstitution(Capture::Parsed(body)),
+        span,
+    ))
 }
 
 /// Consume the body of a `$( … )`, pushing statements into `stmts`.

@@ -661,10 +661,15 @@ up. DD128 adjacency and DD135 readonly imports are unchanged.
 ~~An anonymous capture gets its own return frame, inherits the enclosing taint,
 and merges its resulting taint back. It is single-use, so it has no SB5067
 firewall. Its reads and inherited attests are checked inside the body.~~
-Under DD139 (2026-12-13) a capture has no frame of its own: `$(f)` is an
-ordinary call of f, and `$(exec f)`'s child returns only tainted text. The
-anonymous frame described here remains in the implementation until
-`enforce-capture-single-producer` lands.
+Under DD139 (2026-12-13) a capture has no return frame of its own: `$(f)` is
+an ordinary call of f, and `$(exec f)`'s child returns only tainted text.
+~~The anonymous frame described here remains in the implementation until
+`enforce-capture-single-producer` lands.~~ `enforce-capture-single-producer`
+deleted the anonymous body (journal 716). The validator still walks the one
+producer in an unnamed working frame, so its effects union with the
+incoming state (below), and a call there to the enclosing function applies
+that function's summary. A producer can neither return nor attest (SB5113),
+so nothing else crosses that frame.
 
 Captures and arithmetic/value calls **union** their effects with the
 incoming state, rather than clearing names they resolve. A capture or call
@@ -874,7 +879,8 @@ The following remain:
   between integer return values and stdout effects.
 - `sw.26`-`.28` exercise the actual SSA reader/capture classifications with
   the front-end taint pass disabled. Existing `bkstp.6` remains a buffered
-  capture's clean control.
+  capture's clean control. (DD139 later respelled it at the top level as
+  `bkstp.23`, which is no longer a capture.)
 - Sixty-three existing fixtures needed adaptation. Their runtime, grammar,
   status and lowering assertions are preserved with an adjacent attest,
   localized `:!`, or the existing `--no-taint` test switch. `dd82.4`, whose

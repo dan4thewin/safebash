@@ -440,25 +440,33 @@ run_sash 'echo hi; break'
 run_sash 'fn f { break; }; f'
 [[ $rc != 0 && -z $out && $err == *SB5081* ]]; chk cf.n18
 
-# cf.n19-cf.n21 (journal 542): a `$( )` body is a function body (DD#86), so a
-# loop outside the capture does not enclose a `break`/`continue` inside it.
-# Both used to branch out of the open capture and lose all later output (B60).
+# cf.n19-cf.n20 (journal 542): a loop outside a capture does not enclose a
+# `break`/`continue` inside it. Both used to branch out of the open capture and
+# lose all later output (B60); SB5081 then refused them at the `break`, because
+# a `$( )` body was a function body (DD#86). DD#139 refuses both shapes first,
+# at the capture: it holds one producer, not a statement list. The ids stay as
+# B60 leak guards. A `break` now reaches a capture only inside a function, whose
+# body starts a fresh loop context (cf.n18); cf.n29 is the hoisted repair.
 
 # cf.n19 break in a capture inside a for
 run_sash 'for x in a b { str s=$(echo $x; break); echo "[$s]" }
 echo end'
-[[ $rc != 0 && -z $out && $err == *':1:33: error [SB5081]'* ]]; chk cf.n19
+[[ $rc != 0 && -z $out && $err != *SB5081* \
+   && $err == *':1:22: error [SB5113] a capture holds one producer, not a statement list'* ]]; chk cf.n19
 
 # cf.n20 continue in a capture inside a while
 run_sash 'int n=0
 while (( n < 3 )) { n+=1; str s=$(echo y$n; continue); echo "[$s]" }
 echo end'
-[[ $rc != 0 && -z $out && $err == *':2:45: error [SB5081]'* ]]; chk cf.n20
+[[ $rc != 0 && -z $out && $err != *SB5081* \
+   && $err == *':2:33: error [SB5113] a capture holds one producer, not a statement list'* ]]; chk cf.n20
 
-# cf.n21 control: a loop wholly inside the capture still encloses its break
-run_sash 'for x in a b { str s=$(for y in 1 2 { echo $x$y; break }); echo "[$s]" }
+# cf.n29 control: a loop wholly inside a captured function still encloses its
+# break. (DD#139 retired cf.n21, which wrote the loop in the capture itself.)
+run_sash 'fn first_pair { for y in 1 2 { echo $1$y; break } }
+for x in a b { str s=$(first_pair $x); echo "[$s]" }
 echo end'
-[[ $rc = 0 && $out = $'[a1]\n[b1]\nend' && -z $err ]]; chk cf.n21
+[[ $rc = 0 && $out = $'[a1]\n[b1]\nend' && -z $err ]]; chk cf.n29
 
 # cf.n22-cf.n23 (journal 542): a `while`/`until` condition belongs to its own
 # loop, as SB5081 already judged, so a `break` there leaves that loop. It used
@@ -629,15 +637,18 @@ run_sash 'for v in solo { echo "$v" }'
 [[ $rc = 0 && $out = "solo" && -z $err ]]; chk fs.9
 
 # ── fs.10–fs.13: the four shapes the old line-stream lowering miscompiled ──
-# Each compiled clean and produced a wrong answer; all are now SB5009. The
+# Each compiled clean and produced a wrong answer. fs.11-fs.13 are now SB5009,
+# and DD#139 refuses fs.10's statement list before that rule sees it. The
 # rule is deny-by-default, so these are rejected by the general case rather
 # than by four special cases. (`cmd | while readline v` — spec 14.46 in
 # commands.sh — is the streaming replacement the diagnostic names.)
 
 # fs.10 a statement SEQUENCE was lowered as a PIPELINE: `$(echo a; echo b)`
-# became `echo a | echo b`, so only `b` survived. bash prints both.
+# became `echo a | echo b`, so only `b` survived. bash prints both. A capture
+# now holds one producer (DD#139), so the sequence is SB5113, not SB5009.
 run_sash 'for k in $(echo a; echo b) { attest k [[ -n $k ]]; echo "[$k]" }'
-[[ $rc != 0 && -z $out && $err == *SB5009* ]]; chk fs.10
+[[ $rc != 0 && -z $out && $err != *SB5009* \
+   && $err == *':1:10: error [SB5113] a capture holds one producer, not a statement list'* ]]; chk fs.10
 
 # fs.11 a real PIPELINE inside the capture is not a `StmtKind::Command`, so the
 # stage builder returned None and the loop silently dropped it — zero
@@ -659,18 +670,19 @@ for k in $(g) { attest k [[ -n $k ]]; echo "[$k]" }'
 run_sash 'for k in $(< /etc/hostname) { attest k [[ -n $k ]]; echo "[$k]" }'
 [[ $rc != 0 && -z $out && $err == *SB5009* ]]; chk fs.13
 
-# fs.14 the two collection captures keep their OWN diagnostics when combined
-# with another command — there is no sane way to write that, and each already
-# says so in the author's terms. `keys` is SB5073 ("recognised only when it is
-# the whole substitution"); the `argv` splat is SB5025 (argv.sh av.c1–av.c3).
-# The source-shape rule must stay quiet for both, or it answers "iterate an
-# array instead", which is not the problem. Pins the deferral, including that
-# SB5009 does NOT also fire.
+# fs.14 a collection capture combined with another command is answered in the
+# author's terms, not by the source-shape rule, which would answer "iterate an
+# array instead" — not the problem. DD#139 gives one answer for `keys` and the
+# `argv` splat alike: a capture holds one producer, not a statement list, and
+# SB5113 names the repair. It replaced their own multi-statement texts, `keys`'s
+# SB5073 and the splat's SB5025 (argv.sh's retired av.c1-av.c2). Piped instead,
+# either is SB4022 at the stage. Pins that SB5009 does NOT also fire.
 run_sash 'map m
 m[k]=1
 echo ${m[k]}
 for k in $(keys m; /bin/echo e) { echo "[$k]" }'
-[[ $rc != 0 && $err == *SB5073* && $err != *SB5009* ]]; chk fs.14
+[[ $rc != 0 && $err != *SB5073* && $err != *SB5009* \
+   && $err == *':4:10: error [SB5113] a capture holds one producer, not a statement list'* ]]; chk fs.14
 
 # fs.15 a REDIRECT on the captured command does not change what the capture
 # is. The source-shape rule has to see through `StmtKind::Redirected` to the
@@ -930,13 +942,13 @@ fn bump { n=9; echo 9 }
 echo "after $n"'
 [[ $rc = 0 && $out = $'other 9\nafter 9' && -z $err && -z $rerr ]]; chk dsplazy.7
 
-# dsplazy.8 a capture in the subject, under each operator and inside a word
+# dsplazy.16 a capture in the subject, under each operator and inside a word.
+# (DD#139 retired dsplazy.8, which also captured an anonymous body there.)
 run_sash 'fn f { echo a }
 [[ $(f) == a { echo A } || { echo other } ]]
 [[ $(f) =~ ^a$ { echo RA } || { echo other } ]]
-[[ "x$(f)" == xa { echo XA } || { echo other } ]]
-[[ $(y=a; echo $y) == a { echo anon } || { echo other } ]]'
-[[ $rc = 0 && $out = $'A\nRA\nXA\nanon' && -z $err && -z $rerr ]]; chk dsplazy.8
+[[ "x$(f)" == xa { echo XA } || { echo other } ]]'
+[[ $rc = 0 && $out = $'A\nRA\nXA' && -z $err && -z $rerr ]]; chk dsplazy.16
 
 # dsplazy.9 an int-function subject, directly and through arithmetic (quoted:
 # a whole-int operand is SB4030, DD#30)
@@ -1270,24 +1282,27 @@ for outer in first second {
 echo done'
 [[ $rc = 0 && $out = $'a\nb\nfunction-end\nfirst\ndone' && -z $err && -z $rerr ]]; chk bodyjump.2
 
-# Each nested capture owns its loops and must reach its capture cleanup.
-run_sash 'for outer in first second {
-  str captured=$(
-    for middle in m n {
-      str inner=$(
-        for leaf in a b { echo "$leaf"; break 99 }
-        echo leaf-end
-      )
-      echo "$middle:$inner"
-      continue 99
-    }
-    echo middle-end
-  )
+# Each nested captured call owns its loops, and each capture completes.
+# (DD#139 retired bodyjump.3, which wrote both bodies in the captures.)
+run_sash 'fn leaves {
+  for leaf in a b { echo "$leaf"; break 99 }
+  echo leaf-end
+}
+fn middles {
+  for middle in m n {
+    str inner=$(leaves)
+    echo "$middle:$inner"
+    continue 99
+  }
+  echo middle-end
+}
+for outer in first second {
+  str captured=$(middles)
   echo "$outer:$captured"
   break
 }
 echo done'
-[[ $rc = 0 && $out = $'first:m:a\nleaf-end\nn:a\nleaf-end\nmiddle-end\ndone' && -z $err && -z $rerr ]]; chk bodyjump.3
+[[ $rc = 0 && $out = $'first:m:a\nleaf-end\nn:a\nleaf-end\nmiddle-end\ndone' && -z $err && -z $rerr ]]; chk bodyjump.8
 
 run_sash 'fn text {
   for word in a b { echo "$word"; break 99 }
@@ -1334,20 +1349,23 @@ for outer in once twice {
 echo done'
 [[ $rc = 0 && $out = $'first:a\nlast:a\nfunction-end\nonce\ndone' && -z $err && -z $rerr ]]; chk bodyjump.6
 
-# Capture cleanup must also preserve the caller's adjacent global attest.
+# A counted transfer clamped inside a captured function keeps the caller's
+# adjacent global attest; adjpolicy.10 is the uncounted `break`. (DD#139
+# retired bodyjump.7, which wrote the loop in the capture itself.)
 run_sash 'str x=clean
+fn g {
+    for j in c d {
+        if [[ $j == c ]] { x=$(/bin/echo dirty); break 2 }
+    }
+    echo hi
+}
 for k in a b { _="$k"
-    y=$(
-        for j in c d {
-            if [[ $j == c ]] { x=$(/bin/echo dirty); break 2 }
-        }
-        echo hi
-    )
+    y=$(g)
     attest x [[ $x == dirty ]]
     x=clean
 }
 echo "$x $y"'
-[[ $rc = 0 && $out = 'clean hi' && -z $err && -z $rerr ]]; chk bodyjump.7
+[[ $rc = 0 && $out = 'clean hi' && -z $err && -z $rerr ]]; chk bodyjump.9
 
 set -e
 tally

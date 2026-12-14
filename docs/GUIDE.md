@@ -94,16 +94,19 @@ distinct binding identities. The pre-binding AST and original source remain
 available for artifacts and source-facing names.
 
 `SourceNames` retains binding/source-name records
-and a deterministic function/capture/predicate ownership graph. Namespace
+and a deterministic function/predicate ownership graph. Namespace
 generation uses that graph rather than decoding mangled identifiers.
 Structural bodies add no scope; main/EXIT/ERR share global identities.
-Owner records link to the corresponding main body, function definition,
-capture, or predicate node.
+Owner records link to the corresponding main body, function definition or
+predicate node. A capture is no scope
+([DD139](../notes/decisions/DD139-capture-single-producer.md)): its producer
+resolves in the enclosing one.
 
 Each identified source occurrence also records its lexical context, not
 necessarily the owner of the binding it references. A named function owns
-its `args`/A-E input context; captures and predicates inherit those inputs
-independently of their private-name ownership. Scratch facts link to the
+its `args`/A-E input context; predicates inherit those inputs
+independently of their private-name ownership, and a capture's producer
+reads its enclosing scope's. Scratch facts link to the
 actual declarator or constructing statement, keeping diagnostic spans
 separate. Binding occurrences retain explicit ordinary, argument-collection
 or slot references and their operand roles. Name operands, collection
@@ -111,8 +114,9 @@ arguments, targets and ordinary values stay distinct; a role is not a
 read/write-effect summary. Arithmetic literal operands share the validator's
 denotation rule instead of being mistaken for local names.
 
-Lowering preserves source-body roots through named and anonymous body
-carriers. Its existing origin records link actual meaningful-zero private
+Lowering preserves source-body roots through named body carriers; a
+capture's producer is lowered in place and carries no body. Its existing
+origin records link actual meaningful-zero private
 initializations to the body entries that produced them, including repeated
 calls and self-tail entry. Globals, arguments, slots and live enclosing
 locals keep their existing lifetimes. This retains the existing producer's
@@ -141,11 +145,11 @@ enclosing lowering origin. `CaptureStart` keeps those links beside its
 selected buffer/kernel route; direct external captures retain them on the
 pipeline's value destination. Repeated calls and unused function templates
 can lower one source body differently, so these are occurrence facts, not
-one transport inferred from a source ID or lexical capture scope.
+one transport inferred from a source ID.
 Integer returns and intrinsic values do not gain fictitious storage-capture
-sites. A sole echo now uses the ordinary anonymous buffered-body route, so
+sites. A sole echo uses the ordinary buffered producer route, so
 its real storage site is retained and capture completion removes trailing LF
-just as for other stdout bodies. The former concatenation shortcut bypassed
+just as for other stdout captures. The former concatenation shortcut bypassed
 that completion. Direct value/stdout selections, statement-entry result
 contexts and contextual output/reader observations remain separate facts,
 not one guessed capture classification.
@@ -182,7 +186,8 @@ handler context, not universally immutable.
 
 Source checking also rejects scratch mutation through collection arguments,
 using the canonical mutation inventory and existing forwarded-slot summaries.
-That inventory includes `unset` and writes inside capture bodies. The native
+That inventory includes `unset`; a capture's producer writes nothing itself
+(SB5113, DD139). The native
 SSA scratch check remains a lowering backstop; caught-scratch read permissions
 still depend on native regex proof.
 
@@ -192,7 +197,7 @@ Their origins distinguish exact half-open line/byte-column ranges, enclosing
 locations for reconstructed text, and generated nodes; diagnostic spans stay
 separate. PATH resolution also retains the original command spelling.
 IDs identify occurrences within one parse, not across source edits. JSON
-version 9 links these source occurrences to the retained checked facts;
+version 10 links these source occurrences to the retained checked facts;
 canonical binding IDs and lowering-origin IDs have distinct namespaces.
 
 `CheckedTypes` is the type checker's result, not a hint to a second inference
@@ -233,7 +238,7 @@ The existing loop-control validator also retains lexical `break`/`continue`
 destinations, linked to source nodes and kept beside taint analysis in
 `SemanticAnalysis`. Count validation precedes the shared clamping decoder.
 C-for initialization belongs to the enclosing context; condition, body and
-update belong to the new loop. Named and anonymous executable bodies start
+update belong to the new loop. Named bodies and capture producers start
 fresh. These facts include structurally visited unused/dead source; they
 are neither reachability claims nor CFG block identities. Shared `lower_body`
 independently saves, clears and restores the executable loop stack so counted
@@ -273,9 +278,10 @@ arithmetic. Binding-valued operand roles remain separate from word types.
 `FunctionFacts` retains scalar argument signatures,
 definition defects, exit summaries, and effective result classes. The driver
 and lowering share this immutable table instead of repeating named-function
-arity and exit-summary inference. Contextual return checks and anonymous-body
-analyses remain; the JSON artifact exposes the retained named-function facts
-rather than re-inferring them in its renderer.
+arity and exit-summary inference. Contextual return checks remain; a
+capture's producer has no exit summary of its own (DD139). The JSON artifact
+exposes the retained named-function facts rather than re-inferring them in its
+renderer.
 
 `codegen::compile_to_object` accepts the already-built program and SSA.
 It is **not** a source-validation entry point and must not reconstruct a
@@ -307,7 +313,7 @@ a pass-local copy can silently miss a later variant or fix.
 ## Identities, types and storage
 
 **Bindings are resolved once.** A source spelling is not sufficient to
-identify a local in different function or capture bodies. Later semantic,
+identify a local in different function bodies. Later semantic,
 type and SSA passes use the resolved identity; diagnostics restore the
 author's spelling. [DD86](../notes/decisions/DD86-variable-scope.md) explains
 the scope and lifetime contract.
@@ -344,7 +350,7 @@ evaluate their subject once rather than duplicating it in a ternary.
 SSA versions describe data flow; they do not promise a separate runtime
 cell for every version. Source globals use actual static process storage in
 both backends, so separately generated handlers can observe completed
-writes. Function/capture-owned locals are initialized to meaningful zero
+writes. Function-owned locals are initialized to meaningful zero
 values through the shared body-lowering path, including self-tail entry.
 Globals, arguments, slots and active enclosing locals are not fresh locals.
 
@@ -599,11 +605,21 @@ lifecycle.
 
 ### Stdout captures
 
+A capture is a string assignment from exactly one producer, neither a scope
+nor a subshell ([DD139](../notes/decisions/DD139-capture-single-producer.md)):
+a function call, a value builtin, an external command, a pipeline whose
+stages are functions, externals, `echo`, `write` or `:`, or a `$(<FILE)`
+slurp. [`capture.rs`](../sash/src/capture.rs) refuses any other shape with a
+located SB5113 that names the repair, then narrows the AST carrier to the one
+producer, so later passes never meet a statement list. `$(f)` shares `f`'s
+effects; the isolating `$(exec f)` is accepted but not yet implemented
+([capture-exec-fork](../notes/tasks/capture-exec-fork.md)).
+
 | Path | Transport |
 |---|---|
 | Simple unredirected external capture | A one-stage pipeline: the parent drains the pipe before waiting for the child |
-| Buffer-eligible inline body | Runtime writes are diverted into a userspace buffer; fd 1 is not rebound |
-| Other inline body | fd 1 is temporarily redirected to a memfd while the body executes in-process |
+| Buffer-eligible function or producer | Runtime writes are diverted into a userspace buffer; fd 1 is not rebound |
+| Other function or producer | fd 1 is temporarily redirected to a memfd while it executes in-process |
 
 An in-process body cannot generally write to an undrained pipe without
 deadlocking once it fills. The memfd path avoids that requirement.
@@ -612,10 +628,10 @@ steal one another's output.
 
 The name `capture_purity` means **buffer eligibility**, not freedom from
 side effects. An inner external capture may coexist with a buffered outer
-body; direct externals, pipelines and redirects disqualify that outer body
-under the current conservative predicate. Changing the transport also
-changes the taint acquisition boundary, so it is not just a backend
-performance choice.
+capture; direct externals, pipelines and redirects in the outer function or
+producer disqualify it under the current conservative predicate. Changing the
+transport also changes the taint acquisition boundary, so it is not just a
+backend performance choice.
 
 ## Runtime and terminal control
 
@@ -701,9 +717,10 @@ still propagates through unchanged immutable values. Ordinary native/C and
 default export retain their old automatic argument certification until the
 [native follow-up](../notes/tasks/regex-literal-argument-validation.md).
 
-Inlined helper and capture control flow carries these facts without adding
-source-level regex types. Background/pipeline children inherit at their actual
-spawn point; independent handler roots inherit no main-path certificate.
+Inlined helper control flow, captured or not, carries these facts without
+adding source-level regex types. Background/pipeline children inherit at
+their actual spawn point; independent handler roots inherit no main-path
+certificate.
 Caught scratch regex permission is limited to the successful lexical arm,
 including through copies. The same analysis enforces ordinary reads with
 SB5107, using the canonical instruction/value read inventory, including
@@ -727,15 +744,17 @@ A successful supported simple unary test of an immutable scalar records
 only nonemptiness for that binding instance and source body. Meets intersect
 certificates; writes and lifetime starts invalidate them. Unlike regex
 facts, these certificates do not transfer through equality, copies, cells or
-named helper boundaries. Lexically nested captures may use an enclosing
-certificate for the same inherited binding; their own proofs do not escape
-to a parent or sibling. Exactly one proved binding may have literal
-neighbors added at the redirect site.
+named helper boundaries. A capture is no boundary: its producer and redirects
+belong to the enclosing body
+([DD139](../notes/decisions/DD139-capture-single-producer.md)), so they use
+that body's certificates, and no proof is established inside a capture.
+Exactly one proved binding may have literal neighbors added at the redirect
+site.
 
 [`redirect_proof.rs`](../sash/src/redirect_proof.rs) classifies the original
 predicate and target shapes before Boolean lowering or spilling. Inert source
-origins retain those obligations and distinguish named bodies from captures.
-Proof lookup follows capture parents and stops at a named body. The proof
+origins retain those obligations and their source body; proof lookup matches
+that body exactly, so a named body stops it. The proof
 pass checks function templates too, without widening existing regex/caught-read
 reporting, and rejects obligations left unvisited after terminal commands. Eligible
 targets use the existing scalar spill path to retain their actual reaching
@@ -841,7 +860,7 @@ cross-process synchronization.
 
 Native executables embed source, IR and command-manifest text.
 `--extract` retrieves their original bytes. `--emit-ir` renders inert
-[JSON version 9](IR.md): the pre-binding source-shaped tree plus linked
+[JSON version 10](IR.md): the pre-binding source-shaped tree plus linked
 compiler facts, after the shared SSA taint gate. It retains handlers,
 best-effort markers, compound updates and C-style loop sections.
 Consumers must refuse unknown versions and unsupported constructs rather

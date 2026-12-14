@@ -135,12 +135,15 @@ MANUAL+SB5011, pl3 SB4022.
 
 ## DD139, 2026-12-13
 
-[DD139](../decisions/DD139-capture-single-producer.md) rule 2 refuses all
-five silent rows' converted text once
+[DD139](../decisions/DD139-capture-single-producer.md) rule 2 has refused
+all five silent rows' converted text since
 [enforce-capture-single-producer](enforce-capture-single-producer.md)
-lands. `cd1` and `cd3` keep an `&&` list in the capture, and `ex2`, `ex3`
-and `fd1` a `;` list. That meets each gate's "or the compiler rejects"
-branch. [convert-capture-hoisting](convert-capture-hoisting.md) then owns
+landed in journal 716. `cd1` and `cd3` keep an `&&` list in the capture
+and draw SB5113 "not a `&&` list", at 1:5 and 2:8. `ex2`, `ex3` and `fd1`
+keep a `;` list and draw "not a statement list" at 1:3. Each is the only
+diagnostic, with and without taint. That meets each gate's "or the
+compiler rejects" branch.
+[convert-capture-hoisting](convert-capture-hoisting.md) then owns
 faithfulness through `$(exec f)`: the child's `cd`, `exit` and `exec`
 redirections end with it, as in bash's subshell
 ([journal 714](../journal/714-captures-hold-one-producer.md)). For

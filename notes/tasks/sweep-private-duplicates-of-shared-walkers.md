@@ -133,9 +133,9 @@ still need their separate shared walker; no new private traversal remains.
 
 [bug-len-capture-local-binding](bug-len-capture-local-binding.md) closed
 as superseded by [DD139](../decisions/DD139-capture-single-producer.md).
-Once [enforce-capture-single-producer](enforce-capture-single-producer.md)
-lands, no legal program introduces a collection inside a capture. Its
-private walker in `validate.rs` (`check_len_operands` →
+Since [enforce-capture-single-producer](enforce-capture-single-producer.md)
+landed (journal 716), no legal program introduces a collection inside a
+capture. Its private walker in `validate.rs` (`check_len_operands` →
 `check_len_in_scope` → `check_len_in_stmt` → `flag_len_cmdsub`) still
 duplicates the canonical read walk, and deleting it stays with this task.
 The other two citing tasks are unchanged

@@ -530,10 +530,13 @@ str y=$(echo ${x:!~} tail)
 echo "<$y>"'
 [[ $rc = 0 && $out = "<kept tail>" && -z $err && -z $rerr ]]; chk 84.85
 
+# 84.87 replaces 84.86, whose `:;` forced the statement-list capture route
+# (journal 521): a capture holds one producer (DD#139), so the echo producer
+# is the one route left, and 84.85 and 84.87 pin its kept and skipped values.
 run_sash 'str x=$(- getenv SASH_ECHO_EMPTY)
-str y=$(:; echo ${x:!~} tail)
+str y=$(echo ${x:!~} tail)
 echo "<$y>"'
-[[ $rc = 0 && $out = "<tail>" && -z $err && -z $rerr ]]; chk 84.86
+[[ $rc = 0 && $out = "<tail>" && -z $err && -z $rerr ]]; chk 84.87
 
 # rq.* DD#77 rule 3 / DD#65 rule 3: an omitted or empty `:?` message
 # generates one naming the source-level subject and the actual failure
