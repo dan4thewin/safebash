@@ -1,5 +1,6 @@
 title: "Spec fixtures at fixed /tmp paths escape sash-trace's per-run isolation"
-status: open
+status: done
+outcome: pushed
 priority: P3
 kind: bug
 component: [spec, sash-trace]
@@ -70,11 +71,28 @@ These /tmp references are not shared fixtures, and stay:
 - mkdtemp.sh and trace.sh test /tmp placement itself: DD135's default
   parent and DD#138's fallback trace file.
 - cli.sh's `/tmp/tmp.nkqYLkSBp3` reproduces a mktemp name.
-- filetest.sh, harness.sh, signals.sh, types.sh, pipe_functions.sh and
-  convert.sh use /tmp as a path string or a `cd` target. wordsplit.sh's
-  39.1a and 39.1b use it in globs the compiler rejects.
+- errors.sh, filetest.sh, harness.sh, signals.sh, types.sh,
+  pipe_functions.sh and convert.sh use /tmp as a path string or a `cd`
+  target. wordsplit.sh's 39.1a and 39.1b use it in globs the compiler
+  rejects.
 - `run_sash_vanish` stages an executable under `${TMPDIR:-/tmp}`, because
   DD#23 needs a real command path at compile time. `run_sash` removes it
   before the binary runs.
 - mkfile's regex test builds `/tmp/sash_test_regex`. It is a test binary,
   not a spec fixture.
+
+## Outcome
+
+[Journal 717](../journal/717-fixtures-stay-private.md) ports the six files.
+All four gates hold:
+- The full gate passes with no new ids, retirements or flips. Its total is
+  unchanged at 14,304.
+- A fresh harvest names no /tmp fixture.
+- Four execute runs agree on every program, and match the per-program
+  prediction.
+- Neither the sweep nor the runs left a fixture.
+
+The empty /tmp/sash.<hex> directories that each execute run leaves are
+mkdtemp's results, not fixtures.
+[sash-trace-execute-leaves-mkdtemp-dirs](sash-trace-execute-leaves-mkdtemp-dirs.md)
+owns them.

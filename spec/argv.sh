@@ -445,19 +445,19 @@ run_sash 'for x in $(argv 1); do attest x [[ -n $x ]]; echo "$x"; done' p q
 # ruled 2026-10-11 that a redirect on any builtin producing no output is an
 # error, caught at parse by a closed allow-list. `argv` writes to no
 # descriptor, so it is rejected there and the splat rule never runs.
-rm -f /tmp/sash-spec-avc9
-run_sash 'for x in $(argv >/tmp/sash-spec-avc9); do attest x [[ -n $x ]]; echo "$x"; done' p q
+rm -f sash-spec-avc9
+run_sash 'for x in $(argv >sash-spec-avc9); do attest x [[ -n $x ]]; echo "$x"; done' p q
 [[ $rc != 0 && -z $out && $err == *SB4046* && $err == *argv* \
-   && ! -e /tmp/sash-spec-avc9 ]]; chk av.c9
+   && ! -e sash-spec-avc9 ]]; chk av.c9
 
 # av.c10 the sliced spelling takes the same answer.
-run_sash 'for x in $(argv 1 >/tmp/sash-spec-avc10); do attest x [[ -n $x ]]; echo "$x"; done' p q
-[[ $rc != 0 && -z $out && $err == *SB4046* && ! -e /tmp/sash-spec-avc10 ]]; chk av.c10
+run_sash 'for x in $(argv 1 >sash-spec-avc10); do attest x [[ -n $x ]]; echo "$x"; done' p q
+[[ $rc != 0 && -z $out && $err == *SB4046* && ! -e sash-spec-avc10 ]]; chk av.c10
 
 # av.c11-12 every operator, not just `>`. `2>` is the one most likely to be
 # written in the belief that it suppresses something, and `<` cannot even be
 # given a meaning — the splat reads no input.
-run_sash 'for x in $(argv 2>/tmp/sash-spec-avc11); do attest x [[ -n $x ]]; echo "$x"; done' p q
+run_sash 'for x in $(argv 2>sash-spec-avc11); do attest x [[ -n $x ]]; echo "$x"; done' p q
 [[ $rc != 0 && -z $out && $err == *SB4046* ]]; chk av.c11
 run_sash 'for x in $(argv </dev/null); do attest x [[ -n $x ]]; echo "$x"; done' p q
 [[ $rc != 0 && -z $out && $err == *SB4046* ]]; chk av.c12
@@ -469,13 +469,13 @@ run_sash 'for x in $(argv </dev/null); do attest x [[ -n $x ]]; echo "$x"; done'
 # nothing to stdout, so the redirect could never have meant anything; DG
 # ruled 2026-10-11 that a meaningless redirect is an error, not a no-op, so
 # it is SB4046 here rather than the SB5025 the splat gets.
-rm -f /tmp/sash-spec-avc13
-run_sash 'argv 1 a >/tmp/sash-spec-avc13
+rm -f sash-spec-avc13
+run_sash 'argv 1 a >sash-spec-avc13
 attest x in a [[ -n $x ]]
 for x in @a; do echo "$x"; done' p q
 [[ $rc != 0 && -z $out && $err == *SB4046* && $err == *argv* \
-   && ! -e /tmp/sash-spec-avc13 ]]; chk av.c13
-rm -f /tmp/sash-spec-avc13
+   && ! -e sash-spec-avc13 ]]; chk av.c13
+rm -f sash-spec-avc13
 
 
 set -e

@@ -843,8 +843,8 @@ f 2'
 # once: `>` must truncate a single time no matter how many commands the
 # body runs (fr.2 is that differential).
 
-frf=/tmp/sash_spec_fr_$$.txt
-frin=/tmp/sash_spec_fr_in_$$.txt
+frf=sash_spec_fr.txt
+frin=sash_spec_fr_in.txt
 
 # fr.1 the redirect reaches the body — stdout is empty, the file has it
 run_sash "fn f { echo a }

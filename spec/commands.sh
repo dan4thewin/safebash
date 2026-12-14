@@ -220,7 +220,7 @@ a
 # --- DD#14 compound redirects ---
 
 # 14.4 for...done > file → rejected (SB4021)
-run_sash 'for x in a b c; do echo $x; done > /tmp/sash_test_redir'
+run_sash 'for x in a b c; do echo $x; done > sash_test_redir'
 [[ $rc != 0 && -z $out && -n $err ]]; chk 14.4
 
 # 14.5 while...done | cmd → rejected (SB4022)
@@ -228,7 +228,7 @@ run_sash 'int i=0; while (( i < 3 )); do echo $i; (( i++ )); done | /usr/bin/wc 
 [[ $rc != 0 && -z $out && -n $err ]]; chk 14.5
 
 # 14.6 if...fi > file → rejected (SB4021)
-run_sash 'if [[ "yes" == "yes" ]]; then echo hello; fi > /tmp/sash_test_redir2'
+run_sash 'if [[ "yes" == "yes" ]]; then echo hello; fi > sash_test_redir2'
 [[ $rc != 0 && -z $out && -n $err ]]; chk 14.6
 
 # 14.17 a BARE (unquoted) nested command substitution as a command argument.
@@ -257,15 +257,15 @@ run_sash 'x=$(/bin/echo $(/bin/echo $(/bin/echo deep))); attest x [[ -n $x ]]; e
 # 14.4–14.9).
 
 # 14.13 redirect on a function definition → SB4046 (was SB5011 on the call)
-run_sash 'f() { echo hi } > /tmp/sash_test_redir3; f'
+run_sash 'f() { echo hi } > sash_test_redir3; f'
 [[ $rc != 0 && -z $out && $err == *SB4046* ]]; chk 14.13
 
 # 14.14 redirect on a declaration → SB4046 (was SB4014 "expected variable name")
-run_sash 'int x=5 > /tmp/sash_test_redir3; echo $x'
+run_sash 'int x=5 > sash_test_redir3; echo $x'
 [[ $rc != 0 && -z $out && $err == *SB4046* ]]; chk 14.14
 
 # 14.15 redirect on a bare assignment → SB4046 (was silently accepted+dropped)
-run_sash 'x=5 > /tmp/sash_test_redir3; echo $x'
+run_sash 'x=5 > sash_test_redir3; echo $x'
 [[ $rc != 0 && -z $out && $err == *SB4046* ]]; chk 14.15
 
 # 14.16 control: a plain function definition + call still works (no redirect)

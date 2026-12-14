@@ -425,6 +425,10 @@ to whole seconds even with 9p2000.L; do not weaken or skip the comparisons.
 The QEMU init mounts a guest-local tmpfs there, never a host mount.
 `setup()` owns the `_spec_tmpdirs` cleanup array; append any additional
 `mktemp -d` fixture directory to it so normal exit and failure clean it too.
+Name ordinary fixtures relative to the private directory `setup()` enters,
+where the compiled program also runs, never by a fixed /tmp path. A fixed
+name is shared across modes, sweeps and sash-trace's harvested programs,
+which outlive the spec (journal 717).
 
 **`mk gate` is the spec gate in one command, and it exits nonzero on any
 mismatch** (`contrib/gate.sh`, journal 540). It runs `mk test`, then the
