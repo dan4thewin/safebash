@@ -714,6 +714,17 @@ sweep holds rowids 8239240-8253607 at `457da06f`: 14,346 passing, 22 skipped
 and none failing. It had no ghosts, and both comparison controls passed. The
 unit tests pass 317/27/34 there too.
 
+DG then had me push main and drop the branch's worktree. That worktree's
+spec.db held the only copy of the sweeps that journals 714-719 cite by rowid.
+It was seeded from main's at rowid 8,239,239 (journal 714), so its rows
+8,239,240-8,354,045 have no counterpart in main's database. There, the same
+numbers begin with the gate above. Before removing the worktree, I kept an
+independent `.backup` of that database, compressed with zstd, at
+`/home/dg/.copilot/session-state/3aa7d418-b532-4435-a433-23cc457c36a9/files/spec-safebash-tmp-457da06f.db.zst`.
+Its 114,806 branch rows match the source, rowids included, and `zstd -d`
+restores the backup byte for byte. The merged `safebash-tmp` branch went
+with the worktree.
+
 The deferred
 [stdin-alias regression](../tasks/bug-stdin-alias-read-evades-output-ownership.md)
 is now due. Its task FLAGs four options for DG.
