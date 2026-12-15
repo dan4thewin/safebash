@@ -1594,8 +1594,7 @@ fn check_lookup_binding_suppression(stmt: &Statement, diags: &mut Vec<Diagnostic
 }
 
 fn prefixes_lookup_binding(stmt: &Statement) -> bool {
-    let (kind, _) = peel_capture_wrappers(&stmt.kind);
-    match kind {
+    match &stmt.stage_body().kind {
         StmtKind::List(list) => prefixes_lookup_binding(&list.left),
         StmtKind::Assignment(_) => {
             let mut found = false;
@@ -1691,7 +1690,7 @@ fn is_capture_condition_rhs(value: &Expr) -> bool {
         return false;
     };
     let stmt = capture.producer().statement();
-    match peel_capture_wrappers(&stmt.kind).0 {
+    match &stmt.stage_body().kind {
         StmtKind::Command(c) => {
             is_external_command_head(c) || is_intrinsic_capture_condition(stmt, c)
         }
@@ -1701,31 +1700,6 @@ fn is_capture_condition_rhs(value: &Expr) -> bool {
         }
         _ => false,
     }
-}
-
-/// Peel `Redirected` / `Suppressed` off a capture's producer, returning the
-/// innermost kind and each `Redirected` layer's list **in application order**
-/// (innermost first — an outer wrapper's redirects run after an inner one's).
-///
-/// The layers are returned rather than a yes/no flag for the reason recorded
-/// on `transform::expr_handlers::unwrap_subst_wrappers`: a caller that peels
-/// transitively but asks about redirects non-transitively disagrees with
-/// itself, which is how `$(- cmd > f)` once dropped its redirect in silence.
-fn peel_capture_wrappers(kind: &StmtKind) -> (&StmtKind, Vec<&Vec<crate::ir::Redirect>>) {
-    let mut kind = kind;
-    let mut layers = Vec::new();
-    loop {
-        match kind {
-            StmtKind::Redirected(r) => {
-                layers.push(&r.redirects);
-                kind = &r.body.kind;
-            }
-            StmtKind::Suppressed(inner) => kind = &inner.kind,
-            _ => break,
-        }
-    }
-    layers.reverse();
-    (kind, layers)
 }
 
 fn is_intrinsic_capture_condition(stmt: &Statement, c: &crate::ir::Command) -> bool {
@@ -1759,9 +1733,9 @@ fn is_external_command_head(c: &crate::ir::Command) -> bool {
 /// external command. The redirect peel matters: `$(a | b 2>f)` is a pipeline
 /// of two external commands, and refusing to look past the stage's redirect
 /// would make it disagree with `is_capture_condition_rhs`, which peels one off
-/// a bare command (`peel_capture_wrappers`). Whether a stage redirect *steals
-/// the capture* is a separate question, asked of the last stage only
-/// (`ir::redirects_preserve_capture`).
+/// a bare command through the same [`Statement::stage_body`]. Whether a stage
+/// redirect *steals the capture* is a separate question, asked of the last
+/// stage only (`ir::redirects_preserve_capture`).
 fn stmt_is_external_command(stmt: &Statement) -> bool {
     matches!(&stmt.stage_body().kind, StmtKind::Command(c) if is_external_command_head(c))
 }
@@ -2016,11 +1990,7 @@ fn for_source_scalar_cmdsubst(producer: &Statement) -> Option<String> {
         return None;
     }
     let capture = || Some("a command substitution".to_string());
-    let inner = match &producer.kind {
-        StmtKind::Redirected(r) => &r.body.kind,
-        other => other,
-    };
-    let StmtKind::Command(c) = inner else {
+    let StmtKind::Command(c) = &producer.stage_body().kind else {
         return capture();
     };
     let ExprKind::Literal(name) = &c.name.kind else {
@@ -2031,9 +2001,10 @@ fn for_source_scalar_cmdsubst(producer: &Statement) -> Option<String> {
 
 /// A capture's producer that is a bare `argv` / `keys` command — the two
 /// intrinsics whose capture denotes a collection rather than one value.
-/// Peels a redirect, so `$(argv 2>/dev/null)` is recognised.
+/// Looks through `-`, so `$(- argv 1)` is recognised; a redirect never
+/// reaches it, because every intrinsic refuses one at parse time (SB4046).
 fn stmt_is_collection_intrinsic(stmt: &Statement) -> bool {
-    stmt_command(stmt)
+    crate::ir::value_command(stmt)
         .is_some_and(|c| crate::resolve::is_collection_intrinsic(expr_literal_str(&c.name)))
 }
 
@@ -2856,7 +2827,7 @@ fn validate_expr(expr: &Expr, _parent_span: Span, diags: &mut Vec<Diagnostic>) {
 /// The capture's one producer (DD#139) is the only writer it can have, so it
 /// is the only statement asked.
 fn check_capture_has_writer(producer: &Statement, span: Span, diags: &mut Vec<Diagnostic>) {
-    if stmt_can_write_capture(&producer.kind, Vec::new()) {
+    if stmt_can_write_capture(producer, Vec::new()) {
         return;
     }
     diags.push(Diagnostic::error_span(
@@ -2871,7 +2842,7 @@ fn check_capture_has_writer(producer: &Statement, span: Span, diags: &mut Vec<Di
 }
 
 /// Could this statement still write to the enclosing `$( … )`'s capture, given
-/// the redirect layers `applied` already in force (outermost first)?
+/// the redirects `applied` already in force?
 ///
 /// **Total over `StmtKind` on purpose — do not add a wildcard.** The `true`
 /// arms are not a catch-all: each one is a claim that the form either writes
@@ -2879,24 +2850,24 @@ fn check_capture_has_writer(producer: &Statement, span: Span, diags: &mut Vec<Di
 /// and a new statement form has to make that claim for itself rather than
 /// inheriting a silent "no".
 fn stmt_can_write_capture<'a>(
-    kind: &'a StmtKind,
-    mut applied: Vec<&'a Vec<crate::ir::Redirect>>,
+    stmt: &'a Statement,
+    mut applied: Vec<&'a crate::ir::Redirect>,
 ) -> bool {
-    let (inner, mut layers) = peel_capture_wrappers(kind);
-    applied.append(&mut layers);
-    match inner {
-        StmtKind::Command(_) => {
-            crate::ir::redirects_preserve_capture(applied.into_iter().flatten())
-        }
+    let (body, redirects) = stmt.stage_body_and_redirects();
+    applied.extend(redirects);
+    match &body.kind {
+        StmtKind::Command(_) => crate::ir::redirects_preserve_capture(applied),
         // A pipeline's capture is written by its LAST stage. An earlier stage's
         // `>f` steals its own stdout from the next pipe, not from us.
         StmtKind::Pipeline(p) => match p.commands.last() {
-            Some(last) => stmt_can_write_capture(&last.kind, applied),
+            Some(last) => stmt_can_write_capture(last, applied),
             None => true,
         },
-        // `- cmd` / `! cmd` are peeled above, so these cannot survive the peel;
-        // `Redirected` likewise. Listed for totality.
-        StmtKind::Suppressed(_) | StmtKind::Negated(_) | StmtKind::Redirected(_) => true,
+        // A `true` here once answered for a last stage's `!`, which the old
+        // private peel did not look through, so `$(a | ! b >f)` escaped SB4075.
+        StmtKind::Suppressed(_) | StmtKind::Negated(_) | StmtKind::Redirected(_) => {
+            unreachable!("`stage_body_and_redirects` peels `-`, `!` and redirects")
+        }
         // Writers hidden inside a body this walk does not enter. A redirect on
         // one branch says nothing about the others, and SB4021 already rejects
         // a redirect on the compound itself — so never claim the capture is
@@ -4568,82 +4539,16 @@ fn collect_functions(stmts: &[Statement], funcs: &mut HashSet<String>) {
 
 /// Collect the names of functions used in a boolean context.
 fn collect_predicate_uses(stmts: &[Statement], funcs: &HashSet<String>, out: &mut HashSet<String>) {
-    for stmt in stmts {
-        collect_predicate_uses_stmt(stmt, funcs, out);
-    }
+    walk_stmt_tree(stmts, &mut |stmt| {
+        stmt.for_each_introduced_predicate_call(&mut |_, c| mark_predicate_call(c, funcs, out));
+    });
 }
 
-fn collect_predicate_uses_stmt(
-    stmt: &Statement,
-    funcs: &HashSet<String>,
-    out: &mut HashSet<String>,
-) {
-    match &stmt.kind {
-        StmtKind::If(i) => mark_if_predicates(i, funcs, out),
-        StmtKind::While(w) => mark_condition_predicate(&w.condition, funcs, out),
-        StmtKind::CFor(f) => mark_condition_predicate(&f.condition, funcs, out),
-        StmtKind::List(l) if matches!(l.op, ListOp::And | ListOp::Or) => {
-            // Only the LEFT operand is a predicate: its status decides whether
-            // the right side runs. The final clause's status is simply the
-            // statement's own status — nothing branches on it — so it is no
-            // more a predicate than a bare `f` statement is (DG 2026-09-07).
-            //
-            // `&&`/`||` are left-associative, so in `a && b && c` the left
-            // operand is the nested list `(a && b)`, and `mark_predicate_operand`
-            // marks both of ITS operands — correctly, since `b`'s status decides
-            // whether `c` runs. Inside an `if`/`while` condition the whole list
-            // is a predicate (via `mark_condition_predicate`), last clause
-            // included.
-            mark_predicate_operand(&l.left, funcs, out);
-        }
-        StmtKind::Pipeline(p) if p.negated => {
-            for c in &p.commands {
-                mark_predicate_operand(c, funcs, out);
-            }
-        }
-        _ => {}
-    }
-    for body in stmt.child_bodies() {
-        collect_predicate_uses(body, funcs, out);
-    }
-}
-
-fn mark_if_predicates(i: &crate::ir::If, funcs: &HashSet<String>, out: &mut HashSet<String>) {
-    mark_condition_predicate(&i.condition, funcs, out);
-    for elif in &i.elif_clauses {
-        mark_condition_predicate(&elif.condition, funcs, out);
-    }
-}
-
-/// The last statement of a condition supplies its truth value.
-fn mark_condition_predicate(
-    cond: &[Statement],
-    funcs: &HashSet<String>,
-    out: &mut HashSet<String>,
-) {
-    if let Some(last) = cond.last() {
-        mark_predicate_operand(last, funcs, out);
-    }
-}
-
-/// Record `stmt` as a predicate use if it is (or resolves through
-/// negation / `&&` / `||` to) a bare call of a known function.
-fn mark_predicate_operand(stmt: &Statement, funcs: &HashSet<String>, out: &mut HashSet<String>) {
-    match &stmt.kind {
-        StmtKind::Command(c) => {
-            let name = expr_literal_str(&c.name);
-            if !name.is_empty() && funcs.contains(name) {
-                out.insert(name.to_string());
-            }
-        }
-        StmtKind::Pipeline(p) if p.negated && p.commands.len() == 1 => {
-            mark_predicate_operand(&p.commands[0], funcs, out);
-        }
-        StmtKind::List(l) if matches!(l.op, ListOp::And | ListOp::Or) => {
-            mark_predicate_operand(&l.left, funcs, out);
-            mark_predicate_operand(&l.right, funcs, out);
-        }
-        _ => {}
+/// Record `c` as a predicate use if it calls a known function.
+fn mark_predicate_call(c: &Command, funcs: &HashSet<String>, out: &mut HashSet<String>) {
+    let name = expr_literal_str(&c.name);
+    if !name.is_empty() && funcs.contains(name) {
+        out.insert(name.to_string());
     }
 }
 
@@ -5169,7 +5074,7 @@ fn check_regex_replacements(stmts: &[Statement], diags: &mut Vec<Diagnostic>) {
 }
 
 fn check_replacement_in_stmt(stmt: &Statement, span: Span, diags: &mut Vec<Diagnostic>) {
-    let StmtKind::Command(c) = &stmt.kind else {
+    let Some(c) = crate::ir::value_command(stmt) else {
         return;
     };
     let name = expr_literal_str(&c.name);
@@ -7190,13 +7095,13 @@ fn argv_splat_self_diag(expr: &Expr, cx: &SplatCx) -> Option<Diagnostic> {
 ///
 /// Takes the `Command` rather than the `Expr` on purpose. This used to
 /// re-derive it: destructure `CommandSubstitution`, unwrap `Redirected`, match
-/// `StmtKind::Command` — a private fork of [`stmt_command`], whose own doc
-/// says it is shared so that "a second unwrap that forgot `Redirected`" cannot
-/// diverge. The fork had not forgotten `Redirected`, but it had kept
-/// `stmts.first()`, the spelling [`sole_cmdsub_command`] was *fixed away from*
-/// when `$(argv; /usr/bin/touch f)` turned out to compile clean and silently
-/// discard the `touch`. Its caller's guard masked the difference, so the copy
-/// was wrong and harmless at the same time — which is how a fork survives.
+/// `StmtKind::Command` — a private fork of the shared `stmt_command` (retired
+/// by journal 720), whose doc said it was shared so that "a second unwrap that
+/// forgot `Redirected`" could not diverge. The fork did unwrap it, but it
+/// also kept `stmts.first()`, the spelling [`sole_cmdsub_command`] was *fixed
+/// away from* when `$(argv; /usr/bin/touch f)` turned out to compile clean and
+/// silently discard the `touch`. Its caller's guard masked the difference, so
+/// the copy was wrong and harmless at once — which is how a fork survives.
 fn keys_splat_map_name(c: &Command) -> Option<&str> {
     let operand = c.args.first()?;
     // SB5062 accepts exactly the `Bare` form, and every other spelling is its
@@ -7576,23 +7481,8 @@ fn is_arrvals_splat_op(op: Option<&str>) -> bool {
 /// clean, iterated the program arguments, and never ran the `touch`. SB5113
 /// now refuses that capture outright (DD#139).
 fn sole_cmdsub_command<'a>(capture: &'a Capture, name: &str) -> Option<&'a Command> {
-    let c = stmt_command(capture.producer().statement())?;
+    let c = capture.producer().value_command()?;
     (expr_literal_str(&c.name) == name).then_some(c)
-}
-
-/// The `Command` a statement runs, looking through a redirection wrapper.
-/// Shared so that every `argv`-shape test sees the same statement — a second
-/// unwrap that forgot `Redirected` would let `$(argv >f; CMD)` back past the
-/// check that `$(argv; CMD)` fails.
-fn stmt_command(stmt: &Statement) -> Option<&Command> {
-    let inner = match &stmt.kind {
-        StmtKind::Redirected(r) => &r.body.kind,
-        other => other,
-    };
-    match inner {
-        StmtKind::Command(c) => Some(c),
-        _ => None,
-    }
 }
 
 fn taint_stmt(
@@ -9518,7 +9408,11 @@ fn predicate_node(e: &Expr, functions: &HashSet<&str>, found: &mut Vec<(Span, St
 /// What a `$( … )` in a predicate would run.
 fn capture_in_predicate(producer: &Producer, functions: &HashSet<&str>) -> String {
     const NOT_PLAIN: &str = "`$( … )` runs something other than one plain command";
-    let head = producer.value_command().map(|c| expr_literal_str(&c.name));
+    // The head beneath any `-` and redirect: `$(f 2>e)` still calls `f`.
+    let head = match &producer.statement().stage_body().kind {
+        StmtKind::Command(c) => Some(expr_literal_str(&c.name)),
+        _ => None,
+    };
     if matches!(producer.statement().kind, StmtKind::Suppressed(_))
         && !matches!(head, Some("sub" | "gsub"))
     {
@@ -9530,15 +9424,18 @@ fn capture_in_predicate(producer: &Producer, functions: &HashSet<&str>) -> Strin
     if functions.contains(head) {
         return format!("`$({head} …)` calls function `{head}`");
     }
-    // DD#63: the `s///` sugar desugars to this very call and leaves no mark,
-    // so name both spellings rather than only the one the user may not have
-    // written.
-    let sugar = match head {
+    format!("`$({head} …)` runs `{head}`{}", sub_sugar_note(head))
+}
+
+/// DD#63: the `s///` sugar desugars to a `sub` / `gsub` call and leaves no
+/// mark, so name both spellings rather than only the one the user may not
+/// have written.
+fn sub_sugar_note(head: &str) -> &'static str {
+    match head {
         "sub" => " (a `${…:s/…/…/}` expansion is that call)",
         "gsub" => " (a `${…:s/…/…/g}` expansion is that call)",
         _ => "",
-    };
-    format!("`$({head} …)` runs `{head}`{sugar}")
+    }
 }
 
 /// The calls in a DD#93 Part D conversion's value, reported at the
@@ -11059,10 +10956,7 @@ fn join_call(expr: &Expr) -> Option<&Command> {
     let ExprKind::CommandSubstitution(capture) = &expr.kind else {
         return None;
     };
-    let StmtKind::Command(c) = &capture.producer().statement().kind else {
-        return None;
-    };
-    (expr_literal_str(&c.name) == "join").then_some(c)
+    sole_cmdsub_command(capture, "join")
 }
 
 fn flag_join_arity(expr: &Expr, diags: &mut Vec<Diagnostic>) {
@@ -13546,9 +13440,7 @@ fn len_cmdsub_operand(expr: &Expr) -> Option<(String, String)> {
     let ExprKind::CommandSubstitution(capture) = &expr.kind else {
         return None;
     };
-    let StmtKind::Command(c) = &capture.producer().statement().kind else {
-        return None;
-    };
+    let c = capture.producer().value_command()?;
     let builtin = expr_literal_str(&c.name);
     if builtin != "len" {
         return None;
@@ -14940,7 +14832,7 @@ fn cmdsub_is_argv_splat(stmts: &[Statement]) -> bool {
 
 /// A statement that is the splat spelling `argv` / `argv N`.
 fn is_argv_splat_stmt(stmt: &Statement) -> bool {
-    let Some(c) = stmt_command(stmt) else {
+    let Some(c) = crate::ir::value_command(stmt) else {
         return false;
     };
     expr_literal_str(&c.name) == "argv" && argv_command_is_splat(c)

@@ -3327,11 +3327,12 @@ fn check_if(if_stmt: &If, env: &mut TypeEnv, errors: &mut Vec<TypeError>) {
 }
 
 /// DD#74 enumerates the boolean contexts: `if f`, `elif`, `while f`,
-/// `until f`, `! f`, and `f` as an operand of `&&`/`||`. A predicate is a
-/// function whose *status* something branches on; an `-> int` function's
-/// `return N` is a **value**, and a nonzero value is a **false** status — so
-/// `while f` never loops and `if ! f` takes the true branch, the opposite of
-/// what the integer suggests.
+/// `until f`, `! f`, and `f` as an operand of `&&`/`||`, each beneath its
+/// redirect (`Statement::for_each_introduced_predicate_call`, which SB4037
+/// shares). A predicate is a function whose *status* something branches on;
+/// an `-> int` function's `return N` is a **value**, and a nonzero value is a
+/// **false** status — so `while f` never loops and `if ! f` takes the true
+/// branch, the opposite of what the integer suggests.
 ///
 /// This used to run from a single caller (`check_if`, direct condition only),
 /// so five of the six contexts accepted an int function silently.
@@ -3343,7 +3344,9 @@ fn check_int_fn_predicates(program: &Program, env: &TypeEnv, errors: &mut Vec<Ty
     let mut found: Vec<(Span, String)> = Vec::new();
     for body in program.bodies() {
         walk_stmt_tree(body, &mut |stmt| {
-            stmt_predicate_positions(stmt, env, &mut found)
+            stmt.for_each_introduced_predicate_call(&mut |call, c| {
+                record_int_fn_predicate(c, call.span, env, &mut found)
+            })
         });
     }
     for (span, name) in found {
@@ -3355,62 +3358,6 @@ fn check_int_fn_predicates(program: &Program, env: &TypeEnv, errors: &mut Vec<Ty
             ),
             span,
         });
-    }
-}
-
-/// The predicate positions *this* statement introduces.
-fn stmt_predicate_positions(stmt: &Statement, env: &TypeEnv, found: &mut Vec<(Span, String)>) {
-    match &stmt.kind {
-        StmtKind::If(i) => if_predicate_positions(i, env, found),
-        // Covers `until` too — it is a `While` with `until: true`.
-        StmtKind::While(w) => condition_predicate(&w.condition, env, found),
-        StmtKind::CFor(f) => condition_predicate(&f.condition, env, found),
-        // DD#74 addendum: the TAIL of a bare `&&`/`||` *statement* is not a
-        // predicate — nothing branches on it, it is the statement's own
-        // status. The left operand is, and by left-associativity so is every
-        // middle clause (`a && b && c` is `(a && b) && c`, so recursing into
-        // the left operand reaches both `a` and `b`).
-        StmtKind::List(l) if matches!(l.op, ListOp::And | ListOp::Or) => {
-            predicate_operand(&l.left, env, found);
-        }
-        StmtKind::Pipeline(p) if p.negated && p.commands.len() == 1 => {
-            predicate_operand(&p.commands[0], env, found);
-        }
-        _ => {}
-    }
-}
-
-fn if_predicate_positions(i: &If, env: &TypeEnv, found: &mut Vec<(Span, String)>) {
-    condition_predicate(&i.condition, env, found);
-    for elif in &i.elif_clauses {
-        condition_predicate(&elif.condition, env, found);
-    }
-}
-
-/// The last statement of a condition supplies its truth value. Inside a
-/// condition the whole list is a predicate, **last clause included** (DD#74):
-/// a condition is consumed as a boolean, so its final status decides the
-/// branch. That is the one place the tail rule above does not apply.
-fn condition_predicate(cond: &[Statement], env: &TypeEnv, found: &mut Vec<(Span, String)>) {
-    if let Some(last) = cond.last() {
-        predicate_operand(last, env, found);
-    }
-}
-
-/// Record `stmt` if it is (or resolves through negation / `&&` / `||` to) a
-/// bare call of an `-> int` function. Mirrors `validate::mark_predicate_operand`,
-/// which is the same DD#74 traversal for the definite-return rule.
-fn predicate_operand(stmt: &Statement, env: &TypeEnv, found: &mut Vec<(Span, String)>) {
-    match &stmt.kind {
-        StmtKind::Command(c) => record_int_fn_predicate(c, stmt.span, env, found),
-        StmtKind::Pipeline(p) if p.negated && p.commands.len() == 1 => {
-            predicate_operand(&p.commands[0], env, found);
-        }
-        StmtKind::List(l) if matches!(l.op, ListOp::And | ListOp::Or) => {
-            predicate_operand(&l.left, env, found);
-            predicate_operand(&l.right, env, found);
-        }
-        _ => {}
     }
 }
 

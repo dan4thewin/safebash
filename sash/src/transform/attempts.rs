@@ -518,6 +518,12 @@ impl AttemptSites {
         }
     }
 
+    /// Whether `stmt` is itself a recorded attempt. The taint pass asks this at
+    /// each layer it walks, so it mirrors [`Self::statement`]'s recording
+    /// rather than peeling to a stage body: it looks through a redirect, which
+    /// that pass asks about before peeling, but not through `-`, beneath which
+    /// nothing is recorded (a suppressed call owns no attempt), nor through
+    /// `!`, beneath which the pass asks again.
     pub(crate) fn contains(&self, stmt: &Statement) -> bool {
         match &stmt.kind {
             StmtKind::Command(c) => self.calls.contains(&c.name.span),
@@ -536,12 +542,8 @@ impl AttemptSites {
         producer: &Statement,
         class: impl Fn(&str) -> Option<FnClass>,
     ) -> bool {
-        let (stmt, suppressed, negated) = producer.stage_marks();
-        let stmt = match &stmt.kind {
-            StmtKind::Redirected(r) => r.body.as_ref(),
-            _ => stmt,
-        };
-        let StmtKind::Command(c) = &stmt.kind else {
+        let (_, suppressed, negated) = producer.stage_marks();
+        let StmtKind::Command(c) = &producer.stage_body().kind else {
             return false;
         };
         !suppressed

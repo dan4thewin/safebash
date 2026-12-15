@@ -162,3 +162,17 @@ FLAG for DG: should writes and declarations of reserved/environment names be
 rejected? `int RANDOM=4` prints [4], `int HOME=3` prints [3], and `((
 SECONDS++ ))` compiles. DD125's reserved set does not cover these names, and
 DD79 Part 2 governs only SB5031.
+
+## Peel consolidation, 2026-12-15
+
+[Journal 720](../journal/720-one-peel-three-views.md) closed
+`bug-peel-family-classifiers`. `$(- len a)` now reads through the same peel
+as `$(len a)`, so batch-531's B42 has only this task's half left. I measured
+that half on base `04994bf2` and on journal 720's build, and both builds gave
+the same results:
+- `x=$(len HOME)` and `x=$(- len HOME)`, each followed by `echo "[$x]"`,
+  panic natively at `codegen/types.rs:341:28` ("ICE: undefined arrlen:
+  HOME").
+- In C, both compile and print `[4294926249]`.
+
+Batch-531 keeps B42 unticked until this task lands.

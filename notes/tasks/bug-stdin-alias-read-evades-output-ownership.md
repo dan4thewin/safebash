@@ -66,7 +66,7 @@ The AI rejected that.
 
 ## Repair question
 
-FLAG for DG. The options I see each apply to both passes:
+FLAG for DG: The options I see each apply to both passes:
 1. Count conservatively. Any explicit input open in a body fed a producer's
    output may name the inherited stdin. It counts as a site for whatever
    feeds that stdin, and it carries those origins beside its own. This is

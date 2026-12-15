@@ -645,7 +645,12 @@ fn try_dispatch_argv_splat(
 /// If `word` is `$(argv)` or `$(argv N)`, return the start index
 /// (0 for bare `$(argv)`, N for `$(argv N)` with a literal N).
 ///
-/// **The producer must be undecorated.** This was `stmts.first()`, which made
+/// The producer is read through
+/// [`Producer::value_command`](crate::ir::Producer::value_command), which looks
+/// through `-` only: `$(- argv 1)` is the same slice as `$(argv 1)` (DD#55).
+/// A redirect, a `!` or any other producer answers `None`.
+///
+/// It once read `stmts.first()`, which made
 /// `for x in $(argv; /usr/bin/touch f)` an argv-slice loop and silently
 /// discarded the `touch` — `lower_for_argv_slice` lowers the slice, not the
 /// body. A capture now holds one producer (DD#139), so that shape has no
@@ -654,8 +659,8 @@ fn try_dispatch_argv_splat(
 /// It also used to look *through* `StmtKind::Redirected`, which was the same
 /// bug wearing the other hat: `for x in $(argv >f)` compiled, iterated the
 /// arguments and never created the file. Narrowing to one statement had fixed
-/// only the half anyone had thought to test. A redirected body now falls to
-/// the `Command` match below and answers `None`.
+/// only the half anyone had thought to test. A redirected producer now
+/// answers `None`.
 ///
 /// Both shapes are refused before this — a second statement by SB5113, a
 /// redirect on `argv` at parse time (SB4046); this is the half that made them
@@ -664,9 +669,7 @@ fn argv_splat_start(word: &Expr) -> Option<i64> {
     let ExprKind::CommandSubstitution(capture) = &word.kind else {
         return None;
     };
-    let StmtKind::Command(c) = &capture.producer().statement().kind else {
-        return None;
-    };
+    let c = capture.producer().value_command()?;
     if literal_name_of(&c.name) != "argv" {
         return None;
     }
@@ -1211,15 +1214,17 @@ mod invariant_tests {
     #[test]
     fn an_argv_slice_does_not_discard_a_producer_wrapper() {
         let argv = Statement::command(Expr::literal("argv", sp()), vec![], sp());
-        let suppressed = Statement::new(StmtKind::Suppressed(Box::new(argv.clone())), sp());
         let redirected = Statement::new(
             StmtKind::Redirected(Redirected {
-                body: Box::new(argv),
+                body: Box::new(argv.clone()),
                 redirects: vec![],
             }),
             sp(),
         );
-        for producer in [suppressed, redirected] {
+        let suppressed_redirect =
+            Statement::new(StmtKind::Suppressed(Box::new(redirected.clone())), sp());
+        let negated = Statement::new(StmtKind::Negated(Box::new(argv)), sp());
+        for producer in [redirected, suppressed_redirect, negated] {
             let word = Expr::new(
                 ExprKind::CommandSubstitution(Capture::Producer(Producer::new(producer))),
                 sp(),

@@ -1,19 +1,36 @@
 title: Status
-modified: 2026-12-14
+modified: 2026-12-15
 
 # Current status
 
 ## Focus
+
+**The peel family is fixed (2026-12-15).** DG asked me to "tackle the peel
+bug, make such use of the WIP code as seems worthwhile", and
+[the task](tasks/bug-peel-family-classifiers.md) is closed. A classifier
+that matched a statement's or a capture producer's kind now looks through
+`-`, `!` or a redirect as its question requires. One loop,
+`Statement::peel_wrappers`, serves three views: `Value` (what a capture
+binds), `Predicate` (the call a condition tests) and `Stage` (what a stage
+or producer runs). The private peels are gone, and validate and type_check
+share one predicate traversal; type_check's own copy had let
+`if f >/dev/null` on an `-> int` function escape SB4030. The design and
+most of the moves are session 80958ae7's patch, which I ported onto DD139;
+branch `peel-wip-80958ae7` still holds it. Three pre-existing bugs gained
+tasks:
+[`- wait` deciding a condition](tasks/bug-suppressed-wait-condition-reads-stale-test.md)
+(P2; the backends disagree),
+[SB5073's position wording](tasks/bug-sb5073-misdescribes-position.md) and
+[a doubled `slice` report](tasks/bug-suppressed-slice-condition-reports-twice.md)
+(both P3). sash-trace's harvest now clears its corpus first.
+[Journal 720](journal/720-one-peel-three-views.md) records the work and
+lists the choices DG did not make, for his veto.
 
 **The DD139 branch is on main (2026-12-14).** DG had main fast-forwarded
 from `755ab7be` to `safebash-tmp` at `457da06f`. The merge brings in DD139,
 the site-based SB5100 and DD128 rule 9 (the three entries below). The gate
 then passed in main's own worktree, with its predicted counts
 ([journal 719](journal/719-disposal-before-overwrite.md)).
-Session 80958ae7 had left an uncommitted peel P1 patch, which conflicts with
-DD139. It is preserved on branch `peel-wip-80958ae7`.
-[The peel task](tasks/bug-peel-family-classifiers.md) records the patch, its
-34 specs measured on DD139, and a port.
 
 **A write over an undisposed acquisition is refused (DD128 rule 9,
 2026-12-14).** DG ruled on 2026-12-09 that there is no valid use for
@@ -71,7 +88,7 @@ the 75 predicted ids red.
 construction (cap.76). `$(exec f)` still draws SB5011 until
 [capture-exec-fork](tasks/capture-exec-fork.md) lands. The converter's
 [hoisting](tasks/convert-capture-hoisting.md) follows it and coordinates with
-the `sash-convert-713` batch; the peel family comes after. DG's rulings on
+the `sash-convert-713` batch. DG's rulings on
 DD139's FLAGs (F1-F5) stand as
 [journal 714](journal/714-captures-hold-one-producer.md) records them. A
 `$(keys k)` or `$(argv)` nested in a producer's operand still ICEs, now at
@@ -99,12 +116,13 @@ backends share the checked-literal backstop.
 [Journal 712](journal/712-return-is-an-integer-sink.md) records acceptance.
 The arithmetic `strlen` and scalar-subscript P1s remain closed
 ([711](journal/711-length-is-a-read.md),
-[710](journal/710-cells-inside-arithmetic-tests.md)); the peel-family
-classifiers, broader `direct_exprs` cleanup and remaining chain stay open.
+[710](journal/710-cells-inside-arithmetic-tests.md)), and the peel-family
+classifiers are fixed ([720](journal/720-one-peel-three-views.md)); broader
+`direct_exprs` cleanup and the remaining chain stay open.
 
-**Backlog handoff.** Of 637 tasks, 485 are done and 152 open: 67 bugs,
-26 compiler, 24 questions, 10 cleanup, 8 tooling, 7 component, 6 audit and
-4 docs. 61 open tasks await DG's ruling: the 24 questions and 37 other
+**Backlog handoff.** Of 649 tasks, 489 are done and 160 open: 72 bugs,
+26 compiler, 24 questions, 11 cleanup, 10 tooling, 7 component, 6 audit and
+4 docs. 63 open tasks await DG's ruling: the 24 questions and 39 other
 FLAGs. [Journal 709](journal/709-backlog-grooming.md) records the grooming;
 [AGENTS.md](../AGENTS.md) holds the status/outcome/kind vocabulary. The lost
 regex write-up is required by the
@@ -118,7 +136,8 @@ order, each item with the full completion procedure:
    (done, [journal 695](journal/695-function-names-every-binder-every-read.md)),
    [match-capture ICE](tasks/bug-match-out-array-capture-operand-ice.md)
    (done, [journal 696](journal/696-match-operands-that-capture.md)),
-   [peel-family classifiers](tasks/bug-peel-family-classifiers.md) and
+   [peel-family classifiers](tasks/bug-peel-family-classifiers.md)
+   (done, [journal 720](journal/720-one-peel-three-views.md)) and
    [`return` status operands](tasks/bug-return-status-string-operand.md)
    (done, [journal 712](journal/712-return-is-an-integer-sink.md)).
 2. Taint enforcement:
@@ -138,7 +157,7 @@ order, each item with the full completion procedure:
    [hoisting order](tasks/q-capture-hoisting-order.md).
 
 The match-capture work found two pre-existing bugs. Under the bug policy they
-come next, before the peel-family classifiers:
+came next, before the peel-family classifiers:
 [top-level loops reset an auto-declared fill target](tasks/bug-loop-autodeclared-fill-target-resets.md)
 (done, [journal 697](journal/697-global-fill-targets-append.md)) and
 [SB5055 is not enforced in function bodies](tasks/bug-sb5055-not-enforced-in-function-bodies.md)
@@ -521,6 +540,17 @@ limitation with its guard and the combined-attest guidance.
 
 ## Just completed
 
+- **The peel family is fixed.** At DG's direction, one wrapper peel with
+  three views replaces the classifiers' private peels, so a form under `-`,
+  `!` or a redirect no longer skips its check, draws another form's
+  diagnostic or reaches an ICE. One predicate traversal replaces validate's
+  and type_check's copies. The design and most of the moves are session
+  80958ae7's patch, ported onto DD139. peel.sh's 40 specs, three reversion
+  stubs and four controls pin it; one control showed the patch's peel.20 to
+  be a rival, and it is retired. The work fixed three faults outside the
+  task's table (N1-N3) and filed three pre-existing bugs. Trace campaign 4
+  matches its prediction, on a harvest that now clears its corpus.
+  [Journal 720](journal/720-one-peel-three-views.md) records it.
 - **A write over an undisposed acquisition is refused.** At DG's ruling,
   SB5114 refuses re-acquisition, appends, declarations, `unset`, reader and
   fill targets and `for` binders over an acquisition nothing has disposed
@@ -1032,25 +1062,27 @@ limitation with its guard and the combined-attest guidance.
 
 ## Last recorded gate
 
-The post-merge gate passes in main's worktree at rows 8239240-8253607 of
-main's spec.db, at `457da06f`. Its run is recorded in
-[journal 719](journal/719-disposal-before-overwrite.md).
-- It ran 14368 checks: 7339 native and 7029 C.
-- 14346 passed, and 22 C checks were skipped.
-- It recorded the 366 first-ever ids and 428 retirements predicted, and no
+The peel's last gate passes in main's worktree at rows 8296940-8311387 of
+main's spec.db. Its rows record `04994bf2`, the commit the then-uncommitted
+work sat on. [Journal 720](journal/720-one-peel-three-views.md) records all
+four of the peel's gates, rows 8253608-8311387.
+- It ran 14448 checks: 7379 native and 7069 C.
+- 14426 passed, and 22 C checks were skipped.
+- It recorded the two retirements predicted, no first-ever ids, and no
   failures, flips or ghosts.
 - Compiler, converter and expand units pass 317/27/34.
 
-The rows that journals 714-719 cite are in the dropped branch worktree's
-spec.db, not main's, whose rows from 8239240 are other sweeps. Journal 719
-gives the archive's path.
+The branch sweeps that journals 714-719 cite by rowid lived in the dropped
+worktree's spec.db, whose rowids 8239240-8354045 overlap main's numbering.
+In main's spec.db the same numbers hold its post-merge gate (journal 719)
+and the peel's gates. Journal 719 gives the archive's path.
 
 <!-- BEGIN: mk-status (regenerated by contrib/status-update.sh) -->
 ## Current branch: main
 
-## Spec status: 14346 passing / 0 failing of 14368 (spec.db @ 457da06f)
+## Spec status: 14426 passing / 0 failing of 14448 (spec.db @ 04994bf2)
 
-_Regenerated 2026-12-14 by `mk status`. Edits inside this block will be
+_Regenerated 2026-12-15 by `mk status`. Edits inside this block will be
 overwritten; edit outside the BEGIN/END markers._
 <!-- END: mk-status -->
 

@@ -144,6 +144,37 @@ pub(crate) fn splat_collection_name(kind: &ExprKind) -> Option<&str> {
         .then_some(pe.name.as_str())
 }
 
+/// Which wrappers [`Statement::peel_wrappers`] looks through. Each view is
+/// the shape one family of classifiers asks about, and all three share that
+/// one loop, so no classifier needs a private peel:
+///
+/// - `Value` looks through `-` only: what a capture binds (DD#55 —
+///   suppression changes checking, not what runs or what it yields).
+///   [`value_command`] says why a redirect stays.
+/// - `Predicate` looks through `!` and a redirect: the call whose status a
+///   condition tests. A `-` stays, because what a suppressed call means where
+///   its status is consumed is for the suppression rules to say (SB4076).
+/// - `Stage` looks through all three: what a pipeline stage, or a capture's
+///   producer, runs.
+#[derive(Clone, Copy)]
+enum WrapperView {
+    Value,
+    Predicate,
+    Stage,
+}
+
+/// The last statement of a condition supplies its truth value (DD#74), so
+/// that is the operand [`Statement::for_each_introduced_predicate_call`]
+/// visits.
+fn visit_condition_calls<'a>(
+    cond: &'a [Statement],
+    visit: &mut impl FnMut(&'a Statement, &'a Command),
+) {
+    if let Some(last) = cond.last() {
+        last.for_each_predicate_call(visit);
+    }
+}
+
 impl Statement {
     /// Shorthand: a simple command with name and args.
     pub fn command(name: Expr, args: Vec<Expr>, span: Span) -> Self {
@@ -306,17 +337,106 @@ impl Statement {
     }
 
     /// The statement a pipeline stage actually runs, beneath its `-` / `!`
-    /// marks and its redirect. **Every stage classifier peels through this.**
+    /// marks and its redirect. **Every stage classifier peels through this**,
+    /// and so does every classifier of what a capture's producer runs.
     /// Private copies of this loop once hid suppressed external producers
-    /// from both taint passes. DD#127 now taints every pipe read, but stage
+    /// from both taint passes, and let `$(a | ! b >f)` abandon its capture
+    /// without SB4075. DD#127 now taints every pipe read, but stage
     /// resolution and grammar checks still need the same underlying command.
     pub fn stage_body(&self) -> &Statement {
+        self.peel_wrappers(WrapperView::Stage).0
+    }
+
+    /// [`Self::stage_body`] with the redirects it looks through, for a
+    /// classifier that judges those as well as the command beneath them.
+    pub(crate) fn stage_body_and_redirects(&self) -> (&Statement, Vec<&Redirect>) {
+        self.peel_wrappers(WrapperView::Stage)
+    }
+
+    /// The call a condition tests, beneath its `!` and its redirect
+    /// ([`WrapperView`]'s `Predicate`).
+    pub(crate) fn predicate_body(&self) -> &Statement {
+        self.peel_wrappers(WrapperView::Predicate).0
+    }
+
+    /// DD#74: each call whose status a boolean context consumes when this
+    /// statement is one of its operands — beneath `!` and a redirect
+    /// ([`Self::predicate_body`]) and through both operands of `&&`/`||`.
+    /// `visit` also gets the call's own statement, for its span.
+    pub(crate) fn for_each_predicate_call<'a>(
+        &'a self,
+        visit: &mut impl FnMut(&'a Statement, &'a Command),
+    ) {
+        let body = self.predicate_body();
+        match &body.kind {
+            StmtKind::Command(c) => visit(body, c),
+            StmtKind::Pipeline(p) if p.negated && p.commands.len() == 1 => {
+                p.commands[0].for_each_predicate_call(visit);
+            }
+            StmtKind::List(l) if matches!(l.op, ListOp::And | ListOp::Or) => {
+                l.left.for_each_predicate_call(visit);
+                l.right.for_each_predicate_call(visit);
+            }
+            _ => {}
+        }
+    }
+
+    /// [`Self::for_each_predicate_call`] over the boolean contexts this
+    /// statement introduces (DD#74): the last statement of each `if`, `elif`,
+    /// `while`, `until` and C-`for` condition, a `!` operand, and the left
+    /// operand of an `&&`/`||` statement. Inside a condition the whole list
+    /// is consumed, last clause included; a statement's own tail is not,
+    /// since nothing branches on it (DG 2026-09-07), and a middle clause is
+    /// reached through the left operand's list.
+    ///
+    /// Callers visit every statement (`walk_stmt_tree`) and must tolerate
+    /// repeats: the call in `if ! f` is reached through the `if` and again
+    /// through the `!` statement the descent finds in its condition.
+    /// SB4037's predicate marking (`validate`) and SB4030's int-function check
+    /// (`type_check`) both do. Each used to keep a private copy of this
+    /// traversal; B121's fix taught validate's to look through a redirect,
+    /// and type_check's went on letting `if f >/dev/null` on an `-> int`
+    /// function past SB4030 (journal 720).
+    pub(crate) fn for_each_introduced_predicate_call<'a>(
+        &'a self,
+        visit: &mut impl FnMut(&'a Statement, &'a Command),
+    ) {
+        match &self.kind {
+            StmtKind::If(i) => {
+                let elifs = i.elif_clauses.iter().map(|e| &e.condition);
+                for cond in std::iter::once(&i.condition).chain(elifs) {
+                    visit_condition_calls(cond, visit);
+                }
+            }
+            // Covers `until` too — it is a `While` with `until: true`.
+            StmtKind::While(w) => visit_condition_calls(&w.condition, visit),
+            StmtKind::CFor(f) => visit_condition_calls(&f.condition, visit),
+            StmtKind::List(l) if matches!(l.op, ListOp::And | ListOp::Or) => {
+                l.left.for_each_predicate_call(visit);
+            }
+            StmtKind::Pipeline(p) if p.negated => self.for_each_predicate_call(visit),
+            _ => {}
+        }
+    }
+
+    /// The one peel behind every [`WrapperView`], with the redirects it looked
+    /// through. The parser builds at most one redirect layer, directly around
+    /// a command (`parse_command`), and lowering carries no more, so the order
+    /// across layers is never observed; they are listed outermost first.
+    fn peel_wrappers(&self, view: WrapperView) -> (&Statement, Vec<&Redirect>) {
         let mut cur = self;
+        let mut redirects = Vec::new();
         loop {
-            match &cur.kind {
-                StmtKind::Suppressed(inner) | StmtKind::Negated(inner) => cur = inner,
-                StmtKind::Redirected(r) => cur = &r.body,
-                _ => return cur,
+            match (&cur.kind, view) {
+                (StmtKind::Suppressed(inner), WrapperView::Value | WrapperView::Stage)
+                | (StmtKind::Negated(inner), WrapperView::Predicate | WrapperView::Stage) => {
+                    cur = inner;
+                }
+                (StmtKind::Redirected(r), WrapperView::Predicate | WrapperView::Stage) => {
+                    redirects.extend(&r.redirects);
+                    cur = &r.body;
+                }
+                _ => return (cur, redirects),
             }
         }
     }
@@ -670,17 +790,20 @@ pub fn walk_all_exprs<'a>(stmt: &'a Statement, f: &mut impl FnMut(&'a Expr)) {
 /// The shared peel for a capture-shape recogniser: [`Producer::value_command`]
 /// and the signature scan's `cmdsub_reads_whole_args` go through it, so
 /// `$(- join args)` reads the whole argument list just as `$(join args)` does.
-/// A recogniser that matches `StmtKind::Command` itself forgets `Suppressed`;
-/// the ones that still do are listed in
-/// `notes/tasks/bug-peel-family-classifiers.md`.
+/// A recogniser that matches `StmtKind::Command` itself forgets `Suppressed`.
 ///
-/// A `Redirected` statement is not peeled, and for these callers there is
-/// nothing to peel: every intrinsic refuses a redirect at parse time (SB4046),
-/// so a redirected producer is never one of the commands they look for.
+/// A `Redirected` statement is not peeled. Most callers look for an
+/// intrinsic, and every intrinsic refuses a redirect at parse time (SB4046),
+/// so a redirected producer is never one of the commands they look for. Type
+/// checking's `command_substitution_type` and resolution's
+/// `substitution_value_calls` also read a function call through it, and so
+/// treat a redirected call as an ordinary capture of its output;
+/// `notes/tasks/bug-int-capture-redirect-switches-kind.md` owns that
+/// boundary. A classifier of what a producer runs, redirect or not, uses
+/// [`Statement::stage_body`].
 pub(crate) fn value_command(stmt: &Statement) -> Option<&Command> {
-    match &stmt.kind {
+    match &stmt.peel_wrappers(WrapperView::Value).0.kind {
         StmtKind::Command(c) => Some(c),
-        StmtKind::Suppressed(inner) => value_command(inner),
         _ => None,
     }
 }
@@ -763,9 +886,7 @@ pub fn literal_word_text(expr: &Expr) -> Option<String> {
 /// SB5113 and has no carrier (DD#139) — and if one ever did, it would be
 /// iterated as words rather than mis-lowered as a collection.
 pub fn for_head_keys(producer: &Producer) -> Option<&Expr> {
-    let StmtKind::Command(c) = &producer.statement().kind else {
-        return None;
-    };
+    let c = producer.value_command()?;
     let ExprKind::Literal(name) = &c.name.kind else {
         return None;
     };

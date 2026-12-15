@@ -47,11 +47,12 @@ def mutations(doc, text):
 
 def harvest_controls(sash, script):
     with tempfile.TemporaryDirectory(prefix='sash-harvest-') as directory:
-        for name, cpp, tour, succeeds in (
-            ('native-only', None, True, True),
-            ('with-cpp', True, True, True),
-            ('empty-cpp', False, True, False),
-            ('missing-tour', True, False, False),
+        for name, cpp, tour, succeeds, stale in (
+            ('native-only', None, True, True, False),
+            ('with-cpp', True, True, True, False),
+            ('empty-cpp', False, True, False, False),
+            ('missing-tour', True, False, False, False),
+            ('reharvest', None, True, True, True),
         ):
             root = Path(directory) / name
             tests = root / 'sash-trace/tests'; tests.mkdir(parents=True)
@@ -72,6 +73,10 @@ def harvest_controls(sash, script):
                     (generated / 'cpp.sb').write_text('echo supplement\n')
                     expected.add('echo supplement\n')
             corpus = root / 'corpus'
+            if stale:
+                # An earlier harvest's program, which the suite no longer compiles.
+                (corpus / 'src').mkdir(parents=True); (corpus / 'src/stale.sb').write_text('echo stale\n')
+                (corpus / 'ir').mkdir(); (corpus / 'ir/stale.json').write_text('{}')
             result = subprocess.run(
                 ['bash', str(tests / 'harvest.sh'), str(Path(sash).resolve()), str(corpus)],
                 env=dict(os.environ, TMPDIR=str(scratch)), capture_output=True, timeout=30)
@@ -86,7 +91,7 @@ def harvest_controls(sash, script):
             else:
                 missing = 'sash-cpp/tests/generated' if not cpp else 'docs/tour'
                 assert missing.encode() in result.stderr, (name, result.stderr)
-    print('Trace corpus controls passed: optional C++ fixtures, required tour inputs.')
+    print('Trace corpus controls passed: optional C++ fixtures, required tour inputs, earlier harvests replaced.')
 
 def main():
     p = argparse.ArgumentParser()

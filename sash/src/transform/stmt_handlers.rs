@@ -1847,27 +1847,12 @@ fn reject_resultless_capture_condition(a: &Assignment, state: &mut VersionState)
 /// Named status captures use the caller-owned path above; other function
 /// kinds cannot fall through to the external/pipeline capture path.
 fn capture_condition_head_is_user_fn(producer: &Statement, state: &VersionState) -> bool {
-    match peel_capture_wrappers(&producer.kind) {
+    match &producer.stage_body().kind {
         StmtKind::Command(c) => {
             matches!(&c.name.kind, ExprKind::Literal(n)
                 if state.function_bodies.contains_key(n.as_str()))
         }
         _ => false,
-    }
-}
-
-/// Peel `Redirected` / `Suppressed` wrappers off a capture's producer.
-/// The transform's counterpart to `validate::peel_capture_wrappers`, which
-/// also reports the redirects it stripped; here only the innermost kind
-/// matters, because whether those redirects are legal was settled by SB4075.
-fn peel_capture_wrappers(kind: &StmtKind) -> &StmtKind {
-    let mut kind = kind;
-    loop {
-        match kind {
-            StmtKind::Redirected(r) => kind = &r.body.kind,
-            StmtKind::Suppressed(inner) => kind = &inner.kind,
-            _ => return kind,
-        }
     }
 }
 

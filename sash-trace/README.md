@@ -80,8 +80,8 @@ A program that uses fd 99 itself cannot be compiled with `--trace` (SB5112).
 | Target | What it checks |
 |---|---|
 | `build`, `check` | Locked build; `cargo fmt` and clippy with warnings denied |
-| `corpus` | Harvests every program the native spec suite compiles and the tour, plus generated C++ fixtures when `sash-cpp/` is present, and exports their IR. Runs spec files: serialize with other spec campaigns |
-| `cli-test` | Malformed and unsupported documents are refused with no output; harvesting works without C++, and missing required inputs still fail |
+| `corpus` | Harvests every program the native spec suite compiles and the tour, plus generated C++ fixtures when `sash-cpp/` is present, and exports their IR. It first removes an earlier harvest's sources and IR. Runs spec files: serialize with other spec campaigns |
+| `cli-test` | Malformed and unsupported documents are refused with no output; harvesting works without C++, missing required inputs still fail, and a re-harvest keeps nothing from the previous one |
 | `roundtrip` | Printed source re-exports to the same program tree and checked facts (ignoring locations and authored command spellings), and printing again is stable; augmented source compiles with `--trace` |
 | `execute` | Original, printed and augmented programs give identical stdout, stderr and status; the augmented one runs with fd 99 on a log |
 | `controls` | Disables each mechanism in a private copy and requires the matching harness to fail |

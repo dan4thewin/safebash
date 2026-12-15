@@ -143,3 +143,14 @@ a `$?` read after an all-suppressed pipeline reads 0 instead of drawing
 SB5012, and `return $?` forwards it. That is status availability, outside
 this task's consumer positions, but it needs this task's all-suppressed
 classification. Land the classification once and use it in both.
+
+## Backend divergence, 2026-12-15
+
+[bug-suppressed-wait-condition-reads-stale-test](bug-suppressed-wait-condition-reads-stale-test.md)
+(P2, journal 720): `- wait` in a condition or an `&&`/`||` decision compiles,
+and the backends disagree about it. Native reads whatever truth value the last
+test left, because `emit_wait` never sets one, and C always takes the true
+branch. Every other suppressed head probed is wrong only in the way this task
+already records: it compiles, but gives one answer in both backends.
+Delivering this task closes that bug as superseded. A `wait`-only subset may
+land first, as journal 663 did for `getenv`.

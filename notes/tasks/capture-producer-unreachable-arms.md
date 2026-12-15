@@ -22,10 +22,16 @@ not mix behaviour with dead-code removal.
 
 SB4075's writer check, `check_capture_has_writer`, asks this function whether
 a capture's producer can still write the capture. After
-`peel_capture_wrappers`, a producer is a `Command`, or a `Pipeline` whose last
-stage is a command. The arms for `If`, `While`, `CFor`, `For`, `Case`,
-`Group`, `List`, `ReturnProducer`, `Assignment`, `Declaration`, `Function`
-and `ArithTest` answer `true` for statements that never get there:
+`Statement::stage_body_and_redirects` peels its `-`, `!` and redirects, a
+producer is a `Command`, or a `Pipeline` whose last stage is a command. (That
+shared peel replaced the private `peel_capture_wrappers`, and the three
+wrapper arms became `unreachable!`, in
+[journal 720](../journal/720-one-peel-three-views.md). The old peel never
+looked through `!`, though the comment on those arms said it did, so the
+`Negated` arm's `true` let `$(a | ! b >f)` escape SB4075.) The arms for
+`If`, `While`, `CFor`, `For`, `Case`, `Group`, `List`, `ReturnProducer`,
+`Assignment`, `Declaration`, `Function` and `ArithTest` answer `true` for
+statements that never get there:
 - SB5113 refuses each of them as a capture's statement.
 - As a pipeline's last stage inside a capture, a `while` is SB5113
   (`$(/bin/echo x | while readline q { … })`, 1:23), and a group or an `if`

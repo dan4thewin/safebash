@@ -140,3 +140,47 @@ capture. Its private walker in `validate.rs` (`check_len_operands` →
 duplicates the canonical read walk, and deleting it stays with this task.
 The other two citing tasks are unchanged
 ([journal 714](../journal/714-captures-hold-one-producer.md)).
+
+## Wrapper peels, 2026-12-15
+
+[Journal 720](../journal/720-one-peel-three-views.md) made
+`Statement::peel_wrappers` the one peel through `-`, `!` and a redirect,
+with a view per question (`Value`, `Predicate`, `Stage`). It deleted:
+- validate's `peel_capture_wrappers`, which looked through `-` and a
+  redirect but not `!`, and whose doc cited the removed
+  `unwrap_subst_wrappers`;
+- a copy of it in `transform/stmt_handlers.rs`;
+- validate's predicate traversal (`collect_predicate_uses_stmt`,
+  `mark_if_predicates`, `mark_condition_predicate`,
+  `mark_predicate_operand`) and type_check's copy of it
+  (`stmt_predicate_positions`, `if_predicate_positions`,
+  `condition_predicate`, `predicate_operand`). Both now run
+  `Statement::for_each_introduced_predicate_call`.
+
+The type_check copy is this task's pattern again. The peel fix reached
+validate's traversal, so a redirected void predicate became SB4037, and
+type_check's copy kept the old shape: a redirected int function in a
+condition, or as a list's left operand, still compiled where SB4030 should
+fire (peel.38-.41).
+
+Seven statement-shape predicates still match the wrappers by hand, and six
+of them look through only part of the set. I read each. I did not establish
+whether each omission is justified, and the list is what I came across, not
+a census:
+- `classify_producer` (function_facts.rs) looks through a redirect only.
+  Its `Status` doc lists a negation among the shapes that yield a status
+  the caller can see, and says nothing about `-`.
+- `check_void_suppression` (transform/statements.rs) receives the statement
+  under a `-` and looks through a redirect. SB4019 refuses `- !`.
+- `leaf_status_after` (validate.rs) looks through a redirect only. Its
+  comment cites DD#55 (spec 55.15) for not looking through `-`.
+- `stmt_backgrounds_job` and `stmt_reaps_child` (validate.rs) look through
+  `-` and a redirect, not `!`. I did not check whether `!` can reach
+  either.
+- `check_cmd_at` (validate.rs) looks through `-` and hands every other
+  shape to `check_stmt_bodies` at `CmdPos::Statement`. That loss of
+  position is [bug-sb5073-misdescribes-position](bug-sb5073-misdescribes-position.md).
+- `stmt_always_ends` (validate.rs) recurses through all three wrappers; its
+  `_ => false` arm is unaudited.
+
+Gate 1's enumeration of module-private duplicates is still undone.

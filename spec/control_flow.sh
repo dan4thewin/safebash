@@ -603,9 +603,11 @@ run_sash 'for v in "$(getcwd)" { echo "$v" }'
 
 # fs.4 an intrinsic taking arguments is still a scalar. This one used to be
 # SB5020 (getenv is tainted); the source-shape rule is the more specific
-# complaint and now fires first.
+# complaint and now fires first. The `-` does not hide the head from the
+# message (bug-peel-family-classifiers N2): it said "a command substitution".
 run_sash 'for v in $(- getenv HOME) { echo "$v" }'
-[[ $rc != 0 && -z $out && $err == *SB5009* ]]; chk fs.4
+[[ $rc != 0 && -z $out \
+   && $err == *':1:10: error [SB5009] `$(getenv)` in a for-loop is a single scalar'* ]]; chk fs.4
 
 # fs.5 `$(join a)` returns ONE joined string, so it is a scalar even though
 # its argument is a collection.
