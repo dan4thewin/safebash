@@ -1875,10 +1875,11 @@ fn check_for_word(w: &Expr, diags: &mut Vec<Diagnostic>) {
                 "{spelling} in a for-loop is a single scalar, not a collection \
                  — word splitting is eliminated by design, so this could only \
                  ever run one iteration; iterate an array instead \
-                 (`for x in @arr`), stream a command's output a line at a time \
-                 with `cmd | while readline x {{ … }}`, split a value into an \
-                 array with `read -a arr`, or use the value directly without a \
-                 loop"
+                 (`for NAME in @ARRAY`), stream a command's output a line at a \
+                 time with `CMD | while readline NAME {{ … }}`, split a value \
+                 into an array with `if matchall $VALUE '[^ ]+' ARRAY {{ … }}` \
+                 (or `read $VALUE ARRAY` on NUL boundaries), or use the value \
+                 directly without a loop"
             ),
         ));
     }

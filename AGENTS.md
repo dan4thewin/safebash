@@ -404,6 +404,10 @@ To cancel a queued QEMU run, signal its verified `qemu-spec.py` controller
 and verify that its guest/helpers exit and its history lock is released.
 Stopping only the outer shell can leave `timeout`/`mk` and the sweep alive.
 Never delete the lock or select another history to bypass an active owner.
+An ordinary `mk gate` has the same hazard: its outer `timeout` and
+`spec/run.sh`'s inner one each lead a process group, and stopping the calling
+shell left both running (journal 722). Signal the inner `timeout`, then the
+outer, and confirm both groups are gone; a leftover sweep interleaves rows.
 
 `SPEC_COMPILE_TIMEOUT` gives compiler/converter/C-tool calls an independent
 budget, falling back to `SPEC_TIMEOUT` when unset. `SPEC_TIMEOUT` still

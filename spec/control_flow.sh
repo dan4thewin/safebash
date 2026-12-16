@@ -5,7 +5,7 @@
 set -eu
 . common.sh
 setup control_flow
-plan=177
+plan=179
 echo "1..$plan" >&3
 
 set +e
@@ -693,6 +693,24 @@ for k in $(keys m; /bin/echo e) { echo "[$k]" }'
 # fs.11-fs.13 each pinned for a different wrapper.
 run_sash 'for k in $(/bin/echo a 2>/dev/null) { attest k [[ -n $k ]]; echo "[$k]" }'
 [[ $rc != 0 && -z $out && $err == *SB5009* ]]; chk fs.15
+
+# fs.16 SB5009's advice for splitting a value names spellings the language
+# accepts. It used to offer `read -a arr`, a flag DD#99 retired (SB5057), so
+# the one suggestion for splitting a value was itself refused.
+run_sash 'words="one two three"
+for w in $words { echo [$w] }'
+[[ $rc != 0 && -z $out && $err == *SB5009* && $err != *'read -a'* \
+   && $err == *"split a value into an array with \`if matchall \$VALUE '[^ ]+' ARRAY { … }\` (or \`read \$VALUE ARRAY\` on NUL boundaries)"* ]]; chk fs.16
+
+# fs.17 …and both of those spellings compile and run. `matchall` splits on the
+# pattern, dropping the doubled space; `read` splits only on NUL, so the value
+# stays one element, doubled space and all.
+run_sash 'str words="red green  blue"
+if matchall $words '\''[^ ]+'\'' arr { for w in @arr { echo "m:$w" } }
+read $words one
+for w in @one { echo "r:$w" }'
+[[ $rc = 0 && -z $err && -z $rerr \
+   && $out == $'m:red\nm:green\nm:blue\nr:red green  blue' ]]; chk fs.17
 
 # Loop-control integers must not allocate decimal strings on each iteration.
 # The small heap leaves ample room for the table, but not 20000 counter strings.
