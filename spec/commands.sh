@@ -406,10 +406,10 @@ y" && -z $err ]]; chk 14.32
 
 # DD#122 retired 14.33 (2026-12-15), a middle stage's input redirect, which
 # overrode what the pipe would have supplied: every stage after the first must
-# read its pipe, and nothing proves a redirect does, so that is SB4078. 14.73
-# is the same program; pipe_functions.sh's pread.1-17 pin the rule. (The `-`
-# on `echo` was there because the stage never drained the pipe, so `echo`
-# raced SIGPIPE; DD#55 makes that abort deliberate.)
+# read its pipe, and a redirect of fd 0 on the stage takes the pipe's place, so
+# that is SB4078. 14.73 is the same program; pipe_functions.sh's pread.16-17
+# pin the rule. (The `-` on `echo` was there because the stage never drained
+# the pipe, so `echo` raced SIGPIPE; DD#55 makes that abort deliberate.)
 run_sash '/usr/bin/printf "m\n" > rd2.txt; - echo ignored | /bin/cat < rd2.txt | /bin/cat'
 [[ $rc != 0 && -z $out \
    && $err == *':1:62: error [SB4078] this redirect takes the place of the pipe into its pipeline stage'* ]]; chk 14.73

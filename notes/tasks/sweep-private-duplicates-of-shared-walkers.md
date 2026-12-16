@@ -184,3 +184,26 @@ a census:
   `_ => false` arm is unaudited.
 
 Gate 1's enumeration of module-private duplicates is still undone.
+
+## Redirect targets, 2026-12-16
+
+[Journal 723](../journal/723-a-redirect-is-taken-as-meant.md) found this
+task's pattern in DD#86's order for a redirected command: its arguments,
+then each target beneath the redirects before it, then the command beneath
+them all. Two walks implement that order: the census's
+`OutputTaint::walk_redirected` (output_taint.rs) and validate's
+`taint_redirect_inputs`. They share only `redirect_reads_new_input`, which
+the census reaches through `Feed::beneath` and `shape_paths`, and validate
+through its own `beneath`.
+
+Before journal 723, both walks gave every target the stdin the command was
+given, so they agreed and both were wrong. The census fix reached one walk,
+and the taint walk kept the bug. On the R2 gate's binary, a capture in a
+target after `< FILE` drew a false SB5100 (pread.77). Journal 723 fixed it
+there too. pread.66-69 and .75 pin the census's order, and pread.77-82 the
+taint walk's.
+
+I extracted no shared helper. As I read the two walks, they carry different
+state, a `Feed` and a `SlotCx`, so what they could share is the order
+itself. Gate 2 still applies to the pair: either one shared walk of the
+order replaces both, or their divergence is justified in writing.

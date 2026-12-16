@@ -32,15 +32,22 @@ date: 2026-10-03
    not adopt parent producers. No forced killing or timeout is added.
 7. Every fd-backed read introduces taint regardless of producer or marks
    (DD#127); reader ownership does not confer trust.
-8. Every forked stage after the first must read its pipe. In such a
-   stage, and in whatever runs on its stdin (the functions it reaches,
-   its captures, its background jobs), a redirect of fd 0 or a `close 0`
-   is SB4078, whatever the redirect opens or duplicates, `/dev/stdin` and
-   `<&0` included. A stage that never reads its stdin is SB4079; an
-   external, a command whose name is not a literal, or `exec` with a
-   program counts as reading. Both rules are flow-insensitive. They are
-   reported after the type check and the transform, and before the SSA
-   checks; `--no-taint` keeps them.
+8. Every forked stage after the first must read its pipe. A redirect is
+   taken as meant: a read beneath a redirect of fd 0 reads what the
+   redirect names, `/dev/stdin` included, and not the pipe; `<&0` and
+   `0>&0` move nothing. A stage that never reads its stdin, or reads it
+   only beneath such redirects, is SB4079. An external, a command whose
+   name is not a literal, or `exec` with a program counts as reading.
+   SB4078 is a redirect of fd 0 on the stage itself, or a bare `exec`'s
+   redirect of fd 0 or a `close 0` where fd 0 is the pipe: in the stage,
+   the functions it reaches, its captures and its background jobs. Reads
+   follow DD#86's order: a redirected command's arguments, then each
+   target beneath the redirects before it, then the command beneath them
+   all. Until `q-stage-capture-redirect-order` lands, a redirected stage's
+   argument reads are taken both ways: beneath its redirects, they read no
+   pipe; before them, they acquire its stdin. Both rules are
+   flow-insensitive. They are reported after the type check and the
+   transform, and before the SSA checks; `--no-taint` keeps them.
 
 ---
 
@@ -87,7 +94,15 @@ Pipeline plumbing is not an attached command redirect. This ruling does
 not move argument work into the parent, rebind a parent reader's fd 0 or
 change lexical reader ownership. Enforcement remains pending in
 `q-stage-capture-redirect-order`; the present stage implementation still
-installs attached redirects before argument captures.
+installs attached redirects before argument captures. Until it lands, the
+acquisition-site census takes a redirected stage's argument reads both
+ways, leaning toward refusing in each layer. For rule 8 they
+run beneath the redirects, as native runs them, and read no pipe
+(pread.70). For DD#127's ownership they run before them, as the ruling
+has it, and acquire the stage's stdin (pread.71). That arises only on a
+first stage, such as an inner pipeline's inside pipe-fed code. When the
+order lands, pread.70 compiles and pread.71's SB5100 becomes exact
+(journal 723).
 
 ## Why the loop runs in the parent
 
@@ -321,19 +336,25 @@ of them. DG, 2026-12-15:
 > use the strict interpretation, file a backlog task to explore non-fd-0
 > redirects as pertains to this
 
+DG narrowed this on 2026-12-16 before it was published: a redirect is
+taken as meant (that addendum). What only the strict reading required is
+struck below.
+
 Rules 5 and 8 implement it. There are three diagnostics:
 
-- **SB4078: a displaced pipe.** A redirect of fd 0, or `close 0`, where fd 0
-  is the pipe into a forked stage after the first. That covers the stage
-  itself, any function it reaches (through calls, including DD#58
-  arithmetic value calls, to any depth), and its captures and background
-  jobs, which inherit fd 0. Every redirect of fd 0 counts: `< FILE`,
-  `< /dev/stdin`, `<&3`, `exec 0< FILE`, even `<&0`. The diagnostic sits at
-  the redirect and names the stdin it displaces. It also names every stage
-  that reaches it, with the call chain when it is more than one call deep.
-  One displacement is one diagnostic, however many stages reach it.
-  `close 0` is refused because the next descriptor opened would take the
-  pipe's place.
+- **SB4078: a displaced pipe.** ~~A redirect of fd 0, or `close 0`, where fd 0
+  is the pipe into a forked stage after the first.~~ A redirect of fd 0 on a
+  forked stage after the first, or a bare `exec`'s redirect of fd 0 or a
+  `close 0` where fd 0 is the pipe into one (narrowed 2026-12-16). That
+  covers the stage itself, any function it reaches (through calls, including
+  DD#58 arithmetic value calls, to any depth), and its captures and
+  background jobs, which inherit fd 0. ~~Every redirect of fd 0 counts:
+  `< FILE`, `< /dev/stdin`, `<&3`, `exec 0< FILE`, even `<&0`.~~ The
+  diagnostic sits at the redirect and names the stdin it displaces. It also
+  names every stage that reaches it, with the call chain when it is more
+  than one call deep. One displacement is one diagnostic, however many
+  stages reach it. `close 0` is refused because the next descriptor opened
+  would take the pipe's place.
 - **SB4079: an unread pipe.** A forked stage after the first in which
   nothing reads fd 0. What counts as reading:
   - an external, which inherits fd 0;
@@ -342,7 +363,9 @@ Rules 5 and 8 implement it. There are three diagnostics:
   - `read` or `readline`, unless bound to a nested pipe or a value split;
   - a call to a function that reads its own stdin.
 
-  Intrinsics such as `echo`, `write` and `:` do not count. A stage whose
+  Intrinsics such as `echo`, `write` and `:` do not count, and since
+  2026-12-16 neither does a read beneath a redirect of fd 0, which reads
+  what the redirect names. A stage whose
   pipe is displaced gets SB4078 alone. Applied to a stage that never reads
   at all, the ruling also settles the right half of
   `q-pipe-stage-never-writes-or-reads`; journal 721 lists that reading for
@@ -358,10 +381,16 @@ Rules 5 and 8 implement it. There are three diagnostics:
   redirected *call* in the loop body stays legal. The call runs on the
   loop's stdin, not its pipe (pread.34-36).
 
-The rules are strict and flow-insensitive. Reading the pipe first does not
+~~The rules are strict and flow-insensitive. Reading the pipe first does not
 license a later redirect (taint.sh's outown.70). Moving the pipe to fd 3 and
 back, with `exec 3<&0` and then `/bin/cat 0<&3`, does read the pipe, yet is
-still refused (pread.10). Descriptors other than fd 0 belong to
+still refused (pread.10).~~ The rules are flow-insensitive. Since
+2026-12-16 a redirect of fd 0 on a command within the stage, other than a
+bare `exec`'s, is legal wherever the stage also reads its pipe (outown.25,
+pread.58, pread.60 and pread.63). A bare `exec 0<` stays SB4078 even after
+a read of the pipe. The copy read back through `0<&3` after `exec 3<&0` is
+a read beneath a redirect like any other, so it is SB4079 (pread.54).
+Descriptors other than fd 0 belong to
 `q-non-fd0-redirects-in-pipe-fed-code`, which DG asked for. These are
 unaffected:
 
@@ -398,13 +427,17 @@ parser raises SB4077, because the reader scope is syntactic.
   stage whose only read is one is SB4079 (rule 4; pread.24-26). A split in a
   reader loop's body stays legal (pread.27).
 
-**Residuals.** A `$(<PATH)` slurp is a capture, not a redirect, so SB4078
+~~**Residuals.**~~ **An accepted double judgment (2026-12-16).** A
+`$(<PATH)` slurp is a capture, not a redirect, so SB4078
 does not reach it. In a pipe-fed stage, a slurp of the inherited stdin
 (`/dev/stdin`, `/dev/fd/0`, or a symlink or dynamic path to it) still reads
 the pipe as a new source. When the stage also reads its stdin directly, the
 pipe is then judged at two sites, and SB5100 cannot see it. When the slurp
 is the stage's only read, SB4079 refuses the stage
-(`bug-stdin-alias-slurp-evades-output-ownership`).
+(`bug-stdin-alias-slurp-evades-output-ownership`). DG's 2026-12-16
+principle takes the path at its word, so the two judgments are accepted, as
+for `readline b < /dev/stdin` beside a direct read (pread.64 and pread.76).
+That task closed as decided.
 
 Retired, each with a same-program successor pinning the refusal:
 
@@ -415,10 +448,178 @@ Retired, each with a same-program successor pinning the refusal:
 | pipe_functions.sh p518.10 | p518.30 |
 | pipe_functions.sh pipeown.37 | pipeown.48 |
 | pipe_functions.sh pipeown.46 | pipeown.49 |
-| taint.sh outown.25 | outown.70 |
+| taint.sh ~~outown.25~~ | ~~outown.70~~ |
+
+The narrowed rule admits outown.25's program again (`file`, then `hello`),
+so on 2026-12-16 outown.70 was retired and outown.25 restored verbatim.
 
 Rewritten so their point no longer depends on a displaced or unread pipe:
 errors.sh 21.2 and 21.3 (an `echo` last stage), p518.9 (its failing open
 moves to fd 7), and stgarg.33 and stgarg.34 (the redirected stage moves
 first). New specs are pipe_functions.sh pf.85-87 and pread.1-45. Journal
-721.
+721. On 2026-12-16 pread.1-7 and pread.10-15 were retired, and pread.9,
+pread.16 and pread.17 rewritten (that addendum).
+
+## Addendum (2026-12-16): a redirect is taken as meant
+
+The 2026-12-15 rule was committed but not yet pushed when DG set out the
+principle it is to serve. DG, 2026-12-16:
+
+> I want to avoid treating /dev/stdin as special - we mustn't treat the
+> script author as hostile, rather we want to protect against accidents and
+> mistakes; if they type /dev/stdin, we should take that as intentional
+
+The AI's reply took the "strict interpretation" ruling to cover SB4077, a
+redirect on a reader that a final loop binds. How far SB4078 reached had
+been the AI's own reading of "any redirect that displaces the pipe read".
+It refused every redirect of fd 0 anywhere a pipe-fed stage reaches, even
+beside a direct read of the pipe, on exactly the evasion argument the
+principle sets aside. It also refused a pipe-fed function that calls an
+ordinary helper reading a config file. The AI put two options to DG:
+
+- **R1**: keep the breadth, and reword its rationale as accident
+  protection. A redirect from `/dev/stdin` beside a direct read would stay
+  refused, though the principle takes it as intentional, while a slurp of
+  the same path compiles.
+- **R2**: keep SB4078 only where something replaces fd 0 for a whole stage
+  or for the rest of a body. Every other redirect of fd 0 reads what it
+  names, as a new source under DD#127, and does not count as reading the
+  pipe.
+
+DG: "yes to R2 and push after; 2> seems pointless on readline; moving a la
+3<&0 is not something I would encourage, but I wouldn't write a lot of code
+to prevent it either". Rule 8 records the result.
+
+**The rules.**
+
+- SB4078 keeps two cases. One is a redirect of fd 0 attached to a stage
+  after the first, the classic `a | b < f` slip (pread.16, pread.17,
+  pread.74, p518.30, rdr.58, 14.73). The other, where fd 0 is the pipe, is
+  a bare `exec`'s redirect of fd 0 or a `close 0` (pread.8, pread.9,
+  pread.72). The bare `exec` stays because the rules ignore statement
+  order. In `exec 0< config; readline c` they would count `readline c` as
+  reading the pipe, which nothing ever reads. The rewrite is to redirect
+  each read instead. A rule that followed statement order would also cover
+  it, but is a much larger change, and was not proposed.
+- Every other redirect of fd 0 reads what it names. A read beneath one does
+  not read the pipe, so SB4079 refuses a stage whose only reads are beneath
+  such redirects (pread.47-50, pread.52-57, pread.59, pread.61, pread.62).
+  That keeps `readline l < /dev/stdin` refused as a stage's only read.
+  Unless `/dev/stdin` has a special meaning, it cannot be told from
+  `readline c < config`, the accident SB4079 exists for; the fix is to drop
+  the redirect. Beside a direct read of the pipe, such a redirect is legal
+  (outown.25, pread.58, pread.60, pread.63, pread.64).
+- `<&0` and `0>&0` copy fd 0 onto itself and move nothing, so a read
+  beneath one reads the pipe (pread.51, pread.73). SB4077 still refuses
+  `<&0` on a final loop's reader.
+- What counts as reading is otherwise unchanged; an external counts,
+  whatever its arguments.
+
+**Two layers, each leaning toward refusing.** The census applies a
+command's redirects twice:
+- Ownership (DD#127) follows the last redirect of fd 0. An open there
+  starts a new source; a dup keeps the inherited stdin and its producers.
+- Rule 8 follows the first redirect of fd 0 that is not `<&0` or `0>&0`.
+  Nothing beneath it reads the pipe.
+
+So `/bin/cat 0<&3` after `exec 3<&0` still acquires its stdin's producer
+for ownership, yet reads no pipe for rule 8 (pread.54).
+
+**An accepted double judgment.** A redirect of `/dev/stdin` beside a
+direct read (pread.64), or a slurp of it (pread.76), reads the pipe again
+as a new source. The producer's output is then judged at two sites, and
+SB5100 cannot see it. Taking the path at its word accepts that. The R2
+proposal read the same principle as closing
+`bug-stdin-alias-slurp-evades-output-ownership` with its option 4, and DG
+accepted the proposal. The task's other options each broke part of the
+principle:
+- Refusing every slurp treats every path as suspect.
+- Refusing the stdin paths makes `/dev/stdin` special.
+- Counting a slurp as a read of the stage's stdin, the AI's earlier
+  recommendation, does not take `config` at its word either. `$(<config)`
+  beside a direct read would then be a false SB5100, so the AI withdrew it.
+
+`$(/bin/cat config)` beside a direct read stays SB5100, because an external
+inherits fd 0 and may read it. `bug-stdin-alias-read-evades-output-ownership`
+re-closes as not a bug.
+
+**Descriptors other than fd 0.** As the AI reads DG's remarks, they answer
+three of `q-non-fd0-redirects-in-pipe-fed-code`'s four questions:
+1. SB4077 keeps refusing a redirect that leaves fd 0 alone, such as
+   pread.41's `2>` ("2> seems pointless on readline").
+2. No route that moves the pipe to another descriptor and back is traced
+   or admitted ("not something I would encourage"). `exec 3<&0` followed by
+   `/bin/cat 0<&3` is now SB4079, not SB4078 (pread.54).
+3. No other redirect gets a rule of its own ("I wouldn't write a lot of
+   code to prevent it either"). `exec 3<&0` still displaces nothing
+   (pread.30). A slurp of `/dev/fd/3` beside a direct read is the accepted
+   double judgment.
+
+The fourth, SB4077's advice for a lockstep read, stays open there.
+
+**A pre-existing ordering bug, fixed with it.** DD#86 orders a redirected
+command's evaluation: its arguments, then each redirect's target beneath
+the redirects before it, then the command beneath them all (DG,
+2026-11-07). The census walked a redirected statement's targets beneath
+none of its redirects, and its arguments beneath all of them. On main at
+`0cbd0dfd`, before rule 8, that gave two wrong verdicts. In both, `g` reads
+and attests its stdin:
+- With `raw` printing `a` and `b`,
+  `fn f { readline a; attest a [[ -n $a ]]; /bin/echo "got=$(g)" < pread-in; echo "$a" }`
+  compiled and printed `got=b`, then `a`: `raw`'s output reached two
+  attests. It is now SB5100 (pread.67).
+- With `raw` printing `hello` and `p` mapping `file` to an output path,
+  `fn f { readline a; attest a [[ -n $a ]]; /bin/cat < pread-in > "${p[$(g)]:?m}"; echo "$a" }`
+  drew a false SB5100, though `g` reads the file. It now compiles and
+  prints `hello` (pread.75).
+
+The strict rule refused both programs anyway, so in pipe-fed code the bug
+could change at most which diagnostic was reported. Under R2 it decides the
+verdict there again. The census now follows DD#86's order (pread.66-69,
+pread.75).
+
+**The taint walk had the same bug.** While preparing journal 723, the AI
+found that the taint walk gave every target of a redirected command the
+stdin the command was given, whatever redirects came before it. A capture
+or value call in a target after `< FILE` then relayed its callee's reads of
+stdin as reads of the pipe's producer. Where that producer was shared, `g`'s
+attest of the file was a false SB5100 (pread.77, and pread.79 for a value
+call). Beside a direct read, it was a second SB5100 next to the right one
+(pread.78). On `0cbd0dfd` the census made the same mistake, so the two
+walks agreed, and both were wrong. The taint walk now gives each target the
+stdin beneath the redirects before it, as the census does; a target before
+the redirect still reads the pipe (pread.80, pread.81). A redirected stage
+of an inner pipeline takes the same route through the taint walk
+(pread.82).
+
+**Choices the AI made, for DG's veto.**
+- A bare `exec 0<` beneath a call's or a stage's redirect displaces only
+  what that redirect names, which the redirect's restore puts back. So it
+  is not SB4078 (pread.65, pread.74).
+- SB4079 reports once per stage. It names every redirect beneath which the
+  stage reads, with the call chain when it is more than one call deep
+  (pread.52, pread.53, pread.62). Under the strict rule, one redirect drew
+  one SB4078 for every stage that reached it.
+- Until `q-stage-capture-redirect-order` lands, a redirected stage's
+  argument reads are taken both ways (the stage-arguments section above;
+  pread.70, pread.71).
+- The messages:
+  - SB4078 on a stage: "this redirect takes the place of the pipe into its
+    pipeline stage — every pipeline stage after the first must read its
+    pipe (DD#122), and nothing beneath this redirect can; drop the
+    redirect, or read the file outside the pipeline".
+  - On a bare `exec`, it names the stdin it takes the place of, and adds
+    that "an `exec` keeps its redirect for the rest of the stage; put the
+    redirect on the commands that need it instead".
+  - SB4079 says that the stage "never reads its stdin", or "reads its
+    stdin only through a redirect, at 2:27" ("through redirects, at A, B"),
+    "so nothing reads the pipe into it". It advises dropping the
+    redirect, or running the stage as a statement of its own.
+- `<&0` counting as a read of the pipe was in the proposal DG accepted.
+
+**Specs.** pread.1-7 and pread.10-15 pinned the strict reading and are
+retired. pread.47-60 succeed them; pread.57, pread.58 and pread.60 redesign
+pread.13's and pread.15's programs, because an external in each counted as
+reading the pipe. pread.9, pread.16 and pread.17 are rewritten for the new
+messages, outown.70 is retired and outown.25 restored. pread.61-82 are new.
+Journal 723.

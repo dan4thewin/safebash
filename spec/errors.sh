@@ -2619,8 +2619,9 @@ run_sash '/bin/echo one | /bin/cat >> sash_rdr_pl
 [[ $rc = 0 && $out = $'one\ntwo' && -z $err ]]; chk rdr.48
 # DD#122 retired rdr.49 (2026-12-15), an input redirect on a pipeline's final
 # stage, which read the file and not the pipe: every stage after the first
-# must read its pipe, and nothing proves a redirect does, so that is SB4078.
-# rdr.58 is the same program; pipe_functions.sh's pread.1-17 pin the rule.
+# must read its pipe, and a redirect of fd 0 on the stage takes the pipe's
+# place, so that is SB4078. rdr.58 is the same program; pipe_functions.sh's
+# pread.16-17 pin the rule.
 printf 'in1\nin2\n' > sash_rdr_in
 run_sash '/bin/cat | /bin/cat < sash_rdr_in'
 [[ $rc != 0 && -z $out \

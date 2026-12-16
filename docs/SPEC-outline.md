@@ -394,8 +394,8 @@
         1. Ordinary stages run in children; stage arguments evaluate there after pipe plumbing, before attached redirects.
         2. User-function filters remain eligible when pipeline output is captured; integer-returning functions are not direct stages.
         3. Direct state-only/control-transfer stages reject; `echo`, `write`, `:` and eligible functions/externals retain their roles.
-        4. Every stage after the first reads its pipe; a stage that never reads stdin rejects.
-        5. Nothing running on a stage's pipe may displace it: no fd-0 redirect, even from `/dev/stdin`, and no `close 0`.
+        4. Every stage after the first reads its pipe; a stage that never reads stdin, or reads it only beneath redirects that move fd 0, rejects.
+        5. Beneath a redirect that moves fd 0, reads take what it names, even `/dev/stdin`, not the pipe; `<&0` moves nothing. A stage after the first takes no attached redirect that moves fd 0, and where fd 0 is its pipe, nothing may `close 0` or move it with a descriptor-only `exec`.
     2. Final `read`, `readline` or reader-owning `while` runs in the parent.
         1. The pipe belongs to the designated reader, not parent stdin; other parent reads use ordinary stdin.
         2. Calls, captures, redirects and background bodies do not inherit reader ownership.

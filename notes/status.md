@@ -5,28 +5,39 @@ modified: 2026-12-16
 
 ## Focus
 
-**Every pipeline stage after the first reads its pipe (DD122,
-2026-12-15).** DG ruled that a redirect's source proves nothing, since
-`/dev/stdin` need not be that device at runtime, so a pipe-fed stage must
-read its pipe. Asked how strictly to read "displaces", he chose the strict
-interpretation. SB4078 refuses an fd-0 redirect or `close 0` wherever fd 0
-is the pipe into a forked stage, including in the functions the stage
-reaches and in its captures and background jobs. SB4079 refuses a forked
-stage after the first that never reads its stdin, and SB4077 any redirect,
-on any descriptor, on a reader that a final loop binds. That closes
-[the `/dev/stdin` regression](tasks/bug-stdin-alias-read-evades-output-ownership.md).
-Two pre-existing bugs were fixed with it:
-[a `!` over a loop's reader](tasks/bug-negated-reader-loop-false-sb4073.md)
-drew a false SB4073, and a value split counted as a reader. A pipe-fed
-`$(</dev/stdin)` slurp beside a direct read still evades SB5100;
-[its task](tasks/bug-stdin-alias-slurp-evades-output-ownership.md) (P2)
-FLAGs four options.
-[Non-fd-0 redirects](tasks/q-non-fd0-redirects-in-pipe-fed-code.md) (P3)
-holds the exploration DG asked for.
-[Journal 721](journal/721-every-stage-reads-its-pipe.md) records the work
-and lists the choices DG did not make, for his veto. Among them is my
-reading that his ruling settles
-[q-pipe-stage](tasks/q-pipe-stage-never-writes-or-reads.md)'s right half.
+**A redirect is taken as meant (DD122, 2026-12-16).** DG set out the
+principle the pipe-read rule serves: the script author is not hostile, so a
+redirect, `/dev/stdin` included, is taken as intentional. Of the two options
+I put to him, he chose R2. Every forked stage after the first must still
+read its pipe, but a read beneath a redirect of fd 0 reads what the redirect
+names. SB4078 keeps only a redirect of fd 0 on the stage itself and, where
+fd 0 is the pipe, a bare `exec`'s redirect of fd 0 or a `close 0`. SB4079
+refuses a stage that never reads its stdin, or reads it only beneath such
+redirects. The census and the taint walk now both follow DD#86's order for
+a redirected command: its arguments, then each target beneath the
+redirects before it, then the command beneath them all. Each had walked
+the targets beneath none of them.
+[The `/dev/stdin` read](tasks/bug-stdin-alias-read-evades-output-ownership.md)
+re-closes as not a bug, and
+[the slurp](tasks/bug-stdin-alias-slurp-evades-output-ownership.md) closes
+by its option 4, which accepts the double judgment.
+[Journal 723](journal/723-a-redirect-is-taken-as-meant.md) records the work
+and lists the choices DG did not make, for his veto. It also corrects
+[journal 721](journal/721-every-stage-reads-its-pipe.md), which gave
+SB4078's breadth to DG: that was my reading, and his "use the strict
+interpretation" answered my question about a reader loop in the parent,
+which became SB4077's reach on every descriptor. Still open:
+- [non-fd-0 redirects](tasks/q-non-fd0-redirects-in-pipe-fed-code.md)'
+  Q4, SB4077's advice for a lockstep read;
+- [q-pipe-stage](tasks/q-pipe-stage-never-writes-or-reads.md)'s right
+  half, which journal 721 reads as settled, awaiting DG's veto. Its note
+  records a stage whose only read never runs: it compiles, and its
+  producer's SIGPIPE becomes a race, exiting 141 in 997 of 1,000 runs;
+- [redirect timing](tasks/q-stage-capture-redirect-order.md), which gains
+  a gate: until it lands, a stage's argument reads are taken both ways, and
+  pread.71's SB5100 over-refuses;
+- [execute without fixtures](tasks/sash-trace-execute-runs-without-spec-fixtures.md)
+  (P3), which FLAGs four options.
 
 **The peel family is fixed (2026-12-15).** DG asked me to "tackle the peel
 bug, make such use of the WIP code as seems worthwhile", and
@@ -85,9 +96,9 @@ slot: that is SB5067 for every function.
 [Journal 718](journal/718-counting-where-output-lands.md) records the census,
 the spec conversions and the controls, and
 [single-use escape](tasks/bug-single-use-taint-escape.md) is closed. The
-site-based count opened one regression,
+site-based count opened one apparent regression,
 [reading stdin through `/dev/stdin`](tasks/bug-stdin-alias-read-evades-output-ownership.md),
-which journal 721 closes (above). Three
+re-closed as not a bug (journal 723, above). Three
 pre-existing bugs gained tasks:
 [a discarded call loses an attested global](tasks/bug-discarded-call-loses-attested-global.md)
 (P1, native),
@@ -142,8 +153,8 @@ The arithmetic `strlen` and scalar-subscript P1s remain closed
 classifiers are fixed ([720](journal/720-one-peel-three-views.md)); broader
 `direct_exprs` cleanup and the remaining chain stay open.
 
-**Backlog handoff.** Of 651 tasks, 491 are done and 160 open: 71 bugs,
-26 compiler, 25 questions, 11 cleanup, 10 tooling, 7 component, 6 audit and
+**Backlog handoff.** Of 652 tasks, 492 are done and 160 open: 70 bugs,
+26 compiler, 25 questions, 11 cleanup, 11 tooling, 7 component, 6 audit and
 4 docs. 63 open tasks await DG's ruling: the 25 questions and 38 other
 FLAGs. [Journal 709](journal/709-backlog-grooming.md) records the grooming;
 [AGENTS.md](../AGENTS.md) holds the status/outcome/kind vocabulary. The lost
@@ -562,6 +573,20 @@ limitation with its guard and the combined-attest guidance.
 
 ## Just completed
 
+- **A redirect is taken as meant.** At DG's choice of R2, a read beneath a
+  redirect of fd 0 reads what the redirect names, `/dev/stdin` included, so
+  SB4079 refuses a later stage that reads its stdin only beneath one, or
+  never. SB4078 keeps only an fd-0 redirect on such a stage itself, and a
+  bare `exec`'s or a `close 0` where fd 0 is the pipe. The census and the
+  taint walk now walk each redirect target beneath the redirects before it,
+  as DD#86 orders. 36 new ids per mode pin the work (pread.47-82), 11 of
+  them successors that run retired specs' programs byte for byte.
+  outown.25 is restored, and 14 ids per mode retire. Six R2 stubs, three
+  taint stubs and a negative control (31 pipe_functions specs and
+  outown.25 red on base, in both backends) pin its parts. A stage whose
+  only read never runs still compiles, and its producer's SIGPIPE is a
+  race; that is listed for DG's veto.
+  [Journal 723](journal/723-a-redirect-is-taken-as-meant.md) records it.
 - **SB5009 advises spellings that compile.** Found while verifying a demo
   outline against the tour: to split a value, SB5009 still offered
   `read -a arr`, which SB5057 refuses, although DD28 had struck it. It now
@@ -1104,18 +1129,26 @@ limitation with its guard and the combined-attest guidance.
 
 ## Last recorded gate
 
-Journal 722's gate passes in main's worktree at rows 8369568-8384117 of
-main's spec.db, on a binary whose sha256 begins `4682cfb5`. Its rows record
-`f5ad4da9`, the commit the then-uncommitted SB5009 fix sat on. An earlier
-attempt was stopped before any rows landed.
-- It ran 14550 checks: 7430 native and 7120 C.
-- 14528 passed, and 22 C checks were skipped.
-- As predicted, its only first-ever ids are fs.16 and fs.17 in both modes,
-  and it recorded no retirements, failures, flips or ghosts.
+Journal 723's third gate passes in main's worktree at rows 8413296-8427891
+of main's spec.db, on the final binary, whose sha256 begins `c257e7d6`. Its
+rows record `8d28339a`, the commit the then-uncommitted R2 work sat on.
+- It ran 14596 checks: 7453 native and 7143 C.
+- 14574 passed, and 22 C checks were skipped.
+- As predicted, its only first-ever ids are pread.82 in both modes, and it
+  recorded no retirements, failures, flips or ghosts.
 - Compiler, converter and expand units pass 317/27/34.
 
-[Journal 721](journal/721-every-stage-reads-its-pipe.md)'s gates 2-5 precede
-it at rows 8311388-8369567.
+[Journal 723](journal/723-a-redirect-is-taken-as-meant.md)'s earlier gates
+precede it, with rows that also record `8d28339a`:
+- gate 2, at rows 8398702-8413295, ran 14594 checks, with pread.77-81 its
+  only first-ever ids;
+- the R2 gate, at rows 8384118-8398701, ran 14584 checks on `58eddb56`,
+  a binary without the taint-walk fix, with pread.47-76 first-ever and 14
+  ids retired per mode.
+
+Journal 722's gate ran at rows 8369568-8384117 (14550 checks), and
+[journal 721](journal/721-every-stage-reads-its-pipe.md)'s gates 2-5 at
+rows 8311388-8369567.
 
 The branch sweeps that journals 714-719 cite by rowid lived in the dropped
 worktree's spec.db, whose rowids 8239240-8354045 overlap main's numbering.
@@ -1126,7 +1159,7 @@ archive's path.
 <!-- BEGIN: mk-status (regenerated by contrib/status-update.sh) -->
 ## Current branch: main
 
-## Spec status: 14528 passing / 0 failing of 14550 (spec.db @ f5ad4da9)
+## Spec status: 14574 passing / 0 failing of 14596 (spec.db @ 8d28339a)
 
 _Regenerated 2026-12-16 by `mk status`. Edits inside this block will be
 overwritten; edit outside the BEGIN/END markers._

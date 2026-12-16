@@ -877,13 +877,24 @@ its private pipe; a function ~~or anonymous capture~~ called from that reader's
 body uses ordinary stdin instead. Forked stages receive the preceding
 stage's output as stdin. A redirected statement suspends the private reader
 binding; an explicit stdin open introduces a new read source, still tainted,
-while descriptor dups retain inherited-input obligations. This is source
-ownership, not a physical descriptor-alias or isolation proof. Where stdin
+while descriptor dups retain inherited-input obligations. Each redirect
+target is walked beneath the redirects before it (DD#86), so a capture or
+value call in a target after `< FILE` reads that file, not the stdin given
+(pread.77-82). This is source
+ownership, not a physical descriptor-alias or isolation proof. ~~Where stdin
 is a producer's output, the open itself is now refused, because nothing
 proves what it reads (DD#122 rules 5 and 8, 2026-12-15). That covers the pipe
 into a forked stage after the first, everything that runs on it, and a reader
 that a final loop binds. So the new-source rule assigns ownership only where
-stdin is no function's output.
+stdin is no function's output.~~ An open is taken as meant: it reads what it
+names, `/dev/stdin` included (DD#122 rule 8, DG 2026-12-16). In a forked
+stage after the first, a read beneath one does not read the pipe, so the
+stage must also read its pipe directly (SB4079). A redirect of fd 0 attached
+to that stage, or a bare `exec`'s where fd 0 is its pipe, is refused
+(SB4078), and a reader that a final loop binds takes no redirect at all
+(SB4077). One producer's output can therefore reach a stage both directly
+and through an open of `/dev/stdin`, and be judged at two sites; DD#122
+accepts that double judgment.
 
 ### Counting acquisition sites
 
@@ -912,17 +923,28 @@ acquisition, every function whose own output can arrive there:
   captured and attested outside its body. Journal 718's census accepts those
   cases too. The repair awaits DG's ruling
   ([task](../tasks/bug-stdin-alias-read-evades-output-ownership.md)).~~
-  A reader behind `< /dev/stdin` used to escape the count of whatever fed
+  ~~A reader behind `< /dev/stdin` used to escape the count of whatever fed
   that stdin, so one producer's output could be judged twice. DG ruled on
   2026-12-15 that a redirect proves nothing about what it reads. DD#122
   rules 5 and 8 now refuse the redirect wherever stdin is a producer's
-  output (SB4077, SB4078; pread.1-4). The census records those faults on the
-  same walk. In a refused program this rule still decides whether SB5100
-  fires first: a pipe fault waits for the transform, and SB5100 does not
-  (DD#122 addendum 2026-12-15). One residual remains open. A `$(<PATH)`
-  slurp of the inherited stdin, in a stage that also reads its stdin
-  directly, is a new source the census cannot tie to the producer
-  ([task](../tasks/bug-stdin-alias-slurp-evades-output-ownership.md)).
+  output (SB4077, SB4078; pread.1-4).~~ So a reader behind `< /dev/stdin` is
+  not a site of whatever feeds that stdin. DG ruled on 2026-12-16 that a
+  redirect is taken as meant (DD#122 rule 8). In a stage after the first, a
+  read beneath a redirect of fd 0 does not read the pipe, so a stage whose
+  only reads are such is SB4079 (pread.47-50). Beside a direct read,
+  `< /dev/stdin` or a slurp of it reads the pipe again as a new source, and
+  the producer's output is judged twice. DD#122 accepts that double
+  judgment (pread.64, pread.76). The census records the pipe faults on the
+  same walk. It walks a redirected command in DD#86's order: the arguments,
+  then each target beneath the redirects before it, then the command
+  beneath them all (pread.66-69, pread.75). In a refused program this rule
+  still decides whether SB5100 fires first: a pipe fault waits for the
+  transform, and SB5100 does not (DD#122 addendum 2026-12-15). ~~One
+  residual remains open. A `$(<PATH)` slurp of the inherited stdin, in a
+  stage that also reads its stdin directly, is a new source the census
+  cannot tie to the producer
+  ([task](../tasks/bug-stdin-alias-slurp-evades-output-ownership.md)).~~
+  That task closed as decided.
 - A reader inside a function reads that function's own stdin, a symbolic
   input that becomes, at each call, whatever the call is fed. Calls,
   including arithmetic value calls, map it, and the walk repeats until no

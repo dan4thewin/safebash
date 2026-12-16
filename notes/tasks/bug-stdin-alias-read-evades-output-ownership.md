@@ -1,6 +1,6 @@
 title: "bug: reading the inherited stdin through an explicit open (`< /dev/stdin`) evades SB5100"
 status: done
-outcome: pushed
+outcome: not-a-bug
 priority: P2
 kind: bug
 component: [sash]
@@ -9,6 +9,42 @@ gates:
   - "DG rules how an input open that may name the inherited stdin counts for output ownership (the FLAG below)"
   - "ds3-ds6 below draw the ruled verdicts in both backends, pinned by fresh-id specs with a before-control and a reversion stub"
   - "DD127 records the ruling beside its explicit-input-open rule"
+
+## Re-closed as not a bug, 2026-12-16 (journal 723)
+
+DG revisited his ruling, which was committed but not yet pushed, by
+setting out the principle it is to serve: "I want to avoid treating
+/dev/stdin as special - we mustn't treat the script author as hostile,
+rather we want to protect against accidents and mistakes; if they type
+/dev/stdin, we should take that as intentional". He accepted the AI's
+proposal R2 ("yes to R2"), and DD#122 rule 8 now reads:
+- A read beneath a redirect of fd 0 reads what the redirect names,
+  `/dev/stdin` included, as a new source. DD#127's explicit-open rule is
+  unchanged. Such a read does not read the pipe.
+- A stage after the first whose only reads are beneath such redirects is
+  SB4079, like one that never reads.
+- SB4078 keeps a redirect of fd 0 attached to the stage itself, and a
+  bare `exec`'s redirect of fd 0 or a `close 0` where fd 0 is the pipe.
+
+So the finding's premise no longer holds. A read through `/dev/stdin` is
+meant as a new source, and a second judgment of the producer's output
+through it is intended. DD#122's 2026-12-16 addendum accepts that double
+judgment (pread.64). Hence `not-a-bug`.
+
+What changed in the record below, measured on journal 723's tree:
+- ds1 and ds3-ds6 are SB4079, not SB4078. Each refused stage reads its
+  stdin only through a redirect. ds1 is refused at 3:7 (base: SB4078 at
+  2:27).
+- pread.47-50 pin ds3-ds6 at fresh ids, replacing pread.1-4. All four are
+  red on the strict base `8d28339a`, which drew SB4078. A native
+  reversion stub that counts such a read as reading the pipe turns them
+  and eleven other specs red.
+- ds0, ds7 and ds8 are unchanged.
+- DD#127's stdin paragraph and census bullet strike the 2026-12-15 text
+  and record R2.
+- The slurp residual closed as decided, with its option 4.
+
+The gates hold under the new ruling.
 
 ## Resolution (journal 721)
 

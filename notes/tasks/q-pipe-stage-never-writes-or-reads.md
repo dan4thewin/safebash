@@ -76,3 +76,30 @@ still DG's question. The gates now cover only that half.
 The flip list changed as well. p518.10 was retired into p518.30, which still
 pipes `:` but is already SB4078, so it no longer flips. pf.51,
 h128.p518.28/.29, pipeown.32 and 24.31 still pipe `:`.
+
+## Note, 2026-12-16 (journal 723)
+
+DG narrowed DD#122 rule 8 (R2). A read beneath a redirect of fd 0 no
+longer counts as reading the pipe, so SB4079 also refuses a stage whose
+only reads are redirected. A stage that never reads its stdin is SB4079,
+as before. The R2 proposal that DG accepted left journal 721's SB4079 item
+unaffected, so the right half's reading still awaits his veto.
+
+Remeasured on journal 723's tree, native, and unchanged from 2026-12-15:
+- n4 is SB4079 2:16, and n5 is SB4079 2:18.
+- n1 exits rc 3 with "f: command failed (exit 3)".
+- n2 and n6 print `after`.
+
+p518.30 is still SB4078, a `<&9` attached to a later stage, so the flip
+list stands. Probes: `files/devstdin/tasks723/` in journal 723's session
+folder.
+
+A read that never runs still counts, since rule 8 is flow-insensitive.
+fi2, `fn f { int n=0; if (( n > 0 )) { /bin/cat } }` as `raw | f`, where
+`raw` echoes one line, compiles on journal 723's three builds. On the final
+binary, native, it exited 141 with `raw` failing in 997 of 1,000 runs, and
+0 with no output in the other 3. That is n4's SIGPIPE, made a race by a
+producer that writes once. As I read it, whether a stage whose only read
+may not run stays legal belongs to the right half's reading; journal 723
+lists it for DG's veto. Runs: `files/devstdin/sb723/fi2-rerun/`, in the
+same session folder.

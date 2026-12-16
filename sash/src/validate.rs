@@ -8957,25 +8957,44 @@ fn taint_redirected(
     diags: &mut Vec<Diagnostic>,
 ) {
     let input = Origins::new();
-    let inner = SlotCx {
-        stdin: if redirect_reads_new_input(r) {
-            &input
-        } else {
-            sx.stdin
-        },
-        pipe_reader: None,
-        ..*sx
+    let inner = beneath(sx, &r.redirects, &input);
+    let outer = Targets {
+        stmt,
+        redirects: &r.redirects,
     };
-    if taint_redirected_call(&r.body, stmt, tainted, just, sx, &inner, diags) {
+    if taint_redirected_call(&r.body, outer, tainted, just, sx, &inner, diags) {
         return;
     }
-    taint_redirect_inputs(stmt, tainted, !sx.handled, sx, diags);
+    taint_redirect_inputs(outer, tainted, !sx.handled, sx, diags);
     taint_stmt(&r.body, tainted, just, &inner, diags);
+}
+
+/// `cx` beneath `redirects`: an explicit input open is a new source, `input`,
+/// and other redirects keep the stdin given. Neither keeps the pipe reader.
+/// The census's `Feed::beneath`.
+fn beneath<'a>(cx: &SlotCx<'a>, redirects: &[Redirect], input: &'a Origins) -> SlotCx<'a> {
+    SlotCx {
+        stdin: if redirect_reads_new_input(redirects) {
+            input
+        } else {
+            cx.stdin
+        },
+        pipe_reader: None,
+        ..*cx
+    }
+}
+
+/// A redirected statement, whose targets are its own inputs, and its
+/// redirects.
+#[derive(Clone, Copy)]
+struct Targets<'a> {
+    stmt: &'a Statement,
+    redirects: &'a [Redirect],
 }
 
 fn taint_redirected_call(
     stmt: &Statement,
-    outer: &Statement,
+    outer: Targets,
     tainted: &mut Tainted,
     just: &JustTainted,
     before: &SlotCx,
@@ -9009,7 +9028,7 @@ fn taint_redirected_call(
 /// (DD#128 rule 9), and a helper a word calls writes before a target's.
 fn taint_redirected_command(
     body: &Statement,
-    outer: &Statement,
+    outer: Targets,
     tainted: &mut Tainted,
     just: &JustTainted,
     before: &SlotCx,
@@ -9030,20 +9049,48 @@ fn taint_redirected_command(
     true
 }
 
-/// A redirected statement's own inputs, its targets: their captures and
-/// disposals ([`taint_statement_inputs`]), then each target as a read.
+/// A redirected statement's own inputs, its targets: their disposals
+/// ([`consumed_names`]), then each target's captures and value calls beneath
+/// the redirects before it (DD#86), so a producer after `< FILE` reads that
+/// file rather than the stdin given; then each target as a read.
 fn taint_redirect_inputs(
-    outer: &Statement,
+    outer: Targets,
     tainted: &mut Tainted,
     recoverable: bool,
     sx: &SlotCx,
     diags: &mut Vec<Diagnostic>,
 ) {
-    taint_statement_inputs(outer, tainted, sx, diags);
-    outer.direct_exprs(&mut |target| check_expr_taint(target, tainted, sx.output, diags));
+    tainted.discharge_all(&consumed_names(outer.stmt));
+    let input = Origins::new();
+    for (index, redirect) in outer.redirects.iter().enumerate() {
+        let before = beneath(sx, &outer.redirects[..index], &input);
+        taint_target_inputs(&redirect.target, outer.stmt.span, tainted, &before, diags);
+    }
+    outer
+        .stmt
+        .direct_exprs(&mut |target| check_expr_taint(target, tainted, sx.output, diags));
     if recoverable {
         sx.record_abort(tainted);
     }
+}
+
+/// One target's captures and value calls, walked as a statement's are
+/// ([`taint_cmdsub_bodies`], [`taint_arith_calls`]): a producer in a target
+/// is no capture condition.
+fn taint_target_inputs(
+    target: &Expr,
+    span: Span,
+    tainted: &mut Tainted,
+    sx: &SlotCx,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let producers = SlotCx {
+        handled: false,
+        condition_abort: None,
+        ..*sx
+    };
+    taint_capture_bodies(target.cmdsub_bodies(), tainted, &producers, diags);
+    taint_expr_arith_calls(target, span, tainted, sx, diags);
 }
 
 /// Taint a dispatch's subject, its patterns and each arm body. A pattern is

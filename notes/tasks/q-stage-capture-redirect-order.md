@@ -11,6 +11,7 @@ gates:
   - "argument failures retain their own checks and no-reach; redirect failure skips later redirects and the command without undoing completed argument effects"
   - "stgarg.33-36 are reconciled with the ruling, with fresh ids for changed contracts and focused native/C before and reversion controls"
   - "external, builtin and function command paths agree, including redirected calls and captured arguments; the predicted ordinary gate passes"
+  - "the acquisition-site census walks a stage's arguments in the statement order (`Evaluation::Stage`, DD#122 rule 8): pread.70's flipped verdict is re-pinned at a fresh id, and pread.71's SB5100 is exact"
 
 ## Decision, 2026-11-07
 
@@ -162,3 +163,30 @@ can now reach a stage only as its first, so stgarg.33/34's form of the
 question concerns first stages alone. A later stage can still take a
 redirect on another descriptor, such as `3< FILE`, and so still raises the
 order question. stgarg.35 and stgarg.36 are unchanged.
+
+## Note, 2026-12-16 (journal 723)
+
+DG narrowed DD#122 rule 8 (R2). A redirect of fd 0 attached to a stage
+after the first is still SB4078, so the 2026-12-15 note stands.
+
+The acquisition-site census now depends on the order this task owns:
+- For a redirected statement, it follows the ruled order: the arguments,
+  then each target beneath the redirects before it, then the command
+  beneath them all. Before journal 723 it walked the targets beneath none
+  of the redirects and the arguments beneath all of them, a pre-existing
+  bug (pread.66-69, pread.75). Native already runs a statement's captures
+  in this order. In pread.66 the argument capture reads the pipe, and in
+  pread.68 and pread.75 a target's capture runs beneath only the
+  redirects before it.
+- For a stage, native applies the stage's own redirects before its
+  argument captures, and the ruling puts them after. Until this task
+  lands, `Evaluation::Stage` takes a stage's argument reads both ways
+  (DD#122 rule 8). Beneath the redirects they read no pipe, so pread.70 is
+  SB4079. Before them they acquire the stage's stdin, so pread.71 is
+  SB5100. Native reads the file in pread.71, so that SB5100 over-refuses.
+  Only first stages are affected, in pipe-fed code.
+
+When this lands, switch `Evaluation::Stage` to the statement order. Then
+pread.70 compiles, its capture reading the pipe; re-pin it at a fresh id.
+pread.71's SB5100 becomes exact, so its assertion stands and only its
+comment changes. The gates now include this.

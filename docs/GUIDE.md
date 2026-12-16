@@ -603,13 +603,15 @@ across calls, captures, redirected commands and background children; it
 does not globally rebind stdin. The parser therefore refuses a redirect on
 a reader that a final loop binds to its pipe (SB4077).
 
-Every stage after the first must read its pipe. A redirect proves nothing
-about what it reads, even one from `/dev/stdin`, so its source is ignored.
-The acquisition-site census in
+Every stage after the first must read its pipe. A redirect is taken as
+meant: a read beneath a redirect of fd 0 reads what the redirect names,
+`/dev/stdin` included, and not the pipe. The acquisition-site census in
 [`output_taint.rs`](../sash/src/output_taint.rs) already walks each stage,
-call and capture with the stdin it runs on, and it records two faults on the
-same walk. One is an fd-0 redirect or `close 0` that displaces a pipe
-(SB4078); the other is a stage that never reads its stdin (SB4079). Both are
+call and capture with the stdin it runs on, in DD#86's evaluation order, and
+it records two faults on the same walk. One is a displaced pipe (SB4078): a
+redirect of fd 0 attached to the stage, or a bare `exec`'s redirect of fd 0
+or a `close 0` where fd 0 is the pipe. The other is a stage that never
+reads its stdin, or reads it only beneath such redirects (SB4079). Both are
 reported after lowering, ahead of the SSA checks, and `--no-taint` keeps
 them.
 

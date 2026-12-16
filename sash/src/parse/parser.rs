@@ -3574,11 +3574,11 @@ fn reject_nonconsuming_final_stage(commands: &[Statement]) -> Result<(), Diagnos
 /// SB4077 (DD#122): a redirect on a reader that a final-stage loop binds to
 /// the pipe. The redirect takes the pipe's place, whatever its descriptor —
 /// lowering suspends the loop's binding across every redirect — so the reader
-/// reads its own stdin, and a redirect could name anything there,
-/// `/dev/stdin` included. Nothing would prove the pipe was read, so the
-/// redirect is refused rather than given a meaning. A redirected *call* is
-/// not a reader the loop binds: it is legal here, and SB4078 judges its
-/// redirect against the stdin the loop runs on.
+/// reads its own stdin, or what the redirect names, and not the pipe the loop
+/// is bound to. The redirect is refused rather than given that meaning. A
+/// redirected *call* is not a reader the loop binds: it is legal here, and
+/// SB4079 counts what it reads beneath its redirect as a read of what the
+/// redirect names, not of the stdin the loop runs on.
 fn redirected_reader_fault(last: &Statement) -> Option<Diagnostic> {
     let StmtKind::While(w) = &last.kind else {
         return None;

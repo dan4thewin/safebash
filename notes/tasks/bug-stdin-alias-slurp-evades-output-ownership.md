@@ -1,5 +1,6 @@
 title: "bug: a pipe-fed `$(<PATH)` slurp of the inherited stdin evades SB5100"
-status: open
+status: done
+outcome: decided
 priority: P2
 kind: bug
 component: [sash]
@@ -8,6 +9,43 @@ gates:
   - "DG rules how a slurp in pipe-fed code counts for output ownership (the FLAG below)"
   - "s2, s3 and f3a draw the ruled verdict in both backends, pinned by fresh-id specs with a before-control and a reversion stub"
   - "DD#127's census bullet and DD#122 rule 8 record the ruling"
+
+## Decision, 2026-12-16 (journal 723): option 4
+
+DG set out the principle on 2026-12-16: "I want to avoid treating
+/dev/stdin as special - we mustn't treat the script author as hostile,
+rather we want to protect against accidents and mistakes; if they type
+/dev/stdin, we should take that as intentional". The AI's proposal R2 read
+that principle as closing this task with option 4, and DG accepted R2
+("yes to R2"). A slurp reads what its path names, as a new source. Beside
+a direct read, a slurp of the inherited stdin judges the producer's output
+a second time, and that is accepted. The other options each break part of
+the principle:
+- Option 1 treats every path as suspect.
+- Option 2 makes `/dev/stdin` special.
+- Option 3, the AI's earlier recommendation, does not take `config` at
+  its word either: e3's `$(<config)` would be a false SB5100. The AI
+  withdrew it.
+
+Each verdict below is unchanged, measured on base `8d28339a` and on journal
+723's tree, native (`files/devstdin/tasks723/` in journal 723's session
+folder):
+- s2, s3, both s2′ spellings, f3a and e3 compile and print the table's
+  output.
+- r2, e1 and e2 are SB5100 twice.
+- S9 is SB4079 3:7. On `0cbd0dfd`, before rule 8, it compiled and printed
+  `a` and `b`; the other rows matched.
+
+pread.76 pins s3 in both backends. Since the ruled verdict is the one the
+compiler already gave, no before-control or reversion stub can exist. The
+gates' "before-control and a reversion stub" are vacuous here. DD#122's
+2026-12-16 addendum ("An accepted double judgment") and DD#127's census
+bullet record the decision. DD#122 rule 8 needs no slurp clause, because a
+slurp is no redirect and never counted as reading the pipe (S9).
+
+The finding and the options below are as filed. Where they say that rule 8
+refuses every fd-0 redirect, or that a path proves nothing, they follow the
+2026-12-15 reading, which R2 narrowed.
 
 ## Finding (journal 721)
 

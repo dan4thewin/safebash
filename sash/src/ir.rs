@@ -293,10 +293,9 @@ impl Statement {
 
     /// DD#122: a redirected reader in this final stage's reader scope, as its
     /// span and its name. Lowering suspends the loop's binding across every
-    /// redirect, whatever its descriptor, so such a reader reads its own stdin
-    /// rather than the pipe: the redirect takes the pipe's place, and could
-    /// name anything there, `/dev/stdin` included. The parser refuses it
-    /// (SB4077).
+    /// redirect, whatever its descriptor, so such a reader reads its own stdin,
+    /// or what the redirect names, rather than the pipe: the redirect takes
+    /// the pipe's place. The parser refuses it (SB4077).
     pub(crate) fn redirected_pipe_reader(&self) -> Option<(Span, &str)> {
         self.find_in_reader_scope(&|s| match &s.kind {
             StmtKind::Redirected(r) => r.body.pipe_reader_name().map(|name| (s.span, name)),
