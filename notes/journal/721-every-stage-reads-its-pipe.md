@@ -648,3 +648,89 @@ unchanged.
   [`- wait` P2](../tasks/bug-suppressed-wait-condition-reads-stale-test.md),
   then the [SB5073](../tasks/bug-sb5073-misdescribes-position.md) and
   [slice](../tasks/bug-suppressed-slice-condition-reports-twice.md) P3s.
+
+## Addendum, 2026-12-16: the split's advice before the last stage
+
+After committing `7adbbd61`, I checked its message against the source and
+this journal. Its "SB4022 as a stage" is broader than "a split as a final
+stage is SB4022" above, so I probed a value split in every position, on base
+and on the committed build, comparing full diagnostic text as journal 705
+learned to.
+
+The codes were right, and the advice was not. A split before the last
+stage, `read $s arr | /bin/cat` or `raw | read $s arr | /bin/cat`, drew
+SB4022 on both builds, but on the committed one its sentence ended "or read
+the pipe with `read ARRAY`". A `read ARRAY` there is itself SB4022
+("`read` runs in this process only as a pipeline's last stage"), and a first
+stage has no pipe to read. No spec put a split before the last stage, so
+both gates passed. `in_process_stage_fault` was given `is_last`, and its
+split arm ignored it.
+
+The fix offers `read ARRAY` only to a last stage. I kept the split's
+sentence rather than restore base's, because base's would now mislead in
+its turn: it implies that the split could run as the last stage, where
+pread.25 refuses it. pread.46 pins the middle-stage text and the absence of
+`` `read ARRAY` ``, and pipe_functions.sh's `plan` goes to 228. Run
+standalone in native mode, pread.46 is the file's only red on the pre-fix
+binary (`60b0b048`, the fix reverted), it is red on base too, and the fixed
+binary (`7ff04934…`) passes 228 of 228.
+
+The other placements that differ from base differ as intended:
+
+| Probe | Base | Now |
+|---|---|---|
+| `raw \| read $s arr`, and under `-` | SB5050 | SB4022, the split's sentence |
+| `raw \| read $s arr </dev/null` | SB4022, the redirect's sentence | SB4022, the split's |
+| `raw \| ! read $s arr` | SB4018 | SB4022, the split's |
+| `raw \| while read $s arr { echo x }` | SB5069, "never terminates" | SB4073, as pread.26 |
+| `raw \| f \| /bin/cat`, where `f` only splits | compiles; rc 141 | SB4079 |
+| `str x=$(raw \| read $s arr)` | SB5113 | SB4022, the split's |
+
+The first row's SB5050 is my probes': they left `arr` unread, where
+pread.25's program reads it and, on base, died of SIGPIPE. Six probes are
+unchanged: `raw | ! read $s arr | /bin/cat` (SB4040), `raw | if read $s arr
+{ … }` (the compound SB4022), `raw | until ! read $s arr { … }` (SB4073),
+and a `read arr` or `readline v` before the last stage (the last-stage
+SB4022).
+
+The capture row keeps a two-step: SB4022 offers `read ARRAY`, and
+`$(raw | read arr)` is then SB5113. I left it, because on base the parser's
+stage advice does not know about captures either:
+`$(raw | read arr | /bin/cat)` draws the last-stage SB4022 on both builds,
+and moving the read last draws SB5113.
+
+Gate 4 ran `NEW=2 FLIPS=0 RETIRED=0 mk -p 1 gate` after the fix, at rows
+8,340,476-8,355,021, which record `7adbbd61`. It ran 14,546 checks, 7,428
+native and 7,118 C; 14,524 passed and 22 C checks were skipped. The
+first-ever ids were exactly `native:pread.46` and `c:pread.46`. There were
+no failures, flips, retirements, plan disagreements or ghosts; the
+comparison controls passed, the historical cross-check counts 230, and the
+units pass 317/27/34. The sweep took 410 s.
+
+Not exercised: pread.46's program does not compile, so it gives sash-trace
+nothing to export, and I did not re-run the round trip. I ran the negative
+control in native mode only; the refusal is the parser's, ahead of either
+backend, and gate 4 ran pread.46 in both.
+
+The commit's hook then refused the fix, and I did not bypass it. Choosing
+the sentence's ending inside the split arm nested an `if` in an `if`, which
+took `in_process_stage_fault` from cc 6 / cog 4 to cc 7 / cog 7, over three
+times the mean cognitive score (4.22). The split's sentence now comes from
+`value_split_stage_message(is_last)`, beside `in_process_stage_message`,
+which restores the function's `7adbbd61` shape; the helper scores
+cc 2 / cog 2. I should have run the hook before gate 4, which as a result
+swept a binary the commit does not hold.
+
+Fifteen probes over every arm of the function give byte-identical output
+and exit status from gate 4's binary (`7ff04934`) and the rebuilt one
+(`c4e92dfc`). They put a split first, middle and last, under `-` and `!`,
+redirected, in a capture and after a function stage, and add a final split
+loop, `cd`, `exec`, a `read arr` before the last stage, a redirected
+last-stage `read arr`, and a last-stage `read arr`, which the function
+passes. Gate 5 then ran `NEW=0 FLIPS=0 RETIRED=0 mk -p 1 gate` on the
+rebuilt tree, at rows 8,355,022-8,369,567, which again record `7adbbd61`.
+Its figures match gate 4's: 14,546 checks, 7,428 native and 7,118 C; 14,524
+passed and 22 C checks were skipped. There were no first-ever ids,
+failures, flips, retirements, plan disagreements or ghosts; the comparison
+controls passed, the historical cross-check counts 230, and the units pass
+317/27/34. The sweep took 406 s.

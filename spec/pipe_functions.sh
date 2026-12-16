@@ -11,7 +11,7 @@
 set -eu
 . common.sh
 setup pipe_functions
-plan=227
+plan=228
 echo "1..$plan" >&3
 
 set +e
@@ -1558,6 +1558,15 @@ raw | read $s arr
 echo "$(len arr)"'
 [[ $rc != 0 && -z $out \
    && $err == *':3:7: error [SB4022] `read SRC ARRAY` splits a value instead of reading its stdin, so it isn'\''t allowed as a pipeline stage — a stage runs in a forked child, which would lose the array; run it as its own statement, or read the pipe with `read ARRAY`'* ]]; chk pread.25
+# pread.46 ... nor an earlier stage, whose advice cannot offer `read ARRAY`:
+# that would be refused there too
+run_sash 'fn raw { /bin/echo hello }
+str s="a"
+raw | read $s arr | /bin/cat
+echo "$(len arr)"'
+[[ $rc != 0 && -z $out \
+   && $err == *':3:7: error [SB4022] `read SRC ARRAY` splits a value instead of reading its stdin, so it isn'\''t allowed as a pipeline stage — a stage runs in a forked child, which would lose the array; run it as its own statement'* \
+   && $err != *'`read ARRAY`'* ]]; chk pread.46
 # pread.26 ... nor a final-stage loop's reader (likewise)
 run_sash 'fn raw { /bin/echo hello }
 str s="a"

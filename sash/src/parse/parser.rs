@@ -3427,13 +3427,7 @@ fn stage_fault(stmt: &Statement, is_last: bool) -> Option<String> {
 fn in_process_stage_fault(stmt: &Statement, stage: &Statement, is_last: bool) -> Option<String> {
     let (builtin, name) = in_process_builtin(stage)?;
     if matches!(&stage.kind, StmtKind::Command(c) if c.is_value_split()) {
-        return Some(
-            "`read SRC ARRAY` splits a value instead of reading its stdin, so it \
-             isn't allowed as a pipeline stage — a stage runs in a forked child, \
-             which would lose the array; run it as its own statement, or read the \
-             pipe with `read ARRAY`"
-                .to_string(),
-        );
+        return Some(value_split_stage_message(is_last));
     }
     if !stage.is_pipe_reader() {
         return Some(in_process_stage_message(builtin, name));
@@ -3453,6 +3447,22 @@ fn in_process_stage_fault(stmt: &Statement, stage: &Statement, is_last: bool) ->
          it reads the pipe in the parent; drop the redirect, or read the file in \
          a statement of its own"
     ))
+}
+
+/// Why a value split cannot be a pipeline stage. Only the last stage may read
+/// the pipe, so only there does the advice offer `read ARRAY`, which an
+/// earlier stage would be refused too.
+fn value_split_stage_message(is_last: bool) -> String {
+    let or_read = if is_last {
+        ", or read the pipe with `read ARRAY`"
+    } else {
+        ""
+    };
+    format!(
+        "`read SRC ARRAY` splits a value instead of reading its stdin, so it \
+         isn't allowed as a pipeline stage — a stage runs in a forked child, \
+         which would lose the array; run it as its own statement{or_read}"
+    )
 }
 
 fn in_process_stage_message(builtin: crate::ssa::BuiltinCmd, name: &str) -> String {
