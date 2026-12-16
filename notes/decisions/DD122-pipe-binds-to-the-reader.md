@@ -7,20 +7,24 @@ date: 2026-10-03
    loop use ordinary stdin; forked stages receive pipeline stdin.
 2. Each reader owns its pipe and pending producers. Nested pipelines
    preserve outer ownership; calls, captures, redirects and background
-   bodies do not inherit an ambient reader binding.
+   bodies do not inherit an ambient reader binding. A `!` over a reader
+   is no boundary: `cmd | until ! readline x { … }` reads the pipe.
 3. Forked stages perform pipe plumbing, then evaluate and retain their
    arguments in the child, then apply attached redirects and run
    (DD#86). Operand work is not moved into the parent.
 4. Eligible output commands, externals and user functions may be forked
    stages, subject to DD#55/DD#58's result-kind rules. `read`/`readline`
    and reader-owning `while` loops run only as final parent stages;
-   bulk `read` cannot itself be a loop condition (DD#99).
+   bulk `read` cannot itself be a loop condition (DD#99). A value split
+   (`read SRC ARRAY`) reads no input, so it is no reader: as a stage it
+   is SB4022, and a final loop that reads only through one is SB4073.
 5. Final `read`/`readline` commands may discard their own status with `-`
    or negate it where consumed; unsuppressed producer status still
    contributes. A consumed pipeline needs an unsuppressed status-producing
-   stage. Final readers take no attached redirects. A final loop is
-   resultless and accepts neither `-` nor `!`; its body checks and the
-   producer-status aggregate remain separate (DD#55/DD#70).
+   stage. Final readers take no attached redirects, and neither does a
+   reader that a final loop binds to the pipe, on any descriptor (SB4077).
+   A final loop is resultless and accepts neither `-` nor `!`; its body
+   checks and the producer-status aggregate remain separate (DD#55/DD#70).
 6. Start producers and consume concurrently; close the reader, reap,
    then evaluate producer status. Exiting reader scopes closes and
    reaps them inner-first; ordinary loop continuation retains its reader.
@@ -28,6 +32,15 @@ date: 2026-10-03
    not adopt parent producers. No forced killing or timeout is added.
 7. Every fd-backed read introduces taint regardless of producer or marks
    (DD#127); reader ownership does not confer trust.
+8. Every forked stage after the first must read its pipe. In such a
+   stage, and in whatever runs on its stdin (the functions it reaches,
+   its captures, its background jobs), a redirect of fd 0 or a `close 0`
+   is SB4078, whatever the redirect opens or duplicates, `/dev/stdin` and
+   `<&0` included. A stage that never reads its stdin is SB4079; an
+   external, a command whose name is not a literal, or `exec` with a
+   program counts as reading. Both rules are flow-insensitive. They are
+   reported after the type check and the transform, and before the SSA
+   checks; `--no-taint` keeps them.
 
 ---
 
@@ -65,7 +78,10 @@ establishes its pipeline descriptors, evaluates its arguments in that
 child, then processes its own attached redirects and runs the command.
 Argument captures can therefore read pipeline-fed stdin, but not the
 command's later `< file`. Their own capture routing and inner redirects
-keep their scopes; an outer active redirect is still inherited.
+keep their scopes; an outer active redirect is still inherited. (Since
+2026-12-15 a stage after the first takes no `< file` at all, by rule 8, so
+the `< file` case arises only on a first stage, whose argument captures
+read the enclosing stdin.)
 
 Pipeline plumbing is not an attached command redirect. This ruling does
 not move argument work into the parent, rebind a parent reader's fd 0 or
@@ -205,9 +221,11 @@ bulk `read` from loop conditions; `readline` in the condition or a legal
 reader in the body can own the pipe.
 
 The reader search (`Statement::binds_a_pipe_reader`) deliberately does not
-descend into a nested `Pipeline`, a `Function` definition, or a `Redirected`
-body: a reader in any of those binds to something else, and the transform's
-lexical context follows those boundaries.
+descend into a nested ~~`Pipeline`~~ multi-stage `Pipeline`, a `Function`
+definition, or a `Redirected` body: a reader in any of those binds to
+something else, and the transform's lexical context follows those
+boundaries. A one-command pipeline, `parse_negated`'s `!` sugar, is no
+boundary, since lowering runs it in place (addendum 2026-12-15).
 
 ## Notes
 
@@ -282,3 +300,125 @@ Specs: pipe_functions.sh pf.35-pf.68 (pf.52, `a | b &`, is DD#55's);
 coverage.sh cov.182 (now pins SB5069 with `&&`, since `read A | read B` is
 SB4022 by pf.46); taint.sh 24.22-24.25, ~~24.28, 24.29~~ 24.30-24.32
 (re-expressed 2026-12-14, journal 718). Journal 537.
+
+## Addendum (2026-12-15): every stage after the first reads its pipe
+
+`bug-stdin-alias-read-evades-output-ownership` found a stage that reads its
+pipe by another name. In `fn consume { readline l < /dev/stdin; attest l …;
+echo "$l" }` with `raw | consume`, DD#127 treats the `<` as a new read
+source. So the read was not one of `raw`'s acquisition sites, and SB5100's
+guarantee that a shared producer's output has one judgment could be evaded.
+The task's repair options were to count every input open conservatively,
+resolve or refuse the literal aliases, or document the gap. DG chose none
+of them. DG, 2026-12-15:
+
+> so /dev/stdin is not guaranteed to be that device at runtime (consider
+> broken/adversarial enviroment). if we ascribe no special significance to
+> the source of the redirect in consume, then nothing proves that raw is
+> being read. I think we should require that the pipe is read; any redirect
+> that displaces the pipe read seems like it's an error
+
+> use the strict interpretation, file a backlog task to explore non-fd-0
+> redirects as pertains to this
+
+Rules 5 and 8 implement it. There are three diagnostics:
+
+- **SB4078: a displaced pipe.** A redirect of fd 0, or `close 0`, where fd 0
+  is the pipe into a forked stage after the first. That covers the stage
+  itself, any function it reaches (through calls, including DD#58
+  arithmetic value calls, to any depth), and its captures and background
+  jobs, which inherit fd 0. Every redirect of fd 0 counts: `< FILE`,
+  `< /dev/stdin`, `<&3`, `exec 0< FILE`, even `<&0`. The diagnostic sits at
+  the redirect and names the stdin it displaces. It also names every stage
+  that reaches it, with the call chain when it is more than one call deep.
+  One displacement is one diagnostic, however many stages reach it.
+  `close 0` is refused because the next descriptor opened would take the
+  pipe's place.
+- **SB4079: an unread pipe.** A forked stage after the first in which
+  nothing reads fd 0. What counts as reading:
+  - an external, which inherits fd 0;
+  - a command whose name is not a literal;
+  - `exec` with a program;
+  - `read` or `readline`, unless bound to a nested pipe or a value split;
+  - a call to a function that reads its own stdin.
+
+  Intrinsics such as `echo`, `write` and `:` do not count. A stage whose
+  pipe is displaced gets SB4078 alone. Applied to a stage that never reads
+  at all, the ruling also settles the right half of
+  `q-pipe-stage-never-writes-or-reads`; journal 721 lists that reading for
+  DG's veto. `/usr/bin/yes | g`, where `g` only echoes, used to die of
+  SIGPIPE and is now SB4079. An unread stage is
+  refused even in a function nothing calls (pread.23).
+- **SB4077: a redirected loop reader.** The parser refuses a redirect on a
+  reader that a final-stage loop binds to the pipe, on any descriptor.
+  Lowering suspends the loop's binding across every redirect, so the reader
+  read its own stdin instead. Under `< FILE` it read the file (the retired
+  pipeown.37 and pipeown.46 pinned that). Under `2>` it read the loop's own
+  stdin, not the pipe. As the loop's own condition it drew SB4073. A
+  redirected *call* in the loop body stays legal. The call runs on the
+  loop's stdin, not its pipe (pread.34-36).
+
+The rules are strict and flow-insensitive. Reading the pipe first does not
+license a later redirect (taint.sh's outown.70). Moving the pipe to fd 3 and
+back, with `exec 3<&0` and then `/bin/cat 0<&3`, does read the pipe, yet is
+still refused (pread.10). Descriptors other than fd 0 belong to
+`q-non-fd0-redirects-in-pipe-fed-code`, which DG asked for. These are
+unaffected:
+
+- a first stage, whose stdin is the enclosing one;
+- a final loop's body, which runs on the loop's stdin;
+- an fd-0 redirect outside a pipeline, in a function too (pread.32 and
+  pread.33);
+- a copy of fd 0 to another descriptor (pread.30).
+
+**Where the faults are found and reported.** The acquisition-site census
+(`output_taint.rs`) already walks every stage, call and capture with its
+stdin, so it records the pipe faults too (`Fd0`, `StagePipes`). They are
+reported after the type check and the transform. An `-> int` stage (SB4030)
+or a stage name defined as a function after its use (SB5041) is the real
+cause, and an unread pipe only its consequence. A reversion stub that
+reported them with the validation diagnostics turned pread.37,
+functions.sh's 81.40 and return_kinds.sh's retkind.33, .34 and .36 red in
+both backends. They come before the SSA checks and SB5050. `--no-taint`
+keeps them: the census computes them, but they are no taint question. The
+parser raises SB4077, because the reader scope is syntactic.
+
+**Two bugs found on the way were fixed with it, both mandatory.**
+
+- `parse_negated` represents `! X` as a one-command pipeline, and the reader
+  search treated every pipeline as a boundary. So `cmd | until ! readline x
+  { … }` was a false SB4073 ("never reads it … add one"), and pre-existing.
+  A one-command pipeline is now transparent (rule 2; pf.85-87;
+  `bug-negated-reader-loop-false-sb4073`).
+- A value split counted as a pipe reader. `raw | read $s arr` and a final
+  loop reading only through one compiled. The split read nothing, so both
+  backends died of the producer's SIGPIPE. Now `Command::is_value_split`
+  decides once, for both the reader classifiers and the taint pass's read
+  targets. A split as a stage is SB4022, a loop over one is SB4073, and a
+  stage whose only read is one is SB4079 (rule 4; pread.24-26). A split in a
+  reader loop's body stays legal (pread.27).
+
+**Residuals.** A `$(<PATH)` slurp is a capture, not a redirect, so SB4078
+does not reach it. In a pipe-fed stage, a slurp of the inherited stdin
+(`/dev/stdin`, `/dev/fd/0`, or a symlink or dynamic path to it) still reads
+the pipe as a new source. When the stage also reads its stdin directly, the
+pipe is then judged at two sites, and SB5100 cannot see it. When the slurp
+is the stage's only read, SB4079 refuses the stage
+(`bug-stdin-alias-slurp-evades-output-ownership`).
+
+Retired, each with a same-program successor pinning the refusal:
+
+| Old id | New id |
+|---|---|
+| errors.sh rdr.49 | rdr.58 |
+| commands.sh 14.33 | 14.73 |
+| pipe_functions.sh p518.10 | p518.30 |
+| pipe_functions.sh pipeown.37 | pipeown.48 |
+| pipe_functions.sh pipeown.46 | pipeown.49 |
+| taint.sh outown.25 | outown.70 |
+
+Rewritten so their point no longer depends on a displaced or unread pipe:
+errors.sh 21.2 and 21.3 (an `echo` last stage), p518.9 (its failing open
+moves to fd 7), and stgarg.33 and stgarg.34 (the redirected stage moves
+first). New specs are pipe_functions.sh pf.85-87 and pread.1-45. Journal
+721.

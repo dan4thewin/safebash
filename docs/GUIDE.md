@@ -600,7 +600,18 @@ terminal handlers.
 A parent reader owns its input descriptor and producer processes. It
 streams before waiting. The reader binding is lexical and is suspended
 across calls, captures, redirected commands and background children; it
-does not globally rebind stdin.
+does not globally rebind stdin. The parser therefore refuses a redirect on
+a reader that a final loop binds to its pipe (SB4077).
+
+Every stage after the first must read its pipe. A redirect proves nothing
+about what it reads, even one from `/dev/stdin`, so its source is ignored.
+The acquisition-site census in
+[`output_taint.rs`](../sash/src/output_taint.rs) already walks each stage,
+call and capture with the stdin it runs on, and it records two faults on the
+same walk. One is an fd-0 redirect or `close 0` that displaces a pipe
+(SB4078); the other is a stage that never reads its stdin (SB4079). Both are
+reported after lowering, ahead of the SSA checks, and `--no-taint` keeps
+them.
 
 [`transform/reader_cleanup.rs`](../sash/src/transform/reader_cleanup.rs)
 places cleanup on edges leaving reader regions. Cleanup closes the read

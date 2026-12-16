@@ -284,35 +284,77 @@ impl Statement {
     /// *parent* is pointed at the pipe's read end. A `while` final stage runs
     /// in the parent on purpose — `cmd | while readline v; do (( n = n + 1 ));
     /// done` leaves `n` set where bash loses it — so the pipe reaches such a
-    /// stage only through a `readline` or a `read`.
-    ///
-    /// Deliberately does NOT descend into a nested `Pipeline`, a `Function`
-    /// definition, or a `Redirected` body: a reader in any of those binds to
-    /// something else (that pipeline's own pipe, a later call, the redirect).
-    /// Lowering's lexical reader binding follows these same scope boundaries;
-    /// it is suspended across calls, captures, redirects and background children.
+    /// stage only through a `readline` or a `read` in its
+    /// [reader scope](Self::find_in_reader_scope).
     pub fn binds_a_pipe_reader(&self) -> bool {
-        if self.is_pipe_reader() {
-            return true;
+        self.find_in_reader_scope(&|s| s.is_pipe_reader().then_some(()))
+            .is_some()
+    }
+
+    /// DD#122: a redirected reader in this final stage's reader scope, as its
+    /// span and its name. Lowering suspends the loop's binding across every
+    /// redirect, whatever its descriptor, so such a reader reads its own stdin
+    /// rather than the pipe: the redirect takes the pipe's place, and could
+    /// name anything there, `/dev/stdin` included. The parser refuses it
+    /// (SB4077).
+    pub(crate) fn redirected_pipe_reader(&self) -> Option<(Span, &str)> {
+        self.find_in_reader_scope(&|s| match &s.kind {
+            StmtKind::Redirected(r) => r.body.pipe_reader_name().map(|name| (s.span, name)),
+            _ => None,
+        })
+    }
+
+    /// The first answer `visit` gives in this final stage's reader scope: the
+    /// statements whose `readline` or `read` the pipe binds to.
+    ///
+    /// The scope does NOT extend into a nested multi-stage `Pipeline`, a
+    /// `Function` definition, or a `Redirected` body: a reader in any of those
+    /// binds to something else (that pipeline's own pipe, a later call, the
+    /// redirect). `visit` sees each boundary itself before the walk stops
+    /// there, so a redirected reader is found without entering its redirect.
+    ///
+    /// A one-command pipeline is no boundary. It is `parse_negated`'s `!`
+    /// sugar, which lowering runs in place (`lower_pipeline_body`), so
+    /// `until ! readline x` reads the pipe. Neither is a background job, which
+    /// cannot hold a reader at all (SB4024). Lowering's lexical reader binding
+    /// follows these same scope boundaries; it is suspended across calls,
+    /// captures, redirects and forked children.
+    fn find_in_reader_scope<'a, T>(
+        &'a self,
+        visit: &dyn Fn(&'a Statement) -> Option<T>,
+    ) -> Option<T> {
+        if let Some(found) = visit(self) {
+            return Some(found);
         }
-        if matches!(
-            self.kind,
-            StmtKind::Pipeline(_) | StmtKind::Function(_) | StmtKind::Redirected(_)
-        ) {
-            return false;
+        match &self.kind {
+            StmtKind::Pipeline(p) if p.commands.len() > 1 => None,
+            StmtKind::Function(_) | StmtKind::Redirected(_) => None,
+            _ => self
+                .structural_bodies()
+                .into_iter()
+                .flatten()
+                .find_map(|s| s.find_in_reader_scope(visit)),
         }
-        self.structural_bodies()
-            .iter()
-            .any(|body| body.iter().any(Statement::binds_a_pipe_reader))
     }
 
     /// The two DD#99 readers that consume a pipe in the parent process:
     /// `readline NAME` (one line → scalar) and `read ARRAY` (NUL-split).
+    /// `read SRC ARRAY` is not one: it splits a value and reads nothing
+    /// ([`Command::is_value_split`]).
     pub(crate) fn is_pipe_reader(&self) -> bool {
+        self.pipe_reader_name().is_some()
+    }
+
+    /// [`Self::is_pipe_reader`]'s command name, `readline` or `read`.
+    pub(crate) fn pipe_reader_name(&self) -> Option<&str> {
         let StmtKind::Command(c) = &self.kind else {
-            return false;
+            return None;
         };
-        matches!(&c.name.kind, ExprKind::Literal(n) if n == "readline" || n == "read")
+        match &c.name.kind {
+            ExprKind::Literal(n) if n == "readline" => Some(n),
+            ExprKind::Literal(n) if n == "read" && !c.is_value_split() => Some(n),
+            _ => None,
+        }
     }
 
     /// A pipeline stage's `-` (DD#55) and `!` (DD#70) marks, peeled: the
@@ -1786,6 +1828,24 @@ impl Command {
             ExprKind::Subscript { index, .. } if unset => index.as_ref(),
             _ => arg,
         })
+    }
+
+    /// DD#99: `read SRC ARRAY` splits a value the program already holds,
+    /// where `read ARRAY` reads one in from stdin or a pipe. A split reads
+    /// no input at all, so it is not a reader a pipe can bind to.
+    ///
+    /// Its source is a value. A two-word `read` led by a flag or a bare name
+    /// (`read -a f`, `read f g`) is a malformed reader rather than a split,
+    /// and SB5057 says why — the same words it singles out.
+    pub(crate) fn is_value_split(&self) -> bool {
+        let [source, _] = self.args.as_slice() else {
+            return false;
+        };
+        let bare = match &source.kind {
+            ExprKind::Literal(word) => word.starts_with('-') || is_plain_identifier(word),
+            _ => false,
+        };
+        matches!(&self.name.kind, ExprKind::Literal(name) if name == "read") && !bare
     }
 }
 

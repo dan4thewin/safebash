@@ -92,13 +92,18 @@ n=$(grep -c SB5018 <<< "$err")
 run_sash '- /bin/false; echo ok'
 [[ $rc = 0 && $out = "ok" && -z $err ]]; chk 21.1
 
-# 21.2 per-segment pipeline suppression
-run_sash '- /bin/false | echo ok'
+# 21.2 per-segment pipeline suppression. The last stage reads its pipe: an
+# `echo` there is SB4079 (pread.18-23), as every stage after the first must
+# read its pipe (DD#122, 2026-12-15)
+run_sash '- /bin/false | /bin/cat
+echo ok'
 [[ $rc = 0 && $out = "ok" && -z $err ]]; chk 21.2
 
 # 21.3 unchecked pipeline segment flagged (pipefail always on)
-run_sash '/bin/false | echo ok'
-[[ $rc != 0 && -z $err ]]; chk 21.3
+run_sash '/bin/false | /bin/cat
+echo ok'
+[[ $rc != 0 && -z $out && -z $err \
+   && $rerr == *'/bin/false: command failed (exit 1)'* ]]; chk 21.3
 
 # 25.1 integer overflow traps at runtime.
 run_sash 'int x=9223372036854775807; (( x += 1 )); echo $x'
@@ -2612,11 +2617,14 @@ run_sash '/bin/echo one | /bin/cat >> sash_rdr_pl
 /bin/echo two | /bin/cat >> sash_rdr_pl
 /bin/cat sash_rdr_pl'
 [[ $rc = 0 && $out = $'one\ntwo' && -z $err ]]; chk rdr.48
-# rdr.49 an input redirect binds to the final stage, so it reads the file and
-# not the pipe — bash's behaviour
+# DD#122 retired rdr.49 (2026-12-15), an input redirect on a pipeline's final
+# stage, which read the file and not the pipe: every stage after the first
+# must read its pipe, and nothing proves a redirect does, so that is SB4078.
+# rdr.58 is the same program; pipe_functions.sh's pread.1-17 pin the rule.
 printf 'in1\nin2\n' > sash_rdr_in
 run_sash '/bin/cat | /bin/cat < sash_rdr_in'
-[[ $rc = 0 && $out = $'in1\nin2' && -z $err ]]; chk rdr.49
+[[ $rc != 0 && -z $out \
+   && $err == *':1:23: error [SB4078] this redirect takes the place of the pipe into its pipeline stage — every pipeline stage after the first must read its pipe (DD#122)'* ]]; chk rdr.58
 rm -f sash_rdr_pl sash_rdr_in
 
 # rdr.50-rdr.57 (journal 537): a redirect after a `!`-negated test, assignment,

@@ -5216,6 +5216,11 @@ use std::collections::HashSet;
 #[derive(Default)]
 pub(crate) struct TaintAnalysis {
     pub(crate) diagnostics: Vec<Diagnostic>,
+    /// DD#122's faults found by the output-site census: a displaced or unread
+    /// pipe into a pipeline stage (SB4078, SB4079). They are not a taint
+    /// question, so `--no-taint` keeps them; `prepare_program_with` reports
+    /// them after the type check and the transform.
+    pub(crate) pipe_faults: Vec<Diagnostic>,
     pub(crate) signal_pairs: HashSet<(Span, Span)>,
     pub(crate) output: OutputTaint,
     pub(crate) function_summaries: HashMap<String, FnSummary>,
@@ -5302,7 +5307,8 @@ pub(crate) fn check_taint(
         output: OutputTaint::new(program),
         ..TaintAnalysis::default()
     };
-    let output_sites = analysis.output.output_sites(program);
+    let (output_sites, pipe_faults) = analysis.output.output_sites(program);
+    analysis.pipe_faults = pipe_faults;
     let empty = HashMap::new();
     let input = Origins::new();
     let scratch = BodyCx::default();
@@ -9211,25 +9217,20 @@ fn check_command_reads(
 
 /// `read VAR` / `mapfile VAR`: mark the rightmost non-flag argument
 /// as the variable being assigned, so it becomes tainted.
-/// DD#99: does this command split a value that is ALREADY in the program,
-/// rather than reading one in from outside?
 ///
-/// `read ARRAY` reads stdin — external, so its target is tainted by
+/// DD#99: `read ARRAY` reads stdin — external, so its target is tainted by
 /// definition. `read SRC ARRAY` splits `SRC`, which the program already
-/// holds. The source is an ordinary read, checked like every other read by the
-/// arg walk below; DD#24's "no propagation" then makes the result clean,
-/// exactly as `x=$y` is clean when `y` is. Tainting the target regardless made
-/// a clean split unusable and pushed the author toward a reflexive `attest` —
-/// laundering by habit, which is worse than the taint it worked around.
-fn is_value_split(name: &str, c: &Command) -> bool {
-    name == "read" && c.args.len() == 2
-}
-
+/// holds ([`Command::is_value_split`]). The source is an ordinary read,
+/// checked like every other read by the arg walk; DD#24's "no propagation"
+/// then makes the result clean, exactly as `x=$y` is clean when `y` is.
+/// Tainting the target regardless made a clean split unusable and pushed the
+/// author toward a reflexive `attest` — laundering by habit, which is worse
+/// than the taint it worked around.
 fn tainted_read_target(c: &Command) -> Option<&str> {
     let name = expr_literal_str(&c.name);
     match name {
         "argv" if argv_command_is_splat(c) => return None,
-        "read" if is_value_split(name, c) => return None,
+        "read" if c.is_value_split() => return None,
         "read" | "readline" | "mapfile" | "argv" => {}
         _ => return None,
     }

@@ -143,3 +143,22 @@ captures and disposals, then the targets'. Until this lands, a
 `${x:!…}` target disposes earlier at runtime than the analysis assumes,
 so SB5114 can only over-refuse there. It never admits a write that the
 runtime makes before the disposal.
+
+## Note, 2026-12-15 (journal 721)
+
+A `<` on a stage after the first now takes the place of its pipe, which
+DD#122 rule 8 refuses as SB4078. So stgarg.33 and stgarg.34 were rewritten
+with the redirected stage first:
+- stgarg.33: `/bin/echo "got=$(/bin/cat)" < ro.in | /bin/cat` (with
+  `--no-taint`);
+- stgarg.34: `fn f { echo "f:$1" }`, then `f "$(/bin/cat)" < ro.in | /bin/cat`.
+
+They still pin today's order (`got=abc`, `f:abc`). The table above keeps the
+old `: | …` programs as recorded evidence. Under the ruling, the required
+results are still `got=` and `f:`. The reason changes, though: the capture
+reads the first stage's inherited stdin, which is the program's stdin
+(`/dev/null` in the spec harness), not an empty pipe. A redirect onto fd 0
+can now reach a stage only as its first, so stgarg.33/34's form of the
+question concerns first stages alone. A later stage can still take a
+redirect on another descriptor, such as `3< FILE`, and so still raises the
+order question. stgarg.35 and stgarg.36 are unchanged.

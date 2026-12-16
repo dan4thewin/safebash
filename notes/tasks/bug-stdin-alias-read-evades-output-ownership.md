@@ -1,5 +1,6 @@
 title: "bug: reading the inherited stdin through an explicit open (`< /dev/stdin`) evades SB5100"
-status: open
+status: done
+outcome: pushed
 priority: P2
 kind: bug
 component: [sash]
@@ -8,6 +9,39 @@ gates:
   - "DG rules how an input open that may name the inherited stdin counts for output ownership (the FLAG below)"
   - "ds3-ds6 below draw the ruled verdicts in both backends, pinned by fresh-id specs with a before-control and a reversion stub"
   - "DD127 records the ruling beside its explicit-input-open rule"
+
+## Resolution (journal 721)
+
+The gates:
+1. DG ruled on 2026-12-15, choosing none of the four options below: "so
+   /dev/stdin is not guaranteed to be that device at runtime (consider
+   broken/adversarial enviroment). if we ascribe no special significance to
+   the source of the redirect in consume, then nothing proves that raw is
+   being read. I think we should require that the pipe is read; any
+   redirect that displaces the pipe read seems like it's an error". Asked
+   how strictly to read
+   "displaces", he answered: "use the strict interpretation, file a backlog
+   task to explore non-fd-0 redirects as pertains to this".
+   [Journal 721](../journal/721-every-stage-reads-its-pipe.md) implements it
+   as DD#122 rule 8. Every pipeline stage after the first must read its pipe.
+   An fd-0 redirect or `close 0` anywhere that pipe-fed code runs is SB4078,
+   whatever its source, `<&0` included. A later stage that never reads its
+   stdin is SB4079. A redirect on a reader that a pipe-reading loop binds is
+   SB4077 (rule 5). The new-source rule itself is unchanged in both passes,
+   so they cannot come to disagree about one read, as the census-only change
+   below would have made them.
+2. pread.1-4 pin ds3-ds6 as SB4078 in both backends, with fresh ids. On
+   base `0cbd0dfd` all four compile and print `hello hello`, which is the
+   before-control. A reversion stub that suppresses every SB4078 turns
+   exactly 21 specs red: pread.1-17, p518.30, rdr.58, 14.73 and outown.70.
+3. DD127's stdin paragraph and its census bullet record the ruling
+   (DD127:883 and DD127:917-922). The census bullet strikes the text that
+   awaited it.
+
+Two residuals have their own tasks. A slurp, `$(</dev/stdin)`, still reads
+the inherited stdin as a new source. It is pre-existing on base and filed as
+`bug-stdin-alias-slurp-evades-output-ownership`. The non-fd-0 redirects that
+DG asked to explore are in `q-non-fd0-redirects-in-pipe-fed-code`.
 
 ## Finding (journal 718)
 

@@ -209,3 +209,12 @@ the statement's starting depth (the recommendation; it fixes both shapes and
 keeps z1/z2), with (a) in-block recovery as a follow-up to report k3's later
 errors; (a) alone; or (c) the one-line has_recovered guard on `}`, which gate
 2 forbids.
+
+## Note, 2026-12-15 (journal 721)
+
+DD#122 rule 5's new parser refusal, SB4077, is another instance of the What
+shape. pread.44 calls `fn h`, whose body pipes into a `while readline a`
+loop with a redirected `readline b < pread-in` inside. It reports SB4077 at
+3:5, then SB4072 at 6:1, `fn h`'s closing brace. The same loop at top level
+reports SB4077 alone. pread.44 asserts only SB4077's text; it can also assert
+that SB4072 is absent once gate 1 holds, beside v1, w2 and cs1 in gate 3.

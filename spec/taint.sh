@@ -3622,6 +3622,11 @@ echo "${z:!}"'
    $err == *'`raw` is shared (its output reaches the acquisitions at 2:14, 5:7)'* ]]; chk outown.55
 
 printf 'file\n' > input-own
+# DD#122 retired outown.25 (2026-12-15), a pipe-fed function that read its
+# pipe and then a file through `< input-own`, attesting the file's line as its
+# own acquisition: every stage after the first must read its pipe, and nothing
+# proves a redirect onto a stage's stdin does, however it is reached, so that
+# is SB4078 (pread.1-17). outown.70 is the same program
 run_sash 'fn raw { /bin/echo hello }
 fn consume {
     readline ignored
@@ -3633,7 +3638,8 @@ fn consume {
 raw | consume
 str z=$(raw)
 echo "${z:!}"'
-[[ $rc = 0 && $out = $'file\nhello' && -z $err && -z $rerr ]]; chk outown.25
+[[ $rc != 0 && -z $out \
+   && $err == *':5:17: error [SB4078] this redirect takes the place of `consume`'\''s stdin, which is the pipe into the pipeline stage at 9:7 — every pipeline stage after the first must read its pipe (DD#122)'* ]]; chk outown.70
 
 # Calls and captures in a parent reader's body use stdin, not its private pipe.
 # outown.35 replaces outown.26, whose capture body read itself (DD#139).

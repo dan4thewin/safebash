@@ -1,10 +1,11 @@
 //! DD#127: kernel reads introduce taint; compiler-owned copies do not.
 
 use crate::capture_purity::capture_body_is_pure;
+use crate::diagnostic::Diagnostic;
 use crate::ir::*;
 use crate::ssa::BuiltinCmd;
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// Output paths not yet owned by a shared function, and the innermost shared
 /// owners of the other paths. This never changes the buffer/read classifier.
@@ -245,20 +246,32 @@ impl OutputTaint {
     /// Every site counts, including those in an uncalled function or an
     /// illegal context; over-counting can only refuse an attest, while
     /// under-counting would accept two.
-    pub(crate) fn output_sites(&self, program: &Program) -> HashMap<String, BTreeSet<Site>> {
+    ///
+    /// A read through a redirect is the redirect's own acquisition here, so a
+    /// pipe read that way (`< /dev/stdin`) would reach none of the producer's
+    /// sites. DD#122 closes that on the same walk: where fd 0 is a pipe into a
+    /// pipeline stage, a redirect of fd 0 or a `close 0` takes the pipe's
+    /// place (SB4078), and each forked stage after the first must read the
+    /// pipe into it (SB4079). Those faults are returned beside the sites.
+    pub(crate) fn output_sites(
+        &self,
+        program: &Program,
+    ) -> (HashMap<String, BTreeSet<Site>>, Vec<Diagnostic>) {
         let mut census = SiteCensus {
             output: self,
             paths: RefCell::default(),
-            inputs: HashMap::new(),
+            calls: CallSummaries::default(),
             reached: HashMap::new(),
+            pipes: StagePipes::default(),
         };
-        // A call reaches the sites its callee's own input reaches, which may
-        // still be growing, so repeat until none of those sets changes.
+        // A call takes from its callee's body what may still be growing, so
+        // repeat until none of it changes.
         loop {
-            let before = census.inputs.clone();
+            let before = census.calls.clone();
             census.pass(program);
-            if census.inputs == before {
-                return census.reached;
+            if census.calls == before {
+                let faults = census.pipe_faults();
+                return (census.reached, faults);
             }
         }
     }
@@ -296,50 +309,154 @@ const OWN_INPUT: &str = "";
 
 /// The functions whose own output can arrive on a statement's stdin and, for
 /// a reader bound to an in-parent final pipeline stage, on that pipe (DD#122).
-/// The same contexts the taint walk gives stdin and its pipe reader.
+/// The same contexts the taint walk gives stdin and its pipe reader. `fd0`
+/// says whether that stdin is a pipe into a stage, which must be read.
 #[derive(Clone, Default)]
 struct Feed {
     stdin: BTreeSet<String>,
     pipe: Option<BTreeSet<String>>,
+    fd0: Fd0,
 }
 
 impl Feed {
     fn own() -> Self {
-        Self::stdin(BTreeSet::from([OWN_INPUT.to_string()]))
-    }
-
-    fn stdin(stdin: BTreeSet<String>) -> Self {
-        Self { stdin, pipe: None }
+        Self {
+            stdin: BTreeSet::from([OWN_INPUT.to_string()]),
+            pipe: None,
+            fd0: Fd0::Own,
+        }
     }
 
     /// The same stdin, without the pipe.
     fn unpiped(&self) -> Self {
-        Self::stdin(self.stdin.clone())
-    }
-
-    /// A forked pipeline stage reads its upstream's output as stdin. A final
-    /// stage running in the parent keeps this stdin, and its readers take the
-    /// pipe.
-    fn stage(&self, in_parent: bool, upstream: BTreeSet<String>) -> Self {
-        if in_parent {
-            Self {
-                stdin: self.stdin.clone(),
-                pipe: Some(upstream),
-            }
-        } else {
-            Self::stdin(upstream)
+        Self {
+            stdin: self.stdin.clone(),
+            pipe: None,
+            fd0: self.fd0,
         }
     }
 
     /// An explicit input open is a new source; other redirects keep the
-    /// stdin. Neither keeps the pipe, as in the taint walk.
+    /// stdin. Neither keeps the pipe, as in the taint walk, and a redirect of
+    /// fd 0 takes the place of whatever fd 0 was.
     fn redirected(&self, r: &Redirected) -> Self {
         if redirect_reads_new_input(r) {
-            Self::default()
-        } else {
-            self.unpiped()
+            return Self::default();
         }
+        let mut feed = self.unpiped();
+        if fd0_redirect(r).is_some() {
+            feed.fd0 = Fd0::Other;
+        }
+        feed
     }
+}
+
+/// Where a statement's fd 0 comes from, for DD#122's rule that the pipe into
+/// a forked pipeline stage after the first is read there.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Fd0 {
+    /// The program's own stdin, or whatever a redirect put in its place.
+    #[default]
+    Other,
+    /// The enclosing function's own stdin, whatever each caller supplies.
+    Own,
+    /// The pipe into the forked pipeline stage at this site.
+    Stage(Site),
+}
+
+/// What takes the place of a pipe into a pipeline stage (DD#122).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Displacer {
+    /// A redirect of fd 0.
+    Redirect,
+    /// `close 0`.
+    Close,
+}
+
+/// A displacement of fd 0, with the calls through which a statement reaches
+/// it: none when the statement holds it, and otherwise the statement's callee
+/// first and the function whose body holds it last.
+#[derive(Clone, PartialEq, Eq)]
+struct Displaced {
+    by: Displacer,
+    chain: Vec<String>,
+}
+
+/// A displacement of the pipe into one or more pipeline stages, with each
+/// stage's [`Displaced::chain`].
+struct Fault {
+    by: Displacer,
+    stages: BTreeMap<Site, Vec<String>>,
+}
+
+impl Fault {
+    /// SB4078, at the displacement.
+    fn diagnostic(&self, site: Site) -> Diagnostic {
+        let (what, why, advice) = match self.by {
+            Displacer::Redirect => (
+                "this redirect takes the place of",
+                "nothing proves that a redirect reads the pipe, even one from `/dev/stdin`",
+                "drop the redirect, or read the file outside the pipeline",
+            ),
+            Displacer::Close => (
+                "this `close 0` closes",
+                "the next descriptor opened would take the pipe's place",
+                "drop the `close 0`",
+            ),
+        };
+        Diagnostic::error_at(
+            site.line,
+            site.col,
+            "SB4078",
+            format!(
+                "{what} {} — every pipeline stage after the first must read its pipe \
+                 (DD#122), and {why}; {advice}",
+                self.target()
+            ),
+        )
+    }
+
+    /// The pipe displaced: the one into the stage holding the displacement,
+    /// or the stdin of the function holding it, which is the pipe into each
+    /// stage that reaches it. A displacement sits in one body, so every
+    /// chain ends at the same function.
+    fn target(&self) -> String {
+        let Some(holder) = self.stages.values().find_map(|chain| chain.last()) else {
+            return "the pipe into its pipeline stage".to_string();
+        };
+        let stages: Vec<String> = self
+            .stages
+            .iter()
+            .map(|(stage, chain)| via(*stage, chain))
+            .collect();
+        let noun = if stages.len() == 1 { "stage" } else { "stages" };
+        format!(
+            "`{holder}`'s stdin, which is the pipe into the pipeline {noun} at {}",
+            stages.join(", ")
+        )
+    }
+}
+
+/// What a call takes from its callee's body, by the callee's name. Any of it
+/// may still be growing while the census runs.
+#[derive(Clone, Default, PartialEq, Eq)]
+struct CallSummaries {
+    /// The sites a function's own stdin reaches, for each of its calls.
+    inputs: HashMap<String, BTreeSet<Site>>,
+    /// The functions that read their own stdin.
+    reads: BTreeSet<String>,
+    /// Where each function's own stdin is displaced.
+    displaced: HashMap<String, BTreeMap<Site, Displaced>>,
+}
+
+/// One pass's pipes into forked pipeline stages after the first (DD#122):
+/// each stage with its name for a message, the stages something reads, and
+/// each displacement with the stages whose pipe it takes the place of.
+#[derive(Default)]
+struct StagePipes {
+    stages: BTreeMap<Site, String>,
+    read: BTreeSet<Site>,
+    faults: BTreeMap<Site, Fault>,
 }
 
 struct SiteCensus<'a> {
@@ -348,9 +465,9 @@ struct SiteCensus<'a> {
     /// not it is shared, so that `owners` names every function whose own
     /// output arrives. `None` while in progress.
     paths: RefCell<HashMap<String, Option<OutputPaths>>>,
-    /// The sites a function's own stdin reaches, for each of its calls.
-    inputs: HashMap<String, BTreeSet<Site>>,
+    calls: CallSummaries,
     reached: HashMap<String, BTreeSet<Site>>,
+    pipes: StagePipes,
 }
 
 impl SiteCensus<'_> {
@@ -385,7 +502,7 @@ impl SiteCensus<'_> {
     fn reach(&mut self, site: Site, from: &BTreeSet<String>, owner: &str) {
         for name in from {
             let sites = if name == OWN_INPUT {
-                self.inputs.entry(owner.to_string())
+                self.calls.inputs.entry(owner.to_string())
             } else {
                 self.reached.entry(name.clone())
             };
@@ -393,9 +510,11 @@ impl SiteCensus<'_> {
         }
     }
 
-    /// A call runs its callee's readers on the caller's stdin.
-    fn call(&mut self, name: &str, stdin: &BTreeSet<String>, owner: &str) {
+    /// A call runs its callee's readers on the caller's stdin, and reads or
+    /// displaces the caller's fd 0 wherever the callee does its own.
+    fn call(&mut self, name: &str, feed: &Feed, owner: &str) {
         let sites: Vec<Site> = self
+            .calls
             .inputs
             .get(name)
             .into_iter()
@@ -403,7 +522,57 @@ impl SiteCensus<'_> {
             .copied()
             .collect();
         for site in sites {
-            self.reach(site, stdin, owner);
+            self.reach(site, &feed.stdin, owner);
+        }
+        if self.calls.reads.contains(name) {
+            self.read(feed.fd0, owner);
+        }
+        let displaced = self.calls.displaced.get(name).cloned().unwrap_or_default();
+        for (site, displaced) in displaced {
+            self.displace(site, feed.fd0, owner, displaced);
+        }
+    }
+
+    /// A read of fd 0 reads the pipe into a stage, or the enclosing
+    /// function's own stdin, which each of its callers supplies.
+    fn read(&mut self, fd0: Fd0, owner: &str) {
+        match fd0 {
+            Fd0::Stage(stage) => {
+                self.pipes.read.insert(stage);
+            }
+            Fd0::Own => {
+                self.calls.reads.insert(owner.to_string());
+            }
+            Fd0::Other => {}
+        }
+    }
+
+    /// A displacement of fd 0 at `site` takes the place of the pipe into a
+    /// stage, or of the enclosing function's own stdin.
+    fn displace(&mut self, site: Site, fd0: Fd0, owner: &str, displaced: Displaced) {
+        match fd0 {
+            Fd0::Stage(stage) => {
+                let fault = self.pipes.faults.entry(site).or_insert_with(|| Fault {
+                    by: displaced.by,
+                    stages: BTreeMap::new(),
+                });
+                fault.stages.entry(stage).or_insert(displaced.chain);
+            }
+            Fd0::Own => {
+                let chain = std::iter::once(owner.to_string())
+                    .chain(displaced.chain)
+                    .collect();
+                self.calls
+                    .displaced
+                    .entry(owner.to_string())
+                    .or_default()
+                    .entry(site)
+                    .or_insert(Displaced {
+                        by: displaced.by,
+                        chain,
+                    });
+            }
+            Fd0::Other => {}
         }
     }
 
@@ -416,6 +585,7 @@ impl SiteCensus<'_> {
     /// One pass over every body: each function's on its own input, and the
     /// program's on none.
     fn pass(&mut self, program: &Program) {
+        self.pipes = StagePipes::default();
         for f in program.function_defs() {
             self.walk(&f.body, &Feed::own(), &f.name);
         }
@@ -428,7 +598,7 @@ impl SiteCensus<'_> {
     /// statement shape must say where its input comes from.
     fn walk_stmt(&mut self, stmt: &Statement, feed: &Feed, owner: &str) {
         self.walk_captures(stmt, feed, owner);
-        self.walk_value_calls(stmt, &feed.stdin, owner);
+        self.walk_value_calls(stmt, feed, owner);
         match &stmt.kind {
             StmtKind::Function(_)
             | StmtKind::Assignment(_)
@@ -438,7 +608,7 @@ impl SiteCensus<'_> {
             StmtKind::Pipeline(p) if p.commands.len() > 1 => {
                 self.walk_pipeline(&p.commands, feed, owner);
             }
-            StmtKind::Redirected(r) => self.walk_stmt(&r.body, &feed.redirected(r), owner),
+            StmtKind::Redirected(r) => self.walk_redirected(r, feed, owner),
             StmtKind::List(l) if l.op == ListOp::Background => {
                 self.walk_stmt(&l.left, &feed.unpiped(), owner);
                 self.walk_stmt(&l.right, feed, owner);
@@ -470,7 +640,7 @@ impl SiteCensus<'_> {
     }
 
     /// The arithmetic value calls (DD#58) in `stmt`'s own expressions.
-    fn walk_value_calls(&mut self, stmt: &Statement, stdin: &BTreeSet<String>, owner: &str) {
+    fn walk_value_calls(&mut self, stmt: &Statement, feed: &Feed, owner: &str) {
         let mut calls = Vec::new();
         crate::resolve::walk_arith_value_calls(
             stmt,
@@ -478,7 +648,7 @@ impl SiteCensus<'_> {
             &mut |name| calls.push(name.to_string()),
         );
         for name in calls {
-            self.call(&name, stdin, owner);
+            self.call(&name, feed, owner);
         }
     }
 
@@ -489,9 +659,43 @@ impl SiteCensus<'_> {
             let from = feed.pipe.as_ref().unwrap_or(&feed.stdin).clone();
             self.reach(Site::new(stmt.span, stmt.source), &from, owner);
         }
-        if let Some(name) = self.callee(c) {
-            self.call(name, &feed.stdin, owner);
+        match self.callee(c) {
+            Some(name) => self.call(name, feed, owner),
+            None => self.walk_fd0_use(stmt, c, feed, owner),
         }
+    }
+
+    /// What a command that calls no function does with fd 0: read it, close
+    /// it, or neither.
+    fn walk_fd0_use(&mut self, stmt: &Statement, c: &Command, feed: &Feed, owner: &str) {
+        if reads_stdin(c, feed) {
+            self.read(feed.fd0, owner);
+        } else if closes_stdin(c) {
+            let displaced = Displaced {
+                by: Displacer::Close,
+                chain: Vec::new(),
+            };
+            self.displace(
+                Site::new(stmt.span, stmt.source),
+                feed.fd0,
+                owner,
+                displaced,
+            );
+        }
+    }
+
+    /// A redirect of fd 0 takes the place of the stdin it is given; the body
+    /// runs on what the redirects leave.
+    fn walk_redirected(&mut self, r: &Redirected, feed: &Feed, owner: &str) {
+        if let Some(redirect) = fd0_redirect(r) {
+            let site = Site::new(redirect.target.span, redirect.target.source);
+            let displaced = Displaced {
+                by: Displacer::Redirect,
+                chain: Vec::new(),
+            };
+            self.displace(site, feed.fd0, owner, displaced);
+        }
+        self.walk_stmt(&r.body, &feed.redirected(r), owner);
     }
 
     /// The function `c` calls, when its name is a literal naming one.
@@ -516,10 +720,71 @@ impl SiteCensus<'_> {
     fn walk_pipeline(&mut self, stages: &[Statement], feed: &Feed, owner: &str) {
         let mut upstream = feed.stdin.clone();
         for (index, stage) in stages.iter().enumerate() {
-            let stage_feed = feed.stage(stage_runs_in_parent(stages, index), upstream);
+            let stage_feed = self.stage_feed(stages, index, feed, upstream);
             self.walk_stmt(stage, &stage_feed, owner);
             upstream = self.arrivals(stage, &stage_feed.stdin);
         }
+    }
+
+    /// A forked stage after the first has the pipe into it as fd 0; the
+    /// first has the enclosing one. A final stage running in the parent keeps
+    /// the enclosing stdin, and its readers take the pipe.
+    fn stage_feed(
+        &mut self,
+        stages: &[Statement],
+        index: usize,
+        feed: &Feed,
+        upstream: BTreeSet<String>,
+    ) -> Feed {
+        if stage_runs_in_parent(stages, index) {
+            return Feed {
+                stdin: feed.stdin.clone(),
+                pipe: Some(upstream),
+                fd0: feed.fd0,
+            };
+        }
+        let fd0 = if index == 0 {
+            feed.fd0
+        } else {
+            self.pipe_fed(&stages[index])
+        };
+        Feed {
+            stdin: upstream,
+            pipe: None,
+            fd0,
+        }
+    }
+
+    /// The pipe into a forked stage after the first, which something in the
+    /// stage must read (SB4079).
+    fn pipe_fed(&mut self, stage: &Statement) -> Fd0 {
+        let body = stage.stage_body();
+        let site = Site::new(body.span, body.source);
+        self.pipes.stages.insert(site, stage_label(body));
+        Fd0::Stage(site)
+    }
+
+    /// SB4078 for each displacement of a pipe into a stage, then SB4079 for
+    /// each stage that nothing reads and nothing displaces (DD#122).
+    fn pipe_faults(&self) -> Vec<Diagnostic> {
+        let displaced: BTreeSet<Site> = self
+            .pipes
+            .faults
+            .values()
+            .flat_map(|fault| fault.stages.keys().copied())
+            .collect();
+        let mut faults: Vec<Diagnostic> = self
+            .pipes
+            .faults
+            .iter()
+            .map(|(site, fault)| fault.diagnostic(*site))
+            .collect();
+        let unread =
+            self.pipes.stages.iter().filter(|(stage, _)| {
+                !self.pipes.read.contains(stage) && !displaced.contains(stage)
+            });
+        faults.extend(unread.map(|(stage, label)| unread_stage(*stage, label)));
+        faults
     }
 }
 
@@ -569,4 +834,66 @@ pub(crate) fn redirect_reads_new_input(r: &Redirected) -> bool {
         .rev()
         .find(|redirect| redirect.resolved_fd() == 0)
         .is_some_and(|redirect| redirect.op.open_flags().is_some())
+}
+
+/// A redirect of fd 0, which takes the place of the stdin the redirected
+/// statement is given, whatever it opens or duplicates.
+fn fd0_redirect(r: &Redirected) -> Option<&Redirect> {
+    r.redirects
+        .iter()
+        .find(|redirect| redirect.resolved_fd() == 0)
+}
+
+/// Whether a command that calls no function may read fd 0. An external
+/// inherits it, so it may; a reader bound to a pipe reads that instead, and
+/// a value split reads nothing.
+fn reads_stdin(c: &Command, feed: &Feed) -> bool {
+    let ExprKind::Literal(name) = &c.name.kind else {
+        return true;
+    };
+    match BuiltinCmd::from_name(name) {
+        BuiltinCmd::Read | BuiltinCmd::Mapfile => feed.pipe.is_none() && !c.is_value_split(),
+        BuiltinCmd::Exec => !c.args.is_empty(),
+        _ => !crate::resolve::is_intrinsic(name),
+    }
+}
+
+/// `close 0`, which leaves fd 0 to the next descriptor opened.
+fn closes_stdin(c: &Command) -> bool {
+    matches!(&c.name.kind, ExprKind::Literal(name) if name == "close")
+        && c.args.first().map(validated_fd_number) == Some(0)
+}
+
+/// A stage's name in a message: its command's, as written.
+fn stage_label(body: &Statement) -> String {
+    if let StmtKind::Command(c) = &body.kind {
+        if let ExprKind::Literal(name) = &c.name.kind {
+            return format!("`{}`", c.source_name.as_deref().unwrap_or(name));
+        }
+    }
+    "this stage".to_string()
+}
+
+/// SB4079, at a stage nothing reads the pipe into.
+fn unread_stage(stage: Site, label: &str) -> Diagnostic {
+    Diagnostic::error_at(
+        stage.line,
+        stage.col,
+        "SB4079",
+        format!(
+            "{label} never reads its stdin, so nothing reads the pipe into it — every \
+             pipeline stage after the first must read its pipe (DD#122); run {label} as a \
+             statement of its own"
+        ),
+    )
+}
+
+/// A stage's position, with the calls through which it reaches a
+/// displacement when there is more than one.
+fn via(stage: Site, chain: &[String]) -> String {
+    if chain.len() < 2 {
+        return stage.to_string();
+    }
+    let calls: Vec<String> = chain.iter().map(|name| format!("`{name}`")).collect();
+    format!("{stage} ({})", calls.join(" → "))
 }

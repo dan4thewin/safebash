@@ -1,9 +1,32 @@
 title: Status
-modified: 2026-12-15
+modified: 2026-12-16
 
 # Current status
 
 ## Focus
+
+**Every pipeline stage after the first reads its pipe (DD122,
+2026-12-15).** DG ruled that a redirect's source proves nothing, since
+`/dev/stdin` need not be that device at runtime, so a pipe-fed stage must
+read its pipe. Asked how strictly to read "displaces", he chose the strict
+interpretation. SB4078 refuses an fd-0 redirect or `close 0` wherever fd 0
+is the pipe into a forked stage, including in the functions the stage
+reaches and in its captures and background jobs. SB4079 refuses a forked
+stage after the first that never reads its stdin, and SB4077 any redirect,
+on any descriptor, on a reader that a final loop binds. That closes
+[the `/dev/stdin` regression](tasks/bug-stdin-alias-read-evades-output-ownership.md).
+Two pre-existing bugs were fixed with it:
+[a `!` over a loop's reader](tasks/bug-negated-reader-loop-false-sb4073.md)
+drew a false SB4073, and a value split counted as a reader. A pipe-fed
+`$(</dev/stdin)` slurp beside a direct read still evades SB5100;
+[its task](tasks/bug-stdin-alias-slurp-evades-output-ownership.md) (P2)
+FLAGs four options.
+[Non-fd-0 redirects](tasks/q-non-fd0-redirects-in-pipe-fed-code.md) (P3)
+holds the exploration DG asked for.
+[Journal 721](journal/721-every-stage-reads-its-pipe.md) records the work
+and lists the choices DG did not make, for his veto. Among them is my
+reading that his ruling settles
+[q-pipe-stage](tasks/q-pipe-stage-never-writes-or-reads.md)'s right half.
 
 **The peel family is fixed (2026-12-15).** DG asked me to "tackle the peel
 bug, make such use of the WIP code as seems worthwhile", and
@@ -61,11 +84,10 @@ often it is called. Own taint never leaves its body through a global or a
 slot: that is SB5067 for every function.
 [Journal 718](journal/718-counting-where-output-lands.md) records the census,
 the spec conversions and the controls, and
-[single-use escape](tasks/bug-single-use-taint-escape.md) is closed. One
-regression waited, by DG's choice, for the merge to main, and is now due:
-[reading stdin through `/dev/stdin`](tasks/bug-stdin-alias-read-evades-output-ownership.md)
-lets a pipeline's consumer and a capture each attest one producer's output,
-which the prechange compiler refused. Its task FLAGs four options. Three
+[single-use escape](tasks/bug-single-use-taint-escape.md) is closed. The
+site-based count opened one regression,
+[reading stdin through `/dev/stdin`](tasks/bug-stdin-alias-read-evades-output-ownership.md),
+which journal 721 closes (above). Three
 pre-existing bugs gained tasks:
 [a discarded call loses an attested global](tasks/bug-discarded-call-loses-attested-global.md)
 (P1, native),
@@ -120,9 +142,9 @@ The arithmetic `strlen` and scalar-subscript P1s remain closed
 classifiers are fixed ([720](journal/720-one-peel-three-views.md)); broader
 `direct_exprs` cleanup and the remaining chain stay open.
 
-**Backlog handoff.** Of 649 tasks, 489 are done and 160 open: 72 bugs,
-26 compiler, 24 questions, 11 cleanup, 10 tooling, 7 component, 6 audit and
-4 docs. 63 open tasks await DG's ruling: the 24 questions and 39 other
+**Backlog handoff.** Of 651 tasks, 491 are done and 160 open: 71 bugs,
+26 compiler, 25 questions, 11 cleanup, 10 tooling, 7 component, 6 audit and
+4 docs. 63 open tasks await DG's ruling: the 25 questions and 38 other
 FLAGs. [Journal 709](journal/709-backlog-grooming.md) records the grooming;
 [AGENTS.md](../AGENTS.md) holds the status/outcome/kind vocabulary. The lost
 regex write-up is required by the
@@ -540,6 +562,16 @@ limitation with its guard and the combined-attest guidance.
 
 ## Just completed
 
+- **Every stage reads its pipe.** At DG's ruling, SB4078 refuses a
+  displaced pipe, SB4079 an unread one, and SB4077 a redirected reader in a
+  final loop. The `/dev/stdin` regression and a false SB4073 under `!` are
+  closed, and a value split no longer counts as a reader. 54 new ids per
+  mode pin the work, six of them successors that run retired specs'
+  programs, and five specs were rewritten. Six reversion stubs and a
+  negative control (43 of the 54 red on base, in both backends) pin its
+  parts, and sash-trace round-trips the 16 new and rewritten programs that
+  export. [Journal 721](journal/721-every-stage-reads-its-pipe.md) records
+  it.
 - **The peel family is fixed.** At DG's direction, one wrapper peel with
   three views replaces the classifiers' private peels, so a form under `-`,
   `!` or a redirect no longer skips its check, draws another form's
@@ -1062,27 +1094,31 @@ limitation with its guard and the combined-attest guidance.
 
 ## Last recorded gate
 
-The peel's last gate passes in main's worktree at rows 8296940-8311387 of
-main's spec.db. Its rows record `04994bf2`, the commit the then-uncommitted
-work sat on. [Journal 720](journal/720-one-peel-three-views.md) records all
-four of the peel's gates, rows 8253608-8311387.
-- It ran 14448 checks: 7379 native and 7069 C.
-- 14426 passed, and 22 C checks were skipped.
-- It recorded the two retirements predicted, no first-ever ids, and no
+Journal 721's gate 3 passes in main's worktree at rows 8325932-8340475 of
+main's spec.db, on binary `60b0b048`. Its rows record `0cbd0dfd`, the commit
+the then-uncommitted work sat on.
+[Journal 721](journal/721-every-stage-reads-its-pipe.md) records all three
+of its gates. Gate 1 died in `mk -p 1 test` before any sweep. Gate 2 passed
+at rows 8311388-8325931 with the 108 first-ever ids and 12 retirements
+predicted, and gate 3 swept again after seven spec comments were repaired.
+- It ran 14544 checks: 7427 native and 7117 C.
+- 14522 passed, and 22 C checks were skipped.
+- As predicted, it recorded no first-ever ids or retirements, and no
   failures, flips or ghosts.
 - Compiler, converter and expand units pass 317/27/34.
 
 The branch sweeps that journals 714-719 cite by rowid lived in the dropped
 worktree's spec.db, whose rowids 8239240-8354045 overlap main's numbering.
-In main's spec.db the same numbers hold its post-merge gate (journal 719)
-and the peel's gates. Journal 719 gives the archive's path.
+In main's spec.db the same numbers hold its post-merge gate (journal 719),
+the peel's gates (journal 720) and journal 721's. Journal 719 gives the
+archive's path.
 
 <!-- BEGIN: mk-status (regenerated by contrib/status-update.sh) -->
 ## Current branch: main
 
-## Spec status: 14426 passing / 0 failing of 14448 (spec.db @ 04994bf2)
+## Spec status: 14522 passing / 0 failing of 14544 (spec.db @ 0cbd0dfd)
 
-_Regenerated 2026-12-15 by `mk status`. Edits inside this block will be
+_Regenerated 2026-12-16 by `mk status`. Edits inside this block will be
 overwritten; edit outside the BEGIN/END markers._
 <!-- END: mk-status -->
 

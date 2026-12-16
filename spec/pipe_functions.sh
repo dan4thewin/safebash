@@ -11,7 +11,7 @@
 set -eu
 . common.sh
 setup pipe_functions
-plan=179
+plan=227
 echo "1..$plan" >&3
 
 set +e
@@ -450,6 +450,20 @@ run_sash '/bin/echo a | ! until readline x { break }
 echo after'
 [[ $rc != 0 && -z $out \
    && $err == *':1:17: error [SB4022] a negated `until` isn'\''t allowed as a pipeline'\''s last stage'* ]]; chk pf.68
+# pf.85 a final-stage loop that reads under `!` reads the pipe: the `!` sugar
+#       is a one-command pipeline, which hid the reader, so these three were
+#       a false SB4073 (bug-negated-reader-loop-false-sb4073)
+run_sash '/bin/printf "a\nb\n" | until ! readline x { echo "got ${x:!}" }
+echo after'
+[[ $rc = 0 && $out = $'got a\ngot b\nafter' && -z $err && -z $rerr ]]; chk pf.85
+# pf.86 ... in a `while` condition
+run_sash '/bin/printf "a\nb\n" | while ! readline x { echo "never ${x:!}"; break }
+echo after'
+[[ $rc = 0 && $out = after && -z $err && -z $rerr ]]; chk pf.86
+# pf.87 ... in the loop's body
+run_sash '/bin/printf "a\nb\n" | while /bin/true { if ! readline x { break }; echo "got ${x:!}" }
+echo after'
+[[ $rc = 0 && $out = $'got a\ngot b\nafter' && -z $err && -z $rerr ]]; chk pf.87
 
 # Stage setup uses the same checked redirects as ordinary commands.
 printf 'from-fd\n' > input
@@ -482,14 +496,22 @@ run_sash '- /bin/sh -c "touch marker" < missing | /bin/cat
 echo continued'
 [[ $rc = 0 && $out = continued && ! -e marker && -z $rerr ]]; chk p518.8
 
-run_sash ': | - /bin/echo bad < missing | /bin/cat
+# p518.9 a suppressed middle stage's failed redirect. It was `- /bin/echo bad
+# < missing`, but every stage after the first must read its pipe and nothing
+# proves a redirect does (DD#122, 2026-12-15: SB4078, pread.1-17), so the
+# failing open is on fd 7 and the stage reads its pipe
+run_sash ': | - /bin/sh -c "/bin/cat; echo bad" 7< missing | /bin/cat
 echo continued'
 [[ $rc = 0 && $out = continued && -z $rerr ]]; chk p518.9
 
+# DD#122 retired p518.10 (2026-12-15), a middle stage's `<&9`, which read fd 9
+# and not the pipe: that is SB4078, as any redirect onto a stage's stdin is.
+# p518.1 keeps `<&9` on a first stage
 run_sash 'exec 9< input
 : | /bin/cat <&9 | /bin/cat
 close 9'
-[[ $rc = 0 && $out = from-fd && -z $rerr ]]; chk p518.10
+[[ $rc != 0 && -z $out \
+   && $err == *':2:16: error [SB4078] this redirect takes the place of the pipe into its pipeline stage'* ]]; chk p518.30
 
 run_sash 'exec 9> redirected
 echo data | /bin/cat >&9
@@ -959,25 +981,30 @@ run_sash '/usr/bin/printf "one\ntwo\n" | while readline a {
 [[ $rc = 0 && $out = $'one:1:6\ntwo:2:6' && -z $err && -z $rerr ]]; chk pipeown.45
 
 printf 'from-file\n' > reader-line-input
+# DD#122 retired pipeown.37 (2026-12-15), a redirected `readline` inside a
+# reader loop, which read its file and not the loop's pipe: a reader in a
+# final-stage loop reads the pipe, so a redirect on one is SB4077 (pread.38-45
+# pin the rule; pipeown.48 is the same program)
 run_sash '/usr/bin/printf "one\ntwo\n" | while readline a {
   attest a [[ -n $a ]]
   readline b < reader-line-input
   attest b [[ -n $b ]]
   echo "$a:$b"
 }'
-[[ $rc = 0 && $out = $'one:from-file\ntwo:from-file' && -z $rerr ]]; chk pipeown.37
+[[ $rc != 0 && -z $out \
+   && $err == *':3:3: error [SB4077] `readline` can'\''t take a redirect in a `while` that is a pipeline'\''s last stage'* ]]; chk pipeown.48
 
-# pipeown.46 (was pipeown.38, which asserted two:from-file under the same
-# reset): a redirected bulk read inside a reader loop reads its file, not the
-# loop's pipe, and appends.
-printf 'from-file\0' > reader-array-input
+# DD#122 retired pipeown.46 (2026-12-15; it was pipeown.38), a redirected bulk
+# read inside a reader loop, which read its file and appended: SB4077, as
+# pipeown.48 (pipeown.49 is the same program)
 run_sash '/usr/bin/printf "one\ntwo\n" | while readline a {
   attest a [[ -n $a ]]
   read b < reader-array-input
   attest e in b [[ -n $e ]]
   echo "$a:$(join b)"
 }'
-[[ $rc = 0 && $out = $'one:from-file\ntwo:from-file from-file' && -z $err && -z $rerr ]]; chk pipeown.46
+[[ $rc != 0 && -z $out \
+   && $err == *':3:3: error [SB4077] `read` can'\''t take a redirect in a `while` that is a pipeline'\''s last stage'* ]]; chk pipeown.49
 
 printf 'stdin-one\nstdin-two\n' > reader-stdin
 run_sash 'fn f {
@@ -1312,14 +1339,16 @@ echo unreached'
 # these pin today's.
 printf 'abc\n' > ro.in
 
-# stgarg.33 a command stage's capture reads the stage's `<` file
-SASH_CFLAGS=--no-taint run_sash ': | /bin/echo "got=$(/bin/cat)" < ro.in
+# stgarg.33 a command stage's capture reads the stage's `<` file. The stage
+# comes first: on a later stage the `<` would take the place of its pipe, which
+# is SB4078 (DD#122, 2026-12-15); these were `: | …` stages
+SASH_CFLAGS=--no-taint run_sash '/bin/echo "got=$(/bin/cat)" < ro.in | /bin/cat
 echo done'
 [[ $rc = 0 && $out = $'got=abc\ndone' && -z $rerr ]]; chk stgarg.33
 
 # stgarg.34 a function stage's capture does too (unchanged)
 SASH_CFLAGS=--no-taint run_sash 'fn f { echo "f:$1" }
-: | f "$(/bin/cat)" < ro.in
+f "$(/bin/cat)" < ro.in | /bin/cat
 echo done'
 [[ $rc = 0 && $out = $'f:abc\ndone' && -z $rerr ]]; chk stgarg.34
 rm -f ro.in
@@ -1335,6 +1364,335 @@ SASH_CFLAGS=--no-taint run_sash 'fn g { - /bin/ls /nonexistent-stgarg36; echo x 
 /bin/echo "a=$(g)" 2>/dev/null
 echo done'
 [[ $rc = 0 && $out = $'a=x\ndone' && $rerr == *nonexistent-stgarg36* ]]; chk stgarg.36
+
+# ── pread.1-45: every pipeline stage after the first must read its pipe
+# (DD#122; DG, 2026-12-15). Nothing at runtime proves that a redirect reads
+# the pipe — in a broken or adversarial environment `/dev/stdin` need not be
+# that device — so a redirect's source has no special meaning, and:
+#   SB4078  an fd-0 redirect or `close 0` where a stage's stdin is its pipe: on
+#           the stage, or anywhere in a function the stage reaches;
+#   SB4079  a stage after the first that never reads its stdin;
+#   SB4077  a redirect on a reader that a final-stage loop binds to the pipe.
+# The rules are strict and flow-insensitive: reading the pipe first does not
+# license a redirect afterwards (taint.sh's outown.70). Pipe faults are
+# reported after the type check and the transform, so those passes'
+# diagnostics win (pread.37).
+printf 'file\n' > pread-in
+
+# pread.1 a pipe-fed function reads `/dev/stdin`. It evaded SB5100: the read
+#         was judged a new source, though it can be the producer's output
+#         (bug-stdin-alias-read-evades-output-ownership's ds3)
+run_sash 'fn raw { /bin/echo hello }
+fn consume { readline l < /dev/stdin; attest l [[ $l == hello ]]; echo "$l" }
+raw | consume
+str z=$(raw)
+attest z [[ -n $z ]]
+echo "$z"'
+[[ $rc != 0 && -z $out \
+   && $err == *':2:27: error [SB4078] this redirect takes the place of `consume`'\''s stdin, which is the pipe into the pipeline stage at 3:7 — every pipeline stage after the first must read its pipe (DD#122), and nothing proves that a redirect reads the pipe, even one from `/dev/stdin`; drop the redirect, or read the file outside the pipeline'* ]]; chk pread.1
+# pread.2 ... `/dev/fd/0` (ds4)
+run_sash 'fn raw { /bin/echo hello }
+fn consume { readline l < /dev/fd/0; attest l [[ $l == hello ]]; echo "$l" }
+raw | consume
+str z=$(raw)
+attest z [[ -n $z ]]
+echo "$z"'
+[[ $rc != 0 && -z $out \
+   && $err == *':2:27: error [SB4078] this redirect takes the place of `consume`'\''s stdin, which is the pipe into the pipeline stage at 3:7'* ]]; chk pread.2
+# pread.3 ... a capture's command in the function (ds5)
+run_sash 'fn raw { /bin/echo hello }
+fn consume { str v=$(/bin/cat < /dev/stdin); attest v [[ $v == hello ]]; echo "$v" }
+raw | consume
+str z=$(raw)
+attest z [[ -n $z ]]
+echo "$z"'
+[[ $rc != 0 && -z $out \
+   && $err == *':2:33: error [SB4078] this redirect takes the place of `consume`'\''s stdin, which is the pipe into the pipeline stage at 3:7'* ]]; chk pread.3
+# pread.4 ... two functions, one diagnostic each (ds6)
+run_sash 'fn raw { /bin/echo hello }
+fn c1 { readline l < /dev/stdin; attest l [[ $l == hello ]]; echo "$l" }
+fn c2 { readline m < /dev/stdin; attest m [[ -n $m ]]; echo "$m" }
+raw | c1
+raw | c2'
+[[ $rc != 0 && -z $out \
+   && $err == *':2:22: error [SB4078] this redirect takes the place of `c1`'\''s stdin, which is the pipe into the pipeline stage at 4:7 —'* \
+   && $err == *':3:22: error [SB4078] this redirect takes the place of `c2`'\''s stdin, which is the pipe into the pipeline stage at 5:7 —'* \
+   && $(grep -cE 'error \[SB[0-9]{4}\]' <<< "$err") = 2 ]]; chk pread.4
+# pread.5 `<&0` duplicates the stage's stdin, yet is still a redirect
+run_sash 'fn raw { /bin/echo hello }
+fn f { readline l <&0; attest l [[ -n $l ]]; echo "$l" }
+raw | f'
+[[ $rc != 0 && -z $out \
+   && $err == *':2:21: error [SB4078] this redirect takes the place of `f`'\''s stdin, which is the pipe into the pipeline stage at 3:7'* ]]; chk pread.5
+# pread.6 a function the stage reaches through another names the chain
+run_sash 'fn raw { /bin/echo hello }
+fn g { readline l < /dev/stdin; attest l [[ -n $l ]]; echo "$l" }
+fn f { g }
+raw | f'
+[[ $rc != 0 && -z $out \
+   && $err == *':2:21: error [SB4078] this redirect takes the place of `g`'\''s stdin, which is the pipe into the pipeline stage at 4:7 (`f` → `g`) —'* ]]; chk pread.6
+# pread.7 ... and every stage that reaches it, in one diagnostic
+run_sash 'fn raw { /bin/echo hello }
+fn g { readline l < /dev/stdin; attest l [[ -n $l ]]; echo "$l" }
+fn f { g }
+raw | f
+raw | g'
+[[ $rc != 0 && -z $out \
+   && $err == *':2:21: error [SB4078] this redirect takes the place of `g`'\''s stdin, which is the pipe into the pipeline stages at 4:7 (`f` → `g`), 5:7 —'* \
+   && $(grep -cE 'error \[SB[0-9]{4}\]' <<< "$err") = 1 ]]; chk pread.7
+# pread.8 `close 0`: the next descriptor opened would take the pipe's place
+run_sash 'fn raw { /bin/echo hello }
+fn f { close 0; /bin/cat }
+raw | f'
+[[ $rc != 0 && -z $out \
+   && $err == *':2:8: error [SB4078] this `close 0` closes `f`'\''s stdin, which is the pipe into the pipeline stage at 3:7 — every pipeline stage after the first must read its pipe (DD#122), and the next descriptor opened would take the pipe'\''s place; drop the `close 0`'* ]]; chk pread.8
+# pread.9 `exec 0<`
+run_sash 'fn raw { /bin/echo hello }
+fn f { exec 0< pread-in; /bin/cat }
+raw | f'
+[[ $rc != 0 && -z $out \
+   && $err == *':2:16: error [SB4078] this redirect takes the place of `f`'\''s stdin, which is the pipe into the pipeline stage at 3:7'* ]]; chk pread.9
+# pread.10 moving the pipe to fd 3 and back is still a redirect onto fd 0,
+#          though this one does read the pipe (q-non-fd0-redirects-in-pipe-fed-code)
+run_sash 'fn raw { /bin/echo hello }
+fn f { exec 3<&0; /bin/cat 0<&3 }
+raw | f'
+[[ $rc != 0 && -z $out \
+   && $err == *':2:31: error [SB4078] this redirect takes the place of `f`'\''s stdin, which is the pipe into the pipeline stage at 3:7'* ]]; chk pread.10
+# pread.11 a function reached through an arithmetic sexpr call
+run_sash 'fn raw { /bin/echo hello }
+fn n -> int { readline l < /dev/stdin; attest l [[ $l == hello ]]; return 3 }
+fn f { int x=$(( (n) )); echo "$x" }
+raw | f'
+[[ $rc != 0 && -z $out \
+   && $err == *':2:28: error [SB4078] this redirect takes the place of `n`'\''s stdin, which is the pipe into the pipeline stage at 4:7 (`f` → `n`) —'* ]]; chk pread.11
+# pread.12 an inner pipeline's first stage runs on the function's stdin
+run_sash 'fn raw { /bin/echo hello }
+fn g { /bin/cat < pread-in | /bin/cat }
+raw | g'
+[[ $rc != 0 && -z $out \
+   && $err == *':2:19: error [SB4078] this redirect takes the place of `g`'\''s stdin, which is the pipe into the pipeline stage at 3:7'* ]]; chk pread.12
+# pread.13 ... and so does an inner reader loop's body, whose reader alone
+#          reads the inner pipe
+run_sash 'fn raw { /bin/echo hello }
+fn g {
+  raw | while readline x {
+    attest x [[ -n $x ]]
+    /bin/cat < pread-in
+  }
+}
+raw | g'
+[[ $rc != 0 && -z $out \
+   && $err == *':5:16: error [SB4078] this redirect takes the place of `g`'\''s stdin, which is the pipe into the pipeline stage at 8:7'* ]]; chk pread.13
+# pread.14 a stage's capture inherits the stage's stdin (`--no-taint`: the
+#          capture is a kernel-backed acquisition)
+SASH_CFLAGS=--no-taint run_sash 'fn raw { /bin/echo hello }
+raw | echo "$(/bin/cat < pread-in)"'
+[[ $rc != 0 && -z $out \
+   && $err == *':2:26: error [SB4078] this redirect takes the place of the pipe into its pipeline stage — every pipeline stage after the first must read its pipe (DD#122)'* ]]; chk pread.14
+# pread.15 ... of an external stage, too
+SASH_CFLAGS=--no-taint run_sash 'fn raw { /bin/echo hello }
+raw | /bin/echo "$(/bin/cat < pread-in)"'
+[[ $rc != 0 && -z $out \
+   && $err == *':2:31: error [SB4078] this redirect takes the place of the pipe into its pipeline stage'* ]]; chk pread.15
+# pread.16 a displaced stage that never reads is one fault, not two: SB4079
+#          does not repeat SB4078's cause
+run_sash 'fn raw { /bin/echo hello }
+raw | echo hi < pread-in'
+[[ $rc != 0 && -z $out \
+   && $err == *':2:17: error [SB4078] this redirect takes the place of the pipe into its pipeline stage'* \
+   && $(grep -cE 'error \[SB[0-9]{4}\]' <<< "$err") = 1 ]]; chk pread.16
+# pread.17 ... nor for a function stage
+run_sash 'fn raw { /bin/echo hello }
+fn g { echo hi }
+raw | g < pread-in'
+[[ $rc != 0 && -z $out \
+   && $err == *':3:11: error [SB4078] this redirect takes the place of the pipe into its pipeline stage'* \
+   && $(grep -cE 'error \[SB[0-9]{4}\]' <<< "$err") = 1 ]]; chk pread.17
+
+# pread.18 a later stage that never reads its stdin: the producer raced
+#          SIGPIPE against the stage's exit
+run_sash 'fn raw { /bin/echo hello }
+raw | echo hi'
+[[ $rc != 0 && -z $out \
+   && $err == *':2:7: error [SB4079] `echo` never reads its stdin, so nothing reads the pipe into it — every pipeline stage after the first must read its pipe (DD#122); run `echo` as a statement of its own'* ]]; chk pread.18
+# pread.19 `:`
+run_sash 'fn raw { /bin/echo hello }
+raw | :'
+[[ $rc != 0 && -z $out \
+   && $err == *':2:7: error [SB4079] `:` never reads its stdin'* ]]; chk pread.19
+# pread.20 `write`
+run_sash 'fn raw { /bin/echo hello }
+raw | write hi'
+[[ $rc != 0 && -z $out \
+   && $err == *':2:7: error [SB4079] `write` never reads its stdin'* ]]; chk pread.20
+# pread.21 a function that never reads (`yes` died of SIGPIPE)
+run_sash 'fn g { echo y }
+/usr/bin/yes | g
+echo after'
+[[ $rc != 0 && -z $out \
+   && $err == *':2:16: error [SB4079] `g` never reads its stdin, so nothing reads the pipe into it'* ]]; chk pread.21
+# pread.22 a middle stage
+run_sash 'fn raw { /bin/echo hello }
+raw | echo hi | /bin/cat'
+[[ $rc != 0 && -z $out \
+   && $err == *':2:7: error [SB4079] `echo` never reads its stdin'* ]]; chk pread.22
+# pread.23 a stage in a function nothing calls
+run_sash 'fn raw { /bin/echo hello }
+fn g { echo hi }
+fn unused { raw | g }
+echo ok'
+[[ $rc != 0 && -z $out \
+   && $err == *':3:19: error [SB4079] `g` never reads its stdin'* ]]; chk pread.23
+# pread.24 a value split (`read SRC ARRAY`) splits a value and reads nothing
+run_sash 'fn raw { /bin/echo hello }
+fn f { str s="a"; read $s arr; echo "$(len arr)" }
+raw | f'
+[[ $rc != 0 && -z $out \
+   && $err == *':3:7: error [SB4079] `f` never reads its stdin'* ]]; chk pread.24
+
+# pread.25 ... nor is it a final-stage reader (both backends died of SIGPIPE)
+run_sash 'fn raw { /bin/echo hello }
+str s="a"
+raw | read $s arr
+echo "$(len arr)"'
+[[ $rc != 0 && -z $out \
+   && $err == *':3:7: error [SB4022] `read SRC ARRAY` splits a value instead of reading its stdin, so it isn'\''t allowed as a pipeline stage — a stage runs in a forked child, which would lose the array; run it as its own statement, or read the pipe with `read ARRAY`'* ]]; chk pread.25
+# pread.26 ... nor a final-stage loop's reader (likewise)
+run_sash 'fn raw { /bin/echo hello }
+str s="a"
+int i=0
+raw | while (( i < 1 )) { read $s arr; (( i++ )) }
+echo "$(len arr)"'
+[[ $rc != 0 && -z $out \
+   && $err == *':4:7: error [SB4073] this `while` is a pipeline'\''s last stage but never reads it'* ]]; chk pread.26
+# pread.27 (positive) a value split in a reader loop's body is fine
+run_sash 'fn raw { /bin/echo hello }
+raw | while readline l {
+  attest l p?
+  read "$l" arr
+  echo "${arr[0]}"
+}'
+[[ $rc = 0 && $out = hello && -z $err && -z $rerr ]]; chk pread.27
+
+# pread.28 (positive) an external stage counts as reading
+run_sash '- /bin/echo hello | /bin/true
+echo ok'
+[[ $rc = 0 && $out = ok && -z $err && -z $rerr ]]; chk pread.28
+# pread.29 (positive) a capture in a pipe-fed function reads its pipe
+run_sash 'fn raw { /bin/echo hello }
+fn g { str v=$(/bin/cat); attest v [[ -n $v ]]; echo "$v" }
+raw | g'
+[[ $rc = 0 && $out = hello && -z $err && -z $rerr ]]; chk pread.29
+# pread.30 (positive) a copy of fd 0 elsewhere displaces nothing
+run_sash 'fn raw { /bin/echo hello }
+fn f { exec 3<&0; readline l; attest l [[ -n $l ]]; echo "$l" }
+raw | f'
+[[ $rc = 0 && $out = hello && -z $err && -z $rerr ]]; chk pread.30
+# pread.31 (positive) a background job inherits the stage's stdin
+run_sash 'fn raw { /bin/echo hello }
+fn f { /bin/cat & - wait }
+raw | f'
+[[ $rc = 0 && $out = hello && -z $err && -z $rerr ]]; chk pread.31
+# pread.32 (positive) outside a pipeline, `exec 0<` is untouched
+run_sash 'exec 0< pread-in
+/bin/cat'
+[[ $rc = 0 && $out = file && -z $err && -z $rerr ]]; chk pread.32
+# pread.33 (positive) ... and so is a function's redirect
+run_sash 'fn g { /bin/cat < pread-in }
+g'
+[[ $rc = 0 && $out = file && -z $err && -z $rerr ]]; chk pread.33
+# pread.34 (positive) a call in a reader loop's body runs on the loop's stdin,
+#          not its pipe, so redirecting it displaces nothing
+run_sash 'fn g { readline b; echo "g:${b:!}" }
+/usr/bin/printf "one\ntwo\n" | while readline a {
+  g < pread-in
+  echo "${a:!}"
+}'
+[[ $rc = 0 && $out = $'g:file\none\ng:file\ntwo' && -z $err && -z $rerr ]]; chk pread.34
+# pread.35 (positive) ... nor does a capture's
+run_sash '/usr/bin/printf "one\ntwo\n" | while readline a {
+  str c=$(/bin/cat < pread-in)
+  echo "${a:!}:${c:!}"
+}'
+[[ $rc = 0 && $out = $'one:file\ntwo:file' && -z $err && -z $rerr ]]; chk pread.35
+# pread.36 (positive) ... nor an external's
+run_sash '/usr/bin/printf "one\ntwo\n" | while readline a {
+  echo "${a:!}"
+  /bin/cat < pread-in
+}'
+[[ $rc = 0 && $out = $'one\nfile\ntwo\nfile' && -z $err && -z $rerr ]]; chk pread.36
+
+# pread.37 a pipe fault is reported after the type check: SB4030 alone
+run_sash 'fn raw { /bin/echo hello }
+fn n { readline l < /dev/stdin; attest l [[ $l == hello ]]; return 3 }
+fn f { int x=$(( (n) )); echo "$x" }
+raw | f'
+[[ $rc != 0 && -z $out \
+   && $err == *':3:14: error [SB4030] `n` can'\''t be called in an arithmetic sexpr'* \
+   && $(grep -cE 'error \[SB[0-9]{4}\]' <<< "$err") = 1 ]]; chk pread.37
+
+# pread.38 a redirect on a reader the final-stage loop binds: it read the file
+run_sash '/usr/bin/printf "one\ntwo\n" | while readline a {
+  readline b < pread-in
+  echo "${a:!}:${b:!}"
+}'
+[[ $rc != 0 && -z $out \
+   && $err == *':2:3: error [SB4077] `readline` can'\''t take a redirect in a `while` that is a pipeline'\''s last stage — a reader there reads the pipe (DD#122), and a redirect would put something else in the pipe'\''s place; drop the redirect, or read the file before the pipeline'* ]]; chk pread.38
+# pread.39 ... on the loop's own reader (it was SB4073)
+run_sash '/usr/bin/printf "one\ntwo\n" | while readline a < pread-in {
+  echo "${a:!}"
+}'
+[[ $rc != 0 && -z $out \
+   && $err == *':1:38: error [SB4077] `readline` can'\''t take a redirect in a `while`'* ]]; chk pread.39
+# pread.40 ... under `if !`
+run_sash '/usr/bin/printf "one\ntwo\n" | while readline a {
+  if ! readline b < pread-in { break }
+  echo "${a:!}:${b:!}"
+}'
+[[ $rc != 0 && -z $out \
+   && $err == *':2:8: error [SB4077] `readline` can'\''t take a redirect'* ]]; chk pread.40
+# pread.41 ... any redirect: lowering unbinds a redirected reader, which read
+#          empty from the loop's stdin
+run_sash '/usr/bin/printf "one\ntwo\n" | while readline a {
+  readline b 2>/dev/null
+  echo "${a:!}:${b:!}"
+}'
+[[ $rc != 0 && -z $out \
+   && $err == *':2:3: error [SB4077] `readline` can'\''t take a redirect'* ]]; chk pread.41
+# pread.42 ... under `-`
+run_sash '/usr/bin/printf "one\ntwo\n" | while readline a {
+  - readline b < pread-in
+  echo "${a:!}:${b:!}"
+}'
+[[ $rc != 0 && -z $out \
+   && $err == *':2:5: error [SB4077] `readline` can'\''t take a redirect'* ]]; chk pread.42
+# pread.43 ... in an `until` (it was SB4073)
+run_sash '/usr/bin/printf "one\ntwo\n" | until ! readline a < pread-in {
+  echo "${a:!}"
+  break
+}'
+[[ $rc != 0 && -z $out \
+   && $err == *':1:40: error [SB4077] `readline` can'\''t take a redirect in an `until` that is a pipeline'\''s last stage'* ]]; chk pread.43
+# pread.44 ... in a function body. (A cascaded SB4072 at the body's `}`
+#          follows; bug-parse-error-in-block-cascades-sb4072 owns it.)
+run_sash 'fn h {
+  /usr/bin/printf "one\ntwo\n" | while readline a {
+    readline b < pread-in
+    echo "${a:!}:${b:!}"
+  }
+}
+h'
+[[ $rc != 0 && -z $out \
+   && $err == *':3:5: error [SB4077] `readline` can'\''t take a redirect in a `while`'* ]]; chk pread.44
+# pread.45 ... `<&0`
+run_sash '/usr/bin/printf "one\ntwo\n" | while readline a {
+  readline b <&0
+  echo "${a:!}:${b:!}"
+}'
+[[ $rc != 0 && -z $out \
+   && $err == *':2:3: error [SB4077] `readline` can'\''t take a redirect'* ]]; chk pread.45
+rm -f pread-in
 
 set -e
 tally

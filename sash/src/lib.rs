@@ -523,7 +523,7 @@ fn prepare_program_with(input: &str, text: &str, flags: &[&str], notes: Notes) -
         ssa_taint: None,
     };
     let trace = flags.contains(&"--trace");
-    let source = prepare_source(
+    let mut source = prepare_source(
         input,
         text,
         validation.source_taint,
@@ -534,6 +534,13 @@ fn prepare_program_with(input: &str, text: &str, flags: &[&str], notes: Notes) -
     // Transform-time compile errors precede the dead-variable gate for every backend.
     let mut ssa = transform_or_exit(input, &source);
     ssa.source_names = source.names.clone();
+    // DD#122's pipe faults wait, as SB5050 does, for the more specific
+    // type and transform errors: an `-> int` stage (SB4030) or a stage name
+    // defined as a function after its use (SB5041) is the cause, and an
+    // unread pipe only its consequence. `--no-taint` keeps them: they come
+    // from the taint pass's census but are no taint question.
+    let pipe_faults = std::mem::take(&mut source.semantics.taint.pipe_faults);
+    reject_bound_diagnostics(input, &source.names, pipe_faults);
     reject_bound_diagnostics(
         input,
         &source.names,
@@ -2009,9 +2016,9 @@ str first=$(shared)
 echo "${first:!}"
 shared | pass | while readline piped {
     str nested=$(hidden_reader)
-    if readline opened </dev/null { echo "${opened:!}" }
     echo "${piped:!}[${nested:!}]"
 }
+if readline opened </dev/null { echo "${opened:!}" }
 str last=$(pass </dev/null)
 echo "[${last:!}]"
 collect </dev/null

@@ -404,15 +404,15 @@ run_sash '/usr/bin/printf "x\ny\n" > rd1.txt; /bin/cat < rd1.txt | /bin/cat'
 [[ $rc = 0 && $out = "x
 y" && -z $err ]]; chk 14.32
 
-# 14.33 …and a middle stage's, overriding what the pipe would have supplied.
-# The producing stage is suppressed with `-`: because stage 2 redirects stdin
-# from a file it never drains the pipe, so `echo` races SIGPIPE against stage
-# 2's exit. DD#55 makes that abort deliberate ("SIGPIPE is the programmer's
-# responsibility — use `- cmd` on the producing side"), so without the `-`
-# this test failed about 2.5% of runs. Found 2026-09-12; it had already flaked
-# once at fe71aa1.
+# DD#122 retired 14.33 (2026-12-15), a middle stage's input redirect, which
+# overrode what the pipe would have supplied: every stage after the first must
+# read its pipe, and nothing proves a redirect does, so that is SB4078. 14.73
+# is the same program; pipe_functions.sh's pread.1-17 pin the rule. (The `-`
+# on `echo` was there because the stage never drained the pipe, so `echo`
+# raced SIGPIPE; DD#55 makes that abort deliberate.)
 run_sash '/usr/bin/printf "m\n" > rd2.txt; - echo ignored | /bin/cat < rd2.txt | /bin/cat'
-[[ $rc = 0 && $out = "m" && -z $err ]]; chk 14.33
+[[ $rc != 0 && -z $out \
+   && $err == *':1:62: error [SB4078] this redirect takes the place of the pipe into its pipeline stage'* ]]; chk 14.73
 
 # 14.34 the DD#99 idiom: turn a separator into NUL upstream, then split
 run_sash '/usr/bin/printf "a\nb\nc\n" > rd3.txt

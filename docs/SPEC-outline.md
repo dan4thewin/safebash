@@ -394,10 +394,13 @@
         1. Ordinary stages run in children; stage arguments evaluate there after pipe plumbing, before attached redirects.
         2. User-function filters remain eligible when pipeline output is captured; integer-returning functions are not direct stages.
         3. Direct state-only/control-transfer stages reject; `echo`, `write`, `:` and eligible functions/externals retain their roles.
+        4. Every stage after the first reads its pipe; a stage that never reads stdin rejects.
+        5. Nothing running on a stage's pipe may displace it: no fd-0 redirect, even from `/dev/stdin`, and no `close 0`.
     2. Final `read`, `readline` or reader-owning `while` runs in the parent.
         1. The pipe belongs to the designated reader, not parent stdin; other parent reads use ordinary stdin.
         2. Calls, captures, redirects and background bodies do not inherit reader ownership.
-        3. Parent-reader stages take no attached redirects.
+        3. Parent-reader stages, and readers a final loop binds to its pipe, take no attached redirects.
+        4. Value-splitting `read SRC ARRAY` reads no input: it is neither a stage nor a loop's reader.
     3. Aggregate the worst unsuppressed stage status; any unsuppressed failure fails the pipeline.
         1. `-` excludes one stage's result, not its execution or body checks.
         2. Only the terminal stage permits `!`; invert before aggregation. No whole-pipeline head negation.

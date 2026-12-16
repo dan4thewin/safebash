@@ -1071,12 +1071,11 @@ fn check_negation_must_consume(stmt: &Statement, state: &mut VersionState) {
 
 /// The ARRAY-filling lastpipe consumers. DD#99 stage 6: `read` is now the
 /// array form, so it belongs here rather than with the scalar reads —
-/// `readline` is the only scalar one left.
+/// `readline` is the only scalar one left. Through the shared reader
+/// predicate, so a value split (`read SRC ARRAY`), which reads nothing, is
+/// not one: it bound no pipe and left its producers to SIGPIPE.
 fn is_array_read_last(last: &Statement) -> bool {
-    match &last.kind {
-        StmtKind::Command(c) => literal_name_of(&c.name) == "read",
-        _ => false,
-    }
+    last.pipe_reader_name() == Some("read")
 }
 
 /// The SCALAR lastpipe consumer — `readline NAME` only (DD#99).
