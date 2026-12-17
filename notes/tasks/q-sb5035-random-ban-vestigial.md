@@ -1,7 +1,9 @@
 title: "SB5035 (`$(random)` in a `:-` default) justifies itself by eagerness that no longer applies"
-status: resolved
+status: done
+outcome: decided
 priority: P3
 kind: question
+component: [sash]
 depends: []
 gates: []
 
@@ -65,3 +67,11 @@ The filing's instinct was right and undersold: the premise had not merely
 expired, the *artifact the premise described* (eager materialization) was never
 a safety decision to begin with. See DD#65's follow-on and DD#78's final
 amendment.
+
+## Backlog grooming, 2026-12-12
+
+Closed: decided. DG on 2026-09-30 (journal 447:9-14): "the `:-` default, let's
+change it to match the `:?`". The DD65 follow-on makes disposition defaults
+literal, and SB5035 and its helpers were deleted; only a historical doc
+comment remains (parse/expr.rs:370). Probe: `${x:-$(random)}` gives SB4070.
+Specs cov.92 and dd78.6. The status value is normalized.

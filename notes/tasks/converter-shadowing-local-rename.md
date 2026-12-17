@@ -1,7 +1,8 @@
 title: "converter: flag/rename a bash `local` that shadowed a global (DD#86 no-shadow)"
-status: ready
+status: open
 priority: P3
-kind: feature
+kind: component
+component: [sash-convert]
 depends: []
 gates:
   - "sash-convert detects when a bash `local x` inside a function shadows a same-named top-level global and either renames it (with a MANUAL/CHECK marker) or emits a review comment — since sash (DD#86) forbids shadowing (SB5049)"
@@ -38,3 +39,18 @@ When converting `local x=…` (or `local -i x=…`) inside a function `f`:
   correctly today: the keyword is simply dropped.
 - Related: `notes/decisions/DD86-variable-scope.md` (§Consequences / migration),
   journal 229.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: DD86's Phase 5 converter requirement (journal 229) was
+never implemented. `x=g; f() { local x=5; echo "$x"; }; f; echo "$x"` converts
+`local x=5` to `x=5` and silently prints "5 5" (bash: "5 g"). `local -i x=5`
+with a global `x=1` gives SB5049. Status `ready` becomes open.
+
+This interacts with q-converter-implicit-function-globals: its option A relies
+on SB5049 for a name that is also another function's local, so a rename here
+changes which names collide. Settle the two together.
+
+FLAG for DG: the gate leaves rename vs MANUAL open and suggests invented names
+(`x_local`/`_x`), which is the generated-name question above. The output is
+silently wrong while the task is P3; raise its priority?

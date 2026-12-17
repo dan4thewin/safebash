@@ -430,6 +430,11 @@ fn emit_prologue(out: &mut String) {
     .unwrap();
     writeln!(
         out,
+        "extern const char* sash_table_cell(SashTable* t, i64 idx, i64* out_len);"
+    )
+    .unwrap();
+    writeln!(
+        out,
         "extern const char* sash_table_join(const SashTable* t, const char* sep, i64 sep_len, i64* out_len);"
     )
     .unwrap();
@@ -467,7 +472,7 @@ fn emit_prologue(out: &mut String) {
 /// emitting block. Both are per *site* because both constructs nest, and a
 /// single shared slot lets an inner one clobber the enclosing one.
 fn emit_slot_decls(e: &mut Emit, ssa: &SsaProgram) {
-    // Function/multi-statement stdout capture ($(f), $(a; b)): the saved
+    // Function/producer stdout capture ($(f), $(a | b)): the saved
     // stdout fd + capture handle between CaptureStart and CaptureEnd.
     for site in 0..ssa.capture_site_count() {
         writeln!(
@@ -995,12 +1000,12 @@ fn emit_array_append_c(e: &mut Emit, array: &str, value: &SsaValue, types: &VarT
 }
 
 /// Capture family sub-dispatcher for `emit_inst` (CaptureStart / CaptureEnd).
-/// A function/multi-statement `$(…)` capture: CaptureStart points stdout at a
-/// memfd (saving the state in `__cap_saved_N`/`__cap_handle_N` for site `N`),
-/// the body runs, and CaptureEnd restores stdout, drains the handle, and stores
-/// the bytes into the target. Mirrors native emit_capture_end. Captures nest,
-/// so the slot pair is per-site — sharing one pair let an inner capture
-/// clobber the enclosing one.
+/// A function or producer `$(…)` capture (DD#139): CaptureStart points stdout
+/// at a memfd (saving the state in `__cap_saved_N`/`__cap_handle_N` for site
+/// `N`), the function or producer runs, and CaptureEnd restores stdout, drains
+/// the handle, and stores the bytes into the target. Mirrors native
+/// emit_capture_end. Captures nest, so the slot pair is per-site — sharing one
+/// pair let an inner capture clobber the enclosing one.
 fn emit_capture_inst(e: &mut Emit, inst: &SsaInst) -> bool {
     match inst {
         SsaInst::CaptureStart {
@@ -1669,7 +1674,7 @@ fn lower_value_as_str_aggregate(e: &mut Emit, value: &SsaValue, types: &VarTypes
         // have turned a lowering bug into a silently empty value.
         SsaValue::FuncCall { .. }
         | SsaValue::IntFuncCall { .. }
-        | SsaValue::CmdSubstBody { .. }
+        | SsaValue::CmdSubstProducer { .. }
         | SsaValue::ArraySplat { .. }
         | SsaValue::ArithExpr { .. }
         | SsaValue::ElideEmpty { .. } => crate::ssa::unlowerable_scalar_value("c", value),
@@ -1749,7 +1754,7 @@ fn emit_itoa_temp(e: &mut Emit, int_expr: &str) -> CStr {
 /// Lower an `SsaValue` to a C i64 expression for arith / comparison
 /// context. Mirrors `lower_value_as_int` from codegen/values.rs:877.
 /// String vars go through `sash_atoi`; int vars pass through;
-/// literals parse as i64 if numeric, else `sash_atoi` over the bytes.
+/// literals must be checked i64 values or lowering-only zero initializers.
 /// ArithExpr / ArithBinOp recurse through `arith_op_c`.
 /// A `Var` in C int context: `$?` computed; an int var passes through; a
 /// string var goes through `sash_atoi`. (`getpid` is a stateless intrinsic
@@ -1831,10 +1836,7 @@ fn lower_value_as_int(e: &mut Emit, value: &SsaValue, types: &VarTypes) -> Strin
         return s;
     }
     match value {
-        SsaValue::Literal(s) | SsaValue::Expr(s) => s
-            .parse::<i64>()
-            .map(c_int_literal)
-            .unwrap_or_else(|_| format!("sash_atoi(\"{}\", {})", c_escape(s), s.len())),
+        SsaValue::Literal(s) | SsaValue::Expr(s) => c_int_literal(int_literal_or_zero_init(s)),
         SsaValue::Var(vref) => lower_var_as_int_c(vref),
         SsaValue::ParamExpansion { var, operator, .. } if operator == "arrlen" => {
             let table = lookup_table_var(&var.name, types);
@@ -2761,7 +2763,10 @@ fn cache_splat_tables_c(
 ) -> Vec<(String, String)> {
     let mut splat_lens: Vec<(String, String)> = Vec::new();
     for arg in args {
-        let SsaValue::ArraySplat { array, disposition } = arg else {
+        let SsaValue::ArraySplat {
+            array, disposition, ..
+        } = arg
+        else {
             continue;
         };
         let raw = lookup_table_var(&array.name, types);
@@ -4615,18 +4620,17 @@ fn emit_pipeline_exec(
 // Phase 5: Arrays, maps, subscripts, read
 // ═══════════════════════════════════════════════════════════════
 
-/// Indexed array literal (val0, val1, …). Mirrors
-/// lower_indexed_array_value (codegen/values.rs:836). Creates a
-/// SashTable with int keys 0..N-1. The table pointer goes in the
-/// var's _ptr slot; _len is 0.
 /// One `@a` element of an array literal: append every element of the splat's
 /// (disposition-resolved) table, mirroring the native `emit_splat_append`.
+/// `int_cells` copies an int collection's cells raw into an int literal
+/// (DD#76); otherwise each cell is read as text.
 fn emit_array_splat_element(
     e: &mut Emit,
     t: &str,
     si: usize,
     array: &str,
     disposition: Option<&crate::ssa::ArraySplatDisposition>,
+    int_cells: bool,
     types: &VarTypes,
 ) {
     let raw = lookup_table_var(array, types);
@@ -4634,16 +4638,24 @@ fn emit_array_splat_element(
         None => raw,
         Some(d) => emit_splat_disposition_c(e, "    ", t, si, &raw, d, types),
     };
+    let read = if int_cells {
+        "sash_table_cell"
+    } else {
+        "sash_table_value"
+    };
     let iv = format!("{t}_si{si}");
     writeln!(
         e.out,
         "    for (i64 {iv} = 0; {iv} < sash_table_len((SashTable*){tbl}); {iv}++) {{ \
-         i64 {t}_el; const char* {t}_ep = sash_table_value((SashTable*){tbl}, {iv}, &{t}_el); \
+         i64 {t}_el; const char* {t}_ep = {read}((SashTable*){tbl}, {iv}, &{t}_el); \
          i64 {t}_k = {t}_w; sash_table_set({t}_tbl, (const char*)&{t}_k, 8, {t}_ep, {t}_el); {t}_w++; }}"
     )
     .unwrap();
 }
 
+/// Indexed array literal (val0, val1, …). Mirrors native
+/// `lower_indexed_array_value`. Creates a SashTable with int keys 0..N-1.
+/// The table pointer goes in the var's _ptr slot; _len is 0.
 fn emit_indexed_array(e: &mut Emit, elems: &[SsaValue], types: &VarTypes) -> CStr {
     let t = e.fresh();
     let capacity = std::cmp::max(elems.len() * 2, 8);
@@ -4662,8 +4674,20 @@ fn emit_indexed_array(e: &mut Emit, elems: &[SsaValue], types: &VarTypes) -> CSt
         // A splat contributes its ELEMENTS (mirrors the native
         // `emit_splat_append`); anything else is one element.
         match val_ssa {
-            SsaValue::ArraySplat { array, disposition } => {
-                emit_array_splat_element(e, &t, si, &array.name, disposition.as_ref(), types);
+            SsaValue::ArraySplat {
+                array,
+                disposition,
+                int_cells,
+            } => {
+                emit_array_splat_element(
+                    e,
+                    &t,
+                    si,
+                    &array.name,
+                    disposition.as_ref(),
+                    *int_cells,
+                    types,
+                );
                 si += 1;
             }
             _ => emit_array_scalar_element(e, &t, val_ssa, types),
@@ -5021,6 +5045,28 @@ fn emit_read_array_body(e: &mut Emit, array: &str, fd: i64, types: &VarTypes) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_noninteger_ssa_literal_must_not_turn_into_zero() {
+        for text in ["1x", "9223372036854775808"] {
+            for value in [SsaValue::Literal(text.into()), SsaValue::Expr(text.into())] {
+                let payload = std::panic::catch_unwind(|| {
+                    lower_value_as_int(&mut Emit::new(), &value, &VarTypes::new())
+                })
+                .expect_err("non-integer SSA must not emit C");
+                let message = payload
+                    .downcast_ref::<String>()
+                    .map(String::as_str)
+                    .or_else(|| payload.downcast_ref::<&str>().copied())
+                    .expect("the invariant reports text");
+                assert!(
+                    message.contains(&format!("non-integer literal `{text}`")),
+                    "{message}"
+                );
+                assert!(message.contains("SB4030"), "{message}");
+            }
+        }
+    }
+
     // `ice_unreachable_command` is the c backend's "this variant cannot be a
     // command by the time codegen runs" guard. Every one of its arms is
     // unreachable from any accepted program — that is the property it exists to
@@ -5327,7 +5373,7 @@ mod tests {
         for kind in [
             crate::ir::ExprKind::Array(vec![]),
             crate::ir::ExprKind::AssocArray(vec![]),
-            crate::ir::ExprKind::CommandSubstitution((vec![]).into()),
+            crate::ir::ExprKind::CommandSubstitution(crate::ir::Capture::Parsed((vec![]).into())),
         ] {
             assert_ice(
                 || {

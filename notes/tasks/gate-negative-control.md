@@ -2,6 +2,7 @@ title: "`mk gate` does not automate the negative control (new specs red on the p
 status: open
 priority: P3
 kind: tooling
+component: [spec]
 depends: []
 gates:
   - "one command runs the last gate sweep's first-ever ids against a binary built from a named base revision, in both modes, and lists each id that passes there"
@@ -30,3 +31,11 @@ The output is a list to review, not a pass/fail count, because some new
 specs are controls that pass on both binaries by design (F2's stgarg.34 and
 stgarg.36). A prediction like the gate's (`NEGC=<n>` ids expected to pass on
 the base binary) would let it gate.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: contrib/gate.sh still has no negative-control or
+reversion-stub runner; journals 700-705 still run both by hand. Line drift:
+the PATH append of ../target/release is now spec/common.sh:25-28 (inside
+setup()), SASH_RT_LIB is set at :31, and spec/run.sh:6 takes the compiler
+directory from SASH_RELEASE_DIR.

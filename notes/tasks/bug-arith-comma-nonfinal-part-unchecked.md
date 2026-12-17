@@ -2,6 +2,7 @@ title: "Bug: a comma's non-final part is checked only on an unsplit comma in a c
 status: open
 priority: P3
 kind: bug
+component: [sash]
 depends: []
 gates:
   - "every row of the first table is SB5007 \"non-final comma expression … must be a mutation\" in both backends, as a statement, in the background and in a condition alike"
@@ -132,3 +133,13 @@ non-final rule; cov.70's comment and the probe say otherwise.
 
 Probes: `files/port-f1f4-probes.tar.gz`, `pc/` (pc1-pc8, m1-m7, c1-c5, w1-w3,
 and `s3157.sh`/`scov2.sh` for the two specs).
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c, native and C: all rows unchanged. pc1/pc2/pc4/pc7 a=0;
+m3/m4 a=1; c1/c2/c5 y a=1; c4 w1 w2 a=3; c3 SB5007 at 2:4; pc8 still gives the
+non-final message; m5/m6 compile; w1 SB5007 at 1:13. cov.259 still prints a=3,
+though the gate requires rejection under DD31's 2026-11-08 ruling. `(( a ))`
+and `(( a, a ))` still compile; rejecting an unused arithmetic result belongs
+to q-arith-test-statement-status, so coordinate cov.259's verdict with that
+task.

@@ -1,22 +1,24 @@
+fn scoped_output {
+    if [[ $1 == one ]] {
+        str private=fresh
+    }
+    for item in inside {
+        /usr/bin/printf "%s:%s\n" $private $item
+        break 99
+    }
+}
 for choice in one two {
-    str value=$(
-        if [[ $choice == one ]] {
-            str private=fresh
-        }
-        for item in inside {
-            /usr/bin/printf "%s:%s\n" $private $item
-            break 99
-        }
-    )
+    str value=$(scoped_output $choice)
     attest value [[ $value == fresh:inside || $value == :inside ]]
     echo "$choice:<$value>"
 }
+fn argument_output {
+    /usr/bin/printf "%s:%s:%s\n" $1 $2 ${A[0]}
+    return
+}
 fn scoped -> int {
     str active=enclosing
-    str text=$(
-        /usr/bin/printf "%s:%s:%s\n" $1 $active ${A[0]}
-        return
-    )
+    str text=$(argument_output "$1" "$active" =A)
     attest text [[ $text == argument:enclosing:slot ]]
     echo "scoped:$text:$active"
     return 9
@@ -34,9 +36,10 @@ echo "answer:$answer"
 str named=$(- status_writer)
 attest named [[ $named == named ]]
 echo "status:$named"
-str forwarded=$(
+fn forwarded_output {
     /usr/bin/printf 'before:'
     return ending
-)
+}
+str forwarded=$(forwarded_output)
 attest forwarded [[ $forwarded == before:ending ]]
 echo "forwarded:$forwarded"

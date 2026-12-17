@@ -1,13 +1,20 @@
+fn returned_output {
+    /usr/bin/printf 'prefix:'
+    /usr/bin/printf 'row\n' | while readline row {
+        attest row [[ $row == row ]]
+        echo $row
+        return
+    }
+    /usr/bin/printf unreachable
+}
+fn inside_output {
+    if readline inside {
+        attest inside [[ -n $inside ]]
+        /usr/bin/printf "%s\n" $inside
+    }
+}
 fn reader_result -> int {
-    str returned_text=$(
-        /usr/bin/printf 'prefix:'
-        /usr/bin/printf 'row\n' | while readline row {
-            attest row [[ $row == row ]]
-            echo $row
-            return
-        }
-        /usr/bin/printf unreachable
-    )
+    str returned_text=$(returned_output)
     attest returned_text [[ $returned_text == prefix:row ]]
     echo "returned:$returned_text"
     return 23
@@ -16,12 +23,7 @@ int answer=$(reader_result)
 echo "answer:$answer"
 /usr/bin/printf 'outer-one\nouter-two\n' | while readline outer {
     attest outer [[ -n $outer ]]
-    str text=$(
-        if readline inside {
-            attest inside [[ -n $inside ]]
-            /usr/bin/printf "%s\n" $inside
-        }
-    )
+    str text=$(inside_output)
     attest text [[ -n $text ]]
     echo "$outer:$text"
 }

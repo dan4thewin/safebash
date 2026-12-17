@@ -2,6 +2,7 @@ title: "BUG: the extent of a `${…:s/…}` expansion is decided by five scanner
 status: open
 priority: P2
 kind: bug
+component: [sash]
 depends: []
 gates:
   - "one chain grammar, the statement form's (DD#63 Path B and DD#96), decides where every `${…:s/…}` payload ends: scalar, cell and positional; bare, inside `\"…\"`, inside a `$( )` within `\"…\"`, inside `$(( ))`, and inside a subscript"
@@ -245,3 +246,20 @@ Recommendation (made during F15, not yet ruled): (a).
 Found during the batch-531 port (step F15, findings B62–B65, B67 and B68).
 Filed under DG's rule for the port that questions and uncovered cases become
 backlog tasks.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: sampled rows unchanged. n1 SB4072 3:9; n2, c1 and k1
+SB4032 2:6; c2 SB4072 2:23; q1 SB4057 2:13; c13 SB4072 2:19; p2 SB4072 1:25;
+c05 SB4057; r05 SB4047; c07 SB4057; k2 SB4057; m05 SB4020. n5 still prints
+acc/after and n7 prints acc. The correct rows hold (c3 adb, k4 adc, k6 ad, m01
+SB4032); `s_malformed` is still in the source (6 hits). The "after the fix"
+SB4041 for c12 and r09 is stale:
+bug-arith-braced-subscript-index-second-grammar is done (journal 670), and the
+k=x controls now give SB4030 (c12 with the capture-as-index message plus
+"string cell in arithmetic"; r09 with "string cell in arithmetic").
+
+FLAG for DG: choose (a), supersede the Lexer note so that `/` is `\x2f`, or
+(b), make the scanners skip `$'…'` by escape-aware rules. Gate 5 requires a
+DD63 addendum, and DD63's Lexer note (~line 316) still states (b). The drafted
+unified-scanner fix is also unreviewed.

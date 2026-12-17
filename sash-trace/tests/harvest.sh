@@ -1,7 +1,9 @@
 #!/bin/bash
 # Build the augmentor's corpus from real programs: every source the native
 # spec suite compiles successfully and the tour, plus C++ fixtures when present.
-# Each program is exported to checked JSON IR with the given compiler.
+# Each program is exported to checked JSON IR with the given compiler. An
+# earlier harvest's sources and IR are removed first, so none outlives the
+# suite that produced it.
 #
 # usage: harvest.sh SASH CORPUS
 # Runs the spec files standalone; serialize it with other spec campaigns.
@@ -9,6 +11,7 @@ set -euo pipefail
 sash=$(realpath "$1")
 corpus=$(realpath -m "$2")
 root=$(cd "$(dirname "$0")/../.." && pwd)
+rm -rf "$corpus/src" "$corpus/ir"
 mkdir -p "$corpus/src" "$corpus/ir"
 
 wrapper="$corpus/sash-harvest"

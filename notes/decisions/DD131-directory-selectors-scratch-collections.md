@@ -199,8 +199,9 @@ Freshness is tied to execution of the construction site. It does not create
 block scope, reset every scratch name at every loop edge, or destroy a value
 merely because a loop exits. A skipped site does not reconstruct anything.
 DD62's meaningful zeros remain; a zero-trip or failed construction does
-not invent a successful regex-validation proof. Function/capture entries
-retain their existing fresh-private-binding behavior.
+not invent a successful regex-validation proof. Function~~/capture~~ entries
+retain their existing fresh-private-binding behavior; a capture is not a body
+and has no entry (DD139).
 
 DD100's A-E slots preserve the caller's actual collection identity **and
 immutability**. A helper may read an immutable collection but cannot fill,

@@ -1,7 +1,8 @@
 title: Reject suppression prefixes on control transfers
 status: open
 priority: P3
-kind: bug
+kind: compiler
+component: [sash]
 depends: []
 gates:
   - "Source - on return, exit, fail, break or continue receives a located refusal in native and C, independent of taint switches"
@@ -75,3 +76,13 @@ reversions. Review affected specs, preserve any operand/transfer
 assertions on legal source, allocate changed contracts above the
 spec.db historical high-water mark, and predict the full gate from the
 actual NEW/RETIRED/FLIPS/TOTAL impact.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: the DD55 rule (journal 591) is not implemented. `- exit
+7` (rc 7), `- exit`, `- fail` (rc 1), `- fail 3`, `- return`, `- return 0`, `-
+return g`, `- break` and `- continue` all compile in both backends. The filed
+kind was bug, but this is a newly accepted rule. exfail.14 and exfail.17
+(spec/termination.sh:47-57, journal 576) pin the prefixed forms as legal;
+migrate them to fresh ids. `- exit 2 2>/dev/null` is SB4046 (no redirect on
+exit), which does not count as coverage.

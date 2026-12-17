@@ -168,9 +168,6 @@ impl Emitter<'_> {
                 )?;
                 let expected = self.return_kind()?;
                 let value = self.statement(statement, Use::Forward)?;
-                if self.anonymous_body && value.is_some() {
-                    return self.unsupported(stmt, "result-bearing anonymous return");
-                }
                 ensure(
                     value.is_some() == (expected != ResultKind::Void),
                     "return forwarding result disagrees",
@@ -262,10 +259,10 @@ impl Emitter<'_> {
                 op == AssignOp::Set && index.is_none() && ty == ValueType::STRING,
                 "unsupported: capture-condition target",
             )?;
-            let ExprKind::CommandSubstitution { body } = &value.kind else {
+            let ExprKind::CommandSubstitution { producer } = &value.kind else {
                 return self.unsupported(value, "non-capture condition binding");
             };
-            let captured = self.capture(value, body, Use::Condition)?;
+            let captured = self.capture(value, producer, Use::Condition)?;
             ensure(
                 captured.scalar == Scalar::String,
                 "capture condition is not a stdout value",
@@ -400,15 +397,13 @@ impl Emitter<'_> {
 
     fn key_loop(&self, words: &[Expr]) -> Result<Option<(String, ValueType)>, String> {
         let [Expr {
-            kind: ExprKind::CommandSubstitution { body },
+            kind: ExprKind::CommandSubstitution { producer },
             ..
         }] = words
         else {
             return Ok(None);
         };
-        let [command] = body.statements() else {
-            return Ok(None);
-        };
+        let command = producer.as_ref();
         let StmtKind::Command { args, .. } = &command.kind else {
             return Ok(None);
         };
@@ -788,9 +783,6 @@ impl Emitter<'_> {
                     "unsupported: return across a background boundary",
                 )?;
                 ensure(usage == Use::Statement, "unsupported: consumed return")?;
-                if self.anonymous_body && !args.is_empty() {
-                    return self.unsupported(node, "result-bearing anonymous return");
-                }
                 let result = self.return_kind()?;
                 match args {
                     [] => {

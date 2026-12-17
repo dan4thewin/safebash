@@ -2,8 +2,9 @@ title: DD#88 - Capture-conditions bind values and consume producer results
 status: accepted
 
 1. An untyped single-producer binding may consume the actual status of a single
-   external command, named predicate, otherwise-legal pipeline, bare
-   `arg`/`getenv` lookup, direct file slurp or `mkdtemp` creation (DD135).
+   external command, named predicate, `$(exec f)` call (DD139), otherwise-legal
+   pipeline, bare `arg`/`getenv` lookup, direct file slurp or `mkdtemp`
+   creation (DD135).
    Scalar `match`/`sub`/`gsub` similarly bind text and consume matched/no-match
    truth (DD132). Capture preserves stage eligibility.
 2. Invoke a named predicate once: bind its stdout and consume its explicit
@@ -12,8 +13,9 @@ status: accepted
    a completed empty read succeeds. Failed `mkdtemp` creation supplies empty
    text and failure, never a previous pathname. Handling is not attest.
 4. Assignment itself has no result. Declarations, void/integer calls,
-   value-only captures, arbitrary expressions and multi-statement bodies gain
-   no condition result; defaulted lookups are value-only (DD101).
+   value-only captures and arbitrary expressions gain no condition result;
+   defaulted lookups are value-only (DD101). A capture never holds a
+   multi-statement body (DD139).
 5. Ordinary handling-position, negation, taint and no-reach rules apply;
    discarded statuses cannot also be consumed. Under DD136,
    ERR-owned named predicate captures establish narrow call attempts:
@@ -82,14 +84,16 @@ a direct `$(<file)` read, and DD135's `$(mkdtemp [DIR])`:
 ### Scope
 
 - **RHS shape:** a single external `$(cmd)` OR a pipeline `$(a | b)` ~~of external
-  stages~~, a named predicate `$(f args...)`, bare `$(arg N)` / `$(getenv NAME)`,
+  stages~~, a named predicate `$(f args...)`, an isolated call
+  `$(exec f args...)` (DD139), bare `$(arg N)` / `$(getenv NAME)`,
   a direct `$(<file)`, or `$(mkdtemp [DIR])`.
   ~~Excluded (stay SB4025): a user-function capture `$(f)`
   (functions convey status via `return` — DD#74 predicates).~~
   Excluded: void/integer function calls, value-only intrinsics (including
   `$(arg N DEFAULT)` / `$(getenv NAME DEFAULT)`),
   a concatenation such as
-  `foo$(cmd)`, a multi-statement `$(a; b)`, and any literal RHS.
+  `foo$(cmd)`, a multi-statement `$(a; b)` (which DD139 rejects in every
+  capture), and any literal RHS.
 - **Untyped only:** `if int n=$(cmd)` (typed declaration) is NOT a
   capture-condition — declarations stay SB4025.
 - **Existing consumers:** `if`/`elif`, `while`/`until`, negation and logical-list
@@ -119,12 +123,14 @@ connected-writer, taint, no-reach and fatal-failure rules still apply.
 Direct named predicates are separately admitted below; no anonymous status
 returns or purity/filter annotation are added.
 
-DD#55's anonymous-status-return rejection (DG, 2026-11-06) adds no new
-anonymous capture-condition form. ~~A function or multi-statement capture
+~~DD#55's anonymous-status-return rejection (DG, 2026-11-06) adds no new
+anonymous capture-condition form.~~ ~~A function or multi-statement capture
 does not become a condition by containing an explicit status return.~~
-A named status-returning function qualifies as specified below; an anonymous
+A named status-returning function qualifies as specified below; ~~an anonymous
 body does not gain a result by containing a `return`. The eligible producer
-forms above do not admit arbitrary executable capture bodies.
+forms above do not admit arbitrary executable capture bodies.~~ DD139
+(2026-12-13) removes anonymous capture bodies altogether: a capture holds one
+producer and never a `return`.
 
 ### Named predicate capture-conditions (DG, 2026-11-12)
 
@@ -158,7 +164,9 @@ establish another attempt.
 
 Execution stays in the existing same-process model (DD86). Global and
 collection effects persist on either returned result; capture introduces
-neither a subshell nor rollback. Success is not attest: DD127/DD128 still
+neither a subshell nor rollback. The one exception is explicit:
+`$(exec f)` runs f in a forked child, so none of its effects return
+(DD139). Success is not attest: DD127/DD128 still
 govern buffer/kernel-read taint, ownership, adjacency and legal resolution.
 Writer and process-replacing-`exec` restrictions remain.
 
@@ -407,11 +415,13 @@ A pipeline's capture is written by its **last stage**, so that is the stage
 judged: `$(a >f | b)` is legal (`a` steals its own stdout from the next pipe,
 not from us) and `$(a | b >f)` is not.
 
-The check is permissive about what counts as a writer. **Any** top-level
+The check is permissive about what counts as a writer. ~~**Any** top-level
 statement of the body that could still write qualifies — `$(a >f; b)` is legal
 because `b` feeds the capture — and a form whose writer is not plainly visible
-(a compound, an assignment) counts as one. SB4075 only ever fires on a capture
-that is unambiguously abandoned.
+(a compound, an assignment) counts as one.~~ Under DD139 a capture holds one
+producer, so the producer itself, or a pipeline's last stage, is the writer
+judged; `$(a >f; b)` is rejected as a statement list. SB4075 only ever fires
+on a capture that is unambiguously abandoned.
 
 Fully decidable: `>&`/`<&` targets are literal fd numbers or the parser
 already rejected them (SB4048), so there is no dynamic case.

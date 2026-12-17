@@ -6,7 +6,7 @@ set -eu
 . common.sh
 setup capture_cond
 set +e
-plan=129
+plan=127
 echo "1..$plan" >&3
 
 # 88.1 non-negated success: the then-branch runs, stdout captured into x
@@ -300,23 +300,23 @@ run_sash 'if x=$(/bin/sh -c "echo OUT; echo ERR >&2" 2>/dev/null) { attest x [[ 
 # file, so the capture reads STDERR and the file gets stdout. This is the
 # spelling DG named when settling the rule. The real exit code still reaches
 # `$?` as the first action of the handling branch.
-rm -f /tmp/sash_cc_sw
-run_sash 'if x=$(/bin/sh -c "echo OUT; echo ERR >&2; exit 3" 2>&1 >/tmp/sash_cc_sw) {
+rm -f sash_cc_sw
+run_sash 'if x=$(/bin/sh -c "echo OUT; echo ERR >&2; exit 3" 2>&1 >sash_cc_sw) {
   /bin/echo no
 } else {
   /bin/echo "st=$?"
   /bin/echo "cap=[${x:!}]"
 }'
 [[ $rc = 0 && $out = $'st=3\ncap=[ERR]' && -z $err ]]; chk 88.20
-[[ $(cat /tmp/sash_cc_sw) = OUT ]]; chk 88.21
-rm -f /tmp/sash_cc_sw
+[[ $(cat sash_cc_sw) = OUT ]]; chk 88.21
+rm -f sash_cc_sw
 
 # 88.22 a redirect on fd 0 cannot touch the capture
-rm -f /tmp/sash_cc_in
-printf 'from-stdin\n' > /tmp/sash_cc_in
-run_sash 'if x=$(/bin/cat </tmp/sash_cc_in) { attest x [[ -n $x ]]; /bin/echo "ok [$x]" }'
+rm -f sash_cc_in
+printf 'from-stdin\n' > sash_cc_in
+run_sash 'if x=$(/bin/cat <sash_cc_in) { attest x [[ -n $x ]]; /bin/echo "ok [$x]" }'
 [[ $rc = 0 && $out = "ok [from-stdin]" && -z $err ]]; chk 88.22
-rm -f /tmp/sash_cc_in
+rm -f sash_cc_in
 
 # 88.23 a dup onto an unrelated fd keeps the pipe reachable, so it is allowed
 run_sash 'if x=$(/bin/echo hi 3>&1) { attest x [[ -n $x ]]; /bin/echo "ok [$x]" }'
@@ -344,10 +344,10 @@ run_sash 'if x=$(/bin/echo hi | /bin/sh -c "cat; echo E >&2" 2>/dev/null) { atte
 
 # 88.27 an EARLIER stage's `>file` steals its own stdout from the next pipe,
 # not from the capture — the last stage still feeds it
-rm -f /tmp/sash_cc_st
-run_sash 'if x=$(/bin/echo a >/tmp/sash_cc_st | /bin/echo b) { attest x [[ -n $x ]]; /bin/echo "ok [$x]" }'
-[[ $rc = 0 && $out = "ok [b]" && -z $err && $(cat /tmp/sash_cc_st) = a ]]; chk 88.27
-rm -f /tmp/sash_cc_st
+rm -f sash_cc_st
+run_sash 'if x=$(/bin/echo a >sash_cc_st | /bin/echo b) { attest x [[ -n $x ]]; /bin/echo "ok [$x]" }'
+[[ $rc = 0 && $out = "ok [b]" && -z $err && $(cat sash_cc_st) = a ]]; chk 88.27
+rm -f sash_cc_st
 
 # A redirect cannot invent a status for a void function.
 run_sash 'fn f {
@@ -365,28 +365,28 @@ if x=$(f 2>/dev/null) { /bin/echo "${x:!}" }'
 # message — "capturing a function's output is not a condition" — with no
 # function anywhere in the program, because `try_capture_condition` fell to
 # `_ => None` and the caller had only one explanation for None.
-rm -f /tmp/sash_cc_x
-run_sash 'if x=$(/bin/echo hi >/tmp/sash_cc_x) { /bin/echo "$x" }'
+rm -f sash_cc_x
+run_sash 'if x=$(/bin/echo hi >sash_cc_x) { /bin/echo "$x" }'
 [[ $rc != 0 && -z $out && $err == *SB4075* && $err != *"function's output"* ]]; chk cap4075.1
 
 # cap4075.2 ...and a PLAIN assignment is the same fault
-run_sash 'str a = $(/bin/echo hi >/tmp/sash_cc_x)
+run_sash 'str a = $(/bin/echo hi >sash_cc_x)
 /bin/echo "${a:!}"'
 [[ $rc != 0 && -z $out && $err == *SB4075* ]]; chk cap4075.2
 
 # cap4075.3 ...as is a capture in argument position, with no assignment at all
-run_sash '/bin/echo "[$(/bin/echo hi >/tmp/sash_cc_x)]"'
+run_sash '/bin/echo "[$(/bin/echo hi >sash_cc_x)]"'
 [[ $rc != 0 && -z $out && $err == *SB4075* ]]; chk cap4075.3
 
 # cap4075.4 the OTHER order of the pair: `>file 2>&1` sends fd 2 to the file,
 # not to the pipe, so unlike 88.20 nothing is left writing the capture
-run_sash 'str a = $(/bin/echo hi >/tmp/sash_cc_x 2>&1)
+run_sash 'str a = $(/bin/echo hi >sash_cc_x 2>&1)
 /bin/echo "${a:!}"'
 [[ $rc != 0 && -z $out && $err == *SB4075* ]]; chk cap4075.4
 
 # cap4075.5 `&>file` desugars to a plain `>file` (the parser builds one Write
 # on fd 1), so it is caught by the same simulation
-run_sash 'str a = $(/bin/echo hi &>/tmp/sash_cc_x)
+run_sash 'str a = $(/bin/echo hi &>sash_cc_x)
 /bin/echo "${a:!}"'
 [[ $rc != 0 && -z $out && $err == *SB4075* ]]; chk cap4075.5
 
@@ -396,36 +396,41 @@ run_sash 'str a = $(/bin/echo hi 1>&2)
 [[ $rc != 0 && -z $out && $err == *SB4075* ]]; chk cap4075.6
 
 # cap4075.7 a pipeline whose LAST stage abandons the pipe
-run_sash 'str a = $(/bin/echo hi | /bin/cat >/tmp/sash_cc_x)
+run_sash 'str a = $(/bin/echo hi | /bin/cat >sash_cc_x)
 /bin/echo "${a:!}"'
 [[ $rc != 0 && -z $out && $err == *SB4075* ]]; chk cap4075.7
 
-# cap4075.8 the rule is about the capture having SOME writer, not about every
-# statement having one: `b` still feeds it
-rm -f /tmp/sash_cc_x
-run_sash 'str a = $(/bin/echo a >/tmp/sash_cc_x; /bin/echo b)
-/bin/echo "[${a:!}]"'
-[[ $rc = 0 && $out = "[b]" && -z $err && $(cat /tmp/sash_cc_x) = a ]]; chk cap4075.8
-rm -f /tmp/sash_cc_x
+# DD#139 retired cap4075.8, whose statement list fed the capture from its
+# second statement after the first abandoned it: the one producer is now the
+# only writer a capture can have. An earlier pipeline stage's `>file` still
+# leaves the last stage feeding it (88.27).
+
+rm -f sash_cc_x
 # ── 88.29-88.31: the three body shapes `validate` rejects before the transform
-# ever sees them. `is_capture_condition_rhs` fixes the shape — exactly one
-# statement, peeling to a multi-stage pipeline of externals or a command with
-# an external-looking head — and `run_semantic_checks` exits on its diagnostics
+# ever sees them. A capture holds one producer (DD#139), so SB5113 refuses a
+# statement list or a compound first. `is_capture_condition_rhs` then fixes the
+# producer's shape — a multi-stage pipeline of externals or a command with an
+# external-looking head — and `run_semantic_checks` exits on its diagnostics
 # *before* `ir_to_ssa`, so the transform's own capture-condition classifier
 # cannot be reached with any of them.
 #
-# They are pinned HERE, on the gate that actually owns the question, rather
+# They are pinned HERE, on the gates that actually own the question, rather
 # than defended a second time downstream: a re-test of the same AST in a later
 # pass is a second copy of a classifier, not a backstop, and copies in this
 # file have historically drifted away from the original rather than catching it.
 
-# 88.29 a MULTI-STATEMENT body is not a single status
+# 88.29 a MULTI-STATEMENT body is not a single status: SB5113 refuses it in the
+# condition position too, before SB4025 could
 run_sash 'if x=$(/bin/echo a; /bin/echo b) { echo "got $x" }'
-[[ $rc != 0 && -z $out && $err == *SB4025* ]]; chk 88.29
+[[ $rc != 0 && -z $out \
+   && $err == *':1:6: error [SB5113] a capture holds one producer, not a statement list'* \
+   && $err != *SB4025* ]]; chk 88.29
 
-# 88.30 a COMPOUND body (not a command or a pipeline)
+# 88.30 a COMPOUND body (not a command or a pipeline), refused at the compound
 run_sash 'if x=$(if true { /bin/echo y }) { echo "got $x" }'
-[[ $rc != 0 && -z $out && $err == *SB4025* ]]; chk 88.30
+[[ $rc != 0 && -z $out \
+   && $err == *':1:8: error [SB5113] a capture holds one producer, not an `if`'* \
+   && $err != *SB4025* ]]; chk 88.30
 
 # 88.31 a NON-LITERAL command head — unresolvable at compile time, so it is
 #       not an external-looking head either
@@ -464,9 +469,9 @@ run_sash 'fn f { x=$(getenv SASH_SPEC_SET); attest x [[ -n $x ]]; echo "$x"; ret
 - f'
 [[ $rc != 0 && $err == *SB4018* && $err == *"lookup status"* ]]; chk lookup.11
 
-run_sash 'str text=$(x=$(getenv SASH_SPEC_SET); attest x [[ -n $x ]]; echo "$x")
-echo "${text:!}"'
-[[ $rc != 0 && $err == *SB4018* && $err == *"lookup status"* ]]; chk lookup.12
+# DD#139 retired lookup.12, a bare lookup inside an anonymous capture body: a
+# capture holds one producer, and lookup.10 and lookup.11 pin the rule in the
+# function body that replaces it.
 
 # Presence, not length, selects the branch. Failure binds this attempt's empty text.
 run_sash 'if x=$(arg 1) { echo "$? [${x:!}]" } else { echo absent }' alpha

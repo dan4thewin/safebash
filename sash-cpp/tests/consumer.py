@@ -59,7 +59,7 @@ MUTATIONS = [
     ("missing-stage-redirects", "pipeline-redirects", ("facts", "native_lowering", "stage_redirects"), REMOVE, "invalid IR:"),
     ("dangling-stage-redirect", "pipeline-redirects", ("facts", "native_lowering", "stage_redirects", 0, "node"), 999999, "invalid IR:"),
     ("wrong-stage-redirect-source", "pipeline-redirects", ("facts", "native_lowering", "stage_redirects", 0, "value", "source", "node"), 999999, "invalid IR:"),
-    ("wrong-stage-redirect-origin", "pipeline-redirects", ("facts", "native_lowering", "stage_redirects", 0, "value", "source", "origin", "column"), 999999, "invalid IR:"),
+    ("wrong-stage-redirect-origin", "pipeline-redirects", ("facts", "native_lowering", "stage_redirects", 0, "value", "source", "origin", "start_column"), 999999, "invalid IR:"),
     ("wrong-stage-redirect-count", "pipeline-redirects", ("facts", "native_lowering", "stage_redirects", 0, "value", "parent_targets"), [], "invalid IR:"),
     ("unknown-stage-redirect-timing", "pipeline-redirects", ("facts", "native_lowering", "stage_redirects", 0, "value", "timing"), "later", "invalid IR:"),
     ("nonboolean-stage-redirect-target", "pipeline-redirects", ("facts", "native_lowering", "stage_redirects", 0, "value", "parent_targets"), ["yes"], "invalid IR:"),
@@ -70,20 +70,13 @@ MUTATIONS = [
     ("empty-exec-target", "job-resolved-exec", ("facts", "native_lowering", "exec_targets", 0, "value", "path"), "", "invalid IR:"),
     ("nul-exec-target", "job-resolved-exec", ("facts", "native_lowering", "exec_targets", 0, "value", "path"), "/bin/true\0ignored", "invalid IR:"),
     ("omitted-close-fd", "persistent-descriptors", ("facts", "source_fds"), [0, 1, 2, 3, 9], "invalid IR:"),
+    ("retired-capture-scope", "functions", ("facts", "scopes", 1, "owner"), {"kind": "capture"}, "invalid IR:"),
 ]
 
 UNSUPPORTED = {
     "arithmetic-call-in-capture": "fn number -> int { /bin/echo inside; return 7 }\n"
                                   "str text=\"prefix$(echo $(( (number) )))\"\n"
                                   "attest text [[ -n $text ]]\necho \"$text\"\n",
-    "anonymous-status-return": "str text=$(/bin/echo inside; return 7)\n"
-                               "attest text [[ -n $text ]]\necho \"$text\"\n",
-    "anonymous-status-forward": "fn answer { return 7 }\n"
-                                "str text=$(/bin/echo inside; return answer)\n"
-                                "attest text [[ -n $text ]]\necho \"$text\"\n",
-    "anonymous-logical-forward": "str text=$(echo inside; return /bin/true && /bin/false)\n"
-                                "attest text -n\necho \"$text\"\n",
-    "buffer-status-return": "str text=$(echo inside; return 7)\necho \"$text\"\n",
     "arithmetic-call": "echo \"$(( (strlen x) ))\"\n",
     "arithmetic-default": "str value=\"\"\necho \"$(( ${value:-3} + 1 ))\"\n",
     "signals": "signal 2 EXIT\necho safe\n",
@@ -162,6 +155,22 @@ def mutated(document, path, value):
     else:
         target[path[-1]] = value
     return json.dumps(result).encode()
+
+
+def capture_schema_controls(suite, original):
+    for name in ("missing-capture-producer", "retired-capture-body"):
+        document = copy.deepcopy(original)
+        capture = next(node for node in objects(document["program"])
+                       if node.get("kind") == "command_substitution")
+        producer = capture.pop("producer")
+        if name == "retired-capture-body":
+            capture["body"] = {
+                "id": producer["id"],
+                "statements": [producer],
+                "origin": producer["origin"],
+            }
+        data = json.dumps(document).encode()
+        suite.case(name, lambda: suite.refuse(name, data, "invalid IR:"))
 
 
 def conversion_controls(suite, documents):
@@ -459,9 +468,9 @@ def source_handler_imports(suite, document):
 
 
 def source_capture_refusals(suite, document):
-    body = document["facts"]["native_lowering"]["capture_results"][0]["node"]
+    capture = document["facts"]["native_lowering"]["capture_results"][0]["node"]
     index = next(i for i, row in enumerate(document["facts"]["acquisitions"])
-                 if row["node"] == body)
+                 if row["node"] == capture)
     document = copy.deepcopy(document)
     document["facts"]["native_lowering"]["capture_results"] = []
     path = ("facts", "acquisitions", index)
@@ -1000,6 +1009,7 @@ def main():
     conversion_controls(suite, documents)
     predicate_controls(suite, documents)
     scalar_attest_controls(suite, documents)
+    capture_schema_controls(suite, documents["captures"])
     source_capture_refusals(suite, documents["captures"])
     data = json.dumps(documents["functions"]).encode()
     version = f'"ir_version": {WIRE_VERSION}'.encode()

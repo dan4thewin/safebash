@@ -11,7 +11,7 @@ ERR {
     echo "ERR:$?:$completed:$target"
     exit 31
 }
-target=$(
+fn produce {
     completed=9
     write unpublished
     if [[ $route == exit ]] {
@@ -23,5 +23,6 @@ target=$(
     if [[ $route == abort ]] {
         echo "$((1 / divisor))"
     }
-)
+}
+target=$(produce)
 echo "published:$target"

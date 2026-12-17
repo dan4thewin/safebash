@@ -1,6 +1,8 @@
 title: "SB5088 claims non-adjacency for attests that are adjacent"
 status: open
 priority: P3
+kind: bug
+component: [sash]
 depends:
 gates:
 
@@ -65,3 +67,14 @@ under `sash/tests/validate/`, a surface deleted in journal 304 — so this no
 longer has a carrier and stands alone. The standing reason survives: the
 cold-arm ranking already wants `check_adjacency` broken up, so pair it with
 that rather than with a retired task.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: DD121 (~448) keeps bare `! attest` and `while ! attest`
+rejected and says this task is "about their wording, not their legality". With
+`str x=$(- arg 1)`: `! attest` gives SB5088 at 2:3; `while ! attest` gives
+SB5088 at 2:9 plus SB5020; `while attest` gives SB5088 at 2:7 plus SB5020. All
+keep the misleading "not adjacent … Move it" text. check_adjacency
+(validate.rs:9386-9406) is now cc 4 / cog 4, so the "cold-arm ranking wants
+check_adjacency broken up" rationale is stale. SB5088 is also raised in
+inherited_attest_requirements (validate.rs:5621-5639).

@@ -1,7 +1,8 @@
 title: "spec: cov.306–308 pin validate's SB4044, not the transform-time gate they describe"
 status: open
 priority: P3
-kind: task
+kind: bug
+component: [spec]
 depends: []
 gates:
   - "each of `--emit-ir`, `--manifest` and `--emit-c` is shown to reject a program whose ONLY diagnostic is raised by the transform"
@@ -52,3 +53,14 @@ pass the second collision check and the spec.db high-water mark.
 
 Found during the batch-531 port (F13). Left unchanged there under the
 port's no-digression rule.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: spec/coverage.sh:1506-1523 still compiles `const int
+K=1; K=2; echo $K`, and SB4044 is raised only in validate.rs, so cov.306-308
+cannot fail for the reason their comment gives. All four transform-only
+candidates exit rc 1 with their code under native, `--emit-ir`, `--manifest`
+and `--emit-c`. Raise sites: SB5043 cmd_handlers.rs:575; SB5037
+functions.rs:1032 only; SB5042 cmd_handlers.rs:559; SB5087
+cmd_handlers.rs:525/540. The C mode already compiles through `sash --emit-c`,
+so only `--emit-ir` and `--manifest` lack a pin.

@@ -1,25 +1,31 @@
 # sash-cpp
 
-An independent C++17 runtime and source-shaped sash transpiler.
+An in-tree, independent C++17 runtime and source-shaped sash transpiler.
 The [Rust JSON consumer](transpiler/README.md) implements a bounded,
 signal-free first slice with regex, bounded pipelines, parent readers, jobs,
 close, lazy persistent redirects, general process replacement, kernel-backed
 or compiler-managed buffer captures, eligible named-predicate conditions,
 ordinary checked file slurps and redirected discard/compatible forwarding,
 including returned tests, arithmetic predicates, negation, lazy lists,
-capture conditions and sole parent-reader pipeline captures, from real
+capture conditions and parent readers inside captured named functions, from real
 compiler output.
+The consumer/corpus migration to [IR10](../docs/IR.md) follows DD139's
+one-producer captures. [Journal 724](../notes/journal/724-cpp-main-adoption.md)
+records main adoption and its measured acceptance.
+Historical platform/corpus results below are not renewed acceptance.
+Native-only `NB`/`--trace`, generated signals and ERR attempts remain unsupported
+by the consumer; accepted-but-pending `$(exec f)` is not added by this migration.
 Its capability manifest, build route and generated corpus are separate from the broader runtime API
 documented here. The following examples are hand-written:
 [greetings.cpp](examples/greetings.cpp) corresponds to
 [greetings.sash](examples/greetings.sash), retaining a function, sparse
 collection, loop, regex condition, and stdout capture.
 
-Current-main alignment is in progress. The pair descriptions below retain
+Whole-language alignment remains in progress. The pair descriptions below retain
 their original examples, not a claim that all compile on current main.
-The [measured baseline](../notes-exp/tasks/cpp-current-main-baseline.md)
+The [measured baseline](../notes/tasks/cpp-current-main-baseline.md)
 records their dispositions; the terminal pair is now migrated as described
-in [journal 027](../notes-exp/journal/027-cause-based-exit-and-fail.md).
+in [journal 724.027](../notes/journal/724.027-cause-based-exit-and-fail.md).
 
 [job_report.cpp](examples/job_report.cpp) and
 [job_report.sash](examples/job_report.sash) add a bounded while loop,
@@ -177,7 +183,7 @@ mk -p 1 'CXX=g++ -B/usr/bin' BUILD=build/asan \
 The ASan command selects the system linker as well as GCC on this Linux
 development host; mixing its GCC sanitizer libraries with Homebrew's linker
 fails. Full UBSan execution has a separate zero-fd fixture/tooling conflict,
-recorded in [the sanitizer task](../notes-exp/tasks/sanitizer-host-compatibility.md).
+recorded in [the sanitizer task](../notes/tasks/sanitizer-host-compatibility.md).
 
 On macOS, the real Apple Clang/libc++ build and its ASan variant use:
 
@@ -270,7 +276,7 @@ Build the real sash CLI and runtime in this integration checkout first.
 `mk -p 1 sash-example` attempts all fifteen handwritten sash examples against
 their historical expected output, stopping on the first failure. Their
 current-language reconciliation remains part of the
-[baseline task](../notes-exp/tasks/cpp-current-main-baseline.md); this target
+[baseline task](../notes/tasks/cpp-current-main-baseline.md); this target
 is neither generated-code acceptance nor a prerequisite for C++ tests.
 
 The defaults select `../target/release/sash` and
@@ -418,7 +424,7 @@ failures retain errno and terminate with 127. They bypass inspectable command
 wrappers, enter the ordinary failure route, and terminate directly if already
 inside ERR. Saved invoker diagnostics survive temporary redirection.
 
-The generated consumer uses the retained JSON9 target from main, named/integer
+The generated consumer uses the retained JSON10 target from main, named/integer
 functions, handlers and child bodies. Process-local stage state preserves typed
 child error publication even through separately rendered functions. Public
 `StageContext::exec` still uses argument-error status 2.
@@ -427,7 +433,7 @@ and apply one target at a time. Failed redirect setup is independently
 handleable status 1, including through compatible forwarding; source discard
 still checks setup. It neither runs the replacement nor rebinds invoker
 channels. Earlier file effects remain, later targets do not run.
-[Journal 067](../notes-exp/journal/067-process-replacement-and-generated-err.md)
+[Journal 724.067](../notes/journal/724.067-process-replacement-and-generated-err.md)
 records the generated and runtime evidence.
 
 ### Generated stages
@@ -482,11 +488,11 @@ Parent readers and jobs/latches are also emitted. Structured kernel/buffer
 captures, their operand forms and eligible named-predicate conditions are
 delivered. Anonymous status results and file slurps remain explicit capability
 refusals.
-[Journal 060](../notes-exp/journal/060-concurrent-generated-stages.md)
+[Journal 724.060](../notes/journal/724.060-concurrent-generated-stages.md)
 records concurrent stages;
-[journal 061](../notes-exp/journal/061-generated-stage-marks.md) records marks
+[journal 724.061](../notes/journal/724.061-generated-stage-marks.md) records marks
 and typed-error handling;
-[journal 062](../notes-exp/journal/062-generated-stage-redirects.md) records
+[journal 724.062](../notes/journal/724.062-generated-stage-redirects.md) records
 attached redirects. Library APIs do not imply broader source support.
 
 ### Temporary redirections and invoker channels
@@ -508,7 +514,7 @@ metadata supply an empty explicit set; 0, 1, and 2 are always reserved.
 The synchronous driver borrows and validates the initializer list without
 allocation; its reservation scope outlives failed snapshot construction
 and both handlers. Duplicate/unsorted entries do not change membership.
-JSON version 9 exports the compiler's canonical source-fd set; the generated
+JSON version 10 exports the compiler's canonical source-fd set; the generated
 driver passes it to `run` before private allocation, including through handlers.
 Private backup, capture, pipe, and diagnostic numbers are runtime/OS
 allocations, not compiler-assigned identities to encode in the IR.
@@ -551,7 +557,7 @@ reservations still active, even if invoker snapshot construction failed.
 The output helpers use raw writes; buffered stdio/iostream flushing
 remains the caller's responsibility at descriptor boundaries.
 The consumer emits the admitted temporary forms described in its capability
-manifest. [DD#14](../notes-exp/decisions/DD14-temporary-redirections.md)
+manifest. [DD#140.14](../notes/decisions/DD140.14-temporary-redirections.md)
 records this contract.
 
 ### Persistent descriptors
@@ -597,7 +603,7 @@ Generated setup failures project to native status 1 rather than generic
 runtime status 2. Unlike `- close`, `- exec` still checks redirect setup.
 Command-bearing exec instead uses the temporary replacement scopes described
 above; it does not commit a persistent invoker-channel transaction.
-[Journal 066](../notes-exp/journal/066-ordered-redirects-and-exec-targets.md)
+[Journal 724.066](../notes/journal/724.066-ordered-redirects-and-exec-targets.md)
 records the ordering and resolved-target increment.
 
 ### Collections and owned arguments
@@ -653,7 +659,7 @@ that completed snapshot to an ordinary target or publishes it after scratch
 expiry. `array_from_values(vector)` constructs a dense typed Array.
 
 `snapshot_keys(map)` returns a separate dense string array, unchanged by
-later map mutations. DD16 source key loops must traverse that saved array,
+later map mutations. DD#140.16 source key loops must traverse that saved array,
 not the live `keys(map)` range; lookups in the body still use the current
 map. Deleting a saved key therefore leaves its iteration present, with a
 typed-zero lookup if it has not been reinserted.
@@ -860,7 +866,7 @@ pattern lists succeed without enumeration, whereas open/read/getcwd failures
 are explicit failed results. Resource exhaustion and close failures throw.
 A later pattern failure exposes no earlier partial batch. Callers append only
 a successful completed batch; generated scratch expiry precedes operands.
-[Journal 091](../notes-exp/journal/091-core-collections-filesystems.md) records
+[Journal 724.091](../notes/journal/724.091-core-collections-filesystems.md) records
 the Linux execution, fault/ownership controls and generated-source acceptance;
 this increment does not extend earlier Apple or sanitizer evidence.
 
@@ -895,7 +901,7 @@ The tenth pair's handling is application-specific: `COUNT=08` becomes key
 `count` and unchanged value `08`, then strict numeric conversion yields 8.
 There is no trimming or malformed-number repair. Bulk reads/splitting,
 remaining formatting, and IR consumption remain separate
-work. The required-value failure path retains DD#9's C++ status 2; the
+work. The required-value failure path retains DD#140.09's C++ status 2; the
 reference currently returns 1 for the same rejected numeric text.
 
 ### Regex matching and owned extraction
@@ -930,7 +936,7 @@ instance before new construction. Source result use comes from the frontend.
 No helper adds checkpoints.
 
 **Target differences are deliberate, not fixes to native sash.**
-[DD#11](../notes-exp/decisions/DD11-regex-matching-and-extraction.md) separates
+[DD#140.11](../notes/decisions/DD140.11-regex-matching-and-extraction.md) separates
 the pragmatic engine/iteration choices from their observable policies.
 
 Subjects use their full counted range, including interior NUL. For example,
@@ -974,7 +980,7 @@ described in the [consumer manifest](transpiler/README.md).
 
 ### Regex replacement
 
-[DD#12](../notes-exp/decisions/DD12-regex-replacement-templates.md) records
+[DD#140.12](../notes/decisions/DD140.12-regex-replacement-templates.md) records
 DG's selection of standard C++ replacement notation:
 
 | Helper | Result |
@@ -985,7 +991,7 @@ DG's selection of standard C++ replacement notation:
 | `gsub_result(subject, regex, replacement)` | Global replacement as `RegexText { text, matched }` |
 
 Both preserve unmatched input; a normal miss returns an owned unchanged
-subject. Empty replacements delete matches. Empty matches retain DD#11's
+subject. Empty replacements delete matches. Empty matches retain DD#140.11's
 standard progression, including the final boundary and nonempty retry;
 `sub` stops after its first match, even when empty.
 
@@ -1019,7 +1025,7 @@ is still true.
 
 ### Program lifecycle, EXIT, and ERR
 
-[DD#15](../notes-exp/decisions/DD15-checked-exit-explicit-err.md) adopts
+[DD#140.15](../notes/decisions/DD140.15-checked-exit-explicit-err.md) adopts
 implemented native DD128, replacing the former END contract without an alias.
 `run(program, body[, on_exit[, on_error]])` borrows separate optional
 callbacks; pass `nullptr` for an absent slot. Metadata overloads take the
@@ -1117,7 +1123,7 @@ must not reconstruct that analysis or simply poll after every statement.
 Command, reader, and capture APIs add no hidden checkpoints.
 `run` has fixed body-entry and normal-completion checks; it installs no
 EXIT dispositions automatically. Signal-free generated code should add
-no polls. The [future regression task](../notes-exp/tasks/ir-signal-checkpoint-emission.md)
+no polls. The [future regression task](../notes/tasks/ir-signal-checkpoint-emission.md)
 pins both conditional emission and protected placement when that bridge is
 implemented. The first consumer explicitly refuses signal-relevant input.
 
@@ -1245,9 +1251,9 @@ Ordinary source temporary redirects now project setup/restoration errors
 to status 1. Their callback runs outside that catch: body failures retain
 their own cause/status. Generic runtime SetupError and public stage redirects
 remain status 2; failed exec remains 127.
-[Journal 064](../notes-exp/journal/064-generated-jobs-and-wait-latches.md)
+[Journal 724.064](../notes/journal/724.064-generated-jobs-and-wait-latches.md)
 records the generated and runtime evidence; the broader
-[process owner](../notes-exp/tasks/cpp-process-reader-emission.md) stays open.
+[process owner](../notes/tasks/cpp-process-reader-emission.md) stays open.
 
 ### Owned NUL record reads
 
@@ -1269,7 +1275,7 @@ a final NUL adds no synthetic field, and a nonempty unterminated tail
 survives. Newline, CR, whitespace, and high bytes remain ordinary data.
 Empty input/EOF returns an empty array; assigning it clears old cells.
 Any other separator is converted upstream, not supplied as a read flag.
-[DD#13](../notes-exp/decisions/DD13-nul-record-reads.md) records the contract.
+[DD#140.13](../notes/decisions/DD140.13-nul-record-reads.md) records the contract.
 
 The raw-fd helper never closes or reflags its descriptor. The buffered
 method gathers remaining bytes locally and shares the string splitter,
@@ -1319,7 +1325,7 @@ child error in source order. `outcome_status` and marked generated stages
 use the same selection; exit numbers are not a severity ranking.
 All started children are accounted for before ordinary verdicts are checked;
 consumed parent state is not rolled back.
-[DD#3](../notes-exp/decisions/DD03-external-pipeline-outcomes.md) records
+[DD#140.03](../notes/decisions/DD140.03-external-pipeline-outcomes.md) records
 DG's choice.
 
 Command strings are checked before any fork. All data pipes are allocated
@@ -1380,7 +1386,7 @@ The parent drains the terminal pipe concurrently into the string, preserving
 NUL, CR, separators, and every final newline. It does not use capture storage or
 rebind parent stdin/stdout; it shares preparation, launch, endpoint ownership,
 and completion with the line-reader pipeline. The terminal command observes
-a FIFO on stdout. Raw capture can run inside an in-process capture body or a parent-reader
+A FIFO on stdout. Raw capture can run inside an in-process capture body or a parent-reader
 loop without adopting their channels.
 
 Command validation and parent setup failure before consumption leave
@@ -1454,15 +1460,18 @@ Temporary-directory, creation, unlink, and flag failures are explicit
 setup errors; a failed setup never executes the body. Raw external capture
 still uses a pipe and succeeds even if TMPDIR is invalid.
 Darwin shared-memory fds cannot provide ordinary read/write operations.
-See [DD#4](../notes-exp/decisions/DD04-macos-posix-adapter.md).
+See [DD#140.04](../notes/decisions/DD140.04-macos-posix-adapter.md).
 
 The runtime is single-threaded and its output helpers use raw descriptor
 writes unless a memory destination is active. Captured code must not mix in
 buffered stdio/iostream output. Capture completion does not wait for background writers: source must
 wait explicitly before leaving the body when their later bytes are required.
 Temporary redirections, source-fd reservation and bounded persistent redirects
-are implemented above. File slurps, anonymous status results and remaining
-process subforms stay with the process owner.
+are implemented above. Ordinary checked file slurps are part of the bounded
+consumer; direct slurp conditions remain unsupported. Anonymous capture bodies
+and their status results are retired by DD139, not queued process features.
+The runtime callback API can run arbitrary host C++ without expanding source
+capture admission.
 Failure to restore descriptor state during unwinding is diagnosed
 and terminates rather than continuing on the wrong stdout.
 
@@ -1474,8 +1483,10 @@ and CRT environment access. Public interfaces and examples have no
 Linux-only headers. The build chooses the host adapter and recreates its
 archive so a stale backend member cannot remain active.
 
-Project [status](../notes-exp/status.md),
-[tasks](../notes-exp/tasks/cpp-transpiler-runtime-before-ir.md),
-[decisions](../notes-exp/decisions/DD15-checked-exit-explicit-err.md), and
-[journal](../notes-exp/journal/022-checked-exit-explicit-err.md) live in
-`../notes-exp/`, not the native compiler's `notes/`.
+Project [status](../notes/status.md),
+[tasks](../notes/tasks/cpp-transpiler-runtime-before-ir.md),
+[decisions](../notes/decisions/DD140.15-checked-exit-explicit-err.md), and
+[journal](../notes/journal/724.022-checked-exit-explicit-err.md) live in
+`../notes/`, alongside the compiler's records. The
+[pre-adoption C++ status](../notes/journal/724.108-cpp-status-before-adoption.md)
+is preserved as history, not the current handoff.

@@ -14,14 +14,15 @@ fn context {
 }
 array values=(slot)
 context argument =values
-str nested=$(
+fn nested_output {
     if inner=$(part nested =values) {
         echo unexpected
     } else {
         echo "$?:$inner"
     }
     echo complete
-)
+}
+str nested=$(nested_output)
 echo "nested:[$nested]"
 str state=parent
 fn change {

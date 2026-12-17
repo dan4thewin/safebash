@@ -6,7 +6,7 @@ set -eu
 # Run only in native mode to avoid 3× redundancy.
 [[ ${SASH_MODE:-native} != native ]] && exit 0
 setup convert
-plan=253
+plan=290
 echo "1..$plan" >&3
 
 set +e
@@ -797,9 +797,9 @@ echo "${a[@]}"'
 
 # ── DD#75 retired bracket forms ──────────────────────────────
 # `${a[@]}` / `${a[*]}` / `${!a[@]}` are rejected by the compiler (SB4038).
-# What replaces one depends on context: `@a` is a splat and is legal only as
-# a for-in source, `$(join a)` is a scalar, and `$(keys m)` is a splat that
-# cannot be joined at all (SB5025).
+# What replaces one depends on context: `@a` is a splat, legal as a for-in
+# source or an array-literal element, `$(join a)` is a scalar, and `$(keys m)`
+# is a splat that cannot be joined at all (SB5025).
 
 # 57.93 a for-in source becomes the bare splat, quotes and all
 run_convert '#!/bin/bash
@@ -1950,6 +1950,750 @@ for mode in native c; do
     [[ $rc = 0 && -z $err && -z $rerr && $out = '$\nvalue|$|$|tail|' ]] || bad=1
 done
 [[ $bad = 0 ]]; chk 57.198
+
+# ── 57.199-57.208 DD#97 keywords per DD#86 scope ──
+#
+# bash makes an array global unless a function declares it `local`, and runs
+# a capture in a subshell; a sash keyword makes it local to the scope it sits
+# in, and a capture shares the bindings around it. So each name's keyword is
+# decided over all its mentions. A name only captures write is each capture's
+# own. A main program whose first write replaces the whole value introduces
+# the global there, and functions write it bare. Otherwise the first mention
+# carries the keyword, and a function or capture that replaces a name it does
+# not otherwise see takes its own. A repeated declaration in one scope
+# converts without its keyword (SB5049). Where no placement keeps what bash
+# computes, the conversion fails loudly (57.205, 57.207, 57.219-57.222).
+# Each spec that compiles round-trips the conversion in both backends.
+
+# 57.199 an array value declares an array without -a: declare and local
+run_convert "$(cat <<'EOF'
+declare a=(x y)
+f() {
+  local b=(p q r)
+  echo "${#b[@]}"
+}
+echo "${#a[@]}"
+f
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted == *'array a=(x y)'* \
+   && $converted == *'  array b=(p q r)'* ]] || bad=1
+for mode in native c; do
+    SASH_MODE=$mode run_sash "$converted"
+    [[ $rc = 0 && -z $err && -z $rerr && $out = $'2\n3' ]] || bad=1
+done
+[[ $bad = 0 ]]; chk 57.199
+
+# 57.200 two functions that each own a name each take the keyword
+run_convert "$(cat <<'EOF'
+f() {
+  a=(x y)
+  echo "${#a[@]}"
+}
+g() {
+  a=(z)
+  echo "${#a[@]}"
+}
+f
+g
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted == *'  array a=(x y)'* \
+   && $converted == *'  array a=(z)'* ]] || bad=1
+for mode in native c; do
+    SASH_MODE=$mode run_sash "$converted"
+    [[ $rc = 0 && -z $err && -z $rerr && $out = $'2\n1' ]] || bad=1
+done
+[[ $bad = 0 ]]; chk 57.200
+
+# 57.201 a global whose first write in the main program replaces the whole
+# value takes its keyword there, though a function writes it earlier in the
+# text
+run_convert "$(cat <<'EOF'
+f() {
+  a=(x y)
+}
+a=(1 2 3)
+f
+echo "${#a[@]}"
+echo "${a[1]}"
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted == *$'f() {\n  a=(x y)\n}'* \
+   && $converted == *$'\narray a=(1 2 3)'* ]] || bad=1
+for mode in native c; do
+    SASH_MODE=$mode run_sash "$converted"
+    [[ $rc = 0 && -z $err && -z $rerr && $out = $'2\ny' ]] || bad=1
+done
+[[ $bad = 0 ]]; chk 57.201
+
+# 57.202 a declaration repeating an introduction converts as an assignment
+run_convert "$(cat <<'EOF'
+a=(1)
+declare a=(x y)
+echo "${#a[@]}"
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted == *$'array a=(1)\na=(x y)'* ]] || bad=1
+for mode in native c; do
+    SASH_MODE=$mode run_sash "$converted"
+    [[ $rc = 0 && -z $err && -z $rerr && $out = 2 ]] || bad=1
+done
+[[ $bad = 0 ]]; chk 57.202
+
+# 57.203 a repeated bare declaration converts to nothing
+run_convert "$(cat <<'EOF'
+declare -a a
+a[0]=x
+declare -a a
+echo "${#a[@]}"
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted != *declare* \
+   && $(grep -c 'array a' <<<"$converted") = 1 ]] || bad=1
+for mode in native c; do
+    SASH_MODE=$mode run_sash "$converted"
+    [[ $rc = 0 && -z $err && -z $rerr && $out = 1 ]] || bad=1
+done
+[[ $bad = 0 ]]; chk 57.203
+
+# 57.204 an append cannot carry the keyword (SB4065), so it gets a line
+run_convert "$(cat <<'EOF'
+a+=(z)
+a+=(w)
+echo "${#a[@]}"
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted == *$'array a\na+=(z)\na+=(w)'* ]] || bad=1
+for mode in native c; do
+    SASH_MODE=$mode run_sash "$converted"
+    [[ $rc = 0 && -z $err && -z $rerr && $out = 2 ]] || bad=1
+done
+[[ $bad = 0 ]]; chk 57.204
+
+# 57.205 an append that would introduce a name in a multi-line function keeps
+# its keyword inline (SB4065): `array a` in the body would empty the array on
+# every call, where bash's global accumulates
+run_convert "$(cat <<'EOF'
+f() {
+  a+=(x y)
+  echo "${#a[@]}"
+}
+f
+f
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted == *$'f() {\n  array a+=(x y)\n'* ]] || bad=1
+run_sash "$converted"
+[[ $rc != 0 && $err == *'[SB4065]'* ]] || bad=1
+[[ $bad = 0 ]]; chk 57.205
+
+# 57.206 a one-line function's keyword line lands in the main program, so the
+# name is a global there and the other function writes it bare
+run_convert "$(cat <<'EOF'
+f() { a[0]=x; echo "${a[0]}"; }
+g() {
+  a[0]=y
+  echo "${a[0]}"
+}
+f
+g
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted == *$'array a\nf() {'* \
+   && $(grep -c 'array a' <<<"$converted") = 1 ]] || bad=1
+for mode in native c; do
+    SASH_MODE=$mode run_sash "$converted"
+    [[ $rc = 0 && -z $err && -z $rerr && $out = $'x\ny' ]] || bad=1
+done
+[[ $bad = 0 ]]; chk 57.206
+
+# 57.207 a capture keeps its own name's keyword, and keeps it for a name the
+# main program writes too: written bare, the capture's write would persist,
+# where bash's subshell discarded it (DD#86). sash refuses each converted
+# statement-list capture (DD#139's SB5113, which replaced SB5049's refusal)
+# until convert-capture-hoisting hoists the body into a function
+run_convert "$(cat <<'EOF'
+x=$(b=(p q); echo "${b[1]}")
+y=$(a=(s t); echo "${a[0]}")
+a=(r)
+echo "$x $y ${a[0]}"
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted == *'x=$(array b=(p q);'* \
+   && $converted == *'y=$(array a=(s t);'* && $converted == *$'\na=(r)\n'* ]] || bad=1
+run_sash "$converted"
+[[ $rc != 0 && -z $out \
+   && $err == *':1:3: error [SB5113] a capture holds one producer, not a statement list'* \
+   && $err == *':3:3: error [SB5113] a capture holds one producer, not a statement list'* \
+   && $err != *SB5049* ]] || bad=1
+[[ $bad = 0 ]]; chk 57.207
+
+# 57.208 one-line functions each take the keyword inline
+run_convert "$(cat <<'EOF'
+f() { a=(x y); echo "${a[1]}"; }
+g() { a=(z); echo "${a[0]}"; }
+f
+g
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted == *'f() { array a=(x y);'* \
+   && $converted == *'g() { array a=(z);'* ]] || bad=1
+for mode in native c; do
+    SASH_MODE=$mode run_sash "$converted"
+    [[ $rc = 0 && -z $err && -z $rerr && $out = $'y\nz' ]] || bad=1
+done
+[[ $bad = 0 ]]; chk 57.208
+
+# --- where an accumulating or filled array's keyword lands ---
+
+# `a+=(…)`, `a[i]=v` and a fill all need `array a` before the first write,
+# and the declaration resets the array each time it runs. An accumulating
+# write keeps its batches across loop passes and continuation lines, so its
+# keyword goes once, before the outermost statement around the write.
+# Converted mapfile appends (DD#131), so a fill keeps its keyword right
+# before it to reset on every pass, as bash's mapfile does.
+
+# 57.209 an accumulating write inside a top-level loop declares once,
+# before the loop, so every pass keeps its element
+run_convert "$(cat <<'EOF'
+for i in 1 2; do
+  a+=($i)
+done
+for i in 1 2; do
+  if [ "$i" != 0 ]; then
+    b+=(x)
+  fi
+done
+for ((j = 0; j < 2; j++)); do
+  c[$j]=v
+done
+echo "a=${#a[@]} b=${#b[@]} c=${#c[@]}"
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted == *$'array a\nfor i in 1 2; do\n  a+=('* \
+   && $converted == *$'array b\nfor i in 1 2; do\n  if '* \
+   && $converted == *$'array c\nfor ((j = 0;'* \
+   && $(grep -c '^ *array [abc]$' <<<"$converted") = 3 ]] || bad=1
+for mode in native c; do
+    SASH_MODE=$mode run_sash "$converted"
+    [[ $rc = 0 && -z $err && -z $rerr && $out = 'a=2 b=2 c=2' ]] || bad=1
+done
+[[ $bad = 0 ]]; chk 57.209
+
+# 57.210 in a multi-line function the keyword stays in the body, indented,
+# before the loop
+run_convert "$(cat <<'EOF'
+f() {
+  for ((i = 0; i < 2; i++)); do
+    a[$i]=v
+  done
+  echo "${#a[@]}"
+}
+f
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted == *$'f() {\n  array a\n  for ((i = 0;'* \
+   && $(grep -c 'array a' <<<"$converted") = 1 ]] || bad=1
+for mode in native c; do
+    SASH_MODE=$mode run_sash "$converted"
+    [[ $rc = 0 && -z $err && -z $rerr && $out = 2 ]] || bad=1
+done
+[[ $bad = 0 ]]; chk 57.210
+
+# 57.211 a write on a continuation line of an `&&` list keeps the list whole:
+# the keyword goes before the list, so the write still waits for `false`
+run_convert "$(cat <<'EOF'
+false &&
+  a+=(x)
+false &&
+  b[0]=x
+echo "a=${#a[@]} b=${#b[@]}"
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted == *$'false &&\n  a+=(x)'* \
+   && $converted == *$'false &&\n  b[0]=x'* \
+   && $(grep -c '^array [ab]$' <<<"$converted") = 2 ]] || bad=1
+for mode in native c; do
+    SASH_MODE=$mode run_sash "$converted"
+    [[ $rc = 0 && -z $err && -z $rerr && $out = 'a=0 b=0' ]] || bad=1
+done
+[[ $bad = 0 ]]; chk 57.211
+
+# 57.212 captures on one line each declare their own array, as each bash
+# subshell starts from its own empty copy. sash refuses both statement-list
+# captures (DD#139) until convert-capture-hoisting hoists them
+run_convert "$(cat <<'EOF'
+x=$(a+=(q); echo "${a[0]}"); y=$(a+=(r); echo "${a[0]}")
+echo "$x $y"
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted == *'x=$(array a; a+=(q);'* \
+   && $converted == *'y=$(array a; a+=(r);'* \
+   && $(grep -c '^array a' <<<"$converted") = 0 ]] || bad=1
+for mode in native c; do
+    SASH_MODE=$mode run_sash "$converted"
+    [[ $rc != 0 && -z $out && $err == *':1:3: error [SB5113] a capture holds one producer, not a statement list'* \
+       && $err == *':1:41: error [SB5113] a capture holds one producer, not a statement list'* ]] || bad=1
+done
+[[ $bad = 0 ]]; chk 57.212
+
+# 57.213 a fill in a one-line loop body resets on every pass, from a file or
+# from a here-string
+printf 'l1\nl2\n' > f.txt
+run_convert "$(cat <<'EOF'
+for i in 1 2; do mapfile -t a < f.txt; echo "${#a[@]} $i"; done
+for i in 1 2; do mapfile -t b <<< "x"; echo "${#b[@]} $i"; done
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted == *'do array a; /usr/bin/tr "\n" "\0" < f.txt | read a;'* \
+   && $converted == *'do array b; echo "x" | /usr/bin/tr "\n" "\0" | read b;'* ]] || bad=1
+for mode in native c; do
+    SASH_MODE=$mode run_sash "$converted"
+    [[ $rc = 0 && -z $err && -z $rerr && $out = $'2 1\n2 2\n1 1\n1 2' ]] || bad=1
+done
+[[ $bad = 0 ]]; chk 57.213
+
+# 57.214 a fill in an `if` or `elif` condition, or in an `&&` list, takes its
+# keyword before the whole statement: a declaration cannot be a condition
+# (SB4025) and must not split the list
+run_convert "$(cat <<'EOF'
+for i in 1 2; do if mapfile -t c < f.txt; then echo "${#c[@]} $i"; fi; done
+for i in 1 2; do true && mapfile -t d <<< "x"; echo "${#d[@]} $i"; done
+for i in 1 2; do if false; then :; elif mapfile -t e < f.txt; then echo "${#e[@]} $i"; fi; done
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted == *'do array c; if /usr/bin/tr'* \
+   && $converted == *'do array d; true && echo "x" |'* \
+   && $converted == *'do array e; if false; then :; elif /usr/bin/tr'* ]] || bad=1
+for mode in native c; do
+    SASH_MODE=$mode run_sash "$converted"
+    [[ $rc = 0 && -z $err && -z $rerr && $out = $'2 1\n2 2\n1 1\n1 2\n2 1\n2 2' ]] || bad=1
+done
+[[ $bad = 0 ]]; chk 57.214
+
+# 57.215 a fill in an `if` or `elif` body keeps its keyword in the body, so a
+# pass that skips the body keeps what the last fill read
+run_convert "$(cat <<'EOF'
+for i in 1 2; do if [ "$i" = 1 ]; then mapfile -t a < f.txt; fi; echo "${#a[@]} $i"; done
+for i in 1 2; do if false; then :; elif [ "$i" = 1 ]; then mapfile -t b < f.txt; fi; echo "${#b[@]} $i"; done
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted == *'then array a; /usr/bin/tr'* \
+   && $converted == *'then array b; /usr/bin/tr'* ]] || bad=1
+for mode in native c; do
+    SASH_MODE=$mode run_sash "$converted"
+    [[ $rc = 0 && -z $err && -z $rerr && $out = $'2 1\n2 2\n2 1\n2 2' ]] || bad=1
+done
+[[ $bad = 0 ]]; chk 57.215
+
+# 57.216 a fill in a `while` or `until` condition takes its keyword before the
+# loop, so the only diagnostic is the real one -- `read` cannot drive a loop
+# (SB5069) -- not SB4025 for a declaration the converter put in the condition
+run_convert "$(cat <<'EOF'
+for i in 1 2; do while mapfile -t a < f.txt; do echo "${#a[@]} $i"; break; done; done
+for i in 1 2; do until mapfile -t b <<< "x"; do :; done; echo "${#b[@]} $i"; done
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted == *'do array a; while /usr/bin/tr'* \
+   && $converted == *'do array b; until echo "x" |'* ]] || bad=1
+run_sash "$converted"
+[[ $rc != 0 && $(grep -cF '[SB5069]' <<<"$err") = 2 && $err != *'[SB4025]'* ]] || bad=1
+[[ $bad = 0 ]]; chk 57.216
+
+# 57.217 a negated fill takes its keyword before the negation -- here before
+# the whole `if` -- so the only diagnostic is the real one, `!` over a
+# multi-stage pipeline (SB4040), not SB4025 for `! array e`
+run_convert "$(cat <<'EOF'
+for i in 1 2; do if ! mapfile -t e <<< "x"; then echo no; fi; echo "${#e[@]} $i"; done
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted == *'do array e; if ! echo "x" |'* ]] || bad=1
+run_sash "$converted"
+[[ $rc != 0 && $err == *'[SB4040]'* && $err != *'[SB4025]'* ]] || bad=1
+[[ $bad = 0 ]]; chk 57.217
+
+# --- an append that introduces a name ---
+#
+# `array a` cannot carry `+=` (SB4065), so an append that introduces a name
+# takes its keyword on a statement of its own, which resets the array every
+# time it runs. That keeps what bash computes only for a main-program global
+# with no fill or capture write beside it: a converted fill appends where
+# mapfile replaced (DD#131), and a capture's write persists where bash's
+# subshell discarded it (DD#86). Anywhere else the append keeps its keyword
+# inline, so the conversion fails (SB4065) rather than computing something
+# else. A fill or capture write likewise stops a main program's replacement
+# from introducing the global, since functions would then write it bare.
+
+# 57.218 a one-line function's append declares the global in front of the
+# definition, so it accumulates across calls as bash's does
+run_convert "$(cat <<'EOF'
+f() { a+=(x y); echo "${#a[@]}"; }
+f
+f
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted == *$'array a\nf() { a+=(x y);'* \
+   && $(grep -c 'array a' <<<"$converted") = 1 ]] || bad=1
+for mode in native c; do
+    SASH_MODE=$mode run_sash "$converted"
+    [[ $rc = 0 && -z $err && -z $rerr && $out = $'2\n4' ]] || bad=1
+done
+[[ $bad = 0 ]]; chk 57.218
+
+# 57.219 the same append beside a fill keeps its keyword inline (SB4065): the
+# fill would append to what the function wrote
+run_convert "$(cat <<'EOF'
+f() { a+=(x); }
+f
+mapfile -t a < f.txt
+echo "${#a[@]}"
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted == *'f() { array a+=(x); }'* ]] || bad=1
+run_sash "$converted"
+[[ $rc != 0 && $err == *'[SB4065]'* ]] || bad=1
+[[ $bad = 0 ]]; chk 57.219
+
+# 57.220 so does a main-program append beside a capture write, which would
+# persist
+run_convert "$(cat <<'EOF'
+a+=(r)
+x=$(a+=(q); echo "${#a[@]}")
+n=${#a[@]}
+echo "$x $n"
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted == *$'array a+=(r)\n'* ]] || bad=1
+run_sash "$converted"
+[[ $rc != 0 && $err == *'[SB4065]'* ]] || bad=1
+[[ $bad = 0 ]]; chk 57.220
+
+# 57.221 a main program's replacement beside a fill leaves the keyword to the
+# first mention, here a function's append, which keeps it inline (SB4065)
+run_convert "$(cat <<'EOF'
+f() {
+  a+=(x)
+}
+a=(r)
+f
+mapfile -t a < f.txt
+echo "${#a[@]}"
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted == *$'f() {\n  array a+=(x)\n}\na=(r)\n'* ]] || bad=1
+run_sash "$converted"
+[[ $rc != 0 && $err == *'[SB4065]'* ]] || bad=1
+[[ $bad = 0 ]]; chk 57.221
+
+# 57.222 and so does one beside a capture write
+run_convert "$(cat <<'EOF'
+f() {
+  a+=(x)
+}
+a=(r)
+x=$(a+=(q); echo "${#a[@]}")
+n=${#a[@]}
+echo "$x $n"
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted == *$'f() {\n  array a+=(x)\n}\na=(r)\n'* ]] || bad=1
+run_sash "$converted"
+[[ $rc != 0 && $err == *'[SB4065]'* ]] || bad=1
+[[ $bad = 0 ]]; chk 57.222
+
+# 57.223 a function that replaces a global writes it bare, whether the main
+# program writes the global or a one-line function's keyword made it one
+run_convert "$(cat <<'EOF'
+a+=(z)
+f() { b+=(x); }
+g() {
+  a=(w)
+  b=(y)
+}
+f
+g
+f
+echo "a=${#a[@]} b=${#b[@]}"
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted == *$'array a\na+=(z)\narray b\nf() { b+=(x); }'* \
+   && $converted == *$'g() {\n  a=(w)\n  b=(y)\n}'* \
+   && $(grep -c 'array [ab]' <<<"$converted") = 2 ]] || bad=1
+for mode in native c; do
+    SASH_MODE=$mode run_sash "$converted"
+    [[ $rc = 0 && -z $err && -z $rerr && $out = 'a=1 b=2' ]] || bad=1
+done
+[[ $bad = 0 ]]; chk 57.223
+
+# 57.224 a capture that replaces a name its function binds writes it bare: its
+# own keyword would shadow the function's (SB5049). sash refuses the
+# statement-list capture (DD#139) until convert-capture-hoisting hoists it
+run_convert "$(cat <<'EOF'
+f() {
+  a=(x)
+  y=$(a=(z); echo "${a[0]}")
+  echo "$y"
+}
+f
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted == *$'  array a=(x)\n  y=$(a=(z);'* \
+   && $(grep -c 'array a' <<<"$converted") = 1 ]] || bad=1
+for mode in native c; do
+    SASH_MODE=$mode run_sash "$converted"
+    [[ $rc != 0 && -z $out \
+       && $err == *':3:5: error [SB5113] a capture holds one producer, not a statement list'* ]] || bad=1
+done
+[[ $bad = 0 ]]; chk 57.224
+
+# 57.225 and so does a capture inside a capture that binds it. sash refuses
+# both statement-list captures (DD#139) until convert-capture-hoisting hoists
+# them
+run_convert "$(cat <<'EOF'
+x=$(a=(p); y=$(a=(q); echo "${a[0]}"); echo "$y")
+echo "$x"
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted == *'x=$(array a=(p); y=$(a=(q);'* \
+   && $(grep -c 'array a' <<<"$converted") = 1 ]] || bad=1
+for mode in native c; do
+    SASH_MODE=$mode run_sash "$converted"
+    [[ $rc != 0 && -z $out && $err == *':1:3: error [SB5113] a capture holds one producer, not a statement list'* \
+       && $err == *':1:20: error [SB5113] a capture holds one producer, not a statement list'* ]] || bad=1
+done
+[[ $bad = 0 ]]; chk 57.225
+
+
+# ── Blanks the grammar folds into an expansion ───────────────
+# Stock tree-sitter-bash starts an expansion inside a double-quoted string on
+# the blank before it, when that blank follows the opening quote or another
+# expansion. Replacing that span deleted the blank, and testing its text
+# missed the construct, which then passed through unconverted (journal 699).
+
+# 57.226 a backtick substitution after a folded blank still becomes `$( )`,
+# and the blank survives
+run_convert "$(cat <<'EOF'
+echo " `echo y`"
+s=a; echo "$s `echo y`"
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted == *'echo " $(echo y)"'* \
+   && $converted == *'echo "$s $(echo y)"'* ]] || bad=1
+for mode in native c; do
+    SASH_MODE=$mode run_sash "$converted"
+    [[ $rc = 0 && -z $err && -z $rerr && $out = $' y\na y' ]] || bad=1
+done
+[[ $bad = 0 ]]; chk 57.226
+
+# 57.227 so do braced and special expansions, which were left unconverted
+# for the compiler to reject
+run_convert "$(cat <<'EOF'
+f() { echo "$1 ${#}"; }
+f a
+s=ab; echo "$s ${#s}"
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted == *'echo "$1 $#"'* \
+   && $converted == *'echo "$s $(strlen $s)"'* ]] || bad=1
+for mode in native c; do
+    SASH_MODE=$mode run_sash "$converted"
+    [[ $rc = 0 && -z $err && -z $rerr && $out = $'a 1\nab 2' ]] || bad=1
+done
+[[ $bad = 0 ]]; chk 57.227
+
+# 57.228 a bash `$\` escape after a folded blank keeps the blank
+run_convert "$(cat <<'EOF'
+echo " $\a"
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted == *'echo " $'*'\x24\x5c\x61'* ]] || bad=1
+for mode in native c; do
+    SASH_MODE=$mode run_sash "$converted"
+    [[ $rc = 0 && -z $err && -z $rerr && $out = ' $\a' ]] || bad=1
+done
+[[ $bad = 0 ]]; chk 57.228
+
+# 57.229 bash's deprecated `$[ … ]` is `$(( … ))` under an older spelling, and
+# sash printed it as literal text. Only the delimiters change, so what is
+# inside is still converted; a folded blank survives
+run_convert "$(cat <<'EOF'
+echo $[1+2]
+echo " $[1+2]"
+i=1; echo "$[i+1] $[i+2]"
+echo "$[i+1]x"
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted == *'echo $((1+2))'* \
+   && $converted == *'echo " $((1+2))"'* && $converted != *'$['* ]] || bad=1
+for mode in native c; do
+    SASH_MODE=$mode run_sash "$converted"
+    [[ $rc = 0 && -z $err && -z $rerr && $out = $'3\n 3\n2 3\n2x' ]] || bad=1
+done
+[[ $bad = 0 ]]; chk 57.229
+
+# ── A retired bracket splat in a list ────────────────────────
+# Bash makes one word per element of `"${a[@]}"`, and of an unquoted
+# `${a[@]}` or `${a[*]}`, in every list — a for-in header, an array literal,
+# a command's arguments. Only a quoted `"${a[*]}"` is one joined word.
+
+# 57.230 an array-literal element becomes the splat — it was joined into one
+# element. A map entry's value is a single word, and keeps the join
+run_convert "$(cat <<'EOF'
+a=(p q); e=()
+b=("${a[@]}"); c=(x "${a[@]}" y); d=("${e[@]}")
+declare -A m=([k]="x ${a[@]}")
+echo "${#b[@]} ${#c[@]} ${c[3]} ${#d[@]} ${m[k]}"
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err && $converted == *'array b=(@a); array c=(x @a y); array d=(@e)'* \
+   && $converted == *'map m=([k]="x $(join a)")'* ]] || bad=1
+for mode in native c; do
+    SASH_MODE=$mode run_sash "$converted"
+    [[ $rc = 0 && -z $err && -z $rerr && $out = '2 4 y 0 x p q' ]] || bad=1
+done
+[[ $bad = 0 ]]; chk 57.230
+
+# 57.231 a quoted `"${a[*]}"` is one joined word even spliced into a larger
+# for-in word — it was emitted as a literal `@a`. Sash then rejects the
+# one-iteration loop, as it would a hand-written one (SB5009)
+run_convert "$(cat <<'EOF'
+a=(p q); for v in "x ${a[*]}"; do echo "[$v]"; done
+EOF
+)"
+bad=0
+[[ $rc = 0 && -z $err && $out == *'for v in "x $(join a)";'* ]] || bad=1
+SASH_MODE=native run_sash "$out"
+[[ $bad = 0 && $rc != 0 && $err == *SB5009* ]]; chk 57.231
+
+# 57.232 spliced into a larger word, a splat makes one word per element, the
+# surrounding text joined to the first and last. Sash has no such form, so
+# each stays behind a MANUAL rather than become a join, which changed how
+# many words the list held — the folded blank of `" ${a[@]}"` included
+run_convert "$(cat <<'EOF'
+a=(p q)
+printf '%s\n' "x ${a[@]}"
+printf '%s\n' " ${a[@]}"
+for v in "x ${a[@]}"; do echo "[$v]"; done
+b=("x${a[@]}")
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err \
+   && $(grep -c '^# MANUAL: .* inside a larger word' <<<"$converted") = 4 \
+   && $(grep -v '^#' <<<"$converted" | grep -cF '${a[@]}') = 4 ]] || bad=1
+SASH_MODE=native run_sash "$converted"
+[[ $bad = 0 && $rc != 0 && $err == *SB4038* ]]; chk 57.232
+
+# 57.233 an unquoted `${a[*]}` command argument is one word per element, as
+# `"${a[@]}"` is, and needs the same explicit empty case (SB5032) — it was
+# joined into one argument
+run_convert "$(cat <<'EOF'
+a=(p q); printf '%s\n' ${a[*]}
+EOF
+)"
+[[ $rc = 0 && -z $err && $out == *'# MANUAL: `${a[*]}` as a command argument'*SB5032* \
+   && $out != *"'%s\\n' \$(join a)"* ]]; chk 57.233
+
+# 57.234 an unquoted splat in a for-in header or an array literal becomes the
+# splat with a CHECK: bash goes on to split and glob each element
+run_convert "$(cat <<'EOF'
+a=(p q); for v in ${a[@]}; do echo "[$v]"; done
+b=(${a[*]}); echo "${#b[@]}"
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err \
+   && $(grep -c '^# CHECK: unquoted .* re-splits each element' <<<"$converted") = 2 \
+   && $converted == *'for v in @a;'* && $converted == *'array b=(@a);'* ]] || bad=1
+for mode in native c; do
+    SASH_MODE=$mode run_sash "$converted"
+    [[ $rc = 0 && -z $err && -z $rerr && $out = $'[p]\n[q]\n2' ]] || bad=1
+done
+[[ $bad = 0 ]]; chk 57.234
+
+# 57.235 a splat beside other words in a for-in list: a sash splat must be the
+# header's sole source (DD#69), so the conversion says so — `for v in x @a`
+# compiled, and ran the splat as one joined word
+run_convert "$(cat <<'EOF'
+a=(p q)
+for v in x "${a[@]}"; do echo "[$v]"; done
+for v in "${a[@]}" "${a[@]}"; do echo "[$v]"; done
+EOF
+)"
+converted=$out
+bad=0
+[[ $rc = 0 && -z $err \
+   && $(grep -c '^# MANUAL: .* beside other words in a for-in list' <<<"$converted") = 2 \
+   && $converted != *'in x @a'* && $converted != *'in @a @a'* ]] || bad=1
+SASH_MODE=native run_sash "$converted"
+[[ $bad = 0 && $rc != 0 && $err == *SB4038* ]]; chk 57.235
 
 set -e
 tally

@@ -1,7 +1,8 @@
 title: "audit: a single report file listing every bless / taint bypass site"
-status: blocked
+status: open
 priority: P2
-kind: hardening
+kind: compiler
+component: [sash]
 depends: []
 gates:
   - "one generated report enumerates every taint-relevant construct: bless / bless-all / map-bless, the `:!` taint-off operator (DD#91), --no-taint / --no-taint-cst usage, and (for context) every external-capture taint source"
@@ -102,3 +103,23 @@ so the snapshot should be a small text file, not a database.
 
 **Blocked on DG for the shape.** Everything else above is measured and
 ready to implement once the shape is chosen.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: DD91 rule 5 (accepted) requires that "A generated audit
+report must expose attest sites, per-use and compiler-wide taint bypasses, and
+external taint sources". Nothing implements it: `sash --help` has no audit
+flag, and --manifest still prints only external paths. This is accepted,
+unbuilt work awaiting a shape choice since 2026-09-13; status `blocked`
+becomes open.
+
+The 2026-09-13 claim that --no-taint-cst does not exist is outdated: it is an
+accepted, undocumented testing aid (lib.rs:378-380, 417; DG 2026-09-12;
+docs/sash.1:195). It bypasses source taint only, so the SSA backstop still
+fires (docs/IR.md:47). --emit-ir (IR v9) already records
+validation.source_taint/ssa_taint as enforced or bypassed (IR.md:40),
+parameter_expansion.taint_off (IR.md:172) and attest/attest_all facts
+(IR.md:514-515). AttestForm is now ir.rs:1709 and AttestPredicate ir.rs:1970.
+
+FLAG for DG: pick the report's shape: an --audit-taint flag, a --manifest
+section, a harness pass, or an --emit-ir consumer (new option).

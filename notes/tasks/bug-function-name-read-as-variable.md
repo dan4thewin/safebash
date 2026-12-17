@@ -1,5 +1,5 @@
 title: "bug: a function's name escapes binding and read checks, including arithmetic len"
-status: open
+status: done
 priority: P1
 kind: bug
 depends: []
@@ -96,3 +96,43 @@ Evidence: `files/port-closeout-probes.tar.gz`, `observations.*.log`,
 the complete mode xtraces and `b80-native.stderr`. The harness's diagnostic
 filter omitted this native ICE text, so the separate raw compiler stderr
 and exit status are retained.
+
+## Cause and implemented repair, 2026-12-11
+
+The causes listed above are confirmed. One more applied: `(len f)` is
+recorded by `check_sexpr_arg_reads`, which sent every argument through
+`check_arith_reads`. That treated `len`'s operand as a possible nullary
+call, so it reached the backend. An attest subject naming a function
+(`attest f -n`) likewise reached native codegen and ICEd (no slot for `f_0`).
+
+The open choice is settled by DD#125's dead-end principle. SB5031, SB5039,
+SB4030 and SB5066 each advise assigning or declaring `f`, which is itself
+SB4019. So each position now gets SB4019's own wording, and a bare
+arithmetic `f` is the call that `(f)` is:
+
+- **Binders**, every form and scope, through DD#125's naming guard
+  (`validate::check_reserved_names`, which now also covers DD#61 attest
+  predicate binders):
+  `{form} 'f' collides with function 'f' — rename one`. The transform's
+  `check_var_func_collision` is deleted.
+- **Reads**, `classify_read`'s `Function` verdict, with no `${f:-…}`
+  opt-out:
+  ``SB4019 `f` is a function, not a variable — call it with `$(f)` ``.
+  An int function adds the bare-arithmetic spelling. Collection operands
+  (`len`/`join f`, `attest … in f`, `=f`) get the same diagnostic, and their
+  positional "declare it" rules stand down.
+- **A bare `f` in `$(( ))`** calls an int function. A string function gets
+  the same SB4030 as `(f)` (`type_check::check_bare_string_calls`).
+- **`unset f`** stays SB4030 but names the function instead of advising
+  `f=""`.
+
+[DD#58](../decisions/DD58-int-function-capture.md) records the table as rule 8
+and "Every binder, every read". Specs `58.68`-`58.92` and `125.23`-`125.28`
+are new and `58.7` is strengthened. 29 of the 31 new ids fail on `f86d530c`
+in both modes; `58.74` (dedup) and `58.91` (control) pass there by design.
+All twelve reversion stubs turn specs red; two redden more than predicted,
+for reasons the journal explains.
+[Journal 695](../journal/695-function-names-every-binder-every-read.md)
+records the evidence. The gate passes at rows 7842088-7855990 (13903 checks,
+62 first-ever ids, no flips). A pre-existing `slice` cascade found while
+probing is [backlogged](bug-slice-rejected-source-cascades.md).

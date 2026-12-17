@@ -18,10 +18,14 @@ while (( round < 3 )) {
 }
 echo "round:$round"
 
-str captured=$(for first in a b {
-    for second in c d {
-        echo "$first:$second"
-        break 20
+fn nested_output {
+    for first in a b {
+        for second in c d {
+            echo "$first:$second"
+            break 20
+        }
     }
-}; return)
+    return
+}
+str captured=$(nested_output)
 echo "capture:$captured"

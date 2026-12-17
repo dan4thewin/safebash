@@ -2,6 +2,7 @@ title: "Bug: SB4025's capture advice says every rejected capture is an intrinsic
 status: open
 priority: P3
 kind: bug
+component: [sash, sash-convert]
 depends: []
 gates:
   - "every still-rejected row of the first table gets advice that describes its own RHS; v4 and v5 retain their intrinsic/concatenation explanation"
@@ -132,3 +133,36 @@ test after.
 If Q1 is answered (a), the transform's `try_capture_condition`
 (sash/src/transform/stmt_handlers.rs) must lower the one-command `!`
 pipeline too; run a4 in both backends.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: journal 663 replaced the advice with one generic list,
+identical for every row except "a declaration"/"an assignment"
+(nonstatus_in_condition_diag, validate.rs:1881), so gate 1's per-RHS advice is
+unmet. The pipeline capture this task's rows touch is refused by a separate
+defect, filed as bug-capture-condition-refuses-builtin-pipeline-stage.
+
+FLAG for DG: gate 3 needs rulings on Q1 (a one-command `$(! cmd)`, SB4025
+today as a4, versus a `!` on a later stage of a multi-stage capture pipeline,
+accepted today as b1) and Q2 (a lone quoted capture `"$(cmd)"`, SB4025 today
+as v2; sash-convert passes cv1 through unchanged).
+
+## DD139, 2026-12-13
+
+[DD139](../decisions/DD139-capture-single-producer.md) rule 2 refuses v1 (a
+statement list) and v7 (a group) in any position, not only as conditions
+([journal 714](../journal/714-captures-hold-one-producer.md)). That refusal
+belongs to [enforce-capture-single-producer](enforce-capture-single-producer.md),
+which landed in journal 716. Specs 88.29 (v1's shape) and 88.30 (a
+compound) now assert SB5113 and no SB4025.
+
+Their function forms, with a void `g` and the read handled as `${x:!}`,
+already get advice that describes the RHS. On 755ab7be both draw SB4025's
+DD88 text: "a named function must return a status, not an integer or no
+result". With a bare `$x`, SB5020 fires first and hides it, which is how the
+spec conversions first misread 88.29 and 88.30.
+
+The other rows capture one producer, so DD139 leaves them as filed. For Q1,
+DD139 keeps a leading `!` as a modifier (decision 2), and capture-condition
+eligibility stays DD88's. a4, and `if x=$(! :)`, still draw this generic
+SB4025 text. Q1 and Q2 remain DG's to rule on.

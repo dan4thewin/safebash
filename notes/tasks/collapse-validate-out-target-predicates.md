@@ -1,7 +1,8 @@
 title: Collapse the six out-target predicates in validate.rs onto one function
 status: open
 priority: P4
-kind: hardening
+kind: cleanup
+component: [sash]
 source: audit-string-keyed-builtin-dispatch (re-filed 2026-10-14)
 depends: []
 gates:
@@ -76,3 +77,25 @@ first and confirm it lands.
   and `from_name` cannot improve them.
 - `sash-convert/src/convert.rs` (11 sites) — a different crate against stock
   tree-sitter-bash, on bash input rather than sash IR.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: no collapse has landed, and the per-builtin
+output-target answers have spread. Current validate.rs sites:
+command_writes_args 6804; taint_command 8977, whose list is now in
+tainted_read_target 9131-9144 (still naming retired `mapfile` at 9136);
+collect_read_targets 10248; insert_auto_collection_target 11201;
+collect_bulk_targets 11572 (its doc still cites `mapfile a`); fill_target_spec
+13123; retired_bulk_read_diag 14556; the builtin list at 4548. Also ssa.rs
+BuiltinCmd::from_name 201-244. bulk_fill_targets and taint_stmt_no_read_taint
+no longer exist.
+
+New copies outside validate.rs: bindings.rs:787 name_operand_roles (DD86; a
+candidate shared answer), type_check.rs:2867 and transform/statements.rs 119
+collection_fill_target, transform/expressions.rs:246 fill_target_name, and
+stmt_handlers.rs:890 autodeclare_bulk_target. The lists now also cover
+glob/rglob, slice, attest and unset.
+
+One divergence is a live bug, filed as bug-redirected-mapfile-gets-sb4046: a
+redirected `mapfile`/`readarray` gets SB4046 instead of SB5060's retirement
+message.

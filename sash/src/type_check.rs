@@ -44,7 +44,6 @@ pub struct CheckedTypes {
 pub(crate) enum IntegerOperand {
     Literal(i64),
     TypedValue,
-    LegacyReturnDisposition,
 }
 
 #[derive(Default)]
@@ -94,6 +93,10 @@ struct TypeEnv {
     /// Scalars the author explicitly declared `str`. Distinct from
     /// `vars[name] == String`, which is also what an unrecorded name returns.
     declared_str: HashSet<String>,
+    /// Names a bulk fill (`read`, `keys`, `argv` …) made collections. Never
+    /// cleared: a fill fixes the name's kind for the whole program (DD#86),
+    /// and `check_assignment_shape` judges whole assignments to it.
+    filled: HashSet<String>,
 }
 
 impl TypeEnv {
@@ -128,6 +131,7 @@ impl TypeEnv {
             known_slots: HashSet::new(),
             assoc_arrays: HashSet::new(),
             declared_str: HashSet::new(),
+            filled: HashSet::new(),
         }
     }
 
@@ -219,8 +223,8 @@ fn expression_type(expr: &Expr, env: &TypeEnv) -> ExpressionType {
     match &expr.kind {
         ExprKind::Arithmetic(_) => ExpressionType::Known(VarType::Int),
         ExprKind::SimpleExpansion(var) => binding_expression_type(var, env),
-        ExprKind::CommandSubstitution(parts) => {
-            ExpressionType::Known(command_substitution_type(parts, env))
+        ExprKind::CommandSubstitution(capture) => {
+            ExpressionType::Known(command_substitution_type(capture.producer(), env))
         }
         ExprKind::ParameterExpansion(pe) => parameter_expansion_type(pe, env),
         // DD#76: a subscript of an int-valued collection is an Int element
@@ -247,8 +251,8 @@ fn expression_type(expr: &Expr, env: &TypeEnv) -> ExpressionType {
 /// String: it is a capture of the command's stdout, not an intrinsic call,
 /// which is why `resolve::ArithDenotation::Statement` is about arithmetic
 /// only and says nothing about `$( )`.
-fn command_substitution_type(parts: &[Statement], env: &TypeEnv) -> VarType {
-    let Some(c) = crate::ir::single_value_command(parts) else {
+fn command_substitution_type(producer: &Producer, env: &TypeEnv) -> VarType {
+    let Some(c) = producer.value_command() else {
         return VarType::String;
     };
     let name = expr_to_name(&c.name);
@@ -289,7 +293,7 @@ fn check_arith_expr_rules(
     checks: &mut DefaultChecks,
 ) {
     check_arith_sexpr(a, span, env, &mut checks.errors);
-    check_arith_string_operands(a, span, exempt_source, env, &mut checks.errors);
+    check_arith_scalar_operands(a, span, exempt_source, env, &mut checks.errors);
     check_arith_default_literals(a, checks);
     check_arith_bare_map_subscript(a, span, env, &mut checks.errors);
     check_arith_expansion_string_cell(a, span, env, &mut checks.errors);
@@ -391,7 +395,9 @@ fn check_bare_cell(
 ///
 /// A disposition-carrying cell (`${s[0]:-7}`, `${s[0]:?msg}`) is exempt, but
 /// `${s[0]:!}` only overrides taint and still owes the conversion. A cell passed
-/// to a sexpr (`(strlen ${a[1]})`) is not an int operand and is not visited.
+/// to `len`/`strlen` (`(strlen ${a[1]})`) is not an int operand and is not
+/// visited; one passed to `wait` or a user function (`(g ${s[0]})`) is one,
+/// because lowering converts each such argument as it would `${s[0]} + 0`.
 fn check_arith_expansion_string_cell(
     a: &ArithExpr,
     span: Span,
@@ -471,6 +477,22 @@ fn check_arith_sexpr(a: &ArithExpr, span: Span, env: &TypeEnv, errors: &mut Vec<
         }
         check_sexpr_intrinsic_operands(name, args, span, env, errors);
     });
+    check_bare_string_calls(a, span, env, errors);
+}
+
+/// DD#58: a bare word naming a user function is the same nullary call as
+/// `(f)`, so a string function there gets the same SB4030. It used to read a
+/// variable that does not exist, and `$(( f ))` was a silent 0. The value
+/// walk skips `len`'s name operand, which is validate's SB4019.
+fn check_bare_string_calls(a: &ArithExpr, span: Span, env: &TypeEnv, errors: &mut Vec<TypeError>) {
+    crate::ir::walk_arith_value_nodes(a, &mut |n| {
+        let ArithExprKind::Var(name) = &n.kind else {
+            return;
+        };
+        if env.funcs.get(name) == Some(&VarType::String) {
+            errors.push(string_callee_error(name, span));
+        }
+    });
 }
 
 /// DD#75 §2 / DD#102: the `len` / `strlen` operand rules apply to the DD#58
@@ -507,40 +529,91 @@ fn check_sexpr_intrinsic_operands(
     check_string_intrinsic_operands(&cmd, span, env, errors);
 }
 
-/// DD#77 D1: a bare string-typed variable used as an arithmetic operand is a
-/// compile error — the string→int crossing must carry a disposition
-/// (`${s:-N}` default / `${s:?msg}` abort). Only KNOWN-string vars are flagged;
-/// arith-native counters (`for (( i=0; … ))`, `(( x = 5 ))`) and undeclared
-/// names are untyped and pass.
-fn check_arith_string_operands(
+/// The variables an arithmetic tree reads as integer operands (`x`, `$x`,
+/// `${x}`) must each have one integer value.
+///
+/// - A **collection** has none. `$(( q + 1 ))` on `int array q=(5)` silently
+///   answered 1, reading the collection as 0, and so did a slot or `args` in a
+///   function. A string collection drew the DD#77 D1 advice below, whose
+///   `${q:-N}` is itself rejected (SB5064).
+/// - DD#77 D1: a bare string-typed variable is a compile error — the
+///   string→int crossing must carry a disposition (`${s:-N}` default /
+///   `${s:?msg}` abort). Only KNOWN-string vars are flagged; arith-native
+///   counters (`for (( i=0; … ))`, `(( x = 5 ))`) and undeclared names are
+///   untyped and pass. `exempt_source` waives only this rule for that source.
+fn check_arith_scalar_operands(
     a: &ArithExpr,
     span: Span,
     exempt_source: Option<&str>,
     env: &TypeEnv,
     errors: &mut Vec<TypeError>,
 ) {
-    crate::ir::walk_arith_var_reads(a, &mut |name| {
-        check_string_scalar_operand(name, span, exempt_source, env, errors);
-    });
+    let mut check = |name: &str| check_arith_operand(name, span, exempt_source, env, errors);
+    crate::ir::walk_arith_var_reads(a, &mut |name| check(name));
     crate::ir::walk_arith_imported_operands(a, &mut |e| {
-        check_scalar_import_operand(e, span, exempt_source, env, errors);
+        scalar_import_name(e).into_iter().for_each(&mut check)
     });
 }
 
-fn check_scalar_import_operand(
-    e: &Expr,
+fn check_arith_operand(
+    name: &str,
     span: Span,
     exempt_source: Option<&str>,
     env: &TypeEnv,
     errors: &mut Vec<TypeError>,
 ) {
-    let ExprKind::ParameterExpansion(pe) = &e.kind else {
-        return;
-    };
-    if pe.operator.is_some() || pe.index.is_some() {
-        return;
+    if env.is_collection(name) {
+        errors.push(collection_operand_error(name, span, env));
+    } else {
+        check_string_scalar_operand(name, span, exempt_source, env, errors);
     }
-    check_string_scalar_operand(&pe.name, span, exempt_source, env, errors);
+}
+
+/// The variable a `${name}` value-import reads whole; `None` for a cell or a
+/// disposition, which have their own rules.
+fn scalar_import_name(e: &Expr) -> Option<&str> {
+    let ExprKind::ParameterExpansion(pe) = &e.kind else {
+        return None;
+    };
+    (pe.operator.is_none() && pe.index.is_none()).then_some(pe.name.as_str())
+}
+
+/// Advice in the collection's own terms: a string element needs the DD#77 D1
+/// disposition, and an uncalled function's slot has no known kind.
+fn collection_operand_error(name: &str, span: Span, env: &TypeEnv) -> TypeError {
+    let (kind, item, key, measure) = collection_terms(name, env);
+    let disposition = element_disposition(name, env);
+    TypeError {
+        message: format!(
+            "`{name}` is {kind}, not a number — use one {item} \
+             (`${{{name}[{key}]{disposition}}}`) or its {measure} (`(len {name})`)"
+        ),
+        span,
+    }
+}
+
+/// How the advice names the collection, one member, its key and its count.
+fn collection_terms(
+    name: &str,
+    env: &TypeEnv,
+) -> (&'static str, &'static str, &'static str, &'static str) {
+    if env.is_slot(name) {
+        ("a collection", "element", "i", "length")
+    } else if env.assoc_arrays.contains(name) {
+        ("a map", "value", "KEY", "size")
+    } else {
+        ("an array", "element", "i", "length")
+    }
+}
+
+/// A string member needs DD#77 D1's disposition to become a number; an int
+/// one, or a slot's member of unknown kind, is shown bare.
+fn element_disposition(name: &str, env: &TypeEnv) -> &'static str {
+    if env.is_slot(name) || env.var_type(name) == VarType::Int {
+        ""
+    } else {
+        ":-N"
+    }
 }
 
 fn check_string_scalar_operand(
@@ -1293,7 +1366,7 @@ pub fn type_check(program: &Program) -> Result<CheckedTypes, Vec<Diagnostic>> {
     run_stmt_pass(program, &env, &mut diagnostics, check_assignment_shape);
 
     if diagnostics.is_empty() {
-        env.types.checked_defaults = defaults.literals;
+        env.types.checked_defaults.extend(defaults.literals);
         env.types.scalar_types = checked_scalar_types(program, &env);
         let mut arithmetic_inputs = Vec::new();
         run_stmt_pass(
@@ -1515,16 +1588,22 @@ fn record_scalar_type_at(
     types.push((node, ty));
 }
 
+/// Judges the whole assignments validation leaves to type checking: a slot,
+/// whose kind is the function's inferred signature, and a fill target, whose
+/// kind depends on whether the fill bound it first (DD#86). Until journal 702
+/// a fill target was judged by neither, so `keys m b; b=x` compiled and
+/// `len b` read garbage.
 fn check_assignment_shape(stmt: &Statement, env: &TypeEnv, errors: &mut Vec<Diagnostic>) {
     let StmtKind::Assignment(a) = &stmt.kind else {
         return;
     };
-    if !is_collection_slot(&a.name) {
+    if !is_collection_slot(&a.name) && !env.filled.contains(&a.name) {
         return;
     }
     let collection = (env.is_collection(&a.name) && !env.is_slot(&a.name))
         .then(|| env.assoc_arrays.contains(&a.name));
-    if let Some(error) = crate::validate::assign_shape_diag(a, collection) {
+    let is_map = |name: &str| env.assoc_arrays.contains(name);
+    if let Some(error) = crate::validate::assign_shape_diag(a, collection, is_map) {
         errors.push(error);
     }
 }
@@ -1755,13 +1834,8 @@ fn check_test_operand(
     });
 }
 
-/// `exit`, `wait` and `arg` take a *number*: a status, a pid, a positional
-/// index. Each silently coerced a string operand through the runtime's atoi,
-/// and `arg` was the worst of the three — `$(arg $s)` on a string yielded
-/// **argv[0]**, a wrong answer rather than a diagnostic.
-///
-/// Only the first operand is an int sink. `arg N default` takes a string
-/// default in slot 1, checked by `check_string_intrinsic_operands`.
+/// Only the first operand is numeric. `arg N default` takes a string default
+/// in slot 1, checked by `check_string_intrinsic_operands`.
 fn int_sink_slots(name: &str) -> Option<usize> {
     match name {
         "exit" | "fail" | "return" | "wait" | "arg" => Some(1),
@@ -1781,7 +1855,7 @@ fn integer_operand(arg: &Expr, env: &TypeEnv) -> Option<IntegerOperand> {
     (expr_type(arg, env) == VarType::Int).then_some(IntegerOperand::TypedValue)
 }
 
-/// Reject non-int sink operands (SB4030), retaining return's legacy dispositions.
+/// Reject non-int sink operands (SB4030).
 fn check_int_sink_operands(
     c: &Command,
     span: Span,
@@ -1793,7 +1867,7 @@ fn check_int_sink_operands(
         return;
     };
     for arg in c.args.iter().take(slots) {
-        if let Some(value) = int_sink_operand(&name, arg, env) {
+        if let Some(value) = integer_operand(arg, env) {
             record_integer_operand(arg, value, env);
             continue;
         }
@@ -1804,23 +1878,10 @@ fn check_int_sink_operands(
     }
 }
 
-fn int_sink_operand(name: &str, arg: &Expr, env: &TypeEnv) -> Option<IntegerOperand> {
-    integer_operand(arg, env).or_else(|| {
-        legacy_return_disposition(name, arg).then_some(IntegerOperand::LegacyReturnDisposition)
-    })
-}
-
 fn record_integer_operand(arg: &Expr, value: IntegerOperand, env: &mut TypeEnv) {
     if let Some(id) = arg.source.id {
         env.types.integer_operands.insert(id, value);
     }
-}
-
-fn legacy_return_disposition(name: &str, arg: &Expr) -> bool {
-    // Preserve the conversion until bug-return-status-string-operand is implemented.
-    name == "return"
-        && matches!(&arg.kind, ExprKind::ParameterExpansion(pe)
-            if matches!(pe.operator.as_deref(), Some(":-" | ":?")))
 }
 
 /// The SB4030 message for a non-int operand of an int sink, naming what the
@@ -2218,22 +2279,31 @@ fn check_keys_operand(c: &Command, span: Span, env: &TypeEnv, errors: &mut Vec<T
         return;
     };
     let name = expr_to_name(arg);
-    // A non-name operand is SB5062 and an unpassed slot is SB5066, both from
-    // validate, so `name` is always a real name here and a passed slot is
-    // always in `assoc_arrays` or `collections`.
-    if env.assoc_arrays.contains(&name) {
+    // validate's SB5062 rejects every operand spelling but a bare name, so
+    // `name` is a real name here. A slot of an uncalled function has no kind
+    // to judge, as at every other slot check in this pass.
+    if env.assoc_arrays.contains(&name) || env.is_slot(&name) {
         return;
     }
-    let what = if env.collections.contains(&name) {
-        "an indexed array — its keys are 0..len-1; iterate with \
-         `for (( i=0; i < $(len a); i++ ))` or values with `@a`"
-    } else {
-        "not a map — only maps have keys"
-    };
+    let reason = keys_non_map_reason(&name, env.collections.contains(&name));
     errors.push(TypeError {
-        message: format!("`keys` needs a map — `{name}` is {what}"),
+        message: format!("`keys` needs a map — {reason}"),
         span,
     });
+}
+
+/// Why `keys NAME` has no keys to give, for a `NAME` that is not a map.
+/// Shared with validate's `keys` advice so the two cannot drift.
+pub(crate) fn keys_non_map_reason(name: &str, indexed: bool) -> String {
+    if indexed {
+        format!(
+            "`{name}` is an indexed array — its keys are 0..len-1; iterate positions \
+             with `for (( i=0; i < (len {name}); i++ ))` and read `${{{name}[$i]}}`, \
+             or its values with `for x in @{name}`"
+        )
+    } else {
+        format!("`{name}` is not a map — only maps have keys")
+    }
 }
 
 /// DD#75: `join`'s array operand (the first argument — `join arr [sep]`)
@@ -2324,16 +2394,14 @@ fn check_stmt(stmt: &Statement, env: &mut TypeEnv, errors: &mut Vec<TypeError>) 
         // have their own arm above.
         _ => check_stmt_bodies(stmt, env, errors),
     }
-    // A `$( … )` body is an anonymous function body (DD#86), so every
-    // statement in it is type-checked like one written outside. This is
-    // unconditional rather than part of the `_` arm because the arms that do
-    // NOT reach `check_stmt_bodies` — `Command`, `Declaration`, `Assignment`
-    // — are exactly the ones that carry a substitution. `str s=$(unset zz)`
-    // is a Declaration, and `unset` on a scalar went unchecked because of it.
+    // A capture's producer is a statement (DD#139), type-checked like one
+    // written outside. This is unconditional rather than part of the `_` arm
+    // because the arms that do NOT reach `check_stmt_bodies` — `Command`,
+    // `Declaration`, `Assignment` — are exactly the ones that carry a
+    // capture. `str s=$(unset zz)` is a Declaration, and `unset` on a scalar
+    // once went unchecked because of it (SB5113 now refuses that capture).
     //
-    // `env` is shared with the body, not scoped to it. That matches how
-    // function bodies are already treated here: `check_function` saves and
-    // restores only `args` and the DD#100 slot kinds, never ordinary names.
+    // `env` is shared with the producer: a capture is no scope (DD#139).
     for body in stmt.cmdsub_bodies() {
         for s in body {
             check_stmt(s, env, errors);
@@ -2342,9 +2410,8 @@ fn check_stmt(stmt: &Statement, env: &mut TypeEnv, errors: &mut Vec<TypeError>) 
 }
 
 /// The nested-body half of [`check_stmt`]. Deliberately `structural_bodies`:
-/// this walk MUTATES `env`, so descending into a `$( … )` body would leak the
-/// body's local names into the enclosing scope (DD#86) unless it opened a
-/// child scope the way `check_function` does.
+/// [`check_stmt`] checks every capture's producer itself, so taking them here
+/// as well would check each twice.
 fn check_stmt_bodies(stmt: &Statement, env: &mut TypeEnv, errors: &mut Vec<TypeError>) {
     for s in stmt.structural_bodies().into_iter().flatten() {
         check_stmt(s, env, errors);
@@ -2594,17 +2661,107 @@ fn check_collection_value(
             },
         );
     }
-    if let Some(source) = from_array {
-        check_map_conversion_types(source, name, collection_type.element, span, env, errors);
+    let Some(source) = from_array else {
+        check_collection_elements(value, name, collection_type.element, span, env, errors);
         return;
+    };
+    // An array never takes a bare splat: `check_assignment_shape` reports it
+    // as SB5061, which this conversion's own wording would only obscure.
+    if collection_type.is_map || env.is_slot(name) {
+        check_map_conversion_types(source, name, collection_type.element, span, env, errors);
     }
+}
+
+/// Check each element of a `( … )` or `([k]=v …)` literal against the
+/// collection's element type. Any other value has no elements to check.
+fn check_collection_elements(
+    value: &Expr,
+    name: &str,
+    element: VarType,
+    span: Span,
+    env: &mut TypeEnv,
+    errors: &mut Vec<TypeError>,
+) {
     let elems: Vec<&Expr> = match &value.kind {
+        ExprKind::Array(es) if element == VarType::Int => {
+            return check_int_list_elements(es, name, span, env, errors);
+        }
         ExprKind::Array(es) => es.iter().collect(),
         ExprKind::AssocArray(pairs) => pairs.iter().map(|(_, v)| v).collect(),
         _ => return,
     };
     for e in elems {
-        check_collection_element(e, name, collection_type.element, span, env, errors);
+        check_collection_element(e, name, element, span, env, errors);
+    }
+}
+
+/// An int list literal (DD#76): an int collection's splat contributes its
+/// cells, which are already ints; every other element is one int value.
+fn check_int_list_elements(
+    elems: &[Expr],
+    name: &str,
+    span: Span,
+    env: &mut TypeEnv,
+    errors: &mut Vec<TypeError>,
+) {
+    for e in elems {
+        match int_collection_splat(e, env) {
+            Some(pe) => check_int_splat_element(e, pe, name, env, errors),
+            None => check_collection_element(e, name, VarType::Int, span, env, errors),
+        }
+    }
+}
+
+/// `@s`, `@{s:-D}`, `@{s:?M}`, `@{s:~}` or `@{s:!…}` over an int array or
+/// map: a splat that copies the cells as they are. A per-element operator
+/// (`@{s^^}`) yields text, so it is not one.
+fn int_collection_splat<'a>(value: &'a Expr, env: &TypeEnv) -> Option<&'a ParameterExpansion> {
+    let ExprKind::ParameterExpansion(pe) = &value.kind else {
+        return None;
+    };
+    let copies = matches!(
+        pe.operator.as_deref(),
+        Some("arrvals" | "arrvals_default" | "arrvals_abort")
+    );
+    let int_source = env.is_collection(&pe.name) && env.var_type(&pe.name) == VarType::Int;
+    (copies && int_source).then_some(pe)
+}
+
+/// An int splat's `:-` default is the one element it contributes when its
+/// source is empty, so in an int collection it must be an integer literal,
+/// as an int scalar's default must be. Its checked value is retained.
+fn check_int_splat_element(
+    value: &Expr,
+    pe: &ParameterExpansion,
+    name: &str,
+    env: &mut TypeEnv,
+    errors: &mut Vec<TypeError>,
+) {
+    record_scalar_assignment(value, name, VarType::Int, env);
+    if pe.operator.as_deref() != Some("arrvals_default") || pe.operand.is_none() {
+        return;
+    }
+    let mut checks = DefaultChecks::default();
+    if check_default_literal(pe.operand.as_deref(), &mut checks) {
+        env.types.checked_defaults.extend(checks.literals);
+        return;
+    }
+    errors.push(int_splat_default_error(pe, name, value.span));
+}
+
+/// SB4030 for a non-integer int-splat default, spelled as written (`:-` or
+/// `:!-`).
+fn int_splat_default_error(pe: &ParameterExpansion, name: &str, span: Span) -> TypeError {
+    let src = &pe.name;
+    let bang = if pe.taint_off { "!" } else { "" };
+    TypeError {
+        message: format!(
+            "default for `@{{{src}:{bang}-…}}` in int collection `{name}` must be an \
+             integer literal (decimal or `0x`/`0o`/`0b`, e.g. `@{{{src}:{bang}-0}}`) — \
+             when `{src}` is empty the default is the one element the splat \
+             contributes, so it must itself be an int, not a string or empty default."
+        ),
+        span,
     }
 }
 
@@ -2796,6 +2953,7 @@ fn register_collection_target(
         return;
     }
     env.declare(&name, element);
+    env.filled.insert(name.clone());
     env.collections.insert(name);
 }
 
@@ -2865,16 +3023,7 @@ fn collection_fill_error(
     // keys 0, 1, 2 …, and writing those into a string-keyed table yields a key
     // of eight NUL bytes — a DD#87 breach reachable from ordinary safe code.
     if env.assoc_arrays.contains(name) {
-        return Some(format!(
-            "cannot fill the map `{}` with `{}` — a bulk fill writes the \
-                 indexed keys 0, 1, 2 …, not the string keys a map holds; \
-                 DD#99: maps are built by assignment, not by `{}`. Fill an \
-                 indexed array and convert it pairwise: `map {} = @{{a:-EXTRA}}`",
-            name,
-            expr_to_name(&c.name),
-            expr_to_name(&c.name),
-            name
-        ));
+        return Some(map_fill_error(c, name, env.var_type(name)));
     }
     match env.types.vars.get(name) {
         Some(&actual) if actual != element => {
@@ -2882,6 +3031,26 @@ fn collection_fill_error(
         }
         _ => None,
     }
+}
+
+/// The repair depends on the map's element type: DD#99's pairwise conversion
+/// yields strings, so it cannot build an int map.
+fn map_fill_error(c: &Command, name: &str, element: VarType) -> String {
+    let command = expr_to_name(&c.name);
+    let repair = match element {
+        VarType::String => {
+            format!("Fill an indexed array and convert it pairwise: `map {name} = @{{a:-EXTRA}}`")
+        }
+        VarType::Int => format!(
+            "An int map is built from `([key]=value)` pairs, or by assigning its \
+             cells: `{name}[key]=value`"
+        ),
+    };
+    format!(
+        "cannot fill the map `{name}` with `{command}` — a bulk fill writes the \
+         indexed keys 0, 1, 2 …, not the string keys a map holds; DD#99: maps \
+         are built by assignment, not by `{command}`. {repair}"
+    )
 }
 
 fn collection_element_error(c: &Command, name: &str, actual: VarType, element: VarType) -> String {
@@ -3044,10 +3213,27 @@ fn check_unset_target(name: &str, span: Span, env: &TypeEnv, errors: &mut Vec<Ty
     if env.is_collection(name) || env.is_slot(name) {
         return;
     }
-    errors.push(TypeError {
-        message: format!("unset on scalar '{name}' is not allowed — use {name}=\"\" to clear",),
-        span,
-    });
+    let message = match unset_owner(name, env) {
+        Some(owner) => format!(
+            "`unset {name}` — `{name}` is {owner}, not a variable; `unset` removes \
+             an array or map, or one of its elements (DD#30)"
+        ),
+        None => format!("unset on scalar '{name}' is not allowed — use {name}=\"\" to clear"),
+    };
+    errors.push(TypeError { message, span });
+}
+
+/// DD#58 / DD#125: a function's name, or the compiler's, has no variable to
+/// clear — and the scalar advice would send the author to a binding the
+/// naming guard rejects (SB4019 / SB5092).
+fn unset_owner(name: &str, env: &TypeEnv) -> Option<&'static str> {
+    if env.funcs.contains_key(name) {
+        Some("a function")
+    } else if crate::resolve::is_reserved_name(name) {
+        Some("the compiler's name (DD#125)")
+    } else {
+        None
+    }
 }
 
 fn check_for(f: &For, source: NodeSource, env: &mut TypeEnv, errors: &mut Vec<TypeError>) {
@@ -3145,11 +3331,12 @@ fn check_if(if_stmt: &If, env: &mut TypeEnv, errors: &mut Vec<TypeError>) {
 }
 
 /// DD#74 enumerates the boolean contexts: `if f`, `elif`, `while f`,
-/// `until f`, `! f`, and `f` as an operand of `&&`/`||`. A predicate is a
-/// function whose *status* something branches on; an `-> int` function's
-/// `return N` is a **value**, and a nonzero value is a **false** status — so
-/// `while f` never loops and `if ! f` takes the true branch, the opposite of
-/// what the integer suggests.
+/// `until f`, `! f`, and `f` as an operand of `&&`/`||`, each beneath its
+/// redirect (`Statement::for_each_introduced_predicate_call`, which SB4037
+/// shares). A predicate is a function whose *status* something branches on;
+/// an `-> int` function's `return N` is a **value**, and a nonzero value is a
+/// **false** status — so `while f` never loops and `if ! f` takes the true
+/// branch, the opposite of what the integer suggests.
 ///
 /// This used to run from a single caller (`check_if`, direct condition only),
 /// so five of the six contexts accepted an int function silently.
@@ -3161,7 +3348,9 @@ fn check_int_fn_predicates(program: &Program, env: &TypeEnv, errors: &mut Vec<Ty
     let mut found: Vec<(Span, String)> = Vec::new();
     for body in program.bodies() {
         walk_stmt_tree(body, &mut |stmt| {
-            stmt_predicate_positions(stmt, env, &mut found)
+            stmt.for_each_introduced_predicate_call(&mut |call, c| {
+                record_int_fn_predicate(c, call.span, env, &mut found)
+            })
         });
     }
     for (span, name) in found {
@@ -3173,62 +3362,6 @@ fn check_int_fn_predicates(program: &Program, env: &TypeEnv, errors: &mut Vec<Ty
             ),
             span,
         });
-    }
-}
-
-/// The predicate positions *this* statement introduces.
-fn stmt_predicate_positions(stmt: &Statement, env: &TypeEnv, found: &mut Vec<(Span, String)>) {
-    match &stmt.kind {
-        StmtKind::If(i) => if_predicate_positions(i, env, found),
-        // Covers `until` too — it is a `While` with `until: true`.
-        StmtKind::While(w) => condition_predicate(&w.condition, env, found),
-        StmtKind::CFor(f) => condition_predicate(&f.condition, env, found),
-        // DD#74 addendum: the TAIL of a bare `&&`/`||` *statement* is not a
-        // predicate — nothing branches on it, it is the statement's own
-        // status. The left operand is, and by left-associativity so is every
-        // middle clause (`a && b && c` is `(a && b) && c`, so recursing into
-        // the left operand reaches both `a` and `b`).
-        StmtKind::List(l) if matches!(l.op, ListOp::And | ListOp::Or) => {
-            predicate_operand(&l.left, env, found);
-        }
-        StmtKind::Pipeline(p) if p.negated && p.commands.len() == 1 => {
-            predicate_operand(&p.commands[0], env, found);
-        }
-        _ => {}
-    }
-}
-
-fn if_predicate_positions(i: &If, env: &TypeEnv, found: &mut Vec<(Span, String)>) {
-    condition_predicate(&i.condition, env, found);
-    for elif in &i.elif_clauses {
-        condition_predicate(&elif.condition, env, found);
-    }
-}
-
-/// The last statement of a condition supplies its truth value. Inside a
-/// condition the whole list is a predicate, **last clause included** (DD#74):
-/// a condition is consumed as a boolean, so its final status decides the
-/// branch. That is the one place the tail rule above does not apply.
-fn condition_predicate(cond: &[Statement], env: &TypeEnv, found: &mut Vec<(Span, String)>) {
-    if let Some(last) = cond.last() {
-        predicate_operand(last, env, found);
-    }
-}
-
-/// Record `stmt` if it is (or resolves through negation / `&&` / `||` to) a
-/// bare call of an `-> int` function. Mirrors `validate::mark_predicate_operand`,
-/// which is the same DD#74 traversal for the definite-return rule.
-fn predicate_operand(stmt: &Statement, env: &TypeEnv, found: &mut Vec<(Span, String)>) {
-    match &stmt.kind {
-        StmtKind::Command(c) => record_int_fn_predicate(c, stmt.span, env, found),
-        StmtKind::Pipeline(p) if p.negated && p.commands.len() == 1 => {
-            predicate_operand(&p.commands[0], env, found);
-        }
-        StmtKind::List(l) if matches!(l.op, ListOp::And | ListOp::Or) => {
-            predicate_operand(&l.left, env, found);
-            predicate_operand(&l.right, env, found);
-        }
-        _ => {}
     }
 }
 
@@ -3346,7 +3479,7 @@ mod tests {
 
     #[test]
     fn call_occurrences_preserve_signature_diagnostic_deduplication() {
-        let (program, diagnostics) = crate::parse::parse(
+        let (program, diagnostics) = crate::capture::parse_converted(
             "fn size -> int { return $(len A) }\n\
              array items=(one)\n\
              int count=$(size =items)\n\

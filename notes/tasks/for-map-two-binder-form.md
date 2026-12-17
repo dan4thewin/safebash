@@ -1,7 +1,8 @@
 title: "for over a map: should `for k v in m` mirror `attest k v in m`?"
 status: open
 priority: P3
-kind: decision
+kind: question
+component: [sash]
 depends: []
 gates:
   - "DG decides between the zsh-style generic N-binder `for` and the attest-style map-aware two-binder form, or rejects both"
@@ -198,3 +199,17 @@ cognitive is mostly low as well (158 low, 16 high), all within a few points.
 AGENTS.md now records the direction and the re-measure command instead of a
 table, and the stale-prone current-state numbers throughout the file were
 dropped in the same commit.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: no DG ruling. Journal 610:6-10 records DG challenging
+the reopening ("Keys plus indexed lookup already supplies the operation"), and
+the proposal stayed parked. `for k in $(keys m)` with `${m[$k]}` works. The
+diagnostic gate is unmet: `for k v in m {` gives SB4014 "word-list `for`
+requires `in` before its source items" at 2:7, and `for k, v in m` gives
+SB4014 "invalid name `k,`"; neither names the two-binder cause, and both
+cascade an SB4072 with a multi-line body
+(bug-parse-error-in-block-cascades-sb4072).
+
+FLAG for DG: close the language half and keep (or refile) only the diagnostic
+half?

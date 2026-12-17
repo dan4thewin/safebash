@@ -17,7 +17,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / "tests" / "generated"
-WIRE_VERSION = 9
+WIRE_VERSION = 10
 EXPECTED = {
     "readable-report": b"reports/daily.txt: 8\n",
     "reader-header-scratch": b"if 2\nif 2\nrepeat 2\nrepeat 1\nexpired 0\n"
@@ -114,9 +114,9 @@ EXPECTED = {
     b"break:4:first\nreturn:5:chosen\ndone:5\n",
     "status-forwarding-values": b"and-skip:-257:1\nor-skip:0:101\nand-run:257:211\n"
     b"or-run:257:222\nnegated:0:223\nyes:true:0:test\nno:false:1:test\n"
-    b"zero:false:1:arithmetic\nnonzero:true:0:arithmetic\ncapture:7:captured\npipeline:1:pipeline\n",
+    b"zero:false:1:arithmetic\nnonzero:true:0:arithmetic\ncapture:7\npipeline:1:pipeline\n",
     "status-forwarding-readers": b"data:false:1\neof:true:0\nleft:false:0\nright:false:1\n"
-    b"redirected:false:0\ncapture:false:0:payload\nreader:false:0\n",
+    b"redirected:false:0\ncapture:false:0\nreader:false:0\n",
     "status-forwarding-barriers": b"ERR:1:9:old\n",
     "redirected-results": b"status:-257\ninteger:257\nexternal:9\necho:0\nwrite:0\nnoop:0\n"
     b"slot:257:changed\noutput\ndata:true:0\noutput\neof:false:0\n"
@@ -226,7 +226,7 @@ EXPECTED = {
     "readers": b"2\nstdin=helper-one\none:inner\nstdin=helper-two\ntwo:inner\n"
     b"eof:0:\nslot:2:kept:one\nhead:3:one::tail\ninverted:0::\n",
     "reader-stdin": b"first\nblank:\nread:3:nul:inside\r\nlast\neof:0:3\nfresh:2\nfresh:0\n",
-    "reader-forward": b"not:1:inverted\ndata:yes:0:one\neof:no:0:\npipe:0:\n",
+    "reader-forward": b"not:1:inverted\ndata:yes:0\neof:no:0\npipe:0\n",
     "reader-redirects": b"outer-one:file\nouter-two:file\nfailed:1:file\n"
     b"read-failed:1:1\nread:2:split\nfresh:1\nfresh-failed:1:0\n",
     "reader-transfers": b"returned:9\nfirst\nreader-return:7\n"
@@ -367,7 +367,7 @@ NATIVE_EXPECTED = {
     "collection-pairs": b"pairs:7:b,old,a,one,b,two,tail\ndrop:2:one:two\n"
     b"fill:3:tail\nduplicate:2:tail\nempty-key:3:tail\nrequired:2:[]:value\n"
     b"empty:0:0:0\nbinary:v\0y:\0\nsparse:3:2::\n",
-    # Native Map keys retain insertion order; C++ snapshots sort keys (DD07).
+    # Native Map keys retain insertion order; C++ snapshots sort keys (DD140.07).
     "collection-keys": b"snapshot:4:prefix,z,a,\nappend:7:prefix,z,a,,a,,m\n"
     b"no-keys:7\nautomatic:b,a\nslots:before,b,a\nscratch:2:b,a\nscratch:0:\n"
     b"binary:b\0k,a\0k\n",
@@ -631,7 +631,7 @@ def check_result(name, args, expected_status, diagnostic, result, *, native=Fals
         expected_status = 31
         diagnostic = b"missing/file: No such file or directory"
     if native and name == "compound-failure" and args == ["negative"]:
-        # DD07 rejects negative C++ indices; native accepts the negative-key write.
+        # DD140.07 rejects negative C++ indices; native accepts the negative-key write.
         expected_status = 0
         diagnostic = None
     if native and name == "expression-failures" and args == ["comma"]:

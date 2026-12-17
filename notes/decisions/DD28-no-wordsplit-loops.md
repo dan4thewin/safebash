@@ -4,7 +4,8 @@ status: implemented
 1. A scalar variable or stdout/file capture is one value, not an iteration
    stream; it cannot supply a word-splitting `for` source.
 2. Iterate explicit collections, including the collection-valued `argv` and
-   map `keys` forms. Use `read` to split fields or `while readline` to stream.
+   map `keys` forms. Use `matchall` to split a value on a pattern, `read` to
+   split it on NUL (DD99), or `while readline` to stream.
 
 ---
 
@@ -42,6 +43,11 @@ by default. The old spelling (`is_scalar_value_intrinsic`) rejected a named list
 and let everything else through, which is why three miscompiles lived under it
 unnoticed — see `notes/journal/458-*.md`.
 
-Replacements the diagnostic names: `cmd | while readline x { … }` to stream,
-~~`read -a arr`~~ `read arr` to split into an array, or `match` to pick a value apart.
+Replacements the diagnostic names: `for NAME in @ARRAY` to iterate,
+`CMD | while readline NAME { … }` to stream, ~~`read -a arr`~~ ~~`read arr` to
+split into an array, or `match` to pick a value apart~~
+`if matchall $VALUE '[^ ]+' ARRAY { … }` (or `read $VALUE ARRAY` on NUL
+boundaries) to split a value into an array, or the value itself without a loop.
+A sourceless `read arr` reads stdin rather than splitting a value, and the
+message itself kept offering `read -a arr` (SB5057) until journal 722.
 DD99 governs the flagless reader.

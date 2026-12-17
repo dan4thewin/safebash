@@ -5,6 +5,7 @@ fn stdin_line {
 }
 fn fill {
     read A
+    attest item in A [[ $item == kept || $item == one ]]
 }
 str fields=$'a\@b'
 read $fields pieces

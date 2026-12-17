@@ -225,19 +225,17 @@ impl Emitter<'_> {
                 ensure(ty.collection.is_some(), "value loop over a scalar")?;
                 return Ok((format!("source_values({collection})"), ty.scalar));
             }
-            if let ExprKind::CommandSubstitution { body } = &expr.kind {
-                if let [command] = body.statements() {
-                    if let StmtKind::Command { args, .. } = &command.kind {
-                        if self.checked.operation(id(command)?)?.name == "argv" {
-                            let start = match args.as_slice() {
-                                [] => number(0),
-                                [start] => argv_start(start)?,
-                                _ => return self.unsupported(expr, "argv loop argument shape"),
-                            };
-                            let values = self
-                                .temp(&format!("sash::argv(program_argc, program_argv, {start})"));
-                            return Ok((format!("sash::values({values})"), Scalar::String));
-                        }
+            if let ExprKind::CommandSubstitution { producer } = &expr.kind {
+                if let StmtKind::Command { args, .. } = &producer.kind {
+                    if self.checked.operation(id(producer.as_ref())?)?.name == "argv" {
+                        let start = match args.as_slice() {
+                            [] => number(0),
+                            [start] => argv_start(start)?,
+                            _ => return self.unsupported(expr, "argv loop argument shape"),
+                        };
+                        let values =
+                            self.temp(&format!("sash::argv(program_argc, program_argv, {start})"));
+                        return Ok((format!("sash::values({values})"), Scalar::String));
                     }
                 }
             }

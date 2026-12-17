@@ -137,7 +137,7 @@ fn expression_children(kind: &ExprKind) -> Vec<AnyNode<'_>> {
             .map(|child| Expr(child))
             .collect(),
         ExprKind::Subscript { index, .. } => vec![Expr(index)],
-        ExprKind::CommandSubstitution { body } => vec![Body(body)],
+        ExprKind::CommandSubstitution { producer } => vec![Stmt(producer)],
         ExprKind::SlurpFile { path } => vec![Expr(path)],
         ExprKind::Arithmetic { expression } => vec![Arith(expression)],
         ExprKind::Test { expression } => vec![Test(expression)],

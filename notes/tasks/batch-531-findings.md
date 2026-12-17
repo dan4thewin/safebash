@@ -79,6 +79,11 @@ preserved in the verified session bundle
 worktrees remain. This closeout changes no compiler, runtime or spec source.
 Coverage stays paused and requires separate authorization and a fresh union.
 
+(2026-12-15) Journal 720 closes `bug-peel-family-classifiers` and ticks B27,
+B43-B46, B48, B50 and B121. Before it, 21 entries were unchecked and 114
+checked; now 13 are unchecked and 122 checked. B42 stays unchecked until
+`bug-reserved-names-in-arithmetic` fixes its `len HOME` half.
+
 ## Index
 
 ### 2. F13 re-lexed text positions
@@ -463,7 +468,7 @@ Originally filed while researching B55:
   background job compiles: `if - /bin/false & { echo y } else { echo n }`.
   The branch rejects it (SB4024).
   - Landed in F1+F4 (journal 537), as on the branch (55.119).
-- [ ] **B27** (open; DD86). False SB5050: `collect_value_fn_operands`
+- [x] **B27** (open; DD86). False SB5050: `collect_value_fn_operands`
   neither recurses nor peels, so a read through a nested or suppressed value
   call is not counted.
   - Also reached with no wrapper (F13 probe n2, base and F13 worktree):
@@ -474,6 +479,9 @@ Originally filed while researching B55:
   - Tracked by `bug-peel-family-classifiers` (filed during F1+F4, journal
     537): the branch does not fix it, and F1+F4 does not touch
     `collect_value_fn_operands`.
+  - Fixed by 67e99309 (journal 645), which walks every body. Journal 720
+    pins it with peel.24 (`- keys m k`) and peel.37 (the function form
+    above). Restricting the walk to top-level statements turns both red.
 - [x] **B28** (open; DD71). `int n=1 | cat`, `int n=1 &` and `array a=(x) &`
   are rightly rejected, but as SB4014 "expected variable name in
   declaration" at 1:1.
@@ -495,36 +503,66 @@ Originally filed while researching B55:
   HOME)` ICEs in native and yields garbage in C.
   - Tracked by `bug-peel-family-classifiers` (journal 537); its `len HOME`
     half by `bug-reserved-names-in-arithmetic`.
-- [ ] **B43** (open; DD55). `len_cmdsub_operand` does not peel Suppressed.
+  - (2026-12-15) The `$(- len a)` half was fixed by 67e99309 (journal 645)
+    and is pinned by peel.27 and .28 (journal 720). This stays unticked
+    until `bug-reserved-names-in-arithmetic` lands: `$(len HOME)` and
+    `$(- len HOME)` still ICE at `codegen/types.rs:341`.
+- [x] **B43** (open; DD55). `len_cmdsub_operand` does not peel Suppressed.
   - Tracked by `bug-peel-family-classifiers` (journal 537).
-- [ ] **B44** (open; DD86). A nested `keys m k` is not counted as a read: a
+  - Landed in journal 720: `len_cmdsub_operand` reads through
+    `value_command`, so `x=$(- len nosuch)` is SB5039, like its control
+    (peel.1).
+- [x] **B44** (open; DD86). A nested `keys m k` is not counted as a read: a
   false SB5050.
   - Tracked by `bug-peel-family-classifiers` (journal 537).
-- [ ] **B45** (open; DD55). `join_call` ICEs on a suppressed capture.
+  - Fixed by 67e99309 (journal 645). Journal 720 pins the `if` and `&&`
+    forms (peel.25, .26), which B27's reversion also turns red.
+- [x] **B45** (open; DD55). `join_call` ICEs on a suppressed capture.
   - Tracked by `bug-peel-family-classifiers` (journal 537).
-- [ ] **B46** (open; DD55). `flag_operand_spelling` ICEs on a suppressed
+  - Landed in journal 720: `join_call` reads through `value_command`, so
+    the three rows are SB5074 and SB5040, like their controls (peel.2-.4).
+- [x] **B46** (open; DD55). `flag_operand_spelling` ICEs on a suppressed
   capture.
   - Tracked by `bug-peel-family-classifiers` (journal 537).
+  - Fixed by ab44e4de (journal 705): `$(- len @a)` is SB5062. Journal 720
+    pins it (peel.29).
 - [x] **B47** (fixed; DD60/DD65/DD101). The historical `flag_arg_builtin`
   did not peel Suppressed, bypassing SB4070 and SB5038.
   - Its replacement, `flag_input_lookup`, uses `single_value_command`;
     `lookup.43/.44/.63` and the classifier reversion pin the repair
-    (journal 663). The broader `bug-peel-family-classifiers` remains open.
-- [ ] **B48** (open; DD55, DD69). `x=$(- keys m)` ICEs, and iterating `$(-
+    (journal 663). ~~The broader `bug-peel-family-classifiers` remains
+    open.~~
+  - (2026-12-15) Its replacement is now `flag_arg_call` (4388dcfd, journal
+    674), and DD139 replaced `single_value_command` with
+    `Producer::value_command`. 4388dcfd allowed computed defaults, so the
+    suppressed default row is SB4076 ("defaulted", lookup.71), not SB4070.
+    `bug-peel-family-classifiers` closed with journal 720.
+- [x] **B48** (open; DD55, DD69). `x=$(- keys m)` ICEs, and iterating `$(-
   keys m)` or `$(- argv 1)` draws SB5009, because the splat recognizers do
   not peel.
   - Tracked by `bug-peel-family-classifiers` (journal 537). The branch's
     partial fix (H064, H065, H191, H197) is dropped from the port; the task
     cites it as reference.
-- [ ] **B50** (open; DD55). `x=$(- sub abc b '\q')` prints `a\qc`; the
+  - Landed in journal 720. `sole_cmdsub_command`, `for_head_keys` and
+    `argv_splat_start` read through `value_command`. `x=$(- keys m)` and
+    `x=$(- argv 1)` are SB5025, like their controls (peel.5, .9), and the
+    iterations run (peel.6-.8).
+- [x] **B50** (open; DD55). `x=$(- sub abc b '\q')` prints `a\qc`; the
   unsuppressed form is SB4033.
   - Tracked by `bug-peel-family-classifiers` (journal 537).
-- [ ] **B121** (open; DD74). A redirected predicate call escapes SB4037:
+  - Landed in journal 720: `check_replacement_in_stmt` reads through
+    `value_command`, so `sub` and `gsub` are SB4033 (peel.10, .11).
+- [x] **B121** (open; DD74). A redirected predicate call escapes SB4037:
   with a void `f`, `if f >file`, `f >file || …`, `if ! f >file` and
   `if /bin/true && f >file` compile, where each unredirected call is
   SB4037. Found 2026-10-28 during F2; the same on base, branch and
   hand-parser, in both backends.
   - Tracked by `bug-peel-family-classifiers` (its B121 section).
+  - Landed in journal 720. Predicate marking looks beneath `!` and a
+    redirect through the shared `Statement::for_each_predicate_call`, so
+    every redirected form is SB4037 (peel.12-.18). The suppressed half
+    stays SB4076 (peel.21-.23). type_check's own copy of the traversal had
+    the same gap for SB4030, and it now uses the shared one (peel.38-.41).
 - [x] **B112** (open; DD95). `while - { … } { … }` sidesteps SB4027, a bug
   per DD95. Fixing it rewrites the branch's endck.10 and endck.11.
   - Landed in F1+F4 (journal 537): a `{ }` group behind `-` is SB4027
@@ -1500,18 +1538,23 @@ claims with program-level helpers.
 ### 19. DD58 collisions
 
 - [x] **B75** (duplicate; DD58). Same finding as B79.
-- [ ] **B77** (open; DD58, DD125). Function names exempt every read from
+- [x] **B77** (fixed; DD58, DD125). Function names exempted every read from
   SB5031.
   - Extended 2026-10-28 in `q-suppression-on-user-functions` (Related):
     `: $(( f ))`, Q2's replacement for `- f` on an `-> int` function,
     reads a non-int `f` as 0 without calling it.
   - Still live on `09a5bd49`, native and C: `$f` is empty and bare
     arithmetic `f` is zero. Backlog: `bug-function-name-read-as-variable`.
-- [ ] **B78** (open; DD58). DD58's variable/function collision is checked
+  - Fixed 2026-12-11 (journal 695): a read is SB4019, and a bare `f` in
+    `$(( ))` or `(( ))` is the call `(f)` is (SB4030 for a string
+    function); pinned by `58.77`-`58.85` and `58.92`.
+- [x] **B78** (fixed; DD58). DD58's variable/function collision was checked
   only for a plain assignment.
   - Still live on `09a5bd49`: `int f=3` and `str f=3` compile in both
     modes while `f=3` gets SB4019. Same backlog:
     `bug-function-name-read-as-variable`.
+  - Fixed 2026-12-11 (journal 695): DD#125's naming guard gives every binder
+    form SB4019; pinned by `58.7` and `58.68`-`58.76`.
 - [ ] **B79** (open; DD58, DD55). An int function as a pipeline stage: its
   value is read as an exit status, so `fn f -> int { echo hi; return 256 };
   f | readline s` succeeds; a subsequent echo prints `[hi]`.
@@ -1521,10 +1564,13 @@ claims with program-level helpers.
     status results are distinct types, so an int stage is SB4030 even with
     `-` (DD58, journal 573). Implementation remains open in
     `q-int-function-pipeline-status`; this finding is not fixed.
-- [ ] **B80** (open; DD58, DD75). `(len f)` on a function name ICEs in
-  native and yields garbage in C.
+- [x] **B80** (fixed; DD58, DD75). `(len f)` on a function name ICEd in
+  native and yielded garbage in C.
   - Still live on `09a5bd49`: native compilation exits 1 with
     `ICE: undefined arrlen: f`; C executes and prints an arbitrary integer.
     The ordinary `$(len f)` spelling already gets SB5039. Same backlog:
     `bug-function-name-read-as-variable`; the fix must choose the proper
     source diagnostic rather than supply a backend default.
+  - Fixed 2026-12-11 (journal 695): `(len f)` is a located SB4019 read, and
+    so is `len f`, instead of SB5039's "declare it"; pinned by `58.81` and
+    `58.87`.

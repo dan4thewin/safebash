@@ -52,7 +52,7 @@ the ignored-SIGCHLD wait case; it is not a complete macOS acceptance suite.
 Darwin's in-process capture uses an immediately unlinked
 regular file instead of memfd; its external-only capture still uses a pipe.
 See the [macOS build instructions](../README.md) and
-[platform decision](../../notes-exp/decisions/DD04-macos-posix-adapter.md).
+[platform decision](../../notes/decisions/DD140.04-macos-posix-adapter.md).
 
 | File | Responsibility and useful entry points |
 |---|---|
@@ -717,7 +717,7 @@ This avoids a fallible child write of an error payload. The pipe signals
 completion only; the error data is in the preallocated shared cell.
 The child uses prebuilt arguments and does not allocate or unwind
 inherited parent owners. The selected single-threaded model is recorded
-in [DD#2](../../notes-exp/decisions/DD02-foreground-fork-exec.md).
+in [DD#140.02](../../notes/decisions/DD140.02-foreground-fork-exec.md).
 
 The streaming additions reuse this protocol. `child-stdout-install`
 injects the child's first `dup2`, and the same PID-based check proves it
@@ -742,7 +742,7 @@ shows all three exits, then `continued`; checked mode raises the first
 stage's status **7**, while retaining the later failures. An upstream exit 7
 followed by two successful stages also fails. DG aligned this aggregation
 with native in
-[DD#3](../../notes-exp/decisions/DD03-external-pipeline-outcomes.md),
+[DD#140.03](../../notes/decisions/DD140.03-external-pipeline-outcomes.md),
 without changing the native compiler.
 
 The data path is:

@@ -36,7 +36,6 @@ pub(crate) struct Emitter<'a> {
     indent: usize,
     next_temp: usize,
     function: Option<&'a str>,
-    anonymous_body: bool,
     loops: Vec<LoopFrame>,
     loop_labels: Vec<(u64, TransferKind)>,
     pending: PendingTransfers,
@@ -59,7 +58,6 @@ impl<'a> Emitter<'a> {
             indent: 0,
             next_temp: 0,
             function: None,
-            anonymous_body: false,
             loops: Vec::new(),
             loop_labels: Vec::new(),
             pending: PendingTransfers::default(),
@@ -73,7 +71,7 @@ impl<'a> Emitter<'a> {
 
     pub fn render(mut self) -> Result<String, String> {
         self.admit()?;
-        self.line("// Generated from checked sash JSON IR version 9.");
+        self.line("// Generated from checked sash JSON IR version 10.");
         self.line("#include \"sash/source.hpp\"");
         self.line("");
         let source_names: Vec<_> = self.names.source_names().into_iter().cloned().collect();
@@ -464,14 +462,10 @@ impl<'a> Emitter<'a> {
     }
 
     fn return_kind(&self) -> Result<ResultKind, String> {
-        if self.anonymous_body {
-            Ok(ResultKind::Void)
-        } else {
-            Ok(self
-                .checked
-                .function(self.function.ok_or("return outside a function")?)?
-                .result)
-        }
+        Ok(self
+            .checked
+            .function(self.function.ok_or("return outside a function")?)?
+            .result)
     }
 
     fn line(&mut self, text: &str) {

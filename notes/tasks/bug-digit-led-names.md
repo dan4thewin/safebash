@@ -2,6 +2,7 @@ title: "Bug: a name that starts with a digit (`${1x}`, `${1_}`, `$1x` in arithme
 status: open
 priority: P2
 kind: bug
+component: [sash]
 depends: []
 gates:
   - "every program in the first table below is a compile error that names the malformed name, in both backends: none prints, none ICEs, none fails in gcc"
@@ -104,3 +105,16 @@ function's arity. The read therefore becomes a variable that is never bound:
 
 Found during the batch-531 port (step F14, finding B38). Filed under DG's
 rule for the port that questions and uncovered cases become backlog tasks.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: the declaration rows are fixed (SB4014 "invalid name
+`9z`" at 1:5 for str/int and 1:7 for const; bug-declaration-names-unvalidated,
+journal 681, specs declident.*). The read rows are unchanged:
+- `${1x}` and `${1_}` print []; `${1x:-d}` prints [d]; `${1x:?gone}` prints
+  `[` and then aborts.
+- `${1x:0:1}` ICEs natively at codegen/types.rs:119 ("no codegen slot for
+  `1x_0`"), while C prints [].
+- In C, `${1x:s/a/b/}` and `${1x:~}` fail in gcc (p1x_ptr/p1x_len undeclared).
+- Arithmetic reads `$1x` and `${1x}` as 0.
+- The controls [$1x] → [ax] and [$12] → [a2] are unchanged.

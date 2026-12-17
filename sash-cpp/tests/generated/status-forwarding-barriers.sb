@@ -9,14 +9,14 @@ fn operand -> int {
 fn writer { echo unpublished; return broken }
 fn body_result { return broken || /usr/bin/true }
 fn operand_result { return [[ "$(operand)" == 0 ]] || /usr/bin/true }
-fn capture_result { return target=$(writer) }
+fn capture_result { return _=$(writer) }
 ERR { echo "ERR:$?:$phase:${target:!}"; exit 31 }
 str route=$(arg 1 body)
 attest route -n
 if [[ $route == operand ]] {
     if operand_result { echo wrong } else { echo wrong }
 } elif [[ $route == capture ]] {
-    if capture_result { echo wrong } else { echo wrong }
+    if target=$(capture_result) { echo wrong } else { echo wrong }
 } else {
     if body_result { echo wrong } else { echo wrong }
 }

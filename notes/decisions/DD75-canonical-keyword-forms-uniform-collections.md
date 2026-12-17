@@ -143,7 +143,9 @@ handler — which silently returned 0 — be deleted.)
   to sit in the line above described a form that did not exist.
 - `keys <indexed array>` / `keys <scalar>` → **compile error**. An indexed
   array's keys are trivially `0..len-1`; iterate positions with a C-style
-  `for (( i=0; i < $(len a); i++ ))` (supported) or values with `@a`.
+  ~~`for (( i=0; i < $(len a); i++ ))` (supported)~~
+  `for (( i=0; i < (len a); i++ ))` (a nested `$( … )` is not an arithmetic
+  operand: DD#72 rule 3, SB4035) or values with `@a`.
 
 Map access is symmetric and both forms already work: **`$(keys m)`** splats the
 string keys, **`@m`** splats the values; `${m[$k]}` reads one value by key. No
@@ -408,6 +410,9 @@ Measured, the symmetry held in two positions and broke in exactly the one the
 DD named. `array k=( $(keys m) )` was SB5025, `array k=$(keys m)` was SB4064,
 and there was no out-param form — `keys m k` was SB5073. `$(keys m)` was
 for-in-only, full stop. The parenthetical described something unimplemented.
+(SB4064's advice, `k=(…)`, led only to the first form's SB5025. Journal 704
+brought `array k=$(keys m)` under SB5025 too, as §3 says, with advice that
+names the fill: `array k; keys m k`.)
 
 This surfaced as a **diagnostic contradiction**, which is how DG found it:
 `keys` was the only collection-valued name in `VALUE_ONLY_INTRINSICS`, so

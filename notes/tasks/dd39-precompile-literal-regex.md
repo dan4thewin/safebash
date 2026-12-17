@@ -1,7 +1,8 @@
 title: Precompile literal regex patterns at runtime init
 status: open
 priority: P3
-kind: work
+kind: compiler
+component: [sash, sash-rt]
 depends:
   - dd39-compiletime-regex-validation
 gates:
@@ -74,3 +75,22 @@ sites for that pattern reuse the cached compiled program.
   (or add `sash_regex_match_compiled` / `sash_regex_replace_compiled`)
 
 Ref: DD#39
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: DD39 R5 ("validated literals are to be compiled once
+for runtime reuse") is undelivered. The 2026-11-10 correction reopened it,
+journal 654 measured the cost, and status.md:308 says "Regex allocation/reuse
+remains separately owned". The five runtime entrypoints still call regcomp9 on
+every use (sash-rt/src/lib.rs:2906, 2945, 2994, 3066 and 3210). Probe: 4000
+iterations of `[[ $s =~ ^a ]]` with --heap-size=64M die with "regexp error:
+out of memory", rc 2; 256M passes.
+
+The comment at lib.rs:2908 ("Invalid regex is a runtime error") is stale:
+every pattern is now validated (DD39 R5/R6, DD132 R3), so NULL means engine
+OOM. Engine OOM prints "<argv0>: regexp error: out of memory" with rc 2
+(regexresult.32, regex.sh:1760-1764; kept deliberately in journal 648);
+allocator OOM prints "sash: out of memory (requested N bytes)" with rc 1
+(errtry.36, appendperf.4). A reuse design moves where engine allocation
+happens, so its gate should say which surface applies. The dependency
+dd39-compiletime-regex-validation is done.

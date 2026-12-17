@@ -2,6 +2,7 @@ title: "SB5037: a mutual-recursion cycle is reported once or twice, depending on
 status: open
 priority: P4
 kind: bug
+component: [sash]
 depends: []
 gates:
   - "DG picks R1 or R2 (no DD settles the count)"
@@ -49,3 +50,15 @@ C and native agree everywhere.
   to templates; DD81 keeps a top-level call before its definition external),
   so the call-site report duplicates the template's exactly and the dedup
   removes it.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: counts match the "after F2" column: bf24 2 (1:8 g, 2:8
+f), bf24s 1, bf24n 1, bf24p 2, bf24ps 1; `fn f { f; echo a; f; echo b }`
+reports 1:8 and 1:19. R2's parenthetical "DD81 keeps a top-level call before
+its definition external" is stale: DD81 now defers to DD86 hoisting, which
+bug-sb5041-text-for-arithmetic-uses owns.
+
+FLAG for DG: gate 1 needs R1 (one report per cycle) or R2 (one per recursive
+call); no DD settles the count. R2's "templates see every definition" is
+effectively DD86 hoisting.

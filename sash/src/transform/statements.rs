@@ -123,6 +123,8 @@ pub(super) fn collection_fill_target(
     state: &mut VersionState,
     block: BlockId,
 ) -> String {
+    // DD#97 rule 3: a fill introduces its target from here on.
+    state.introduced_collections.insert(name.to_string());
     if is_assoc && !state.scratch.contains(name) {
         return name.to_string();
     }
@@ -350,7 +352,7 @@ fn lower_fn_template(
         ssa.new_checkpoint_block(&format!("call_{}", name), CheckpointKind::FunctionTemplate);
     ssa.block_mut(fn_entry).terminator = Terminator::Goto(header);
     let saved_tail = state.enter_tail_loop(name, header);
-    let fn_exit = fns::lower_body(body, SourceBody::Function, None, ssa, state, header);
+    let fn_exit = fns::lower_body(body, None, ssa, state, header);
     state.tail_loop = saved_tail;
     state.args_counter = saved_counter;
     fns::exit_fn_body_scope(state, saved_ro);
@@ -1093,12 +1095,9 @@ fn empty_collection_value(name: &str, is_assoc: bool, state: &mut VersionState) 
 /// so the generic table-store path emits the `(null, i64)` int-cell encoding.
 fn wrap_int_cells(val: SsaValue) -> SsaValue {
     match val {
-        SsaValue::IndexedArray(elems) => SsaValue::IndexedArray(
-            elems
-                .into_iter()
-                .map(|e| SsaValue::IntCell(Box::new(e)))
-                .collect(),
-        ),
+        SsaValue::IndexedArray(elems) => {
+            SsaValue::IndexedArray(elems.into_iter().map(int_cell_element).collect())
+        }
         SsaValue::AssocArray(pairs) => SsaValue::AssocArray(
             pairs
                 .into_iter()
@@ -1106,6 +1105,36 @@ fn wrap_int_cells(val: SsaValue) -> SsaValue {
                 .collect(),
         ),
         _ => unreachable!("an int collection initializer must lower to a table literal"),
+    }
+}
+
+/// One element of an int list literal. A splat's source is an int collection
+/// (type check admits no other here), so its cells are copied raw rather than
+/// wrapped; any other element is one value stored as an int cell.
+fn int_cell_element(e: SsaValue) -> SsaValue {
+    match e {
+        SsaValue::ArraySplat {
+            array, disposition, ..
+        } => SsaValue::ArraySplat {
+            array,
+            disposition: disposition.map(int_cell_default),
+            int_cells: true,
+        },
+        e => SsaValue::IntCell(Box::new(e)),
+    }
+}
+
+/// An int splat's `:-` word is the one cell an empty source contributes, so it
+/// is stored as an int too; type check admitted only a DD#72 literal there.
+/// The `:?` message and the wordless `:~` are not cells and stay as they are.
+fn int_cell_default(d: crate::ssa::ArraySplatDisposition) -> crate::ssa::ArraySplatDisposition {
+    if !d.has_word || d.abort {
+        return d;
+    }
+    let word = super::expr_handlers::canonical_int_literal(*d.word);
+    crate::ssa::ArraySplatDisposition {
+        word: Box::new(SsaValue::IntCell(Box::new(word))),
+        ..d
     }
 }
 

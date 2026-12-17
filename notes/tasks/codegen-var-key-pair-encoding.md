@@ -2,6 +2,7 @@ title: "codegen var map keys a (name, version) pair into a String, then parses i
 status: open
 priority: P3
 kind: cleanup
+component: [sash]
 depends: []
 gates:
   - "no codegen helper re-derives a base name by parsing an SSA key suffix"
@@ -56,3 +57,16 @@ Note the doc comments on both helpers claimed keys could be bare `name`
 for version 0. They cannot — v0 is `name_0`. That falsehood is what made a
 collision bug look plausible and cost a round of investigation. Corrected
 in the surviving comment.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: two string decoders remain, codegen/redirects.rs
+422-441 (find_highest_version, parse_var_base_version) and codegen/values.rs
+1749-1756 (strip_ssa_version, used by lower_var_value ~554 and
+special_var_as_int ~1740). Both fallbacks have been unit-tested since
+6f6a66bc, and a test pins their `x_` divergence (values.rs:1819-1836). Native
+lookup is types::var_slot (types.rs:116), which ICEs on a miss. The gate's
+sweep total of 5583 is stale (14348 today).
+
+FLAG for DG: no choice among (a), (b) and (c) is recorded, and the file calls
+itself "not worth opening on its own account"; choose or close.

@@ -27,6 +27,7 @@ if returning {
 int round=0
 for (( round=0; round<3; round+=1 )) {
     /usr/bin/printf 'one\n' | while readline outer {
+        attest outer [[ $outer == one ]]
         /usr/bin/printf 'two\n' | while readline inner {
             echo "$round:${outer:!}:${inner:!}"
             if (( round<2 )) {

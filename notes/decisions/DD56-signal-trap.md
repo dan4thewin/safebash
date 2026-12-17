@@ -143,8 +143,9 @@ request already received.
 A legal adjacent acquisition/attest pair is protected from signal
 **dispatch**, not receipt. Check before acquisition; retain pending signals
 while its required resolution is incomplete; resume ordinary dispatch
-afterward. The protected region includes a single-use producer's return,
-reader conditions and direct replacement in a failed-attest branch.
+afterward. The protected region includes ~~a single-use producer's return~~ a
+captured function's return (2026-12-14, DD127), reader conditions and direct
+replacement in a failed-attest branch.
 Explicit exits and ordinary or fatal failures still transfer immediately.
 No implicit checkpoint is invented before an explicit failure transfer.
 A false reader path that skips attestation retains its actual taint state.

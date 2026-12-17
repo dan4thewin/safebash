@@ -50,5 +50,6 @@ if captured=$(forward_read 2>capture.err) {
     echo "capture:false:$?:${captured:!}"
 }
 if from_reader { echo wrong } else { echo "reader:$?" }
-str text=$(echo start; return forward_void >again.out)
+fn final_output { echo start; return forward_void >again.out }
+str text=$(final_output)
 echo "void-capture:${text:!}:calls:$calls"

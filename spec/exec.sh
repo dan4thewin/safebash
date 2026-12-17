@@ -342,7 +342,7 @@ run_sash 'echo main; EXIT { if close 100 { echo private } else { echo closed } }
 [[ $rc = 0 && $out = $'main\nclosed' && -z $rerr ]]; chk h128.ex.52
 
 # A capture's saved stdout and memfd must survive closes inside its body.
-run_sash 'str x=$(- close 3; - close 4; - close 5; - close 6; - close 7; - close 8; echo captured)
+run_sash 'fn f { - close 3; - close 4; - close 5; - close 6; - close 7; - close 8; echo captured; }; str x=$(f)
 attest x [[ -n $x ]]
 echo "[$x]"'
 [[ $rc = 0 && $out = '[captured]' && -z $rerr ]]; chk ex.53

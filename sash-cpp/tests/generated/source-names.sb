@@ -8,7 +8,7 @@ str temp0=global-temp
 str last_status=source-status
 str shutdown=source-shutdown
 str source_read=source-helper
-str same_name=binding
+str same_binding=binding
 str std=std-binding
 str sash=sash-binding
 str _lower=lower
@@ -22,7 +22,7 @@ fn class {
 }
 
 fn same_name {
-    echo "binding:$same_name"
+    echo "binding:$same_binding"
 }
 
 fn begin {

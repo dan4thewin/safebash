@@ -2,6 +2,7 @@ title: "Bug: `${10}` and `${01}` read an unbound variable inside a function; fou
 status: open
 priority: P2
 kind: bug
+component: [sash]
 depends: []
 gates:
   - "DG chooses (a) or (b) under Decision needed; the ruling is recorded as a DD75 addendum that also settles DD75's `$1..$n` / `$1..$9` disagreement"
@@ -93,3 +94,20 @@ matches bash, and the converter's output keeps compiling.
 
 Found during the batch-531 port (step F14, finding B38). Filed under DG's
 rule for the port that questions and uncovered cases become backlog tasks.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: unchanged.
+- Inside a function `${10}` reads []; called with 10 arguments it is SB5043
+  "called with 10".
+- `${01}` reads []; arithmetic `${01}+1` and `${10}+1` give 1.
+- `${09}` with 9 arguments gives SB5044 "argument 0 is unused".
+- Top-level `${10}`/`${01}` give SB5024.
+
+DD75's references have moved: `$1..$n` is at DD75:184 and 222 (table at 200)
+and `$1..$9` at 249; no addendum resolves them. DD101's `$(- arg 01)` still
+reads argument 1 ([a]).
+
+FLAG for DG: gate 1 needs (a) accept `${N}` for every N >= 1 including leading
+zeros (the task's recommendation) or (b) accept only `${1}`-`${9}`, recorded
+as a DD75 addendum.

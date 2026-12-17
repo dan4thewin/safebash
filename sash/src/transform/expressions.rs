@@ -56,6 +56,7 @@ pub(super) fn arg_to_value(expr: &Expr, state: &VersionState) -> SsaValue {
             return SsaValue::ArraySplat {
                 array: state.lookup(&resolve_args_name(&pe.name, state)),
                 disposition: Some(disposition),
+                int_cells: false,
             };
         }
     }
@@ -63,6 +64,7 @@ pub(super) fn arg_to_value(expr: &Expr, state: &VersionState) -> SsaValue {
         Some(array) => SsaValue::ArraySplat {
             array: state.lookup(&resolve_args_name(&array, state)),
             disposition: None,
+            int_cells: false,
         },
         None => expr_to_value(expr, state),
     }

@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup taint
-plan=561
+plan=596
 echo "1..$plan" >&3
 
 set +e
@@ -220,7 +220,7 @@ run_sash 'x="hello"; echo $x'
 [[ $rc = 0 && $out = "hello" && -z $err ]]; chk 24.15
 
 # 24.16 an attest predicate SHALL NOT run code: no `$( … )`, `$(<…)` or
-# `$(( … ))` in it (SB5098; atpred.1, .3-.8, .13-.31)
+# `$(( … ))` in it (SB5098; atpred.1, .3, .5-.8, .13-.29, .31)
 run_sash 'x=$(- getenv HOME)
 attest x [[ $(echo yes) == yes ]]
 echo $x'
@@ -555,11 +555,15 @@ run_sash 'x=$(- getenv HOME)
 attest x [[ $x =~ ^NEVER$ ]]
 echo $x'
 [[ $rc = 1 && $rerr == *"attest: x = '"* && $rerr == *"failed the gate" ]]; chk 24.20
-# 24.21-24.29 (journal 537; batch-531 B25, B31; DD#24): a `-` or `!` on a
-# reader pipeline's stage must not change the reader's taint. `-` on the
-# source stage hid the source, so x came out clean (B25, CRITICAL). `-` or
-# `!` on the reader stage hid the clean producer, so 24.22-24.25 got a false
-# SB5020 and 24.28/24.29 a false SB5067 (B31).
+# 24.21-24.27 and 24.30-24.32 (journal 537; batch-531 B25, B31; DD#24): a
+# `-` or `!` on a reader pipeline's stage must not change the reader's taint.
+# `-` on the source stage hid the source, so x came out clean (B25,
+# CRITICAL). `-` or `!` on the reader stage hid the clean producer, so
+# 24.22-24.25 got a false SB5020 and 24.28/24.29 a false SB5067 (B31). Since
+# DD#127 a pipe read is tainted whatever its producer, and since 2026-12-14 a
+# function's own taint may not leave its body, so 24.32 pins SB5067 on the
+# original 24.28 program; 24.30/24.31 replace 24.28/24.29 with readers into a
+# local.
 printf 'secret\n' > b25.txt
 # 24.21 `- source | readline x`: x is tainted. It printed the file
 run_sash '- /bin/cat b25.txt | readline x
@@ -591,18 +595,24 @@ echo "[$x]"'
 run_sash 'if - /bin/cat b25.txt | ! readline x { echo "neg" } else { echo "pos[$x]" }'
 [[ $rc != 0 && -z $out \
    && $err == *':1:65: error [SB5020] tainted variable $x used without attest'* ]]; chk 24.27
-# 24.28 `! readline x` in a return producer: the read succeeds, so p fails.
-#       Force the read explicitly to observe the status rather than taint.
+# 24.30 `! readline x` in a return producer: the read succeeds, so p fails.
+#       The reader targets a local: under DD#127's no-transposition rule
+#       (2026-12-14) a reader into a global would leave p's own taint escaping
+#       its body (24.32). The local is read once first only to satisfy SB5050.
+run_sash 'fn p { str x=init; echo "[$x]"; return echo abc | ! readline x }
+if p { echo t } else { echo f }'
+[[ $rc = 0 && $out = $'[init]\nf' && -z $rerr ]]; chk 24.30
+# 24.31 (positive) ... `- readline x`: the read fails at EOF, but its verdict
+#       does not join, so `:` decides
+run_sash 'fn p { str x=init; echo "[$x]"; return : | - readline x }
+if p { echo t } else { echo f }'
+[[ $rc = 0 && $out = $'[init]\nt' && -z $rerr ]]; chk 24.31
+# 24.32 a return reader into a global escapes p's body: no statement after the
+#       return producer can attest it, so it is SB5067 at the reader
 run_sash 'str x=init
 fn p { return echo abc | ! readline x }
 if p { echo "t[${x:!}]" } else { echo "f[${x:!}]" }'
-[[ $rc = 0 && $out = "f[abc]" && -z $rerr ]]; chk 24.28
-# 24.29 (positive) ... `- readline x`: the read fails at EOF, but its verdict
-#       does not join, so `:` decides
-run_sash 'str x=init
-fn p { return : | - readline x }
-if p { echo "t[${x:!}]" } else { echo "f[${x:!}]" }'
-[[ $rc = 0 && $out = "t[]" && -z $rerr ]]; chk 24.29
+[[ $rc != 0 && $err == *':2:15: error [SB5067] `p` leaves the global `x` tainted via `readline`'* ]]; chk 24.32
 # dd78.1-dd78.7 DD#78 closed the `:-` taint hole with a read discipline: the
 # default was an interpolating word, so the checker had to walk it and prove
 # whatever it expanded to was clean. DG retired that on 2026-09-30 -- "let's
@@ -710,16 +720,18 @@ run_sash 'a=5; b=$a; c=$b; echo $c'
 # ── Multi-statement / pipeline command substitution taint (DG 2026-08-19). The
 # whole body is scanned for externals — a pipeline/multi-stmt body that runs an
 # external captures TAINTED output (was a hole: only stmts.first() was checked,
-# so `$(a | b)` / `$(x=1; cat f)` bypassed the scan). Compile-time, all modes. ──
+# so `$(a | b)` / `$(x=1; cat f)` bypassed the scan). Compile-time, all modes.
+# DD139 leaves a capture one producer, so the statement list moved into a
+# function (mcs.5). mcs.2 and mcs.3 retired with the anonymous body;
+# outflow.10 pins mcs.3's clean builtin-only output for a function. ──
 # mcs.1 pipeline body with an external stage → tainted use rejected
 run_sash 'x=$(cat /etc/hostname | tr a b); echo $x'
 [[ $rc != 0 && -z $out && $err == *SB5020* ]]; chk mcs.1
-# mcs.2 multi-statement body running an external → tainted
-run_sash 'echo $(y=1; cat /etc/hostname)'
-[[ $rc != 0 && -z $out && $err == *SB5020* ]]; chk mcs.2
-# mcs.3 a purely-clean body (builtins only) is NOT tainted — capture is usable
-run_sash 'x=$(echo a; echo b); echo "[$x]"'
-[[ $rc = 0 && $out == $'[a\nb]' && -z $err ]]; chk mcs.3
+# mcs.5 a captured function whose external is not its first statement →
+#       tainted (the whole body is scanned)
+run_sash 'fn g { y=1; cat /etc/hostname }
+echo $(g)'
+[[ $rc != 0 && -z $out && $err == *':2:6: error [SB5020]'* ]]; chk mcs.5
 # mcs.4 attesting the tainted pipeline capture makes it usable
 run_sash 'x=$(/bin/echo hi | /usr/bin/tr h H); attest x [[ -n $x ]]; echo $x'
 [[ $rc = 0 && $out = "Hi" && -z $err ]]; chk mcs.4
@@ -989,9 +1001,11 @@ done
 for v in @a; do /bin/echo "$v"; done'
 [[ $rc != 0 && -z $out && $err == *SB5020* ]]; chk bfb.16
 
-# ── DD#127: single-use functions may pass their own taint to the caller ──
-# An adjacent in-body attest still works. Without it, the caller receives
-# taint and must attest before reading; shared functions are pinned below.
+# ── DD#127: a function's own taint may not escape its body ──
+# An adjacent in-body attest still works. Without it the escape is SB5067 at
+# the acquisition, whatever the call count: the 2026-12-14 no-transposition
+# rule retired the single-use exception that let a caller attest instead.
+# The caller sees no own taint, so no SB5020 is relayed to its reads.
 # bfb.17 taint a global and attest it adjacently — the caller reads it clean
 run_sash 'array g=()
 fn f {
@@ -1002,14 +1016,16 @@ f
 for v in @g { /bin/echo $v }' one two
 [[ $rc = 0 && $out = $'one\ntwo' && -z $rerr ]]; chk bfb.17
 
-# bfb.18 without the attest, the single-use call taints the caller's global
+# bfb.33 without the attest, even a single-use call is refused at the source
 run_sash 'array g=()
 fn f {
     argv 1 g
 }
 f
 for v in @g { /bin/echo $v }'
-[[ $rc != 0 && -z $out && $err == *SB5020* && $err != *SB5067* ]]; chk bfb.18
+[[ $rc != 0 && -z $out \
+   && $err == *':3:5: error [SB5067] `f` leaves the global `g` tainted via `argv`'* \
+   && $err != *SB5020* ]]; chk bfb.33
 
 # bfb.19 the in-body attest is a real runtime gate, not a compile-time waiver
 run_sash 'array g=()
@@ -1021,7 +1037,8 @@ f
 for v in @g { /bin/echo $v }' "" two
 [[ $rc != 0 && $rerr == *"attest: g failed the gate"* ]]; chk bfb.19
 
-# bfb.20 one branch attesting does not excuse another that leaves it tainted
+# bfb.34 one branch attesting does not excuse another that leaves it tainted;
+# only the unattested branch is blamed
 run_sash 'array g=()
 fn f {
     if (( 1 == 1 )) {
@@ -1033,9 +1050,11 @@ fn f {
 }
 f
 for v in @g { /bin/echo $v }'
-[[ $rc != 0 && -z $out && $err == *SB5020* && $err != *SB5067* ]]; chk bfb.20
+[[ $rc != 0 && -z $out && $(grep -c SB5067 <<< "$err") = 1 \
+   && $err == *':7:9: error [SB5067] `f` leaves the global `g` tainted via `argv`'* \
+   && $err != *SB5020* ]]; chk bfb.34
 
-# bfb.21 the call invalidates the caller's earlier attest
+# bfb.35 the caller's earlier attest does not excuse the body's own taint
 run_sash 'array g=()
 argv 1 g
 attest v in g [[ -n $v ]]
@@ -1044,7 +1063,9 @@ fn f {
 }
 f
 for v in @g { /bin/echo $v }'
-[[ $rc != 0 && -z $out && $err == *SB5020* && $err != *SB5067* ]]; chk bfb.21
+[[ $rc != 0 && -z $out \
+   && $err == *':5:5: error [SB5067] `f` leaves the global `g` tainted via `argv`'* \
+   && $err != *SB5020* ]]; chk bfb.35
 
 # bfb.22 a body that never touches an already-tainted global is not blamed
 run_sash 'array g=()
@@ -1057,50 +1078,48 @@ attest v in g [[ -n $v ]]
 for v in @g { /bin/echo $v }' one
 [[ $rc = 0 && $out = $'hi\none' && -z $rerr ]]; chk bfb.22
 
-# ── DD#127: an anonymous capture body is single-use ─────────────────────
-# Its writes persist (DD#86); leaving taint is legal, reading it is not.
-# bfb.23 no read follows the write, so no attest is required
+# ── DD#127: a captured call is an ordinary call site ────────────────────
+# A captured function's writes persist (captures provide no isolation, DD#86),
+# so its own taint is judged exactly as for a bare call: escaping the body is
+# SB5067 at the acquisition. bfb.23-28 pinned the anonymous-capture forms DD139
+# retired; their function forms bfb.29, bfb.30 and bfb.32 pinned the retired
+# single-use exception and became bfb.36-38 (2026-12-14). bfb.17 and bfb.19
+# pin the adjacent in-body attest.
+# bfb.36 an escape is refused even when nothing reads the tainted global
 run_sash 'str t=clean
 /bin/echo $t
-str q=$(t=$(- getenv HOME); echo x)
+fn g { t=$(- getenv HOME); echo x }
+str q=$(g)
 /bin/echo $q'
-[[ $rc = 0 && $out = $'clean\nx' && -z $err && -z $rerr ]]; chk bfb.23
-# bfb.24 the sanctioned per-use bypass is legal for this single-use body
+[[ $rc != 0 && -z $out \
+   && $err == *':3:8: error [SB5067] `g` leaves the global `t` tainted via an assignment'* ]]; chk bfb.36
+# bfb.37 …and a caller-side `:!` read does not excuse it
 run_sash 'str t=clean
-str q=$(t=$(- getenv HOME); echo x)
+fn g { t=$(- getenv HOME); echo x }
+str q=$(g)
 /bin/echo $q
 /bin/echo $t:!'
-[[ $rc = 0 && $out == $'x\n'* && -z $err && -z $rerr ]]; chk bfb.24
-# bfb.25 the repair is the same one a function body gets: an ADJACENT in-body
-# attest. The write still escapes (DD#86), and the attest is a real runtime
-# gate, not a compile-time waiver.
+[[ $rc != 0 && -z $out \
+   && $err == *':2:8: error [SB5067] `g` leaves the global `t` tainted via an assignment'* ]]; chk bfb.37
+# bfb.31 a NON-adjacent in-body attest is R1 (SB5088), not SB5067
 run_sash 'str t=clean
-str q=$(t=$(- getenv HOME); attest t [[ -n $t ]]; echo x)
+fn g { t=$(- getenv HOME); echo mid; attest t [[ -n $t ]]; echo x }
+str q=$(g)
 /bin/echo $q
 /bin/echo $t'
-[[ $rc = 0 && $out == x* && -z $err ]]; chk bfb.25
-# bfb.26 a NON-adjacent in-body attest is R1 (SB5088), not SB5067 — the two
-# rules stay distinct inside a body exactly as they do inside a function
-run_sash 'str t=clean
-str q=$(t=$(- getenv HOME); echo mid; attest t [[ -n $t ]]; echo x)
-/bin/echo $q
-/bin/echo $t'
-[[ $rc != 0 && -z $out && $err == *SB5088* ]]; chk bfb.26
-# bfb.27 control: a name the body INTRODUCES is body-local (DD#86), so
-# tainting it is not a global leak and must stay quiet
-run_sash 'str q=$(str L=$(- getenv HOME); attest L [[ -n $L ]]; echo $L)
-/bin/echo $q'
-[[ $rc = 0 && -n $out && -z $err ]]; chk bfb.27
-# bfb.28 both the capture and its enclosing function have one call site;
-# neither requires an in-body attest when nobody reads the tainted global
+[[ $rc != 0 && -z $out && $err == *':2:38: error [SB5088]'* \
+   && $err != *SB5067* ]]; chk bfb.31
+# bfb.38 a capture nested in another function's body is refused the same way
 run_sash 'str t=clean
 /bin/echo $t
+fn g { t=$(- getenv HOME); echo x }
 fn f {
-    str q=$(t=$(- getenv HOME); echo x)
+    str q=$(g)
     /bin/echo $q
 }
 f'
-[[ $rc = 0 && $out = $'clean\nx' && -z $err && -z $rerr ]]; chk bfb.28
+[[ $rc != 0 && -z $out \
+   && $err == *':3:8: error [SB5067] `g` leaves the global `t` tainted via an assignment'* ]]; chk bfb.38
 
 # ── DD#91: the `:!` taint-override MODIFIER (orthogonal to the dispositions) ──
 # A forced read — use a tainted value without an attest predicate
@@ -1355,6 +1374,19 @@ run_sash 'x=$(printf 123)
 attest x (( y = 5 ))
 echo $(( y ))'
 [[ $rc != 0 && -z $out && $err == *SB5054* && $err != *SB4020* ]]; chk 93.42
+# 93.64-93.65 (journal 705) a parenthesized operand references the attested
+# name too. The 93.42 check walked past it and asked for a reference that was
+# already there (SB5054).
+# 93.64 a valid integer binds
+run_sash 'str s=$(- arg 1)
+attest s (( n = (s) ))
+echo $(( n ))' 5
+[[ $rc = 0 && $out = 5 && -z $err ]]; chk 93.64
+# 93.65 …and anything else fails the gate
+run_sash 'str s=$(- arg 1)
+attest s (( n = (s) ))
+echo $(( n ))' x
+[[ $rc != 0 && -z $out && -z $err && $rerr == *"attest: s = 'x' failed the gate"* ]]; chk 93.65
 # 93.43 …and the predicate must be an assignment at all
 run_sash 'x=$(printf 123)
 attest x (( x ))
@@ -1721,11 +1753,10 @@ run_sash 'x=$(- arg 1); array z=($(( ${x:-0} ))); if [[ ${z[0]} == 7 ]]; then ec
 run_sash 'int n=5; int array z=($(( n + 1 ))); echo "${z[0]}"'
 [[ $rc = 0 && $out = "6" && -z $err ]]; chk atint.16
 # ── The SB4030 shield ────────────────────────────────────────────────
-# `check_arith_taint` has no arm for a BARE name in arithmetic
-# (`ArithExpr::Var` / `DollarVar`), and `walk_arith_expansion_roots` hands it
-# none, because neither variant carries an `Expr`. Both rely on the same
-# claim: **a tainted int is not constructible**, so a bare name in arithmetic
-# is either clean or not an int. That claim lived only in a doc comment.
+# Numeric operands (`ArithExpr::Var` / `DollarVar`) rely on the claim that
+# **a tainted int is not constructible**, so a bare name in arithmetic is
+# either clean or not an int. A scalar intrinsic's word operand is different:
+# `(strlen $x)` reads a string value and owes the ordinary taint check.
 # These pin it. If any of atint.17-atint.21 starts COMPILING, the comment is
 # wrong and both walkers need the arm they currently do without.
 
@@ -1759,6 +1790,94 @@ run_sash 'int n=$(- getenv SASH_SPEC_NOPE); echo "$(( n ))"'
 # array, which makes this the route an attacker would actually try.)
 run_sash 'read arr; int n=${arr[0]}; echo "$(( n ))"'
 [[ $rc != 0 && -z $out && $err == *"SB5020"* ]]; chk atint.21
+
+# DD#102: arithmetic strlen reads its value just as the capture spelling does.
+run_sash 't=$(- arg 1)
+echo $(( (strlen $t) ))' hello
+[[ $rc != 0 && -z $out \
+   && $err == *':2:6: error [SB5020] tainted variable $t used without attest'* ]]; chk atint.22
+
+run_sash 't=$(- arg 1)
+echo $(( 1 + (strlen (($t))) ))' hello
+[[ $rc != 0 && -z $out && $err == *SB5020* && $err == *'$t'* ]]; chk atint.23
+
+run_sash 't=$(- arg 1)
+int n=$(( (strlen $t) ))
+echo $n' hello
+[[ $rc != 0 && -z $out && $err == *SB5020* && $err == *'$t'* ]]; chk atint.24
+
+run_sash 't=$(- arg 1)
+int n=0
+(( n = (strlen $t) ))
+echo $n' hello
+[[ $rc != 0 && -z $out && $err == *SB5020* && $err == *'$t'* ]]; chk atint.25
+
+run_sash 't=$(- arg 1)
+if (( (strlen $t) > 3 )) { echo long }' hello
+[[ $rc != 0 && -z $out && $err == *SB5020* && $err == *'$t'* ]]; chk atint.26
+
+run_sash 't=$(- arg 1)
+while (( (strlen $t) > 3 )) { echo long; break }' hello
+[[ $rc != 0 && -z $out && $err == *SB5020* && $err == *'$t'* ]]; chk atint.27
+
+# The C-style loop slots lower differently: assignments versus a condition.
+run_sash 't=$(- arg 1)
+int n=0
+for (( n = (strlen $t); n < 1; n++ )) { echo $n }' hello
+[[ $rc != 0 && -z $out && $err == *SB5020* && $err == *'$t'* ]]; chk atint.28
+
+run_sash 't=$(- arg 1)
+int n=0
+for (( ; n < (strlen $t); n++ )) { echo $n }' hello
+[[ $rc != 0 && -z $out && $err == *SB5020* && $err == *'$t'* ]]; chk atint.29
+
+run_sash 't=$(- arg 1)
+int n=0
+for (( ; n < 1; n += (strlen $t) )) { echo $n }' hello
+[[ $rc != 0 && -z $out && $err == *SB5020* && $err == *'$t'* ]]; chk atint.30
+
+# Collection stores use the sibling taint predicate, not the scalar reporter.
+run_sash 't=$(- arg 1)
+int array a=($(( (strlen $t) )))
+echo ${a[0]}' hello
+[[ $rc != 0 && -z $out && $err == *SB5021* ]]; chk atint.31
+
+run_sash 't=$(- arg 1)
+int map m=([k]=0)
+m[k]=$(( (strlen $t) ))
+echo ${m[k]}' hello
+[[ $rc != 0 && -z $out && $err == *SB5021* ]]; chk atint.32
+
+run_sash 't=$(- arg 1)
+int array a=(0 1 2 3 4 5)
+echo $(( a[(strlen $t)] ))' hello
+[[ $rc != 0 && -z $out && $err == *SB5020* && $err == *'$t'* ]]; chk atint.33
+
+# Attest, explicit per-read overrides, and len's cardinality exception remain.
+run_sash 't=$(- arg 1)
+attest t [[ $t == hello ]]
+int n=$(( (strlen ($t)) ))
+echo "$(strlen $t):$n"' hello
+[[ $rc = 0 && $out = '5:5' && -z $err && -z $rerr ]]; chk atint.34
+
+run_sash 't=$(- arg 1)
+int n=$(( (strlen ${t:!}) ))
+echo "$(strlen ${t:!}):$n"' hello
+[[ $rc = 0 && $out = '5:5' && -z $err && -z $rerr ]]; chk atint.35
+
+run_sash 'argv 1 a
+echo "$(len a):$(( (len a) ))"' hello world
+[[ $rc = 0 && $out = '2:2' && -z $err && -z $rerr ]]; chk atint.36
+
+run_sash 't=$(- arg 1)
+echo "$(( (strlen t) )):${t:!}"' hello
+[[ $rc = 0 && $out = '1:hello' && -z $err && -z $rerr ]]; chk atint.37
+
+SASH_CFLAGS=--no-taint run_sash 't=$(- arg 1)
+int n=$(( (strlen $t) ))
+echo $n' hello
+[[ $rc = 0 && $out = 5 && -z $err && -z $rerr ]]; chk atint.38
+
 # 61.1-61.7 DD#61: a tainted value must not reach an array/map element through
 # a `:-` default. These were the specs that closed a real hole, and they still
 # pin the same programs -- but the mechanism under them changed on 2026-09-30.
@@ -1970,84 +2089,26 @@ for v in @{g:!} { echo "[$v]" }'
 [[ $rc = 0 && $out == "[a]
 [b]" && -z $rerr ]]; chk 91.38
 
-# ── DD#86: the front end taint-checks a `$( … )` body ──────────────────────
-# `check_cmdsub_inner_reads` was the only thing that looked inside a body: it
-# matched `if let StmtKind::Command`, so a Declaration / If / While / Redirected
-# statement was skipped outright, and it measured every read against the OUTER
-# tainted set, which never heard of a name the body itself defined. The net
-# effect was that NOTHING in a body was checked — every case below reached the
-# SSA backstop instead, with no SB code and no span. `taint_stmt` now descends
-# into `cmdsub_bodies()` with a cloned set, exactly as `taint_function_body`
-# does for the construct DD#86 says a body behaves like.
-#
-# Each spec asserts the SB code AND that the diagnostic is located — the
-# message must carry a `:LINE:COL:` span (the leading filename differs by
-# mode — native compiles with `-c`, the c backend from `.input.sash`), because
-# the backstop's
-# message is the thing being replaced and it carries neither a code nor a span. The backstop itself is still tested — see `bkstp.*` in
-# taint_switch.sh, which now turns the front end off to reach it.
+# ── DD#86: the front end taint-checks a capture's producer ─────────────────
+# `check_cmdsub_inner_reads` once matched only `StmtKind::Command` and measured
+# every read against the OUTER tainted set, so nothing in a capture body was
+# checked: every case reached the SSA backstop, with no SB code and no span.
+# cbt.1-cbt.10 pinned the repair statement kind by statement kind. DD139
+# leaves a capture one producer, so two of those positions survive: an
+# argument (capwalk.1 pins it, located and reported once) and a redirect
+# target, below. The backstop itself is still tested — see `bkstp.*` in
+# taint_switch.sh, which turns the front end off to reach it.
 
-# cbt.1 a builtin's argument
-run_sash 'str q=$(str h=$(- getenv HOME); echo "$h")
-attest q [[ -n $q ]]
-/bin/echo "$q"'
-[[ $rc != 0 && -z $out && $err == *SB5020* && $err == *:[0-9]*:[0-9]*:* ]]; chk cbt.1
-# cbt.2 a test operand — an `if` body is not a Command, so the old walk skipped
-#       the whole statement
-run_sash 'str q=$(str h=$(- getenv HOME); if [[ -n $h ]]; then /bin/echo y; fi)
-attest q [[ -n $q ]]
-/bin/echo "$q"'
-[[ $rc != 0 && -z $out && $err == *SB5020* && $err == *:[0-9]*:[0-9]*:* ]]; chk cbt.2
-# cbt.3 a redirect target — the position that let an environment variable
-#       choose a filename (the original P1 report)
-run_sash 'str q=$(str h=$(- getenv HOME); /bin/echo x > $h)
+# cbt.11 a redirect target — the position that let an environment variable
+#        choose a filename (the original P1 report). `2>&1` keeps the capture
+#        fed, so this is not SB4075's always-empty capture.
+run_sash 'str h=$(- getenv HOME)
+str q=$(/bin/echo x 2>&1 > $h)
 attest q [[ -z $q ]]
 /bin/echo "[$q]"'
-[[ $rc != 0 && -z $out && $err == *SB5020* && $err == *:[0-9]*:[0-9]*:* ]]; chk cbt.3
-# cbt.4 a `while` condition
-run_sash 'str q=$(str h=$(- getenv HOME); while [[ -n $h ]]; do break; done; /bin/echo y)
-attest q [[ -n $q ]]
-/bin/echo "$q"'
-[[ $rc != 0 && -z $out && $err == *SB5020* && $err == *:[0-9]*:[0-9]*:* ]]; chk cbt.4
-# cbt.5 a subscript value gets the more specific SB5021, as it does outside
-run_sash 'str q=$(array a=(z); str h=$(- getenv HOME); a[0]=$h; /bin/echo "${a[0]}")
-attest q [[ -n $q ]]
-/bin/echo "$q"'
-[[ $rc != 0 && -z $out && $err == *SB5021* && $err == *:[0-9]*:[0-9]*:* ]]; chk cbt.5
-# cbt.6 the tainted definition must be visible to LATER statements in the same
-#       body — hole 2. The read is two statements after the definition.
-run_sash 'str q=$(str h=$(- getenv HOME); /bin/echo start; /bin/echo "$h")
-attest q [[ -n $q ]]
-/bin/echo "$q"'
-[[ $rc != 0 && -z $out && $err == *SB5020* ]]; chk cbt.6
-# cbt.7 a wrapper statement inside the body recurses like any other
-run_sash 'str v=a
-str q=$(if [[ $v == a ]]; then str h=$(- getenv HOME); /bin/echo "$h"; fi)
-attest q [[ -n $q ]]
-/bin/echo "$q"'
-[[ $rc != 0 && -z $out && $err == *SB5020* ]]; chk cbt.7
-# cbt.8 the duplication guard. `taint_stmt` descends unconditionally while
-#       `taint_child_bodies` still walks `structural_bodies()`; take the body
-#       twice and this prints SB5020 once per path.
-run_sash 'str v=a
-int i=0
-str q=$(while (( i < 1 )); do if [[ $v == a ]]; then str h=$(- getenv HOME); /bin/echo "$h"; fi; i=$(( i + 1 )); done)
-attest q [[ -n $q ]]
-/bin/echo "$q"'
-[[ $rc != 0 && -z $out && $(grep -c SB5020 <<< "$err") = 1 ]]; chk cbt.8
-# cbt.9 attesting INSIDE the body clears it, so the descent is a real taint
-#       walk and not a blanket rejection of bodies that touch a source
-run_sash 'str q=$(str h=$(- getenv HOME); attest h [[ -n $h ]]; /bin/echo "$h")
-attest q [[ -n $q ]]
-/bin/echo "[$q]"'
-[[ $rc = 0 && -n $out && -z $err ]]; chk cbt.9
-# cbt.10 control: a body with no tainted read is untouched by the descent
-run_sash 'str q=$(str h=ok; /bin/echo "$h")
-attest q [[ -n $q ]]
-/bin/echo "$q"'
-[[ $rc = 0 && $out = "ok" && -z $err ]]; chk cbt.10
+[[ $rc != 0 && -z $out && $err == *':2:28: error [SB5020]'* ]]; chk cbt.11
 
-# ── capwalk.1-capwalk.11 — a `$( )` body is walked once, before its statement ──
+# ── capwalk.1-capwalk.13 — a `$( )` body is walked once, before its statement ──
 # Batch 531's B29/B30. A capture body used to be walked twice: in full by
 # `taint_cmdsub_bodies`, which ran AFTER the statement's own effect, and
 # partially by a shallow read check wherever a capture can sit (a right side,
@@ -2114,12 +2175,16 @@ array b=("$(- join a ,)")
 echo "$n ${b[0]}"'
 [[ $rc != 0 && -z $out \
    && $err == *":4:20: error [SB5020] join of tainted collection 'a' without attest"* ]]; chk capwalk.7
-# capwalk.8 a call's arguments are read before it fills its slots: `fill`
-#           refills `g` from argv, but `"${g[0]}"` was read while `g` was clean
+# capwalk.13 a call's arguments are read before it fills its slots — but a
+#           call can no longer leave a slot newly tainted: a body may not
+#           place received taint in a collection (SB5021), and its own taint
+#           may not escape (SB5067, 2026-12-14). capwalk.8 observed the order
+#           through `fill`'s argv; that fill is now refused at its source.
 run_sash 'fn fill { argv A; echo "$1" }
 array g=(x)
 fill "${g[0]}" =g'
-[[ $rc = 0 && $out = "x" && -z $err && -z $rerr ]]; chk capwalk.8
+[[ $rc != 0 && -z $out \
+   && $err == *':1:11: error [SB5067] `fill` leaves the collection slot `A` tainted via `argv`'* ]]; chk capwalk.13
 # capwalk.9 a tainted read in an argument's capture is reported once (the
 #           capture's own bare use is a separate report)
 run_sash 't=$(- getenv HOME)
@@ -2728,7 +2793,10 @@ attest x [[ $x =~ ^[a-z]+$ ]]
 # intrinsics, `getenv`, `$(<file)` and `$(( ))` evaluated in place, so a
 # `getenv` or `$(<file)` comparand blessed whatever the attacker supplied.
 # The skipped ids atpred.2 and .9-.12 pinned in-place evaluation the strict
-# rule removes; their programs are rejected at .17-.19.
+# rule removes; their programs are rejected at .17-.19. atpred.4 and .30 held a
+# statement list in a capture, which DD139 refuses first (SB5113): atpred.8
+# still pins the not-one-plain-command text for a pipeline, and atpred.17 the
+# rule inside a function body.
 
 # atpred.1 a user function in a predicate capture would receive the value
 run_sash 'fn f { echo b }
@@ -2746,29 +2814,23 @@ echo "$n"'
 [[ $rc != 0 && -z $out && $err == *SB5098* \
    && $err == *'its arithmetic calls function `f`'* ]]; chk atpred.3
 
-# atpred.4 a capture body of several statements runs code
-run_sash 'x=$(- arg 1)
-attest x [[ $x == $(y=b; echo $y) ]]
-echo "$x"' b
-[[ $rc != 0 && -z $out && $err == *:2:19:*SB5098* \
-   && $err == *'runs something other than one plain command'* ]]; chk atpred.4
-
-# atpred.5 a suppressed capture lowers as a body, even with an in-place head
+# atpred.5 a suppressed capture runs code, even with an in-place head
 run_sash 'x=$(- arg 1)
 attest x [[ $x == $(- toupper b) ]]
 echo "$x"' B
 [[ $rc != 0 && -z $out && $err == *:2:19:*SB5098* \
    && $err == *'`$(- …)` is a suppressed capture'* ]]; chk atpred.5
 
-# A statement builtin runs code; the predicate rule reaches EXIT.
+# The predicate rule reaches EXIT. (h128.atpred.6 used `$(read y)`, a
+# statement builtin, which DD139 refuses in any capture.)
 run_sash 'EXIT {
   x=$(- getenv HOME)
-  attest x [[ $x == $(read y) ]]
+  attest x [[ $x == $(echo b) ]]
   echo "$x"
 }
 echo main'
 [[ $rc != 0 && -z $out && $err == *:3:21:*SB5098* \
-   && $err == *'`$(read …)` runs `read`'* ]]; chk h128.atpred.6
+   && $err == *'`$(echo …)` runs `echo`'* ]]; chk h128.atpred.7
 
 # atpred.7 a shape rule, not a taint rule: it holds under --no-taint, where
 # SB5020 is silent
@@ -2915,12 +2977,6 @@ echo "ok $x"' no
 [[ $rc = 1 && -z $out && -z $err \
    && $rerr == *"attest: x = 'no' failed the gate"* ]]; chk atpred.29
 
-# atpred.30 the rule reaches an attest inside a capture body
-run_sash 'y=$(x=$(- arg 1); attest x [[ $x == $(echo b) ]]; echo "$x")
-echo "$y"' b
-[[ $rc != 0 && -z $out && $err == *:1:37:*SB5098* \
-   && $err == *'`$(echo …)` runs `echo`'* ]]; chk atpred.30
-
 # atpred.31 the sugar is the one way code reaches a Part D value's `${…}`
 # import; reported at the attest
 run_sash 't=2
@@ -2956,16 +3012,19 @@ check'
 [[ $rc != 0 && $err == *":4:1: error [SB5088]"*
    && $err == *'`check`, called here with `x` tainted'* ]]; chk gflow.3
 
-# A single-use call is one compound statement for caller-side adjacency.
+# A call is not one compound statement for caller-side adjacency: the body's
+# own taint may not escape it, whatever its call count (2026-12-14), so a
+# caller attest cannot excuse it.
 run_sash 'str x=clean
 fn fill { x=$(/bin/echo dirty) }
 fill
 attest x [[ $x == dirty ]]
 echo "$x"'
-[[ $rc = 0 && $out = dirty && -z $err && -z $rerr ]]; chk gflow.4
+[[ $rc != 0 && -z $out \
+   && $err == *':2:11: error [SB5067] `fill` leaves the global `x` tainted via an assignment'* ]]; chk gflow.24
 
-# Shared bodies own their re-taint even when the caller was already tainted.
-# Attribute it once, to the last source, and name both call sites.
+# A body owns its re-taint even when the caller was already tainted.
+# Attribute it once, to the last source.
 run_sash 'str x=clean
 fn fill {
     x=$(/bin/echo first)
@@ -2976,8 +3035,7 @@ fill
 fill
 echo "${x:!}"'
 [[ $rc != 0 && $(grep -c 'error \[SB5067\]' <<<"$err") = 1
-   && $err == *":4:5: error [SB5067]"*
-   && $err == *'shared (it is called at 7:1, 8:1)'* ]]; chk gflow.5
+   && $err == *':4:5: error [SB5067] `fill` leaves the global `x` tainted via an assignment'* ]]; chk gflow.5
 
 # Inherited-read witnesses relay through a chain of summaries.
 run_sash 'str x=safe
@@ -2989,19 +3047,25 @@ x=safe'
 [[ $rc != 0 && $err == *":5:1: error [SB5020]"*
    && $err == *'`middle`, called here'*'`leaf`, called here'* ]]; chk gflow.6
 
-# Capturing the sole call does not change its outward global obligation.
+# Capturing the call does not change the body's obligation: its own taint may
+# not escape, so a caller attest after the capture cannot excuse it.
 run_sash 'str x=clean
 fn fill { x=$(/bin/echo dirty); echo value }
 str result=$(fill)
 attest x [[ $x == dirty ]]
 echo "$result $x"'
-[[ $rc = 0 && $out = "value dirty" && -z $err && -z $rerr ]]; chk gflow.7
+[[ $rc != 0 && -z $out \
+   && $err == *':2:11: error [SB5067] `fill` leaves the global `x` tainted via an assignment'* ]]; chk gflow.25
 
-# An anonymous capture's taint reaches the next statement.
+# …and the caller sees no own taint, so its later read is not reported again.
+# gflow.26 replaces gflow.23 (2026-12-14), which replaced gflow.8 (DD#139).
 run_sash 'str x=clean
-str result=$(x=$(/bin/echo dirty); echo value)
+fn fill { x=$(/bin/echo dirty); echo value }
+str result=$(fill)
 echo "$result $x"'
-[[ $rc != 0 && $err == *SB5020* && $err != *SB5067* ]]; chk gflow.8
+[[ $rc != 0 && -z $out \
+   && $err == *':2:11: error [SB5067] `fill` leaves the global `x` tainted via an assignment'* \
+   && $err != *SB5020* ]]; chk gflow.26
 
 # B18: a background child cannot clean its parent's global.
 run_sash 'str x=clean
@@ -3038,19 +3102,32 @@ x=safe'
    && $err == *":4:1: error [SB5020]"*
    && $err == *":6:1: error [SB5020]"* ]]; chk gflow.12
 
-# An early return contributes its state even when the fallthrough cleans it.
+# An early return contributes its state even when the fallthrough attests: a
+# caught attest whose failure path returns leaves the global tainted there.
 run_sash 'str x=clean
 fn fill {
     x=$(/bin/echo dirty)
-    if [[ $1 == yes ]] { return 1 }
-    x=safe
+    attest x [[ $x == dirty ]] || return 1
     return 0
 }
-- fill no
+- fill
 echo "$x"'
-[[ $rc != 0 && $err == *SB5020* && $err != *SB5067* ]]; chk gflow.13
+[[ $rc != 0 && -z $out \
+   && $err == *':3:5: error [SB5067] `fill` leaves the global `x` tainted via an assignment'* ]]; chk gflow.27
 
-# A self-tail back edge can carry taint to an earlier read in the body.
+# …while a clean whole-subject replacement written directly on that failure
+# path resolves it (DD#128), so the early return carries a clean value.
+run_sash 'str x=clean
+fn fill {
+    x=$(/bin/echo dirty)
+    attest x [[ $x == clean ]] || { x=safe; return 1 }
+    return 0
+}
+if fill { echo "t[$x]" } else { echo "f[$x]" }'
+[[ $rc = 0 && $out = 'f[safe]' && -z $err && -z $rerr ]]; chk gflow.32
+
+# A self-tail back edge can carry taint to an earlier read in the body; the
+# escape is the body's own.
 run_sash 'str x=clean
 fn repeat -> int {
     echo "$x"
@@ -3063,24 +3140,29 @@ fn repeat -> int {
 }
 int n=$(( (repeat 1) ))
 echo "$n"'
-[[ $rc != 0 && $err == *SB5020* && $err != *SB5067* ]]; chk gflow.14
+[[ $rc != 0 && $err == *':3:10: error [SB5020] tainted variable $x used without attest'* \
+   && $err == *':5:9: error [SB5067] `repeat` leaves the global `x` tainted via an assignment'* ]]; chk gflow.28
 
-# A bare int-function name in arithmetic is a call, including in a declaration.
+# A bare int-function name in arithmetic is a call, including in a declaration:
+# its inherited read is relayed to the call.
 run_sash 'str x=clean
-fn fill -> int { x=$(/bin/echo dirty); return 7 }
-int n=$(( fill ))
-attest x [[ $x == dirty ]]
-echo "$n $x"'
-[[ $rc = 0 && $out = "7 dirty" && -z $err && -z $rerr ]]; chk gflow.15
+fn show -> int { echo "$x"; return 7 }
+x=$(/bin/echo dirty)
+int n=$(( show ))
+echo "$n"'
+[[ $rc != 0 && -z $out \
+   && $err == *':4:1: error [SB5020] `show`, called here with `x` tainted, reports at 2:23'* ]]; chk gflow.29
 
-# Two arithmetic sites make the function shared even within one expression.
+# Two arithmetic calls in one expression are reported once, at the source.
 run_sash 'str x=clean
 fn fill -> int { x=$(/bin/echo dirty); return 7 }
 int n=$(( (fill) + (fill) ))
 echo "$n ${x:!}"'
-[[ $rc != 0 && $err == *SB5067*'shared (it is called at'* ]]; chk gflow.16
+[[ $rc != 0 && $(grep -c 'error \[SB5067\]' <<<"$err") = 1 \
+   && $err == *':2:18: error [SB5067] `fill` leaves the global `x` tainted via an assignment'* ]]; chk gflow.30
 
-# The self-tail site is a back edge, not a second external call site.
+# A self-tail site is a back edge, not a second call, and the taint it carries
+# out is still the body's own.
 run_sash 'str x=clean
 fn fill -> int {
     if (( $1 > 0 )) {
@@ -3092,7 +3174,8 @@ fn fill -> int {
 int n=$(( (fill 1) ))
 attest x [[ $x == dirty ]]
 echo "$n $x"'
-[[ $rc = 0 && $out = "7 dirty" && -z $err && -z $rerr ]]; chk gflow.17
+[[ $rc != 0 && -z $out \
+   && $err == *':4:9: error [SB5067] `fill` leaves the global `x` tainted via an assignment'* ]]; chk gflow.31
 
 # A real parent-process call changes the value, not its unresolved taint.
 run_sash 'str x=clean
@@ -3114,7 +3197,8 @@ echo "$x"'
 run_sash 'str x=clean
 x=$(/bin/echo dirty)
 str selector=yes
-if [[ $selector == yes || "$(x=safe; echo no)" == yes ]] { echo "$x" }'
+fn f { x=safe; echo no; }
+if [[ $selector == yes || "$(f)" == yes ]] { echo "$x" }'
 [[ $rc != 0 && $err == *SB5020* ]]; chk gflow.20
 
 # A later operand's value call cannot erase an earlier argument read.
@@ -3160,7 +3244,7 @@ echo "$x"'
 [[ $rc != 0 && $err == *SB5020* && $err != *backstop* ]]; chk outflow.3
 
 # Even builtin-only output is tainted when its capture drains a memfd.
-run_sash 'str x=$(echo discarded >/dev/null; echo internal)
+run_sash 'fn f { echo discarded >/dev/null; echo internal; }; str x=$(f)
 echo "$x"'
 [[ $rc != 0 && $err == *SB5020* && $err != *backstop* ]]; chk outflow.4
 
@@ -3218,25 +3302,30 @@ str x=$(f)
 echo "$x"'
 [[ $rc != 0 && $err == *SB5020* && $err != *backstop* ]]; chk outflow.14
 
-# DD#127: shared output is attested inside its producer, not at each caller.
+# DD#127: a producer whose own output reaches two or more acquisition sites is
+# shared, and is attested inside itself rather than at each site. A site is a
+# tainting capture or a reader of its input. Sites are syntactic: a bare or
+# redirected call is none, and the call count does not matter (2026-12-14).
 run_sash 'fn raw { /bin/echo hello }
 str x=$(raw)
 attest x [[ $x == hello ]]
 str y=$(raw)
 attest y [[ $y == hello ]]
 echo "$x $y"'
-[[ $rc != 0 && $err == *:3:1:*SB5100* && $err == *'`raw`'* &&
-   $err == *'called at 2:9, 4:9'* && $err != *backstop* ]]; chk outown.1
+[[ $rc != 0 && $err == *:3:1:*SB5100* &&
+   $err == *'`raw` is shared (its output reaches the acquisitions at 2:7, 4:7)'* &&
+   $err != *backstop* ]]; chk outown.1
 
+# outown.36-.38 replace outown.2-.4, whose second use was a bare call: that
+# writes to stdout and reaches no acquisition, so each has one site.
 run_sash 'fn raw { /bin/echo hello }
 fn relay { raw }
 str x=$(relay)
 attest x [[ $x == hello ]]
 echo "$x"
 raw'
-[[ $rc != 0 && $err == *SB5100* && $err == *'`raw`'* ]]; chk outown.2
+[[ $rc = 0 && $out = $'hello\nhello' && -z $err && -z $rerr ]]; chk outown.36
 
-# The innermost shared writer, not its shared wrapper.
 run_sash 'fn raw { /bin/echo hello }
 fn relay { raw }
 str x=$(relay)
@@ -3244,8 +3333,7 @@ attest x [[ $x == hello ]]
 echo "$x"
 relay
 raw'
-[[ $rc != 0 && $err == *SB5100* && $err == *'`raw` is shared'* &&
-   $err != *'`relay` is shared'* ]]; chk outown.3
+[[ $rc = 0 && $out = $'hello\nhello\nhello' && -z $err && -z $rerr ]]; chk outown.37
 
 run_sash 'fn left { /bin/echo left }
 fn right { /bin/echo right }
@@ -3255,60 +3343,137 @@ attest x [[ -n $x ]]
 echo "$x"
 left
 right'
-[[ $rc != 0 && $err == *SB5100* && $err == *'`left` is shared'* &&
-   $err == *'`right` is shared'* ]]; chk outown.4
+[[ $rc = 0 && $out = $'left\nleft\nright' && -z $err && -z $rerr ]]; chk outown.38
 
+# A wrapper's capture reaches the innermost writer, which is the one shared.
+run_sash 'fn raw { /bin/echo hello }
+fn relay { raw }
+str x=$(relay)
+attest x [[ $x == hello ]]
+echo "$x"
+str z=$(raw)
+echo "${z:!}"'
+[[ $rc != 0 && $err == *':4:1: error [SB5100]'* &&
+   $err == *'`raw` is shared (its output reaches the acquisitions at 3:7, 6:7)'* &&
+   $err != *'`relay` is shared'* ]]; chk outown.61
+
+# Sites are syntactic, so either capture of `relay` can reach either branch.
+run_sash 'fn left { /bin/echo left }
+fn right { /bin/echo right }
+fn relay { if [[ $1 == left ]] { left } else { right } }
+str x=$(relay left)
+attest x [[ -n $x ]]
+str y=$(relay right)
+attest y [[ -n $y ]]
+echo "$x $y"'
+[[ $rc != 0 && $err == *':5:1: error [SB5100]'* &&
+   $err == *':7:1: error [SB5100]'* &&
+   $err == *'`left` is shared (its output reaches the acquisitions at 4:7, 6:7)'* &&
+   $err == *'`right` is shared (its output reaches the acquisitions at 4:7, 6:7)'* &&
+   $err != *'`relay` is shared'* ]]; chk outown.62
+
+# Neither a call writing to stdout nor a redirected one is an acquisition.
+run_sash 'fn hex_ { return printf "%x\n" @args:? }
+fn hexstdout { hex_ @args || fail $? }
+fn hexquiet { - hex_ @args > /dev/null 2>&1 }
+fn hexcap {
+    out=$(hex_ @args) || fail $?
+    attest out [[ -n $out ]]
+    echo "$out"
+}
+hexstdout 255
+hexquiet 254
+s=$(hexcap 253)
+echo "s:$s"'
+[[ $rc = 0 && $out = $'ff\ns:fd' && -z $err && -z $rerr ]]; chk outown.63
+
+# One reader fed by two pipelines is one site.
+run_sash 'fn raw { /bin/echo hello }
+fn consume { readline x; attest x [[ $x == hello ]]; echo "$x" }
+raw | consume
+raw | consume'
+[[ $rc = 0 && $out = $'hello\nhello' && -z $err && -z $rerr ]]; chk outown.64
+
+# A pure capture is a compiler-owned buffer, not an acquisition.
+run_sash 'fn pure { echo hello }
+pure | readline x
+attest x [[ $x == hello ]]
+str z=$(pure)
+echo "$x $z"'
+[[ $rc = 0 && $out = 'hello hello' && -z $err && -z $rerr ]]; chk outown.65
+
+# outown.39-.45 replace outown.5-.11, whose second use was a bare call. A
+# second capture, taken on trust, supplies the second site: `:!` is not
+# refused, but its acquisition still counts.
 run_sash 'fn raw { /bin/echo hello }
 raw | readline x
 attest x [[ $x == hello ]]
 echo "$x"
-raw'
-[[ $rc != 0 && $err == *SB5100* && $err == *'`raw` is shared'* ]]; chk outown.5
+str z=$(raw)
+echo "${z:!}"'
+[[ $rc != 0 && $(grep -c 'error \[SB5100\]' <<<"$err") = 1 &&
+   $err == *':3:1: error [SB5100]'* &&
+   $err == *'`raw` is shared (its output reaches the acquisitions at 2:7, 5:7)'* ]]; chk outown.39
 
-# This still uses a real pipe; buffer optimization is a separate change.
+# A pipe is still a real pipe, so a pure producer's readers are sites even
+# though its captures are not (outown.65).
 run_sash 'fn pure { echo hello }
 pure | readline x
 attest x [[ $x == hello ]]
 echo "$x"
-pure'
-[[ $rc != 0 && $err == *SB5100* && $err == *'`pure` is shared'* ]]; chk outown.6
+pure | readline z
+echo "${z:!}"'
+[[ $rc != 0 && $err == *':3:1: error [SB5100]'* &&
+   $err == *'`pure` is shared (its output reaches the acquisitions at 2:8, 5:8)'* ]]; chk outown.40
 
 run_sash 'fn raw { /bin/echo hello }
 raw | read a
 attest v in a [[ -n $v ]]
 echo "${a[0]}"
-raw'
-[[ $rc != 0 && $err == *SB5100* && $err == *'`raw` is shared'* ]]; chk outown.7
+str z=$(raw)
+echo "${z:!}"'
+[[ $rc != 0 && $err == *":3:1: error [SB5100] attest of 'a' here"* &&
+   $err == *'`raw` is shared (its output reaches the acquisitions at 2:7, 5:7)'* ]]; chk outown.41
 
 run_sash 'fn raw { /bin/echo hello }
 raw | while readline x {
     attest x [[ $x == hello ]]
     echo "$x"
 }
-raw'
-[[ $rc != 0 && $err == *SB5100* && $err == *'`raw` is shared'* ]]; chk outown.8
+str z=$(raw)
+echo "${z:!}"'
+[[ $rc != 0 && $err == *':3:5: error [SB5100]'* &&
+   $err == *'`raw` is shared (its output reaches the acquisitions at 2:13, 6:7)'* ]]; chk outown.42
 
 run_sash 'fn raw { /bin/echo 7 }
 str x=$(raw)
 attest x (( n = x ))
 echo "$n"
-raw'
-[[ $rc != 0 && $err == *SB5100* && $err == *'`raw` is shared'* ]]; chk outown.9
+str z=$(raw)
+echo "${z:!}"'
+[[ $rc != 0 && $err == *':3:1: error [SB5100]'* &&
+   $err == *'`raw` is shared (its output reaches the acquisitions at 2:7, 5:7)'* ]]; chk outown.43
 
 run_sash 'fn raw { /bin/echo hello }
 str x=$(raw)
 attest x [[ $x == hello ]] || x=fallback
 echo "$x"
-raw'
-[[ $rc != 0 && $err == *SB5100* && $err == *'`raw` is shared'* ]]; chk outown.10
+str z=$(raw)
+echo "${z:!}"'
+[[ $rc != 0 && $err == *':3:1: error [SB5100]'* &&
+   $err == *'`raw` is shared (its output reaches the acquisitions at 2:7, 5:7)'* ]]; chk outown.44
 
 run_sash 'fn raw { /bin/echo hello }
 str x=$(raw)
 if attest x [[ $x == hello ]] { echo "$x" } else { x=fallback }
-raw'
-[[ $rc != 0 && $err == *SB5100* && $err == *'`raw` is shared'* ]]; chk outown.11
+str z=$(raw)
+echo "${z:!}"'
+[[ $rc != 0 && $err == *':3:4: error [SB5100]'* &&
+   $err == *'`raw` is shared (its output reaches the acquisitions at 2:7, 4:7)'* ]]; chk outown.45
 
-# Ownership must survive the existing global and slot summaries.
+# outown.46-.48 replace outown.12-.14. A function's own taint may not leave its
+# body even through its only call (DD#127, 2026-12-14), so the producer fails
+# with SB5067 before its caller's attest is judged.
 run_sash 'fn raw { /bin/echo hello }
 fn fill { raw | read A }
 array a=()
@@ -3316,7 +3481,8 @@ fill =a
 attest v in a [[ -n $v ]]
 echo "${a[0]}"
 raw'
-[[ $rc != 0 && $err == *SB5100* && $err == *'`raw` is shared'* ]]; chk outown.12
+[[ $rc != 0 && $err == *':2:11: error [SB5067] `fill` leaves the collection slot `A` tainted via `read`'* &&
+   $err != *SB5100* ]]; chk outown.46
 
 run_sash 'str x=""
 fn raw { /bin/echo hello }
@@ -3325,7 +3491,8 @@ fill
 attest x [[ $x == hello ]]
 echo "$x"
 raw'
-[[ $rc != 0 && $err == *SB5100* && $err == *'`raw` is shared'* ]]; chk outown.13
+[[ $rc != 0 && $err == *':3:11: error [SB5067] `fill` leaves the global `x` tainted via an assignment'* &&
+   $err != *SB5100* ]]; chk outown.47
 
 run_sash 'fn raw { /bin/echo hello }
 fn fill { raw | read A }
@@ -3337,7 +3504,8 @@ relay =a =b
 attest v in b [[ -n $v ]]
 echo "${b[0]}"
 raw'
-[[ $rc != 0 && $err == *SB5100* && $err == *'`raw` is shared'* ]]; chk outown.14
+[[ $rc != 0 && $err == *':2:11: error [SB5067] `fill` leaves the collection slot `A` tainted via `read`'* &&
+   $err != *SB5100* ]]; chk outown.48
 
 # A new source on one branch cannot erase the other branch's ownership.
 run_sash 'fn raw { /bin/echo hello }
@@ -3346,10 +3514,13 @@ str choose=yes
 if [[ $choose == no ]] { x=$(/bin/echo other) }
 attest x [[ -n $x ]]
 echo "$x"
-raw'
-[[ $rc != 0 && $err == *SB5100* && $err == *'`raw` is shared'* ]]; chk outown.15
+str z=$(raw)
+echo "${z:!}"'
+[[ $rc != 0 && $err == *':5:1: error [SB5100]'* &&
+   $err == *'`raw` is shared (its output reaches the acquisitions at 2:7, 7:7)'* ]]; chk outown.49
 
-# An unconditional new source does replace the old provenance, even at a call.
+# outown.50 replaces outown.16: a callee's new source may no longer leave its
+# body, so it no longer replaces the caller's provenance either.
 run_sash 'str x=""
 fn raw { /bin/echo hello }
 fn replace { x=$(/bin/echo replacement) }
@@ -3358,7 +3529,8 @@ replace
 attest x [[ $x == replacement ]]
 echo "$x"
 raw'
-[[ $rc = 0 && $out = $'replacement\nhello' && -z $err && -z $rerr ]]; chk outown.16
+[[ $rc != 0 && $err == *":6:1: error [SB5088] attest of 'x' is not adjacent"* &&
+   $err == *':3:14: error [SB5067] `replace` leaves the global `x` tainted via an assignment'* ]]; chk outown.50
 
 run_sash 'fn raw { /bin/echo hello }
 str x=$(raw)
@@ -3372,28 +3544,40 @@ echo "$x $y"'
    $err == *':4:1: error [SB5100]'* && $err == *':7:1: error [SB5088]'* &&
    $err == *':7:1: error [SB5100]'* ]]; chk adjpolicy.3
 
+# outown.18, .19, .25 and .28 each end with a second capture of `raw` taken on
+# trust, to keep it shared: a bare call is not an acquisition (journal 718),
+# and with `raw` unshared these preservation specs would pin nothing.
 run_sash 'fn raw { /bin/echo hello }
 str x=$(raw)
 echo "${x:!}"
-raw'
+str z=$(raw)
+echo "${z:!}"'
 [[ $rc = 0 && $out = $'hello\nhello' && -z $err && -z $rerr ]]; chk outown.18
 
 # The nested capture is not an output path of the outer capture.
 run_sash 'fn raw { /bin/echo inner }
-str x=$(str y=$(raw); echo "${y:!}"; /bin/echo outer)
+fn f { str y=$(raw); echo "${y:!}"; /bin/echo outer; }
+str x=$(f)
 attest x [[ -n $x ]]
 echo "$x"
-raw'
+str z=$(raw)
+echo "${z:!}"'
 [[ $rc = 0 && $out = $'inner\nouter\ninner' && -z $err && -z $rerr ]]; chk outown.19
 
 # In-place value calls, unlike nested captures, write to the enclosing capture.
+# outown.51 replaces outown.20, whose second use was a bare value call.
 run_sash 'fn count -> int { /bin/echo side; return 7 }
 str x=$(echo "$(( (count) ))")
 attest x [[ -n $x ]]
 echo "$x"
-_=$(( (count) ))'
-[[ $rc != 0 && $err == *SB5100* && $err == *'`count` is shared'* ]]; chk outown.20
+str z=$(echo "$(( (count) ))")
+echo "${z:!}"'
+[[ $rc != 0 && $err == *':3:1: error [SB5100]'* &&
+   $err == *'`count` is shared (its output reaches the acquisitions at 2:7, 5:7)'* ]]; chk outown.51
 
+# outown.52 and .53 replace outown.21 and .22: a function's own taint may not
+# leave its body (DD#127, 2026-12-14). outown.21's bare call of the
+# status-returning `fill` was also SB4016, which its SB5100 masked.
 run_sash 'str x=""
 fn left { /bin/echo left }
 fn right { /bin/echo right }
@@ -3402,13 +3586,12 @@ fn fill {
     x=$(right)
     return 0
 }
-fill left
+- fill left
 attest x [[ -n $x ]]
 echo "$x"
 left
 right'
-[[ $rc != 0 && $err == *SB5100* && $err == *'`left` is shared'* &&
-   $err == *'`right` is shared'* ]]; chk outown.21
+[[ $rc != 0 && $err == *':6:5: error [SB5067] `fill` leaves the global `x` tainted via an assignment'* ]]; chk outown.52
 
 run_sash 'str x=""
 fn raw { /bin/echo hello }
@@ -3417,25 +3600,34 @@ int n=$(( (fill) ))
 attest x [[ -n $x ]]
 echo "$x $n"
 raw'
-[[ $rc != 0 && $err == *SB5100* && $err == *'`raw` is shared'* ]]; chk outown.22
+[[ $rc != 0 && $err == *':3:18: error [SB5067] `fill` leaves the global `x` tainted via an assignment'* ]]; chk outown.53
 
 # A named reader is not a way to move the attest outside the producer.
+# outown.54 and .55 replace outown.23 and .24, whose second use was a bare call.
 run_sash 'fn raw { /bin/echo hello }
 fn consume { readline x; attest x [[ $x == hello ]]; echo "$x" }
 raw | consume
-raw'
-[[ $rc != 0 && $err == *SB5100* && $err == *'`raw` is shared'* &&
-   $err == *consume* ]]; chk outown.23
+str z=$(raw)
+echo "${z:!}"'
+[[ $rc != 0 && $err == *':3:7: error [SB5100] `consume`, called here, reports at 2:26'* &&
+   $err == *'`raw` is shared (its output reaches the acquisitions at 2:14, 4:7)'* ]]; chk outown.54
 
 run_sash 'fn raw { /bin/echo hello }
 fn consume { readline x; attest x [[ $x == hello ]]; echo "$x" }
 fn relay { consume }
 raw | relay
-raw'
-[[ $rc != 0 && $err == *SB5100* && $err == *'`raw` is shared'* &&
-   $err == *consume* ]]; chk outown.24
+str z=$(raw)
+echo "${z:!}"'
+[[ $rc != 0 && $err == *':4:7: error [SB5100] `relay`, called here, reports at 3:12: `consume`, called here, reports at 2:26'* &&
+   $err == *'`raw` is shared (its output reaches the acquisitions at 2:14, 5:7)'* ]]; chk outown.55
 
 printf 'file\n' > input-own
+# outown.25 a pipe-fed function that reads its pipe and then a file through
+# `< input-own`, attesting the file's line as its own acquisition. DD#122
+# retired it on 2026-12-15 for outown.70, the same program refused as SB4078
+# because nothing proved the redirect read anything but the pipe; DG narrowed
+# that on 2026-12-16 (a redirect is taken as meant), which retired outown.70
+# and restored this
 run_sash 'fn raw { /bin/echo hello }
 fn consume {
     readline ignored
@@ -3445,44 +3637,59 @@ fn consume {
     echo "$x"
 }
 raw | consume
-raw'
+str z=$(raw)
+echo "${z:!}"'
 [[ $rc = 0 && $out = $'file\nhello' && -z $err && -z $rerr ]]; chk outown.25
 
 # Calls and captures in a parent reader's body use stdin, not its private pipe.
+# outown.35 replaces outown.26, whose capture body read itself (DD#139).
 run_sash 'fn raw { /bin/echo hello }
 fn stdin_only { - readline z; attest z [[ $z == "" ]]; echo empty }
 raw | while readline x {
     echo "${x:!}"
-    str y=$(- readline z; attest z [[ $z == "" ]]; echo empty)
+    str y=$(stdin_only)
     echo "$y"
     stdin_only
 }
 raw'
-[[ $rc = 0 && $out = $'hello\nempty\nempty\nhello' && -z $err && -z $rerr ]]; chk outown.26
+[[ $rc = 0 && $out = $'hello\nempty\nempty\nhello' && -z $err && -z $rerr ]]; chk outown.35
 
+# outown.56 replaces outown.27, whose second use was a bare call.
 run_sash 'fn raw { /bin/echo hello }
 str x=$(raw)
 x+=$(/bin/echo suffix)
 attest x [[ -n $x ]]
 echo "$x"
-raw'
-[[ $rc != 0 && $err == *SB5100* && $err == *'`raw` is shared'* ]]; chk outown.27
+str z=$(raw)
+echo "${z:!}"'
+[[ $rc != 0 && $err == *':4:1: error [SB5100]'* &&
+   $err == *'`raw` is shared (its output reaches the acquisitions at 2:7, 6:7)'* ]]; chk outown.56
 
+# The forced read disposes of the capture (DD#128 rule 9); the replacement
+# still has to drop its owner, or the attest would cover `raw`'s output. The
+# second capture keeps `raw` shared, as in outown.18.
 run_sash 'fn raw { /bin/echo hello }
 str x=$(raw)
+_="${x:!}"
 echo fresh | readline x
 attest x [[ $x == fresh ]]
 echo "$x"
-raw'
+str y=$(raw)
+echo "${y:!}"'
 [[ $rc = 0 && $out = $'fresh\nhello' && -z $err && -z $rerr ]]; chk outown.28
 
+# outown.57 and .60 replace outown.29 and .32, whose second use was a bare call.
 run_sash 'fn raw { /bin/echo hello }
 fn consume { str x=$(/bin/cat); attest x [[ $x == hello ]]; echo "$x" }
 raw | consume
-raw'
-[[ $rc != 0 && $err == *SB5100* && $err == *'`raw` is shared'* &&
-   $err == *consume* ]]; chk outown.29
+str z=$(raw)
+echo "${z:!}"'
+[[ $rc != 0 && $err == *':3:7: error [SB5100] `consume`, called here, reports at 2:33'* &&
+   $err == *'`raw` is shared (its output reaches the acquisitions at 2:20, 4:7)'* ]]; chk outown.57
 
+# outown.58 and .59 replace outown.30 and .31 (DD#127, 2026-12-14): `fill`'s
+# read may not leave its body, and a callee's attest cannot judge its
+# caller's acquisition.
 run_sash 'fn raw { /bin/echo hello }
 fn fill { read A }
 fn consume {
@@ -3493,8 +3700,8 @@ fn consume {
 }
 raw | consume
 raw'
-[[ $rc != 0 && $err == *SB5100* && $err == *'`raw` is shared'* &&
-   $err == *consume* ]]; chk outown.30
+[[ $rc != 0 && $err == *':2:11: error [SB5067] `fill` leaves the collection slot `A` tainted via `read`'* &&
+   $err != *SB5100* ]]; chk outown.58
 
 run_sash 'str x=""
 str choose=no
@@ -3507,16 +3714,66 @@ x=$(raw)
 maybe_replace
 echo "$x"
 raw'
-[[ $rc != 0 && $err == *SB5100* && $err == *'`raw` is shared'* &&
-   $err == *maybe_replace* ]]; chk outown.31
+[[ $rc != 0 && $err == *':9:1: error [SB5088] `maybe_replace`, called here with `x` tainted, reports at 6:5: attest of inherited `x` requires a fresh acquisition in this body'* &&
+   $err != *SB5100* ]]; chk outown.59
 
 run_sash 'fn raw { /bin/echo hello }
 fn consume { readline x 0<&0; attest x [[ $x == hello ]]; echo "$x" }
 raw | consume
-raw'
-[[ $rc != 0 && $err == *SB5100* && $err == *'`raw` is shared'* ]]; chk outown.32
+str z=$(raw)
+echo "${z:!}"'
+[[ $rc != 0 && $err == *':3:7: error [SB5100] `consume`, called here, reports at 2:31'* &&
+   $err == *'`raw` is shared (its output reaches the acquisitions at 2:14, 4:7)'* ]]; chk outown.60
 
-# Neither whole-value splitting nor unset discards unresolved ownership.
+# An external stage passes its input through, and a capture of a pipeline is
+# a site for each producer it reaches.
+run_sash 'fn raw { /bin/echo hello }
+fn up { /bin/tr a-z A-Z }
+fn consume { readline x; attest x [[ $x == HELLO ]]; echo "$x" }
+raw | up | consume
+str z=$(raw | /bin/cat)
+echo "${z:!}"'
+[[ $rc != 0 && $err == *':4:12: error [SB5100] `consume`, called here, reports at 3:26'* &&
+   $err == *'`raw` is shared (its output reaches the acquisitions at 3:14, 5:7)'* &&
+   $err != *'`up` is shared'* ]]; chk outown.66
+
+# A loop reader in a function is a site, also for a declared local.
+run_sash 'fn raw { /bin/echo hello }
+fn each {
+    str line=""
+    raw | while readline line {
+        attest line [[ -n $line ]]
+        echo "$line"
+    }
+}
+each
+str z=$(raw)
+echo "${z:!}"'
+[[ $rc != 0 && $err == *":5:9: error [SB5100] attest of 'line' in "* &&
+   $err == *'`raw` is shared (its output reaches the acquisitions at 4:17, 10:7)'* ]]; chk outown.67
+
+# A stage that reads its input consumes it; what it writes is its own output.
+run_sash 'fn raw { /bin/echo hello }
+fn up { readline line; echo "${line:!}" }
+fn consume { readline x; attest x [[ $x == hello ]]; echo "$x" }
+raw | up | consume
+str z=$(raw)
+echo "${z:!}"'
+[[ $rc = 0 && $out = $'hello\nhello' && -z $err && -z $rerr ]]; chk outown.68
+
+# The caller's attest covers only the output it captured. It cannot reach
+# back to an unchecked read inside the producer: `$t` is SB5020 in `f`.
+run_sash 'fn f { str t=$(/bin/echo payload); echo "$t" }
+str q=$(f)
+attest q [[ $q == payload ]]
+echo "$q"'
+[[ $rc != 0 && -z $out \
+   && $err == *':1:41: error [SB5020] tainted variable $t used without attest'* \
+   && $(grep -cE 'SB[0-9]{4}' <<<"$err") = 1 ]]; chk outown.69
+
+# Neither whole-value splitting nor unset discards unresolved ownership, and
+# the callee's conditional read may not leave its body. adjpolicy.11 and .12
+# replace adjpolicy.4 and .5, which predate that rule (DD#127, 2026-12-14).
 run_sash 'fn raw { /bin/echo hello }
 str choose=no
 fn replace {
@@ -3528,8 +3785,8 @@ replace =a
 attest v in a [[ $v == clean ]]
 echo "${a[0]}"
 raw'
-[[ $rc != 0 && $err == *':9:1: error [SB5100]'* &&
-   $err == *'`raw` is shared'* ]]; chk adjpolicy.4
+[[ $rc != 0 && $err == *":9:1: error [SB5088] attest of 'a' is not adjacent"* &&
+   $err == *':5:31: error [SB5067] `replace` leaves the collection slot `A` tainted via `read`'* ]]; chk adjpolicy.11
 
 run_sash 'fn raw { /bin/echo hello }
 str choose=no
@@ -3542,8 +3799,8 @@ erase =a
 attest v in a [[ -n $v ]]
 echo "$(len a)"
 raw'
-[[ $rc != 0 && $err == *':9:1: error [SB5100]'* &&
-   $err == *'`raw` is shared'* ]]; chk adjpolicy.5
+[[ $rc != 0 && $err == *":9:1: error [SB5088] attest of 'a' is not adjacent"* &&
+   $err == *':5:31: error [SB5067] `erase` leaves the collection slot `A` tainted via `read`'* ]]; chk adjpolicy.12
 
 # DD#121: diverting loop paths retain their state at the actual target.
 run_sash 'str x=clean
@@ -3651,31 +3908,39 @@ echo "$x"'
 [[ $rc != 0 && $err == *':9:6: error [SB5020]'* ]]; chk loopflow.13
 
 # The while condition belongs to its own loop, not the enclosing for.
+# The body is dead but checked as reached, so it must neither write `x` nor
+# loop back to a second acquisition over the first (DD#128 rule 9).
 run_sash 'str x=clean
 for k in a b { _="$k"
-    while x=$(/bin/echo dirty); break { x=clean }
+    while x=$(/bin/echo dirty); break { break }
     attest x [[ $x == dirty ]]
     x=clean
 }
 echo "$x"'
 [[ $rc = 0 && $out = clean && -z $err && -z $rerr ]]; chk adjpolicy.7
 
-# Nested capture loops do not hide the enclosing body's later cleanup.
+# A captured function's loops do not hide the enclosing loop's later cleanup.
+# adjpolicy.10 replaced adjpolicy.8, whose loops sat in a capture body (DD#139).
+# adjpolicy.13 replaces adjpolicy.10: `g`'s break leaves its own taint, which
+# may not leave its body even through its only call (DD#127, 2026-12-14).
 run_sash 'str x=clean
+fn g {
+    for j in c d {
+        if [[ $j == c ]] { x=$(/bin/echo dirty); break }
+    }
+    echo hi
+}
 for k in a b { _="$k"
-    y=$(
-        for j in c d {
-            if [[ $j == c ]] { x=$(/bin/echo dirty); break }
-        }
-        echo hi
-    )
+    y=$(g)
     attest x [[ $x == dirty ]]
     x=clean
 }
 echo "$x $y"'
-[[ $rc = 0 && $out = 'clean hi' && -z $err && -z $rerr ]]; chk adjpolicy.8
+[[ $rc != 0 && $err == *':4:28: error [SB5067] `g` leaves the global `x` tainted via an assignment'* ]]; chk adjpolicy.13
 
 # DD#127 ownership travels with the taint, including diverted paths.
+# loopflow.22 and .23 replace loopflow.16 and .17, whose second use was a bare
+# call.
 run_sash 'fn raw { /bin/echo dirty }
 str x=clean
 for k in a b {
@@ -3683,8 +3948,10 @@ for k in a b {
     x=clean
 }
 attest x [[ $x == dirty ]]
-raw'
-[[ $rc != 0 && $err == *SB5100* && $err == *'`raw` is shared'* ]]; chk loopflow.16
+str z=$(raw)
+echo "${z:!}"'
+[[ $rc != 0 && $err == *':7:1: error [SB5100]'* &&
+   $err == *'`raw` is shared (its output reaches the acquisitions at 4:26, 8:7)'* ]]; chk loopflow.22
 
 run_sash 'fn raw { /bin/echo dirty }
 str x=clean
@@ -3693,10 +3960,14 @@ for k in b a {
     x=clean
 }
 attest x [[ $x == dirty ]]
-raw'
-[[ $rc != 0 && $err == *SB5100* && $err == *'`raw` is shared'* ]]; chk loopflow.17
+str z=$(raw)
+echo "${z:!}"'
+[[ $rc != 0 && $err == *':7:1: error [SB5100]'* &&
+   $err == *'`raw` is shared (its output reaches the acquisitions at 4:26, 8:7)'* ]]; chk loopflow.23
 
-# The same exits feed single-use summaries and shared-function source sites.
+# The same diverted exits carry a function's own taint out of its body,
+# however often it is called (DD#127, 2026-12-14). loopflow.24 replaces
+# loopflow.18, whose single call let the taint reach its caller.
 run_sash 'str x=clean
 fn fill {
     for k in a b {
@@ -3706,7 +3977,7 @@ fn fill {
 }
 fill
 echo "$x"'
-[[ $rc != 0 && $err == *':9:6: error [SB5020]'* ]]; chk loopflow.18
+[[ $rc != 0 && $err == *':4:28: error [SB5067] `fill` leaves the global `x` tainted via an assignment'* ]]; chk loopflow.24
 
 run_sash 'str x=clean
 fn fill {
@@ -3725,13 +3996,15 @@ echo "${x:!}"'
    $err == *'`fill`'* ]]; chk loopflow.19
 
 # Quiet inner-loop probes keep the enclosing depth without exporting exits.
+# The forced read disposes of the deposit without resolving it, so
+# `continue 2` still carries taint to the outer header (DD#128 rule 9).
 run_sash 'str x=clean
 for outer in a b { _="$outer"
     x=$(/bin/echo clean)
     attest x [[ $x == clean ]]
     for inner in c d {
         echo "$x"
-        if [[ $inner == c ]] { x=$(/bin/echo dirty); continue 2 }
+        if [[ $inner == c ]] { x=$(/bin/echo dirty); _="${x:!}"; continue 2 }
         x=clean
     }
 }'
@@ -3846,14 +4119,21 @@ run_sash 'x=$(- arg 1)
 attest x [[ $x == allowed ]] || x=$(- arg 2)' dirty other
 [[ $rc != 0 && $err == *':2:1: error [SB5089]'* ]]; chk adjresolve.17
 
-run_sash 'x=$(- arg 1)
+# Failed-path permission does not enter a captured helper: its write is
+# ordinary, so it still reads the inherited taint. adjresolve.19 replaces
+# adjresolve.18, whose capture body made the write itself (DD#139).
+run_sash 'fn g { x=safe; echo "$x" }
+x=$(- arg 1)
 if attest x [[ $x == allowed ]] { : } else {
-  _=$(x=safe; echo "$x")
+  _=$(g)
   x=safe
 }' dirty
-[[ $rc != 0 && $err == *':3:20: error [SB5020]'* ]]; chk adjresolve.18
+[[ $rc != 0 && $err == *':4:7: error [SB5020]'* \
+   && $err == *'`g`, called here with `x` tainted, reports at 1:21'* ]]; chk adjresolve.19
 
-# Implicit loop binders are globals in function summaries, just as in binding resolution.
+# Implicit loop binders are globals in function summaries, just as in binding
+# resolution. globintro.4 replaces globintro.1, whose single call let the
+# binder's final read reach its caller (DD#127, 2026-12-14).
 run_sash 'fn collect {
     /usr/bin/printf "Ada\n" | while readline person {
         attest person p?
@@ -3862,7 +4142,7 @@ run_sash 'fn collect {
 }
 collect
 for person in saved { echo $person }'
-[[ $rc != 0 && $err == *SB5020* && $err == *'$person'* ]]; chk globintro.1
+[[ $rc != 0 && $err == *':2:37: error [SB5067] `collect` leaves the global `person` tainted via `readline`'* ]]; chk globintro.4
 
 run_sash 'fn show { echo $person }
 for person in $(argv 1) { show }' dirty
@@ -3902,6 +4182,212 @@ if /bin/false { echo wrong } else {
     if attest key value in empty p? { echo "empty:$?" } else { fail }
 }'
 [[ $rc == 0 && $out == $'failed:1\npassed:0\nempty:0' ]]; chk atteststatus.2
+
+# dispose.N: DD#128 rule 9 (SB5114; DG 2026-12-09, with appends and the
+# pipeline failure edge ruled 2026-12-14). A write to a binding that still
+# holds an acquisition nothing has disposed of is refused, whatever kind of
+# write it is. An attest, a forced read (`:!`) or `len` disposes of the
+# acquisition, and so does the acquisition's own failure edge. Each refusal is
+# pinned by location and the codes are counted, so a co-fired diagnostic cannot
+# stand in for the rule. The positives go red only under the reversion stubs
+# recorded in journal 719.
+_sb5114() { # _sb5114 L:C NAME WHERE-ACQUIRED
+    [[ $err == *":$1: error [SB5114] write to '$2' while it holds an acquisition nothing has disposed of ($3) (DD#128)."* ]]
+}
+
+# dispose.1 a plain write is refused, once: the refused write discharges the
+# pending state, so the write after it is not reported again
+run_sash 'str x=$(/bin/echo a)
+x=b
+x=c
+echo "${x:!}"'
+[[ $rc != 0 && -z $out && $(grep -cE 'SB[0-9]{4}' <<<"$err") = 1 ]] \
+    && _sb5114 2:1 x 'acquired at 1:1'; chk dispose.1
+
+# dispose.2 appends count, to a string and to a filled collection (DG 2026-12-14)
+run_sash 'str x=$(/bin/echo p)
+x+=$(/bin/echo q)
+argv v
+argv v
+echo "${x:!} ${v[1]:!}"' p
+[[ $rc != 0 && -z $out && $(grep -cE 'SB[0-9]{4}' <<<"$err") = 2 ]] \
+    && _sb5114 2:1 x 'acquired at 1:1' && _sb5114 4:1 v 'acquired at 3:1'; chk dispose.2
+
+# dispose.3 so do a second acquisition and a `for` binder
+run_sash 'x=$(/bin/echo a)
+x=$(/bin/echo b)
+y=$(/bin/echo c)
+for y in p q { echo "${y:!}" }
+echo "${x:!}"'
+[[ $rc != 0 && -z $out && $(grep -cE 'SB[0-9]{4}' <<<"$err") = 2 ]] \
+    && _sb5114 2:1 x 'acquired at 1:1' && _sb5114 4:1 y 'acquired at 3:1'; chk dispose.3
+
+# dispose.4 …and a cell write, a cell unset and a whole-collection replacement
+run_sash 'argv a
+a[0]=z
+argv b
+unset b[0]
+argv c
+c=(p q)
+echo "${a[0]:!} ${b[1]:!} ${c[0]:!}"' p
+[[ $rc != 0 && -z $out && $(grep -cE 'SB[0-9]{4}' <<<"$err") = 3 ]] \
+    && _sb5114 2:1 a 'acquired at 1:1' && _sb5114 4:1 b 'acquired at 3:1' \
+    && _sb5114 6:1 c 'acquired at 5:1'; chk dispose.4
+
+# dispose.5 a declaration is a write too: re-executed in a loop, it would
+# discard the previous iteration's undisposed fill
+run_sash 'for i in 1 2 {
+  array c
+  argv c
+  if [[ $i == 2 ]] { echo "${c[1]:!}" }
+}' p
+[[ $rc != 0 && -z $out && $(grep -cE 'SB[0-9]{4}' <<<"$err") = 1 ]] \
+    && _sb5114 2:3 c 'acquired at 3:3'; chk dispose.5
+
+# dispose.6 a failed attest disposes of nothing: after `|| continue`, the next
+# iteration's readline would overwrite the line that failed it
+run_sash '/usr/bin/printf "ok1\nbad\nok2\n" | while readline l {
+  attest l [[ $l != bad ]] || continue
+  echo "$l"
+}'
+[[ $rc != 0 && -z $out && $(grep -cE 'SB[0-9]{4}' <<<"$err") = 1 ]] \
+    && _sb5114 1:43 l 'acquired here on an earlier iteration'; chk dispose.6
+
+# dispose.7 the repair: a caught attest's failure branch may replace its subject
+run_sash '/usr/bin/printf "ok1\nbad\nok2\n" | while readline l {
+  attest l [[ $l != bad ]] || { l=; continue; }
+  echo "$l"
+}'
+[[ $rc = 0 && $out == $'ok1\nok2' && -z $err && -z $rerr ]]; chk dispose.7
+
+# dispose.8 a capture's failure edge disposes of what it acquired, so a
+# fallback written there is legal, after `||` or in an `else`
+run_sash 'str x
+x=$(/bin/sh -c "echo partial; exit 3") || x=default
+attest x [[ -n $x ]]
+echo "$x"
+str y
+if y=$(/bin/sh -c "exit 4") { echo "${y:!}" } else { y=fallback }
+attest y [[ -n $y ]]
+echo "$y"'
+[[ $rc = 0 && $out == $'default\nfallback' && -z $err && -z $rerr ]]; chk dispose.8
+
+# dispose.9 so does a pipeline's failure edge, for its unnegated last-stage
+# reader, whichever stage failed. Here the reader read "partial" and the first
+# stage failed, just as a failed capture keeps its partial value
+# (capture-consistent, DG 2026-12-14)
+run_sash 'str x
+if /bin/sh -c "echo partial; exit 3" | readline x { echo "ok:${x:!}" } else { x=default }
+attest x [[ -n $x ]]
+echo "$x"'
+[[ $rc = 0 && $out == default && -z $err && -z $rerr ]]; chk dispose.9
+
+# dispose.10 a failure edge disposes of exactly what may have failed: after
+# `a && b` or `a; b` fails, the else branch may write the later capture's
+# target, but not the earlier one's, which may have succeeded
+run_sash 'if x=$(/bin/echo a) && y=$(/bin/echo b) {
+  echo "${x:!} ${y:!}"
+} else {
+  y=1
+  x=1
+  echo "${x:!} ${y:!}"
+}
+if s=$(/bin/echo a); t=$(/bin/echo b) {
+  echo "${s:!} ${t:!}"
+} else {
+  t=1
+  s=1
+  echo "${s:!} ${t:!}"
+}'
+[[ $rc != 0 && -z $out && $(grep -cE 'SB[0-9]{4}' <<<"$err") = 2 ]] \
+    && _sb5114 5:3 x 'acquired at 1:4' && _sb5114 12:3 s 'acquired at 8:4'; chk dispose.10
+
+# dispose.11 a negated reader is excluded: its success is the pipeline's failure
+run_sash 'str x
+if /bin/echo hi | ! readline x { echo none } else { x=default }
+echo "${x:!}"'
+[[ $rc != 0 && -z $out && $(grep -cE 'SB[0-9]{4}' <<<"$err") = 1 ]] \
+    && _sb5114 2:53 x 'acquired at 2:21'; chk dispose.11
+
+# dispose.12 a forced read disposes of an acquisition, and so does `len`
+run_sash 'x=$(/bin/echo a)
+echo "${x:!}"
+x=$(/bin/echo b)
+attest x [[ $x == b ]]
+argv v
+int n=$(len v)
+argv v
+attest e in v [[ -n $e ]]
+echo "$x $n ${v[1]}"' p q
+[[ $rc = 0 && $out == $'a\nb 3 p' && -z $err && -z $rerr ]]; chk dispose.12
+
+# dispose.13 …even in a forked pipeline stage, before the next readline
+run_sash '/usr/bin/printf "a\nb\n" | while readline l {
+  echo "${l:!}" | /bin/cat
+}'
+[[ $rc = 0 && $out == $'a\nb' && -z $err && -z $rerr ]]; chk dispose.13
+
+# dispose.14 a callee's write over what its caller holds undisposed is
+# reported at the call: through a global, a collection slot and an
+# arithmetic call
+run_sash 'fn reset { line="" }
+fn setit { A[0] = z }
+fn bump -> int { n=1; return 3 }
+readline line
+reset
+array a=()
+read a
+setit =a
+n=$(/bin/echo a)
+int m=$(( (bump) + 1 ))
+echo "${line:!} ${a[0]:!} $m ${n:!}"'
+[[ $rc != 0 && -z $out && $(grep -cE 'SB[0-9]{4}' <<<"$err") = 3 \
+    && $err == *":5:1: error [SB5114] \`reset\`, called here with \`line\` undisposed (acquired at 4:1), reports at 1:12: write to 'line' while it holds an acquisition nothing has disposed of (it arrived unresolved) (DD#128)."* \
+    && $err == *":8:1: error [SB5114] \`setit\`, called here with \`a\` undisposed (acquired at 7:1), reports at 2:12: write to 'A' while it holds"* \
+    && $err == *":10:1: error [SB5114] \`bump\`, called here with \`n\` undisposed (acquired at 9:1), reports at 3:18: write to 'n' while it holds"* ]]
+chk dispose.14
+
+# dispose.15 rule 9 analyses DG's arguments-first order (2026-11-07): the
+# argument's capture writes `x` before the target's forced read can dispose of
+# it. The runtime still reads a scalar target early
+# (q-stage-capture-redirect-order), so this can only over-refuse
+run_sash 'str x=$(arg 1 "fallback")
+fn setx { x=changed; echo y }
+/bin/echo "$(setx)" > "${x:!?missing}"'
+[[ $rc != 0 && -z $out && $(grep -cE 'SB[0-9]{4}' <<<"$err") = 1 \
+    && $err == *":3:14: error [SB5114] \`setx\`, called here with \`x\` undisposed (acquired at 1:1), reports at 2:11: write to 'x' while it holds"* ]]
+chk dispose.15
+
+# dispose.16 `_` and scratch hold nothing to lose: discarded captures and
+# reads, and a scratch fill re-executed in a loop (a new instance, DD#131)
+run_sash '_=$(/bin/echo a)
+_=$(/bin/echo b)
+/usr/bin/printf "a\nb\n" | while readline _ { echo hi }
+int n=0
+while (( n < 2 )) {
+  (( n++ ))
+  argv _a
+  if (( n == 2 )) { echo "${_a[1]:!}" }
+}' p
+[[ $rc = 0 && $out == $'hi\nhi\np' && -z $err && -z $rerr ]]; chk dispose.16
+
+# dispose.17 a scratch loop binding is a new instance each iteration
+# (DD#131): a failed caught attest leaves it undisposed, and the next
+# iteration's binding is not a write over that acquisition
+run_sash 'for _w in $(argv 1) { if attest _w [[ $_w == p ]] { echo "$_w" } }' q p
+[[ $rc = 0 && $out == p && -z $err && -z $rerr ]]; chk dispose.17
+
+# dispose.18 a scratch holds nothing to lose: writing one is refused by
+# SB5103 alone, never also as an overwrite
+run_sash 'argv _a; _a[0]=z; echo "${_a[0]:!}"'
+[[ $rc != 0 && -z $out && $(grep -cE 'SB[0-9]{4}' <<<"$err") = 1 \
+    && $err == *":1:10: error [SB5103] cannot modify immutable scratch \`_a\`; introduce it with a whole-value construction instead"* ]]
+chk dispose.18
+
+# dispose.19 a forced read of one cell disposes of the whole binding: the
+# next iteration's fill is not a write over the previous acquisition
+run_sash 'for i in 1 2 { argv v; echo "$i ${v[1]:!}" }' p
+[[ $rc = 0 && $out == $'1 p\n2 p' && -z $err && -z $rerr ]]; chk dispose.19
 
 set -e
 tally

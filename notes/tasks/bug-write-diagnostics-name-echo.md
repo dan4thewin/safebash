@@ -2,6 +2,7 @@ title: "`write` failures are reported as `echo:`"
 status: open
 priority: P4
 kind: bug
+component: [sash, sash-rt]
 depends: []
 gates:
   - "w1 and w2 below name `write`, both backends"
@@ -23,3 +24,10 @@ the `echo:` label, and the stage report uses the rewritten name.
 
 Pre-existing on every version. Found during F2 (journal 539): w5/w7, the
 same shape with an argument capture, used to ICE, which was B81.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: w1 still prints "echo: write error: No space left on
+device" then "echo: command failed (exit 1)", and w2 prints the first line,
+rc 1. rewrite_write_as_echo (transform/cmd_handlers.rs:668, called at :596 and
+stmt_handlers.rs:1160) is unchanged.

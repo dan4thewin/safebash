@@ -1,8 +1,17 @@
+fn fresh_output {
+    str local
+    if [[ $1 == first ]] { local=set }
+    echo "[$local]"
+}
+fn input_output {
+    str inner
+    if readline inner { attest inner [[ -n $inner ]]; echo "$inner" }
+}
 fn scoped {
     str outer=$1
     echo "scope:$outer:$(echo "$1:${A[0]}:$outer")"
     for choice in first second {
-        echo "fresh:$(str local; if [[ $choice == first ]] { local=set }; echo "[$local]")"
+        echo "fresh:$(fresh_output $choice)"
     }
 }
 array values=(slot)
@@ -22,5 +31,5 @@ job "$(change)" &
 echo "after-job:$state"
 echo row | while readline row {
     attest row [[ -n $row ]]
-    echo "$row:$(str inner; if readline inner { attest inner [[ -n $inner ]]; echo "$inner" })"
+    echo "$row:$(input_output)"
 }

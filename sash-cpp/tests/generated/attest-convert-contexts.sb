@@ -8,9 +8,19 @@ fn convert {
 }
 convert 7
 convert bad
-str captured=$(str local=11; attest local (( number = local * 2 )); echo "$local:$number")
+fn doubled {
+    str local=11
+    attest local (( number = local * 2 ))
+    echo "$local:$number"
+}
+fn incremented {
+    str local=5
+    attest local (( number = $local + 1 ))
+    echo "$local:$number"
+}
+str captured=$(doubled)
 echo "capture:$captured"
-str second=$(str local=5; attest local (( number = $local + 1 )); echo "$local:$number")
+str second=$(incremented)
 echo "second:$second"
 for text in 3 bad 0 4 {
     if attest text (( _fresh = text + 2 )) {

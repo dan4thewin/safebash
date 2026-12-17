@@ -1,7 +1,8 @@
 title: Give collection loop binders the element type (DD#134)
 status: open
 priority: P3
-kind: work
+kind: compiler
+component: [sash]
 depends: []
 gates:
   - "for NAME in @COLL over an int array/map binds an int; (( s += v )) compiles and runs in both backends"
@@ -26,3 +27,13 @@ checker must give the binder the element type rather than inferring it again.
 Existing specs that iterate int collections (`arithmetic.sh` around the
 `for x in @a` null-pointer regression, `collparam.sh` 333) should still pass.
 Echoing, `"$v"` and `${v:-0}` remain legal on an `int`.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: DD134 was accepted in journal 632 (86912c27); status.md
+~815 says "Implementation is queued", and journals 633/635/636 record no
+delivery. `int array a=(1 2); int s=0; for v in @a { (( s += v )) }` still
+gives SB4030 at -c:3:15, and the slot form `fn f { for v in @A …}; f =a` gives
+SB4030 at 3:22. On delivery, update docs/tour/tour.md:505 and
+docs/tour/README.md:724, which still teach the `${v:-0}` workaround. The filed
+kind was work.

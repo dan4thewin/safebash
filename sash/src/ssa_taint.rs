@@ -1084,14 +1084,16 @@ fn value_is_tainted(
         // DD#91: `@{a:!DISP}` (disposition.taint_off) is a forced
         // splat read → classified Clean; any other splat inherits the array's
         // taint.
-        SsaValue::ArraySplat { array, disposition } => {
-            splat_taint(array, disposition, taint, user_functions)
-        }
+        SsaValue::ArraySplat {
+            array, disposition, ..
+        } => splat_taint(array, disposition, taint, user_functions),
 
-        // Always-tainted: program argv is external input by construction; a
-        // multi-statement/pipeline `$(…)` body captures external output; and
+        // Always-tainted: program argv is external input by construction, and
         // `$(<file)` is the contents of a file, which is external input in
-        // exactly the same sense.
+        // exactly the same sense. A capture producer never arrives here:
+        // `lift_int_func_calls` lowers each one into a `CaptureEnd` temp, whose
+        // taint follows its buffer (DD#127), and both backends ICE on one left
+        // unlifted. Tainted is the fail-closed answer, not the producer's.
         //
         // The slurp case must be asserted here rather than inherited. It used
         // to desugar to `$(cat file)` and so was tainted only as a *side
@@ -1101,19 +1103,15 @@ fn value_is_tainted(
         // below would make `$(<f.txt)` — a literal path — read CLEAN. That is a
         // hole straight through the taint model, which is why this variant is
         // listed explicitly and why the match is exhaustive.
-        SsaValue::ArgvIndex(_) | SsaValue::CmdSubstBody { .. } | SsaValue::SlurpFile(_) => {
+        SsaValue::ArgvIndex(_) | SsaValue::CmdSubstProducer { .. } | SsaValue::SlurpFile(_) => {
             Taint::Tainted
         }
 
         // Var-rooted: taint inherited from the named variable's status.
         SsaValue::Var(vref) | SsaValue::ArithExpr { var: vref, .. } => taint_of_var(taint, vref),
 
-        // DD#60: a length/count operator measures the variable rather than
-        // reading it, so it is clean even on a tainted one — the same rule
-        // `check_param_expansion_use` applies at a sink, and the same verdict
-        // `cmd_subst_taint` gives `len`/`strlen` spelled as a capture. Before
-        // the bulk fills carried taint this arm was unreachable for a
-        // collection, which is how the two sides came to disagree.
+        // DD#24 exempts `len`'s collection cardinality, not element reads.
+        // Propagation and sink checks must agree on that exemption.
         SsaValue::ParamExpansion {
             var: vref,
             operator,
@@ -1256,9 +1254,10 @@ fn any_tainted<'a>(
 /// - Pure generators (`argc`, `epochseconds`, `random`, `getpid`, `getcwd`,
 ///   …) and `len` (cardinality only, DD#24-exempt) — always clean.
 ///
-/// Builtin `echo` lowers to a concat/body capture, not this carrier. External
-/// captures define tainted Pipeline targets; a basename such as `/bin/echo`
-/// must never acquire builtin pass-through semantics here.
+/// An output builtin (`echo`, `write`, `:`) lowers as a capture producer, not
+/// this carrier (DD#139). External captures define tainted Pipeline targets; a
+/// basename such as `/bin/echo` must never acquire builtin pass-through
+/// semantics here.
 /// User-function carriers violate lowering; other malformed carriers stay
 /// conservatively tainted until the backend refuses them.
 fn cmd_subst_taint(argv: &[SsaValue], user_functions: &std::collections::HashSet<String>) -> Taint {
@@ -1342,7 +1341,7 @@ const ASSIGN_ONLY_VALUE: &str = "ICE: an Assign-only SsaValue reached check_valu
 /// The recursion is written out rather than delegated to
 /// `SsaValue::child_values()`. That getter is now total too, so the original
 /// reason (it ended in a wildcard) is gone — but the arms here are not a
-/// uniform "visit every child": `Trusted` and `StrLen` stop, `ElideEmpty`
+/// uniform "visit every child": `Trusted` stops, `ElideEmpty`
 /// descends only without a forced read, and five shapes are an ICE.
 /// Delegating would flatten those decisions into one.
 fn check_value_use(
@@ -1371,33 +1370,24 @@ fn check_value_use(
             check_tainted_array(array, context, taint, errors, names);
             check_value_use(index, taint, errors, context, names);
         }
-        SsaValue::ArraySplat { array, disposition } => {
-            check_splat_use(array, disposition, taint, errors, context, names)
-        }
+        SsaValue::ArraySplat {
+            array, disposition, ..
+        } => check_splat_use(array, disposition, taint, errors, context, names),
 
         // ── DD#91 forced reads: explicit per-read taint overrides ──────
-        SsaValue::Trusted { .. } => {}
-        SsaValue::ElideEmpty { source, taint_off } => {
-            if !taint_off {
-                check_value_use(source, taint, errors, context, names);
-            }
-        }
-
-        // ── DD#60: length exposes no element data ───────────────────────
-        // Asymmetric with `value_is_tainted`, which treats `StrLen` as
-        // tainted-if-subject-is. That direction is conservative (it over-taints
-        // a derived value); rejecting here would contradict DD#60 and the
-        // front-end pass, and a backstop false positive is a user-facing ICE.
-        SsaValue::StrLen { .. } => {}
+        SsaValue::Trusted { .. }
+        | SsaValue::ElideEmpty {
+            taint_off: true, ..
+        } => {}
 
         // ── Leaves with no read ─────────────────────────────────────────
         SsaValue::Literal(_) | SsaValue::Expr(_) => {}
 
-        // The body's own reads are an open front-end gap
-        // (`notes/tasks/bug-taint-escape-in-cmdsub-body.md`), not something
-        // this value-oriented walk can see: `body` is `Vec<ir::Statement>`,
-        // never lowered to SSA. Listed explicitly so it stays visible.
-        SsaValue::CmdSubstBody { .. } => {}
+        // The producer is an `ir::Statement`, not a value. The transform lifts
+        // it into a capture temp and lowers it as an ordinary statement before
+        // this pass runs, so its reads are walked as that statement's.
+        // Listed explicitly so it stays visible.
+        SsaValue::CmdSubstProducer { .. } => {}
 
         // ── Composites: every child is a read at the same sink ──────────
         // `SlurpFile`'s child is the PATH — `$(<$h)` reads a tainted filename,
@@ -1405,6 +1395,11 @@ fn check_value_use(
         // rather than inherited (see `value_is_tainted`).
         SsaValue::SlurpFile(inner)
         | SsaValue::IntCell(inner)
+        | SsaValue::StrLen { subject: inner }
+        | SsaValue::ElideEmpty {
+            source: inner,
+            taint_off: false,
+        }
         | SsaValue::CaseConvert { subject: inner, .. }
         | SsaValue::Substring { source: inner, .. } => {
             check_value_use(inner, taint, errors, context, names)
@@ -1456,9 +1451,9 @@ fn check_value_use(
     }
 }
 
-/// DD#60: a length/count operator (`${#a[@]}` / `len a`, `${#s}`) exposes
-/// only the element count or byte length, not any tainted element data — so
-/// it is clean even on a tainted array.
+/// DD#24: `len a` exposes only collection cardinality, not element data,
+/// so it is clean even on a tainted array. DD#102's `strlen` reads a value
+/// and has no such exemption.
 ///
 /// Shared by both taint sides on purpose. `check_param_expansion_use` gates a
 /// sink and `value_is_tainted` gates propagation; when only the former knew
@@ -1468,8 +1463,8 @@ fn is_measurement_op(operator: &str) -> bool {
     operator == "arrlen"
 }
 
-/// The propagation half of the DD#60 rule above: a measurement yields a count,
-/// not the measured bytes, so it is Clean regardless of the variable's status.
+/// The propagation half of the DD#24 rule above: collection cardinality is
+/// Clean regardless of the variable's status.
 fn param_expansion_taint(var: &VarRef, operator: &str, taint: &HashMap<String, Taint>) -> Taint {
     if is_measurement_op(operator) {
         Taint::Clean
@@ -1610,6 +1605,18 @@ mod tests {
         errors
     }
 
+    // Source validation rejects this shape; SSA must catch a lowering regression.
+    #[test]
+    fn strlen_backstop_rejects_an_unchecked_subject() {
+        let value = SsaValue::StrLen {
+            subject: Box::new(SsaValue::Var(vref("v"))),
+        };
+        assert_eq!(
+            errors_for(&value, &tainted("v")),
+            ["tainted variable v_1 used as a sink without attest (SSA taint backstop)"]
+        );
+    }
+
     fn pexp(name: &str, taint_off: bool) -> ExprKind {
         ExprKind::ParameterExpansion(ParameterExpansion {
             name: name.to_string(),
@@ -1715,21 +1722,13 @@ mod tests {
         );
     }
 
-    // `CmdSubstBody`'s reads are an open FRONT-END gap
-    // (`notes/tasks/bug-taint-escape-in-cmdsub-body.md`), not something this
-    // value-oriented walk can see: `body` is `Vec<ir::Statement>` and is never
-    // lowered to SSA. It is also lifted out of value position by
-    // `lift_int_func_calls` before codegen. Pinned so that "reports nothing"
+    // `CmdSubstProducer`'s producer is an `ir::Statement`, which
+    // `lift_int_func_calls` lowers as an ordinary statement, where this pass
+    // walks its reads. Pinned so that "reports nothing" from the value itself
     // stays a deliberate answer rather than an accident of the lift ordering.
     #[test]
-    fn a_cmdsub_body_reports_nothing_from_the_value_walk() {
-        assert!(errors_for(
-            &SsaValue::CmdSubstBody {
-                body: crate::ir::Body::default(),
-            },
-            &tainted("v"),
-        )
-        .is_empty());
+    fn a_capture_producer_reports_nothing_from_the_value_walk() {
+        assert!(errors_for(&crate::ssa::sample_capture_producer(), &tainted("v")).is_empty());
     }
 
     // Both guards in `cmd_subst_taint`'s head resolution. SB5011 rewrites or

@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup types
-plan=523
+plan=604
 echo "1..$plan" >&3
 
 set +e
@@ -28,21 +28,24 @@ run_sash 'int n=5
 if [[ ${n:?bad} == 5 ]] { echo wrong }'
 [[ $rc = 1 && $err == *SB4030* && $err == *'int value'* ]]; chk intdisp.3
 
-run_sash 'fn inspect {
-int cell=${A[0]:?bad}
-int array result=(${B[key]:?bad} ${A[0]:?bad})
-str text=$(
-int inner=${B[key]:?bad}
+# ... including a slot forwarded into a function a capture runs. intdisp.6
+# replaces intdisp.4, whose capture body declared `inner` itself (DD#139).
+run_sash 'fn bump {
+int inner=${A[key]:?bad}
 inner+=1
 echo "$inner"
-)
+}
+fn inspect {
+int cell=${A[0]:?bad}
+int array result=(${B[key]:?bad} ${A[0]:?bad})
+str text=$(bump =B)
 echo "$cell ${result[0]} ${result[1]} $text"
 }
 fn relay { inspect =A =B }
 int array numbers=(5)
 int map amounts=([key]=7)
 relay =numbers =amounts'
-[[ $rc = 0 && $out = '5 7 5 8' && -z $err && -z $rerr ]]; chk intdisp.4
+[[ $rc = 0 && $out = '5 7 5 8' && -z $err && -z $rerr ]]; chk intdisp.6
 
 run_sash 'fn inspect { str text=${A[key]:?bad}; echo "$text" }
 int map amounts=([key]=7)
@@ -139,16 +142,15 @@ while (( i < 2 )) {
 }'
 [[ $rc = 0 && $out = $'1\n2' && -z $err && -z $rerr ]]; chk typeflow.15
 
-# Int-function predicates are equally invalid in capture bodies (B7).
+# Int-function predicates are equally invalid in a function body, including
+# one a capture runs. B7 pinned this for capture bodies, which DD#139 retired:
+# typeflow.29 replaces typeflow.16's `if`, and functions.sh's 74.43 covers
+# typeflow.17's `&&` operand.
 run_sash 'fn value -> int { return 1; }
-x=$(if value { echo bad; })
+fn g { if value { echo bad; } }
+x=$(g)
 echo "$x"'
-[[ $rc != 0 && $err == *SB4030* && $err == *'int function `value` used in boolean context'* ]]; chk typeflow.16
-
-run_sash 'fn value -> int { return 1; }
-x=$(value && echo bad)
-echo "$x"'
-[[ $rc != 0 && $err == *SB4030* && $err == *'int function `value` used in boolean context'* ]]; chk typeflow.17
+[[ $rc != 0 && $err == *':2:11: error [SB4030] int function `value` used in boolean context'* ]]; chk typeflow.29
 
 run_sash 'fn value -> int { return 1; }
 EXIT {
@@ -483,12 +485,6 @@ f
 g'
 [[ $rc = 0 && $out = $'1\n2' && -z $err ]]; chk constw.9
 
-# constw.10 two sibling captures, each its own body with its own `z`
-run_sash 'a=$(const z=1; echo "$z")
-b=$(z=2; echo "$z")
-echo "$a$b"'
-[[ $rc = 0 && $out = 12 && -z $err ]]; chk constw.10
-
 # constw.11 a const in a self-tail-calling function, bound once per iteration
 run_sash 'fn f {
   const x=$1
@@ -657,13 +653,23 @@ again x
 again xx'
 [[ $rc = 0 && $out = $'x\nxx\nxx' && -z $err && -z $rerr ]]; chk constval.7
 
-# Sibling captures retain distinct lexical const identities.
-run_sash 'first=$(const text=$(- getenv CONST_VALUE); attest text i?; echo "$text")
-attest first i?
-second=$(const text=$(- getenv CONST_VALUE); attest text -n; echo "$text")
-attest second i?
+# Sibling functions retain distinct lexical const identities. constval.18
+# replaces constval.8, whose sibling captures declared `text` in their own
+# bodies (DD#139).
+run_sash 'fn first_text {
+  const text=$(- getenv CONST_VALUE)
+  attest text i?
+  echo "$text"
+}
+fn second_text {
+  const text=$(- getenv CONST_VALUE)
+  attest text -n
+  echo "$text"
+}
+first=$(first_text)
+second=$(second_text)
 echo "$first:$second"'
-[[ $rc = 0 && $out = 007:007 && -z $err && -z $rerr ]]; chk constval.8
+[[ $rc = 0 && $out = 007:007 && -z $err && -z $rerr ]]; chk constval.18
 
 run_sash 'const text=$(- getenv CONST_BAD)
 attest text i?
@@ -803,10 +809,197 @@ run_sash 'fn f -> int { return 42; }
 x=$(f); echo $x'
 [[ $rc = 0 && $out = "42" && -z $err ]]; chk 58.6
 
-# 58.7 function/variable name collision is error
+# 58.7 function/variable name collision is error. SB4019 has several sites
+#      (parse rules among them), so the message pins this one.
 run_sash 'fn x { echo hi; }
 x=hello'
-[[ $rc != 0 && -z $out && -n $err ]]; chk 58.7
+[[ $rc != 0 && -z $out && $err == *':2:1: error [SB4019]'* \
+   && $err == *"variable 'x' collides with function 'x' — rename one"* ]]; chk 58.7
+
+# --- a function's name is never a variable (DD#58, "Name collision") ---
+#
+# The collision check used to live in the transform's plain-assignment
+# handler, so only `x=hello` (58.7) reached it. A declaration, a `for` or
+# `read` target, or an attest binder bound the name silently, and then
+# `$(( f ))` meant the function while `$f` meant the variable. The naming
+# guard now covers every binder in every scope.
+
+# 58.68 a typed declaration, and its later `$f` is not a second report:
+#       a declared clash is the guard's alone (it printed v=3)
+run_sash 'fn f { echo hi; }
+int f=3
+echo "v=$f"'
+[[ $rc != 0 && -z $out && $err == *':2:1: error [SB4019]'* \
+   && $err == *"variable 'f' collides with function 'f' — rename one"* \
+   && $(grep -c SB4019 <<< "$err") = 1 ]]; chk 58.68
+
+# 58.69 likewise a string declaration
+run_sash 'fn f { echo hi; }
+str f=3
+echo "v=$f"'
+[[ $rc != 0 && -z $out && $err == *':2:1: error [SB4019]'* \
+   && $err == *"variable 'f' collides with function 'f' — rename one"* ]]; chk 58.69
+
+# 58.70 every name of a multi-name declaration, not just the first
+run_sash 'fn f { echo hi; }
+int a=1, f=2'
+[[ $rc != 0 && -z $out && $err == *':2:1: error [SB4019]'* \
+   && $err == *"variable 'f' collides with function 'f' — rename one"* ]]; chk 58.70
+
+# 58.71 a `for` variable, named as one so the author knows which to rename
+run_sash 'fn f { echo hi; }
+for f in a b { echo $f }'
+[[ $rc != 0 && -z $out && $err == *':2:1: error [SB4019]'* \
+   && $err == *"\`for\` variable 'f' collides with function 'f' — rename one"* ]]; chk 58.71
+
+# 58.72 a function-local declaration, reported under its source spelling
+#       (DD#86 renames the local before this check runs)
+run_sash 'fn f { echo hi; }
+fn g { str f=1; echo $f; }
+g'
+[[ $rc != 0 && -z $out && $err == *':2:8: error [SB4019]'* \
+   && $err == *"variable 'f' collides with function 'f' — rename one"* ]]; chk 58.72
+
+# 58.73 a command's out-parameter, here a function-local `readline` target
+run_sash 'fn f { echo hi; }
+fn g { readline f; }
+g'
+[[ $rc != 0 && -z $out && $err == *':2:8: error [SB4019]'* \
+   && $err == *"variable 'f' collides with function 'f' — rename one"* ]]; chk 58.73
+
+# 58.74 a C-style `for` binds `f` in two clauses carrying the loop's span;
+#       one fact at one place is reported once
+run_sash 'fn f { echo hi; }
+for (( f = 0; f < 2; f++ )) { echo x }'
+[[ $rc != 0 && -z $out && $err == *':2:1: error [SB4019]'* \
+   && $(grep -c SB4019 <<< "$err") = 1 ]]; chk 58.74
+
+# 58.75 a DD#61 attest predicate binder
+run_sash 'fn f { echo hi; }
+array a=(1 2)
+attest f in a [[ -n $f ]]'
+[[ $rc != 0 && -z $out && $err == *':3:1: error [SB4019]'* \
+   && $err == *"predicate binder 'f' collides with function 'f' — rename one"* ]]; chk 58.75
+
+# 58.76 and either binder of the map form
+run_sash 'fn v { echo hi; }
+map m=([k]=x)
+attest k v in m [[ -n $k && -n $v ]]'
+[[ $rc != 0 && -z $out && $err == *':3:1: error [SB4019]'* \
+   && $err == *"predicate binder 'v' collides with function 'v' — rename one"* ]]; chk 58.76
+
+# 58.77 reading a function's name: there is no variable to read (it printed
+#       v=). SB5031's "assign it first" is no advice, since that is SB4019.
+run_sash 'fn f { echo hi; }
+echo "v=$f"'
+[[ $rc != 0 && -z $out && $err == *':2:6: error [SB4019]'* \
+   && $err == *'`f` is a function, not a variable — call it with `$(f)`'* \
+   && $err != *SB5031* ]]; chk 58.77
+
+# 58.78 `${f:-…}` is no opt-out: it is not an intentional default, it reads
+#       a name that can never be bound
+run_sash 'fn f { echo hi; }
+echo "${f:-d}"'
+[[ $rc != 0 && -z $out && $err == *SB4019* \
+   && $err == *'`f` is a function, not a variable'* ]]; chk 58.78
+
+# 58.79 the splat read
+run_sash 'fn f { echo hi; }
+for x in @f { echo $x }'
+[[ $rc != 0 && -z $out && $err == *':2:10: error [SB4019]'* \
+   && $err == *'`f` is a function, not a variable'* ]]; chk 58.79
+
+# 58.80 inside `$(( ))` only the bare word is a call (58.1); `$f` is a read
+run_sash 'fn f { echo hi; }
+int n=$(( $f + 1 ))
+echo $n'
+[[ $rc != 0 && -z $out && $err == *SB4019* \
+   && $err == *'`f` is a function, not a variable'* ]]; chk 58.80
+
+# 58.81 `len` takes a collection name, so `(len f)` is a read, never a call.
+#       It was a native ICE (`undefined arrlen: f`) and a C garbage value.
+run_sash 'fn f { echo hi; }
+int n=$(( (len f) ))
+echo "$n"'
+[[ $rc != 0 && -z $out && $err == *':2:7: error [SB4019]'* \
+   && $err == *'`f` is a function, not a variable'* && $err != *ICE* ]]; chk 58.81
+
+# 58.82 an int function is also advised to its bare arithmetic call
+run_sash 'fn g -> int { return 1; }
+echo "v=$g"'
+[[ $rc != 0 && -z $out && $err == *SB4019* \
+   && $err == *'call it with `$(g)`, or a bare `g` inside `$(( … ))`'* ]]; chk 58.82
+
+# 58.83 the attest subject is a read too; it was an ICE (no codegen slot)
+run_sash 'fn f { echo hi; }
+attest f -n'
+[[ $rc != 0 && -z $out && $err == *':2:1: error [SB4019]'* \
+   && $err == *'`f` is a function, not a variable'* && $err != *ICE* ]]; chk 58.83
+
+# 58.84 a bare string function in `$(( ))` is the same nullary call as `(f)`
+#       and gets the same SB4030. It read a variable that does not exist, so
+#       it printed n=0 and never ran f.
+run_sash 'fn f { echo hi; }
+int n=$(( f ))
+echo "n=$n"'
+[[ $rc != 0 && -z $out && $err == *':2:7: error [SB4030]'* \
+   && $err == *"\`f\` can't be called in an arithmetic sexpr — it yields a string"* ]]; chk 58.84
+
+# 58.85 two reads in one word share its span; one report
+run_sash 'fn f { echo hi; }
+echo "$f ${f}"'
+[[ $rc != 0 && -z $out && $err == *SB4019* \
+   && $(grep -c SB4019 <<< "$err") = 1 ]]; chk 58.85
+
+# 58.86 `unset` of a function names it, rather than advising `f=""`, which
+#       is SB4019
+run_sash 'fn f { echo hi; }
+unset f'
+[[ $rc != 0 && -z $out && $err == *SB4030* \
+   && $err == *'`unset f` — `f` is a function, not a variable; `unset` removes an array or map'* \
+   && $err != *'f=""'* ]]; chk 58.86
+
+# 58.87 a collection operand: SB5039 advised declaring `f`, which is SB4019
+run_sash 'fn f { echo hi; }
+int n=$(len f)
+echo $n'
+[[ $rc != 0 && -z $out && $err == *':2:13: error [SB4019]'* \
+   && $err == *'`f` is a function, not a variable'* && $err != *SB5039* ]]; chk 58.87
+
+# 58.88 `join`'s operand
+run_sash 'fn f { echo hi; }
+str s=$(join f ,)
+echo $s'
+[[ $rc != 0 && -z $out && $err == *':2:14: error [SB4019]'* \
+   && $err == *'`f` is a function, not a variable'* && $err != *SB4030* ]]; chk 58.88
+
+# 58.89 an attest-all's collection
+run_sash 'fn f { echo hi; }
+attest x in f [[ -n $x ]]'
+[[ $rc != 0 && -z $out && $err == *':2:1: error [SB4019]'* \
+   && $err == *'`f` is a function, not a variable'* && $err != *SB4030* ]]; chk 58.89
+
+# 58.90 a passed collection: SB5066 advised `array f=(…)`
+run_sash 'fn f { echo hi; }
+fn g { echo $(len A); }
+g =f'
+[[ $rc != 0 && -z $out && $err == *':3:3: error [SB4019]'* \
+   && $err == *'`f` is a function, not a variable'* && $err != *SB5066* ]]; chk 58.90
+
+# 58.91 control: the read check knows every function, not only those defined
+#       so far -- a bare call to one defined later still runs
+run_sash 'fn g { echo $(( h * 2 )); }
+fn h -> int { return 3; }
+g'
+[[ $rc = 0 && $out = "6" && -z $err ]]; chk 58.91
+
+# 58.92 the `(( … ))` statement is the same bare call, by its own entry: it
+#       read a variable that does not exist, so the else branch ran and f
+#       never did
+run_sash 'fn f { echo hi; }
+if (( f > 0 )) { echo t; } else { echo e; }'
+[[ $rc != 0 && -z $out && $err == *':2:4: error [SB4030]'* \
+   && $err == *"\`f\` can't be called in an arithmetic sexpr — it yields a string"* ]]; chk 58.92
 
 # 58.8 $(( (f) + 1 )) sexpr in expression
 run_sash 'fn f -> int { return 10; }
@@ -972,13 +1165,13 @@ run_sash 'fn f { int n=5; [[ $n == 5 ]] && echo y }
 f'
 [[ $rc != 0 && -z $out && $err == *'[SB4030] int value in a `[[ ]]` test'* ]]; chk 30.61
 
-# 30.62 a test inside a capture that is itself an operand is reported once:
-# each operand is checked for its own type only, and the capture's body is
-# visited as a statement of its own
+# 30.66 a capture that is itself an operand is checked for its own type only:
+# its producer is visited as a statement of its own, so a mistake inside it is
+# reported once (30.62 pinned this for a capture body, which DD#139 retired)
 run_sash 'int n=5
-[[ "$( [[ $n == 5 ]] && echo y )" == y ]] && echo outer'
-[[ $rc != 0 && -z $out && $err == *'[SB4030] int value in a `[[ ]]` test'* \
-   && $(grep -cF '[SB4030]' <<<"$err") = 1 ]]; chk 30.62
+[[ "$(toupper ${n:0:1})" == 5 ]] && echo outer'
+[[ $rc != 0 && -z $out && $err == *':2:15: error [SB4030] substring of int variable `n`'* \
+   && $(grep -cF '[SB4030]' <<<"$err") = 1 ]]; chk 30.66
 
 # 30.63 quoting converts: `"$n"` is a string
 run_sash 'int n=5; [[ "$n" == 5 ]] && echo y'
@@ -1237,9 +1430,11 @@ run_sash 's=hi; echo $(len "$s")'
 # 75.32 a subscript cell is not a name — silently read as 0
 run_sash 'array a=(x y); echo $(len ${a[0]})'
 [[ $rc != 0 && -z $out && $err == *SB5062* ]]; chk 75.32
-# 75.33 a quoted literal is not a name — silently read as 0
+# 75.33 a quoted literal is not a name — silently read as 0. The advice
+# also offered `len $a`, which SB5064 or SB4030 rejects (journal 705)
 run_sash 'echo $(len "lit")'
-[[ $rc != 0 && -z $out && $err == *SB5062* ]]; chk 75.33
+[[ $rc != 0 && -z $out && $err == *SB5062* \
+   && $err == *'Use a collection name (`len a`)'* && $err != *'len $a'* ]]; chk 75.33
 # 75.34 `join $a` silently produced empty output (only bare `a`/`@a` resolve)
 run_sash 'array a=(x y); echo $(join $a ",")'
 [[ $rc != 0 && -z $out && $err == *SB5062* ]]; chk 75.34
@@ -1261,9 +1456,12 @@ run_sash 'array a=(x y z); echo $(len @a)'
 # 75.171 `join @a SEP` likewise
 run_sash 'array a=(x y z); echo $(join @a ",")'
 [[ $rc != 0 && -z $out && $err == *SB5062* && $err == *"not a splat"* ]]; chk 75.171
-# 75.37 `keys $m` ICEd the same way
+# 75.37 `keys $m` ICEd the same way. `$m` is no splat, and the advice now
+# says what it is (journal 705)
 run_sash 'map m=([k]=v); for k in $(keys $m); do echo "$k"; done'
-[[ $rc != 0 && -z $out && $err == *SB5062* ]]; chk 75.37
+[[ $rc != 0 && -z $out && $err == *SB5062* \
+   && $err == *'(`keys m`) — `$m` expands to a value, which has no keys'* \
+   && $err != *'a splat carries values'* ]]; chk 75.37
 # 75.38 control: every spelling that survives still works. Three that used to
 # be here no longer exist: `len s` / `len $s` are `strlen` now (a scalar is not
 # a collection), and `len @a` / `join @a SEP` are gone with DD#100 Part D.
@@ -1299,6 +1497,19 @@ run_sash 'array a=(x y z); echo $(len $a)'
 run_sash 'array a=(x y z); str s=hi
 echo "${a[1]} $(len a) $(join a ",") $s $(strlen $s)"'
 [[ $rc = 0 && $out = "y 3 x,y,z hi 2" && -z $err ]]; chk 75.43
+
+# 75.222 the braced spelling of 75.39 compiled, and on both backends printed
+# a pointer's raw bytes
+run_sash 'array a=(1 2)
+/bin/echo ${a}'
+[[ $rc != 0 && -z $out && $err == *SB5064* \
+   && $err == *'`${a}` reads the collection `a`'* ]]; chk 75.222
+
+# 75.223 an operator form read a map as an unset scalar and took the default
+run_sash 'map m=([k]=v)
+echo "${m:-d}"'
+[[ $rc != 0 && -z $out && $err == *SB5064* \
+   && $err == *'`${m…}` reads the collection `m`'* ]]; chk 75.223
 
 # ── SB5064 must see AUTO-declared collections too (P0, 2026-09-28) ──
 # `read`, `argv` and the 3-argument `match`/`matchall` auto-declare their
@@ -1419,6 +1630,96 @@ run_sash 'argv g; echo "${g[0]}"'
 run_sash 'f() { echo "${args[0]}"; }
 f one'
 [[ $rc = 0 && $out = "one" && -z $err ]]; chk 75.54
+
+# SB5068 must see imported cells in arithmetic tests, not only bare subscripts.
+run_sash 'str s=5
+(( ${s[0]} > 0 )) && echo yes'
+[[ $rc = 1 && -z $out && $err == *SB5068* && -z $rerr ]]; chk 75.230
+
+run_sash 'str s=5
+if (( ${s[0]} > 0 )) { echo yes }'
+[[ $rc = 1 && -z $out && $err == *SB5068* && -z $rerr ]]; chk 75.231
+
+run_sash 'int s=5
+(( ${s[0]} > 0 )) && echo yes'
+[[ $rc = 1 && -z $out && $err == *SB5068* && -z $rerr ]]; chk 75.232
+
+run_sash 'str s=5
+int i=0
+while (( ${s[0]} > i )) { (( i += 1 )) }'
+[[ $rc = 1 && -z $out && $err == *SB5068* && -z $rerr ]]; chk 75.233
+
+run_sash 'str s=5
+if (( ${s[0]:-0} > 0 )) { echo yes }'
+[[ $rc = 1 && -z $out && $err == *SB5068* && -z $rerr ]]; chk 75.234
+
+run_sash 'str s=5
+if (( $s[0]:-0 > 0 )) { echo yes }'
+[[ $rc = 1 && -z $out && $err == *SB5068* && -z $rerr ]]; chk 75.235
+
+# The import can be inside a bare collection subscript's arithmetic index.
+run_sash 'str s=0
+int array a=(5)
+if (( a[${s[0]:-0}] > 0 )) { echo yes }'
+[[ $rc = 1 && -z $out && $err == *SB5068* && -z $rerr ]]; chk 75.236
+
+# Statement recursion owns a capture's producer: report its one mistake once.
+# 75.243 replaces 75.237, whose capture body declared `s` itself (DD#139).
+run_sash 'fn f {
+str s=5
+value=$(/bin/echo $(( ${s[0]:-0} + 1 )))
+attest value -n
+echo "$value"
+}
+f'
+[[ $rc = 1 && -z $out && -z $rerr && $err == *':3:19: error [SB5068]'* \
+   && $(grep -cF '[SB5068]' <<< "$err") = 1 ]]; chk 75.243
+
+# A string collection still owes conversion, rather than being called a scalar.
+run_sash 'array s=(5)
+(( ${s[0]} > 0 )) && echo yes'
+[[ $rc = 1 && -z $out && $err == *SB4030* && $err == *'string cell'* \
+   && $err != *SB5068* && -z $rerr ]]; chk 75.238
+
+run_sash 'array s=(5)
+if (( ${s[0]:-0} > 0 )) { echo yes }'
+[[ $rc = 0 && $out = yes && -z $err && -z $rerr ]]; chk 75.239
+
+# Dispositions keep their cell subject in ParameterExpansion, in every context.
+run_sash 'str s=5
+echo "${s[0]:-zero}"'
+[[ $rc = 1 && -z $out && $err == *SB5068* && -z $rerr ]]; chk 75.240
+
+run_sash 'int s=5
+echo $(( ${s[0]:?missing} ))'
+[[ $rc = 1 && -z $out && $err == *SB5068* && -z $rerr ]]; chk 75.241
+
+run_sash 'str s=5
+/bin/echo ${s[0]:!~}'
+[[ $rc = 1 && -z $out && $err == *SB5068* && -z $rerr ]]; chk 75.242
+
+# --- SB5068 per binding, and in an attest predicate (journal 701) ---
+# The check's "introduced" set enumerated main, the handlers and function
+# bodies -- never a capture's own locals or a predicate binder. Such a scalar
+# was "introduced nowhere", so SB5068 stayed silent, and native read the
+# scalar as a collection table. DD#139 retired capture bodies, and with them
+# 75.172-75.176; 75.244 keeps their per-binding claim for functions.
+
+# 75.244 sibling functions each own an `s`: the array one subscripts, the
+# scalar one is SB5068 -- decided per binding, not per spelling
+run_sash 'fn f { array s; s[0]=1; echo ${s[0]} }
+fn g { s=abc; echo ${s[0]} }
+x=$(f)
+y=$(g)
+echo "$x $y"'
+[[ $rc != 0 && -z $out && $err == *':2:20: error [SB5068]'* \
+   && $(grep -cE 'SB5068' <<< "$err") = 1 ]]; chk 75.244
+
+# 75.177 an attest predicate's binder is a scalar element, not a collection
+run_sash 'argv a
+attest v in a [[ ${v[0]} == p ]]
+echo ok'
+[[ $rc != 0 && -z $out && $err == *SB5068* ]]; chk 75.177
 
 # ── DD#75 §2 / DD#102: `strlen` names the byte-length question, of a VALUE ──
 # `len` dispatched on the operand's TYPE — bytes for a scalar, elements for a
@@ -1883,6 +2184,23 @@ echo $x
 }'
 [[ $rc = 0 && $out == *"v"* && $out == *"w"* && -z $err ]]; chk 75.87
 
+# DD#139 retired 75.178 and 75.179 (SB5079 for a capture body's own scalar
+# splat, journal 701) and their control 75.181: a capture owns no locals now.
+# 75.180 and 75.184 keep the claim for function bodies.
+
+# 75.180 a function body is visited once: both diagnostics were printed twice
+run_sash 'fn f {
+str s=abc
+echo ${s[0]}
+str t=hi
+for v in @t {
+echo $v
+}
+}
+f'
+[[ $rc != 0 && -z $out && $(grep -cE 'SB5068' <<< "$err") = 1 \
+   && $(grep -cE 'SB5079' <<< "$err") = 1 ]]; chk 75.180
+
 # 75.88 strlen of a collection splat is REJECTED (SB5070). DD#102 made strlen
 # take a value like toupper, but SB5070's operand set -- written before that
 # decision -- still classed it with the name-taking `len`/`join`, so `strlen @a`
@@ -1915,6 +2233,16 @@ echo $(toupper @s)'
 # 75.91 an unintroduced subject is SB5031, not SB5070
 run_sash 'echo $(toupper @nosuch)'
 [[ $rc != 0 && -z $out && $err == *SB5031* && $err != *SB5070* ]]; chk 75.91
+
+# 75.184 ... even when another function has an array of the same spelling.
+# SB5070 asked a program-wide union of spellings, so `f`'s array made `g`'s
+# scalar an "array splat" and advised a `join` that is itself rejected; it now
+# asks the bound program (journal 701).
+run_sash 'fn f { array s=(1); /bin/echo @{s:-z} }
+fn g { str s=x; /bin/echo $(toupper @s) }
+f
+g'
+[[ $rc != 0 && -z $out && $err == *SB5079* && $err != *SB5070* ]]; chk 75.184
 
 # 75.92 a DD#100 collection slot has no declaration in scope but IS a
 # collection, so SB5070 still claims it
@@ -2158,29 +2486,16 @@ run_sash 'str s = 5; echo "$s"'
 run_sash 'int n = 5; str s = "$n"; echo "$s"'
 [[ $rc = 0 && $out = 5 && -z $err ]]; chk decl.28
 
-# 75.108 a splat of an array declared in the SAME `$( )` body. `check_scalar_splat`
-# built its `introduced` set from a program-wide `program_scopes` union, which
-# walks `child_bodies()` -- total over StmtKind, so a body hanging off an
-# EXPRESSION can never appear. `a` is declared one statement earlier and was
-# reported "introduced nowhere".
-run_sash '/bin/echo $(array a=( ); array b=( @{a:-z} ); echo $b[0])'
-[[ $rc = 0 && $out = "z" && -z $err ]]; chk 75.108
-
-# 75.109 the same flat union in the other direction, and this one RAN: a
-# function-local array splatted at top level printed its elements. DD#86 makes
-# a name first assigned in a function body local, and the `$y` / `$a[0]`
-# spellings of that read both reject -- only the splat leaked.
+# 75.109 `check_scalar_splat` built its `introduced` set from a program-wide
+# union of scopes, so a function-local array splatted at top level RAN and
+# printed its elements. DD#86 makes a name first assigned in a function body
+# local, and the `$y` / `$a[0]` spellings of that read both reject -- only the
+# splat leaked. (75.108 and 75.110 pinned the same set for a capture's own
+# body, which DD#139 retired.)
 run_sash 'fn f { array a=(1 2); /bin/echo @{a:-z}; }
 f
 /bin/echo @{a:-z}'
 [[ $rc != 0 && -z $out && $err == *SB5031* ]]; chk 75.109
-
-# 75.110 DD#86 rule 2 for a `$( )` body: a name first introduced inside is
-# local to it, so splatting it outside is SB5031. The fix must not widen the
-# scope, only place the check in it.
-run_sash '/bin/echo $(array a=(1 2); echo $a[0])
-/bin/echo @{a:-z}'
-[[ $rc != 0 && -z $out && $err == *SB5031* ]]; chk 75.110
 
 # 75.111 a splat inside the function that declares the array still traverses --
 # guards the scope-aware check against rejecting the in-scope case.
@@ -2213,7 +2528,7 @@ echo ok'
 [[ $rc != 0 && -z $out && $err == *SB5070* ]]; chk 75.114
 
 # 75.115 the statement scan must reach nested bodies and if-conditions --
-# `child_bodies()` is what carries it into the function and the condition
+# the structural recursion carries it into the function and the condition
 run_sash 'array a=(b)
 fn f {
 str s=abc
@@ -2223,12 +2538,22 @@ f'
 [[ $rc != 0 && -z $out && $err == *SB5070* ]]; chk 75.115
 
 # 75.116 the `$( )` half must still report EXACTLY once -- the statement walk
-# does not descend into command-substitution bodies, so nothing is doubled
+# leaves out the one value command that the `$( )` form reports
 run_sash 'array a=(b)
 str s=abc
 str r=$(match "$s" @a)
 echo "$r"'
 [[ $rc != 0 && -z $out && $(grep -c SB5070 <<< "$err") = 1 ]]; chk 75.116
+
+# DD#139 retired 75.182 and 75.183, statements in a capture body that the
+# value-command scan skipped (journal 701); 75.115 pins the scan for function
+# bodies and if-conditions.
+
+# 75.185 a suppressed value command is still the value command: reported once
+run_sash 'array a=(p q)
+x=$(- toupper @a)
+echo "$x"'
+[[ $rc != 0 && -z $out && $(grep -cE 'SB5070' <<< "$err") = 1 ]]; chk 75.185
 
 # 75.117-75.127 the bulk-fill TARGET TYPE. A fill writes the DD#33 raw-8-byte
 # i64 keys 0, 1, 2 …; a map is string-keyed, so filling one wrote a key of
@@ -2469,6 +2794,265 @@ run_sash 'fn f {
 f'
 [[ $rc != 0 && -z $out && $err == *SB5052* ]]; chk 75.147
 
+# ── 75.186-75.197: a keys splat as a collection's value (journal 704) ─────
+# `array k=$(keys m)` was SB4064, whose advice — write `k=(…)` — leads to
+# `k=($(keys m))`, rejected in turn (SB5021/SB5025). It was deferred for
+# `$(argv)` only; SB5025 now names the out-param fill for both, rendered
+# against the declaration as written, with the repair its kind can take.
+# 75.186 a string array is declared, then filled
+run_sash "$MAPKV
+array x=\$(keys m)"
+[[ $rc != 0 && -z $out && $err == *SB5025* && $err == *'`array x; keys m x`'* && $err != *SB4064* ]]; chk 75.186
+# 75.187 a scratch name is constructed by the fill itself; declaring it too
+# is a second construction site (SB5103), so the advice omits the declaration
+run_sash "$MAPKV
+array _x=\$(keys m)"
+[[ $rc != 0 && -z $out && $err == *SB5025* && $err == *'`keys m _x`'* && $err != *'array _x;'* && $err != *SB4064* ]]; chk 75.187
+# 75.188 an int array cannot take the fill's string elements (SB4030), so it
+# is not told to fill itself
+run_sash "$MAPKV
+int array x=\$(keys m)"
+[[ $rc != 0 && -z $out && $err == *SB5025* && $err == *'`int array x=$(keys m)`'* && $err == *'fills a string array'* && $err != *'keys m x'* && $err != *SB4064* ]]; chk 75.188
+# 75.189 a map takes no bulk fill (SB4030); a string map converts an indexed
+# array pairwise (DD#99)
+run_sash "$MAPKV
+map y=\$(keys m)"
+[[ $rc != 0 && -z $out && $err == *SB5025* && $err == *'`keys m k`'* && $err == *'`map y=@{k:-EXTRA}`'* && $err != *SB4064* ]]; chk 75.189
+# 75.190 the argv sentence was fixed text quoting `array a=$(argv …)`
+# whatever was written. Pairwise conversion yields strings, so an int map is
+# pointed at pairs and cells instead.
+run_sash 'int map y=$(argv)'
+[[ $rc != 0 && -z $out && $err == *SB5025* && $err == *'`int map y=$(argv)`'* && $err == *'`y[key]=value`'* && $err != *'array a='* && $err != *'@{'* ]]; chk 75.190
+# 75.191 an argv index is carried into the advised fill
+run_sash 'array x=$(argv 2)'
+[[ $rc != 0 && -z $out && $err == *SB5025* && $err == *'`array x; argv 2 x`'* ]]; chk 75.191
+# 75.192 the statement form names both repairs, as SB5073 does (DD#75
+# addendum 2026-10-02), and SB5090 no longer co-fires on the one mistake
+run_sash "$MAPKV
+array x=(o)
+x=\$(keys m)
+echo \"\${x[0]}\""
+[[ $rc != 0 && -z $out && $err == *SB5025* && $err == *'`for k in $(keys m)`'* && $err == *'`keys m k`'* && $err != *SB5090* ]]; chk 75.192
+# 75.193 a quoted operand is deferred too, so the more fundamental SB5062 is
+# reachable instead of hidden behind the structural phase's SB4064
+run_sash "$MAPKV
+array x=\$(keys \"m\")"
+[[ $rc != 0 && -z $out && $err == *SB5062* && $err != *SB4064* && $err != *SB5025* ]]; chk 75.193
+# 75.194 a fill into an int map was pointed at the pairwise conversion, which
+# yields strings and cannot build one
+run_sash "$MAPKV
+int map y
+keys m y"
+[[ $rc != 0 && -z $out && $err == *SB4030* && $err == *'`y[key]=value`'* && $err != *'@{a:-EXTRA}'* ]]; chk 75.194
+# 75.195 the advice is a program: 75.186's spelling, run twice in a loop.
+# Each pass starts empty, as the declaration did; a bare `keys m x` appends
+# (DD131) and would print 3, then 6.
+run_sash "$MAPKV
+array x=\$(keys m)"
+fix=$(sed -n 's/.*use the out-param form: `\(.*\)`$/\1/p' <<< "$err")
+run_sash "$MAPKV
+for i in 1 2 { $fix; echo \"\$i \$(len x)\" }"
+[[ -n $fix && $rc = 0 && $out = $'1 3\n2 3' && -z $err ]]; chk 75.195
+# 75.196 a literal that is no name at all is SB5062's alone — not SB4064's,
+# which hid it, nor SB5025's, whose fill would quote `keys 1` back as advice
+run_sash "$MAPKV
+array x=\$(keys 1)"
+[[ $rc != 0 && -z $out && $err == *SB5062* && $err != *SB5025* && $err != *SB4064* ]]; chk 75.196
+# 75.197 ... and in argument position, where SB5025 advised
+# `for k in $(keys m[alpha])`, a line SB5062 rejects
+run_sash "$MAPKV
+echo \$(keys m[alpha])"
+[[ $rc != 0 && -z $out && $err == *SB5062* && $err != *SB5025* ]]; chk 75.197
+
+# ── 75.198-75.221, 75.224-75.229: `keys` on an operand that is not a map (705) ──
+# Every `keys` diagnostic offered the map repairs — `for k in $(keys a)`,
+# `keys a k` — whatever the operand was; on an indexed array, a scalar or
+# `args`, following them only reached SB4030. Each site now resolves the
+# operand in the scope it is written in and says first that `keys` needs a
+# map. The map repairs stay for a map, and for a slot, whose kind each call
+# chooses.
+# 75.198 SB5025: an indexed array in argument position
+run_sash 'array s=(a b)
+echo $(keys s)'
+[[ $rc != 0 && -z $out && $err == *SB5025* \
+   && $err == *'`s` is an indexed array — its keys are 0..len-1'* \
+   && $err == *'`for (( i=0; i < (len s); i++ ))`'* \
+   && $err != *'keys s k'* && $err != *'for k in $(keys s)'* ]]; chk 75.198
+# 75.199 …and as a declaration's value
+run_sash 'array s=(a b)
+array x=$(keys s)'
+[[ $rc != 0 && -z $out && $err == *SB5025* \
+   && $err == *'`array x=$(keys s)` is not an array snapshot'* \
+   && $err == *'`s` is an indexed array'* && $err != *'keys s x'* ]]; chk 75.199
+# 75.200 a scalar has no keys at all
+run_sash 's=abc
+echo $(keys s)'
+[[ $rc != 0 && -z $out && $err == *SB5025* \
+   && $err == *'`s` is not a map — only maps have keys'* \
+   && $err != *'keys s k'* ]]; chk 75.200
+# 75.201 a slot keeps the map repairs, with the obligation they put on calls
+run_sash "fn f { echo \$(keys A); }
+$MAPKV
+f =m"
+[[ $rc != 0 && -z $out && $err == *SB5025* \
+   && $err == *'`keys` needs a map, so each call must pass one as `A`'* ]]; chk 75.201
+# 75.202 `args` is an indexed array
+run_sash 'fn f { echo $(keys args); }
+f'
+[[ $rc != 0 && -z $out && $err == *SB5025* \
+   && $err == *'`args` is an indexed array'* && $err == *'(len args)'* \
+   && $err == *'${args[$i]}'* && $err != *'keys args k'* ]]; chk 75.202
+# 75.203 the declaration advice is a program inside a function too. The
+# semantic batch sees a local by its bound name, which begins `__`, so the
+# advice took `x` for a scratch name and omitted its declaration; run that
+# way, the fill appends (DD131) and prints `1 3`, then `2 6`.
+run_sash "$MAPKV
+fn f { array x=\$(keys m); echo \"\${x[0]}\"; }
+f"
+fix=$(sed -n 's/.*use the out-param form: `\(.*\)`$/\1/p' <<< "$err")
+run_sash "$MAPKV
+fn f { for i in 1 2 { $fix; echo \"\$i \$(len x)\" } }
+f"
+[[ $fix = 'array x; keys m x' && $rc = 0 && $out = $'1 3\n2 3' && -z $err ]]; chk 75.203
+# 75.204 control: a local scratch name is still filled without a declaration,
+# which would be a second construction site (SB5103)
+run_sash "$MAPKV
+fn f { array _x=\$(keys m); echo \"\${_x[0]}\"; }
+f"
+[[ $rc != 0 && -z $out && $err == *SB5025* && $err == *'`keys m _x`'* \
+   && $err != *'array _x;'* ]]; chk 75.204
+# 75.205 SB5073: a bare statement on an indexed array
+run_sash 'array a=(x y)
+keys a'
+[[ $rc != 0 && -z $out && $err == *SB5073* \
+   && $err == *'In any form, `keys` needs a map: `a` is an indexed array'* \
+   && $err == *'(len a)'* && $err != *'keys a k'* ]]; chk 75.205
+# 75.206 …on a scalar
+run_sash 's=1
+keys s'
+[[ $rc != 0 && -z $out && $err == *SB5073* \
+   && $err == *'`s` is not a map — only maps have keys'* \
+   && $err != *'keys s k'* ]]; chk 75.206
+# 75.207 …on a slot
+run_sash 'fn f { keys A; }'
+[[ $rc != 0 && -z $out && $err == *SB5073* && $err == *'`keys A k`'* \
+   && $err == *'`keys` needs a map, so each call must pass one as `A`'* ]]; chk 75.207
+# 75.208 …on `args`
+run_sash 'fn f { keys args; }
+f'
+[[ $rc != 0 && -z $out && $err == *SB5073* \
+   && $err == *'`args` is an indexed array'* && $err == *'(len args)'* \
+   && $err != *'keys args k'* ]]; chk 75.208
+# 75.209 the operand resolves in its own function: each sibling declares an
+# `m`, one a map and one an indexed array, and each gets its own answer
+# (both were told the map repairs)
+run_sash 'fn f { map m=([a]=1); keys m; }
+fn g { array m=(1); keys m; }
+f
+g'
+[[ $rc != 0 && -z $out && $(grep -c SB5073 <<< "$err") = 2 \
+   && $(grep -c '`keys m k`' <<< "$err") = 1 \
+   && $(grep -c '`m` is an indexed array' <<< "$err") = 1 ]]; chk 75.209
+# 75.210 a splat spelling still names the collection it splats
+run_sash 'array a=(x y)
+keys @a'
+[[ $rc != 0 && -z $out && $err == *SB5073* \
+   && $err == *'`a` is an indexed array'* && $err != *'keys m k'* ]]; chk 75.210
+# 75.211 a literal names nothing, so the repairs use a template name rather
+# than quote `keys 1 k` back
+run_sash 'keys 1'
+[[ $rc != 0 && -z $out && $err == *SB5073* && $err == *'`keys m k`'* \
+   && $err != *'keys 1 k'* ]]; chk 75.211
+# 75.212 one statement among several inside `$( … )` is the statement list
+# SB5113 refuses (DD#139), not a `keys` repair
+run_sash 's=1
+x=$(keys s; true)'
+[[ $rc != 0 && -z $out \
+   && $err == *':2:3: error [SB5113] a capture holds one producer, not a statement list'* \
+   && $err != *SB5073* ]]; chk 75.212
+# 75.215 SB4030: the for-in source. The old advice iterated with
+# `$(len a)`, which is no arithmetic operand (DD#72 rule 3, SB4035)
+run_sash 'array s=(a b)
+for k in $(keys s) { echo "$k" }'
+[[ $rc != 0 && -z $out && $err == *SB4030* \
+   && $err == *'`keys` needs a map — `s` is an indexed array'* \
+   && $err == *'`for (( i=0; i < (len s); i++ ))`'* && $err != *'$(len'* ]]; chk 75.215
+# 75.216 …and a slot names itself (the old advice named `a`, whatever the
+# operand was)
+run_sash 'fn f { for k in $(keys A) { echo "$k" } }
+array a=(x)
+f =a'
+[[ $rc != 0 && -z $out && $err == *SB4030* \
+   && $err == *'`A` is an indexed array'* && $err == *'(len A)'* \
+   && $err == *'${A[$i]}'* && $err != *'$(len'* ]]; chk 75.216
+# 75.217 …as does `args` in the out-param form
+run_sash 'fn f { keys args k; echo "$(len k)"; }
+f'
+[[ $rc != 0 && -z $out && $err == *SB4030* \
+   && $err == *'`args` is an indexed array'* && $err == *'(len args)'* \
+   && $err != *'$(len'* ]]; chk 75.217
+# 75.218 SB5062: a splat operand was looked up by an empty name ("`` is
+# not a map"); `keys` takes a variable name. The advice keeps the author's
+# target
+run_sash "$MAPKV
+keys @m names"
+[[ $rc != 0 && -z $out && $err == *SB5062* \
+   && $err == *'Use a bare map name (`keys m names`) — a splat carries values, which have no keys'* \
+   && $err != *SB4030* ]]; chk 75.218
+# 75.219 …and so is a literal
+run_sash 'keys 1 k'
+[[ $rc != 0 && -z $out && $err == *SB5062* \
+   && $err == *'Use a bare map name (`keys m k`)'* && $err != *SB4030* ]]; chk 75.219
+# 75.220 …with a slot named for itself, and the condition its calls must meet
+run_sash 'fn f { keys @A k; echo "$(len k)"; }'
+[[ $rc != 0 && -z $out && $err == *SB5062* && $err == *'`keys A k`'* \
+   && $err == *'. `keys` needs a map, so each call must pass one as `A`'* ]]; chk 75.220
+# 75.224 …and a target that is no name either gets the template `k`: SB5063
+# rejects the quoted target, so the advice must not echo it, quoted or not
+run_sash "$MAPKV
+keys @m \"x\""
+[[ $rc != 0 && -z $out && $err == *SB5062* && $err == *SB5063* \
+   && $err == *'Use a bare map name (`keys m k`)'* \
+   && $err != *'keys m "x"'* && $err != *'keys m x'* ]]; chk 75.224
+# 75.225 …but only a name with keys is quoted back. An indexed array's splat
+# was told `keys q names`, which SB4030 rejects as written; it gets the reason
+run_sash 'array q=(1 2)
+keys @q names'
+[[ $rc != 0 && -z $out && $err == *SB5062* \
+   && $err == *'a splat carries values, which have no keys. In any form, `keys` needs a map: `q` is an indexed array'* \
+   && $err != *'bare map name'* ]]; chk 75.225
+# 75.226 …as a scalar's `$s` does: the capture form had the same false repair
+run_sash 'str s=x
+echo $(keys $s)'
+[[ $rc != 0 && -z $out && $err == *SB5062* \
+   && $err == *'`$s` expands to a value, which has no keys. In any form, `keys` needs a map: `s` is not a map'* \
+   && $err != *'bare map name'* ]]; chk 75.226
+# 75.227 …and a function's own argument array
+run_sash 'fn f { keys @args names; echo "$(join names ,)"; }
+f a'
+[[ $rc != 0 && -z $out && $err == *SB5062* \
+   && $err == *'`keys` needs a map: `args` is an indexed array'* \
+   && $err != *'bare map name'* ]]; chk 75.227
+# 75.228 …and a name introduced nowhere
+run_sash 'keys @nosuch names'
+[[ $rc != 0 && -z $out && $err == *SB5062* && $err == *SB5031* \
+   && $err == *'`keys` needs a map: `nosuch` is not a map'* \
+   && $err != *'bare map name'* ]]; chk 75.228
+# 75.229 each function's `m` answers for its own binding: the local map gets
+# the repair, and a same-spelled local array elsewhere gets the reason
+run_sash 'fn f { map m=([a]=1); keys @m k; echo "$(join k ,)"; }
+fn g { array m=(1); keys @m k; echo "$(join k ,)"; }
+f
+g'
+[[ $rc != 0 && -z $out && $(grep -c SB5062 <<< "$err") = 2 \
+   && $(grep -c 'Use a bare map name (`keys m k`)' <<< "$err") = 1 \
+   && $(grep -c '`m` is an indexed array' <<< "$err") = 1 ]]; chk 75.229
+# 75.221 an uncalled function's `keys A k` compiles: no call has chosen the
+# slot's kind, so there is nothing to reject (it was judged an indexed array)
+run_sash 'fn f { keys A k; echo $(join k ,); }
+echo hi'
+[[ $rc = 0 && $out = hi && -z $err ]]; chk 75.221
+
 # ── 75.148-75.156: one diagnostic per error, and the hole that hid ────────
 # `check_subscript_in_stmt` was a private fork of `check_command`'s operand
 # -check tail that ALSO descended into `$( … )`. `check_stmt` already walks
@@ -2662,9 +3246,12 @@ run_sash 'str s=a; s+=([b]=2); echo "$s"'
 run_sash 'array a=([b]=2); echo "${a[0]}"'
 [[ $rc != 0 && -z $out && $err == *SB4064* ]]; chk decl.44
 
-# decl.45-decl.46 SB5090 defers to the better diagnostic, as SB4064 does
+# decl.45-decl.46 SB5090 defers to the better diagnostic, as SB4064 does. For
+# a whole-value splat that is SB5061's list form (journal 702); it was SB5025's
+# "not a scalar", which is beside the point for an array.
 run_sash 'array a=(x); a=@{b:-}; echo "${a[0]}"'
-[[ $rc != 0 && -z $out && $err == *SB5025* ]]; chk decl.45
+[[ $rc != 0 && -z $out && $err == *SB5061* && $err == *'`a=(@{b:-})`'* &&
+   $err != *SB5090* && $err != *SB5025* ]]; chk decl.45
 run_sash 'array a=(x); a=$(argv 1); echo "${a[0]}"' x y z
 [[ $rc != 0 && -z $out && $err != *SB5090* ]]; chk decl.46
 
@@ -2965,7 +3552,8 @@ run_sash 'array a=(key value); map m; m=@a; echo $(len m)'
 [[ $rc = 1 && $err == *SB5058* && $err == *'odd element count'* ]]; chk mapassign.6
 
 run_sash 'array a=(key value); array b; b=@a:~; echo $(len b)'
-[[ $rc = 1 && $err == *SB5025* ]]; chk mapassign.7
+[[ $rc = 1 && $err == *SB5061* && $err == *'`b=(@{a:~})`'* &&
+   $err != *SB5025* ]]; chk mapassign.7
 
 run_sash 'array a=(key value); map m; m[key]=@a:~; echo ${m[key]}'
 [[ $rc = 1 && $err == *SB5025* ]]; chk mapassign.8

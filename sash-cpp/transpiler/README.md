@@ -1,6 +1,6 @@
 # sash-to-cpp
 
-An independent Rust consumer of [sash JSON IR version 9](../../docs/IR.md),
+An in-tree, independent Rust consumer of [sash JSON IR version 10](../../docs/IR.md),
 emitting C++17 against [sash-cpp](../README.md). It imports neither
 the compiler crate nor its AST and does not link the native Rust runtime.
 This is the signal-free first slice plus regex, bounded generated pipelines
@@ -11,18 +11,27 @@ named-predicate capture conditions and ordinary checked file slurps.
 This is not the whole language or a
 replacement for `sash --emit-c`.
 
+**IR10 adoption (2026-12-17).** The consumer and corpus now follow main/DD139.
+[Journal 724](../../notes/journal/724-cpp-main-adoption.md)
+records the new measured acceptance and main adoption. The dated
+pre-adoption results below are preserved, not re-labelled as IR10 evidence.
+IR10 carries one `producer` statement per `command_substitution`, with
+expression-keyed acquisitions/results and no capture body/scope/origin kind.
+DD127's `abandoned_shared` origin is now `abandoned`; old documents are not
+silently upgraded.
+
 Generated C++ must also be a human-comprehensible oracle. Current output
 preserves ordinary source names and renders simple expressions, fixed argument
 lists, function signatures and loop headers directly, retaining sequencing
 and transfer machinery where required.
-[Integrated readability acceptance](../../notes-exp/tasks/cpp-readable-output-acceptance.md)
+[Integrated readability acceptance](../../notes/tasks/cpp-readable-output-acceptance.md)
 is complete for the documented subset; later capabilities must preserve that
 standard. The hand-written examples remain the style target, not a substitute
 for reviewing actual output.
 
 ## Build and use
 
-From the integration repository root:
+From the repository root:
 
 ```sh
 mk -p 1 build &&
@@ -126,24 +135,30 @@ Private declarations come from the body's checked lexical owner and each
 owned binding's checked type, with ordinary C++ value initialization at entry.
 Globals, enclosing locals, arguments, slots and predicate binders are not
 reinitialized there. Native private-initialization rows no longer supply
-this inventory: an empty array produces identical C++. JSON9 still requires
+this inventory: an empty array produces identical C++. JSON10 still requires
 the field and checks supplied rows for valid origins, ownership, types and
 duplicates.
 
-Capture value-versus-stdout selection uses the body's existing frontend
+Captures have no private declarations or body-entry origins under DD139.
+The producer's operands read the enclosing lexical/status/latch context;
+named callees retain their own fresh function contexts.
+
+Capture value-versus-stdout selection uses the expression's existing frontend
 acquisition fact. Direct values use the parent expression's checked scalar
 type; stdout captures require a checked string type. Buffer eligibility,
 taint and separate status/verdicts remain independent. Native capture-result
 rows are consistency evidence, not emission inputs: empty evidence preserves
 generated C++, while supplied rows must agree with the source identity,
-origin, containing capture, channel and type. JSON9 still requires the field;
+origin, containing capture expression, channel and type. JSON10 still requires the field;
 missing or unresolved source acquisition facts refuse rather than default.
 
 Parent-reader selection and verdict participation use the final checked source
-operation/loop and stage marks, including sole parent-reader pipeline captures.
+operation/loop and stage marks. A captured named function may execute a
+parent-reader pipeline; DD139 rejects read/readline stages and reader loops
+directly inside the capture's own pipeline producer.
 Final `read`/`readline` participates unless discarded; a final reader loop does
 not contribute a reader verdict. Native launch/completion visits are consistency
-evidence, not emission inputs. JSON9 still requires `observations`, but clearing
+evidence, not emission inputs. JSON10 still requires `observations`, but clearing
 that array leaves these programs' generated C++ unchanged. Supplied launches
 require normal completion at every site; repeated visits must agree with each
 other and the source. Discarded-probe orphan completions remain allowed.
@@ -152,17 +167,17 @@ Handler presence comes from the source program; global storage comes from
 checked bindings and types. Native handler-input rows are optional consistency
 evidence: empty evidence preserves generated C++, while supplied entries must
 name existing handlers and pass the existing duplicate, global-binding and
-native-variable checks. JSON9 still requires the field. Canonical contextual
+native-variable checks. JSON10 still requires the field. Canonical contextual
 ERR imports now come from checked source preparation, independently of native
 copies. They and source/SSA taint-enforcement provenance remain required.
 Source checking now rejects scratch writes through collection arguments,
-including forwarding, `unset` and capture-body mutations. Readonly scratch
+including forwarding, `unset` and mutations through captured named calls. Readonly scratch
 calls and mutable actuals remain legal; the native SSA write guard is retained.
 Caught-scratch read permissions still depend on native regex proof.
 
 Native lowering observations are not a portable execution plan. Resolved
 dependencies and exec targets now come from shared source resolution, even
-though JSON9 retains exec targets under `native_lowering`. The producer
+though JSON10 retains exec targets under `native_lowering`. The producer
 supplies absolute paths; the consumer independently rejects relative or
 NUL-containing paths in edited JSON and does not resolve PATH again.
 Producer preparation, remaining safety checks (including ERR readonly checking)
@@ -170,7 +185,7 @@ and synthetic immutable-binding properties still depend on native compilation.
 That is allowed: the consumer's input is legal IR representing a valid program,
 generated and validated by an upstream producer. A native-free source-to-IR
 pipeline is not required under
-[DD16](../../notes-exp/decisions/DD16-current-main-and-structured-json-ir.md#validated-ir-boundary-clarified-2026-12-09).
+[DD#140.16](../../notes/decisions/DD140.16-current-main-and-structured-json-ir.md#validated-ir-boundary-clarified-2026-12-09).
 The consumer does not re-prove source-language validity.
 Absent portable signal planning cannot be interpreted as a safe empty plan.
 
@@ -252,10 +267,10 @@ larger than this manifest.
 | `echo`, `write`, `:` | Existing output formatting and operand effects; no-op still evaluates its words. No inferred success can hide a runtime failure. |
 | `wait`, `getcpid`, `waitstatus` | Wait supplies an integer PID, not an ordinary command status, through admitted value/arithmetic forms or explicit statement discard. Its separate wait-status latch retains the reaped outcome. Omitted/nonpositive source selectors use native's current wait-any behavior; positive selectors retain runtime range checking. Public wait can reap a reader's producer without losing its private completion or replaying the result publicly. |
 | `close` | One literal nonnegative i32 fd present in the retained source-FD inventory. Bare failure checks status 1; conditions, explicit discard and status forwarding preserve the result. Closing does not rebind saved invoker channels. |
-| `exec` | Fd-only redirects and empty exec, including in functions and handlers. Admitted persistent targets, including arithmetic, evaluate lazily immediately before application. Operand failures propagate independently of setup handling; the whole list commits descriptor bindings and invoker channels only after successful setup, without rolling back earlier file effects. Command-bearing exec uses the retained absolute, NUL-free JSON9 target in main, named/integer functions, handlers, jobs and function-stage bodies. Authored bare names use that retained external path. Replacement preserves the current PID without another fork. Its attached redirects are temporary, arguments-first and applied one target at a time. Recoverable setup is status 1 and supports compatible handling/forwarding; discard still checks it. Source argv/NUL errors (1) and exec syscall failures (127) are terminal, not inspectable results. |
-| `exit`, `fail`, `return`, `break`, `continue` | Current cause-based terminal routes, matching named-function returns and resultless anonymous-capture returns/void forwarding. Counted loop transfers use retained destinations within the executable body, including across nested reader callbacks. Readers close/wait and check producer outcomes before resuming pending return/break/continue; C-for continue executes the destination's update once. Unresolved or body-external destinations refuse, never target the nearest loop implicitly. |
+| `exec` | Fd-only redirects and empty exec, including in functions and handlers. Admitted persistent targets, including arithmetic, evaluate lazily immediately before application. Operand failures propagate independently of setup handling; the whole list commits descriptor bindings and invoker channels only after successful setup, without rolling back earlier file effects. Command-bearing exec uses the retained absolute, NUL-free JSON10 target in main, named/integer functions, handlers, jobs and function-stage bodies. Authored bare names use that retained external path. Replacement preserves the current PID without another fork. Its attached redirects are temporary, arguments-first and applied one target at a time. Recoverable setup is status 1 and supports compatible handling/forwarding; discard still checks it. Source argv/NUL errors (1) and exec syscall failures (127) are terminal, not inspectable results. DD139's isolated `$(exec f)` remains pending, not an admitted extension. |
+| `exit`, `fail`, `return`, `break`, `continue` | Current cause-based terminal routes and matching named-function returns/forwarding. Counted loop transfers use retained destinations within the executable body, including across nested reader callbacks. Readers close/wait and check producer outcomes before resuming pending return/break/continue; C-for continue executes the destination's update once. Unresolved or body-external destinations refuse, never target the nearest loop implicitly. Captures contain no return or control-flow body. |
 | `attest`, `unset` | Standalone and caught scalar/Array/Map test attests retain checked subjects, owners and typed predicate reads. Collection predicates evaluate once per reached cell and stop at the first failure; empty collections pass. Scalar converting attests parse a checked String/Int source, evaluate the call-free integer RHS only on success and publish its completed Int target. The source's bytes/type stay unchanged. Caught conversion resets the target to zero before the attempt; statement conversion retains an existing target until publication. Caught truth projects to numeric status 0/1. Collection-converting, discarded and forwarded attests refuse. Cell and whole-collection unset preserve typed identity; scalar unset refuses. |
-| `command_substitution` | Admitted sole commands/pipelines and structured general stdout bodies, including nested captures and attached redirects, in otherwise-supported word positions: binding RHSs, arguments, interpolation, collection elements, keys/indexes and test/dispatch operands. Direct integer function values and admitted value intrinsics are distinct from stdout; regex values and parser-normalized substitution sugar/chains remain admitted. Retained acquisition facts select real memory buffering or kernel storage; the consumer does not infer eligibility. Reached operands evaluate once in source order into owned values; outer condition/discard does not handle their failures. General bodies run in-process with fresh private entry, inherited lexical arguments/slots and independent loop/reader/return destinations. Eligible single-producer named-predicate conditions, including redirected calls, preserve bytes, full status and actual truth independently. Completed true/false attempts publish their bytes, even when empty. Bare return and compatible void forwarding are supported; result-bearing anonymous returns/forwarding and multi-statement capture conditions refuse. |
+| `command_substitution` | One admitted `producer` statement: a named call, external command, eligible value builtin or permitted pipeline, with supported wrappers/redirects. Otherwise-supported word positions include binding RHSs, arguments, interpolation, collection elements, keys/indexes and test/dispatch operands. Direct integer function values and admitted value intrinsics are distinct from stdout; regex values and parser-normalized substitution sugar/chains remain admitted. Expression-keyed acquisition facts select real memory buffering or kernel storage; the consumer does not infer eligibility. Reached operands evaluate once in source order into owned values; outer condition/discard does not handle their failures. The producer executes in place and has no capture-owned bindings or control context. A named callee retains its own function scope. Eligible named-predicate conditions preserve bytes, full status and actual truth independently, publishing each completed true/false attempt even when empty. DD139 rejects anonymous lists, declarations, loops, readers and returns; moving them into a named function is source migration, not a new consumer feature. |
 | `slurp_file` | Ordinary checked `$(<file)` in otherwise-admitted word positions. Evaluate the filename once in source order, render admitted integer filenames, read in-process, close successfully, then strip trailing LF and publish the owning string. Empty input succeeds; counted NUL/CR data survives. Filename NUL rejects. File-I/O errors project to source status 1 without catching operand/allocation failures or replacing the receiving value. Direct slurp capture conditions remain outside this slice. |
 | Value intrinsics | Bare/defaulted `arg` and `getenv`, `argc`, `status`, `getcpid`, `waitstatus`, `len`, `strlen`, `join`, `toupper`, `tolower`, source-regex `basename`/`dirname`, and the path/regex values above use retained operand/value facts. Bare lookups keep text plus presence; defaults select on absence, not present-empty. Source getenv's counted-name/first-match adapter is distinct from the stricter public library helper. Arbitrary statement spellings and remaining intrinsic families refuse. |
 | External `command`, `redirected` | Resolved external calls and temporary ordered redirects around admitted commands/readers. External, named, echo/write/no-op calls support legal discard and compatible void/status/int forwarding. Saved results survive descriptor callbacks; status retains its actual truth independently. Conditions and status forwarding handle returned setup/restoration failures as false/status 1, replacing any completed result without rolling back effects. Discard and void/int forwarding still check attached setup. Named calls retain canonical typed collection arguments. Arguments precede ordered target evaluation/application; operand/body failures remain outside redirect handling. Other redirected builtin/compound forms refuse. Stage redirects retain typed errno/public status 2; existing reader/exec paths retain their own handling. Source-FD reservations precede private allocation and survive handlers. |
@@ -263,24 +278,28 @@ larger than this manifest.
 
 Other operations are explicit refusals, including
 `group`, direct slurp conditions, signal operations/relevance and best-effort/ERR
-attempts. Pipelines and captures still require admitted operands and bodies;
+attempts. Native-only `NB` and `--trace` (DD138) are not C++ capabilities.
+Isolated `$(exec f)` remains pending under the native
+[capture-exec-fork](../../notes/tasks/capture-exec-fork.md) owner.
+Pipelines and capture producers still require admitted operands and called bodies;
 they do not bypass the table's self-tail, value or control-form limits.
 This is a capability limit, not a new native-language rejection. No clean
 buffer-backed capture is silently replaced with a taint-producing kernel read.
 
-General stdout bodies use an owned string buffer or seekable kernel storage,
-not a fork around the body. Memory capture diverts runtime fd-1 writes without
+In-process stdout producers use an owned string buffer or seekable kernel storage,
+not an implicit fork around the producer. Memory capture diverts runtime fd-1 writes without
 rebinding stdout or allocating capture descriptors. Kernel capture suspends
 that routing through descriptor restoration. Generated children detach copied
 buffer state; parent-reader callbacks retain their parent's destination.
 Completed global mutations survive; the receiving scalar is published only
-after the body and capture complete.
+after the producer and capture complete.
 Source captures remove trailing LF bytes, while the raw runtime API preserves
 them. NUL and CR remain ordinary counted bytes. Capture-I/O outcomes become
 source status 1; callback failures and terminal exit/fail keep their own causes
-and statuses. An inner capture cannot return from the enclosing named function
-or borrow its lexical reader, but can read its ordinary locals, arguments and
-collection slots. Background writers require an explicit wait if their later
+and statuses. A capture creates no return, loop or reader context: its operands
+read the enclosing context, while its named callee has the usual separate
+function context. Background writers require an explicit wait in the owning
+function if their later
 bytes must be included; capture completion does not join jobs automatically.
 
 Operand captures reuse those paths rather than a separate lowering or runtime
@@ -296,7 +315,7 @@ the cell address and original value before evaluating the RHS, including when
 that RHS replaces the whole collection. A failed computation must not insert
 a previously absent cell or publish an incomplete update. Completed RHS
 mutations are not rolled back. Negative Array indices fail before compound
-RHS effects under DD07; native's different behavior is recorded separately.
+RHS effects under DD#140.07; native's different behavior is recorded separately.
 Existing arithmetic helpers preserve overflow, division and shift checks.
 This does not admit compound capture conditions or create assignment results.
 
@@ -308,7 +327,7 @@ forwarded collection slots share this path; missing-cell reads do not insert.
 Scalar `attest SOURCE (( TARGET = EXPR ))` uses the existing complete signed-i64
 parser, including zero and INT64_MIN. Only the canonical source receives a
 temporary parsed-integer view while rendering the RHS; its retained checked
-type and ordinary storage do not change. Const sources, private/capture-local
+type and ordinary storage do not change. Const sources, private function-local
 names and repeated scratch targets reuse their existing identity/lifetime
 paths. A failed parse skips the RHS and returns false/status 1 when caught,
 or raises the ordinary attest failure when uncaught. Arithmetic faults remain
@@ -337,9 +356,9 @@ predicates, negation, lazy lists and capture conditions therefore keep the
 same evaluation, handling and publication boundaries as ordinary conditions.
 EOF falsehood does not imply numeric zero: a reader can retain a preceding
 command's nonzero status. Operand and called-body failures still interrupt,
-rather than selecting a logical fallback. This does not create an anonymous
-body result; logical-list forwarding there refuses in both normal and
-`--check` modes instead of silently losing the result.
+rather than selecting a logical fallback. Logical forwarding requires a
+checked named status body. Anonymous capture bodies and their results are
+retired by DD139, not unsupported future forwarding forms.
 
 Redirected integer forwarding preserves the integer, never its process-byte
 projection; void forwarding creates no result. Failed setup for either remains
@@ -359,10 +378,11 @@ Source taint/attest rules remain unchanged. The native
 still owns direct slurp conditions and handled partial-byte publication.
 
 Parent readers stream concurrently rather than spool complete producer output.
-When the pipeline is the capture's sole statement, retained reader facts select
-the same stdout-body path as a larger capture, not child-only stage emission.
-The reader remains in the parent: global updates survive, and break or bare
-anonymous return crosses reader cleanup before capture publication.
+When a captured named function executes a parent-reader pipeline, retained
+reader facts select the parent path, not child-only stage emission.
+Global updates survive; the function's loop transfers and returns cross
+reader cleanup before capture publication. A direct capture of that reader
+pipeline is rejected by DD139.
 Retained input observations join the actual target reference, including A-E
 slots; a nearby pipe is not authority for a helper's input. Nested readers
 restore the outer buffered reader, and bulk reads drain its prefetched bytes.
@@ -425,6 +445,11 @@ frontend's latch-permission analysis.
 
 ## Repeatable acceptance
 
+These are the existing acceptance procedures. Journal 724 records the passing
+IR10 adoption campaign: 160 fixtures, 246 generated executions, 245 native
+shared-contract cases and 306 consumer-boundary groups, with the separate
+runtime and helper controls. Historical coverage below is not remeasured.
+
 After building the native compiler/runtime, run from `sash-cpp/`:
 
 ```sh
@@ -448,7 +473,12 @@ select explicit products; the native comparison passes its runtime through
 validator selection is not overwritten. Ordinary runtime tests also pin
 empty, malformed, long and unreadable input against that actual local helper.
 
-The 160 [source fixtures](../tests/generated/) have 246 C++ executions:
+### Historical pre-adoption coverage
+
+The December 13 JSON9 campaign's 160 [source fixtures](../tests/generated/)
+had 246 C++ executions. The following coverage and counts describe that
+recorded baseline, including capture-body spellings since retired by DD139;
+the migrated cohort must be measured independently:
 fresh locals and typed calls, C-for continuation, four collection slot types,
 snapshot versus live lookup, exact counted values, capture/status handling,
 atomic target publication, source descriptors, ordered redirects, inputs,
@@ -532,7 +562,7 @@ and C++ sorted storage under the same source-ordinal loop rule; the public
 live-key range is not substituted for that source rule.
 `compound-order` separately retains the native scalar append ordering defect;
 C++ snapshots the earlier values. `compound-failure`'s negative-index route
-asserts C++'s DD07 refusal before RHS effects and native's completed negative
+asserts C++'s DD#140.07 refusal before RHS effects and native's completed negative
 cell store as distinct target expectations.
 `collection-pairs` separately asserts the native
 [sparse-conversion defect](../../notes/tasks/bug-map-from-sparse-array.md);
@@ -551,49 +581,49 @@ corpus. The preceding GNU ASan campaign generated and executed its own corpus.
 External fixture paths must exist on each execution host;
 the fixtures use shared `/usr/bin/printf`, `/usr/bin/true`, `/bin/cat` and
 `/bin/test` paths.
-The current harness has 307 boundary-control groups and four
-actual-helper I/O controls. The runtime has 106 groups.
-The latest ordinary GCC 9.4.0/C++17 run covers those counts and all 160
+That harness had 307 boundary-control groups and four
+actual-helper I/O controls. The runtime had 106 groups.
+The recorded ordinary GCC 9.4.0/C++17 run covers those counts and all 160
 fixtures; no new Clang, Apple or sanitizer run is claimed.
-[Journal 101](../../notes-exp/journal/101-readable-output-acceptance.md)
+[Journal 724.101](../../notes/journal/724.101-readable-output-acceptance.md)
 records integrated readability acceptance, the complete generated report,
 direct reader headers and five independently compiled regression controls.
 The coupled native/C scalar-reader repair makes truth describe the current
 input and preserves earlier command checking.
-[Journal 099](../../notes-exp/journal/099-structured-control-emission.md)
+[Journal 724.099](../../notes/journal/724.099-structured-control-emission.md)
 records the preceding structured-control rendering, three original-emitter shape failures
 and four independently compiled control-flow regressions.
-[Journal 098](../../notes-exp/journal/098-expression-first-emission.md)
+[Journal 724.098](../../notes/journal/724.098-expression-first-emission.md)
 records the preceding expression-first increment;
-[journal 097](../../notes-exp/journal/097-readable-source-names.md) and
-[journal 096](../../notes-exp/journal/096-readable-oracle-rehabilitation.md)
+[journal 724.097](../../notes/journal/724.097-readable-source-names.md) and
+[journal 724.096](../../notes/journal/724.096-readable-oracle-rehabilitation.md)
 record source names and shared support. These increments and the integrated
 review close the rehabilitation, not whole-language or platform completion.
-[Journal 095](../../notes-exp/journal/095-scalar-converting-attests.md)
+[Journal 724.095](../../notes/journal/724.095-scalar-converting-attests.md)
 records the earlier scalar converting attests, original-consumer refusals and six compiled
 regression mechanisms, plus the coupled native minimum/type-check repairs.
 The first scope-restoration control was ineffective; the corrected permanent
 fixture changes Int source storage after the attest and detects the stale view.
 All 148 predecessor JSON inputs reproduce their frozen C++ exactly with silent
 `--check`; their manifest, 444 payloads and 148 executable identities are preserved.
-[Journal 093](../../notes-exp/journal/093-map-pairs-and-keys.md)
+[Journal 724.093](../../notes/journal/724.093-map-pairs-and-keys.md)
 records the preceding pairwise Map conversion and command Keys, original-consumer refusals
 and eight compiled regression mechanisms. Its original four-versus-five
 early-publication prediction mismatch and corrected confirmation are retained.
 That campaign preserved its 144 predecessor JSON inputs with exact C++ and
 silent `--check`, plus their manifest, 432 payloads and 144 executable identities.
-[Journal 092](../../notes-exp/journal/092-compound-updates-and-substrings.md)
+[Journal 724.092](../../notes/journal/724.092-compound-updates-and-substrings.md)
 records the preceding compound/substring emission, frozen-before refusals and
 five compiled regression mechanisms, including the corrected early-publication
 prediction.
 That campaign preserved its 139 predecessor JSON inputs, manifest, payloads
 and executable identities.
-[Journal 091](../../notes-exp/journal/091-core-collections-filesystems.md)
+[Journal 724.091](../../notes/journal/724.091-core-collections-filesystems.md)
 records the preceding core increment, three coupled native repairs, compiled
 consumer/runtime loss controls and ten calibrated directory-fault injections with
 ownership-checker controls. The earlier accepted producer and the final native
 compiler retain separate identities; the frozen corpus is not relabeled.
-[Journal 088](../../notes-exp/journal/088-source-handler-admission.md) records
+[Journal 724.088](../../notes/journal/724.088-source-handler-admission.md) records
 the earlier handler-input dependency removal. Its 119 frozen inputs preserve
 exact C++ bytes and silent `--check` with the eight native execution-evidence
 arrays empty, retaining canonical source exec targets. This does not make
@@ -602,7 +632,7 @@ Five compiled runtime and three consumer mutations pin whole-file draining,
 counted data, filename NUL, reserved descriptors, checked close, source LF
 trimming, status projection and once-only filename evaluation. The frozen old
 consumer refuses all three final slurp fixtures.
-[Journal 072](../../notes-exp/journal/072-ordinary-file-slurps.md) records
+[Journal 724.072](../../notes/journal/724.072-ordinary-file-slurps.md) records
 the four-platform cohort, coupled native NUL-path repair and removal of a
 vacuous partial-pipeline assertion. Consumer read errors still throw rather
 than return a partial `PipelineCapture`; no runtime contract was changed to
@@ -612,20 +642,20 @@ predicate assertions: numeric-zero truth, narrowed status, redirected
 truth/status conflation, early publication on four interrupted routes,
 missing until status projection and loss of a redirected true result.
 The frozen old consumer refuses all six final predicate fixtures.
-[Journal 071](../../notes-exp/journal/071-predicate-capture-conditions.md)
+[Journal 724.071](../../notes/journal/724.071-predicate-capture-conditions.md)
 records the final four-platform cohort, unchanged native gate and the
 coupled until repair.
 Four earlier independently compiled consumer mutations fail the permanent operand
 assertions: reversed arguments, eager test junctions, unchecked kernel outcome
 and early scalar publication. The frozen old consumer refuses the five final
-operand fixtures. [Journal 070](../../notes-exp/journal/070-ordered-operand-captures.md)
+operand fixtures. [Journal 724.070](../../notes/journal/724.070-ordered-operand-captures.md)
 records their acceptance, portable-path correction and unchanged native gate.
 Five earlier runtime mutations
 pin memory diversion/restoration, kernel suspension, child detachment and
 parent-reader ownership. A compiled consumer substitution of kernel storage
 for a buffer fails the permanent storage guard. That increment's frozen old
 consumer refuses its five buffer fixtures.
-[Journal 069](../../notes-exp/journal/069-compiler-managed-buffer-captures.md)
+[Journal 724.069](../../notes/journal/724.069-compiler-managed-buffer-captures.md)
 records this delivery and the coupled native/C single-echo completion repair:
 four new specs fail against both the old compiler and a compiled reversion.
 Three earlier runtime and four consumer compiled mutations pin capture-I/O
@@ -643,45 +673,45 @@ The same target also calibrates seven generated file-read faults: open EIO/EINTR
 first and EOF-confirmation read EIO/EINTR, and final close EIO. It requires
 complete publication or exact unchanged-target ERR output and verifies no
 extra process or pipe is used.
-[Journal 068](../../notes-exp/journal/068-general-kernel-captures.md) records
+[Journal 724.068](../../notes/journal/724.068-general-kernel-captures.md) records
 that increment's acceptance, all seven frozen-before fixture refusals and the
 structural-keys admission regression repaired during implementation.
 Seven earlier runtime and four emitter compiled mutations
 pin replacement's terminality, typed child publication, actual PID preservation,
 argument/target ordering, forwarded setup and generated ERR failure handling.
-[Journal 067](../../notes-exp/journal/067-process-replacement-and-generated-err.md)
+[Journal 724.067](../../notes/journal/724.067-process-replacement-and-generated-err.md)
 records those controls, the matched frozen-before refusals and ERR abort,
 the strengthened NUL assertion and 94-group runtime acceptance.
 Nine earlier independently compiled controls pin lazy
 runtime evaluation/failure boundaries, command/stage/reader emission order
 and resolved exec-target retention/source joins.
-[Journal 066](../../notes-exp/journal/066-ordered-redirects-and-exec-targets.md)
+[Journal 724.066](../../notes/journal/724.066-ordered-redirects-and-exec-targets.md)
 records those controls and their original 92-group runtime acceptance.
 Eleven earlier compiled controls pin the
 persistent transaction, atomic channel replacement, final handler cleanup,
 close checking/inventory, setup status and the then-current target refusal;
-[journal 065](../../notes-exp/journal/065-persistent-descriptors.md)
+[journal 724.065](../../notes/journal/724.065-persistent-descriptors.md)
 records the corrected controls and frozen-before refusals.
 Eight earlier independently compiled controls pin jobs,
 wait state, inherited inputs/PIDs and ordinary redirect error projection;
-[journal 064](../../notes-exp/journal/064-generated-jobs-and-wait-latches.md)
+[journal 724.064](../../notes/journal/724.064-generated-jobs-and-wait-latches.md)
 records their evidence. Ten earlier compiled controls pin the
-reader increment; [journal 063](../../notes-exp/journal/063-generated-parent-readers.md)
+reader increment; [journal 724.063](../../notes/journal/724.063-generated-parent-readers.md)
 records their original frozen-input provenance and the final portable-fixture
 acceptance. Four earlier compiled consumer controls, two runtime
 controls and two native metadata controls pin the redirect extension; see
-[journal 062](../../notes-exp/journal/062-generated-stage-redirects.md).
+[journal 724.062](../../notes/journal/724.062-generated-stage-redirects.md).
 Eight earlier compiled runtime mutations, six frozen-before
 mark refusals and two matching old-consumer/runtime behavioral failures pin
 the stage-mark extension; see
-[journal 061](../../notes-exp/journal/061-generated-stage-marks.md).
+[journal 724.061](../../notes/journal/724.061-generated-stage-marks.md).
 Five earlier private runtime mutations, two independent
 metadata reversions, a parent-argument emitter mutation and frozen-before
 consumer refusals pin the generated-stage increment; see
-[journal 060](../../notes-exp/journal/060-concurrent-generated-stages.md).
-[Journal 057](../../notes-exp/journal/057-target-regex-alignment.md) retains
+[journal 724.060](../../notes/journal/724.060-concurrent-generated-stages.md).
+[Journal 724.057](../../notes/journal/724.057-target-regex-alignment.md) retains
 the regex extension's ten compiled controls and two frontend reversions;
-[journal 055](../../notes-exp/journal/055-first-generated-cpp-slice.md)
+[journal 724.055](../../notes/journal/724.055-first-generated-cpp-slice.md)
 retains the original first-slice evidence.
 Runtime support beyond this manifest remains independently owned by the
-[roadmap](../../notes-exp/tasks/cpp-current-main-roadmap.md).
+[roadmap](../../notes/tasks/cpp-current-main-roadmap.md).

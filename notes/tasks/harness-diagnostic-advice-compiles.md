@@ -1,7 +1,8 @@
 title: "Harness: every diagnostic's suggested spelling compiles, as a standing gate"
-status: ready
+status: open
 priority: P3
-kind: infra
+kind: tooling
+component: [spec, sash]
 depends: []
 gates:
   - "a harness triggers each diagnostic that suggests a spelling and compiles the suggestion"
@@ -62,3 +63,23 @@ decision, not an implementation detail.
 are the current hand-written instances of the pattern the harness would
 generalise. They are the right shape to copy: assert the message text **and
 run the recommended form**.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: not built. `Diagnostic` (sash/src/diagnostic.rs:9-14)
+has no suggestions field, and nothing compiles rendered advice.
+
+FLAG for DG: the approach is still DG's call: (a) a phrasing convention plus
+parser, (b) a structured `suggestions` field on `Diagnostic`, or (c) a
+hand-kept fixture table.
+
+## Another instance, 2026-12-16
+
+Found by accident again, this time while verifying a demo outline against the
+tour ([journal 722](../journal/722-the-advice-that-named-a-retired-flag.md)).
+SB5009 told the user to split a value with `read -a arr`, which SB5057
+refuses (DD#99 rule 1). DD28 had already struck that spelling in its record of
+what the diagnostic names, but the message kept it. The tour checker could not
+catch it, because it compares outcome classes, not whether the advice compiles.
+`spec/control_flow.sh` `fs.16`/`fs.17` are the new hand-written pair: the
+message text, and a run of both recommended forms.

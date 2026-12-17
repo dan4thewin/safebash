@@ -1,7 +1,8 @@
 title: Build a "delegate management" skill from monitoring-postmortem rules
-status: pending
+status: open
 priority: P3
-kind: process
+kind: tooling
+component: [repo]
 source: https://github.com/dan4thewin/safebash/blob/f02477dd31e67a0fe6fe3c4a359935569c4715d8/notes/opus-47-review.md
 depends: []
 redirected: 2026-06-07
@@ -74,3 +75,9 @@ rather than a hopeful documentation entry.
 - Journal 620 (retirement of the old Goose runners)
 - Future skill could live in `contrib/` or be packaged as a Copilot CLI
   skill artifact
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: journal 620 retired the Goose runner but kept this goal
+open, with the runner to be chosen when the work starts. No skill artifact
+exists. Status `pending` becomes open.

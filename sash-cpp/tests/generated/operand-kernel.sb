@@ -1,7 +1,8 @@
 str pipeline="prefix$(/usr/bin/printf 'A\000B\n\n' | /bin/cat)suffix"
 attest pipeline [[ -n $pipeline ]]
 echo "pipeline:[$pipeline]"
-str general="prefix$(echo inside; /usr/bin/printf 'outside\n\n')suffix"
+fn general_output { echo inside; /usr/bin/printf 'outside\n\n' }
+str general="prefix$(general_output)suffix"
 attest general [[ -n $general ]]
 echo "general:[$general]"
 fn number -> int {

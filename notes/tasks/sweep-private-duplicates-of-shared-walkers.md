@@ -1,7 +1,8 @@
 title: "Sweep for other private duplicates of shared walkers"
-status: next
+status: open
 priority: P2
-kind: hardening
+kind: cleanup
+component: [sash]
 depends: []
 gates:
   - "every module-private function whose body duplicates a `crate::ir` / `crate::ssa` walker is listed"
@@ -111,3 +112,98 @@ definitions. The shared helper remains; the extra definition root is gone.
   repair never reached type_check's copy: this task's title pattern, a
   third time. All three are gone. `ir::walk_arith_funccalls` runs over
   `ir::walk_arith_nodes`, whose descent is the total `ArithExpr::children`.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: seven instances were fixed one at a time (journals 441,
+456, 538, 539, 541/565/566, 543, 544), and the check_subscript_types instance
+is done (journal 670). Gate 1's enumeration of all module-private duplicates
+has never been done or recorded. Status `next` becomes open.
+
+Open tasks citing this pattern: bug-len-capture-local-binding,
+bug-multi-digit-positionals and tie-sexpr-operand-predicate-to-lowering.
+Another instance was subscript_subjects' private expression-walk composition,
+which omitted imports inside ArithTest while the walk_expr_tree path for
+`$(( ))` reached them. Journal 710 replaces that composition with the
+existing `ir::walk_own_exprs` and also recognizes indexed ParameterExpansion
+subjects (bug-arith-test-scalar-subscript-crash). Bare arithmetic subjects
+still need their separate shared walker; no new private traversal remains.
+
+## DD139, 2026-12-13
+
+[bug-len-capture-local-binding](bug-len-capture-local-binding.md) closed
+as superseded by [DD139](../decisions/DD139-capture-single-producer.md).
+Since [enforce-capture-single-producer](enforce-capture-single-producer.md)
+landed (journal 716), no legal program introduces a collection inside a
+capture. Its private walker in `validate.rs` (`check_len_operands` →
+`check_len_in_scope` → `check_len_in_stmt` → `flag_len_cmdsub`) still
+duplicates the canonical read walk, and deleting it stays with this task.
+The other two citing tasks are unchanged
+([journal 714](../journal/714-captures-hold-one-producer.md)).
+
+## Wrapper peels, 2026-12-15
+
+[Journal 720](../journal/720-one-peel-three-views.md) made
+`Statement::peel_wrappers` the one peel through `-`, `!` and a redirect,
+with a view per question (`Value`, `Predicate`, `Stage`). It deleted:
+- validate's `peel_capture_wrappers`, which looked through `-` and a
+  redirect but not `!`, and whose doc cited the removed
+  `unwrap_subst_wrappers`;
+- a copy of it in `transform/stmt_handlers.rs`;
+- validate's predicate traversal (`collect_predicate_uses_stmt`,
+  `mark_if_predicates`, `mark_condition_predicate`,
+  `mark_predicate_operand`) and type_check's copy of it
+  (`stmt_predicate_positions`, `if_predicate_positions`,
+  `condition_predicate`, `predicate_operand`). Both now run
+  `Statement::for_each_introduced_predicate_call`.
+
+The type_check copy is this task's pattern again. The peel fix reached
+validate's traversal, so a redirected void predicate became SB4037, and
+type_check's copy kept the old shape: a redirected int function in a
+condition, or as a list's left operand, still compiled where SB4030 should
+fire (peel.38-.41).
+
+Seven statement-shape predicates still match the wrappers by hand, and six
+of them look through only part of the set. I read each. I did not establish
+whether each omission is justified, and the list is what I came across, not
+a census:
+- `classify_producer` (function_facts.rs) looks through a redirect only.
+  Its `Status` doc lists a negation among the shapes that yield a status
+  the caller can see, and says nothing about `-`.
+- `check_void_suppression` (transform/statements.rs) receives the statement
+  under a `-` and looks through a redirect. SB4019 refuses `- !`.
+- `leaf_status_after` (validate.rs) looks through a redirect only. Its
+  comment cites DD#55 (spec 55.15) for not looking through `-`.
+- `stmt_backgrounds_job` and `stmt_reaps_child` (validate.rs) look through
+  `-` and a redirect, not `!`. I did not check whether `!` can reach
+  either.
+- `check_cmd_at` (validate.rs) looks through `-` and hands every other
+  shape to `check_stmt_bodies` at `CmdPos::Statement`. That loss of
+  position is [bug-sb5073-misdescribes-position](bug-sb5073-misdescribes-position.md).
+- `stmt_always_ends` (validate.rs) recurses through all three wrappers; its
+  `_ => false` arm is unaudited.
+
+Gate 1's enumeration of module-private duplicates is still undone.
+
+## Redirect targets, 2026-12-16
+
+[Journal 723](../journal/723-a-redirect-is-taken-as-meant.md) found this
+task's pattern in DD#86's order for a redirected command: its arguments,
+then each target beneath the redirects before it, then the command beneath
+them all. Two walks implement that order: the census's
+`OutputTaint::walk_redirected` (output_taint.rs) and validate's
+`taint_redirect_inputs`. They share only `redirect_reads_new_input`, which
+the census reaches through `Feed::beneath` and `shape_paths`, and validate
+through its own `beneath`.
+
+Before journal 723, both walks gave every target the stdin the command was
+given, so they agreed and both were wrong. The census fix reached one walk,
+and the taint walk kept the bug. On the R2 gate's binary, a capture in a
+target after `< FILE` drew a false SB5100 (pread.77). Journal 723 fixed it
+there too. pread.66-69 and .75 pin the census's order, and pread.77-82 the
+taint walk's.
+
+I extracted no shared helper. As I read the two walks, they carry different
+state, a `Feed` and a `SlotCx`, so what they could share is the order
+itself. Gate 2 still applies to the pair: either one shared walk of the
+order replaces both, or their divergence is justified in writing.

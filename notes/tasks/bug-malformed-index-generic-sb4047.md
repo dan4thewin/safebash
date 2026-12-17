@@ -2,6 +2,7 @@ title: "Bug: an index with an unclosed quote, parenthesis or `]` is reported as 
 status: open
 priority: P3
 kind: bug
+component: [sash]
 depends: []
 gates:
   - "no program in the first table is reported as an unrecognised parameter operator; each gets a diagnostic for the index's real fault, in both backends"
@@ -96,3 +97,19 @@ should name the `{` is an open question.
 Found during the batch-531 port (step F14, while probing finding B39).
 Filed under DG's rule for the port that questions and uncovered cases
 become backlog tasks.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: all first-table rows are still SB4047 (the generic
+unrecognized-operator error) at 2:6; `${a[$(( 1 + ))]}` keeps SB4020 at 2:11;
+the `{` and `${i` rows are SB4057 at 2:7, 2:6 and 2:7.
+
+DD80 was revised on 2026-11-24 (rules 1 and 4, DD80:1-20): every direct key is
+one ordinary operand word, with no implicit form or literal fallback; a nested
+expression's parse failure reports its own error, and an empty unquoted key or
+more than one word is SB4041. The "Fix (proposed)" section's split between
+explicit and implicit forms (from the 2026-10-24 addendum) is historical.
+
+FLAG for DG: which diagnostic should an unclosed `(` or a missing `]` get
+under the operand-word key (its own located error, or SB4041), and should the
+SB4057 rows (`${a[{1]}`, `${a[${i]}`) name the stray `{`?

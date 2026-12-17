@@ -1,7 +1,8 @@
 title: "SB5041 says 'used as a command' for an arithmetic use"
 status: open
 priority: P3
-kind: bug
+kind: compiler
+component: [sash]
 depends: []
 gates:
   - "reconcile the implementation with DD81/DD86's unique hoisted definitions before changing SB5041 advice"
@@ -63,3 +64,18 @@ Found during F3 (journal 541). F3 touched `lower_function_stmt`, but the fix
 needs the kind from the four producers, which F3 did not touch. A neutral
 rewording at the one site would drop the absolute-path advice that the
 command case needs. So it was filed rather than fixed (decide-and-report).
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: the title and filed kind are stale. The 2026-11-28
+reassessment re-scoped this to DD81 rule 1 / DD86 rule 6 forward-definition
+hoisting, and DD81 (near line 457) strikes the wording defect ("DD86's
+hoisting rule governs those calls; source order is not a collision"), so the
+kind becomes compiler. SB5041 still fires for `$(( (f) + 1 ))`, `$(( f + 1
+))`, bare `f`, `x=$(f)` and a pipeline stage `f` before `fn f`. Specs 81.1,
+81.2, 81.3, 81.6, 81.37 and 81.38 pin the old verdict. No other task owns the
+hoisting.
+
+FLAG for DG: keep this as the owner of DD81/DD86 forward-definition hoisting
+(retitled), or file a dedicated task? The reassessment says it "requires
+separately scoped forward-definition work".

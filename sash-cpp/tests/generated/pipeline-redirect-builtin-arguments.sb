@@ -1,6 +1,6 @@
 int divisor=0
 str path=""
-if : | echo "$((1 / divisor))" >${path:-early.out} 2>early.err {
+if echo "$((1 / divisor))" >${path:-early.out} 2>early.err | /bin/cat {
     echo wrong
 } else {
     echo "argument:$?"

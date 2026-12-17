@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup functions
-plan=266
+plan=274
 echo "1..$plan" >&3
 
 set +e
@@ -644,11 +644,9 @@ run_sash 'fn n() -> int { return 7 }
 if [[ "$(n)" == 7 ]] { echo T } else { echo F }'
 [[ $rc = 0 && $out = "T" && -z $err ]]; chk ice.3
 
-# ice.4 a multi-statement `$(…)` body as an operand (the values.rs:90 arm);
-# `v=$(echo a; echo b)` already worked, so the test position must agree
-run_sash 'if [[ $(echo a; echo b) == "a
-b" ]] { echo T } else { echo F }'
-[[ $rc = 0 && $out = "T" && -z $err ]]; chk ice.4
+# DD#139 retired ice.4, a multi-statement capture as an operand (the anonymous
+# body's own arm). A capture holds one producer; a function's capture as an
+# operand is ice.1/ice.2, and its whole stdout is rarg.5/cap.11.
 
 # ice.5 a capture in a unary operand, and nested inside `&&`
 run_sash 'fn f() { echo x }
@@ -813,15 +811,21 @@ SASH_CFLAGS=--no-taint run_sash 'fn f { if (( $1 > 0 )) { /bin/echo "[$(f $(( $1
 f 2'
 [[ $rc != 0 && -z $out && $err == *':1:26: error [SB5037]'* ]]; chk rec.6
 
-# rec.7 `return g` inside an anonymous capture inside g, assigned
+# rec.7 B59's shape, `return g` in a capture inside g, assigned. DD#139 refuses
+# the statement list (SB5113) before any anonymous body could inherit g's tail
+# loop; the lone `$(return …)` is the refusal matrix's.
 run_sash 'fn g { if (( $1 > 0 )) { str s=$(echo x; return g $(( $1 - 1 ))); echo "[$s]" }; echo "g$1" }
 g 2'
-[[ $rc != 0 && -z $out && $err == *':1:49: error [SB5037]'* ]]; chk rec.7
+[[ $rc != 0 && -z $out \
+   && $err == *':1:32: error [SB5113] a capture holds one producer, not a statement list'* \
+   && $err != *SB5037* ]]; chk rec.7
 
-# rec.8 the same, as an argument
+# rec.8 the same, as an argument (a quoted capture reports at its quote)
 SASH_CFLAGS=--no-taint run_sash 'fn g { if (( $1 > 0 )) { /bin/echo "[$(echo x; return g $(( $1 - 1 )))]" }; echo "g$1" }
 g 2'
-[[ $rc != 0 && -z $out && $err == *':1:55: error [SB5037]'* ]]; chk rec.8
+[[ $rc != 0 && -z $out \
+   && $err == *':1:36: error [SB5113] a capture holds one producer, not a statement list'* \
+   && $err != *SB5037* ]]; chk rec.8
 
 # rec.9 a condition capture of f inside f: its own SB4025 and SB5037, where
 # the compiler used to overflow its stack
@@ -839,8 +843,8 @@ f 2'
 # once: `>` must truncate a single time no matter how many commands the
 # body runs (fr.2 is that differential).
 
-frf=/tmp/sash_spec_fr_$$.txt
-frin=/tmp/sash_spec_fr_in_$$.txt
+frf=sash_spec_fr.txt
+frin=sash_spec_fr_in.txt
 
 # fr.1 the redirect reaches the body — stdout is empty, the file has it
 run_sash "fn f { echo a }
@@ -1077,56 +1081,52 @@ g || echo "b=$?"'
 [[ $rc = 0 && $out = "a=2
 b=5" && -z $err ]]; chk migrateb.6
 
-# 74.57 DD#77: `return`'s status is an INT sink, so a string operand's
-# disposition uses the arith trigger ("not a valid integer"), not the word
-# trigger (unset-or-empty, DD#65). s is set and non-empty but not numeric, so
-# `:-` must supply the default. Native lowered the value as a *string* and then
-# leniently atoi'd it, silently yielding 0 while the c backend yielded 7.
+# 74.70 DD#89 requires explicit arithmetic for a string return disposition.
+# Preserve 74.57's arithmetic trigger: nonnumeric, nonempty s takes the default.
 run_sash 'f() {
 str s=abc
-return ${s:-7}
+return $(( ${s:-7} ))
 }
 f || echo "rc=$?"'
-[[ $rc = 0 && $out = "rc=7" && -z $err ]]; chk 74.57
+[[ $rc = 0 && $out = "rc=7" && -z $err ]]; chk 74.70
 
-# 74.58 ...and `:?` must ABORT rather than silently return 0. This is the
+# 74.71 ...and `:?` must ABORT rather than silently return 0. This is the
 # safety-relevant half: the author wrote an explicit "not an integer" guard.
 run_sash 'f() {
 str s=abc
-return ${s:?not an int}
+return $(( ${s:?not an int} ))
 }
 f || echo "rc=$?"'
-[[ $rc = 1 && $rerr == *"not an int"* && $out != *rc=* ]]; chk 74.58
+[[ $rc = 1 && $rerr == *"not an int"* && $out != *rc=* ]]; chk 74.71
 
-# 74.59 a VALID integer string converts to its own value, not to the default
+# 74.72 a VALID integer string converts to its own value, not to the default
 run_sash 'f() {
 str s=5
-return ${s:-7}
+return $(( ${s:-7} ))
 }
 f || echo "rc=$?"'
-[[ $rc = 0 && $out = "rc=5" && -z $err ]]; chk 74.59
+[[ $rc = 0 && $out = "rc=5" && -z $err ]]; chk 74.72
 
-# 74.60 ...and passes the `:?` gate without aborting
+# 74.73 ...and passes the `:?` gate without aborting
 run_sash 'f() {
 str s=5
-return ${s:?not an int}
+return $(( ${s:?not an int} ))
 }
 f || echo "rc=$?"'
-[[ $rc = 0 && $out = "rc=5" && -z $err ]]; chk 74.60
+[[ $rc = 0 && $out = "rc=5" && -z $err ]]; chk 74.73
 
-# 74.61 the disposition reaches the caller's control flow, not just `$?`
+# 74.74 the disposition reaches the caller's control flow, not just `$?`
 # (DD#74 keeps test_result in sync). The default is 1, not 0, so the two
 # answers differ: converted -> 1 -> "no"; the old lenient atoi("abc") -> 0 ->
 # "yes". A `:-0` here would have been vacuous.
 run_sash 'f() {
 str s=abc
-return ${s:-1}
+return $(( ${s:-1} ))
 }
 if f; then echo yes; else echo no; fi'
-[[ $rc = 0 && $out = "no" && -z $err ]]; chk 74.61
+[[ $rc = 0 && $out = "no" && -z $err ]]; chk 74.74
 
-# 74.67 a signed decimal literal is a status VALUE, as it is to `exit`: a
-# word is a value when an int sink would take it as a literal, so
+# 74.67 a signed decimal literal is a status VALUE, as it is to `exit`:
 # `return -1` returns -1, as `return $(( -1 ))` does. Both words used to be
 # looked up as commands (SB5011 "command '-1' not found").
 run_sash 'fn f { return -1 }
@@ -1136,18 +1136,94 @@ g || echo "g=$?"'
 [[ $rc = 0 && $out = "f=-1
 g=1" && -z $err ]]; chk 74.67
 
-# 74.68 ...but a number past i64 is not one. It heads a producer and is
-# looked up as a command, as `return abc` is (74.54). As a value it reached
-# native int lowering and ICE'd, and C aborted at run time with "arithmetic
-# overflow".
+# 74.75 a decimal past i64 is still a value: the integer sink rejects it,
+# rather than looking for a command or reaching either backend's lowering.
 run_sash 'fn f { return 9223372036854775808 }
-f'
-[[ $rc != 0 && $err == *SB5011*"command '9223372036854775808' not found"* ]]; chk 74.68
+- f'
+[[ $rc = 1 && $err == *SB4030*'`return` takes an integer result'*'`9223372036854775808` is not a decimal integer'* && $err != *SB5011* && $err != *ICE* ]]; chk 74.75
 
 # 74.69 ...and a sign does not make a word a value: `-x` is a command.
 run_sash 'fn f { return -x }
 f'
 [[ $rc != 0 && $err == *SB5011*"command '-x' not found"* ]]; chk 74.69
+
+# 74.76 numeral shape, not i64 range, decides the value/producer split.
+bad=0
+for operand in +9223372036854775808 -9223372036854775809 99999999999999999999 -99999999999999999999; do
+    run_sash "fn f { return $operand }; - f"
+    [[ $rc = 1 && $err == *SB4030*'`return` takes an integer result'*"\`$operand\` is not a decimal integer"* && $err != *SB5011* && $err != *ICE* ]] || ((bad++))
+done
+[[ $bad = 0 ]]; chk 74.76
+
+# 74.77-80 string dispositions need explicit conversion in both result kinds,
+# even when the string already contains a valid decimal integer.
+run_sash 'fn f { str s=abc; return ${s:-7} }; - f'
+[[ $rc = 1 && $err == *SB4030*'`return` takes an integer result'*'Convert explicitly'* && $err != *ICE* ]]; chk 74.77
+
+run_sash 'fn f { str s=5; return ${s:?bad} }; - f'
+[[ $rc = 1 && $err == *SB4030*'`return` takes an integer result'*'Convert explicitly'* && $err != *ICE* ]]; chk 74.78
+
+run_sash 'fn f -> int { str s=5; return ${s:-7} }; - f'
+[[ $rc = 1 && $err == *SB4030*'`return` takes an integer result'*'Convert explicitly'* && $err != *ICE* ]]; chk 74.79
+
+run_sash 'fn f -> int { str s=abc; return ${s:?bad} }; - f'
+[[ $rc = 1 && $err == *SB4030*'`return` takes an integer result'*'Convert explicitly'* && $err != *ICE* ]]; chk 74.80
+
+# 74.81 the rule follows a string cell's type through a collection slot.
+run_sash 'fn f { return ${A[0]:?bad} }
+array a=(5)
+- f =a'
+[[ $rc = 1 && $err == *SB4030*'`return` takes an integer result'*'Convert explicitly'* && $err != *ICE* ]]; chk 74.81
+
+# 74.82 already-integer dispositions are not implicit string conversions.
+run_sash 'fn defaulted { int n=0; return ${n:-7} }
+fn required { int n=0; return ${n:?bad} }
+fn ivalue -> int { int n=5; return ${n:?bad} }
+fn idefault -> int { int n=-4; return ${n:-7} }
+defaulted || echo "default=$?"
+if required { echo "required=$?" }
+echo "$(ivalue) $(idefault)"'
+[[ $rc = 0 && $out = "default=7
+required=0
+5 -4" && -z $err && -z $rerr ]]; chk 74.82
+
+# 74.83 an integer collection cell retains its type through the same slot.
+run_sash 'fn f { return ${A[0]:?bad} }
+int array a=(7)
+f =a || echo "rc=$?"'
+[[ $rc = 0 && $out = "rc=7" && -z $err && -z $rerr ]]; chk 74.83
+
+# 74.84 both i64 boundaries remain values, including C's minimum literal.
+run_sash 'fn low { return -9223372036854775808 }
+fn high { return 9223372036854775807 }
+low || echo "lo=$?"
+high || echo "hi=$?"'
+[[ $rc = 0 && $out = "lo=-9223372036854775808
+hi=9223372036854775807" && -z $err && -z $rerr ]]; chk 74.84
+
+# 74.85 signs alone do not turn nonnumerals into values. These are legal
+# external filenames, not DD125-invalid source function definitions.
+mkdir return-producers
+for name in -x --1 +-1 -1x 9223372036854775808; do
+    cp /bin/false "return-producers/$name"
+done
+PATH="$PWD/return-producers:$PATH" run_sash 'fn a { return -x }
+fn b { return --1 }
+fn c { return +-1 }
+fn d { return -1x }
+a || echo "a=$?"
+b || echo "b=$?"
+c || echo "c=$?"
+d || echo "d=$?"'
+[[ $rc = 0 && $out = "a=1
+b=1
+c=1
+d=1" && -z $err && -z $rerr ]]; chk 74.85
+
+# 74.86 an explicit path remains a producer even with a numeric basename.
+run_sash "fn f { return $PWD/return-producers/9223372036854775808 }
+f || echo \"rc=\$?\""
+[[ $rc = 0 && $out = "rc=1" && -z $err && -z $rerr ]]; chk 74.86
 
 # 74.62 a predicate whose body is a `{ }` GROUP ending in `return`. The
 # "does every path return?" walk has to descend into the group, or the group
@@ -1594,11 +1670,13 @@ show passed
 echo $__args0'
 [[ $rc = 0 && $out = $'passed\nsentinel' && -z $err && -z $rerr ]]; chk tmpcap.10
 
-run_sash 'str __bodycap_1=sentinel
-str __bodycap_1_=another
-echo $(echo left; echo right)
-echo $__bodycap_1 $__bodycap_1_'
-[[ $rc = 0 && $out = $'left\nright\nsentinel another' && -z $err && -z $rerr ]]; chk tmpcap.11
+# tmpcap.22 replaces tmpcap.11: DD#139's producer temporary is `__prodcap_`,
+# not the retired capture body's `__bodycap_`.
+run_sash 'str __prodcap_1=sentinel
+str __prodcap_1_=another
+echo $(echo left)
+echo $__prodcap_1 $__prodcap_1_'
+[[ $rc = 0 && $out = $'left\nsentinel another' && -z $err && -z $rerr ]]; chk tmpcap.22
 
 run_sash 'str __redir_target_1_0=sentinel
 str __redir_target_1_0_=another
@@ -1821,26 +1899,9 @@ f set
 f skip' dirty
 [[ $rc = 0 && $out = $'dirty:one\n:' && -z $err ]]; chk flife.4
 
-run_sash 'for mode in set skip {
-  str result=$(
-    if [[ $mode == set ]] { str x=seen; array a=(item) }
-    echo "[$x:${a[0]}]"
-  )
-  echo "$result"
-}'
-[[ $rc = 0 && $out = $'[seen:item]\n[:]' && -z $err ]]; chk flife.5
-
-# A nested body must not reset the enclosing body's captured bindings.
-run_sash 'str global=kept
-fn f {
-  str value=outer
-  array a=(base)
-  str output=$(echo "$global:$value:${a[0]}"; global=updated; value=inner; a[0]=changed)
-  echo "$output:$value:${a[0]}"
-}
-f
-echo "$global"'
-[[ $rc = 0 && $out = $'kept:outer:base:inner:changed\nupdated' && -z $err ]]; chk flife.6
+# DD#139 retired flife.5 and flife.6, a capture body's own lifetimes and its
+# writes to inherited bindings: a capture holds one producer and owns no
+# scope. A called body's fresh entries are flife.1-flife.4.
 
 run_sash 'int left=1
 fn step -> int {

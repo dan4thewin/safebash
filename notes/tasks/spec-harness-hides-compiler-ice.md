@@ -1,7 +1,8 @@
 title: "spec harness: a compiler ICE reaches specs with an empty $err (rc 1 native, 101 C)"
 status: open
 priority: P2
-kind: infra
+kind: bug
+component: [spec]
 depends: []
 gates:
   - "an ICE in either backend, at any phase, is visible to every spec: its text lands in `$err`, or the harness fails the check outright"
@@ -76,3 +77,12 @@ is the converse: a check that never reads `$err` cannot see an ICE at all.
 - or have the harness fail the check outright on an ICE (and on a hang),
   whatever the check asserts. Nothing in `chk` does this today: it compares
   the last command's status and nothing else.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: the err filter (spec/common.sh:181 native, :221 C)
+still drops `FILE:ICE:` and panic-hook lines; compile_native prints `FILE:ICE:
+msg` with rc 1 (sash/src/lib.rs:1316-1322), and the C backend has no
+catch_unwind outside tests (rc 101). chk (:244) checks only the last status.
+No live ICE reproducer exists (B120 was fixed in journal 539). The choice
+between widening the filter and failing outright remains open.

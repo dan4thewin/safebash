@@ -1,8 +1,10 @@
 title: "Refactor complexity violators exposed by the DD#93 rename"
-status: closed
+status: done
+outcome: obsolete
 closed: 2026-09-12
 priority: P4
-kind: refactor
+kind: cleanup
+component: [sash]
 depends:
 gates:
 
@@ -100,3 +102,12 @@ tighten to 2× then 1.5× as the cohort clears"). The cohort is not clearing:
 Tightening to 2× would put a third of the codebase in violation. Since the
 gate is grandfather-on-modify, those 80 are fixed exactly when someone
 touches them — which is the mechanism working as designed, not a backlog.
+
+## Backlog grooming, 2026-12-12
+
+Closed: obsolete, as DG recorded ("CLOSED (DG, 2026-09-12)"; journal
+269:79-83, "close, hold at 3x"): the rename-touched set is not a unit of work,
+and grandfather-on-modify covers the survivors. Re-measured at e2471a1c, all
+three survivors are under the current 3x bar (mean cc 3.52, cog 1.43):
+check_inst_uses 5/3, lower_if 3/3, emit_attest_all 7/4. The status value is
+normalized.

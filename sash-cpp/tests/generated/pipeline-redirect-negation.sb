@@ -1,4 +1,4 @@
-if : | ! echo wrong >missing/out {
+if /usr/bin/printf '' | ! /bin/cat >missing/out {
     echo handled
 } else {
     echo wrong

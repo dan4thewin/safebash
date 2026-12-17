@@ -128,7 +128,7 @@ tagged!(ExprKind {
     AssocArray { items: Vec<MapItem> },
     ParameterExpansion { name: String, operator: Option<String>, taint_off: bool, index: Option<Box<Expr>>, operand: Option<Box<Expr>> },
     Subscript { name: String, index: Box<Expr> },
-    CommandSubstitution { body: Body },
+    CommandSubstitution { producer: Box<Stmt> },
     SlurpFile { path: Box<Expr> },
     Arithmetic { expression: Arith },
     Test { expression: Test },

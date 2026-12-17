@@ -46,6 +46,12 @@ fn take_handler(
             return;
         }
     };
+    // A handler body gets the main list's rejected-construct check: without
+    // it a backtick printed its placeholder, and every dropped operator
+    // reached codegen as an ICE.
+    for stmt in body.iter() {
+        check_rejected(stmt, diags);
+    }
     match spans.get(&kind) {
         Some(prev) => diags.push(parse_error(
             span,
@@ -59,10 +65,7 @@ fn take_handler(
         )),
         None => {
             spans.insert(kind, span);
-            match kind {
-                HandlerKind::Exit => program.exit_block = Some(body),
-                HandlerKind::Err => program.err_block = Some(body),
-            }
+            *program.handler_mut(kind) = Some(body);
         }
     }
 }
@@ -1556,13 +1559,10 @@ fn parse_return_value_form(scanner: &mut Scanner, after: &Tok) -> Result<Stateme
 
 fn parse_return(scanner: &mut Scanner) -> Result<Statement, Diagnostic> {
     let after = scanner.peek_n(1).token.clone();
-    // A word is a status value only if an int sink would take it as a
-    // literal, so `return -1` is the value -1, as `return $(( -1 ))` is.
-    // Any other word heads a producer and is looked up as a command, as
-    // `return abc` is. That includes a number beyond i64, which as a value
-    // reached native int lowering and ICE'd.
+    // Out-of-range numerals are still values: SB4030 owns their rejection.
+    // A nonnumeral such as `-x` can still name an external producer.
     let is_producer = matches!(after, Tok::DblBracketOpen | Tok::DblParen | Tok::Bang)
-        || matches!(&after, Tok::Word(w) if !is_int_sink_literal(w));
+        || matches!(&after, Tok::Word(w) if !is_decimal_numeral(w));
     if !is_producer {
         return parse_return_value_form(scanner, &after);
     }
@@ -3422,9 +3422,13 @@ fn stage_fault(stmt: &Statement, is_last: bool) -> Option<String> {
 
 /// The in-process builtin half of [`stage_fault`]. `stage` is `stmt`'s
 /// [`Statement::stage_body`]; `stmt` keeps the marks, so a redirect on the
-/// last-stage reader is still visible.
+/// last-stage reader is still visible. A value split (`read SRC ARRAY`) is a
+/// `read` that reads nothing, so it is no pipe reader, in any position.
 fn in_process_stage_fault(stmt: &Statement, stage: &Statement, is_last: bool) -> Option<String> {
     let (builtin, name) = in_process_builtin(stage)?;
+    if matches!(&stage.kind, StmtKind::Command(c) if c.is_value_split()) {
+        return Some(value_split_stage_message(is_last));
+    }
     if !stage.is_pipe_reader() {
         return Some(in_process_stage_message(builtin, name));
     }
@@ -3443,6 +3447,22 @@ fn in_process_stage_fault(stmt: &Statement, stage: &Statement, is_last: bool) ->
          it reads the pipe in the parent; drop the redirect, or read the file in \
          a statement of its own"
     ))
+}
+
+/// Why a value split cannot be a pipeline stage. Only the last stage may read
+/// the pipe, so only there does the advice offer `read ARRAY`, which an
+/// earlier stage would be refused too.
+fn value_split_stage_message(is_last: bool) -> String {
+    let or_read = if is_last {
+        ", or read the pipe with `read ARRAY`"
+    } else {
+        ""
+    };
+    format!(
+        "`read SRC ARRAY` splits a value instead of reading its stdin, so it \
+         isn't allowed as a pipeline stage — a stage runs in a forked child, \
+         which would lose the array; run it as its own statement{or_read}"
+    )
 }
 
 fn in_process_stage_message(builtin: crate::ssa::BuiltinCmd, name: &str) -> String {
@@ -3504,11 +3524,18 @@ fn in_process_builtin(stmt: &Statement) -> Option<(crate::ssa::BuiltinCmd, &str)
 /// nothing for the `!` to invert; the transform had no lowering for it, and
 /// `a | ! while readline x { … }` reached an ICE.
 ///
-/// Both messages name the keyword the user wrote ([`While::keyword`]).
+/// A reader in such a loop may not carry a redirect ([`redirected_reader_fault`]),
+/// which is checked first: a loop whose only reader is redirected does not read
+/// the pipe either, and the redirect is the reason.
+///
+/// The messages name the keyword the user wrote ([`While::keyword`]).
 fn reject_nonconsuming_final_stage(commands: &[Statement]) -> Result<(), Diagnostic> {
     let stage = &commands[commands.len() - 1];
     let last = stage.stage_body();
     let (_, _, negated) = stage.stage_marks();
+    if let Some(err) = redirected_reader_fault(last) {
+        return Err(err);
+    }
     match &last.kind {
         StmtKind::Command(_) => Ok(()),
         StmtKind::While(w) if !last.binds_a_pipe_reader() => Err(parse_error(
@@ -3542,6 +3569,33 @@ fn reject_nonconsuming_final_stage(commands: &[Statement]) -> Result<(), Diagnos
                 .to_string(),
         )),
     }
+}
+
+/// SB4077 (DD#122): a redirect on a reader that a final-stage loop binds to
+/// the pipe. The redirect takes the pipe's place, whatever its descriptor —
+/// lowering suspends the loop's binding across every redirect — so the reader
+/// reads its own stdin, or what the redirect names, and not the pipe the loop
+/// is bound to. The redirect is refused rather than given that meaning. A
+/// redirected *call* is not a reader the loop binds: it is legal here, and
+/// SB4079 counts what it reads beneath its redirect as a read of what the
+/// redirect names, not of the stdin the loop runs on.
+fn redirected_reader_fault(last: &Statement) -> Option<Diagnostic> {
+    let StmtKind::While(w) = &last.kind else {
+        return None;
+    };
+    let (span, name) = last.redirected_pipe_reader()?;
+    let keyword = w.keyword();
+    let article = if keyword == "until" { "an" } else { "a" };
+    Some(parse_error(
+        span,
+        "SB4077",
+        format!(
+            "`{name}` can't take a redirect in {article} `{keyword}` that is a \
+             pipeline's last stage — a reader there reads the pipe (DD#122), and \
+             a redirect would put something else in the pipe's place; drop the \
+             redirect, or read the file before the pipeline"
+        ),
+    ))
 }
 
 /// SB4053 (DD#95): `&&` and `||` mixed in one command list. The advice differs

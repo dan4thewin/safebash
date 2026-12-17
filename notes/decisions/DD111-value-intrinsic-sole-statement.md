@@ -1,9 +1,9 @@
 title: "DD#111 — a value intrinsic is exempt inside `$( )` only when it *is* the substitution"
 status: accepted
 
-1. A value intrinsic is legal in `$(…)` only as its lone top-level
-   statement, where it is rewritten to a value. It has no ordinary
-   statement-position meaning, including elsewhere in a capture body.
+1. A value intrinsic is legal in `$(…)` only as the capture's lone producer,
+   where it is rewritten to a value (DD139). It has no ordinary
+   statement-position meaning.
 2. Capturing a statusless value leaves no result for `-` to discard.
    This includes `arg`/`getenv` with a default (DD101).
 3. Bare `arg`/`getenv` supply separate presence status requiring explicit
@@ -42,8 +42,9 @@ echo "$(echo a; echo $?)"       # fine — `$?` is punctuation, legal anywhere
 
 </del>
 
-DD118 governs equality and vacuous tests; DD55 governs status permission,
-including fresh permission at capture entry.
+DD118 governs equality and vacuous tests; DD55 governs status permission~~,
+including fresh permission at capture entry~~. Under DD139 a capture is not a
+body, so its producer's operands read the surrounding status.
 
 The whole-substitution exemption does not make every prefixed spelling
 legal. DG rejected `$(- toupper abc)` and other value-intrinsic captures
@@ -119,6 +120,11 @@ parser can actually honour.
 
 ## Diagnostic
 
+DD139 (2026-12-13) rejects every statement list in a capture outright.
+`enforce-capture-single-producer` folded this message's multi-statement case
+into DD139's single diagnostic, SB5113 (journal 716); the lone-intrinsic
+rewrite is unchanged.
+
 Same code, SB5073, because it is the same rule. Different wording: the
 statement-position message says the intrinsic is "only valid inside a command
 substitution", which would be actively misleading for a use that *is* inside
@@ -143,5 +149,7 @@ Found by the branch-coverage loop, probing `parse/expr.rs:678` — the
 `let [stmt] = stmts` arm itself. The coverage spec for that branch (`cov.204`)
 uses `"$()"`, deliberately, so no spec pins the buggy shape.
 
-Specs `23.25`–`23.32` in `spec/commands.sh`. `23.24`, which pins the exemption,
-is unchanged and still passes.
+Specs `23.25`–`23.30` and `23.33` in `spec/commands.sh`. DD139 made
+`23.25`–`23.29` located SB5113 refusals, retired `23.32` and respelled `23.31`
+as `23.33`, its function form. `23.24`, which pins the exemption, is unchanged
+and still passes.

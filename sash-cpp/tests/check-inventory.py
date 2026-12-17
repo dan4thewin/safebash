@@ -10,7 +10,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-DEFAULT = ROOT / "notes-exp/tasks/cpp-current-main-inventory.json"
+DEFAULT = ROOT / "notes/tasks/cpp-current-main-inventory.json"
 ENUMS = {
     "stmt": "StmtKind",
     "expr": "ExprKind",
@@ -110,7 +110,7 @@ def validate(document, vocabulary):
 
     def references(row, label, needs_facts=True):
         owner = row.get("owner", "")
-        if not re.fullmatch(r"notes-exp/tasks/[a-z0-9-]+\.md", owner):
+        if not re.fullmatch(r"notes/tasks/[a-z0-9-]+\.md", owner):
             errors.append(f"{label}: missing/invalid owner")
         elif not (ROOT / owner).is_file():
             errors.append(f"{label}: nonexistent owner {owner}")

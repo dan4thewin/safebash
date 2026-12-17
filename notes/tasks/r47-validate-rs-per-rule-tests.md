@@ -1,8 +1,10 @@
 title: "CLOSED: per-rule integration tests for validate.rs (goal met by spec/, artefact retired)"
-status: closed
+status: done
+outcome: obsolete
 closed: 2026-10-14
 priority: P7
-kind: work
+kind: tooling
+component: [sash]
 source: https://github.com/dan4thewin/safebash/blob/f02477dd31e67a0fe6fe3c4a359935569c4715d8/notes/opus-47-review.md
 depends: []
 gates:
@@ -117,3 +119,10 @@ DG: "close/refile as recommended". Closed, not completed — the prescribed
 artefact was never built and should not be. The durable residue is the census
 in AGENTS.md ("a warm line is not coverage"), which does this task's job in one
 line and keeps doing it.
+
+## Backlog grooming, 2026-12-12
+
+Closed: obsolete, as DG recorded on 2026-10-14 ("close/refile as
+recommended"). The target sash/tests/validate/ was deleted in journal 304. The
+goal is enforced mechanically by the gate's two-way SB census, which was empty
+at e2471a1c (162 codes raised, the same 162 asserted).

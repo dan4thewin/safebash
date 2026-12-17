@@ -446,7 +446,8 @@ scanner is pure depth-matching, so quoting does not protect a `}` either
 now extends to `:-`. Use a conditional. Pinned by `vm.dv2`.
 
 Specs: `vm.dv*`/`vm.bl*` (var_modifiers.sh), `61.1`-`61.7` / `dd78.1`-`dd78.7` /
-`91.24`-`91.33` (taint.sh), `bkstp.5`/`7`/`11`/`12` (taint_switch.sh), `gs.11`,
+`91.24`-`91.33` (taint.sh), `bkstp.22`/`24`/`27`/`28` (taint_switch.sh; DD139
+respelled `bkstp.5`/`7`/`11`/`12` at the top level), `gs.11`,
 `gs.45`, ~~`av.d4`, `av.d7`~~, `ud.13`, `31.47`, and `cov.92`/`190`/`220`/`223`/
 `224`/`225`/`254`.
 The two retired `arg` refusals are replaced by `lookup.66`/`.67` in journal 674.

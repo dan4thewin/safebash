@@ -61,7 +61,13 @@ assignment. It does not broaden string conversion at those other sinks or
 change string-context disposition semantics. Already-integer expressions
 retain their type; a disposition alone is not a request to stringify them.
 
-**Return-exception removal is pending.** Journal 577 implemented the
+**Implemented on main (journal 712).** `return` now uses the other integer
+sinks' operand predicate, with no string-disposition exception. The integer
+`:?` typing prerequisite was adopted in journal 694. Existing disposition
+behavior is preserved under explicit arithmetic in functions.sh 74.70-74.74;
+74.77-74.83 pin the string refusals and already-integer controls.
+
+~~**Return-exception removal is pending.** Journal 577 implemented the
 undispositioned return operand guard but preserved the old disposition exception.
 `bug-return-status-string-operand` owns its removal and spec migration,
 whose `bug-expr-type-int-disposition` prerequisite is now repaired on
@@ -69,7 +75,7 @@ whose `bug-expr-type-int-disposition` prerequisite is now repaired on
 type, including at the exit sink, and an existing handled integer return
 remains valid. The string-return exception is unchanged. Existing arithmetic
 conversion behavior and assertions must be preserved under the explicit
-spellings when that separate task lands.
+spellings when that separate task lands.~~
 
 The prior type-check reject of `exit $intvar` ("value may exceed 0-255; use
 `exit $((v<256?v:1))`") is **removed** — clamping is the programmer's choice,
@@ -120,8 +126,9 @@ range. DD#128 adds common terminal routing without narrowing that domain.
 
 ## SB codes
 
-No range diagnostic. String operands are rejected by SB4030; integer
-variables and out-of-range integer values remain valid.
+No 0-255 range diagnostic. String operands are rejected by SB4030; integer
+variables and i64 values outside 0-255 remain valid. Decimal words beyond
+i64 are not representable integer operands and are also SB4030.
 
 ## Related / open
 
@@ -204,8 +211,8 @@ in every case: **by rejection**. Nothing was made to coerce.
 checking. Journal 577 supplies that guard, including empty and quoted
 strings. It left `return ${s:-N}` / `${s:?message}` conversions unchanged.
 Their policy is now settled by the explicit-conversion rule above; removing
-the exception and the remaining numeral/producer work stay in
-`bug-return-status-string-operand`.
+the exception and the remaining numeral/producer work
+~~stay in `bug-return-status-string-operand`~~ are completed in journal 712.
 
 Three things are worth keeping from how this closed.
 

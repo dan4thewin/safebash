@@ -2,6 +2,7 @@ title: "Audit DD#24's use-site list against the code, entry by entry"
 status: open
 priority: P1
 kind: audit
+component: [sash]
 depends: []
 gates:
   - "every entry in DD#24's use-site list has a spec pinning it in every position the 2026-08-26 amendment names (argument, assignment RHS, `[[ ]]` operand, subscript index, array-literal element, redirect target, arithmetic operand, function argument, nested cmdsub)"
@@ -73,3 +74,12 @@ pattern that binds part of a node and discards the rest.
 Findings are bugs under the Bug policy — file and fix each one on its own,
 with its own DD if it settles a question. Do not batch them into one commit
 "closing the audit".
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: this is item 2, "Taint enforcement", of DG's priority
+chain (status.md:18-22). DD24's 2026-08-26 amendment (DD24:310) makes every
+read position a use-site, but no entry-by-entry audit or pinning specs are
+recorded. Twelve spot probes of tainted reads in amendment positions were all
+rejected (SB5020, SB5021 or SB4030), which is encouraging but is not the
+audit.

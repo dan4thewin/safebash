@@ -1,13 +1,14 @@
 title: "Reject process-replacing exec inside stdout captures"
 status: open
 priority: P3
-kind: bug
+kind: compiler
+component: [sash]
 depends: []
 gates:
   - "Direct and transitive exec PROGRAM in stdout-capture bodies receive a located compile-time refusal in native and C, independently of taint switches"
-  - "Capture placement, conditional paths, wrappers, nested captures and forked child bodies cannot bypass the prohibition"
+  - "Capture placement, conditional paths, wrappers, nested captures and forked child bodies cannot bypass the prohibition. The one exception is `$(exec f)`'s forked child (DD139 rule 7, DG 2026-12-13), owned by capture-exec-fork; a capture inside that child, and a function stage of a capture's pipeline producer, still refuse"
   - "Ordinary external captures, fd-only exec, exec outside captures and DD58's direct integer-value-call contracts are preserved"
-  - "Changed cap.35/cap.36 contracts use fresh global ids; focused before/reversion evidence and a full gate pass with measured predictions"
+  - "Changed cap.36 contracts use fresh global ids (enforce-capture-single-producer retired cap.35 as cap.37); focused before/reversion evidence and a full gate pass with measured predictions"
 
 ## Decision settled; enforcement pending
 
@@ -116,3 +117,71 @@ Before/reversion evidence must show that the new refusal is doing the
 work. Measure all affected specs before predicting the full gate; this
 recording makes no sweep-count or zero-impact prediction. No compiler,
 runtime or spec implementation has been made by accepting the decision.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: DD86 "No process-replacing exec in a capture" (DG
+2026-11-08, journal 587) is not implemented. `str x=$(exec /bin/echo hi)`
+still compiles, prints only "before" and exits 0 (with --no-taint or an
+attest). A `fn f { exec … }` captured as `$(f)`, and an integer helper whose
+exec runs inside a capture, are also accepted. cap.35/.36 (misc.sh:947-964)
+still pin acceptance; migrate them.
+
+The recorded fd-only control `$(exec >/dev/null)` now gets SB4075 (a capture
+with no writer; 5fb0d462, journal 497). A legal fd-only control is `str
+x=$(exec 2>/dev/null; echo hi)`, which prints `after [hi]` in both backends.
+`fn f -> int { exec /bin/echo hi }` alone gets SB4037, so integer-helper
+fixtures need an explicit return after the exec (see
+q-exec-terminates-integer-function).
+
+## DD139, 2026-12-13
+
+[DD139](../decisions/DD139-capture-single-producer.md) rule 7 keeps this
+task's rule and divides its surface three ways
+([journal 714](../journal/714-captures-hold-one-producer.md)):
+- This task keeps the transitive refusal: `$(f)` where `f` or a callee runs
+  `exec PROGRAM`. That is cap.36's shape and the integer-helper case.
+- An `exec`-headed capture whose operand is not a user function, such as
+  cap.35's `$(exec /bin/echo hi)`, moves to
+  [enforce-capture-single-producer](enforce-capture-single-producer.md). It
+  retired cap.35 as cap.37 (journal 716).
+- `exec PROGRAM` inside `$(exec f)`'s forked child is allowed: DG ruled F2
+  on 2026-12-13, and [capture-exec-fork](capture-exec-fork.md) owns it. A
+  `$(g)` inside that child still refuses `exec` in `g` and its callees, and
+  stays with this task.
+
+Anonymous capture bodies are refused under DD139 rule 2, so gate 2's
+"capture placement, conditional paths, wrappers, nested captures and forked
+child bodies" now means the bodies of functions reached from `$(f)`,
+including their callees and the captures inside them. It also covers the
+function stages of a capture's pipeline producer. Each of those forks
+(DD122 rule 4), and F2's allowance does not reach them (DD139's rulings
+section has the AI's reading, for DG's veto). Gate 3's fd-only `exec` lives
+in functions and at top level.
+
+On 5f27c28d, `fn g { /bin/cat; exec /bin/echo replaced }` with
+`str y=$(/bin/echo hi | g)` compiles and collects `hi` and `replaced`
+(journal 714, probe p2). The stage's `exec` is one of the shapes this task
+must refuse.
+
+The legal fd-only control recorded in the grooming note,
+`str x=$(exec 2>/dev/null; echo hi)`, is a statement list and becomes a
+rule 2 refusal. Respell it as `fn quiet { exec 2>/dev/null; echo hi }` with
+`str x=$(quiet)`. On 755ab7be that prints `after [hi]` in native and C. The
+redirect persists past the capture (DD139 rule 5): a later
+`- /bin/ls /nonexistent-zz` prints nothing on stderr, while the same
+program without the capture shows ls's error. Assert that persistence too,
+since `$(f)` sharing effects is the contract.
+
+Enforcement of DD139 rules 1-5 and rule 7's refusal landed with
+[journal 716](../journal/716-one-producer-enforced.md). cap.37 replaces
+cap.35: `$(exec /bin/echo hi)` now gets rule 7's located SB5113 at 2:9.
+cap.36 still pins the transitive acceptance (`fn f { exec /bin/echo hi }`
+captured as `$(f)` ends the program at the exec), which remains this task's.
+The respelled fd-only control above behaves as recorded on this tree with
+`--no-taint`, in native and C: it prints `after [hi]`, and ls's error stays
+suppressed. With taint on, `$x` is SB5020, because the descriptor change makes
+the capture kernel-backed (DD127). Pinning it is still this task's work.
+Probe p2 still compiles and collects `hi` and `replaced` in both backends.
+Rule 1 permits a function stage; refusing the `exec` inside it remains this
+task's work.

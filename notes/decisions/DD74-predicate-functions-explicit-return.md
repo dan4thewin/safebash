@@ -12,8 +12,11 @@ status: accepted
 4. Ordinary producer handling does not catch operand/body failures or fatal
    faults. DD136 gives ERR-owned caught status calls a
    narrow full-call abandonment boundary, never a boundary inside a helper.
-5. Constant results are legal. Anonymous stdout bodies may return void, not
-   explicit statuses; source `-` cannot prefix a return.
+5. Constant results are legal. A capture never holds a `return` (DD139);
+   source `-` cannot prefix a return.
+6. Numeric value returns follow DD89. Signed decimal numerals remain values
+   beyond i64, where SB4030 rejects them. String values require explicit
+   arithmetic conversion; nonnumeral external producer names remain legal.
 
 ---
 
@@ -118,11 +121,17 @@ An explicit `return` inside an `if` or loop still belongs to the
 enclosing function; compatible forwarding of a function call remains
 unchanged. This does not add a compound-statement forwarding syntax.
 
-In an anonymous capture body, the status-producing return forms below are
+~~In an anonymous capture body, the status-producing return forms below are
 rejected (DG, 2026-11-06; DD#55/DD#86). Bare return and compatible void
-forwarding remain legal. A named status function retains these forms,
-including when called and explicitly handled/discarded inside a capture.
-Enforcement is pending in `reject-anonymous-capture-status-returns`.
+forwarding remain legal.~~ DD139 (2026-12-13) rejects every `return` in a
+capture, since a capture holds one producer. A named status function retains
+these forms, including when ~~called and explicitly handled/discarded inside~~
+a capture calls it and handles or discards its status.
+~~Enforcement is pending in `reject-anonymous-capture-status-returns`.~~
+~~Enforcement is pending in `enforce-capture-single-producer`.~~
+`enforce-capture-single-producer` enforces it (journal 716): `$(return 0)`
+draws SB5113 ("`return` produces no captured value"), and a `return` after
+another statement makes a statement list, which is SB5113 too.
 
 The `return` statement itself cannot carry a source `-` (DG,
 2026-11-08; DD55). Reject `- return N`, `- return CMD` and the bare or
@@ -217,7 +226,8 @@ and is not an unused-test statement. The new check remains pending in
 The kind/completeness refinement and SB4017 removal are implemented in
 journal 577 (`enforce-function-return-kinds` and
 `retire-return-ceremony-check`). Shared body lowering enforces the contract
-independently of predicate use, including anonymous capture bodies.
+independently of predicate use~~, including anonymous capture bodies~~.
+DD139 removed anonymous capture bodies (journal 716).
 
 ## Canonical predicates
 
@@ -291,16 +301,26 @@ was looked up as a command, so `return -1` and `return +1` were SB5011
 returned -1. Worse, a number past i64 was taken as a value: native int
 lowering ICE'd on it and C aborted at run time with "arithmetic overflow".
 
-`N` is now exactly the word an int sink takes as a literal, a decimal that is
+~~`N` is now exactly the word an int sink takes as a literal, a decimal that is
 optionally signed and fits in i64. `parse_return` and the int-sink check in
 `type_check` share one predicate, `ir::is_int_sink_literal`, so the two cannot
 disagree. `return -1` returns -1 and `return +1` returns 1. Every other word
 heads a producer, as `return abc` does (74.54): `return 9223372036854775808`
-and `return -x` are SB5011 at compile time.
+and `return -x` are SB5011 at compile time.~~
 
 This was a bug, fixed because `parse_return` is a function the F1+F4 port
-modifies (DG 2026-10-26). A string operand (`return $s`) is still not an int
+modifies (DG 2026-10-26). ~~A string operand (`return $s`) is still not an int
 sink. That bug is `bug-return-status-string-operand`, which also carries the
-question for DG.
+question for DG.~~
 
-Specs: functions.sh 74.67-74.69. Journal 537.
+Journal 712 completes the operand/producer split: an optional sign followed
+by decimal digits identifies a value, independently of range. The integer
+sink rejects an unrepresentable numeral with SB4030, not command lookup.
+`-x`, `--1`, `+-1` and `-1x` remain producer names: they work when a legal
+external resolves, otherwise they get the ordinary resolution diagnostic.
+A numeric external basename remains callable through an explicit path.
+DD89 governs string operands, including dispositions: conversion must be
+explicit; an already-integer operand needs none.
+
+Specs: functions.sh 74.67, 74.69-74.86. Journals 537 and 712; 74.68 is
+retired in favor of 74.75's integer-sink rejection.

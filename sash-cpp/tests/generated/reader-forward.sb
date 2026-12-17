@@ -1,10 +1,8 @@
-str line
-str piped
 fn take {
-    return readline line
+    return readline _
 }
 fn from_pipe {
-    return /usr/bin/true | readline piped
+    return /usr/bin/true | readline _
 }
 if ! readline inverted {
     echo unexpected
@@ -13,13 +11,13 @@ if ! readline inverted {
 }
 for label in data eof {
     if take {
-        echo "$label:yes:$?:${line:!}"
+        echo "$label:yes:$?"
     } else {
-        echo "$label:no:$?:${line:!}"
+        echo "$label:no:$?"
     }
 }
 if from_pipe {
     echo unexpected
 } else {
-    echo "pipe:$?:${piped:!}"
+    echo "pipe:$?"
 }

@@ -2,6 +2,7 @@ title: Preserve integer-function capture kind through redirects
 status: open
 priority: P2
 kind: bug
+component: [sash]
 depends: []
 gates:
   - "direct integer-function captures consume the returned integer with or without attached redirects, in assignment, argument and interpolation positions"
@@ -80,3 +81,65 @@ The C++ increment supports compatible redirected integer forwarding inside a
 named function, followed by an ordinary direct integer capture of that wrapper.
 That distinct form preserves 257 and stdout routing; it does not repair or
 claim admission of the direct redirected capture above.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: the kind switch persists, though the diagnostics have
+drifted.
+- `int value=$(number hello >number.out)` is still SB4075 at 2:11.
+- For `fn f -> int { …; return 7 }`, `int v=$(f 2>&1)` is no longer SB4016: it
+  is SB5020 (a tainted stdout capture), and under --no-taint SB4030
+  (string-to-int); the redirect still turns the integer call into a string
+  capture.
+- `str v=$(- f 2>&1)` captures [out] with no SB4076 under --no-taint; without
+  it, it stops at SB5020.
+- The controls are correct: `int v=$(f)` gives v=7, and `$(- f)` gives SB4076.
+
+## DD139, 2026-12-13
+
+[DD139](../decisions/DD139-capture-single-producer.md) rule 2 has refused
+anonymous capture bodies since
+[enforce-capture-single-producer](enforce-capture-single-producer.md)
+landed in journal 716. That supersedes the paragraph above on their void
+and status returns. `reject-anonymous-capture-status-returns` closed as
+superseded by the enforcement task, which inherits its preservation
+obligations. The named adapter `fn output_f { - f }` becomes the only
+spelling for an integer function's stdout. DG ruled the same for `$(exec f)` on 2026-12-13
+(DD139's F3): an integer `f` is refused there, and the wrapper is the
+repair. `$(f 2>&1)` and `$(- f 2>&1)` are each one producer with a
+redirect, so this task's gates stand
+([journal 714](../journal/714-captures-hold-one-producer.md)).
+
+## Peel consolidation, 2026-12-15
+
+[Journal 720](../journal/720-one-peel-three-views.md) moved every
+classifier's peel onto `Statement::peel_wrappers`. This task's boundary is
+now `ir::value_command`, the Value view. It looks through `-` but not
+through a redirect, and its doc comment names this task as the owner of that
+boundary. Journal 720 does not change which kind a redirected function
+capture gets. SB4075's writer test, `stmt_can_write_capture`, now uses
+`Statement::stage_body_and_redirects`, but i1 below is still SB4075.
+
+I ran seven probes on base `04994bf2` and on journal 720's build, in native
+and C, with and without `--no-taint`. All 28 combinations gave the same
+result on both builds. `number` is `fn number -> int { echo out; return 257 }`
+and `f` is `fn f -> int { echo out; return 7 }`:
+
+| Id | Program | Result | Under `--no-taint` |
+|---|---|---|---|
+| i1 | `int value=$(number >number.out)` / `echo "[$value]"` | SB4075 2:11 | the same |
+| i2 | `int v=$(f 2>&1)` / `echo "[$v]"` | SB5020 3:6 | SB4030 2:1 (string to int) |
+| i3 | `str v=$(- f 2>&1)` / `echo "[${v:!}]"` | prints `[out]`; no SB4076 | the same |
+| i4 | `int v=$(f)` / `echo "[$v]"` | prints `out`, then `[7]` | the same |
+| i5 | `str v=$(- f)` / `echo "[$v]"` | SB4030 2:1, "cannot assign int value to string variable" | the same |
+| i6 | `echo "[$(- f)]"` | SB4076 2:6 | the same |
+| i7 | `echo "[$(- f 2>&1)]"` | SB5020 2:6 | prints `[out]`; no SB4076 |
+
+Two consequences for the gates:
+- In a `str` declaration, SB4030 fires before SB4076 (i5). A spec for the
+  third gate should put the capture in an argument position, as i6 does,
+  or assert the code that actually fires.
+- The 2026-12-12 note says the redirected `$(- f 2>&1)` "stops at SB5020"
+  with taint checking on. That is the plain read's taint refusal. With a
+  forced read (i3), the program compiles under taint checking too and
+  prints `[out]`, so SB5020 does not guard the kind switch.

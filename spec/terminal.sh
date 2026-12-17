@@ -1,7 +1,7 @@
 #!/bin/bash
 # DD128/DD136: checked handlers and terminal failures outside attempts.
 . common.sh
-plan=79
+plan=85
 setup terminal
 
 set +e
@@ -109,8 +109,12 @@ ERR {
 }'
 [[ $rc = 1 && -z $out && -z $err && $rerr == *": odd" ]]; chk errmig.11
 
-# A single-use call owns the acquisition through the caller's adjacent attest.
-DD128_VALUE=bad run_sash '
+# A call is not an acquisition its caller can attest (DD#127, 2026-12-14). The
+# front end refuses the escape inside `acquire`; with no caller-side pair,
+# signal planning has nothing to defer EXIT to, so the backstop alone also
+# refuses EXIT's read. sigguard.2 is the legal capture form. (sigguard.16
+# replaced sigguard.1, which accepted the caller's attest.)
+sigguard_call='
 str v=initial
 fn acquire {
     v=$(- getenv DD128_VALUE)
@@ -122,7 +126,13 @@ attest v [[ $v == allowed ]] || v=clean
 /bin/true
 echo unseen
 EXIT { int code=$?; echo "$code:$v" }'
-[[ $rc = 138 && $out = 138:clean && -z $err ]]; chk sigguard.1
+DD128_VALUE=bad run_sash "$sigguard_call"
+front_refused=0
+[[ $rc != 0 && $err == *'4:5: error [SB5067] `acquire` leaves the global `v` tainted via an assignment'* ]] &&
+    front_refused=1
+DD128_VALUE=bad SASH_CFLAGS=--no-taint-cst run_sash "$sigguard_call"
+[[ $front_refused = 1 && $rc != 0 && $err == *"tainted variable v_"*"used as an argument to 'echo'"* \
+   && $err == *'SSA taint backstop'* ]]; chk sigguard.16
 
 run_sash '
 fn acquire { /bin/kill -USR1 $$; echo bad }
@@ -393,6 +403,8 @@ EXIT { echo "$v" }
 ' bad
 [[ $rc = 138 && $out = clean && -z $err ]]; chk sigguard.11
 
+# Disposal is not resolution (DD#128 rule 9): after the forced read, the
+# loop header following the signal stays inside the deferral window.
 DD128_VALUE=bad run_sash '
 str v=initial
 int n=0
@@ -401,6 +413,7 @@ while (( n < 1 )) {
     v=$(- getenv DD128_VALUE)
     (( n++ ))
     /bin/kill -USR1 $$
+    _="${v:!}"
 }
 attest v [[ $v == allowed ]] || v=clean
 /bin/true
@@ -447,15 +460,17 @@ ERR { int code=$?; - echo "$code:$phase:$n" }
 # EXIT may fault into ERR; fresh buffered captures in either handler are private.
 run_sash '
 str phase=main
+fn f { echo exit; :; }
 EXIT {
-    phase=$(echo exit; :)
+    phase=$(f)
     int n=0
     int zero=0
     n=$(( n / zero ))
 }
+fn g { - echo err; :; }
 ERR {
     int code=$?
-    str report=$(- echo err; :)
+    str report=$(g)
     - echo "$code:$phase:$report"
 }
 '
@@ -473,7 +488,8 @@ fn fill {
 }
 v=$(fill)
 EXIT { echo wrong }
-ERR { str report=$(- echo cleanup; :); - echo "$v:$report" }
+fn f { - echo cleanup; :; }
+ERR { str report=$(f); - echo "$v:$report" }
 '
 [[ $rc = 1 && $out = before:cleanup && -z $err &&
    $rerr == *"out of memory"* ]]; chk errresource.7
@@ -513,6 +529,47 @@ cleanup
 
 run_sash 'ERR { int n=5; - echo "${n:0:1}" }'
 [[ $rc != 0 && $err == *SB4030* && $err == *'substring of int variable'* ]]; chk handler128.5
+
+# Handler bodies get main's parse-time rejections (journal 702). The parser
+# returned an EXIT/ERR body without `check_rejected`, so a foreign or retired
+# `${…}` operator reached codegen as an ICE, and a backtick ran as text.
+run_sash 'str x=hi
+echo $x
+EXIT { echo `date` }'
+[[ $rc != 0 && -z $out && $err == *SB5076* &&
+   $err == *'no backtick command substitution'* ]]; chk handler128.18
+
+run_sash 'str x=hi
+EXIT { echo ${x^^} }
+echo $x'
+[[ $rc != 0 && -z $out && $err == *SB4034* &&
+   $err == *'the `^^` parameter operator'* && $err != *ICE* ]]; chk handler128.19
+
+run_sash 'str x=hi
+str y=x
+echo $x $y
+EXIT { echo ${!y} }'
+[[ $rc != 0 && -z $out && $err == *SB4003* && $err == *'indirect expansion'* &&
+   $err != *ICE* ]]; chk handler128.20
+
+run_sash 'array s=(p q)
+EXIT { /bin/echo ${s[@]} }
+echo hi'
+[[ $rc != 0 && -z $out && $err == *SB4038* && $err == *'array splat'* &&
+   $err != *ICE* ]]; chk handler128.21
+
+run_sash 'str x=hi
+ERR { - echo ${x,,} }
+echo $x
+fail'
+[[ $rc != 0 && -z $out && $err == *SB4034* &&
+   $err == *'the `,,` parameter operator'* && $err != *ICE* ]]; chk handler128.22
+
+run_sash 'str x=hi
+EXIT { echo ${x&y} }
+echo $x'
+[[ $rc != 0 && -z $out && $err == *SB4047* &&
+   $err == *'unrecognized content `&y`'* && $err != *ICE* ]]; chk handler128.23
 
 # Selection uses the full integer and the cause, not the final exit byte.
 run_sash 'fail 256
@@ -592,7 +649,8 @@ ERR { str result=\$(cap65); - echo \"\$result\" }"
 
 # A second allocation fault after failed startup terminates ERR once.
 run_sash_under '
-ERR { - echo attempted; str report=$(- echo captured; :); - echo "$report" }
+fn f { - echo captured; :; }
+ERR { - echo attempted; str report=$(f); - echo "$report" }
 ' strace -qq -o startup-second.trace -e trace=mmap \
     -e inject=mmap:error=ENOMEM:when=1
 [[ $rc = 1 && $out = attempted && -z $err &&
@@ -603,11 +661,13 @@ ERR { - echo attempted; str report=$(- echo captured; :); - echo "$report" }
 run_sash '
 fn finish { exit 0; - echo unseen }
 str pending=$(finish)
+fn f { int n=1; int zero=0; n=$((n / zero)); echo "$n"; }
 EXIT {
-    str completed=$(int n=1; int zero=0; n=$((n / zero)); echo "$n")
+    str completed=$(f)
     echo "$completed"
 }
-ERR { str report=$(- echo cleanup; :); - echo "${pending:!}:$report" }
+fn g { - echo cleanup; :; }
+ERR { str report=$(g); - echo "${pending:!}:$report" }
 '
 [[ $rc = 2 && $out = :cleanup && -z $err &&
    $rerr == *"division by zero"* ]]; chk errresource.11

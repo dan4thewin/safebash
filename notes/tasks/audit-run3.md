@@ -1,5 +1,7 @@
 title: Adversarial audit run-3
-status: deferred
+status: open
+kind: audit
+component: [sash, sash-rt]
 depends: []
 gates:
   - commit
@@ -33,3 +35,13 @@ returns and tail calls; END/abort status preservation; descriptor/child
 ownership under construction faults, EINTR and authored wait; and suppression
 or negation applied only after consumption. Review CFG bridge/phi repair and
 both backend folds, not only the runtime linked ownership stack.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: audit/ holds only run-1, run-2 and dd-audit; no run-3
+is recorded (journal 525 only edited this task's text). Status `deferred`
+becomes open.
+
+FLAG for DG: AGENTS.md's trigger ("after significant new code") looks met by the
+DD127/DD128 taint work, DD129 and AArch64 (journals 686-692), main IR and
+trace adoption (694) and sash-expand (706-708). Scheduling run-3 is DG's call.

@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup arithmetic
-plan=490
+plan=516
 echo "1..$plan" >&3
 
 set +e
@@ -500,9 +500,11 @@ run_sash 'fn g { echo hi; }; echo $(( (g) ))'
 # silent 0. Found 2026-09-13 while retiring dtoi/itod, which had been masking the
 # with-args half behind SB4030.
 #
-# The rule, applied at that one node:
-#   nullary, not an intrinsic   → a variable read → SB5031 if undefined
-#   with args, not an intrinsic → not callable at all → SB5011
+# The rule, applied at that one node, for a name that is neither an intrinsic
+# nor a function (a user function is callable with or without arguments):
+#   nullary   → a variable read → SB5031 if undefined
+#   with args → not callable at all → SB5011
+# SB5011 has many raise sites, so sx.19/sx.20/sx.23 assert this site's text.
 # sx.17 an undefined name, parenthesised, is still an undefined read
 run_sash 'int n=$(( (zz) )); echo $n'
 [[ $rc != 0 && -z $out && $err == *SB5031* ]]; chk sx.17
@@ -511,11 +513,13 @@ run_sash '(( (zz) )); echo done'
 [[ $rc != 0 && -z $out && $err == *SB5031* ]]; chk sx.18
 # sx.19 arguments make it unambiguously a call — an unknown callee is SB5011
 run_sash 'int n=$(( (nosuchfn 1) )); echo $n'
-[[ $rc != 0 && -z $out && $err == *SB5011* ]]; chk sx.19
+[[ $rc != 0 && -z $out && $err == *SB5011* \
+   && $err == *"'nosuchfn' is neither a sash intrinsic nor a function"* ]]; chk sx.19
 # sx.20 a *defined* variable is still not callable
 run_sash 'int zz=4
 int n=$(( (zz 1) )); echo $n'
-[[ $rc != 0 && -z $out && $err == *SB5011* ]]; chk sx.20
+[[ $rc != 0 && -z $out && $err == *SB5011* \
+   && $err == *"'zz' is neither a sash intrinsic nor a function"* ]]; chk sx.20
 # sx.21 no false positive: `(x)` on a defined variable is arithmetic grouping
 run_sash 'int x=7
 int n=$(( (x) + 1 )); echo $n'
@@ -526,7 +530,8 @@ int n=$(( (g) )); echo $n'
 [[ $rc = 0 && $out = 7 && -z $err ]]; chk sx.22
 # sx.23 retired dtoi/itod take the ordinary unknown-callee path, not SB4030
 run_sash 'echo $(( (itod 2 5) ))'
-[[ $rc != 0 && -z $out && $err == *SB5011* ]]; chk sx.23
+[[ $rc != 0 && -z $out && $err == *SB5011* \
+   && $err == *"'itod' is neither a sash intrinsic nor a function"* ]]; chk sx.23
 
 # ── sexpr intrinsic operands and arity (silent 0 before) ──
 # sx.26 a cell operand: SB4035 recommended `${a[i]}` and SB4020 then rejected
@@ -615,6 +620,69 @@ if (( a[(toupper x)] > 0 )) { echo y }'
 [[ $rc != 0 && -z $out && $err == *SB4030* \
    && $err == *"\`toupper\` can't be called in an arithmetic sexpr"* ]]; chk sx.40
 
+# sx.41-sx.50 (journal 705) a collection, or a parenthesized string, as an
+#   arithmetic operand. A slot holding ints, `args`, an array as its own
+#   index, a `for (( ))` bound and a sexpr argument each read as 0; a slot
+#   holding strings and a map were told to take a string's disposition; and
+#   `(s)` and `(g s)` converted a string without the one DD#77 D1 asks.
+# sx.41 a slot holding strings was told to take a string's disposition; one
+# of its elements owes that disposition
+run_sash 'fn f { echo $(( A + 1 )); }
+array a=(5)
+f =a'
+[[ $rc != 0 && -z $out && $err == *SB4030* \
+   && $err == *'`A` is an array, not a number — use one element (`${A[i]:-N}`) or its length (`(len A)`)'* ]]; chk sx.41
+# sx.50 a slot holding ints (printed 1); an int element owes none
+run_sash 'fn f { echo $(( A + 1 )); }
+int array a=(5)
+f =a'
+[[ $rc != 0 && -z $out && $err == *SB4030* \
+   && $err == *'`A` is an array, not a number — use one element (`${A[i]}`) or its length (`(len A)`)'* ]]; chk sx.50
+# sx.42 an array as its own subscript (printed 5)
+run_sash 'int array q=(5)
+echo $(( q[q] ))'
+[[ $rc != 0 && -z $out && $err == *SB4030* \
+   && $err == *'`q` is an array, not a number'* ]]; chk sx.42
+# sx.43 a `for (( ))` bound (ran no iterations)
+run_sash 'int array q=(5)
+for (( i=0; i < q; i++ )) { echo $i }
+echo done'
+[[ $rc != 0 && -z $out && $err == *SB4030* \
+   && $err == *'`q` is an array, not a number'* ]]; chk sx.43
+# sx.44 `args` (printed 1)
+run_sash 'fn f { echo $(( args + 1 )); }
+f'
+[[ $rc != 0 && -z $out && $err == *SB4030* \
+   && $err == *'use one element (`${args[i]:-N}`) or its length (`(len args)`)'* ]]; chk sx.44
+# sx.45 a map was told to take a string's disposition
+run_sash 'map m=([a]=1)
+echo $(( m + 1 ))'
+[[ $rc != 0 && -z $out && $err == *SB4030* \
+   && $err == *'`m` is a map, not a number — use one value (`${m[KEY]:-N}`) or its size (`(len m)`)'* \
+   && $err != *'bare string'* ]]; chk sx.45
+# sx.46 a sexpr argument (printed 1)
+run_sash 'fn g -> int { return $(( $1 + 1 )); }
+int array q=(5)
+echo $(( (g q) ))'
+[[ $rc != 0 && -z $out && $err == *SB4030* \
+   && $err == *'`q` is an array, not a number'* ]]; chk sx.46
+# sx.47 a parenthesized string owes the disposition a bare one does (printed 8)
+run_sash 'str s=7
+echo $(( (s) + 1 ))'
+[[ $rc != 0 && -z $out && $err == *SB4030* \
+   && $err == *'bare string `s` in arithmetic'* ]]; chk sx.47
+# sx.48 a user function's argument is an int operand too (printed 8)
+run_sash 'fn g -> int { return $(( $1 + 1 )); }
+str s=7
+echo $(( (g s) ))'
+[[ $rc != 0 && -z $out && $err == *SB4030* \
+   && $err == *'bare string `s` in arithmetic'* ]]; chk sx.48
+# sx.49 …and so is `wait`'s, which its own condition descends (printed -1)
+run_sash 'int array q=(5)
+echo $(( (wait q) ))'
+[[ $rc != 0 && -z $out && $err == *SB4030* \
+   && $err == *'`q` is an array, not a number'* ]]; chk sx.49
+
 # ── array/map subscripts as an rvalue in arithmetic (`${…}` value-import) ──
 # BUG: `${a[i]}` in `(( ))` read a bogus variable named "a[i]" → 0. `${…}` is a
 # normal-parse rvalue value-import into arith; fixes the silent-0.
@@ -674,9 +742,12 @@ run_sash 'int map m=([k]=5); int x=$(( m[0] + 1 ))'
 run_sash 'int map m=([k]=5); (( m[0]++ ))'
 [[ $rc != 0 && -z $out && $err == *SB4030* ]]; chk bsx.7
 # bsx.10 bare `args[i]` in arith at TOP LEVEL (not in a function) stays rejected
-# — positionals are function-only (SB5031). Mode-independent.
+# — positionals are function-only. SB5024 names the function-local array; it
+# used to be SB5031's "assigned nowhere — assign it first", advice that cannot
+# be taken because `args` is write-protected (journal 705). Mode-independent.
 run_sash 'echo $(( args[0] ))'
-[[ $rc != 0 && -z $out && $err == *SB5031* ]]; chk bsx.10
+[[ $rc != 0 && -z $out && $err == *SB5024* \
+   && $err == *'function-local argument array'* ]]; chk bsx.10
 
 # bsx.11-bsx.13 a bad cell nested INSIDE a subscript-assignment is still a bad
 # cell. `walk_arith_subscripts` recurses from `SubscriptAssign` into both the
@@ -960,6 +1031,110 @@ run_sash 'int array a=(10 20); a[0]+=${a[1]}; echo ${a[0]}'
 # ivc.22 a negative addend subtracts (the arith path, not a concat of "-3")
 run_sash 'int array a=(10); a[0]+=-3; echo ${a[0]}'
 [[ $rc = 0 && $out = "7" && -z $err ]]; chk ivc.22
+
+# ivc.23-38 an int collection's splat fills an int collection literal
+# (journal 703). The splat typed as a string, so `int array x=(@s)` -- the
+# form SB5061 advises (af.17) -- was SB4030 "non-numeric element in int
+# collection". The copy keeps each source cell an int cell, with no text
+# round trip, so the positive cases read through `$(( ))` as well as `${x[i]}`.
+# ivc.23 a declaration copies the integers
+run_sash 'int array s=(10 20)
+int array x=(@s)
+echo "$(len x) ${x[1]} $(( x[0] + x[1] ))"'
+[[ $rc = 0 && $out = "2 20 30" && -z $err ]]; chk ivc.23
+# ivc.24 …as do an assignment and an append, beside a literal element
+run_sash 'int array s=(10 20)
+int array x=(1)
+x=(@s)
+x+=(@s 5)
+echo "$(len x) $(( x[0] + x[3] + x[4] ))"'
+[[ $rc = 0 && $out = "5 35" && -z $err ]]; chk ivc.24
+# ivc.25 the copy is an int collection a further splat copies, itself included
+run_sash 'int array s=(10 20)
+int array x=(@s)
+int array y=(@x 3)
+y+=(@y)
+echo "$(len y) $(( y[1] * y[2] + y[5] ))"'
+[[ $rc = 0 && $out = "6 63" && -z $err ]]; chk ivc.25
+# ivc.26 an int map's splat contributes its values
+run_sash 'int map m=([a]=1 [b]=2)
+int array x=(@m)
+echo "$(len x) $(( x[0] + x[1] ))"'
+[[ $rc = 0 && $out = "2 3" && -z $err ]]; chk ivc.26
+# ivc.27 a removed cell is skipped, and the rest keep their order
+run_sash 'int array s=(1 2 3)
+unset s[1]
+int array x=(@s)
+echo "$(len x) $(( x[0] * 10 + x[1] ))"'
+[[ $rc = 0 && $out = "2 13" && -z $err ]]; chk ivc.27
+# ivc.28 zero and negative cells copy as values, not as absent cells
+run_sash 'int array s=(0 -5)
+int array x=(@s 3)
+echo "$(len x) [${x[0]}] $(( x[1] * x[2] ))"'
+[[ $rc = 0 && $out = "3 [0] -15" && -z $err ]]; chk ivc.28
+# ivc.29 `:~` elides an empty source and copies a full one
+run_sash 'int array s=(10 20)
+int array e
+int array x=(@{s:~} 7 @{e:~})
+echo "$(len x) $(( x[0] + x[2] ))"'
+[[ $rc = 0 && $out = "3 17" && -z $err ]]; chk ivc.29
+# ivc.30 an empty source's `:-` default is one int cell, `0x10` read as 16
+run_sash 'int array e
+int array x=(@{e:-0x10} 7)
+echo "$(len x) ${x[0]} $(( x[0] + x[1] ))"'
+[[ $rc = 0 && $out = "2 16 23" && -z $err ]]; chk ivc.30
+# ivc.31 …and a full source contributes its cells instead of the default
+run_sash 'int array s=(1 2)
+int array e
+int array x=(@{s:-5} @{e:-5})
+echo "$(len x) $(( x[0] + x[1] + x[2] ))"'
+[[ $rc = 0 && $out = "3 8" && -z $err ]]; chk ivc.31
+# ivc.32 in an int literal the default must be an integer: an empty one is not
+run_sash 'int array e
+int array x=(@{e:-} 7)
+echo "$(len x)"'
+[[ $rc != 0 && -z $out && $err == *SB4030* &&
+   $err == *'default for `@{e:-…}` in int collection `x` must be an integer literal'* ]]; chk ivc.32
+# ivc.33 …nor is a string
+run_sash 'int array e
+int array x=(@{e:-x} 7)
+echo "$(len x)"'
+[[ $rc != 0 && -z $out && $err == *SB4030* &&
+   $err == *'default for `@{e:-…}` in int collection `x` must be an integer literal'* ]]; chk ivc.33
+# ivc.34 the message keeps an attest spelling in its form and its example
+run_sash 'int array e
+int array x=(@{e:!-x} 7)
+echo "$(len x)"'
+[[ $rc != 0 && -z $out && $err == *SB4030* && $err == *'default for `@{e:!-…}`'* &&
+   $err == *'e.g. `@{e:!-0}`'* ]]; chk ivc.34
+# ivc.35 control: a string array's splat is still a non-numeric element
+run_sash 'array s=(a b)
+int array x=(@s)
+echo "$(len x)"'
+[[ $rc != 0 && -z $out && $err == *SB4030* &&
+   $err == *'non-numeric element in int collection `x`'* ]]; chk ivc.35
+# ivc.36 collection slots bound to int arrays copy the same way
+run_sash 'fn f {
+  A=(@B)
+  A+=(@B 7)
+}
+int array a=(1)
+int array b=(10 20)
+f =a =b
+echo "$(len a) $(( a[0] + a[3] + a[4] ))"'
+[[ $rc = 0 && $out = "5 37" && -z $err ]]; chk ivc.36
+# ivc.37 …and an empty slot's default is an int cell too
+run_sash 'fn f { A=(@{B:-7} 1) }
+int array a=(0)
+int array b
+f =a =b
+echo "$(( a[0] * a[1] * 2 ))"'
+[[ $rc = 0 && $out = "14" && -z $err ]]; chk ivc.37
+# ivc.38 `:?` on an empty source aborts with its message before the read
+run_sash 'int array e
+int array x=(@{e:?no cells})
+echo "reached ${x[0]}"'
+[[ $rc != 0 && -z $out && $rerr == *'no cells'* ]]; chk ivc.38
 
 # ── DD#77 A: ${var:OP…} routed through the real param-expansion parser ──
 # BUG (bug-arith-param-expansion-operator-zero): `${s:-N}`/`${s:?…}`/etc inside

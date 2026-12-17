@@ -662,29 +662,13 @@ impl Checker<'_> {
         };
         self.pending_redirects.remove(origin);
         let scope = self.program.source_body(Some(*origin));
-        let proved = facts.nonempty.iter().any(|(proof_scope, binding)| {
-            binding == name && self.nonempty_scope_contains(*proof_scope, scope)
-        });
+        let proved = facts
+            .nonempty
+            .iter()
+            .any(|(proof_scope, binding)| binding == name && *proof_scope == scope);
         if !proved {
             self.unproved_redirect(*origin);
         }
-    }
-
-    fn nonempty_scope_contains(&self, proof: Option<usize>, mut scope: Option<usize>) -> bool {
-        while scope != proof {
-            let Some(id) = scope else {
-                return false;
-            };
-            let origin = &self.program.origins[id];
-            if !origin
-                .body
-                .is_some_and(|entry| entry.kind == SourceBody::Capture)
-            {
-                return false;
-            }
-            scope = self.program.source_body(origin.parent);
-        }
-        true
     }
 
     fn unvisited_redirects(&mut self) {
@@ -851,9 +835,9 @@ impl Checker<'_> {
                 source,
                 taint_off: false,
             } => self.element_certificate(source, true, facts),
-            SsaValue::ArraySplat { array, disposition } => {
-                self.splat_certificate(array, disposition.as_ref(), true, facts)
-            }
+            SsaValue::ArraySplat {
+                array, disposition, ..
+            } => self.splat_certificate(array, disposition.as_ref(), true, facts),
             SsaValue::TableValue { array, .. } if self.immutable(&array.name) => {
                 facts.get(&Place::collection(&array.name, false))
             }
@@ -977,7 +961,10 @@ impl Checker<'_> {
         before: &Facts,
         after: &mut Facts,
     ) -> Certificates {
-        if let SsaValue::ArraySplat { array, disposition } = value {
+        if let SsaValue::ArraySplat {
+            array, disposition, ..
+        } = value
+        {
             return self.copy_splat(
                 name,
                 index,
@@ -1269,7 +1256,7 @@ fn static_pattern(value: &SsaValue, syntax: crate::regex_validate::Syntax) -> bo
 fn stable_index(value: &SsaValue) -> bool {
     match value {
         SsaValue::CmdSubst { .. }
-        | SsaValue::CmdSubstBody { .. }
+        | SsaValue::CmdSubstProducer { .. }
         | SsaValue::FuncCall { .. }
         | SsaValue::IntFuncCall { .. }
         | SsaValue::SlurpFile(_) => false,
@@ -1303,7 +1290,9 @@ fn stable_index(value: &SsaValue) -> bool {
 
 fn element_count(value: &SsaValue, facts: &Facts) -> Option<usize> {
     let (array, disposition) = match value {
-        SsaValue::ArraySplat { array, disposition } => (array, disposition),
+        SsaValue::ArraySplat {
+            array, disposition, ..
+        } => (array, disposition),
         SsaValue::ElideEmpty { .. } => return None,
         _ => return Some(1),
     };

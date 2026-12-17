@@ -4,7 +4,7 @@ set -eu
 . common.sh
 ir_check=$PWD/ir-json.py
 setup misc
-plan=154
+plan=192
 echo "1..$plan" >&3
 
 set +e
@@ -191,10 +191,11 @@ else
 fi
 
 if in_modes native; then
-    run_sash_emit_ir 'str kernel=$(/bin/echo input)
+    run_sash_emit_ir 'fn read_row { if readline row { attest row [[ -n $row ]]; echo "$row" } }
+str kernel=$(/bin/echo input)
 attest kernel [[ $kernel == input ]]
 str buffered=$(echo text)
-str reader=$(if readline row { attest row [[ -n $row ]]; echo "$row" })
+str reader=$(read_row)
 echo "$kernel" "$buffered" "$reader"'
     [[ $rc = 0 && -z $err ]] && python3 "$ir_check" observations ir.json; chk jir.16
 else
@@ -227,16 +228,19 @@ if in_modes native; then
     run_sash_emit_ir 'const fixed=yes
     fn private { str item=local; echo "$fixed" "$item" }
     fn second { int item=2; echo "$fixed" "$item" }
-    str captured=$(str item=capture; echo "$fixed" "$item")
+    fn third { str item=capture; echo "$fixed" "$item" }
+    str captured=$(third)
 array _fresh=(one)
 private 7>/dev/null 9>&7
     second
     echo "$fixed" "$captured" "$(join _fresh)"
 EXIT {}
 ERR {}'
-    [[ $rc = 0 && -z $err ]] && python3 "$ir_check" storage ir.json; chk jir.19
+    # jir.21 replaces jir.19, whose capture owned an `item`: a capture has no
+    # scope under DD139, so `third` owns it
+    [[ $rc = 0 && -z $err ]] && python3 "$ir_check" storage ir.json; chk jir.21
 else
-    skip_chk jir.19
+    skip_chk jir.21
 fi
 
 if in_modes native; then
@@ -346,9 +350,9 @@ run_sash 'x=HELLO; echo ${x,,}'
 # 54.1 sash-expand output parsed into a config map (DD#99: `mapfile -m` is
 # replaced by `matchall` + array->map, which also splits on the FIRST `=`
 # only, so a value may contain one).
-printf 'NAME=Alice\nGREETING=Hello ${NAME}\n' > /tmp/sash_test_config.conf
+printf 'NAME=Alice\nGREETING="Hello ${NAME}"\n' > sash_test_config.conf
 EXPAND=$(which sash-expand)
-run_sash "s=\$($EXPAND /tmp/sash_test_config.conf); attest s [[ -n \$s ]]; - matchall \$s \"([^=\\x0a]*)=([^\\x0a]*)\" p; map config = @{p:~}; echo \${config[GREETING]}"
+run_sash "s=\$($EXPAND sash_test_config.conf); attest s [[ -n \$s ]]; - matchall \$s \"([^=\\x0a]*)=([^\\x0a]*)\" p; map config = @{p:~}; echo \${config[GREETING]}"
 [[ $rc = 0 && $out = "Hello Alice" && -z $err ]]; chk 54.1
 
 # --- DD#75 §1: punctuation specials are sugar for the keyword forms ---
@@ -848,8 +852,10 @@ echo "[$t]"'
   # goes. Inside a capture that is the capture. The walk judged the body only
   # by its own command shapes, so a value call that runs an external left the
   # site buffered, and the external's child wrote past the buffer to the real
-  # fd 1: each printed "ext" then "[7]". Five positions: a named body, an
-  # anonymous one, a sexpr, an `(( ))` test, and a quoted word.
+  # fd 1: each printed "ext" then "[7]". Four positions: a named body, a
+  # sexpr, an `(( ))` test, and a quoted word. DD#139 retired cap.25's
+  # anonymous body, since a capture now holds one producer; a value call in a
+  # producer's operands is cap.29-32's.
   # `--no-taint` because the capture now carries unattested external output,
   # which the stdout taint rule (W2) will reject; these pin where the bytes go.
   SASH_CFLAGS=--no-taint run_sash 'fn count -> int { /bin/echo ext; return 7 }
@@ -858,12 +864,6 @@ str s=$(outer)
 echo "[$s]"'
   [[ $rc = 0 && $out = "[ext
 7]" && -z $rerr ]]; chk cap.24
-
-  SASH_CFLAGS=--no-taint run_sash 'fn count -> int { /bin/echo ext; return 7 }
-str s=$(int n=$(count); echo "$n")
-echo "[$s]"'
-  [[ $rc = 0 && $out = "[ext
-7]" && -z $rerr ]]; chk cap.25
 
   SASH_CFLAGS=--no-taint run_sash 'fn count -> int { /bin/echo ext; return 7 }
 fn outer { int n=$(( (count) )); echo "$n" }
@@ -886,7 +886,7 @@ echo "[$s]"'
   [[ $rc = 0 && $out = "[ext
 v=7]" && -z $rerr ]]; chk cap.28
 
-  # cap.34 the sixth position: a BARE `count` in arithmetic is a value call
+  # cap.34 the fifth position: a BARE `count` in arithmetic is a value call
   # too (the transform's var_to_ssa calls the function), with no `( )`.
   SASH_CFLAGS=--no-taint run_sash 'fn count -> int { /bin/echo ext; return 7 }
 fn outer { int n=$(( count + 1 )); echo "$n" }
@@ -937,31 +937,198 @@ h:1]" && -z $rerr ]]; chk cap.32
   # the capture anyway, in order.
   run_sash 'fn g -> int { echo G; return 1 }
 fn k -> int { echo "K$1"; return 2 }
-str s=$(echo x; int v=$(k $(g)); echo "$v")
+fn f { echo x; int v=$(k $(g)); echo "$v"; }
+str s=$(f)
 echo "[$s]"'
   [[ $rc = 0 && $out = "[x
 G
 K1
 2]" && -z $rerr ]]; chk cap.33
 
-  # cap.35-36 (journal 546) `exec CMD` in a capture body is not pure. The
-  # purity walk took the bare builtin for an in-process write, but CMD
-  # replaces this process and writes fd 1 itself, so a buffered site sent
-  # `hi` to the REAL stdout, while a body made impure by an unrelated
-  # `/bin/true` first kept it in the capture. What `exec` in a capture should
-  # do at all is open (q-exec-in-capture, B34); these pin only that the two
-  # paths agree: the program ends at the exec, and its output stays in the
-  # capture that never completes.
+  # cap.36-37 (journal 546) `exec CMD` in a capture is not pure. The purity
+  # walk took the bare builtin for an in-process write, but CMD replaces this
+  # process and writes fd 1 itself, so a buffered site sent `hi` to the REAL
+  # stdout, while a body made impure by an unrelated `/bin/true` first kept it
+  # in the capture. DD#86 and DD#139 rule 7 since reject `exec PROGRAM` there
+  # (B34). cap.37 replaces cap.35, whose capture held the exec itself: rule 7
+  # refuses an `exec`-headed capture whose operand is not a user function.
+  # The transitive refusal in a captured function is q-exec-in-capture's;
+  # until it lands, cap.36 pins only that the program ends at the exec, and
+  # that its output stays in the capture that never completes.
   run_sash 'echo before
 str x=$(exec /bin/echo hi)
 echo "after [${x:!}]"'
-  [[ $rc = 0 && $out = "before" && -z $rerr ]]; chk cap.35
+  [[ $rc != 0 && -z $out \
+     && $err == *':2:9: error [SB5113] `$(exec …)` isolates a user-function call; `/bin/echo` is not a function — capture the command directly'* \
+     && $(grep -cE 'error \[SB[0-9]{4}\]' <<< "$err") = 1 ]]; chk cap.37
 
   run_sash 'fn f { exec /bin/echo hi }
 echo before
 str x=$(f)
 echo "after [${x:!}]"'
   [[ $rc = 0 && $out = "before" && -z $rerr ]]; chk cap.36
+
+# ── DD#139's refusal matrix: cap.38-76 ─────────────────────────────────
+# A capture holds one producer. Every other shape DD#139 rule 2 lists, and
+# every builtin rule 3 refuses, is pinned here once, as one located SB5113
+# naming the repair. The rule is structural, so each row must hold in this
+# mode's backend and in `--emit-ir`, with taint checking on and off (the
+# IR half runs in native mode only, like the jir.* specs above). The last
+# rows pin what is not SB5113: a lone fill keeps SB4045, a retired builtin
+# SB5060, a `!` or `-` at the head is judged by its own rules, and a write
+# in a producer's operands keeps its own code.
+cap_hoist=' — move this into a function; capture `$(f)` to share its effects or `$(exec f)` to isolate them'
+
+# cap_refused WANT SRC...: each SRC fails to compile with exactly one error,
+# and WANT is in its text.
+cap_refused() {
+    local want=$1 src taint
+    shift
+    for src; do
+        for taint in "" --no-taint; do
+            SASH_CFLAGS=$taint run_sash "$src"
+            [[ $rc != 0 && -z $out && $err == *"$want"* \
+               && $(grep -cE 'error \[SB[0-9]{4}\]' <<< "$err") = 1 ]] || return 1
+            in_modes native || continue
+            run_sash_emit_ir "$src" $taint
+            [[ $rc != 0 && -z $out && $err == *"$want"* \
+               && $(grep -cE 'error \[SB[0-9]{4}\]' <<< "$err") = 1 ]] || return 1
+        done
+    done
+}
+
+# cap_hoisted AT WHAT SRC...: rule 2's refusal of a compound or a list.
+cap_hoisted() {
+    local at=$1 what=$2
+    shift 2
+    cap_refused ":$at: error [SB5113] a capture holds one producer, not $what$cap_hoist" "$@"
+}
+
+# cap_statement AT NAME SRC...: rule 3's refusal of a statement builtin.
+cap_statement() {
+    local at=$1 name=$2
+    shift 2
+    cap_refused ":$at: error [SB5113] \`$name\` produces no captured value; run it as a statement" "$@"
+}
+
+# cap.38-50 rule 2. A list and an empty capture are reported at the `$(`;
+# a lone compound at itself, including a loop that is a pipeline's last
+# stage, the one in-process stage SB4022 leaves for this check.
+cap_hoisted 1:7 'a statement list' 'str x=$(echo a; echo b)'; chk cap.38
+cap_hoisted 1:9 'a `{ … }` group' 'str x=$({ echo a })'; chk cap.39
+cap_hoisted 1:9 'a declaration' 'str x=$(str y=a)'; chk cap.40
+cap_hoisted 2:9 'an assignment' 'str y=a
+str x=$(y=b)'; chk cap.41
+cap_hoisted 1:9 'a `&&` list' 'str x=$(/bin/true && echo a)'; chk cap.42
+cap_hoisted 1:9 'a `||` list' 'str x=$(/bin/false || echo a)'; chk cap.43
+cap_hoisted 1:9 'a background job' 'str x=$(/bin/sleep 0 &)'; chk cap.44
+cap_hoisted 1:9 'an `if`' 'str x=$(if /bin/true { echo a })'; chk cap.45
+cap_hoisted 2:9 'a `[[ … { … } ]]` dispatch' 'str v=a
+str x=$([[ $v == a { echo a; } || { echo b; } ]])'; chk cap.46
+cap_hoisted 1:9 'a loop' 'str x=$(while /bin/false { echo a })' \
+    'str x=$(for i in a b { echo "$i" })' \
+    'str x=$(for ((i = 0; i < 2; i++)) { echo a })'; chk cap.47
+cap_hoisted 1:23 'a loop' 'str x=$(/bin/echo a | while readline l { echo "$l" })'; chk cap.48
+cap_hoisted 1:9 'a function definition' 'str x=$(fn g { echo a })'; chk cap.49
+cap_refused ':1:7: error [SB5113] an empty capture produces no value — write `""`' \
+    'str x=$()'; chk cap.50
+
+# cap.51-70 rule 3, one row per refused builtin. `return` covers the bare,
+# status and DD#74 producer forms; `read` and `readline` also as a
+# pipeline's last stage, which compiled to an empty capture before DD#139.
+cap_statement 1:9 exit 'str x=$(exit 3)'; chk cap.51
+cap_statement 1:9 fail 'str x=$(fail 0)'; chk cap.52
+cap_statement 1:16 return 'fn f { str x=$(return); echo "$x" }
+f' 'fn f { str x=$(return 1); echo "$x" }
+f' 'fn f { str x=$(return /bin/true); echo "$x" }
+f'; chk cap.53
+cap_statement 1:22 break 'for i in a { str x=$(break); echo "$x" }'; chk cap.54
+cap_statement 1:22 continue 'for i in a { str x=$(continue); echo "$x" }'; chk cap.55
+cap_statement 1:9 cd 'str x=$(cd /)'; chk cap.56
+cap_statement 1:9 close 'str x=$(close 8)'; chk cap.57
+cap_statement 2:9 unset 'str y=a
+str x=$(unset y)'; chk cap.58
+cap_statement 1:9 signal 'str x=$(signal TERM IGN)'; chk cap.59
+cap_statement 2:9 read 'array a=()
+str x=$(read a)' && cap_statement 1:23 read 'str x=$(/bin/echo x | read q)'; chk cap.60
+cap_statement 2:9 readline 'str l=""
+str x=$(readline l)' 'str l=""
+str x=$(readline l < /dev/null)' \
+    && cap_statement 1:23 readline 'str x=$(/bin/echo x | readline q)'; chk cap.61
+cap_statement 1:9 glob 'str x=$(glob g "*")'; chk cap.62
+cap_statement 1:9 rglob 'str x=$(rglob r . "^x$")'; chk cap.63
+cap_statement 2:9 slice 'array a=(1 2)
+str x=$(slice a 0 1 b)'; chk cap.64
+cap_statement 1:9 matchall 'str x=$(matchall abc "b" hits)'; chk cap.65
+cap_statement 2:9 attest 'str y=a
+str x=$(attest y [[ -n $y ]])'; chk cap.66
+cap_statement 2:9 '[[ ]]' 'str y=a
+str x=$([[ -n $y ]])'; chk cap.67
+cap_statement 1:9 NB 'str x=$(NB a note)'; chk cap.68
+cap_statement 2:10 '(( ))' 'int i=0
+str x=$( ((i)) )' 'int i=0 j=0
+str x=$( ((i = 1, j = 2)) )'; chk cap.69
+cap_statement 1:9 exec 'str x=$(exec)'; chk cap.70
+# cap.71 rule 7: an `exec` head isolates a user function, never a program
+cap_refused ':1:9: error [SB5113] `$(exec …)` isolates a user-function call; `/bin/echo` is not a function — capture the command directly' \
+    'str x=$(exec /bin/echo hi)' \
+    && cap_refused ":2:9: error [SB5113] \`\$(exec …)\` isolates a user-function call, so its operand must be a function's name — capture the command directly" \
+    'str c=/bin/echo
+str x=$(exec "$c" hi)'; chk cap.71
+# cap.72 rule 3 again: `argv` with a target fills it rather than producing
+cap_refused ':1:9: error [SB5113] `argv` with a target produces no captured value; run it as a statement' \
+    'str x=$(argv a)' 'str x=$(argv 1 a)'; chk cap.72
+
+# cap.73 a lone `keys` or `match` fill keeps SB4045, whose text names the
+# statement form
+cap_refused ':2:9: error [SB4045] `keys` in `$( )` is the splat form' 'map m=([a]=1)
+str x=$(keys m k)' \
+    && cap_refused ':1:9: error [SB4045] `match` in `$( )` is the capturing form' \
+    'str x=$(match abc "(b)" grp)'; chk cap.73
+
+# cap.74 a retired builtin keeps SB5060 in a capture as everywhere
+cap_refused ':1:9: error [SB5060] `mapfile` is retired (DD#99)' 'str x=$(mapfile a)' \
+    && cap_refused ':1:9: error [SB5060] `readarray` is retired (DD#99)' \
+    'str x=$(readarray a)'; chk cap.74
+
+# cap.75 `! :` is sash's `false` (DD#69), but a capture of it has no legal
+# use, because its `!` keeps its meaning at the head of a capture: an unused
+# `!` is SB4018, `-` does not combine with it (SB4019), a builtin is no
+# DD#88 capture condition (SB4025), and the one-stage `!` pipeline forks, so
+# its text is tainted.
+cap_refused ':1:9: error [SB4018] `!` result is unused' 'str x=$(! :)
+attest x [[ -z $x ]]
+echo "[$x]"' \
+    && cap_refused ':1:9: error [SB4019] `-` cannot suppress a `!`-negated command' \
+    'str x=$(- ! :)' \
+    && cap_refused ':1:4: error [SB4025] an assignment captures a value, but a capture-condition needs a status or boolean' \
+    'if x=$(! :) { echo yes }' \
+    && run_sash 'str x=$(! :)
+echo "[$x]"' \
+    && [[ $rc != 0 && -z $out && $err == *':2:6: error [SB5020] tainted variable $x used without attest'* \
+          && $(grep -cE 'error \[SB[0-9]{4}\]' <<< "$err") = 1 ]]; chk cap.75
+
+# cap.76 no write hides in a capture (bug-sb5050-capture-writes): a
+# producer's operands hold no write spelling, `${x:=…}` is SB4034 and an
+# arithmetic mutation SB4020, while a declaration moved into a function, the
+# repair, keeps SB5050
+cap_refused ':2:14: error [SB4034] the `:=` parameter operator' 'str x=""
+str y=$(echo ${x:=v})
+echo "$x $y"' \
+    && cap_refused ':2:14: error [SB4020] mutation of i not allowed in $(( )) expression context' \
+    'int i=0
+str y=$(echo $((i++)))
+echo "$i $y"' 'int i=0
+str y=$(echo $((i += 1)))
+echo "$i $y"' \
+    && cap_refused ':3:11: error [SB4020] mutation of i not allowed in $(( )) expression context' \
+    'fn g { echo "$1" }
+int i=0
+str y=$(g $((i = 2)))
+echo "$i $y"' \
+    && cap_refused ':1:8: error [SB5050] variable `x` is assigned but never read' \
+    'fn f { int x=1 }
+f'; chk cap.76
 
 # cap.22 A MALFORMED `$( )` BODY INSIDE DOUBLE QUOTES IS A DIAGNOSTIC. The
 # quoted path's parser was declared `-> Vec<Statement>`, so it had no way to

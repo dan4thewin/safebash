@@ -3,6 +3,11 @@ name = "sash-expand"
 version = "0.1.0"
 edition = "2021"
 
+[dependencies]
+rustix = { version = "1", features = ["std"] }
+tree-sitter = "0.25"
+tree-sitter-bash = "0.25"
+
 [[bin]]
 name = "sash-expand"
 path = "src/main.rs"

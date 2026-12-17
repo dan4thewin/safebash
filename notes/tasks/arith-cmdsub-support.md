@@ -1,7 +1,9 @@
 title: "should a command substitution be allowed inside $(( ))?"
-status: ready
+status: done
+outcome: decided
 priority: P3
-kind: design
+kind: question
+component: [sash]
 depends: []
 gates:
   - "a DD (or an explicit no) covering `$(( $(cmd) + 1 ))`"
@@ -56,3 +58,16 @@ accepts direct file-read capture-conditions, with implementation queued in
 `recoverable-file-failures`. Its old IFS question is already settled by
 DD22/DD99's no-implicit-splitting rule. Neither resolves this task's
 arithmetic-position question.
+
+## Backlog grooming, 2026-12-12
+
+Closed: decided. The gate ("a DD (or an explicit no) covering `$(( $(cmd) + 1
+))`") is met. DD72 rule 3 requires a `$` in arithmetic to start a recognized
+variable form, and its 2026-10-24 F14 addendum (DD72:96-130) makes a nested
+`$( … )`/`$(( … ))` SB4035 "is not an arithmetic operand", naming the routes
+`${s:-0}`, `(f)` (DD58) and `( … )`. DG approved it ("as-is ok", journal
+533:84). Specs 31.46, 31.85, cov.356, 75.164. Probe: `echo "$((
+$(/usr/bin/printf 5) + 1 ))"` gives SB4035 at 1:6. The body's SB4020 is stale.
+
+FLAG (light): DG's "as-is ok" approved the F14 message and DD72 rule 3, not an
+explicit pick among this task's options; reopen if support is wanted.

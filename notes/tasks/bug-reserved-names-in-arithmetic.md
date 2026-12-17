@@ -2,6 +2,7 @@ title: "Bug: reserved and environment names escape SB5017/SB5018 outside a word 
 status: open
 priority: P2
 kind: bug
+component: [sash]
 depends: []
 gates:
   - "every program in the first two tables is a compile error in both backends, with the rule the word form gives: SB5017 for `RANDOM`, `SECONDS`, `IFS`, `PIPESTATUS`; SB5018 for `HOME`, `PATH`; the `$0` message for `$0` and `${0}`"
@@ -146,3 +147,32 @@ bound.
 Found during the batch-531 port (step F14): findings B40 and B41, and the
 `$0` / `${0}` rows of finding B38. Filed under DG's rule for the port that
 questions and uncovered cases become backlog tasks.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: all rows unchanged. Arithmetic reads print [], [1] or
+[0]. `len HOME` and `len RANDOM` ICE natively at codegen/types.rs:341 and
+print garbage in C (journal 695:206-208 confirms this task owns `len HOME`).
+`${HOME[0]}`, `$(( HOME[0] ))` and `${SECONDS[0]}` ICE natively at
+types.rs:341 and in C at emit_c.rs:4828. keys/join on PATH/HOME are SB4030;
+the kept rejections (SB5017, SB5031) hold. The follow-ups bug-digit-led-names
+and bug-multi-digit-positionals are open.
+
+FLAG for DG: should writes and declarations of reserved/environment names be
+rejected? `int RANDOM=4` prints [4], `int HOME=3` prints [3], and `((
+SECONDS++ ))` compiles. DD125's reserved set does not cover these names, and
+DD79 Part 2 governs only SB5031.
+
+## Peel consolidation, 2026-12-15
+
+[Journal 720](../journal/720-one-peel-three-views.md) closed
+`bug-peel-family-classifiers`. `$(- len a)` now reads through the same peel
+as `$(len a)`, so batch-531's B42 has only this task's half left. I measured
+that half on base `04994bf2` and on journal 720's build, and both builds gave
+the same results:
+- `x=$(len HOME)` and `x=$(- len HOME)`, each followed by `echo "[$x]"`,
+  panic natively at `codegen/types.rs:341:28` ("ICE: undefined arrlen:
+  HOME").
+- In C, both compile and print `[4294926249]`.
+
+Batch-531 keeps B42 unticked until this task lands.

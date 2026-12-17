@@ -1257,9 +1257,11 @@ pub unsafe extern "C" fn sash_slice_snapshot(
 
 /// DD#69: resolve an external `@{a:…}` splat to the table to expand.
 /// Non-empty array → the array itself. Empty array: `:?` (abort=1) aborts
-/// (exit 1, `<argv0>: WORD` on stderr); `:-` with a WORD (has_word=1) → a
-/// fresh 1-element table `[WORD]`; bare `@{a:-}` (has_word=0) → the empty
-/// array (zero args).
+/// (exit 1, `<argv0>: WORD` on stderr); `:-` (has_word=1) → a fresh
+/// 1-element table `[WORD]`, where bare `@{a:-}` carries an empty WORD
+/// (DD#84); `:~` (has_word=0) → the empty array (zero args). WORD is stored
+/// as given: an int splat's `:-` word in an int literal arrives as an int
+/// cell `(null, n)` and stays one (DD#76).
 #[no_mangle]
 pub unsafe extern "C" fn sash_splat_disposition(
     tbl: *mut SashTable,
@@ -2690,12 +2692,8 @@ pub unsafe extern "C" fn sash_table_key(
     core::ptr::null()
 }
 
-#[no_mangle]
-pub unsafe extern "C" fn sash_table_value(
-    t: *const SashTable,
-    index: i64,
-    out_len: *mut i64,
-) -> *const u8 {
+/// The `index`th live (undeleted) entry, in insertion order.
+unsafe fn live_entry<'a>(t: *const SashTable, index: i64) -> Option<&'a TableEntry> {
     let mut live = 0i64;
     for i in 0..(*t).entry_count as usize {
         let e = &*(*t).entries.add(i);
@@ -2703,25 +2701,56 @@ pub unsafe extern "C" fn sash_table_value(
             continue;
         }
         if live == index {
-            // DD#76 stores an int cell as {val_ptr: null, val_len: <the i64>}.
-            // Keyed reads (`${a[0]}`, arithmetic) go through sash_table_get,
-            // where codegen knows the static element type and itoa's itself.
-            // This is the POSITIONAL accessor — splat, join, for-in — which
-            // reads cells generically with no type to consult, so it renders
-            // the integer here. Without this the caller receives a null
-            // pointer with a non-zero length and faults on the first write.
-            // An empty string element is stored as ("", 0) — a real pointer —
-            // so a null val_ptr is an unambiguous int-cell discriminator.
-            if e.val_ptr.is_null() {
-                return sash_itoa(e.val_len, out_len) as *const u8;
-            }
-            *out_len = e.val_len;
-            return e.val_ptr;
+            return Some(e);
         }
         live += 1;
     }
-    *out_len = 0;
-    core::ptr::null()
+    None
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn sash_table_value(
+    t: *const SashTable,
+    index: i64,
+    out_len: *mut i64,
+) -> *const u8 {
+    let Some(e) = live_entry(t, index) else {
+        *out_len = 0;
+        return core::ptr::null();
+    };
+    // DD#76 stores an int cell as {val_ptr: null, val_len: <the i64>}.
+    // Keyed reads (`${a[0]}`, arithmetic) go through sash_table_get,
+    // where codegen knows the static element type and itoa's itself.
+    // This is the POSITIONAL accessor — splat, join, for-in — which
+    // reads cells generically with no type to consult, so it renders
+    // the integer here. Without this the caller receives a null
+    // pointer with a non-zero length and faults on the first write.
+    // An empty string element is stored as ("", 0) — a real pointer —
+    // so a null val_ptr is an unambiguous int-cell discriminator.
+    if e.val_ptr.is_null() {
+        return sash_itoa(e.val_len, out_len) as *const u8;
+    }
+    *out_len = e.val_len;
+    e.val_ptr
+}
+
+/// The positional cell exactly as stored — [`sash_table_value`] without the
+/// rendering. An int cell comes back as `(null, the i64)`, so a copy into
+/// another int collection stores the same integer rather than its text
+/// (DD#76). Only that copy may use it: every other positional reader needs
+/// text and must call `sash_table_value`.
+#[no_mangle]
+pub unsafe extern "C" fn sash_table_cell(
+    t: *const SashTable,
+    index: i64,
+    out_len: *mut i64,
+) -> *const u8 {
+    let Some(e) = live_entry(t, index) else {
+        *out_len = 0;
+        return core::ptr::null();
+    };
+    *out_len = e.val_len;
+    e.val_ptr
 }
 
 unsafe fn table_entry_text<'a>(entry: &'a TableEntry, integer: &'a mut [u8; 21]) -> &'a [u8] {

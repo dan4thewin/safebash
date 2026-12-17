@@ -38,14 +38,14 @@ use std::ops::RangeInclusive;
 fn validate_block(
     block: &[Statement],
     index: usize,
-    functions: &HashSet<String>,
+    cx: &CmdCx,
     diags: &mut Vec<Diagnostic>,
     syntax: Syntax,
 ) {
     for stmt in block {
         validate_stmt_ctx(stmt, diags, false, syntax);
     }
-    check_commands(block, functions, diags); // SB5011: command resolution
+    check_commands(block, cx, diags); // SB5011: command resolution
 
     // SB5012: a terminal handler is entered because of a
     // triggering status, so `$?` is available as its first action; the
@@ -71,8 +71,13 @@ pub(crate) fn validate(program: &Program, syntax: Syntax) -> Vec<Diagnostic> {
         collect_functions(block, &mut functions);
     }
 
+    let scope = KeysScope::main(program);
+    let cx = CmdCx {
+        funcs: &functions,
+        scope: &scope,
+    };
     for (i, &block) in blocks.iter().enumerate() {
-        validate_block(block, i, &functions, &mut diags, syntax);
+        validate_block(block, i, &cx, &mut diags, syntax);
     }
     // SB4037 (DD#74): a function used as a predicate must `return` on every path
     check_predicate_definite_return(program, &functions, &mut diags);
@@ -85,34 +90,17 @@ pub(crate) fn validate(program: &Program, syntax: Syntax) -> Vec<Diagnostic> {
     check_fn_placement(program, &mut diags);
     // SB5072 (DD#86): a `const` binding inside a loop body.
     check_const_in_loop(&blocks, &mut diags);
-    // SB5070 speaks only about *collection* splats. A splat of a scalar or of
-    // an unintroduced name is SB5079/SB5031's to report, and SB5070's remedy
-    // (`join s SEP`) is itself rejected for those — so it must not claim
-    // them. Over-approximated program-wide: sash forbids shadowing, so one
-    // name has one meaning everywhere.
-    let mut collections = HashSet::new();
-    for scope in program_scopes(program) {
-        collect_subscriptable_names(scope, &mut collections);
-    }
     for &block in &blocks {
-        check_block_value_rules(block, &collections, &mut diags);
+        check_block_value_rules(block, &mut diags);
     }
     diags
 }
 
 /// SB4045 (a fixed-arity value-intrinsic called via `$( )` with the wrong
 /// number of arguments) and the two SB4020 rules, over one block.
-fn check_block_value_rules(
-    block: &[Statement],
-    collections: &HashSet<String>,
-    diags: &mut Vec<Diagnostic>,
-) {
+fn check_block_value_rules(block: &[Statement], diags: &mut Vec<Diagnostic>) {
     for stmt in block {
-        check_stmt_value_rules(stmt, collections, diags);
-        // SB5070: an array splat in a scalar operand of a *statement* command
-        // (`cd @a`, `if match S @a`). The `$( )` half runs inside
-        // `check_stmt_value_rules`'s expression walk.
-        check_stmt_splat_operand(stmt, collections, diags);
+        check_stmt_value_rules(stmt, diags);
         // SB4020 (bug #3): a `(( … ))` statement / condition whose embedded
         // mutation the transform can't hoist (`++`/`--`, `a[i]`, or under
         // `&&`/`||`/`?:`).
@@ -636,16 +624,20 @@ fn const_reassign_diag(span: Span, name: &str) -> Diagnostic {
 /// SB5049 (DD#86, same-scope): a *typed* declaration (`str`/`int`/`array`/
 /// `map`/`const`) of a name already declared in the **same** scope.
 ///
-/// The companion rule to `check_no_shadow`, which handles the *cross*-scope
-/// case. Together they say: one name, one declaration, per scope. What stays
-/// legal is what lives in a genuinely different scope — two sibling functions
-/// may each declare `str x`, and a `for` variable is not a `Declaration` at
-/// all, so repeating `for x` is untouched.
+/// The companion rule to `check_no_shadow`, which handles a function's
+/// declaration of a global. Together they say: one name, one declaration, per
+/// scope. What stays legal is what lives in a genuinely different scope — two
+/// sibling functions may each declare `str x`, and a `for` variable is not a
+/// `Declaration` at all, so repeating `for x` is untouched.
 ///
 /// This deliberately fires on a re-declaration that matches the original type
 /// (`str x` twice), one that *changes* it (`str x` then `int x`), and one that
 /// *acquires* `const` — all three were accepted before, and the latter two
 /// silently changed a variable's contract.
+///
+/// A capture's producer is scanned in place, with its enclosing scope's maps:
+/// a capture is no scope (DD#139). SB5113 leaves a producer nothing to
+/// declare, and a fill there is refused on its own (SB4045).
 fn check_redeclaration(program: &Program, diags: &mut Vec<Diagnostic>) {
     // Handler declarations belong to the same global scope as main.
     let mut seen: HashMap<String, Span> = HashMap::new();
@@ -656,8 +648,9 @@ fn check_redeclaration(program: &Program, diags: &mut Vec<Diagnostic>) {
 }
 
 /// DD#86 (SB5082): record a name introduced WITHOUT a declaration — a bare
-/// assignment, an attest conversion, or a `for` header. Only the first
-/// introduction counts, and a name already declared is not an introduction.
+/// assignment, a reader or fill target, an attest conversion, or a `for`
+/// header. Only the first introduction counts, and a name already declared is
+/// not an introduction.
 fn note_binding(
     name: &str,
     span: Span,
@@ -670,10 +663,9 @@ fn note_binding(
     bound.insert(name.to_string(), span);
 }
 
-/// Walk one scope. Control-flow bodies are part of the enclosing scope (sash
-/// has no block scope), so they share `seen`; a function body is a new scope
-/// and gets a fresh map. Captures inherit the enclosing bindings for the
-/// no-shadow rule, but never export their own local introductions.
+/// Walk one scope. Control-flow bodies and capture producers are part of the
+/// enclosing scope (sash has no block scope, and a capture is none), so they
+/// share `seen`; a function body is a new scope and gets a fresh map.
 fn scan_scope_redecl(
     stmts: &[Statement],
     seen: &mut HashMap<String, Span>,
@@ -694,9 +686,8 @@ fn scan_stmt_redecl(
     // A function body is a new scope, so it starts from an empty map and its
     // names never reach the caller's.
     if let StmtKind::Function(f) = &stmt.kind {
-        let mut inner = HashMap::new();
-        let mut inner_bound = HashMap::new();
-        scan_scope_redecl(&f.body, &mut inner, &mut inner_bound, diags);
+        let (mut inner_seen, mut inner_bound) = (HashMap::new(), HashMap::new());
+        scan_scope_redecl(&f.body, &mut inner_seen, &mut inner_bound, diags);
         return;
     }
     match &stmt.kind {
@@ -707,24 +698,25 @@ fn scan_stmt_redecl(
         }
         StmtKind::For(f) => note_binding(&f.variable, stmt.span, seen, bound),
         StmtKind::ArithTest(e) => note_arith_bindings(e, stmt.span, seen, bound),
-        StmtKind::Command(c) => note_attest_binding(c, stmt.span, seen, bound),
+        StmtKind::Command(c) => note_command_bindings(c, stmt.span, seen, bound),
         _ => {}
     }
-    for body in stmt.structural_bodies() {
+    for body in stmt.child_bodies() {
         scan_scope_redecl(body, seen, bound, diags);
-    }
-    for body in stmt.cmdsub_bodies() {
-        scan_scope_redecl(body, &mut seen.clone(), &mut bound.clone(), diags);
     }
 }
 
-fn note_attest_binding(
+/// Every name the command binds, from the one shared list: reader and fill
+/// targets as well as an attest conversion's.
+fn note_command_bindings(
     c: &Command,
     span: Span,
     seen: &HashMap<String, Span>,
     bound: &mut HashMap<String, Span>,
 ) {
-    if let Some(target) = attest_convert_target(c) {
+    let mut targets = HashSet::new();
+    command_bound_names(c, &mut targets);
+    for target in &targets {
         note_binding(target, span, seen, bound);
     }
 }
@@ -785,38 +777,18 @@ fn redecl_diag(span: Span, name: &str, prev_line: usize) -> Diagnostic {
     )
 }
 
-/// SB5049 (DD#86): no shadowing. A name declared at top level is a **global**;
-/// a *typed* re-declaration (`str`/`int`/`array`/`map`/`const`) of that name
-/// inside a function is a redeclaration error — there is no way to create a
-/// local that shadows a global. A *bare* assignment inside a function writes
-/// the global (allowed, and not flagged here).
+/// SB5049 (DD#86): no shadowing. Every name introduced at top level is a
+/// **global** — the binding resolver's own set, so a reader target or loop
+/// variable counts exactly as a declaration does. A *typed* re-declaration
+/// (`str`/`int`/`array`/`map`/`const`) of that name inside a function is a
+/// redeclaration error — there is no way to create a local that shadows a
+/// global, and the resolver binds such a declaration to the global. A *bare*
+/// assignment inside a function writes the global (allowed, and not flagged
+/// here).
 fn check_no_shadow(program: &Program, diags: &mut Vec<Diagnostic>) {
-    let mut globals: HashSet<String> = HashSet::new();
-    for body in program.bodies() {
-        collect_top_level_decls(body, &mut globals);
-    }
+    let globals = crate::bindings::global_names(program);
     for body in program.bodies() {
         scan_fn_shadow(body, &globals, diags);
-    }
-}
-
-/// Collect the names declared/assigned at top level (the globals), NOT
-/// descending into function bodies.
-fn collect_top_level_decls(stmts: &[Statement], globals: &mut HashSet<String>) {
-    for stmt in stmts {
-        match &stmt.kind {
-            // A function body is its own scope — its names are not globals.
-            StmtKind::Function(_) => {}
-            StmtKind::Declaration(d) => insert_decl_names(d, globals),
-            StmtKind::Assignment(a) => {
-                globals.insert(a.name.clone());
-            }
-            _ => {
-                for body in stmt.child_bodies() {
-                    collect_top_level_decls(body, globals);
-                }
-            }
-        }
     }
 }
 
@@ -880,10 +852,10 @@ fn shadow_diag(span: Span, name: &str) -> Diagnostic {
 /// lenient one (`len`) silently ignores extra args. This makes arity a uniform
 /// compile-time error.
 fn check_cmdsub_arity(expr: &Expr, diags: &mut Vec<Diagnostic>) {
-    let ExprKind::CommandSubstitution(stmts) = &expr.kind else {
+    let ExprKind::CommandSubstitution(capture) = &expr.kind else {
         return;
     };
-    let Some(c) = crate::ir::single_value_command(stmts) else {
+    let Some(c) = capture.producer().value_command() else {
         return;
     };
     let ExprKind::Literal(name) = &c.name.kind else {
@@ -906,10 +878,10 @@ fn check_cmdsub_arity(expr: &Expr, diags: &mut Vec<Diagnostic>) {
 /// - `$(keys m)` splats the keys; `keys m k` snapshots them into `k` (DD#75).
 ///
 /// For `match` the misdirection was costly: the repair a reader infers from
-/// the generic text is to consume the status (`|| :`), which **compiles** —
-/// `single_value_command` sees a list, not a command, so this check never
-/// runs — and captures the empty string silently. So each gets text steering
-/// to the repair that is actually right.
+/// the generic text is to consume the status (`|| :`), which once compiled and
+/// silently captured the empty string. A capture now holds one producer, so
+/// SB5113 refuses that list (DD#139) — but a refusal is not the repair either.
+/// So each gets text steering to the repair that is actually right.
 ///
 /// The rest (`sub`, `gsub`, `len`, `strlen`) require capture — a bare statement
 /// draws SB5073 — so the generic sentence is accurate for them.
@@ -1222,10 +1194,15 @@ fn check_sexpr_arg_reads(
     sink: &mut ReadSink,
 ) {
     for a in args {
-        if sexpr_arg_is_literal_operand(name, a) {
-            continue;
+        match (name, &a.kind) {
+            _ if sexpr_arg_is_literal_operand(name, a) => {}
+            // `len` takes a collection *name*: the bare word in `(len f)` is
+            // never a nullary call, so it is recorded as the read it is — even
+            // when it names a function, which `check_arith_reads` would take
+            // for a call and leave to reach the backend (B80).
+            ("len", ArithExprKind::Var(operand)) => sink.record(operand, span, known),
+            _ => check_arith_reads(a, span, known, sink),
         }
-        check_arith_reads(a, span, known, sink);
     }
 }
 
@@ -1249,10 +1226,10 @@ fn check_cmdsub_splat_operand(
     collections: &HashSet<String>,
     diags: &mut Vec<Diagnostic>,
 ) {
-    let ExprKind::CommandSubstitution(stmts) = &expr.kind else {
+    let ExprKind::CommandSubstitution(capture) = &expr.kind else {
         return;
     };
-    let Some(c) = crate::ir::single_value_command(stmts) else {
+    let Some(c) = capture.producer().value_command() else {
         return;
     };
     check_command_splat_operand(c, collections, true, diags);
@@ -1315,29 +1292,75 @@ fn splat_join_remedy(name: &str, collection: &str, nargs: usize, in_cmdsub: bool
     }
 }
 
-/// Every command statement in a block, recursively, for the statement half of
-/// [`check_command_splat_operand`]. `child_bodies()` is total, so this reaches
-/// the if/while conditions and `&&`/`||` sides where a `match` must live.
-/// It does **not** descend into `$( )` bodies — those are expressions, and
-/// [`check_cmdsub_splat_operand`] already scans them, so nothing is reported
-/// twice.
-fn check_stmt_splat_operand(
-    stmt: &Statement,
+/// SB5070 in both positions: the `$( … )` value form and the statement form
+/// (`cd @a`, `if match S @a`).
+///
+/// It runs on the bound program, so whether a subject is a collection is
+/// decided per lexical identity. A union of source spellings let a function's
+/// local `array s` make a sibling function's scalar `@s` an "array splat", and
+/// the advised `join s SEP` was itself rejected; SB5079 is that program's
+/// diagnostic (journal 701).
+pub fn check_collection_splat_operands(program: &Program) -> Vec<Diagnostic> {
+    let collections = program_subscriptable_names(program);
+    let mut diags = Vec::new();
+    for block in program.bodies() {
+        check_splat_operands_in(block, None, &collections, &mut diags);
+    }
+    diags
+}
+
+/// Every statement of a body, of its function and control-flow bodies, and
+/// every `$( … )` producer. `value` is the enclosing capture's value command, which
+/// [`check_cmdsub_splat_operand`] scans with the value form's remedy; only that
+/// command is left out of the statement scan, so nothing is reported twice.
+/// Any other producer (DD#139) — a function call, an external, a pipeline's
+/// stages — is scanned as an ordinary statement; leaving capture bodies
+/// unscanned once let a splat inside one reach native lowering and ICE there
+/// (journal 701).
+fn check_splat_operands_in(
+    stmts: &[Statement],
+    value: Option<&Command>,
     collections: &HashSet<String>,
     diags: &mut Vec<Diagnostic>,
 ) {
-    if let StmtKind::Command(c) = &stmt.kind {
+    for stmt in stmts {
+        check_stmt_splat_operands(stmt, value, collections, diags);
+    }
+}
+
+fn check_stmt_splat_operands(
+    stmt: &Statement,
+    value: Option<&Command>,
+    collections: &HashSet<String>,
+    diags: &mut Vec<Diagnostic>,
+) {
+    if let Some(c) = statement_form_command(stmt, value) {
         check_command_splat_operand(c, collections, false, diags);
     }
-    // `structural_bodies`: `check_cmdsub_splat_operand` handles a `$( … )`
-    // body itself, and passes `in_cmdsub = true` — a scalar-operand intrinsic
-    // is legal there and nowhere else, so reaching the same command through
-    // the plain recursion would reject it.
+    crate::ir::walk_own_exprs(stmt, &mut |e| {
+        check_cmdsub_splat_operand(e, collections, diags);
+    });
     for body in stmt.structural_bodies() {
-        for inner in body {
-            check_stmt_splat_operand(inner, collections, diags);
-        }
+        check_splat_operands_in(body, value, collections, diags);
     }
+    for capture in stmt.captures() {
+        let producer = capture.producer();
+        check_stmt_splat_operands(
+            producer.statement(),
+            producer.value_command(),
+            collections,
+            diags,
+        );
+    }
+}
+
+/// A statement's command, unless it is the capture value command that the
+/// `$( … )` form scans instead.
+fn statement_form_command<'a>(stmt: &'a Statement, value: Option<&Command>) -> Option<&'a Command> {
+    let StmtKind::Command(c) = &stmt.kind else {
+        return None;
+    };
+    (!value.is_some_and(|v| std::ptr::eq(v, c))).then_some(c)
 }
 
 /// Whether a splat subject is a collection, and so SB5070's to claim. The
@@ -1449,13 +1472,13 @@ fn validate_stmt_ctx(
     // here would re-validate every nested expression once per enclosing level
     // and emit each diagnostic depth+1 times (journal 308).
     walk_own_exprs_in_stmt(stmt, &mut |expr, span| validate_expr(expr, span, diags));
-    // A `$( … )` body is an anonymous function body (DD#86), so every statement
-    // in it gets the same validation as one written at top level. This has to
-    // live here rather than in `validate_nested`, because the arms that do NOT
-    // reach `validate_nested` — `Command`, `Declaration`, `Assignment`,
-    // `ArithTest` — are exactly the ones that most often carry a substitution.
-    // `in_condition` resets to false: a body is a function body, and the
-    // condition context does not cross that boundary.
+    // A capture's producer (DD#139) gets the same validation as a statement
+    // written in place. This has to live here rather than in
+    // `validate_nested`, because the arms that do NOT reach `validate_nested`
+    // — `Command`, `Declaration`, `Assignment`, `ArithTest` — are exactly the
+    // ones that most often carry a substitution. `in_condition` resets to
+    // false: the producer runs for its output, and the enclosing statement's
+    // condition context does not reach it.
     for body in stmt.cmdsub_bodies() {
         validate_children(body, false, diags, syntax);
     }
@@ -1571,16 +1594,15 @@ fn check_lookup_binding_suppression(stmt: &Statement, diags: &mut Vec<Diagnostic
 }
 
 fn prefixes_lookup_binding(stmt: &Statement) -> bool {
-    let (kind, _) = peel_capture_wrappers(&stmt.kind);
-    match kind {
+    match &stmt.stage_body().kind {
         StmtKind::List(list) => prefixes_lookup_binding(&list.left),
         StmtKind::Assignment(_) => {
             let mut found = false;
             crate::ir::walk_all_exprs(stmt, &mut |expr| {
                 found |= matches!(
                     &expr.kind,
-                    ExprKind::CommandSubstitution(body)
-                        if single_value_command(body)
+                    ExprKind::CommandSubstitution(capture)
+                        if capture.producer().value_command()
                             .is_some_and(|c| matches!(expr_literal_str(&c.name), "arg" | "getenv"))
                 );
             });
@@ -1654,7 +1676,7 @@ fn validate_assignment_stmt(
 /// `$(a | b)`, bare `$(arg N)` / `$(getenv NAME)` (DD101 lookup status),
 /// `$(mkdtemp)` (DD135 creation status), or a regex text/boolean capture
 /// (DD132). Defaulted lookups and source-discarded results do not qualify.
-/// Nor do concatenations, multi-statement `$(a; b)`, or literal RHSs.
+/// Nor do concatenations or literal RHSs.
 ///
 /// Redirects are peeled and not judged here. Whether a redirect leaves the
 /// capture with a writer is a property of **every** capture, not of this one
@@ -1664,13 +1686,11 @@ fn validate_assignment_stmt(
 /// passes the external test here; the transform, which has the function table,
 /// rejects the residual `$(user_fn)` capture-condition.
 fn is_capture_condition_rhs(value: &Expr) -> bool {
-    let ExprKind::CommandSubstitution(stmts) = &value.kind else {
+    let ExprKind::CommandSubstitution(capture) = &value.kind else {
         return false;
     };
-    let [stmt] = stmts.as_slice() else {
-        return false;
-    };
-    match peel_capture_wrappers(&stmt.kind).0 {
+    let stmt = capture.producer().statement();
+    match &stmt.stage_body().kind {
         StmtKind::Command(c) => {
             is_external_command_head(c) || is_intrinsic_capture_condition(stmt, c)
         }
@@ -1680,31 +1700,6 @@ fn is_capture_condition_rhs(value: &Expr) -> bool {
         }
         _ => false,
     }
-}
-
-/// Peel `Redirected` / `Suppressed` off a capture body, returning the
-/// innermost kind and each `Redirected` layer's list **in application order**
-/// (innermost first — an outer wrapper's redirects run after an inner one's).
-///
-/// The layers are returned rather than a yes/no flag for the reason recorded
-/// on `transform::expr_handlers::unwrap_subst_wrappers`: a caller that peels
-/// transitively but asks about redirects non-transitively disagrees with
-/// itself, which is how `$(- cmd > f)` once dropped its redirect in silence.
-fn peel_capture_wrappers(kind: &StmtKind) -> (&StmtKind, Vec<&Vec<crate::ir::Redirect>>) {
-    let mut kind = kind;
-    let mut layers = Vec::new();
-    loop {
-        match kind {
-            StmtKind::Redirected(r) => {
-                layers.push(&r.redirects);
-                kind = &r.body.kind;
-            }
-            StmtKind::Suppressed(inner) => kind = &inner.kind,
-            _ => break,
-        }
-    }
-    layers.reverse();
-    (kind, layers)
 }
 
 fn is_intrinsic_capture_condition(stmt: &Statement, c: &crate::ir::Command) -> bool {
@@ -1738,9 +1733,9 @@ fn is_external_command_head(c: &crate::ir::Command) -> bool {
 /// external command. The redirect peel matters: `$(a | b 2>f)` is a pipeline
 /// of two external commands, and refusing to look past the stage's redirect
 /// would make it disagree with `is_capture_condition_rhs`, which peels one off
-/// a bare command (`peel_capture_wrappers`). Whether a stage redirect *steals
-/// the capture* is a separate question, asked of the last stage only
-/// (`ir::redirects_preserve_capture`).
+/// a bare command through the same [`Statement::stage_body`]. Whether a stage
+/// redirect *steals the capture* is a separate question, asked of the last
+/// stage only (`ir::redirects_preserve_capture`).
 fn stmt_is_external_command(stmt: &Statement) -> bool {
     matches!(&stmt.stage_body().kind, StmtKind::Command(c) if is_external_command_head(c))
 }
@@ -1880,10 +1875,11 @@ fn check_for_word(w: &Expr, diags: &mut Vec<Diagnostic>) {
                 "{spelling} in a for-loop is a single scalar, not a collection \
                  — word splitting is eliminated by design, so this could only \
                  ever run one iteration; iterate an array instead \
-                 (`for x in @arr`), stream a command's output a line at a time \
-                 with `cmd | while readline x {{ … }}`, split a value into an \
-                 array with `read -a arr`, or use the value directly without a \
-                 loop"
+                 (`for NAME in @ARRAY`), stream a command's output a line at a \
+                 time with `CMD | while readline NAME {{ … }}`, split a value \
+                 into an array with `if matchall $VALUE '[^ ]+' ARRAY {{ … }}` \
+                 (or `read $VALUE ARRAY` on NUL boundaries), or use the value \
+                 directly without a loop"
             ),
         ));
     }
@@ -1917,7 +1913,9 @@ fn for_source_scalar(w: &Expr) -> Option<String> {
         ExprKind::Subscript { name, .. } => Some(format!("`${{{name}[…]}}`")),
         // `$(( … ))` is a number.
         ExprKind::Arithmetic(_) => Some("an arithmetic expansion".to_string()),
-        ExprKind::CommandSubstitution(stmts) => for_source_scalar_cmdsubst(stmts),
+        ExprKind::CommandSubstitution(capture) => {
+            for_source_scalar_cmdsubst(capture.producer().statement())
+        }
         // `$(<file)` is a capture too — the whole file as one value. It used to
         // be exempted as "a stream of lines, like an external command", which
         // was the same line-stream mistake: it already ran exactly one
@@ -1986,28 +1984,14 @@ fn for_source_scalar_parts(parts: &[Expr], joined: &str) -> Option<String> {
 ///
 /// This is the same hole DD#111 found from the other side, and the reason the
 /// polarity is now stated as an exception list rather than a rejection list.
-fn for_source_scalar_cmdsubst(stmts: &[Statement]) -> Option<String> {
+fn for_source_scalar_cmdsubst(producer: &Statement) -> Option<String> {
     // `$(argv …)` and `$(keys m)` are the only captures that denote a
-    // collection. When one is the whole body it is a legitimate for-in source.
-    // When it is one statement among several the body is incoherent — there is
-    // no sane way to combine either with another command (DG 2026-10-02) — and
-    // each already has a rule that says so in the author's own terms: SB5025
-    // for the `argv` splat, SB5073 for `keys` as a value intrinsic, both
-    // "recognised only when it is the whole substitution". Either way this rule
-    // stays quiet, because its answer ("iterate an array instead") would not be
-    // the problem the author has.
-    if stmts.iter().any(stmt_is_collection_intrinsic) {
+    // collection, and each is a legitimate for-in source as a producer.
+    if stmt_is_collection_intrinsic(producer) {
         return None;
     }
     let capture = || Some("a command substitution".to_string());
-    let [stmt] = stmts else {
-        return capture();
-    };
-    let inner = match &stmt.kind {
-        StmtKind::Redirected(r) => &r.body.kind,
-        other => other,
-    };
-    let StmtKind::Command(c) = inner else {
+    let StmtKind::Command(c) = &producer.stage_body().kind else {
         return capture();
     };
     let ExprKind::Literal(name) = &c.name.kind else {
@@ -2016,11 +2000,12 @@ fn for_source_scalar_cmdsubst(stmts: &[Statement]) -> Option<String> {
     Some(format!("`$({name})`"))
 }
 
-/// A `$( … )` body statement that is a bare `argv` / `keys` command — the two
+/// A capture's producer that is a bare `argv` / `keys` command — the two
 /// intrinsics whose capture denotes a collection rather than one value.
-/// Peels a redirect, so `$(argv 2>/dev/null; …)` is recognised.
+/// Looks through `-`, so `$(- argv 1)` is recognised; a redirect never
+/// reaches it, because every intrinsic refuses one at parse time (SB4046).
 fn stmt_is_collection_intrinsic(stmt: &Statement) -> bool {
-    stmt_command(stmt)
+    crate::ir::value_command(stmt)
         .is_some_and(|c| crate::resolve::is_collection_intrinsic(expr_literal_str(&c.name)))
 }
 
@@ -2051,9 +2036,6 @@ fn validate_group(g: &Group, in_condition: bool, diags: &mut Vec<Diagnostic>, sy
 fn validate_command(c: &Command, span: Span, diags: &mut Vec<Diagnostic>, syntax: Syntax) {
     let name = expr_literal_str(&c.name);
 
-    if check_heredoc(name, c, span, diags) {
-        return;
-    }
     check_trap(name, span, diags);
     check_signal(name, c, span, diags);
     check_test_constructs(name, c, span, diags, syntax);
@@ -2193,22 +2175,28 @@ fn heredoc_diag(span: Span) -> Diagnostic {
     )
 }
 
-/// SB5002: reject heredocs as the command name or any argument.
-/// Returns true if a heredoc was pushed (caller should stop further checks).
-fn check_heredoc(name: &str, c: &Command, span: Span, diags: &mut Vec<Diagnostic>) -> bool {
-    if name == "__HEREDOC__" {
-        diags.push(heredoc_diag(span));
-        return true;
+/// SB5002: a heredoc, as the command name or any argument, anywhere.
+///
+/// It runs alone, before every other check. A heredoc leaks its body lines
+/// into the token stream as bare commands and its `__HEREDOC__` marker into a
+/// command head, so a later check would report that cascade instead: SB5011
+/// naming the internal sentinel, or SB5113 on a capture the body lines turned
+/// into a statement list.
+pub(crate) fn check_heredocs(program: &Program) -> Vec<Diagnostic> {
+    let mut diags = Vec::new();
+    for body in program.bodies() {
+        walk_stmt_tree(body, &mut |stmt| diags.extend(heredoc_in(stmt)));
     }
-    for arg in &c.args {
-        if let ExprKind::Literal(s) = &arg.kind {
-            if s == "__HEREDOC__" {
-                diags.push(heredoc_diag(span));
-                return true;
-            }
-        }
-    }
-    false
+    diags
+}
+
+/// SB5002 for `stmt`, if it is a command that holds a heredoc's marker.
+fn heredoc_in(stmt: &Statement) -> Option<Diagnostic> {
+    let StmtKind::Command(c) = &stmt.kind else {
+        return None;
+    };
+    let marker = |e: &Expr| matches!(&e.kind, ExprKind::Literal(s) if s == "__HEREDOC__");
+    (marker(&c.name) || c.args.iter().any(marker)).then(|| heredoc_diag(stmt.span))
 }
 
 /// SB4001: reject dynamic-execution builtins.
@@ -2409,9 +2397,10 @@ fn validate_declaration(d: &Declaration, diags: &mut Vec<Diagnostic>) {
 /// * `str s=(x)` accepted an array literal into a scalar and silently produced
 ///   the empty string (bash yields `x`).
 ///
-/// A `ParameterExpansion` is allowed on a collection because that is the
-/// DD#99 splat form (`map m=@{a:-}`); its own rules are enforced by
-/// `check_map_decl_splats` and SB5025.
+/// A named-array splat passes, because it is the DD#99 map-from-array form
+/// (`map m=@{a:-}`) and [`check_declaration_splats`] owns every declaration
+/// whose value is one. Any other parameter expansion is a scalar value, judged
+/// here exactly as `$y` is.
 fn check_decl_value_shape(d: &Declaration, diags: &mut Vec<Diagnostic>) {
     let kind = decl_target_kind(d);
     for a in &d.assignments {
@@ -2423,10 +2412,17 @@ fn check_decl_value_shape(d: &Declaration, diags: &mut Vec<Diagnostic>) {
 
 /// What kind of thing an assignment's value denotes.
 ///
-/// `Splat` is none of the literals: `map m=@{a:-}` is the DD#99 fill-from-array
-/// form, whose own rules live in `check_map_decl_splats` and SB5025, and a
-/// plain `$x` on a scalar is the ordinary case. Both must pass through here
+/// `Splat` is a named-array splat (`@a`, `@{a:…}`) and nothing else. It is
+/// none of the literals: `map m=@{a:-}` is the DD#99 fill-from-array form,
+/// whose rules are [`check_declaration_splats`]'s on a declaration and
+/// `assignment_splat_diag`'s on a statement, so it passes through here
 /// untouched.
+///
+/// Every other parameter expansion is a `Scalar`. `${y}`, `${y:-z}` and
+/// `${y:!}` each yield one string, exactly as `$y` does. They used to be
+/// classified by their AST variant instead, as `Splat`, so `array a=${y:-z}`
+/// passed both SB4064 and SB5090, compiled clean, and `len a` read
+/// uninitialised memory (journal 702).
 ///
 /// An array literal and a map literal are **separate** shapes. Folding them
 /// into one `Collection` was DD#117's own blind spot: `array a=([b]=2)` and
@@ -2443,7 +2439,7 @@ fn init_shape(value: &Expr) -> InitShape {
     match &value.kind {
         ExprKind::Array(_) => InitShape::ArrayLit,
         ExprKind::AssocArray(_) => InitShape::AssocLit,
-        ExprKind::ParameterExpansion(_) => InitShape::Splat,
+        _ if is_named_array_splat(value) => InitShape::Splat,
         _ => InitShape::Scalar,
     }
 }
@@ -2467,6 +2463,22 @@ fn decl_target_kind(d: &Declaration) -> TargetKind {
     }
 }
 
+/// A collection declaration's head as written, through its `=`: `array x=`,
+/// `int array x=`, `map y=` or `int map y=`, the only four (DD#76).
+fn collection_decl_head(d: &Declaration, name: &str) -> String {
+    let int = if d.var_type == VarType::Int {
+        "int "
+    } else {
+        ""
+    };
+    let structure = if decl_target_kind(d) == TargetKind::Map {
+        "map"
+    } else {
+        "array"
+    };
+    format!("{int}{structure} {name}=")
+}
+
 /// The sentence for a value whose shape contradicts its target's kind, or
 /// `None` when the two agree.
 ///
@@ -2474,14 +2486,17 @@ fn decl_target_kind(d: &Declaration) -> TargetKind {
 /// that `array a=x` and a later `a=x` cannot drift apart. They are one mistake
 /// written in two places, and DD#117 only ever reached the first.
 ///
+/// `lhs` is the assignment's head as written (`a=`, `a+=`), so the advice
+/// keeps the author's operator.
+///
 /// **Total over `(TargetKind, InitShape)` on purpose — do not add a wildcard.**
 /// The pair is the whole rule; a `_` arm here is a silent accept.
-fn shape_mismatch_msg(name: &str, kind: TargetKind, value: &Expr) -> Option<String> {
+fn shape_mismatch_msg(name: &str, lhs: &str, kind: TargetKind, value: &Expr) -> Option<String> {
     match (kind, init_shape(value)) {
         (TargetKind::Array, InitShape::Scalar) => Some(format!(
             "`{name}` is an array, so its value must be a `( … )` literal — a \
              scalar does not become a one-element collection in sash; write \
-             `{name}=({})` if that is what you meant",
+             `{lhs}({})` if that is what you meant",
             decl_value_brief(value),
         )),
         (TargetKind::Array, InitShape::AssocLit) => Some(format!(
@@ -2512,13 +2527,14 @@ fn shape_mismatch_msg(name: &str, kind: TargetKind, value: &Expr) -> Option<Stri
 /// `Some(diag)` when the initializer's shape contradicts the declared kind.
 fn decl_shape_diag(a: &DeclAssignment, kind: TargetKind) -> Option<Diagnostic> {
     let value = a.value.as_ref()?;
-    // `array a=$(argv …)` is a scalar into a collection, but SB5025 says
-    // something SB4064 cannot: use the out-param form `argv N a`. SB4064's
-    // own advice — "write `a=(…)`" — is actively wrong there, because
-    // `array a=($(argv 1))` is rejected in turn (SB5021/SB5025). SB4064 runs
-    // in an earlier phase that exits before SB5025's, so deferring is what
-    // keeps the better diagnostic reachable at all.
-    if kind != TargetKind::Scalar && is_argv_splat_expr(value) {
+    // `array a=$(argv …)` and `array k=$(keys m)` are splats, not scalars, and
+    // SB5025 says something SB4064 cannot: name the out-param fill (`argv a`,
+    // `keys m k`). SB4064's own advice — "write `a=(…)`" — is actively wrong
+    // there, because `array a=($(argv 1))` is rejected in turn (SB5021/SB5025).
+    // SB4064 runs in an earlier phase that exits before SB5025's, so deferring
+    // is what keeps the better diagnostic reachable at all. A keys operand
+    // that is not a bare name is deferred too: SB5062 names that mistake.
+    if kind != TargetKind::Scalar && is_array_splat_source(value) {
         return None;
     }
     // `map m=(x y)` is SB4031's (DD#33), which names the `[key]=value` form the
@@ -2527,7 +2543,7 @@ fn decl_shape_diag(a: &DeclAssignment, kind: TargetKind) -> Option<Diagnostic> {
     if kind == TargetKind::Map && matches!(init_shape(value), InitShape::ArrayLit) {
         return None;
     }
-    let msg = shape_mismatch_msg(&a.name, kind, value)?;
+    let msg = shape_mismatch_msg(&a.name, &format!("{}=", a.name), kind, value)?;
     Some(Diagnostic::error_span(value.span, "SB4064", msg))
 }
 
@@ -2569,41 +2585,68 @@ fn decl_value_brief(value: &Expr) -> String {
 /// end to append to, and `m[key]=value` says what the author means.
 pub fn check_assign_value_shape(program: &Program) -> Vec<Diagnostic> {
     let mut kinds = HashMap::new();
+    let mut filled = HashSet::new();
     for block in program_blocks(program) {
         crate::type_check::collect_collection_kinds(block, &mut kinds);
+        collect_auto_collection_targets(block, &mut filled);
     }
     let mut diags = Vec::new();
-    let mut visit = |stmt: &Statement| {
-        let StmtKind::Assignment(a) = &stmt.kind else {
-            return;
-        };
-        // Slots need the type checker's per-function signature.
-        if is_collection_slot(&a.name) {
-            return;
-        }
-        diags.extend(assign_shape_diag(a, kinds.get(&a.name).copied()));
-    };
+    let mut visit = |stmt: &Statement| diags.extend(statement_shape_diag(stmt, &kinds, &filled));
     for block in program_blocks(program) {
         crate::ir::walk_stmt_tree(block, &mut visit);
     }
     diags
 }
 
+/// `check_assign_value_shape`'s judgment of one statement, given the
+/// program's declared collection kinds and its fill targets.
+fn statement_shape_diag(
+    stmt: &Statement,
+    kinds: &HashMap<String, bool>,
+    filled: &HashSet<String>,
+) -> Option<Diagnostic> {
+    let StmtKind::Assignment(a) = &stmt.kind else {
+        return None;
+    };
+    // Slots need the type checker's per-function signature. A fill target
+    // needs its binding order: `keys m b; b=x` writes a scalar into the
+    // array `keys` made, while `b=x; keys m b` is a type change at the
+    // fill (DD#86). Only the type checker knows which bound `b` first.
+    if is_collection_slot(&a.name) || (filled.contains(&a.name) && !kinds.contains_key(&a.name)) {
+        return None;
+    }
+    let is_map = |name: &str| kinds.get(name) == Some(&true);
+    assign_shape_diag(a, kinds.get(&a.name).copied(), is_map)
+}
+
 /// `Some(diag)` when a statement assignment's value contradicts the target's
 /// checked kind, including the current function's collection-slot signature.
-pub(crate) fn assign_shape_diag(a: &Assignment, collection: Option<bool>) -> Option<Diagnostic> {
+/// `is_map` answers for a splat's source, which SB5061 words differently.
+pub(crate) fn assign_shape_diag(
+    a: &Assignment,
+    collection: Option<bool>,
+    is_map: impl Fn(&str) -> bool,
+) -> Option<Diagnostic> {
     // `a[i]=v` assigns to a *cell*, and a scalar is exactly what belongs
     // there. The kind of the collection says nothing about the cell's value.
     if a.index.is_some() {
         return None;
     }
     let kind = assign_target_kind(collection);
-    match (kind, &a.op) {
-        (TargetKind::Map, AssignOp::Append) => Some(map_append_diag(a)),
-        _ if is_named_array_splat(&a.value) => map_assignment_splat_diag(a, kind),
+    match (kind, &a.op, named_splat(&a.value)) {
+        (TargetKind::Map, AssignOp::Append, _) => Some(map_append_diag(a)),
+        (_, _, Some(pe)) => assignment_splat_diag(a, pe, kind, is_map),
         _ if assign_shape_deferred(kind, &a.value) => None,
-        _ => shape_mismatch_msg(&a.name, kind, &a.value)
+        _ => shape_mismatch_msg(&a.name, &assign_lhs(a), kind, &a.value)
             .map(|msg| Diagnostic::error_span(a.value.span, "SB5090", msg)),
+    }
+}
+
+/// The head of a statement assignment as written: `name=` or `name+=`.
+fn assign_lhs(a: &Assignment) -> String {
+    match a.op {
+        AssignOp::Append => format!("{}+=", a.name),
+        AssignOp::Set | AssignOp::Arith(_) => format!("{}=", a.name),
     }
 }
 
@@ -2617,20 +2660,35 @@ fn assign_target_kind(collection: Option<bool>) -> TargetKind {
     }
 }
 
-fn map_assignment_splat_diag(a: &Assignment, kind: TargetKind) -> Option<Diagnostic> {
+/// A named splat as the whole value of a statement assignment. A map takes
+/// one that states its odd-count disposition (DD#99, SB5058), and so does a
+/// slot whose kind is unknown because its function is never called. An array
+/// never takes one (SB5061), and a scalar holds one string (SB5025).
+fn assignment_splat_diag(
+    a: &Assignment,
+    pe: &ParameterExpansion,
+    kind: TargetKind,
+    is_map: impl Fn(&str) -> bool,
+) -> Option<Diagnostic> {
     match (kind, &a.op) {
-        (TargetKind::Map, AssignOp::Set) => {}
-        (TargetKind::Scalar, AssignOp::Set) if is_collection_slot(&a.name) => {}
-        _ => return Some(named_splat_scalar_diag(a.value.span)),
-    }
-    let ExprKind::ParameterExpansion(pe) = &a.value.kind else {
-        unreachable!("named splats are parameter expansions");
-    };
-    match pe.operator.as_deref() {
-        Some("arrvals") => Some(map_disposition_diag(a.value.span, &pe.name, &a.name)),
-        Some("arrvals_default" | "arrvals_abort") => None,
+        (TargetKind::Array, AssignOp::Set | AssignOp::Append) => Some(array_from_splat_diag(
+            a.value.span,
+            &assign_lhs(a),
+            pe,
+            is_map(&pe.name),
+        )),
+        (TargetKind::Map, AssignOp::Set) => map_splat_disposition_diag(a, pe),
+        (TargetKind::Scalar, AssignOp::Set) if is_collection_slot(&a.name) => {
+            map_splat_disposition_diag(a, pe)
+        }
         _ => Some(named_splat_scalar_diag(a.value.span)),
     }
+}
+
+/// SB5058 when a map-building splat states no disposition.
+fn map_splat_disposition_diag(a: &Assignment, pe: &ParameterExpansion) -> Option<Diagnostic> {
+    (pe.operator.as_deref() == Some("arrvals"))
+        .then(|| map_disposition_diag(a.value.span, &pe.name, &a.name))
 }
 
 /// Shapes SB5090 leaves to a diagnostic that says more than it can.
@@ -2640,8 +2698,8 @@ fn assign_shape_deferred(kind: TargetKind, value: &Expr) -> bool {
     if kind == TargetKind::Scalar {
         return true;
     }
-    // SB5025 owns argv captures and names their out-param alternative.
-    is_argv_splat_expr(value)
+    // SB5025 owns argv and keys splats and names their out-param fills.
+    is_array_splat_source(value)
 }
 
 /// SB5091: `+=` on a map. DG, 2026-10-08 — a map has no end to append to, and
@@ -2741,7 +2799,9 @@ fn validate_expr(expr: &Expr, _parent_span: Span, diags: &mut Vec<Diagnostic>) {
                 check_glob_list_word(word, diags);
             }
         }
-        ExprKind::CommandSubstitution(body) => check_capture_has_writer(body, expr.span, diags),
+        ExprKind::CommandSubstitution(capture) => {
+            check_capture_has_writer(capture.producer().statement(), expr.span, diags)
+        }
         _ => {}
     }
 }
@@ -2765,16 +2825,10 @@ fn validate_expr(expr: &Expr, _parent_span: Span, diags: &mut Vec<Diagnostic>) {
 /// exposed it: an abandoned capture is nonsense wherever it is written, and
 /// `a=$(cmd >f)` is the same mistake as `if a=$(cmd >f)`.
 ///
-/// Deliberately permissive about what counts as a writer — **any** top-level
-/// statement that could still write qualifies, and a form whose writer is not
-/// plainly visible (a compound, an assignment) counts as one. `$(a >f; b)` is
-/// fine because `b` feeds the capture.
-fn check_capture_has_writer(body: &[Statement], span: Span, diags: &mut Vec<Diagnostic>) {
-    if body.is_empty()
-        || body
-            .iter()
-            .any(|s| stmt_can_write_capture(&s.kind, Vec::new()))
-    {
+/// The capture's one producer (DD#139) is the only writer it can have, so it
+/// is the only statement asked.
+fn check_capture_has_writer(producer: &Statement, span: Span, diags: &mut Vec<Diagnostic>) {
+    if stmt_can_write_capture(producer, Vec::new()) {
         return;
     }
     diags.push(Diagnostic::error_span(
@@ -2789,7 +2843,7 @@ fn check_capture_has_writer(body: &[Statement], span: Span, diags: &mut Vec<Diag
 }
 
 /// Could this statement still write to the enclosing `$( … )`'s capture, given
-/// the redirect layers `applied` already in force (outermost first)?
+/// the redirects `applied` already in force?
 ///
 /// **Total over `StmtKind` on purpose — do not add a wildcard.** The `true`
 /// arms are not a catch-all: each one is a claim that the form either writes
@@ -2797,24 +2851,24 @@ fn check_capture_has_writer(body: &[Statement], span: Span, diags: &mut Vec<Diag
 /// and a new statement form has to make that claim for itself rather than
 /// inheriting a silent "no".
 fn stmt_can_write_capture<'a>(
-    kind: &'a StmtKind,
-    mut applied: Vec<&'a Vec<crate::ir::Redirect>>,
+    stmt: &'a Statement,
+    mut applied: Vec<&'a crate::ir::Redirect>,
 ) -> bool {
-    let (inner, mut layers) = peel_capture_wrappers(kind);
-    applied.append(&mut layers);
-    match inner {
-        StmtKind::Command(_) => {
-            crate::ir::redirects_preserve_capture(applied.into_iter().flatten())
-        }
+    let (body, redirects) = stmt.stage_body_and_redirects();
+    applied.extend(redirects);
+    match &body.kind {
+        StmtKind::Command(_) => crate::ir::redirects_preserve_capture(applied),
         // A pipeline's capture is written by its LAST stage. An earlier stage's
         // `>f` steals its own stdout from the next pipe, not from us.
         StmtKind::Pipeline(p) => match p.commands.last() {
-            Some(last) => stmt_can_write_capture(&last.kind, applied),
+            Some(last) => stmt_can_write_capture(last, applied),
             None => true,
         },
-        // `- cmd` / `! cmd` are peeled above, so these cannot survive the peel;
-        // `Redirected` likewise. Listed for totality.
-        StmtKind::Suppressed(_) | StmtKind::Negated(_) | StmtKind::Redirected(_) => true,
+        // A `true` here once answered for a last stage's `!`, which the old
+        // private peel did not look through, so `$(a | ! b >f)` escaped SB4075.
+        StmtKind::Suppressed(_) | StmtKind::Negated(_) | StmtKind::Redirected(_) => {
+            unreachable!("`stage_body_and_redirects` peels `-`, `!` and redirects")
+        }
         // Writers hidden inside a body this walk does not enter. A redirect on
         // one branch says nothing about the others, and SB4021 already rejects
         // a redirect on the compound itself — so never claim the capture is
@@ -3051,7 +3105,7 @@ fn check_test_regex_patterns(
 /// pattern that cannot compile is a compile error here too — it used to
 /// compile and die at runtime with `regexp error`. The `${x:s/…}` sugar, every
 /// edit of a `,` chain, and the `x =~ s/…` statement all desugar to `sub`/
-/// `gsub` and reach this through their capture bodies.
+/// `gsub` and reach this as their captures' producers.
 fn check_regex_operand(name: &str, c: &Command, diags: &mut Vec<Diagnostic>, syntax: Syntax) {
     let (patterns, what) = match name {
         "rglob" => (c.args.get(2..), "invalid regex pattern"),
@@ -3117,21 +3171,19 @@ fn trusted_pattern_read(expr: &Expr) -> Option<Span> {
     let mut found = None;
     crate::ir::walk_expr_tree(expr, &mut |part| {
         found = found.or(expansion_is_trusted(part).then_some(part.span));
-        if let ExprKind::CommandSubstitution(body) = &part.kind {
-            found = found.or_else(|| trusted_pattern_body_read(body));
+        if let ExprKind::CommandSubstitution(capture) = &part.kind {
+            found = found.or_else(|| trusted_pattern_producer_read(capture.producer()));
         }
     });
     found
 }
 
-// walk_expr_tree stops at captures; walk_all_exprs owns their nested bodies.
-fn trusted_pattern_body_read(body: &[Statement]) -> Option<Span> {
+// walk_expr_tree stops at captures; walk_all_exprs owns the producer's own.
+fn trusted_pattern_producer_read(producer: &Producer) -> Option<Span> {
     let mut found = None;
-    for stmt in body {
-        crate::ir::walk_all_exprs(stmt, &mut |part| {
-            found = found.or(expansion_is_trusted(part).then_some(part.span));
-        });
-    }
+    crate::ir::walk_all_exprs(producer.statement(), &mut |part| {
+        found = found.or(expansion_is_trusted(part).then_some(part.span));
+    });
     found
 }
 
@@ -3603,16 +3655,11 @@ fn collect_attest_arith_predicates<'a>(
 /// emits the store — so it is not a `$(( … ))` rvalue and SB4020 must not see
 /// it. Collected recursively, since `if attest n (( c = n ))` nests one inside
 /// an `If`.
-fn check_stmt_value_rules(
-    stmt: &Statement,
-    collections: &HashSet<String>,
-    diags: &mut Vec<Diagnostic>,
-) {
+fn check_stmt_value_rules(stmt: &Statement, diags: &mut Vec<Diagnostic>) {
     let attest_preds = attest_arith_predicates(stmt);
     walk_all_exprs(stmt, &mut |expr| {
         check_cmdsub_arity(expr, diags);
         check_arith_sexpr_arity(expr, diags);
-        check_cmdsub_splat_operand(expr, collections, diags);
         if !attest_preds.contains_key(&(expr as *const Expr)) {
             check_arith_value_mutation(expr, diags);
         }
@@ -4122,7 +4169,7 @@ fn leaf_status_after(stmt: &Statement) -> Option<StatusState> {
     if let StmtKind::Redirected(r) = &stmt.kind {
         return leaf_status_after(&r.body);
     }
-    if is_suppressed(stmt) {
+    if discards_status(stmt) {
         return Some(StatusState::Discarded);
     }
     if is_command_like(stmt) || is_assignment_from_arith(stmt) || is_capture_condition_stmt(stmt) {
@@ -4218,9 +4265,10 @@ fn expr_calls_wait(expr: &Expr) -> bool {
 /// `$(wait $p)` is an ordinary `wait`.
 fn expr_calls_intrinsic(expr: &Expr, want: &str, with_args: bool) -> bool {
     let head = match &expr.kind {
-        ExprKind::CommandSubstitution(stmts) if with_args => {
-            crate::ir::single_value_command(stmts).map(|c| expr_literal_str(&c.name))
-        }
+        ExprKind::CommandSubstitution(capture) if with_args => capture
+            .producer()
+            .value_command()
+            .map(|c| expr_literal_str(&c.name)),
         _ => crate::ir::intrinsic_call_name(expr),
     };
     if head == Some(want) {
@@ -4277,8 +4325,16 @@ fn stmt_uses_status(stmt: &Statement) -> bool {
     !spans.is_empty()
 }
 
-fn is_suppressed(stmt: &Statement) -> bool {
-    matches!(&stmt.kind, StmtKind::Suppressed(_))
+/// `- cmd` discards its result, and so does a pipeline whose every stage is
+/// `-`: its aggregate covers no stage, so `$?` after `- a | - b` would read
+/// a status nobody produced. A partially suppressed pipeline keeps the
+/// aggregate over its other stages.
+fn discards_status(stmt: &Statement) -> bool {
+    match &stmt.kind {
+        StmtKind::Suppressed(_) => true,
+        StmtKind::Pipeline(p) => !p.has_unsuppressed_stage(),
+        _ => false,
+    }
 }
 
 /// A trace note (trial DD#138) is a command that leaves status untouched; its
@@ -4487,82 +4543,16 @@ fn collect_functions(stmts: &[Statement], funcs: &mut HashSet<String>) {
 
 /// Collect the names of functions used in a boolean context.
 fn collect_predicate_uses(stmts: &[Statement], funcs: &HashSet<String>, out: &mut HashSet<String>) {
-    for stmt in stmts {
-        collect_predicate_uses_stmt(stmt, funcs, out);
-    }
+    walk_stmt_tree(stmts, &mut |stmt| {
+        stmt.for_each_introduced_predicate_call(&mut |_, c| mark_predicate_call(c, funcs, out));
+    });
 }
 
-fn collect_predicate_uses_stmt(
-    stmt: &Statement,
-    funcs: &HashSet<String>,
-    out: &mut HashSet<String>,
-) {
-    match &stmt.kind {
-        StmtKind::If(i) => mark_if_predicates(i, funcs, out),
-        StmtKind::While(w) => mark_condition_predicate(&w.condition, funcs, out),
-        StmtKind::CFor(f) => mark_condition_predicate(&f.condition, funcs, out),
-        StmtKind::List(l) if matches!(l.op, ListOp::And | ListOp::Or) => {
-            // Only the LEFT operand is a predicate: its status decides whether
-            // the right side runs. The final clause's status is simply the
-            // statement's own status — nothing branches on it — so it is no
-            // more a predicate than a bare `f` statement is (DG 2026-09-07).
-            //
-            // `&&`/`||` are left-associative, so in `a && b && c` the left
-            // operand is the nested list `(a && b)`, and `mark_predicate_operand`
-            // marks both of ITS operands — correctly, since `b`'s status decides
-            // whether `c` runs. Inside an `if`/`while` condition the whole list
-            // is a predicate (via `mark_condition_predicate`), last clause
-            // included.
-            mark_predicate_operand(&l.left, funcs, out);
-        }
-        StmtKind::Pipeline(p) if p.negated => {
-            for c in &p.commands {
-                mark_predicate_operand(c, funcs, out);
-            }
-        }
-        _ => {}
-    }
-    for body in stmt.child_bodies() {
-        collect_predicate_uses(body, funcs, out);
-    }
-}
-
-fn mark_if_predicates(i: &crate::ir::If, funcs: &HashSet<String>, out: &mut HashSet<String>) {
-    mark_condition_predicate(&i.condition, funcs, out);
-    for elif in &i.elif_clauses {
-        mark_condition_predicate(&elif.condition, funcs, out);
-    }
-}
-
-/// The last statement of a condition supplies its truth value.
-fn mark_condition_predicate(
-    cond: &[Statement],
-    funcs: &HashSet<String>,
-    out: &mut HashSet<String>,
-) {
-    if let Some(last) = cond.last() {
-        mark_predicate_operand(last, funcs, out);
-    }
-}
-
-/// Record `stmt` as a predicate use if it is (or resolves through
-/// negation / `&&` / `||` to) a bare call of a known function.
-fn mark_predicate_operand(stmt: &Statement, funcs: &HashSet<String>, out: &mut HashSet<String>) {
-    match &stmt.kind {
-        StmtKind::Command(c) => {
-            let name = expr_literal_str(&c.name);
-            if !name.is_empty() && funcs.contains(name) {
-                out.insert(name.to_string());
-            }
-        }
-        StmtKind::Pipeline(p) if p.negated && p.commands.len() == 1 => {
-            mark_predicate_operand(&p.commands[0], funcs, out);
-        }
-        StmtKind::List(l) if matches!(l.op, ListOp::And | ListOp::Or) => {
-            mark_predicate_operand(&l.left, funcs, out);
-            mark_predicate_operand(&l.right, funcs, out);
-        }
-        _ => {}
+/// Record `c` as a predicate use if it calls a known function.
+fn mark_predicate_call(c: &Command, funcs: &HashSet<String>, out: &mut HashSet<String>) {
+    let name = expr_literal_str(&c.name);
+    if !name.is_empty() && funcs.contains(name) {
+        out.insert(name.to_string());
     }
 }
 
@@ -4632,34 +4622,150 @@ fn case_always_returns(c: &Case, call_ends: &impl Fn(&Command) -> bool) -> bool 
             .all(|it| body_always_ends(&it.body, call_ends))
 }
 
-fn check_commands(stmts: &[Statement], funcs: &HashSet<String>, diags: &mut Vec<Diagnostic>) {
-    for stmt in stmts {
-        check_cmd_in_stmt(stmt, funcs, diags);
+/// What command checking knows besides the command itself: the functions a
+/// head may name, and the scope the command sits in.
+struct CmdCx<'a> {
+    funcs: &'a HashSet<String>,
+    scope: &'a KeysScope<'a>,
+}
+
+impl CmdCx<'_> {
+    fn within<'b>(&'b self, scope: &'b KeysScope<'b>) -> CmdCx<'b> {
+        CmdCx {
+            funcs: self.funcs,
+            scope,
+        }
     }
 }
 
-/// A `$( … )` body, checked like any other block.
+/// Which names a scope can see, and the kind each was introduced with, for
+/// the advice SB5073 gives about a `keys` operand: a repair that quotes the
+/// operand back is advice only if that operand can have keys.
 ///
-/// DD#86's 2026-09-28 addendum makes the body an anonymous function body, so
-/// every rule that governs a statement governs a statement here. It used to
-/// get `check_cmdsub_heads`, which carried over the head-must-be-literal rule
-/// and **nothing else**: everything keyed on *which* command it is stayed
-/// behind. `$(cd /tmp /var)` and `$(unset zz)` and `$(break)` were accepted in
-/// silence, `$(mapfile -m q)` slipped past its DD#99 retirement, and
-/// `$(close abc)` / `$(signal INT ignore)` reached a transform that had been
-/// promised a validated argument and panicked on it.
-///
-/// One exemption, carried by [`CmdPos`]: a value intrinsic is legal when it
-/// *is* the whole substitution, because that is the shape `transform`
-/// resolves into the value it produces.
-fn check_cmdsub_body(stmts: &[Statement], funcs: &HashSet<String>, diags: &mut Vec<Diagnostic>) {
-    let pos = if stmts.len() == 1 {
-        CmdPos::CmdsubSole
-    } else {
-        CmdPos::CmdsubOther
-    };
+/// Validation runs before binding resolution, so a name here is still its
+/// source spelling, and one spelling can be a map in one function and an array
+/// in its sibling. This rebuilds the resolver's scopes from the rules it
+/// shares ([`crate::bindings::global_names`], [`crate::bindings::owned_names`]
+/// and [`crate::bindings::predicate_binders`]): a scope answers for the names
+/// it owns and defers the rest to its parent.
+struct KeysScope<'p> {
+    parent: Option<&'p KeysScope<'p>>,
+    /// The names this scope owns, each with the kind it is introduced with.
+    own: HashMap<String, TargetKind>,
+    /// Inside a function body, where `A`–`E` are its collection slots and
+    /// `args` is its argument array.
+    in_function: bool,
+}
+
+impl<'p> KeysScope<'p> {
+    /// Main and the handlers, which share the global scope.
+    fn main(program: &Program) -> Self {
+        let mut kinds = HashMap::new();
+        for body in program.bodies() {
+            collect_region_kinds(body, &mut kinds);
+        }
+        KeysScope {
+            parent: None,
+            own: with_kinds(crate::bindings::global_names(program), &kinds),
+            in_function: false,
+        }
+    }
+
+    /// A function body, which owns the names it introduces that its parent
+    /// cannot see.
+    fn body(parent: &'p KeysScope<'p>, body: &[Statement], in_function: bool) -> Self {
+        let mut kinds = HashMap::new();
+        collect_region_kinds(body, &mut kinds);
+        let owned = crate::bindings::owned_names(body, |name| parent.kind(name).is_some());
+        KeysScope {
+            parent: Some(parent),
+            own: with_kinds(owned, &kinds),
+            in_function,
+        }
+    }
+
+    /// One command's `attest` predicate binders, which shadow an enclosing
+    /// binding. Each holds an element or a key, never a collection.
+    fn predicate(parent: &'p KeysScope<'p>, binders: Vec<String>) -> Self {
+        KeysScope {
+            parent: Some(parent),
+            own: binders
+                .into_iter()
+                .map(|binder| (binder, TargetKind::Scalar))
+                .collect(),
+            in_function: parent.in_function,
+        }
+    }
+
+    /// Main's scope, which a function body's parent is wherever the
+    /// definition is written — the resolver's rule.
+    fn root(&self) -> &KeysScope<'p> {
+        match self.parent {
+            Some(parent) => parent.root(),
+            None => self,
+        }
+    }
+
+    /// The kind `name` is introduced with, or `None` if no scope in view
+    /// introduces it.
+    fn kind(&self, name: &str) -> Option<TargetKind> {
+        match self.own.get(name) {
+            Some(kind) => Some(*kind),
+            None => self.parent.and_then(|parent| parent.kind(name)),
+        }
+    }
+
+    /// What the bare `keys` operand `name` is here. A slot's kind is its
+    /// callers' to decide, which type checking infers.
+    fn keys_operand(&self, name: &str) -> KeysOperand {
+        if self.in_function && is_collection_slot(name) {
+            return KeysOperand::Slot;
+        }
+        let indexed = match self.kind(name) {
+            Some(TargetKind::Map) => return KeysOperand::Map,
+            Some(TargetKind::Array) => true,
+            Some(TargetKind::Scalar) | None => self.in_function && name == "args",
+        };
+        KeysOperand::NotMap(crate::type_check::keys_non_map_reason(name, indexed))
+    }
+}
+
+/// `names`, each with its kind from `kinds`: a name no declaration or fill
+/// introduces is a scalar.
+fn with_kinds(
+    names: impl IntoIterator<Item = String>,
+    kinds: &HashMap<String, TargetKind>,
+) -> HashMap<String, TargetKind> {
+    names
+        .into_iter()
+        .map(|name| {
+            let kind = kinds.get(&name).copied().unwrap_or(TargetKind::Scalar);
+            (name, kind)
+        })
+        .collect()
+}
+
+fn check_commands(stmts: &[Statement], cx: &CmdCx, diags: &mut Vec<Diagnostic>) {
     for stmt in stmts {
-        check_cmd_at(stmt, funcs, pos, diags);
+        check_cmd_in_stmt(stmt, cx, diags);
+    }
+}
+
+/// A capture's producer (DD#139), checked like any other statement.
+///
+/// It used to get `check_cmdsub_heads`, which carried over the
+/// head-must-be-literal rule and **nothing else**: everything keyed on *which*
+/// command it is stayed behind. `$(mapfile -m q)` slipped past its DD#99
+/// retirement, and `$(close abc)` reached a transform that had been promised a
+/// validated argument and panicked on it. SB5113 now refuses a statement-only
+/// builtin as a producer, and every rule keyed on the command still applies.
+///
+/// One exemption, carried by [`CmdPos`]: a value intrinsic is legal as a
+/// producer, because that is the shape `transform` resolves into the value it
+/// produces.
+fn check_cmdsub_body(stmts: &[Statement], cx: &CmdCx, diags: &mut Vec<Diagnostic>) {
+    for stmt in stmts {
+        check_cmd_at(stmt, cx, CmdPos::Producer, diags);
     }
 }
 
@@ -4671,23 +4777,12 @@ enum CmdPos {
     /// An ordinary statement — top level, a function body, a loop body. A
     /// value intrinsic here would discard its value.
     Statement,
-    /// The sole statement of a `$( … )` body. A value intrinsic is exactly
-    /// right here; this is the shape that resolves into a value.
-    CmdsubSole,
-    /// One statement among several in a `$( … )` body — not the shape that
-    /// resolves, so a value intrinsic would survive as a bare command no
-    /// backend recognises and abort at runtime on `sash_exec`'s absolute-path
-    /// assertion, printing `sash: bug:` into the program's own output with a
-    /// successful exit.
-    CmdsubOther,
+    /// A capture's producer (DD#139). A value intrinsic is exactly right
+    /// here; this is the shape that resolves into a value.
+    Producer,
 }
 
 /// SB5073 for a value intrinsic outside the one position that takes its value.
-///
-/// The two wordings are not interchangeable. The statement-position sentence
-/// ("only valid inside a command substitution") would be actively misleading
-/// for a body statement, because that one *is* inside a command substitution.
-/// Same rule, same code, different explanation.
 ///
 /// Every name here is scalar-valued; the capture advice explicitly discards
 /// a regex operation's separate boolean. The two **collection**
@@ -4698,16 +4793,11 @@ enum CmdPos {
 fn value_intrinsic_diag(name: &str, c: &Command, pos: CmdPos) -> Option<Diagnostic> {
     let capture = value_intrinsic_capture_spelling(name, c);
     let complaint = match pos {
-        CmdPos::CmdsubSole => return None,
+        CmdPos::Producer => return None,
         CmdPos::Statement => format!(
             "`{name}` is a value intrinsic — it produces a value and is only \
              valid inside a command substitution, e.g. `{capture}`. \
              A bare statement would discard the value"
-        ),
-        CmdPos::CmdsubOther => format!(
-            "`{name}` is a value intrinsic — inside `$( … )` it is recognised \
-             only when it is the whole substitution, not one statement among \
-             several. Capture it first (`{capture}`) and use `$x` here"
         ),
     };
     Some(Diagnostic::error_span(c.name.span, "SB5073", complaint))
@@ -4724,8 +4814,8 @@ fn value_intrinsic_capture_spelling(name: &str, c: &Command) -> String {
     format!("x=$({discard}{name}{ellipsis})")
 }
 
-fn check_cmd_in_stmt(stmt: &Statement, funcs: &HashSet<String>, diags: &mut Vec<Diagnostic>) {
-    check_cmd_at(stmt, funcs, CmdPos::Statement, diags);
+fn check_cmd_in_stmt(stmt: &Statement, cx: &CmdCx, diags: &mut Vec<Diagnostic>) {
+    check_cmd_at(stmt, cx, CmdPos::Statement, diags);
 }
 
 /// One statement's worth of command checking: the bodies of any command
@@ -4739,24 +4829,14 @@ fn check_cmd_in_stmt(stmt: &Statement, funcs: &HashSet<String>, diags: &mut Vec<
 /// `pos` is the *statement's own* position. A nested body — an `if` arm, a
 /// loop body — is never itself a substitution however short it is, so it
 /// passes `CmdPos::Statement` down.
-fn check_cmd_at(
-    stmt: &Statement,
-    funcs: &HashSet<String>,
-    pos: CmdPos,
-    diags: &mut Vec<Diagnostic>,
-) {
+fn check_cmd_at(stmt: &Statement, cx: &CmdCx, pos: CmdPos, diags: &mut Vec<Diagnostic>) {
     if let StmtKind::Suppressed(inner) = &stmt.kind {
-        check_cmd_at(inner, funcs, pos, diags);
+        check_cmd_at(inner, cx, pos, diags);
         return;
     }
-    for body in stmt.cmdsub_bodies() {
-        check_cmdsub_body(body, funcs, diags);
-    }
+    check_stmt_captures(stmt, cx, diags);
     let StmtKind::Command(c) = &stmt.kind else {
-        for body in stmt.structural_bodies() {
-            check_commands(body, funcs, diags);
-        }
-        return;
+        return check_stmt_bodies(stmt, cx, diags);
     };
     // DD#23: a command name must be resolvable at compile time. A variable or
     // other expansion (`$x foo`) is a runtime-chosen command — reject it here
@@ -4765,7 +4845,39 @@ fn check_cmd_at(
         diags.push(bad_command_head_diag(&c.name));
         return;
     }
-    check_command_head(expr_literal_str(&c.name), c, stmt, funcs, pos, diags);
+    check_command_head(expr_literal_str(&c.name), c, stmt, cx, pos, diags);
+}
+
+/// The capture producers in one statement's own expressions. A capture is no
+/// scope (DD#139), so each producer sees the statement's scope — including,
+/// for an `attest` command, the predicate binders that shadow an enclosing
+/// binding for the whole command, as the resolver scopes them.
+fn check_stmt_captures(stmt: &Statement, cx: &CmdCx, diags: &mut Vec<Diagnostic>) {
+    let bodies = stmt.cmdsub_bodies();
+    if bodies.is_empty() {
+        return;
+    }
+    let binders = match &stmt.kind {
+        StmtKind::Command(c) => crate::bindings::predicate_binders(c),
+        _ => Vec::new(),
+    };
+    let predicate = KeysScope::predicate(cx.scope, binders);
+    for body in bodies {
+        check_cmdsub_body(body, &cx.within(&predicate), diags);
+    }
+}
+
+/// The bodies a statement's own syntax names. A function body's parent scope
+/// is main's wherever the definition is written: SB5071 rejects one anywhere
+/// but the top level, and its commands are checked all the same.
+fn check_stmt_bodies(stmt: &Statement, cx: &CmdCx, diags: &mut Vec<Diagnostic>) {
+    if let StmtKind::Function(f) = &stmt.kind {
+        let scope = KeysScope::body(cx.scope.root(), &f.body, true);
+        return check_commands(&f.body, &cx.within(&scope), diags);
+    }
+    for body in stmt.structural_bodies() {
+        check_commands(body, cx, diags);
+    }
 }
 
 /// SB5011 for a command head that is not a literal. Two very different words
@@ -4844,7 +4956,7 @@ fn check_command_head(
     name: &str,
     c: &Command,
     stmt: &Statement,
-    funcs: &HashSet<String>,
+    cx: &CmdCx,
     pos: CmdPos,
     diags: &mut Vec<Diagnostic>,
 ) {
@@ -4869,7 +4981,7 @@ fn check_command_head(
         // `keys m k` out-param fill — so which position is legal depends on
         // the spelling, not on the name. It cannot be in
         // `VALUE_ONLY_INTRINSICS` for the same reason `argv` cannot.
-        "keys" => return diags.extend(keys_form_diag(c, pos)),
+        "keys" => return diags.extend(keys_form_diag(c, pos, cx.scope)),
         "slice" => return diags.extend(slice_form_diag(c)),
         // A value-producing intrinsic (`$(getenv NAME)`, `$(status)`, …) is
         // legal only as a command-substitution head. In statement position its
@@ -4881,7 +4993,7 @@ fn check_command_head(
         }
         _ => {}
     }
-    if is_valid_command(name, funcs) {
+    if is_valid_command(name, cx.funcs) {
         return;
     }
     diags.push(Diagnostic::error_span(
@@ -4958,17 +5070,15 @@ fn check_exec_target(c: &Command, diags: &mut Vec<Diagnostic>) {
 fn check_regex_replacements(stmts: &[Statement], diags: &mut Vec<Diagnostic>) {
     for stmt in stmts {
         walk_exprs_in_stmt(stmt, &mut |expr, span| {
-            if let ExprKind::CommandSubstitution(inner) = &expr.kind {
-                for s in inner {
-                    check_replacement_in_stmt(s, span, diags);
-                }
+            if let ExprKind::CommandSubstitution(capture) = &expr.kind {
+                check_replacement_in_stmt(capture.producer().statement(), span, diags);
             }
         });
     }
 }
 
 fn check_replacement_in_stmt(stmt: &Statement, span: Span, diags: &mut Vec<Diagnostic>) {
-    let StmtKind::Command(c) = &stmt.kind else {
+    let Some(c) = crate::ir::value_command(stmt) else {
         return;
     };
     let name = expr_literal_str(&c.name);
@@ -5089,7 +5199,7 @@ fn resolve_on_path(name: &str) -> bool {
 // "clean list" of variable names. Taint flows through assignment.
 
 use crate::output_taint::{
-    redirect_reads_new_input, stage_runs_in_parent, OutputPaths, OutputTaint,
+    redirect_reads_new_input, stage_runs_in_parent, OutputPaths, OutputTaint, Site,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
@@ -5101,14 +5211,20 @@ use std::collections::HashSet;
 /// DD#127: summarize each function independently of its callers. The empty
 /// entry measures its own taint; singleton global/slot entries measure inherited
 /// flows and conditional diagnostics. Calls apply these summaries in source
-/// order. Only a single-use function may leave its own taint to its caller;
-/// a shared function must remove it before returning (SB5067).
+/// order. No function may leave its own taint in a global or slot (SB5067).
+/// A function whose output reaches two or more acquisitions owns that output
+/// and must attest its own acquisition (SB5100).
 ///
 /// DD#100 slots are mapped to the actual collection identities at each call.
 /// Positional arguments are checked at the call (DD#46).
 #[derive(Default)]
 pub(crate) struct TaintAnalysis {
     pub(crate) diagnostics: Vec<Diagnostic>,
+    /// DD#122's faults found by the output-site census: a displaced or unread
+    /// pipe into a pipeline stage (SB4078, SB4079). They are not a taint
+    /// question, so `--no-taint` keeps them; `prepare_program_with` reports
+    /// them after the type check and the transform.
+    pub(crate) pipe_faults: Vec<Diagnostic>,
     pub(crate) signal_pairs: HashSet<(Span, Span)>,
     pub(crate) output: OutputTaint,
     pub(crate) function_summaries: HashMap<String, FnSummary>,
@@ -5183,6 +5299,7 @@ pub(crate) enum ReaderInput {
 pub(crate) fn check_taint(
     program: &Program,
     scratch_bindings: &crate::scratch::Bindings,
+    discards: &HashSet<String>,
 ) -> TaintAnalysis {
     let mut tainted = Tainted::default();
     let mut diags = Vec::new();
@@ -5194,6 +5311,8 @@ pub(crate) fn check_taint(
         output: OutputTaint::new(program),
         ..TaintAnalysis::default()
     };
+    let (output_sites, pipe_faults) = analysis.output.output_sites(program);
+    analysis.pipe_faults = pipe_faults;
     let empty = HashMap::new();
     let input = Origins::new();
     let scratch = BodyCx::default();
@@ -5201,11 +5320,13 @@ pub(crate) fn check_taint(
     let attempts = crate::transform::AttemptSites::new(program);
     let base = SlotCx {
         scratch: scratch_bindings,
+        discards,
         probing: false,
         map_names: &map_names,
         interface: &interface,
         fns: &census.fns,
         output: &analysis.output,
+        output_sites: &output_sites,
         input_observations: &analysis.input_observations,
         summaries: &empty,
         fname: "",
@@ -5438,7 +5559,7 @@ impl JustTainted {
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum TaintOrigin {
     Shared(String),
-    AbandonedShared(String),
+    Abandoned(String),
     Unrefreshed,
     Incoming,
     Stdin,
@@ -5446,12 +5567,24 @@ pub(crate) enum TaintOrigin {
 
 pub(crate) type Origins = BTreeSet<TaintOrigin>;
 
+/// DD#128 rule 9: why a tainted name may not yet be written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum Pending {
+    /// A successful acquisition at this statement, not yet disposed of.
+    At(Span),
+    /// A function input that arrived unresolved, not yet disposed of.
+    Incoming,
+}
+
 /// Read checks need only the name set. Mutations also maintain ownership;
 /// there is deliberately no mutable dereference to the underlying set.
 #[derive(Clone, Default, PartialEq, Eq)]
 struct Tainted {
     names: HashSet<String>,
     origins: HashMap<String, Origins>,
+    /// DD#128 rule 9: the undisposed acquisitions each name may hold. Its keys
+    /// are always a subset of `names`.
+    pending: HashMap<String, HashSet<Pending>>,
 }
 
 impl std::ops::Deref for Tainted {
@@ -5485,11 +5618,13 @@ impl Tainted {
     fn remove(&mut self, name: &str) {
         self.names.remove(name);
         self.origins.remove(name);
+        self.pending.remove(name);
     }
 
     fn retain(&mut self, keep: impl FnMut(&String) -> bool) {
         self.names.retain(keep);
         self.origins.retain(|name, _| self.names.contains(name));
+        self.pending.retain(|name, _| self.names.contains(name));
     }
 
     fn origins(&self, name: &str) -> Origins {
@@ -5501,6 +5636,9 @@ impl Tainted {
         for (name, origins) in other.origins {
             self.add_origins(&name, origins);
         }
+        for (name, sites) in other.pending {
+            self.pending.entry(name).or_default().extend(sites);
+        }
     }
 
     fn is_subset(&self, other: &Self) -> bool {
@@ -5509,6 +5647,82 @@ impl Tainted {
                 .origins
                 .iter()
                 .all(|(name, origins)| origins.is_subset(&other.origins(name)))
+            && self.pending.iter().all(|(name, sites)| {
+                sites
+                    .iter()
+                    .all(|site| other.pending.get(name).is_some_and(|o| o.contains(site)))
+            })
+    }
+
+    /// DD#128 rule 9: the acquisition `name` just made at `span` must be
+    /// disposed of before `name` is written again.
+    fn acquire(&mut self, name: &str, span: Span) {
+        self.mark_pending(name, Pending::At(span));
+    }
+
+    /// A function input arrives unresolved: the body must dispose of it before
+    /// writing it.
+    fn acquire_incoming(&mut self, name: &str) {
+        self.mark_pending(name, Pending::Incoming);
+    }
+
+    fn mark_pending(&mut self, name: &str, why: Pending) {
+        if self.names.contains(name) {
+            self.pending.insert(name.to_string(), HashSet::from([why]));
+        }
+    }
+
+    fn discharge(&mut self, name: &str) {
+        self.pending.remove(name);
+    }
+
+    fn discharge_all<'n>(&mut self, names: impl IntoIterator<Item = &'n String>) {
+        for name in names {
+            self.discharge(name);
+        }
+    }
+
+    fn is_pending(&self, name: &str) -> bool {
+        self.pending.contains_key(name)
+    }
+
+    /// Whether `name` still holds an input that arrived unresolved.
+    fn holds_incoming(&self, name: &str) -> bool {
+        self.pending
+            .get(name)
+            .is_some_and(|sites| sites.contains(&Pending::Incoming))
+    }
+
+    /// Add what `name` owes, when it is tainted; a set is never left empty.
+    fn add_pending(&mut self, name: &str, sites: &[Pending]) {
+        if self.names.contains(name) && !sites.is_empty() {
+            let owed = self.pending.entry(name.to_string()).or_default();
+            owed.extend(sites.iter().copied());
+        }
+    }
+
+    /// The undisposed acquisitions `name` may hold, in source order; an
+    /// unresolved arrival sorts first.
+    fn pending_sites(&self, name: &str) -> Vec<Pending> {
+        let mut sites: Vec<Pending> = self
+            .pending
+            .get(name)
+            .into_iter()
+            .flatten()
+            .copied()
+            .collect();
+        sites.sort_by_key(|site| match site {
+            Pending::Incoming => (0, 0, 0),
+            Pending::At(span) => (1, span.line, span.col),
+        });
+        sites
+    }
+
+    /// Take the disposals a walk from this state made: a name it left no
+    /// longer pending was attested, consumed or written on its failure edge.
+    fn adopt_disposals(&mut self, after: &Tainted) {
+        self.pending
+            .retain(|name, _| after.pending.contains_key(name));
     }
 }
 
@@ -5987,17 +6201,13 @@ fn check_positionals_expr(expr: &Expr, diags: &mut Vec<Diagnostic>) {
         ExprKind::SimpleExpansion(name) => flag_positional(name, expr.span, diags),
         ExprKind::ParameterExpansion(pe) => {
             flag_positional(&pe.name, expr.span, diags);
-            flag_args_toplevel(&pe.name, expr.span, diags);
             check_positionals_opt(pe.operand.as_deref(), diags);
         }
         ExprKind::DoubleQuoted(parts) | ExprKind::Concat(parts) | ExprKind::Array(parts) => {
             check_positionals_seq(parts, diags)
         }
         ExprKind::AssocArray(pairs) => check_positionals_seq(pairs.iter().map(|(_, v)| v), diags),
-        ExprKind::Subscript { name, index } => {
-            flag_args_toplevel(name, expr.span, diags);
-            check_positionals_expr(index, diags);
-        }
+        ExprKind::Subscript { index, .. } => check_positionals_expr(index, diags),
         ExprKind::Test(t) => check_positionals_test(t, diags),
         ExprKind::Arithmetic(a) => check_positionals_arith(a, expr.span, diags),
         _ => {}
@@ -6090,17 +6300,49 @@ fn flag_positional(name: &str, span: Span, diags: &mut Vec<Diagnostic>) {
 }
 
 /// DD#75 §5: the implicit `args` array (and its cells/splat) is function-local,
-/// exactly like `$1`/`$@`/`$#`. A top-level `@args` / `${args[i]}` / `${#args}`
+/// exactly like `$1`/`$@`/`$#`. A top-level `@args` / `${args[i]}` / `$args`
 /// reference is rejected — the process command line is `$(argv)`/`$(arg N)`.
-fn flag_args_toplevel(name: &str, span: Span, diags: &mut Vec<Diagnostic>) {
-    if name == "args" {
-        diags.push(Diagnostic::error_span(
-            span,
-            "SB5024",
-            "`args` is the function-local argument array — it does not exist at \
-             top level; use $(argv) / $(arg N) / $(argc) for the process command line"
-                .to_string(),
-        ));
+fn args_toplevel_diag(span: Span) -> Diagnostic {
+    Diagnostic::error_span(
+        span,
+        "SB5024",
+        "`args` is the function-local argument array — it does not exist at \
+         top level; use $(argv) / $(arg N) / $(argc) for the process command line"
+            .to_string(),
+    )
+}
+
+/// SB5065 / SB5024: `A`..`E` and `args` name what a named function's caller
+/// supplies, so where no function encloses them — top level, a top-level
+/// capture or predicate, an EXIT/ERR handler — they name nothing. The resolver
+/// records each such occurrence (`unbound_inputs`) in every position it
+/// resolves: expansions, arithmetic operands, builtin operands and targets,
+/// and collection arguments. Left unreported, a top-level `$(join A)` ICE'd in
+/// codegen and a top-level `unset A` or `$(( A + 1 ))` compiled in silence.
+///
+/// A write of `args` is SB5052's (`check_args_immutable`), so it is not
+/// reported twice.
+pub(crate) fn check_unbound_inputs(names: &crate::bindings::SourceNames) -> Vec<Diagnostic> {
+    let diags = names
+        .unbound_inputs
+        .iter()
+        .filter_map(|input| {
+            if is_collection_slot(&input.name) {
+                Some(slot_toplevel_diag(&input.name, input.span))
+            } else {
+                (!writes_binding(input.role)).then(|| args_toplevel_diag(input.span))
+            }
+        })
+        .collect();
+    dedup_identical(diags)
+}
+
+/// Does an occurrence in this role write the name rather than read it?
+fn writes_binding(role: crate::bindings::BindingRole) -> bool {
+    use crate::bindings::BindingRole::*;
+    match role {
+        Target | AttestSubject | PredicateBinder => true,
+        Value | Container | CollectionArgument { .. } => false,
     }
 }
 
@@ -6242,66 +6484,153 @@ fn dollar_at_diag(span: Span, sigil: &str, in_fn: bool, diags: &mut Vec<Diagnost
 }
 
 //
-// `$(argv)` / `$(argv N)` are array-returning splats. They are legal only
-// as the sole source of a for-in header or as the right-hand side of an
-// `array a=$(argv …)` snapshot. Every other appearance is SB5025. Quoting
+// `$(argv)` / `$(argv N)` / `$(keys m)` are array-returning splats. They are
+// legal only as the sole source of a for-in header. Every other appearance is
+// SB5025, including the whole value of a collection declaration: a command
+// substitution does not yield an array, so `array a=$(argv …)` and
+// `array k=$(keys m)` are told the out-param fill that snapshots the same
+// sequence (DD#60's 2026-06-17 revision, DD#75's 2026-10-02 addendum). Quoting
 // any array splat ("${a[@]}" / "$a[@]" / "$(argv)") is SB5026 (DD#22:
 // quotes always yield a single string). A for-in header that mixes a
 // tainted argv splat with any other word is SB5027.
 
 /// Reject misuse of array splats and quoted splats.
-pub fn check_argv_splat(program: &Program) -> Vec<Diagnostic> {
-    let mut diags = Vec::new();
+pub fn check_argv_splat(
+    program: &Program,
+    names: &crate::bindings::SourceNames,
+) -> Vec<Diagnostic> {
+    let mut cx = SplatCx::new(program, names);
     for stmt in program.bodies().flatten() {
-        check_argv_splat_stmt(stmt, &mut diags);
+        check_argv_splat_stmt(stmt, &mut cx);
     }
-    diags
+    cx.diags
 }
 
-fn check_argv_splat_stmt(stmt: &Statement, diags: &mut Vec<Diagnostic>) {
+/// What the argv-splat walker knows beyond one expression. A `keys` repair
+/// quotes its operand back, and is advice only if that operand can have keys,
+/// so the walker carries the program's collection kinds. The program is bound,
+/// so it also carries the source names a local's spelling restores to. SB5062
+/// quotes a sigilled `keys` operand back on the same terms, and carries one too.
+struct SplatCx<'a> {
+    diags: Vec<Diagnostic>,
+    /// Every declared collection → whether it is a map.
+    kinds: HashMap<String, bool>,
+    /// The arrays a bulk fill creates, which no declaration names.
+    filled: HashSet<String>,
+    names: &'a crate::bindings::SourceNames,
+    /// Inside a function body, where `A`–`E` are its collection slots.
+    in_function: bool,
+}
+
+impl<'a> SplatCx<'a> {
+    fn new(program: &Program, names: &'a crate::bindings::SourceNames) -> Self {
+        let mut kinds = HashMap::new();
+        let mut filled = HashSet::new();
+        for block in program_blocks(program) {
+            crate::type_check::collect_collection_kinds(block, &mut kinds);
+            collect_auto_collection_targets(block, &mut filled);
+        }
+        SplatCx {
+            diags: Vec::new(),
+            kinds,
+            filled,
+            names,
+            in_function: false,
+        }
+    }
+
+    /// What the bare `keys` operand `name` is, as far as validation can tell.
+    /// A slot's kind is its callers' to decide, which type checking infers.
+    fn keys_operand(&self, name: &str) -> KeysOperand {
+        if self.kinds.get(name) == Some(&true) {
+            return KeysOperand::Map;
+        }
+        if self.in_function && crate::ir::is_collection_slot(name) {
+            return KeysOperand::Slot;
+        }
+        KeysOperand::NotMap(crate::type_check::keys_non_map_reason(
+            name,
+            self.is_indexed(name),
+        ))
+    }
+
+    /// Whether `name` is an indexed array: declared as one, created by a
+    /// bulk fill, or a function's own argument array.
+    fn is_indexed(&self, name: &str) -> bool {
+        self.kinds.get(name) == Some(&false)
+            || self.filled.contains(name)
+            || (self.in_function && name == "args")
+    }
+}
+
+/// What a bare `keys` operand names, and so what a `keys` repair may say.
+enum KeysOperand {
+    /// A declared map: the repairs hold as written.
+    Map,
+    /// A function's collection slot: the repairs hold if each call passes a map.
+    Slot,
+    /// Anything else, whose `keys` would itself be SB4030 — with the reason.
+    NotMap(String),
+}
+
+/// The condition a `keys` repair carries for the collection slot `name`.
+fn slot_condition(name: &str) -> String {
+    format!(" — {}", slot_requirement(name))
+}
+
+/// What each call must pass as the collection slot `name` for a `keys` repair
+/// on it to hold.
+fn slot_requirement(name: &str) -> String {
+    format!("`keys` needs a map, so each call must pass one as `{name}`")
+}
+
+fn check_argv_splat_stmt(stmt: &Statement, cx: &mut SplatCx) {
     match &stmt.kind {
         StmtKind::For(f) => {
-            check_for_header_splat(f, diags);
-            check_argv_splat_body(&f.body, diags);
+            check_for_header_splat(f, cx);
+            check_argv_splat_body(&f.body, cx);
         }
-        StmtKind::Declaration(d) => check_argv_splat_decl(d, diags),
-        StmtKind::Assignment(a) => check_argv_splat_assignment(a, diags),
+        StmtKind::Declaration(d) => check_argv_splat_decl(d, cx),
+        StmtKind::Assignment(a) => check_argv_splat_assignment(a, cx),
         StmtKind::Command(c) => {
-            check_echo_splat(c, diags);
-            check_external_splat(c, diags);
-            stmt.direct_exprs(&mut |e| check_argv_splat_expr(e, diags));
+            check_echo_splat(c, &mut cx.diags);
+            check_external_splat(c, &mut cx.diags);
+            stmt.direct_exprs(&mut |e| check_argv_splat_expr(e, cx));
         }
         // A redirect target is a single path, so it is a scalar position. This
         // was unchecked: `> @a` compiled and then misdirected — with one
         // element it silently became the target, with two it wrote nowhere.
         StmtKind::Redirected(r) => {
-            check_redirect_target_splats(r, diags);
-            check_argv_splat_children(stmt, diags);
+            check_redirect_target_splats(r, cx);
+            check_argv_splat_children(stmt, cx);
         }
         _ => {
-            stmt.direct_exprs(&mut |e| check_argv_splat_expr(e, diags));
-            check_argv_splat_children(stmt, diags);
+            stmt.direct_exprs(&mut |e| check_argv_splat_expr(e, cx));
+            check_argv_splat_children(stmt, cx);
         }
     }
 }
 
 /// Every redirect target of a redirected statement, in scalar position.
-fn check_redirect_target_splats(r: &crate::ir::Redirected, diags: &mut Vec<Diagnostic>) {
+fn check_redirect_target_splats(r: &crate::ir::Redirected, cx: &mut SplatCx) {
     for redir in &r.redirects {
-        check_scalar_position_splat(&redir.target, diags);
+        check_scalar_position_splat(&redir.target, cx);
     }
 }
 
 /// Recurse into a statement's nested bodies.
-fn check_argv_splat_children(stmt: &Statement, diags: &mut Vec<Diagnostic>) {
+fn check_argv_splat_children(stmt: &Statement, cx: &mut SplatCx) {
+    let outer = cx.in_function;
+    cx.in_function |= matches!(stmt.kind, StmtKind::Function(_));
     for body in stmt.child_bodies() {
-        check_argv_splat_body(body, diags);
+        check_argv_splat_body(body, cx);
     }
+    cx.in_function = outer;
 }
 
-fn check_argv_splat_body(stmts: &[Statement], diags: &mut Vec<Diagnostic>) {
+fn check_argv_splat_body(stmts: &[Statement], cx: &mut SplatCx) {
     for s in stmts {
-        check_argv_splat_stmt(s, diags);
+        check_argv_splat_stmt(s, cx);
     }
 }
 
@@ -6455,80 +6784,236 @@ fn bare_arrvals_splat_name(kind: &ExprKind) -> Option<&str> {
     (pe.operator.as_deref() == Some("arrvals")).then_some(pe.name.as_str())
 }
 
-/// DD#60 revision: `array a=$(argv …)` is no longer a snapshot — a command
-/// substitution does not yield an array. Reject it (directing to the
-/// out-param `argv [N] a`); every other assignment value (and subscript
+/// DD#60 revision, DD#75 addendum 2026-10-02: `array a=$(argv …)` and
+/// `array k=$(keys m)` are not snapshots — a command substitution does not
+/// yield an array. [`collection_decl_splat_diag`] rejects them with the
+/// out-param fill that is; every other assignment value (and subscript
 /// index) is checked for splat misuse.
-fn check_argv_splat_decl(d: &Declaration, diags: &mut Vec<Diagnostic>) {
-    let is_array_decl = d.flags.iter().any(|fl| fl == "-a" || fl == "-A");
+fn check_argv_splat_decl(d: &Declaration, cx: &mut SplatCx) {
     for a in &d.assignments {
         let Some(value) = &a.value else {
             continue;
         };
-        if is_array_decl && is_argv_splat_expr(value) {
-            diags.push(Diagnostic::error_span(
-                value.span,
-                "SB5025",
-                "`array a=$(argv …)` is not an array snapshot — a command \
-                 substitution does not yield an array; use the out-param form \
-                 `argv a`, or `argv N a` to start at argument N"
-                    .to_string(),
-            ));
-            continue;
+        match collection_decl_splat_diag(d, &a.name, value, cx) {
+            Some(diag) => cx.diags.push(diag),
+            None => check_argv_splat_expr(value, cx),
         }
-        check_argv_splat_expr(value, diags);
     }
 }
 
-/// Validate a for-in header: reject quoted splats (SB5026), and require an
-/// argv splat to be the sole source (SB5027). The argv-splat word itself
-/// is an allowed source and is not flagged SB5025.
-fn check_for_header_splat(f: &For, diags: &mut Vec<Diagnostic>) {
-    let mut argv_splats = 0;
+/// The out-param fill that snapshots what an `argv` or `keys` splat yields.
+struct SplatFill<'a> {
+    /// The fill without its target, as the splat was written: `argv`,
+    /// `argv N` or `keys m`.
+    command: String,
+    /// The array the DDs' own examples fill: `argv a`, `keys m k`.
+    array: &'static str,
+    /// A `keys` fill's operand, which has keys to fill only if it is a map.
+    keys: Option<&'a str>,
+}
+
+/// The fill for `$(argv)`, `$(argv N)` or `$(keys m)`. `None` for any other
+/// value, and for a keys operand that is not a bare map name: that program
+/// can never work, and SB5062 names why.
+fn splat_fill(value: &Expr) -> Option<SplatFill<'_>> {
+    if let Some(c) = argv_splat_command(value) {
+        let command = match c.args.first() {
+            Some(index) => format!("argv {}", expr_literal_str(index)),
+            None => "argv".to_string(),
+        };
+        return Some(SplatFill {
+            command,
+            array: "a",
+            keys: None,
+        });
+    }
+    let map = keys_splat_map_name(keys_splat_command(value)?)?;
+    Some(SplatFill {
+        command: format!("keys {map}"),
+        array: "k",
+        keys: Some(map),
+    })
+}
+
+/// SB5025 for an `argv`/`keys` splat as the whole value of a collection
+/// declaration, quoted back as written. `None` for a scalar declaration,
+/// whose splat is the ordinary scalar-position SB5025, and for any value
+/// [`splat_fill`] does not render.
+///
+/// The repair depends on the declared kind ([`decl_fill_repair`]) and on what
+/// a `keys` operand is: a map's repair is advised as written, a slot's on
+/// condition that each call passes a map, and any other name's not at all —
+/// its `keys` would itself be SB4030, so the message says why instead.
+fn collection_decl_splat_diag(
+    d: &Declaration,
+    name: &str,
+    value: &Expr,
+    cx: &SplatCx,
+) -> Option<Diagnostic> {
+    let fill = splat_fill(value)?;
+    let (lead, repair) = decl_fill_repair(d, name, &fill, cx.names)?;
+    let tail = match fill.keys.map(|map| (map, cx.keys_operand(map))) {
+        None | Some((_, KeysOperand::Map)) => repair,
+        Some((map, KeysOperand::Slot)) => format!("{repair}{}", slot_condition(map)),
+        Some((_, KeysOperand::NotMap(reason))) => {
+            format!("; in any form, `keys` needs a map: {reason}")
+        }
+    };
+    let written = format!("{}$({})", collection_decl_head(d, name), fill.command);
+    Some(Diagnostic::error_span(
+        value.span,
+        "SB5025",
+        format!("`{written}` {lead}{tail}"),
+    ))
+}
+
+/// What a [`collection_decl_splat_diag`] says by declared kind — why the value
+/// is not that collection, and its repair — because the fill suits only one.
+/// `None` for a scalar declaration.
+///
+/// * A string array is declared, then filled: `array x; keys m x`. Keeping
+///   the declaration is what keeps the meaning ([`snapshot_declaration`]).
+/// * An int array cannot take the fill's string elements (SB4030).
+/// * A map takes no bulk fill at all (SB4030). A string map converts an
+///   indexed array pairwise (DD#99); that conversion yields strings, so an
+///   int map is built from pairs or cells instead.
+fn decl_fill_repair(
+    d: &Declaration,
+    name: &str,
+    fill: &SplatFill,
+    names: &crate::bindings::SourceNames,
+) -> Option<(&'static str, String)> {
+    const ARRAY: &str = "is not an array snapshot — a command substitution does not yield an array";
+    const MAP: &str = "is not a map — a command substitution does not yield a collection";
+    let (command, array) = (&fill.command, fill.array);
+    Some(match (decl_target_kind(d), d.var_type == VarType::Int) {
+        (TargetKind::Scalar, _) => return None,
+        (TargetKind::Array, false) => (
+            ARRAY,
+            format!(
+                "; use the out-param form: `{}{command} {name}`",
+                snapshot_declaration(name, names)
+            ),
+        ),
+        (TargetKind::Array, true) => (
+            ARRAY,
+            format!(
+                ", and the out-param form `{command} {array}` fills a string \
+                 array; fill one and convert its elements explicitly"
+            ),
+        ),
+        (TargetKind::Map, false) => (
+            MAP,
+            format!(
+                "; fill an indexed array with `{command} {array}` and convert it \
+                 pairwise (DD#99): `map {name}=@{{{array}:-EXTRA}}`"
+            ),
+        ),
+        (TargetKind::Map, true) => (
+            MAP,
+            format!(
+                ", and an int map is built from `([key]=value)` pairs or by \
+                 assigning its cells: `{name}[key]=value`"
+            ),
+        ),
+    })
+}
+
+/// The declaration a snapshot fill keeps: `array x; ` before `keys m x`. A
+/// fill appends to an ordinary array (DD131), so in a loop a bare `keys m x`
+/// would accumulate where the declaration started each pass empty. A scratch
+/// name is the exception: the fill itself constructs it, and declaring it as
+/// well is a second construction site (SB5103).
+///
+/// The scratch test reads the name as written. This program is bound, so a
+/// function's local `x` has a qualified spelling beginning `__` here, which
+/// the test took for a scratch name: inside a function the advice dropped the
+/// declaration.
+fn snapshot_declaration(name: &str, names: &crate::bindings::SourceNames) -> String {
+    if crate::scratch::source_name(names.original(name)) {
+        String::new()
+    } else {
+        format!("array {name}; ")
+    }
+}
+
+/// Validate a for-in header: reject quoted splats (SB5026), and require a
+/// splat to be the header's sole source (SB5027 — DD#60's no-mixing, DD#69
+/// rule 5). The splat word itself is an allowed source and is not flagged
+/// SB5025.
+fn check_for_header_splat(f: &For, cx: &mut SplatCx) {
+    let mut first_splat = None;
     for w in &f.words {
-        argv_splats += usize::from(check_for_source_word(w, diags));
+        let label = check_for_source_word(w, cx);
+        first_splat = first_splat.or(label.map(|label| (w.span, label)));
     }
-    if argv_splats > 0 && f.words.len() > 1 {
-        diags.push(Diagnostic::error_span(
-            f.words[0].span,
-            "SB5027",
-            "a for-in over $(argv) must use $(argv) as its sole source — it \
+    let Some((span, label)) = first_splat.filter(|_| f.words.len() > 1) else {
+        return;
+    };
+    cx.diags.push(Diagnostic::error_span(
+        span,
+        "SB5027",
+        format!(
+            "a for-in over `{label}` must use `{label}` as its sole source — it \
              cannot be mixed with other words or sources"
-                .to_string(),
-        ));
-    }
+        ),
+    ));
 }
 
-/// Validate one for-in source word, reporting whether it is an argv splat so
-/// the caller can enforce the sole-source rule (SB5027).
-fn check_for_source_word(w: &Expr, diags: &mut Vec<Diagnostic>) -> bool {
-    if is_array_splat_source(w) {
-        return true;
+/// Validate one for-in source word, returning the spelling of a splat source
+/// so the caller can enforce the sole-source rule (SB5027).
+fn check_for_source_word(w: &Expr, cx: &mut SplatCx) -> Option<String> {
+    if let Some(label) = for_splat_source_label(w) {
+        return Some(label);
     }
     if is_disposition_splat(w) {
         // DD#69 addendum: the empty-disposition is command-argument-only;
         // a for-in source is the bare `@a` (its own zero-match handling).
-        diags.push(disposition_position_diag(w.span));
+        cx.diags.push(disposition_position_diag(w.span));
     } else if let Some((text, advice)) = quoted_at_splat_text(w) {
-        diags.push(quoted_at_splat_diag(w.span, &text, &advice));
+        cx.diags.push(quoted_at_splat_diag(w.span, &text, &advice));
     } else {
         // Catches a quoted splat word (SB5026) and any nested misuse.
-        check_argv_splat_expr(w, diags);
+        check_argv_splat_expr(w, cx);
     }
-    false
+    None
+}
+
+/// The spelling of a splat that is legal as a for-in source, as SB5027 quotes
+/// it back: `$(argv)`, `$(argv N)`, `$(keys m)`, `@a` or `@{a:!}`. `None` for
+/// any other word, including the dispositioned and quoted splats, which have
+/// their own diagnostics (SB5034, SB5026).
+fn for_splat_source_label(w: &Expr) -> Option<String> {
+    if let Some(fill) = splat_fill(w) {
+        return Some(format!("$({})", fill.command));
+    }
+    // A keys operand that is not a bare map name is SB5062's to report.
+    if keys_splat_command(w).is_some() {
+        return Some("$(keys …)".to_string());
+    }
+    bare_named_splat_label(w)
+}
+
+/// `@a` / `@{a:!}` — a named splat with no disposition, the only named form a
+/// for-in header accepts.
+fn bare_named_splat_label(w: &Expr) -> Option<String> {
+    let ExprKind::ParameterExpansion(pe) = &w.kind else {
+        return None;
+    };
+    (pe.operator.as_deref() == Some("arrvals")).then(|| advised_splat(&pe.name, pe.taint_off))
 }
 
 /// Whole-name splat assignments are checked with the target's collection kind.
 /// A cell value or index is still scalar, independent of that kind.
-fn check_argv_splat_assignment(a: &Assignment, diags: &mut Vec<Diagnostic>) {
+fn check_argv_splat_assignment(a: &Assignment, cx: &mut SplatCx) {
     if !is_named_array_splat(&a.value) {
-        check_argv_splat_expr(&a.value, diags);
+        check_argv_splat_expr(&a.value, cx);
     } else if a.index.is_some() {
-        diags.push(named_splat_scalar_diag(a.value.span));
+        cx.diags.push(named_splat_scalar_diag(a.value.span));
     }
     match &a.index {
-        Some(idx) if is_named_array_splat(idx) => diags.push(named_splat_scalar_diag(idx.span)),
-        Some(idx) => check_argv_splat_expr(idx, diags),
+        Some(idx) if is_named_array_splat(idx) => cx.diags.push(named_splat_scalar_diag(idx.span)),
+        Some(idx) => check_argv_splat_expr(idx, cx),
         None => {}
     }
 }
@@ -6599,7 +7084,7 @@ fn argv_splat_diag(span: Span) -> Diagnostic {
 
 /// SB5026 (quoted splat) or SB5025 (bare argv splat in a non-splat context)
 /// for `expr` itself — `None` if `expr` is not a splat leaf.
-fn argv_splat_self_diag(expr: &Expr) -> Option<Diagnostic> {
+fn argv_splat_self_diag(expr: &Expr, cx: &SplatCx) -> Option<Diagnostic> {
     if let Some(diag) = quoted_splat_self_diag(expr) {
         return Some(diag);
     }
@@ -6607,28 +7092,35 @@ fn argv_splat_self_diag(expr: &Expr) -> Option<Diagnostic> {
         return Some(argv_splat_diag(expr.span));
     }
     if let Some(c) = keys_splat_command(expr) {
-        return keys_splat_diag(expr.span, c);
+        return keys_splat_diag(expr.span, c, cx);
     }
     None
 }
 
 /// The map name in `$(keys config)`. `keys` resolves its operand as a bare
-/// map name (DD#75 §3), so a literal is the only spelling that can ever be
-/// valid — and the only one this diagnostic may quote, because it quotes it
-/// back as *advice*. Every other spelling is SB5062's to report; paraphrasing
-/// one here would suggest a `for` line that is itself rejected.
+/// map name (DD#75 §3), so a plain identifier is the only spelling that can
+/// ever be valid — and the only one this diagnostic may quote, because it
+/// quotes it back as *advice*. Every other spelling is SB5062's to report;
+/// paraphrasing one here would suggest a `for` line that is itself rejected.
 ///
 /// Takes the `Command` rather than the `Expr` on purpose. This used to
 /// re-derive it: destructure `CommandSubstitution`, unwrap `Redirected`, match
-/// `StmtKind::Command` — a private fork of [`stmt_command`], whose own doc
-/// says it is shared so that "a second unwrap that forgot `Redirected`" cannot
-/// diverge. The fork had not forgotten `Redirected`, but it had kept
-/// `stmts.first()`, the spelling [`sole_cmdsub_command`] was *fixed away from*
-/// when `$(argv; /usr/bin/touch f)` turned out to compile clean and silently
-/// discard the `touch`. Its caller's guard masked the difference, so the copy
-/// was wrong and harmless at the same time — which is how a fork survives.
+/// `StmtKind::Command` — a private fork of the shared `stmt_command` (retired
+/// by journal 720), whose doc said it was shared so that "a second unwrap that
+/// forgot `Redirected`" could not diverge. The fork did unwrap it, but it
+/// also kept `stmts.first()`, the spelling [`sole_cmdsub_command`] was *fixed
+/// away from* when `$(argv; /usr/bin/touch f)` turned out to compile clean and
+/// silently discard the `touch`. Its caller's guard masked the difference, so
+/// the copy was wrong and harmless at once — which is how a fork survives.
 fn keys_splat_map_name(c: &Command) -> Option<&str> {
-    match &c.args.first()?.kind {
+    let operand = c.args.first()?;
+    // SB5062 accepts exactly the `Bare` form, and every other spelling is its
+    // to report — including literals that are no name at all (`keys 1`,
+    // `keys m[a]`). Deriving from its classification keeps the two in step.
+    if !matches!(classify_operand(operand), OperandForm::Bare) {
+        return None;
+    }
+    match &operand.kind {
         ExprKind::Literal(name) => Some(name),
         _ => None,
     }
@@ -6637,48 +7129,69 @@ fn keys_splat_map_name(c: &Command) -> Option<&str> {
 /// SB5025 for a `$(keys m)` splat outside a for-in source. `None` when the
 /// operand is not a bare map name — that program has a more fundamental
 /// error, and SB5062 names it.
-fn keys_splat_diag(span: Span, c: &Command) -> Option<Diagnostic> {
+///
+/// For a map it names both repairs, as SB5073's `keys` wordings do (DD#75
+/// addendum 2026-10-02), and as the `argv` sibling names `argv a`: the for-in
+/// that iterates the keys, and the out-param fill that snapshots them. A
+/// slot's repairs hold only if each call passes a map. Any other name's would
+/// both be SB4030, so it is told the position rule and why `keys` cannot work.
+fn keys_splat_diag(span: Span, c: &Command, cx: &SplatCx) -> Option<Diagnostic> {
     let map = keys_splat_map_name(c)?;
-    Some(Diagnostic::error_span(
-        span,
-        "SB5025",
+    let repairs = || {
         format!(
             "`$(keys {map})` is an array splat — it is valid only as the sole \
              source of a for-in loop (`for k in $(keys {map})`); it cannot be \
-             joined into a scalar or passed as a command argument"
+             joined into a scalar or passed as a command argument. To snapshot \
+             the keys into an array, use the out-param form `keys {map} k`"
+        )
+    };
+    let message = match cx.keys_operand(map) {
+        KeysOperand::Map => repairs(),
+        KeysOperand::Slot => format!("{}{}", repairs(), slot_condition(map)),
+        KeysOperand::NotMap(reason) => format!(
+            "`$(keys {map})` is an array splat — it is valid only as the sole \
+             source of a for-in loop; it cannot be joined into a scalar or \
+             passed as a command argument. In any form, `keys` needs a map: \
+             {reason}"
         ),
-    ))
+    };
+    Some(Diagnostic::error_span(span, "SB5025", message))
 }
 
 /// Walk an expression, flagging quoted splats (SB5026) and bare argv splats
 /// in a non-splat context (SB5025).
-fn check_argv_splat_expr(expr: &Expr, diags: &mut Vec<Diagnostic>) {
-    if let Some(diag) = argv_splat_self_diag(expr) {
-        diags.push(diag);
+fn check_argv_splat_expr(expr: &Expr, cx: &mut SplatCx) {
+    if let Some(diag) = argv_splat_self_diag(expr, cx) {
+        cx.diags.push(diag);
         return;
     }
     match &expr.kind {
-        ExprKind::Concat(parts) => check_concat_splat_seq(parts, diags),
-        ExprKind::DoubleQuoted(parts) | ExprKind::Array(parts) => {
-            check_argv_splat_seq(parts, diags)
-        }
-        ExprKind::AssocArray(pairs) => check_argv_splat_seq(pairs.iter().map(|(_, v)| v), diags),
-        ExprKind::Subscript { index, .. } => check_argv_splat_expr(index, diags),
+        ExprKind::Concat(parts) => check_concat_splat_seq(parts, cx),
+        ExprKind::DoubleQuoted(parts) | ExprKind::Array(parts) => check_argv_splat_seq(parts, cx),
+        ExprKind::AssocArray(pairs) => check_pair_value_splats(pairs, cx),
+        ExprKind::Subscript { index, .. } => check_argv_splat_expr(index, cx),
         ExprKind::ParameterExpansion(pe) => {
-            check_argv_splat_opt(pe.index.as_deref(), diags);
-            check_argv_splat_opt(pe.operand.as_deref(), diags);
+            check_argv_splat_opt(pe.index.as_deref(), cx);
+            check_argv_splat_opt(pe.operand.as_deref(), cx);
         }
-        ExprKind::Test(t) => check_argv_splat_test(t, diags),
+        ExprKind::Test(t) => check_argv_splat_test(t, cx),
         _ => {}
     }
 }
 
-fn check_argv_splat_seq<'a>(
-    exprs: impl IntoIterator<Item = &'a Expr>,
-    diags: &mut Vec<Diagnostic>,
-) {
+/// A map literal's pair value is one cell, so it is a scalar position. It was
+/// walked like a list element, where a named splat is legal, so `([k]=@s)`
+/// silently stored the joined text and `([k]=@{s:-z})` reached a lowering
+/// that has no answer for it.
+fn check_pair_value_splats(pairs: &[(String, Expr)], cx: &mut SplatCx) {
+    for (_, v) in pairs {
+        check_scalar_position_splat(v, cx);
+    }
+}
+
+fn check_argv_splat_seq<'a>(exprs: impl IntoIterator<Item = &'a Expr>, cx: &mut SplatCx) {
     for e in exprs {
-        check_argv_splat_expr(e, diags);
+        check_argv_splat_expr(e, cx);
     }
 }
 
@@ -6688,12 +7201,12 @@ fn check_argv_splat_seq<'a>(
 /// silent, and it did not merely mis-report — `@{a:-x}y` on `a=(p q)` emitted a
 /// single `p qy` where bash emits two arguments, `p` and `qy`. DG ruled the
 /// form out rather than implementing bash's attach-to-the-last-element shape.
-fn check_concat_splat_seq(parts: &[Expr], diags: &mut Vec<Diagnostic>) {
+fn check_concat_splat_seq(parts: &[Expr], cx: &mut SplatCx) {
     for p in parts {
         if is_named_array_splat(p) {
-            diags.push(joined_splat_diag(p.span));
+            cx.diags.push(joined_splat_diag(p.span));
         } else {
-            check_argv_splat_expr(p, diags);
+            check_argv_splat_expr(p, cx);
         }
     }
 }
@@ -6710,9 +7223,9 @@ fn joined_splat_diag(span: Span) -> Diagnostic {
     )
 }
 
-fn check_argv_splat_opt(expr: Option<&Expr>, diags: &mut Vec<Diagnostic>) {
+fn check_argv_splat_opt(expr: Option<&Expr>, cx: &mut SplatCx) {
     if let Some(e) = expr {
-        check_argv_splat_expr(e, diags);
+        check_argv_splat_expr(e, cx);
     }
 }
 
@@ -6720,31 +7233,31 @@ fn check_argv_splat_opt(expr: Option<&Expr>, diags: &mut Vec<Diagnostic>) {
 /// splat there is SB5025, exactly as it is on an assignment RHS. Only the
 /// assignment path used to check this, so the others accepted `@a` and then
 /// did the wrong thing silently.
-fn check_scalar_position_splat(e: &Expr, diags: &mut Vec<Diagnostic>) {
+fn check_scalar_position_splat(e: &Expr, cx: &mut SplatCx) {
     if is_named_array_splat(e) {
-        diags.push(named_splat_scalar_diag(e.span));
+        cx.diags.push(named_splat_scalar_diag(e.span));
     } else {
-        check_argv_splat_expr(e, diags);
+        check_argv_splat_expr(e, cx);
     }
 }
 
-fn check_argv_splat_test(t: &TestExpr, diags: &mut Vec<Diagnostic>) {
+fn check_argv_splat_test(t: &TestExpr, cx: &mut SplatCx) {
     match t {
         TestExpr {
             kind: TestExprKind::Unary { operand, .. },
             ..
-        } => check_scalar_position_splat(operand, diags),
+        } => check_scalar_position_splat(operand, cx),
         TestExpr {
             kind: TestExprKind::Binary { left, right, .. },
             ..
         } => {
-            check_scalar_position_splat(left, diags);
-            check_scalar_position_splat(right, diags);
+            check_scalar_position_splat(left, cx);
+            check_scalar_position_splat(right, cx);
         }
         TestExpr {
             kind: TestExprKind::Not(inner),
             ..
-        } => check_argv_splat_test(inner, diags),
+        } => check_argv_splat_test(inner, cx),
         TestExpr {
             kind: TestExprKind::And(l, r),
             ..
@@ -6753,8 +7266,8 @@ fn check_argv_splat_test(t: &TestExpr, diags: &mut Vec<Diagnostic>) {
             kind: TestExprKind::Or(l, r),
             ..
         } => {
-            check_argv_splat_test(l, diags);
-            check_argv_splat_test(r, diags);
+            check_argv_splat_test(l, cx);
+            check_argv_splat_test(r, cx);
         }
     }
 }
@@ -6861,8 +7374,17 @@ fn quoted_at_splat_diag(span: Span, text: &str, advice: &str) -> Diagnostic {
 /// answered SB5025, whose advice is to write `argv N a`: the form the author
 /// had already written.
 fn is_argv_splat_expr(expr: &Expr) -> bool {
-    matches!(&expr.kind, ExprKind::CommandSubstitution(stmts)
-        if sole_cmdsub_command(stmts, "argv").is_some_and(argv_command_is_splat))
+    argv_splat_command(expr).is_some()
+}
+
+/// The `argv` command of a `$(argv)` / `$(argv N)` splat. Like
+/// [`keys_splat_command`], the predicate is defined in terms of it, so the
+/// SB5027 rendering cannot drift from what [`is_argv_splat_expr`] accepts.
+fn argv_splat_command(expr: &Expr) -> Option<&Command> {
+    let ExprKind::CommandSubstitution(capture) = &expr.kind else {
+        return None;
+    };
+    sole_cmdsub_command(capture, "argv").filter(|c| argv_command_is_splat(c))
 }
 
 /// `argv` / `argv N` — the splat spelling, as opposed to DD#60's out-param
@@ -6895,10 +7417,10 @@ fn is_keys_splat_expr(expr: &Expr) -> bool {
 /// apart. They did: the diagnostic re-derived the command with its own
 /// traversal, which answered a question this one had already answered.
 fn keys_splat_command(expr: &Expr) -> Option<&Command> {
-    let ExprKind::CommandSubstitution(stmts) = &expr.kind else {
+    let ExprKind::CommandSubstitution(capture) = &expr.kind else {
         return None;
     };
-    sole_cmdsub_command(stmts, "keys").filter(|c| c.args.len() == 1)
+    sole_cmdsub_command(capture, "keys").filter(|c| c.args.len() == 1)
 }
 
 /// An array-returning command-sub splat legal as a for-in source:
@@ -6942,8 +7464,7 @@ fn check_echo_splat(c: &Command, diags: &mut Vec<Diagnostic>) {
 /// `@a` / `${a[@]}` / `$a[@]` — a named-array value/key splat. Unlike
 /// [`is_splat_form`] this excludes `$(argv)` (already SB5025).
 fn is_named_array_splat(expr: &Expr) -> bool {
-    matches!(&expr.kind, ExprKind::ParameterExpansion(pe)
-        if is_arrvals_splat_op(pe.operator.as_deref()))
+    named_splat(expr).is_some()
 }
 
 /// A bare splat form: `$(argv …)`, an `arrvals` parameter expansion
@@ -6962,38 +7483,16 @@ fn is_arrvals_splat_op(op: Option<&str>) -> bool {
     matches!(op, Some("arrvals")) || matches!(op, Some(s) if s.starts_with("arrvals_"))
 }
 
-/// The command a `$( … )` body consists of, when the body is **exactly one**
-/// statement invoking `name`.
+/// The command a capture's producer runs, when it invokes `name`.
 ///
-/// One statement, not the first of several. `stmts.first()` was the test, and
-/// `transform` resolves a splat substitution only when it *is* the whole body,
-/// so `for x in $(argv; /usr/bin/touch f)` compiled clean, iterated the
-/// program arguments, and never ran the `touch`: every statement after the
-/// first was discarded with nothing reported. `keys` escaped the same defect
-/// because SB5073 catches it one pass earlier — now from `keys_form_diag`
-/// rather than from `VALUE_ONLY_INTRINSICS`, which it left when DD#75's
-/// `keys m k` made it a legal statement.
-fn sole_cmdsub_command<'a>(stmts: &'a [Statement], name: &str) -> Option<&'a Command> {
-    let [stmt] = stmts else {
-        return None;
-    };
-    let c = stmt_command(stmt)?;
+/// The producer, never the first of several statements: `stmts.first()` was
+/// once the test, and `transform` resolves a splat substitution only when it
+/// *is* the whole capture, so `for x in $(argv; /usr/bin/touch f)` compiled
+/// clean, iterated the program arguments, and never ran the `touch`. SB5113
+/// now refuses that capture outright (DD#139).
+fn sole_cmdsub_command<'a>(capture: &'a Capture, name: &str) -> Option<&'a Command> {
+    let c = capture.producer().value_command()?;
     (expr_literal_str(&c.name) == name).then_some(c)
-}
-
-/// The `Command` a statement runs, looking through a redirection wrapper.
-/// Shared so that every `argv`-shape test sees the same statement — a second
-/// unwrap that forgot `Redirected` would let `$(argv >f; CMD)` back past the
-/// check that `$(argv; CMD)` fails.
-fn stmt_command(stmt: &Statement) -> Option<&Command> {
-    let inner = match &stmt.kind {
-        StmtKind::Redirected(r) => &r.body.kind,
-        other => other,
-    };
-    match inner {
-        StmtKind::Command(c) => Some(c),
-        _ => None,
-    }
 }
 
 fn taint_stmt(
@@ -7044,7 +7543,11 @@ fn taint_attempt(
     sx.body.terminals.borrow_mut().merge(frame.terminals.take());
     let mut failed = frame.aborts.take()?;
     if let StmtKind::Assignment(a) = &stmt.kind {
-        taint_assignment(a, &mut failed, sx, diags);
+        taint_assignment(a, stmt.span, &mut failed, sx, diags);
+        // Not discharged here (DD#128 rule 9): a condition step's failure edge
+        // disposes of the name itself (`failed_acquisitions`), and on every
+        // other route this state merges with the success path's, which holds
+        // the same acquisition.
     }
     if !sx.probing {
         report_abandoned_ownership(stmt.span, &failed, sx, diags);
@@ -7061,16 +7564,18 @@ fn report_abandoned_ownership(
     let names: BTreeSet<_> = failed.intersection(sx.interface).collect();
     for name in names {
         for origin in failed.origins(name) {
-            let TaintOrigin::AbandonedShared(owner) = origin else {
+            let TaintOrigin::Abandoned(owner) = origin else {
                 continue;
             };
             diags.push(Diagnostic::error_span(
                 span,
                 "SB5067",
                 format!(
-                    "ERR attempt can expose unresolved taint in '{name}' from shared \
-                     function '{owner}'; it must attest its own acquisition before \
-                     a recoverable abort"
+                    "ERR attempt can expose unresolved taint in '{name}' from \
+                     function '{owner}': a recoverable abort there, including a \
+                     failed attest, leaves its own acquisition unresolved. Fill a \
+                     local in '{owner}', attest that, and assign the clean value \
+                     to '{name}' (DD#127)"
                 ),
             ));
         }
@@ -7084,14 +7589,18 @@ fn taint_stmt_inner(
     sx: &SlotCx,
     diags: &mut Vec<Diagnostic>,
 ) {
-    taint_statement_inputs(stmt, tainted, sx, diags);
+    // A redirect's targets expand after its call's words, so
+    // `taint_redirected` takes their inputs itself, in that order.
+    if !matches!(stmt.kind, StmtKind::Redirected(_)) {
+        taint_statement_inputs(stmt, tainted, sx, diags);
+    }
     match &stmt.kind {
-        StmtKind::Assignment(a) => taint_assignment(a, tainted, sx, diags),
+        StmtKind::Assignment(a) => taint_checked_assignment(a, stmt.span, tainted, sx, diags),
         StmtKind::Declaration(d) => taint_declaration(d, stmt.span, tainted, sx, diags),
         StmtKind::Command(c) => taint_command(c, stmt.span, tainted, just, sx, diags),
         StmtKind::Function(_) => {}
         StmtKind::Pipeline(p) => taint_pipeline(p, tainted, sx, diags),
-        StmtKind::Redirected(r) => taint_redirected(r, tainted, just, sx, diags),
+        StmtKind::Redirected(r) => taint_redirected(stmt, r, tainted, just, sx, diags),
         StmtKind::Case(c) => taint_case_arms(c, tainted, sx, diags),
         StmtKind::For(f) => taint_for(f, stmt.span, tainted, sx, diags),
         // DD#121: alternative paths clone the set
@@ -7126,10 +7635,11 @@ fn taint_statement_inputs(
     diags: &mut Vec<Diagnostic>,
 ) {
     // A capture runs before the statement that consumes its output, so its
-    // body is walked against the set from before the statement's effect: in
-    // `y=$(/bin/echo "$y")` the body reads the `y` held before, not the one
-    // the assignment writes. Declarations interleave initializer evaluation
+    // producer is walked against the set from before the statement's effect:
+    // in `y=$(/bin/echo "$y")` the producer reads the `y` held before, not the
+    // one the assignment writes. Declarations interleave initializer evaluation
     // with binding; for words are evaluated at each loop head.
+    tainted.discharge_all(&consumed_names(stmt));
     if !matches!(stmt.kind, StmtKind::Declaration(_) | StmtKind::For(_)) {
         for construction in crate::scratch::constructions(stmt) {
             sx.restart_scratch(&construction.name, tainted);
@@ -7139,15 +7649,55 @@ fn taint_statement_inputs(
     }
 }
 
-/// Taint-check the statements of every `$( … )` body `stmt` owns directly.
+/// DD#128 rule 9: the bindings a statement's own words consume — a forced read
+/// (`${x:!}`, of any cell or splat of it) or a count (`len x`, `(len x)`). A
+/// capture's producer is a statement of its own; what it consumes reaches the
+/// enclosing state through [`Tainted::adopt_disposals`].
+fn consumed_names(stmt: &Statement) -> HashSet<String> {
+    let mut names = HashSet::new();
+    crate::ir::walk_own_exprs(stmt, &mut |expr| names.extend(forced_read_name(expr)));
+    crate::ir::walk_own_arith_roots(stmt, &mut |root| {
+        walk_arith_funccalls(root, &mut |name, args| {
+            names.extend(arith_len_operand(name, args));
+        });
+    });
+    if let StmtKind::Command(c) = &stmt.kind {
+        names.extend(len_command_operand(c));
+    }
+    names
+}
+
+fn forced_read_name(expr: &Expr) -> Option<String> {
+    let ExprKind::ParameterExpansion(pe) = &expr.kind else {
+        return None;
+    };
+    pe.taint_off.then(|| pe.name.clone())
+}
+
+fn arith_len_operand(name: &str, args: &[ArithExpr]) -> Option<String> {
+    if name != "len" {
+        return None;
+    }
+    let operand = crate::transform::expr_handlers::intrinsic_operand_kind(args.first()?)?;
+    len_operand_word(&operand)
+}
+
+fn len_command_operand(c: &Command) -> Option<String> {
+    if expr_literal_str(&c.name) != "len" {
+        return None;
+    }
+    len_operand_name(c)
+}
+
+/// Taint-check every capture producer `stmt` owns directly.
 ///
-/// DD#86: a `$( … )` body is an anonymous function body, so its statements are
-/// taint-checked like any others — every read in it, at any depth, by the same
-/// transfer functions a top-level statement gets. This is the single place a
-/// capture body is walked: the expression checks see a `$( )` only as a value
-/// (a bare source used directly is SB5020) and leave its reads to this walk.
-/// `taint_stmt` calls it before a statement's own effect, because the capture
-/// runs first. Declarations and for heads evaluate their expressions directly.
+/// A producer (DD#139) is taint-checked like any other statement — every read
+/// in it, at any depth, by the same transfer functions a top-level statement
+/// gets. This is the single place a producer is walked: the expression checks
+/// see a `$( )` only as a value (a bare source used directly is SB5020) and
+/// leave its reads to this walk. `taint_stmt` calls it before a statement's
+/// own effect, because the capture runs first. Declarations and for heads
+/// evaluate their expressions directly.
 fn taint_cmdsub_bodies(
     stmt: &Statement,
     tainted: &mut Tainted,
@@ -7164,9 +7714,10 @@ fn taint_cmdsub_bodies(
     taint_capture_bodies(stmt.cmdsub_bodies(), tainted, &inner, diags);
 }
 
-/// A capture is single-use (DD#127) and inlined (DD#86), so its taint can
-/// escape. Union is conservative for a capture in a lazy operand: it may not
-/// run, so its kills cannot clear the enclosing state.
+/// A capture's producer runs in place (DD#139), so its effects on the
+/// enclosing state persist, as any statement's do. Union is conservative for
+/// a capture in a lazy operand: it may not run, so its kills cannot clear the
+/// enclosing state.
 fn taint_capture_bodies(
     bodies: Vec<&[Statement]>,
     tainted: &mut Tainted,
@@ -7178,6 +7729,11 @@ fn taint_capture_bodies(
     }
 }
 
+/// One producer, walked in a frame of its own so that its effects merge as a
+/// union. The frame is unnamed, as the anonymous capture body it replaces was,
+/// so a call there to the enclosing function applies that function's summary.
+/// A producer can be no reader, replacement or `unset` (SB5113), so it has no
+/// use for the enclosing pipe reader or failed attests.
 fn taint_capture_body(
     body: &[Statement],
     tainted: &mut Tainted,
@@ -7195,6 +7751,7 @@ fn taint_capture_body(
     let mut body_tainted = tainted.clone();
     taint_block(body, &mut body_tainted, &JustTainted::new(), &inner, diags);
     if taint_falls_through(body, &inner) {
+        tainted.adopt_disposals(&body_tainted);
         tainted.extend(body_tainted);
     }
     tainted.extend(frame.returns.take());
@@ -7215,9 +7772,9 @@ fn taint_child_bodies(
     sx: &SlotCx,
     diags: &mut Vec<Diagnostic>,
 ) {
-    // `structural_bodies`, not `child_bodies`: a capture body is walked by
-    // `taint_cmdsub_bodies`, before the statement that owns it. Taking it here
-    // too would check every read in the body twice.
+    // `structural_bodies`, not `child_bodies`: a capture's producer is walked
+    // by `taint_cmdsub_bodies`, before the statement that owns it. Taking it
+    // here too would check every read in it twice.
     //
     // DD#121: the branching shapes have their own arms in `taint_stmt`, so
     // everything reaching here is a transparent single-statement wrapper
@@ -7297,12 +7854,91 @@ fn taint_condition_step(
     taint_step(stmt, &mut yes, just, &inner, diags);
     let mut no = yes.clone();
     if !sx.attempts.contains(stmt) {
-        no.extend(entry.clone());
+        no.extend(undisposed_entry(entry, &yes));
     }
     if let Some(failed) = aborted.into_inner() {
         no.extend(failed);
     }
+    // DD#128 rule 9: this edge is the failure of the step's own acquisitions.
+    no.discharge_all(&failed_acquisitions(stmt));
     (yes, no)
+}
+
+/// The entry state a failure edge may resume from, less what the step disposed
+/// of before it could fail: a name the step leaves tainted but no longer owes
+/// was consumed by it. A name it resolved keeps what it owed on entry — a
+/// failed attest disposes of nothing.
+fn undisposed_entry(entry: &Tainted, after: &Tainted) -> Tainted {
+    let mut state = entry.clone();
+    state
+        .pending
+        .retain(|name, _| after.is_pending(name) || !after.contains(name));
+    state
+}
+
+/// DD#128 rule 9: the names a condition step acquires into itself, whose
+/// failure is the step's — `x=$(cmd)` or `readline x` failing is that
+/// acquisition failing, and a pipeline's failure is its reader's (see
+/// [`failing_stage`]). A helper's acquisitions are not among them, since it
+/// can fail after they succeed; nor are those of a list or a negation, whose
+/// failure can follow their success. A group or declaration is never a
+/// condition (SB4027, SB4025), nor is any other compound an operand that
+/// reaches here, so those arms answer with nothing: a failure edge that
+/// disposes of nothing refuses more, never less.
+///
+/// Total over `StmtKind`; do not add a wildcard.
+fn failed_acquisitions(stmt: &Statement) -> HashSet<String> {
+    match &stmt.kind {
+        StmtKind::Redirected(r) => failed_acquisitions(&r.body),
+        StmtKind::Suppressed(inner) => failed_acquisitions(inner),
+        StmtKind::Pipeline(p) => failing_stage(p)
+            .map(failed_acquisitions)
+            .unwrap_or_default(),
+        StmtKind::Assignment(_) | StmtKind::Command(_) => own_written_names(stmt),
+        StmtKind::Group(_)
+        | StmtKind::Declaration(_)
+        | StmtKind::For(_)
+        | StmtKind::ArithTest(_)
+        | StmtKind::If(_)
+        | StmtKind::While(_)
+        | StmtKind::CFor(_)
+        | StmtKind::Case(_)
+        | StmtKind::Function(_)
+        | StmtKind::List(_)
+        | StmtKind::Negated(_)
+        | StmtKind::ReturnProducer(_) => HashSet::new(),
+    }
+}
+
+/// The stage whose acquisitions a pipeline's failure disposes of: its last,
+/// when that runs in this shell, whichever stage failed (DD#55). The reader
+/// cannot redirect its own input (SB4022), so what it acquired came from the
+/// pipe, from the production that failed, just as a failed capture's value
+/// does (DG, 2026-12-14). A negated reader (`a | ! readline x`) disposes of
+/// nothing, because its success fails the pipeline: see the `Negated` arm of
+/// [`failed_acquisitions`].
+///
+/// Only a multi-stage pipeline reaches here: `taint_condition` unwraps a
+/// single stage, swapping the edges of `! cmd`, and SB4040 rejects `!` on a
+/// multi-stage pipeline at parse. A negated pipeline's failure edge would be
+/// its reader's success, where disposing of the reader's acquisition is
+/// permissive, so its arrival is a regression rather than a case to answer.
+fn failing_stage(p: &Pipeline) -> Option<&Statement> {
+    assert!(
+        !p.negated,
+        "taint_condition swaps the edges of `! cmd`, and SB4040 rejects `!` on a \
+         multi-stage pipeline, so no negated pipeline reaches a failure edge"
+    );
+    let (last, before) = p.commands.split_last()?;
+    stage_runs_in_parent(&p.commands, before.len()).then_some(last)
+}
+
+fn own_written_names(stmt: &Statement) -> HashSet<String> {
+    let mut names = HashSet::new();
+    stmt_written_names(stmt, &mut |name| {
+        names.insert(name.to_string());
+    });
+    names
 }
 
 fn taint_condition_list(
@@ -7712,8 +8348,9 @@ fn taint_uncaught_list(
 /// - Iterating a stored tainted **array** (`for x in @a` where `a` is
 ///   tainted) is a read of a stored variable — DD#61 rejects it; the array
 ///   must be attest-all'd first. Emitted as SB5020 directing to attest-all.
-/// - A clean source adds no taint, but rebinding cannot discharge an
-///   unresolved acquisition (DD#128), even for `for x in a b c`.
+/// - A clean source adds no taint, and rebinding cannot resolve taint, even
+///   for `for x in a b c` (DD#128): a rebind over an undisposed acquisition is
+///   SB5114, and one over a disposed acquisition keeps its taint.
 fn taint_for(f: &For, span: Span, tainted: &mut Tainted, sx: &SlotCx, diags: &mut Vec<Diagnostic>) {
     let head = loop_entry_fixpoint(tainted, sx, |head, cx, diags| {
         for_pass(f, span, head, cx, diags).0
@@ -7730,9 +8367,11 @@ fn for_pass(
 ) -> (Tainted, Tainted) {
     let mut words = head.clone();
     taint_for_words(&f.words, &mut words, sx, diags);
+    check_overwrite([f.variable.as_str()], span, &words, sx, diags);
     let mut body = words.clone();
     // Rebinding cannot change the zero-trip path.
     sx.restart_scratch(&f.variable, &mut body);
+    body.discharge(&f.variable);
     let from_source = f.words.iter().any(|word| is_taint_source(word, sx.output));
     let mut lead = JustTainted::new();
     if from_source {
@@ -7742,6 +8381,7 @@ fn for_pass(
             .flat_map(|word| source_origins(word, sx))
             .collect();
         body.replace(&f.variable, origins);
+        body.acquire(&f.variable, span);
         lead = JustTainted::from_source(HashSet::from([f.variable.clone()]), span);
     }
     let (_, exits) = sx
@@ -7767,8 +8407,8 @@ fn taint_for_words(
         taint_expr_arith_calls(w, w.span, tainted, sx, diags);
         record_glob_abort(std::slice::from_ref(w), tainted, sx);
         reject_tainted_array_iter(w, tainted, diags);
-        if let ExprKind::CommandSubstitution(stmts) = &w.kind {
-            check_bare_cmdsub_taint(stmts, w.span, sx.output, diags);
+        if let ExprKind::CommandSubstitution(capture) = &w.kind {
+            check_bare_cmdsub_taint(w, capture, sx.output, diags);
         }
     }
 }
@@ -7847,16 +8487,107 @@ fn taint_declaration(
     // binding's capture reads the taint an earlier one left.
     for a in &d.assignments {
         sx.restart_scratch(&a.name, tainted);
-        if let Some(eq) = a.as_assignment() {
-            taint_capture_bodies(eq.value.cmdsub_bodies(), tainted, sx, diags);
-            taint_expr_arith_calls(&eq.value, span, tainted, sx, diags);
-            taint_assignment(&eq, tainted, sx, diags);
-        }
+        taint_declared_binding(a, span, tainted, sx, diags);
     }
+}
+
+/// One binding of a declaration: its initializer is evaluated, the write is
+/// checked (DD#128 rule 9), then the value is bound. A bare binding writes a
+/// meaningful zero, so it is checked too, and leaves nothing pending.
+fn taint_declared_binding(
+    a: &crate::ir::DeclAssignment,
+    span: Span,
+    tainted: &mut Tainted,
+    sx: &SlotCx,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let eq = a.as_assignment();
+    if let Some(eq) = &eq {
+        taint_capture_bodies(eq.value.cmdsub_bodies(), tainted, sx, diags);
+        taint_expr_arith_calls(&eq.value, span, tainted, sx, diags);
+    }
+    check_overwrite([a.name.as_str()], span, tainted, sx, diags);
+    match eq {
+        Some(eq) => taint_assignment(&eq, span, tainted, sx, diags),
+        None => tainted.discharge(&a.name),
+    }
+}
+
+/// An assignment statement: refuse the write (DD#128 rule 9), then apply it.
+fn taint_checked_assignment(
+    a: &Assignment,
+    span: Span,
+    tainted: &mut Tainted,
+    sx: &SlotCx,
+    diags: &mut Vec<Diagnostic>,
+) {
+    check_overwrite([a.name.as_str()], span, tainted, sx, diags);
+    taint_assignment(a, span, tainted, sx, diags);
+}
+
+/// DD#128 rule 9: refuse a write to a binding holding an acquisition nothing
+/// has disposed of; an append counts (DG, 2026-12-14).
+/// `_` and scratch bindings hold nothing to lose, and a caught attest's failure
+/// branch is where rule 8 lets its subject be replaced.
+fn check_overwrite<'n>(
+    names: impl IntoIterator<Item = &'n str>,
+    span: Span,
+    state: &Tainted,
+    sx: &SlotCx,
+    diags: &mut Vec<Diagnostic>,
+) {
+    if sx.probing {
+        return;
+    }
+    let mut refused: Vec<&str> = names
+        .into_iter()
+        .filter(|name| state.is_pending(name) && !overwrite_exempt(name, sx))
+        .collect();
+    refused.sort_unstable();
+    for name in refused {
+        diags.push(overwrite_diag(name, span, &state.pending_sites(name)));
+    }
+}
+
+/// `sx.discards` holds every `_` binder's bound spelling: resolution renames
+/// each one to a fresh local (DD#98), so the source spelling never arrives.
+fn overwrite_exempt(name: &str, sx: &SlotCx) -> bool {
+    sx.discards.contains(name)
+        || sx.scratch.contains(name)
+        || sx.failed_attests.iter().any(|subject| subject == name)
+}
+
+fn overwrite_diag(name: &str, span: Span, sites: &[Pending]) -> Diagnostic {
+    Diagnostic::error_span(
+        span,
+        "SB5114",
+        format!(
+            "write to '{name}' while it holds an acquisition nothing has disposed of \
+             ({}) (DD#128). Attest it, consume it with a forced read (`:!`) or `len`, \
+             or write it only where that acquisition failed or in a caught attest's \
+             failure branch",
+            pending_text(sites, span)
+        ),
+    )
+}
+
+/// Where each undisposed acquisition was made, seen from a write at `here`: a
+/// statement holding its own acquisition is overwriting an earlier iteration's.
+fn pending_text(sites: &[Pending], here: Span) -> String {
+    let held: Vec<String> = sites
+        .iter()
+        .map(|site| match site {
+            Pending::Incoming => "it arrived unresolved".to_string(),
+            Pending::At(at) if *at == here => "acquired here on an earlier iteration".to_string(),
+            Pending::At(at) => format!("acquired at {}:{}", at.line, at.col),
+        })
+        .collect();
+    held.join("; ")
 }
 
 fn taint_assignment(
     a: &Assignment,
+    span: Span,
     tainted: &mut Tainted,
     sx: &SlotCx,
     diags: &mut Vec<Diagnostic>,
@@ -7882,7 +8613,7 @@ fn taint_assignment(
         );
         return;
     }
-    taint_scalar_assignment(a, tainted, sx, diags);
+    taint_scalar_assignment(a, span, tainted, sx, diags);
 }
 
 /// The scalar (or string `+=`) case of an assignment.
@@ -7894,6 +8625,7 @@ fn taint_assignment(
 /// (`z=$(getenv X)`), which taints the target instead of being rejected.
 fn taint_scalar_assignment(
     a: &Assignment,
+    span: Span,
     tainted: &mut Tainted,
     sx: &SlotCx,
     diags: &mut Vec<Diagnostic>,
@@ -7904,11 +8636,15 @@ fn taint_scalar_assignment(
     reject_scalar_rhs_read(&a.value, tainted, sx.output, diags);
     let from_source = is_taint_source(&a.value, sx.output);
     match (a.op == AssignOp::Set, from_source) {
-        (true, true) => tainted.replace(&a.name, source_origins(&a.value, sx)),
-        (true, false) => sx.resolve_replacement(&a.name, tainted),
+        (true, true) => {
+            tainted.replace(&a.name, source_origins(&a.value, sx));
+            tainted.acquire(&a.name, span);
+        }
+        (true, false) => sx.replace_clean(&a.name, tainted),
         (false, true) => {
             tainted.insert(a.name.clone());
             tainted.add_origins(&a.name, source_origins(&a.value, sx));
+            tainted.acquire(&a.name, span);
         }
         (false, false) => {}
     }
@@ -7974,7 +8710,7 @@ fn reject_scalar_rhs_read(
         // arithmetic disposition converts (DD#77); only `attest s (( n = s ))`
         // converts *and* declassifies (DD#93 Part D).
         ExprKind::Arithmetic(a) => {
-            crate::ir::walk_arith_expansion_roots(a, &mut |e| {
+            walk_arith_taint_operands(a, &mut |e| {
                 reject_scalar_rhs_read(e, tainted, output, diags)
             });
         }
@@ -8032,7 +8768,7 @@ fn taint_array_literal_assignment(
         _ => return false,
     }
     if a.index.is_none() && a.op == AssignOp::Set {
-        sx.resolve_replacement(&a.name, tainted);
+        sx.replace_clean(&a.name, tainted);
     }
     true
 }
@@ -8125,7 +8861,7 @@ fn taint_multi_stage_pipeline(
     sx: &SlotCx,
     diags: &mut Vec<Diagnostic>,
 ) {
-    let checked = !sx.handled && p.commands.iter().any(|s| !s.stage_marks().1);
+    let checked = !sx.handled && p.has_unsuppressed_stage();
     if checked {
         sx.record_abort(tainted);
     }
@@ -8135,6 +8871,8 @@ fn taint_multi_stage_pipeline(
     }
 }
 
+/// Each stage's output already carries its upstream's when the stage passes
+/// its stdin on, so the next stage reads only that output.
 fn taint_pipeline_stages(
     stages: &[Statement],
     tainted: &mut Tainted,
@@ -8143,7 +8881,7 @@ fn taint_pipeline_stages(
 ) {
     let mut upstream = Origins::new();
     for (i, s) in stages.iter().enumerate() {
-        let in_parent = i + 1 == stages.len() && stage_runs_in_parent(s);
+        let in_parent = stage_runs_in_parent(stages, i);
         let stage = pipe_stage_context(sx, &upstream, i, in_parent);
         taint_stage(s, in_parent, tainted, &stage, diags);
         let output = output_origins(
@@ -8152,7 +8890,7 @@ fn taint_pipeline_stages(
             OutputQuerySite::PipelineStage,
             &stage,
         );
-        upstream.extend(output);
+        upstream = output;
     }
 }
 
@@ -8184,7 +8922,14 @@ fn taint_stage(
     }
 }
 
-fn taint_discarded(stmt: &Statement, tainted: &Tainted, sx: &SlotCx, diags: &mut Vec<Diagnostic>) {
+/// A forked stage or background job: its writes stay in the child, but what it
+/// consumes (DD#128 rule 9) has been consumed.
+fn taint_discarded(
+    stmt: &Statement,
+    tainted: &mut Tainted,
+    sx: &SlotCx,
+    diags: &mut Vec<Diagnostic>,
+) {
     let frame = BodyCx::default();
     let inner = SlotCx {
         body: &frame,
@@ -8195,13 +8940,9 @@ fn taint_discarded(stmt: &Statement, tainted: &Tainted, sx: &SlotCx, diags: &mut
         condition_abort: None,
         ..*sx
     };
-    taint_stmt(
-        stmt,
-        &mut tainted.clone(),
-        &JustTainted::new(),
-        &inner,
-        diags,
-    );
+    let mut child = tainted.clone();
+    taint_stmt(stmt, &mut child, &JustTainted::new(), &inner, diags);
+    tainted.adopt_disposals(&child);
     sx.body
         .ownership
         .borrow_mut()
@@ -8211,6 +8952,7 @@ fn taint_discarded(stmt: &Statement, tainted: &Tainted, sx: &SlotCx, diags: &mut
 /// Taint a redirected statement. A redirect target is a read position, so a
 /// tainted target (`echo > $t`) is checked like any other read.
 fn taint_redirected(
+    stmt: &Statement,
     r: &crate::ir::Redirected,
     tainted: &mut Tainted,
     just: &JustTainted,
@@ -8218,25 +8960,44 @@ fn taint_redirected(
     diags: &mut Vec<Diagnostic>,
 ) {
     let input = Origins::new();
-    let inner = SlotCx {
-        stdin: if redirect_reads_new_input(r) {
-            &input
-        } else {
-            sx.stdin
-        },
-        pipe_reader: None,
-        ..*sx
+    let inner = beneath(sx, &r.redirects, &input);
+    let outer = Targets {
+        stmt,
+        redirects: &r.redirects,
     };
-    if taint_redirected_call(&r.body, &r.redirects, tainted, just, sx, &inner, diags) {
+    if taint_redirected_call(&r.body, outer, tainted, just, sx, &inner, diags) {
         return;
     }
-    taint_redirect_inputs(&r.redirects, tainted, !sx.handled, sx, diags);
+    taint_redirect_inputs(outer, tainted, !sx.handled, sx, diags);
     taint_stmt(&r.body, tainted, just, &inner, diags);
+}
+
+/// `cx` beneath `redirects`: an explicit input open is a new source, `input`,
+/// and other redirects keep the stdin given. Neither keeps the pipe reader.
+/// The census's `Feed::beneath`.
+fn beneath<'a>(cx: &SlotCx<'a>, redirects: &[Redirect], input: &'a Origins) -> SlotCx<'a> {
+    SlotCx {
+        stdin: if redirect_reads_new_input(redirects) {
+            input
+        } else {
+            cx.stdin
+        },
+        pipe_reader: None,
+        ..*cx
+    }
+}
+
+/// A redirected statement, whose targets are its own inputs, and its
+/// redirects.
+#[derive(Clone, Copy)]
+struct Targets<'a> {
+    stmt: &'a Statement,
+    redirects: &'a [Redirect],
 }
 
 fn taint_redirected_call(
     stmt: &Statement,
-    redirects: &[Redirect],
+    outer: Targets,
     tainted: &mut Tainted,
     just: &JustTainted,
     before: &SlotCx,
@@ -8248,7 +9009,7 @@ fn taint_redirected_call(
         handled: after.handled || suppressed || negated,
         ..*after
     };
-    if taint_redirected_command(body, redirects, tainted, just, before, &call_cx, diags) {
+    if taint_redirected_command(body, outer, tainted, just, before, &call_cx, diags) {
         return true;
     }
     let StmtKind::ReturnProducer(inner) = &body.kind else {
@@ -8258,16 +9019,19 @@ fn taint_redirected_call(
         handled: true,
         ..call_cx
     };
-    if !taint_redirected_call(inner, redirects, tainted, just, before, &handled, diags) {
+    if !taint_redirected_call(inner, outer, tainted, just, before, &handled, diags) {
         return false;
     }
     record_exit(tainted, is_self_tail_producer(inner, after.fname), after);
     true
 }
 
+/// A redirected call: its words expand before its targets, so a helper a
+/// target calls (`> ${paths[$(index)]}`) writes after the words' `${x:!}`
+/// (DD#128 rule 9), and a helper a word calls writes before a target's.
 fn taint_redirected_command(
     body: &Statement,
-    redirects: &[Redirect],
+    outer: Targets,
     tainted: &mut Tainted,
     just: &JustTainted,
     before: &SlotCx,
@@ -8279,7 +9043,7 @@ fn taint_redirected_command(
     };
     taint_statement_inputs(body, tainted, before, diags);
     let recoverable = !after.handled || (after.attempting && after.attempts.contains(body));
-    taint_redirect_inputs(redirects, tainted, recoverable, after, diags);
+    taint_redirect_inputs(outer, tainted, recoverable, before, diags);
     let skipped = tainted.clone();
     taint_command(c, body.span, tainted, just, after, diags);
     if !recoverable {
@@ -8288,25 +9052,54 @@ fn taint_redirected_command(
     true
 }
 
+/// A redirected statement's own inputs, its targets: their disposals
+/// ([`consumed_names`]), then each target's captures and value calls beneath
+/// the redirects before it (DD#86), so a producer after `< FILE` reads that
+/// file rather than the stdin given; then each target as a read.
 fn taint_redirect_inputs(
-    redirects: &[Redirect],
-    tainted: &Tainted,
+    outer: Targets,
+    tainted: &mut Tainted,
     recoverable: bool,
     sx: &SlotCx,
     diags: &mut Vec<Diagnostic>,
 ) {
-    for redirect in redirects {
-        check_expr_taint(&redirect.target, tainted, sx.output, diags);
+    tainted.discharge_all(&consumed_names(outer.stmt));
+    let input = Origins::new();
+    for (index, redirect) in outer.redirects.iter().enumerate() {
+        let before = beneath(sx, &outer.redirects[..index], &input);
+        taint_target_inputs(&redirect.target, outer.stmt.span, tainted, &before, diags);
     }
+    outer
+        .stmt
+        .direct_exprs(&mut |target| check_expr_taint(target, tainted, sx.output, diags));
     if recoverable {
         sx.record_abort(tainted);
     }
 }
 
+/// One target's captures and value calls, walked as a statement's are
+/// ([`taint_cmdsub_bodies`], [`taint_arith_calls`]): a producer in a target
+/// is no capture condition.
+fn taint_target_inputs(
+    target: &Expr,
+    span: Span,
+    tainted: &mut Tainted,
+    sx: &SlotCx,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let producers = SlotCx {
+        handled: false,
+        condition_abort: None,
+        ..*sx
+    };
+    taint_capture_bodies(target.cmdsub_bodies(), tainted, &producers, diags);
+    taint_expr_arith_calls(target, span, tainted, sx, diags);
+}
+
 /// Taint a dispatch's subject, its patterns and each arm body. A pattern is
 /// a test operand like the subject (DD#66): `[[ $s == "$t" { … } ]]` reads
 /// `t` exactly as the boolean form `[[ $s == "$t" ]]` does. A pattern's
-/// capture body is walked with the statement's other captures
+/// capture producer is walked with the statement's other captures
 /// ([`taint_cmdsub_bodies`]) before dispatch, and the effects are unioned
 /// (DD#127). Every operand sees every capture's possible effect, conservatively
 /// over-approximating whichever pattern order runs.
@@ -8344,6 +9137,8 @@ fn taint_command(
     if command_can_abort(name, sx.handled) {
         sx.record_abort(tainted);
     }
+    let written = command_written_names(c);
+    check_overwrite(written.iter().map(String::as_str), span, tainted, sx, diags);
     if name == "attest" {
         taint_attest(c, span, tainted, just, sx, diags);
         return; // Don't check args of attest for taint
@@ -8357,7 +9152,7 @@ fn taint_command(
     }
     taint_call(c, name, span, tainted, sx, diags);
     if let Some(target) = tainted_read_target(c) {
-        taint_reader_target(c, target, tainted, sx);
+        taint_reader_target(c, target, span, tainted, sx);
     }
 }
 
@@ -8414,7 +9209,7 @@ fn command_can_abort(name: &str, handled: bool) -> bool {
     }
 }
 
-fn taint_reader_target(c: &Command, target: &str, tainted: &mut Tainted, sx: &SlotCx) {
+fn taint_reader_target(c: &Command, target: &str, span: Span, tainted: &mut Tainted, sx: &SlotCx) {
     let name = expr_literal_str(&c.name);
     let (input, origins) = reader_origins(name, sx);
     sx.record_input(
@@ -8431,6 +9226,7 @@ fn taint_reader_target(c: &Command, target: &str, tainted: &mut Tainted, sx: &Sl
         tainted.insert(target.to_string());
         tainted.add_origins(target, origins);
     }
+    tainted.acquire(target, span);
 }
 
 fn reader_origins(name: &str, cx: &SlotCx) -> (ReaderInput, Origins) {
@@ -8450,7 +9246,7 @@ fn resolve_unset_replacement(c: &Command, tainted: &mut Tainted, sx: &SlotCx) {
     };
     for target in targets {
         if target.index.is_none() {
-            sx.resolve_replacement(target.name, tainted);
+            sx.replace_clean(target.name, tainted);
         }
     }
 }
@@ -8472,25 +9268,20 @@ fn check_command_reads(
 
 /// `read VAR` / `mapfile VAR`: mark the rightmost non-flag argument
 /// as the variable being assigned, so it becomes tainted.
-/// DD#99: does this command split a value that is ALREADY in the program,
-/// rather than reading one in from outside?
 ///
-/// `read ARRAY` reads stdin — external, so its target is tainted by
+/// DD#99: `read ARRAY` reads stdin — external, so its target is tainted by
 /// definition. `read SRC ARRAY` splits `SRC`, which the program already
-/// holds. The source is an ordinary read, checked like every other read by the
-/// arg walk below; DD#24's "no propagation" then makes the result clean,
-/// exactly as `x=$y` is clean when `y` is. Tainting the target regardless made
-/// a clean split unusable and pushed the author toward a reflexive `attest` —
-/// laundering by habit, which is worse than the taint it worked around.
-fn is_value_split(name: &str, c: &Command) -> bool {
-    name == "read" && c.args.len() == 2
-}
-
+/// holds ([`Command::is_value_split`]). The source is an ordinary read,
+/// checked like every other read by the arg walk; DD#24's "no propagation"
+/// then makes the result clean, exactly as `x=$y` is clean when `y` is.
+/// Tainting the target regardless made a clean split unusable and pushed the
+/// author toward a reflexive `attest` — laundering by habit, which is worse
+/// than the taint it worked around.
 fn tainted_read_target(c: &Command) -> Option<&str> {
     let name = expr_literal_str(&c.name);
     match name {
         "argv" if argv_command_is_splat(c) => return None,
-        "read" if is_value_split(name, c) => return None,
+        "read" if c.is_value_split() => return None,
         "read" | "readline" | "mapfile" | "argv" => {}
         _ => return None,
     }
@@ -8499,6 +9290,12 @@ fn tainted_read_target(c: &Command) -> Option<&str> {
         .rev()
         .map(expr_literal_str)
         .find(|s| !s.starts_with('-') && !s.is_empty())
+}
+
+/// [`tainted_read_target`] for a reader of its input — stdin or a pipe — that
+/// a DD#127 output producer can feed. `argv` reads the arguments instead.
+pub(crate) fn input_read_target(c: &Command) -> Option<&str> {
+    tainted_read_target(c).filter(|_| expr_literal_str(&c.name) != "argv")
 }
 
 /// The names a predicate may read while still tainted: the attested
@@ -8641,7 +9438,9 @@ fn predicate_code(stmt: &Statement, functions: &HashSet<&str>, found: &mut Vec<(
 /// **Total over `ExprKind` on purpose — do not add a wildcard.**
 fn predicate_node(e: &Expr, functions: &HashSet<&str>, found: &mut Vec<(Span, String)>) {
     let what = match &e.kind {
-        ExprKind::CommandSubstitution(body) => capture_in_predicate(body, functions),
+        ExprKind::CommandSubstitution(capture) => {
+            capture_in_predicate(capture.producer(), functions)
+        }
         ExprKind::SlurpFile(_) => "`$(<…)` reads a file".to_string(),
         ExprKind::Arithmetic(_) => "`$(( … ))` evaluates arithmetic".to_string(),
         ExprKind::Literal(_)
@@ -8659,30 +9458,36 @@ fn predicate_node(e: &Expr, functions: &HashSet<&str>, found: &mut Vec<(Span, St
 }
 
 /// What a `$( … )` in a predicate would run.
-fn capture_in_predicate(body: &[Statement], functions: &HashSet<&str>) -> String {
-    const BODY: &str = "`$( … )` runs something other than one plain command";
-    let [stmt] = body else {
-        return BODY.to_string();
+fn capture_in_predicate(producer: &Producer, functions: &HashSet<&str>) -> String {
+    const NOT_PLAIN: &str = "`$( … )` runs something other than one plain command";
+    // The head beneath any `-` and redirect: `$(f 2>e)` still calls `f`.
+    let head = match &producer.statement().stage_body().kind {
+        StmtKind::Command(c) => Some(expr_literal_str(&c.name)),
+        _ => None,
     };
-    let head = single_value_command(body).map(|c| expr_literal_str(&c.name));
-    if matches!(stmt.kind, StmtKind::Suppressed(_)) && !matches!(head, Some("sub" | "gsub")) {
+    if matches!(producer.statement().kind, StmtKind::Suppressed(_))
+        && !matches!(head, Some("sub" | "gsub"))
+    {
         return "`$(- …)` is a suppressed capture".to_string();
     }
     let Some(head) = head else {
-        return BODY.to_string();
+        return NOT_PLAIN.to_string();
     };
     if functions.contains(head) {
         return format!("`$({head} …)` calls function `{head}`");
     }
-    // DD#63: the `s///` sugar desugars to this very call and leaves no mark,
-    // so name both spellings rather than only the one the user may not have
-    // written.
-    let sugar = match head {
+    format!("`$({head} …)` runs `{head}`{}", sub_sugar_note(head))
+}
+
+/// DD#63: the `s///` sugar desugars to a `sub` / `gsub` call and leaves no
+/// mark, so name both spellings rather than only the one the user may not
+/// have written.
+fn sub_sugar_note(head: &str) -> &'static str {
+    match head {
         "sub" => " (a `${…:s/…/…/}` expansion is that call)",
         "gsub" => " (a `${…:s/…/…/g}` expansion is that call)",
         _ => "",
-    };
-    format!("`$({head} …)` runs `{head}`{sugar}")
+    }
 }
 
 /// The calls in a DD#93 Part D conversion's value, reported at the
@@ -8889,21 +9694,27 @@ fn report_output_ownership(
     for origin in origins {
         match origin {
             TaintOrigin::Shared(name) => {
-                let why = shared_reason(&cx.fns[name])
-                    .expect("an owned output path names a shared function");
+                let sites: Vec<_> = cx
+                    .shared_output_sites(name)
+                    .expect("an owned output path names a function whose output it owns")
+                    .iter()
+                    .map(Site::to_string)
+                    .collect();
                 let mut diag = site.clone();
                 diag.message = format!(
-                    "{}: `{name}` is shared ({why}). Capture and attest inside \
-                     `{name}`, then export through a compiler-owned buffer \
-                     (DD#127). Kernel reads remain tainted; use `:!` at the \
-                     use site to take the result on trust",
-                    site.message
+                    "{}: `{name}` is shared (its output reaches the acquisitions \
+                     at {}). Capture and attest inside `{name}`, then export \
+                     through a compiler-owned buffer (DD#127). Kernel reads \
+                     remain tainted; use `:!` at the use site to take the \
+                     result on trust",
+                    site.message,
+                    sites.join(", ")
                 );
                 diags.push(diag);
             }
             TaintOrigin::Incoming
             | TaintOrigin::Stdin
-            | TaintOrigin::AbandonedShared(_)
+            | TaintOrigin::Abandoned(_)
             | TaintOrigin::Unrefreshed => {
                 cx.body.defer_ownership(origin, site);
             }
@@ -8914,13 +9725,14 @@ fn report_output_ownership(
 fn source_origins(expr: &Expr, cx: &SlotCx) -> Origins {
     let mut origins = Origins::new();
     crate::ir::walk_expr_tree(expr, &mut |node| {
-        let ExprKind::CommandSubstitution(body) = &node.kind else {
+        let ExprKind::CommandSubstitution(capture) = &node.kind else {
             return;
         };
-        if cx.output.capture(body) {
+        let producer = capture.producer().statement();
+        if cx.output.capture(node.source, producer) {
             origins.extend(output_origins(
-                body,
-                body.source,
+                std::slice::from_ref(producer),
+                node.source,
                 OutputQuerySite::Capture,
                 cx,
             ));
@@ -8985,7 +9797,9 @@ fn output_origins(
 /// throughout, which is what made this a hole rather than a policy.
 fn is_taint_source(expr: &Expr, output: &OutputTaint) -> bool {
     match &expr.kind {
-        ExprKind::CommandSubstitution(stmts) => output.capture(stmts),
+        ExprKind::CommandSubstitution(capture) => {
+            output.capture(expr.source, capture.producer().statement())
+        }
         ExprKind::DoubleQuoted(parts) | ExprKind::Concat(parts) | ExprKind::Array(parts) => {
             parts.iter().any(|part| is_taint_source(part, output))
         }
@@ -9012,7 +9826,7 @@ fn is_taint_source(expr: &Expr, output: &OutputTaint) -> bool {
                     .as_deref()
                     .is_some_and(|e| is_taint_source(e, output))
         }
-        // `$(( … ))` reaches its operands through expansion leaves, like
+        // `$(( … ))` reaches its word operands, like
         // [`arith_uses_tainted`]. No source can reach one today (a bare
         // `$(( $(getenv X) ))` is SB4020 at parse), but see the note above
         // about wildcards staying harmless.
@@ -9031,11 +9845,11 @@ fn is_taint_source(expr: &Expr, output: &OutputTaint) -> bool {
     }
 }
 
-/// `$(( … ))` reaches its operands through expansion leaves; the source-side
+/// `$(( … ))` reaches its word operands; the source-side
 /// twin of [`arith_uses_tainted`].
 fn arith_is_taint_source(arith: &ArithExpr, output: &OutputTaint) -> bool {
     let mut found = false;
-    crate::ir::walk_arith_expansion_roots(arith, &mut |e| {
+    walk_arith_taint_operands(arith, &mut |e| {
         found = found || is_taint_source(e, output);
     });
     found
@@ -9047,16 +9861,14 @@ fn arith_is_taint_source(arith: &ArithExpr, output: &OutputTaint) -> bool {
 /// a `attest` predicate. This covers `$(getenv …)`, `$(arg N)`, and
 /// external `$(/abs …)`. `$(argv …)` is deliberately excluded: it is an
 /// array splat governed by the splat-context check (SB5025), not a scalar.
-fn cmdsub_is_scalar_taint_source(stmts: &Body, output: &OutputTaint) -> bool {
+fn cmdsub_is_scalar_taint_source(expr: &Expr, capture: &Capture, output: &OutputTaint) -> bool {
+    let producer = capture.producer().statement();
     // A splat-spelled `argv` is an array splat (SB5025 elsewhere), not a
-    // scalar source — don't double-diagnose it. `cmdsub_command_is(.., "argv")`
-    // was the test and it matched the *name* on `stmts.first()`, so it also
-    // swallowed the out-param fill: `$(argv 0 b; …)` was silently exempted
-    // from a taint check it should get.
-    if stmts.iter().any(is_argv_splat_stmt) {
+    // scalar source — don't double-diagnose it.
+    if is_argv_splat_stmt(producer) {
         return false;
     }
-    output.capture(stmts)
+    output.capture(expr.source, producer)
 }
 
 /// The `${…}` arm of [`expr_uses_tainted`], split out to keep that dispatcher
@@ -9135,11 +9947,11 @@ fn expr_uses_tainted(expr: &Expr, tainted: &HashSet<String>) -> bool {
     }
 }
 
-/// `$(( … ))` reaches its reads through expansion leaves; mirrors
+/// `$(( … ))` reaches its word reads; mirrors
 /// [`check_arith_taint`], which is the diagnostic-emitting twin of this.
 fn arith_uses_tainted(arith: &ArithExpr, tainted: &HashSet<String>) -> bool {
     let mut found = false;
-    crate::ir::walk_arith_expansion_roots(arith, &mut |e| {
+    walk_arith_taint_operands(arith, &mut |e| {
         found = found || expr_uses_tainted(e, tainted);
     });
     found
@@ -9204,8 +10016,8 @@ fn check_expr_taint(
         // The reads *inside* the substitution (`$(join a ,)` where `a` is
         // tainted) are checked where its body is walked, by the same transfer
         // functions as any statement (`taint_cmdsub_bodies`).
-        ExprKind::CommandSubstitution(stmts) => {
-            check_bare_cmdsub_taint(stmts, expr.span, output, diags)
+        ExprKind::CommandSubstitution(capture) => {
+            check_bare_cmdsub_taint(expr, capture, output, diags)
         }
         // `[[ … ]]` test operands are read positions — a tainted variable or a
         // tainted read inside a `$( )` operand is a use without attest. These
@@ -9263,23 +10075,52 @@ fn check_parts_taint(
     }
 }
 
-/// DD#24: reads inside `$(( … ))` / `(( … ))` are use-sites like any other.
+/// Visit embedded expressions and scalar intrinsic word operands once each.
+/// DD#102's `(strlen $s)` reads a string without a disposition; `(strlen s)`
+/// is literal text. Reuse lowering's reconstruction rather than classifying
+/// those operands again. `len` retains its separate cardinality exemption.
 ///
-/// A bare name in arithmetic needs no arm: a *string* one is SB4030 (DD#77
-/// requires a disposition, which lands in the `Expansion` leaf this does
-/// visit), and an *int* one cannot be tainted — every construction route is
-/// refused first (`int n=$(getenv X)`/`$(arg N)`/`$(cmd)` are SB4030, and
-/// `read` targets an array, DD#99). If a tainted int ever becomes
-/// constructible, this is the function that needs the extra arm.
+/// Outside word operands, a bare string is SB4030 (DD#77) and an int cannot
+/// acquire taint: its source construction or ordinary read is rejected first.
+fn walk_arith_taint_operands(arith: &ArithExpr, f: &mut impl FnMut(&Expr)) {
+    crate::ir::walk_arith_nodes_pruned(arith, &mut |node| {
+        if let ArithExprKind::Expansion(expr) = &node.kind {
+            f(expr);
+            return false;
+        }
+        let ArithExprKind::FuncCall { name, args } = &node.kind else {
+            return true;
+        };
+        if !is_scalar_operand_intrinsic(name) {
+            return true;
+        }
+        visit_intrinsic_taint_operands(args, f);
+        false
+    });
+}
+
+fn visit_intrinsic_taint_operands(args: &[ArithExpr], f: &mut impl FnMut(&Expr)) {
+    for arg in args {
+        // SB4045 rejects operands that cannot be reconstructed.
+        let Some(kind) = crate::transform::expr_handlers::intrinsic_operand_kind(arg) else {
+            continue;
+        };
+        f(&Expr {
+            kind,
+            span: arg.span,
+            source: arg.source,
+        });
+    }
+}
+
+/// DD#24: reads inside `$(( … ))` / `(( … ))` are use-sites like any other.
 fn check_arith_taint(
     arith: &ArithExpr,
     tainted: &HashSet<String>,
     output: &OutputTaint,
     diags: &mut Vec<Diagnostic>,
 ) {
-    crate::ir::walk_arith_expansion_roots(arith, &mut |e| {
-        check_expr_taint(e, tainted, output, diags)
-    });
+    walk_arith_taint_operands(arith, &mut |e| check_expr_taint(e, tainted, output, diags));
 }
 
 /// Taint-check the operands of a `[[ … ]]` test — each is a read position.
@@ -9376,7 +10217,7 @@ fn check_value_index_reads(
         // `${x:-…}` — the default is a value position (DD#78), the index is a
         // read position, and `!` overrides neither of the *inner* reads.
         ExprKind::ParameterExpansion(pe) => pexp_value_index_reads(pe, tainted, output, diags),
-        // `$(( … ))` reaches its operands through expansion leaves.
+        // `$(( … ))` reaches its word operands.
         ExprKind::Arithmetic(a) => arith_value_index_reads(a, tainted, output, diags),
         // Nothing to descend: a bare variable read is `expr_uses_tainted`'s
         // question, a `$( )` body is walked as statements, `$(<f)` has no
@@ -9432,7 +10273,7 @@ fn arith_value_index_reads(
     output: &OutputTaint,
     diags: &mut Vec<Diagnostic>,
 ) {
-    crate::ir::walk_arith_expansion_roots(arith, &mut |e| {
+    walk_arith_taint_operands(arith, &mut |e| {
         check_value_index_reads(e, tainted, output, diags);
     });
 }
@@ -9479,14 +10320,14 @@ fn check_collection_reader_taint(
 }
 
 fn check_bare_cmdsub_taint(
-    stmts: &Body,
-    span: Span,
+    expr: &Expr,
+    capture: &Capture,
     output: &OutputTaint,
     diags: &mut Vec<Diagnostic>,
 ) {
-    if cmdsub_is_scalar_taint_source(stmts, output) {
+    if cmdsub_is_scalar_taint_source(expr, capture, output) {
         diags.push(Diagnostic::error_span(
-            span,
+            expr.span,
             "SB5020",
             "tainted command substitution used without attest — assign it \
              to a variable and attest before use"
@@ -9508,13 +10349,37 @@ fn check_bare_cmdsub_taint(
 /// declaration names, `for` loop variables, and read/mapfile targets.
 /// Descends structural bodies (same scope), not functions or captures.
 pub(crate) fn collect_scope_names(stmts: &[Statement], set: &mut HashSet<String>) {
+    walk_scope_region(stmts, &mut |stmt| insert_stmt_scope_names(stmt, set));
+}
+
+/// Visit every statement of one scope's region: `stmts` and the bodies their
+/// own syntax names (sash has no block scope), but not a function body, which
+/// is a scope of its own (DD#86). A capture is no scope (DD#139), but its
+/// producer binds no name in a valid program (SB5113, and SB4045 for a fill),
+/// so the region does not reach into one either.
+fn walk_scope_region<'a>(stmts: &'a [Statement], f: &mut impl FnMut(&'a Statement)) {
     for stmt in stmts {
-        collect_stmt_scope_names(stmt, set);
+        f(stmt);
+        for body in region_bodies(stmt) {
+            walk_scope_region(body, f);
+        }
     }
 }
 
+/// The bodies that continue `stmt`'s scope region: its structural bodies,
+/// unless it is a function definition, whose body is a scope of its own.
+fn region_bodies(stmt: &Statement) -> Vec<&[Statement]> {
+    if matches!(stmt.kind, StmtKind::Function(_)) {
+        return Vec::new();
+    }
+    stmt.structural_bodies()
+}
+
+/// The names one statement introduces in its own right; its bodies are
+/// [`walk_scope_region`]'s to visit.
+///
 /// Total over `StmtKind`; do not add a wildcard.
-fn collect_stmt_scope_names(stmt: &Statement, set: &mut HashSet<String>) {
+fn insert_stmt_scope_names(stmt: &Statement, set: &mut HashSet<String>) {
     match &stmt.kind {
         StmtKind::Assignment(a) => {
             set.insert(a.name.clone());
@@ -9522,11 +10387,10 @@ fn collect_stmt_scope_names(stmt: &Statement, set: &mut HashSet<String>) {
         StmtKind::Declaration(d) => insert_decl_names(d, set),
         StmtKind::For(f) => {
             set.insert(f.variable.clone());
-            collect_scope_names(&f.body, set);
         }
         StmtKind::Command(c) => command_bound_names(c, set),
-        StmtKind::Function(_) => {} // separate scope — do not collect
-        StmtKind::Pipeline(_)
+        StmtKind::Function(_)
+        | StmtKind::Pipeline(_)
         | StmtKind::If(_)
         | StmtKind::While(_)
         | StmtKind::CFor(_)
@@ -9537,7 +10401,7 @@ fn collect_stmt_scope_names(stmt: &Statement, set: &mut HashSet<String>) {
         | StmtKind::Suppressed(_)
         | StmtKind::Negated(_)
         | StmtKind::ReturnProducer(_)
-        | StmtKind::ArithTest(_) => collect_child_scope_names(stmt, set),
+        | StmtKind::ArithTest(_) => {}
     }
 }
 
@@ -9547,10 +10411,28 @@ fn insert_decl_names(d: &Declaration, set: &mut HashSet<String>) {
     }
 }
 
-fn collect_child_scope_names(stmt: &Statement, set: &mut HashSet<String>) {
-    for body in stmt.structural_bodies() {
-        collect_scope_names(body, set);
+/// The collection kind each name in one scope's region is introduced with: a
+/// declaration's keyword (`Scalar` for a scalar declaration), else an indexed
+/// array for a bulk fill's target ([`insert_auto_collection_target`]). A name
+/// it omits is no collection either. The region is [`collect_scope_names`]',
+/// so a kind is read from the same statements that make the name visible.
+fn collect_region_kinds(stmts: &[Statement], kinds: &mut HashMap<String, TargetKind>) {
+    let mut filled = HashSet::new();
+    walk_scope_region(stmts, &mut |stmt| {
+        insert_decl_kinds(&stmt.kind, kinds);
+        insert_auto_collection_target(&stmt.kind, &mut filled);
+    });
+    for name in filled {
+        kinds.entry(name).or_insert(TargetKind::Array);
     }
+}
+
+fn insert_decl_kinds(kind: &StmtKind, kinds: &mut HashMap<String, TargetKind>) {
+    let StmtKind::Declaration(d) = kind else {
+        return;
+    };
+    let kind = decl_target_kind(d);
+    kinds.extend(d.assignments.iter().map(|a| (a.name.clone(), kind)));
 }
 
 /// Every name a command binds: [`collect_read_targets`]' out-params and
@@ -9617,6 +10499,8 @@ fn handled_elsewhere(name: &str) -> bool {
         // DD#100: `A`..`E` are bound by the caller, never assigned in scope.
         // SB5065 owns them (in-scope inside a function, rejected at top level).
         || is_collection_slot(name)
+        // DD#75 §5: so is `args`, and SB5024 rejects it outside a function.
+        || name == "args"
 }
 
 /// DD#62 Model B: reject a scalar read of a name introduced nowhere in
@@ -9629,11 +10513,9 @@ pub fn check_undeclared_reads(program: &Program) -> Vec<Diagnostic> {
     for body in program.bodies() {
         collect_scope_names(body, &mut globals);
     }
-    // DD#58: a bare name in arithmetic may be a nullary int-function call
-    // (`$((f))`), so a defined function name is a valid reference — collect
-    // them so the B2 arith-read check doesn't flag them as undeclared.
-    let funcs: HashSet<_> = program.function_defs().map(|f| f.name.clone()).collect();
-    globals.extend(funcs.iter().cloned());
+    // DD#58: function names stay out of `globals` — a function is not a
+    // variable. The sink tells a bare arithmetic call (`$(( g ))`) from a read.
+    let funcs = function_returns(program);
     let mut sink = ReadSink {
         mode: SinkMode::Flag(&mut diags),
         funcs: &funcs,
@@ -9641,7 +10523,7 @@ pub fn check_undeclared_reads(program: &Program) -> Vec<Diagnostic> {
     for body in program.bodies() {
         check_reads_in_scope(body, &globals, &mut sink);
     }
-    diags
+    dedup_identical(diags)
 }
 
 /// DD#100: which collection slots a function touches. A slot is bound by the
@@ -9806,17 +10688,14 @@ fn collect_slot_arg_reads(
     usage: &HashMap<String, SlotUse>,
     reads: &mut HashSet<String>,
 ) {
-    for stmt in stmts {
+    // DD#100: a call inside `$( … )` is still a call, so `s=$(f =q)` is a
+    // read of `q` on exactly the same terms. `walk_stmt_tree` reaches a
+    // capture's producer through `child_bodies()`, like any nested body.
+    walk_stmt_tree(stmts, &mut |stmt| {
         if let StmtKind::Command(c) = &stmt.kind {
             push_slot_arg_reads(c, usage, reads);
         }
-        // DD#100: a call inside `$( … )` is still a call, so `s=$(f =q)` is a
-        // read of `q` on exactly the same terms. `child_bodies()` yields a
-        // substitution body, so the ordinary recursion reaches it.
-        for body in stmt.child_bodies() {
-            collect_slot_arg_reads(body, usage, reads);
-        }
-    }
+    });
 }
 
 fn push_slot_arg_reads(c: &Command, usage: &HashMap<String, SlotUse>, reads: &mut HashSet<String>) {
@@ -9992,7 +10871,7 @@ fn push_read_target_writes(c: &Command, span: Span, out: &mut Vec<(String, Span)
 /// so `collect_value_fn_operands` adds them.
 fn collect_reads(stmts: &[Statement], set: &mut HashSet<String>) {
     let empty = HashSet::new();
-    let no_funcs = HashSet::new();
+    let no_funcs = HashMap::new();
     let mut sink = ReadSink {
         mode: SinkMode::Collect(set),
         funcs: &no_funcs,
@@ -10074,8 +10953,9 @@ pub fn check_len_operands(program: &Program) -> Vec<Diagnostic> {
     for body in program.bodies() {
         collect_scope_names(body, &mut globals);
     }
+    let funcs: HashSet<&str> = program.function_defs().map(|f| f.name.as_str()).collect();
     for body in program.bodies() {
-        check_len_in_scope(body, &globals, false, &mut diags);
+        check_len_in_scope(body, &globals, &funcs, &mut diags);
     }
     diags
 }
@@ -10125,13 +11005,10 @@ fn flag_join_separator(expr: &Expr, diags: &mut Vec<Diagnostic>) {
 
 /// The `join` command inside a `$( )`, if this expression is one.
 fn join_call(expr: &Expr) -> Option<&Command> {
-    let ExprKind::CommandSubstitution(stmts) = &expr.kind else {
+    let ExprKind::CommandSubstitution(capture) = &expr.kind else {
         return None;
     };
-    let StmtKind::Command(c) = stmts.first().map(|s| &s.kind)? else {
-        return None;
-    };
-    (expr_literal_str(&c.name) == "join").then_some(c)
+    sole_cmdsub_command(capture, "join")
 }
 
 fn flag_join_arity(expr: &Expr, diags: &mut Vec<Diagnostic>) {
@@ -10189,7 +11066,19 @@ fn classify_operand(expr: &Expr) -> OperandForm {
 /// scalar): both are the expansion form disagreeing with the variable's
 /// type. Use `@a` for the values, `${a[i]}` for one element, or
 /// `$(len a)` / `$(join a SEP)`.
-pub fn check_collection_scalar_read(program: &Program) -> Vec<Diagnostic> {
+///
+/// Every scalar spelling counts, not only `$a`: `${a}`, `${a:-d}`, `${a:?m}`,
+/// `${a:~}`, `${a:off:len}` and `${a:!}` are the same read. They escaped while
+/// only `$a` was checked — `${a:-d}` answered the default for a full array, and
+/// `/bin/echo ${a}` handed the table pointer to `execve` as a C string.
+///
+/// A function's inputs are collections too. `A`..`E` and `args` have no
+/// declaration, so they are recognized by the identity the resolver gave the
+/// occurrence (DD#86), not by name: `$A` and `$args` printed nothing.
+pub fn check_collection_scalar_read(
+    program: &Program,
+    names: &crate::bindings::SourceNames,
+) -> Vec<Diagnostic> {
     let mut collections = HashSet::new();
     let mut auto = HashSet::new();
     let mut scalars = HashSet::new();
@@ -10203,13 +11092,49 @@ pub fn check_collection_scalar_read(program: &Program) -> Vec<Diagnostic> {
     // reports it against the offending `read`/`argv` rather than against an
     // earlier read that is correct as written.
     collections.extend(auto.into_iter().filter(|n| !scalars.contains(n)));
+    let cx = ScalarReadCx {
+        collections: &collections,
+        names,
+    };
     let mut diags = Vec::new();
     for stmt in program.bodies().flatten() {
         crate::ir::walk_all_exprs(stmt, &mut |e| {
-            flag_collection_scalar_read(e, &collections, &mut diags);
+            flag_collection_scalar_read(e, &cx, &mut diags);
         });
     }
     diags
+}
+
+struct ScalarReadCx<'a> {
+    collections: &'a HashSet<String>,
+    names: &'a crate::bindings::SourceNames,
+}
+
+impl ScalarReadCx<'_> {
+    /// Is `name`, read at `source`, a collection?
+    fn is_collection(&self, name: &str, source: NodeSource) -> bool {
+        self.collections.contains(name)
+            || source
+                .id
+                .and_then(|id| self.names.references.get(&id))
+                .is_some_and(|used| is_input_collection(&used.binding, name))
+    }
+}
+
+/// A function input that is a collection: a slot, or `args` itself. The other
+/// argument names (`$1`, `$#`, `$@`) are scalars or the positional splat.
+fn is_input_collection(binding: &crate::bindings::BindingRef, name: &str) -> bool {
+    match binding {
+        crate::bindings::BindingRef::Slot { .. } => true,
+        crate::bindings::BindingRef::Arguments(_) => name == "args",
+        crate::bindings::BindingRef::Ordinary(_) => false,
+    }
+}
+
+/// `${name…}` reading `name` as a scalar: not a splat (`@name` and its
+/// dispositions) and not a cell subject (`${a[i]:-d}`).
+fn is_scalar_sigil_read(pe: &ParameterExpansion) -> bool {
+    pe.index.is_none() && !is_splat_expansion(pe)
 }
 
 /// SB5068: a subscript whose subject is not a collection.
@@ -10225,30 +11150,39 @@ pub fn check_collection_scalar_read(program: &Program) -> Vec<Diagnostic> {
 ///
 /// A name introduced nowhere is left to SB5031 — an undefined variable is a
 /// different mistake with its own diagnostic.
-pub fn check_scalar_subscript(program: &Program) -> Vec<Diagnostic> {
-    let mut subscriptable = HashSet::new();
-    let mut introduced = HashSet::new();
-    for block in program_scopes(program) {
-        collect_subscriptable_names(block, &mut subscriptable);
-        collect_scope_names(block, &mut introduced);
-    }
+///
+/// "Introduced" is the resolver's binding set, not a scope enumeration of this
+/// pass's own. A name bound by an attest predicate is a local of that scope
+/// (DD#86), as one first introduced inside a `$( … )` capture was before
+/// DD#139, and an enumeration of the top level and function bodies alone
+/// missed both: the subscript reached codegen and read a scalar as a table
+/// there (journal 701). The program is bound, so every local carries its own
+/// identity and one program-wide set is exact.
+pub fn check_scalar_subscript(
+    program: &Program,
+    names: &crate::bindings::SourceNames,
+) -> Vec<Diagnostic> {
+    let subscriptable = program_subscriptable_names(program);
     let mut diags = Vec::new();
-    for block in program_scopes(program) {
+    // `walk_stmt_tree` already enters function bodies and capture producers,
+    // so each statement is visited — and each subject reported — once.
+    for block in program.bodies() {
         crate::ir::walk_stmt_tree(block, &mut |stmt| {
-            flag_scalar_subscripts(stmt, &subscriptable, &introduced, &mut diags);
+            flag_scalar_subscripts(stmt, &subscriptable, names, &mut diags);
         });
     }
     diags
 }
 
-/// The top-level statement blocks, plus every function body — so a
-/// program-wide union covers names introduced inside functions too. Sound
-/// because sash forbids shadowing: one name, one meaning, program-wide.
-fn program_scopes(program: &Program) -> Vec<&[Statement]> {
-    program
-        .bodies()
-        .chain(program.function_defs().map(|f| f.body.as_slice()))
-        .collect()
+/// Every name the program may subscript or splat. `walk_stmt_tree` reaches
+/// function bodies, so the union covers their declarations too; a capture's
+/// producer declares nothing (SB5113, DD#139).
+fn program_subscriptable_names(program: &Program) -> HashSet<String> {
+    let mut subscriptable = HashSet::new();
+    for block in program.bodies() {
+        collect_subscriptable_names(block, &mut subscriptable);
+    }
+    subscriptable
 }
 
 /// Names a subscript may legitimately address: `-a`/`-A` declarations, plus the
@@ -10268,7 +11202,7 @@ fn collect_subscriptable_names(stmts: &[Statement], set: &mut HashSet<String>) {
 fn flag_scalar_subscripts(
     stmt: &Statement,
     subscriptable: &HashSet<String>,
-    introduced: &HashSet<String>,
+    names: &crate::bindings::SourceNames,
     diags: &mut Vec<Diagnostic>,
 ) {
     let mut subjects = Vec::new();
@@ -10276,29 +11210,32 @@ fn flag_scalar_subscripts(
     diags.extend(
         subjects
             .iter()
-            .filter(|(n, _)| subscript_subject_is_scalar(n, subscriptable, introduced))
+            .filter(|(n, _)| subscript_subject_is_scalar(n, subscriptable, names))
             .map(|(n, span)| scalar_subscript_diag(n, *span)),
     );
 }
 
 /// Every subscript *subject* in a statement, with the span to report it at.
 /// Three walk sites, because the faces are not all reachable from one:
-/// expressions (which carry `[[ ]]` operands and quoted parts), the assignment
-/// lvalue (`s[0]=x` — the subject is a statement field, present in no
-/// expression), and arithmetic (`ArithExpr::Subscript`, which
-/// `walk_arith_var_reads` deliberately skips).
+/// owned expressions (including imports inside arithmetic tests), the
+/// assignment lvalue (`s[0]=x` — the subject is a statement field, present in
+/// no expression), and bare arithmetic subscripts (whose walker deliberately
+/// skips those imports).
 fn subscript_subjects(stmt: &Statement, out: &mut Vec<(String, Span)>) {
     match &stmt.kind {
         StmtKind::Assignment(a) if a.index.is_some() => out.push((a.name.clone(), stmt.span)),
         StmtKind::ArithTest(arith) => push_arith_subjects(arith, stmt.span, out),
         _ => {}
     }
-    stmt.direct_exprs(&mut |e| crate::ir::walk_expr_tree(e, &mut |x| push_expr_subject(x, out)));
+    crate::ir::walk_own_exprs(stmt, &mut |e| push_expr_subject(e, out));
 }
 
 fn push_expr_subject(expr: &Expr, out: &mut Vec<(String, Span)>) {
     match &expr.kind {
         ExprKind::Subscript { name, .. } => out.push((name.clone(), expr.span)),
+        ExprKind::ParameterExpansion(pe) if pe.index.is_some() => {
+            out.push((pe.name.clone(), expr.span));
+        }
         ExprKind::Arithmetic(a) => push_arith_subjects(a, expr.span, out),
         _ => {}
     }
@@ -10309,13 +11246,14 @@ fn push_arith_subjects(a: &crate::ir::ArithExpr, span: Span, out: &mut Vec<(Stri
 }
 
 /// `args` and the DD#100 slots `A`..`E` are collections with no declaration in
-/// scope; an unintroduced name belongs to SB5031, not here.
+/// scope; a name with no binding is introduced nowhere and belongs to SB5031,
+/// not here.
 fn subscript_subject_is_scalar(
     name: &str,
     subscriptable: &HashSet<String>,
-    introduced: &HashSet<String>,
+    names: &crate::bindings::SourceNames,
 ) -> bool {
-    introduced.contains(name)
+    names.bindings.contains_key(name)
         && !subscriptable.contains(name)
         && !is_collection_slot(name)
         && name != "args"
@@ -10346,19 +11284,19 @@ fn scalar_subscript_diag(name: &str, span: Span) -> Diagnostic {
 /// reached codegen and ICE'd there too. It is rejected here under SB5031's own
 /// code, matching `splat_not_subscriptable_diag`, which already reports a
 /// splat misuse that way.
-pub fn check_scalar_splat(program: &Program) -> Vec<Diagnostic> {
-    let mut splattable = HashSet::new();
-    let mut introduced = HashSet::new();
-    for block in program_scopes(program) {
-        collect_subscriptable_names(block, &mut splattable);
-        collect_scope_names(block, &mut introduced);
-    }
+///
+/// Introduction and the single walk are `check_scalar_subscript`'s.
+pub fn check_scalar_splat(
+    program: &Program,
+    names: &crate::bindings::SourceNames,
+) -> Vec<Diagnostic> {
+    let splattable = program_subscriptable_names(program);
     let mut diags = Vec::new();
-    for block in program_scopes(program) {
+    for block in program.bodies() {
         crate::ir::walk_stmt_tree(block, &mut |stmt| {
             stmt.direct_exprs(&mut |e| {
                 crate::ir::walk_expr_tree(e, &mut |x| {
-                    flag_scalar_splat(x, &splattable, &introduced, &mut diags);
+                    flag_scalar_splat(x, &splattable, names, &mut diags);
                 });
             });
         });
@@ -10369,13 +11307,13 @@ pub fn check_scalar_splat(program: &Program) -> Vec<Diagnostic> {
 fn flag_scalar_splat(
     expr: &Expr,
     splattable: &HashSet<String>,
-    introduced: &HashSet<String>,
+    names: &crate::bindings::SourceNames,
     diags: &mut Vec<Diagnostic>,
 ) {
     let Some(name) = splat_subject(expr) else {
         return;
     };
-    if subscript_subject_is_scalar(name, splattable, introduced) {
+    if subscript_subject_is_scalar(name, splattable, names) {
         diags.push(scalar_splat_diag(name, expr.span));
     }
 }
@@ -10494,6 +11432,10 @@ fn insert_auto_collection_target(kind: &StmtKind, set: &mut HashSet<String>) {
 /// An explicit `-a`/`-A` declaration is deliberately NOT filtered this way:
 /// there the keyword is authoritative, so `array a=(1); a=x; echo $a` must
 /// keep reporting SB5064 as it always has.
+///
+/// A bare assignment of a `( … )` literal binds a collection, not a scalar, so
+/// it does not count either. Counting it let `keys m b; b=(y z); echo $b`
+/// escape SB5064 and print an empty line (journal 702).
 fn collect_scalar_bindings(stmts: &[Statement], set: &mut HashSet<String>) {
     for stmt in stmts {
         insert_scalar_binding(&stmt.kind, set);
@@ -10510,8 +11452,15 @@ fn insert_scalar_binding(kind: &StmtKind, set: &mut HashSet<String>) {
                 set.insert(a.name.clone());
             }
         }
-        // `a[i]=v` writes an element, so it binds nothing.
-        StmtKind::Assignment(a) if a.index.is_none() => {
+        // `a[i]=v` writes an element and `a=( … )` binds a collection, so
+        // neither binds a scalar.
+        StmtKind::Assignment(a)
+            if a.index.is_none()
+                && !matches!(
+                    init_shape(&a.value),
+                    InitShape::ArrayLit | InitShape::AssocLit
+                ) =>
+        {
             set.insert(a.name.clone());
         }
         StmtKind::For(f) => {
@@ -10541,17 +11490,26 @@ fn is_collection_flags(flags: &[String]) -> bool {
     flags.iter().any(|f| f == "-a" || f == "-A")
 }
 
-fn flag_collection_scalar_read(
-    expr: &Expr,
-    collections: &HashSet<String>,
-    diags: &mut Vec<Diagnostic>,
-) {
+fn flag_collection_scalar_read(expr: &Expr, cx: &ScalarReadCx, diags: &mut Vec<Diagnostic>) {
     match &expr.kind {
-        ExprKind::SimpleExpansion(name) if collections.contains(name) => {
-            diags.push(collection_scalar_read_diag(name, expr.span));
+        ExprKind::SimpleExpansion(name) if cx.is_collection(name, expr.source) => {
+            diags.push(collection_scalar_read_diag(
+                &format!("${name}"),
+                name,
+                expr.span,
+            ));
+        }
+        ExprKind::ParameterExpansion(pe)
+            if is_scalar_sigil_read(pe) && cx.is_collection(&pe.name, expr.source) =>
+        {
+            let spelled = match pe.operator {
+                None => format!("${{{}}}", pe.name),
+                Some(_) => format!("${{{}…}}", pe.name),
+            };
+            diags.push(collection_scalar_read_diag(&spelled, &pe.name, expr.span));
         }
         ExprKind::Arithmetic(a) => {
-            flag_collection_arith_args(a, expr.span, collections, diags);
+            flag_collection_arith_args(a, expr.span, cx, diags);
         }
         _ => {}
     }
@@ -10563,40 +11521,43 @@ fn flag_collection_scalar_read(
 /// inside it, so the sexpr operand slot was the one place left where `$a` on a
 /// collection was neither rejected nor meaningful — `(strlen $a)` silently
 /// answered `0`, and `(f $a)` on a user int function ran the call with a
-/// missing operand. Ordinary arithmetic already rejects a collection operand
-/// (SB4030); only the call-argument slot escaped.
+/// missing operand. A collection in an int-operand position is type_check's
+/// SB4030 — `$(( q + 1 ))`, and `(f q)` or `(wait q)`, whose arguments are int
+/// operands — but that pass runs after this one, and a `len`/`strlen` operand
+/// is not an int operand at all. So the `$a` spelling is reported here, once,
+/// in every call's argument slot.
 fn flag_collection_arith_args(
     a: &ArithExpr,
     span: Span,
-    collections: &HashSet<String>,
+    cx: &ScalarReadCx,
     diags: &mut Vec<Diagnostic>,
 ) {
     walk_arith_funccalls(a, &mut |_, args| {
-        let read = args
-            .iter()
-            .filter_map(|arg| collection_dollar_var(arg, collections));
-        diags.extend(read.map(|name| collection_scalar_read_diag(name, span)));
+        let read = args.iter().filter_map(|arg| collection_dollar_var(arg, cx));
+        diags.extend(read.map(|name| collection_scalar_read_diag(&format!("${name}"), name, span)));
     });
 }
 
 /// `name` when `arg` is `$name` and `name` is a collection.
-fn collection_dollar_var<'a>(arg: &'a ArithExpr, collections: &HashSet<String>) -> Option<&'a str> {
+fn collection_dollar_var<'a>(arg: &'a ArithExpr, cx: &ScalarReadCx) -> Option<&'a str> {
     let ArithExpr {
         kind: ArithExprKind::DollarVar(name),
+        source,
         ..
     } = arg
     else {
         return None;
     };
-    collections.contains(name).then_some(name.as_str())
+    cx.is_collection(name, *source).then_some(name.as_str())
 }
 
-fn collection_scalar_read_diag(name: &str, span: Span) -> Diagnostic {
+/// `spelled` is the read as written: `$a`, `${a}` or `${a…}`.
+fn collection_scalar_read_diag(spelled: &str, name: &str, span: Span) -> Diagnostic {
     Diagnostic::error_span(
         span,
         "SB5064",
         format!(
-            "`${name}` reads the collection `{name}` with the scalar sigil, which \
+            "`{spelled}` reads the collection `{name}` with the scalar sigil, which \
              is neither the collection nor element 0 — use `@{name}` for its values, \
              `${{{name}[i]}}` for one element, or `$(len {name})` / `$(join {name} SEP)`"
         ),
@@ -10641,7 +11602,7 @@ pub fn check_collection_args(program: &Program) -> Vec<Diagnostic> {
         global_uses: &global_uses,
     };
     for block in program_blocks(program) {
-        check_call_args_in(block, &cx, &mut diags);
+        check_call_args_in(block, &cx, false, &mut diags);
     }
     diags
 }
@@ -10818,20 +11779,33 @@ fn collect_bulk_targets(stmts: &[Statement], set: &mut HashSet<String>) {
     }
 }
 
-fn check_call_args_in(stmts: &[Statement], cx: &CallArgCx, diags: &mut Vec<Diagnostic>) {
+/// `in_function`: whether a named function encloses `stmts`, so that `args`
+/// is bound.
+fn check_call_args_in(
+    stmts: &[Statement],
+    cx: &CallArgCx,
+    in_function: bool,
+    diags: &mut Vec<Diagnostic>,
+) {
     for stmt in stmts {
-        check_stmt_call_args(stmt, cx, diags);
+        check_stmt_call_args(stmt, cx, in_function, diags);
         // DD#100: a call inside `$( … )` is still a call — `child_bodies()`
-        // yields a substitution body, so the ordinary recursion reaches it.
+        // yields a capture's producer, so the ordinary recursion reaches it.
+        let in_function = in_function || matches!(stmt.kind, StmtKind::Function(_));
         for body in stmt.child_bodies() {
-            check_call_args_in(body, cx, diags);
+            check_call_args_in(body, cx, in_function, diags);
         }
     }
 }
 
-fn check_stmt_call_args(stmt: &Statement, cx: &CallArgCx, diags: &mut Vec<Diagnostic>) {
+fn check_stmt_call_args(
+    stmt: &Statement,
+    cx: &CallArgCx,
+    in_function: bool,
+    diags: &mut Vec<Diagnostic>,
+) {
     if let StmtKind::Command(c) = &stmt.kind {
-        check_one_call_args(c, stmt.span, cx, diags);
+        check_one_call_args(c, stmt.span, cx, in_function, diags);
     }
     crate::resolve::walk_arith_call_sites(
         stmt,
@@ -10840,7 +11814,13 @@ fn check_stmt_call_args(stmt: &Statement, cx: &CallArgCx, diags: &mut Vec<Diagno
     );
 }
 
-fn check_one_call_args(c: &Command, span: Span, cx: &CallArgCx, diags: &mut Vec<Diagnostic>) {
+fn check_one_call_args(
+    c: &Command,
+    span: Span,
+    cx: &CallArgCx,
+    in_function: bool,
+    diags: &mut Vec<Diagnostic>,
+) {
     let fname = expr_literal_str(&c.name);
     if !cx.funcs.contains(fname) {
         return; // not a user-function call — `=a` is an ordinary word
@@ -10849,7 +11829,7 @@ fn check_one_call_args(c: &Command, span: Span, cx: &CallArgCx, diags: &mut Vec<
     let passed = collection_args(&c.args);
     check_slot_count(fname, passed.len(), span, diags);
     for name in &passed {
-        check_slot_operand(name, span, cx, diags);
+        check_slot_operand(name, span, cx, in_function, diags);
     }
     check_slot_arity(fname, passed.len(), span, false, cx, diags);
     check_distinct_slots(fname, &passed, span, diags);
@@ -10939,8 +11919,25 @@ fn check_slot_count(fname: &str, passed: usize, span: Span, diags: &mut Vec<Diag
 
 /// The passed name must be a collection: a declared/filled one, or a slot the
 /// enclosing function itself received (`fn g { f =A }`).
-fn check_slot_operand(name: &str, span: Span, cx: &CallArgCx, diags: &mut Vec<Diagnostic>) {
-    if cx.colls.contains(name) || is_collection_slot(name) {
+///
+/// `args` is neither. Outside a function it names nothing, which SB5024
+/// (`check_unbound_inputs`) reports; inside one it cannot be declared, so the
+/// general advice below would be untakeable.
+fn check_slot_operand(
+    name: &str,
+    span: Span,
+    cx: &CallArgCx,
+    in_function: bool,
+    diags: &mut Vec<Diagnostic>,
+) {
+    if name == "args" {
+        diags.extend(args_slot_operand_diag(span, in_function));
+        return;
+    }
+    if cx.colls.contains(name)
+        || is_collection_slot(name)
+        || read_sink_answers(name, cx.funcs.contains(name))
+    {
         return;
     }
     diags.push(Diagnostic::error_span(
@@ -10952,6 +11949,20 @@ fn check_slot_operand(name: &str, span: Span, cx: &CallArgCx, diags: &mut Vec<Di
              ordinary argument"
         ),
     ));
+}
+
+/// `=args` inside a function passes its own argument array, which no slot
+/// receives; a top-level `=args` is SB5024's, so this says nothing there.
+fn args_slot_operand_diag(span: Span, in_function: bool) -> Option<Diagnostic> {
+    in_function.then(|| {
+        Diagnostic::error_span(
+            span,
+            "SB5066",
+            "`=args` passes the function's own argument array, which is not a \
+             collection argument — copy it into one (`array a=(@args)`) and pass `=a`"
+                .to_string(),
+        )
+    })
 }
 
 /// A slot the callee uses must actually be filled — an unbound slot read as an
@@ -10991,10 +12002,13 @@ fn check_slot_arity(
 #[derive(Clone, Copy)]
 struct SlotCx<'a> {
     scratch: &'a crate::scratch::Bindings,
+    /// DD#98 `_` binders, by their bound spellings.
+    discards: &'a HashSet<String>,
     map_names: &'a HashSet<String>,
     interface: &'a HashSet<String>,
     fns: &'a HashMap<String, CallSites>,
     output: &'a crate::output_taint::OutputTaint,
+    output_sites: &'a HashMap<String, BTreeSet<Site>>,
     input_observations: &'a InputObservations,
     summaries: &'a HashMap<String, FnSummary>,
     fname: &'a str,
@@ -11041,7 +12055,11 @@ impl SlotCx<'_> {
         }
     }
 
-    fn resolve_replacement(&self, name: &str, tainted: &mut Tainted) {
+    /// A clean write over the whole binding. What it overwrote is gone, so a
+    /// refused write (DD#128 rule 9) is reported once, not again at each later
+    /// write; in a caught attest's failure branch it resolves the subject.
+    fn replace_clean(&self, name: &str, tainted: &mut Tainted) {
+        tainted.discharge(name);
         if self.failed_attests.iter().any(|subject| subject == name) {
             tainted.remove(name);
         }
@@ -11050,6 +12068,13 @@ impl SlotCx<'_> {
     /// Whether `name` was declared as a map (`map m` / `declare -A m`).
     fn is_map(&self, name: &str) -> bool {
         self.map_names.contains(name)
+    }
+
+    /// The acquisitions `name`'s own output reaches, when they are two or
+    /// more: an attest at each could judge it differently, so the function
+    /// owns its output (DD#127, SB5100).
+    fn shared_output_sites(&self, name: &str) -> Option<&BTreeSet<Site>> {
+        self.output_sites.get(name).filter(|sites| sites.len() > 1)
     }
 }
 
@@ -11070,15 +12095,8 @@ fn collect_map_names(program: &Program) -> HashSet<String> {
 
 #[derive(Default)]
 struct CallSites {
-    defs: usize,
     calls: Vec<Span>,
     int_fn: bool,
-}
-
-impl CallSites {
-    fn single_use(&self) -> bool {
-        self.defs == 1 && self.calls.len() == 1
-    }
 }
 
 #[derive(Default)]
@@ -11124,7 +12142,6 @@ fn take_census(program: &Program) -> Census {
     let mut census = Census::default();
     for f in program.function_defs() {
         let sites = census.fns.entry(f.name.clone()).or_default();
-        sites.defs += 1;
         sites.int_fn |= matches!(f.return_type, VarType::Int);
     }
     for block in program_blocks(program) {
@@ -11144,6 +12161,9 @@ struct TaintEffects {
     gens: Tainted,
     flows: HashMap<String, HashSet<String>>,
     origin_flows: HashMap<String, HashSet<String>>,
+    /// DD#128 rule 9: the outputs still holding each input's undisposed
+    /// acquisition — the callee neither disposed of it nor replaced it.
+    pending_flows: HashMap<String, HashSet<String>>,
 }
 
 impl TaintEffects {
@@ -11172,16 +12192,31 @@ impl TaintEffects {
                 .cloned()
                 .collect(),
         );
+        self.pending_flows.insert(
+            name.to_string(),
+            state
+                .intersection(interface)
+                .filter(|out| state.holds_incoming(out))
+                .cloned()
+                .collect(),
+        );
     }
 
     fn merge(&mut self, other: Self) {
         self.gens.extend(other.gens);
-        for (name, flow) in other.flows {
-            self.flows.entry(name).or_default().extend(flow);
-        }
-        for (name, flow) in other.origin_flows {
-            self.origin_flows.entry(name).or_default().extend(flow);
-        }
+        merge_keyed(&mut self.flows, other.flows);
+        merge_keyed(&mut self.origin_flows, other.origin_flows);
+        merge_keyed(&mut self.pending_flows, other.pending_flows);
+    }
+}
+
+/// Union two per-name maps, name by name.
+fn merge_keyed<C, T>(target: &mut HashMap<String, C>, other: HashMap<String, C>)
+where
+    C: Default + Extend<T> + IntoIterator<Item = T>,
+{
+    for (name, items) in other {
+        target.entry(name).or_default().extend(items);
     }
 }
 
@@ -11198,6 +12233,10 @@ pub(crate) struct FnSummary {
     normal: TaintEffects,
     aborted: Option<TaintEffects>,
     reads: HashMap<String, Vec<Diagnostic>>,
+    /// DD#128 rule 9: the writes over each input that arrived undisposed.
+    /// Relayed only where the actual still owes its acquisition; a disposed
+    /// one may be written.
+    overwrites: HashMap<String, Vec<Diagnostic>>,
     origin_reads: HashMap<String, Vec<Diagnostic>>,
     stdin_reads: Vec<Diagnostic>,
     pub(crate) stdout: OutputPaths,
@@ -11214,18 +12253,13 @@ impl FnSummary {
             (target @ None, Some(aborted)) => *target = Some(aborted),
             (_, None) => {}
         }
-        for (name, reads) in other.reads {
-            self.reads.entry(name).or_default().extend(reads);
-        }
-        for (name, reads) in other.origin_reads {
-            self.origin_reads.entry(name).or_default().extend(reads);
-        }
+        merge_keyed(&mut self.reads, other.reads);
+        merge_keyed(&mut self.overwrites, other.overwrites);
+        merge_keyed(&mut self.origin_reads, other.origin_reads);
         self.stdin_reads.extend(other.stdin_reads);
         self.stdout.extend(other.stdout);
         self.terminals.merge(other.terminals);
-        for (name, entries) in other.exit_flows {
-            self.exit_flows.entry(name).or_default().extend(entries);
-        }
+        merge_keyed(&mut self.exit_flows, other.exit_flows);
     }
 
     fn own_abandoned_taint(&mut self, owner: &str) {
@@ -11235,7 +12269,7 @@ impl FnSummary {
         for name in aborted.gens.names.clone() {
             aborted.gens.add_origins(
                 &name,
-                Origins::from([TaintOrigin::AbandonedShared(owner.to_string())]),
+                Origins::from([TaintOrigin::Abandoned(owner.to_string())]),
             );
         }
     }
@@ -11426,7 +12460,7 @@ fn summarise_def(f: &Function, cx: &SlotCx) -> FnSummary {
     let mut stdout = cx.output.paths(&f.body, &|name| {
         cx.summaries.get(name).map(|summary| summary.stdout.clone())
     });
-    if !cx.fns[&f.name].single_use() {
+    if cx.shared_output_sites(&f.name).is_some() {
         stdout.owned_by(&f.name);
     }
     let mut summary = FnSummary {
@@ -11445,9 +12479,7 @@ fn summarise_def(f: &Function, cx: &SlotCx) -> FnSummary {
     for name in names {
         summarise_input(f, cx, name, &base.diags, &mut summary);
     }
-    if !cx.fns[&f.name].single_use() {
-        summary.own_abandoned_taint(&f.name);
-    }
+    summary.own_abandoned_taint(&f.name);
     summary
 }
 
@@ -11460,6 +12492,7 @@ fn summarise_input(
 ) {
     let mut entry = Tainted::default();
     entry.replace(name, Origins::from([TaintOrigin::Incoming]));
+    entry.acquire_incoming(name);
     let walk = walk_body(f, entry, cx);
     summary.normal.record_input(name, &walk.exit, cx.interface);
     if let Some(aborted) = &mut summary.aborted {
@@ -11476,8 +12509,12 @@ fn summarise_input(
         walk.ownership_reads(&TaintOrigin::Incoming),
     );
     let mut reads = inherited_attest_requirements(&walk, name, "body");
-    reads.extend(diag_difference(walk.diags, base_diags));
+    let (overwrites, others): (Vec<_>, Vec<_>) = diag_difference(walk.diags, base_diags)
+        .into_iter()
+        .partition(|diag| diag.code == "SB5114");
+    reads.extend(others);
     summary.reads.insert(name.to_string(), reads);
+    summary.overwrites.insert(name.to_string(), overwrites);
     summary
         .exit_flows
         .insert(name.to_string(), walk.terminals.exits);
@@ -11562,44 +12599,25 @@ fn as_function_def(stmt: &Statement) -> Option<(&Function, Span)> {
 fn check_function_def(f: &Function, span: Span, cx: &SlotCx) -> Vec<Diagnostic> {
     let base = walk_body(f, Tainted::default(), cx);
     let mut diags = base.diags.clone();
-    report_shared_names(f, span, &base, cx, &mut diags);
+    report_escaping_taint(f, span, &base, cx, &mut diags);
     diags.sort_by(|a, b| (a.line, a.col, &a.message).cmp(&(b.line, b.col, &b.message)));
     diags
 }
 
-fn report_shared_names(
+/// DD#127: a function attests its own taint before it returns. Only the
+/// output it writes can leave untrusted; no global or slot carries it out.
+fn report_escaping_taint(
     f: &Function,
     span: Span,
     walk: &BodyWalk,
     cx: &SlotCx,
     diags: &mut Vec<Diagnostic>,
 ) {
-    let Some(why) = shared_reason(&cx.fns[&f.name]) else {
-        return;
-    };
     let names: BTreeSet<_> = walk.exit.intersection(cx.interface).collect();
     for name in names {
         let (site, via) = walk.log.site(name, span);
-        diags.push(escaping_taint_diag(site, &f.name, name, &via, &why));
+        diags.push(escaping_taint_diag(site, &f.name, name, &via));
     }
-}
-
-fn shared_reason(sites: &CallSites) -> Option<String> {
-    if sites.single_use() {
-        return None;
-    }
-    if sites.defs != 1 {
-        return Some("it is defined more than once".to_string());
-    }
-    if sites.calls.is_empty() {
-        return Some("it has no call site".to_string());
-    }
-    let calls: Vec<_> = sites
-        .calls
-        .iter()
-        .map(|span| format!("{}:{}", span.line, span.col))
-        .collect();
-    Some(format!("it is called at {}", calls.join(", ")))
 }
 
 fn log_sites(
@@ -11769,6 +12787,7 @@ fn apply_call(
         .collect();
     if !cx.probing {
         relay_reads(name, span, &arrived, summary, &bindings, diags);
+        relay_overwrites(name, span, tainted, summary, &bindings, diags);
         relay_ownership(name, span, tainted, &bindings, cx, diags);
         if cx.terminal_live {
             apply_terminal_effects(name, span, summary, &bindings, &arrived, cx);
@@ -11776,17 +12795,10 @@ fn apply_call(
     }
     if let Some(aborted) = &summary.aborted {
         let mut prefix = tainted.clone();
-        apply_summary_effects(aborted, &bindings, &arrived, true, cx.stdin, &mut prefix);
+        apply_summary_effects(aborted, &bindings, &arrived, Some(cx.stdin), &mut prefix);
         cx.record_abort(&prefix);
     }
-    apply_summary_effects(
-        &summary.normal,
-        &bindings,
-        &arrived,
-        cx.fns[name].single_use(),
-        cx.stdin,
-        tainted,
-    );
+    apply_summary_effects(&summary.normal, &bindings, &arrived, None, tainted);
 }
 
 fn apply_terminal_effects(
@@ -11841,12 +12853,15 @@ fn summary_bindings<'a>(summary: &'a FnSummary, passed: &'a [String]) -> Summary
         .collect()
 }
 
+/// A normal return carries none of the callee's own taint: SB5067 rejects
+/// that at the definition. An abort can strand it, so the abort path passes
+/// the call's stdin as `abandoned` and adds that taint, which
+/// `own_abandoned_taint` has marked as the callee's.
 fn apply_summary_effects(
     summary: &TaintEffects,
     bindings: &SummaryBindings,
     arrived: &BTreeSet<String>,
-    single_use: bool,
-    input: &Origins,
+    abandoned: Option<&Origins>,
     tainted: &mut Tainted,
 ) {
     let before = tainted.clone();
@@ -11855,13 +12870,32 @@ fn apply_summary_effects(
     for name in arrived {
         extend_mapped_taint(tainted, &summary.flows[name], bindings);
     }
-    if single_use {
+    if let Some(input) = abandoned {
         extend_mapped_taint(tainted, &summary.gens, bindings);
         extend_generator_origins(tainted, summary, bindings, input);
     }
     for name in arrived {
         let origins = before.origins(bindings[name.as_str()]);
         extend_mapped_origins(tainted, &summary.origin_flows[name], &origins, bindings);
+    }
+    extend_mapped_pending(tainted, summary, arrived, &before, bindings);
+}
+
+/// DD#128 rule 9: what each actual owed before the call, it still owes through
+/// every output that holds its input undisposed.
+fn extend_mapped_pending(
+    tainted: &mut Tainted,
+    summary: &TaintEffects,
+    arrived: &BTreeSet<String>,
+    before: &Tainted,
+    bindings: &SummaryBindings,
+) {
+    for name in arrived {
+        let owed = before.pending_sites(bindings[name.as_str()]);
+        let outs = summary.pending_flows[name].iter();
+        for actual in outs.filter_map(|out| bindings.get(out.as_str())) {
+            tainted.add_pending(actual, &owed);
+        }
     }
 }
 
@@ -11959,20 +12993,44 @@ fn relay_reads(
 ) {
     for name in arrived {
         let reads = summary.reads.get(name).into_iter().flatten();
-        diags.extend(reads.map(|diag| {
-            Diagnostic::error_span(
-                span,
-                diag.code,
-                format!(
-                    "`{fname}`, called here with `{}` tainted, reports at {}:{}: {}",
-                    bindings[name.as_str()],
-                    diag.line,
-                    diag.col,
-                    diag.message
-                ),
-            )
-        }));
+        let held = format!("`{}` tainted", bindings[name.as_str()]);
+        diags.extend(reads.map(|diag| relayed(fname, span, &held, diag)));
     }
+}
+
+/// DD#128 rule 9: a callee's writes over an input are refused at each call
+/// whose actual still owes an acquisition.
+fn relay_overwrites(
+    fname: &str,
+    span: Span,
+    tainted: &Tainted,
+    summary: &FnSummary,
+    bindings: &SummaryBindings,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let owing: BTreeMap<_, _> = bindings
+        .iter()
+        .filter(|&(_, &actual)| tainted.is_pending(actual))
+        .collect();
+    for (formal, actual) in owing {
+        let writes = summary.overwrites.get(*formal).into_iter().flatten();
+        let held = format!(
+            "`{actual}` undisposed ({})",
+            pending_text(&tainted.pending_sites(actual), span)
+        );
+        diags.extend(writes.map(|diag| relayed(fname, span, &held, diag)));
+    }
+}
+
+fn relayed(fname: &str, span: Span, held: &str, diag: &Diagnostic) -> Diagnostic {
+    Diagnostic::error_span(
+        span,
+        diag.code,
+        format!(
+            "`{fname}`, called here with {held}, reports at {}:{}: {}",
+            diag.line, diag.col, diag.message
+        ),
+    )
 }
 
 fn taint_arith_calls(
@@ -12014,7 +13072,7 @@ fn taint_value_call(
     tainted.extend(after);
 }
 
-fn escaping_taint_diag(span: Span, fname: &str, target: &str, via: &str, why: &str) -> Diagnostic {
+fn escaping_taint_diag(span: Span, fname: &str, target: &str, via: &str) -> Diagnostic {
     let kind = if is_collection_slot(target) {
         "collection slot"
     } else {
@@ -12025,11 +13083,10 @@ fn escaping_taint_diag(span: Span, fname: &str, target: &str, via: &str, why: &s
         "SB5067",
         format!(
             "`{fname}` leaves the {kind} `{target}` tainted via {via} — \
-             `{fname}` is shared ({why}), and taint may not escape a shared \
-             body (DD#127), so that a reader can see \
-             where external data enters. Attest it here, in the statement \
-             immediately below (`attest … [[ … ]]`), or fill a local, attest \
-             that, and assign the clean value to `{target}`"
+             taint may not escape a function body (DD#127), so that a reader \
+             can see where external data enters. Attest it here, in the \
+             statement immediately below (`attest … [[ … ]]`), or fill a \
+             local, attest that, and assign the clean value to `{target}`"
         ),
     )
 }
@@ -12050,13 +13107,15 @@ fn escaping_taint_diag(span: Span, fname: &str, target: &str, via: &str, why: &s
 /// - **A slot's identity can't be rebound.** Declarations and scalar
 ///   replacements are forbidden. Well-typed collection assignments, cell
 ///   writes and fillers update the caller's collection through that identity.
+///
+/// The first rule is `check_unbound_inputs`', from the resolver's record of
+/// every slot occurrence outside a function; this pass owns the second.
 pub fn check_collection_slots(program: &Program) -> Vec<Diagnostic> {
     let mut diags = Vec::new();
     for block in program_blocks(program) {
         crate::ir::walk_scoped_stmts(block, "", &mut |stmt, in_fn| {
-            slot_rebind(stmt, in_fn.is_empty(), &mut diags);
-            if in_fn.is_empty() {
-                slot_toplevel_reads(stmt, &mut diags);
+            if !in_fn.is_empty() {
+                slot_rebind(stmt, &mut diags);
             }
         });
     }
@@ -12064,10 +13123,10 @@ pub fn check_collection_slots(program: &Program) -> Vec<Diagnostic> {
 }
 
 /// Collection-valued assignments inside functions need their inferred kinds.
-fn slot_rebind(stmt: &Statement, top_level: bool, diags: &mut Vec<Diagnostic>) {
+fn slot_rebind(stmt: &Statement, diags: &mut Vec<Diagnostic>) {
     match &stmt.kind {
         StmtKind::Assignment(a) => {
-            diags.extend(slot_assignment_rebind_diag(a, top_level, stmt.span));
+            diags.extend(slot_assignment_rebind_diag(a, stmt.span));
         }
         // A declaration never carries an index, so every name it binds is a
         // whole-name rebind of the slot.
@@ -12080,12 +13139,9 @@ fn slot_rebind(stmt: &Statement, top_level: bool, diags: &mut Vec<Diagnostic>) {
     }
 }
 
-fn slot_assignment_rebind_diag(a: &Assignment, top_level: bool, span: Span) -> Option<Diagnostic> {
+fn slot_assignment_rebind_diag(a: &Assignment, span: Span) -> Option<Diagnostic> {
     if !is_collection_slot(&a.name) {
         return None;
-    }
-    if top_level {
-        return Some(slot_toplevel_diag(&a.name, span));
     }
     if a.index.is_some()
         || matches!(a.value.kind, ExprKind::Array(_) | ExprKind::AssocArray(_))
@@ -12100,26 +13156,6 @@ fn slot_assignment_rebind_diag(a: &Assignment, top_level: bool, span: Span) -> O
 fn flag_slot_rebind(name: &str, span: Span, diags: &mut Vec<Diagnostic>) {
     if is_collection_slot(name) {
         diags.push(slot_rebind_diag(name, span));
-    }
-}
-
-/// Slot reads in this statement's own expressions (not its child bodies —
-/// `slot_stmt` walks those, so that a nested function flips `in_fn`).
-fn slot_toplevel_reads(stmt: &Statement, diags: &mut Vec<Diagnostic>) {
-    let mut visit = |e: &Expr| {
-        let name = match &e.kind {
-            ExprKind::SimpleExpansion(n) => n.as_str(),
-            ExprKind::ParameterExpansion(pe) => pe.name.as_str(),
-            ExprKind::Subscript { name, .. } => name.as_str(),
-            _ => return,
-        };
-        if is_collection_slot(name) {
-            diags.push(slot_toplevel_diag(name, e.span));
-        }
-    };
-    stmt.direct_exprs(&mut |e| crate::ir::walk_expr_tree(e, &mut visit));
-    if let StmtKind::ArithTest(arith) = &stmt.kind {
-        crate::ir::walk_arith_expansions(arith, &mut visit);
     }
 }
 
@@ -12160,29 +13196,65 @@ fn slot_toplevel_diag(name: &str, span: Span) -> Diagnostic {
 /// ${marrvals}`). Accept only what each builtin can actually resolve.
 ///
 /// The accepted sets differ per builtin because their resolutions differ, not
-/// by preference: `keys` needs the map itself, and a splat carries values,
-/// which have no keys.
-pub fn check_operand_spelling(program: &Program) -> Vec<Diagnostic> {
-    let mut diags = Vec::new();
-    for stmt in program.bodies().flatten() {
-        crate::ir::walk_all_exprs(stmt, &mut |e| flag_operand_spelling(e, &mut diags));
+/// by preference: `keys` needs the map itself, and a splat or `$m` carries
+/// values, which have no keys.
+///
+/// Every command is checked, in every body and position. Only the head of a
+/// `$( … )` used to be, which missed the `keys m k` fill form wherever it
+/// stood: `keys @m k` reached type check with no name at all, and `keys 1 k`
+/// was called "not a map" rather than not a name.
+///
+/// A `keys` repair that quotes the operand back is advice only if that operand
+/// can have keys, on the terms SB5025 and SB5073 give a bare one: a map gets
+/// the repair, a function's slot gets it with the condition its calls must
+/// meet, and any other name gets only the reason. The program is bound, so
+/// [`SplatCx`]'s program-wide kinds answer for every local by its own binding.
+pub fn check_operand_spelling(
+    program: &Program,
+    names: &crate::bindings::SourceNames,
+) -> Vec<Diagnostic> {
+    let mut cx = SplatCx::new(program, names);
+    for body in program.bodies() {
+        crate::ir::walk_scoped_stmts(body, "", &mut |stmt, in_fn| {
+            if let StmtKind::Command(c) = &stmt.kind {
+                cx.in_function = !in_fn.is_empty();
+                flag_operand_spelling(c, &mut cx);
+            }
+        });
     }
-    diags
+    cx.diags
 }
 
-fn flag_operand_spelling(expr: &Expr, diags: &mut Vec<Diagnostic>) {
-    let ExprKind::CommandSubstitution(stmts) = &expr.kind else {
-        return;
-    };
-    let Some(StmtKind::Command(c)) = stmts.first().map(|s| &s.kind) else {
-        return;
-    };
+fn flag_operand_spelling(c: &Command, cx: &mut SplatCx) {
     let builtin = expr_literal_str(&c.name);
     let Some(arg) = c.args.first() else {
         return;
     };
-    let accepted = match (builtin, classify_operand(arg)) {
-        ("len", OperandForm::Other) => "a variable name (`len a` or `len $a`)".to_string(),
+    let Some(advice) = operand_spelling_advice(builtin, classify_operand(arg), c, cx) else {
+        return;
+    };
+    cx.diags.push(Diagnostic::error_span(
+        arg.span,
+        "SB5062",
+        format!(
+            "`{builtin}` resolves its operand as a variable name, and does not \
+             resolve this spelling{advice}"
+        ),
+    ));
+}
+
+/// What SB5062 says after its complaint: the spelling to use instead, or, for
+/// a `keys` operand that can have no keys in any spelling, why not.
+fn operand_spelling_advice(
+    builtin: &str,
+    form: OperandForm,
+    c: &Command,
+    cx: &SplatCx,
+) -> Option<String> {
+    let advice = match (builtin, form) {
+        // `len $a` is no name either, but SB5064 (a collection) or SB4030 (a
+        // scalar) reports it with the specific repair.
+        ("len", OperandForm::Other) => "a collection name (`len a`)".to_string(),
         ("join", OperandForm::Dollar(n)) => {
             format!("a collection name (`join {n} SEP`) — a builtin takes the name")
         }
@@ -12197,22 +13269,50 @@ fn flag_operand_spelling(expr: &Expr, diags: &mut Vec<Diagnostic>) {
             format!("a collection name (`len {n}`) — a builtin takes the name, not a splat")
         }
         ("join", OperandForm::Other) => "a collection name (`join a SEP`)".to_string(),
-        ("keys", OperandForm::Dollar(n) | OperandForm::Splat(n)) => {
-            format!("a bare map name (`keys {n}`) — a splat carries values, which have no keys")
-        }
-        ("keys", OperandForm::Other) => {
-            "a bare map name (`keys m`) — a splat carries values, which have no keys".to_string()
-        }
-        _ => return,
+        ("keys", form) => return keys_spelling_advice(c, form, cx),
+        _ => return None,
     };
-    diags.push(Diagnostic::error_span(
-        expr.span,
-        "SB5062",
-        format!(
-            "`{builtin}` resolves its operand as a variable name, and does not \
-             resolve this spelling. Use {accepted}"
-        ),
-    ));
+    Some(format!(". Use {advice}"))
+}
+
+/// The repair for a `keys` operand that is not a bare name, in the form the
+/// author wrote (`keys m` or `keys m k`), with why the spelling has no keys.
+/// A spelling that names nothing gets the template `m`, never the author's
+/// text quoted back as if it were one. A name is quoted back only as SB5025
+/// and SB5073 would quote it bare: a slot's repair carries its condition, and
+/// a name with no keys in any spelling gets no repair, since `keys NAME` would
+/// be SB4030 as written.
+fn keys_spelling_advice(c: &Command, form: OperandForm, cx: &SplatCx) -> Option<String> {
+    let (map, why, operand) = match form {
+        OperandForm::Bare => return None,
+        OperandForm::Splat(n) => {
+            let operand = cx.keys_operand(&n);
+            let why = " — a splat carries values, which have no keys".to_string();
+            (n, why, operand)
+        }
+        OperandForm::Dollar(n) => {
+            let why = format!(" — `${n}` expands to a value, which has no keys");
+            let operand = cx.keys_operand(&n);
+            (n, why, operand)
+        }
+        OperandForm::Other => ("m".to_string(), String::new(), KeysOperand::Map),
+    };
+    let target = keys_spelling_target(c);
+    let repair = format!(". Use a bare map name (`keys {map}{target}`){why}");
+    Some(match operand {
+        KeysOperand::Map => repair,
+        KeysOperand::Slot => format!("{repair}. {}", slot_requirement(&map)),
+        KeysOperand::NotMap(reason) => format!("{why}. In any form, `keys` needs a map: {reason}"),
+    })
+}
+
+/// The out-param target of a `keys` repair: the author's own name, the
+/// template `k` for one that is no name, or nothing for the splat form.
+fn keys_spelling_target(c: &Command) -> String {
+    c.args.get(1).map_or(String::new(), |t| {
+        let t = expr_literal_str(t);
+        format!(" {}", if is_plain_identifier(t) { t } else { "k" })
+    })
 }
 
 // ── SB5063: a fill target is a binding, not a value ─────────────────
@@ -12319,7 +13419,7 @@ fn fill_target_diag(builtin: &str, span: Span) -> Diagnostic {
 fn check_len_in_scope(
     stmts: &[Statement],
     known: &HashSet<String>,
-    in_function: bool,
+    funcs: &HashSet<&str>,
     diags: &mut Vec<Diagnostic>,
 ) {
     for stmt in stmts {
@@ -12327,17 +13427,28 @@ fn check_len_in_scope(
             // A new scope: the function's own introductions + enclosing names.
             let mut fn_known = known.clone();
             collect_scope_names(&f.body, &mut fn_known);
-            check_len_in_scope(&f.body, &fn_known, true, diags);
+            check_len_in_scope(&f.body, &fn_known, funcs, diags);
             continue;
         }
-        stmt.direct_exprs(&mut |e| {
-            crate::ir::walk_expr_tree(e, &mut |sub| {
-                flag_len_cmdsub(sub, known, in_function, diags);
-            });
+        check_len_in_stmt(stmt, known, funcs, diags);
+    }
+}
+
+/// One non-function statement's `$(len …)` operands, then its child bodies,
+/// which share its scope.
+fn check_len_in_stmt(
+    stmt: &Statement,
+    known: &HashSet<String>,
+    funcs: &HashSet<&str>,
+    diags: &mut Vec<Diagnostic>,
+) {
+    stmt.direct_exprs(&mut |e| {
+        crate::ir::walk_expr_tree(e, &mut |sub| {
+            flag_len_cmdsub(sub, known, funcs, diags);
         });
-        for body in stmt.child_bodies() {
-            check_len_in_scope(body, known, in_function, diags);
-        }
+    });
+    for body in stmt.child_bodies() {
+        check_len_in_scope(body, known, funcs, diags);
     }
 }
 
@@ -12345,22 +13456,22 @@ fn check_len_in_scope(
 fn flag_len_cmdsub(
     expr: &Expr,
     known: &HashSet<String>,
-    in_function: bool,
+    funcs: &HashSet<&str>,
     diags: &mut Vec<Diagnostic>,
 ) {
     let Some((builtin, name)) = len_cmdsub_operand(expr) else {
         return;
     };
     // Both `args` (the implicit array) and `A`–`E` (caller-bound slots) exist
-    // only inside a function, so neither is ever "introduced" in a body — but
-    // at top level each is its own reject. `check_positionals` only sees the
-    // `@args`/`${args…}` expansion forms and `slot_toplevel_reads` only sees
-    // expansions, so a bare `len` operand has to be caught here.
+    // only inside a function, so neither is ever "introduced" in a body.
+    // Outside one they name nothing, which `check_unbound_inputs` reports.
     if name == "args" || is_collection_slot(&name) {
-        flag_function_local_operand(&name, expr.span, in_function, diags);
         return;
     }
-    if known.contains(&name) || handled_elsewhere(&name) {
+    if known.contains(&name)
+        || handled_elsewhere(&name)
+        || read_sink_answers(&name, funcs.contains(name.as_str()))
+    {
         return;
     }
     diags.push(Diagnostic::error_span(
@@ -12378,12 +13489,10 @@ fn flag_len_cmdsub(
 /// slot that does not exist. DD#102 moved `strlen` to a value operand, where
 /// an unknown bare word is a string literal rather than a missing variable.
 fn len_cmdsub_operand(expr: &Expr) -> Option<(String, String)> {
-    let ExprKind::CommandSubstitution(stmts) = &expr.kind else {
+    let ExprKind::CommandSubstitution(capture) = &expr.kind else {
         return None;
     };
-    let StmtKind::Command(c) = &stmts.first()?.kind else {
-        return None;
-    };
+    let c = capture.producer().value_command()?;
     let builtin = expr_literal_str(&c.name);
     if builtin != "len" {
         return None;
@@ -12392,41 +13501,24 @@ fn len_cmdsub_operand(expr: &Expr) -> Option<(String, String)> {
     Some((builtin.to_string(), len_operand_name(c)?))
 }
 
-/// `args` and the DD#100 slots are legitimate inside a function and a reject
-/// outside one.
-fn flag_function_local_operand(
-    name: &str,
-    span: Span,
-    in_function: bool,
-    diags: &mut Vec<Diagnostic>,
-) {
-    if in_function {
-        return;
-    }
-    if name == "args" {
-        flag_args_toplevel("args", span, diags);
-    } else {
-        diags.push(slot_toplevel_diag(name, span));
-    }
-}
-
 /// The bare-identifier operand of `len`: a plain word (`len a`) or a splat
 /// (`len @a`). `None` for a subscript cell, a `$`-expansion, a `$(…)`, or a
 /// non-identifier — those are not name-membership-checkable here.
 fn len_operand_name(c: &Command) -> Option<String> {
-    let arg = c.args.first()?;
-    let name = match &arg.kind {
+    len_operand_word(&c.args.first()?.kind)
+}
+
+/// [`len_operand_name`] for one operand word, shared with the arithmetic
+/// spelling `(len NAME)` once its operand is rebuilt as a word.
+fn len_operand_word(word: &ExprKind) -> Option<String> {
+    let name = match word {
         ExprKind::ParameterExpansion(pe) if pe.operator.as_deref() == Some("arrvals") => {
             pe.name.clone()
         }
         ExprKind::Literal(s) => s.clone(),
         _ => return None,
     };
-    if is_plain_identifier(&name) {
-        Some(name)
-    } else {
-        None
-    }
+    is_plain_identifier(&name).then_some(name)
 }
 
 /// Read-recognition sink shared by SB5031 (flag an undeclared read) and the
@@ -12444,13 +13536,14 @@ enum SinkMode<'a> {
 
 struct ReadSink<'a> {
     mode: SinkMode<'a>,
-    /// Program-wide function names. `known` deliberately merges functions with
-    /// variables so a nullary sexpr `(g)` is not flagged as an undeclared read —
-    /// but DD#103's with-args rule has to tell them apart again, because a
-    /// function is callable and a variable is not. Empty in `Collect` mode,
-    /// where every branch records the name and the distinction cannot matter
-    /// (the same reasoning that lets `collect_reads` pass an empty `known`).
-    funcs: &'a HashSet<String>,
+    /// Program-wide function names and return types, kept apart from `known`:
+    /// a function is callable and a variable is not. A bare arithmetic word
+    /// naming one is a nullary call, a read of one is SB4019 (DD#58), and
+    /// DD#103's with-args rule needs to know what is callable. Empty in
+    /// `Collect` mode, where every branch records the name and the distinction
+    /// cannot matter (the same reasoning that lets `collect_reads` pass an
+    /// empty `known`).
+    funcs: &'a HashMap<String, VarType>,
 }
 
 impl ReadSink<'_> {
@@ -12460,7 +13553,7 @@ impl ReadSink<'_> {
 
     /// DD#103: is `name` a legal *callee* for an arith sexpr `(name …)`?
     fn is_sexpr_callee(&self, name: &str) -> bool {
-        crate::resolve::is_intrinsic(name) || self.funcs.contains(name)
+        crate::resolve::is_intrinsic(name) || self.funcs.contains_key(name)
     }
 
     /// Record a name only for dead-var (Collect mode); a no-op for SB5031
@@ -12482,20 +13575,43 @@ impl ReadSink<'_> {
         }
     }
 
+    /// A collection operand — `len`/`join NAME`, `attest … in NAME`, `=NAME`
+    /// — in Flag mode. A genuinely unintroduced operand stays with its
+    /// position's own rule (SB5039, SB4030, SB5066), whose wording names the
+    /// position. Each of those advises declaring the name, and declaring a
+    /// function's or a reserved name is itself an error (SB4019, SB5092), so
+    /// those two get the verdict `$x` and `@a` get (DD#58, DD#125). Collect
+    /// and Discard reach these operands by their own routes.
+    fn flag_operand_name(&mut self, name: &str, span: Span, known: &HashSet<String>) {
+        let SinkMode::Flag(diags) = &mut self.mode else {
+            return;
+        };
+        match classify_read(name, span, known, self.funcs) {
+            ReadVerdict::Reserved(d) | ReadVerdict::Function(d) => diags.push(d),
+            ReadVerdict::Silent | ReadVerdict::Undefined => {}
+        }
+    }
+
     /// SB5011: an arith sexpr `(name args…)` that carries arguments is
-    /// unambiguously a *call*, never `(x)` grouping — and a user function with
-    /// arguments does not even parse there (SB4014), so the only legal callee is
-    /// an intrinsic. An unrecognized name therefore names nothing. It used to
-    /// lower to `IntFuncCall`, find no user body, and yield a silent 0.
+    /// unambiguously a *call*, never `(x)` grouping, so its callee must be an
+    /// intrinsic or a user function (DD#58: `(add 3 4)`). A name that is
+    /// neither — an undefined name, or a variable — names nothing callable.
+    /// It used to lower to `IntFuncCall`, find no user body, and yield a
+    /// silent 0.
+    ///
+    /// This text once said a sexpr "can only call" an intrinsic, on the
+    /// strength of a user call with arguments not parsing there (SB4014). It
+    /// parses and runs, so the message denied a form the language has.
     fn flag_unknown_sexpr_callee(&mut self, name: &str, span: Span) {
         if let SinkMode::Flag(diags) = &mut self.mode {
             diags.push(Diagnostic::error_span(
                 span,
                 "SB5011",
                 format!(
-                    "'{name}' is not a sash intrinsic — an arithmetic sexpr \
-                     `({name} …)` can only call one. Capture an external command \
-                     first: `x=$(/path/to/{name} …)`, then use `x` in `$(( … ))`"
+                    "'{name}' is neither a sash intrinsic nor a function — an \
+                     arithmetic sexpr `({name} …)` can only call one of those. \
+                     Capture an external command first: `x=$(/path/to/{name} …)`, \
+                     then use `x` in `$(( … ))`"
                 ),
             ));
         }
@@ -12519,20 +13635,19 @@ impl ReadSink<'_> {
     /// inside the same `$( )` body, and it accepted a function-local array
     /// splatted at top level, which then ran (DD#86 makes that name local).
     ///
-    /// `args` is bound by the caller and introduced nowhere;
-    /// `handled_elsewhere` already covers the DD#100 slots.
+    /// `args` and the DD#100 slots are bound by the caller and introduced
+    /// nowhere; `handled_elsewhere` covers them.
     fn record_splat(&mut self, name: &str, span: Span, known: &HashSet<String>) {
         match &mut self.mode {
             SinkMode::Discard(diags) => flag_discard_name(name, span, diags),
             SinkMode::Collect(set) => {
                 set.insert(name.to_string());
             }
-            SinkMode::Flag(diags) if name != "args" => match classify_read(name, span, known) {
+            SinkMode::Flag(diags) => match classify_read(name, span, known, self.funcs) {
                 ReadVerdict::Silent => {}
-                ReadVerdict::Reserved(d) => diags.push(d),
+                ReadVerdict::Reserved(d) | ReadVerdict::Function(d) => diags.push(d),
                 ReadVerdict::Undefined => diags.push(undefined_splat_diag(name, span)),
             },
-            SinkMode::Flag(_) => {}
         }
     }
 
@@ -12542,9 +13657,9 @@ impl ReadSink<'_> {
             SinkMode::Collect(set) => {
                 set.insert(name.to_string());
             }
-            SinkMode::Flag(diags) => match classify_read(name, span, known) {
+            SinkMode::Flag(diags) => match classify_read(name, span, known, self.funcs) {
                 ReadVerdict::Silent => {}
-                ReadVerdict::Reserved(d) => diags.push(d),
+                ReadVerdict::Reserved(d) | ReadVerdict::Function(d) => diags.push(d),
                 // The `${x:-…}` opt-out applies only here, and only to a name
                 // that is genuinely the author's — see `ReadVerdict::Reserved`.
                 ReadVerdict::Undefined if !opt_out => diags.push(undefined_scalar_diag(name, span)),
@@ -12565,22 +13680,59 @@ enum ReadVerdict {
     /// DD#125: the compiler owns the name, so neither sink's advice is
     /// takeable — SB5093 answers with advice that is.
     Reserved(Diagnostic),
+    /// DD#58: the name is a user function's. It has no variable to read, and
+    /// the naming guard forbids binding one, so — as for `Reserved` — SB5031's
+    /// advice is not takeable and `${f:-…}` is no opt-out.
+    Function(Diagnostic),
     /// The author's own name, genuinely unintroduced — the caller's rule.
     Undefined,
 }
 
-/// Classify one read. The reserved check sits *after* the scope guards (a
-/// name the program declared is SB5092's to report, once) and *before* any
-/// opt-out: `${getpid:-5}` is not an intentional default, it is a read of a
-/// name that can never be bound, and it quietly produced the default.
-fn classify_read(name: &str, span: Span, known: &HashSet<String>) -> ReadVerdict {
+/// Classify one read. The reserved and function checks sit *after* the scope
+/// guards (a name the program declared is the naming guard's to report, once)
+/// and *before* any opt-out: `${getpid:-5}` is not an intentional default, it
+/// is a read of a name that can never be bound, and it quietly produced the
+/// default.
+fn classify_read(
+    name: &str,
+    span: Span,
+    known: &HashSet<String>,
+    funcs: &HashMap<String, VarType>,
+) -> ReadVerdict {
     if !is_plain_identifier(name) || handled_elsewhere(name) || known.contains(name) {
         return ReadVerdict::Silent;
+    }
+    if let Some(&ret) = funcs.get(name) {
+        return ReadVerdict::Function(function_read_diag(name, ret, span));
     }
     match crate::resolve::reserved_read_advice(name) {
         Some(advice) => ReadVerdict::Reserved(Diagnostic::error_span(span, "SB5093", advice)),
         None => ReadVerdict::Undefined,
     }
+}
+
+/// SB4019 (DD#58): a read of a function's name, with the spellings that do
+/// call it. Before this, `$f` / `${f:-d}` / `$(( $f ))` read a variable that
+/// does not exist and `${f[0]}` / `@f` / `$(( f[0] ))` / `(len f)` reached
+/// the backend and ICEd.
+fn function_read_diag(name: &str, ret: VarType, span: Span) -> Diagnostic {
+    let bare = match ret {
+        VarType::Int => format!(", or a bare `{name}` inside `$(( … ))`"),
+        VarType::String => String::new(),
+    };
+    Diagnostic::error_span(
+        span,
+        "SB4019",
+        format!("`{name}` is a function, not a variable — call it with `$({name})`{bare}"),
+    )
+}
+
+/// The function table a `ReadSink` consults: each name and its return type.
+fn function_returns(program: &Program) -> HashMap<String, VarType> {
+    program
+        .function_defs()
+        .map(|f| (f.name.clone(), f.return_type))
+        .collect()
 }
 
 /// SB5031: a scalar read of a name nothing introduces.
@@ -12680,11 +13832,13 @@ fn attest_scope(
         crate::ir::AttestForm::Indexed { binder, array } => {
             attest_known.insert(binder.to_string());
             sink.separately_checked(array, span);
+            sink.flag_operand_name(array, span, known);
         }
         crate::ir::AttestForm::Map { key, val, map } => {
             attest_known.insert(key.to_string());
             attest_known.insert(val.to_string());
             sink.separately_checked(map, span);
+            sink.flag_operand_name(map, span, known);
         }
         crate::ir::AttestForm::Scalar { .. } => {}
     }
@@ -12696,6 +13850,7 @@ fn attest_scope(
 fn check_stmt_exprs_and_bodies(stmt: &Statement, known: &HashSet<String>, sink: &mut ReadSink) {
     if let StmtKind::Command(c) = &stmt.kind {
         check_discard_command(c, sink);
+        flag_collection_operands(c, known, sink);
     }
     if let StmtKind::Assignment(a) = &stmt.kind {
         check_assignment_reads(a, stmt.span, known, sink);
@@ -12707,12 +13862,9 @@ fn check_stmt_exprs_and_bodies(stmt: &Statement, known: &HashSet<String>, sink: 
     if let StmtKind::ArithTest(a) = &stmt.kind {
         check_arith_reads(a, stmt.span, known, sink);
     }
-    // `structural_bodies`, not `child_bodies`: a `$( … )` body is reached from
-    // `check_expr_reads`, which opens a child scope for it (DD#86 — a name
-    // first introduced inside the body is local to it). Taking it here as well
-    // would check every read in the body twice, and the second pass would use
-    // the *enclosing* scope, so `s=$(argv 0 b; echo @b)` reported `b` as
-    // introduced nowhere.
+    // `structural_bodies`, not `child_bodies`: a capture's producer is reached
+    // from `check_expr_reads`, through the capture expression. Taking it here
+    // as well would check every read in the producer twice.
     for body in stmt.structural_bodies() {
         check_reads_in_scope(body, known, sink);
     }
@@ -12733,13 +13885,56 @@ fn check_assignment_reads(
     }
 }
 
+/// A command's collection operands, for `ReadSink::flag_operand_name`.
+fn flag_collection_operands(c: &Command, known: &HashSet<String>, sink: &mut ReadSink) {
+    for (name, span) in collection_operands(c, sink.funcs) {
+        sink.flag_operand_name(&name, span, known);
+    }
+}
+
+/// The bare name `len`/`join` takes, and each `=NAME` at a user-function
+/// call. A sigilled operand (`$f`, `@f`) is an expansion the generic scan
+/// classifies.
+fn collection_operands(c: &Command, funcs: &HashMap<String, VarType>) -> Vec<(String, Span)> {
+    let callee = expr_literal_str(&c.name);
+    if matches!(callee, "len" | "join") {
+        c.args
+            .first()
+            .and_then(bare_name_operand)
+            .into_iter()
+            .collect()
+    } else if funcs.contains_key(callee) {
+        c.args
+            .iter()
+            .filter_map(|a| crate::ir::collection_arg_name(a).map(|n| (n, a.span)))
+            .collect()
+    } else {
+        Vec::new()
+    }
+}
+
+fn bare_name_operand(a: &Expr) -> Option<(String, Span)> {
+    match &a.kind {
+        ExprKind::Literal(s) if is_plain_identifier(s) => Some((s.clone(), a.span)),
+        _ => None,
+    }
+}
+
+/// A name `ReadSink::flag_operand_name` answers wherever it is read: a
+/// function's (SB4019, DD#58) or a reserved one (SB5093, DD#125). A positional
+/// rule whose advice is "declare it" stands down for both, since declaring
+/// either is itself an error.
+fn read_sink_answers(name: &str, is_function: bool) -> bool {
+    is_function || crate::resolve::reserved_read_advice(name).is_some()
+}
+
 fn check_discard_command(c: &Command, sink: &mut ReadSink) {
     let SinkMode::Discard(diags) = &mut sink.mode else {
         return;
     };
     let mut reads = HashSet::new();
     record_value_fn_operand(c, &mut reads);
-    if sink.funcs.contains(expr_literal_str(&c.name)) {
+    if sink.funcs.contains_key(expr_literal_str(&c.name)) {
         reads.extend(collection_args(&c.args));
     }
     for name in reads {
@@ -12752,17 +13947,9 @@ fn check_expr_reads(expr: &Expr, known: &HashSet<String>, sink: &mut ReadSink) {
         ExprKind::SimpleExpansion(name) => sink.record(name, expr.span, known),
         ExprKind::ParameterExpansion(pe) => check_param_expansion_reads(pe, expr.span, known, sink),
         ExprKind::Subscript { name, index } => {
-            // The collection name is itself a read — flag an undeclared one so it
-            // reports SB5031 rather than ICE-ing at codegen (`undefined array`).
-            // `args` is function-local: a top-level `${args[i]}` is reported by
-            // SB5024 (skip it here to avoid a double), and inside a function it
-            // is already in scope.
-            if name != "args" {
-                sink.record(name, expr.span, known);
-            }
-            check_expr_reads(index, known, sink);
+            check_subscript_reads(name, index, expr.span, known, sink)
         }
-        ExprKind::CommandSubstitution(stmts) => check_cmdsub_reads(stmts, known, sink),
+        ExprKind::CommandSubstitution(capture) => check_cmdsub_reads(capture, known, sink),
         ExprKind::DoubleQuoted(parts) | ExprKind::Concat(parts) | ExprKind::Array(parts) => {
             check_exprs(parts, known, sink)
         }
@@ -12782,6 +13969,24 @@ fn check_expr_reads(expr: &Expr, known: &HashSet<String>, sink: &mut ReadSink) {
     }
 }
 
+/// The collection name is itself a read — flag an undeclared one so it
+/// reports SB5031 rather than ICE-ing at codegen (`undefined array`).
+/// `args` is function-local: a top-level `${args[i]}` is reported by SB5024
+/// (`check_unbound_inputs`; skipped here to avoid a double), and inside a
+/// function it is already in scope.
+fn check_subscript_reads(
+    name: &str,
+    index: &Expr,
+    span: Span,
+    known: &HashSet<String>,
+    sink: &mut ReadSink,
+) {
+    if name != "args" {
+        sink.record(name, span, known);
+    }
+    check_expr_reads(index, known, sink);
+}
+
 fn check_arith_reads(
     a: &crate::ir::ArithExpr,
     span: Span,
@@ -12790,6 +13995,10 @@ fn check_arith_reads(
 ) {
     use crate::ir::ArithExprKind::*;
     match &a.kind {
+        // DD#58: a bare word naming a function is a nullary call, not a read.
+        // An int function yields its value; a string one is type_check's
+        // SB4030, the same answer as `(f)`. `$f` is still a read (SB4019).
+        Var(name) if sink.funcs.contains_key(name) => sink.separately_checked(name, span),
         Var(name) | DollarVar(name) => sink.record(name, span, known),
         // A bare int-array cell read: the array name is read, and the index is
         // a read position too.
@@ -12917,13 +14126,12 @@ fn check_param_expansion_reads(
     }
 }
 
-/// A command substitution runs in a subshell: its statements see the
-/// enclosing scope plus their own (subshell-local) introductions, which
-/// do NOT leak back out.
-fn check_cmdsub_reads(stmts: &[Statement], known: &HashSet<String>, sink: &mut ReadSink) {
-    let mut sub_known = known.clone();
-    collect_scope_names(stmts, &mut sub_known);
-    check_reads_in_scope(stmts, &sub_known, sink);
+/// A capture's producer reads in the enclosing scope: a capture is no scope
+/// (DD#139), and its producer introduces no name — SB5113 and SB4045 have
+/// refused every one that would, before this semantic check runs.
+fn check_cmdsub_reads(capture: &Capture, known: &HashSet<String>, sink: &mut ReadSink) {
+    let producer = std::slice::from_ref(capture.producer().statement());
+    check_reads_in_scope(producer, known, sink);
 }
 
 fn check_exprs(parts: &[Expr], known: &HashSet<String>, sink: &mut ReadSink) {
@@ -13070,10 +14278,10 @@ pub fn check_arg_calls(program: &Program) -> Vec<Diagnostic> {
 }
 
 fn flag_arg_call(e: &Expr, diags: &mut Vec<Diagnostic>) {
-    let ExprKind::CommandSubstitution(stmts) = &e.kind else {
+    let ExprKind::CommandSubstitution(capture) = &e.kind else {
         return;
     };
-    let Some(c) = single_value_command(stmts) else {
+    let Some(c) = capture.producer().value_command() else {
         return;
     };
     if expr_literal_str(&c.name) != "arg" {
@@ -13160,7 +14368,7 @@ fn is_nonnumeric_index_literal(e: &Expr) -> bool {
 /// SB5056: reject any read of the don't-care binder `_`.
 pub fn check_discard_reads(program: &Program) -> Vec<Diagnostic> {
     let mut diags = Vec::new();
-    let funcs = program.function_defs().map(|f| f.name.clone()).collect();
+    let funcs = function_returns(program);
     let mut sink = ReadSink {
         mode: SinkMode::Discard(&mut diags),
         funcs: &funcs,
@@ -13295,96 +14503,153 @@ fn readline_diag(span: Span, what: &str) -> Diagnostic {
     )
 }
 
-// ── SB5058 (DD#99): a map built from an array must state its disposition ──
+// ── SB5058 / SB5061 (DD#99): a named splat as a whole declaration value ──
 //
 // `map m = @{a:DISP}` consumes the array PAIRWISE. An odd count leaves a
 // trailing element with no partner, and — exactly as DD#69 requires of an
 // external-command splat whose array may be empty — the splat site must say
 // what happens. A silently mis-paired map is the same shape of hazard as a
 // silently-empty argument list.
+//
+// That is the only declaration a bare splat value belongs to. On an array it
+// is SB5061, and on a scalar it is SB5025 like every other scalar position.
 
-/// SB5058: a `map m = @a` with no disposition.
-pub fn check_map_from_array(program: &Program) -> Vec<Diagnostic> {
-    let mut diags = Vec::new();
+/// SB5058 / SB5061 / SB5025: a declaration whose value is a named splat.
+///
+/// Until journal 702 every declaration that was not a `map` got SB5061's
+/// array text, so `str x=@s` was told about `array x = @s` and advised to
+/// iterate a map it never named.
+pub fn check_declaration_splats(program: &Program) -> Vec<Diagnostic> {
+    let mut kinds = HashMap::new();
     for block in program_blocks(program) {
-        check_map_from_array_in(block, &mut diags);
+        crate::type_check::collect_collection_kinds(block, &mut kinds);
+    }
+    let mut diags = Vec::new();
+    let mut visit = |stmt: &Statement| {
+        let StmtKind::Declaration(d) = &stmt.kind else {
+            return;
+        };
+        for a in &d.assignments {
+            diags.extend(declaration_splat_diag(d, a, stmt.span, &kinds));
+        }
+    };
+    for block in program_blocks(program) {
+        crate::ir::walk_stmt_tree(block, &mut visit);
     }
     diags
 }
 
-fn check_map_from_array_in(stmts: &[Statement], diags: &mut Vec<Diagnostic>) {
-    for stmt in stmts {
-        if let StmtKind::Declaration(d) = &stmt.kind {
-            check_map_decl_splats(d, stmt.span, diags);
+fn declaration_splat_diag(
+    d: &Declaration,
+    a: &DeclAssignment,
+    span: Span,
+    kinds: &HashMap<String, bool>,
+) -> Option<Diagnostic> {
+    let value = a.value.as_ref()?;
+    let pe = named_splat(value)?;
+    match decl_target_kind(d) {
+        TargetKind::Map => (pe.operator.as_deref() == Some("arrvals"))
+            .then(|| map_disposition_diag(span, &pe.name, &a.name)),
+        TargetKind::Array => {
+            let lhs = collection_decl_head(d, &a.name);
+            let source_is_map = kinds.get(&pe.name) == Some(&true);
+            Some(array_from_splat_diag(span, &lhs, pe, source_is_map))
         }
-        for body in stmt.child_bodies() {
-            check_map_from_array_in(body, diags);
-        }
+        TargetKind::Scalar => Some(named_splat_scalar_diag(value.span)),
     }
 }
 
-/// Each assignment of a `map` declaration whose value is a BARE array splat.
-fn check_map_decl_splats(d: &Declaration, span: Span, diags: &mut Vec<Diagnostic>) {
-    if d.flags.iter().any(|f| f == "-A") {
-        check_map_target_splats(d, span, diags);
-    } else {
-        check_array_target_splats(d, span, diags);
-    }
-}
-
-/// `map m = @a` — the supported direction, but the disposition is mandatory
-/// (DD#99): a bare `@a` is SB5058.
-fn check_map_target_splats(d: &Declaration, span: Span, diags: &mut Vec<Diagnostic>) {
-    for a in &d.assignments {
-        let Some(value) = &a.value else {
-            continue;
-        };
-        if let Some(source) = bare_arrvals_splat_name(&value.kind) {
-            diags.push(map_disposition_diag(span, source, &a.name));
-        }
-    }
-}
-
-/// DD#99 stage 8: `array a = @m` is the reverse direction and is not a thing.
-/// It was ACCEPTED and silently produced an EMPTY array — the "gives an
-/// undefined answer to input it accepted" shape. A map is built FROM an
-/// array; flattening one back was never specified, and guessing a pair order
-/// for the author is exactly the silent mis-pairing DD#69/DD#99 make you
-/// state a disposition to avoid.
-fn check_array_target_splats(d: &Declaration, span: Span, diags: &mut Vec<Diagnostic>) {
-    for a in &d.assignments {
-        let Some(source) = a.value.as_ref().and_then(any_splat_source) else {
-            continue;
-        };
-        diags.push(array_from_map_diag(span, source, &a.name));
-    }
+/// The named-array splat an expression is — `@a`, `@{a:!}`, `@{a:-WORD}`,
+/// `@{a:?…}` or `@{a:~}` — or `None`.
+fn named_splat(expr: &Expr) -> Option<&ParameterExpansion> {
+    let ExprKind::ParameterExpansion(pe) = &expr.kind else {
+        return None;
+    };
+    is_arrvals_splat_op(pe.operator.as_deref()).then_some(pe)
 }
 
 /// The subject of ANY `@name` splat (with or without a disposition).
 pub(crate) fn any_splat_source(value: &Expr) -> Option<&str> {
-    let ExprKind::ParameterExpansion(pe) = &value.kind else {
-        return None;
-    };
-    let op = pe.operator.as_deref()?;
-    if op == "arrvals" || op.starts_with("arrvals_") {
-        Some(pe.name.as_str())
+    named_splat(value).map(|pe| pe.name.as_str())
+}
+
+/// SB5061: a named splat as the whole value of an array, quoted back with
+/// `lhs`, the assignment's head as written.
+///
+/// A bare splat value is how a map is built (DD#99), so on an array it is
+/// never what was meant. From an array source the elements belong inside the
+/// list, which is the advice. From a map source it is a different mistake:
+/// DD#75 rejects assigning a map to an array, so `(@m)` is not advised.
+fn array_from_splat_diag(
+    span: Span,
+    lhs: &str,
+    pe: &ParameterExpansion,
+    source_is_map: bool,
+) -> Diagnostic {
+    let splat = splat_spelling(pe);
+    let message = if source_is_map {
+        format!(
+            "`{lhs}{splat}` — `{src}` is a map, and assigning a map to an array \
+             is rejected (DD#75): it reads as the inverse of building a map \
+             from an array (DD#99) but is not one, because `@{src}` splats only \
+             the values. Traverse the map explicitly: `for k in $(keys {src})` \
+             for its keys, or `for v in @{src}` for its values",
+            src = pe.name,
+        )
     } else {
-        None
+        format!(
+            "`{lhs}{splat}` — an array's value is a `( … )` list, and a bare \
+             splat as the whole value is how a map is built from an array \
+             (DD#99), not an array. To take its elements, write the splat \
+             inside the list: `{lhs}({splat})`"
+        )
+    };
+    Diagnostic::error_span(span, "SB5061", message)
+}
+
+/// A named splat as the author can write it. The brace-less `@a:~` is lexed
+/// into the braced word, so the braced spelling is the canonical one.
+///
+/// Parsing leaves exactly three splat operators: every other `arrvals_<op>`
+/// is a per-element transform (SB4034) or a retired bracket form (SB4038),
+/// and a parse rejection is fatal. Reaching the last arm means that gate let
+/// one through.
+fn splat_spelling(pe: &ParameterExpansion) -> String {
+    let name = &pe.name;
+    let bang = if pe.taint_off { "!" } else { "" };
+    match (pe.operator.as_deref(), pe.operand.as_deref()) {
+        (Some("arrvals"), _) => advised_splat(name, pe.taint_off),
+        (Some("arrvals_default"), None) => format!("@{{{name}:{bang}~}}"),
+        (Some("arrvals_default"), Some(word)) => {
+            format!("@{{{name}:{bang}-{}}}", disposition_word(word))
+        }
+        (Some("arrvals_abort"), None) => format!("@{{{name}:{bang}?}}"),
+        // `@{a:?}` is the wordless abort, so an empty message needs its quotes.
+        (Some("arrvals_abort"), Some(word)) if disposition_word(word).is_empty() => {
+            format!("@{{{name}:{bang}?''}}")
+        }
+        (Some("arrvals_abort"), Some(word)) => {
+            format!("@{{{name}:{bang}?{}}}", disposition_word(word))
+        }
+        (op, _) => unreachable!(
+            "splat operator {op:?} reached validation; SB4034/SB4038 reject it at parse"
+        ),
     }
 }
 
-fn array_from_map_diag(span: Span, source: &str, target: &str) -> Diagnostic {
-    Diagnostic::error_span(
-        span,
-        "SB5061",
-        format!(
-            "`array {target} = @{source}` — an array is not built from a splat \
-             (DD#99). A map is built FROM an array (`map m = @{{a:DISP}}`); the \
-             reverse is not defined, and this silently produced an empty \
-             array. Build the elements directly, or iterate the map with \
-             `for k in $(keys {source})`."
-        ),
-    )
+/// A disposition WORD as written. Parsing strips one pair of enclosing single
+/// quotes, and a `$` is only legal inside them (SB4070), so either case needs
+/// the quotes restored.
+fn disposition_word(word: &Expr) -> String {
+    let ExprKind::Literal(text) = &word.kind else {
+        unreachable!("a splat disposition WORD is parsed as a literal");
+    };
+    let quoted = text.len() >= 2 && text.starts_with('\'') && text.ends_with('\'');
+    if quoted || text.contains('$') {
+        format!("'{text}'")
+    } else {
+        text.clone()
+    }
 }
 
 fn map_disposition_diag(span: Span, source: &str, target: &str) -> Diagnostic {
@@ -13581,47 +14846,31 @@ fn check_argv_form_stmt(stmt: &Statement, diags: &mut Vec<Diagnostic>) {
     for body in stmt.structural_bodies() {
         check_argv_form_in(body, diags);
     }
-    // A substitution body takes the `$(argv)` splat exemption, so it needs
+    // A producer takes the `$(argv)` splat exemption, so it needs
     // `check_argv_form_cmdsub` rather than the plain recursion.
     for body in stmt.cmdsub_bodies() {
         check_argv_form_cmdsub(body, diags);
     }
 }
 
-/// `argv` inside a `$( … )` body.
+/// `argv` as a capture's producer.
 ///
 /// The splat `$(argv)` / `$(argv N)` is an **expression**, and `transform`
-/// resolves it only when it is the whole substitution. As the sole statement
-/// it is that expression, so it is exempt from the statement shape check;
-/// anywhere else the splat spelling names no array and every statement around
-/// it was being dropped, so it is SB5025.
+/// resolves it as a capture's producer (DD#139), so it is exempt from the
+/// statement shape check. The fill `argv a` / `argv N a` is a statement, and
+/// SB5113 refuses it as a producer.
 ///
 /// `argv` cannot simply join `VALUE_ONLY_INTRINSICS` the way `keys` did —
-/// statement position is exactly where DD#60's out-param fill lives, in a
-/// `$( )` body as much as anywhere else. It is the splat *spelling* that is
-/// not a statement.
+/// statement position is exactly where DD#60's out-param fill lives. It is the
+/// splat *spelling* that is not a statement.
 fn check_argv_form_cmdsub(stmts: &[Statement], diags: &mut Vec<Diagnostic>) {
-    let sole = cmdsub_is_argv_splat(stmts);
-    for stmt in stmts {
-        check_argv_form_cmdsub_stmt(stmt, sole, diags);
+    if !cmdsub_is_argv_splat(stmts) {
+        check_argv_form_in(stmts, diags);
     }
 }
 
-/// One statement's worth of [`check_argv_form_cmdsub`]. `sole` is a property of
-/// the whole body, so it is computed once and passed down.
-fn check_argv_form_cmdsub_stmt(stmt: &Statement, sole: bool, diags: &mut Vec<Diagnostic>) {
-    if !is_argv_splat_stmt(stmt) {
-        check_argv_form_stmt(stmt, diags);
-        return;
-    }
-    if !sole {
-        diags.push(argv_splat_not_sole_diag(stmt.span));
-    }
-}
-
-/// The sole statement of this `$( … )` body is the splat spelling
-/// `argv` / `argv N`, so the body is an *expression* and the body's statements
-/// are not statements at all.
+/// This capture's producer is the splat spelling `argv` / `argv N`, so the
+/// capture is an *expression* and its producer no statement at all.
 ///
 /// Shared, because two passes need the same exemption and they disagreed once
 /// already: `check_fill_target_in` read the `N` of `$(argv 1)` as a fill
@@ -13635,23 +14884,10 @@ fn cmdsub_is_argv_splat(stmts: &[Statement]) -> bool {
 
 /// A statement that is the splat spelling `argv` / `argv N`.
 fn is_argv_splat_stmt(stmt: &Statement) -> bool {
-    let Some(c) = stmt_command(stmt) else {
+    let Some(c) = crate::ir::value_command(stmt) else {
         return false;
     };
     expr_literal_str(&c.name) == "argv" && argv_command_is_splat(c)
-}
-
-/// SB5025 for an `argv` splat that is one statement among several.
-fn argv_splat_not_sole_diag(span: Span) -> Diagnostic {
-    Diagnostic::error_span(
-        span,
-        "SB5025",
-        "the `$(argv)` / `$(argv N)` splat is an expression — it is \
-         recognised only when it is the whole command substitution, not one \
-         statement among several (the others would be silently discarded). \
-         `argv a` / `argv N a` fills an array and is a statement anywhere"
-            .to_string(),
-    )
 }
 
 /// The complaint for one `argv` command, or `None` if its shape is lowerable.
@@ -13717,7 +14953,7 @@ fn is_bare_index_literal(index: &Expr) -> bool {
 /// - `keys m k` (two arguments) is the out-param fill. It is a statement, and
 ///   legal wherever a statement is.
 /// - `$(keys m)` (one argument) is the array splat. It is an *expression*, and
-///   `transform` resolves it only as the whole of a `$( … )` that sources a
+///   `transform` resolves it only as the producer of a `$( … )` that sources a
 ///   for-in loop.
 ///
 /// The one-argument form in any other position is SB5073, with the same
@@ -13725,33 +14961,21 @@ fn is_bare_index_literal(index: &Expr) -> bool {
 /// where its value has nowhere to go. It left that list because the list keys
 /// off the *name*, and `keys` now has a spelling that is a legal statement.
 ///
-/// Both wordings name **both** repairs. The earlier pair named only the for-in
+/// The wording names **both** repairs. An earlier one named only the for-in
 /// form, because at the time that was the only thing an author could do with a
 /// map's keys; `keys m k` is usually what someone writing `keys m` as a
 /// statement actually meant.
-fn keys_form_diag(c: &Command, pos: CmdPos) -> Option<Diagnostic> {
-    let operand = match c.args.first().map(expr_literal_str) {
-        Some(m) if !m.is_empty() => m.to_string(),
-        _ => "m".to_string(),
-    };
+///
+/// Both repairs quote the operand back, so they are advice only when it can
+/// have keys: [`keys_form_repairs`] asks the scope what the operand is.
+fn keys_form_diag(c: &Command, pos: CmdPos, scope: &KeysScope) -> Option<Diagnostic> {
     let complaint = match (c.args.len(), pos) {
         // The out-param fill: a statement, legal in any statement position.
-        (2, _) => return None,
-        (1, CmdPos::CmdsubSole) => return None,
-        (1, CmdPos::Statement) => format!(
+        (2, _) | (1, CmdPos::Producer) => return None,
+        (1, CmdPos::Statement) => {
             "`keys` splats a collection — it produces a sequence of values, \
-             not a statement, and a bare statement would discard them. To \
-             snapshot the keys into an array, name it: `keys {operand} k`. To \
-             iterate them, `for k in $(keys {operand})`"
-        ),
-        (1, CmdPos::CmdsubOther) => format!(
-            "`keys` splats a collection — inside `$( … )` it is recognised \
-             only when it is the whole substitution, not one statement among \
-             several, and that substitution must be the source of a for-in \
-             loop: `for k in $(keys {operand})`. It cannot be captured into a \
-             scalar and used here; to get the keys as an array, use the \
-             out-param form `keys {operand} k`"
-        ),
+             not a statement, and a bare statement would discard them"
+        }
         (n, _) => {
             return Some(Diagnostic::error_span(
                 c.name.span,
@@ -13764,7 +14988,43 @@ fn keys_form_diag(c: &Command, pos: CmdPos) -> Option<Diagnostic> {
             ))
         }
     };
-    Some(Diagnostic::error_span(c.name.span, "SB5073", complaint))
+    let repairs = keys_form_repairs(&c.args[0], scope);
+    Some(Diagnostic::error_span(
+        c.name.span,
+        "SB5073",
+        format!("{complaint}{repairs}"),
+    ))
+}
+
+/// What follows SB5073's complaint about a misplaced `keys` splat: both
+/// repairs for a map, the same with a slot's condition, or — for a name that
+/// has no keys — why not, since both repairs would be SB4030 as written.
+///
+/// SB5073 stops compilation before SB5062 could report a sigilled operand, so
+/// `keys @m` and `keys $m` are judged, and repaired, as the name they spell.
+/// An operand that is no name at all gets the template `m`, as SB5062's
+/// advice does, never the author's text quoted back as if it were one.
+fn keys_form_repairs(operand: &Expr, scope: &KeysScope) -> String {
+    let (map, operand) = match classify_operand(operand) {
+        OperandForm::Bare => {
+            let name = expr_literal_str(operand);
+            (name.to_string(), scope.keys_operand(name))
+        }
+        OperandForm::Splat(name) | OperandForm::Dollar(name) => {
+            let operand = scope.keys_operand(&name);
+            (name, operand)
+        }
+        OperandForm::Other => ("m".to_string(), KeysOperand::Map),
+    };
+    let repairs = format!(
+        ". To snapshot the keys into an array, name it: `keys {map} k`. To \
+         iterate them, `for k in $(keys {map})`"
+    );
+    match operand {
+        KeysOperand::Map => repairs,
+        KeysOperand::Slot => format!("{repairs}{}", slot_condition(&map)),
+        KeysOperand::NotMap(reason) => format!(". In any form, `keys` needs a map: {reason}"),
+    }
 }
 
 fn slice_form_diag(c: &Command) -> Option<Diagnostic> {
@@ -13802,52 +15062,94 @@ fn match_arity_diag(name: &str, n: usize, span: Span) -> Option<Diagnostic> {
 
 /// SB5080 (DD#100 Part B): the collection-slot names `A`–`E` and the
 /// function-argument array `args` are **reserved**, "rejected as user
-/// variables at top level and inside functions". A `for` variable introduces a
-/// user variable, but it is not a *declaration*, so neither the DD#86
-/// shadowing gate (which DD#86 explicitly exempts for-variables from) nor the
-/// SB5052 write gate saw it. Without this, `for A in @B { … }` inside a
-/// function gives one name two simultaneous meanings: `$A` reads the loop
-/// variable while `len A` / `join A` / `${A[0]}` read the slot.
-pub fn check_reserved_loop_var(program: &Program) -> Vec<Diagnostic> {
+/// variables at top level and inside functions". A `for` variable and an
+/// `attest` predicate binder (DD#61) introduce a user variable, but neither is
+/// a *declaration*, so neither the DD#86 shadowing gate (which DD#86
+/// explicitly exempts for-variables from) nor the SB5052 write gate saw them.
+/// Without this, `for A in @B { … }` inside a function gives one name two
+/// simultaneous meanings: `$A` reads the loop variable while `len A` /
+/// `join A` / `${A[0]}` read the slot. An attest binder splits the same way:
+/// `attest A in a [[ $A == x ]]` judges each element, then `len A` reads the
+/// slot. `bindings::local_name` excludes both names, so neither is localised.
+///
+/// Both binders are literal words read off a well-formed node, so this runs
+/// with the naming guards before every semantic check (`ReservedScope`).
+pub fn check_reserved_input_binders(program: &Program) -> Vec<Diagnostic> {
     let mut diags = Vec::new();
     for stmt in program.bodies().flatten() {
-        check_reserved_loop_var_stmt(stmt, &mut diags);
+        check_reserved_input_binders_stmt(stmt, &mut diags);
     }
     diags
 }
 
-fn check_reserved_loop_var_stmt(stmt: &Statement, diags: &mut Vec<Diagnostic>) {
-    if let StmtKind::For(f) = &stmt.kind {
-        diags.extend(reserved_loop_var_diag(&f.variable, stmt.span));
+fn check_reserved_input_binders_stmt(stmt: &Statement, diags: &mut Vec<Diagnostic>) {
+    diags.extend(reserved_input_binders(stmt));
+    for s in stmt.child_bodies().into_iter().flatten() {
+        check_reserved_input_binders_stmt(s, diags);
     }
-    for body in stmt.child_bodies() {
-        for s in body {
-            check_reserved_loop_var_stmt(s, diags);
+}
+
+/// The diagnostics for this statement's own binders: a `for` header's
+/// variable, or an attest-all predicate's binders.
+fn reserved_input_binders(stmt: &Statement) -> Vec<Diagnostic> {
+    match &stmt.kind {
+        StmtKind::For(f) => reserved_binder_diag(&f.variable, ReservedBinder::For, stmt.span)
+            .into_iter()
+            .collect(),
+        StmtKind::Command(c) => attest_predicate_binders(c)
+            .into_iter()
+            .filter_map(|b| reserved_binder_diag(b, ReservedBinder::Attest, stmt.span))
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The two binder forms SB5080 names, so its message says which to rename.
+#[derive(Clone, Copy)]
+enum ReservedBinder {
+    For,
+    Attest,
+}
+
+impl ReservedBinder {
+    fn what(self) -> &'static str {
+        match self {
+            ReservedBinder::For => "a `for` variable",
+            ReservedBinder::Attest => "an `attest` binder",
+        }
+    }
+
+    fn noun(self) -> &'static str {
+        match self {
+            ReservedBinder::For => "loop variable",
+            ReservedBinder::Attest => "binder",
         }
     }
 }
 
-/// The SB5080 diagnostic for a `for` variable that takes a reserved name, or
-/// `None` when the name is the user's to use.
-fn reserved_loop_var_diag(name: &str, span: Span) -> Option<Diagnostic> {
+/// The SB5080 diagnostic for a binder that takes a reserved name, or `None`
+/// when the name is the user's to use.
+fn reserved_binder_diag(name: &str, form: ReservedBinder, span: Span) -> Option<Diagnostic> {
+    let (what, noun) = (form.what(), form.noun());
     let msg = if is_collection_slot(name) {
         format!(
-            "`{name}` is a reserved collection-slot name (DD#100) and cannot be a \
-             `for` variable — inside a function `${name}` would read the loop \
-             variable while `len {name}` read the slot. Rename the loop variable"
+            "`{name}` is a reserved collection-slot name (DD#100) and cannot be \
+             {what} — inside a function `${name}` would read the {noun} while \
+             `len {name}` read the slot. Rename the {noun}"
         )
     } else if name == "args" {
-        "`args` is the reserved function-argument array (DD#92) and cannot be a \
-         `for` variable — it is immutable. Rename the loop variable"
-            .to_string()
+        format!(
+            "`args` is the reserved function-argument array (DD#92) and cannot be \
+             {what} — it is immutable. Rename the {noun}"
+        )
     } else {
         return None;
     };
     Some(Diagnostic::error_span(span, "SB5080", msg))
 }
 
-/// Which half of DD#125 to check. The two run in different phases, and the
-/// split is not cosmetic.
+/// Which half of the naming guard (DD#125, and DD#58's function names) to
+/// check. The two run in different phases, and the split is not cosmetic.
 ///
 /// `Bindings` reads a name straight off a well-formed node (an assignment
 /// LHS, a declaration, a `for` variable, a `fn` name), so nothing can
@@ -13885,65 +15187,144 @@ pub fn check_duplicate_function_definitions(program: &Program) -> Vec<Diagnostic
     diags
 }
 
-/// DD#125: a name the compiler already understands is not the user's to
+/// DD#125 / DD#58: a name that already means something is not the user's to
 /// bind. Walks every site that *introduces* a name — the same set
 /// `collect_scope_names` enumerates (assignment LHS, declarations, `for`
 /// variables, read/`argv`/`match`/`keys` out-params, DD#93 attest-convert
-/// targets) plus `fn` names — and rejects a reserved one with SB5092.
+/// targets) plus `fn` names and DD#61 attest predicate binders — and rejects:
 ///
-/// Without this, `is_reserved_name`'s three resolution positions disagree:
-/// `fn getpid -> int { return 42 }` yielded the *intrinsic* in
-/// `$(( (getpid) ))` and `42` in `$(getpid)`, in one program. Reserving is
-/// also what makes a bare arithmetic word unambiguous, so `$(( wait ))` can
-/// name the intrinsic rather than an undeclared variable.
-pub fn check_reserved_names(program: &Program, scope: ReservedScope) -> Vec<Diagnostic> {
+/// - a **reserved** name with SB5092. Without this, `is_reserved_name`'s three
+///   resolution positions disagree: `fn getpid -> int { return 42 }` yielded
+///   the *intrinsic* in `$(( (getpid) ))` and `42` in `$(getpid)`, in one
+///   program. Reserving is also what makes a bare arithmetic word
+///   unambiguous, so `$(( wait ))` can name the intrinsic rather than an
+///   undeclared variable.
+/// - a user **function's** name with SB4019 (DD#58, "Name collision"). A bare
+///   arithmetic word resolves to the function, so `int f=3` beside `fn f`
+///   meant the function in `$(( f ))` and the variable in `$f`. Every binder
+///   form and every scope is covered: the check used to live in the
+///   transform's plain-assignment handler, which saw neither a declaration
+///   nor a `for`/`read`/attest binder.
+///
+/// `names` restores a bound program's local names (`__{owner}_{name}`) to the
+/// spelling the author wrote. The structural batch checks the source program
+/// and passes the identity (`SourceNames::default()`).
+pub(crate) fn check_reserved_names(
+    program: &Program,
+    scope: ReservedScope,
+    names: &crate::bindings::SourceNames,
+) -> Vec<Diagnostic> {
+    let guard = NameGuard {
+        scope,
+        functions: program.function_defs().map(|f| f.name.as_str()).collect(),
+        names,
+    };
     let mut diags = Vec::new();
     for stmt in program.bodies().flatten() {
-        check_reserved_names_stmt(stmt, scope, &mut diags);
+        guard.check_stmt(stmt, &mut diags);
     }
-    diags
+    dedup_identical(diags)
 }
 
-fn check_reserved_names_stmt(stmt: &Statement, scope: ReservedScope, diags: &mut Vec<Diagnostic>) {
-    let span = stmt.span;
-    match (&stmt.kind, scope) {
-        (StmtKind::Assignment(a), ReservedScope::Bindings) => {
-            flag_reserved(&a.name, "variable", span, diags)
+/// Drop byte-identical repeats. A pass that reports per occurrence can meet
+/// one fact twice at one location: `for (( f = 0; …; f++ ))` binds `f` in two
+/// clauses that both carry the loop's span, and the reads in `"$x ${x}"` both
+/// carry the word's. A second identical line tells the author nothing.
+fn dedup_identical(diags: Vec<Diagnostic>) -> Vec<Diagnostic> {
+    let mut unique: Vec<Diagnostic> = Vec::with_capacity(diags.len());
+    for d in diags {
+        if !unique.contains(&d) {
+            unique.push(d);
         }
-        (StmtKind::Declaration(d), ReservedScope::Bindings) => flag_declared_names(d, span, diags),
-        (StmtKind::For(f), ReservedScope::Bindings) => {
-            flag_reserved(&f.variable, "`for` variable", span, diags)
-        }
-        (StmtKind::Function(f), ReservedScope::Bindings) => {
-            flag_reserved(&f.name, "function", span, diags)
-        }
-        (StmtKind::Command(c), ReservedScope::CommandTargets) => {
-            flag_command_bindings(c, span, diags)
-        }
-        _ => {}
     }
-    for s in stmt.child_bodies().into_iter().flatten() {
-        check_reserved_names_stmt(s, scope, diags);
+    unique
+}
+
+struct NameGuard<'a> {
+    scope: ReservedScope,
+    functions: HashSet<&'a str>,
+    names: &'a crate::bindings::SourceNames,
+}
+
+impl NameGuard<'_> {
+    fn check_stmt(&self, stmt: &Statement, diags: &mut Vec<Diagnostic>) {
+        let span = stmt.span;
+        match (&stmt.kind, self.scope) {
+            (StmtKind::Assignment(a), ReservedScope::Bindings) => {
+                self.flag(&a.name, "variable", span, diags)
+            }
+            // `int a=1, b=2` binds both.
+            (StmtKind::Declaration(d), ReservedScope::Bindings) => {
+                for a in &d.assignments {
+                    self.flag(&a.name, "variable", span, diags);
+                }
+            }
+            (StmtKind::For(f), ReservedScope::Bindings) => {
+                self.flag(&f.variable, "`for` variable", span, diags)
+            }
+            // The definition is what the other binders are compared against;
+            // a second definition of the same name is SB5109's.
+            (StmtKind::Function(f), ReservedScope::Bindings) => {
+                flag_reserved(&f.name, "function", span, diags)
+            }
+            (StmtKind::Command(c), ReservedScope::CommandTargets) => {
+                self.flag_command_bindings(c, span, diags)
+            }
+            _ => {}
+        }
+        for s in stmt.child_bodies().into_iter().flatten() {
+            self.check_stmt(s, diags);
+        }
+    }
+
+    /// Names a *command* introduces: `read`/`readline`/`argv`/`match`/`keys`
+    /// out-params, DD#93's attest-convert target, and DD#61's predicate
+    /// binders. Sorted, because two bindings in one command would otherwise be
+    /// diagnosed in hash order.
+    ///
+    /// The predicate binders are not in `command_bound_names`: they are local
+    /// to the predicate, so scope collection and SB4044 must not see them.
+    fn flag_command_bindings(&self, c: &Command, span: Span, diags: &mut Vec<Diagnostic>) {
+        let mut set = HashSet::new();
+        command_bound_names(c, &mut set);
+        let mut targets: Vec<_> = set.into_iter().map(|t| (t, "variable")).collect();
+        targets.extend(
+            attest_predicate_binders(c)
+                .into_iter()
+                .map(|b| (b.to_string(), "predicate binder")),
+        );
+        targets.sort();
+        for (name, what) in targets {
+            self.flag(&name, what, span, diags);
+        }
+    }
+
+    /// SB5092 for a reserved name, else SB4019 for a function's. `what` names
+    /// the binding form so the message says which one to rename.
+    fn flag(&self, name: &str, what: &str, span: Span, diags: &mut Vec<Diagnostic>) {
+        let name = self.names.original(name);
+        if crate::resolve::is_reserved_name(name) {
+            flag_reserved(name, what, span, diags);
+        } else if self.functions.contains(name) {
+            diags.push(Diagnostic::error_span(
+                span,
+                "SB4019",
+                format!("{what} '{name}' collides with function '{name}' — rename one"),
+            ));
+        }
     }
 }
 
-/// Every name a typed declaration introduces — `int a=1, b=2` binds both.
-fn flag_declared_names(d: &Declaration, span: Span, diags: &mut Vec<Diagnostic>) {
-    for a in &d.assignments {
-        flag_reserved(&a.name, "variable", span, diags);
+/// DD#61: the predicate-local binders of an attest-all, `attest x in a [[ … ]]`
+/// (one) or `attest k v in m [[ … ]]` (two). A scalar attest binds nothing.
+fn attest_predicate_binders(c: &Command) -> Vec<&str> {
+    if expr_literal_str(&c.name) != "attest" {
+        return Vec::new();
     }
-}
-
-/// Names a *command* introduces: `read`/`readline`/`argv`/`match`/`keys`
-/// out-params, and DD#93's attest-convert target. Sorted, because two
-/// bindings in one command would otherwise be diagnosed in hash order.
-fn flag_command_bindings(c: &Command, span: Span, diags: &mut Vec<Diagnostic>) {
-    let mut set = HashSet::new();
-    command_bound_names(c, &mut set);
-    let mut targets: Vec<_> = set.into_iter().collect();
-    targets.sort();
-    for t in targets {
-        flag_reserved(&t, "variable", span, diags);
+    match crate::ir::classify_attest(&c.args) {
+        Some((crate::ir::AttestForm::Indexed { binder, .. }, _)) => vec![binder],
+        Some((crate::ir::AttestForm::Map { key, val, .. }, _)) => vec![key, val],
+        Some((crate::ir::AttestForm::Scalar { .. }, _)) | None => Vec::new(),
     }
 }
 
@@ -13989,9 +15370,10 @@ pub(crate) struct LoopControlAnalysis {
 /// both through `state.loop_stack`, and an empty stack makes them a **silent
 /// no-op** — the statement compiles and does nothing. bash warns; sash rejects.
 /// A function body starts a fresh context: a `break` lexically inside a
-/// function is not inside a loop even when the call site is. So does a `$( … )`
-/// body, which is a function body (DD#86, 2026-09-29): one that inherited the
-/// loop let `break` branch out of the open capture, losing every later write.
+/// function is not inside a loop even when the call site is. So does a
+/// capture's producer, which can hold no `break` or `continue` (SB5113,
+/// DD#139); before that, a `$( … )` body that inherited the loop let `break`
+/// branch out of the open capture, losing every later write.
 ///
 /// SB5097 applies the same principle to the optional loop **count**, which
 /// reaches the same no-op by a second route: the transform guards on
@@ -14057,7 +15439,9 @@ fn check_loop_control_body(
 }
 
 /// Recurse into every child body: a structural body carries the loop context
-/// unchanged, and a `$( … )` body starts a fresh one, as a function body does.
+/// unchanged, and a capture's producer starts a fresh one. A producer can hold
+/// no `break` or `continue` (SB5113), and none reaches through a capture to an
+/// enclosing loop.
 fn descend_loop_control(
     stmt: &Statement,
     loops: &mut Vec<NodeSource>,
@@ -14384,7 +15768,7 @@ mod tests {
     #[should_panic(expected = "SB4020 rejects an assignment")]
     fn check_arith_reads_rejects_a_subscript_assign() {
         use crate::ir::ArithExpr;
-        let funcs = HashSet::new();
+        let funcs = HashMap::new();
         let mut diags = Vec::new();
         let mut sink = ReadSink {
             mode: SinkMode::Flag(&mut diags),
@@ -14399,19 +15783,56 @@ mod tests {
         check_arith_reads(&a, Span::new(1, 1), &HashSet::new(), &mut sink);
     }
 
+    /// `splat_spelling` renders only the three splat operators parsing leaves.
+    /// `${a[@]}` is `arrvals_retired` (SB4038) and a per-element form is
+    /// `arrvals_<op>` (SB4034); both are parse rejections, which are fatal,
+    /// so neither can reach SB5061's renderer. The panic is that claim.
+    #[test]
+    #[should_panic(expected = "SB4034/SB4038 reject it at parse")]
+    fn splat_spelling_rejects_a_retired_splat() {
+        let pe = ParameterExpansion {
+            name: "a".to_string(),
+            operator: Some("arrvals_retired".to_string()),
+            operand: None,
+            index: None,
+            taint_off: false,
+        };
+        let _ = splat_spelling(&pe);
+    }
+
+    /// `failing_stage` sees only multi-stage pipelines: `taint_condition`
+    /// unwraps a single stage, swapping the edges of `! cmd`, and SB4040
+    /// rejects `!` on a multi-stage pipeline at parse. The panic is that claim.
+    #[test]
+    #[should_panic(expected = "no negated pipeline reaches a failure edge")]
+    fn failing_stage_rejects_a_negated_pipeline() {
+        let span = Span::new(1, 1);
+        let p = Pipeline {
+            commands: vec![Statement::true_cmd(span), Statement::true_cmd(span)],
+            negated: true,
+        };
+        let _ = failing_stage(&p);
+    }
+
     // Typing rejects string-array arithmetic; test the taint pass independently
     // so retaining the operator cannot hide its implicit read from that pass.
+    // The forced read disposes of the acquisition, so the write is legal
+    // (DD#128 rule 9) and leaves only the read to judge.
     #[test]
     fn arithmetic_cell_updates_preserve_implicit_taint_reads() {
         for (update, expected) in [("= 1", vec![]), ("+= 1", vec!["SB5021"])] {
-            let source = format!("array a\nread a\n(( a[0] {update} ))");
+            let source = format!("array a\nread a\necho \"${{a[0]:!}}\"\n(( a[0] {update} ))");
             let (program, parse_diags) = crate::parse::parse(&source).unwrap();
             assert!(parse_diags.is_empty(), "{parse_diags:?}");
-            let codes: Vec<_> = check_taint(&program, &crate::scratch::Bindings::default())
-                .diagnostics
-                .into_iter()
-                .map(|d| d.code)
-                .collect();
+            let codes: Vec<_> = check_taint(
+                &program,
+                &crate::scratch::Bindings::default(),
+                &HashSet::new(),
+            )
+            .diagnostics
+            .into_iter()
+            .map(|d| d.code)
+            .collect();
             assert_eq!(codes, expected, "{update}");
         }
     }

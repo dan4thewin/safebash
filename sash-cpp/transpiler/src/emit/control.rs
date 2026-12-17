@@ -433,7 +433,7 @@ impl Emitter<'_> {
         if self.reader_depth > 0 {
             self.pending.returned |= transfers.returned;
             self.line("return;");
-        } else if self.anonymous_body || self.function.is_some() {
+        } else if self.function.is_some() {
             self.open("if (pending.kind != TransferKind::Return)");
             self.line("throw std::logic_error(\"unresolved source loop transfer\");");
             self.close("");

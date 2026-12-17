@@ -1,8 +1,11 @@
-# External C++ transpiler experiment
+# In-tree C++ runtime and transpiler
 
 This project is independent of the Rust compiler and its existing C backend.
-Code lives here; journal, tasks, decisions, and status live in `../notes-exp/`.
-Do not put experiment records in `../notes/`.
+Code lives here; journal, tasks, decisions, and status share `../notes/`.
+Historical C++ journals retain their suffixes under `724.`, trace journals use
+`724.102`–`724.107`, and the former experiment decisions are DD140.01–DD140.16.
+Journal 724 owns main/IR10 adoption acceptance, still pending. Do not treat
+old branch-local measurements as a fresh gate or whole-language completion.
 
 Translate parsed source into recognizable C++ functions/control flow, with
 most operational behavior in libraries/runtime. The consumer receives legal IR
@@ -11,8 +14,8 @@ to generate, validate and vouchsafe it. A native-free source-to-IR path is not
 required. Reuse supplied checked identities/types; do not replay native SSA or
 poll plans or duplicate source-language checking in the consumer. Existing
 wire/capability checks and target-specific regex validation remain.
-DD16's December 9 clarification supersedes
-`../notes-exp/tasks/cpp-backend-independent-frontend.md`; do not resume that
+DD#140.16's December 9 clarification supersedes
+`../notes/tasks/cpp-backend-independent-frontend.md`; do not resume that
 frontend redesign as a transpiler prerequisite.
 
 Generated C++ is also the human-comprehensible oracle. Review actual default
@@ -20,7 +23,7 @@ translations against `examples/*.cpp`, not only their execution results.
 Reusable source adapters belong in `include/sash/source.hpp`, separate from
 the public host-library API; do not copy their definitions into generated
 files. The readability rehabilitation owner is
-`../notes-exp/tasks/cpp-readable-oracle-output.md`.
+`../notes/tasks/cpp-readable-oracle-output.md`.
 
 The emitter's `Names` allocator maps canonical identities within checked
 lexical scopes; never recover identity from a C++ spelling. Keep fixed
@@ -59,17 +62,17 @@ Use C++17, `std::map`, ECMAScript `std::regex`, and Linux memfd capture.
 Darwin uses private mkstemp files unlinked before the in-process body;
 shared-memory fds cannot service that byte-write contract. Linux has no
 temporary-file fallback.
-DG makes consequential design decisions; see `../notes-exp/decisions/`.
-DD16 now governs current-main alignment and the first generated slice.
-The coordinator is `../notes-exp/tasks/cpp-current-main-roadmap.md`;
+DG makes consequential design decisions; see `../notes/decisions/DD140.*`.
+DD#140.16 now governs current-main alignment and the first generated slice.
+The coordinator is `../notes/tasks/cpp-current-main-roadmap.md`;
 the old runtime-task slug remains the whole-library completion owner.
 The consumer is an independent Rust CLI in `transpiler/`, reading canonical
 JSON and emitting C++17 without importing compiler internals. The integration
-producer implements JSON version 9, documented in `../docs/IR.md`.
+producer implements JSON version 10, documented in `../docs/IR.md`.
 `transpiler/README.md` is the exact delivered capability manifest, not a
 whole-language claim. Handler presence comes from the source program and global
 storage from checked bindings/types, not native handler-input observations.
-JSON9 still requires that array and validates supplied rows; empty native
+JSON10 still requires that array and validates supplied rows; empty native
 evidence does not waive required ERR imports or taint provenance.
 Bounded runtime alignment, the first generated slice,
 regex, marked/redirected generated pipelines, parent readers, jobs/latches,
@@ -79,13 +82,18 @@ named-predicate capture conditions, ordinary checked file slurps and generic
 redirected discard/compatible forwarding are delivered. Named status forwarding
 also covers admitted tests, arithmetic predicates, negation, lazy lists and
 capture conditions through the shared condition emitter.
-Sole parent-reader pipeline captures use that same stdout-body path; do not
-send their final reader through child-only stage emission.
+DD139 permits only one producer per capture. A parent-reader pipeline can run
+inside a captured named function; read/readline stages and reader loops are
+not legal directly inside the capture's own producer. Do not send a function's
+parent reader through child-only stage emission.
 Captured bytes, full signed status and Boolean truth remain distinct,
 including false-with-zero reader EOF. Slurps read in-process, preserve counted
 bytes and apply source LF trimming
 only after complete read/close; filename NUL is rejected. Direct slurp conditions,
-anonymous status results, selectors, signals and ERR attempts retain their owners.
+remaining selector subforms, generated signals and ERR attempts retain their
+owners. Anonymous capture statements/returns are retired, not queued features.
+`$(exec f)` remains pending in the native `capture-exec-fork` owner; do not
+silently implement it here. `NB` and `--trace` remain native-only (DD138).
 Do not treat the old native tree or hand-written
 pairs as current-main/generated-code evidence.
 
@@ -160,19 +168,23 @@ is borrowed through the full synchronous `run` call, including handlers.
 The JSON producer exports the canonical source-FD set and the generated
 driver consumes it.
 
-Private function/capture declarations use the body's checked lexical owner
+Private function declarations use the body's checked lexical owner
 and each owned binding's actual checked type. Value-initialize those locals
 on entry; do not reset globals, enclosing locals, args, slots or predicate
 binders. Native initialization visits are optional evidence, not the
-declaration inventory. JSON9 still requires the array field and validates
+declaration inventory. JSON10 still requires the array field and validates
 any supplied rows; an empty array must not change generated code.
+Captures have no lexical owner, private declarations or body-entry origin.
+Their producer operands use the enclosing context; a called function still
+owns its normal fresh entry and control/latch contexts.
 
-Capture channels likewise come from the existing frontend acquisition:
+Capture channels likewise come from the existing frontend acquisition keyed
+by the capture expression:
 `Value` consumes the parent expression's checked scalar type; `Output`
 captures stdout and must be string-typed. Do not infer the channel from command
-names or native capture-result visits. JSON9 requires `capture_results`, but
+names or native capture-result visits. JSON10 requires `capture_results`, but
 empty evidence must preserve generated code. Supplied observations still need
-consistent source/body/parent identities, origins, channels and scalar types.
+consistent expression/parent identities, origins, channels and scalar types.
 Buffer eligibility, acquisition taint and separate status/verdicts stay distinct.
 
 Persistent redirects snapshot the whole destination set, apply the ordered
@@ -200,7 +212,7 @@ pin both released kernel fds and cleared ownership/reservation state.
 Fd-exhaustion fixtures initialize ordinary exception/vptr metadata before
 lowering limits. Otherwise this host's GCC UBSan tries to read mappings
 through a low fd it cannot relocate and loops inside sanitizer code.
-The independent cold/warm control is recorded in journal 021; keep all
+The independent cold/warm control is recorded in journal 724.021; keep all
 sanitizer categories and the real allocation failures enabled.
 Redirection fault probes use a child-free baseline and actual injection
 records. Their Python assertions ignore inherited optimization settings;
@@ -234,7 +246,7 @@ generated evaluation, preserving invoker diagnostics. A borrowed `LineReader`
 belongs to its creating process. Child completion uses the dedicated lifecycle
 boundary and `_exit`, never inherited handlers or parent-frame unwinding.
 Keep normal exit, signal termination, and setup failure distinguishable.
-Fork failure is fatal under DD16/native DD130, never a returned `SetupError`.
+Fork failure is fatal under DD#140.16/native DD130, never a returned `SetupError`.
 The private launch exception must bypass inspectable wrappers, close pipes
 and reap started children before ERR, and use status 1. Main/EXIT enter
 ERR once; a fork fault in ERR reports and terminates directly.
@@ -244,7 +256,7 @@ the first effective failed stage in source order, matching native, not the
 largest numeric status. Stage discard/negation affects selection, never the
 raw outcome or evaluation. Recoverable child setup/exec errors participate
 in that selection; parent setup/cleanup errors are recorded separately and
-the first takes precedence outside marks (experiment DD#3).
+the first takes precedence outside marks (experiment DD#140.03).
 Record error origin at its producer. Preserve typed errno evidence and exec's
 status-127 projection/diagnostic; do not make all setup errors ordinary exits.
 Marks do not reach into argument or function-body checks.
@@ -257,7 +269,7 @@ stay in their child after plumbing. Native timing/snapshot rows remain
 schema-checked observations, not translation inputs. Do not add an ordinary
 timing table or preserve native partial-lifting bugs. Keep measured native
 differences explicit in the corpus and the existing native repair owner.
-Command-bearing exec uses JSON9's retained resolved target, never a second
+Command-bearing exec uses JSON10's retained resolved target, never a second
 PATH lookup or the authored bare word. The shared source resolver supplies
 absolute paths; the consumer still independently rejects relative or
 NUL-containing targets in edited JSON.
@@ -289,8 +301,9 @@ void callback. Keep callback execution outside both catches: generated source
 projects only returned capture-I/O errors to status 1. Body exceptions retain
 their causes/statuses, completed globals survive and incomplete RHS values
 remain unpublished. Raw bytes retain trailing LF; the source adapter strips
-them. Anonymous bodies have fresh private-entry and loop/reader/return contexts
-but retain enclosing lexical arguments/slots. Never substitute kernel storage
+them. A capture collects one producer in place, without a new scope or
+loop/reader/return context; a named callee retains its own ordinary contexts.
+Never substitute kernel storage
 for a producer-classified buffer capture.
 `capture_buffer` diverts runtime fd-1 output into a counted string without
 rebinding stdout or allocating capture descriptors. Preserve the enclosing
@@ -312,10 +325,10 @@ including during unwinding and partial launch failure.
 Generated readers use retained stdin/pipeline observations joined to the
 actual target reference, including A-E slots. Parent-reader selection and
 verdict participation come from checked source operations/loops and stage marks,
-in ordinary pipelines and sole parent-reader captures alike. Final read/readline
+in ordinary pipelines and pipelines inside captured named functions. Final read/readline
 contributes unless discarded; final reader loops do not contribute a reader
 verdict. Do not recover this meaning from native launch/completion visits.
-JSON9 still requires `observations`, but an empty array must preserve emission
+JSON10 still requires `observations`, but an empty array must preserve emission
 for these programs. Supplied launches require normal completion at every site,
 not merely one per source node. Discarded lowering probes may leave orphan
 completions; repeated real lowerings must agree with each other and the source.
@@ -323,7 +336,7 @@ completions; repeated real lowerings must agree with each other and the source.
 Keep reader condition truth separate from numeric status through forwarding.
 EOF falsehood does not imply numeric zero; retain the preceding command status
 where the reader leaves it unchanged. Logical forwarding outside a checked
-status body must refuse, not silently become a resultless anonymous return.
+status body must refuse, not silently lose its result.
 Pending return/break/continue crosses callbacks only after close/wait and
 producer checking, using the retained destination rather than the nearest
 loop. C-for continue reaches that loop's update exactly once. Explicit
@@ -405,7 +418,7 @@ addition. Publish only after successful computation, without inserting missing
 cells early or rolling back completed RHS effects. A whole-collection
 replacement during the RHS must not invalidate the retained old cell.
 Source map-key loops must use independent sorted entry snapshots under
-DD16; body cell reads remain live. Source Array value loops instead advance
+DD#140.16; body cell reads remain live. Source Array value loops instead advance
 by ordinal through the current population. Their private `source_values`
 adapter copies each value and reacquires traversal after body mutations;
 it does not retain an invalidatable iterator. Sorted C++ storage remains
@@ -474,7 +487,8 @@ Regex helpers use ordinary compiled ECMAScript `std::regex` values.
 stores whole plus groups, while `matchall` stores flattened groups or
 whole matches without groups. Empty/unmatched groups keep their slots.
 Subjects are fully counted, including NUL: this is a deliberate difference
-from native DD#63's first-NUL subject boundary, not a native bug fix.
+from current native DD135's NUL refusal, not a native bug fix. Older first-NUL
+comparisons remain historical.
 Use standard regex_iterator progress and original anchor context, not
 re-anchored suffix searches or immediate one-byte empty-match skips.
 Existing helper out-arrays build owned captures locally and swap once;
@@ -505,7 +519,7 @@ convenience replacement overload truncated NUL-bearing formats.
 Preserve unmatched input and return owned unchanged input on a normal miss,
 never as an exception fallback. Destination-borrowed views remain valid
 until evaluation completes. The consumer's `source_replacement` adapts
-evaluated native templates, not the generic runtime APIs (experiment DD#12).
+evaluated native templates, not the generic runtime APIs (experiment DD#140.12).
 Use `match_result`/`sub_result`/`gsub_result` for separate text and matched
 truth without repeating the operation; successful empty text is not a miss.
 The existing string-only APIs remain available to C++ library callers.
@@ -518,7 +532,7 @@ cells, borrowed fds, and command-backed readers. Retain DD#99 terminator
 semantics: real empty records survive, a final NUL adds no synthetic field,
 and empty input/EOF returns an empty owned batch. Whole-value assignment
 replaces; source fillers must use ordinary accumulation or fresh immutable
-scratch under DD131/DD16. Newline/CR/high bytes
+scratch under DD131/DD140.16. Newline/CR/high bytes
 remain data; convert other separators upstream. The current source pair
 uses `$'\x00'`, not the reference compiler's retired `$'\0'` escape.
 Use `LineReader::read()` inside an existing callback so prefetched bytes
@@ -546,16 +560,16 @@ Keep ordinary result handling at the call site, not in an inherited unchecked
 mode. DD136's ERR-owned recovery attempt is a distinct, separately planned
 construct, not a reason to broaden ordinary suppression.
 
-Paired source examples also follow native DD#127: single-use captures with
-unattested external stdout are attested immediately after capture; shared
-stdout-producing functions attest their own data inside the definition.
-Do not add caller-side attests for a shared producer or runtime taint checks
-to C++ helpers. Preserve the independent golden when adapting source rules.
+Source examples follow current DD127's output-acquisition-site ownership:
+output attestation belongs at its legal acquisition, and own taint never
+escapes through globals or slots. Do not use the historical single-call
+exception to bypass adjacency, or add runtime taint checks to C++ helpers.
+Preserve independent expectations when adapting source rules.
 
 The current accepted terminal contract is
-[DD#15](../notes-exp/decisions/DD15-checked-exit-explicit-err.md), adopting
-DD16's current-main revision and superseding DD#5. Current exit/fail routing
-is implemented (journal 027); DD136 attempts remain separate. END is removed,
+[DD#140.15](../notes/decisions/DD140.15-checked-exit-explicit-err.md), adopting
+DD#140.16's current-main revision and superseding DD140.05. Current exit/fail routing
+is implemented (journal 724.027); DD136 attempts remain separate. END is removed,
 not aliased.
 Source function definitions are allowed only directly at program top level;
 no handler or other nested source scope may contain one.
@@ -604,7 +618,7 @@ before later logging/recovery. Fail and failed uncaught fallback take ERR,
 not pending EXIT. No action is mandatory; unresolved/no-action paths keep
 ordinary/forced-read checks. Helper-bearing RHSs or failure operands do not
 inherit protection merely by appearing first, and const/scratch cannot be
-replaced. See [DD15](../notes-exp/decisions/DD15-checked-exit-explicit-err.md#signals-and-consumer-obligations).
+replaced. See [DD#140.15](../notes/decisions/DD140.15-checked-exit-explicit-err.md#signals-and-consumer-obligations).
 Retain actual reader false/completion and function-return edges, and
 check EXIT's actual incoming states through shared language checks. Never defer
 failure or explicit exit/fail. Polls during either handler cannot redispatch.
@@ -618,7 +632,7 @@ automatic cancellation, a latency bound, or force-kill.
 The producer exports the canonical source-FD inventory. Required signal
 semantics must likewise come from parsed constructs and shared language facts,
 not native poll masks or inlining visits. Preserve source admission and local
-protection without a second consumer flow checker. JSON9 still marks
+protection without a second consumer flow checker. JSON10 still marks
 `signal_plan` unavailable and the consumer still refuses signals; do not
 remove that refusal before real source/runtime execution is supported.
 The existing signal owner and checkpoint regression own that delivery.

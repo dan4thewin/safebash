@@ -7,8 +7,10 @@ status: implemented
    clear existing taint.
 2. Quarantine applies at every value-use site, not only dangerous sinks.
    Explicit `:!` reads override the guard without validating the binding.
-3. Own taint is resolved in its producing body or immediately after that body's
-   sole call site; received taint cannot be attested in a callee (DD127).
+3. Own taint is resolved in its producing body and never leaves it through a
+   global or collection slot. A function's output is attested where a capture
+   or reader acquires it, unless that output reaches two or more acquisition
+   sites (SB5100). Received taint cannot be attested in a callee (DD127).
 4. Within a live binding, only legal adjacent attest or clean whole-subject
    replacement directly on its failed branch resolves taint (DD128).
 5. Attest predicates test values under DD93/DD113's shape and purity rules.
@@ -34,7 +36,8 @@ A binding acquires taint from:
 - `array a=$(argv)` / `array a=$(argv N)` — whole/sliced argv snapshot (DD#60)
 - `read ARR` or `readline x` from any fd, including a builtin-produced pipe
 - any kernel-backed `$( … )`, whether it captures an external command,
-  a user function or an anonymous body
+  a user function~~ or an anonymous body~~ or an isolated `$(exec f)` call
+  (DD139)
 
 DD101 requires bare `arg`/`getenv` presence status to be handled or explicitly
 discarded. A default instead resolves absence and makes the lookup
@@ -48,12 +51,15 @@ memfd drain does. `read SRC ARR` splits an already-held value rather than
 reading a descriptor, so its source is checked as an ordinary value use.
 Heredocs and here-strings are not part of the language (DD#83).
 
-DD#127 says where output is attested: in the body that produced it or, when
+DD#127 says where output is attested: ~~in the body that produced it or, when
 that body has exactly one call site, immediately after the call. The same
-rule covers what a function leaves in a global or a collection slot.
-Read-boundary classification and shared-output ownership are implemented
-(journals 560-561). An outside attest on a shared producer's kernel-read
-output is rejected.
+rule covers what a function leaves in a global or a collection slot.~~ beside
+the capture or reader that acquires it, or inside a shared producer, whose
+output reaches two or more acquisition sites. Since 2026-12-14 nothing a
+function leaves in a global or a collection slot carries its own taint
+(SB5067). Read-boundary classification and shared-output ownership are
+implemented (journals 560-561 and 718). An outside attest on a shared
+producer's kernel-read output is rejected.
 
 Acquisition is not the whole lifetime rule. Under DD#128, unresolved taint
 survives an ordinary overwrite, unset, clean loop binding or buffer copy.
@@ -359,5 +365,10 @@ recognised only a bare reader. Under the old rule, builtin-fed marked readers
 drew false SB5020/SB5067 errors (24.22-24.25, 24.28, 24.29). W2a intentionally
 taints all these reads; those acceptance fixtures must attest or explicitly
 force the read. DD#122 still rejects a redirected reader stage (SB4022).
+Since 2026-12-14, 24.28's program is SB5067 again, correctly this time: its
+return reader fills the global `x`, and a function's own taint may not leave
+its body (DD#127). 24.32 pins that, and 24.30 keeps 24.28's status claim
+with a local.
 
-Specs: taint.sh 24.21-24.29. Journal 537.
+Specs: taint.sh ~~24.21-24.29~~ 24.21-24.27 and 24.30-24.32; 24.28 and 24.29
+were re-expressed on 2026-12-14 (journal 718). Journal 537.

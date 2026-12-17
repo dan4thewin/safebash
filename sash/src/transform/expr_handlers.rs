@@ -11,7 +11,7 @@ pub(super) fn handle_command_substitution(expr: &Expr, state: &VersionState) -> 
 }
 
 fn check_intrinsic_capture(expr: &Expr, state: &VersionState) {
-    let Some((_, stmt, name, c)) = single_command_subst(expr) else {
+    let Some((stmt, name, c)) = single_command_subst(expr) else {
         return;
     };
     let discarded = matches!(stmt.kind, StmtKind::Suppressed(_));
@@ -39,13 +39,14 @@ fn check_intrinsic_capture(expr: &Expr, state: &VersionState) {
 /// prints — or, for an `-> int` function, the int it returns — so a status
 /// the function returns is dropped unless `$(- f)` discards it, and on a void
 /// or `-> int` function `-` has nothing to discard (SB4076). The class is that
-/// of the definition the capture runs. A redirected capture body is lowered as
-/// a statement and checked there.
+/// of the definition the capture runs. A redirected producer is lowered as a
+/// statement and checked there.
 fn check_function_capture(expr: &Expr, state: &VersionState) {
-    let ExprKind::CommandSubstitution(stmts) = &expr.kind else {
+    let ExprKind::CommandSubstitution(capture) = &expr.kind else {
         return;
     };
-    let Some(c) = single_value_command(stmts) else {
+    let stmt = capture.producer().statement();
+    let Some(c) = value_command(stmt) else {
         return;
     };
     let ExprKind::Literal(name) = &c.name.kind else {
@@ -54,7 +55,7 @@ fn check_function_capture(expr: &Expr, state: &VersionState) {
     let Some(class) = state.call_class(name) else {
         return;
     };
-    let discarded = matches!(stmts[0].kind, StmtKind::Suppressed(_));
+    let discarded = matches!(stmt.kind, StmtKind::Suppressed(_));
     let call = call_spelling(name, c);
     let what = match (discarded, class) {
         (false, FnClass::Status) => format!(
@@ -89,41 +90,40 @@ fn call_spelling(name: &str, c: &Command) -> String {
 /// Build a capture whose result use is already accounted for. Operand captures
 /// still go through `expr_to_value` and retain their own result obligations.
 pub(super) fn capture_value(expr: &Expr, state: &VersionState) -> SsaValue {
-    let Some((body, stmt, name, c)) = single_command_subst(expr) else {
-        // Multi-statement / pipeline body (`$(x=1; echo $x)`, `$(a | b)`):
-        // carry the body as a `CmdSubstBody` to be lifted into a capture temp
-        // by `lift_int_func_calls` (like `IntFuncCall`). Was a silent `$(...)`
-        // placeholder at runtime.
-        return cmdsub_body_value(expr);
+    let Some((stmt, name, c)) = single_command_subst(expr) else {
+        // A pipeline (`$(a | b)`) or a redirected command: carry the producer
+        // as a `CmdSubstProducer` to be lifted into a capture temp by
+        // `lift_int_func_calls` (like `IntFuncCall`).
+        return capture_producer_value(expr);
     };
     if matches!(stmt.kind, StmtKind::Suppressed(_))
-        || is_statement_builtin(BuiltinCmd::from_name(&name))
+        || is_output_builtin(BuiltinCmd::from_name(&name))
         || capture_args_run_value_calls(&name, c, state)
     {
-        return cmdsub_body_value(expr);
+        return capture_producer_value(expr);
     }
     let (value, kind) =
-        resolve_single_cmdsubst(&name, c, state, Some(body.source)).unwrap_or_else(|| {
+        resolve_single_cmdsubst(&name, c, state, Some(expr.source)).unwrap_or_else(|| {
             (
                 SsaValue::CmdSubst {
                     argv: build_argv(c, state),
                     suppressed: false,
-                    capture_source: Some(body.source),
+                    capture_source: Some(expr.source),
                 },
                 intrinsic_capture_result(&name),
             )
         });
-    state.record_capture_result(Some(body.source), kind);
+    state.record_capture_result(Some(expr.source), kind);
     value
 }
 
 /// A capture — a string function, `echo`, an external — evaluates its
 /// arguments inside itself, so one whose arguments run a value call
 /// (`$(h $(( (g) )))`, `$(echo $(g))`, `$(/bin/echo $(strlen $(g)))`) takes
-/// the body path, which lowers the command as a statement inside the capture.
-/// The value path evaluates arguments first, where they stand, and an inlined
-/// `g` there wrote its stdout past the capture — while the redirected twin
-/// (`$(h $(( (g) )) 2>/dev/null)`), already a body, kept it. A value call or
+/// the producer path, which lowers the command as a statement inside the
+/// capture. The value path evaluates arguments first, where they stand, and an
+/// inlined `g` there wrote its stdout past the capture — while the redirected
+/// twin (`$(h $(( (g) )) 2>/dev/null)`), already on the producer path, kept it. A value call or
 /// value intrinsic evaluates its arguments in place (DD#58 Option C), so it
 /// keeps the value path; [`crate::resolve::walk_value_calls`] draws the same
 /// line from the same predicate.
@@ -139,8 +139,9 @@ fn capture_args_run_value_calls(name: &str, c: &Command, state: &VersionState) -
     found
 }
 
-/// The general `$( … )` lowering: carry the body for `lift_int_func_calls` to
-/// materialize into a capture temp.
+/// The general `$( … )` lowering: carry the producer for `lift_int_func_calls`
+/// to materialize into a capture temp. The capture's identity is the
+/// substitution's own.
 ///
 /// Only an `ExprKind::CommandSubstitution` can arrive. The sole caller is
 /// [`handle_command_substitution`], itself reached only from `expr_to_value`'s
@@ -158,48 +159,40 @@ fn capture_args_run_value_calls(name: &str, c: &Command, state: &VersionState) -
 /// text* of a test into a value position, which is the shape that let a
 /// `join` separator silently become the five characters `"$sep"`. If `[[ … ]]`
 /// ever becomes an expression, this lowering has to be written knowingly.
-fn cmdsub_body_value(expr: &Expr) -> SsaValue {
-    let ExprKind::CommandSubstitution(stmts) = &expr.kind else {
-        unreachable!("{CMDSUB_BODY_IS_A_SUBSTITUTION}");
+fn capture_producer_value(expr: &Expr) -> SsaValue {
+    let ExprKind::CommandSubstitution(capture) = &expr.kind else {
+        unreachable!("{CAPTURE_PRODUCER_IS_A_SUBSTITUTION}");
     };
-    SsaValue::CmdSubstBody {
-        body: stmts.clone(),
+    SsaValue::CmdSubstProducer {
+        source: expr.source,
+        producer: capture.producer().clone(),
     }
 }
 
-const CMDSUB_BODY_IS_A_SUBSTITUTION: &str =
-    "ICE: a non-`CommandSubstitution` reached cmdsub_body_value — `[[ … ]]` \
+const CAPTURE_PRODUCER_IS_A_SUBSTITUTION: &str =
+    "ICE: a non-`CommandSubstitution` reached capture_producer_value — `[[ … ]]` \
      became an expression without this lowering being extended";
 
-/// A `BuiltinCmd` that is a **statement**: it has no value shape, so a
-/// single-command `$( … )` around it must be lowered as a *body*, not as an
-/// exec argv.
+/// An **output builtin** — `echo`, `write`, `:` (DD#139 rule 3) — yields its
+/// value by writing stdout, so its capture is lowered as a statement inside
+/// the capture rather than as an exec argv.
 ///
-/// `resolve_single_cmdsubst` returning `None` meant "external", and the caller
-/// then built an argv whose head was a bare builtin name. Every such program
-/// compiled clean and printed `sash: bug: bare command passed to sash_exec`
-/// into its own output at run time, with the capture exiting 127: `$(:)`,
-/// `$(write hi)`, `$(cd /tmp)`, `$(close 9)`, `$(attest x [[ … ]])`,
-/// `$(argv 0 b)`, `$(wait)`, `$(exit 0)`, `$(exec …)`, `$([[ -n x ]])`,
-/// `$(readline q)`, `$(matchall S P a)`, `$(signal INT ignore)`, `$(return)`.
-/// The *multi*-statement path always did the right thing, so `$(:; :)` worked
-/// where `$(:)` did not — and `single_command_subst` already declines the fast
-/// path for a redirected body, for the same reason and with the same remedy.
+/// `resolve_single_cmdsubst` returning `None` means "external", and the caller
+/// then builds an argv headed by the name. With a builtin's name there, the
+/// program compiled clean and printed `sash: bug: bare command passed to
+/// sash_exec` into its own output at run time, with the capture exiting 127.
 ///
-/// DD#86's 2026-09-28 addendum settles that these are legal rather than
-/// something to reject: a `$( )` body is an anonymous function body, so any
-/// statement legal in a function body is legal as its sole statement.
-///
-/// **Total over `BuiltinCmd` on purpose — do not add a wildcard.** Which half
+/// **Total over `BuiltinCmd` on purpose — do not add a wildcard.** Which side
 /// a builtin belongs to is not guessable from its name, and the cost of
 /// landing a new one on the wrong side is a runtime ICE printed into the
 /// program's own output.
-fn is_statement_builtin(kind: BuiltinCmd) -> bool {
+fn is_output_builtin(kind: BuiltinCmd) -> bool {
     match kind {
+        BuiltinCmd::Echo | BuiltinCmd::Write | BuiltinCmd::Noop => true,
         // Value intrinsics: `resolve_single_cmdsubst` produces a value for
         // these, which is the whole reason the single-command path exists.
         // `match` is here for its two-argument value form; the DD#63
-        // three-argument capture statement is SB4045 inside a `$( )` today.
+        // three-argument capture statement is SB4045 inside a `$( )`.
         BuiltinCmd::Len
         | BuiltinCmd::Strlen
         | BuiltinCmd::Join
@@ -212,39 +205,46 @@ fn is_statement_builtin(kind: BuiltinCmd) -> bool {
         | BuiltinCmd::Dirname => false,
         // DD#126: `wait` produces a value (the reaped pid), so `$(wait)` and
         // `$(wait $p)` are intrinsic calls, not captures of a statement's
-        // stdout. It is the only name on this side that also has an effect.
+        // stdout. The reap happens in the surrounding body (DD#139).
         BuiltinCmd::Wait => false,
         // Not a builtin at all — an external command or a user function, which
         // is exactly what the argv path is for.
         BuiltinCmd::Other => false,
-        // `keys` has no value lowering (a value-context `$(keys m)` is SB5025
-        // and the for-in splat never reaches here), so it belongs on this side
-        // rather than falling through to a bare external named `keys`.
+        // No capture of these reaches the transform: DD#139 refuses the
+        // builtins that alter the program, `mapfile` is retired, `exec` names
+        // no producer yet, and validation refuses the `keys`/`argv` captures
+        // everywhere but the for-in heads `control_flow` consumes. That last
+        // check still misses a capture nested in a producer's operand, which
+        // lands here until bug-splat-check-skips-capture-bodies is fixed.
+        // Neither answer is safe: the statement path would run the builtin in
+        // the surrounding body, which is the effect DD#139 refuses a capture,
+        // and the argv path would exec a bare builtin name.
         BuiltinCmd::Keys
-        | BuiltinCmd::Echo
+        | BuiltinCmd::Argv
+        | BuiltinCmd::Exec
+        | BuiltinCmd::Mapfile
         | BuiltinCmd::Slice
         | BuiltinCmd::MatchAll
-        | BuiltinCmd::Write
         | BuiltinCmd::Test
-        | BuiltinCmd::Noop
         | BuiltinCmd::Nb
         | BuiltinCmd::Exit
         | BuiltinCmd::Fail
-        | BuiltinCmd::Exec
         | BuiltinCmd::Cd
         | BuiltinCmd::Close
         | BuiltinCmd::Attest
         | BuiltinCmd::Read
-        | BuiltinCmd::Mapfile
-        | BuiltinCmd::Argv
         | BuiltinCmd::Glob
         | BuiltinCmd::Rglob
         | BuiltinCmd::Break
         | BuiltinCmd::Continue
         | BuiltinCmd::Return
         | BuiltinCmd::Signal
-        | BuiltinCmd::Unset
-        | BuiltinCmd::NegateTestResult
+        | BuiltinCmd::Unset => unreachable!(
+            "ICE: a capture of {kind:?} reached the transform, and neither answer is safe: \
+             the statement path runs it in the surrounding body, the argv path execs a \
+             bare builtin name"
+        ),
+        BuiltinCmd::NegateTestResult
         | BuiltinCmd::SetTestFromStatus
         | BuiltinCmd::SetTestFromPipe
         | BuiltinCmd::LetExit
@@ -254,7 +254,9 @@ fn is_statement_builtin(kind: BuiltinCmd) -> bool {
         | BuiltinCmd::SignalFlag
         | BuiltinCmd::SignalCheckpoint
         | BuiltinCmd::TableDelete
-        | BuiltinCmd::TableDeleteIdx => true,
+        | BuiltinCmd::TableDeleteIdx => {
+            unreachable!("`from_name` never yields a compiler-internal opcode")
+        }
     }
 }
 
@@ -386,16 +388,16 @@ fn func_call_capture(
     }
 }
 
-/// Extract a single value command, retaining its outer suppression wrapper.
-/// Redirected commands instead require ordinary body capture.
-pub(super) fn single_command_subst(expr: &Expr) -> Option<(&Body, &Statement, String, &Command)> {
-    let ExprKind::CommandSubstitution(stmts) = &expr.kind else {
+/// Extract a capture's value command, retaining its outer suppression wrapper.
+/// A redirected command or a pipeline is lowered as a statement instead.
+pub(super) fn single_command_subst(expr: &Expr) -> Option<(&Statement, String, &Command)> {
+    let ExprKind::CommandSubstitution(capture) = &expr.kind else {
         return None;
     };
-    let c = single_value_command(stmts)?;
-    let stmt = &stmts[0];
+    let stmt = capture.producer().statement();
+    let c = value_command(stmt)?;
     let name = literal_command_head(c).to_string();
-    Some((stmts, stmt, name, c))
+    Some((stmt, name, c))
 }
 
 /// A dynamic head must not escape as runtime exec argv; declining this value
@@ -774,17 +776,22 @@ pub(super) fn canonicalize_numeric_default(v: SsaValue) -> SsaValue {
     else {
         return v;
     };
-    let SsaValue::Literal(default) = *default else {
+    SsaValue::DefaultValue {
+        source,
+        default: Box::new(canonical_int_literal(*default)),
+        is_integer,
+    }
+}
+
+/// A checked DD#72 default literal, rewritten as the decimal the integer
+/// lowerings read. Also the int splat's `:-` word in an int literal.
+pub(super) fn canonical_int_literal(default: SsaValue) -> SsaValue {
+    let SsaValue::Literal(default) = default else {
         unreachable!("numeric default must lower to a literal value");
     };
     let default = crate::parse::parse_dd72_literal(&default)
         .expect("numeric default must be a validated DD#72 integer literal");
-    let default = Box::new(SsaValue::Literal(default.to_string()));
-    SsaValue::DefaultValue {
-        source,
-        default,
-        is_integer,
-    }
+    SsaValue::Literal(default.to_string())
 }
 
 /// In arithmetic context, a bare name is either a known int-typed
@@ -1069,6 +1076,24 @@ fn resolve_nullary_sexpr(name: &str, args: &[ArithExpr], state: &VersionState) -
 /// not int and are excluded.
 pub(crate) fn is_arith_int_intrinsic(name: &str) -> bool {
     name == "len" || name == "strlen"
+}
+
+/// Does the sexpr `(name args…)` lower each argument as an arithmetic
+/// *value* — an int operand of the expression it sits in? [`funccall_to_ssa`]
+/// is the authority this answers for: `wait` ([`try_arith_wait`]) and a user
+/// function (the closing `IntFuncCall`) run every argument through
+/// `arith_to_ssa`, so `(g s)` converts `s` exactly as `s + 0` would.
+///
+/// No other compiler name does. `len`/`strlen` rebuild theirs as a command
+/// operand ([`try_arith_int_intrinsic`]), and every remaining intrinsic is
+/// rejected with arguments before lowering: a `Str`/`Statement` denotation by
+/// type_check, an argument to a nullary `Int` one by SB4045. An unknown name
+/// answers `true` and is rejected by validate's unknown-callee check, which
+/// is the right answer if that rule ever relaxed — it would become a user
+/// function. A new `Int` intrinsic that takes a value argument must be added
+/// here alongside its `funccall_to_ssa` arm, or its operands go unchecked.
+pub(crate) fn sexpr_args_are_int_operands(name: &str) -> bool {
+    name == "wait" || !crate::resolve::is_intrinsic(name)
 }
 
 /// One arith sexpr operand as the `ExprKind` the intrinsic builder expects.
@@ -1425,6 +1450,35 @@ mod tests {
             );
         }
     }
+    /// No capture of a builtin DD#139 refuses, nor of `mapfile`, `exec`,
+    /// `keys` or `argv`, reaches the transform, and neither answer
+    /// `is_output_builtin` could give is safe: `true` runs the builtin in the
+    /// surrounding body, `false` execs its bare name. The ICE is the claim.
+    #[test]
+    fn a_refused_builtin_capture_cannot_reach_the_transform() {
+        let refused = [
+            BuiltinCmd::Cd,
+            BuiltinCmd::Return,
+            BuiltinCmd::Read,
+            BuiltinCmd::Keys,
+            BuiltinCmd::Argv,
+            BuiltinCmd::Exec,
+            BuiltinCmd::Mapfile,
+        ];
+        for kind in refused {
+            let err = std::panic::catch_unwind(|| is_output_builtin(kind))
+                .expect_err("a refused builtin must ICE");
+            let msg = ice_text(&err);
+            assert!(
+                msg.contains(&format!("{kind:?}")) && msg.contains("neither answer is safe"),
+                "the ICE must name the builtin and the consequence: {msg}"
+            );
+        }
+        let err = std::panic::catch_unwind(|| is_output_builtin(BuiltinCmd::LetExit))
+            .expect_err("an internal opcode must ICE");
+        assert!(ice_text(&err).contains("compiler-internal opcode"));
+    }
+
     /// `$( … )` lowering must only ever meet a `CommandSubstitution`.
     /// `expr_to_value`'s fall-through admits exactly two `ExprKind`s —
     /// `CommandSubstitution` and `Test`, every other variant having its own
@@ -1437,8 +1491,8 @@ mod tests {
     /// this lowering knowingly rather than inherit a placeholder.
     #[test]
     #[should_panic(expected = "became an expression without this lowering")]
-    fn a_test_cannot_reach_the_cmdsub_body_lowering() {
-        cmdsub_body_value(&Expr::new(
+    fn a_test_cannot_reach_the_capture_producer_lowering() {
+        capture_producer_value(&Expr::new(
             ExprKind::Test(TestExpr::generated(TestExprKind::Unary {
                 op: "-n".to_string(),
                 operand: Box::new(lit("t")),

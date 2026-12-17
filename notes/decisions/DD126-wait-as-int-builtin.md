@@ -9,8 +9,9 @@ status: accepted
    child is reaped; `wait` does not modify `status`.
 4. `waitstatus` and `getcpid` are readable only in the immediately following
    statement, under the specified control-flow rules.
-5. Named and anonymous executable bodies start with fresh latch availability;
-   direct intrinsic reads use their surrounding context.
+5. Function bodies start with fresh latch availability. A capture is not a
+   body: its producer's operands and direct intrinsic reads, including
+   `$(wait)`, use the surrounding context (DD139).
 6. A single external background job's pid names the command itself; an explicit
    function job retains its own process identity (DD55).
 
@@ -186,9 +187,11 @@ statement — no special case.
 
 Reads are checked against the *incoming* latch, before the statement's own
 transition, so `- wait $!` reads a fresh `$!` and then latches the status it
-reaped. A named or anonymous function body is a fresh context: it cannot
-see its caller's latch. Captures are anonymous bodies under DD86; their
-own spawn/reap operations can establish fresh latches. This is availability,
+reaped. A named ~~or anonymous~~ function body is a fresh context: it cannot
+see its caller's latch. ~~Captures are anonymous bodies under DD86; their
+own spawn/reap operations can establish fresh latches.~~ Under DD139 a
+capture is not a body: `$(wait)` reaps in the surrounding context, and a
+capture's operands read the surrounding latches. This is availability,
 not a separate job table: a `wait` inside the body can still reap an
 existing child owned by the process.
 
@@ -196,9 +199,11 @@ existing child owned by the process.
 it;~~ `if`/`while`/`for`/`case` and `&&`/`||` do not.
 DD55/DD70 make conditional blocks exact `if` sugar, not general groups.
 
-DG's 2026-11-07 no-inheritance ruling settles capture-entry `$?` too
+~~DG's 2026-11-07 no-inheritance ruling settles capture-entry `$?` too
 (DD55/DD86, journal 586). The capture checker repair remains pending in
-`bug-sb5012-sb5094-nested-body-flow`. Direct value reads such as
+`bug-sb5012-sb5094-nested-body-flow`.~~ DD139 (2026-12-13) supersedes that
+ruling for captures: a capture is not a body, so its operands read the
+surrounding `$?` and latches. Direct value reads such as
 `$(getcpid)` and `$(waitstatus)` do not introduce an executable body:
 they read the context in which the expression occurs.
 

@@ -231,8 +231,9 @@ enum Pos {
 struct Printer {
     trace: bool,
     facts: Facts,
-    /// Nonzero while printing a `$( … )` body, which receives no notes: a
-    /// note there could change what the capture's sole statement is.
+    /// Nonzero while printing a `$( … )` producer, which receives no notes:
+    /// a capture holds exactly one producer (DD#139), and a note there would
+    /// make it a statement list (SB5113).
     quiet: Cell<usize>,
 }
 
@@ -1007,10 +1008,10 @@ impl Printer {
                 format!("${{{}[{}]}}", n.str("name")?, self.index(n.get("index"))?)
             }
             "command_substitution" => {
-                let body = n.fields(&["body"])?.get("body");
+                let producer = n.fields(&["producer"])?.get("producer");
                 format!(
                     "$({})",
-                    self.quietly(|| self.stmts_inline(body, 0, Pos::Statement))?
+                    self.quietly(|| self.stmt(producer, 0, Pos::Statement))?
                 )
             }
             "slurp_file" => format!("$(<{})", self.word(n.fields(&["path"])?.get("path"))?),

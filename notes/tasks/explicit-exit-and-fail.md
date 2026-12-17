@@ -1,7 +1,9 @@
 title: Separate orderly exit from explicit failure termination
-status: complete
+status: done
+outcome: pushed
 priority: P2
-kind: feature
+kind: compiler
+component: [sash, sash-rt]
 depends: []
 gates:
   - "ordinary main-process exit selects EXIT for every i64 status, defaulting to 0; fail selects ERR for every i64 status, defaulting to 1, including fail 0"
@@ -72,3 +74,14 @@ Implementation is authorized on `exit-fail-return-kinds`, followed by
 `enforce-function-return-kinds`, `retire-return-ceremony-check` and the
 already-settled direct-stage integer/status boundary. No unrelated backlog
 or unresolved language-policy change is part of this task.
+
+## Backlog grooming, 2026-12-12
+
+Closed: pushed. Commit 0d0a8210 (journal 576; gate at rowids 6834198-6845430)
+implements the accepted DD128 revision and changes sash-rt/src/lib.rs: `exit
+[N]` is an orderly exit that runs EXIT; `fail [N]` runs ERR, defaults to 1 and
+allows 0. termination.sh exfail.1-.38 pass in native and C. Probes: `exit 300`
+with an EXIT handler shows 300 and exits 44; `fail 0` runs ERR and exits 0;
+`fail 11` inside EXIT runs ERR and exits 11. `exit-fail-return-kinds` in the
+body is the implementation branch, not a task. The status value `complete` is
+normalized; the filed kind feature maps to compiler.

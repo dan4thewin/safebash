@@ -1,8 +1,10 @@
 title: "SUPERSEDED: audit string-keyed builtin dispatch outside BuiltinCmd::from_name"
-status: superseded
-closed: 2026-10-14
+status: done
+outcome: superseded
 superseded-by: collapse-validate-out-target-predicates
-kind: hardening
+closed: 2026-10-14
+kind: cleanup
+component: [sash]
 depends: []
 gates: []
 
@@ -170,3 +172,10 @@ DG: "close/refile as recommended". Re-filed as
 this audit with value — the six-way out-target predicate. The 57-site sweep is
 dropped: the remainder is this task's own category 2, where `from_name` swaps a
 string compare for an enum compare and nothing else.
+
+## Backlog grooming, 2026-12-12
+
+Closed: superseded, as DG recorded on 2026-10-14 (the "Superseded 2026-10-14
+by DG" section; journal 507 refiled the 57 sites into
+collapse-validate-out-target-predicates, commit 24f85d7e). The status value is
+normalized; the existing superseded-by is kept.

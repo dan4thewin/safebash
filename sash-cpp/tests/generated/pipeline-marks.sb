@@ -2,7 +2,7 @@ EXIT { echo EXIT | - /bin/cat }
 fn hidden { - /bin/echo hidden | /bin/cat }
 fn seven { echo seven; return 7 }
 fn three { return 3 }
-fn zero { return 0 }
+fn zero { /bin/cat; return 0 }
 if /usr/bin/false { hidden }
 if - seven | /bin/cat {
     echo "discarded:$?"

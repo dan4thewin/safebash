@@ -268,10 +268,10 @@ impl<'a> Checked<'a> {
         }
     }
 
-    pub fn capture_kind(&self, expr: &Expr, body: &Body) -> Result<CaptureKind, String> {
+    pub fn capture_kind(&self, expr: &Expr) -> Result<CaptureKind, String> {
         let acquisition = self
             .acquisitions
-            .get(&id(body)?)
+            .get(&id(expr)?)
             .ok_or("missing checked capture acquisition")?;
         match acquisition.classification {
             AcquisitionKind::Value { .. } => Ok(CaptureKind::Value {
@@ -346,23 +346,6 @@ impl<'a> Checked<'a> {
                         "function does not own its inputs",
                     )?;
                 }
-                (ScopeKind::Capture { parent, .. }, AnyNode::Expr(expr)) => {
-                    let ExprKind::CommandSubstitution { body } = &expr.kind else {
-                        return Err("capture scope carrier is not a capture".into());
-                    };
-                    ensure(
-                        self.node_scope(id(body)?)?.id == scope.id,
-                        "wrong capture body scope",
-                    )?;
-                    ensure(
-                        self.node_scope(carrier)?.id == *parent,
-                        "wrong capture parent scope",
-                    )?;
-                    ensure(
-                        scope.inputs == self.scope(*parent)?.inputs,
-                        "capture input owner disagrees",
-                    )?;
-                }
                 (ScopeKind::Predicate { parent }, _) => {
                     ensure(
                         scope.inputs == self.scope(*parent)?.inputs,
@@ -385,7 +368,7 @@ impl<'a> Checked<'a> {
         Ok(match self.scope(id)?.owner {
             ScopeKind::Global {} => None,
             ScopeKind::Function { .. } => Some(self.global_scope),
-            ScopeKind::Capture { parent, .. } | ScopeKind::Predicate { parent } => Some(parent),
+            ScopeKind::Predicate { parent } => Some(parent),
         })
     }
 
@@ -824,23 +807,14 @@ impl<'a> Checked<'a> {
                 capture.source.node == Some(node),
                 "capture result source disagrees",
             )?;
-            ensure(
-                matches!(self.tree.get(node)?, AnyNode::Body(_)),
-                "capture result is not a body",
-            )?;
-            let parent = self
-                .tree
-                .ancestors(node)
-                .next()
-                .ok_or("capture result has no containing expression")?;
-            let AnyNode::Expr(expr) = self.tree.get(parent)? else {
-                return Err("capture result has no containing expression".into());
+            let AnyNode::Expr(expr) = self.tree.get(node)? else {
+                return Err("capture result is not an expression".into());
             };
-            let ExprKind::CommandSubstitution { body } = &expr.kind else {
+            let ExprKind::CommandSubstitution { .. } = &expr.kind else {
                 return Err("capture result is not a command substitution".into());
             };
             ensure(
-                capture.result == self.capture_kind(expr, body)?,
+                capture.result == self.capture_kind(expr)?,
                 "native capture result disagrees with checked source",
             )?;
         }
@@ -926,7 +900,7 @@ impl<'a> Checked<'a> {
     fn taint_origins(&self, origins: &[TaintOrigin]) -> Result<(), String> {
         for origin in origins {
             match origin {
-                TaintOrigin::Shared { owner } | TaintOrigin::AbandonedShared { owner } => {
+                TaintOrigin::Shared { owner } | TaintOrigin::Abandoned { owner } => {
                     self.function(owner)?;
                 }
                 TaintOrigin::Unrefreshed {} | TaintOrigin::Incoming {} | TaintOrigin::Stdin {} => {}
@@ -950,10 +924,6 @@ impl<'a> Checked<'a> {
                 match self.tree.get(ancestor)? {
                     AnyNode::Stmt(Stmt {
                         kind: StmtKind::Function { .. },
-                        ..
-                    })
-                    | AnyNode::Expr(Expr {
-                        kind: ExprKind::CommandSubstitution { .. },
                         ..
                     }) => break,
                     AnyNode::Stmt(Stmt {

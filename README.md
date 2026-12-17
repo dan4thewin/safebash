@@ -88,6 +88,18 @@ compiling it with `sash converted.sb -o converted`.
 Run `sash --help` for compiler options. `--manifest` lists external
 command dependencies, and `--extract` retrieves embedded source.
 
+## Independent C++ target
+
+The in-tree [C++17 runtime and transpiler](sash-cpp/README.md) provides a
+separate target, not a replacement for the native compiler or `--emit-c`.
+Its [independent Rust consumer](sash-cpp/transpiler/README.md) reads checked
+[JSON IR10](docs/IR.md) and emits source-shaped C++ against that runtime.
+The capability manifest defines the supported subset; native-only tracing,
+generated signals and ERR recovery attempts are not implied by inclusion.
+Component builds and tests have their own targets under `sash-cpp/`.
+[Adoption and acceptance](notes/journal/724-cpp-main-adoption.md) are recorded
+separately from the remaining language and platform work.
+
 ## License
 
 Except where otherwise noted, this project is licensed under the

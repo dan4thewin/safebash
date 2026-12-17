@@ -623,7 +623,10 @@ fn resolve_splat_tables(
 ) -> Vec<cranelift_codegen::ir::Value> {
     let mut splat_tables = Vec::new();
     for v in values {
-        if let SsaValue::ArraySplat { array, disposition } = v {
+        if let SsaValue::ArraySplat {
+            array, disposition, ..
+        } = v
+        {
             let eff = resolve_splat_table(
                 &array.name,
                 disposition.as_ref(),

@@ -7,7 +7,7 @@ set -eu
 . common.sh
 setup scope
 set +e
-plan=113
+plan=121
 echo "1..$plan" >&3
 
 # 86.1 `str s` with no initializer declares a string, meaningful-zero ""
@@ -606,61 +606,108 @@ attest e in x [[ -n $e ]]
 echo "${x[2]}"' p q
 [[ $rc = 0 && $out = "p" && -z $err ]]; chk fillmig.19
 
-# 86.65 control: two bulk binders on one name agree on the type
+# 86.65 control: two bulk binders on one name agree on the type. Each fill is
+# attested before the next appends (DD#128 rule 9).
 run_sash 'argv x
+attest e in x [[ -n $e ]]
 argv x
 attest e in x [[ -n $e ]]
 echo "${x[1]}"' p q
 [[ $rc = 0 && $out = "p" && -z $err ]]; chk 86.65
 
-# ── A `$( )` body is an anonymous function, not a subshell ──
+# ── A capture is not a subshell: `$(f)`'s writes persist ──
 # DG, 2026-09-28: "sash doesn't have subshells - so changes to globals, for
-# example, survive unless a fork is required […] a `$( )` capture could be
-# modeled as an anonymous function; all new variables would be local."
-# The compiler used to synthesise a save/restore around a capture body. That
-# contradicted DD#86 (a global is frictionlessly writable from anywhere), it
-# contradicted *itself* (`$(f)` where `f` writes a global always let the write
-# survive), and the save set was not total, so a subscript write escaped it
-# anyway. These are deliberate bash divergences.
+# example, survive unless a fork is required". The compiler once synthesised a
+# save/restore around a capture body. That contradicted DD#86 (a global is
+# frictionlessly writable from anywhere) and contradicted `$(f)`, where `f`'s
+# write to a global always survived; the save set was not total either, so a
+# subscript write escaped it anyway. 86.66-86.70 pinned the anonymous-function
+# body that replaced it, which DD#139 retired in turn: a capture holds one
+# producer and has exactly that producer's effects (rule 4). `$(f)` runs `f` in
+# this process, so its writes persist (rule 5); `$(exec f)` is the explicit
+# fork (rule 6). These are deliberate bash divergences.
 
-# 86.66 a write to an existing global inside the body persists
+# 86.85 a captured function's write to an existing global persists
 run_sash 'str x=one
-str s=$(x=two; echo hi)
+fn f { x=two; echo hi }
+str s=$(f)
 echo "$s $x"'
-[[ $rc = 0 && $out = "hi two" && -z $err ]]; chk 86.66
+[[ $rc = 0 && $out = "hi two" && -z $err ]]; chk 86.85
 
-# 86.67 the inline body and the function call now agree — this was the
-# self-contradiction: same effect, two spellings, two answers
-run_sash 'str x=one
-fn f { x=fn; echo A }
-str p=$(f)
-str q=$(x=inline; echo B)
-echo "$p$q $x"'
-[[ $rc = 0 && $out = "AB inline" && -z $err ]]; chk 86.67
-
-# 86.68 a subscript write persists too — the old save set only ever collected
-# whole-variable assignments and declarations, so this escaped regardless
+# 86.86 so does its subscript write to a global collection
 run_sash 'array a=(one)
-str s=$(a[0]=two; echo hi)
+fn f { a[0]=two; echo hi }
+str s=$(f)
 echo "$s ${a[0]}"'
-[[ $rc = 0 && $out = "hi two" && -z $err ]]; chk 86.68
+[[ $rc = 0 && $out = "hi two" && -z $err ]]; chk 86.86
 
-# 86.69 a name first introduced inside the body is LOCAL to it — that is the
-# other half of the anonymous-function model
-run_sash 'str s=$(int y=5; echo hi)
-echo "$s $y"'
-[[ $rc != 0 && -z $out && $err == *SB5031* ]]; chk 86.69
+# ── One binding, one introduction: the validator sees the resolver's scope ──
+# The resolver binds names position-independently: a global is every name main
+# introduces by ANY binder (DD#86 rule 1).
+# SB5049 and SB5082 each kept a private, narrower idea of the same scope, so
+# the type checker was handed two introductions of one binding. Where their
+# types differed it panicked ("checked binding cannot change type"); where they
+# agreed it silently merged a "local" into the enclosing variable. 86.74-86.82
+# pinned the same for a capture body's own scope, which DD#139 retired: a
+# capture binds nothing. Hoisted into a function, their declarations of a
+# global are SB5049, as in 86.71-86.73.
 
-# 86.70 a write nested inside a block in the body persists as well.
-# The condition compares a variable, not `1 == 1`: SB5086 rejects a comparison
-# the source text already decides, and once `$( … )` bodies joined the
-# statement recursion that rule reaches inside one. The tautology here only
-# ever compiled because nothing walked in.
-run_sash 'str x=one
-str g=1
-str s=$(if [[ $g == 1 ]] { x=two }; echo hi)
-echo "$s $x"'
-[[ $rc = 0 && $out = "hi two" && -z $err ]]; chk 86.70
+# 86.71 a global introduced by a fill. The old global list held only
+#       declarations and assignments, so this function's `array a` WAS the
+#       global: it replaced main's `argv` elements, and main printed 1.
+run_sash 'fn f {
+  array a=(x)
+  echo "f:$(len a)"
+}
+argv a
+f
+echo "main:$(len a)"' p q
+[[ $rc != 0 && -z $out && $err == *SB5049* \
+   && $err == *'cannot redeclare global `a` inside a function'* ]]; chk 86.71
+
+# 86.72 a global introduced by a reader target: the function's `int` met the
+#       collection, and the type checker panicked.
+run_sash 'fn f {
+  int n=7
+}
+f
+/usr/bin/printf "%s\n" 5 | read n
+echo "$(len n)"'
+[[ $rc != 0 && -z $out && $err == *SB5049* \
+   && $err == *'cannot redeclare global `n` inside a function'* ]]; chk 86.72
+
+# 86.73 a global introduced by a `for` header: the function overwrote the
+#       loop variable, printing `f:x m:x` twice.
+run_sash 'fn f {
+  str i=x
+  echo "f:$i"
+}
+for i in 1 2 {
+  f
+  echo "m:$i"
+}'
+[[ $rc != 0 && -z $out && $err == *SB5049* \
+   && $err == *'cannot redeclare global `i` inside a function'* ]]; chk 86.73
+
+# 86.83 every binder is an introduction for SB5082, not only an attest
+#       conversion: a `readline` target followed by `int` was an ICE under
+#       --no-taint (SB5020 first with taint on) ...
+printf 'l1\n' > 86.lines
+run_sash 'readline s < 86.lines
+echo "$s"
+int s=3
+echo "$s"'
+[[ $rc != 0 && -z $out && $err == *SB5082* \
+   && $err == *'earlier binding (line 1)'* ]]; chk 86.83
+
+# 86.84 ... and a fill followed by a declaration silently reset the filled
+#       array, printing 3 (the program name, p and q) and then 1.
+run_sash 'argv a
+echo "$(len a)"
+array a=(z)
+echo "$(len a)"' p q
+[[ $rc != 0 && -z $out && $err == *SB5082* \
+   && $err == *'earlier binding (line 1)'* ]]; chk 86.84
 
 # ---- DD#125: a name the compiler already understands is not the user's ----
 # The reserved set is keywords + BuiltinCmd names + INTRINSICS. Three groups,
@@ -785,6 +832,46 @@ run_sash 'for x in @keys { echo $x }'
 run_sash 'int status=5
 echo $(( status ))'
 [[ $rc != 0 && -z $out && $err == *SB5092* && $err != *SB5012* ]]; chk 125.22
+
+# 125.23 a DD#61 attest predicate binder binds a name too. It compiled, and
+#        the predicate's `$getpid` read the binder.
+run_sash 'array a=(1 2)
+attest getpid in a [[ -n $getpid ]]'
+[[ $rc != 0 && -z $out && $err == *':2:1: error [SB5092]'* \
+   && $err == *'cannot also be a predicate binder (DD#125)'* ]]; chk 125.23
+
+# 125.24 `unset` names the owner instead of advising `status=""` (SB5092)
+run_sash 'unset status'
+[[ $rc != 0 && -z $out && $err == *SB4030* \
+   && $err == *"\`status\` is the compiler's name (DD#125), not a variable"* \
+   && $err != *'status=""'* ]]; chk 125.24
+
+# --- the collection operands: a third read sink ---
+#
+# `len`/`join NAME`, `attest … in NAME` and `=NAME` each had a positional
+# rule whose advice was to declare the name -- SB5092 again. They now get
+# SB5093, as `$getpid` (125.16) and `@keys` (125.21) do.
+
+# 125.25 `len`'s operand: SB5039 said "Declare it"
+run_sash 'int n=$(len getpid)'
+[[ $rc != 0 && -z $out && $err == *':1:13: error [SB5093]'* \
+   && $err == *'`getpid` is a sash intrinsic'* && $err != *SB5039* ]]; chk 125.25
+
+# 125.26 `join`'s operand: SB4030 said "declare it with `array`/`map`"
+run_sash 'str s=$(join getpid)'
+[[ $rc != 0 && -z $out && $err == *':1:14: error [SB5093]'* \
+   && $err != *SB4030* ]]; chk 125.26
+
+# 125.27 an attest-all's map: SB4030 said "declare it"
+run_sash 'attest k v in status [[ -n $k && -n $v ]]'
+[[ $rc != 0 && -z $out && $err == *':1:1: error [SB5093]'* \
+   && $err != *SB4030* ]]; chk 125.27
+
+# 125.28 a passed collection: SB5066 said "declare it `array getpid=(…)`"
+run_sash 'fn g { echo $(len A); }
+g =getpid'
+[[ $rc != 0 && -z $out && $err == *':2:3: error [SB5093]'* \
+   && $err != *SB5066* ]]; chk 125.28
 
 bad=0
 for keyword in str int const; do

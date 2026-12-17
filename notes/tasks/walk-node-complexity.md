@@ -1,6 +1,8 @@
 title: "`walk_node` is cc 39 / cog 44, outside the gate by scope"
 status: open
 priority: P4
+kind: cleanup
+component: [sash-convert, repo]
 
 # `walk_node` is cc 39 / cog 44, outside the gate by scope
 
@@ -48,3 +50,16 @@ much as where the gate happened to be pointed. Raising it would put this
 function in violation immediately, but the gate is grandfather-on-modify, so
 the practical effect is "fix it when you next touch it" rather than a
 backlog.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: not refactored, and it has grown. walk_node
+(sash-convert/src/convert.rs:256-490) now measures cc 49 / cog 50, up from
+39/44. The complexity gate still covers only sash/src
+(.githooks/pre-commit:98, 135, 185, 190), though fmt and clippy cover
+sash-convert. The sash-convert means are cc 7.37 / cog 6.04, against 3.52 /
+1.43 for sash/src. Other high converter functions: convert_expansion 29/43,
+convert_command 40/31, apply_patches 19/28.
+
+FLAG for DG: should the complexity gate cover sash-convert (the task's open
+question)?

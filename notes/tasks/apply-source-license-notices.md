@@ -1,7 +1,8 @@
 title: "Complete GPLv3 source notices and Cargo licensing metadata"
 status: open
 priority: P3
-kind: work
+kind: docs
+component: [repo, sash-rt]
 depends: []
 gates:
   - "Copyright-holder identification is confirmed rather than inferred from Git authorship"
@@ -33,3 +34,13 @@ Use the corresponding SPDX expressions in package metadata:
 `GPL-3.0-only WITH GCC-exception-3.1` for the runtime. Check license-text
 availability in actual distribution artifacts rather than relying only
 on relative links that work in the repository checkout.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: LICENSE, COPYING.RUNTIME and sash-rt/LICENSE exist
+(journal 618, 801c75e1), but no Cargo.toml in any workspace has `license`
+metadata and no project source carries an SPDX or notice header (the only SPDX
+header is the vendored contrib/freertos-heap4/heap_4.c).
+
+The scope has grown since filing: sash-trace (a separate Cargo workspace,
+journal 694) and sash-getopt (C) also need notices.

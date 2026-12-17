@@ -5,7 +5,7 @@
 set -eu
 . common.sh
 setup taint_switch
-plan=79
+plan=77
 echo "1..$plan" >&3
 
 set +e
@@ -236,28 +236,35 @@ echo "n=$n"' x y
 # closed (bug-taint-escape-in-cmdsub-body), so under a normal compile validate
 # now rejects them FIRST, with a located SB code, and the backstop message
 # never appears. Testing the backstop therefore requires turning the front end
-# off explicitly, which is what `--no-taint-cst` is for.
+# off explicitly, which is what `--no-taint-cst` is for. That flag alone
+# suffices: DD#139 then retired the capture body, and bkstp.20-bkstp.28 write
+# the body specs' statements at top level, as bkstp.13-bkstp.19 always did.
 #
-# The front-end behaviour these used to assert incidentally is covered by
-# `cbt.*` in taint.sh.
+# The front-end behaviour these used to assert incidentally was covered by
+# `cbt.*` in taint.sh; DD#139 left it to `cbt.11` and `capwalk.1`.
 # `check_inst_uses` enumerated 4 of 19 `SsaInst` variants and ended in
 # `_ => {}`, so `SsaInst::Test` and `SsaInst::RedirectPush` were never checked
 # at all — both are listed in `classify_inst_def`, the write side, which has
-# been exhaustive since it was written. The front-end pass does not descend
+# been exhaustive since it was written. The front-end pass did not descend
 # into a `$( )` body (notes/tasks/bug-taint-escape-in-cmdsub-body.md), which is
 # what made the gap reachable. Enumeration now lives in
 # `SsaInst::taint_reads`, total over the enum with no wildcard.
 
-# bkstp.1 NEGATIVE — a tainted REDIRECT TARGET inside a `$( )` body. This
-#         compiled, and the binary wrote a file named by the environment.
-#         :? proves nonempty (DD#119), not trusted: only the backstop refuses it.
-run_sash '/bin/echo $(str h=$(- getenv TARGET); echo pwned > ${h:?target})'
-[[ $rc != 0 && -z $out && $err == *"taint backstop"* ]]; chk bkstp.1
+# bkstp.20 NEGATIVE — a tainted REDIRECT TARGET. Inside a `$( )` body
+#          (bkstp.1) this compiled, and the binary wrote a file named by the
+#          environment. :? proves nonempty (DD#119), not trusted: only the
+#          backstop refuses it.
+run_sash 'str h=$(- getenv TARGET)
+echo pwned > ${h:?target}'
+[[ $rc != 0 && -z $out && $err == *"taint backstop"* \
+   && $err == *'used as a redirect target'* ]]; chk bkstp.20
 
-# bkstp.2 NEGATIVE — a tainted TEST OPERAND inside a `$( )` body. This
-#         compiled, and the binary branched on external input.
-run_sash '/bin/echo $(str h=$(- getenv TARGET); if [[ -n $h ]] { echo yes })'
-[[ $rc != 0 && -z $out && $err == *"taint backstop"* ]]; chk bkstp.2
+# bkstp.21 NEGATIVE — a tainted TEST OPERAND. Inside a `$( )` body (bkstp.2)
+#          this compiled, and the binary branched on external input.
+run_sash 'str h=$(- getenv TARGET)
+if [[ -n $h ]] { echo yes }'
+[[ $rc != 0 && -z $out && $err == *"taint backstop"* \
+   && $err == *'used as a test operand'* ]]; chk bkstp.21
 
 # bkstp.3 POSITIVE — an `attest` predicate reads its tainted subject by
 #         design, and the caught forms reach SSA as a bare `SsaInst::Test`,
@@ -277,30 +284,36 @@ attest v [[ $v =~ ^[a-z/]+$ ]]
 /bin/echo pwned > ${v:?no}
 /bin/echo done' /dev/null
 [[ $rc = 0 && $out = "done" && -z $rerr ]]; chk bkstp.4
-# bkstp.5-bkstp.12 build a tainted array inside a `$( )` body so only the SSA
-#         backstop can see it. The vehicle used to be `@{a:-$t}` -- a tainted
-#         scalar spliced through a splat default. That spelling is SB4070 since
-#         2026-09-30 (a disposition default is a literal), so the tainted
-#         element is now spliced directly and the splat carries a literal `z`.
-#         The array is declared outside the body on purpose: a body-declared
-#         array false-positives SB5031, which would mask this.
-# bkstp.5 NEGATIVE -- an unvouched tainted element reaches `echo`.
+# bkstp.22-bkstp.28 build a tainted array and read it. As bkstp.5-bkstp.12
+#         (less bkstp.8) they were built inside a `$( )` body. The vehicle
+#         used to be `@{a:-$t}` -- a tainted scalar spliced through a splat
+#         default. That spelling is SB4070 since 2026-09-30 (a disposition
+#         default is a literal), so the tainted element is now spliced
+#         directly and the splat carries a literal `z`.
+# bkstp.22 NEGATIVE -- an unvouched tainted element reaches `echo`.
 run_sash 'array a=( )
-/bin/echo $(str t=$(- getenv T); array b=( $t @{a:-z} ); echo $b[0])'
-[[ $rc != 0 && -z $out && $err == *"taint backstop"* ]]; chk bkstp.5
+str t=$(- getenv T)
+array b=( $t @{a:-z} )
+echo $b[0]'
+[[ $rc != 0 && -z $out && $err == *"taint backstop"* \
+   && $err == *'tainted array b[...]'* ]]; chk bkstp.22
 
-# bkstp.6 POSITIVE — a CLEAN splat default still derives clean. Guards the
-#         fix against the lazy over-approximation of tainting every splat
-#         that carries any word at all.
+# bkstp.23 POSITIVE — a CLEAN splat default still derives clean. Guards the
+#          fix against the lazy over-approximation of tainting every splat
+#          that carries any word at all.
 run_sash 'array a=( )
-/bin/echo $(array b=( @{a:-ok} ); echo $b[0])'
-[[ $rc = 0 && $out = "ok" && -z $rerr ]]; chk bkstp.6
-# bkstp.7 NEGATIVE -- DD#91 scopes `!` to its own subject's read. `@{a:!-z}`
-#         forces the ARRAY read, not the unrelated `$t` beside it, so the
-#         element's taint still counts.
+array b=( @{a:-ok} )
+echo $b[0]'
+[[ $rc = 0 && $out = "ok" && -z $rerr ]]; chk bkstp.23
+# bkstp.24 NEGATIVE -- DD#91 scopes `!` to its own subject's read. `@{a:!-z}`
+#          forces the ARRAY read, not the unrelated `$t` beside it, so the
+#          element's taint still counts.
 run_sash 'array a=( )
-/bin/echo $(str t=$(- getenv T); array b=( $t @{a:!-z} ); echo $b[0])'
-[[ $rc != 0 && -z $out && $err == *"taint backstop"* ]]; chk bkstp.7
+str t=$(- getenv T)
+array b=( $t @{a:!-z} )
+echo $b[0]'
+[[ $rc != 0 && -z $out && $err == *"taint backstop"* \
+   && $err == *'tainted array b[...]'* ]]; chk bkstp.24
 
 # bkstp.8 POSITIVE — `@{a:-}` has `has_word` false and its `word` field is a
 #         placeholder the program never wrote. Examining it would reject
@@ -310,31 +323,42 @@ array b=( @{a:-} )
 /bin/echo $b[0]'
 [[ $rc = 0 && $out = "x" && -z $rerr ]]; chk bkstp.8
 
-# bkstp.9 POSITIVE — DD#91 `${t:!~}`. `elide_taint` reads the flag and answers
-#         Clean, so the array derives clean and the later read is allowed.
-#         In a `$( )` body so the front end is not what decides it, and so the
-#         pair below differs by exactly one character.
-run_sash '/bin/echo $(str t=$(- getenv HOME); array a=( ${t:!~} ); echo $a[0])'
-[[ $rc = 0 && $out = "$HOME" && -z $rerr ]]; chk bkstp.9
+# bkstp.25 POSITIVE — DD#91 `${t:!~}`. `elide_taint` reads the flag and answers
+#          Clean, so the array derives clean and the later read is allowed.
+#          The pair below differs by exactly one character.
+run_sash 'str t=$(- getenv HOME)
+array a=( ${t:!~} )
+echo $a[0]'
+[[ $rc = 0 && $out = "$HOME" && -z $rerr ]]; chk bkstp.25
 
-# bkstp.10 NEGATIVE — the same elide WITHOUT the `!`. `:~` says what to do
+# bkstp.26 NEGATIVE — the same elide WITHOUT the `!`. `:~` says what to do
 #          when the value is absent; it overrides no taint guard, so the array is
 #          tainted and reading it is caught.
-run_sash '/bin/echo $(str t=$(- getenv HOME); array a=( ${t:~} ); echo $a[0])'
-[[ $rc != 0 && -z $out && $err == *"taint backstop"* ]]; chk bkstp.10
-# bkstp.11 NEGATIVE -- taint carried across a second splat. `c`'s own word is
+run_sash 'str t=$(- getenv HOME)
+array a=( ${t:~} )
+echo $a[0]'
+[[ $rc != 0 && -z $out && $err == *"taint backstop"* \
+   && $err == *'tainted array a[...]'* ]]; chk bkstp.26
+# bkstp.27 NEGATIVE -- taint carried across a second splat. `c`'s own word is
 #          the clean literal `z`, so `splat_taint` can only reach the right
 #          answer via `b` itself, which is the one read this spec isolates.
 run_sash 'array a=( )
-/bin/echo $(str t=$(- getenv HOME); array b=( $t @{a:-z} ); array c=( @{b:-z} ); echo $c[0])'
-[[ $rc != 0 && -z $out && $err == *"taint backstop"* ]]; chk bkstp.11
-# bkstp.12 POSITIVE -- `@{b:!-z}` is an attest-all for the splat's own read, so
+str t=$(- getenv HOME)
+array b=( $t @{a:-z} )
+array c=( @{b:-z} )
+echo $c[0]'
+[[ $rc != 0 && -z $out && $err == *"taint backstop"* \
+   && $err == *'tainted array c[...]'* ]]; chk bkstp.27
+# bkstp.28 POSITIVE -- `@{b:!-z}` is an attest-all for the splat's own read, so
 #          `c` derives clean and keeps `b`'s elements. The counterpart to
-#          bkstp.7: there `!` did NOT cover an unrelated word, here it DOES
+#          bkstp.24: there `!` did NOT cover an unrelated word, here it DOES
 #          cover the subject it names.
 run_sash 'array a=( )
-/bin/echo $(str t=$(- getenv HOME); array b=( $t @{a:-z} ); array c=( @{b:!-z} ); echo $c[0])'
-[[ $rc = 0 && $out = "$HOME" && -z $rerr ]]; chk bkstp.12
+str t=$(- getenv HOME)
+array b=( $t @{a:-z} )
+array c=( @{b:!-z} )
+echo $c[0]'
+[[ $rc = 0 && $out = "$HOME" && -z $rerr ]]; chk bkstp.28
 
 # bkstp.13-bkstp.18 cover the forced read through a MAP construction (DD#99
 #         `map m = @{a:DISP}`). `SsaInst::MapFromArray` originally had no field
@@ -403,45 +427,53 @@ map m = @{a:!?e}
 unset SASH_CFLAGS
 
 # DD#127/W4: child definitions belong to that process, not its parent or
-# siblings. These first six programs keep both taint gates enabled.
-run_sash 'str x=clean
+# siblings. Since 2026-12-14 the front end refuses each child's own fill in its
+# body, whatever process runs it (DD#127), so W4 is observable only to the SSA
+# backstop: each program is refused at its fill, then compiled and run with
+# the backstop alone. procflow.7-14 are the backstop's negatives.
+# (procflow.15-20 replaced procflow.1-6, which ran with both gates enabled.)
+w4_child() {
+    local source=$1 expected=$2 refused=0
+    run_sash "$source" dirty
+    [[ $rc != 0 && -z $out && $err == *'2:11: error [SB5067] `fill` leaves the '* ]] &&
+        refused=1
+    SASH_CFLAGS=--no-taint-cst run_sash "$source" dirty
+    [[ $refused = 1 && $rc = 0 && $out = "$expected" && -z $err && -z $rerr ]]
+}
+
+w4_child 'str x=clean
 fn fill { x=$(/bin/echo dirty) }
 - echo hi | fill
-echo "$x"'
-[[ $rc = 0 && $out = clean && -z $err && -z $rerr ]]; chk procflow.1
+echo "$x"' clean; chk procflow.15
 
-run_sash 'array a=(clean)
+w4_child 'array a=(clean)
 fn fill { argv 1 a }
 fill &
 - wait
-echo "${a[0]}"' dirty
-[[ $rc = 0 && $out = clean && -z $err && -z $rerr ]]; chk procflow.2
+echo "${a[0]}"' clean; chk procflow.16
 
-run_sash 'array a=(clean)
+w4_child 'array a=(clean)
 fn fill { argv 1 a }
 fill | /bin/cat
-echo "${a[0]}"' dirty
-[[ $rc = 0 && $out = clean && -z $err && -z $rerr ]]; chk procflow.3
+echo "${a[0]}"' clean; chk procflow.17
 
-run_sash 'array a=(clean)
+w4_child 'array a=(clean)
 fn fill { argv 1 a }
 fn show { echo "${a[0]}" }
 fill &
 show &
 - wait
 - wait
-echo "${a[0]}"' dirty
-[[ $rc = 0 && $out = $'clean\nclean' && -z $err && -z $rerr ]]; chk procflow.4
+echo "${a[0]}"' $'clean\nclean'; chk procflow.18
 
-run_sash 'array a=(clean)
+w4_child 'array a=(clean)
 fn fill { argv 1 a }
 fn middle { fill &; - wait; echo "${a[0]}" }
 middle &
 - wait
-echo "${a[0]}"' dirty
-[[ $rc = 0 && $out = $'clean\nclean' && -z $err && -z $rerr ]]; chk procflow.5
+echo "${a[0]}"' $'clean\nclean'; chk procflow.19
 
-run_sash 'array a=(clean)
+w4_child 'array a=(clean)
 fn fill { argv 1 a; echo ready }
 fn show {
     readline line
@@ -449,8 +481,7 @@ fn show {
     echo "${a[0]}"
 }
 fill | show
-echo "${a[0]}"' dirty
-[[ $rc = 0 && $out = $'clean\nclean' && -z $err && -z $rerr ]]; chk procflow.6
+echo "${a[0]}"' $'clean\nclean'; chk procflow.20
 
 # Exercise the independent backstop, not the validator's existing barrier.
 export SASH_CFLAGS=--no-taint-cst
@@ -496,7 +527,8 @@ echo "${a[0]}"'
 # Lifting a command stage's argument creates a child too, not just fn stages.
 run_sash 'array a=()
 argv 1 a
-/bin/echo $(a=(safe); echo ready) | /bin/cat
+fn f { a=(safe); echo ready; }
+/bin/echo $(f) | /bin/cat
 echo "${a[0]}"' dirty
 [[ $rc != 0 && -z $out && $err == *"tainted array a[...]"* && $err == *"SSA taint backstop"* ]]; chk procflow.12
 
@@ -518,6 +550,9 @@ echo "$x"'
 unset SASH_CFLAGS
 
 # DD#128's binding continuity must also hold with the source taint gate off.
+# DD#139 retired adjssa.10 (an anonymous capture body inheriting a failed
+# attest's permission; adjssa.6 pins the function form) and adjssa.16 (a
+# capture body's reset of the enclosing function's locals).
 export SASH_CFLAGS=--no-taint-cst
 run_sash 'x=$(- arg 1)
 x=safe
@@ -568,11 +603,6 @@ run_sash 'x=$(- arg 1)
 for x in safe { echo "$x" }' dirty
 [[ $rc != 0 && $err == *'tainted variable x_'* && $err == *'SSA taint backstop'* ]]; chk adjssa.9
 
-run_sash 'x=$(- arg 1)
-attest x [[ $x == allowed ]] || _=$(x=safe; echo fallback)
-echo "$x"' dirty
-[[ $rc != 0 && $err == *'tainted variable x_'* && $err == *'SSA taint backstop'* ]]; chk adjssa.10
-
 # Later attests must not clean an earlier collection read or derived value.
 run_sash 'argv 1 a
 echo "${a[0]}"
@@ -601,14 +631,6 @@ attest x [[ $x == allowed ]] || x=$(- arg 2)
 y=$x
 echo "$y"' dirty other
 [[ $rc != 0 && $err == *'tainted variable y_'* && $err == *'SSA taint backstop'* ]]; chk adjssa.15
-
-run_sash 'fn f {
-  str x=$(- getenv HOME)
-  str result=$(x=clean; echo "$x")
-  echo "$result"
-}
-f'
-[[ $rc != 0 && $err == *'tainted variable x_'* && $err == *'SSA taint backstop'* ]]; chk adjssa.16
 unset SASH_CFLAGS
 
 set -e

@@ -1,7 +1,9 @@
 title: Ongoing complexity reduction via cog/cc rubric
-status: superseded
+status: done
+outcome: wontfix
 priority: P2
-kind: work
+kind: cleanup
+component: [sash]
 depends: []
 gates:
   - top non-grandfathered function clears the rubric on touch
@@ -179,3 +181,11 @@ new threshold become new cohort members.
 - `.githooks/pre-commit` — gate implementation
 - `extract-instctx-setup` — specific cohort target also tracked separately
 - `tilde-vs-dd53` — companion bug, similar pre-DD#53 cruft
+
+## Backlog grooming, 2026-12-12
+
+Closed: wontfix. DG declined the burn-down and the 2x/1.5x tightening ("close,
+hold at 3x", journal 269, 2026-09-12). The standing rule is AGENTS.md's rubric
+plus .githooks/pre-commit (grandfather-on-modify, with the cog <= 2 dispatcher
+exemption); it remains mandatory when touching compiler functions. The
+previous `superseded` status named no replacement task or DD.

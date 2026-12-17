@@ -1,10 +1,10 @@
 const destination=parent.out
 if [[ -n $destination ]] {
-    : | echo parent-target >$destination
-    : | echo quoted-target >"prefix-${destination}"
+    echo parent-target >$destination | /bin/cat
+    echo quoted-target >"prefix-${destination}" | /bin/cat
 }
 str empty="" full=kept
-: | echo default-target >${empty:-default.out}
+echo default-target >${empty:-default.out} | /bin/cat
 array cells=("" cell)
 map entries=([key]=mapped)
 echo "${empty:-fallback}" "${full:-wrong}" "${cells[0]:-empty}" "${cells[1]:-wrong}" "${cells[9]:-absent}" "${entries[key]:-wrong}" "${entries[missing]:-missing}"

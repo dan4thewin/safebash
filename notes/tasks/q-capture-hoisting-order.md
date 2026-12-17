@@ -2,6 +2,7 @@ title: "Evaluate words and expressions left to right"
 status: open
 priority: P2
 kind: bug
+component: [sash]
 depends: []
 gates:
   - "DD86's left-to-right rule holds across argument lists and within words and reached operands, for captures and value calls, in both backends"
@@ -94,14 +95,14 @@ open; this delivery is bounded to the defaulted-lookup path.
 
 The independent C++ compound-update increment, measured on December 9 with
 integration HEAD `f85f444c` and the frozen native compiler recorded in
-journal 092, adds another witness.
+journal 724.092, adds another witness.
 In `sash-cpp/tests/generated/compound-order.sb`, a String RHS changes its
 target from `A` to `changed` before returning `x`; an Int RHS changes its
 target from 10 to 100 before returning 5. Native prints
 `scalar:changedx:105`, while retained-left-value evaluation requires
 `scalar:Ax:15`. The C++ corpus asserts both outputs independently rather than
 turning the native ordering defect into a target contract.
-[Experiment journal 092](../../notes-exp/journal/092-compound-updates-and-substrings.md)
+[journal 724.092](../journal/724.092-compound-updates-and-substrings.md)
 records the source and controls. This is native execution evidence, not a fresh
 C-backend measurement or a native repair; compound scalar reads belong to this
 existing ordering owner.
@@ -119,6 +120,33 @@ The independent C++ expectations require the failure and preserve the old
 assignment target. Native expectations record its distinct current output;
 they are not authority for the repaired expression emitter. This is native
 execution evidence, not a new C-backend measurement or native repair.
+[Journal 724.098](../journal/724.098-expression-first-emission.md) retains
+the branch evidence. Consolidation adds these witnesses to this existing
+main-owned bug; it does not close it or substitute C++ acceptance for a
+native/C repair.
+
+The out-array `match`/`matchall` repair
+([journal 696](../journal/696-match-operands-that-capture.md), 2026-12-11)
+lifts its subject and pattern left to right, through the shared
+`functions::lift_operands_in_order`. An operand is retained only when a later
+one needs a lift, and the last operand never is. The pattern is last, so
+SB5106 can still read its certificate. `matchcap.8`, `.9` and independent
+order/retention reversions pin this in both backends.
+
+The two-argument form still takes the general argument path, and the
+argument lists themselves remain open. Measured 2026-12-11 on that fix,
+native and C both print `n2 x=zz`; left to right requires `y2`:
+
+```
+fn i -> int { x=zz; return 0 }
+array _patterns=("a(b)"); attest p in _patterns [[ r? $p ]]
+x=ab
+if match $x "${_patterns[$(i)]:?missing}" { echo y2 } else { echo "n2 x=$x" }
+```
+
+`lift_int_func_args` retains nothing. `lift_operands_in_order` is a
+candidate for the general repair. Whether it fits argument lists that splat
+or elide has not been checked.
 
 `[[ && || ]]` operands and DD66 dispatch patterns are already lazy, since
 F8 (B87, journal 550) and F9 (B86, journal 551): one that is never reached
@@ -132,11 +160,14 @@ private capture walker or a backend-specific order. Both backends must
 consume the ordered values; a later load from mutable storage would undo
 an earlier visitor-order fix.
 
-Capture entry is separately settled: DG chose no caller-status inheritance
+~~Capture entry is separately settled: DG chose no caller-status inheritance
 (DD55/DD86, 2026-11-07; journal 586). The body starts fresh, and its own
 handling flow can establish status. `bug-sb5012-sb5094-nested-body-flow`
 owns that pending checker repair; word order cannot authorize an inherited
-read. Direct intrinsic value expressions retain their surrounding context.
+read.~~ DD139 supersedes that anonymous-body model: producer operands use
+the surrounding context and adjacency, while a named callee starts its own
+function context. The DD139 section below retains the current witnesses.
+Direct intrinsic value expressions retain their surrounding context.
 
 Attached-redirect timing is settled too: arguments first in both standalone
 commands and stages (DD86, 2026-11-07; journal 585).
@@ -162,3 +193,50 @@ output request; the two owners must preserve each other's contracts.
   (`q/hn1.sh`, `q/ev5.sh`, `q/ev6.sh`).
 - Related: `bug-sb5012-sb5094-nested-body-flow` owns SB5012 for ev12-ev14
   under the no-inheritance ruling.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c, native and C: the DD86 left-to-right ruling
+(journal 580) is only partly delivered (journals 647/670/674/696); this is
+item 4 of DG's chain in status.md. Order within one word is fixed
+(`"$g$(f)$g"` gives `oldXnew`). Still failing:
+- the argument list: `echo "$g" "$(f)" "$g"` prints `new X new`;
+- `$?` row 1: `/bin/sh -c "exit 3"` or-listed with `echo "[$?]" "$(t)"` prints
+  `[0] ` where DD55 requires 3;
+- `$?` row 2: the swapped row compiles where DD55 requires SB5012;
+- the match row prints `n2 x=zz`; it should print y2.
+
+## DD139, 2026-12-13
+
+[DD139](../decisions/DD139-capture-single-producer.md) rule 4 makes a
+capture an assignment from one producer, not a body
+([journal 714](../journal/714-captures-hold-one-producer.md)). The
+producer's operands read the surrounding context, including `$?` and `$!`,
+with the adjacency a direct read has there. DG accepted that on 2026-12-13
+(DD139's F1), so it supersedes the "Capture entry is separately settled"
+paragraph: no capture body starts fresh. A called function's body still
+does. The two `$?` rows above are where that adjacency still fails.
+
+Left-to-right order therefore also decides what a later capture's operand
+reads. bug-sb5012-sb5094-nested-body-flow's ev14 and ev13 join the two `$?`
+rows:
+- ev14, `/bin/sh -c "exit 3" || echo "$(echo "in=$?")" "$(t)"`, has row
+  1's shape and must read 3.
+- ev13, the swapped order with a `t` that leaves status 0, has row 2's
+  shape and must be SB5012.
+
+On 755ab7be all four programs draw SB5020 on `$(t)` by default. With
+`--no-taint`:
+- row 1 prints `[0] ` and row 2 compiles and prints ` [0]`, as recorded
+  above;
+- ev14 already prints `in=3`;
+- ev13 prints ` in=0`.
+
+The specs gate 3 asks for will need `$(t)`'s output handled.
+
+The rows themselves capture only named functions, so DD139 leaves them
+unchanged. `$(f)` runs `f` in this process and its writes persist (rule 5),
+which is the global-mutation row's premise. Gate 4's capture boundary now
+means `$(f)`'s function boundary, plus `$(exec f)`'s process boundary.
+`$(exec f ARGS…)` evaluates its operands left to right in the child (DD139
+decision 6); [capture-exec-fork](capture-exec-fork.md) owns that.

@@ -24,7 +24,6 @@ record!(Scope { id: u64, owner: ScopeKind, node: Option<u64>, inputs: Option<u64
 tagged!(ScopeKind {
     Global {},
     Function { name: String },
-    Capture { parent: u64, ordinal: u64 },
     Predicate { parent: u64 },
 });
 record!(Binding {
@@ -218,7 +217,7 @@ choices!(ReaderInput {
 });
 tagged!(TaintOrigin {
     Shared { owner: String },
-    AbandonedShared { owner: String },
+    Abandoned { owner: String },
     Unrefreshed {},
     Incoming {},
     Stdin {},
@@ -252,11 +251,7 @@ record!(LoweringOrigin {
     body: Option<BodyOrigin>,
     result_context: Option<ResultContext>,
 });
-record!(BodyOrigin {
-    kind: BodyKind,
-    source: Source
-});
-choices!(BodyKind { Function, Capture });
+record!(BodyOrigin { source: Source });
 choices!(ResultContext {
     Statement,
     Condition,

@@ -148,11 +148,17 @@ run_refusal 'str p=$(mkdtemp parent extra); echo $p'
 run_refusal 'mkdtemp'
 [[ $rc != 0 && $err == *SB5073* ]]; chk mkd.14
 
+# A capture holds one producer (DD#139), so SB5113 refuses a statement list
+# around `mkdtemp` before SB5073 could.
 run_refusal 'str p=$(echo before; mkdtemp); echo ${p:!}'
-[[ $rc != 0 && $err == *SB5073* ]]; chk mkd.15
+[[ $rc != 0 && -z $out \
+   && $err == *':1:7: error [SB5113] a capture holds one producer, not a statement list'* \
+   && $err != *SB5073* ]]; chk mkd.15
 
 run_refusal 'str p=$(mkdtemp; echo after); echo ${p:!}'
-[[ $rc != 0 && $err == *SB5073* ]]; chk mkd.16
+[[ $rc != 0 && -z $out \
+   && $err == *':1:7: error [SB5113] a capture holds one producer, not a statement list'* \
+   && $err != *SB5073* ]]; chk mkd.16
 
 run_refusal 'int p=$(mkdtemp); echo $p'
 [[ $rc != 0 && $err == *SB4030* ]]; chk mkd.17

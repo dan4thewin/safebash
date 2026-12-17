@@ -34,7 +34,7 @@ misreported as an invalid source fixture. The restored implementation passes
 all seven in every configuration. The ordinary gate has 13736 checks,
 exactly fourteen new passing mode IDs and no changed retained statuses.
 
-[Experiment journal 050](../../notes-exp/journal/050-loop-destinations-and-body-boundaries.md)
+[journal 724.050](../journal/724.050-loop-destinations-and-body-boundaries.md)
 records the full evidence and associated source-destination retention.
 This closes the bug in `cpp-current-main-integration`; main adoption remains
 separate.

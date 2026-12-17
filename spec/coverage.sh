@@ -6,7 +6,7 @@
 set -eu
 . common.sh
 setup coverage
-plan=374
+plan=371
 echo "1..$plan" >&3
 
 set +e
@@ -446,15 +446,17 @@ eval'
 # it terminates the word, so the `]]` never arrives.
 run_sash '[[ a&b == x ]] && echo y'
 [[ $rc != 0 && -z $out && $err == *SB4014* ]]; chk cov.106
-# cov.107 a command substitution holding TWO statements — the `let [stmt]`
-# single-statement bareword shortcut must decline.
+# cov.107 a command substitution holding TWO statements. The first-word
+# shortcut probe (`status` / `getcpid`) runs only while no statement has been
+# parsed, so it declines on the second and the parser collects both; DD#139
+# then refuses the list at its `$(`.
 run_sash 'x=$(echo a; echo b); echo "$x"'
-[[ $rc = 0 && $out = "a
-b" && -z $err ]]; chk cov.107
-# cov.108 an EMPTY command substitution (zero statements) — the same shortcut
-# declines from the other side.
+[[ $rc != 0 && -z $out && $err == *':1:3: error [SB5113] a capture holds one producer, not a statement list'* ]]; chk cov.107
+# cov.108 an EMPTY command substitution (zero statements) — the body closes
+# before the shortcut probe ever runs. DD#139 rule 5 refuses it at the `$(`;
+# the repair is `""`.
 run_sash 'x=$( ); echo "[$x]"'
-[[ $rc = 0 && $out = "[]" && -z $err ]]; chk cov.108
+[[ $rc != 0 && -z $out && $err == *':1:3: error [SB5113] an empty capture produces no value'* ]]; chk cov.108
 # cov.109 an unbalanced `${a[0}` — capture_balanced_subscript finds no close.
 run_sash 'int array a=(1 2); echo ${a[0}'
 [[ $rc != 0 && -z $out && $err == *SB4047* ]]; chk cov.109
@@ -955,13 +957,16 @@ run_sash 'map m=([a=1)'
 run_sash 'map m=([]=1)'
 [[ $rc != 0 && -z $out && $err == *SB4031* ]]; chk cov.203
 # cov.204 an empty `"$()"` — zero statements, so the `$(status)`/`$(getcpid)`
-# bareword rewrite declines. (It requires exactly one.)
+# bareword rewrite declines. (It requires exactly one.) DD#139 rule 5 refuses
+# it. Like every part of a double-quoted string, the capture reports at the
+# string's opening quote; the statements inside one report exactly.
 run_sash '/bin/echo "$()"'
-[[ $rc = 0 && -z $out && -z $err ]]; chk cov.204
+[[ $rc != 0 && -z $out && $err == *':1:11: error [SB5113] an empty capture produces no value'* ]]; chk cov.204
 # cov.205 a `$( )` body whose FIRST TOKEN is not a `Tok::Word`, so the
 # bareword-shortcut probe (`status` / `getcpid`) declines and falls through to
 # parse_statement. `if` lexes to `Tok::If`, so this reaches that guard
-# structurally.
+# structurally. DD#139 refuses a lone `if` at the statement itself, so the
+# `1:10` it reports is the span parse_statement gave the `if`.
 #
 # It used to read `/bin/echo "$(int x=1)"` and assert a clean compile, on the
 # stated grounds that the QUOTED path reached the guard where the unquoted one
@@ -973,7 +978,8 @@ run_sash '/bin/echo "$()"'
 run_sash 'str s="$(if [[ -e /proc ]] { /bin/echo hi })"
 attest s [[ -n $s ]]
 echo "[$s]"'
-[[ $rc = 0 && $out = "[hi]" && -z $err ]]; chk cov.205
+[[ $rc != 0 && -z $out \
+   && $err == *':1:10: error [SB5113] a capture holds one producer, not an `if`'* ]]; chk cov.205
 # cov.206 a `$( )` whose command name is an expansion rather than a literal —
 # DD#23 rejects it, and the rewrite declines before that.
 run_sash 's=/bin/true
@@ -1053,20 +1059,16 @@ run_sash 'fn n() foo { return 7 }'
 run_sash '/bin/cat <& foo'
 [[ $rc != 0 && -z $out && $err == *SB4048* ]]; chk cov.216
 
-# cov.217 a value intrinsic WITH arguments, mid-`$( )` body (DD#111). The
-# diagnostic elides the argument list, so this is a different formatting arm
-# from the no-argument case in 23.25.
+# cov.217 a value intrinsic WITH arguments, mid-`$( )` body (DD#111). This
+# pinned SB5073's argument-eliding format arm, beside the no-argument case in
+# 23.25. DD#139 folds that refusal into SB5113's statement list, so the list
+# is refused at its `$(` and the arm is gone. (cov.218, a dynamic head in the
+# same position, retired with it: 23.21 pins capture.rs's own decline on a
+# head it cannot read as a name.)
 run_sash 'echo hi
 x=$(echo a; getenv HOME)'
-[[ $rc != 0 && -z $out && $err == *SB5073* ]]; chk cov.217
-
-# cov.218 a NON-literal command head in a multi-statement `$( )` body. DD#23
-# rejects it first; the value-intrinsic check has to decline on a head it
-# cannot read as a name.
-run_sash 'v=/bin/true
-echo hi
-x=$(echo a; $v arg)'
-[[ $rc != 0 && -z $out && $err == *SB5011* ]]; chk cov.218
+[[ $rc != 0 && -z $out && $err == *':2:3: error [SB5113] a capture holds one producer, not a statement list'* \
+   && $err != *SB5073* ]]; chk cov.217
 
 # cov.219–cov.222 cover `reject_tainted_into_array`'s value walk
 # (`expr_uses_tainted`), which nothing reached with a `${…}` default or a
@@ -1268,12 +1270,14 @@ int y=1
 
 # cov.248-249 `$(status …)` where `status` is the first word but `)` does
 # not immediately follow. `parse_status_word` only ever saw the bare
-# `$(status)` spelling, so its whole argument loop was unreached.
+# `$(status)` spelling, so its whole argument loop was unreached. cov.249's
+# `;` makes a statement list, whose SB5073 refusal DD#139 folds into SB5113.
 run_sash 'echo $(status /bin/true)'
 [[ $rc != 0 && -z $out && $err == *SB4045* ]]; chk cov.248
 run_sash '/bin/true
 echo $(status; echo b)'
-[[ $rc != 0 && -z $out && $err == *SB5073* ]]; chk cov.249
+[[ $rc != 0 && -z $out && $err == *':2:6: error [SB5113] a capture holds one producer, not a statement list'* \
+   && $err != *SB5073* ]]; chk cov.249
 
 # cov.250-252 DD#119: a redirect target must be provably non-empty, so an
 # undispositioned variable read is rejected — and that now includes `$$` and
@@ -1356,15 +1360,15 @@ run_sash 'int a=1; (( 1 + (a++) ))'
 run_sash 'int array v=(1 2 3); (( 1 + (v[0]=9) ))'
 [[ $rc != 0 && -z $out && $err == *SB4020*embedded*'a[i]'* ]]; chk cov.263
 
-# cov.264-270 DD#127: shared functions cannot leave their own taint behind.
-# Pin bulk fills and scalar assignments; the single-use argv case instead
-# passes its taint to the caller's read.
+# cov.264-270 DD#127: a function cannot leave its own taint behind, whether
+# it is called twice (most of these) or once (cov.376, which replaced cov.266
+# on 2026-12-14). Pin bulk fills and scalar assignments.
 run_sash 'str g=""; f() { read g; }; f; f'
 [[ $rc != 0 && $err == *SB5067*leaves\ the\ global* ]]; chk cov.264
 run_sash 'str g=""; f() { readline g; }; f; f'
 [[ $rc != 0 && $err == *SB5067* ]]; chk cov.265
 run_sash 'array g=(); f() { argv g; }; f; for v in @g { /bin/echo $v }'
-[[ $rc != 0 && $err == *SB5020* && $err != *SB5067* ]]; chk cov.266
+[[ $rc != 0 && $err == *'1:19: error [SB5067] `f` leaves the global `g` tainted via `argv`'* ]]; chk cov.376
 run_sash 'str g=""; f() { mapfile g; }; f; f'
 [[ $rc != 0 && $err == *SB5067* ]]; chk cov.267
 run_sash 'str g=""; f() { g=$(- getenv HOME); }; f; f'
@@ -1652,27 +1656,16 @@ run_sash 'echo $(random)
 echo $(random)'
 [[ $rc = 0 && -z $err ]] && [[ $(echo "$out"|sed -n 1p) != $(echo "$out"|sed -n 2p) ]]; chk cov.338
 
-# cov.340-343 DD#86: who is a global, and who is merely spelled like one.
+# cov.341-342 DD#86: who is a global, and who is merely spelled like one.
 #
 # Once `$( … )` bodies joined the statement recursion, `walk_scoped_stmts`
 # began entering them — and `collect_global_names` tests `in_fn.is_empty()`,
 # which is true for a body written at the top level. So a name introduced
 # ONLY inside a body was recorded as a global, and an unrelated function's own
 # local of the same spelling was reported as tainting it. The global did not
-# exist. That walker is now structural: a body-introduced name is local to the
-# body (DD#86) and joins no scope above it.
-
-# cov.340 the regression itself — `y` exists only inside the body, so `f`'s
-#         own `y` taints nothing
-run_sash 'str s=$(str y=v; /bin/echo "$y")
-attest s [[ -n $s ]]
-echo "[$s]"
-fn f {
-    str y=$(- getenv HOME)
-    attest y [[ -n $y ]]
-}
-f'
-[[ $rc = 0 && $out = "[v]" && -z $err ]]; chk cov.340
+# exist. DD#139 retired the capture body, and with it that regression's spec
+# (cov.340) and the body's SB5071 (cov.343): a capture's producer declares
+# nothing.
 
 # cov.341 a real top-level global still earns SB5067 in a shared function
 run_sash 'str y=v
@@ -1684,8 +1677,8 @@ f
 f'
 [[ $rc != 0 && -z $out && $err == *SB5067* ]]; chk cov.341
 
-# cov.342 control: the same shape with a named function body instead of a
-#         substitution — `y` is h-local and was never a global either
+# cov.342 control: the retired cov.340's shape, with a named function body
+#         instead of a substitution — `y` is h-local and was never a global
 run_sash 'fn h {
     str y=v
     /bin/echo "$y"
@@ -1697,14 +1690,6 @@ fn f {
 }
 f'
 [[ $rc = 0 && $out = "v" && -z $err ]]; chk cov.342
-
-# cov.343 the other side of the same widening, which IS correct: a `fn`
-#         written inside a `$( )` body is not at the top level, so SB5071
-#         applies exactly as it does inside an `if`
-run_sash 'str s=$(fn g { echo gg; }; g)
-attest s [[ -n $s ]]
-echo "[$s]"'
-[[ $rc != 0 && -z $out && $err == *SB5071* ]]; chk cov.343
 
 # cov.344-349 `$(getcwd)` — the last cold arm of `try_nullary_intrinsic` and of
 # its C twin `try_process_intrinsic_c`. It was cold because NO spec executed

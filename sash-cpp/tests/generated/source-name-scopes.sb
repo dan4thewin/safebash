@@ -1,28 +1,34 @@
 str outer=global
 
+fn nested_scope {
+    str nested_local=nested
+    str class_2=nested-literal
+    echo "$nested_local:$1:$2:$3:$4:$class_2"
+}
+
+fn capture_scope {
+    str capture_local=capture
+    str class=capture-keyword
+    str temp2=capture-temp
+    str inner=$(nested_scope "$1" "$temp2" "$class" "$2")
+    echo "$capture_local:$inner"
+}
+
+fn sibling_scope {
+    str capture_local=sibling
+    echo "$capture_local:$outer"
+}
+
 fn first_scope {
     str local_value=first
     str class_=enclosing
     str temp1=local-temp
-    str text=$(
-        str capture_local=capture
-        str class=capture-keyword
-        str temp2=capture-temp
-        str inner=$(
-            str nested_local=nested
-            str class_2=nested-literal
-            echo "$nested_local:$temp1:$temp2:$class:$class_:$class_2"
-        )
-        echo "$capture_local:$inner"
-    )
+    str text=$(capture_scope "$temp1" "$class_")
     echo "$local_value:$text"
     array values=(allowed)
     attest temp3 in values [[ $temp3 == allowed ]]
     attest attest_element in values [[ $attest_element == allowed ]]
-    str sibling=$(
-        str capture_local=sibling
-        echo "$capture_local:$outer"
-    )
+    str sibling=$(sibling_scope)
     echo "$sibling:$temp1:$local_value"
 }
 

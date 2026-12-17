@@ -2,6 +2,7 @@ title: "BUG: forwarded external/exec redirect setup aborts instead of returning 
 status: open
 priority: P2
 kind: bug
+component: [sash]
 depends: []
 gates:
   - "return EXTERNAL and return exec PROGRAM with a recoverable attached-redirect failure return that failure to the caller without executing the command"
@@ -73,3 +74,11 @@ Evidence: the same session's
 `files/cpp-redirected-results-after-6087d80e/probes/results.json`, `setup.sb`
 under `probes/`, and permanent
 `sash-cpp/tests/generated/redirected-setup.sb` (`forward-external`).
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: `return exec /bin/echo wrong >missing/file` and `return
+/bin/echo wrong >missing/file` still enter ERR ("missing/file: No such file or
+directory", ERR:1, rc 31); the exec form is now also measured in C. The
+controls (a direct `if exec …` prints `direct:1`; forwarding through a named
+predicate prints `forwarded:1`) are unchanged.

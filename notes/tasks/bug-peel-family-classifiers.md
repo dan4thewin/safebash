@@ -1,7 +1,9 @@
 title: "Bug: `$(- intrinsic …)`, a nested `keys` and a redirected predicate call skip classifiers that do not peel — ICEs, false SB5050, skipped checks"
-status: open
+status: done
+outcome: pushed
 priority: P1
 kind: bug
+component: [sash]
 depends: []
 gates:
   - "every program in the table is accepted with its control's behaviour or rejected with its control's diagnostic, in both backends — none panics and none prints a wrong value"
@@ -10,18 +12,89 @@ gates:
   - "B121: a redirected predicate call (y05, y06, y12, y18, y19) is SB4037 like its unredirected control (y24, y25, y20, y21), in both backends; its Suppressed half (y22, y23) follows the suppression rulings"
   - "batch-531-findings.md ticks B27, B43–B48, B50 and B121, and ticks B42 together with bug-reserved-names-in-arithmetic (which owns B42's `len HOME` half)"
 
+## Resolution (journal 720)
+
+[Journal 720](../journal/720-one-peel-three-views.md) ports session
+80958ae7's patch onto DD139 and completes it. `Statement::peel_wrappers` is
+the one peel through `-`, `!` and a redirect, and each caller picks a view:
+- `Value`, what a capture binds, looks through `-` only;
+- `Predicate`, the call a condition tests, looks through `!` and a redirect;
+- `Stage`, what a stage or producer runs, looks through all three.
+
+The gates:
+1. Every row of the table but B47's first now gets its control's diagnostic
+   or output in both backends, and none panics or prints a wrong value:
+   B43 peel.1 (SB5039); B45 .2-.4 (SB5074, SB5040); B48 .5 (SB5025) and
+   .6-.7, whose iterations run; B50 .10-.11 (SB4033); B27/B44 .24-.26;
+   B42 .27-.28; B46 .29 (SB5062); B47's second row, `x=$(- arg -1)`, is
+   SB5038 (lookup.43). B47's first row moved under journal 674, which made
+   computed defaults legal: its control `x=$(arg 5 "$d")` now prints `z`,
+   and `x=$(- arg 5 "$d")` is SB4076, "a defaulted `arg` lookup returns
+   only text, so `-` has nothing to discard" (lookup.71 pins the rule with
+   `arg 1`). That refusal comes from the rule that judges `-`, which the
+   wrapped form reaches, so no peel is missing; I read it as meeting this
+   gate's intent, and journal 720 records the reading for DG's veto. Beyond
+   the table: .8 adds `for a in $(- argv)`, which runs, and .9 adds
+   `x=$(- argv 1)`, which is SB5025; .30 and .31 are positives for a literal
+   `join` separator and for a function's locals, slot and `args` under `-`;
+   .37 pins B27's unwrapped sibling in a function body, fixed by journal
+   645.
+2. Every classifier named here reads the shared peel, through
+   `Producer::value_command`, `ir::value_command`, `stage_body` or
+   `predicate_body`, except two that need none because they visit every
+   command wherever it stands: `collect_value_fn_operands` (through
+   `walk_stmt_tree`, since journal 645) and `flag_operand_spelling`
+   (through `check_operand_spelling`, since ab44e4de). The private peels
+   are gone: validate's `peel_capture_wrappers` and a copy in
+   `stmt_handlers.rs`. Validate and type_check now share one predicate
+   traversal. type_check's own copy had kept B121's fault for SB4030
+   (peel.38-.41). Seven shape predicates outside this table still match
+   wrappers by hand;
+   [the sweep task](sweep-private-duplicates-of-shared-walkers.md) lists
+   them.
+3. spec/peel.sh's 40 specs run in both backends and pin every row but
+   B47's, which capture_cond.sh's lookup.43 and lookup.71 pin.
+4. B121: y05, y06, y12, y18 and y19 are SB4037 like their controls, in both
+   backends (peel.12-.16; .17 and .18 add a writable `||` and a `while`).
+   peel.19 checks that a function which returns its status still works
+   redirected in an `if`, under `!` and before `||`, and when the redirect
+   fails to open. The Suppressed half, y22 and y23, is SB4076 and not SB4037
+   (peel.21-.23), as Q1 and Q2 of q-suppression-on-user-functions require
+   (implemented by F6, journal 547).
+5. batch-531-findings ticks B27, B43-B48, B50 and B121. B42 stays unticked
+   until bug-reserved-names-in-arithmetic, which owns its `len HOME` half,
+   lands.
+
+The work also found three faults of this family outside the table, each
+fixed and pinned:
+- N1: under `!`, a final stage redirected away from the capture escaped
+  SB4075, and the capture condition bound the empty string (peel.32; .33 is
+  its positive).
+- N2: SB5009 named a wrapped `for` source "a command substitution" instead
+  of its command (peel.34, fs.4).
+- N3: SB5098 said a redirected capture in an attest predicate "runs
+  something other than one plain command" (peel.35-.36).
+
 ## Lookup delivery, 2026-11-19
 
 B47 is fixed by DD101's lookup implementation (journal 663).
-`flag_input_lookup`, the replacement for the historical `flag_arg_builtin`,
-uses `ir::single_value_command` for wrapped and unwrapped captures.
-`lookup.43`, `.44` and `.63` pin negative and malformed indices and a
-nonliteral default. The default assertion requires SB4070 and excludes
-SB4076: rejecting the now-statusless prefix later is not proof of this fix.
-Reverting to the raw first statement makes those checks fail in both backends.
+~~`flag_input_lookup`, the replacement for the historical `flag_arg_builtin`,
+uses `ir::single_value_command` for wrapped and unwrapped captures.~~
+`lookup.43` and `.44` ~~and `.63`~~ pin negative and malformed indices
+~~and a nonliteral default~~. ~~The default assertion requires SB4070 and
+excludes SB4076: rejecting the now-statusless prefix later is not proof of
+this fix. Reverting to the raw first statement makes those checks fail in
+both backends.~~
 
-The other classifier findings remain open. The table and source locations
-below are the original measurements, not a fresh census of the whole family.
+~~The other classifier findings remain open.~~ The table and source
+locations below are the original measurements, not a fresh census of the
+whole family.
+
+(2026-12-15) 4388dcfd (journal 674) replaced `flag_input_lookup` with
+`flag_arg_call`, retired lookup.63 and made computed defaults legal, so the
+suppressed default row is now SB4076 (lookup.71). DD139 replaced
+`ir::single_value_command` with `Producer::value_command`. Journal 720
+closes the other findings.
 
 ## Found
 
@@ -159,3 +232,100 @@ directory. The unredirected `if f` control gets SB4037.
 F6's suppressed-void repair nor the later captured-int-predicate repair
 closes this wrapper gap. Sources and full mode xtraces are in
 `files/port-closeout-probes.tar.gz`.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: partly fixed. 67e99309 (journal 645) fixed B27, B44 and
+B42; ab44e4de (journal 705) makes B46 `$(- len @a)` SB5062; journal 663 fixed
+B47. No spec pins the fixed `$(- len/join/keys …)` rows (B42, B44, B46). Still
+wrong:
+- B43 `x=$(- len nosuch)` ICEs natively at codegen/types.rs:341 ("undefined
+  arrlen") and prints garbage in C.
+- B45 `$(- join …)` panics at transform/expr_handlers.rs:590 and :598.
+- B48a `$(- keys m)` panics at stmt_handlers.rs:781; B48b and B48c are SB5009.
+- B50 prints `a\qc` (control: SB4033).
+- B121's redirected void-predicate calls (y05, y06, y12, y18, y19) compile
+  where their controls get SB4037, because mark_predicate_operand
+  (validate.rs:4739-4755) has no Redirected arm. With `>/nonexistent/d/x`, y05
+  and y06 now abort at run time ("No such file or directory", rc 1, in native
+  and C) instead of printing `e 1`/`h 1`/`after`; a status-returning control
+  `fn g { return 0 }` prints `e 1`.
+
+## DD139 carrier, 2026-12-13
+
+DD139 (journal 716) converts every capture to one producer before any later
+pass reads it. `ir::single_value_command` is gone; the one peel for a
+capture's value command is `Producer::value_command()`, which goes through
+`ir::value_command`. The fix direction above should use it. Rechecked on the
+DD139 tree against base `05a2a9f6`: every row of the table behaves the same,
+in native. B48a's panic moved: a capture's producer is now lowered in place,
+so `$(- keys m)` reaches `is_output_builtin` in `transform/expr_handlers.rs`
+("a capture of Keys reached the transform") instead of `handle_keys`.
+
+## The uncommitted patch, preserved and measured on DD139, 2026-12-14
+
+Session 80958ae7 left an uncommitted patch for this task in main's worktree.
+It changes `ir.rs`, `transform/control_flow.rs` and `validate.rs`
+(+49/−62) and adds an untracked `spec/peel.sh` with 34 specs. The session
+shut down on 2026-12-14 without committing it. DG chose to preserve it on a
+branch and fast-forward main to the DD139 branch. It is on branch
+`peel-wip-80958ae7` at `924a3957`, whose parent is `755ab7be`, and is
+byte-identical to that worktree. I recorded it with `git commit-tree`, so no
+hooks ran and it is unreviewed and ungated.
+
+The patch adds `WrapperView {Value, Predicate, Stage}`, with
+`Statement::peel_wrappers` and `predicate_body`. It routes `stage_body` and
+`value_command` through the shared peel. It moves these classifiers onto that
+peel: `for_head_keys`, `argv_splat_start`, `sole_cmdsub_command`,
+`join_call`, `len_cmdsub_operand`, `stmt_is_collection_intrinsic`,
+`check_replacement_in_stmt` and `is_argv_splat_stmt`.
+`mark_predicate_operand` reads `predicate_body()`, and validate's
+redirect-only `stmt_command` is deleted. It does not apply to DD139's tree,
+because it calls `ir::single_value_command`, which DD139 removed.
+
+I ran its `spec/peel.sh` without the patch at `457da06f`. It gives 21
+failures and 13 passes, the same in native and C. Every unwrapped control
+gets its expected diagnostic in both modes. Eighteen of the failures are this
+task's open bugs:
+- peel.1 (B43) ICEs natively with "undefined arrlen"; C prints 4294926441.
+- peel.2-4 (B45) panic at `transform/expr_handlers.rs:592` and `:600`.
+- peel.5 (B48a) panics at `expr_handlers.rs:242` (`is_output_builtin`).
+- peel.6-8 (B48b, B48c) are a false SB5009.
+- peel.9: `x=$(- argv 1)` is SB5063 ("argv's target must be a bare name").
+  Its control is SB5025. The table above has no row for it.
+- peel.10-11 (B50) print `a\qc`; peel.11 is the nested `gsub` form.
+- peel.12-18 (B121): the redirected void predicates compile. peel.13 and .14
+  abort at run time ("missing/predicate-out: No such file or directory",
+  rc 1).
+
+The other three, peel.31, .32 and .34, are SB5113 refusals: each captures
+more than one statement. peel.34 pins the patch's own reported regression, a
+false SB5039. Here it and its control are both SB5113, so that regression is
+moot. DD139 leaves B121 untouched: that half is about predicates, not
+captures.
+
+A port onto DD139 changes the same three files (+38/−41):
+- each `single_value_command(stmts)` becomes
+  `capture.producer().value_command()`;
+- `for_head_keys` uses `producer.value_command()?`;
+- the argv unit test `an_argv_slice_does_not_discard_a_producer_wrapper`
+  checks redirected, suppressed-redirect and negated producers.
+
+With the port, 31 of the 34 specs pass in both modes. Only peel.31, .32 and
+.34 fail, with SB5113. The 317 sash unit tests pass. I did not run a full
+sweep or the gate. The diff is
+`/home/dg/.copilot/session-state/3aa7d418-b532-4435-a433-23cc457c36a9/files/peel-p1-ported-onto-dd139.diff`
+(194 lines, without `spec/peel.sh`), and it applies cleanly at `457da06f`.
+Take `spec/peel.sh` from the branch. Before either lands:
+- peel.31, .32 and .34 need re-aiming at one-producer captures, or dropping;
+- the `peel.` ids need the database high-water check.
+
+No `peel.*` id has a row in main's spec.db or in the DD139 branch's.
+
+(2026-12-15) Both items are done.
+[Journal 720](../journal/720-one-peel-three-views.md) lands the port and
+completes it. The patch's peel.31, .32 and .34 are dropped, because DD139
+refuses each with SB5113. Its .33 is now peel.31, and new specs fill
+.32-.41. peel.20 was later retired as a rival of DD#74's tail specs. Before
+gate 1, spec.db held no `peel.*` row, and gates 1-3 counted each new peel id
+as first-ever (72, 2 and 8 across both modes).

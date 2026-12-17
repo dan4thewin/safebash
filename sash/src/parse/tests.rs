@@ -75,8 +75,11 @@ ERR { }
         let ExprKind::Concat(parts) = &command.args[0].kind else {
             panic!("expected literal/capture concatenation");
         };
-        let ExprKind::CommandSubstitution(body) = &parts[1].kind else {
+        let ExprKind::CommandSubstitution(capture) = &parts[1].kind else {
             panic!("expected capture");
+        };
+        let Capture::Parsed(body) = capture else {
+            panic!("the parser builds a parsed capture");
         };
         assert_eq!(
             parts[1].source.origin,
@@ -109,8 +112,11 @@ ERR { }
         let ExprKind::DoubleQuoted(parts) = &quoted.args[0].kind else {
             panic!("expected quoted word");
         };
-        let ExprKind::CommandSubstitution(body) = &parts[0].kind else {
+        let ExprKind::CommandSubstitution(capture) = &parts[0].kind else {
             panic!("expected quoted capture");
+        };
+        let Capture::Parsed(body) = capture else {
+            panic!("the parser builds a parsed capture");
         };
         assert_eq!(
             body.source.origin,
@@ -134,8 +140,11 @@ ERR { }
         let ExprKind::ParameterExpansion(parameter) = &import.kind else {
             panic!("expected indexed parameter");
         };
-        let ExprKind::CommandSubstitution(body) = &parameter.index.as_ref().unwrap().kind else {
+        let ExprKind::CommandSubstitution(capture) = &parameter.index.as_ref().unwrap().kind else {
             panic!("expected index capture");
+        };
+        let Capture::Parsed(body) = capture else {
+            panic!("the parser builds a parsed capture");
         };
         assert_eq!(body.source.origin, SourceOrigin::Enclosing(Span::new(1, 7)));
         assert_eq!(body[0].source.origin, body.source.origin);
@@ -212,12 +221,16 @@ ERR { }
     /// `ir::intrinsic_call_name` is the inverse of `expr::intrinsic_expansion`,
     /// and the two live in different modules — the recogniser has to re-derive
     /// the shape the constructor builds. SB5012 goes silently vacuous if they
-    /// ever disagree, so pin them together.
+    /// ever disagree, so pin them together. The recogniser reads one producer,
+    /// so the constructor's capture is converted first, as the driver does.
     #[test]
     fn intrinsic_expansion_round_trips() {
         use crate::ir::Span;
         for name in ["getpid", "getcpid", "status"] {
-            let expr = crate::parse::expr::intrinsic_expansion(name, Span::new(1, 1));
+            let expr = crate::capture::converted(crate::parse::expr::intrinsic_expansion(
+                name,
+                Span::new(1, 1),
+            ));
             assert_eq!(
                 crate::ir::intrinsic_call_name(&expr),
                 Some(name),

@@ -26,9 +26,8 @@ status: accepted
    needs a real reader. Scalar or undeclared actuals are invalid.
 6. DD#127/DD#128 govern slots like globals: received taint cannot be
    attested in the callee; own taint is resolved in its producing body
-   or immediately after its sole call site. Shared bodies retain their
-   producer-local obligation. Ordinary clean writes do not clear a live
-   slot's unresolved taint.
+   and never leaves it through a slot (SB5067), whatever the call count.
+   Ordinary clean writes do not clear a live slot's unresolved taint.
 
 ---
 
@@ -319,11 +318,12 @@ DD#127's rule, applied to a slot like any other name:
   metadata, not a tainted value read: `len A` retains the direct collection's
   behavior.
 - **Outward.** A slot `f` fills (`fn fill { argv A }`) carries `f`'s own
-  taint, and `f` may attest it adjacently, inside itself. If it does not, and
+  taint, and `f` may attest it adjacently, inside itself. ~~If it does not, and
   `f` has exactly one call site, the caller attests immediately after the
   call, or a later non-`:!` read is **SB5020**. A function with zero, two or
   more call sites may not leave the slot tainted: **SB5067** at the statement
-  that filled it.
+  that filled it.~~ If it does not, **SB5067** at the statement that filled
+  it, whatever `f`'s call count (2026-12-14, DD#127, journal 718).
 - **A tainted value written into a cell** is **SB5021** at the write
   (DD#61), wherever the value came from.
 - **Mutation and write-back need nothing new.** A function writing `A[0]=z`
@@ -411,11 +411,14 @@ problem, and at first neither direction was covered:
 - **outward** — `fn fill { argv A }` left the caller's `a` tainted-but-clean
 
 "Taint through a slot" above closes both. DG's 2026-09-11 decision to
-**allow** a callee to fill a slot from outside and pass the taint out stands
+**allow** a callee to fill a slot from outside and pass the taint out ~~stands
 for a function with one call site, whose caller attests after the call: an
 out-parameter carrying external data is much of what out-parameters are for.
 A function with zero, two or more call sites attests what it fills, exactly
-as it would for a global (DD#127).
+as it would for a global (DD#127).~~ was narrowed by DD#127 to functions with
+one call site, and withdrawn on 2026-12-14: every function attests what it
+fills, exactly as it would for a global (journal 718). An out-parameter still
+carries external data, attested where it is filled.
 
 The implementation uses one summary per function over globals and symbolic
 slots A-E (journal 559; DD#127, "How it is checked"). Empty-entry walks find

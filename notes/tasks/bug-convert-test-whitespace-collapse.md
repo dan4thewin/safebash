@@ -2,6 +2,7 @@ title: "BUG: sash-convert collapses whitespace inside a quoted test operand, and
 status: open
 priority: P2
 kind: bug
+component: [sash-convert]
 depends: []
 gates:
   - "every program under What converts to one that prints what bash prints (w8 prints `nonempty`)"
@@ -57,3 +58,12 @@ tokeniser.
 Found during the batch-531 port (step D1, while checking the converter's
 test rewrites for the new int quoting). Filed under DG's rule for the port
 that questions and uncovered cases become backlog tasks.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: w1, w2, w3, w5, w6 and w7 are still silently wrong
+(they print nothing); w8 gives SB4068; controls w4 and w9 are correct. Drift
+in convert.rs: fix_test_operators 1529-1547 (cited 1301); fix_test_segment
+1551-1576 (cited 1323); the `[[ ]]` call site is 1466, inside
+convert_test_command 1385-1479 (cited 1238); try_numeric_comparison 1586-1609
+(cited 1358).

@@ -3,19 +3,19 @@ status: accepted
 
 1. Scope is positional. Top-level bindings are globals, readable and
    writable by functions subject to constness and DD135's readonly ERR
-   imports. Named functions see globals, not caller
-   locals; captures inherit live enclosing bindings and own new local
-   names. Control flow introduces no scope.
+   imports. Named functions see globals, not caller locals. Captures and
+   control flow introduce no scope; a capture's producer reads the
+   surrounding bindings (DD139).
 2. No binding shadows an enclosing name. A name has one declaration per
    scope and a type fixed at first introduction; a later typed declaration
    cannot retype an existing binding. Loop binders introduce or write
    ordinary variables, preserving their types and outliving the loop.
    Leading-underscore construction instead starts a fresh immutable instance
    each time its source site runs, with no initializer self-read (DD131).
-3. Every function/capture entry, including self-tail entry, initializes
+3. Every function entry, including self-tail entry, initializes
    newly owned private bindings to meaningful zeros: empty strings,
-   zero integers and empty collections. Globals, arguments, slots and
-   active enclosing bindings retain their values and unresolved taint.
+   zero integers and empty collections. Globals, arguments and slots
+   retain their values and unresolved taint.
 4. Const freezes the value, not validation. Otherwise-legal attest may
    validate it, including as a conversion source; actual writes and
    existing conversion targets still require mutability. Ordinary const
@@ -32,14 +32,13 @@ status: accepted
    Downstream passes share those identities and checked types; artifacts
    and diagnostics retain source spellings. Compiler temporaries must
    reserve distinct names rather than assume a private prefix (DD#125).
-8. Anonymous executable captures receive ordinary function-body validation
-   and fresh condition, loop/tail, status-read and child/wait-latch
-   contexts. Legal same-process writes to inherited bindings persist;
-   a capture executing in ERR cannot write its readonly imports (DD135).
-   Anonymous bodies may return void, not explicit status; stdout-capture
-   bodies exclude process-replacing `exec`, including through callees.
-   Ordinary externals and fd-only `exec` retain their contracts.
-   Direct integer calls and intrinsic getters are not anonymous stdout bodies.
+8. A capture holds one producer and has no context of its own (DD139).
+   `$(f)` runs `f` in this process, and its legal writes persist under
+   rule 1. Process-replacing `exec` is rejected in `$(f)` and in every
+   function it calls; ordinary externals and fd-only `exec` retain their
+   contracts there. `$(exec f)` isolates one call in a forked child, where
+   `f` and its callees may `exec`.
+   Direct integer calls and intrinsic getters keep their value contracts.
 9. Evaluate reached words and their components left-to-right and retain
    earlier values before later effects. Unreached lazy operands do not run.
 10. Evaluate arguments before attached redirects; evaluate and apply each
@@ -88,9 +87,10 @@ global) that a reviewer can't trace. Both are footguns.
   positional, so the DD#35 *lifetime* axis is retired.
 - **Every body entry starts a fresh private lifetime.** Strings and integers
   begin at `""` and `0`; arrays and maps begin empty (DD#62). This includes
-  repeated calls, self-tail iterations and anonymous capture entries.
-  Captures preserve bindings owned by an enclosing live body; globals,
-  arguments and collection slots are not new private locals.
+  repeated calls and self-tail iterations~~, and anonymous capture entries.
+  Captures preserve bindings owned by an enclosing live body~~. Globals,
+  arguments and collection slots are not new private locals. (DD139: a
+  capture is no longer a body.)
 - **`local fn` (DD#18) is abandoned** — it was the only other user of `local`,
   and "designed, not built."
 
@@ -131,7 +131,7 @@ arity or collection signature.
 Function names remain global and hoisted; definitions remain legal only
 in the program's main statement list (SB5071). Calls before or after the
 single definition refer to that same function. The rule does not change
-variable scope, anonymous capture bodies, generated implementation
+variable scope, ~~anonymous capture bodies,~~ generated implementation
 functions or DD#27's permitted self-tail calls.
 
 DG chose rejection over same-signature replacement or changing definitions.
@@ -311,10 +311,13 @@ lands on *another* declared global — fundamentally undetectable, and rare.
    Lowering uses the canonical lexical scope inventory and the type checker's
    actual scalar/element types and collection kinds. One body-entry hook
    emits real zero-value assignments for newly owned locals and starts their
-   fresh taint lifetime. Named bodies, templates and anonymous captures share
-   it; self-tail back edges execute it again. Active enclosing locals, globals
-   and slots are preserved. `flife.1`-`.8` cover values and ownership;
-   `adjssa.16` pins inherited private taint independently of the source gate.
+   fresh taint lifetime. Named bodies and templates share it~~, as did
+   anonymous captures~~ (DD139 removed anonymous captures); self-tail back
+   edges execute it again. Active enclosing locals, globals and slots are
+   preserved. `flife.1`-`.4`, `flife.7` and `flife.8` cover values and
+   ownership. DD139 retired `flife.5`, `flife.6` and `adjssa.16`, which
+   pinned a capture body's own lifetimes and its reset of the enclosing
+   function's locals.
 
 ## Amendment (2026-09-11, DG) — a `fn` must be defined at the top level
 
@@ -541,6 +544,11 @@ Specs `spec/scope.sh` 86.39–86.58; journal 357.
 
 ## Addendum (2026-09-28) — a `$( )` body is an anonymous function
 
+**Superseded in part by [DD139](DD139-capture-single-producer.md)
+(2026-12-13).** A capture now holds one producer and is not a body, so it
+introduces no names. §1's persistence survives as a property of the called
+function in `$(f)`, and `$(exec f)` now isolates a call explicitly.
+
 DG: *"sash doesn't have subshells - so changes to globals, for example,
 survive unless a fork is required. […] no shadowing and no rebinding. […] The
 variable snapshot/restore seems unnecessary - a `$( )` capture could be
@@ -562,8 +570,9 @@ Three independent reasons, any one of which is sufficient:
 
 - **It contradicted this DD.** A global is read *and written* with no friction
   from any scope. ~~A capture body is not a scope boundary; nothing in the model
-  said it was.~~ A capture owns its new locals without isolating writes
-  to inherited live bindings.
+  said it was.~~ ~~A capture owns its new locals without isolating writes
+  to inherited live bindings.~~ Under DD139 a capture owns nothing; the
+  function it calls writes globals under this DD's ordinary rules.
 - **It contradicted itself.** Measured before the change:
 
   ```sh
@@ -580,17 +589,21 @@ Three independent reasons, any one of which is sufficient:
 
 ### 2. A name first introduced in the body is local to it
 
-That is the other half of "anonymous function", and it is this DD's existing
+~~That is the other half of "anonymous function", and it is this DD's existing
 rule for function bodies verbatim: a name first assigned inside a function
 that is not a top-level global is automatically local. `str s=$(int y=5; echo
-hi); echo $y` is SB5031.
+hi); echo $y` is SB5031.~~ DD139 rejects the declaration inside the capture
+itself; a name first assigned inside a called function is local to it.
 
 ### A deliberate bash divergence
 
 This is one of the few places sash does not match bash. Bash forks a subshell
 for `$( )` and the write is discarded; sash has no subshells, so it does not.
 Two specs asserted the bash behaviour and were rewritten, not silenced:
-`commands.sh` 14.3b and `errors.sh` csc.7.
+`commands.sh` 14.3b and `errors.sh` csc.7. DD139's `$(exec f)` now asks
+for that isolation explicitly; `$(f)` keeps the divergence. DD139 retired
+14.3b with the capture body (`scope.sh` 86.85 pins a captured function's
+persisting global write), and csc.7 now pins SB5113.
 
 ### No rebinding, including by the bulk binders
 
@@ -602,7 +615,8 @@ and is now SB4030. It used to be accepted, and accepting it is how a
 `notes/tasks/bug-autodeclared-collection-scalar-read-leaks-pointer.md`. Over an
 `int` target it was a compiler ICE.
 
-Specs `spec/scope.sh` 86.59–86.70, `spec/types.sh` 75.101–75.107; journal 434.
+Specs `spec/scope.sh` 86.59–86.65, 86.85 and 86.86 (DD139 retired 86.66–86.70
+with the capture body), `spec/types.sh` 75.101–75.107; journal 434.
 
 ## Evaluation order (DG, 2026-11-06)
 
@@ -628,7 +642,8 @@ stdout captures.
 
 Existing control-flow and body boundaries remain: an unreached lazy operand
 or dispatch pattern does not run; a stage's operand evaluation stays in its
-child; captures do not acquire subshell isolation. This changes neither
+child; captures do not acquire subshell isolation (DD139's `$(exec f)` asks
+for it explicitly). This changes neither
 collection-identity passing nor the rule that same-process global writes
 survive. DD55's first-expression rule for `$?` follows the same order.
 
@@ -687,9 +702,12 @@ captures-first evaluation or unstable earlier reads.
 
 "A `$( … )` body is an anonymous function" was settled above for *scope*. It
 has a second consequence, and leaving it unstated cost three nested bugs
-(journal 444): **ordinary function-body statements are available in a `$( )`
+(journal 444): ~~**ordinary function-body statements are available in a `$( )`
 body and get the same validation, subject to the capture's result and
-process-replacement restrictions.** DG's restrictions on explicit status
+process-replacement restrictions.**~~ DD139 (2026-12-13) replaces this: a
+capture holds one producer, and ordinary function-body statements belong in
+the function it calls. The journal-444 findings that follow are history.
+DG's restrictions on explicit status
 returns (2026-11-06) and process-replacing `exec` (2026-11-08) are stated
 below. Status returns remain owned by their lexical body; the `exec`
 restriction also follows calls into other functions.
@@ -709,10 +727,11 @@ never entered a body, so `$(signal INT ignore)` panicked the compiler,
 
 ### A capture body does not return a status (DG, 2026-11-06)
 
-An explicit status-producing return from an anonymous capture body is
+~~An explicit status-producing return from an anonymous capture body is
 an error (DD#55), including zero, status forwarding and redirected
 producers. Bare `return`, fall-through and compatible void forwarding
-remain legal. The rule follows the return's owning body: it does not
+remain legal.~~ DD139 rejects every `return` in a capture, since a capture
+is no longer a body. The rule follows the return's owning body: it does not
 forbid status returns inside a named function called by that body.
 
 Use a named status function and explicit handling/discard when that result
@@ -722,8 +741,9 @@ That consumes
 the named callee's result, not an anonymous body's return. It changes neither
 lexical scope nor enclosing-binding access: global effects persist on false
 as on true, and the callee starts with its ordinary fresh execution context.
-Enforcement is pending in `reject-anonymous-capture-status-returns`;
-journal 584 records the decision.
+~~Enforcement is pending in `reject-anonymous-capture-status-returns`;~~
+That task is superseded by `enforce-capture-single-producer` (DD139),
+implemented in journal 716; journal 584 records the decision.
 
 An eligible ERR-owned named capture-condition also establishes DD136's
 call attempt. Its enclosing capture survives abandonment and
@@ -735,8 +755,10 @@ and each later body entry still initializes its newly owned bindings.
 
 DG chose **"reject exec within capture"**. A source-level
 `exec PROGRAM ...` is a compile-time error inside a **stdout-capture
-body**, directly or through one or more called functions. This includes
-anonymous bodies and captures of named functions. A helper's return kind
+body**, directly or through one or more called functions. ~~This includes
+anonymous bodies and captures of named functions.~~ Under DD139 that means
+`$(f)` and every function it calls; a capture headed by `exec` must name a
+user function (DD139 rules 6-7). A helper's return kind
 does not exempt an `exec` reached while evaluating such a body.
 
 The restriction follows the body, not the capture's placement in an
@@ -744,6 +766,11 @@ assignment, argument or interpolation. Conditional paths, nested captures,
 redirects, suppression and forked child bodies do not provide exceptions.
 It is a structural rejection, independent of taint checking, not a claim
 that every particular process arrangement would lose the captured output.
+~~DD139 rule 7 keeps it for `$(exec f)`'s forked child until DG rules on
+that DD's FLAG F2.~~ DG allowed it in `$(exec f)`'s forked child on
+2026-12-13 (DD139 rule 7): the parent, not the replaced child, collects the
+output. The other forked child bodies, such as a function stage of a
+pipeline producer, still provide no exception.
 
 The distinction is the **source command**, not the `execve` syscall.
 Ordinary external commands inside captures remain legal: their execution
@@ -772,7 +799,9 @@ acceptance of the process-replacing forms is a gap, not an exception.
 `Statement::child_bodies()` yields `structural_bodies()` ++ `cmdsub_bodies()`,
 and the expression walker `walk_expr_tree` **stops** at `CommandSubstitution`.
 A body belongs to exactly one side of the recursion, so a pass cannot visit it
-twice and double its diagnostics.
+twice and double its diagnostics. (DD139: a capture is no body; it
+contributes its one producer to `cmdsub_bodies()` as a one-statement slice,
+and the same exclusivity holds.)
 
 For a new pass:
 
@@ -792,31 +821,44 @@ resolution below replace this implementation advice.
 
 `in_condition` resets to `false` entering a body. A body is a function body;
 DD#70/#71's boolean contexts stop at it, exactly as they stop at `fn`.
+(DD139: a capture is no longer a body; the function it calls is, and starts
+fresh.)
 
 Specs `spec/errors.sh` csc.11–csc.34; journal 444.
 
 ### Status entry is fresh too (DG, 2026-11-07)
 
-DG chose **no inheritance** of the caller's status by an anonymous capture
+**Superseded by [DD139](DD139-capture-single-producer.md) rule 4
+(2026-12-13), accepted by DG with the adjacency kept.** A capture has no
+status context of its own: the producer's operands, including `$?` and
+`$!`, read the surrounding context, and a called function still starts
+fresh. Such a read keeps a direct read's adjacency in the enclosing
+statement (DD55 rule 4, DD126 rule 4).
+
+~~DG chose **no inheritance** of the caller's status by an anonymous capture
 body (DD55, journal 586). The body starts without permission to read `$?`;
 its own handling flow can establish that permission. Each nested capture
 body has the same fresh boundary, regardless of the outer expression's
-position, redirects or marks.
+position, redirects or marks.~~
 
 This is not isolation of ordinary bindings. A status saved into an
 enclosing binding at a legal handling position remains accessible under
 this DD's lexical rules. Global writes still survive in the same process.
-DD126's fresh-function latch context applies as well: `$!`/`getcpid` and
-`waitstatus` need a producer in the body's own flow.
+~~DD126's fresh-function latch context applies as well: `$!`/`getcpid` and
+`waitstatus` need a producer in the body's own flow.~~ DD126's fresh latch
+context belongs to the called function.
 
 Distinguish executable bodies from direct intrinsic value expressions.
 `$(status)` is the same current-context read as `$?`, not a new body;
 the same distinction preserves direct `$(getcpid)` and `$(waitstatus)`.
-A getter inside an executable capture reads that body's context instead.
+~~A getter inside an executable capture reads that body's context instead.
 Neither evaluating captures earlier nor inventing an initial zero is a
-substitute for the required refusal.
+substitute for the required refusal.~~ Under DD139 every capture's
+operands read the current context.
 
-Enforcement remains pending in `bug-sb5012-sb5094-nested-body-flow`.
+~~Enforcement remains pending in `bug-sb5012-sb5094-nested-body-flow`.~~
+That task keeps its reader-body and `-`-wrapped compound rows; its capture
+rows become DD139 refusals.
 The separate return-kind, left-to-right and redirect-timing contracts are
 unchanged.
 
@@ -843,11 +885,13 @@ read too broadly for `type_check.rs`. Two corrections:
 
 DD#30's `unset`-on-a-scalar is the witness: rejected at top level, in a
 function body and in an `if` body, silently accepted inside `$( )` until this
-change. Specs `csc.35`-`csc.40`.
+change. Specs `csc.35`-`csc.40`, which DD139 retired with the capture body:
+`unset` in a capture is now SB5113 (`cap.58`), and `30.40` and `cov.244` pin
+the scalar refusal.
 
 ## Addendum (2026-10-18, DG) — resolve lexical identities once
 
-Sibling functions and sibling captures may reuse a local spelling, including
+Sibling functions ~~and sibling captures~~ may reuse a local spelling, including
 with different types. The shared, unqualified type map did not preserve that
 rule: a string-array `items` in one function and an int-array `items` in
 another printed **`4` then `7`**, instead of `word` then `7`, in both backends.
@@ -860,8 +904,9 @@ DG chose centralized binding resolution and suggested function-name prefixes:
 
 `bindings.rs` now gives each lexical local one internal identity, once, before
 semantic checks, typing and SSA lowering. Named functions inherit globals,
-not caller locals. Captures inherit their enclosing bindings and introduce
-their own locals; structural control-flow bodies do not introduce scopes.
+not caller locals. ~~Captures inherit their enclosing bindings and introduce
+their own locals;~~ Captures introduce no bindings (DD139); structural
+control-flow bodies do not introduce scopes.
 Attest-all binders belong only to their predicate. Generated identities
 reserve source identifiers and disambiguate collisions.
 
@@ -877,9 +922,10 @@ keys. Diagnostics and runtime attest labels recover source spellings;
 C output and manifests reuse the checked SSA rather than rebuilding it from
 the original, unqualified AST.
 
-Redeclaration tracking also opens a child scope for each capture: inherited
+~~Redeclaration tracking also opens a child scope for each capture: inherited
 names still cannot be shadowed, but one capture's new locals do not escape
-into its siblings.
+into its siblings.~~ That capture scope disappears with DD139's
+enforcement.
 
 SSA diagnostics restore the structured binding name **before** appending its
 version. A formatted `qualified_name_1` can equal another binding's qualified
@@ -964,15 +1010,55 @@ Specs `spec/types.sh` 35.3-35.9 and `constw.1`-`constw.21`, `spec/glob.sh`
 ## Addendum (2026-10-29, batch-531 port F5): a `$( )` body starts a fresh loop context
 
 "A body is a function body" (2026-09-29) now also covers the loop context.
-A function body starts a fresh loop context (SB5081, 2026-09-17), and so
+A function body starts a fresh loop context (SB5081, 2026-09-17)~~, and so
 does a `$( … )` body. `for x in a b { str s=$(echo $x; break) }` is SB5081.
 It used to compile, and the `break` branched out of the open capture, so
 every later write was lost (B60). A loop wholly inside the body still
-encloses its own `break` (cf.n21).
+encloses its own `break` (cf.n21).~~
 
-A body also no longer inherits the enclosing function's tail loop (DD27's
+~~A body also no longer inherits the enclosing function's tail loop (DD27's
 2026-10-29 addendum). The rule above, "condition context does not cross the
 boundary", now holds where the transform lowers a body too (DD55's
-2026-10-29 addendum).
+2026-10-29 addendum).~~
 
-Specs `control_flow.sh` cf.n19-cf.n21; journal 542.
+DD139 (2026-12-13) makes this moot: `break`, `continue`, loops and `return`
+are rejected in a capture, so B60's `break` out of an open capture (a lost
+write) can no longer be written. The function a capture calls starts its
+own loop, tail and condition contexts.
+
+Specs `control_flow.sh` cf.n19 and cf.n20, which now pin SB5113, and cf.n29,
+the function form of the retired cf.n21; journal 542.
+
+## Addendum (2026-12-11): one set of bindings for SB5049 and SB5082
+
+SB5049 and SB5082 now use the binding resolver's model of a scope (rule 7)
+in place of three narrower private ones. Before, the type checker could be
+handed two introductions of one binding. Where their types differed it was
+an ICE ("checked binding cannot change type"); where they agreed, a capture's
+or function's "local" silently merged into the enclosing variable.
+
+- A global is every name the main statement list introduces by any binder,
+  wherever it sits: a declaration, an assignment, a reader or fill target,
+  or a loop variable (`bindings::global_names`). A function's typed
+  declaration of such a name is SB5049 (rule 2). SB5049's private list held
+  only declarations and assignments, and also took names from argument
+  captures (`86.71`-`86.73`; DD139 retired the capture control `86.74`).
+- ~~A capture inherits every binding of its enclosing body, including one the
+  body introduces after the capture. A capture's typed declaration of such a
+  name is SB5049 (`86.75`-`86.79`). A sibling capture's own name is not
+  inherited (`86.80`).~~ DD139 rejects any declaration in a capture.
+- ~~A capture's bare write to an inherited binding is an earlier binding for
+  the enclosing body's later declaration, which is SB5082, as after the same
+  write in place (`86.81`, `86.82`).~~ DD139 rejects any assignment in a
+  capture; the same write in a called function follows the function rules.
+- Every binder counts for SB5082, not only attest conversions. A reader or
+  fill target followed by a declaration is SB5082 (`86.83`, `86.84`).
+
+~~Rule 1's "captures inherit live enclosing bindings" is read here as the
+resolver reads it: every binding of the enclosing body, wherever it sits.
+DG has not yet ruled on that reading.~~ DD139 dissolves the question: a
+capture introduces no bindings, and its producer's operands read the
+surrounding bindings as any other operand does.
+
+Specs `spec/scope.sh` `86.71`-`86.73`, `86.83` and `86.84` (DD139 retired
+`86.74`-`86.82` with the capture body); journal 698.

@@ -1,7 +1,8 @@
 title: "sash-convert: mechanically rewrite bash `case…esac` → `[[ ]]` dispatch"
-status: ready
+status: open
 priority: P3
-kind: feature
+kind: component
+component: [sash-convert]
 depends: [dd66-remove-case]
 gates:
   - "ALL-LITERAL case (single-literal arms + literal `a|b|c` alternation arms + optional `*)`) auto-rewrites to a COMPILABLE `==` dispatch, multi-exact for alternation (`a|b|c)` → `== a b c { }`); `*)` → `|| { … }`; arm bodies get their inner conversions; emit an informational `# sash-convert:` comment"
@@ -108,3 +109,16 @@ fall-through.
   Decide that with `is_int_expansion` (sash-convert/src/convert.rs), which
   already makes the same choice for converted `[[ ]]` tests, rather than a
   second test.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: DD66 rule 5 is accepted, DG resolved the policy on
+2026-07-06 (split-by-risk), and dd66-remove-case is done, but the converter
+still emits a MANUAL and keeps `case` (SB4029). Status `ready` becomes open.
+
+Drift: (1) `glob_match` no longer exists in any .rs file. sash-expand's copy
+was removed by 8d87c574 (journals 706/708), so the comment-path anchoring
+helper must be written fresh. (2) The example at line 86, `[[ $x == a { … } ]]
+|| { … }`, does not compile (SB4023 + SB4072). The default goes before the
+closing `]]`, as the mapping at line 59 has it: `[[ $x == a { … } b c { … } ||
+{ … } ]]` compiles and runs correctly (DD66).

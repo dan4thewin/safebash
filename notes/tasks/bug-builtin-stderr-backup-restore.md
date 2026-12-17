@@ -2,6 +2,7 @@ title: Write builtin stderr output without descriptor backup/restore
 status: open
 priority: P2
 kind: bug
+component: [sash]
 depends: []
 gates:
   - "simple echo/write stdout-to-existing-fd duplication, including >&2 and 1>&2, writes directly to the destination without saving, replacing or restoring process descriptors"
@@ -66,3 +67,23 @@ failure. Confirm the original compiler refuses the ERR spelling above.
 Also prove the direct path performs no redirect save/dup/restore; use a
 positive control that still exercises the generic redirect machinery.
 Merely suppressing SB5101 while retaining those operations is not a fix.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: gate 1 is unmet. A native strace of `echo hi >&2` still
+shows fcntl(1,F_DUPFD_CLOEXEC,3), dup2(2,1), writes to fd 1, dup2(3,1) and
+close(3); the C backend emits sash_dup2(2,1), sash_write(1,...) and
+sash_restore_fd.
+
+Premise drift: DD136 (d518b2f1, journal 664) retired SB5101, and sash/src has
+no SB5101. An unhandled `echo` in ERR now compiles, because DD136 rule 1
+replaces the static prohibition with terminal checked failure: `- echo "error"
+>&2` + `fail 7` prints error to stderr with rc 7 in both backends. Gate 3
+("SB5101 follows actual lowered effects") and the body's "An unhandled echo in
+ERR must still be rejected" are stale. terminal::redirect_failure is now
+transform/attempts.rs::redirect_failure, which counts any redirect outside a
+condition as a failure.
+
+FLAG for DG: confirm a restated gate 3, for example: DD136's attempt/terminal
+analysis follows the actual lowered effects, so a direct fd-2 write carries no
+descriptor-operation failure.

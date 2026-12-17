@@ -11,8 +11,10 @@ status: implemented
    status permission. Discard does not legalize them, control transfers or
    known pointless computation (DD31/DD68/DD70).
 4. Status reads are confined to the first evaluated handling expression.
-   Evaluation is left-to-right; executable bodies start with fresh status and
-   latch availability, unlike direct intrinsic reads.
+   Evaluation is left-to-right; function bodies start with fresh status and
+   latch availability. A capture is not a body: its producer's operands,
+   like direct intrinsic reads, use the surrounding context, with the same
+   adjacency (DD139).
 5. Every returning function path supplies its declared/inferred kind.
    Compatible forwarding preserves kind; constant results are legal, and
    non-void call results require compatible consumption or explicit discard.
@@ -21,9 +23,11 @@ status: implemented
    the ERR-owned call exception.
    Bare `arg`/`getenv` lookup status likewise requires handling or discard;
    defaulted forms return only tainted text (DD101).
-6. Anonymous stdout bodies may return void, not explicit statuses.
-   Process-replacing exec is excluded from stdout bodies and their callees;
-   direct integer captures retain their integer channel through redirects.
+6. A capture holds one producer and never a `return` (DD139).
+   Process-replacing exec is excluded from `$(f)` and its callees but
+   allowed in `$(exec f)`'s child; the status of `$(exec f)` is checked
+   like an external command's. Direct integer captures retain their integer
+   channel through redirects.
 7. Pipelines aggregate the worst unsuppressed stage status. Consuming the
    aggregate requires an unsuppressed stage; direct integer calls are not stages.
    Capturing output preserves otherwise-legal stage eligibility, including
@@ -199,7 +203,10 @@ current native/C emitters still write fragments separately.
 `- cmd` suppresses the implicit check. The command runs, its exit
 status is discarded. `$?` is not available after `- cmd` — reading
 `$?` after `-` is a compile error. You said you don't care; you
-don't get to inspect it.
+don't get to inspect it. The same holds after a pipeline whose every
+stage is `-`: its aggregate covers no stage (rule 7). That read compiled
+and saw 0 until 2026-12-13
+([journal 715](../journal/715-a-pipeline-with-nothing-left.md)).
 
 The operation's recoverable attached-redirect failure is discarded too
 (DD130). A fatal fault is never discarded or inverted into a normal
@@ -378,7 +385,8 @@ exit 3                   # orderly termination with status 3
 The rule covers bare and valued returns, return producers and compatible
 forwarding, explicit/default exit or fail statuses, and counted loop
 transfers wherever those forms are otherwise legal. It applies inside
-named bodies, captures and handlers as well as ordinary statement lists.
+named bodies~~, captures~~ and handlers as well as ordinary statement lists
+(DD139 rejects every transfer in a capture).
 Wrapping the transfer or attaching redirects does not make the prefix
 legal; independent placement, typing and return-kind restrictions remain.
 
@@ -504,44 +512,59 @@ calling `f`. Reversing the arguments makes `$?` no longer the first
 expression, so it is SB5012, not permission to read the capture's status.
 
 This ruling is accepted but its enforcement remains pending in
-`q-capture-hoisting-order` (journal 580). Capture entry state is separately
-settled below: evaluation order does not grant a body its caller's status.
+`q-capture-hoisting-order` (journal 580). ~~Capture entry state is separately
+settled below: evaluation order does not grant a body its caller's status.~~
+DD139 settles capture entry: a capture is not a body, and its operands read
+the surrounding status.
 
 ### Capture bodies do not inherit status (DG, 2026-11-07)
 
-DG chose **no inheritance**. An anonymous capture body starts with status
+**Superseded by [DD139](DD139-capture-single-producer.md) rule 4
+(2026-12-13), accepted by DG with rule 4's adjacency kept.** The example
+below was never enforced; it prints `3` today and stays legal: the operand
+`$?` is the first expression evaluated in the handling branch. A capture's
+`$?` anywhere a direct `$?` would be refused is refused too (SB5012).
+
+~~DG chose **no inheritance**. An anonymous capture body starts with status
 unavailable, like a named function body. It cannot read the caller's `$?`,
 even when the capture is the first expression of an outer handling branch.
-Only the body's own flow can make a status read legal under this DD.
+Only the body's own flow can make a status read legal under this DD.~~
+
+<del>
 
 ```sash
 /bin/sh -c "exit 3" || echo "$(echo "$?")"  # required: SB5012
 ```
 
-The boundary applies at every nested executable capture body, whether it
+</del>
+
+~~The boundary applies at every nested executable capture body, whether it
 appears in an assignment, argument or interpolation. Redirects and outer
 conditions or suppression do not grant entry permission. A handling branch
-established inside the body still receives its own status normally.
+established inside the body still receives its own status normally.~~
 
-When the caller's status is needed, read it at a legal outer handling
+~~When the caller's status is needed, read it at a legal outer handling
 position into an ordinary binding, then use that binding inside the
 capture. DD86's lexical access and global effects are unchanged. Fresh
 availability is not a fabricated zero result or subshell-style state
-isolation.
+isolation.~~ A function called by a capture still starts with status
+unavailable; pass the status as an argument when it needs one.
 
 The direct value intrinsic `$(status)` is a read in its surrounding
 context, not an anonymous executable body: `/bin/false || echo "$(status)"`
 still reads that failure's status. `$?` and the arithmetic spelling of
-`status` obey the same availability rule. Putting any spelling inside an
-executable body cannot bypass its fresh entry state.
+`status` obey the same availability rule. ~~Putting any spelling inside an
+executable body cannot bypass its fresh entry state.~~
 
-DD126's fresh-function-context rule for `$!`/`$(getcpid)` and
+~~DD126's fresh-function-context rule for `$!`/`$(getcpid)` and
 `$(waitstatus)` applies to anonymous bodies too. The body's own spawn/reap
-operations can establish fresh latches; a caller's latch cannot be borrowed.
+operations can establish fresh latches; a caller's latch cannot be borrowed.~~
 Direct intrinsic value reads retain their surrounding context.
 
-**Accepted, implementation pending** in
-`bug-sb5012-sb5094-nested-body-flow` (journal 586). That task also owns the
+~~**Accepted, implementation pending** in
+`bug-sb5012-sb5094-nested-body-flow` (journal 586).~~ That task keeps its
+reader-body and `-`-wrapped compound rows; its capture rows become DD139
+refusals. It also owns the
 existing errors caused by checking a body's internal reads against its
 enclosing statement. This ruling does not change function result kinds,
 capture-condition legality or the rejection of anonymous status returns.
@@ -587,8 +610,8 @@ discarded. `x` gets whatever output cmd produced before it exited.
 ### A `-` discards one status (2026-10-30; replaces the 2026-10-20 correction)
 
 A `-` discards the status of the one command or call it prefixes, and
-nothing else. It does not reach into a user function's body or an
-anonymous `$( … )` body, and it does not reach a capture or an `-> int`
+nothing else. It does not reach into a user function's body ~~or an
+anonymous `$( … )` body~~, and it does not reach a capture or an `-> int`
 call among the operands. Each of those is checked where it runs, as it
 would be without the `-`. DG ruled this on 2026-10-29
 (`notes/tasks/q-suppression-on-user-functions.md` Q1 and Q4), and F6
@@ -619,8 +642,9 @@ Capturing a pipeline's output does not narrow its otherwise-legal stage
 eligibility (DG, 2026-11-12). A user function behaving as a filter remains
 legal whether or not the pipeline's output is captured. In a capture-condition
 the consumed result is the pipeline aggregate, not a direct function
-capture's result. DD88's direct `if text=$(f)` exclusion and the ban on
-anonymous status returns remain. No filter or purity annotation is introduced;
+capture's result. DD88's direct `if text=$(f)` exclusion ~~and the ban on
+anonymous status returns remain~~ remains, and DD139 rejects `return` in a
+capture outright. No filter or purity annotation is introduced;
 existing writer, taint, no-reach and fatal-failure rules are unchanged.
 
 Pipefail always on (DD#20). Implicit check fires on the pipeline's
@@ -903,43 +927,54 @@ with DD136, without completing the separate file-read extension.
 
 ### Anonymous capture returns (DG, 2026-11-06)
 
-An anonymous `$( ... )` body may not explicitly return a status. Reject
+**Superseded by [DD139](DD139-capture-single-producer.md) (2026-12-13).**
+A capture holds one producer, so `return` of any kind is rejected there,
+together with every other statement.
+
+~~An anonymous `$( ... )` body may not explicitly return a status. Reject
 `return 3`, `return 0`, `return $?` and status-producing forwarding such as
 `return status_f`, a command, test, pipeline or list producer. Redirects
 and nesting inside the body's control flow do not change that result kind.
 The status must not be silently dropped, converted into the captured value,
-or given an implicit failure check in place of the required rejection.
+or given an implicit failure check in place of the required rejection.~~
 
-Bare `return`, fall-through and compatible void forwarding remain legal:
+~~Bare `return`, fall-through and compatible void forwarding remain legal:
 they supply no result. This is a result-kind restriction, not a ban on the
-`return` keyword or on constant results. Process termination is not a return.
+`return` keyword or on constant results. Process termination is not a return.~~
 
 If a body needs to return a status, give it a name. Its ordinary call sites
 must handle or discard that status; `$(- status_f)` captures its stdout and
-explicitly discards its returned status. A named function called from an
+explicitly discards its returned status. ~~A named function called from an
 anonymous body keeps its own return contract. A `-` on the first statement
-inside a capture discards only that statement's result, not the body's return.
+inside a capture discards only that statement's result, not the body's return.~~
 
 No anonymous-result handling syntax is added. Direct integer captures
 (DD#58), ordinary command/pipeline captures and DD#88/DD#101's existing
 capture-conditions are unchanged; ~~user-function and multi-statement
 capture-conditions remain excluded.~~ DD88 now accepts named-predicate
-capture-conditions; anonymous multi-statement bodies remain excluded.
+capture-conditions; ~~anonymous multi-statement bodies remain excluded.~~
+DD139 rejects anonymous multi-statement bodies outright.
 
-**Accepted, implementation pending** in
-`reject-anonymous-capture-status-returns` (journal 584).
-`q-status-function-ceremony` is closed as a policy question, not as a fix.
+~~**Accepted, implementation pending** in
+`reject-anonymous-capture-status-returns` (journal 584).~~ That task is
+superseded by `enforce-capture-single-producer`, which implemented the DD139
+refusal (journal 716). `q-status-function-ceremony` is closed as a policy question, not as a fix.
 
 ### Process replacement inside captures (DG, 2026-11-08)
 
 DD86 rejects source-level `exec PROGRAM ...` inside a stdout-capture body,
-directly or through called functions. Suppression or a handling context
-cannot make that operation legal. Ordinary external-command captures and
-fd-only `exec >file` remain legal under their existing rules.
+directly or through called functions; under DD139 that means `$(f)` and its
+callees. Suppression or a handling context
+cannot make that operation legal. Ordinary external-command captures remain
+legal under their existing rules, as does fd-only `exec >file` inside a
+called function. ~~Fd-only `exec` directly in a capture~~ DD139 rejects a
+capture headed by `exec` unless it names a user function.
 
 This is a source restriction, not a new failure class or a change to
 DD128's `exit`/`fail` routing. Enforcement remains pending in
-`q-exec-in-capture` (journal 587).
+`q-exec-in-capture` (journal 587). DG allowed `exec PROGRAM` in
+`$(exec f)`'s forked child on 2026-12-13 (DD139 rule 7, owned by
+`capture-exec-fork`): there the parent collects the output.
 
 ### Bare call of int-typed function
 
@@ -1163,9 +1198,9 @@ So a function called as an `if` or `while` condition, under `!`, as the
 left operand of `||`, as an `-> int` call in an arithmetic condition, or as
 `$(h)` inside `[[ ]]` ran its whole body unchecked, and its failures were
 swallowed (B83). An anonymous `$( … )` body in a condition command's
-arguments leaked the same way (B83b).
+arguments leaked the same way (B83b; DD139 now rejects such bodies).
 
-Every function and capture body is now lowered outside the condition
+Every function ~~and capture~~ body is now lowered outside the condition
 context. An unhandled failure inside it aborts, as it would at top level.
 The call's own status is still the condition's. When the body runs as a
 forked pipeline stage (`if a | h`), the abort ends that child, with its own

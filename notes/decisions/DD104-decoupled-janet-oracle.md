@@ -5,7 +5,7 @@ supersedes: DD15
 
 1. `--emit-ir` emits inert, versioned JSON; an independent consumer reads
    that capture as a separate program without importing compiler internals.
-   The current format is version 9; Janet versions 1-5 are historical.
+   The current format is version 10; Janet versions 1-5 are historical.
 2. Emit every source-shaped IR node exhaustively, without wildcard fallbacks.
    Tags name structural nodes. A separate linked fact layer retains actual
    compiler answers, not exporter-private inference or executable SSA.
@@ -35,7 +35,7 @@ The Janet backend remains **removed from the compiler**. The oracle idea is
 not abandoned — it is *decoupled*. The September decision deferred the
 independent oracle to post-beta; it did not retain an in-tree backend.
 The current C++ integration instead consumes the inert capture through the
-separate [DD16 roadmap](../../notes-exp/tasks/cpp-current-main-roadmap.md).
+separate [DD16 roadmap](../tasks/cpp-current-main-roadmap.md).
 Its producer uses JSON plus checked facts; that does not make the consumer
 part of the native compiler.
 
@@ -165,7 +165,7 @@ deliver the JSON producer.
 
 ## JSON schema 7
 
-[Experiment DD16](../../notes-exp/decisions/DD16-current-main-and-structured-json-ir.md)
+[Experiment DD#140.16](DD140.16-current-main-and-structured-json-ir.md)
 selects one readable JSON format in place of Janet. The
 [wire reference](../../docs/IR.md) documents the full structural and fact
 vocabulary, joins, ordering, qualifications and an actual-source example.
@@ -190,6 +190,8 @@ plan. JSON7 removes the former regex dialect/proof placeholders: DG's
 2026-12-04 boundary keeps source proof checking in the frontend and delegates
 literal syntax through `--emit-ir --skip-regex-validation` to the consumer's
 selected engine. Ordinary native/C and default export remain unchanged.
+Later JSON versions are listed in the wire reference; version 10 follows
+DD#139, which gives a capture one producer statement instead of a body.
 Consumers must refuse missing required capabilities
 and unsupported nested constructs rather than treating recognized JSON as
 permission to execute. The independent generated C++ slice remains a

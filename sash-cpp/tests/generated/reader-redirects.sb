@@ -1,9 +1,16 @@
 str line=old
+fn file_line {
+    if readline line 3<input.txt <&3 {
+        attest line [[ $line == file ]]
+        echo "$1:$line"
+    } else {
+        attest line [[ -z $line ]]
+    }
+}
 /usr/bin/printf 'file\nsecond\n' > input.txt
 /usr/bin/printf 'outer-one\nouter-two\n' | while readline outer {
-    if readline line 3<input.txt <&3 {
-        echo "${outer:!}:${line:!}"
-    }
+    attest outer [[ $outer == outer-one || $outer == outer-two ]]
+    file_line "$outer"
 }
 if readline line > first.out < missing/file > later.out {
     echo unexpected
@@ -12,7 +19,7 @@ if readline line > first.out < missing/file > later.out {
 }
 array records=(kept)
 if read records < missing/file {
-    echo unexpected
+    echo "unexpected:$(len records)"
 } else {
     echo "read-failed:$?:$(len records)"
 }

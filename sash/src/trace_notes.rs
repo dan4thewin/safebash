@@ -106,8 +106,10 @@ fn strip_body(body: &mut Body) {
 }
 
 fn strip_within(stmt: &mut Statement) {
-    for body in stmt.cmdsub_body_nodes_mut() {
-        strip_body(body);
+    // SB5113 refuses a note anywhere in a capture, so this removes nothing;
+    // it keeps the walk total over what a statement holds.
+    for capture in stmt.captures_mut() {
+        strip_within(capture.producer_mut().statement_mut());
     }
     for child in stmt.structural_children_mut() {
         match child {

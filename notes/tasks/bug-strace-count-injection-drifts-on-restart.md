@@ -2,6 +2,7 @@ title: "Bug: detect count-based strace faults shifted by restarted syscalls"
 status: open
 priority: P3
 kind: bug
+component: [spec]
 depends: []
 gates:
   - "the replacement for pipeown.28, errmig.56, proves the outer producer reaped before the inner forks and no restarted clone before its third-entry injection, in both modes"
@@ -141,3 +142,9 @@ mistargeted fault visible rather than masking it.
 
 The original deferral followed DG's 2026-10-25 port rule: the spec predated
 F1+F4 (coverage 527), that port did not touch it, and it blocked nothing.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c. Gate 1 is met: errmig.56 (journal 664, d518b2f1)
+replaced pipeown.28. Gates 2-3 remain: run_sash_under (spec/common.sh:124-128)
+has no restart detector, and there is no fresh `when=N` injection census.

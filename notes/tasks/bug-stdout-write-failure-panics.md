@@ -2,6 +2,7 @@ title: "Handle CLI stdout failures consistently, without panics"
 status: open
 priority: P3
 kind: bug
+component: [sash, sash-convert]
 depends: []
 gates:
   - "DD133 holds across stdout paths in sash, sash-expand and sash-convert: EPIPE is quiet exit 1; other write/flush failures are reported exit 1, never a Rust panic"
@@ -35,9 +36,31 @@ already-built artifact when its completion message fails.
 
 This is CLI output, not the compiled runtime's I/O or suppression model.
 DD55/DD130 and the separate object-file/linking repair keep their scope.
-No writer ABI, buffering or signal strategy has been selected.
+No cross-tool writer ABI, buffering or signal strategy has been selected;
+the helper-specific implementation below does not prescribe the other CLIs.
 
-## Current evidence
+## Partial delivery: sash-expand, 2026-12-11
+
+The [assignment loader](sash-expand-bash-assignment-loader.md) implements
+DD133 for its final bindings and new help path. It checks inherited stdout
+before opening input and uses unbuffered public-rustix writes: standard
+Rust stdout otherwise treats even an open read-only descriptor's EBADF as
+successful discard. Only an actually closed inherited descriptor is exempt.
+Short writes and EINTR are handled; no buffered destructor can hide delivery
+failure. Error reporting is fallible and never panics.
+
+Real helper CLI controls cover deterministic EPIPE, `/dev/full`, failed
+stderr delivery, normal `/dev/null`, closed stdout and an open read-only
+stdout. Independent reversions pin EPIPE status, EPIPE silence and other
+write-error status. DG placed helper coverage in `sash-expand/tests`, not
+the language spec suite.
+[Journal 706](../journal/706-sash-expand-assignment-loader.md) records evidence.
+
+This task remains open: sash and sash-convert handling is not changed by
+the helper delivery. The source observations below are historical for
+sash-expand.
+
+## Original evidence
 
 Source inspection at `cfb230bc` still finds panicking stdout writes:
 
@@ -47,7 +70,8 @@ Source inspection at `cfb230bc` still finds panicking stdout writes:
 - `:845`: `--extract` (`dump_sash_source`);
 - `:1002`: `--manifest` (`emit_manifest`);
 - `:1086`: the completion message (`compile_native`);
-- `sash-expand/src/main.rs:101`: `writeln!(out, ...).unwrap()`.
+- ~~`sash-expand/src/main.rs:101`: `writeln!(out, ...).unwrap()`.~~
+  Repaired by the helper delivery above.
 
 The converter's converted-output path
 (`sash-convert/src/main.rs:70-75`) checks `write_all`, reports
@@ -114,3 +138,16 @@ batch-531 branch. Measured 2026-10-26 on HEAD `b62c8a7`:
 Choose fresh spec ids from history and predict the full gate after the
 fixture inventory is known. Policy recording supplied neither an
 implementation nor a gate count.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c. DD133 is implemented only for sash-expand (journal
+706). sash still panics with rc 101 when stdout is /dev/full (`--help`,
+`--emit-c`, `--emit-ir`, the completion message), keeping the built binary,
+and on `--emit-c` EPIPE; a closed stdout already exits 0. sash-convert reports
+EPIPE loudly (rc 1, "stdout: Broken pipe").
+
+Line drift in sash/src/lib.rs: usage :736 (check_flags); `--emit-ir` :1009 and
+`--manifest` :1017 (maybe_emit_alt_output; emit_manifest no longer exists);
+`--emit-c` :1055; `--extract` :1087; completion message :1329. The converter
+path is sash-convert/src/main.rs:70-76.

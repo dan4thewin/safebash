@@ -1,7 +1,8 @@
 title: Enforce no-result arithmetic mutations and reject value-only statements
 status: open
 priority: P3
-kind: bug
+kind: compiler
+component: [sash]
 depends: []
 gates:
   - "Arithmetic mutations produce no value/status and establish no fresh permission to read $? or $(status), in native and C"
@@ -173,3 +174,18 @@ independent reversions, and allocate fresh ids for changed contracts.
 Predict NEW/RETIRED/FLIPS/TOTAL only after measuring the current suite.
 
 Probes: `files/port-f1f4-probes.tar.gz`, `ts/` (t1-t6, h1-h4, o1-o6, b1-b3).
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: the DD31 2026-11 rules (journal 593; 4776d5bb was
+docs-only) are not implemented. These all still compile: `(( a ))` (rc 1), `((
+0 ))`, `(( a + 1 ))`, `(( a++, a - 1 ))`, `(( (a+=2) ))` (status follows the
+value), `- (( n += 1 ))`, and a `$?` read after a mutation. The filed kind was
+bug, but this is an accepted rule that was never implemented.
+
+Some refusals exist; reconcile with them rather than duplicate them. A
+comparison statement, `(( a > 0 ))` or `- (( a > 0 ))`, gets SB5007
+(validate.rs validate_arith_as_statement 3667-3687). A nested mutation gets
+SB4020 (parse/arith.rs reject_nested_mutation 251-270), whose advice is
+misleading; filed as bug-sb4020-advice-for-nested-mutation. Neither covers the
+new no-result and value-only rules.

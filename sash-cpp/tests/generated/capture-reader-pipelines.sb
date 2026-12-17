@@ -1,36 +1,51 @@
 int visits=0
 fn records { write payload; return 7 }
 
-str complete=$(write $'first\nsecond\n' | while readline row {
-    (( visits += 1 ))
-    echo "${row:!}"
-})
+fn complete_output {
+    write $'first\nsecond\n' | while readline row {
+        (( visits += 1 ))
+        echo "${row:!}"
+    }
+}
+str complete=$(complete_output)
 attest complete -n
 echo "complete:$visits:$complete"
 
-str empty=$(/usr/bin/true | while readline row { echo "${row:!}" })
+fn empty_output {
+    /usr/bin/true | while readline row { echo "${row:!}" }
+}
+str empty=$(empty_output)
 echo "empty:$visits:${empty:!}"
 
-str discarded=$(- records | while readline row {
-    (( visits += 1 ))
-    echo "${row:!}"
-})
+fn discarded_output {
+    - records | while readline row {
+        (( visits += 1 ))
+        echo "${row:!}"
+    }
+}
+str discarded=$(discarded_output)
 attest discarded -n
 echo "discard:$visits:$discarded"
 
-str stopped=$(write $'first\nsecond\n' | while readline row {
-    (( visits += 1 ))
-    echo "${row:!}"
-    break
-})
+fn stopped_output {
+    write $'first\nsecond\n' | while readline row {
+        (( visits += 1 ))
+        echo "${row:!}"
+        break
+    }
+}
+str stopped=$(stopped_output)
 attest stopped -n
 echo "break:$visits:$stopped"
 
-str early=$(write $'chosen\n' | while readline row {
-    (( visits += 1 ))
-    echo "${row:!}"
-    return
-})
+fn early_output {
+    write $'chosen\n' | while readline row {
+        (( visits += 1 ))
+        echo "${row:!}"
+        return
+    }
+}
+str early=$(early_output)
 attest early -n
 echo "return:$visits:$early"
 echo "done:$visits"

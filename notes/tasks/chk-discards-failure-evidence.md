@@ -1,8 +1,10 @@
 title: "CLOSED: chk discards failure evidence, so a transient cannot be diagnosed"
-status: closed
+status: done
+outcome: not-a-bug
 closed: 2026-10-14
 priority: P3
-kind: tooling
+kind: bug
+component: [spec]
 source: journal 508 (the c:cli.31/32/40/41/42 flake)
 depends: []
 gates:
@@ -67,3 +69,10 @@ Two, and neither is the one this task was filed on:
    looks exactly like a regression when it does.
 
 Both are now recorded in AGENTS.md.
+
+## Backlog grooming, 2026-12-12
+
+Closed: not-a-bug, as recorded on 2026-10-14. setup() xtraces each spec file
+to spec/.trace/<day>/<file>.<mode>, and chk writes to fd 3 by design
+(AGENTS.md records DG's "what about the xtrace?"). The real flake was a bare
+`grep -c SB` matching the mktemp directory name, fixed in f91e1aee.

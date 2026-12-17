@@ -1,7 +1,8 @@
 title: "Should a pass skip re-walking a subtree it has already reported an error in?"
 status: open
 priority: P3
-kind: design
+kind: question
+component: [sash]
 depends: []
 gates:
   - "DG decides whether this is a policy or a non-problem"
@@ -65,3 +66,19 @@ invisible one, and this codebase's recurring failure mode — journals 441, 456,
 owns and nothing checks*.
 
 No action without DG.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: the gate asks DG whether this is a policy or a
+non-problem, and no ruling is recorded. type_check::check_stmt still walks
+cmdsub_bodies unconditionally (type_check.rs:2422).
+
+The overlap class has recurred: journal 555 B29 (capture bodies walked twice,
+giving duplicate SB5020s and two false positives) and journal 701
+(function-body statements visited twice). Symptom-level deduplication now
+exists: validate.rs dedup_identical (15031-15043, d35df9d1), used by three
+checks, and the exact dedup in transform/entry.rs:70-80. These are precedents
+for options 1 and 3.
+
+FLAG for DG: still pending: a span-skip guard, non-problem, or a debug-only
+double-visit assertion (the recommendation).

@@ -1,7 +1,9 @@
 title: "NOT A BUG: literal `-` in a bracket expression is spelled `\\-`"
-status: closed
+status: done
+outcome: not-a-bug
 priority: P1
-kind: not-a-bug
+kind: bug
+component: [sash]
 depends: []
 gates:
   - "`[[ $s =~ ^[A-Za-z-]+$ ]]` compiles (trailing `-` is a literal)"
@@ -101,3 +103,13 @@ stale claims found while confirming this (`\d`/`\w`/`\s` **are** supported;
 `{n,m}` is capped at 32).
 
 Superseded by `docs-regex-dialect-writeup`.
+
+## Backlog grooming, 2026-12-12
+
+Closed: not-a-bug. DG ruled on 2026-09-11 that a literal `-` in a bracket is
+spelled `\-` (DD39 "Clarification (DG, 2026-09-11)" at line 193 and the
+section at line 215; journal 264:72); the write-up was delivered by
+docs-regex-dialect-writeup (done). Probe: `^[A-Za-z\-]+$` matches `a-b` in
+both backends, and `^[A-Za-z-]+$` is SB5023 "malformed '[]'", as ruled. The
+gates above still state the rejected premise ("compiles"). The status `closed`
+is normalized; the filed kind not-a-bug becomes the outcome.

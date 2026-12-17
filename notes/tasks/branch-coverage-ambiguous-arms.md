@@ -1,6 +1,8 @@
 title: "Branch-coverage leads the counts could not settle"
 status: open
 priority: P3
+kind: audit
+component: [sash, repo]
 depends:
 gates:
 
@@ -46,3 +48,16 @@ the end and panic. It is a necessary guard whose false exit is foreclosed
 elsewhere — the loop-bound analogue of the cross-pass `let`-`else` arms. The
 only open question is whether it deserves a comment saying so, which is cheap
 and probably yes.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c. Item 1's function `is_identifier_or_subscript` was
+removed in 2f29005c (journal 670). Item 2 is settled by DD109 (8ddded49,
+journal 521): Embedded's fields are non-optional, so embed_artifacts has no
+skip arm. Item 3's premise fails on probe: `echo "$(echo hi` gives SB4057 at
+1:7 through lexer.rs require_closer, so the EOF exit of consume_dq_cmd_sub is
+reachable.
+
+FLAG for DG: every lead's premise is gone (items 1-2 by record, item 3 by probe).
+The remaining hypothesis, that covdb.py mis-attributes branch indices on a
+line with two let-else arms, has never been tested. Closing is DG's call.

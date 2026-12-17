@@ -1,7 +1,8 @@
 title: Apply recoverable/fatal runtime failure classification
 status: open
 priority: P2
-kind: work
+kind: compiler
+component: [sash, sash-rt]
 depends: []
 gates:
   - "an operation/cause/post-failure-state inventory applies DD130 to sash-owned runtime failures, distinguishing settled cases from any genuine remaining policy choices"
@@ -83,3 +84,10 @@ The main implementation surfaces are `sash-rt/src/`, native codegen,
 `emit_c.rs` and `terminal.rs`. ERR's compile-time model must describe the
 runtime paths that actually ship; neither blanket SB5101 exemptions nor
 unimplemented handling promises satisfy this task.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: DD130 was accepted on 2026-11-06 (journal 581);
+status.md:858-862 says it remains independent work, and no later journal
+records delivery. The fork owner bug-fork-failure-reporting-by-form exists.
+The filed kind was work.

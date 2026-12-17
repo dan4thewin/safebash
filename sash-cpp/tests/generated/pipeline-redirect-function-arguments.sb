@@ -1,7 +1,7 @@
 fn emit { echo "$1" }
 array paths=(late.out)
 int zero=0
-if : | emit "$((1 / zero))" >${paths[$((0))]:-unused} 2>late.err {
+if emit "$((1 / zero))" >${paths[$((0))]:-unused} 2>late.err | /bin/cat {
     echo wrong
 } else {
     echo "argument:$?"

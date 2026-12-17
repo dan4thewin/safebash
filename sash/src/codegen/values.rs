@@ -69,7 +69,7 @@ pub(super) fn lower_value(
         }
         SsaValue::FuncCall { .. }
         | SsaValue::IntFuncCall { .. }
-        | SsaValue::CmdSubstBody { .. }
+        | SsaValue::CmdSubstProducer { .. }
         | SsaValue::ArraySplat { .. }
         | SsaValue::ArithExpr { .. }
         | SsaValue::ElideEmpty { .. } => crate::ssa::unlowerable_scalar_value("native", value),
@@ -1165,7 +1165,11 @@ fn lower_indexed_array_value(
             // stringifies as the joined array — so `f @a` passed a function a
             // single "x y z", and `(@a q)` built a 2-element array. Silently
             // lossy: `("a b" "c")` and `(a b c)` both collapsed to "a b c".
-            SsaValue::ArraySplat { array, disposition } => {
+            SsaValue::ArraySplat {
+                array,
+                disposition,
+                int_cells,
+            } => {
                 let eff = super::commands::resolve_splat_table(
                     &array.name,
                     disposition.as_ref(),
@@ -1176,7 +1180,7 @@ fn lower_indexed_array_value(
                     externs,
                     exit_status_var,
                 );
-                emit_splat_append(builder, module, externs, table_ptr, widx, eff);
+                emit_splat_append(builder, module, externs, table_ptr, widx, eff, *int_cells);
             }
             _ => {
                 let (val_ptr, val_len) = lower_value(
@@ -1198,6 +1202,8 @@ fn lower_indexed_array_value(
 
 /// Append every element of `src` to `dst` at the running write index — the
 /// array-building counterpart of the argv builder's `emit_splat_fill`.
+/// `int_cells` copies an int collection's cells raw into an int literal
+/// (DD#76); otherwise each cell is read as text.
 fn emit_splat_append(
     builder: &mut FunctionBuilder,
     module: &mut ObjectModule,
@@ -1205,7 +1211,13 @@ fn emit_splat_append(
     dst: cranelift_codegen::ir::Value,
     widx: Variable,
     src: cranelift_codegen::ir::Value,
+    int_cells: bool,
 ) {
+    let read = if int_cells {
+        externs.table_cell
+    } else {
+        externs.table_value
+    };
     let len_ref = module.declare_func_in_func(externs.table_len, builder.func);
     let call = builder.ins().call(len_ref, &[src]);
     let len = builder.inst_results(call)[0];
@@ -1228,7 +1240,7 @@ fn emit_splat_append(
     builder.seal_block(body);
     let iv2 = builder.use_var(i);
     let (out_slot, out_addr) = alloc_out_slot(builder);
-    let tv_ref = module.declare_func_in_func(externs.table_value, builder.func);
+    let tv_ref = module.declare_func_in_func(read, builder.func);
     let call = builder.ins().call(tv_ref, &[src, iv2, out_addr]);
     let elem_ptr = builder.inst_results(call)[0];
     let elem_len = builder.ins().stack_load(I64, out_slot, 0);
@@ -1503,26 +1515,6 @@ fn lower_cmdsubst_as_int(
 /// Emit Cranelift instructions for lowering an `SsaValue` to an i64 in
 /// arithmetic / comparison context.
 #[allow(clippy::too_many_arguments)]
-/// The integer value of a literal in an int context.
-///
-/// An **empty** literal is a bare `int n` declaration's zero-init — that is
-/// what makes `int n; echo $n` print `0` (specs `86.5`, `ud.6`, `94.1`-`94.7`),
-/// so it is a value, not a failure.
-///
-/// A **non-empty** literal that does not parse is a different thing entirely:
-/// it used to become 0 too, which is how `exit 1x` reported success. SB4030
-/// rejects those in `type_check`, so reaching the panic means a check was
-/// missed — and a silent 0 is exactly what would hide that (DD#116,
-/// property 1: the fallback degrades silently wrong).
-pub(super) fn int_literal_or_zero_init(s: &str) -> i64 {
-    if s.is_empty() {
-        return 0;
-    }
-    s.parse::<i64>().unwrap_or_else(|_| {
-        panic!("non-integer literal `{s}` reached int lowering; type_check (SB4030) should have rejected it")
-    })
-}
-
 pub(super) fn lower_value_as_int(
     value: &SsaValue,
     builder: &mut FunctionBuilder,
@@ -1998,9 +1990,16 @@ mod invariant_tests {
 
     #[test]
     fn a_noninteger_ssa_literal_must_not_turn_into_zero() {
-        let message = native_value_ice(SsaValue::Literal("1x".into()), VarType::Int);
-        assert!(message.contains("non-integer literal `1x`"), "{message}");
-        assert!(message.contains("SB4030"), "{message}");
+        for text in ["1x", "9223372036854775808"] {
+            for value in [SsaValue::Literal(text.into()), SsaValue::Expr(text.into())] {
+                let message = native_value_ice(value, VarType::Int);
+                assert!(
+                    message.contains(&format!("non-integer literal `{text}`")),
+                    "{message}"
+                );
+                assert!(message.contains("SB4030"), "{message}");
+            }
+        }
     }
 
     #[test]

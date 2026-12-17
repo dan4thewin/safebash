@@ -10,7 +10,7 @@ ERR {
     echo "ERR:$?:$completed:${target:!}"
     exit 31
 }
-target=$(
+fn produce {
     completed=9
     /usr/bin/printf unpublished
     if [[ $route == exit ]] {
@@ -25,6 +25,7 @@ target=$(
     if [[ $route == redirect ]] {
         /usr/bin/printf unreachable <missing/file
     }
-)
+}
+target=$(produce)
 attest target [[ $target == unpublished ]]
 echo "published:$target"

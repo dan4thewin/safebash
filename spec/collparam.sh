@@ -18,7 +18,7 @@ set -eu
 ir_check=$PWD/ir-json.py
 setup collparam
 set +e
-plan=186
+plan=197
 echo "1..$plan" >&3
 
 # ── Part A: binding and reading ───────────────────────────────────
@@ -229,29 +229,41 @@ attest v in a [[ $v =~ ^.*$ ]]
 f =a'
 [[ $rc = 0 && $out = "ok" && -z $err ]]; chk 100.29
 
-# 100.30 outward: a callee that bulk-fills a slot taints the CALLER's
-# collection — this leaked unattested argv to the caller's `echo`
+# 100.64 (was 100.30) outward: a callee that bulk-fills a slot would taint
+# the CALLER's collection — this once leaked unattested argv to the caller's
+# `echo`. The fill is now refused where it happens, in the callee (DD#127,
+# 2026-12-14).
 run_sash 'fn fill { argv A }
 array a=()
 fill =a
 echo "${a[1]}"'
-[[ $rc != 0 && -z $out && $err == *SB5020* ]]; chk 100.30
+[[ $rc != 0 && -z $out && $err == *'1:11: error [SB5067] `fill` leaves the collection slot `A` tainted via `argv`'* ]]; chk 100.64
 
-# 100.31 the caller may attest what the callee filled
+# 100.65 (was 100.31) the caller may not attest what the callee filled: a
+# function attests its own acquisition in its own body, however often it is
+# called (DD#127, 2026-12-14). 100.63 is the legal form.
 run_sash 'fn fill { argv A }
 array a=()
 fill =a
 attest v in a [[ $v =~ ^.*$ ]]
 echo "ok"'
-[[ $rc = 0 && $out = "ok" && -z $err ]]; chk 100.31
+[[ $rc != 0 && -z $out && $err == *'1:11: error [SB5067] `fill` leaves the collection slot `A` tainted via `argv`'* ]]; chk 100.65
 
-# 100.32 outward taint propagates through a forwarding call too
+# 100.66 (was 100.32) a forwarding call does not move the refusal out of the
+# filler
 run_sash 'fn fill { argv A }
 fn outer { fill =A }
 array a=()
 outer =a
 echo "${a[1]}"'
-[[ $rc != 0 && -z $out && $err == *SB5020* ]]; chk 100.32
+[[ $rc != 0 && -z $out && $err == *'1:11: error [SB5067] `fill` leaves the collection slot `A` tainted via `argv`'* ]]; chk 100.66
+
+# 100.63 the filler attests its own slot; its caller then reads the fill clean
+run_sash 'fn fill { argv A; attest v in A [[ $v =~ ^.*$ ]] }
+array a=()
+fill =a
+echo "${a[1]}"' sample
+[[ $rc = 0 && $out = "sample" && -z $err && -z $rerr ]]; chk 100.63
 
 # 100.33 a clean collection stays clean through a slot (no false positive)
 run_sash 'fn f { echo "${A[0]}" }
@@ -361,6 +373,116 @@ array q=(3 1 4)
 str t=$(f =q)
 echo "t=$t"'
 [[ $rc = 0 && $err != *SB5050* ]]; chk 100.45
+
+# ── 100.46-100.55: slot and `args` spellings no check saw (journal 705) ──
+# At top level, where neither exists, a slot spelling compiled; in a
+# function, `$A` and `$args` read as empty scalars; and `=args` was advised
+# a write to the immutable array.
+
+# 100.46 `unset A[0]` at top level compiled; the binary dumped core
+run_sash 'unset A[0]'
+[[ $rc != 0 && -z $out && $err == *SB5065* \
+   && $err == *'it does not exist at top level'* ]]; chk 100.46
+
+# 100.47 an arithmetic read of a top-level `A` printed 1…
+run_sash 'int n=0
+(( n = A + 1 ))
+echo $n'
+[[ $rc != 0 && -z $out && $err == *SB5065* ]]; chk 100.47
+
+# 100.48 …and so did a `$A` import
+run_sash 'echo $(( $A + 1 ))'
+[[ $rc != 0 && -z $out && $err == *SB5065* ]]; chk 100.48
+
+# 100.49 `unset A` compiled
+run_sash 'unset A
+echo ok'
+[[ $rc != 0 && -z $out && $err == *SB5065* ]]; chk 100.49
+
+# 100.50 a top-level `args` in arithmetic was "assigned nowhere" (SB5031);
+# like `${args[0]}`, it is now told where the command line is
+run_sash 'echo $(( args + 1 ))'
+[[ $rc != 0 && -z $out && $err == *SB5024* \
+   && $err == *'use $(argv) / $(arg N) / $(argc)'* && $err != *SB5031* ]]; chk 100.50
+
+# 100.51 a function's `$A` read the slot as an empty scalar
+run_sash 'fn f { echo "[$A]"; }
+array a=(1 2)
+f =a'
+[[ $rc != 0 && -z $out && $err == *SB5064* \
+   && $err == *'`$A` reads the collection `A`'* ]]; chk 100.51
+
+# 100.52 …and `${A:-d}` took the default
+run_sash 'fn f { echo ${A:-d}; }
+array a=(1 2)
+f =a'
+[[ $rc != 0 && -z $out && $err == *SB5064* \
+   && $err == *'`${A…}` reads the collection `A`'* ]]; chk 100.52
+
+# 100.53 a function's `$args` printed `[]`
+run_sash 'fn f { echo "[$args]"; }
+f'
+[[ $rc != 0 && -z $out && $err == *SB5064* \
+   && $err == *'`$args` reads the collection `args`'* ]]; chk 100.53
+
+# 100.54 `=args` is not a collection argument. The advice was to declare it
+# `array args=(…)`, a write to the immutable array (DD#92)
+run_sash 'fn g { echo "$(len A)"; }
+fn f { g =args; }
+f p q'
+[[ $rc != 0 && -z $out && $err == *SB5066* \
+   && $err == *'copy it into one (`array a=(@args)`) and pass `=a`'* \
+   && $err != *'array args='* ]]; chk 100.54
+
+# 100.55 control: …and that copy is the repair
+run_sash 'fn g { echo "$(len A)"; }
+fn f { array a=(@args); g =a; }
+f p q'
+[[ $rc = 0 && $out = 2 && -z $err ]]; chk 100.55
+
+# ── 100.56-100.62: the same names in the remaining operand positions ──
+# The resolver now records a top-level slot or `args` wherever it resolves
+# a name. These positions had no check of their own: three ICE'd in codegen,
+# and four drew advice meant for an ordinary variable.
+
+# 100.56 a top-level `$(join A ,)` ICE'd ("no codegen slot for `A_0`")
+run_sash 'echo "$(join A ,)"'
+[[ $rc != 0 && -z $out && $err == *SB5065* \
+   && $err == *'it does not exist at top level'* ]]; chk 100.56
+
+# 100.57 …so did `(len A)` in arithmetic…
+run_sash '(( n = (len A) ))
+echo $n'
+[[ $rc != 0 && -z $out && $err == *SB5065* \
+   && $err == *'it does not exist at top level'* ]]; chk 100.57
+
+# 100.58 …and an `A[0]` operand
+run_sash 'echo $(( A[0] + 1 ))'
+[[ $rc != 0 && -z $out && $err == *SB5065* \
+   && $err == *'it does not exist at top level'* ]]; chk 100.58
+
+# 100.59 `keys A k` was told `A` is an indexed array (SB4030)
+run_sash 'keys A k'
+[[ $rc != 0 && -z $out && $err == *SB5065* \
+   && $err == *'it does not exist at top level'* && $err != *SB4030* ]]; chk 100.59
+
+# 100.60 `keys args k` was told `args` is not a map (SB4030)
+run_sash 'keys args k'
+[[ $rc != 0 && -z $out && $err == *SB5024* \
+   && $err == *'use $(argv) / $(arg N) / $(argc)'* && $err != *SB4030* ]]; chk 100.60
+
+# 100.61 `$(join args ,)` was advised to declare `args` with `array`/`map`,
+# a write to the immutable array (DD#92)
+run_sash 'echo "$(join args ,)"'
+[[ $rc != 0 && -z $out && $err == *SB5024* \
+   && $err == *'use $(argv) / $(arg N) / $(argc)'* && $err != *SB4030* ]]; chk 100.61
+
+# 100.62 `(len args)` in arithmetic was "assigned nowhere" (SB5031), like
+# 100.50
+run_sash '(( n = (len args) ))
+echo $n'
+[[ $rc != 0 && -z $out && $err == *SB5024* \
+   && $err == *'use $(argv) / $(arg N) / $(argc)'* && $err != *SB5031* ]]; chk 100.62
 
 # One inferred signature includes both structure and element type.
 run_sash 'fn measure { echo $(( ${A[0]} )) }
@@ -490,13 +612,8 @@ outer =words'
 [[ $rc != 0 && -z $out && $err == *SB4030* && $err == *'function `inner`'* \
    && $err == *'one inferred signature'* ]]; chk slotty.21
 
-# Anonymous bodies and sibling functions have distinct local bindings.
-run_sash 'fn count { echo $(len A) }
-str first=$(array items=(word); count =items)
-str second=$(int array items=(7); count =items)
-echo $first $second'
-[[ $rc != 0 && -z $out && $err == *SB4030* && $err == *'one inferred signature'* ]]; chk slotty.22
-
+# Sibling functions have distinct local bindings. (DD#139 retired the
+# capture-body form, slotty.22: a capture declares nothing.)
 run_sash 'fn count { echo $(len A) }
 fn first { array items=(word); count =items }
 fn second { int array items=(7); count =items }
@@ -585,21 +702,22 @@ count =a
 count =b'
 [[ $rc = 0 && $out = $'1\n2' && -z $err ]]; chk slotty.36
 
+# slotty.41 is slotty.23's positive twin, and slotty.42 keeps one declaration
+# per name per scope inside a function body. DD#139 moved both out of capture
+# bodies (slotty.37, slotty.38); slotty.39's body shared main's scope, and
+# hoisted it is 86.71's global shadow.
 run_sash 'fn string { echo ${A[0]} }
 fn integer { echo $(( ${A[0]} )) }
-str first=$(array items=(word); string =items)
-str second=$(int array items=(7); integer =items)
-echo $first $second'
-[[ $rc = 0 && $out = "word 7" && -z $err ]]; chk slotty.37
+fn words { array items=(word); string =items }
+fn numbers { int array items=(7); integer =items }
+words
+numbers'
+[[ $rc = 0 && $out = $'word\n7' && -z $err ]]; chk slotty.41
 
-run_sash 'str text=$(array items=(one); array items=(two); echo $(len items))
-echo $text'
-[[ $rc != 0 && -z $out && $err == *SB5049* && $err == *'already declared in this scope'* ]]; chk slotty.38
-
-run_sash 'array items=(outer)
-str text=$(array items=(inner); echo $(len items))
-echo $text $(len items)'
-[[ $rc != 0 && -z $out && $err == *SB5049* && $err == *'already declared in this scope'* ]]; chk slotty.39
+run_sash 'fn f { array items=(one); array items=(two); echo $(len items) }
+f'
+[[ $rc != 0 && -z $out \
+   && $err == *':1:27: error [SB5049] `items` is already declared in this scope'* ]]; chk slotty.42
 
 run_sash 'fn counts { array _=(@args); echo "$1:$(len args):$(len A)" }
 array a=(word)
@@ -642,27 +760,9 @@ fn outer { str item=word; echo $item; inner; echo $item }
 outer'
 [[ $rc = 0 && $out = $'word\n7\nword' && -z $err ]]; chk bindscope.6
 
-run_sash 'fn outer {
-str item=before
-str result=$(item=after; echo $item)
-echo $item $result
-}
-outer'
-[[ $rc = 0 && $out = "after after" && -z $err ]]; chk bindscope.7
-
-run_sash 'fn outer {
-str first=$(str middle=$(array items=(word); echo ${items[0]}); echo $middle)
-str second=$(int array items=(7); echo ${items[0]})
-echo $first $second
-}
-outer'
-[[ $rc = 0 && $out = "word 7" && -z $err ]]; chk bindscope.8
-
-run_sash 'str state=before
-fn update { str result=$(state=after; echo changed); echo $result }
-update
-echo $state'
-[[ $rc = 0 && $out = $'changed\nafter' && -z $err ]]; chk bindscope.9
+# DD#139 retired bindscope.7-9, which declared or wrote inside capture bodies:
+# a capture holds one producer and declares nothing. Sibling-function scopes
+# are bindscope.1-6; a captured function's write to a global is 86.85.
 
 run_sash 'fn word { str item=word; echo $(toupper $item) }
 fn number { int item=7; echo $(( item + 1 )) }
@@ -760,9 +860,7 @@ run_sash 'int item=7; unset item[0]; echo $item'
 
 run_sash 'fn first { unset missing[0]; echo done }; first'
 [[ $rc != 0 && $err == *SB4030* && $err == *"'missing'"* ]]; chk bindscope.28
-
-run_sash 'echo $(unset missing[0]; echo done)'
-[[ $rc != 0 && $err == *SB4030* && $err == *"'missing'"* ]]; chk bindscope.29
+# (DD#139 retired bindscope.29, the same `unset` in a capture body.)
 
 run_sash 'fn remove { unset A[0]; echo $(join A ,) }
 array items=(red green)
@@ -812,13 +910,11 @@ forward =items
 echo $(join items ,)'
 [[ $rc = 0 && $out = $'green\ngreen' && -z $err ]]; chk bindscope.37
 
-SASH_CFLAGS="${SASH_CFLAGS:-} --no-taint-cst" \
-run_sash '/bin/echo $(str token=$(- getenv HOME); echo $token)'
-[[ $rc != 0 && -z $out && $err == *'tainted variable token_2 used'* \
-   && $err == *'SSA taint backstop'* && $err != *'__top_capture'* ]]; chk bindscope.41
-
 # A live SSA version can equal another binding's qualified base name.
 # Each body first zero-initializes its locals: the live acquisition is version 4.
+# (DD#139 retired bindscope.41, whose capture body's own local must not have
+# shown its internal `__top_capture` qualifier; functions' qualifiers are
+# pinned here.)
 SASH_CFLAGS="${SASH_CFLAGS:-} --no-taint-cst" \
 run_sash 'fn a { str b_t=$(- getenv HOME); echo $b_t }
 fn a_b { str t_4=$(- getenv HOME); echo $t_4 }
@@ -1040,8 +1136,7 @@ array b=()
 fill =a
 fill =b
 echo "$(len a) $(len b)"' x
-[[ $rc != 0 && $err == *SB5067* && $err == *'collection slot `A`'* \
-   && $err == *'`fill` is shared'* \
+[[ $rc != 0 && $err == *'1:11: error [SB5067] `fill` leaves the collection slot `A`'* \
    && $(grep -cE 'error \[SB5067\]' <<< "$err") = 1 ]]; chk sflow.8
 
 run_sash 'fn fill { argv 1 A }
@@ -1050,8 +1145,7 @@ argv 1 b
 fill =a
 fill =b
 echo "$(len a) $(len b)"' x
-[[ $rc != 0 && $err == *SB5067* && $err == *'collection slot `A`'* \
-   && $err == *'`fill` is shared'* ]]; chk sflow.9
+[[ $rc != 0 && $err == *'1:11: error [SB5067] `fill` leaves the collection slot `A`'* ]]; chk sflow.9
 
 # Received taint survives a shared metadata-only call without becoming its own.
 run_sash 'fn size { _="$(len A)" }

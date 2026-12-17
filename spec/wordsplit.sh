@@ -764,8 +764,9 @@ echo "$(join fields ,)|$calls|$prefix"'
 [[ $rc = 0 && $out = 'old,before:one,two:after|1|after' && -z $err && -z $rerr ]]; chk readsrc.3
 
 run_sash 'int calls=0
+fn f { (( calls += 1 )); write $tag; }
 for tag in one two {
-  read $( (( calls += 1 )); write $tag) _fields
+  read $(f) _fields
   echo "$(len _fields):$(join _fields ,):$calls"
 }'
 [[ $rc = 0 && $out = $'1:one:1\n1:two:2' && -z $err && -z $rerr ]]; chk readsrc.4
@@ -844,8 +845,8 @@ run_sash "/bin/echo 'a\\'"
 [[ $rc = 0 && $out = 'a\' && -z $err ]]; chk 64.18
 
 # Capture boundaries obey the same DD#64 quote rules as the captured program.
-run_sash 'echo "$(echo "a\"; echo b)"'
-[[ $rc = 0 && $out = $'a\\\nb' && -z $err ]]; chk dqbound.1
+run_sash 'echo "$(echo "a\" b)"'
+[[ $rc = 0 && $out = 'a\ b' && -z $err ]]; chk dqbound.1
 
 run_sash "echo \"\$(echo \$'a\\'b')\""
 [[ $rc = 0 && $out = "a'b" && -z $err ]]; chk dqbound.2

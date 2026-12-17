@@ -42,8 +42,8 @@ impl Emitter<'_> {
                 operator.as_deref(),
                 operand.as_deref(),
             )?,
-            ExprKind::CommandSubstitution { body } => {
-                let captured = self.capture(expr, body, Use::Statement)?;
+            ExprKind::CommandSubstitution { producer } => {
+                let captured = self.capture(expr, producer, Use::Statement)?;
                 return Ok((captured.value, captured.scalar));
             }
             ExprKind::SlurpFile { path } => {
@@ -299,20 +299,14 @@ impl Emitter<'_> {
     pub(super) fn capture(
         &mut self,
         expr: &Expr,
-        body: &Body,
+        producer: &Stmt,
         usage: Use,
     ) -> Result<CapturedValue, String> {
-        let kind = self.checked.capture_kind(expr, body)?;
-        let [statement] = body.statements() else {
-            if matches!(kind, CaptureKind::Stdout {}) {
-                return self.stdout_body(expr, body, usage);
-            }
-            return self.unsupported(expr, "general capture body");
-        };
+        let kind = self.checked.capture_kind(expr)?;
         let outer_usage = usage;
-        let (statement, usage) = match &statement.kind {
+        let (statement, usage) = match &producer.kind {
             StmtKind::Suppressed { statement } => (statement.as_ref(), Use::Discard),
-            _ => (statement, usage),
+            _ => (producer, usage),
         };
         if let StmtKind::Pipeline { negated, commands } = &statement.kind {
             ensure(
@@ -320,19 +314,18 @@ impl Emitter<'_> {
                 "unsupported: negated or direct-value pipeline capture",
             )?;
             if self.checked.reader_pipeline(commands)?.is_some() {
-                return self.stdout_body(expr, body, outer_usage);
+                return self.stdout_producer(expr, producer, outer_usage);
             }
             let stages = self.pipeline_stages(commands)?;
             return self.kernel_capture(
                 expr,
-                body,
                 usage,
                 &format!("sash::try_capture_stages({stages})"),
             );
         }
         let StmtKind::Command { args, .. } = &statement.kind else {
             if matches!(kind, CaptureKind::Stdout {}) {
-                return self.stdout_body(expr, body, outer_usage);
+                return self.stdout_producer(expr, producer, outer_usage);
             }
             return self.unsupported(expr, "capture producer");
         };
@@ -400,12 +393,11 @@ impl Emitter<'_> {
             }
             CaptureKind::Stdout {} => {
                 if !matches!(operation.target, CommandTarget::External {}) {
-                    return self.stdout_body(expr, body, outer_usage);
+                    return self.stdout_producer(expr, producer, outer_usage);
                 }
                 let words = self.words(args)?;
                 self.kernel_capture(
                     expr,
-                    body,
                     usage,
                     &format!(
                         "sash::try_capture_pipeline({{{{{}, {words}}}}})",
@@ -431,16 +423,16 @@ impl Emitter<'_> {
         }
     }
 
-    fn stdout_body(
+    fn stdout_producer(
         &mut self,
         expr: &Expr,
-        body: &Body,
+        producer: &Stmt,
         usage: Use,
     ) -> Result<CapturedValue, String> {
         let Some(AcquisitionKind::Output { buffer_eligible }) = self
             .checked
             .acquisitions
-            .get(&id(body)?)
+            .get(&id(expr)?)
             .map(|a| &a.classification)
         else {
             return Err("stdout capture acquisition disagrees".into());
@@ -451,8 +443,8 @@ impl Emitter<'_> {
             "source_stdout_capture"
         };
         ensure(
-            usage == Use::Statement || (usage == Use::Condition && body.statements().len() == 1),
-            "unsupported: general capture condition",
+            matches!(usage, Use::Statement | Use::Condition),
+            "unsupported: stdout capture use",
         )?;
         ensure(
             self.checked.scalar(expr)? == Scalar::String,
@@ -465,24 +457,23 @@ impl Emitter<'_> {
         let parent_reader = self.reader.take();
         let parent_depth = std::mem::take(&mut self.reader_depth);
         let parent_job = std::mem::replace(&mut self.job, false);
-        let parent_body = std::mem::replace(&mut self.anonymous_body, true);
         let result = self.transfer_scope(|this| {
-            this.private_entry(body)?;
             if let Some(outcome) = &outcome {
-                let condition = this.condition(body)?;
+                let condition = this
+                    .statement(producer, Use::Condition)?
+                    .ok_or("capture condition has no result")?;
                 this.line(&format!(
                     "{outcome} = SourceStatus{{last_status, {condition}}};"
                 ));
                 Ok(())
             } else {
-                this.body(body)
+                this.statement(producer, Use::Statement).map(|_| ())
             }
         });
         self.loops = parent_loops;
         self.reader = parent_reader;
         self.reader_depth = parent_depth;
         self.job = parent_job;
-        self.anonymous_body = parent_body;
         result?;
         self.close(");");
         let condition = outcome.map(|outcome| {
@@ -496,12 +487,12 @@ impl Emitter<'_> {
         })
     }
 
-    fn kernel_acquisition(&self, body: &Body) -> Result<(), String> {
+    fn kernel_acquisition(&self, expr: &Expr) -> Result<(), String> {
         ensure(
             matches!(
                 self.checked
                     .acquisitions
-                    .get(&id(body)?)
+                    .get(&id(expr)?)
                     .map(|a| &a.classification),
                 Some(AcquisitionKind::Output {
                     buffer_eligible: false
@@ -514,11 +505,10 @@ impl Emitter<'_> {
     fn kernel_capture(
         &mut self,
         expr: &Expr,
-        body: &Body,
         usage: Use,
         invocation: &str,
     ) -> Result<CapturedValue, String> {
-        self.kernel_acquisition(body)?;
+        self.kernel_acquisition(expr)?;
         let captured = self.temp(invocation);
         self.line(&format!(
             "last_status = sash::outcome_status({captured}.pipeline);"

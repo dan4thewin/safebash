@@ -2,6 +2,7 @@ title: "Bug: a positive wait selector can truncate to a different child PID"
 status: open
 priority: P2
 kind: bug
+component: [sash-rt]
 depends: []
 gates:
   - "an integer outside the platform PID domain cannot select another child by truncation"
@@ -44,3 +45,11 @@ owned; the transpiler work does not change native source behavior.
 Evidence: session `50f05e21-e838-4197-bd58-4b355f8ff3c5`,
 `files/cpp-generated-jobs-after-c0fa83d9/native-wait-range.sb`,
 `native-probes.json`, and `native-probes/native-wait-range/`.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: still prints `1:0` then `-1`, now also measured in C;
+sash-rt/src/lib.rs:813 `Pid::from_raw_unchecked(pid as i32)` is unchanged.
+This task cites "DD126's explicit nonpositive selector semantics", which no DD
+records (only notes-exp journals 059 and 064); the nonpositive half is R1 of
+q-f2-residuals, which awaits a ruling.

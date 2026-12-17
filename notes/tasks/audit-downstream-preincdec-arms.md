@@ -2,6 +2,7 @@ title: "Audit the remaining downstream `ArithExpr::PreIncDec` arms"
 status: open
 priority: P4
 kind: cleanup
+component: [sash]
 depends: []
 gates:
   - "each remaining site is either proven reachable or removed"
@@ -48,3 +49,21 @@ message can name the variable.
 ## Found by
 
 Branch coverage, 2026-09-15 — `validate.rs:1729` and `:2069`, both cold.
+
+## Backlog grooming, 2026-12-12
+
+Rechecked at e2471a1c: DG ruled in journal 342 that downstream PreIncDec arms
+become ICEs citing PREFIX_INCDEC_INVARIANT, not deletions. Journal 467 added
+unit tests, but merged or no-op arms remain. reject_prefix_incdec now runs in
+parse_arith_str (parse/arith.rs:196), and all ten formerly escaping shapes
+give SB4020.
+
+The filed site table is obsolete. Arms still merged or no-op: bindings.rs 620
+(arith_with_role) and 1674 (assert_arithmetic_target); function_facts.rs:391;
+ir.rs 1032 (walk_arith_expansion_roots, a deliberate no-op per journal 424),
+1166, 1828, 1956, 2012, 2837; type_check.rs:1498;
+transform/expr_handlers.rs:692 (a group ICE).
+
+FLAG for DG: gate 1 ("proven reachable or removed") conflicts with the journal
+342 ruling (ICE arms, not deletion) and journal 424's deliberate no-op; please
+restate the gate.
