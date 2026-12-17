@@ -102,12 +102,15 @@ omission controls remain separate from execution acceptance.
 
 ## Landing and evidence
 
-The merge is committed on `cpp-current-main-integration` through the normal
-hooks and published without a force push; main then fast-forwards to the
-same tree. The converter, old experiment and detached reference checkouts
-are not changed or cleaned up. Worktree-local build products, indexes and
-spec databases stay local; moving main does not relocate an already-built
-compiler's default runtime archive.
+Merge `f44aefcd4571028456da818354ce41a1d6dcde3d` was committed on
+`cpp-current-main-integration` through the normal hooks and published without
+a force push. Main fast-forwarded from `49b46e3d` and was pushed; both live
+remote refs were verified at the merge. Its reviewed tree is
+`c20bd5daf7b23127bed08f765facb001cf71d81f`, with ordered parents
+`822f9cf6` and `49b46e3d`. The converter, old experiment and detached
+reference checkouts are not changed or cleaned up. Worktree-local build
+products, indexes and spec databases stay local; moving main does not
+relocate an already-built compiler's default runtime archive.
 
 The documentation migration manifest, validation report, acceptance logs
 and final publication identities live in session

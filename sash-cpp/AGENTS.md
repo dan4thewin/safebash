@@ -4,7 +4,7 @@ This project is independent of the Rust compiler and its existing C backend.
 Code lives here; journal, tasks, decisions, and status share `../notes/`.
 Historical C++ journals retain their suffixes under `724.`, trace journals use
 `724.102`–`724.107`, and the former experiment decisions are DD140.01–DD140.16.
-Journal 724 owns main/IR10 adoption acceptance, still pending. Do not treat
+Journal 724 records the completed main/IR10 adoption acceptance. Do not treat
 old branch-local measurements as a fresh gate or whole-language completion.
 
 Translate parsed source into recognizable C++ functions/control flow, with

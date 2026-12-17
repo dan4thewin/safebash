@@ -6,10 +6,10 @@ modified: 2026-12-17
 ## Focus
 
 **The whole C++ branch is adopted (2026-12-17).** DG directed folding
-`sash-cpp/` and its notes into main. The ordinary merge joins main
-`49b46e3d` and `cpp-current-main-integration` at `822f9cf6`, then main
-fast-forwards. The independent consumer and corpus now use IR10 and current
-DD139/DD127/DD128/DD122 rules.
+`sash-cpp/` and its notes into main. Adoption merge `f44aefcd` joins main
+`49b46e3d` and `cpp-current-main-integration` at `822f9cf6`; main was
+fast-forwarded and pushed. The independent consumer and corpus now use IR10
+and current DD139/DD127/DD128/DD122 rules.
 [Journal 724](journal/724-cpp-main-adoption.md) records the distinct native,
 C++ and trace acceptance results. This is not whole-language completion.
 Native-only tracing, generated C++ signals, ERR attempts and pending
