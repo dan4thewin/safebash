@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 
 use crate::bindings::{BindingRef, BindingRole, BindingUse, ScopeKind, ScopeOwner};
 use crate::function_facts::{Arity, ArityDefect, ExitSummary, FnClass, ScalarSignature};
-use crate::ir::{NodeId, Span};
+use crate::ir::{walk_all_exprs, Expr, ExprKind, NodeId, Program, Span};
 use crate::output_taint::{Acquisition, AcquisitionKind, OutputPaths};
 use crate::resolve::{ArithDenotation, CommandTarget};
 use crate::ssa::{self, BuiltinCmd, CaptureResultKind, IntrinsicVerdict, ResultContext, VarRef};
@@ -46,6 +46,7 @@ pub(super) fn emit(prepared: &PreparedProgram) -> Value {
             "node": id.0, "observations": observations(visits),
         })).collect::<Vec<_>>(),
         "loop_transfers": node_rows(&prepared.source.semantics.loop_controls.transfers, loop_transfer),
+        "isolated_captures": isolated_captures(&prepared.source.readable),
         "source_fds": prepared.source.source_fds,
         "external_dependencies": prepared.source.commands.external_deps,
         "native_lowering": lowering::emit(ssa, &prepared.source.commands),
@@ -76,6 +77,34 @@ fn node_rows<T>(map: &HashMap<NodeId, T>, render: impl Fn(&T) -> Value) -> Value
             })
             .collect(),
     )
+}
+
+/// DD#139 rule 6: the `$(exec f …)` captures, by expression, in numeric
+/// order. The program renders each producer as written, so this is what says
+/// its `exec` head runs the call in a forked child rather than replacing the
+/// process. A site left out would be read as that replacement, so a missing
+/// identity is an ICE rather than an omission.
+fn isolated_captures(program: &Program) -> Vec<usize> {
+    let mut nodes = Vec::new();
+    for stmt in program.bodies().flatten() {
+        walk_all_exprs(stmt, &mut |expr| nodes.extend(isolated_capture(expr)));
+    }
+    nodes.sort_unstable();
+    nodes
+}
+
+fn isolated_capture(expr: &Expr) -> Option<usize> {
+    let ExprKind::CommandSubstitution(capture) = &expr.kind else {
+        return None;
+    };
+    if !capture.producer().is_isolated() {
+        return None;
+    }
+    let id = expr
+        .source
+        .id
+        .expect("ICE: an isolated capture is parsed source and keeps its identity");
+    Some(id.0)
 }
 
 fn names(set: &HashSet<String>) -> BTreeSet<&str> {

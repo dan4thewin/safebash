@@ -17,6 +17,22 @@ pub(crate) fn id<K>(node: &Node<K>) -> Result<u64, String> {
         .ok_or_else(|| format!("unidentified source node at {:?}", node.origin))
 }
 
+pub(crate) fn locate<K>(node: &Node<K>, error: String) -> String {
+    if error.contains(", node ") {
+        return error;
+    }
+    let location = match &node.origin {
+        Origin::Exact {
+            start_line,
+            start_column,
+            ..
+        } => format!("{start_line}:{start_column}"),
+        Origin::Enclosing { line, column } => format!("{line}:{column} (enclosing)"),
+        Origin::Generated {} => "generated".to_owned(),
+    };
+    format!("{error} at {location}, node {:?}", node.id)
+}
+
 impl<'a> AnyNode<'a> {
     pub fn id(self) -> Result<u64, String> {
         match self {

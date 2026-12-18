@@ -307,21 +307,16 @@ pub(super) fn lift_int_func_calls(
             lift_str_func_call(name, lifted, colls, capture_source, ssa, state, block)
         }
         SsaValue::CmdSubstProducer { source, producer } => {
-            if let Some(value) = suppressed_capture_value(source, producer.statement(), state) {
+            if let Some(value) = suppressed_capture_value(source, &producer, state) {
                 return lift_suppressed_capture(value, ssa, state, block);
             }
-            // A pipeline, a redirected command or an output builtin: capture
-            // its stdout into a temp (fresh name from the block count), then
-            // use the temp.
+            // A pipeline, a redirected command, an output builtin or an
+            // isolated call: capture its stdout into a temp (fresh name from
+            // the block count), then use the temp.
             let temp =
                 state.reserve_temp_name(format!("__prodcap_{}", ssa.blocks.len()), VarType::String);
             *block = super::stmt_handlers::capture_producer_into(
-                &temp,
-                source,
-                producer.statement(),
-                state,
-                ssa,
-                *block,
+                &temp, source, &producer, state, ssa, *block,
             );
             SsaValue::Var(state.lookup(&temp))
         }
@@ -654,14 +649,17 @@ fn lift_glob_list(
 
 /// Preserve a sole command's value while its prefix scopes that command's
 /// own status (see [`lift_suppressed_capture`]); nested argument captures
-/// stay checked. A redirected producer stays on ordinary producer capture.
-/// The rebuilt capture keeps the substitution's identity, `source`.
+/// stay checked. A redirected producer stays on ordinary producer capture,
+/// and an isolated call (DD#139 rule 6) on its forked child, which is never
+/// rebuilt as the in-process call `$(f)`. The rebuilt capture keeps the
+/// substitution's identity, `source`.
 pub(super) fn suppressed_capture_value(
     source: NodeSource,
-    stmt: &Statement,
+    producer: &Producer,
     state: &VersionState,
 ) -> Option<SsaValue> {
-    if !matches!(stmt.kind, StmtKind::Suppressed(_)) {
+    let stmt = producer.statement();
+    if producer.is_isolated() || !matches!(stmt.kind, StmtKind::Suppressed(_)) {
         return None;
     }
     let c = crate::ir::value_command(stmt)?;

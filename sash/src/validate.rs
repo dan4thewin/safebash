@@ -1673,9 +1673,11 @@ fn validate_assignment_stmt(
 /// condition and its stdout is captured into the target.
 ///
 /// Qualifying shapes: a single external `$(cmd)`, an all-external pipeline
-/// `$(a | b)`, bare `$(arg N)` / `$(getenv NAME)` (DD101 lookup status),
+/// `$(a | b)`, an isolated call `$(exec f)` (DD139 rule 6: the child's status),
+/// bare `$(arg N)` / `$(getenv NAME)` (DD101 lookup status),
 /// `$(mkdtemp)` (DD135 creation status), or a regex text/boolean capture
-/// (DD132). Defaulted lookups and source-discarded results do not qualify.
+/// (DD132). Defaulted lookups and source-discarded results do not qualify, nor
+/// does an isolated call's discarded or negated status.
 /// Nor do concatenations or literal RHSs.
 ///
 /// Redirects are peeled and not judged here. Whether a redirect leaves the
@@ -1689,7 +1691,11 @@ fn is_capture_condition_rhs(value: &Expr) -> bool {
     let ExprKind::CommandSubstitution(capture) = &value.kind else {
         return false;
     };
-    let stmt = capture.producer().statement();
+    let producer = capture.producer();
+    let stmt = producer.statement();
+    if producer.is_isolated() {
+        return !producer.status_consumed();
+    }
     match &stmt.stage_body().kind {
         StmtKind::Command(c) => {
             is_external_command_head(c) || is_intrinsic_capture_condition(stmt, c)
@@ -1750,8 +1756,8 @@ fn nonstatus_in_condition_diag(span: Span, what: &str, is_capture: bool) -> Diag
     let advice = if is_capture {
         format!(
             "{what} captures a value, but a capture-condition needs a status or boolean — a \
-             single external command (`if x=$(cmd) {{ … }}`), a bare `$(arg N)` or \
-             `$(getenv NAME)` lookup, `$(mkdtemp)`, \
+             single external command (`if x=$(cmd) {{ … }}`), an isolated call `$(exec f)`, \
+             a bare `$(arg N)` or `$(getenv NAME)` lookup, `$(mkdtemp)`, \
              or a `match`/`sub`/`gsub` capture. Use a direct untyped binding with an available result, not a typed declaration, \
              discarded status, value-only intrinsic or concatenation. Bind it, then test: \
              `x=…; if [[ … ]]`."
@@ -4172,7 +4178,10 @@ fn leaf_status_after(stmt: &Statement) -> Option<StatusState> {
     if discards_status(stmt) {
         return Some(StatusState::Discarded);
     }
-    if is_command_like(stmt) || is_assignment_from_arith(stmt) || is_capture_condition_stmt(stmt) {
+    if is_command_like(stmt)
+        || is_assignment_from_arith(stmt)
+        || capture_assignment_sets_status(stmt)
+    {
         return Some(StatusState::Available);
     }
     None
@@ -4202,8 +4211,14 @@ fn stmt_reaps_child(stmt: &Statement) -> bool {
 /// A capture-condition assignment (`x=$(external cmd)`) runs a command and sets
 /// `$?`, so — like a plain command — it makes the status available as the first
 /// expression of a handling branch (`if x=$(cmd) { … } else { echo $? }`).
-fn is_capture_condition_stmt(stmt: &Statement) -> bool {
-    matches!(&stmt.kind, StmtKind::Assignment(a) if is_capture_condition_rhs(&a.value))
+/// So does an isolated call (DD#139 rule 6) whose own `-` or `!` keeps it from
+/// being a condition: the child's status is in `$?`, as `x=$(- cmd)`'s is.
+fn capture_assignment_sets_status(stmt: &Statement) -> bool {
+    let StmtKind::Assignment(a) = &stmt.kind else {
+        return false;
+    };
+    is_capture_condition_rhs(&a.value)
+        || matches!(&a.value.kind, ExprKind::CommandSubstitution(c) if c.producer().is_isolated())
 }
 
 /// Emit an SB5012 at every `$?` / `$(status)` in `stmt`.
@@ -7711,21 +7726,44 @@ fn taint_cmdsub_bodies(
         condition_abort: sx.condition_abort.filter(|_| handled),
         ..*sx
     };
-    taint_capture_bodies(stmt.cmdsub_bodies(), tainted, &inner, diags);
+    taint_capture_bodies(stmt.captures(), tainted, &inner, diags);
 }
 
 /// A capture's producer runs in place (DD#139), so its effects on the
 /// enclosing state persist, as any statement's do. Union is conservative for
 /// a capture in a lazy operand: it may not run, so its kills cannot clear the
-/// enclosing state.
+/// enclosing state. An isolated call runs in a forked child instead
+/// ([`taint_isolated`]).
 fn taint_capture_bodies(
-    bodies: Vec<&[Statement]>,
+    captures: Vec<&Capture>,
     tainted: &mut Tainted,
     sx: &SlotCx,
     diags: &mut Vec<Diagnostic>,
 ) {
-    for body in bodies {
-        taint_capture_body(body, tainted, sx, diags);
+    for capture in captures {
+        let producer = capture.producer();
+        if producer.is_isolated() {
+            taint_isolated(producer, tainted, sx, diags);
+        } else {
+            taint_capture_body(capture.statements(), tainted, sx, diags);
+        }
+    }
+}
+
+/// `$(exec f …)` (DD#139 rule 6): the call runs in a forked child, as a
+/// background job does, so nothing it writes comes back, but what it consumes
+/// (DD#128 rule 9) has been consumed. Only its text and its status return, and
+/// the parent checks the status, unless the producer's `-` or `!` or a capture
+/// condition consumes it, after the child has run.
+fn taint_isolated(
+    producer: &Producer,
+    tainted: &mut Tainted,
+    sx: &SlotCx,
+    diags: &mut Vec<Diagnostic>,
+) {
+    taint_discarded(producer.statement(), tainted, sx, diags);
+    if !sx.handled && !producer.status_consumed() {
+        sx.record_abort(tainted);
     }
 }
 
@@ -8403,7 +8441,7 @@ fn taint_for_words(
     diags: &mut Vec<Diagnostic>,
 ) {
     for w in words {
-        taint_capture_bodies(w.cmdsub_bodies(), tainted, sx, diags);
+        taint_capture_bodies(w.captures(), tainted, sx, diags);
         taint_expr_arith_calls(w, w.span, tainted, sx, diags);
         record_glob_abort(std::slice::from_ref(w), tainted, sx);
         reject_tainted_array_iter(w, tainted, diags);
@@ -8503,7 +8541,7 @@ fn taint_declared_binding(
 ) {
     let eq = a.as_assignment();
     if let Some(eq) = &eq {
-        taint_capture_bodies(eq.value.cmdsub_bodies(), tainted, sx, diags);
+        taint_capture_bodies(eq.value.captures(), tainted, sx, diags);
         taint_expr_arith_calls(&eq.value, span, tainted, sx, diags);
     }
     check_overwrite([a.name.as_str()], span, tainted, sx, diags);
@@ -9092,7 +9130,7 @@ fn taint_target_inputs(
         condition_abort: None,
         ..*sx
     };
-    taint_capture_bodies(target.cmdsub_bodies(), tainted, &producers, diags);
+    taint_capture_bodies(target.captures(), tainted, &producers, diags);
     taint_expr_arith_calls(target, span, tainted, sx, diags);
 }
 
@@ -9728,10 +9766,10 @@ fn source_origins(expr: &Expr, cx: &SlotCx) -> Origins {
         let ExprKind::CommandSubstitution(capture) = &node.kind else {
             return;
         };
-        let producer = capture.producer().statement();
+        let producer = capture.producer();
         if cx.output.capture(node.source, producer) {
             origins.extend(output_origins(
-                std::slice::from_ref(producer),
+                std::slice::from_ref(producer.statement()),
                 node.source,
                 OutputQuerySite::Capture,
                 cx,
@@ -9797,9 +9835,7 @@ fn output_origins(
 /// throughout, which is what made this a hole rather than a policy.
 fn is_taint_source(expr: &Expr, output: &OutputTaint) -> bool {
     match &expr.kind {
-        ExprKind::CommandSubstitution(capture) => {
-            output.capture(expr.source, capture.producer().statement())
-        }
+        ExprKind::CommandSubstitution(capture) => output.capture(expr.source, capture.producer()),
         ExprKind::DoubleQuoted(parts) | ExprKind::Concat(parts) | ExprKind::Array(parts) => {
             parts.iter().any(|part| is_taint_source(part, output))
         }
@@ -9862,10 +9898,10 @@ fn arith_is_taint_source(arith: &ArithExpr, output: &OutputTaint) -> bool {
 /// external `$(/abs …)`. `$(argv …)` is deliberately excluded: it is an
 /// array splat governed by the splat-context check (SB5025), not a scalar.
 fn cmdsub_is_scalar_taint_source(expr: &Expr, capture: &Capture, output: &OutputTaint) -> bool {
-    let producer = capture.producer().statement();
+    let producer = capture.producer();
     // A splat-spelled `argv` is an array splat (SB5025 elsewhere), not a
     // scalar source — don't double-diagnose it.
-    if is_argv_splat_stmt(producer) {
+    if is_argv_splat_stmt(producer.statement()) {
         return false;
     }
     output.capture(expr.source, producer)

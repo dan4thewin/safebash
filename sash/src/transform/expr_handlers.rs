@@ -40,13 +40,14 @@ fn check_intrinsic_capture(expr: &Expr, state: &VersionState) {
 /// the function returns is dropped unless `$(- f)` discards it, and on a void
 /// or `-> int` function `-` has nothing to discard (SB4076). The class is that
 /// of the definition the capture runs. A redirected producer is lowered as a
-/// statement and checked there.
+/// statement and checked there. An isolated call (DD#139 rule 6) has no value
+/// command: its child's status is the capture's, checked like an external's.
 fn check_function_capture(expr: &Expr, state: &VersionState) {
     let ExprKind::CommandSubstitution(capture) = &expr.kind else {
         return;
     };
     let stmt = capture.producer().statement();
-    let Some(c) = value_command(stmt) else {
+    let Some(c) = capture.producer().value_command() else {
         return;
     };
     let ExprKind::Literal(name) = &c.name.kind else {
@@ -211,11 +212,12 @@ fn is_output_builtin(kind: BuiltinCmd) -> bool {
         // is exactly what the argv path is for.
         BuiltinCmd::Other => false,
         // No capture of these reaches the transform: DD#139 refuses the
-        // builtins that alter the program, `mapfile` is retired, `exec` names
-        // no producer yet, and validation refuses the `keys`/`argv` captures
-        // everywhere but the for-in heads `control_flow` consumes. That last
-        // check still misses a capture nested in a producer's operand, which
-        // lands here until bug-splat-check-skips-capture-bodies is fixed.
+        // builtins that alter the program, `mapfile` is retired, `exec` is
+        // rewritten to the call it isolates (rule 6), and validation refuses
+        // the `keys`/`argv` captures everywhere but the for-in heads
+        // `control_flow` consumes. That last check still misses a capture
+        // nested in a producer's operand, which lands here until
+        // bug-splat-check-skips-capture-bodies is fixed.
         // Neither answer is safe: the statement path would run the builtin in
         // the surrounding body, which is the effect DD#139 refuses a capture,
         // and the argv path would exec a bare builtin name.
@@ -389,13 +391,14 @@ fn func_call_capture(
 }
 
 /// Extract a capture's value command, retaining its outer suppression wrapper.
-/// A redirected command or a pipeline is lowered as a statement instead.
+/// A redirected command, a pipeline or an isolated call is lowered as a
+/// statement instead.
 pub(super) fn single_command_subst(expr: &Expr) -> Option<(&Statement, String, &Command)> {
     let ExprKind::CommandSubstitution(capture) = &expr.kind else {
         return None;
     };
     let stmt = capture.producer().statement();
-    let c = value_command(stmt)?;
+    let c = capture.producer().value_command()?;
     let name = literal_command_head(c).to_string();
     Some((stmt, name, c))
 }

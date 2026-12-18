@@ -29,7 +29,7 @@
 //! cannot hang the compiler: a cycle falls back to "impure", which is always
 //! safe.
 
-use crate::ir::{Body, Command, Statement, StmtKind};
+use crate::ir::{Body, Command, ListOp, Statement, StmtKind};
 use crate::ssa::BuiltinCmd;
 use std::collections::{HashMap, HashSet};
 
@@ -79,6 +79,11 @@ impl Purity<'_> {
             // the file left empty. Disqualify rather than guess which redirects
             // are safe.
             StmtKind::Redirected(_) => false,
+            // A background job forks with this capture's stdout as its fd 1,
+            // and a child never diverts into its parent's buffer (`sash_fork`
+            // drops the inherited capture stack), so on a buffered site its
+            // output would escape to the real stdout.
+            StmtKind::List(l) if l.op == ListOp::Background => false,
             StmtKind::Command(c) => self.command_is_pure(c),
             _ => stmt.structural_bodies().iter().all(|b| self.stmts(b)),
         }

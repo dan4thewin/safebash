@@ -101,19 +101,23 @@ impl OutputTaint {
 
     /// Classify and record the capture whose substitution is `source` and
     /// whose one producer is `producer` (DD#139).
-    pub fn capture(&self, source: NodeSource, producer: &Statement) -> bool {
+    pub fn capture(&self, source: NodeSource, producer: &Producer) -> bool {
         self.record(source, self.classify(producer))
     }
 
-    pub(crate) fn classify(&self, producer: &Statement) -> AcquisitionKind {
-        value_command(producer)
+    /// An isolated call's text is its forked child's pipe, never a buffer
+    /// (DD#139 rule 6).
+    pub(crate) fn classify(&self, producer: &Producer) -> AcquisitionKind {
+        producer
+            .value_command()
             .and_then(|c| self.value_source(c))
             .unwrap_or_else(|| AcquisitionKind::Output {
-                buffer_eligible: capture_body_is_pure(
-                    std::slice::from_ref(producer),
-                    &self.bodies,
-                    &self.value_fns,
-                ),
+                buffer_eligible: !producer.is_isolated()
+                    && capture_body_is_pure(
+                        std::slice::from_ref(producer.statement()),
+                        &self.bodies,
+                        &self.value_fns,
+                    ),
             })
     }
 
@@ -758,17 +762,18 @@ impl SiteCensus<'_> {
     /// without the pipe.
     fn evaluate(
         &mut self,
-        captures: Vec<(Site, &Statement)>,
+        captures: Vec<(Site, &Producer)>,
         calls: Vec<String>,
         feed: &Feed,
         owner: &str,
     ) {
         for (site, producer) in captures {
+            let stmt = producer.statement();
             if self.output.classify(producer).introduces_taint() {
-                let from = self.arrivals(producer, &feed.stdin);
+                let from = self.arrivals(stmt, &feed.stdin);
                 self.reach(site, &from, owner);
             }
-            self.walk_stmt(producer, &feed.unpiped(), owner);
+            self.walk_stmt(stmt, &feed.unpiped(), owner);
         }
         for name in calls {
             self.call(&name, feed, owner);
@@ -954,22 +959,24 @@ impl SiteCensus<'_> {
 }
 
 /// The captures in `stmt`'s own expressions, not in its child statements.
-fn own_captures(stmt: &Statement) -> Vec<(Site, &Statement)> {
+fn own_captures(stmt: &Statement) -> Vec<(Site, &Producer)> {
     let mut captures = Vec::new();
     crate::ir::walk_own_exprs(stmt, &mut |e| push_capture(e, &mut captures));
     captures
 }
 
 /// The captures in one expression.
-fn expr_captures(expr: &Expr) -> Vec<(Site, &Statement)> {
+fn expr_captures(expr: &Expr) -> Vec<(Site, &Producer)> {
     let mut captures = Vec::new();
     crate::ir::walk_expr_tree(expr, &mut |e| push_capture(e, &mut captures));
     captures
 }
 
-fn push_capture<'a>(e: &'a Expr, captures: &mut Vec<(Site, &'a Statement)>) {
+/// An isolated call's child runs on this stdin as an in-place producer does,
+/// and as a background job does, so the census walks it the same way.
+fn push_capture<'a>(e: &'a Expr, captures: &mut Vec<(Site, &'a Producer)>) {
     if let ExprKind::CommandSubstitution(capture) = &e.kind {
-        captures.push((Site::new(e.span, e.source), capture.producer().statement()));
+        captures.push((Site::new(e.span, e.source), capture.producer()));
     }
 }
 

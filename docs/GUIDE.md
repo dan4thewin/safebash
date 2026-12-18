@@ -127,7 +127,7 @@ source-shaped tree.
 The independent
 [`sash-to-cpp`](../sash-cpp/transpiler/README.md)
 Rust consumer and C++17 runtime live in-tree under `sash-cpp/`.
-The consumer reads the shared JSON10 contract without importing
+The consumer reads the shared JSON11 contract without importing
 compiler internals or linking the native runtime. Its supported slice emits
 real C++17 functions, typed references, structured control and private EXIT/ERR
 callbacks over the separate C++ runtime. The linked capability manifest, not
@@ -202,7 +202,7 @@ Their origins distinguish exact half-open line/byte-column ranges, enclosing
 locations for reconstructed text, and generated nodes; diagnostic spans stay
 separate. PATH resolution also retains the original command spelling.
 IDs identify occurrences within one parse, not across source edits. JSON
-version 10 links these source occurrences to the retained checked facts;
+version 11 links these source occurrences to the retained checked facts;
 canonical binding IDs and lowering-origin IDs have distinct namespaces.
 
 `CheckedTypes` is the type checker's result, not a hint to a second inference
@@ -637,24 +637,26 @@ stages are functions, externals, `echo`, `write` or `:`, or a `$(<FILE)`
 slurp. [`capture.rs`](../sash/src/capture.rs) refuses any other shape with a
 located SB5113 that names the repair, then narrows the AST carrier to the one
 producer, so later passes never meet a statement list. `$(f)` shares `f`'s
-effects; the isolating `$(exec f)` is accepted but not yet implemented
-([capture-exec-fork](../notes/tasks/capture-exec-fork.md)).
+effects; `$(exec f)` runs the one call in a forked child, so only its output
+and status return (rule 6).
 
 | Path | Transport |
 |---|---|
 | Simple unredirected external capture | A one-stage pipeline: the parent drains the pipe before waiting for the child |
 | Buffer-eligible function or producer | Runtime writes are diverted into a userspace buffer; fd 1 is not rebound |
 | Other function or producer | fd 1 is temporarily redirected to a memfd while it executes in-process |
+| Isolated call `$(exec f)` | A forked child runs the call on a pipe; the parent drains it and reaps the child privately. Never buffered |
 
 An in-process body cannot generally write to an undrained pipe without
 deadlocking once it fills. The memfd path avoids that requirement.
 Capture frames form a stack so nested buffer and memfd captures do not
-steal one another's output.
+steal one another's output. A forked child discards the frames it inherits:
+its writes go to its own fd 1, never into a parent buffer it cannot return.
 
 The name `capture_purity` means **buffer eligibility**, not freedom from
 side effects. An inner external capture may coexist with a buffered outer
-capture; direct externals, pipelines and redirects in the outer function or
-producer disqualify it under the current conservative predicate. Changing the
+capture; direct externals, pipelines, background jobs and redirects in the
+outer function or producer disqualify it under the current conservative predicate. Changing the
 transport also changes the taint acquisition boundary, so it is not just a
 backend performance choice.
 
@@ -885,7 +887,7 @@ cross-process synchronization.
 
 Native executables embed source, IR and command-manifest text.
 `--extract` retrieves their original bytes. `--emit-ir` renders inert
-[JSON version 10](IR.md): the pre-binding source-shaped tree plus linked
+[JSON version 11](IR.md): the pre-binding source-shaped tree plus linked
 compiler facts, after the shared SSA taint gate. It retains handlers,
 best-effort markers, compound updates and C-style loop sections.
 Consumers must refuse unknown versions and unsupported constructs rather

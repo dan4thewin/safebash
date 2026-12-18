@@ -7,6 +7,32 @@ use std::collections::{BTreeMap, BTreeSet};
 mod lowering;
 mod references;
 
+/// DD#139 rule 6's `$(exec f)` writes its producer as `exec f ARGS` while the
+/// operation fact at that command names the called function, so the refusal
+/// must precede operation validation rather than wait for emitter admission.
+fn refuse_isolated_captures(tree: &Tree, captures: &[u64]) -> Result<(), String> {
+    let mut first = None;
+    for node in captures {
+        match tree.get(*node)? {
+            AnyNode::Expr(expr) if matches!(expr.kind, ExprKind::CommandSubstitution { .. }) => {
+                first.get_or_insert(expr);
+            }
+            _ => {
+                return Err(format!(
+                    "isolated capture {node} is not a command substitution"
+                ))
+            }
+        }
+    }
+    match first {
+        Some(expr) => Err(crate::tree::locate(
+            expr,
+            "unsupported: isolated capture $(exec f)".to_owned(),
+        )),
+        None => Ok(()),
+    }
+}
+
 pub(crate) fn stage_parts(command: &Stmt) -> (&Stmt, &'static str) {
     match &command.kind {
         StmtKind::Suppressed { statement } => (statement, "Discard"),
@@ -78,6 +104,7 @@ impl<'a> Checked<'a> {
     pub fn new(document: &'a Document) -> Result<Self, String> {
         let facts = &document.facts;
         let tree = Tree::new(&document.program)?;
+        refuse_isolated_captures(&tree, &facts.isolated_captures)?;
         let scopes = unique(facts.scopes.iter().map(|scope| (scope.id, scope)), "scope")?;
         let globals: Vec<_> = facts
             .scopes

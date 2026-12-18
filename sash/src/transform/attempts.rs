@@ -490,11 +490,11 @@ impl AttemptSites {
         let ExprKind::CommandSubstitution(capture) = &a.value.kind else {
             return false;
         };
-        let producer = capture.producer().statement();
+        let producer = capture.producer();
         if !Self::status_capture(producer, |name| self.classes.get(name).copied()) {
             return false;
         }
-        self.statement(producer, owner, true);
+        self.statement(producer.statement(), owner, true);
         true
     }
 
@@ -538,10 +538,17 @@ impl AttemptSites {
         }
     }
 
+    /// Whether a capture condition's producer is an in-process status call,
+    /// whose status the condition consumes as an attempt. An isolated call
+    /// (DD#139 rule 6) is not one: its failure is its forked child's exit.
     pub(super) fn status_capture(
-        producer: &Statement,
+        producer: &Producer,
         class: impl Fn(&str) -> Option<FnClass>,
     ) -> bool {
+        if producer.is_isolated() {
+            return false;
+        }
+        let producer = producer.statement();
         let (_, suppressed, negated) = producer.stage_marks();
         let StmtKind::Command(c) = &producer.stage_body().kind else {
             return false;

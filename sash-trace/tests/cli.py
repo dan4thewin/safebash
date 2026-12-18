@@ -34,8 +34,10 @@ def in_unused(doc):
 def mutations(doc, text):
     def edit(f):
         d = copy.deepcopy(doc); f(d); return json.dumps(d).encode()
-    yield 'duplicate key', text.replace('"ir_version": 10,', '"ir_version": 10, "ir_version": 10,', 1).encode(), 'duplicate JSON field'
-    yield 'float', text.replace('"ir_version": 10,', '"ir_version": 10.0,', 1).encode(), 'invalid IR'
+    version = f'"ir_version": {doc["ir_version"]},'
+    assert version in text, version
+    yield 'duplicate key', text.replace(version, version + ' ' + version, 1).encode(), 'duplicate JSON field'
+    yield 'float', text.replace(version, version[:-1] + '.0,', 1).encode(), 'invalid IR'
     yield 'version', edit(lambda d: d.update(ir_version=9)), 'unsupported: ir_version 9'
     yield 'taint bypass', edit(lambda d: d['validation'].update(source_taint='bypassed')), 'unsupported: validation source_taint'
     yield 'unknown kind', edit(lambda d: in_unused(d)[0].update(kind='mystery')), 'unknown statement kind'

@@ -692,6 +692,17 @@ fn discard_inherited_readers() {
     }
 }
 
+/// Nor does it own the parent's captures. Its fd 1 is whatever the fork wired,
+/// and a byte diverted into its copy of a parent's buffer could never arrive:
+/// the buffer lives in memory the child does not share. An isolated call
+/// `$(exec f)` inside a buffered capture's body is the shape that reaches
+/// this — its child's fd 1 is its own pipe (DD#139).
+fn discard_inherited_captures() {
+    unsafe {
+        CAPTURE_TOP = [core::ptr::null_mut(); 3];
+    }
+}
+
 /// Fork. Returns the child pid, zero in the child, or -1 for caller cleanup
 /// before fatal dispatch. A failed fork must never become a command result.
 #[no_mangle]
@@ -701,6 +712,7 @@ pub extern "C" fn sash_fork() -> i64 {
             TERMINAL_STATE.store(TERMINAL_CHILD, core::sync::atomic::Ordering::Relaxed);
             attempts::child();
             discard_inherited_readers();
+            discard_inherited_captures();
             0
         }
         Ok(pid) => {

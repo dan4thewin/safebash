@@ -56,6 +56,8 @@ MUTATIONS = [
     ("source-not-bound-name", "inputs", ("facts", "collection_calls", 0, "arguments", 0, "name"), "local_values", "invalid IR:"),
     ("wrong-call-type", "inputs", ("facts", "collection_calls", 0, "arguments", 0, "binding", "type", "element"), "int", "invalid IR:"),
     ("missing-loop-transfer", "control", ("facts", "loop_transfers", 0), REMOVE, "invalid IR:"),
+    ("missing-isolated-captures", "functions", ("facts", "isolated_captures"), REMOVE, "invalid IR:"),
+    ("dangling-isolated-capture", "functions", ("facts", "isolated_captures"), [999999], "invalid IR:"),
     ("missing-stage-redirects", "pipeline-redirects", ("facts", "native_lowering", "stage_redirects"), REMOVE, "invalid IR:"),
     ("dangling-stage-redirect", "pipeline-redirects", ("facts", "native_lowering", "stage_redirects", 0, "node"), 999999, "invalid IR:"),
     ("wrong-stage-redirect-source", "pipeline-redirects", ("facts", "native_lowering", "stage_redirects", 0, "value", "source", "node"), 999999, "invalid IR:"),
@@ -83,6 +85,8 @@ UNSUPPORTED = {
     "err-attempt": "fn attempt { /bin/false }\nERR { : attempt }\nfail\n",
     "unknown-signature": "fn unused { echo safe }\necho ready\n",
     "command-group": "{ echo unsupported; }\n",
+    "isolated-capture": "fn child { echo isolated }\nstr text=$(exec child)\n"
+                        "attest text [[ -n $text ]]\necho \"$text\"\n",
     "cfor-body-group": "int index=0\nfor (( index=0; index<1; index+=1 )) {\n"
                        "    { echo unsupported; }\n}\n",
 }

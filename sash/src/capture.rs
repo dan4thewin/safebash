@@ -70,14 +70,42 @@ fn convert_capture(capture: &mut Capture) {
     let Capture::Parsed(body) = capture else {
         unreachable!("a capture is converted once, through the statement that owns it");
     };
-    let statement = match <[Statement; 1]>::try_from(std::mem::take(&mut body.kind)) {
+    let mut statement = match <[Statement; 1]>::try_from(std::mem::take(&mut body.kind)) {
         Ok([statement]) => statement,
         Err(statements) => unreachable!(
             "SB5113 refuses a capture of {} statements before conversion",
             statements.len()
         ),
     };
-    *capture = Capture::Producer(Producer::new(statement));
+    *capture = Capture::Producer(match take_isolation(&mut statement) {
+        Some(exec) => Producer::isolated(statement, exec),
+        None => Producer::new(statement),
+    });
+}
+
+/// DD#139 rule 6: rewrite `exec f …`, beneath the producer's marks and
+/// redirect, to the ordinary call `f …`, and return the `exec` word. Rule 7
+/// has already refused an `exec` whose operand names no function. One whose
+/// operand is not a name is left as written, for [`assert_producer`] to
+/// refuse the `exec` head.
+fn take_isolation(statement: &mut Statement) -> Option<Expr> {
+    let c = statement.producer_command_mut()?;
+    let ExprKind::Literal(name) = &c.name.kind else {
+        return None;
+    };
+    if BuiltinCmd::from_name(name) != BuiltinCmd::Exec
+        || !matches!(
+            c.args.first(),
+            Some(Expr {
+                kind: ExprKind::Literal(_),
+                ..
+            })
+        )
+    {
+        return None;
+    }
+    let call = c.args.remove(0);
+    Some(std::mem::replace(&mut c.name, call))
 }
 
 /// [`convert`]'s step for one capture the parser's constructor built, for a
@@ -124,8 +152,9 @@ pub(crate) fn capture_sources(
 /// ICE unless `stmt` is a producer [`check`] allows. [`Producer::new`] calls
 /// it, so a producer built after the check, by a desugar, is held to it too.
 ///
-/// It cannot tell whether an `exec` operand names a function, so it accepts
-/// every `$(exec NAME …)`.
+/// [`convert`] rewrites `exec f …` to the call it isolates
+/// ([`Producer::isolated`]), so no producer has an `exec` head: it refuses
+/// every one.
 pub(crate) fn assert_producer(stmt: &Statement) {
     if let Some(refusal) = producer_refusal(stmt, None) {
         panic!(
@@ -171,8 +200,9 @@ impl Refusal {
 }
 
 /// DD#139 rules 1-3 and rule 7's `exec` head: what is wrong with a capture
-/// holding `stmts`, if anything. `functions` is `None` when the caller cannot
-/// say which names are functions; an `exec` operand then passes.
+/// holding `stmts`, if anything. `functions` is `None` for
+/// [`assert_producer`], after [`convert`] has rewritten every `exec` head
+/// away, so an `exec` head is refused outright.
 fn refusal(stmts: &[Statement], functions: Option<&HashSet<String>>) -> Option<Refusal> {
     match stmts {
         [] => Some(Refusal::capture(
@@ -275,8 +305,14 @@ fn exec_refusal(
     let Some(operand) = c.args.first() else {
         return Some(Refusal::at(stmt, statement_builtin("exec")));
     };
-    // `assert_producer` passes no function set: only the check judges rule 7.
-    let functions = functions?;
+    // `assert_producer` passes no function set: by then `convert` has
+    // rewritten every `exec` head away.
+    let Some(functions) = functions else {
+        return Some(Refusal::at(
+            stmt,
+            "an `exec` head survived its rewrite to an isolated call".to_string(),
+        ));
+    };
     let message = match &operand.kind {
         ExprKind::Literal(name) if functions.contains(name) => return None,
         ExprKind::Literal(name) => format!(
@@ -323,6 +359,59 @@ mod invariant_tests {
     fn producer_refuses_an_assignment() {
         let mut program = parsed("x=1");
         Producer::new(program.statements.kind.remove(0));
+    }
+
+    /// The first capture in `program`'s main list, in walk order.
+    fn first_capture(program: &Program) -> &Capture {
+        let mut found = None;
+        for stmt in &program.statements.kind {
+            crate::ir::walk_all_exprs(stmt, &mut |expr| {
+                if let (None, ExprKind::CommandSubstitution(capture)) = (&found, &expr.kind) {
+                    found = Some(capture);
+                }
+            });
+        }
+        found.expect("a capture")
+    }
+
+    /// Rule 6's rewrite, beneath each mark and redirect a producer keeps:
+    /// every pass sees the call `f a`, and `written` restores exactly the
+    /// statement parsed, `exec` and `f` with their own sources.
+    #[test]
+    fn isolation_rewrites_to_the_call_and_back() {
+        for producer in [
+            "exec f a",
+            "- exec f a",
+            "! exec f a",
+            "exec f a 2>/dev/null",
+        ] {
+            let program = parsed(&format!("fn f {{ echo hi; }}\nx=$({producer})"));
+            assert!(check(&program).is_empty(), "{producer}");
+            let [before] = first_capture(&program).statements() else {
+                panic!("{producer}: one statement");
+            };
+            let mut converted = program.clone();
+            convert(&mut converted);
+            let after = first_capture(&converted).producer();
+            let call = after.isolated_call().expect("an isolated call");
+            assert!(
+                matches!(&call.name.kind, ExprKind::Literal(n) if n == "f")
+                    && matches!(call.args.as_slice(), [Expr { kind: ExprKind::Literal(a), .. }] if a == "a"),
+                "{producer}: {call:?}"
+            );
+            assert_eq!(&after.written(), before, "{producer}");
+        }
+    }
+
+    /// An `exec` whose operand is not a name is left to the carrier, which
+    /// refuses the head (SB5113 rule 7 refuses it first in a real program).
+    #[test]
+    #[should_panic(
+        expected = "a capture carrier holds a shape SB5113 refuses: an `exec` head \
+                               survived its rewrite to an isolated call"
+    )]
+    fn producer_refuses_a_surviving_exec_head() {
+        convert(&mut parsed("x=$(exec \"$g\")"));
     }
 
     #[test]

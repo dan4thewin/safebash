@@ -126,9 +126,18 @@ impl Expr {
     /// whose expressions do not all run at one time — a declaration evaluates
     /// and binds each initializer before it evaluates the next.
     pub fn cmdsub_bodies(&self) -> Vec<&[Statement]> {
+        self.captures()
+            .into_iter()
+            .map(Capture::statements)
+            .collect()
+    }
+
+    /// The `$( … )` captures behind [`Self::cmdsub_bodies`], for an analysis
+    /// that reads a capture's one producer rather than walking its statements.
+    pub(crate) fn captures(&self) -> Vec<&Capture> {
         let mut captures = Vec::new();
         walk_expr_tree(self, &mut |e| push_capture(e, &mut captures));
-        captures.into_iter().map(Capture::statements).collect()
+        captures
     }
 }
 
@@ -392,6 +401,46 @@ impl Statement {
     /// classifier that judges those as well as the command beneath them.
     pub(crate) fn stage_body_and_redirects(&self) -> (&Statement, Vec<&Redirect>) {
         self.peel_wrappers(WrapperView::Stage)
+    }
+
+    /// The command a capture's producer runs, beneath its `-` or `!`, a `!`'s
+    /// one-stage pipeline and its redirect, for DD#139 rule 6's rewrite of
+    /// `exec f …` to `f …` and for undoing it.
+    pub(crate) fn producer_command_mut(&mut self) -> Option<&mut Command> {
+        match &mut self.kind {
+            StmtKind::Suppressed(inner) | StmtKind::Negated(inner) => inner.producer_command_mut(),
+            StmtKind::Redirected(r) => r.body.producer_command_mut(),
+            StmtKind::Pipeline(p) if p.commands.len() == 1 => p.commands[0].producer_command_mut(),
+            StmtKind::Command(c) => Some(c),
+            _ => None,
+        }
+    }
+
+    /// Immutable mirror of [`Self::producer_command_mut`].
+    pub(crate) fn producer_command(&self) -> Option<&Command> {
+        match &self.kind {
+            StmtKind::Suppressed(inner) | StmtKind::Negated(inner) => inner.producer_command(),
+            StmtKind::Redirected(r) => r.body.producer_command(),
+            StmtKind::Pipeline(p) if p.commands.len() == 1 => p.commands[0].producer_command(),
+            StmtKind::Command(c) => Some(c),
+            _ => None,
+        }
+    }
+
+    /// Whether a capture producer's own `-` or `!` consumes the status it
+    /// returns, beneath the wrappers [`Self::producer_command_mut`] looks
+    /// through. SB4019 refuses `-` and `!` on one stage, so at most one is
+    /// present.
+    pub(crate) fn producer_status_consumed(&self) -> bool {
+        match &self.kind {
+            StmtKind::Suppressed(_) | StmtKind::Negated(_) => true,
+            StmtKind::Pipeline(p) if p.negated => true,
+            StmtKind::Pipeline(p) if p.commands.len() == 1 => {
+                p.commands[0].producer_status_consumed()
+            }
+            StmtKind::Redirected(r) => r.body.producer_status_consumed(),
+            _ => false,
+        }
     }
 
     /// The call a condition tests, beneath its `!` and its redirect
@@ -1604,7 +1653,7 @@ fn walk_expression_sources(
     walk_expr_children_mut(expr, &mut |child| match child {
         ExprChildMut::Capture(Capture::Parsed(body)) => walk_body_sources(body, visit),
         ExprChildMut::Capture(Capture::Producer(producer)) => {
-            walk_statement_sources(&mut producer.statement, visit)
+            walk_producer_sources(producer, visit)
         }
         ExprChildMut::Expression(expr) => walk_expression_sources(expr, visit),
         ExprChildMut::Arithmetic(arith) => {
@@ -1614,6 +1663,18 @@ fn walk_expression_sources(
             walk_test_parts_mut(test, &mut |part| walk_value_source_part(part, visit));
         }
     });
+}
+
+/// An isolating `exec` word (DD#139 rule 6) is parsed source of its own, so
+/// it is identified beside the call it isolates.
+fn walk_producer_sources(
+    producer: &mut Producer,
+    visit: &mut impl FnMut(SourceNodeKind, &mut NodeSource),
+) {
+    if let Some(exec) = &mut producer.isolation {
+        walk_expression_sources(exec, visit);
+    }
+    walk_statement_sources(&mut producer.statement, visit)
 }
 
 fn walk_value_source_part(
@@ -2754,11 +2815,17 @@ pub enum Capture {
 /// The one producer a converted capture holds: one statement, which is never
 /// a body. The capture's identity is its `CommandSubstitution` expression's.
 ///
-/// Only [`Producer::new`] builds one, and it ICEs on a shape
-/// `capture::check` refuses, so no pass after the conversion can hold one.
+/// Only [`Producer::new`] and [`Producer::isolated`] build one, and both ICE
+/// on a shape `capture::check` refuses, so no pass after the conversion can
+/// hold one.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Producer {
     statement: Box<Statement>,
+    /// DD#139 rule 6: the `exec` word of `$(exec f …)`. `capture::convert`
+    /// removes it, leaving the ordinary call `f …` beneath the producer's
+    /// marks and redirect, so every pass sees that call; its presence is
+    /// what says the call runs in a forked child.
+    isolation: Option<Box<Expr>>,
 }
 
 impl Producer {
@@ -2766,7 +2833,61 @@ impl Producer {
         crate::capture::assert_producer(&statement);
         Self {
             statement: Box::new(statement),
+            isolation: None,
         }
+    }
+
+    /// `$(exec f …)` (DD#139 rule 6), already rewritten to the call `f …`;
+    /// `exec` is the word the rewrite removed.
+    pub(crate) fn isolated(statement: Statement, exec: Expr) -> Self {
+        crate::capture::assert_producer(&statement);
+        Self {
+            statement: Box::new(statement),
+            isolation: Some(Box::new(exec)),
+        }
+    }
+
+    /// Whether the call runs in a forked child (`$(exec f …)`): only its
+    /// output and its status come back.
+    pub fn is_isolated(&self) -> bool {
+        self.isolation.is_some()
+    }
+
+    /// The `exec` word of an isolated producer, which keeps its own source
+    /// identity.
+    pub fn isolation(&self) -> Option<&Expr> {
+        self.isolation.as_deref()
+    }
+
+    /// The statement as written: an isolated call with its `exec` word put
+    /// back, for an artifact that renders the source.
+    pub(crate) fn written(&self) -> Statement {
+        let mut statement = (*self.statement).clone();
+        if let Some(exec) = &self.isolation {
+            let c = statement
+                .producer_command_mut()
+                .expect("an isolated producer is a call");
+            let call = std::mem::replace(&mut c.name, (**exec).clone());
+            c.args.insert(0, call);
+        }
+        statement
+    }
+
+    /// The call an isolated producer runs in its child, beneath its marks and
+    /// its redirect; `None` for a producer that is not isolated.
+    pub(crate) fn isolated_call(&self) -> Option<&Command> {
+        self.isolation.as_ref()?;
+        Some(
+            self.statement
+                .producer_command()
+                .expect("an isolated producer is a call"),
+        )
+    }
+
+    /// Whether the producer's own `-` or `!` consumes its status
+    /// ([`Statement::producer_status_consumed`]).
+    pub(crate) fn status_consumed(&self) -> bool {
+        self.statement.producer_status_consumed()
     }
 
     /// The one statement.
@@ -2782,9 +2903,12 @@ impl Producer {
 
     /// The command whose value this producer resolves, through a leading `-`
     /// ([`value_command`]). Suppression changes checking, not the value or its
-    /// type; a pipeline or a redirected command has no value command, because
-    /// its output is what the capture reads.
+    /// type; a pipeline, a redirected command or an isolated call has no value
+    /// command, because its output is what the capture reads.
     pub(crate) fn value_command(&self) -> Option<&Command> {
+        if self.is_isolated() {
+            return None;
+        }
         value_command(&self.statement)
     }
 }

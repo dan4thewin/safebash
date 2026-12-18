@@ -1,4 +1,4 @@
-# JSON IR, version 10
+# JSON IR, version 11
 
 `sash --emit-ir FILE.sb` writes one UTF-8 JSON document, pretty-printed with
 two-space indentation and a final newline. Every native compile embeds the
@@ -11,8 +11,10 @@ capture its one producer statement instead of a body (DD#139): it removes the
 `capture` scope owner and origin body kinds, and keys a capture's facts by its
 expression. It also renames the `abandoned_shared` origin to `abandoned`,
 because every function, not only a shared one, now owns the taint its abort
-path leaves behind (DD#127). A consumer must recognize the version
-explicitly; extraction does not upgrade old artifacts.
+path leaves behind (DD#127). Version 11 writes DD#139 rule 6's isolated
+capture `$(exec f)` as authored and lists each one in the new
+`isolated_captures` fact. A consumer must recognize the version explicitly;
+extraction does not upgrade old artifacts.
 
 The document separates the source-shaped `program` from linked, retained
 compiler `facts`. It is inert data, not executable SSA or a C++ runtime-call
@@ -45,7 +47,7 @@ Every document has these fields:
 
 | Field | Contents |
 |---|---|
-| `ir_version` | Integer `10` |
+| `ir_version` | Integer `11` |
 | `producer` | `name: "sash"`, `version`: compiler package-version string |
 | `validation` | `structure`, `binding_resolution`, `types`: `"enforced"`; `source_taint`, `ssa_taint`: `"enforced"` or `"bypassed"` |
 | `qualifications` | `command_resolution: "producer_filesystem"`, `lowering_observations: "native_linux"` |
@@ -181,7 +183,7 @@ An omitted redirect fd stays null; its operation supplies the default
 | `assoc_array` | `items: [{key: string, value: E}]` |
 | `parameter_expansion` | `name`, `operator: string?`, `taint_off: boolean`, `index: E?`, `operand: E?` |
 | `subscript` | `name`, `index: E` |
-| `command_substitution` | `producer: S` |
+| `command_substitution` | `producer: S`; see `isolated_captures` for `$(exec f)` |
 | `slurp_file` | `path: E` |
 | `arithmetic` | `expression: A` |
 | `test` | `expression: T` |
@@ -375,6 +377,18 @@ empty origin sets are not proof of clean input.
 Targets identify the validator's lexical destination; never count loops
 across a function body boundary.
 
+`isolated_captures` is the sorted array of `command_substitution` expression
+IDs whose producer is DD#139 rule 6's isolated call. The producer is written
+as authored, `exec f ARGS`: there the `exec` head means "run this one
+user-function call in a forked child", not process replacement, and the first
+argument names the function. Facts keyed by that command describe the call:
+its `operations` row names the function with a `function` target, and a
+`collection_calls` argument's `position` counts the call's own arguments,
+after the function name, so `=xs` in `exec f one =xs` is position 1. Only the
+child's standard output and status return; writes, descriptor changes and
+jobs inside the call stay in the child. A consumer that does not implement
+isolation must refuse a nonempty array rather than read `exec` as replacement.
+
 `source_fds` is the canonical source descriptor set retained by checked source
 preparation, including unused functions, nested operands, handlers and literal
 close operands. Lowering consumes the same set; export does not depend on its
@@ -389,7 +403,7 @@ descriptor numbers are not source identities.
 
 `native_lowering` preserves actual native decisions, not a second executable
 program, with one legacy-namespace exception: `exec_targets` is now owned by
-shared source resolution. JSON10 retains its existing field location.
+shared source resolution. JSON11 retains its existing field location.
 This object has `origins`, `private_initializations`, `scratch_constructions`,
 `capture_results`, `exec_targets`, `stage_redirects`, `handler_inputs`,
 `observations` and `exiting_signals`.
@@ -412,7 +426,7 @@ the carrier and body IDs are different. Scratch construction rows are
 
 The C++ consumer obtains private declarations directly from checked lexical
 owners and binding types, not from these native initialization visits.
-JSON10 still requires `private_initializations`, but an empty array leaves
+JSON11 still requires `private_initializations`, but an empty array leaves
 generated C++ unchanged. Supplied rows must still have consistent origins,
 ownership and native storage types, without duplicate visits. This removes
 the native declaration dependency; other required admission joins remain.
@@ -424,7 +438,7 @@ observations. C++ emission instead uses the capture-keyed `acquisitions`
 classification and the parent expression's checked `scalar_words`
 type: `value` consumes that type, while `output` requires a string and captures
 stdout. `file_read` and `unresolved` are not command-capture classifications.
-JSON10 still requires `capture_results`, but empty evidence leaves generated
+JSON11 still requires `capture_results`, but empty evidence leaves generated
 C++ unchanged. Supplied rows must name unique command-substitution expressions,
 with matching source origins and the same channel/type as those frontend facts.
 
@@ -432,7 +446,7 @@ Capture channels are separate from presence/match results, transport and taint.
 `handler_inputs` contains
 `{handler: "exit" or "err", inputs: [{binding, value: native_variable_ref}]}`.
 Handler presence comes from `program`, and C++ global storage comes from
-checked bindings/types. JSON10 still requires `handler_inputs`, but its array
+checked bindings/types. JSON11 still requires `handler_inputs`, but its array
 may be empty even when source handlers are present. Supplied entries must
 name existing handlers; duplicate handlers/bindings, non-global inputs and
 invalid native variable references still refuse. Required ERR-import metadata
@@ -542,7 +556,7 @@ checked source operation/loop and stage marks. A captured named function may
 execute a parent-reader pipeline; DD139 rejects a read/readline stage or
 reader loop directly inside the capture's own pipeline producer.
 Read/readline contributes unless discarded; a final reader loop does not.
-JSON10 still requires `observations`, but empty evidence leaves these programs'
+JSON11 still requires `observations`, but empty evidence leaves these programs'
 generated C++ unchanged. Supplied reader launches require normal completion
 at every site. Repeated visits must agree with one another and the source;
 preserved-status completions do not satisfy normal completion. Discarded

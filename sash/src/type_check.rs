@@ -1359,6 +1359,10 @@ pub fn type_check(program: &Program) -> Result<CheckedTypes, Vec<Diagnostic>> {
     // only way to apply the tail rule consistently.
     check_int_fn_predicates(program, &env, &mut errors);
 
+    // DD#139 F3: `$(exec f)` returns `f`'s status from a child, and an
+    // `-> int` function has a value instead.
+    run_stmt_pass(program, &env, &mut errors, check_isolated_int_captures);
+
     let mut diagnostics = errors
         .into_iter()
         .map(|error| Diagnostic::error_span(error.span, "SB4030", error.message))
@@ -3449,6 +3453,37 @@ fn already_recorded(found: &[(Span, String)], span: Span, name: &str) -> bool {
     found
         .iter()
         .any(|(s, n)| s.line == span.line && s.col == span.col && n == name)
+}
+
+/// DD#139 F3: an `-> int` function cannot run as `$(exec f)`. The isolated
+/// child exits with its function's status, which the parent checks like an
+/// external's, and an integer function's `return N` is a value, not a status
+/// (the reason SB4030 refuses one as a pipeline stage). Its stdout is still
+/// reachable through a void wrapper that discards the value.
+///
+/// A capture belongs to the own expressions of exactly one statement
+/// ([`walk_expr_tree`] does not enter a producer), so each site is reported
+/// once.
+fn check_isolated_int_captures(stmt: &Statement, env: &TypeEnv, errors: &mut Vec<TypeError>) {
+    walk_own_exprs(stmt, &mut |e| {
+        let ExprKind::CommandSubstitution(capture) = &e.kind else {
+            return;
+        };
+        let Some(call) = capture.producer().isolated_call() else {
+            return;
+        };
+        let name = expr_to_name(&call.name);
+        if env.func_type(&name) == VarType::Int {
+            errors.push(TypeError {
+                message: format!(
+                    "int function `{name}` cannot run isolated in `$(exec {name})` — \
+                     integer values are not process statuses; capture its output \
+                     through a void wrapper, `fn out {{ - {name} }}`, then `$(exec out)`"
+                ),
+                span: e.span,
+            });
+        }
+    });
 }
 
 fn is_numeric_literal(expr: &Expr) -> bool {

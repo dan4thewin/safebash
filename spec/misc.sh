@@ -4,7 +4,7 @@ set -eu
 . common.sh
 ir_check=$PWD/ir-json.py
 setup misc
-plan=192
+plan=215
 echo "1..$plan" >&3
 
 set +e
@@ -1129,6 +1129,302 @@ echo "$i $y"' \
     && cap_refused ':1:8: error [SB5050] variable `x` is assigned but never read' \
     'fn f { int x=1 }
 f'; chk cap.76
+
+# ── DD#139 rule 6: `$(exec f)` isolates one call: cap.77-99 ─────────────
+# A forked child evaluates the operands and runs `f` with stdout on the
+# capture. Only the text and the exit status come back. The text is tainted
+# and never buffered; the status behaves as an external command's: it is
+# implicitly checked, `-` discards the check and leaves it in `$?`, and it
+# is a DD#88 capture condition. Before capture-exec-fork every `$(exec f)`
+# here was SB5011, an `exec` target that is not on PATH.
+
+# cap_runs WANT SRC: SRC compiles in this mode's backend and prints exactly
+# WANT, with nothing on stderr.
+cap_runs() {
+    run_sash "$2"
+    [[ $rc = 0 && $out = "$1" && -z $rerr ]]
+}
+
+# cap.77 The text comes back, and a void call's status is 0. The operands
+# are ordinary words.
+cap_runs '[hello world two 2] 0' 'fn greet { echo "hello $1 ${args[1]} $#" }
+str w=world
+t=$(exec greet "$w" two)
+echo "[${t:!}] $?"'; chk cap.77
+
+# cap.78 A failing status is implicitly checked: the abort names the call
+# with the child's status, as it would an external command.
+run_sash 'fn bad { echo partial; return 3 }
+echo before
+str t=$(exec bad)
+echo "unreached ${t:!}"'
+[[ $rc = 3 && $out = before && $rerr == *": bad: command failed (exit 3)" ]]; chk cap.78
+
+# cap.79 `-` discards the check, and the status stays in `$?`. For a void
+# call too, with no SB4076: the child's exit status is a result to discard.
+# Making the status available afterwards was this change's own SB5012 bug.
+cap_runs '3 [partial]
+0 [ok]' 'fn bad { echo partial; return 3 }
+fn fine { echo ok }
+t=$(- exec bad)
+echo "$? [${t:!}]"
+u=$(- exec fine)
+echo "$? [${u:!}]"'; chk cap.79
+
+# cap.80 The isolated call is a capture condition. The else branch reads
+# the status and the partial text.
+cap_runs 'then [ok]
+else 3 [partial]' 'fn fine { echo ok }
+fn bad { echo partial; return 3 }
+if x=$(exec fine) { echo "then [${x:!}]" } else { echo else }
+if y=$(exec bad) { echo then } else { echo "else $? [${y:!}]" }'; chk cap.80
+
+# cap.81 ...but not under its own `-` or `!`, which consume the status the
+# condition would test: SB4025, as for `$(- f)` and `$(! f)`.
+cap_refused ':2:4: error [SB4025] an assignment captures a value, but a capture-condition needs a status or boolean' \
+    'fn fine { echo ok }
+if x=$(- exec fine) { echo then } else { echo else }' \
+    'fn bad { echo partial; return 3 }
+if x=$(! exec bad) { echo then } else { echo else }'; chk cap.81
+
+# cap.82 No write crosses back: not a global, an array cell, a cell of a
+# collection passed by identity, nor the working directory.
+run_sash 'str s=one
+array a=(x)
+array xs=(p q)
+fn f { s=two; a[0]=y; A[1]=changed; cd /; str w=$(getcwd); echo "$s ${a[0]} ${A[1]} ${w:!}" }
+str t=$(exec f =xs)
+str here=$(getcwd)
+echo "[${t:!}] $s ${a[0]} ${xs[1]} ${here:!}"'
+[[ $rc = 0 && $out == "[two y changed /] one x q /"?* && -z $rerr ]]; chk cap.82
+
+# cap.83 `exit` and `fail` end only the child, whose status comes back.
+# EXIT and ERR never run there: EXIT runs once, in the parent, at its end.
+run_sash 'EXIT { echo "EXIT ran" >&2 }
+ERR { echo "ERR ran" >&2 }
+fn quits { echo partial; exit 4 }
+fn fails { echo part; fail 6 }
+t=$(- exec quits)
+echo "$? [${t:!}]"
+u=$(- exec fails)
+echo "$? [${u:!}]"'
+[[ $rc = 0 && $out = "4 [partial]
+6 [part]" && $rerr = "EXIT ran" ]]; chk cap.83
+
+# cap.84 An abort inside the call is the child's. The parent's implicit
+# check then aborts the parent, whose ERR runs once.
+run_sash 'EXIT { echo "EXIT ran" >&2 }
+ERR { echo "ERR ran" >&2 }
+fn f { echo part; /bin/false; echo never }
+str t=$(exec f)
+echo "unreached ${t:!}"'
+[[ $rc = 1 && -z $out && $rerr == *": /bin/false: command failed (exit 1)
+"*": f: command failed (exit 1)
+ERR ran" && $(grep -c ' ran$' <<< "$rerr") = 1 ]]; chk cap.84
+
+# cap.85 A redirect on the producer applies in the child.
+cap_runs '[out]' 'fn noisy { echo out; echo err >&2 }
+str t=$(exec noisy 2>/dev/null)
+echo "[${t:!}]"'; chk cap.85
+
+# cap.86 In the forked child, `f` may `exec` a program (rule 7's
+# exception): it replaces only the child, and the parent collects the
+# output. The text is what the child wrote before the replacement followed
+# by the program's, and the status is the program's. cap.36 is the
+# in-process `$(f)` this does not apply to.
+cap_runs '[before
+from-exec] after' 'fn f { echo before; exec /bin/echo from-exec }
+str t=$(exec f)
+echo "[${t:!}] after"' \
+    && cap_runs '4 [a
+b]' 'fn f { echo a; exec /bin/sh -c "echo b; exit 4" }
+t=$(- exec f)
+echo "$? [${t:!}]"'; chk cap.86
+
+# cap.87 An integer function is rejected: its value is not a process
+# status. The advice names the wrapper.
+cap_refused 'error [SB4030] int function `n` cannot run isolated in `$(exec n)` — integer values are not process statuses; capture its output through a void wrapper, `fn out { - n }`, then `$(exec out)`' \
+    'fn n -> int { return 3 }
+v=$(exec n)
+echo "${v:!}"' \
+    'fn n -> int { return 3 }
+str v=$(exec n)
+echo "${v:!}"'; chk cap.87
+
+# cap.88 The text is a kernel read, tainted even where `$(f)` would be a
+# clean buffer. One site may attest it.
+run_sash 'fn f { echo hi }
+echo "$(exec f)"'
+[[ $rc != 0 && $err == *':2:6: error [SB5020] tainted command substitution used without attest'* \
+   && $(grep -cE 'error \[SB[0-9]{4}\]' <<< "$err") = 1 ]] \
+    && cap_runs hi 'fn f { echo hi }
+str t=$(exec f)
+attest t [[ $t == hi ]]
+echo "$t"'; chk cap.88
+
+# cap.89 Each isolated capture is an acquisition site, so two make `f`
+# shared (SB5100). A buffered `$(f)` acquires nothing from the kernel.
+run_sash 'fn f { echo hi }
+str a=$(exec f)
+attest a [[ $a == hi ]]
+str b=$(exec f)
+attest b [[ $b == hi ]]
+echo "$a $b"'
+[[ $rc != 0 && $err == *":3:1: error [SB5100] attest of 'a' here is outside its shared output producer: \`f\` is shared (its output reaches the acquisitions at 2:7, 4:7)"* \
+   && $(grep -cE 'error \[SB[0-9]{4}\]' <<< "$err") = 2 ]] \
+    && cap_runs 'hi hi' 'fn f { echo hi }
+str a=$(exec f)
+attest a [[ $a == hi ]]
+str b=$(f)
+echo "$a $b"'; chk cap.89
+
+# cap.90 The call is a call to every check that resolves one: recursion
+# through it is SB5037 (it would otherwise fork without bound), and a use
+# before the definition is SB5041.
+cap_refused ":1:8: error [SB5037] recursive call to 'f' is not supported" \
+    'fn f { str x=$(exec f); echo "${x:!}" }
+f' \
+    && cap_refused ":3:1: error [SB5041] 'later' is used as a command before this definition" \
+    'str t=$(exec later)
+echo "[${t:!}]"
+fn later { echo late }'; chk cap.90
+
+# cap.91 An isolated call inside a buffered capture. The forked child
+# drops the capture frames it inherits, so `h` writes to its own pipe,
+# not to a copy of `g`'s buffer that dies with the child.
+cap_runs 'outer[inner]' 'fn h { echo inner }
+fn g { str i=$(exec h); echo "outer[${i:!}]" }
+str o=$(g)
+echo "$o"'; chk cap.91
+
+# cap.92 A background job disqualifies a buffered capture. Before this
+# change `$(g)` was buffered, and the job wrote `hi` into its own copy of
+# the buffer, so the capture lost it and printed `[after]`.
+cap_runs '[hi
+after]' 'fn f { echo hi }
+fn g {
+  f &
+  - wait
+  echo after
+}
+x=$(g)
+echo "[${x:!}]"'; chk cap.92
+
+# cap.93 The parent drains the pipe before it reaps the child, so output
+# larger than a pipe buffer cannot deadlock. The capture strips the final
+# newline.
+cap_runs 'len 98889' 'fn big { int i=0; while (( i < 10000 )) { echo "line $i"; i=$(( i + 1 )) } }
+str t=$(exec big)
+int n=$(strlen "${t:!}")
+echo "len $n"'; chk cap.93
+
+# cap.94 The child is reaped privately: `wait` returns the parent's own job
+# even though it finished first. The operands are evaluated in the child.
+cap_runs 't=[child-done] same=1' 'fn slow { /bin/sleep 0.2; echo child-done }
+/bin/true &
+int job=$!
+str t=$(exec slow)
+int w=$(wait)
+echo "t=[${t:!}] same=$(( w == job ))"' \
+    && cap_runs 'differs=1' 'fn f { echo "$1" }
+int me=$(getpid)
+str t=$(exec f "$(getpid)")
+attest t [[ $t =~ ^[0-9]+$ ]]
+int child=$(( ${t:?not a pid} ))
+echo "differs=$(( child != me ))"'; chk cap.94
+
+# cap.95 `--emit-ir` writes the producer as authored and names it in
+# `isolated_captures`. Facts keyed by its command describe the call, and its
+# output is a pipe acquisition, never a buffer (native only, like jir.*).
+if in_modes native; then
+    run_sash_emit_ir 'fn f { A[0]=changed; echo "$1 ${A[1]}" }
+fn g { echo g }
+array xs=(a b)
+str t=$(exec f one =xs)
+str u=$(g)
+echo "${t:!} $u ${xs[0]}"'
+    [[ $rc = 0 && -z $err ]] && python3 "$ir_check" isolated ir.json; chk cap.95
+else
+    skip_chk cap.95
+fi
+
+# cap.96 The parent's check of the child's status is an abort point of the
+# parent's own; the child's aborts stay in the child. In ERR, a `: g`
+# attempt resumes after a failed isolated capture in `g` (DD#136), even
+# though `g` otherwise always exits, so ERR's later read of `G` is live and
+# must be checked. Without that abort, only the SSA backstop saw the read.
+run_sash 'ERR {
+  : g
+  echo "after $G" >&2
+}
+fn f { /bin/false }
+fn g { str t=$(exec f); _=${t:!}; exit 3 }
+G=$(/bin/echo x)
+attest G [[ $G == y ]]
+echo unreached'
+[[ $rc != 0 && $err == *':3:8: error [SB5020] ERR incoming `G` may be tainted by acquisition at 7:1; inherited data requires `:!`: tainted variable $G used without attest'* \
+   && $(grep -cE 'error \[SB[0-9]{4}\]' <<< "$err") = 1 ]] \
+    && { run_sash 'ERR {
+  : g
+  echo "after ${G:!}" >&2
+}
+fn f { /bin/false }
+fn g { str t=$(exec f); _=${t:!}; exit 3 }
+G=$(/bin/echo x)
+attest G [[ $G == y ]]
+echo unreached'
+    [[ $rc = 1 && -z $out && $rerr == *"attest: G = 'x' failed the gate
+"*": /bin/false: command failed (exit 1)
+after x" ]]; }; chk cap.96
+
+# cap.97 A descriptor change made in the child stays there. `quiet`'s
+# fd-only `exec` silences only the child's stderr, so ls's error still
+# reaches the parent's. The in-process `$(quiet)` keeps the redirect
+# (DD#139 rule 5) and silences it, so the two outcomes are distinguishable.
+run_sash 'fn quiet { exec 2>/dev/null; echo hi }
+str t=$(exec quiet)
+- /bin/ls /nonexistent-zz
+echo "[${t:!}]"'
+[[ $rc = 0 && $out = "[hi]" && $rerr == *nonexistent-zz* ]] \
+    && cap_runs '[hi]' 'fn quiet { exec 2>/dev/null; echo hi }
+str t=$(quiet)
+- /bin/ls /nonexistent-zz
+echo "[${t:!}]"'; chk cap.97
+
+# cap.98 So does a signal disposition. `f` ignores SIGUSR1 in the child
+# only, so the parent, still at the default, dies of it. The in-process
+# `$(f)` keeps the disposition and survives.
+run_sash 'fn f { signal 10 IGN; echo hi }
+str t=$(exec f)
+echo "[${t:!}]"
+/bin/kill -USR1 $$
+echo survived'
+[[ $rc = 138 && $out = "[hi]" && -z $rerr ]] \
+    && cap_runs '[hi]
+survived' 'fn f { signal 10 IGN; echo hi }
+str t=$(f)
+echo "[${t:!}]"
+/bin/kill -USR1 $$
+echo survived'; chk cap.98
+
+# cap.99 A job the child starts belongs to the child, so the parent's
+# `wait` finds none. The in-process `$(f)` starts the job in the parent,
+# whose `wait` reaps it. Whether the child waits for its jobs before it
+# exits is not pinned: the job here writes nothing.
+cap_runs '[hi] w=-1' 'fn f {
+  /bin/true &
+  echo hi
+}
+str t=$(exec f)
+int w=$(- wait)
+echo "[${t:!}] w=$w"' \
+    && cap_runs '[hi] w=1' 'fn f {
+  /bin/true &
+  echo hi
+}
+str t=$(f)
+int w=$(- wait)
+echo "[${t:!}] w=$(( w > 0 ))"'; chk cap.99
 
 # cap.22 A MALFORMED `$( )` BODY INSIDE DOUBLE QUOTES IS A DIAGNOSTIC. The
 # quoted path's parser was declared `-> Vec<Statement>`, so it had no way to

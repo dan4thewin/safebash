@@ -71,7 +71,7 @@ impl<'a> Emitter<'a> {
 
     pub fn render(mut self) -> Result<String, String> {
         self.admit()?;
-        self.line("// Generated from checked sash JSON IR version 10.");
+        self.line("// Generated from checked sash JSON IR version 11.");
         self.line("#include \"sash/source.hpp\"");
         self.line("");
         let source_names: Vec<_> = self.names.source_names().into_iter().cloned().collect();
@@ -529,19 +529,7 @@ impl<'a> Emitter<'a> {
     }
 
     fn locate<K>(&self, node: &crate::wire::Node<K>, error: String) -> String {
-        if error.contains(", node ") {
-            return error;
-        }
-        let location = match &node.origin {
-            Origin::Exact {
-                start_line,
-                start_column,
-                ..
-            } => format!("{start_line}:{start_column}"),
-            Origin::Enclosing { line, column } => format!("{line}:{column} (enclosing)"),
-            Origin::Generated {} => "generated".to_owned(),
-        };
-        format!("{error} at {location}, node {:?}", node.id)
+        crate::tree::locate(node, error)
     }
 
     fn admit_write(&self, arith: &Arith) -> Result<(), String> {

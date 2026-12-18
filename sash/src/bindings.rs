@@ -538,11 +538,7 @@ impl Resolver {
                 self.rename_reference(name, scope, owner, site, role);
                 self.expr(index, scope, owner);
             }
-            // DD#139: a capture is no scope. Its producer binds no name
-            // (SB5113) and resolves in the enclosing scope.
-            ExprKind::CommandSubstitution(capture) => {
-                self.statement(capture.producer_mut().statement_mut(), scope, owner);
-            }
+            ExprKind::CommandSubstitution(capture) => self.capture(capture, scope, owner),
             ExprKind::DoubleQuoted(parts) | ExprKind::Concat(parts) | ExprKind::Array(parts) => {
                 self.exprs(parts, scope, owner);
             }
@@ -553,6 +549,16 @@ impl Resolver {
             ExprKind::Literal(_) | ExprKind::SingleQuoted(_) => {}
         }
         self.span = outer;
+    }
+
+    /// DD#139: a capture is no scope. Its producer binds no name (SB5113)
+    /// and resolves in the enclosing scope, as does an isolating `exec`
+    /// word (rule 6).
+    fn capture(&mut self, capture: &mut Capture, scope: &Scope, owner: ScopeId) {
+        if let Some(exec) = capture.producer().isolation() {
+            self.own_node(exec.source, owner);
+        }
+        self.statement(capture.producer_mut().statement_mut(), scope, owner);
     }
 
     fn assoc_values(&mut self, pairs: &mut [(String, Expr)], scope: &Scope, owner: ScopeId) {

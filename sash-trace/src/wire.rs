@@ -8,7 +8,7 @@ use serde::de::{Deserialize, Deserializer, Error, MapAccess, SeqAccess, Visitor}
 use serde_json::{Map, Number, Value};
 use std::fmt;
 
-pub const IR_VERSION: u64 = 10;
+pub const IR_VERSION: u64 = 11;
 
 struct Strict(Value);
 

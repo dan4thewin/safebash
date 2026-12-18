@@ -664,8 +664,7 @@ fn try_int_tail_call(
 ) -> Option<BlockId> {
     let unwrapped;
     let val = if let SsaValue::CmdSubstProducer { source, producer } = val {
-        unwrapped =
-            super::functions::suppressed_capture_value(*source, producer.statement(), state)?;
+        unwrapped = super::functions::suppressed_capture_value(*source, producer, state)?;
         &unwrapped
     } else {
         val
@@ -1729,7 +1728,7 @@ fn maybe_capture_condition(
     if !state.result_context.consumes_result() {
         return None;
     }
-    let producer = capture.producer().statement();
+    let producer = capture.producer();
     if super::AttemptSites::status_capture(producer, |name| state.call_class(name)) {
         state.suppressed += 1;
         let after = capture_producer_into(&a.name, a.value.source, producer, state, ssa, block);
@@ -1777,17 +1776,13 @@ fn try_capture_condition(
         // with `state.suppressed` raised, so the commands it runs emit
         // unchecked: the branch consumes their status, so it must not abort.
         // Captures in their operands are lifted checked (DD#55 2026-10-30).
+        // An isolated call (DD#139 rule 6) is a forked child, whose status is
+        // a process's, as an external's is.
         SsaValue::CmdSubstProducer { source, producer }
-            if !capture_condition_head_is_user_fn(producer.statement(), state) =>
+            if producer.is_isolated()
+                || !capture_condition_head_is_user_fn(producer.statement(), state) =>
         {
-            return capture_condition_producer(
-                name,
-                *source,
-                producer.statement(),
-                state,
-                ssa,
-                block,
-            );
+            return capture_condition_producer(name, *source, producer, state, ssa, block);
         }
         _ => return None,
     };
@@ -1804,7 +1799,7 @@ fn try_capture_condition(
 fn capture_condition_producer(
     name: &str,
     source: NodeSource,
-    producer: &Statement,
+    producer: &Producer,
     state: &mut VersionState,
     ssa: &mut SsaProgram,
     block: BlockId,
@@ -1978,9 +1973,10 @@ pub(super) fn capture_func_into(
 
 /// Capture into `target_name` the stdout of a producer the value path does not
 /// lower — a pipeline, a redirected command, an output builtin, a command whose
-/// arguments run value calls, or a suppressed command. `source` is the
-/// substitution's own identity. Returns the block to continue lowering from.
-/// The buffer/memfd choice also determines the result's taint (DD#127).
+/// arguments run value calls, a suppressed command, or an isolated call.
+/// `source` is the substitution's own identity. Returns the block to continue
+/// lowering from. The buffer/memfd choice also determines the result's taint
+/// (DD#127).
 ///
 /// DD#139: a capture is a string assignment from one producer, neither a body
 /// nor a scope, so the producer is lowered in place, in the enclosing scope, as
@@ -1990,14 +1986,19 @@ pub(super) fn capture_func_into(
 /// itself in condition position, so its failing pipeline aborts as it does
 /// elsewhere. A capture *condition* consumes the status through
 /// `state.suppressed`, which stays in force for the commands the producer runs.
+/// An isolated call runs in a forked child instead ([`capture_isolated_into`]).
 pub(super) fn capture_producer_into(
     target_name: &str,
     source: NodeSource,
-    producer: &Statement,
+    producer: &Producer,
     state: &mut VersionState,
     ssa: &mut SsaProgram,
     block: BlockId,
 ) -> BlockId {
+    if producer.is_isolated() {
+        return capture_isolated_into(target_name, source, producer, state, ssa, block);
+    }
+    let producer = producer.statement();
     let site = state.alloc_capture_site();
     let buffered = crate::capture_purity::capture_body_is_pure(
         std::slice::from_ref(producer),
@@ -2021,6 +2022,66 @@ pub(super) fn capture_producer_into(
         target,
     });
     after
+}
+
+/// DD#139 rule 6: `$(exec f …)`. The call is the one stage of a capturing
+/// pipeline, a forked child as any function stage is
+/// ([`build_function_pipeline_stage`]): its operands are evaluated there,
+/// nothing it writes comes back, and the child exits with the call's status,
+/// or 0 for a void `f`. The text is a pipe read, so it is never buffered and
+/// always tainted (DD#127). The status is checked as an external capture's is,
+/// unless the producer's `-` or `!` or a capture condition consumes it. A `-`
+/// leaves it in `$?`, as `$(- /bin/false)` does.
+fn capture_isolated_into(
+    target_name: &str,
+    source: NodeSource,
+    producer: &Producer,
+    state: &mut VersionState,
+    ssa: &mut SsaProgram,
+    mut block: BlockId,
+) -> BlockId {
+    let result_context = std::mem::take(&mut state.result_context);
+    let (stage, negated) = isolated_stage(producer.statement(), state);
+    let (call, _, _) = stage.stage_marks();
+    let mut stages = Vec::new();
+    lower_one_pipeline_stage(call, 0, ssa, state, &mut block, &mut stages);
+    let capture_source = ssa.capture_source(Some(source));
+    state.record_capture_result(Some(source), CaptureResultKind::Stdout);
+    let target = state.define_replacement(target_name);
+    ssa.block_mut(block).insts.push(SsaInst::Pipeline {
+        stages,
+        capture: PipelineCapture::Value {
+            target,
+            source: capture_source,
+        },
+        checked: !producer.status_consumed() && state.suppressed == 0,
+        suppressed: vec![],
+        negated: vec![],
+    });
+    if negated {
+        ssa.block_mut(block).insts.push(SsaInst::internal(
+            BuiltinCmd::NegateTestResult,
+            vec![],
+            state.suppressed == 0,
+        ));
+    }
+    state.result_context = result_context;
+    block
+}
+
+/// The stage an isolated producer runs, beneath a `!`'s one-stage pipeline,
+/// and whether that `!` negates it. DD#70: the `!` must be consumed.
+fn isolated_stage<'a>(producer: &'a Statement, state: &mut VersionState) -> (&'a Statement, bool) {
+    let StmtKind::Pipeline(p) = &producer.kind else {
+        return (producer, false);
+    };
+    let [stage] = p.commands.as_slice() else {
+        unreachable!("`capture::convert` isolates a call only beneath a one-stage pipeline");
+    };
+    if p.negated {
+        check_negation_must_consume(producer, state);
+    }
+    (stage, p.negated)
 }
 
 /// Re-extract the call args from the original `$(…)` expression. The

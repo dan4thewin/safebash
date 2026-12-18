@@ -16,6 +16,7 @@ record!(Facts {
     function_outputs: Vec<FunctionOutput>,
     input_observations: Vec<InputVisits>,
     loop_transfers: Vec<NodeFact<LoopTransfer>>,
+    isolated_captures: Vec<u64>,
     source_fds: Vec<i32>,
     external_dependencies: Vec<String>,
     native_lowering: NativeLowering,

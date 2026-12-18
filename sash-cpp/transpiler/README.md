@@ -1,6 +1,6 @@
 # sash-to-cpp
 
-An in-tree, independent Rust consumer of [sash JSON IR version 10](../../docs/IR.md),
+An in-tree, independent Rust consumer of [sash JSON IR version 11](../../docs/IR.md),
 emitting C++17 against [sash-cpp](../README.md). It imports neither
 the compiler crate nor its AST and does not link the native Rust runtime.
 This is the signal-free first slice plus regex, bounded generated pipelines
@@ -135,7 +135,7 @@ Private declarations come from the body's checked lexical owner and each
 owned binding's checked type, with ordinary C++ value initialization at entry.
 Globals, enclosing locals, arguments, slots and predicate binders are not
 reinitialized there. Native private-initialization rows no longer supply
-this inventory: an empty array produces identical C++. JSON10 still requires
+this inventory: an empty array produces identical C++. JSON11 still requires
 the field and checks supplied rows for valid origins, ownership, types and
 duplicates.
 
@@ -149,7 +149,7 @@ type; stdout captures require a checked string type. Buffer eligibility,
 taint and separate status/verdicts remain independent. Native capture-result
 rows are consistency evidence, not emission inputs: empty evidence preserves
 generated C++, while supplied rows must agree with the source identity,
-origin, containing capture expression, channel and type. JSON10 still requires the field;
+origin, containing capture expression, channel and type. JSON11 still requires the field;
 missing or unresolved source acquisition facts refuse rather than default.
 
 Parent-reader selection and verdict participation use the final checked source
@@ -158,7 +158,7 @@ parent-reader pipeline; DD139 rejects read/readline stages and reader loops
 directly inside the capture's own pipeline producer.
 Final `read`/`readline` participates unless discarded; a final reader loop does
 not contribute a reader verdict. Native launch/completion visits are consistency
-evidence, not emission inputs. JSON10 still requires `observations`, but clearing
+evidence, not emission inputs. JSON11 still requires `observations`, but clearing
 that array leaves these programs' generated C++ unchanged. Supplied launches
 require normal completion at every site; repeated visits must agree with each
 other and the source. Discarded-probe orphan completions remain allowed.
@@ -167,7 +167,7 @@ Handler presence comes from the source program; global storage comes from
 checked bindings and types. Native handler-input rows are optional consistency
 evidence: empty evidence preserves generated C++, while supplied entries must
 name existing handlers and pass the existing duplicate, global-binding and
-native-variable checks. JSON10 still requires the field. Canonical contextual
+native-variable checks. JSON11 still requires the field. Canonical contextual
 ERR imports now come from checked source preparation, independently of native
 copies. They and source/SSA taint-enforcement provenance remain required.
 Source checking now rejects scratch writes through collection arguments,
@@ -177,7 +177,7 @@ Caught-scratch read permissions still depend on native regex proof.
 
 Native lowering observations are not a portable execution plan. Resolved
 dependencies and exec targets now come from shared source resolution, even
-though JSON10 retains exec targets under `native_lowering`. The producer
+though JSON11 retains exec targets under `native_lowering`. The producer
 supplies absolute paths; the consumer independently rejects relative or
 NUL-containing paths in edited JSON and does not resolve PATH again.
 Producer preparation, remaining safety checks (including ERR readonly checking)
@@ -267,7 +267,7 @@ larger than this manifest.
 | `echo`, `write`, `:` | Existing output formatting and operand effects; no-op still evaluates its words. No inferred success can hide a runtime failure. |
 | `wait`, `getcpid`, `waitstatus` | Wait supplies an integer PID, not an ordinary command status, through admitted value/arithmetic forms or explicit statement discard. Its separate wait-status latch retains the reaped outcome. Omitted/nonpositive source selectors use native's current wait-any behavior; positive selectors retain runtime range checking. Public wait can reap a reader's producer without losing its private completion or replaying the result publicly. |
 | `close` | One literal nonnegative i32 fd present in the retained source-FD inventory. Bare failure checks status 1; conditions, explicit discard and status forwarding preserve the result. Closing does not rebind saved invoker channels. |
-| `exec` | Fd-only redirects and empty exec, including in functions and handlers. Admitted persistent targets, including arithmetic, evaluate lazily immediately before application. Operand failures propagate independently of setup handling; the whole list commits descriptor bindings and invoker channels only after successful setup, without rolling back earlier file effects. Command-bearing exec uses the retained absolute, NUL-free JSON10 target in main, named/integer functions, handlers, jobs and function-stage bodies. Authored bare names use that retained external path. Replacement preserves the current PID without another fork. Its attached redirects are temporary, arguments-first and applied one target at a time. Recoverable setup is status 1 and supports compatible handling/forwarding; discard still checks it. Source argv/NUL errors (1) and exec syscall failures (127) are terminal, not inspectable results. DD139's isolated `$(exec f)` remains pending, not an admitted extension. |
+| `exec` | Fd-only redirects and empty exec, including in functions and handlers. Admitted persistent targets, including arithmetic, evaluate lazily immediately before application. Operand failures propagate independently of setup handling; the whole list commits descriptor bindings and invoker channels only after successful setup, without rolling back earlier file effects. Command-bearing exec uses the retained absolute, NUL-free JSON11 target in main, named/integer functions, handlers, jobs and function-stage bodies. Authored bare names use that retained external path. Replacement preserves the current PID without another fork. Its attached redirects are temporary, arguments-first and applied one target at a time. Recoverable setup is status 1 and supports compatible handling/forwarding; discard still checks it. Source argv/NUL errors (1) and exec syscall failures (127) are terminal, not inspectable results. DD139's isolated `$(exec f)` is refused, not an admitted extension. |
 | `exit`, `fail`, `return`, `break`, `continue` | Current cause-based terminal routes and matching named-function returns/forwarding. Counted loop transfers use retained destinations within the executable body, including across nested reader callbacks. Readers close/wait and check producer outcomes before resuming pending return/break/continue; C-for continue executes the destination's update once. Unresolved or body-external destinations refuse, never target the nearest loop implicitly. Captures contain no return or control-flow body. |
 | `attest`, `unset` | Standalone and caught scalar/Array/Map test attests retain checked subjects, owners and typed predicate reads. Collection predicates evaluate once per reached cell and stop at the first failure; empty collections pass. Scalar converting attests parse a checked String/Int source, evaluate the call-free integer RHS only on success and publish its completed Int target. The source's bytes/type stay unchanged. Caught conversion resets the target to zero before the attempt; statement conversion retains an existing target until publication. Caught truth projects to numeric status 0/1. Collection-converting, discarded and forwarded attests refuse. Cell and whole-collection unset preserve typed identity; scalar unset refuses. |
 | `command_substitution` | One admitted `producer` statement: a named call, external command, eligible value builtin or permitted pipeline, with supported wrappers/redirects. Otherwise-supported word positions include binding RHSs, arguments, interpolation, collection elements, keys/indexes and test/dispatch operands. Direct integer function values and admitted value intrinsics are distinct from stdout; regex values and parser-normalized substitution sugar/chains remain admitted. Expression-keyed acquisition facts select real memory buffering or kernel storage; the consumer does not infer eligibility. Reached operands evaluate once in source order into owned values; outer condition/discard does not handle their failures. The producer executes in place and has no capture-owned bindings or control context. A named callee retains its own function scope. Eligible named-predicate conditions preserve bytes, full status and actual truth independently, publishing each completed true/false attempt even when empty. DD139 rejects anonymous lists, declarations, loops, readers and returns; moving them into a named function is source migration, not a new consumer feature. |
@@ -279,8 +279,8 @@ larger than this manifest.
 Other operations are explicit refusals, including
 `group`, direct slurp conditions, signal operations/relevance and best-effort/ERR
 attempts. Native-only `NB` and `--trace` (DD138) are not C++ capabilities.
-Isolated `$(exec f)` remains pending under the native
-[capture-exec-fork](../../notes/tasks/capture-exec-fork.md) owner.
+Isolated `$(exec f)`, listed in `isolated_captures`, is refused before
+operation validation: its written head is the isolation word, not replacement.
 Pipelines and capture producers still require admitted operands and called bodies;
 they do not bypass the table's self-tail, value or control-form limits.
 This is a capability limit, not a new native-language rejection. No clean

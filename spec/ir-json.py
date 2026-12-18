@@ -23,7 +23,7 @@ def load(path):
     raw = pathlib.Path(path).read_bytes()
     assert raw.endswith(b"\n")
     data = json.loads(raw)
-    assert data["ir_version"] == 10
+    assert data["ir_version"] == 11
     assert data["producer"]["name"] == "sash"
     assert data["capabilities"] == {
         "signal_plan": {"status": "unavailable"},
@@ -229,6 +229,34 @@ def capture_results(data):
                for row in getters)
 
 
+def isolated(data):
+    facts = data["facts"]
+    captures = {node["id"]: node for node in nodes(data, "command_substitution")}
+    # DD#139 rule 6: the producer is written as authored, `exec f ARGS`, and
+    # the fact names which captures mean the forked call rather than `exec`.
+    assert facts["isolated_captures"] == sorted(facts["isolated_captures"])
+    [isolated] = facts["isolated_captures"]
+    [buffered] = set(captures) - {isolated}
+    producer = captures[isolated]["producer"]
+    assert producer["kind"] == "command" and producer["name"]["value"] == "exec"
+    assert [arg["value"] for arg in producer["args"][:2]] == ["f", "one"]
+    # Facts keyed by that command describe the call `f one =xs`.
+    [call] = [row for row in facts["operations"] if row["source"]["node"] == producer["id"]]
+    assert call["name"] == "f" and call["target"] == {"kind": "function"}
+    [slots] = [row for row in facts["collection_calls"] if row["callee"] == "f"]
+    assert slots["source"]["node"] == producer["id"]
+    assert [(row["name"], row["position"]) for row in slots["arguments"]] == [("xs", 1)]
+    # Only output returns, on a pipe and never through a buffer.
+    kinds = {row["node"]: row["value"]["classification"] for row in facts["acquisitions"]}
+    assert kinds[isolated] == {"kind": "output", "buffer_eligible": False}
+    assert kinds[buffered] == {"kind": "output", "buffer_eligible": True}
+    lower = [row["fact"] for row in facts["native_lowering"]["observations"]]
+    assert any(row["kind"] == "pipeline" and row["capture"]["transport"] == "pipe"
+               and row["capture"]["source"]["source"]["node"] == isolated for row in lower)
+    assert not any(row["kind"] == "capture_start" and row["source"]["source"]["node"] == isolated
+                   for row in lower)
+
+
 def observations(data):
     facts = data["facts"]
     acquisitions = [row["value"]["classification"] for row in facts["acquisitions"]]
@@ -314,7 +342,8 @@ CHECKS = {
     "escaping": escaping, "embedded": embedded, "empty": empty,
     "source_names": source_names, "exact_values": exact_values,
     "collections": collections, "capture_results": capture_results,
-    "observations": observations, "provenance": provenance, "storage": storage,
+    "observations": observations, "isolated": isolated, "provenance": provenance,
+    "storage": storage,
     "modifiers": modifiers,
 }
 
