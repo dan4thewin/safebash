@@ -5,8 +5,9 @@ modified: 2026-12-18
 
 ## Focus
 
-**Converter integration (2026-12-18).** DG directed folding
-`sash-convert-713` into main. The six repairs and four non-capture follow-ons
+**Converter repairs are on main (2026-12-18).** DG directed folding
+`sash-convert-713` into main. Merge `ae999396` is pushed on both branches,
+with both histories retained. The six repairs and four non-capture follow-ons
 are complete ([713.01](journal/713.01-source-anchored-converter-guidance.md)
 through [713.09](journal/713.09-shallow-converter-walker.md)).
 Integration preserves current DD139 capture refusals and main's newer
