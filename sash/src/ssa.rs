@@ -1698,6 +1698,10 @@ pub enum SsaValue {
     TableValue {
         array: VarRef,
         index: VarRef,
+        /// DD#134: the collection's cells are ints, so the binder is an int
+        /// (`v=${a[K]}`). Int context reads the cell raw; a string cell can
+        /// never reach int context, because SB4030 refuses that binder.
+        is_integer_value: bool,
     },
     /// Table key by positional index: sash_table_key(table, i)
     /// Used for `for k in "${!arr[@]}"` iteration.
@@ -1788,7 +1792,7 @@ impl SsaValue {
                     f(array);
                 }
             }
-            Self::TableValue { array, index } | Self::TableKey { array, index } => {
+            Self::TableValue { array, index, .. } | Self::TableKey { array, index } => {
                 f(array);
                 f(index);
             }
@@ -1870,7 +1874,7 @@ impl SsaValue {
             | Self::ParamExpansion { var, .. }
             | Self::Subscript { array: var, .. }
             | Self::ArraySplat { array: var, .. } => f(var),
-            Self::TableValue { array, index } | Self::TableKey { array, index } => {
+            Self::TableValue { array, index, .. } | Self::TableKey { array, index } => {
                 f(array);
                 f(index);
             }
@@ -3396,6 +3400,30 @@ pub(crate) fn int_cell_in_int_context(backend: &str) -> ! {
     )
 }
 
+/// DD#134: a collection loop binds `NAME=${COLL[K]}`, so the binder has its
+/// collection's element type, and the checker refuses a binder of the other
+/// type (SB4030). `transform::pipelines::loop_binding_value` sets
+/// `TableValue::is_integer_value` from the resolved collection, never from the
+/// binder, so a backend lowering an int cell into a string binder, or a string
+/// cell into an int one, has found the checked types and the SSA out of step.
+///
+/// A conversion is the wrong repair for either. Rendering the int would
+/// perform the conversion DD#134 says a loop header cannot, and `atoi` of a
+/// string cell answers 0 for any text that is not a number.
+pub(crate) fn table_value_in_wrong_context(backend: &str, is_integer_value: bool) -> ! {
+    let (cells, context) = if is_integer_value {
+        ("an int", "string")
+    } else {
+        ("a string", "int")
+    };
+    panic!(
+        "ICE: {backend} lowered a collection loop's TableValue over {cells} \
+         collection in {context} context. A loop binder takes its collection's \
+         element type (DD#134) and SB4030 refuses a binder of the other type, \
+         so the checked types and the SSA disagree."
+    )
+}
+
 /// One part of a substring operand, as an integer constant.
 ///
 /// An empty part is the omitted length of `${s:1:}`, which bash also reads as
@@ -3959,6 +3987,7 @@ mod value_walk_tests {
             SsaValue::TableValue {
                 array: var(),
                 index: var(),
+                is_integer_value: false,
             },
             SsaValue::TableKey {
                 array: var(),
@@ -4040,6 +4069,7 @@ mod value_walk_tests {
             SsaValue::TableValue {
                 array: var("values"),
                 index: var("value_index"),
+                is_integer_value: false,
             },
             SsaValue::TableKey {
                 array: var("keys"),
@@ -4081,6 +4111,7 @@ mod value_walk_tests {
                 SsaValue::TableValue {
                     array: var("values"),
                     index: var("value_index"),
+                    is_integer_value: false,
                 },
                 SsaValue::TableKey {
                     array: var("keys"),

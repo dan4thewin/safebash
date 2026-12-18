@@ -1655,7 +1655,15 @@ fn lower_value_as_str_aggregate(e: &mut Emit, value: &SsaValue, types: &VarTypes
             types,
         ),
         // Phase 5: table iteration helpers (for x in "${arr[@]}").
-        SsaValue::TableValue { array, index } => emit_table_value(e, &array.name, index, types),
+        SsaValue::TableValue {
+            array,
+            index,
+            is_integer_value: false,
+        } => emit_table_value(e, &array.name, index, types),
+        SsaValue::TableValue {
+            is_integer_value: true,
+            ..
+        } => crate::ssa::table_value_in_wrong_context("the C backend", true),
         SsaValue::TableKey { array, index } => emit_table_key(e, &array.name, index, types),
         // DD#91: `${x:!}` is a pure taint annotation — emit exactly what the
         // bare expansion would. Without this arm it fell to the `_` catch-all
@@ -1866,6 +1874,18 @@ fn lower_value_as_int(e: &mut Emit, value: &SsaValue, types: &VarTypes) -> Strin
             true_val,
             false_val,
         } => emit_ternary_as_int_c(e, cond, true_val, false_val, types),
+        // DD#134: mirrors native's lower_table_cell_as_int.
+        SsaValue::TableValue {
+            array,
+            index,
+            is_integer_value: true,
+        } => emit_table_cell_as_int(e, &array.name, index, types),
+        SsaValue::TableValue {
+            is_integer_value: false,
+            ..
+        } => crate::ssa::table_value_in_wrong_context("the C backend", false),
+        // DD#91: `Trusted` overrides taint only; mirrors native.
+        SsaValue::Trusted { source } => lower_value_as_int(e, source, types),
         // DD#76: an int cell handled in lower_disposition_as_int_c.
         // DD#77 arith disposition (:- / :?) handled in lower_disposition_as_int_c.
         _ => {
@@ -4879,9 +4899,8 @@ fn arrjoin_separator<'a>(operator: &str, operand: &'a str) -> &'a str {
     }
 }
 
-/// SsaValue::TableValue { array, index }. Mirrors
-/// lower_table_value_value (codegen/values.rs:732). Used by
-/// `for x in "${arr[@]}"` iteration.
+/// A string collection's `SsaValue::TableValue`. Mirrors native's
+/// `lower_table_value_value`; used by `for x in @a` iteration.
 fn emit_table_value(e: &mut Emit, array: &str, index: &VarRef, types: &VarTypes) -> CStr {
     let table_expr = lookup_table_var(array, types);
     let idx_int = lower_value_as_int(e, &SsaValue::Var(index.clone()), types);
@@ -4895,6 +4914,21 @@ fn emit_table_value(e: &mut Emit, array: &str, index: &VarRef, types: &VarTypes)
     )
     .unwrap();
     (format!("{}_p", t), format!("{}_l", t))
+}
+
+/// DD#134: an int collection's `SsaValue::TableValue`, as the raw i64 that
+/// `sash_table_cell` leaves in its length. Mirrors native's
+/// `lower_table_cell_as_int`.
+fn emit_table_cell_as_int(e: &mut Emit, array: &str, index: &VarRef, types: &VarTypes) -> String {
+    let table_expr = lookup_table_var(array, types);
+    let idx_int = lower_value_as_int(e, &SsaValue::Var(index.clone()), types);
+    let t = e.fresh();
+    writeln!(
+        e.out,
+        "    i64 {t}; (void)sash_table_cell((SashTable*){table_expr}, {idx_int}, &{t});"
+    )
+    .unwrap();
+    t
 }
 
 /// SsaValue::TableKey { array, index }. Mirrors
@@ -5065,6 +5099,27 @@ mod tests {
                 assert!(message.contains("SB4030"), "{message}");
             }
         }
+    }
+
+    #[test]
+    fn a_loop_binding_cannot_lower_as_the_other_element_type() {
+        let binding = |is_integer_value| SsaValue::TableValue {
+            array: VarRef::new("a", 1),
+            index: VarRef::new_typed("i", 1, VarType::Int),
+            is_integer_value,
+        };
+        assert_ice(
+            || {
+                lower_value_as_int(&mut Emit::new(), &binding(false), &VarTypes::new());
+            },
+            "over a string collection in int context",
+        );
+        assert_ice(
+            || {
+                lower_value_as_str(&mut Emit::new(), &binding(true), &VarTypes::new());
+            },
+            "over an int collection in string context",
+        );
     }
 
     // `ice_unreachable_command` is the c backend's "this variant cannot be a

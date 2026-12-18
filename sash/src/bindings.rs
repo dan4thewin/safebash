@@ -2276,9 +2276,11 @@ exit 0
                         vec![Some(VarType::String), Some(VarType::String)]
                     )
                 ),
+                // DD#134: the binder takes the int collection's element
+                // type; the `@values` header word itself still renders text.
                 (
                     "integer_cell".to_string(),
-                    (VarType::String, vec![Some(VarType::String)])
+                    (VarType::Int, vec![Some(VarType::String)])
                 ),
             ]
             .into_iter()

@@ -391,13 +391,15 @@ for x in a b {
 }'
 [[ $rc != 0 && -z $out && $err == *SB4030* ]]; chk 86.39
 
-# 86.40 same through a splat: the items come from a string array.
+# 86.40 same through a splat: the items come from a string array. Since
+#       DD#134 a collection loop binds each element as `x=${a[K]}` does, and
+#       its diagnostic says so (134.11 is the other direction).
 run_sash 'int x=5
 array a=(p q)
 for x in @a {
   echo "$x"
 }'
-[[ $rc != 0 && -z $out && $err == *SB4030* ]]; chk 86.40
+[[ $rc != 0 && -z $out && $err == *'3:10: error [SB4030] cannot bind string elements of `a` to int loop variable `x` — a collection loop binds each element as `x=${a[K]}` does'* ]]; chk 86.40
 
 # 86.41 and inside a function, where the declaration is a local.
 run_sash 'fn f {

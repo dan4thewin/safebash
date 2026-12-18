@@ -2737,8 +2737,9 @@ pub unsafe extern "C" fn sash_table_value(
 /// The positional cell exactly as stored — [`sash_table_value`] without the
 /// rendering. An int cell comes back as `(null, the i64)`, so a copy into
 /// another int collection stores the same integer rather than its text
-/// (DD#76). Only that copy may use it: every other positional reader needs
-/// text and must call `sash_table_value`.
+/// (DD#76), and an int collection's loop binder takes the integer itself
+/// (DD#134). Only those two readers may use it: every other positional reader
+/// needs text and must call `sash_table_value`.
 #[no_mangle]
 pub unsafe extern "C" fn sash_table_cell(
     t: *const SashTable,

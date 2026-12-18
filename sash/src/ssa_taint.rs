@@ -1696,6 +1696,7 @@ mod tests {
             &SsaValue::TableValue {
                 array: vref("m"),
                 index: vref("i"),
+                is_integer_value: false,
             },
             &tainted("m_1"),
         );

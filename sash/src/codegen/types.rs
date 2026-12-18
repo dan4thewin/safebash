@@ -196,7 +196,9 @@ pub(super) struct ExternFuncs {
     pub(super) table_get: cranelift_module::FuncId,
     pub(super) table_len: cranelift_module::FuncId,
     pub(super) table_value: cranelift_module::FuncId,
-    /// `sash_table_cell`: an int collection's cell copied raw (DD#76).
+    /// `sash_table_cell`: an int collection's cell read raw (DD#76), to copy
+    /// it into another int collection or bind it to an int loop variable
+    /// (DD#134).
     pub(super) table_cell: cranelift_module::FuncId,
     pub(super) table_join: cranelift_module::FuncId,
     pub(super) table_key: cranelift_module::FuncId,

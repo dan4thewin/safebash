@@ -38,6 +38,11 @@ fn emit_for_bound(
 /// `for k in @m` binds the KEY, `for v in @a` the VALUE. Hoisted out of
 /// `lower_for_array`, which emits it once per SSA pass.
 ///
+/// DD#134: a value carries its collection's element type, read from the
+/// resolved collection rather than from the binder. The checker typed the
+/// binder from the same element type, so codegen can test the two against
+/// each other.
+///
 /// DD#91: `vouched` carries the `!` taint override from `for v in @{a:!}`. The
 /// binding is wrapped in `Trusted`, which codegen lowers as its source — the
 /// emitted code is identical and only the taint passes read it. Without the
@@ -49,7 +54,12 @@ fn loop_binding_value(use_keys: bool, array: VarRef, index: &VarRef, vouched: bo
     let bind = if use_keys {
         SsaValue::TableKey { array, index }
     } else {
-        SsaValue::TableValue { array, index }
+        let is_integer_value = array.var_type == VarType::Int;
+        SsaValue::TableValue {
+            array,
+            index,
+            is_integer_value,
+        }
     };
     if vouched {
         SsaValue::Trusted {

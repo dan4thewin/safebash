@@ -2441,37 +2441,95 @@ fn record_bare_collection_value(a: &Assignment, env: &mut TypeEnv) {
     }
 }
 
-/// Bare assignment: a new variable gets the RHS type on first use. An
-/// already-typed variable must match — except (DD#30 refinement) an already-int
-/// LHS accepts a bare numeric literal (`int x=0; x=5` aligns with `int x=5`;
-/// `int array a=(…); a[i]=99` matches int-init), mirroring the
-/// declaration-init `is_numeric_literal` exception. The variable keeps its
-/// declared int type (no re-declare).
 /// DD#86: a `for` header BINDS its variable, exactly as an assignment does,
 /// so it is type-checked exactly as an assignment is. Without this, a loop
 /// over string words into an `int` variable was accepted and every iteration
 /// silently bound **0** — while the equivalent bare assignment was SB4030.
 ///
-/// An *undeclared* loop variable is introduced by the header as a **string**,
-/// because a word list binds words. That is the same instantiation a bare
-/// assignment performs (`x=5` holds `"5"`, not 5), so it earns the same
-/// treatment in arithmetic: `(( sum += x ))` is SB4030 and must carry a
-/// disposition, `(( sum += ${x:-0} ))`.
+/// An *undeclared* loop variable over a word list is introduced by the header
+/// as a **string**, because a word list binds words. That is the same
+/// instantiation a bare assignment performs (`x=5` holds `"5"`, not 5), so it
+/// earns the same treatment in arithmetic: `(( sum += x ))` is SB4030 and must
+/// carry a disposition, `(( sum += ${x:-0} ))`.
 ///
 /// This is not a restriction on counting loops — it is a redirection to the
 /// form that means one. `for (( i = 10; i < 40; i += 10 ))` binds a genuine
 /// int and needs no disposition (DG, 2026-09-17). The word-list header is for
 /// words; the arithmetic header is for numbers.
+///
+/// DD#134: a collection header binds each element as `v=${a[K]}` would, so
+/// an undeclared binder takes the element type. Iterating an `int array` or
+/// `int map` binds ints and `(( sum += v ))` needs no disposition. Inside a
+/// function a slot's element type is its one inferred signature's (DD#100).
 fn check_for_binding_type(f: &For, env: &mut TypeEnv, errors: &mut Vec<TypeError>) {
+    let collection = iterated_collection(f);
     if !env.bound.contains(&f.variable) {
-        env.declare(&f.variable, VarType::String);
+        let binds = collection.map_or(VarType::String, |(_, name)| env.var_type(name));
+        env.declare(&f.variable, binds);
         return;
     }
     let ltype = env.var_type(&f.variable);
-    let Some((word, rtype)) = first_binding_mismatch(&f.words, ltype, env) else {
-        return;
+    let error = match collection {
+        Some((word, name)) => element_binding_error(f, word, name, ltype, env),
+        None => word_binding_error(f, ltype, env),
     };
-    errors.push(TypeError {
+    errors.extend(error);
+}
+
+/// The header word and collection name of `for v in @a` / `for v in @{a:!}`.
+/// Every other header binds strings: a word list, `$(keys …)` and `argv` bind
+/// words, and the implicit `args` array holds strings, so `@args` does too.
+/// SB5034, SB5026 and SB5027 have already refused a dispositioned, quoted or
+/// mixed splat, so a collection header is always this one word.
+fn iterated_collection(f: &For) -> Option<(&Expr, &str)> {
+    let [word] = f.words.as_slice() else {
+        return None;
+    };
+    let ExprKind::ParameterExpansion(pe) = &word.kind else {
+        return None;
+    };
+    (pe.operator.as_deref() == Some("arrvals")).then_some((word, pe.name.as_str()))
+}
+
+/// DD#134: an existing binder must already have the element type, as
+/// `v=${a[K]}` requires. A header has no spelling for a conversion, so the
+/// repair is a fresh binder converted in the body.
+fn element_binding_error(
+    f: &For,
+    word: &Expr,
+    name: &str,
+    ltype: VarType,
+    env: &TypeEnv,
+) -> Option<TypeError> {
+    let rtype = env.var_type(name);
+    (rtype != ltype).then(|| TypeError {
+        message: format!(
+            "cannot bind {} elements of `{name}` to {} loop variable `{var}` — \
+             a collection loop binds each element as `{var}=${{{name}[K]}}` \
+             does, and a variable does not change type (DD#134); a loop header \
+             cannot convert, so iterate with a fresh variable `VAR` and convert \
+             it in the body: {}",
+            type_name(rtype),
+            type_name(ltype),
+            element_conversion(ltype, &f.variable),
+            var = f.variable,
+        ),
+        span: word.span,
+    })
+}
+
+/// The in-body conversion into the existing binder `var`; `VAR` stands for the
+/// fresh binder, which the author names.
+fn element_conversion(to: VarType, var: &str) -> String {
+    match to {
+        VarType::String => format!("`{var}=\"$VAR\"`"),
+        VarType::Int => format!("`{var}=$(( ${{VAR:-0}} ))` or `{var}=$(( ${{VAR:?msg}} ))`"),
+    }
+}
+
+fn word_binding_error(f: &For, ltype: VarType, env: &TypeEnv) -> Option<TypeError> {
+    let (word, rtype) = first_binding_mismatch(&f.words, ltype, env)?;
+    Some(TypeError {
         message: format!(
             "cannot bind {} value to {} loop variable `{}` — a `for` header \
              binds its variable like an assignment, and a variable does not \
@@ -2484,7 +2542,7 @@ fn check_for_binding_type(f: &For, env: &mut TypeEnv, errors: &mut Vec<TypeError
         // The offending word, not the whole header: with several words only
         // one may be wrong.
         span: word.span,
-    });
+    })
 }
 
 /// The first header word whose type the loop variable cannot take, with that
@@ -2502,6 +2560,12 @@ fn first_binding_mismatch<'a>(
     })
 }
 
+/// Bare assignment: a new variable gets the RHS type on first use. An
+/// already-typed variable must match — except (DD#30 refinement) an already-int
+/// LHS accepts a bare numeric literal (`int x=0; x=5` aligns with `int x=5`;
+/// `int array a=(…); a[i]=99` matches int-init), mirroring the
+/// declaration-init `is_numeric_literal` exception. The variable keeps its
+/// declared int type (no re-declare).
 fn check_assign_type_match(
     a: &Assignment,
     span: Span,

@@ -721,7 +721,7 @@ Passing collections
 ```bash
 fn total -> int {
   int sum=0
-  for v in @A { (( sum += ${v:-0} )) }
+  for v in @A { (( sum += v )) }
   return $sum
 }
 int array prices=(3 4 5)

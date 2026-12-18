@@ -5,7 +5,7 @@
 set -eu
 . common.sh
 setup control_flow
-plan=179
+plan=193
 echo "1..$plan" >&3
 
 set +e
@@ -152,6 +152,110 @@ run_sash 'for (( i=0, j=10; i < 3; i++, j-- )); do echo "$i $j"; done'
 # cf.f10 for-loop variable persists after loop ends (sash semantics)
 run_sash 'for x in a b c; do :; done; echo $x'
 [[ $rc = 0 && $out = "c" && -z $err ]]; chk cf.f10
+
+# --- DD#134: a collection loop binds its collection's element type ---
+
+# 134.1 iterating an int array binds ints: the header binds each element as
+#       `v=${a[K]}` does, so the binder is usable in arithmetic as it stands.
+run_sash 'int array a=(1 2 3)
+int s=0
+for v in @a { (( s += v )) }
+echo $s'
+[[ $rc = 0 && $out = "6" && -z $err && -z $rerr ]]; chk 134.1
+
+# 134.2 an int map's values bind ints too.
+run_sash 'int map m=([x]=4 [y]=5)
+int s=0
+for v in @m { (( s += v )) }
+echo $s'
+[[ $rc = 0 && $out = "9" && -z $err && -z $rerr ]]; chk 134.2
+
+# 134.3 a collection slot takes its element type from the function's single
+#       inferred signature (DD#100): here `@A` is an int array.
+run_sash 'fn add_up { int s=0; for v in @A { (( s += v )) }; echo $s }
+int array a=(1 2 3)
+add_up =a'
+[[ $rc = 0 && $out = "6" && -z $err && -z $rerr ]]; chk 134.3
+
+# 134.4 ...including a forwarded slot, typed by the outer call.
+run_sash 'fn add_up { int s=0; for v in @A { (( s += v )) }; echo $s }
+fn relay { add_up =A }
+int array a=(1 2 3)
+relay =a'
+[[ $rc = 0 && $out = "6" && -z $err && -z $rerr ]]; chk 134.4
+
+# 134.5 a vouched header `@{a:!}` over an int array binds ints as well.
+run_sash 'int array a=(5 6)
+int s=0
+for v in @{a:!} { (( s += v )) }
+echo $s'
+[[ $rc = 0 && $out = "11" && -z $err && -z $rerr ]]; chk 134.5
+
+# 134.6 the loop visits present cells only: a hole left by `unset` before the
+#       loop is skipped, through the int binder's raw cell read.
+run_sash 'int array a=(1 2 3 4)
+unset a[2]
+int s=0
+for v in @a { (( s += v )) }
+echo "$s $(len a)"'
+[[ $rc = 0 && $out = "7 3" && -z $err && -z $rerr ]]; chk 134.6
+
+# 134.7 an int binder renders its cell exactly, negative and largest values
+#       included.
+run_sash 'int array a=(-2 0 9223372036854775807)
+for v in @a { echo "$v" }'
+[[ $rc = 0 && $out = $'-2\n0\n9223372036854775807' && -z $err && -z $rerr ]]; chk 134.7
+
+# 134.8 the binder keeps its type after the loop (a variable does not change
+#       type, DD#86), so the last element is still an int.
+run_sash 'int array a=(3 4)
+for v in @a { : }
+echo $(( v * 2 ))'
+[[ $rc = 0 && $out = "8" && -z $err && -z $rerr ]]; chk 134.8
+
+# 134.9 over an empty int collection the binder keeps an int's meaningful
+#       zero.
+run_sash 'int array a=()
+for v in @a { echo never }
+echo "after=$v"'
+[[ $rc = 0 && $out = "after=0" && -z $err && -z $rerr ]]; chk 134.9
+
+# 134.10 an int binder has an int's restrictions: a substring is SB4030, as it
+#        is for any int variable.
+run_sash 'int array a=(31 42)
+for v in @a { echo ${v:0:1} }'
+[[ $rc != 0 && -z $out && $err == *'2:20: error [SB4030] substring of int variable `v`'* ]]; chk 134.10
+
+# 134.11 an existing `str` binder cannot take an int collection's elements,
+#        just as `v=${a[K]}` could not; a header cannot convert, so the repair
+#        iterates a fresh variable and converts in the body. The other
+#        direction is 86.40.
+run_sash 'str v=start
+int array a=(1 2)
+for v in @a { echo "$v" }
+echo "$v"'
+[[ $rc != 0 && -z $out && $err == *'3:10: error [SB4030] cannot bind int elements of `a` to string loop variable `v` — a collection loop binds each element as `v=${a[K]}` does'* && $err == *'iterate with a fresh variable `VAR` and convert it in the body: `v="$VAR"`'* ]]; chk 134.11
+
+# 134.12 a slot is typed by the function's signature, so a string collection
+#        passed as `@A` cannot bind an existing `int` loop variable either.
+run_sash 'fn first_num { int v=0; for v in @A { : }; echo $v }
+array b=(x)
+first_num =b'
+[[ $rc != 0 && -z $out && $err == *'1:34: error [SB4030] cannot bind string elements of `A` to int loop variable `v` — a collection loop binds each element as `v=${A[K]}` does'* && $err == *'`v=$(( ${VAR:-0} ))`'* ]]; chk 134.12
+
+# 134.13 DD#134 rule 4: `@args` still binds strings (arguments are words), so
+#        arithmetic on its binder still needs a disposition.
+run_sash 'fn add_args { int s=0; for v in @args { (( s += v )) }; echo $s }
+add_args 1 2'
+[[ $rc != 0 && -z $out && $err == *'error [SB4030] bare string `v` in arithmetic'* ]]; chk 134.13
+
+# 134.14 ...and so does `$(keys m)`, even over an int map: its keys are
+#        strings.
+run_sash 'int map m=([1]=5)
+int s=0
+for k in $(keys m) { (( s += k )) }
+echo $s'
+[[ $rc != 0 && -z $out && $err == *'3:22: error [SB4030] bare string `k` in arithmetic'* ]]; chk 134.14
 
 # --- inside-function positionals stay clean (DD#46) ---
 

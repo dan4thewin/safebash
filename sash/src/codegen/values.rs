@@ -336,9 +336,15 @@ pub(super) fn lower_value(
         SsaValue::ArgvIndex(idx_ref) => {
             lower_argv_index_value(idx_ref, builder, module, vars, externs)
         }
-        SsaValue::TableValue { array, index } => {
-            lower_table_value_value(&array.name, index, builder, module, vars, externs)
-        }
+        SsaValue::TableValue {
+            array,
+            index,
+            is_integer_value: false,
+        } => lower_table_value_value(&array.name, index, builder, module, vars, externs),
+        SsaValue::TableValue {
+            is_integer_value: true,
+            ..
+        } => crate::ssa::table_value_in_wrong_context("native codegen", true),
         SsaValue::TableKey { array, index } => {
             lower_table_key_value(&array.name, index, builder, module, vars, externs)
         }
@@ -821,6 +827,27 @@ fn lower_table_value_value(
     let val_ptr = builder.inst_results(call)[0];
     let val_len = builder.ins().stack_load(I64, out_slot, 0);
     (val_ptr, val_len)
+}
+
+/// DD#134: the cell an int collection's loop binder takes, as the raw i64
+/// `sash_table_cell` returns in `val_len` (DD#76's int-cell storage) — no
+/// rendering into text and no `atoi` back.
+fn lower_table_cell_as_int(
+    array: &str,
+    index: &VarRef,
+    builder: &mut FunctionBuilder,
+    module: &mut ObjectModule,
+    vars: &HashMap<String, VarSlot>,
+    externs: &ExternFuncs,
+) -> cranelift_codegen::ir::Value {
+    let table_ptr = lookup_array_table(array, vars, builder);
+    let idx_int = index_var_to_int(index, builder, module, vars, externs);
+    let (out_slot, out_addr) = alloc_out_slot(builder);
+    let cell_ref = module.declare_func_in_func(externs.table_cell, builder.func);
+    builder
+        .ins()
+        .call(cell_ref, &[table_ptr, idx_int, out_addr]);
+    builder.ins().stack_load(I64, out_slot, 0)
 }
 
 fn lower_table_key_value(
@@ -1610,6 +1637,27 @@ pub(super) fn lower_value_as_int(
             externs,
             exit_status_var,
         ),
+        // DD#134: an int collection's loop binder is each cell's i64.
+        SsaValue::TableValue {
+            array,
+            index,
+            is_integer_value: true,
+        } => lower_table_cell_as_int(&array.name, index, builder, module, vars, externs),
+        SsaValue::TableValue {
+            is_integer_value: false,
+            ..
+        } => crate::ssa::table_value_in_wrong_context("native codegen", false),
+        // DD#91: `Trusted` overrides taint only, so its source lowers as an int
+        // here too; `for v in @{a:!}` over an int collection relies on it.
+        SsaValue::Trusted { source } => lower_value_as_int(
+            source,
+            builder,
+            module,
+            vars,
+            literals,
+            externs,
+            exit_status_var,
+        ),
         // DD#76: an int-cell subscript read in int context is the i64 directly
         // (`val_len`), skipping the string round-trip and the null-`val_ptr`
         // atoi. A string cell atoi's its stored bytes.
@@ -1882,6 +1930,33 @@ mod invariant_tests {
         );
         assert!(message.contains("IntCell"), "{message}");
         assert!(message.contains("native codegen"), "{message}");
+    }
+
+    #[test]
+    fn a_loop_binding_cannot_lower_as_the_other_element_type() {
+        for (is_integer_value, var_type, expected) in [
+            (
+                false,
+                VarType::Int,
+                "over a string collection in int context",
+            ),
+            (
+                true,
+                VarType::String,
+                "over an int collection in string context",
+            ),
+        ] {
+            let message = native_value_ice(
+                SsaValue::TableValue {
+                    array: VarRef::new("a", 1),
+                    index: VarRef::new_typed("i", 1, VarType::Int),
+                    is_integer_value,
+                },
+                var_type,
+            );
+            assert!(message.contains(expected), "{message}");
+            assert!(message.contains("native codegen"), "{message}");
+        }
     }
 
     #[test]
