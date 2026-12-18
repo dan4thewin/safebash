@@ -1,0 +1,35 @@
+str route=$(arg 1 standalone)
+str source=bad
+int target=77
+int divisor=0
+ERR {
+    echo "ERR:$?:$target:${source:!}"
+    exit 31
+}
+fn convert {
+    attest source (( target = source ))
+    return 0
+}
+if [[ ${route:!} == standalone ]] {
+    attest source (( target = source ))
+} elif [[ ${route:!} == condition ]] {
+    if convert { echo unreachable-success } else { echo unreachable-handler }
+} elif [[ ${route:!} == discard ]] {
+    - convert
+} elif [[ ${route:!} == overflow ]] {
+    source=9223372036854775807
+    attest source (( target = source + 1 ))
+} elif [[ ${route:!} == caught-overflow ]] {
+    source=9223372036854775807
+    if attest source (( target = source + 1 )) {
+        echo unreachable-success
+    } else {
+        echo unreachable-handler
+    }
+} elif [[ ${route:!} == divide ]] {
+    source=3
+    if ! attest source (( target = source / divisor )) {
+        echo unreachable-handler
+    }
+}
+echo unreachable-completion

@@ -402,6 +402,20 @@ refuse_taint() {
     [[ $rc != 0 && $err == *"SSA taint backstop"* ]]
 }
 
+# DD#127 also refuses at the source alone: a function may not leave its own
+# taint for an ERR attempt to recover, even where the caller then attests it.
+# The independent SSA checker sees that attest run before the read, so the
+# same program compiles under it alone and runs to ERR's `fail 9`.
+refuse_source_only() {
+    local source=$1 expected=$2 diag refused=1
+    shift 2
+    run_sash "$source"
+    [[ $rc != 0 ]] || refused=0
+    for diag; do [[ $err == *"$diag"* ]] || refused=0; done
+    SASH_CFLAGS=--no-taint-cst run_sash "$source"
+    [[ $refused = 1 && $rc = 9 && $out = "$expected" && -z $err && -z $rerr ]]
+}
+
 refuse_taint 'fn action { value=$(- getenv PROBE_ENV); attest value [[ $value == good ]] }
 ERR { str value=clean; : action; echo "$value" }
 fail 9' SB5020; chk errtaint.1
@@ -441,15 +455,18 @@ refuse_taint 'fn action { argv A; attest item in A [[ $item == good ]] }
 ERR { array values; : action =values; echo "$(join values)" }
 fail 9' SB5020; chk errtaint.6
 
-PROBE_ENV=good run_sash 'fn action { value=$(- getenv PROBE_ENV); fail 7 }
+# The caller may not attest what a recovered abort left behind (errtaint.21
+# replaced errtaint.7, which accepted this until 2026-12-14).
+PROBE_ENV=good refuse_source_only 'fn action { value=$(- getenv PROBE_ENV); fail 7 }
 ERR {
     value=$(- getenv PROBE_ENV)
     : action
     attest value [[ $value == good ]]
     echo "$value"
 }
-fail 9'
-[[ $rc = 9 && $out = good && -z $err && -z $rerr ]]; chk errtaint.7
+fail 9' good \
+    "4:5: error [SB5067] ERR attempt can expose unresolved taint in 'value' from function 'action'"
+chk errtaint.21
 
 run_sash 'fn action { value=$(- getenv PROBE_ENV); attest value [[ $value == good ]] }
 ERR { str value=clean; : action; : action; echo "${value:!}" }
@@ -485,23 +502,26 @@ ERR {
 }
 fail 9' SB5020; chk errtaint.12
 
+# The predicate attests a local and assigns the clean result, so neither edge
+# of its ERR attempt leaves `value` tainted (errtaint.22 and .23 replaced
+# errtaint.13 and .14, whose predicates attested the global itself).
 PROBE_ENV=good run_sash 'fn predicate {
-    value=$(- getenv PROBE_ENV); attest value [[ $value == good ]]; return 0
+    str v=$(- getenv PROBE_ENV); attest v [[ $v == good ]]; value=$v; return 0
 }
 ERR {
     str value=clean; array rows=(one two); array columns=(three four)
     for row in @rows {
         for column in @columns {
-            if predicate { echo "$row:$column:$value"; continue 2 } else { echo "${value:!}" }
+            if predicate { echo "$row:$column:$value"; continue 2 } else { echo "$value" }
         }
     }
 }
 fail 9'
 [[ $rc = 9 && $out = $'one:three:good\ntwo:three:good' &&
-   -z $err && -z $rerr ]]; chk errtaint.13
+   -z $err && -z $rerr ]]; chk errtaint.22
 
 PROBE_ENV=good run_sash 'fn predicate {
-    value=$(- getenv PROBE_ENV); attest value [[ $value == good ]]; return 0
+    str v=$(- getenv PROBE_ENV); attest v [[ $v == good ]]; value=$v; return 0
 }
 ERR {
     str value=clean; int n=0
@@ -509,12 +529,12 @@ ERR {
         (( n+=1 ))
         /usr/bin/printf "row\n" | while readline row {
             _=${row:!}
-            if predicate { echo "$value"; continue 2 } else { echo "${value:!}" }
+            if predicate { echo "$value"; continue 2 } else { echo "$value" }
         }
     }
 }
 fail 9'
-[[ $rc = 9 && $out = $'good\ngood' && -z $err && -z $rerr ]]; chk errtaint.14
+[[ $rc = 9 && $out = $'good\ngood' && -z $err && -z $rerr ]]; chk errtaint.23
 
 RE='^x$' run_sash 'fn action { fail 7 }
 str input=$(- getenv RE)
@@ -545,7 +565,10 @@ ERR { str _pattern=${input:!}; if predicate { : } else { - match x "$_pattern" }
 fail 9'
 [[ $err == *SB5106* ]]; chk errtaint.18
 
-PROBE_ENV=good PROBE_OLD=old run_sash 'fn predicate {
+# An else branch may not attest the acquisition a failed predicate left behind
+# either. errtaint.24 replaced errtaint.19, which accepted it until 2026-12-14;
+# predcap.7 still pins the else branch's adjacency to a condition's own capture.
+PROBE_ENV=good PROBE_OLD=old refuse_source_only 'fn predicate {
     value=$(- getenv PROBE_ENV)
     if [[ $1 == fail ]] { fail 7 }
     return 0
@@ -557,8 +580,10 @@ ERR {
         echo "$value"
     }
 }
-fail 9'
-[[ $rc = 9 && $out = good && -z $err && -z $rerr ]]; chk errtaint.19
+fail 9' good \
+    "8:8: error [SB5067] ERR attempt can expose unresolved taint in 'value' from function 'predicate'" \
+    '2:5: error [SB5067] `predicate` leaves the global `value` tainted via an assignment'
+chk errtaint.24
 
 refuse_taint 'fn predicate {
     /bin/false; value=$(- getenv PROBE_ENV); return 0

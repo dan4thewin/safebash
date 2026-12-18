@@ -75,7 +75,7 @@ do not treat a generic nonempty stderr assertion as proof of the new default.
 ## Done (2026-12-09)
 
 Implemented in the trace-augmentor worktree after DG asked for it while
-discussing `>${log:?}` (journal `notes-exp/journal/trace-20261209-default-require-diagnostics.md`).
+discussing `>${log:?}` (journal `notes/journal/724.105-trace-20261209-default-require-diagnostics.md`).
 DD77 records the wording. The transform generates the message from the
 source name (`VersionState.source_names`), and `RequireValue.subject` marks a
 generated one so arithmetic calls `sash_atoi_or_abort_named` for the real

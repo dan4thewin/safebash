@@ -1,0 +1,41 @@
+fn scoped_output {
+    if [[ $1 == one ]] {
+        str private=fresh
+    }
+    for item in inside {
+        echo "$private:$item"
+        break 99
+    }
+}
+for choice in one two {
+    str value=$(scoped_output $choice)
+    echo "$choice:<$value>"
+}
+fn argument_output {
+    echo "$1:$2:${A[0]}"
+    return
+}
+fn scoped -> int {
+    str active=enclosing
+    str text=$(argument_output "$1" "$active" =A)
+    echo "scoped:$text:$active"
+    return 9
+}
+fn status_writer {
+    echo named
+    return 7
+}
+fn ending {
+    echo ending
+}
+array values=(slot)
+int answer=$(scoped argument =values)
+echo "answer:$answer"
+str named=$(- status_writer)
+echo "status:$named"
+fn forwarded_output {
+    write 'before:'
+    return ending
+}
+str forwarded=$(forwarded_output)
+echo "forwarded:$forwarded"

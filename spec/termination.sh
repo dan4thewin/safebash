@@ -116,8 +116,12 @@ run_sash 'v=$(- getenv HOME); fail 0; ERR { - echo "$v" }'
 run_sash 'str v=clean; v=$(- getenv HOME); attest v [[ $v == allowed ]] || fail 0; echo "$v"; ERR { - echo cleanup }'
 [[ $rc = 0 && $out = cleanup && -z $err ]]; chk exfail.37
 
-run_sash 'str pending=$(fail 0); echo "$pending"; ERR { - echo cleanup }'
-[[ $rc = 0 && $out = cleanup && -z $err && -z $rerr ]]; chk exfail.38
+# exfail.39 replaces exfail.38, whose capture held `fail 0` itself: a capture
+# holds one producer (DD#139), so the failure comes from a captured function.
+# The capture does not confine it; ERR still runs and the status stays 0.
+run_sash 'fn stop { fail 0 }
+str pending=$(stop); echo "$pending"; ERR { - echo cleanup }'
+[[ $rc = 0 && $out = cleanup && -z $err && -z $rerr ]]; chk exfail.39
 
 set -e
 tally

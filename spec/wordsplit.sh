@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup wordsplit
-plan=152
+plan=155
 echo "1..$plan" >&3
 
 set +e
@@ -764,8 +764,9 @@ echo "$(join fields ,)|$calls|$prefix"'
 [[ $rc = 0 && $out = 'old,before:one,two:after|1|after' && -z $err && -z $rerr ]]; chk readsrc.3
 
 run_sash 'int calls=0
+fn f { (( calls += 1 )); write $tag; }
 for tag in one two {
-  read $( (( calls += 1 )); write $tag) _fields
+  read $(f) _fields
   echo "$(len _fields):$(join _fields ,):$calls"
 }'
 [[ $rc = 0 && $out = $'1:one:1\n1:two:2' && -z $err && -z $rerr ]]; chk readsrc.4
@@ -844,8 +845,8 @@ run_sash "/bin/echo 'a\\'"
 [[ $rc = 0 && $out = 'a\' && -z $err ]]; chk 64.18
 
 # Capture boundaries obey the same DD#64 quote rules as the captured program.
-run_sash 'echo "$(echo "a\"; echo b)"'
-[[ $rc = 0 && $out = $'a\\\nb' && -z $err ]]; chk dqbound.1
+run_sash 'echo "$(echo "a\" b)"'
+[[ $rc = 0 && $out = 'a\ b' && -z $err ]]; chk dqbound.1
 
 run_sash "echo \"\$(echo \$'a\\'b')\""
 [[ $rc = 0 && $out = "a'b" && -z $err ]]; chk dqbound.2
@@ -873,6 +874,27 @@ run_sash 'echo "$(echo ok # " ) ignored
 
 run_sash 'echo "$(echo a#b)"'
 [[ $rc = 0 && $out = a#b && -z $err ]]; chk dqbound.9
+
+# DD#99: scalar read truth belongs to this attempt, not accumulated contents.
+run_sash 'array saved=(prior)
+for input in one "" two {
+    if read "$input" saved { echo yes $(len saved) }
+    else { echo no $(len saved) }
+}'
+[[ $rc = 0 && $out = $'yes 2\nno 2\nyes 3' && -z $err && -z $rerr ]]; chk readval.1
+
+# A NUL-only input still contains one field; empty scratch attempts expire it.
+run_sash 'for input in $'"'"'\@'"'"' "" {
+    if read "$input" _fields { echo yes $(len _fields) }
+    else { echo no $(len _fields) }
+}'
+[[ $rc = 0 && $out = $'yes 1\nno 0' && -z $err && -z $rerr ]]; chk readval.2
+
+# A scalar reader condition must not consume a preceding command's failure.
+run_sash '/bin/false
+if read "record" fields { echo unexpected $(len fields) }
+echo unreachable'
+[[ $rc = 1 && -z $out && -z $err && $rerr == *"false: command failed (exit 1)"* ]]; chk readval.3
 
 # DD#90: even without a literal prefix, backticks inside double quotes are text.
 run_sash 'echo "`literal`"'

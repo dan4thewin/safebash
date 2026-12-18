@@ -73,7 +73,7 @@ proof, forwarding, ordinary literal data and direct static pattern syntax.
 Use original-binary/reversion controls and the predicted native/C gate.
 
 Ordinary native enforcement is deferred. The experiment's
-[regex owner](../../notes-exp/tasks/cpp-regex-target-alignment.md) adopts
+[regex owner](cpp-regex-target-alignment.md) adopts
 the stricter rule on its syntax-deferred export route without making the
 independent consumer reconstruct source proof analysis.
 

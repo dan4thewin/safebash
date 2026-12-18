@@ -59,3 +59,20 @@ compound the task does not list. bng.25 is now errors.sh:821, csfx.17
 errors.sh:2780 and p518.23 pipe_functions.sh:554. p518.22 was retired into
 errmig.54 (journal 664; pipe_functions.sh:544-550), which still uses a
 suppressed group around `echo data` piped to `read a`.
+
+## Note, 2026-12-15 (journal 721)
+
+w5 joins the shapes this task refuses: `/bin/printf "a\nb\n" | - until !
+readline x { echo "got ${x:!}" }` then `echo after`. It came from
+`bug-negated-reader-loop-false-sb4073`, where it was a false SB4073. Journal
+721 fixed that bug, so w5 now compiles in both backends and prints `got a`,
+`got b`, `after`, like pf.47/pf.48's `| - while readline x { … }`. That task's
+grooming had flagged w5's expected result against DG's 2026-10-30 ruling.
+Journal 721 took w5's final verdict to be this task's refusal and left it
+unpinned. Once `dash_prefixes_command` rejects a compound, a spec for w5
+belongs beside pf.47/pf.48's re-pin.
+
+DD#122 rule 5 already states the rule for this shape: "A final loop is
+resultless and accepts neither `-` nor `!`" (since the 2026-11-12 rule-list
+pass). Only its `!` half is enforced, as SB4022 (pf.68). Its `-` half is
+this task's, so gate 3's DD list could include DD#122.

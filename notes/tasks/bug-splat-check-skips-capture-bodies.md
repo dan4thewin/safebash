@@ -96,3 +96,53 @@ keys rows ICE at stmt_handlers.rs:781 and `$(echo "$(argv)")` at :737; the
 for-in control prints p. Journal 705 adds row m12, `y=$(map cm=([a]=1);
 x=$(keys cm); echo "$x")`, with the same stmt_handlers.rs:781 ICE. Journal 701
 fixed only the SB5070 sibling (bug-collection-splat-operand-capture-body).
+
+## DD139, 2026-12-13
+
+[DD139](../decisions/DD139-capture-single-producer.md) keeps this task, but
+moves the gap from capture bodies to producer operands
+([journal 714](../journal/714-captures-hold-one-producer.md)). A capture
+holds one producer, and that producer's operands may themselves be captures.
+- The original `str result=$(echo prefix @{missing:?splat-required})` and
+  rows 1, 2 and 4 of the 2026-12-11 table each capture one `echo`. Its
+  operand holds the splat or a nested `$(keys k)`/`$(argv)`, which are the
+  value forms DD139 rule 3 keeps, with their existing position rules. These
+  programs stay legal shapes and must draw their top-level twins' codes. On
+  755ab7be they still ICE in native and C:
+  - the original at ssa.rs:3405;
+  - the `keys` rows at stmt_handlers.rs:781;
+  - `$(echo "$(argv)")` at stmt_handlers.rs:737.
+- Row 3, `str y=$(str z=$(keys k); echo "$z")`, and journal 705's m12 are
+  statement lists, so DD139 rule 2 refuses them; that refusal belongs to
+  [enforce-capture-single-producer](enforce-capture-single-producer.md).
+  Their function forms are this task's direct-body case and already get
+  SB5025 (`fn g { str z=$(keys k); echo "$z" }` with `str y=$(g)`, and m12's
+  body in `fn g`).
+- The `for`-in control, `str y=$(for x in $(keys k) { echo $x })`, is also a
+  rule 2 refusal. Its function form, `fn g { for x in $(keys k) { echo $x } }`
+  with `str y=$(g)`, prints `p` in native and C. It replaces the control
+  that must keep compiling.
+
+Gate 2's "executable capture bodies" now means producer operands, including
+captures nested in them. Gate 3's nested captures are operand captures.
+
+## Enforcement, journal 716
+
+Rechecked after
+[enforce-capture-single-producer](enforce-capture-single-producer.md)
+landed, comparing the binary built at 05a2a9f6 (before) with the enforcement
+build (after). In each build native, C and IR agree, except that IR accepts
+the original row:
+- The original row ICEs in native and C at ssa.rs:3475 (3405 before the
+  rewrite renumbered it), and `--emit-ir` accepts it, before and after.
+- Rows 1, 2 and 4 ICE in all three modes, before and after. They now reach
+  the capture producer guard in `is_output_builtin`
+  (transform/expr_handlers.rs), "a capture of Keys (Argv) reached the
+  transform", instead of stmt_handlers.rs:781 and :737. That guard's
+  comment names this task.
+- Row 3 and m12 ICE'd at stmt_handlers.rs:781 before. They now draw SB5113
+  "not a statement list", row 3 at 2:7 and m12 at 1:3.
+- The `for`-in function control prints `p` in both.
+
+Enforcement neither caused nor fixed the gap. The gates above are
+unchanged.

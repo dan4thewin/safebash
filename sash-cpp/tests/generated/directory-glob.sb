@@ -1,0 +1,19 @@
+/bin/mkdir -p files/folder.txt files/sub
+echo a >files/a.txt
+echo b >files/b.txt
+echo h >files/.hidden
+array paths=(prefix)
+glob paths "files/*.txt" files/.hidden files/a.txt
+for path in @paths { echo "$(basename "$path")" }
+array none=()
+glob none "files/no*"
+echo "none:$(len none)"
+if glob paths "files/*.txt" "absent/*" { echo wrong }
+else { echo "partial:$?:$(len paths):${paths[0]}" }
+str bad="files/a*b*"
+if glob paths "$bad" { echo wrong } else { echo "invalid:$?:$(len paths)" }
+str binary_pattern=$'files/\@*'
+if glob paths "$binary_pattern" { echo wrong } else { echo "nul:$?:$(len paths)" }
+array empty=()
+glob paths @{empty:~}
+echo "empty:$(len paths)"

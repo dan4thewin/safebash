@@ -261,10 +261,10 @@ while (( i < 3 )) { (( i++ )); read "r$i" ARR }
 echo "$(join ARR ,)"'
 [[ $rc = 0 && $out = 'r1,r2,r3' && -z $err && -z $rerr ]]; chk fillacc.36
 
-# fillacc.37 argv
+# fillacc.37 argv; each fill is attested before the next appends, since
+# DD#128 rule 9 refuses an append to an undisposed acquisition
 run_sash 'int n=0
-while (( n < 3 )) { (( n++ )); argv 1 q }
-attest v in q [[ $v == zz ]]
+while (( n < 3 )) { (( n++ )); argv 1 q; attest v in q [[ $v == zz ]] }
 echo "$(join q ,)"' zz
 [[ $rc = 0 && $out = 'zz,zz,zz' && -z $err && -z $rerr ]]; chk fillacc.37
 

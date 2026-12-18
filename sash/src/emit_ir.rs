@@ -7,7 +7,7 @@ use crate::{PreparedProgram, TaintEnforcement};
 
 mod facts;
 
-pub(crate) const IR_VERSION: u64 = 9;
+pub(crate) const IR_VERSION: u64 = 10;
 
 pub(crate) fn emit_ir(prepared: &PreparedProgram) -> String {
     let ssa_taint = prepared
@@ -291,9 +291,9 @@ fn expr(value: &Expr) -> Value {
         ExprKind::Subscript { name, index } => json!({
             "kind": "subscript", "name": name, "index": expr(index),
         }),
-        ExprKind::CommandSubstitution(inner) => {
-            json!({"kind": "command_substitution", "body": body(inner)})
-        }
+        ExprKind::CommandSubstitution(capture) => json!({
+            "kind": "command_substitution", "producer": stmt(capture.producer().statement()),
+        }),
         ExprKind::SlurpFile(path) => json!({"kind": "slurp_file", "path": expr(path)}),
         ExprKind::Arithmetic(a) => json!({"kind": "arithmetic", "expression": arith(a)}),
         ExprKind::Test(t) => json!({"kind": "test", "expression": test(t)}),

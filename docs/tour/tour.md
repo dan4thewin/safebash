@@ -1522,7 +1522,7 @@ Exercise: word frequencies
 ```bash +exec:sash
 printf 'the cat\nthe dog\nthe end\n' | while readline line {
   # Count each word in a `int map` and print the counts.
-  # `read line words` splits a string into an array on NUL only,
+  # `read $line words` splits a string into an array on NUL only,
   # so split the words with a regex: see `matchall`.
   echo ${line:!}
 }

@@ -1,0 +1,7 @@
+array paths=(permanent.out)
+exec 9>&1
+exec >${paths[$((0))]:-unused}
+echo inside
+exec 1>&9
+close 9
+echo outside

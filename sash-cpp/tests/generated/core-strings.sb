@@ -1,0 +1,22 @@
+str text=$'AbC\@z'
+echo "upper:$(toupper "$text")"
+echo "lower:$(tolower "$text")"
+array words=(first '' last)
+words[8]=tail
+unset words[0]
+echo "join:$(join words ,)"
+int array numbers=(7 0 -12)
+numbers[9]=9223372036854775807
+echo "numbers:$(join numbers /)"
+array empty
+echo "empty:[$(join empty /)]"
+
+fn slot_join { echo "slot:$(join A $'\@')" }
+slot_join =words
+fn arguments {
+    echo "args:$(len args):$(join args /):$1"
+    str captured=$(echo "$(join args ,)")
+    echo "captured:$captured"
+}
+arguments first '' last
+exit 0

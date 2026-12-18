@@ -6,6 +6,7 @@ pub mod parse;
 
 // Internal modules — not used outside the crate
 pub(crate) mod bindings;
+pub(crate) mod capture;
 pub(crate) mod capture_purity;
 pub mod codegen;
 pub(crate) mod diagnostic;
@@ -522,7 +523,7 @@ fn prepare_program_with(input: &str, text: &str, flags: &[&str], notes: Notes) -
         ssa_taint: None,
     };
     let trace = flags.contains(&"--trace");
-    let source = prepare_source(
+    let mut source = prepare_source(
         input,
         text,
         validation.source_taint,
@@ -533,6 +534,13 @@ fn prepare_program_with(input: &str, text: &str, flags: &[&str], notes: Notes) -
     // Transform-time compile errors precede the dead-variable gate for every backend.
     let mut ssa = transform_or_exit(input, &source);
     ssa.source_names = source.names.clone();
+    // DD#122's pipe faults wait, as SB5050 does, for the more specific
+    // type and transform errors: an `-> int` stage (SB4030) or a stage name
+    // defined as a function after its use (SB5041) is the cause, and an
+    // unread pipe only its consequence. `--no-taint` keeps them: they come
+    // from the taint pass's census but are no taint question.
+    let pipe_faults = std::mem::take(&mut source.semantics.taint.pipe_faults);
+    reject_bound_diagnostics(input, &source.names, pipe_faults);
     reject_bound_diagnostics(
         input,
         &source.names,
@@ -659,7 +667,7 @@ fn parse_and_resolve(
     // FIRST, before resolution: an unsupported construct must surface its
     // own diagnostic, not a spurious SB4032 on the tokens it leaves behind
     // (e.g. a rejected heredoc leaks its body lines as bare commands).
-    run_structural_checks(input, &program, regex_syntax);
+    run_structural_checks(input, &mut program, regex_syntax);
     // Trial DD#138: notes are admitted or removed before resolution, so a
     // command named only inside a note is never resolved or exported.
     apply_notes(input, &mut program, notes);
@@ -765,16 +773,18 @@ fn check_regex_mode_flags(flags: &[&str]) {
     }
 }
 
-/// Run the front-end diagnostic gates that apply to every backend:
-/// structural validation, taint analysis, and type checking (incl. the
-/// DD#61 attest-form rules). Exits the process on the first failing gate.
 /// Structural validation rules (DD-level rejections of unsupported bash
-/// constructs: heredocs, export/declare, flat map literals, …). Runs
-/// before command resolution so a rejected construct surfaces its own
-/// diagnostic rather than a spurious SB4032 on the tokens it leaves behind.
+/// constructs: heredocs, export/declare, flat map literals, …), in batches.
+/// Exits the process on the first failing batch. Runs before command
+/// resolution so a rejected construct surfaces its own diagnostic rather than
+/// a spurious SB4032 on the tokens it leaves behind.
+///
+/// It also gives each capture its one-producer carrier (DD#139), once SB5113
+/// has refused every other shape, so the later batch and every later pass see
+/// a capture as one producer.
 fn run_structural_checks(
     input: &str,
-    program: &crate::ir::Program,
+    program: &mut crate::ir::Program,
     regex_syntax: regex_validate::Syntax,
 ) {
     // Naming guards precede checks that assume each name has one meaning.
@@ -782,7 +792,7 @@ fn run_structural_checks(
     // program binds `status`, the DD#125 desugar reads a bare `status` in
     // `$(( … ))` as the intrinsic, and the SB5012 availability error that
     // follows is an artifact of the author's own clash, not a second fault.
-    // Reporting the cause alone is the same judgement the SB5002 retain
+    // Reporting the cause alone is the same judgement the heredoc batch
     // below makes for a heredoc's cascade.
     //
     // `CommandTargets` deliberately stays in the later batch — see
@@ -797,10 +807,13 @@ fn run_structural_checks(
     // The resolver localises neither (they are not local names), so a later
     // pass would read such a binder as the slot or argument array it shadows.
     reserved.extend(validate::check_reserved_input_binders(program));
-    if !reserved.is_empty() {
-        print_diags(input, &reserved);
-        std::process::exit(1);
-    }
+    exit_on_diagnostics(input, &reserved);
+    // SB5002 alone: a heredoc's leaked body lines would otherwise be reported
+    // as the faults they provoke (see `validate::check_heredocs`).
+    exit_on_diagnostics(input, &validate::check_heredocs(program));
+    // DD#139: refuse every capture that is not one producer, then narrow.
+    exit_on_diagnostics(input, &capture::check(program));
+    capture::convert(program);
     let mut vdiags = validate::validate(program, regex_syntax);
     vdiags.extend(validate::check_malformed_sed(program));
     vdiags.extend(validate::check_subscript_index(program));
@@ -808,20 +821,14 @@ fn run_structural_checks(
     // rule, so it runs with the structural checks — crucially BEFORE
     // `desugar_write`, which synthesises exactly that form internally.
     vdiags.extend(validate::check_echo_no_flags(program));
-    // A heredoc leaks its body lines into the token stream as bare commands,
-    // and its own `__HEREDOC__` marker reaches the command-head check, so the
-    // batch carries SB5011s naming an internal sentinel. SB5002 is the real
-    // error; report it alone rather than the cascade it provokes.
-    if vdiags.iter().any(|d| d.code == "SB5002") {
-        vdiags.retain(|d| d.code == "SB5002");
-    }
-    if !vdiags.is_empty() {
-        print_diags(input, &vdiags);
-        std::process::exit(1);
-    }
-    let discards = validate::check_discard_reads(program);
-    if !discards.is_empty() {
-        print_diags(input, &discards);
+    exit_on_diagnostics(input, &vdiags);
+    exit_on_diagnostics(input, &validate::check_discard_reads(program));
+}
+
+/// Report a failing batch and stop.
+fn exit_on_diagnostics(input: &str, diags: &[diagnostic::Diagnostic]) {
+    if !diags.is_empty() {
+        print_diags(input, diags);
         std::process::exit(1);
     }
 }
@@ -893,7 +900,7 @@ fn run_semantic_checks(
     // question, and `--no-taint` must not carry one into lowering, where
     // `VersionState::define` asserts it never arrives.
     let (bindings, mut tdiags) = validate::check_binding_facts(program, names);
-    let mut taint_analysis = validate::check_taint(program, &bindings.scratch);
+    let mut taint_analysis = validate::check_taint(program, &bindings.scratch, &names.discards());
     if source_taint == TaintEnforcement::Enforced {
         tdiags.append(&mut taint_analysis.diagnostics);
     }
@@ -1505,21 +1512,8 @@ until false {
 }
 for outer in first second {
     bounded
-    str captured=$(
-        for inner in a b {
-            echo "$inner"
-            continue 99
-        }
-    )
+    str captured=$(bounded)
     echo "$outer:$captured"
-    str nested_output=$(
-        while true {
-            echo nested
-            break 99
-        }
-    )
-    attest nested_output [[ $nested_output == nested ]]
-    echo "$nested_output"
     break
 }
 EXIT {
@@ -1589,7 +1583,7 @@ if /bin/true prefix; /bin/true condition { echo sequence }
 int n=0
 while /bin/false loop { n+=1 }
 for (( ; n < 1 ; n+=1 )) { echo iteration }
-if [[ "$(echo inside; echo operand)" == $'inside\noperand' ]] { echo operand }
+if [[ "$(echo inside)" == inside ]] { echo operand }
 - forwarded
 echo $n
 "#;
@@ -1672,11 +1666,9 @@ echo $n
                 &prepared,
                 &[
                     (4, 2, Continue),
-                    (12, 10, Continue),
-                    (19, 17, Break),
-                    (24, 7, Break),
-                    (29, 27, Break),
-                    (35, 33, Break),
+                    (11, 7, Break),
+                    (16, 14, Break),
+                    (22, 20, Break),
                 ],
             );
         }
@@ -1912,19 +1904,21 @@ echo $n
             result_contexts_at(&prepared.ssa, returned.source),
             vec![Statement; 3]
         );
-        let capture_contexts: Vec<_> = prepared
-            .ssa
-            .origins
-            .iter()
-            .enumerate()
-            .filter(|(at, _)| {
-                prepared.ssa.source_body(Some(*at)).is_some_and(|body| {
-                    prepared.ssa.origins[body].body.unwrap().kind == ssa::SourceBody::Capture
-                })
-            })
-            .filter_map(|(_, origin)| origin.result_context)
+        // A capture in a condition's operand is not itself the condition: its
+        // producer's failure aborts like a statement's.
+        let producers: Vec<_> = prepared
+            .source
+            .bound
+            .bodies()
+            .flatten()
+            .flat_map(capture::capture_sources)
+            .map(|(_, producer)| producer)
             .collect();
-        assert_eq!(capture_contexts, vec![Statement; 2]);
+        assert_eq!(producers.len(), 1);
+        assert_eq!(
+            result_contexts_at(&prepared.ssa, producers[0]),
+            vec![Statement]
+        );
         let condition = statements
             .values()
             .find_map(|stmt| match &stmt.kind {
@@ -1951,13 +1945,15 @@ if handled=$(/bin/echo handled) {
     attest handled [[ $handled == handled ]]
     echo "$handled"
 }
-str nested=$(
+fn wrap {
     str inner=$(- /bin/echo nested)
     attest inner [[ $inner == nested ]]
     echo "$inner"
-)
+}
+str nested=$(wrap)
 echo "$nested"
-str body=$(str local=body; echo "$local")
+str body=$(echo body | /bin/cat)
+attest body [[ $body == body ]]
 echo "$body"
 str redirected=$(- /bin/echo redirected 17>/dev/null)
 attest redirected [[ $redirected == redirected ]]
@@ -1975,9 +1971,12 @@ attest lookup [[ $lookup == fallback ]]
 echo "$lookup"
 "#;
 
-    const REPEATED_CAPTURE: &str = r#"fn early {
-    str captured=$(later; echo suffix)
-    attest captured [[ $captured == $'late\nsuffix' ]]
+    // `early`'s template is lowered before `later` is defined, so it judges
+    // `$(relay)` pure; its live calls see `later`'s external.
+    const REPEATED_CAPTURE: &str = r#"fn relay { later }
+fn early {
+    str captured=$(relay)
+    attest captured [[ $captured == late ]]
     echo "$captured"
 }
 fn later { /bin/echo late }
@@ -1993,13 +1992,14 @@ str two=$(buffered)
 str relay_one=$(relay)
 str relay_two=$(relay)
 str redirected=$(buffered 17>/dev/null)
+str rerouted=$(buffered 18>/dev/null)
 str opened=$(file_source)
 attest opened [[ $opened == from-file ]]
 str empty=$(</dev/null)
 attest empty [[ $empty == '' ]]
 str argument=$(arg 1 fallback)
 attest argument [[ $argument == fallback ]]
-echo "$one $two $relay_one $relay_two ${redirected:!} $opened"
+echo "$one $two $relay_one $relay_two ${redirected:!} ${rerouted:!} $opened"
 echo "[$empty] $argument"
 "#;
 
@@ -2008,16 +2008,17 @@ fn pass { /bin/cat }
 fn collect {
     /bin/cat | while readline local { echo "${local:!}" }
 }
+fn hidden_reader { if readline hidden { echo "${hidden:!}" } }
 array raw
 argv raw
 if [[ -n "${raw[0]:!}" ]] { echo args }
 str first=$(shared)
 echo "${first:!}"
 shared | pass | while readline piped {
-    str nested=$(if readline hidden { echo "${hidden:!}" })
-    if readline opened </dev/null { echo "${opened:!}" }
+    str nested=$(hidden_reader)
     echo "${piped:!}[${nested:!}]"
 }
+if readline opened </dev/null { echo "${opened:!}" }
 str last=$(pass </dev/null)
 echo "[${last:!}]"
 collect </dev/null
@@ -2031,7 +2032,8 @@ fn unused_descriptors { echo inert 19>&17; close 37 }
 int array numbers=(2)
 int total=$(sum =numbers)
 tell "$total"
-str captured=$(str inner=$(- /bin/echo nested 31>/dev/null); attest inner [[ $inner == nested ]]; echo "$inner")
+fn nest { str inner=$(- /bin/echo nested 31>/dev/null); attest inner [[ $inner == nested ]]; echo "$inner" }
+str captured=$(nest)
 const frozen=stable
 echo "$captured $frozen"
 str value=global
@@ -2082,8 +2084,8 @@ ERR { echo "${value:!}" 23>/dev/null }
         let mut nodes = Vec::new();
         for stmt in program.bodies().flatten() {
             ir::walk_all_exprs(stmt, &mut |expr| {
-                if let ir::ExprKind::CommandSubstitution(body) = &expr.kind {
-                    nodes.push(body.source);
+                if matches!(expr.kind, ir::ExprKind::CommandSubstitution(_)) {
+                    nodes.push(expr.source);
                 }
             });
         }
@@ -2115,10 +2117,22 @@ ERR { echo "${value:!}" 23>/dev/null }
         let nodes = capture_nodes(&prepared.source.readable);
         assert_eq!(nodes, capture_nodes(&prepared.source.bound));
         assert!(nodes.iter().all(|node| node.id.is_some()));
-        let sites = capture_sites(&prepared.ssa);
+        // `wrap`'s own template lowering never runs; only its inlined call
+        // does (journal 047 pins the template's separate site).
+        let live = prepared.ssa.reachable_from(&[prepared.ssa.entry]);
+        let sites: Vec<_> = capture_sites(&prepared.ssa)
+            .into_iter()
+            .filter(|site| live.contains(&site.block))
+            .collect();
         assert_eq!(sites.len(), 10);
+        let wrap = prepared
+            .source
+            .readable
+            .function_defs()
+            .find(|f| f.name == "wrap")
+            .unwrap();
         let expected = [
-            "buffer", "buffer", "pipe", "pipe", "buffer", "pipe", "buffer", "kernel", "kernel",
+            "buffer", "buffer", "pipe", "pipe", "pipe", "buffer", "kernel", "kernel", "kernel",
             "buffer", "", "", "",
         ];
         assert_eq!(nodes.len(), expected.len());
@@ -2135,7 +2149,11 @@ ERR { echo "${value:!}" 23>/dev/null }
             let site = matched[0];
             assert_eq!(site.route, route, "source capture {index}");
             let owner = capture_owner(&prepared.ssa, site);
-            assert_eq!(owner, (index == 5).then_some(nodes[4]), "capture owner");
+            assert_eq!(
+                owner,
+                (index == 4).then_some(wrap.body.source),
+                "capture owner"
+            );
         }
     }
 
@@ -2394,9 +2412,9 @@ echo "$text"
             buffered,
             kernel,
             kernel,
-            buffered,
             kernel,
             buffered,
+            kernel,
             kernel,
             kernel,
             buffered,
@@ -2474,11 +2492,13 @@ echo "$text"
             .flat_map(|(id, contexts)| contexts.iter().map(move |observation| (id, observation)))
         {
             assert_eq!(nodes[id].1, observation.source);
+            // A capture has no body of its own (DD#139): its output query
+            // is keyed by the capture expression.
             let expected = match observation.kind {
                 InputObservationKind::Output {
                     site: OutputQuerySite::Capture,
                     ..
-                } => ir::SourceNodeKind::Body,
+                } => ir::SourceNodeKind::Expression,
                 InputObservationKind::Output {
                     site: OutputQuerySite::PipelineStage,
                     ..
@@ -2604,6 +2624,11 @@ echo "$text"
                         Pipeline,
                         Origins::from([TaintOrigin::Stdin]),
                     ),
+                    (
+                        String::from("hidden"),
+                        Stdin,
+                        Origins::from([TaintOrigin::Stdin]),
+                    ),
                     (String::from("raw"), Arguments, Origins::new()),
                     (
                         String::from("piped"),
@@ -2613,7 +2638,6 @@ echo "$text"
                             TaintOrigin::Shared("shared".into()),
                         ]),
                     ),
-                    (String::from("hidden"), Stdin, Origins::new()),
                     (String::from("opened"), Stdin, Origins::new()),
                 ]
             );
@@ -2625,7 +2649,11 @@ echo "$text"
         let prepared = prepare_program("input-contexts.sb", INPUT_CONTEXTS, &[]);
         let mut bound = prepared.source.bound;
         bound.walk_source_nodes_mut(&mut |_, source| source.id = None);
-        let analysis = validate::check_taint(&bound, &scratch::Bindings::default());
+        let analysis = validate::check_taint(
+            &bound,
+            &scratch::Bindings::default(),
+            &prepared.source.names.discards(),
+        );
         assert!(analysis.diagnostics.is_empty());
         assert!(analysis.input_observations.borrow().is_empty());
     }
@@ -2681,7 +2709,12 @@ echo "$text"
         assert_eq!(nodes.len(), 1);
         let sites = capture_sites(&prepared.ssa);
         assert_eq!(sites.len(), 3);
-        let early = prepared.source.readable.function_defs().next().unwrap();
+        let early = prepared
+            .source
+            .readable
+            .function_defs()
+            .find(|f| f.name == "early")
+            .unwrap();
         let live = prepared.ssa.reachable_from(&[prepared.ssa.entry]);
         let templates = prepared
             .ssa
@@ -2726,31 +2759,27 @@ fn repeat {
     int a=$(number) b=$(( (number) + number ))
     echo "$a $b"
 }
+fn twice { text; echo again }
 repeat
 repeat
 str captured=$(text)
-str anonymous=$(text; echo again)
-echo "$captured $anonymous"
+str combined=$(twice)
+echo "$captured $combined"
 "#,
             &[],
         );
         let nodes = source_nodes(&prepared.source.readable);
         let mut templates = Vec::new();
-        let mut captures = Vec::new();
         let mut calls: std::collections::BTreeMap<_, std::collections::BTreeMap<_, Vec<_>>> =
             std::collections::BTreeMap::new();
         for origin in &prepared.ssa.origins {
             let Some(body) = origin.body else { continue };
             let Some(call) = body.invocation else {
-                match body.kind {
-                    ssa::SourceBody::Function => templates.push(body.source),
-                    ssa::SourceBody::Capture => captures.push(body.source),
-                }
+                templates.push(body.source);
                 continue;
             };
-            assert_eq!(body.kind, ssa::SourceBody::Function);
             let (kind, node) = call_node(call);
-            assert_eq!(nodes[&node.id.unwrap()], (kind, node));
+            assert_eq!(nodes[&node.id.unwrap()], (call_site_kind(call), node));
             calls
                 .entry(kind)
                 .or_default()
@@ -2767,17 +2796,27 @@ echo "$captured $anonymous"
                 .map(|function| function.body.source)
                 .collect::<Vec<_>>()
         );
-        assert_eq!(captures, [capture_nodes(&prepared.source.readable)[2]]);
-        assert_call_visits(&calls[&ir::SourceNodeKind::Expression], &[1, 1, 1, 3]);
-        assert_call_visits(&calls[&ir::SourceNodeKind::Body], &[1, 3]);
-        assert_call_visits(&calls[&ir::SourceNodeKind::Arithmetic], &[3, 3]);
+        assert_call_visits(&calls["command"], &[1, 1, 2, 3]);
+        assert_call_visits(&calls["capture"], &[1, 1, 3]);
+        assert_call_visits(&calls["arithmetic"], &[3, 3]);
     }
 
-    fn call_node(source: ssa::CallSource) -> (ir::SourceNodeKind, ir::NodeSource) {
+    fn call_node(source: ssa::CallSource) -> (&'static str, ir::NodeSource) {
         match source {
-            ssa::CallSource::Command(node) => (ir::SourceNodeKind::Expression, node),
-            ssa::CallSource::Capture(node) => (ir::SourceNodeKind::Body, node),
-            ssa::CallSource::Arithmetic(node) => (ir::SourceNodeKind::Arithmetic, node),
+            ssa::CallSource::Command(node) => ("command", node),
+            ssa::CallSource::Capture(node) => ("capture", node),
+            ssa::CallSource::Arithmetic(node) => ("arithmetic", node),
+        }
+    }
+
+    /// The source node kind a call site's identity names: a capture is its
+    /// `CommandSubstitution` expression (DD#139).
+    fn call_site_kind(source: ssa::CallSource) -> ir::SourceNodeKind {
+        match source {
+            ssa::CallSource::Command(_) | ssa::CallSource::Capture(_) => {
+                ir::SourceNodeKind::Expression
+            }
+            ssa::CallSource::Arithmetic(_) => ir::SourceNodeKind::Arithmetic,
         }
     }
 

@@ -1,0 +1,29 @@
+fn show {
+    for item in @args {
+        echo "[$item]"
+    }
+}
+array words=("two words" "" three)
+array missing=()
+str empty=""
+show begin @words @{missing:-fallback} $empty:~ end
+show @{missing:-}
+show @{words:?not-empty} @{missing:~}
+int zero=0
+show $zero:~
+array binary=($'a\@b' "")
+show @binary
+array copied=(before @words after)
+echo "$(len copied):${copied[1]}:[${copied[2]}]:${copied[4]}"
+map mapped=([k]=value)
+show @mapped
+array map_values=(@mapped)
+echo "${map_values[0]}"
+int array numbers=(3 5)
+show @numbers
+show ${numbers[9]:~}
+int array number_copy=(9 ${numbers[0]} ${numbers[1]} 10)
+number_copy+=(3 5)
+echo "$(join number_copy ,)"
+array formatted=(@numbers)
+echo "$(join formatted ,)"

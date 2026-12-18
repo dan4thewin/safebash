@@ -1,0 +1,77 @@
+str shared=before
+
+fn update {
+    shared=after
+}
+
+fn left {
+    str same=left
+    echo "$same"
+}
+
+fn right {
+    str same=right
+    echo "$same"
+}
+
+fn fresh {
+    str remembered
+    if [[ $1 == set ]] {
+        remembered=kept
+    }
+    echo "<$remembered>"
+}
+
+fn class {
+    str template=keyword
+    echo "$template"
+}
+
+fn predicate {
+    if [[ $1 == yes ]] {
+        return 0
+    } else {
+        return 7
+    }
+}
+
+fn forward_status {
+    return predicate "$1"
+}
+
+fn integer -> int {
+    echo integer-stdout
+    return 42
+}
+
+fn forward_integer -> int {
+    return integer
+}
+
+fn forward_void {
+    return left
+}
+
+echo "$shared"
+update
+echo "$shared"
+forward_void
+right
+fresh set
+fresh clear
+class
+if forward_status yes {
+    echo yes
+} else {
+    echo wrong
+}
+if forward_status no {
+    echo wrong
+} else {
+    echo "status=$?"
+}
+- forward_status no
+int answer=$(forward_integer)
+echo "answer=$answer"
+- integer
+exit 0

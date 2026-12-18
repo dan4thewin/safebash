@@ -1,5 +1,8 @@
 title: "len rejects a collection declared inside an anonymous capture"
-status: open
+status: done
+outcome: superseded
+superseded-by: enforce-capture-single-producer
+closed: 2026-12-13
 priority: P2
 kind: bug
 component: [sash]
@@ -133,3 +136,24 @@ Rechecked at e2471a1c: all five 2026-12-11 rows and the `sizes` program still
 give SB5039 "introduced nowhere"; the `join` twin prints in=a,b. The
 sash-convert output `cof` still stops at SB5039 2:27. It depends on
 bug-convert-capture-writes-persist (open) and is in the status.md chain.
+
+## DD139, 2026-12-13
+
+Superseded by [DD139](../decisions/DD139-capture-single-producer.md). The
+false positive needs a collection introduced inside an anonymous capture.
+Rule 2 refuses every introduction in a capture, so no legal program has
+reached it since
+[enforce-capture-single-producer](enforce-capture-single-producer.md)
+landed (journal 716). The same bodies compile in functions and reader
+loops: `fn h { array n=(a b); echo "in=$(len n)" }; str y=$(h)` captures
+`in=2`.
+
+- The private walker (`check_len_in_scope` → `flag_len_cmdsub`) still
+  duplicates the canonical read walk. Deleting it stays with
+  [sweep-private-duplicates-of-shared-walkers](sweep-private-duplicates-of-shared-walkers.md).
+- The converted programs above move to
+  [convert-capture-hoisting](convert-capture-hoisting.md), which hoists each
+  body into a function. `nest` can no longer turn silently wrong through
+  this check.
+- `check_cmdsub_reads`'s "subshell" doc comment moves to the enforcement
+  task.

@@ -1,0 +1,23 @@
+- /bin/sh -c 'echo $$ > wrapper-command; exit 7' &
+int child=$!
+int reaped=$(wait $child)
+int outcome=$(waitstatus)
+echo "$child" > wrapper-owner
+echo "$((reaped == child)):$outcome"
+
+exec /bin/sh -c 'echo $$ > direct-command; exit 9' &
+int direct=$!
+int taken=$(wait $direct)
+int result=$(waitstatus)
+echo "$direct" > direct-owner
+echo "$((taken == direct)):$result"
+
+fn inherited {
+    exec /bin/sh -c 'echo $$ > prior-command' &
+    exec /bin/sh -c 'echo "$1" > argument; echo "$2" > inherited-prior; echo $$ > inherited-command' sh "$1" "$!" &
+    int current=$!
+    - wait $current
+    - wait
+    echo "$current" > inherited-owner
+}
+inherited argument

@@ -1,0 +1,12 @@
+EXIT { echo EXIT }
+ERR { echo ERR; exit 31 }
+fn broken {
+    /usr/bin/false
+    echo leaked
+    return 7
+}
+- broken &
+int child=$!
+int reaped=$(wait $child)
+int outcome=$(waitstatus)
+echo "body:$((reaped == child)):$outcome"

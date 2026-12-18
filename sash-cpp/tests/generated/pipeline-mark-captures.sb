@@ -1,0 +1,13 @@
+fn producer {
+    echo $'A\@B\n'
+    return 7
+}
+str bytes=$(- producer | /bin/cat)
+attest bytes [[ -n $bytes ]]
+echo "captured:<$bytes>"
+if text=$(/bin/echo data | ! /bin/cat) {
+    attest text [[ -n $text ]]
+    echo wrong
+} else {
+    echo "failed:$?:<${text:!}>"
+}

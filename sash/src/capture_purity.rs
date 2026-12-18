@@ -33,7 +33,8 @@ use crate::ir::{Body, Command, Statement, StmtKind};
 use crate::ssa::BuiltinCmd;
 use std::collections::{HashMap, HashSet};
 
-/// Can this capture body's stdout be collected in a userspace buffer?
+/// Can a capture's stdout be collected in a userspace buffer? `body` is its
+/// producer, as a one-statement slice, or the body of the function it calls.
 /// `value_fns` names the `-> int` functions, whose value calls run inline.
 pub(crate) fn capture_body_is_pure(
     body: &[Statement],
@@ -107,7 +108,8 @@ impl Purity<'_> {
         // stdout. The `exec` builtin is the one bare name that does the same
         // without the fork: `exec CMD` replaces this process with CMD, which
         // writes fd 1 itself, so on a buffered site its bytes went to the real
-        // stdout, past the capture (cap.35, cap.36).
+        // stdout, past the capture (cap.36, through a captured function;
+        // DD#139 refuses the direct `$(exec PROGRAM)`, cap.37).
         if name.contains('/') || BuiltinCmd::from_name(name) == BuiltinCmd::Exec {
             return false;
         }

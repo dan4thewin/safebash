@@ -223,8 +223,8 @@ fn expression_type(expr: &Expr, env: &TypeEnv) -> ExpressionType {
     match &expr.kind {
         ExprKind::Arithmetic(_) => ExpressionType::Known(VarType::Int),
         ExprKind::SimpleExpansion(var) => binding_expression_type(var, env),
-        ExprKind::CommandSubstitution(parts) => {
-            ExpressionType::Known(command_substitution_type(parts, env))
+        ExprKind::CommandSubstitution(capture) => {
+            ExpressionType::Known(command_substitution_type(capture.producer(), env))
         }
         ExprKind::ParameterExpansion(pe) => parameter_expansion_type(pe, env),
         // DD#76: a subscript of an int-valued collection is an Int element
@@ -251,8 +251,8 @@ fn expression_type(expr: &Expr, env: &TypeEnv) -> ExpressionType {
 /// String: it is a capture of the command's stdout, not an intrinsic call,
 /// which is why `resolve::ArithDenotation::Statement` is about arithmetic
 /// only and says nothing about `$( )`.
-fn command_substitution_type(parts: &[Statement], env: &TypeEnv) -> VarType {
-    let Some(c) = crate::ir::single_value_command(parts) else {
+fn command_substitution_type(producer: &Producer, env: &TypeEnv) -> VarType {
+    let Some(c) = producer.value_command() else {
         return VarType::String;
     };
     let name = expr_to_name(&c.name);
@@ -268,46 +268,41 @@ fn command_substitution_type(parts: &[Statement], env: &TypeEnv) -> VarType {
 /// a `$()` capture. Walks every `$(( ))` expr and bare `(( ))` test in the
 /// statement (and its nested bodies).
 /// Every `$(( … ))` expression in `stmt`, checked with the DD#93 Part D
-/// attest predicates exempted from the disposition rule.
+/// attest sources exempted from the disposition rule.
 fn check_stmt_arith_exprs(stmt: &Statement, env: &TypeEnv, checks: &mut DefaultChecks) {
     let attest_preds = crate::validate::attest_arith_predicates(stmt);
     walk_own_exprs(stmt, &mut |e| {
         if let ExprKind::Arithmetic(a) = &e.kind {
-            let exempt = attest_preds.contains(&(e as *const Expr));
-            check_arith_expr_rules(a, e.span, exempt, env, checks);
+            let exempt_source = attest_preds
+                .get(&(e as *const Expr))
+                .and_then(|c| crate::validate::attest_subject(c));
+            check_arith_expr_rules(a, e.span, exempt_source, env, checks);
         }
     });
 }
 
 /// The arithmetic rules that apply to one `$(( … ))` / `(( … ))` tree.
 ///
-/// `disposition_exempt` skips the DD#77 D1 bare-string rule for a DD#93 Part D
-/// attest predicate: the bare source needs no `${s:-N}` / `${s:?msg}` there
-/// precisely because the `attest` supplies the accountability — that is the
-/// whole point of the form, and the conversion is gated on `i?`.
+/// DD#93 Part D exempts only the attested source from DD#77 D1: its conversion
+/// is gated on `i?`. Other string operands still need their own dispositions.
 fn check_arith_expr_rules(
     a: &ArithExpr,
     span: Span,
-    disposition_exempt: bool,
+    exempt_source: Option<&str>,
     env: &TypeEnv,
     checks: &mut DefaultChecks,
 ) {
     check_arith_sexpr(a, span, env, &mut checks.errors);
-    check_arith_scalar_operands(a, span, disposition_exempt, env, &mut checks.errors);
+    check_arith_scalar_operands(a, span, exempt_source, env, &mut checks.errors);
     check_arith_default_literals(a, checks);
     check_arith_bare_map_subscript(a, span, env, &mut checks.errors);
     check_arith_expansion_string_cell(a, span, env, &mut checks.errors);
 }
 
 fn check_sexpr_string_producers(stmt: &Statement, env: &TypeEnv, checks: &mut DefaultChecks) {
-    // DD#93 Part D: an attest's `(( TARGET = SOURCE ))` predicate is exempt
-    // from the DD#77 D1 disposition rule. The bare source needs no `${s:-N}` /
-    // `${s:?msg}` precisely because the `attest` supplies the accountability —
-    // that is the whole point of the form, and the conversion is gated on `i?`
-    // so it cannot misread or overflow.
     check_stmt_arith_exprs(stmt, env, checks);
     if let StmtKind::ArithTest(a) = &stmt.kind {
-        check_arith_expr_rules(a, stmt.span, false, env, checks);
+        check_arith_expr_rules(a, stmt.span, None, env, checks);
     }
     // arith-subscript model B: `(( m[k] = … ))` lowers to an assignment with an
     // *arithmetic* index; a map target there is the bare-`m[k]` write form.
@@ -545,15 +540,15 @@ fn check_sexpr_intrinsic_operands(
 ///   string→int crossing must carry a disposition (`${s:-N}` default /
 ///   `${s:?msg}` abort). Only KNOWN-string vars are flagged; arith-native
 ///   counters (`for (( i=0; … ))`, `(( x = 5 ))`) and undeclared names are
-///   untyped and pass. `disposition_exempt` waives only this rule.
+///   untyped and pass. `exempt_source` waives only this rule for that source.
 fn check_arith_scalar_operands(
     a: &ArithExpr,
     span: Span,
-    disposition_exempt: bool,
+    exempt_source: Option<&str>,
     env: &TypeEnv,
     errors: &mut Vec<TypeError>,
 ) {
-    let mut check = |name: &str| check_arith_operand(name, span, disposition_exempt, env, errors);
+    let mut check = |name: &str| check_arith_operand(name, span, exempt_source, env, errors);
     crate::ir::walk_arith_var_reads(a, &mut |name| check(name));
     crate::ir::walk_arith_imported_operands(a, &mut |e| {
         scalar_import_name(e).into_iter().for_each(&mut check)
@@ -563,14 +558,14 @@ fn check_arith_scalar_operands(
 fn check_arith_operand(
     name: &str,
     span: Span,
-    disposition_exempt: bool,
+    exempt_source: Option<&str>,
     env: &TypeEnv,
     errors: &mut Vec<TypeError>,
 ) {
     if env.is_collection(name) {
         errors.push(collection_operand_error(name, span, env));
-    } else if !disposition_exempt {
-        check_string_scalar_operand(name, span, env, errors);
+    } else {
+        check_string_scalar_operand(name, span, exempt_source, env, errors);
     }
 }
 
@@ -621,8 +616,17 @@ fn element_disposition(name: &str, env: &TypeEnv) -> &'static str {
     }
 }
 
-fn check_string_scalar_operand(name: &str, span: Span, env: &TypeEnv, errors: &mut Vec<TypeError>) {
-    if env.types.vars.contains_key(name) && env.var_type(name) == VarType::String {
+fn check_string_scalar_operand(
+    name: &str,
+    span: Span,
+    exempt_source: Option<&str>,
+    env: &TypeEnv,
+    errors: &mut Vec<TypeError>,
+) {
+    if Some(name) != exempt_source
+        && env.types.vars.contains_key(name)
+        && env.var_type(name) == VarType::String
+    {
         errors.push(TypeError {
             message: format!(
                 "bare string `{name}` in arithmetic — a string→int conversion must \
@@ -2390,16 +2394,14 @@ fn check_stmt(stmt: &Statement, env: &mut TypeEnv, errors: &mut Vec<TypeError>) 
         // have their own arm above.
         _ => check_stmt_bodies(stmt, env, errors),
     }
-    // A `$( … )` body is an anonymous function body (DD#86), so every
-    // statement in it is type-checked like one written outside. This is
-    // unconditional rather than part of the `_` arm because the arms that do
-    // NOT reach `check_stmt_bodies` — `Command`, `Declaration`, `Assignment`
-    // — are exactly the ones that carry a substitution. `str s=$(unset zz)`
-    // is a Declaration, and `unset` on a scalar went unchecked because of it.
+    // A capture's producer is a statement (DD#139), type-checked like one
+    // written outside. This is unconditional rather than part of the `_` arm
+    // because the arms that do NOT reach `check_stmt_bodies` — `Command`,
+    // `Declaration`, `Assignment` — are exactly the ones that carry a
+    // capture. `str s=$(unset zz)` is a Declaration, and `unset` on a scalar
+    // once went unchecked because of it (SB5113 now refuses that capture).
     //
-    // `env` is shared with the body, not scoped to it. That matches how
-    // function bodies are already treated here: `check_function` saves and
-    // restores only `args` and the DD#100 slot kinds, never ordinary names.
+    // `env` is shared with the producer: a capture is no scope (DD#139).
     for body in stmt.cmdsub_bodies() {
         for s in body {
             check_stmt(s, env, errors);
@@ -2408,9 +2410,8 @@ fn check_stmt(stmt: &Statement, env: &mut TypeEnv, errors: &mut Vec<TypeError>) 
 }
 
 /// The nested-body half of [`check_stmt`]. Deliberately `structural_bodies`:
-/// this walk MUTATES `env`, so descending into a `$( … )` body would leak the
-/// body's local names into the enclosing scope (DD#86) unless it opened a
-/// child scope the way `check_function` does.
+/// [`check_stmt`] checks every capture's producer itself, so taking them here
+/// as well would check each twice.
 fn check_stmt_bodies(stmt: &Statement, env: &mut TypeEnv, errors: &mut Vec<TypeError>) {
     for s in stmt.structural_bodies().into_iter().flatten() {
         check_stmt(s, env, errors);
@@ -3330,11 +3331,12 @@ fn check_if(if_stmt: &If, env: &mut TypeEnv, errors: &mut Vec<TypeError>) {
 }
 
 /// DD#74 enumerates the boolean contexts: `if f`, `elif`, `while f`,
-/// `until f`, `! f`, and `f` as an operand of `&&`/`||`. A predicate is a
-/// function whose *status* something branches on; an `-> int` function's
-/// `return N` is a **value**, and a nonzero value is a **false** status — so
-/// `while f` never loops and `if ! f` takes the true branch, the opposite of
-/// what the integer suggests.
+/// `until f`, `! f`, and `f` as an operand of `&&`/`||`, each beneath its
+/// redirect (`Statement::for_each_introduced_predicate_call`, which SB4037
+/// shares). A predicate is a function whose *status* something branches on;
+/// an `-> int` function's `return N` is a **value**, and a nonzero value is a
+/// **false** status — so `while f` never loops and `if ! f` takes the true
+/// branch, the opposite of what the integer suggests.
 ///
 /// This used to run from a single caller (`check_if`, direct condition only),
 /// so five of the six contexts accepted an int function silently.
@@ -3346,7 +3348,9 @@ fn check_int_fn_predicates(program: &Program, env: &TypeEnv, errors: &mut Vec<Ty
     let mut found: Vec<(Span, String)> = Vec::new();
     for body in program.bodies() {
         walk_stmt_tree(body, &mut |stmt| {
-            stmt_predicate_positions(stmt, env, &mut found)
+            stmt.for_each_introduced_predicate_call(&mut |call, c| {
+                record_int_fn_predicate(c, call.span, env, &mut found)
+            })
         });
     }
     for (span, name) in found {
@@ -3358,62 +3362,6 @@ fn check_int_fn_predicates(program: &Program, env: &TypeEnv, errors: &mut Vec<Ty
             ),
             span,
         });
-    }
-}
-
-/// The predicate positions *this* statement introduces.
-fn stmt_predicate_positions(stmt: &Statement, env: &TypeEnv, found: &mut Vec<(Span, String)>) {
-    match &stmt.kind {
-        StmtKind::If(i) => if_predicate_positions(i, env, found),
-        // Covers `until` too — it is a `While` with `until: true`.
-        StmtKind::While(w) => condition_predicate(&w.condition, env, found),
-        StmtKind::CFor(f) => condition_predicate(&f.condition, env, found),
-        // DD#74 addendum: the TAIL of a bare `&&`/`||` *statement* is not a
-        // predicate — nothing branches on it, it is the statement's own
-        // status. The left operand is, and by left-associativity so is every
-        // middle clause (`a && b && c` is `(a && b) && c`, so recursing into
-        // the left operand reaches both `a` and `b`).
-        StmtKind::List(l) if matches!(l.op, ListOp::And | ListOp::Or) => {
-            predicate_operand(&l.left, env, found);
-        }
-        StmtKind::Pipeline(p) if p.negated && p.commands.len() == 1 => {
-            predicate_operand(&p.commands[0], env, found);
-        }
-        _ => {}
-    }
-}
-
-fn if_predicate_positions(i: &If, env: &TypeEnv, found: &mut Vec<(Span, String)>) {
-    condition_predicate(&i.condition, env, found);
-    for elif in &i.elif_clauses {
-        condition_predicate(&elif.condition, env, found);
-    }
-}
-
-/// The last statement of a condition supplies its truth value. Inside a
-/// condition the whole list is a predicate, **last clause included** (DD#74):
-/// a condition is consumed as a boolean, so its final status decides the
-/// branch. That is the one place the tail rule above does not apply.
-fn condition_predicate(cond: &[Statement], env: &TypeEnv, found: &mut Vec<(Span, String)>) {
-    if let Some(last) = cond.last() {
-        predicate_operand(last, env, found);
-    }
-}
-
-/// Record `stmt` if it is (or resolves through negation / `&&` / `||` to) a
-/// bare call of an `-> int` function. Mirrors `validate::mark_predicate_operand`,
-/// which is the same DD#74 traversal for the definite-return rule.
-fn predicate_operand(stmt: &Statement, env: &TypeEnv, found: &mut Vec<(Span, String)>) {
-    match &stmt.kind {
-        StmtKind::Command(c) => record_int_fn_predicate(c, stmt.span, env, found),
-        StmtKind::Pipeline(p) if p.negated && p.commands.len() == 1 => {
-            predicate_operand(&p.commands[0], env, found);
-        }
-        StmtKind::List(l) if matches!(l.op, ListOp::And | ListOp::Or) => {
-            predicate_operand(&l.left, env, found);
-            predicate_operand(&l.right, env, found);
-        }
-        _ => {}
     }
 }
 
@@ -3531,7 +3479,7 @@ mod tests {
 
     #[test]
     fn call_occurrences_preserve_signature_diagnostic_deduplication() {
-        let (program, diagnostics) = crate::parse::parse(
+        let (program, diagnostics) = crate::capture::parse_converted(
             "fn size -> int { return $(len A) }\n\
              array items=(one)\n\
              int count=$(size =items)\n\

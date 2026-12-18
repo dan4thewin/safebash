@@ -1,0 +1,4 @@
+str text=kept
+ERR { echo "ERR:$?:${text:!}" }
+- readline text < missing/file
+echo "after:${text:!}"

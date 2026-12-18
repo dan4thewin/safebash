@@ -1,0 +1,22 @@
+str mode=$(arg 1 scalar)
+str result=old
+str empty=""
+array missing=()
+map cells=([kept]=present)
+ERR { echo "ERR:$?:${result:!}" }
+fn output_words {
+    for word in @args { echo "$word" }
+}
+fn probe {
+    if [[ $1 == scalar ]] {
+        result=${empty:?scalar-required}
+    } elif [[ $1 == cell ]] {
+        result=${cells[absent]:?cell-required}
+    } else {
+        result=$(output_words prefix @{missing:?splat-required})
+    }
+    echo body-reached
+    return 0
+}
+if probe "${mode:!}" { echo success } else { echo caught }
+echo reached

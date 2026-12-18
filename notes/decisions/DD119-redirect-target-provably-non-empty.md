@@ -9,16 +9,16 @@ status: accepted
    Concatenation does not let literal neighbors excuse an unguarded string read.
 3. A directly tested immutable scalar binding instance may omit its
    disposition when success holds on every reaching path. A proof is
-   available in its source body and lexically nested captures that inherit
-   the same binding, not through named helper calls.
+   available in its source body, including captures written there (a capture
+   is not a body, DD139), not through named helper calls.
    Only simple unary tests qualify: `-n`, `cpath?`, `p?`, `g?`, `-e`, `-f`,
    `-d`, `-r`, `-w`, `-x`, `-s`, `-L`, `-h`. Scalar attest shorthand and an
    equivalent full predicate follow the same rule.
 4. That exemption permits exactly one read of the proved binding, with
    optional literal text added only at the redirect site. Quotes and braces
    preserve the read; copies, derived bindings, named helper boundaries,
-   collections and cells do not transfer the proof. A capture's own proof
-   does not escape to its parent or siblings. Compound predicates,
+   collections and cells do not transfer the proof. A capture holds no test
+   or attest, so it establishes no proof (DD139). Compound predicates,
    comparisons and deductions from a false test do not establish it.
    Fresh lifetimes need their own proof.
 5. Direct command captures and intrinsics are not redirect-target operands.
@@ -131,8 +131,9 @@ The whole predicate must directly test the scalar with one of:
 A simple ordinary `[[ ... ]]`, a scalar attest shorthand, and its equivalent
 full unary predicate qualify. The redirect must be reached only after a
 successful test of that same immutable binding instance. The proof may
-come from the same body or a lexically enclosing body across capture
-boundaries, but never across a named helper call.
+come from the same body~~ or a lexically enclosing body across capture
+boundaries~~, but never across a named helper call. DD139 (2026-12-13) makes
+a capture's producer, operands and redirects part of the surrounding body.
 Ordinary consts qualify as well as scratch; an immutable initializer known
 to be nonempty does not qualify without the direct test.
 
@@ -143,9 +144,10 @@ text=$(/bin/cat < $_file)
 ```
 
 The capture reads the same live `_file`, so no property is transferred to
-a new value. This also applies through nested captures. A proof established
+a new value. This also applies through nested captures. ~~A proof established
 inside a capture stays there and in its own nested captures; it does not
-become available in the parent or a sibling capture. DG selected this
+become available in the parent or a sibling capture.~~ DD139 admits no test
+or attest inside a capture, so none is established there. DG selected this
 lexical allowance after the initial body-local implementation rejected an
 otherwise qualifying captured redirect. The captured text still needs its
 ordinary taint validation before use.

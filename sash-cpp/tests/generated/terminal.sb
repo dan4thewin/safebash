@@ -1,0 +1,51 @@
+str route=$(arg 1 exit)
+attest route [[ -n $route ]]
+int completed=11
+EXIT {
+    int exit_status=$?
+    if [[ $route == exit ]] {
+        if (( exit_status == 256 && completed == 12 )) {
+            exit 19
+        }
+        exit 98
+    }
+    if [[ $route == exit-failure ]] {
+        fail 9
+    }
+}
+ERR {
+    int error_status=$?
+    if [[ ${route:!} == fail-zero ]] {
+        if (( error_status == 0 && completed == 12 )) {
+            exit 23
+        }
+        exit 97
+    }
+    if [[ ${route:!} == fail-default ]] {
+        if (( error_status == 1 )) {
+            exit 24
+        }
+        exit 96
+    }
+    if [[ ${route:!} == exit-failure ]] {
+        if (( error_status == 9 )) {
+            exit 27
+        }
+        exit 95
+    }
+    exit 94
+}
+completed=12
+if [[ $route == exit ]] {
+    exit 256
+}
+if [[ $route == fail-zero ]] {
+    fail 0
+}
+if [[ $route == fail-default ]] {
+    fail
+}
+if [[ $route == exit-failure ]] {
+    exit 0
+}
+exit 93

@@ -1,0 +1,19 @@
+str route=$(arg 1 body)
+attest route [[ $route == body || $route == operand ]]
+int completed=0
+int divisor=0
+fn argument -> int { completed=5; return $((1 / divisor)) }
+fn predicate {
+    completed=9
+    echo "inside:$1"
+    /usr/bin/false
+    return 257
+}
+fn forward_body { return predicate plain >called.out }
+fn forward_operand { return predicate "$(argument)" >called.out }
+ERR { echo "ERR:$?:$completed"; exit 31 }
+if [[ $route == body ]] {
+    if forward_body { echo wrong } else { echo wrong }
+} else {
+    if forward_operand { echo wrong } else { echo wrong }
+}

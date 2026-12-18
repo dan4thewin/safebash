@@ -1,0 +1,7 @@
+fn rebind {
+    exec >inner.out
+    echo inner
+}
+EXIT { echo EXIT }
+rebind >outer.out
+echo outside

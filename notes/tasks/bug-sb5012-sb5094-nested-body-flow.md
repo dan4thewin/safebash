@@ -5,16 +5,21 @@ kind: bug
 component: [sash]
 depends: []
 gates:
-  - "anonymous capture bodies start with unavailable status and no inherited latch; caller-derived reads get SB5012/SB5094 regardless of spelling, outer handling or nesting"
+  - "no anonymous capture body remains (DD139 rules 2 and 4); a function a capture calls starts with unavailable status and no inherited latch, and caller-derived reads there get SB5012/SB5094 regardless of spelling, outer handling or nesting"
   - "legal handling, spawn/reap and latch reads in the body's own flow remain valid, as does access to a status saved into an enclosing binding"
-  - "direct status/getcpid/waitstatus value expressions retain their surrounding context and are not mistaken for executable capture bodies"
-  - "every still-legal false row compiles and runs as its twin does, in both backends"
-  - "every still-legal missed row draws its twin's code"
+  - "every capture producer's operands, including direct status/getcpid/waitstatus value expressions, read the surrounding context with a direct read's adjacency (DD139 rule 4; DD55 rule 4, DD126 rule 4)"
+  - "every still-legal false row compiles and runs as its twin does, in both backends; capture rows holding a statement list or compound are not still-legal"
+  - "every still-legal missed row draws its twin's code; the single-producer capture rows cb13, cb16, cl1 and ev12 read the surrounding context and keep their answers"
   - "still-legal controls keep their results; changed source contracts are migrated by their policy owners"
   - "focused specs pin each distinct defect in both backends with pre-fix or targeted reversion failures; preservation controls and the predicted ordinary gate pass"
-  - "group-only rows become retire-command-groups refusals; consumed if/loop rows become q-compound-as-condition refusals, not claimed nested-flow fixes"
+  - "group-only rows become retire-command-groups refusals; consumed if/loop rows become q-compound-as-condition refusals; capture rows holding a statement list or compound become DD139 rule 2 refusals owned by enforce-capture-single-producer; none is claimed as a nested-flow fix"
 
 ## Entry policy settled, 2026-11-07
+
+Superseded for captures by DD139 rule 4, which DG accepted on 2026-12-13
+(DD139's F1): no anonymous capture body remains, and a producer's operands
+read the surrounding context. A called function's body still starts fresh.
+The DD139 section below has the consequences.
 
 DG chose **"no inheritance"**: an anonymous capture body starts without
 the caller's `$?`, like a named function body. Its own handling flow can
@@ -82,7 +87,7 @@ Controls:
 
 | Program | Result |
 |---|---|
-| cb5 `echo hi ⏎ echo "$(echo a; echo $?)"` (the shape of 23.31) | prints `hi`, `a`, `0` |
+| cb5 `echo hi ⏎ echo "$(echo a; echo $?)"` (the shape of 23.31, which DD139 retired; 23.33 is its function form) | prints `hi`, `a`, `0` |
 | cb21 `x=$(echo "[$(( (status) ))]") ⏎ echo "${x:!}"` | SB5012 1:10 |
 
 Each verdict above is taken from whatever precedes the enclosing statement:
@@ -283,3 +288,73 @@ that task is superseded by DD127, so w5's SB5020 is correct and `${x:!}` is
 required handling, not a workaround. bug-sb5012-message-names-no-command is
 done (journal 684); cb2's "no preceding command" text follows from its false
 rejection.
+
+## DD139, 2026-12-13
+
+[DD139](../decisions/DD139-capture-single-producer.md) makes a capture an
+assignment from one producer, not a body (rules 1, 2 and 4; journal 714).
+Rule 4 lets a producer's operands read the surrounding `$?` and `$!`, with
+the adjacency a direct read has there. That reverses the 2026-11-07 entry
+rule above. DG accepted it on 2026-12-13 (DD139's F1), and the header's
+gates now follow it.
+
+- Each capture row whose capture holds a statement list or a compound
+  becomes a rule 2 refusal owned by
+  [enforce-capture-single-producer](enforce-capture-single-producer.md),
+  not a nested-flow fix:
+  - the false rejections cb1-cb4, cl2 and cl9;
+  - the misses cb8, cb9, cb18, cl3 and cl7;
+  - the control cb5.
+
+  Their `fn g` twins keep their verdicts and are the oracle for the hoisted
+  forms. The required positive controls become the twins cb6, cl4 and cl10.
+- The capture-entry table's required refusals are superseded for its
+  single-producer rows (DD139's F1). cb13, cb16, cl1 and ev12 capture one
+  `echo` whose operand reads the surrounding context. On 755ab7be they print
+  `in=0`, `in=3`, `nonempty` and `in=3` in native and C, which are rule 4's
+  answers.
+- ev14 and ev13 have the shapes of
+  [q-capture-hoisting-order](q-capture-hoisting-order.md)'s two `$?` rows:
+  - ev14 must read 3; with `--no-taint` it already prints `in=3`. Row 1
+    itself still prints `[0] `, because its `$?` is a plain word.
+  - ev13 must be SB5012; with `--no-taint` it prints ` in=0`, the status
+    `$(t)` left.
+
+  By default both stop earlier at SB5020 on `$(t)` (B114). Left-to-right
+  evaluation owns both.
+- cb21 stays SB5012: its `echo` operand reads the top-level context, where
+  no command precedes it. cl5 and cb14 keep their named-body refusals,
+  because a called function keeps its own fresh contexts (rule 4). cb15 is
+  unchanged. All three refusals are the same in native and C on 755ab7be.
+
+The gates were revised on 2026-12-13 for DD139's F1:
+- gate 1 has no anonymous body left to start fresh;
+- gate 3's preserved surrounding context covers every producer operand, not
+  only direct intrinsic reads;
+- gates 4 and 5 lose the capture rows;
+- gate 8 gains DD139 rule 2 refusals beside its group and consumed-compound
+  refusals.
+
+The capture parts of "Why it is a bug" (DD86's anonymous function body),
+"Cause at filing" (a statement holding a capture) and the first two "Fix
+direction" bullets are superseded. Judging one producer's operands against
+the enclosing statement's state is rule 4's model, subject to left-to-right
+order. The remaining scope is independent of DD139:
+- the reader-body rows p1, p2, l3 and b17d;
+- the `-`-wrapped compound rows;
+- the `&&`/`||` shorthands' `if` flow;
+- the negated-compound history.
+
+Enforcement landed with
+[journal 716](../journal/716-one-producer-enforced.md), which meets gate 8's
+capture part. I probed the capture rows on that tree, with and without
+`--no-taint`. Each statement-list or compound row draws exactly one
+diagnostic, a located SB5113:
+- cb1 at 1:6 and cb5 at 2:6, the quoted word holding the capture;
+- cb2 and cl2 at 1:3, and cb8, cb9, cl3 and cl9 at 2:3, the `$(`;
+- cb3, cb18 and cl7 at 1:5, the lone `if`;
+- cb4 at 1:10.
+
+cb13, cb16, cl1 and ev12 still print `in=0`, `in=3`, `nonempty` and `in=3`.
+cb21 stays SB5012 at 1:10, cl5 stays SB5094 at 1:13 and cb14 stays SB5012 at
+2:13. The scope listed above remains open.

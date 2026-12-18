@@ -6,7 +6,7 @@
 set -eu
 . common.sh
 setup argv
-plan=87
+plan=82
 echo "1..$plan" >&3
 
 set +e
@@ -397,70 +397,35 @@ run_sash 'argv 0 a; echo $(len a)' x y z
 run_sash 'echo $(argv)' x y z
 [[ $rc != 0 && $err == *SB5025* && $err != *"argv [N] a"* && $err == *"argv a"* ]]; chk av.f11
 
+# ── `argv` in a `$( )` (2026-09-29; DD#139) ──────────────────────────
+# A capture's `argv` is the splat `$(argv [N])`; the DD#60 fill `argv [N] a`
+# is a statement. DD#139 retired av.c1-av.c2 and av.c4-av.c6, whose captures
+# held a statement list or a fill: SB5113 refuses both (av.c7 pins the fill).
 
-# ── The BODY of a `$( )` is the whole body (2026-09-29) ──────────────
-# `validate::cmdsub_command_is` classified a substitution from
-# `stmts.first()` and from the command *name* alone. Two consequences,
-# pointing opposite ways.
-#
-# The splat is an expression: `transform::argv_splat_start` lowers the
-# slice, not the body, so `for x in $(argv; CMD)` compiled clean,
-# iterated the arguments, and silently discarded `CMD` — a side effect
-# written there simply did not happen, with no diagnostic. `keys`
-# escaped the identical defect only because SB5073 catches it first.
-#
-# And `argv` has two DD#60 shapes that the name alone cannot separate:
-# the splat `$(argv N)` and the out-param fill `argv N a`. The fill was
-# read as a misplaced splat and answered with SB5025, whose advice is
-# "snapshot into an array with `argv a` (or `argv N a`)" — telling the
-# author to write the form they had just written. It is a statement
-# everywhere else (top level, a function body, an `if` body); DG ruled
-# 2026-09-29 that a `$( )` body is no exception.
-
-# av.c1 a statement after the splat cannot be silently dropped
-run_sash 'for x in $(argv; /usr/bin/touch /tmp/sash-spec-avc1); do attest x [[ -n $x ]]; echo "$x"; done' p q
-[[ $rc != 0 && -z $out && $err == *SB5025* && $err == *"whole command substitution"* ]]; chk av.c1
-
-# av.c2 same for the sliced spelling
-run_sash 'for x in $(argv 1; /bin/echo extra); do attest x [[ -n $x ]]; echo "$x"; done' p q
-[[ $rc != 0 && -z $out && $err == *SB5025* ]]; chk av.c2
-
-# av.c3 a redirection wrapper must not smuggle it past the check. This is now
-# caught one pass earlier: DG's 2026-10-11 ruling made a redirect on a
-# no-output builtin SB4046 at parse (`BuiltinCmd::may_take_redirect`), and
-# `argv` writes to no descriptor, so the redirect is rejected before the
-# two-statement rule is ever consulted. Either way it does not compile.
+# av.c3 a redirection wrapper must not smuggle a second statement past the
+# check. This is now caught one pass earlier: DG's 2026-10-11 ruling made a
+# redirect on a no-output builtin SB4046 at parse
+# (`BuiltinCmd::may_take_redirect`), and `argv` writes to no descriptor, so
+# the redirect is rejected before SB5113 (DD#139) refuses the statement list.
+# Either way it does not compile.
 run_sash 'for x in $(argv 2>/dev/null; /bin/echo extra); do attest x [[ -n $x ]]; echo "$x"; done' p q
 [[ $rc != 0 && -z $out && $err == *SB4046* ]]; chk av.c3
-
-# av.c4 and in a capture, where the splat is not legal at all: the
-# rejection must not be the only thing standing between the author and
-# a silently-dropped `/bin/echo`
-run_sash 'str s=$(argv; /bin/echo hi); attest s [[ -n $s ]]; echo "$s"' p q
-[[ $rc != 0 && $out != "hi" && $err == *SB5025* ]]; chk av.c4
-
-# av.c5 the DD#60 out-param fill is a statement inside `$( )` too —
-# DD#86's addendum makes the body an anonymous function, so `b` is
-# local to it and the substitution yields what the body prints
-run_sash 'str s=$(argv 0 b; attest x in b [[ -n $x ]]; /bin/echo @{b:-none}); attest s [[ -n $s ]]; echo "$s"' p q
-[[ $rc = 0 && $out = *" p q" && -z $err ]]; chk av.c5
-
-# av.c6 with a start index, same as anywhere else (argv[0] dropped)
-run_sash 'str s=$(argv 1 b; attest x in b [[ -n $x ]]; /bin/echo @{b:-none}); attest s [[ -n $s ]]; echo "$s"' p q
-[[ $rc = 0 && $out = "p q" && -z $err ]]; chk av.c6
 
 # av.c7 the two shapes collide at ONE argument: `argv b` is the fill
 # (an array name), `$(argv 1)` is the splat (a bare index literal).
 # SB5063 rejects a digit target and SB5085 rejects a non-literal index,
-# so the argument itself discriminates and neither can be the other.
+# so the argument itself discriminates and neither can be the other: this
+# one is refused as the fill, not misread as a splat.
 run_sash 'str s=$(argv b); attest s [[ -z $s ]]; echo "[$s]"' p q
-[[ $rc = 0 && $out = "[]" && -z $err ]]; chk av.c7
+[[ $rc != 0 && -z $out \
+   && $err == *':1:9: error [SB5113] `argv` with a target produces no captured value; run it as a statement'* ]]; chk av.c7
 
 # av.c8 control: the splat spelling is untouched
 run_sash 'for x in $(argv 1); do attest x [[ -n $x ]]; echo "$x"; done' p q
 [[ $rc = 0 && $out = $'p\nq' && -z $err ]]; chk av.c8
 
-# av.c9-12 a redirection on the splat was the surviving half of av.c1's bug.
+# av.c9-12 a redirection on the splat was the surviving half of the
+# `$(argv; CMD)` bug above (av.c1, retired when DD#139 refused the list).
 #
 # Narrowing the transform to one statement fixed the shape anyone had thought
 # to test and left the other: three lines below, `argv_splat_start` went on
@@ -474,25 +439,25 @@ run_sash 'for x in $(argv 1); do attest x [[ -n $x ]]; echo "$x"; done' p q
 # its own had no spec, which is why the hole survived the fix that closed its
 # twin.
 #
-# The answer is SB4046, not the SB5025 the multi-statement body gets. Chasing
+# The answer is SB4046, not the refusal a statement list gets. Chasing
 # this is what exposed a far wider fault — `cd`, `exit`, `close`, `unset`,
 # `argv N a` and `:` were ALL discarding their redirects silently — so DG
 # ruled 2026-10-11 that a redirect on any builtin producing no output is an
 # error, caught at parse by a closed allow-list. `argv` writes to no
 # descriptor, so it is rejected there and the splat rule never runs.
-rm -f /tmp/sash-spec-avc9
-run_sash 'for x in $(argv >/tmp/sash-spec-avc9); do attest x [[ -n $x ]]; echo "$x"; done' p q
+rm -f sash-spec-avc9
+run_sash 'for x in $(argv >sash-spec-avc9); do attest x [[ -n $x ]]; echo "$x"; done' p q
 [[ $rc != 0 && -z $out && $err == *SB4046* && $err == *argv* \
-   && ! -e /tmp/sash-spec-avc9 ]]; chk av.c9
+   && ! -e sash-spec-avc9 ]]; chk av.c9
 
 # av.c10 the sliced spelling takes the same answer.
-run_sash 'for x in $(argv 1 >/tmp/sash-spec-avc10); do attest x [[ -n $x ]]; echo "$x"; done' p q
-[[ $rc != 0 && -z $out && $err == *SB4046* && ! -e /tmp/sash-spec-avc10 ]]; chk av.c10
+run_sash 'for x in $(argv 1 >sash-spec-avc10); do attest x [[ -n $x ]]; echo "$x"; done' p q
+[[ $rc != 0 && -z $out && $err == *SB4046* && ! -e sash-spec-avc10 ]]; chk av.c10
 
 # av.c11-12 every operator, not just `>`. `2>` is the one most likely to be
 # written in the belief that it suppresses something, and `<` cannot even be
 # given a meaning — the splat reads no input.
-run_sash 'for x in $(argv 2>/tmp/sash-spec-avc11); do attest x [[ -n $x ]]; echo "$x"; done' p q
+run_sash 'for x in $(argv 2>sash-spec-avc11); do attest x [[ -n $x ]]; echo "$x"; done' p q
 [[ $rc != 0 && -z $out && $err == *SB4046* ]]; chk av.c11
 run_sash 'for x in $(argv </dev/null); do attest x [[ -n $x ]]; echo "$x"; done' p q
 [[ $rc != 0 && -z $out && $err == *SB4046* ]]; chk av.c12
@@ -504,13 +469,13 @@ run_sash 'for x in $(argv </dev/null); do attest x [[ -n $x ]]; echo "$x"; done'
 # nothing to stdout, so the redirect could never have meant anything; DG
 # ruled 2026-10-11 that a meaningless redirect is an error, not a no-op, so
 # it is SB4046 here rather than the SB5025 the splat gets.
-rm -f /tmp/sash-spec-avc13
-run_sash 'argv 1 a >/tmp/sash-spec-avc13
+rm -f sash-spec-avc13
+run_sash 'argv 1 a >sash-spec-avc13
 attest x in a [[ -n $x ]]
 for x in @a; do echo "$x"; done' p q
 [[ $rc != 0 && -z $out && $err == *SB4046* && $err == *argv* \
-   && ! -e /tmp/sash-spec-avc13 ]]; chk av.c13
-rm -f /tmp/sash-spec-avc13
+   && ! -e sash-spec-avc13 ]]; chk av.c13
+rm -f sash-spec-avc13
 
 
 set -e

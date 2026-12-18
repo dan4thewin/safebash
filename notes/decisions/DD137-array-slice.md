@@ -34,8 +34,8 @@ status: accepted
    required/optional arity rules. DEST is an ordinary named array and does
    not inherit `args`' external-splat disposition exemption.
 10. Slice is a resultless filler, not a status or array-valued expression.
-    Ordinary stdout-capture bodies may contain it; captured bytes are not
-    an array result.
+    A capture cannot hold it (DD139); bytes that a called function writes to
+    a capture are not an array result.
     Invalid negative bounds reject; a runtime bound violation is a terminal
     guard, not a recoverable false result. Ordinary operand failures and
     allocation faults retain their existing rules.

@@ -1,0 +1,6 @@
+fn three { return 3 }
+if three | @EXEC_TARGET@ {
+    echo wrong
+} else {
+    echo "first:$?"
+}

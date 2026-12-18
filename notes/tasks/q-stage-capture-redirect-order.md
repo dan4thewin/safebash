@@ -11,6 +11,7 @@ gates:
   - "argument failures retain their own checks and no-reach; redirect failure skips later redirects and the command without undoing completed argument effects"
   - "stgarg.33-36 are reconciled with the ruling, with fresh ids for changed contracts and focused native/C before and reversion controls"
   - "external, builtin and function command paths agree, including redirected calls and captured arguments; the predicted ordinary gate passes"
+  - "the acquisition-site census walks a stage's arguments in the statement order (`Evaluation::Stage`, DD#122 rule 8): pread.70's flipped verdict is re-pinned at a fresh id, and pread.71's SB5100 is exact"
 
 ## Decision, 2026-11-07
 
@@ -74,7 +75,7 @@ skip. These are native execution observations, not fresh C-backend results.
 
 DG directed the independent C++ consumer to apply the settled rule consistently
 now and leave this native repair backlogged. Its
-[delivery record](../../notes-exp/journal/066-ordered-redirects-and-exec-targets.md)
+[delivery record](../journal/724.066-ordered-redirects-and-exec-targets.md)
 pins argument retention and target/application order with independent compiled
 controls. No ordinary-command timing table should be introduced merely to
 preserve the native defect. This task remains open for shared native/C
@@ -126,3 +127,66 @@ still pin the old order (pipe_functions.sh:1294-1322). The standalone case
 still truncates the file before the fatal argument, in native and (newly
 measured) C. The filed kind was bug, but the order was open until the
 2026-11-07 ruling.
+
+## Evidence, 2026-12-14
+
+A plain scalar target is still read before the arguments run, in both
+native and C (Phase 2 working tree on `ba60e962`). With `str x=start` and
+`fn a { x=fromword; echo w }`, `/bin/echo "$(a)" > "${x:?m}"` writes the
+file `start`, although `x` is `fromword` afterwards. A target capture
+already follows the ruling: in `/bin/echo "$(a)" > "${p[$(b)]:?m}"`, `b`
+runs after `a` and sees `fromword`, and regexresult.44 pins that the
+arguments are retained before it. The scalar redirect-target spill running
+ahead of the argument captures may be the mechanism; that is unconfirmed.
+
+DD128 rule 9 (journal 719) analyses the ruled order: the arguments'
+captures and disposals, then the targets'. Until this lands, a
+`${x:!…}` target disposes earlier at runtime than the analysis assumes,
+so SB5114 can only over-refuse there. It never admits a write that the
+runtime makes before the disposal.
+
+## Note, 2026-12-15 (journal 721)
+
+A `<` on a stage after the first now takes the place of its pipe, which
+DD#122 rule 8 refuses as SB4078. So stgarg.33 and stgarg.34 were rewritten
+with the redirected stage first:
+- stgarg.33: `/bin/echo "got=$(/bin/cat)" < ro.in | /bin/cat` (with
+  `--no-taint`);
+- stgarg.34: `fn f { echo "f:$1" }`, then `f "$(/bin/cat)" < ro.in | /bin/cat`.
+
+They still pin today's order (`got=abc`, `f:abc`). The table above keeps the
+old `: | …` programs as recorded evidence. Under the ruling, the required
+results are still `got=` and `f:`. The reason changes, though: the capture
+reads the first stage's inherited stdin, which is the program's stdin
+(`/dev/null` in the spec harness), not an empty pipe. A redirect onto fd 0
+can now reach a stage only as its first, so stgarg.33/34's form of the
+question concerns first stages alone. A later stage can still take a
+redirect on another descriptor, such as `3< FILE`, and so still raises the
+order question. stgarg.35 and stgarg.36 are unchanged.
+
+## Note, 2026-12-16 (journal 723)
+
+DG narrowed DD#122 rule 8 (R2). A redirect of fd 0 attached to a stage
+after the first is still SB4078, so the 2026-12-15 note stands.
+
+The acquisition-site census now depends on the order this task owns:
+- For a redirected statement, it follows the ruled order: the arguments,
+  then each target beneath the redirects before it, then the command
+  beneath them all. Before journal 723 it walked the targets beneath none
+  of the redirects and the arguments beneath all of them, a pre-existing
+  bug (pread.66-69, pread.75). Native already runs a statement's captures
+  in this order. In pread.66 the argument capture reads the pipe, and in
+  pread.68 and pread.75 a target's capture runs beneath only the
+  redirects before it.
+- For a stage, native applies the stage's own redirects before its
+  argument captures, and the ruling puts them after. Until this task
+  lands, `Evaluation::Stage` takes a stage's argument reads both ways
+  (DD#122 rule 8). Beneath the redirects they read no pipe, so pread.70 is
+  SB4079. Before them they acquire the stage's stdin, so pread.71 is
+  SB5100. Native reads the file in pread.71, so that SB5100 over-refuses.
+  Only first stages are affected, in pipe-fed code.
+
+When this lands, switch `Evaluation::Stage` to the statement order. Then
+pread.70 compiles, its capture reading the pipe; re-pin it at a fresh id.
+pread.71's SB5100 becomes exact, so its assertion stands and only its
+comment changes. The gates now include this.

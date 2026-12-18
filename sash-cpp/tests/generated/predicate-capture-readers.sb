@@ -1,0 +1,23 @@
+fn take {
+    echo output
+    return readline _
+}
+fn relay {
+    return take
+}
+for label in data eof {
+    if text=$(relay) {
+        echo "$label:true:$?:${text:!}"
+    } else {
+        echo "$label:false:$?:${text:!}"
+    }
+}
+if redirected=$(relay 2>&1) {
+    echo unexpected
+} else {
+    echo "redirected:false:$?:${redirected:!}"
+}
+until eof=$(relay) {
+    echo "until:false:$?:${eof:!}"
+    break
+}

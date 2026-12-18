@@ -1,0 +1,33 @@
+str text=pre
+text+=fix
+text+=$'\@tail'
+int total=7
+total+=5
+total+=-3
+int delta=-2
+total+=$delta
+echo "scalar:$text:$total"
+
+fn amend {
+    A[0]+=$1
+    A[3]+=$1
+    A[8]+=''
+    B[0]+=2
+    B[4]+=-2
+    B[4]+=${B[0]}
+    C[key]+=$1
+    C[new]+=$1
+    D[key]+=3
+    D[new]+=3
+    D[empty]+=0
+}
+fn forward { amend $1 =A =B =C =D }
+array words=(A '')
+int array numbers=(10 0)
+map labels=([key]=M [empty]='')
+int map counts=([key]=4 [zero]=0)
+forward z =words =numbers =labels =counts
+echo "array:${words[0]}:${words[3]}:[${words[8]}]:$(len words)"
+echo "integers:${numbers[0]}:${numbers[4]}:$(len numbers)"
+echo "map:${labels[key]}:${labels[new]}:$(len labels)"
+echo "counts:${counts[key]}:${counts[new]}:${counts[empty]}:$(len counts)"

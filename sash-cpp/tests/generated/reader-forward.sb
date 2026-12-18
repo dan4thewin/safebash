@@ -1,0 +1,23 @@
+fn take {
+    return readline _
+}
+fn from_pipe {
+    return /usr/bin/true | readline _
+}
+if ! readline inverted {
+    echo unexpected
+} else {
+    echo "not:$?:${inverted:!}"
+}
+for label in data eof {
+    if take {
+        echo "$label:yes:$?"
+    } else {
+        echo "$label:no:$?"
+    }
+}
+if from_pipe {
+    echo unexpected
+} else {
+    echo "pipe:$?"
+}

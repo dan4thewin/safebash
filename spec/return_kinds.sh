@@ -1,7 +1,7 @@
 #!/bin/bash
 # DD55/DD58/DD74/DD86: result kinds, not numeric ceremony.
 . common.sh
-plan=56
+plan=52
 setup return_kinds
 set +e
 
@@ -86,17 +86,10 @@ run_sash 'fn f -> int { if (( 1 )) { exit 7 }; return 0 }; - f; EXIT { echo exit
 run_sash 'fn f -> int { fail 0 }; - f; ERR { - echo err }'
 [[ $rc = 0 && $out = err && -z $err ]]; chk retkind.27
 
-run_sash 'str s=$(if (( 1 )) { return 0 }); echo "$s"'
-[[ $err == *SB4037* && $err == *"anonymous capture"* ]]; chk retkind.28
-
-run_sash 'str s=$(if (( 1 )) { return }; return 0); echo "$s"'
-[[ $err == *SB4037* && $err == *"anonymous capture"* ]]; chk retkind.29
-
-run_sash 'str s=$(if (( 1 )) { echo good; return }; echo other); echo "$s"'
-[[ $rc = 0 && $out = good && -z $err ]]; chk retkind.30
-
-run_sash 'str s=$(echo good; return 0); echo "$s"'
-[[ $rc = 0 && $out = good && -z $err ]]; chk retkind.31
+# DD#139 retired retkind.28-retkind.31, returns inside anonymous capture bodies:
+# a capture holds one producer. A function's returns keep their kinds: a bare
+# `return` ends the body (retkind.12), and a captured status function needs
+# `$(- f)` (errors.sh nonvoid.10 and nonvoid.22).
 
 run_sash 'fn f -> int { return 3 }; f | /bin/cat'
 [[ $err == *SB4030* && $err == *"pipeline stage"* ]]; chk retkind.32

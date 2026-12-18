@@ -64,7 +64,12 @@ valid source program has demonstrated another failure:
   Until that guard lands, the existing union remains an implementation fact.
 - Return-producer traversal and a capture's final-state union may include
   states that do not actually fall through. Keep explicit returns separate
-  when testing this; `gflow.13` already pins the named-function exit union.
+  when testing this; ~~`gflow.13` already pins the named-function exit union~~
+  `gflow.27` pins the named-function exit union (journal 718): only the
+  early return on its attest's failure path leaves the global tainted, and
+  SB5067 refuses that. The old gflow.13 had already stopped isolating the
+  union: under DD128 its fallthrough `x=safe` keeps the unresolved taint, so
+  the prechange compiler refused it without the early return too (SB5020).
 - Illegal inter-function recursion can encounter partial summaries while
   the graph is being built. A probe must remain compile-only and retain the
   real recursion refusal; a zero-progress legal self-tail loop never
@@ -98,3 +103,15 @@ programs still give SB5020 (at 5:6 and 4:6), and under --no-taint print "safe
 Drift: reject-duplicate-function-definitions is done (journal 582; SB5109), so
 the first bullet's "Until that guard lands" is stale and DD127:788-790's
 "definition-specific summaries" item is moot.
+
+## DD139, 2026-12-13
+
+[DD139](../decisions/DD139-capture-single-producer.md) rule 2 has refused
+the second program's `$(x=safe; echo ok)` since
+[enforce-capture-single-producer](enforce-capture-single-producer.md)
+landed in journal 716: SB5113 "not a statement list" at 3:7, alone, in
+native and C, with and without taint. Its function form keeps the claim:
+with `fn g { x=safe; echo ok }` and `str q=$(g)`, 755ab7be and the
+enforcing compiler both report SB5020 on the final read of `x` (5:6), and
+`--no-taint` prints `safe ok`. Use that form for any spec of the
+capture union ([journal 714](../journal/714-captures-hold-one-producer.md)).

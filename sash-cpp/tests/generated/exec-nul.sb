@@ -1,0 +1,22 @@
+str route=$(arg 1 main)
+attest route [[ -n $route ]]
+str value=$'a\@b'
+fn replace { exec /bin/echo "$1"; echo wrong-function }
+fn job {
+    replace "$value" &
+    int child=$!
+    int reaped=$(wait $child)
+    int result=$(waitstatus)
+    if ((reaped == child)) { fail $result }
+    echo wrong-wait
+}
+EXIT { echo wrong-EXIT }
+ERR { echo "ERR:$?"; exit 31 }
+if [[ $route == stage ]] {
+    if replace "$value" | /bin/cat { echo wrong } else { fail $? }
+}
+if [[ $route == job ]] {
+    job
+}
+exec /bin/echo "$value"
+echo wrong-continuation

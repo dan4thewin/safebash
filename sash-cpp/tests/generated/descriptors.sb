@@ -1,0 +1,10 @@
+int entered=0
+fn emit {
+    entered=1
+    echo unreachable
+}
+ERR {
+    if (( entered == 0 )) { exit 31 }
+    exit 32
+}
+emit >&3

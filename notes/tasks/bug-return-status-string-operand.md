@@ -62,7 +62,7 @@ return-only exception was selected.
 Already-integer dispositions keep their type. The prerequisite
 `bug-expr-type-int-disposition` first landed on
 `cpp-current-main-integration` on 2026-12-02
-([experiment journal 042](../../notes-exp/journal/042-integer-require-types.md)).
+([journal 724.042](../journal/724.042-integer-require-types.md)).
 It was adopted on main in journal 694. That typing repair preserved a handled
 integer `:?` return but did not remove the string-disposition exception;
 journal 712 completes the policy and the remaining gates.

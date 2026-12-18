@@ -97,3 +97,22 @@ parse_negated is now parser.rs:1609-1663 (cited 1590-1595); shape_is_pure is
 capture_purity.rs:68-84. bug-read-source-capture-unlowered is done (journal
 680), and bug-validator-taints-clean-pipe-while-reader is closed as
 superseded.
+
+## DD139, 2026-12-13
+
+[DD139](../decisions/DD139-capture-single-producer.md) rule 2 removed
+anonymous capture bodies when
+[enforce-capture-single-producer](enforce-capture-single-producer.md)
+landed in journal 716. Every question above already uses `$(f)`, which
+stays, so they all survive. `$(exec f)` is always kernel-backed (rule 6)
+and outside this question
+([journal 714](../journal/714-captures-hold-one-producer.md)).
+
+DG's "true is : and false is !:" makes `$(! :)` a legal producer shape,
+and it is this task's negated-pipeline case in its smallest form. It has
+no legal use, though, because its `!` keeps its meaning (DD139, journal
+716, cap.75). At 755ab7be, in native and C, `str x=$(:)` is buffered and
+prints `[]`. `str y=$(! :)` draws SB5020 at the read of `y`, as does
+`fn n { ! : }` captured as `$(- n)`. `$(- ! :)` is SB4019, because `-` and
+`!` do not combine on one stage. Journal 716 adds the attested case:
+attesting `y` draws SB4018 for the unused `!` result.

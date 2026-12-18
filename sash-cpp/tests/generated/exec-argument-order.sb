@@ -1,0 +1,5 @@
+int divisor=0
+ERR { echo "ERR:$?"; exit 31 }
+echo keep >argument.out
+exec /bin/echo "$((1 / divisor))" >argument.out
+echo wrong-continuation

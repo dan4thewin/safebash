@@ -143,8 +143,9 @@ its stdout or other effects remains legal. Constant-returning definitions
 and calls whose integer is consumed remain legal.
 
 DD86's process-replacing `exec` rejection (DG, 2026-11-08) applies when
-an integer helper is called inside a **stdout-capture body**, just as it
-does to other helpers. A direct integer-value call is not such a body;
+an integer helper is called ~~inside a **stdout-capture body**~~ by a function
+that a stdout capture `$(f)` runs (DD139), just as it
+does to other helpers. A direct integer-value call is not such a ~~body~~ capture;
 `$(f)` and arithmetic call syntax keep their uniform semantics, including
 the result-kind rule through redirects. This is not a punctuation-based
 ban on `$()`. Enforcement of the `exec` rejection belongs to
@@ -152,11 +153,13 @@ ban on `$()`. Enforcement of the `exec` rejection belongs to
 
 To capture that output, use a non-integer wrapper that explicitly discards
 the integer, for example `fn output_f { - f }` followed by `$(output_f)`.
-The wrapper is void and its capture collects stdout. An anonymous
+The wrapper is void and its capture collects stdout. ~~An anonymous
 body can use an ordinary value discard too, but may not explicitly return
 a status (DG, 2026-11-06; DD#55). Bare return and compatible void forwarding
 remain legal; `reject-anonymous-capture-status-returns` owns that pending
-enforcement separately from the integer-capture repair.
+enforcement separately from the integer-capture repair.~~ DD139 (2026-12-13)
+rejects the anonymous-body spelling, so the named wrapper is the way to
+capture an integer function's output.
 Normal taint and failure rules still apply. The adapter discards one value
 and exposes output; it is not an integer-to-string or integer-to-status cast.
 

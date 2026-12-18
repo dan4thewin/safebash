@@ -1,0 +1,12 @@
+/bin/mkdir -p files/folder.txt
+echo a >files/a.txt
+echo b >files/b.txt
+echo h >files/.hidden
+str computed="files/*.txt"
+array paths=(head files/*.txt "$computed" "files/*" files/.* tail)
+paths+=(files/a*)
+for path in @paths { echo "$(basename "$path")" }
+for path in files/b* files/.* { echo "loop:$(basename "$path")" }
+for path in files/no* { echo "wrong:$path" }
+echo "literal:files/*.txt"
+echo done

@@ -1232,6 +1232,9 @@ impl SsaInst {
             ctx.externs,
             ctx.exit_status_var,
         );
+        let nonempty = builder.ins().icmp_imm(IntCC::SignedGreaterThan, len, 0);
+        let result = builder.ins().uextend(I64, nonempty);
+        builder.def_var(ctx.test_result_var, result);
         let sv = find_array_slot(ctx.vars, array, "array");
         let table_ptr = sv.str_ptr().load(builder);
         let split_ref = module.declare_func_in_func(ctx.externs.split_into_array, builder.func);

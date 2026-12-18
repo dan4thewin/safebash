@@ -1,0 +1,38 @@
+str value=old
+if value=$(arg 1) { echo "arg:${value:!}" } else { fail 40 }
+if value=$(arg 2) { echo "empty:[${value:!}]" } else { fail 41 }
+if value=$(arg 99) { fail 42 } else { echo "absent:[${value:!}]" }
+if value=$(getenv SASH_CPP_INPUT) { echo "env:${value:!}" } else { fail 43 }
+if value=$(getenv SASH_CPP_EMPTY) { echo "env-empty:[${value:!}]" } else { fail 44 }
+if value=$(getenv SASH_CPP_MISSING) { fail 45 } else { echo "env-absent:[${value:!}]" }
+
+str discarded=$(- arg 99)
+echo "discard:[${discarded:!}]"
+discarded=$(- getenv SASH_CPP_MISSING)
+echo "env-discard:[${discarded:!}]"
+str empty=$(getenv SASH_CPP_EMPTY fallback)
+echo "default-empty:[${empty:!}]"
+str present=$(arg 1 fallback)
+echo "default-present:${present:!}"
+
+int calls=0
+str key=SASH_CPP_INPUT
+fn fallback {
+    (( calls += 1 ))
+    key=SASH_CPP_EMPTY
+    echo fallback
+}
+str chosen=$(getenv "$key" $(fallback))
+echo "ordered:${chosen:!}:$calls"
+str missing=$(getenv SASH_CPP_MISSING $(fallback))
+echo "fallback:${missing:!}:$calls"
+
+int selected_index=1
+fn index_fallback {
+    selected_index=99
+    (( calls += 10 ))
+    echo argument-fallback
+}
+str selected=$(arg $selected_index $(index_fallback))
+echo "index:${selected:!}:$selected_index:$calls"
+exit 0

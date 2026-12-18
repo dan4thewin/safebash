@@ -31,7 +31,7 @@ The predicted 13714-check ordinary gate passes with exactly ten new mode
 identities and no changed or retired prior results.
 
 Delivered on `cpp-current-main-integration`; native main is unchanged.
-[Experiment journal 042](../../notes-exp/journal/042-integer-require-types.md)
+[journal 724.042](../journal/724.042-integer-require-types.md)
 records this coupled prerequisite of shared checked-fact retention.
 `bug-return-status-string-operand` remains open: no return exception,
 arithmetic-conversion policy, runtime require trigger or elision rule changed.

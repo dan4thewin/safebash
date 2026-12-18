@@ -255,7 +255,7 @@ mod invariant_tests {
         CheckedTypes,
         std::rc::Rc<crate::resolve::ResolvedCommands>,
     ) {
-        let (mut program, diagnostics) = crate::parse::parse(source).unwrap();
+        let (mut program, diagnostics) = crate::capture::parse_converted(source).unwrap();
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let (commands, diagnostics) = crate::resolve::resolve_commands(&mut program);
         assert!(diagnostics.is_empty(), "{diagnostics:?}");

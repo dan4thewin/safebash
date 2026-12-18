@@ -16,7 +16,6 @@ impl ScopeId {
 pub(crate) enum ScopeKind {
     Global,
     Function(String),
-    Capture { parent: ScopeId, ordinal: usize },
     Predicate { parent: ScopeId },
 }
 
@@ -107,6 +106,16 @@ impl SourceNames {
         self.bindings.get(name).map_or(name, |b| b.name.as_str())
     }
 
+    /// DD#98: the bound spelling of every `_` binder. Each occurrence is
+    /// renamed to a fresh local, so the source spelling no longer identifies it.
+    pub(crate) fn discards(&self) -> HashSet<String> {
+        self.bindings
+            .iter()
+            .filter(|(_, binding)| is_discard_binder(&binding.name))
+            .map(|(bound, _)| bound.clone())
+            .collect()
+    }
+
     fn binding_reference(&self, name: &str, owner: ScopeId) -> Option<BindingRef> {
         if self.bindings.contains_key(name) {
             return Some(BindingRef::Ordinary(name.to_string()));
@@ -128,9 +137,7 @@ impl SourceNames {
         let inputs = match kind {
             ScopeKind::Global => None,
             ScopeKind::Function(_) => Some(id),
-            ScopeKind::Capture { parent, .. } | ScopeKind::Predicate { parent } => {
-                self.scopes[parent.0].inputs
-            }
+            ScopeKind::Predicate { parent } => self.scopes[parent.0].inputs,
         };
         self.scopes.push(ScopeOwner { kind, node, inputs });
         id
@@ -140,9 +147,6 @@ impl SourceNames {
         match &self.scopes[owner.0].kind {
             ScopeKind::Global => "top".to_string(),
             ScopeKind::Function(name) => name.replace(|c: char| !c.is_ascii_alphanumeric(), "_"),
-            ScopeKind::Capture { parent, ordinal } => {
-                format!("{}_capture{ordinal}", self.owner_prefix(*parent))
-            }
             ScopeKind::Predicate { parent } => self.owner_prefix(*parent),
         }
     }
@@ -179,7 +183,6 @@ pub(crate) fn resolve(program: &Program, source: &str) -> (Program, SourceNames)
             .map(str::to_string)
             .collect(),
         names: SourceNames::default(),
-        next_capture: 0,
         span: Span::default(),
     };
     resolver.names.scopes[ScopeId::GLOBAL.0].node = program.statements.source.id;
@@ -207,11 +210,11 @@ pub(crate) fn global_names(program: &Program) -> HashSet<String> {
     globals
 }
 
-/// The names a function or capture body owns, sorted: those it introduces
-/// that are local-eligible and not already visible from its parent. Position
-/// plays no part — a capture inherits a name its enclosing body introduces
-/// after the capture as surely as one introduced before it (DD#86). This is
-/// the resolver's rule, shared with the validator so the two cannot drift.
+/// The names a function body owns, sorted: those it introduces that are
+/// local-eligible and not already visible from its parent. Position plays no
+/// part — a name the body introduces anywhere is its own throughout (DD#86).
+/// This is the resolver's rule, shared with the validator so the two cannot
+/// drift.
 pub(crate) fn owned_names(body: &[Statement], visible: impl Fn(&str) -> bool) -> Vec<String> {
     let mut introduced = HashSet::new();
     crate::validate::collect_scope_names(body, &mut introduced);
@@ -236,7 +239,6 @@ struct Resolver {
     functions: HashSet<String>,
     used: HashSet<String>,
     names: SourceNames,
-    next_capture: usize,
     /// The innermost enclosing source span, for a generated node's site.
     span: Span,
 }
@@ -260,13 +262,6 @@ impl Resolver {
         }
         self.names.bindings.insert(qualified.clone(), binding);
         qualified
-    }
-
-    fn child_owner(&mut self, parent: ScopeId, node: Option<NodeId>) -> ScopeId {
-        let ordinal = self.next_capture;
-        self.next_capture += 1;
-        self.names
-            .add_scope(ScopeKind::Capture { parent, ordinal }, node)
     }
 
     /// Where `node` occurs. A generated node has no span of its own — the
@@ -543,9 +538,10 @@ impl Resolver {
                 self.rename_reference(name, scope, owner, site, role);
                 self.expr(index, scope, owner);
             }
-            ExprKind::CommandSubstitution(body) => {
-                let child = self.child_owner(owner, expr.source.id);
-                self.scope(body, scope, child);
+            // DD#139: a capture is no scope. Its producer binds no name
+            // (SB5113) and resolves in the enclosing scope.
+            ExprKind::CommandSubstitution(capture) => {
+                self.statement(capture.producer_mut().statement_mut(), scope, owner);
             }
             ExprKind::DoubleQuoted(parts) | ExprKind::Concat(parts) | ExprKind::Array(parts) => {
                 self.exprs(parts, scope, owner);
@@ -884,7 +880,7 @@ fn rename_literal_operand(name: &mut String, scope: &Scope) {
 #[cfg(test)]
 mod invariant_tests {
     use super::*;
-    use crate::ssa::{SourceBody, SsaInst, SsaProgram, VarRef};
+    use crate::ssa::{SsaInst, SsaProgram, VarRef};
 
     const OWNERS_SOURCE: &str = r#"str g=shared
 str __alpha_item=reserved
@@ -893,12 +889,8 @@ fn alpha {
     str item=alpha
     array cells=(ok)
     for word in one { echo "$item $word" }
-    str first=$(
-        str hidden=first
-        str nested=$(str deeper=inside; echo "$deeper $hidden")
-        echo "$hidden $item $g $nested"
-    )
-    str second=$(str hidden=second; echo "$hidden $item")
+    str first=$(echo "$item $g $(echo "inside $item")")
+    str second=$(echo "second $item")
     attest value in cells [[ $value == ok ]]
     map table=([key]=ok)
     attest key value in table [[ $key == key && $value == ok ]]
@@ -911,7 +903,7 @@ fn beta { int item=7; echo "$item $g" }
 alpha
 beta
 echo "$__alpha_item"
-EXIT { str final=$(str ending=done; echo "$ending"); echo "$g $final" }
+EXIT { str final=$(echo "$g done"); echo "$g $final" }
 ERR { if [[ $g == shared ]] { exit 3 } }
 "#;
 
@@ -920,7 +912,7 @@ ERR { if [[ $g == shared ]] { exit 3 } }
     }
 
     fn checked_source(text: &str) -> (Program, SourceNames, crate::type_check::CheckedTypes) {
-        let (source, diagnostics) = crate::parse::parse(text).unwrap();
+        let (source, diagnostics) = crate::capture::parse_converted(text).unwrap();
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let (bound, names) = resolve(&source, text);
         assert_eq!(resolve(&source, text), (bound.clone(), names.clone()));
@@ -1015,11 +1007,11 @@ ERR { echo $(( number )) }
             .iter()
             .find(|call| call.caller == "host" && call.callee == "leaf")
             .unwrap();
-        let capture_owner = names.node_scopes[&captured.source.id.unwrap()];
-        assert!(matches!(
-            names.scopes[capture_owner.0].kind,
-            ScopeKind::Capture { .. }
-        ));
+        // DD#139: a capture is not a scope, so its call is the function's own.
+        assert_eq!(
+            names.node_scopes[&captured.source.id.unwrap()],
+            function_scope(&names, "host")
+        );
         assert_eq!(
             collection_call_types(captured, &types.slot_signatures),
             expected
@@ -1126,7 +1118,7 @@ ERR { echo $(( number )) }
              int process=$(getpid)\n\
              if (( process > 0 && (getpid) > 0 )) {{ printf '%s\\n' \"$(toupper value)\" }}\n"
         );
-        let (mut source, diagnostics) = crate::parse::parse(&text).unwrap();
+        let (mut source, diagnostics) = crate::capture::parse_converted(&text).unwrap();
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let (_, diagnostics) = crate::resolve::resolve_commands(&mut source);
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
@@ -1170,6 +1162,14 @@ ERR { echo $(( number )) }
 
     const PRIVATE_ENTRY_SOURCE: &str = r#"str shared=global
 array external_items=(root)
+fn describe {
+    str inner
+    if [[ $1 == set ]] { inner=inside }
+    shared=updated
+    A[0]=slot
+    str nested=$(echo "$inner $2 ${A[0]}")
+    echo "[$inner] $nested"
+}
 fn visit {
     str word
     int count
@@ -1185,15 +1185,8 @@ fn visit {
         labels=([key]=value)
         counts=([key]=6)
     }
-    str captured=$(
-        str inner
-        if [[ $1 == set ]] { inner=inside }
-        word=changed
-        shared=updated
-        A[0]=slot
-        str nested=$(str deeper=deep; echo "$deeper $inner $word ${A[0]}")
-        echo "[$inner] $nested"
-    )
+    word=changed
+    str captured=$(describe "$1" "$word" =A)
     echo "[$word] $count $(len items) $(len numbers) $(len labels) $(len counts) $captured"
 }
 fn step -> int {
@@ -1213,7 +1206,7 @@ str written=$(writer)
 echo "$written"
 if selected=$(choose) { echo "$selected" }
 echo "$shared ${external_items[0]} $result"
-EXIT { str last=$(str local=bye; echo "$local"); echo "$last" }
+EXIT { str last=$(writer); echo "$last" }
 "#;
 
     const REWRITTEN_ENTRY_SOURCE: &str = r#"fn number -> int { return 7 }
@@ -1248,24 +1241,13 @@ echo "$rewritten"
         ssa
     }
 
-    fn source_body_entries(program: &Program) -> HashMap<NodeId, (SourceBody, NodeSource)> {
-        let mut bodies: HashMap<_, _> = program
+    /// Every body a call can enter: a function's. A capture lowers its
+    /// producer in place and enters no body of its own (DD#139).
+    fn source_body_entries(program: &Program) -> HashMap<NodeId, NodeSource> {
+        program
             .function_defs()
-            .map(|f| {
-                (
-                    f.body.source.id.unwrap(),
-                    (SourceBody::Function, f.body.source),
-                )
-            })
-            .collect();
-        for stmt in program.bodies().flat_map(|body| body.iter()) {
-            walk_all_exprs(stmt, &mut |expr| {
-                if let ExprKind::CommandSubstitution(body) = &expr.kind {
-                    bodies.insert(body.source.id.unwrap(), (SourceBody::Capture, body.source));
-                }
-            });
-        }
-        bodies
+            .map(|f| (f.body.source.id.unwrap(), f.body.source))
+            .collect()
     }
 
     fn assert_initialization_origin(ssa: &SsaProgram, target: &VarRef, origin: usize) {
@@ -1297,14 +1279,18 @@ echo "$rewritten"
         let (program, names, types) = checked_source(PRIVATE_ENTRY_SOURCE);
         let bodies = source_body_entries(&program);
         let ssa = private_entry_ssa(&program, &types);
-        assert_eq!(ssa.private_initializations.len(), 39);
-        // The predicate capture also enters an empty body around its callee.
+        // Each function enters its template and once per inlined call:
+        // `describe` 1+3 (one call, inside each of `visit`'s three entries),
+        // `visit` 1+2, `step` 1+1 (its self-tail call loops), `writer` 1+4 and
+        // `choose` 1+1. Each entry initializes the locals its function owns:
+        // 2*4 + 7*3 + 1*2 + 1*5 + 1*2.
+        assert_eq!(ssa.private_initializations.len(), 38);
         assert_eq!(
             ssa.origins
                 .iter()
                 .filter(|origin| origin.body.is_some())
                 .count(),
-            19
+            16
         );
         for (origin, entry) in ssa
             .origins
@@ -1313,8 +1299,7 @@ echo "$rewritten"
             .filter_map(|(id, origin)| origin.body.map(|entry| (id, entry)))
         {
             let id = entry.source.id.expect("source body lost its identity");
-            let (kind, source) = bodies[&id];
-            assert_eq!((entry.kind, entry.source), (kind, source));
+            assert_eq!(entry.source, bodies[&id]);
             let owner = names.node_scopes[&id];
             let expected: HashSet<_> = names
                 .bindings
@@ -1343,24 +1328,17 @@ echo "$rewritten"
     #[test]
     fn private_entries_preserve_rewritten_and_unidentified_bodies() {
         let (mut program, _, types) = checked_source(REWRITTEN_ENTRY_SOURCE);
-        let StmtKind::Declaration(declaration) = &program.statements[1].kind else {
-            panic!("expected capture declaration");
-        };
-        let ExprKind::CommandSubstitution(body) =
-            &declaration.assignments[0].value.as_ref().unwrap().kind
-        else {
-            panic!("expected capture body");
-        };
+        let number = program.function_defs().next().unwrap().body.source;
         let ssa = private_entry_ssa(&program, &types);
         assert!(ssa.private_initializations.is_empty());
-        let captures: Vec<_> = ssa
+        // `number`'s template, and its call inside the rewritten producer.
+        let entries: Vec<_> = ssa
             .origins
             .iter()
             .filter_map(|origin| origin.body)
-            .filter(|entry| entry.kind == SourceBody::Capture)
             .map(|entry| entry.source)
             .collect();
-        assert_eq!(captures, [body.source]);
+        assert_eq!(entries, [number; 2]);
         program.walk_source_nodes_mut(&mut |_, source| source.id = None);
         let unidentified = private_entry_ssa(&program, &types);
         let entries: Vec<_> = unidentified
@@ -1372,12 +1350,12 @@ echo "$rewritten"
         assert_eq!(
             entries
                 .iter()
-                .map(|entry| (entry.kind, entry.source.origin))
+                .map(|entry| entry.source.origin)
                 .collect::<Vec<_>>(),
             ssa.origins
                 .iter()
                 .filter_map(|origin| origin.body)
-                .map(|entry| (entry.kind, entry.source.origin))
+                .map(|entry| entry.source.origin)
                 .collect::<Vec<_>>()
         );
     }
@@ -1401,11 +1379,15 @@ echo "$rewritten"
             .collect()
     }
 
-    fn capture_parent(names: &SourceNames, owner: ScopeId) -> ScopeId {
-        let ScopeKind::Capture { parent, .. } = names.scopes[owner.0].kind else {
-            panic!("expected capture owner");
-        };
-        parent
+    /// Asserts that every capture in `stmt`'s tree, and its producer, take
+    /// `scope`, and returns how many captures that was.
+    fn assert_capture_scopes(names: &SourceNames, stmt: &Statement, scope: ScopeId) -> usize {
+        let captures = crate::capture::capture_sources(stmt);
+        for (capture, producer) in &captures {
+            assert_eq!(names.node_scopes[&capture.id.unwrap()], scope);
+            assert_eq!(names.node_scopes[&producer.id.unwrap()], scope);
+        }
+        captures.len()
     }
 
     #[test]
@@ -1446,20 +1428,17 @@ echo "$rewritten"
     }
 
     #[test]
-    fn retained_owners_separate_captures_predicates_and_discards() {
-        let (_, names, _) = checked_owners();
+    fn retained_owners_separate_predicates_and_discards() {
+        let (bound, names, _) = checked_owners();
         let alpha = function_scope(&names, "alpha");
-        let hidden = bindings_named(&names, "hidden");
-        assert_eq!(hidden.len(), 2);
-        assert_ne!(hidden[0].1.owner, hidden[1].1.owner);
-        for (_, binding) in &hidden {
-            assert_eq!(capture_parent(&names, binding.owner), alpha);
-        }
-        let deeper = bindings_named(&names, "deeper");
-        let parent = capture_parent(&names, deeper[0].1.owner);
-        assert!(hidden.iter().any(|(_, binding)| binding.owner == parent));
-        let ending = bindings_named(&names, "ending");
-        assert_eq!(capture_parent(&names, ending[0].1.owner), ScopeId::GLOBAL);
+        // DD#139: a capture is not a scope. A capture, nested or not, and its
+        // producer take the scope that encloses it.
+        let f = bound.function_defs().find(|f| f.name == "alpha").unwrap();
+        let exit = &bound.exit_block.as_ref().unwrap()[0];
+        let captures = assert_capture_scopes(&names, &f.body[3], alpha)
+            + assert_capture_scopes(&names, &f.body[4], alpha)
+            + assert_capture_scopes(&names, exit, ScopeId::GLOBAL);
+        assert_eq!(captures, 4);
 
         let values = bindings_named(&names, "value");
         assert_eq!(values.len(), 2);
@@ -1485,16 +1464,7 @@ echo "$rewritten"
                 .count(),
             1
         );
-        assert_eq!(names.scopes.len(), 9);
-    }
-
-    fn declaration_capture(stmt: &Statement) -> &Expr {
-        let StmtKind::Declaration(declaration) = &stmt.kind else {
-            panic!("expected declaration");
-        };
-        let expr = declaration.assignments[0].value.as_ref().unwrap();
-        assert!(matches!(expr.kind, ExprKind::CommandSubstitution(_)));
-        expr
+        assert_eq!(names.scopes.len(), 5);
     }
 
     fn source_nodes(program: &mut Program) -> Vec<(SourceNodeKind, NodeSource)> {
@@ -1523,7 +1493,7 @@ int array counts=(7)
 fn alpha {
     const marker=alpha
     str first=$(echo "${args[0]} ${A[0]}")
-    str nested=$(str again=$(echo "${args[0]} ${A[0]}"); echo "$again")
+    str nested=$(echo "$(echo "${args[0]} ${A[0]}")")
     attest item in A [[ -n "$item" ]]
     for word in label { echo "$marker $word $first $nested" }
     int i=0
@@ -1562,16 +1532,10 @@ ERR { exit 3 }
             }
         }
         let alpha = bound.function_defs().find(|f| f.name == "alpha").unwrap();
-        let capture = declaration_capture(&alpha.body[1]);
-        let ExprKind::CommandSubstitution(body) = &capture.kind else {
-            unreachable!()
-        };
-        let context = names.node_scopes[&body.source.id.unwrap()];
-        assert_eq!(names.scopes[context.0].node, capture.source.id);
-        assert_eq!(
-            capture_parent(&names, context),
-            function_scope(&names, "alpha")
-        );
+        // DD#139: a capture is not a scope, so a capture nested in another's
+        // producer reads the function's inputs from the function's own scope.
+        let owner = function_scope(&names, "alpha");
+        assert_eq!(assert_capture_scopes(&names, &alpha.body[2], owner), 2);
         let StmtKind::Command(attest) = &alpha.body[3].kind else {
             unreachable!()
         };
@@ -1589,10 +1553,12 @@ _value=one
 for _word in two { echo "$_word" }
 str input=three
 read "$input" _parts
+fn first_part { str _local=first; echo "$_local" }
+fn second_part { str _local=second; echo "$_local" }
 fn show {
     str plain=ordinary
-    str one=$(str _local=first; echo "$_local")
-    str two=$(str _local=second; echo "$_local")
+    str one=$(first_part)
+    str two=$(second_part)
     echo "$plain $one $two"
 }
 show
@@ -1604,7 +1570,7 @@ echo "$_left $_right $_value $(join _parts ,)"
         let text = format!(
             "{CONTEXT_SOURCE}\nfn gamma {{ array owncells=(green); alpha inside =owncells }}\ngamma\n"
         );
-        let (mut original, diagnostics) = crate::parse::parse(&text).unwrap();
+        let (mut original, diagnostics) = crate::capture::parse_converted(&text).unwrap();
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let (mut bound, names) = resolve(&original, &text);
         crate::type_check::type_check(&bound).unwrap();
@@ -1706,10 +1672,11 @@ echo "$_left $_right $_value $(join _parts ,)"
                 .keys()
                 .all(|node| source_ids.contains(node)));
         }
-        let (unknown, diagnostics) = crate::parse::parse("echo $unknown").unwrap();
+        let (unknown, diagnostics) = crate::capture::parse_converted("echo $unknown").unwrap();
         assert!(diagnostics.is_empty());
         assert!(resolve(&unknown, "echo $unknown").1.references.is_empty());
-        let (mut generated, diagnostics) = crate::parse::parse("int n=1; echo $n").unwrap();
+        let (mut generated, diagnostics) =
+            crate::capture::parse_converted("int n=1; echo $n").unwrap();
         assert!(diagnostics.is_empty());
         generated.walk_source_nodes_mut(&mut |_, source| source.id = None);
         assert!(resolve(&generated, "int n=1; echo $n")
@@ -1949,6 +1916,7 @@ show"#,
     echo "${A[0]} ${B[key]} ${C[0]} ${D[key]}"
 }
 fn relay { fill =A =B =C =D }
+fn produce { int inner=14; inner=15; echo "$inner" }
 fn inspect {
     int count=007
     count=8
@@ -1964,7 +1932,7 @@ fn inspect {
     map converted=@{words:?even}
     map labels=([key]=original)
     relay =numbers =amounts =words =labels
-    str capture=$(int inner=14; inner=15; echo "$inner")
+    str capture=$(produce)
     echo "$count $literal $word $inferred ${numbers[0]} ${numbers[1]} ${amounts[key]} ${converted[key]} $capture"
 }
 inspect
@@ -2138,6 +2106,7 @@ fn convert {
     echo "$a $b $c $d"
 }
 fn relay { convert =A =B =C =D }
+fn fallback_text { int local_default=0; echo "${local_default:-0o12}" }
 array words=(alpha beta)
 int array values=(0 6)
 int array copied=(@{values:-0b111} 5)
@@ -2150,7 +2119,7 @@ int boundary=${zero:-9223372036854775807}
 int keep=${picked:?0x99}
 int result=$(number)
 str empty=""
-str nested=$(int local_default=0; echo "${local_default:-0o12}")
+str nested=$(fallback_text)
 echo "$keep $boundary $result $nested ${empty:-0o13} $(( copied[0] ))"
 echo "$(( (strlen ${empty:-0xff}) ))"
 slice words 0000 +0001 selected
@@ -2571,6 +2540,11 @@ echo ready
     }
 
     const TYPES_SOURCE: &str = r#"fn integer -> int { return 7 }
+fn describe {
+    int inside=${A[0]}
+    str other=${B[0]}
+    echo "$inside $other $# $1 ${args[0]}"
+}
 fn inspect {
     int declared=5
     str literal=6
@@ -2582,11 +2556,7 @@ fn inspect {
     int produced=$(integer)
     str quoted="$produced"
     str buffered=$(echo "$quoted")
-    str nested=$(
-        int inside=${A[0]}
-        str other=${C[0]}
-        echo "$inside $other $# $1 ${args[0]}"
-    )
+    str nested=$(describe "$1" =A =C)
     int computed=$(( (strlen 123) + (strlen ($third)) + (len A) ))
     echo "$declared $literal $first $second $third $fourth $defaulted $produced $quoted $buffered $nested $computed"
 }
@@ -2749,10 +2719,11 @@ zero"#,
 const _constant_scratch=both
 str shared=main
 array ordinary=(one)
+fn describe { const deep=nested; str _value=word; echo "$deep $_value $1 $(len A)" }
 fn inspect {
     const item=inner
     array _items=(left right)
-    str nested=$(const deep=nested; str _value=word; echo "$deep $_value $1 $(len A)")
+    str nested=$(describe "$1" =A)
     echo "$item $nested $(len _items) $(len A)"
 }
 fn peer { str item=mutable; item=changed; echo "$item" }
@@ -2792,15 +2763,15 @@ echo "$shared $(len ordinary)"
         let (mut facts, diagnostics) = crate::validate::check_binding_facts(&bound, &names);
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let inspect = bound.function_defs().find(|f| f.name == "inspect").unwrap();
-        let ExprKind::CommandSubstitution(nested) = &declaration_capture(&inspect.body[2]).kind
-        else {
-            panic!("expected nested capture");
-        };
+        let describe = bound
+            .function_defs()
+            .find(|f| f.name == "describe")
+            .unwrap();
         let declarations = [
             &bound.statements[0],
             &bound.statements[1],
             &inspect.body[0],
-            &nested[0],
+            &describe.body[0],
             &bound.exit_block.as_ref().unwrap()[0],
             &bound.err_block.as_ref().unwrap()[0],
         ];
@@ -2876,8 +2847,9 @@ echo "$(join _items ,)""#,
 array _items=(old)
 mutate =_items
 echo "$(join _items ,)""#,
-            r#"fn mutate {
-    str output=$(A[0]=new; echo result)
+            r#"fn overwrite { A[0]=new; echo result }
+fn mutate {
+    str output=$(overwrite =A)
     echo "$output"
 }
 array _items=(old)
@@ -2973,13 +2945,10 @@ inspect =_items"#,
             );
             assert_eq!(scratch.sites[name].span, bound.statements[statement].span);
         }
-        let show = bound.function_defs().find(|f| f.name == "show").unwrap();
         let mut private = Vec::new();
-        for statement in &show.body[1..3] {
-            let ExprKind::CommandSubstitution(body) = &declaration_capture(statement).kind else {
-                unreachable!()
-            };
-            let StmtKind::Declaration(d) = &body[0].kind else {
+        for function in ["first_part", "second_part"] {
+            let f = bound.function_defs().find(|f| f.name == function).unwrap();
+            let StmtKind::Declaration(d) = &f.body[0].kind else {
                 unreachable!()
             };
             let target = &d.assignments[0];
@@ -2990,6 +2959,10 @@ inspect =_items"#,
             assert_eq!(
                 names.node_scopes[&site.node.unwrap()],
                 names.bindings[&target.name].owner
+            );
+            assert_eq!(
+                names.bindings[&target.name].owner,
+                function_scope(&names, function)
             );
             private.push(site.node);
         }
@@ -3002,9 +2975,9 @@ inspect =_items"#,
     #[test]
     fn source_correspondence_survives_command_and_lexical_resolution() {
         let text = format!("{OWNERS_SOURCE}printf '%s\\n' \"$g\"\n");
-        let (mut original, _) = crate::parse::parse(&text).unwrap();
+        let (mut original, _) = crate::capture::parse_converted(&text).unwrap();
         let before = source_nodes(&mut original);
-        let (mut repeated, _) = crate::parse::parse(&text).unwrap();
+        let (mut repeated, _) = crate::capture::parse_converted(&text).unwrap();
         assert_eq!(source_nodes(&mut repeated), before);
 
         let mut resolved = original.clone();
@@ -3038,26 +3011,6 @@ inspect =_items"#,
             .function_defs()
             .find(|f| f.name == "alpha")
             .unwrap();
-        let first = declaration_capture(&alpha.body[3]);
-        let ExprKind::CommandSubstitution(first_body) = &first.kind else {
-            unreachable!();
-        };
-        let expected: std::collections::BTreeSet<_> = [
-            first,
-            declaration_capture(&first_body[1]),
-            declaration_capture(&alpha.body[4]),
-            declaration_capture(&original.exit_block.as_ref().unwrap()[0]),
-        ]
-        .into_iter()
-        .map(|expr| expr.source.id.unwrap())
-        .collect();
-        let actual: std::collections::BTreeSet<_> = names
-            .scopes
-            .iter()
-            .filter(|scope| matches!(scope.kind, ScopeKind::Capture { .. }))
-            .map(|scope| scope.node.unwrap())
-            .collect();
-        assert_eq!(actual, expected);
         let predicates: std::collections::BTreeSet<_> = names
             .scopes
             .iter()

@@ -1,0 +1,14 @@
+fn integer {
+    if [[ i? $1 ]] { echo int:yes } else { echo int:no }
+}
+integer -9223372036854775808
+integer 9223372036854775808
+integer +0x7f
+integer ' 1'
+integer $'1\@'
+if [[ p? 'a b' && ! g? 'a b' ]] { echo spaced } else { fail 40 }
+if [[ g? 'A/z-9' ]] { echo graphic } else { fail 41 }
+if [[ ! p? '' && ! g? '' ]] { echo empty } else { fail 42 }
+if [[ ! p? $'\u00e9' && ! p? $'x\n' ]] { echo nonascii } else { fail 43 }
+if [[ 0? $'A\@B' && ! 0? '' && ! 0? A ]] { echo counted-nul } else { fail 44 }
+exit 0

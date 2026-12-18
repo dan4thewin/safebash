@@ -14,7 +14,7 @@ gates:
 The implementation descriptions and source spellings below belong to that
 earlier reference, not a fresh current-main finding. Reconcile this request
 against current DDs and specs during the
-[baseline inventory](../../notes-exp/tasks/cpp-current-main-baseline.md).
+[baseline inventory](cpp-current-main-baseline.md).
 In particular, the source-wide raw-NUL question is not an adopted policy.
 
 ## Requested

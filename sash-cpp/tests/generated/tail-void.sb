@@ -1,0 +1,4 @@
+fn ends {
+    - /bin/sh -c 'exit 7'
+}
+ends

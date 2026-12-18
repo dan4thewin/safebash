@@ -1,0 +1,26 @@
+str original=$(getcwd)
+/bin/mkdir data
+cd data
+if [[ $(getcwd) == "$original/data" ]] { echo entered }
+fn back { cd .. }
+back
+if cd absent { echo wrong } else { echo "missing:$(status)" }
+if [[ $(getcwd) == $original ]] { echo unchanged }
+str temporary=$(mkdtemp data)
+if [[ -d $temporary && -O $temporary && $(dirname "$temporary") == "$original/data" ]] {
+    echo created
+}
+/bin/rmdir "$temporary"
+str current=$(mkdtemp .)
+if [[ -d $current && $(dirname "$current") == "$original/." ]] { echo spelled }
+/bin/rmdir "$current"
+str default=$(mkdtemp)
+if [[ -d $default && $(dirname "$default") == /tmp ]] { echo default }
+/bin/rmdir "$default"
+str result=old
+if result=$(mkdtemp absent) { echo wrong } else { echo "missing:[$result]:$(status)" }
+if result=$(mkdtemp "") { echo wrong } else { echo "empty:[$result]" }
+if result=$(mkdtemp $'data\@suffix') { echo wrong } else { echo "nul:[$result]" }
+str ignored=$(- mkdtemp absent)
+echo "discard:[$ignored]"
+exit 0

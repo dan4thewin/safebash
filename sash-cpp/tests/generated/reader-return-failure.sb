@@ -1,0 +1,9 @@
+fn take {
+    /bin/sh -c 'printf "one\n"; exit 7' | while readline row {
+        echo "seen:${row:!}"
+        return 9
+    }
+    return 0
+}
+- take
+echo unreachable

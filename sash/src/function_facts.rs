@@ -238,7 +238,7 @@ fn sig_record_expr(expr: &Expr, sig: &mut ArgSig) {
         }
         // The body is a statement body the walk reaches on its own; only a
         // whole-args fold is a property of the substitution itself.
-        ExprKind::CommandSubstitution(stmts) if cmdsub_reads_whole_args(stmts) => {
+        ExprKind::CommandSubstitution(capture) if cmdsub_reads_whole_args(capture.producer()) => {
             sig.variadic = true;
         }
         ExprKind::Arithmetic(a) => sig_record_arith_names(a, sig),
@@ -342,8 +342,8 @@ fn sig_record_index(idx: &Expr, sig: &mut ArgSig, optional: bool) {
 /// Suppression changes checking, not what runs (DD#55): `$(- join args)` reads
 /// every argument exactly as `$(join args)` does, so the command is found
 /// through the shared wrapper peel rather than a bare `StmtKind::Command`.
-fn cmdsub_reads_whole_args(stmts: &[Statement]) -> bool {
-    stmts.iter().filter_map(crate::ir::value_command).any(|c| {
+fn cmdsub_reads_whole_args(producer: &Producer) -> bool {
+    producer.value_command().is_some_and(|c| {
         matches!(&c.name.kind, ExprKind::Literal(n) if n == "join")
             && c.args
                 .iter()
@@ -533,8 +533,8 @@ fn collect_conditional_returns<'a>(
 }
 
 /// The nested-body half of [`collect_return_sites_inner`]. `structural_bodies`,
-/// not `child_bodies`: a `$( … )` body is an anonymous function body (DD#86),
-/// so a `return` inside it belongs to that body, not to the enclosing function.
+/// not `child_bodies`: a capture's producer is no `return` (SB5113, DD#139),
+/// and what it produces is the capture's value, never the function's result.
 fn collect_return_sites_bodies<'a>(stmt: &'a Statement, sites: &mut ReturnSites<'a>) {
     for body in stmt.structural_bodies() {
         collect_return_sites_inner(body, sites);
@@ -585,19 +585,11 @@ pub(crate) fn classify_producer<'a>(
 /// defines, so a `return g` is recorded whichever definition of `g` is in
 /// force where the result is decided.
 pub(crate) fn exit_summary(f: &Function, is_function: impl Fn(&str) -> bool) -> ExitSummary {
-    body_exit_summary(&f.name, &f.body, f.return_type == VarType::Int, is_function)
-}
-
-pub(crate) fn body_exit_summary(
-    name: &str,
-    body: &[Statement],
-    integer: bool,
-    is_function: impl Fn(&str) -> bool,
-) -> ExitSummary {
-    if integer {
+    if f.return_type == VarType::Int {
         return ExitSummary::Int;
     }
-    returned_callees(name, body, is_function).map_or(ExitSummary::Status, ExitSummary::Returns)
+    returned_callees(&f.name, &f.body, is_function)
+        .map_or(ExitSummary::Status, ExitSummary::Returns)
 }
 
 /// The functions a non-int definition's `return g` exits hand the result to,

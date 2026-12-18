@@ -1,58 +1,168 @@
 title: Status
-modified: 2026-12-13
+modified: 2026-12-18
 
 # Current status
 
 ## Focus
 
-**Converter follow-on: all four non-capture items complete (2026-12-13).**
-DG excluded capture work while its semantics are in flux and directed the
-other isolated tasks. Literal cases now become exact dispatch; regex,
-fall-through and status-dependent cases retain their original bytes with
-review guidance. [713.06](journal/713.06-literal-case-dispatch.md) records
-21 new converter identities, rebuilt reversion controls and a full gate
-of 14507 identities (14485 passing, 22 skipped), with no failures or flips.
-Literal scalar modifiers now migrate to current value-taking builtins;
-non-1:1 forms get explicit MANUAL guidance rather than guessed regex or
-capture behavior. [713.07](journal/713.07-literal-parameter-modifiers.md)
-records 27 more identities and reversion controls. The latest full gate has
-14534 identities (14512 passing, 22 skipped), no failures/flips/retirements.
-Converter-only DD133 stdout handling also passes its real-CLI before and
-independent mutation controls, plus the same full gate
-([713.08](journal/713.08-converter-stdout-delivery.md)). Native stdout work
-remains open in its cross-component task. Behavior-preserving walker cleanup
-is also complete ([713.09](journal/713.09-shallow-converter-walker.md)):
-traversal is cc/cog 4/3 and dispatch 24/3, down from a combined 50/52;
-1128 exact CLI comparisons agree across rebuilt reversion/restoration.
-The final full gate retains 14534 identities, 14512 passing and 22 skipped,
-with zero failures/flips/retirements. Gate scope is unchanged; its
-[question](tasks/q-converter-complexity-gate-scope.md) remains open.
-Capture work is untouched. Delivery is on `sash-convert-713` only, with
-no native compiler/runtime or other component source changes and no merge
-to main. The requested follow-on batch is complete.
+**Converter integration (2026-12-18).** DG directed folding
+`sash-convert-713` into main. The six repairs and four non-capture follow-ons
+are complete ([713.01](journal/713.01-source-anchored-converter-guidance.md)
+through [713.09](journal/713.09-shallow-converter-walker.md)).
+Integration preserves current DD139 capture refusals and main's newer
+compiler, C++ and trace work. Capture hoisting remains blocked on
+`$(exec f)`; no native behavior is changed for converter acceptance.
+[713.10](journal/713.10-converter-main-integration.md) records integration
+and acceptance: 14,718 checks, 14,696 passing, 22 existing skips, no
+failures or flips. The generated block below is this converter worktree's
+integrated gate; main's independent spec database is not replaced.
 
-**Converter branch: all six originally assigned repairs complete
-(2026-12-12).** On `sash-convert-713`, the AI fixed prefix/annotation
-placement ([713.01](journal/713.01-source-anchored-converter-guidance.md)),
-quoted test operand preservation and nested capture collection patches
-([713.03](journal/713.03-test-operands-and-inner-patches.md)), valueless
-loop declarations ([713.04](journal/713.04-valueless-loop-declarations.md))
-and continued dollar expansions, including the silent braced case
-([713.05](journal/713.05-continued-dollar-expansions.md)).
-DG resolved the literal-test boundary by choosing folding with a comment
-showing the change and warning that the original may be unintended
-([713.02](journal/713.02-literal-test-conversion-boundary.md)).
-All four groups pass their before/reversion controls and native/C
-execution with both annotation settings. The final full gate has 14486
-identities (14464 passing, 22 skipped), twelve new in the final group, no
-failures/flips/retirements. The batch adds 56 converter identities in total.
-Valued declarations still reset in place, implicit-function-global `dl8`
-remains loud, and literal-dollar controls retain their meanings.
-[Journal 713](journal/713-parallel-converter-repairs.md) owns the worktree
-and shared-lock contract; journals use `713.01`, `713.02`, and onward.
-Native compiler/runtime and other components are unchanged; main's
-remaining chain is unchanged. Delivery is on `sash-convert-713` only,
-without merging to main. The original bounded batch is complete.
+**The whole C++ branch is adopted (2026-12-17).** DG directed folding
+`sash-cpp/` and its notes into main. Adoption merge `f44aefcd` joins main
+`49b46e3d` and `cpp-current-main-integration` at `822f9cf6`; main was
+fast-forwarded and pushed. The independent consumer and corpus now use IR10
+and current DD139/DD127/DD128/DD122 rules.
+[Journal 724](journal/724-cpp-main-adoption.md) records the distinct native,
+C++ and trace acceptance results. This is not whole-language completion.
+Native-only tracing, generated C++ signals, ERR attempts and pending
+`$(exec f)` remain outside the admitted C++ slice.
+
+The records are consolidated: C++/trace journals use `724.*`, decisions use
+DD140.01–DD140.16, and task slugs remain in `notes/tasks/`. The
+[old C++ status](journal/724.108-cpp-status-before-adoption.md) and each
+record's original path/baseline preserve history. The
+[readability acceptance](journal/724.101-readable-output-acceptance.md),
+[native attest/fixture repair](journal/724.696-attest-conversion-and-fixture-isolation.md)
+and [reader-condition repair](journal/724.697-scalar-reader-condition-verdicts.md)
+remain dated branch evidence. The adoption's new native gate has 14,614
+checks (14,592 passing, 22 skips); fresh C++ acceptance has 160 fixtures
+and 246 generated executions. That campaign used its own integration
+history, not main's independent spec database.
+
+**A redirect is taken as meant (DD122, 2026-12-16).** DG set out the
+principle the pipe-read rule serves: the script author is not hostile, so a
+redirect, `/dev/stdin` included, is taken as intentional. Of the two options
+I put to him, he chose R2. Every forked stage after the first must still
+read its pipe, but a read beneath a redirect of fd 0 reads what the redirect
+names. SB4078 keeps only a redirect of fd 0 on the stage itself and, where
+fd 0 is the pipe, a bare `exec`'s redirect of fd 0 or a `close 0`. SB4079
+refuses a stage that never reads its stdin, or reads it only beneath such
+redirects. The census and the taint walk now both follow DD#86's order for
+a redirected command: its arguments, then each target beneath the
+redirects before it, then the command beneath them all. Each had walked
+the targets beneath none of them.
+[The `/dev/stdin` read](tasks/bug-stdin-alias-read-evades-output-ownership.md)
+re-closes as not a bug, and
+[the slurp](tasks/bug-stdin-alias-slurp-evades-output-ownership.md) closes
+by its option 4, which accepts the double judgment.
+[Journal 723](journal/723-a-redirect-is-taken-as-meant.md) records the work
+and lists the choices DG did not make, for his veto. It also corrects
+[journal 721](journal/721-every-stage-reads-its-pipe.md), which gave
+SB4078's breadth to DG: that was my reading, and his "use the strict
+interpretation" answered my question about a reader loop in the parent,
+which became SB4077's reach on every descriptor. Still open:
+- [non-fd-0 redirects](tasks/q-non-fd0-redirects-in-pipe-fed-code.md)'
+  Q4, SB4077's advice for a lockstep read;
+- [q-pipe-stage](tasks/q-pipe-stage-never-writes-or-reads.md)'s right
+  half, which journal 721 reads as settled, awaiting DG's veto. Its note
+  records a stage whose only read never runs: it compiles, and its
+  producer's SIGPIPE becomes a race, exiting 141 in 997 of 1,000 runs;
+- [redirect timing](tasks/q-stage-capture-redirect-order.md), which gains
+  a gate: until it lands, a stage's argument reads are taken both ways, and
+  pread.71's SB5100 over-refuses;
+- [execute without fixtures](tasks/sash-trace-execute-runs-without-spec-fixtures.md)
+  (P3), which FLAGs four options.
+
+**The peel family is fixed (2026-12-15).** DG asked me to "tackle the peel
+bug, make such use of the WIP code as seems worthwhile", and
+[the task](tasks/bug-peel-family-classifiers.md) is closed. A classifier
+that matched a statement's or a capture producer's kind now looks through
+`-`, `!` or a redirect as its question requires. One loop,
+`Statement::peel_wrappers`, serves three views: `Value` (what a capture
+binds), `Predicate` (the call a condition tests) and `Stage` (what a stage
+or producer runs). The private peels are gone, and validate and type_check
+share one predicate traversal; type_check's own copy had let
+`if f >/dev/null` on an `-> int` function escape SB4030. The design and
+most of the moves are session 80958ae7's patch, which I ported onto DD139;
+branch `peel-wip-80958ae7` still holds it. Three pre-existing bugs gained
+tasks:
+[`- wait` deciding a condition](tasks/bug-suppressed-wait-condition-reads-stale-test.md)
+(P2; the backends disagree),
+[SB5073's position wording](tasks/bug-sb5073-misdescribes-position.md) and
+[a doubled `slice` report](tasks/bug-suppressed-slice-condition-reports-twice.md)
+(both P3). sash-trace's harvest now clears its corpus first.
+[Journal 720](journal/720-one-peel-three-views.md) records the work and
+lists the choices DG did not make, for his veto.
+
+**The DD139 branch is on main (2026-12-14).** DG had main fast-forwarded
+from `755ab7be` to `safebash-tmp` at `457da06f`. The merge brings in DD139,
+the site-based SB5100 and DD128 rule 9 (the three entries below). The gate
+then passed in main's own worktree, with its predicted counts
+([journal 719](journal/719-disposal-before-overwrite.md)).
+
+**A write over an undisposed acquisition is refused (DD128 rule 9,
+2026-12-14).** DG ruled on 2026-12-09 that there is no valid use for
+overwriting a tainted value outside a caught attest's failure branch. On
+2026-12-14 he ruled that appends count and that a pipeline's failure edge is
+capture-consistent. SB5114 now refuses any write over a successful
+acquisition that nothing has disposed of. Resolution, a forced read or `len`
+count, or the acquisition's own failure disposes of it; disposal alone
+resolves nothing.
+[Journal 719](journal/719-disposal-before-overwrite.md) records the rewrites,
+23 reversion stubs and the probes, and
+[the task](tasks/refuse-overwrite-of-unresolved-taint.md) is closed. Eight
+spec fixtures and the tour's checker are newly refused; each was rewritten,
+and the specs keep their ids. Two permissive residuals and a
+gap I could not demonstrate went to a P3
+[follow-up](tasks/rule9-disposal-precision-followups.md). The runtime reads
+a scalar redirect target before the arguments' captures, against DG's
+ruling; [redirect timing](tasks/q-stage-capture-redirect-order.md) holds the
+evidence.
+
+**A function's output is attested where it is acquired (DD127,
+2026-12-14).** DG ruled that SB5100 exists so that one producer's output is
+never judged by differing attests, and that the single-call exception never
+let a function break taint adjacency inside itself. A function is now shared
+only when its own output reaches two or more acquisition sites (captures or
+fed readers), counted structurally through wrappers and pipelines, however
+often it is called. Own taint never leaves its body through a global or a
+slot: that is SB5067 for every function.
+[Journal 718](journal/718-counting-where-output-lands.md) records the census,
+the spec conversions and the controls, and
+[single-use escape](tasks/bug-single-use-taint-escape.md) is closed. The
+site-based count opened one apparent regression,
+[reading stdin through `/dev/stdin`](tasks/bug-stdin-alias-read-evades-output-ownership.md),
+re-closed as not a bug (journal 723, above). Three
+pre-existing bugs gained tasks:
+[a discarded call loses an attested global](tasks/bug-discarded-call-loses-attested-global.md)
+(P1, native),
+[an int value call leaks into `$?`](tasks/bug-int-value-call-leaks-into-status.md)
+and [SB5067's advice omits the failed path](tasks/diag-sb5067-advice-omits-failed-path.md).
+
+**Captures hold one producer, and the compiler enforces it (DD139,
+2026-12-14).** DG redesigned `$( … )` as a string assignment from one
+producer, not a subshell or scope: a function call, an external command or
+pipeline, one value builtin, `$(<FILE)`, or `$(exec f)`, which runs one call
+in a forked child. [Enforcement](tasks/enforce-capture-single-producer.md)
+landed in [journal 716](journal/716-one-producer-enforced.md) by DG's option
+B, and is committed as `ca69511c`. Structural validation refuses every other
+shape with a located SB5113 that names the repair. One conversion then
+narrows each capture to its producer, the anonymous-body machinery is
+deleted, and `--emit-ir` is version 10. The spec migration respelled 47
+specs, retired 106 and added 40; two reversion controls each turned exactly
+the 75 predicted ids red.
+[SB5050's capture-write gap](tasks/bug-sb5050-capture-writes.md) closed by
+construction (cap.76). `$(exec f)` still draws SB5011 until
+[capture-exec-fork](tasks/capture-exec-fork.md) lands. The converter's
+[hoisting](tasks/convert-capture-hoisting.md) follows it and coordinates with
+the `sash-convert-713` batch. DG's rulings on
+DD139's FLAGs (F1-F5) stand as
+[journal 714](journal/714-captures-hold-one-producer.md) records them. A
+`$(keys k)` or `$(argv)` nested in a producer's operand still ICEs, now at
+the capture-producer guard; the
+[splat-check task](tasks/bug-splat-check-skips-capture-bodies.md) owns it. A
+P4 [docs task](tasks/docs-dd-examples-bare-lookups.md) records DD examples
+that still spell bare lookups.
 
 **The `return` operand P1 is fixed (2026-12-12).** DG directed
 [the remaining repair](tasks/bug-return-status-string-operand.md).
@@ -63,12 +173,13 @@ backends share the checked-literal backstop.
 [Journal 712](journal/712-return-is-an-integer-sink.md) records acceptance.
 The arithmetic `strlen` and scalar-subscript P1s remain closed
 ([711](journal/711-length-is-a-read.md),
-[710](journal/710-cells-inside-arithmetic-tests.md)); the peel-family
-classifiers, broader `direct_exprs` cleanup and remaining chain stay open.
+[710](journal/710-cells-inside-arithmetic-tests.md)), and the peel-family
+classifiers are fixed ([720](journal/720-one-peel-three-views.md)); broader
+`direct_exprs` cleanup and the remaining chain stay open.
 
-**Backlog handoff.** Of 631 tasks, 480 are done and 151 open: 68 bugs,
-26 compiler, 24 questions, 10 cleanup, 8 tooling, 6 audit, 6 component and
-3 docs. 61 open tasks await DG's ruling: the 24 questions and 37 other
+**Backlog handoff.** Of 652 tasks, 492 are done and 160 open: 70 bugs,
+26 compiler, 25 questions, 11 cleanup, 11 tooling, 7 component, 6 audit and
+4 docs. 63 open tasks await DG's ruling: the 25 questions and 38 other
 FLAGs. [Journal 709](journal/709-backlog-grooming.md) records the grooming;
 [AGENTS.md](../AGENTS.md) holds the status/outcome/kind vocabulary. The lost
 regex write-up is required by the
@@ -82,15 +193,19 @@ order, each item with the full completion procedure:
    (done, [journal 695](journal/695-function-names-every-binder-every-read.md)),
    [match-capture ICE](tasks/bug-match-out-array-capture-operand-ice.md)
    (done, [journal 696](journal/696-match-operands-that-capture.md)),
-   [peel-family classifiers](tasks/bug-peel-family-classifiers.md) and
+   [peel-family classifiers](tasks/bug-peel-family-classifiers.md)
+   (done, [journal 720](journal/720-one-peel-three-views.md)) and
    [`return` status operands](tasks/bug-return-status-string-operand.md)
    (done, [journal 712](journal/712-return-is-an-integer-sink.md)).
 2. Taint enforcement:
-   [single-use escape](tasks/bug-single-use-taint-escape.md),
-   [unresolved-taint overwrite](tasks/refuse-overwrite-of-unresolved-taint.md),
+   [single-use escape](tasks/bug-single-use-taint-escape.md)
+   (done, [journal 718](journal/718-counting-where-output-lands.md)),
+   [unresolved-taint overwrite](tasks/refuse-overwrite-of-unresolved-taint.md)
+   (done, [journal 719](journal/719-disposal-before-overwrite.md)),
    [uniform caught attest](tasks/uniform-caught-attest-prompt-exit.md) and the
    [DD24 use-site audit](tasks/audit-dd24-use-site-list.md).
-3. [Splat checks in capture bodies](tasks/bug-splat-check-skips-capture-bodies.md).
+3. [Splat checks in capture bodies](tasks/bug-splat-check-skips-capture-bodies.md),
+   which DD139 moves to producer operands.
 4. Silent wrong data:
    [sparse map conversion](tasks/bug-map-from-sparse-array.md),
    [map-literal drops](tasks/bug-map-literal-drops-elements.md),
@@ -99,14 +214,14 @@ order, each item with the full completion procedure:
    [hoisting order](tasks/q-capture-hoisting-order.md).
 
 The match-capture work found two pre-existing bugs. Under the bug policy they
-come next, before the peel-family classifiers:
+came next, before the peel-family classifiers:
 [top-level loops reset an auto-declared fill target](tasks/bug-loop-autodeclared-fill-target-resets.md)
 (done, [journal 697](journal/697-global-fill-targets-append.md)) and
 [SB5055 is not enforced in function bodies](tasks/bug-sb5055-not-enforced-in-function-bodies.md)
 (done, [journal 698](journal/698-sb5055-in-every-scope.md)).
 Journal 697 met a third:
 [`len` rejects a collection declared inside an anonymous capture](tasks/bug-len-capture-local-binding.md)
-(SB5039). Journal 698 found five bugs, which come first:
+(SB5039; superseded by DD139). Journal 698 found five bugs, which come first:
 [expansions after whitespace in a string stay unconverted](tasks/bug-convert-whitespace-folded-expansions.md)
 (done, [journal 699](journal/699-blanks-the-grammar-folds.md)),
 [a function's fill does not introduce its global](tasks/bug-function-fill-does-not-introduce-global.md),
@@ -160,7 +275,7 @@ collection read as a scalar or a number, went unjudged. It found that
 [SB5062's `len` and `join` advice quotes a non-collection](tasks/bug-builtin-advice-quotes-non-collection.md)
 (P3). It asks DG whether `f =args` should be legal, and files a P4
 [hardening task](tasks/tie-sexpr-operand-predicate-to-lowering.md).
-Capture writes must precede the SB5039 item. DG's
+DD139 closed the SB5039 item, so capture writes no longer gate it. DG's
 [implicit function globals](tasks/q-converter-implicit-function-globals.md)
 question is also open. A P3
 [wording task](tasks/diag-introduced-nowhere-in-another-scope.md) joins the
@@ -173,14 +288,16 @@ renumbered as [706](journal/706-sash-expand-assignment-loader.md) and
 [journal 708](journal/708-sash-expand-adoption.md) records the merge and
 main's gate.
 
-**Shared JSON IR and native tracing are adopted on `main`; C++ stays separate.**
+**Earlier adoption boundary (2026-12-10).** Shared JSON IR and native tracing
+were adopted on main; C++ was then kept separate. The whole-branch adoption
+above supersedes that boundary, not the historical evidence below.
 DG authorized the changes outside `sash-cpp/` from
 `cpp-current-main-integration` at `7049ad4b`. The single-parent adoption
 does not claim the omitted C++ history was merged.
 [Journal 694](journal/694-main-ir-and-trace-adoption.md) records the scope,
 coupled harness repairs and fresh main acceptance.
 
-[JSON9](../docs/IR.md) now supplies the source-shaped tree, canonical
+[JSON10](../docs/IR.md) now supplies the source-shaped tree, canonical
 identities/types/operations and retained source facts on main. Shared source
 preparation owns names, const/scratch facts, contextual ERR imports, globals,
 descriptors and resolved command dependencies/exec targets. Native lowering
@@ -205,18 +322,31 @@ ARM-hosted execution extend the historical matrix, not replace it.
 `nb.13` now respects DD138's existing cross-process ordering freedom without
 weakening exact record/reap/status assertions.
 
-All 133 `notes-exp/` files are preserved byte-for-byte from `7049ad4b`.
-DG postponed consolidation; their branch-relative status, links and historical
-measurements are not main's current delivery claims. The
-[C++ capability manifest](https://github.com/dan4thewin/safebash/blob/7049ad4b96da26707b20b77df11f011b41739ca4/sash-cpp/transpiler/README.md)
-and [experiment status](../notes-exp/status.md) retain the separate
-transpiler roadmap. Core language and collections/filesystems remain its focus;
-generated signals and ERR attempts have separate unfinished owners.
+That earlier adoption preserved all 133 experiment records byte-for-byte
+from `7049ad4b`, with consolidation postponed. This adoption now moves the
+expanded record set into `notes/`, preserving branch-relative baselines and
+measurements rather than treating them as current acceptance. The in-tree
+[C++ capability manifest](../sash-cpp/transpiler/README.md) and
+[roadmap](tasks/cpp-current-main-roadmap.md) own current limitations; the
+[archived status](journal/724.108-cpp-status-before-adoption.md) preserves the
+pre-adoption handoff. The
+[readable-oracle rehabilitation](tasks/cpp-readable-oracle-output.md)
+is complete on the integration branch; language expansion, generated signals
+and ERR attempts retain separate unfinished owners. Shared support, source
+names, direct expressions, structured control flow and simple reader headers
+had branch acceptance on actual generated programs.
+The [before-and-after sample](journal/724.100-readable-cpp-before-and-after.md)
+shows all four implementation rehabs;
+[journal 724.101](journal/724.101-readable-output-acceptance.md) closes that
+review under the then-current JSON9 contract. Its evidence is historical;
+the JSON10 adoption gate remains pending.
 
-Native [single-use taint escape](tasks/bug-single-use-taint-escape.md),
-[uniform caught-attest/prompt EXIT](tasks/uniform-caught-attest-prompt-exit.md)
-and [unresolved-taint overwrite](tasks/refuse-overwrite-of-unresolved-taint.md)
-remain open. DG's immediate failure-action unit is settled, not implemented:
+Native [single-use taint escape](tasks/bug-single-use-taint-escape.md) and
+[unresolved-taint overwrite](tasks/refuse-overwrite-of-unresolved-taint.md)
+are closed by journals [718](journal/718-counting-where-output-lands.md) and
+[719](journal/719-disposal-before-overwrite.md).
+[Uniform caught-attest/prompt EXIT](tasks/uniform-caught-attest-prompt-exit.md)
+remains open. DG's immediate failure-action unit is settled, not implemented:
 the caught attest plus its immediate call-free fail, uncaught fallback attest
 or legal clean whole-subject replacement is dispatch-free; later recovery is
 interruptible. [Word order](tasks/q-capture-hoisting-order.md),
@@ -439,7 +569,7 @@ reordered draft and accepted-policy updates are now committed on `spec-outline`.
 This is not a shipped-language reference or a completed specification.
 
 The [GitHub tour](../docs/tour/README.md) contains recorded output from all
-73 programs in the authored [presenterm tour](../docs/tour/tour.md).
+75 programs in the authored [presenterm tour](../docs/tour/tour.md).
 Run `mk -p 1 tour` to build and launch the presentation, or
 `mk -p 1 tour-doc` to regenerate the checked-in GitHub edition.
 `target/tour/check` checks the same snippets without publishing.
@@ -480,6 +610,77 @@ limitation with its guard and the combined-attest guidance.
 
 ## Just completed
 
+- **A redirect is taken as meant.** At DG's choice of R2, a read beneath a
+  redirect of fd 0 reads what the redirect names, `/dev/stdin` included, so
+  SB4079 refuses a later stage that reads its stdin only beneath one, or
+  never. SB4078 keeps only an fd-0 redirect on such a stage itself, and a
+  bare `exec`'s or a `close 0` where fd 0 is the pipe. The census and the
+  taint walk now walk each redirect target beneath the redirects before it,
+  as DD#86 orders. 36 new ids per mode pin the work (pread.47-82), 11 of
+  them successors that run retired specs' programs byte for byte.
+  outown.25 is restored, and 14 ids per mode retire. Six R2 stubs, three
+  taint stubs and a negative control (31 pipe_functions specs and
+  outown.25 red on base, in both backends) pin its parts. A stage whose
+  only read never runs still compiles, and its producer's SIGPIPE is a
+  race; that is listed for DG's veto.
+  [Journal 723](journal/723-a-redirect-is-taken-as-meant.md) records it.
+- **SB5009 advises spellings that compile.** Found while verifying a demo
+  outline against the tour: to split a value, SB5009 still offered
+  `read -a arr`, which SB5057 refuses, although DD28 had struck it. It now
+  names `if matchall $VALUE '[^ ]+' ARRAY { … }` or `read $VALUE ARRAY`,
+  with uppercase placeholders throughout. fs.16 pins the message and fs.17
+  runs both spellings. DD28's rule 2 and replacements paragraph now match,
+  and the tour's exercise comment no longer gives `read` a bare-name source.
+  [Journal 722](journal/722-the-advice-that-named-a-retired-flag.md) records it.
+- **Every stage reads its pipe.** At DG's ruling, SB4078 refuses a
+  displaced pipe, SB4079 an unread one, and SB4077 a redirected reader in a
+  final loop. The `/dev/stdin` regression and a false SB4073 under `!` are
+  closed, and a value split no longer counts as a reader. 55 new ids per
+  mode pin the work, six of them successors that run retired specs'
+  programs, and five specs were rewritten. Six reversion stubs and a
+  negative control (43 of the first 54 red on base, in both backends) pin
+  its parts, and sash-trace round-trips the 16 new and rewritten programs
+  that export. After the commit, a full-text probe found a split before the
+  last stage advised to use `read ARRAY` there, which is refused too;
+  pread.46 pins the fix.
+  [Journal 721](journal/721-every-stage-reads-its-pipe.md) records it.
+- **The peel family is fixed.** At DG's direction, one wrapper peel with
+  three views replaces the classifiers' private peels, so a form under `-`,
+  `!` or a redirect no longer skips its check, draws another form's
+  diagnostic or reaches an ICE. One predicate traversal replaces validate's
+  and type_check's copies. The design and most of the moves are session
+  80958ae7's patch, ported onto DD139. peel.sh's 40 specs, three reversion
+  stubs and four controls pin it; one control showed the patch's peel.20 to
+  be a rival, and it is retired. The work fixed three faults outside the
+  task's table (N1-N3) and filed three pre-existing bugs. Trace campaign 4
+  matches its prediction, on a harvest that now clears its corpus.
+  [Journal 720](journal/720-one-peel-three-views.md) records it.
+- **A write over an undisposed acquisition is refused.** At DG's ruling,
+  SB5114 refuses re-acquisition, appends, declarations, `unset`, reader and
+  fill targets and `for` binders over an acquisition nothing has disposed
+  of. Nineteen dispose specs pin the refusals and exemptions, and 23
+  reversion stubs pin each part. Eight spec fixtures and the tour's checker
+  are newly refused; each was rewritten, and the specs keep their ids.
+  Trace runs reconcile exactly with journal 718's harvest; dispose.8's and
+  .9's augmented programs are new known exceptions, since a store note
+  reads an `else` fallback's kept taint. A
+  [P3 task](tasks/trace-values-after-disposal-and-fd99-specs.md) explores
+  tracing such values and moving ex.46/ex.47 off fd 99.
+  [Journal 719](journal/719-disposal-before-overwrite.md) records it.
+- **Output is attested where it is acquired.** At DG's ruling, SB5100 counts
+  where a function's output is acquired instead of how often it is called,
+  and SB5067 now refuses own taint left in a global or slot by any function.
+  The spec conversion retired 67 ids per mode and added 80; the negative
+  control and three reversion stubs turned the predicted ids red. Trace
+  runs reconcile exactly with journal 717's harvest.
+  [Journal 718](journal/718-counting-where-output-lands.md) records it.
+- **Spec fixtures stay private.** At DG's direction from the C++ branch, six
+  spec files name their fixtures relative to `setup()`'s private directory.
+  sash-trace's harvested programs no longer share /tmp files, and four
+  execute runs on a fresh corpus match the per-program prediction. Each run
+  still leaves 38 empty mkdtemp directories in /tmp, which a
+  [P4 task](tasks/sash-trace-execute-leaves-mkdtemp-dirs.md) owns.
+  [Journal 717](journal/717-fixtures-stay-private.md) records the port.
 - **Backlog groomed.** The 164 tasks that were not `done` now use `open` or
   `done`; 21 close with a recorded `outcome` and the rest carry a `kind`,
   `component` and a dated recheck at `e2471a1c`. The recheck found nine bugs,
@@ -965,19 +1166,39 @@ limitation with its guard and the combined-attest guidance.
 
 ## Last recorded gate
 
-The backlog-grooming gate, recorded in
-[journal 709](journal/709-backlog-grooming.md), passes at
-rows 8167272-8181619: 14348 checks, 14326 passing and 22 C skips, with no
-failures, flips, first-ever ids, retirements or ghosts. The change touches
-notes and AGENTS.md only. Compiler/converter/expand units pass 310/27/34.
-The sweep ran at `e2471a1c` with the grooming uncommitted.
+Journal 723's third gate passes in main's worktree at rows 8413296-8427891
+of main's spec.db, on the final binary, whose sha256 begins `c257e7d6`. Its
+rows record `8d28339a`, the commit the then-uncommitted R2 work sat on.
+- It ran 14596 checks: 7453 native and 7143 C.
+- 14574 passed, and 22 C checks were skipped.
+- As predicted, its only first-ever ids are pread.82 in both modes, and it
+  recorded no retirements, failures, flips or ghosts.
+- Compiler, converter and expand units pass 317/27/34.
+
+[Journal 723](journal/723-a-redirect-is-taken-as-meant.md)'s earlier gates
+precede it, with rows that also record `8d28339a`:
+- gate 2, at rows 8398702-8413295, ran 14594 checks, with pread.77-81 its
+  only first-ever ids;
+- the R2 gate, at rows 8384118-8398701, ran 14584 checks on `58eddb56`,
+  a binary without the taint-walk fix, with pread.47-76 first-ever and 14
+  ids retired per mode.
+
+Journal 722's gate ran at rows 8369568-8384117 (14550 checks), and
+[journal 721](journal/721-every-stage-reads-its-pipe.md)'s gates 2-5 at
+rows 8311388-8369567.
+
+The branch sweeps that journals 714-719 cite by rowid lived in the dropped
+worktree's spec.db, whose rowids 8239240-8354045 overlap main's numbering.
+In main's spec.db the same numbers hold its post-merge gate (journal 719),
+the peel's gates (journal 720) and journal 721's. Journal 719 gives the
+archive's path.
 
 <!-- BEGIN: mk-status (regenerated by contrib/status-update.sh) -->
 ## Current branch: sash-convert-713
 
-## Spec status: 14512 passing / 0 failing of 14534 (spec.db @ e75aff5d)
+## Spec status: 14696 passing / 0 failing of 14718 (spec.db @ 52d06f65)
 
-_Regenerated 2026-12-13 by `mk status`. Edits inside this block will be
+_Regenerated 2026-12-18 by `mk status`. Edits inside this block will be
 overwritten; edit outside the BEGIN/END markers._
 <!-- END: mk-status -->
 

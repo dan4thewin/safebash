@@ -1,0 +1,8 @@
+fn output_body { echo body }
+output_body >body.txt
+/bin/cat body.txt
+echo ordered 3>ordered.txt 1>&3
+echo append >>ordered.txt
+/bin/cat ordered.txt
+echo back
+exit 0

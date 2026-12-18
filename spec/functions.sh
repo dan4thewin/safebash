@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup functions
-plan=277
+plan=274
 echo "1..$plan" >&3
 
 set +e
@@ -644,11 +644,9 @@ run_sash 'fn n() -> int { return 7 }
 if [[ "$(n)" == 7 ]] { echo T } else { echo F }'
 [[ $rc = 0 && $out = "T" && -z $err ]]; chk ice.3
 
-# ice.4 a multi-statement `$(…)` body as an operand (the values.rs:90 arm);
-# `v=$(echo a; echo b)` already worked, so the test position must agree
-run_sash 'if [[ $(echo a; echo b) == "a
-b" ]] { echo T } else { echo F }'
-[[ $rc = 0 && $out = "T" && -z $err ]]; chk ice.4
+# DD#139 retired ice.4, a multi-statement capture as an operand (the anonymous
+# body's own arm). A capture holds one producer; a function's capture as an
+# operand is ice.1/ice.2, and its whole stdout is rarg.5/cap.11.
 
 # ice.5 a capture in a unary operand, and nested inside `&&`
 run_sash 'fn f() { echo x }
@@ -813,15 +811,21 @@ SASH_CFLAGS=--no-taint run_sash 'fn f { if (( $1 > 0 )) { /bin/echo "[$(f $(( $1
 f 2'
 [[ $rc != 0 && -z $out && $err == *':1:26: error [SB5037]'* ]]; chk rec.6
 
-# rec.7 `return g` inside an anonymous capture inside g, assigned
+# rec.7 B59's shape, `return g` in a capture inside g, assigned. DD#139 refuses
+# the statement list (SB5113) before any anonymous body could inherit g's tail
+# loop; the lone `$(return …)` is the refusal matrix's.
 run_sash 'fn g { if (( $1 > 0 )) { str s=$(echo x; return g $(( $1 - 1 ))); echo "[$s]" }; echo "g$1" }
 g 2'
-[[ $rc != 0 && -z $out && $err == *':1:49: error [SB5037]'* ]]; chk rec.7
+[[ $rc != 0 && -z $out \
+   && $err == *':1:32: error [SB5113] a capture holds one producer, not a statement list'* \
+   && $err != *SB5037* ]]; chk rec.7
 
-# rec.8 the same, as an argument
+# rec.8 the same, as an argument (a quoted capture reports at its quote)
 SASH_CFLAGS=--no-taint run_sash 'fn g { if (( $1 > 0 )) { /bin/echo "[$(echo x; return g $(( $1 - 1 )))]" }; echo "g$1" }
 g 2'
-[[ $rc != 0 && -z $out && $err == *':1:55: error [SB5037]'* ]]; chk rec.8
+[[ $rc != 0 && -z $out \
+   && $err == *':1:36: error [SB5113] a capture holds one producer, not a statement list'* \
+   && $err != *SB5037* ]]; chk rec.8
 
 # rec.9 a condition capture of f inside f: its own SB4025 and SB5037, where
 # the compiler used to overflow its stack
@@ -839,8 +843,8 @@ f 2'
 # once: `>` must truncate a single time no matter how many commands the
 # body runs (fr.2 is that differential).
 
-frf=/tmp/sash_spec_fr_$$.txt
-frin=/tmp/sash_spec_fr_in_$$.txt
+frf=sash_spec_fr.txt
+frin=sash_spec_fr_in.txt
 
 # fr.1 the redirect reaches the body — stdout is empty, the file has it
 run_sash "fn f { echo a }
@@ -1666,11 +1670,13 @@ show passed
 echo $__args0'
 [[ $rc = 0 && $out = $'passed\nsentinel' && -z $err && -z $rerr ]]; chk tmpcap.10
 
-run_sash 'str __bodycap_1=sentinel
-str __bodycap_1_=another
-echo $(echo left; echo right)
-echo $__bodycap_1 $__bodycap_1_'
-[[ $rc = 0 && $out = $'left\nright\nsentinel another' && -z $err && -z $rerr ]]; chk tmpcap.11
+# tmpcap.22 replaces tmpcap.11: DD#139's producer temporary is `__prodcap_`,
+# not the retired capture body's `__bodycap_`.
+run_sash 'str __prodcap_1=sentinel
+str __prodcap_1_=another
+echo $(echo left)
+echo $__prodcap_1 $__prodcap_1_'
+[[ $rc = 0 && $out = $'left\nsentinel another' && -z $err && -z $rerr ]]; chk tmpcap.22
 
 run_sash 'str __redir_target_1_0=sentinel
 str __redir_target_1_0_=another
@@ -1893,26 +1899,9 @@ f set
 f skip' dirty
 [[ $rc = 0 && $out = $'dirty:one\n:' && -z $err ]]; chk flife.4
 
-run_sash 'for mode in set skip {
-  str result=$(
-    if [[ $mode == set ]] { str x=seen; array a=(item) }
-    echo "[$x:${a[0]}]"
-  )
-  echo "$result"
-}'
-[[ $rc = 0 && $out = $'[seen:item]\n[:]' && -z $err ]]; chk flife.5
-
-# A nested body must not reset the enclosing body's captured bindings.
-run_sash 'str global=kept
-fn f {
-  str value=outer
-  array a=(base)
-  str output=$(echo "$global:$value:${a[0]}"; global=updated; value=inner; a[0]=changed)
-  echo "$output:$value:${a[0]}"
-}
-f
-echo "$global"'
-[[ $rc = 0 && $out = $'kept:outer:base:inner:changed\nupdated' && -z $err ]]; chk flife.6
+# DD#139 retired flife.5 and flife.6, a capture body's own lifetimes and its
+# writes to inherited bindings: a capture holds one producer and owns no
+# scope. A called body's fresh entries are flife.1-flife.4.
 
 run_sash 'int left=1
 fn step -> int {

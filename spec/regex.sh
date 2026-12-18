@@ -1330,10 +1330,14 @@ if [[ $choice == yes ]] { attest p r? } else { attest p r? }
 if match a "$p" { echo matched }'
 [[ $rc = 0 && $out = matched && -z $err && -z $rerr ]]; chk regexproof.29
 
-run_sash 'str result=$(str _p=$(toupper a); attest _p r?
-if match A "$_p" { echo matched })
+# regexproof.105 replaces regexproof.30, whose capture body owned and proved
+# `_p`: a capture holds one producer (DD#139), so the proof lives in a
+# captured function, which shares the proof graph (journal 650).
+run_sash 'fn select { str _p=$(toupper a); attest _p r?
+if match A "$_p" { echo matched } }
+str result=$(select)
 echo $result'
-[[ $rc = 0 && $out = matched && -z $err && -z $rerr ]]; chk regexproof.30
+[[ $rc = 0 && $out = matched && -z $err && -z $rerr ]]; chk regexproof.105
 
 run_sash 'const p=a; str choice=yes
 if [[ r? "$p" || $choice == yes ]] {

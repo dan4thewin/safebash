@@ -1,0 +1,10 @@
+array paths=(later.out)
+int divisor=0
+ERR { echo "ERR:$?"; exit 31 }
+echo keep >prefix.out
+if exec 3>prefix.out 4>${paths[$((1 / divisor))]:-unused} {
+    echo wrong
+} else {
+    echo caught
+}
+echo wrong

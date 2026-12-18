@@ -1088,10 +1088,12 @@ fn value_is_tainted(
             array, disposition, ..
         } => splat_taint(array, disposition, taint, user_functions),
 
-        // Always-tainted: program argv is external input by construction; a
-        // multi-statement/pipeline `$(…)` body captures external output; and
+        // Always-tainted: program argv is external input by construction, and
         // `$(<file)` is the contents of a file, which is external input in
-        // exactly the same sense.
+        // exactly the same sense. A capture producer never arrives here:
+        // `lift_int_func_calls` lowers each one into a `CaptureEnd` temp, whose
+        // taint follows its buffer (DD#127), and both backends ICE on one left
+        // unlifted. Tainted is the fail-closed answer, not the producer's.
         //
         // The slurp case must be asserted here rather than inherited. It used
         // to desugar to `$(cat file)` and so was tainted only as a *side
@@ -1101,7 +1103,7 @@ fn value_is_tainted(
         // below would make `$(<f.txt)` — a literal path — read CLEAN. That is a
         // hole straight through the taint model, which is why this variant is
         // listed explicitly and why the match is exhaustive.
-        SsaValue::ArgvIndex(_) | SsaValue::CmdSubstBody { .. } | SsaValue::SlurpFile(_) => {
+        SsaValue::ArgvIndex(_) | SsaValue::CmdSubstProducer { .. } | SsaValue::SlurpFile(_) => {
             Taint::Tainted
         }
 
@@ -1252,9 +1254,10 @@ fn any_tainted<'a>(
 /// - Pure generators (`argc`, `epochseconds`, `random`, `getpid`, `getcwd`,
 ///   …) and `len` (cardinality only, DD#24-exempt) — always clean.
 ///
-/// Builtin `echo` lowers to a concat/body capture, not this carrier. External
-/// captures define tainted Pipeline targets; a basename such as `/bin/echo`
-/// must never acquire builtin pass-through semantics here.
+/// An output builtin (`echo`, `write`, `:`) lowers as a capture producer, not
+/// this carrier (DD#139). External captures define tainted Pipeline targets; a
+/// basename such as `/bin/echo` must never acquire builtin pass-through
+/// semantics here.
 /// User-function carriers violate lowering; other malformed carriers stay
 /// conservatively tainted until the backend refuses them.
 fn cmd_subst_taint(argv: &[SsaValue], user_functions: &std::collections::HashSet<String>) -> Taint {
@@ -1380,11 +1383,11 @@ fn check_value_use(
         // ── Leaves with no read ─────────────────────────────────────────
         SsaValue::Literal(_) | SsaValue::Expr(_) => {}
 
-        // The body's own reads are an open front-end gap
-        // (`notes/tasks/bug-taint-escape-in-cmdsub-body.md`), not something
-        // this value-oriented walk can see: `body` is `Vec<ir::Statement>`,
-        // never lowered to SSA. Listed explicitly so it stays visible.
-        SsaValue::CmdSubstBody { .. } => {}
+        // The producer is an `ir::Statement`, not a value. The transform lifts
+        // it into a capture temp and lowers it as an ordinary statement before
+        // this pass runs, so its reads are walked as that statement's.
+        // Listed explicitly so it stays visible.
+        SsaValue::CmdSubstProducer { .. } => {}
 
         // ── Composites: every child is a read at the same sink ──────────
         // `SlurpFile`'s child is the PATH — `$(<$h)` reads a tainted filename,
@@ -1719,21 +1722,13 @@ mod tests {
         );
     }
 
-    // `CmdSubstBody`'s reads are an open FRONT-END gap
-    // (`notes/tasks/bug-taint-escape-in-cmdsub-body.md`), not something this
-    // value-oriented walk can see: `body` is `Vec<ir::Statement>` and is never
-    // lowered to SSA. It is also lifted out of value position by
-    // `lift_int_func_calls` before codegen. Pinned so that "reports nothing"
+    // `CmdSubstProducer`'s producer is an `ir::Statement`, which
+    // `lift_int_func_calls` lowers as an ordinary statement, where this pass
+    // walks its reads. Pinned so that "reports nothing" from the value itself
     // stays a deliberate answer rather than an accident of the lift ordering.
     #[test]
-    fn a_cmdsub_body_reports_nothing_from_the_value_walk() {
-        assert!(errors_for(
-            &SsaValue::CmdSubstBody {
-                body: crate::ir::Body::default(),
-            },
-            &tainted("v"),
-        )
-        .is_empty());
+    fn a_capture_producer_reports_nothing_from_the_value_walk() {
+        assert!(errors_for(&crate::ssa::sample_capture_producer(), &tainted("v")).is_empty());
     }
 
     // Both guards in `cmd_subst_taint`'s head resolution. SB5011 rewrites or

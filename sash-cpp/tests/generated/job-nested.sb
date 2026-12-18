@@ -1,0 +1,13 @@
+fn nested {
+    str own=local
+    echo "$1:$own:${A[0]}" | /bin/cat &
+    int child=$!
+    int reaped=$(wait $child)
+    echo "child:$((reaped == child))"
+}
+array values=(slot)
+nested argument =values &
+int outer=$!
+int taken=$(wait $outer)
+int outcome=$(waitstatus)
+echo "parent:$((taken == outer)):$outcome"

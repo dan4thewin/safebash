@@ -1,0 +1,24 @@
+str text=abcdef
+echo "scalar:[${text:2}]:[${text:2:}]:[${text:2:0}]:[${text:2:2}]"
+echo "negative:[${text:(-2)}]:[${text:1:(-2)}]:[${text:(-20):3}]:[${text:9:3}]"
+echo "limits:[${text:9223372036854775807}]:[${text:(-9223372036854775808)}]:[${text:1:9223372036854775807}]:[${text:1:(-9223372036854775808)}]"
+str empty
+echo "empty:[${empty:0}]:[${empty:(-1):2}]"
+str bytes=$'A\u00e9\@Z'
+echo "bytes:[${bytes:1:1}]:[${bytes:2:2}]:[${bytes:(-2)}]"
+
+fn slices {
+    echo "slots:[${A[0]:2:3}]:[${B[key]:(-3)}]:[${A[9]:1}]:[${B[missing]:1}]"
+    echo "sizes:$(len A):$(len B)"
+}
+array words=(abcdef '')
+map labels=([key]=abcdef [empty]='')
+slices =words =labels
+int calls=0
+fn selected { (( calls += 1 )); write key }
+str saved=${labels[$(selected)]:1:2}
+labels[key]=changed
+echo "key:[$saved]:$calls:[${labels[key]:1:2}]"
+str captured=$(echo "${text:1:3}")
+array parts=("${text:0:2}" "${text:(-2)}")
+echo "values:$captured:$(join parts /)"

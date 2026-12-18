@@ -1,0 +1,13 @@
+int minimum=-9223372036854775808
+int maximum=9223372036854775807
+echo "$minimum $maximum"
+echo "remainder=$(( minimum % -1 ))"
+echo "left=$(( 1 << 63 )) right=$(( minimum >> 64 ))"
+int zero=0
+echo "lazy=$(( 1 ? 7 : 10 / zero ))"
+str empty=''
+str binary=$'A\@\nB'
+echo "<$empty> bytes=$(strlen "$binary")"
+write "$binary"
+echo end
+exit 0

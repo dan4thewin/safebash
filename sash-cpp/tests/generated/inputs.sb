@@ -1,0 +1,25 @@
+fn amend_private {
+    A[0]=new
+}
+
+fn private_collections {
+    array local_values
+    if [[ $1 == set ]] {
+        local_values=(old)
+        amend_private =local_values
+    }
+    echo "<${local_values[0]}>"
+}
+
+fn inputs {
+    str process_arg=$(arg 1 default)
+    attest process_arg [[ -n $process_arg ]]
+    echo "$1 argc=$(argc) process=$process_arg"
+}
+
+private_collections set
+private_collections clear
+inputs internal
+str unicode=$'\u00e9'
+echo "$unicode bytes=$(strlen "$unicode")"
+exit 0

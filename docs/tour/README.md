@@ -197,7 +197,7 @@ for w in $words { echo [$w] } # scalar, not a list
 **Output (expected failure):**
 
 ```text
-snippet.sh:2:10: error [SB5009] `$words` in a for-loop is a single scalar, not a collection — word splitting is eliminated by design, so this could only ever run one iteration; iterate an array instead (`for x in @arr`), stream a command's output a line at a time with `cmd | while readline x { … }`, split a value into an array with `read -a arr`, or use the value directly without a loop
+snippet.sh:2:10: error [SB5009] `$words` in a for-loop is a single scalar, not a collection — word splitting is eliminated by design, so this could only ever run one iteration; iterate an array instead (`for NAME in @ARRAY`), stream a command's output a line at a time with `CMD | while readline NAME { … }`, split a value into an array with `if matchall $VALUE '[^ ]+' ARRAY { … }` (or `read $VALUE ARRAY` on NUL boundaries), or use the value directly without a loop
 ```
 
 
@@ -2142,7 +2142,7 @@ Exercise: word frequencies
 ```bash
 printf 'the cat\nthe dog\nthe end\n' | while readline line {
   # Count each word in a `int map` and print the counts.
-  # `read line words` splits a string into an array on NUL only,
+  # `read $line words` splits a string into an array on NUL only,
   # so split the words with a regex: see `matchall`.
   echo ${line:!}
 }

@@ -1,0 +1,8 @@
+EXIT {
+    echo "EXIT:$?"
+    echo handler-error >&2
+}
+exec >permanent.out 2>permanent.err
+echo body
+echo temporary >temporary.out
+exit 7

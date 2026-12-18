@@ -1,0 +1,40 @@
+str global=before
+fn value_output {
+    global=after
+    write '['
+    str inner=$(echo $'A\@B\n\n')
+    echo "<$inner>"
+    echo $'tail\r\n\n'
+}
+str value=$(value_output)
+echo "$global:$value]"
+fn blank_output { echo; echo }
+str empty=$(blank_output)
+echo "empty:<$empty>"
+str payload=x
+int doubles=0
+while (( doubles < 17 )) {
+    payload="$payload$payload"
+    (( doubles += 1 ))
+}
+fn large_output {
+    write $payload
+    echo $'end\n\n'
+}
+str large=$(large_output)
+echo "bytes:$(strlen $large)"
+fn structured_output {
+    for piece in one two {
+        write $piece
+    }
+}
+str structured=$(structured_output)
+echo "structured:$structured"
+exec 3>&1
+- close 1
+fn closed_output {
+    echo buffer
+    echo $'complete\n\n'
+}
+str closed=$(closed_output)
+echo "closed:[$closed]" >&3

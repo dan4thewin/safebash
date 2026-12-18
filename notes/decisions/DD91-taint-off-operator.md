@@ -12,8 +12,9 @@ status: accepted
    the same read/type rules as scalar variables. DD132 forbids forced
    regex-pattern reads, independently of taint switches.
 4. Ordinary writes, including a self-copy through `:!`, do not resolve a
-   live binding's outstanding taint (DD128). Other name, type, scope and
-   ownership constraints remain.
+   live binding's outstanding taint (DD128). A forced read does dispose of
+   its binding's acquisition, so a later write is not refused (DD128 rule 9).
+   Other name, type, scope and ownership constraints remain.
 5. A generated audit report must expose attest sites, per-use and
    compiler-wide taint bypasses, and external taint sources.
 

@@ -1,0 +1,22 @@
+fn burst {
+    int n=0
+    while (( n < 4096 )) {
+        echo 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+        (( n += 1 ))
+    }
+}
+fn producer {
+    echo $'A\@B\n'
+}
+str bytes=$(producer | /bin/cat)
+attest bytes [[ -n $bytes ]]
+echo "captured:<$bytes>"
+str large=$(burst | /bin/cat | /bin/cat)
+attest large [[ -n $large ]]
+echo "bytes=$(strlen "$large")"
+if text=$(/bin/sh -c 'printf data; exit 7' | /bin/cat) {
+    attest text [[ -n $text ]]
+    echo wrong
+} else {
+    echo "failed:$?:<${text:!}>"
+}

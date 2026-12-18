@@ -1,0 +1,49 @@
+str outer=global
+
+fn nested_scope {
+    str nested_local=nested
+    str class_2=nested-literal
+    echo "$nested_local:$1:$2:$3:$4:$class_2"
+}
+
+fn capture_scope {
+    str capture_local=capture
+    str class=capture-keyword
+    str temp2=capture-temp
+    str inner=$(nested_scope "$1" "$temp2" "$class" "$2")
+    echo "$capture_local:$inner"
+}
+
+fn sibling_scope {
+    str capture_local=sibling
+    echo "$capture_local:$outer"
+}
+
+fn first_scope {
+    str local_value=first
+    str class_=enclosing
+    str temp1=local-temp
+    str text=$(capture_scope "$temp1" "$class_")
+    echo "$local_value:$text"
+    array values=(allowed)
+    attest temp3 in values [[ $temp3 == allowed ]]
+    attest attest_element in values [[ $attest_element == allowed ]]
+    str sibling=$(sibling_scope)
+    echo "$sibling:$temp1:$local_value"
+}
+
+fn second_scope {
+    str local_value=second
+    echo "$local_value:$outer"
+}
+
+first_scope
+second_scope
+
+array array_element=(element)
+array copied=(@array_element)
+str reader=before
+str reader_result=preserved
+/bin/echo read | readline reader
+attest reader [[ $reader == read ]]
+echo "${copied[0]}:$reader:$reader_result"

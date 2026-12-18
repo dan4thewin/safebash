@@ -1,0 +1,8 @@
+ERR { echo ERR; exit 31 }
+int zero=0
+if - /bin/echo "$(( 1 / zero ))" | /bin/cat {
+    echo "argument:$?"
+} else {
+    echo wrong
+}
+echo done

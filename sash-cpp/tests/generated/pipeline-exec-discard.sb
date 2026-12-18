@@ -1,0 +1,5 @@
+if - @EXEC_TARGET@ | /bin/cat {
+    echo "discarded:$?"
+} else {
+    echo wrong
+}

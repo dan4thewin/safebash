@@ -1,0 +1,20 @@
+readline first
+echo "${first:!}"
+if readline blank {
+    echo "blank:${blank:!}"
+} else {
+    echo unexpected
+}
+array records=(kept)
+if read records {
+    echo "read:$(len records):${records[1]:!}:${records[2]:!}"
+}
+if read records {
+    echo unexpected
+} else {
+    echo "eof:$?:$(len records)"
+}
+for source in $'one\@two\@' "" {
+    read $source _fresh
+    echo "fresh:$(len _fresh)"
+}

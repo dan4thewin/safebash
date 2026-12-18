@@ -1,0 +1,6 @@
+int maximum=9223372036854775807
+int choose=1
+ERR { echo "ERR:$?"; exit 31 }
+echo keep >argument.out
+echo "$((maximum + (choose ? 1 : 2)))" >argument.out
+echo wrong

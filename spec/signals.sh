@@ -563,10 +563,15 @@ ERR { forward =a; - echo ${a[0]} }
 fail'
 [[ $rc = 1 && $err == *SB5102* && $err == *'inherited binding `a`'* ]]; chk errro.5
 
+# errro.15 replaces errro.6, whose capture body wrote `g` itself: a capture
+# holds one producer (DD#139), so the write reaches ERR through a captured
+# helper, and the diagnostic names both the capture's statement and the write.
 run_sash 'str g=old
-ERR { str result=$(g=new; echo result); - echo "$g:$result" }
+fn change { g=new; echo result }
+ERR { str result=$(change); - echo "$g:$result" }
 fail'
-[[ $rc = 1 && $err == *SB5102* && $err == *'inherited binding `g`'* ]]; chk errro.6
+[[ $rc = 1 && $err == *':3:7: error [SB5102]'* &&
+   $err == *'inherited binding `g` at 2:13'* ]]; chk errro.15
 
 # Identity-only forwarding is observable to the source census, not the SSA.
 run_sash 'fn outside { : }
@@ -982,7 +987,8 @@ fail'
 
 # Failed caught scratch releases the signal guard without cleaning the value.
 run_sash_under 'signal 15 EXIT
-str _x=$(echo bad; /bin/true)
+fn f { echo bad; /bin/true; }
+str _x=$(f)
 if attest _x [[ $_x == ok ]] { echo wrong } else {
   /bin/true
   echo delayed

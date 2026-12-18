@@ -185,6 +185,24 @@ pub enum BuiltinCmd {
     Other,
 }
 
+/// DD#139 rule 3: a builtin's standing as the whole of a `$( … )` capture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CaptureRole {
+    /// It only produces a value, so it may be the producer. Its operand,
+    /// position and result rules still apply.
+    Producer,
+    /// It binds, unbinds or validates a name, or changes descriptors, signal
+    /// dispositions, the working directory, the process or control flow.
+    /// Captured, it produces no value (SB5113).
+    Statement,
+    /// Retired; its own diagnostic reports it in every position.
+    Retired,
+    /// `argv`: its value forms are producers and its fills are statements.
+    Argv,
+    /// `exec`: a producer only as `$(exec f …)` on a user function (rule 7).
+    Exec,
+}
+
 impl BuiltinCmd {
     /// Classify a raw command name into a [`BuiltinCmd`] variant.
     /// Unrecognized names map to [`BuiltinCmd::Other`].
@@ -433,6 +451,63 @@ impl BuiltinCmd {
             | Self::SignalCheckpoint
             | Self::TableDelete
             | Self::TableDeleteIdx => true,
+        }
+    }
+
+    /// DD#139 rule 3: what this builtin may be as the whole of a `$( … )`.
+    ///
+    /// **Total over the enum on purpose — do not add a wildcard.** A new
+    /// builtin must say whether it only produces a value.
+    pub(crate) fn capture_role(self) -> CaptureRole {
+        match self {
+            Self::Echo | Self::Write | Self::Noop => CaptureRole::Producer,
+            Self::Len
+            | Self::Strlen
+            | Self::Join
+            | Self::Sub
+            | Self::Gsub
+            | Self::Toupper
+            | Self::Tolower
+            | Self::Basename
+            | Self::Dirname => CaptureRole::Producer,
+            // DG: the reap happens in the surrounding body.
+            Self::Wait => CaptureRole::Producer,
+            // Their fills keep SB4045's text, which names the statement form.
+            Self::Keys | Self::Match => CaptureRole::Producer,
+            // A function, an external, or a value intrinsic `from_name` does
+            // not know (`getenv`, `status`, `random`, …).
+            Self::Other => CaptureRole::Producer,
+            // SB5060 refuses it in every position.
+            Self::Mapfile => CaptureRole::Retired,
+
+            Self::Argv => CaptureRole::Argv,
+            Self::Exec => CaptureRole::Exec,
+
+            // Control flow of the process that runs them.
+            Self::Exit | Self::Fail | Self::Return | Self::Break | Self::Continue => {
+                CaptureRole::Statement
+            }
+            // Process state: cwd, descriptors, variables, dispositions.
+            Self::Cd | Self::Close | Self::Unset | Self::Signal => CaptureRole::Statement,
+            // Bind or validate a name.
+            Self::Read | Self::Glob | Self::Rglob | Self::Slice | Self::MatchAll => {
+                CaptureRole::Statement
+            }
+            Self::Attest | Self::Test | Self::Nb => CaptureRole::Statement,
+
+            Self::NegateTestResult
+            | Self::SetTestFromStatus
+            | Self::SetTestFromPipe
+            | Self::LetExit
+            | Self::TestValue
+            | Self::StoreBgPid
+            | Self::TrapSignal
+            | Self::SignalFlag
+            | Self::SignalCheckpoint
+            | Self::TableDelete
+            | Self::TableDeleteIdx => {
+                unreachable!("`from_name` never yields a compiler-internal opcode")
+            }
         }
     }
 
@@ -1444,7 +1519,7 @@ pub enum SsaValue {
     /// implicit status check for a handler or source `-` (DD#55).
     /// Captures in its arguments are not covered.
     ///
-    /// Carries **no redirects**: a `$(cmd > f)` is routed to `CmdSubstBody`
+    /// Carries **no redirects**: a `$(cmd > f)` is routed to `CmdSubstProducer`
     /// by `single_command_subst`, so every redirected capture is lowered by
     /// the ordinary statement machinery. This variant once had a `redirects`
     /// field that only the native backend honoured — the C backend dropped it
@@ -1454,16 +1529,18 @@ pub enum SsaValue {
         suppressed: bool,
         capture_source: Option<crate::ir::NodeSource>,
     },
-    /// A **multi-statement / pipeline** command substitution body
-    /// (`$(x=1; echo $x)`, `$(a | b)`). A transform-only intermediate: it is
-    /// lifted out of value position into a `capture_body_into` temp by
-    /// `lift_int_func_calls` (exactly like `IntFuncCall`), so it must never
-    /// reach codegen (ICE if it does). The body captures external output, so
-    /// the lifted temp is tainted.
-    /// Any redirects live on the body's own statements, where both backends
-    /// already lower them; this variant carries none of its own.
-    CmdSubstBody {
-        body: crate::ir::Body,
+    /// A capture whose one producer (DD#139) the statement machinery lowers:
+    /// a pipeline (`$(a | b)`), a redirected or suppressed command, an output
+    /// builtin, or a command whose arguments run value calls. A transform-only
+    /// intermediate: it is lifted out of value position into a
+    /// `capture_producer_into` temp by `lift_int_func_calls` (exactly like
+    /// `IntFuncCall`), so it must never reach codegen (ICE if it does).
+    /// `source` is the capture's identity, its `CommandSubstitution`
+    /// expression's. Any redirects live on the producer itself, where both
+    /// backends already lower them; this variant carries none of its own.
+    CmdSubstProducer {
+        source: crate::ir::NodeSource,
+        producer: crate::ir::Producer,
     },
     /// `$(<file)` — slurp a file's contents. The inner value is the **path**.
     ///
@@ -1720,7 +1797,7 @@ impl SsaValue {
             | Self::FuncCall { .. }
             | Self::IntFuncCall { .. }
             | Self::CmdSubst { .. }
-            | Self::CmdSubstBody { .. }
+            | Self::CmdSubstProducer { .. }
             | Self::SlurpFile(_)
             | Self::Concat(_)
             | Self::ArithBinOp { .. }
@@ -1756,7 +1833,7 @@ impl SsaValue {
             | Self::FuncCall { .. }
             | Self::IntFuncCall { .. }
             | Self::CmdSubst { .. }
-            | Self::CmdSubstBody { .. }
+            | Self::CmdSubstProducer { .. }
             | Self::SlurpFile(_)
             | Self::Concat(_)
             | Self::ArithExpr { .. }
@@ -1802,7 +1879,7 @@ impl SsaValue {
             | Self::FuncCall { .. }
             | Self::IntFuncCall { .. }
             | Self::CmdSubst { .. }
-            | Self::CmdSubstBody { .. }
+            | Self::CmdSubstProducer { .. }
             | Self::SlurpFile(_)
             | Self::Concat(_)
             | Self::ArithBinOp { .. }
@@ -1831,7 +1908,7 @@ impl SsaValue {
             Self::Literal(_)
             | Self::Var(_)
             | Self::Expr(_)
-            | Self::CmdSubstBody { .. }
+            | Self::CmdSubstProducer { .. }
             | Self::ArithExpr { .. }
             | Self::ParamExpansion { .. }
             | Self::ArgvIndex(_)
@@ -1891,15 +1968,15 @@ impl SsaValue {
     ///
     /// Note what is NOT a child: the string-keyed halves of `AssocArray` and
     /// `ParamExpansion`'s `operator`/`operand` are `String`s, not values, and
-    /// are interned by their own callers; `CmdSubstBody`'s body is a
-    /// statement list, walked as IR.
+    /// are interned by their own callers; `CmdSubstProducer`'s producer is a
+    /// statement, walked as IR.
     pub(crate) fn child_values(&self) -> Vec<&SsaValue> {
         match self {
             // Leaves: nothing nested to recurse into.
             SsaValue::Literal(_)
             | SsaValue::Var(_)
             | SsaValue::Expr(_)
-            | SsaValue::CmdSubstBody { .. }
+            | SsaValue::CmdSubstProducer { .. }
             | SsaValue::ArithExpr { .. }
             | SsaValue::ParamExpansion { .. }
             | SsaValue::ArgvIndex(_)
@@ -2038,14 +2115,8 @@ impl BasicBlock {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SourceBody {
-    Function,
-    Capture,
-}
-
-/// A command head, direct capture body, or arithmetic call/reference node;
-/// distinct from both the enclosing expression and the called definition.
+/// A command head, capture expression, or arithmetic call/reference node;
+/// distinct from the called definition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CallSource {
     Command(crate::ir::NodeSource),
@@ -2055,7 +2126,6 @@ pub enum CallSource {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct SourceBodyEntry {
-    pub(crate) kind: SourceBody,
     pub(crate) source: crate::ir::NodeSource,
     pub(crate) invocation: Option<CallSource>,
 }
@@ -2269,6 +2339,7 @@ pub(crate) fn sets_condition_status(inst: &SsaInst) -> bool {
         | SsaInst::Test(..)
         | SsaInst::ReadLine { .. }
         | SsaInst::ReadArray { .. }
+        | SsaInst::SplitValue { .. }
         | SsaInst::GlobFill { .. }
         | SsaInst::MatchInto { .. }
         | SsaInst::AttestAll { .. }
@@ -2289,7 +2360,6 @@ pub(crate) fn sets_condition_status(inst: &SsaInst) -> bool {
         | SsaInst::MapFromArray { .. }
         | SsaInst::LifetimeStart { .. }
         | SsaInst::CollectionPublish { .. }
-        | SsaInst::SplitValue { .. }
         | SsaInst::ArgvFill { .. }
         | SsaInst::KeysFill { .. }
         | SsaInst::SliceFill { .. }
@@ -2948,7 +3018,7 @@ pub struct VersionState {
     pub pending_redirect_scope: Option<Vec<crate::ir::Redirect>>,
     pub(crate) next_reader_site: u32,
     pub(crate) reader_regions: Vec<ReaderRegion>,
-    /// Lexical pipe binding, suspended across function/capture/redirect scopes.
+    /// Lexical pipe binding, suspended across function and redirect scopes.
     pub(crate) pipe_reader: Option<i64>,
     /// The statement being lowered, which locates the transform's own errors
     /// (`error_at_stmt`). Call arity, recursion and `exec` resolution are
@@ -3373,8 +3443,8 @@ pub(crate) fn unlowerable_scalar_value(backend: &str, value: &SsaValue) -> ! {
         SsaValue::IntFuncCall { name, .. } => {
             format!("IntFuncCall ({name}) should have been lifted during transform")
         }
-        SsaValue::CmdSubstBody { .. } => {
-            "CmdSubstBody should have been lifted during transform".to_string()
+        SsaValue::CmdSubstProducer { .. } => {
+            "CmdSubstProducer should have been lifted during transform".to_string()
         }
         // DD#20/#22: a splat is one value per element, so it only has a meaning
         // in a list position, where the argv / array-literal builder expands it.
@@ -3457,6 +3527,23 @@ pub(crate) fn pipeline_num_pipes(n: usize, capture_read_fd: bool) -> usize {
     }
 }
 
+/// A minimal [`SsaValue::CmdSubstProducer`]: `$(/bin/echo)`.
+#[cfg(test)]
+pub(crate) fn sample_capture_producer() -> SsaValue {
+    use crate::ir::{Expr, NodeSource, Producer, SourceOrigin, Span, Statement};
+    SsaValue::CmdSubstProducer {
+        source: NodeSource {
+            id: None,
+            origin: SourceOrigin::Generated,
+        },
+        producer: Producer::new(Statement::command(
+            Expr::literal("/bin/echo", Span::default()),
+            vec![],
+            Span::default(),
+        )),
+    }
+}
+
 #[cfg(test)]
 mod api_contract_tests {
     use super::*;
@@ -3532,7 +3619,7 @@ mod api_contract_tests {
 
 #[cfg(test)]
 mod unlowerable_value_tests {
-    use super::{unlowerable_scalar_value, SsaValue};
+    use super::{sample_capture_producer, unlowerable_scalar_value, SsaValue};
 
     fn ice_message(value: &SsaValue) -> String {
         let err = std::panic::catch_unwind(|| unlowerable_scalar_value("native", value))
@@ -3568,10 +3655,8 @@ mod unlowerable_value_tests {
                 "IntFuncCall (g) should have been lifted during transform",
             ),
             (
-                SsaValue::CmdSubstBody {
-                    body: crate::ir::Body::default(),
-                },
-                "CmdSubstBody should have been lifted during transform",
+                sample_capture_producer(),
+                "CmdSubstProducer should have been lifted during transform",
             ),
             (
                 SsaValue::ArraySplat {
@@ -3802,9 +3887,7 @@ mod value_walk_tests {
                 suppressed: false,
                 capture_source: None,
             },
-            SsaValue::CmdSubstBody {
-                body: crate::ir::Body::default(),
-            },
+            sample_capture_producer(),
             SsaValue::SlurpFile(word()),
             SsaValue::Concat(vec![*word(), *word()]),
             SsaValue::ArithExpr {

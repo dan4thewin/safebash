@@ -1,0 +1,34 @@
+array source=(zero one two)
+unset source[1]
+source[7]=last
+slice source 1 1 _middle
+echo "middle:$(join _middle ,)"
+slice source 1 source
+echo "self:$(join source /)"
+
+int array numbers=(10 20 30)
+unset numbers[1]
+slice numbers 1 9223372036854775807 _tail
+echo "integer:$(join _tail ,)"
+array kept=(prefix)
+slice source 99 kept
+array empty
+slice source 0 0 empty
+echo "empty:$(len empty):$(join kept ,)"
+
+fn rest {
+    slice args 1 _rest
+    echo "args:$(join _rest /)"
+}
+rest first second third
+rest only
+fn slot_slice { slice A 1 1 B }
+slot_slice =source =kept
+echo "slots:$(join kept ,)"
+
+int effects=0
+fn start -> int { (( effects += 1 )); return 1 }
+fn count -> int { (( effects += 10 )); source[2]=changed; return 1 }
+slice source $(start) $(count) _ordered
+echo "ordered:$(join _ordered ,):$effects"
+exit 0

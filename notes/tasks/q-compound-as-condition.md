@@ -207,3 +207,16 @@ not implemented. `if if /bin/true {…} {…}` prints y; `return ! if /bin/false
 {…}` with an or-listed `/bin/true` also runs. parse_negated
 (parser.rs:1609-1663) still defers to this task. A compound as the left
 operand of an and/or list is already SB4023.
+
+## DD139, 2026-12-13
+
+[DD139](../decisions/DD139-capture-single-producer.md) rule 2 refuses
+control flow inside a capture
+([journal 714](../journal/714-captures-hold-one-producer.md)). That
+supersedes the paragraph beginning "An otherwise legal capture may contain
+control flow". An `if` or loop that produces output now runs inside a
+function, and in `$(f)` the function supplies the value, so gate 3's
+"capture output" means a function's output. This task records no capture
+rows. The refusal belongs to
+[enforce-capture-single-producer](enforce-capture-single-producer.md),
+which landed in journal 716, not to this task's result-use rule.

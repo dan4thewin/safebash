@@ -70,9 +70,10 @@ new ERR-owned binding. A helper that writes such a global may remain legal
 from main but cannot perform that write when called from ERR.
 
 Working state introduced and used solely within ERR is not an import.
-Fresh function/capture locals remain available under DD86. Conversely,
-placing a declaration textually in ERR does not establish exclusive
-ownership if ordinary execution also accesses its binding through a helper.
+Fresh function~~/capture~~ locals remain available under DD86; a capture owns
+none (DD139). Conversely, placing a declaration textually in ERR does not
+establish exclusive ownership if ordinary execution also accesses its binding
+through a helper.
 Main, EXIT and ERR still share their existing source scope; there is no new
 shadowing, redeclaration or handler-local syntax.
 

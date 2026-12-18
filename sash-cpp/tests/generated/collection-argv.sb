@@ -1,0 +1,12 @@
+array items=(prefix)
+argv 1 items
+echo "append:$(len items):${items[0]:!}:${items[1]:!}:[${items[2]:!}]:${items[3]:!}"
+argv 99 items
+echo "kept:$(len items):${items[3]:!}"
+for pass in first second {
+    argv 2 _rest
+    echo "$pass:$(len _rest):[${_rest[0]:!}]:${_rest[1]:!}"
+}
+argv 99 _absent
+echo "empty-scratch:$(len _absent)"
+exit 0

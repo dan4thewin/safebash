@@ -1,0 +1,31 @@
+int outer=0
+for (( outer=0; outer<3; outer+=1 )) {
+    for word in one two {
+        echo "$outer:$word"
+        continue 2
+    }
+}
+echo "outer:$outer"
+
+int round=0
+while (( round < 3 )) {
+    (( round += 1 ))
+    for item in one two {
+        echo "$round:$item"
+        if (( round == 2 )) { break 2 }
+        continue
+    }
+}
+echo "round:$round"
+
+fn nested_output {
+    for first in a b {
+        for second in c d {
+            echo "$first:$second"
+            break 20
+        }
+    }
+    return
+}
+str captured=$(nested_output)
+echo "capture:$captured"

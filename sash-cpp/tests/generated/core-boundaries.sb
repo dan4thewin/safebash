@@ -1,0 +1,36 @@
+str mode=$(arg 1 default)
+str result=old
+array target=(kept)
+int bound=-1
+int phase=0
+fn fallback -> int {
+    (( phase += 1 ))
+    return 7
+}
+fn probe {
+    array source=(one two)
+    if [[ $1 == arg ]] {
+        result=$(- arg $bound)
+        attest result p?
+    } elif [[ $1 == arg-default ]] {
+        result=$(arg $bound "$(fallback)")
+        attest result p?
+    } elif [[ $1 == slice-start ]] {
+        slice source $bound $(fallback) target
+    } elif [[ $1 == slice-count ]] {
+        slice source 0 $bound target
+    } elif [[ $1 == mkdtemp ]] {
+        result=$(mkdtemp absent)
+    }
+    echo body-reached
+    return 0
+}
+ERR { echo "ERR:$?:${result:!}:$(len target):${target[0]:!}:$phase" }
+if [[ ${mode:!} == redirected ]] {
+    - probe arg >body.out
+} elif [[ ${mode:!} == discarded ]] {
+    - probe arg-default
+} else {
+    if probe "${mode:!}" { echo success } else { echo caught }
+}
+echo reached

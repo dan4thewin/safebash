@@ -1,0 +1,14 @@
+/bin/mkdir files
+echo a >files/a.txt
+int calls=0
+fn pattern {
+    (( calls += 1 ))
+    if (( calls == 1 )) { echo "files/*.txt" } else { fail 7 }
+}
+ERR { echo "ERR:$?:$calls:$(len _scratch)" }
+for pass in first second {
+    echo "$pass"
+    glob _scratch "$(pattern)"
+    echo "ready:$(len _scratch)"
+}
+echo reached

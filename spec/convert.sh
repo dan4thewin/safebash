@@ -2129,8 +2129,9 @@ done
 
 # 57.207 a capture keeps its own name's keyword, and keeps it for a name the
 # main program writes too: written bare, the capture's write would persist,
-# where bash's subshell discarded it (DD#86), so sash rejects the conversion
-# (SB5049)
+# where bash's subshell discarded it (DD#86). sash refuses each converted
+# statement-list capture (DD#139's SB5113, which replaced SB5049's refusal)
+# until convert-capture-hoisting hoists the body into a function
 run_convert "$(cat <<'EOF'
 x=$(b=(p q); echo "${b[1]}")
 y=$(a=(s t); echo "${a[0]}")
@@ -2143,7 +2144,10 @@ bad=0
 [[ $rc = 0 && -z $err && $converted == *'x=$(array b=(p q);'* \
    && $converted == *'y=$(array a=(s t);'* && $converted == *$'\na=(r)\n'* ]] || bad=1
 run_sash "$converted"
-[[ $rc != 0 && $err == *'cannot declare `a` inside a `$( … )` capture'* ]] || bad=1
+[[ $rc != 0 && -z $out \
+   && $err == *':1:3: error [SB5113] a capture holds one producer, not a statement list'* \
+   && $err == *':3:3: error [SB5113] a capture holds one producer, not a statement list'* \
+   && $err != *SB5049* ]] || bad=1
 [[ $bad = 0 ]]; chk 57.207
 
 # 57.208 one-line functions each take the keyword inline
@@ -2246,7 +2250,8 @@ done
 [[ $bad = 0 ]]; chk 57.211
 
 # 57.212 captures on one line each declare their own array, as each bash
-# subshell starts from its own empty copy
+# subshell starts from its own empty copy. sash refuses both statement-list
+# captures (DD#139) until convert-capture-hoisting hoists them
 run_convert "$(cat <<'EOF'
 x=$(a+=(q); echo "${a[0]}"); y=$(a+=(r); echo "${a[0]}")
 echo "$x $y"
@@ -2259,7 +2264,8 @@ bad=0
    && $(grep -c '^array a' <<<"$converted") = 0 ]] || bad=1
 for mode in native c; do
     SASH_MODE=$mode run_sash "$converted"
-    [[ $rc = 0 && -z $err && -z $rerr && $out = 'q r' ]] || bad=1
+    [[ $rc != 0 && -z $out && $err == *':1:3: error [SB5113] a capture holds one producer, not a statement list'* \
+       && $err == *':1:41: error [SB5113] a capture holds one producer, not a statement list'* ]] || bad=1
 done
 [[ $bad = 0 ]]; chk 57.212
 
@@ -2474,7 +2480,8 @@ done
 [[ $bad = 0 ]]; chk 57.223
 
 # 57.224 a capture that replaces a name its function binds writes it bare: its
-# own keyword would shadow the function's (SB5049)
+# own keyword would shadow the function's (SB5049). sash refuses the
+# statement-list capture (DD#139) until convert-capture-hoisting hoists it
 run_convert "$(cat <<'EOF'
 f() {
   a=(x)
@@ -2490,11 +2497,14 @@ bad=0
    && $(grep -c 'array a' <<<"$converted") = 1 ]] || bad=1
 for mode in native c; do
     SASH_MODE=$mode run_sash "$converted"
-    [[ $rc = 0 && -z $err && -z $rerr && $out = z ]] || bad=1
+    [[ $rc != 0 && -z $out \
+       && $err == *':3:5: error [SB5113] a capture holds one producer, not a statement list'* ]] || bad=1
 done
 [[ $bad = 0 ]]; chk 57.224
 
-# 57.225 and so does a capture inside a capture that binds it
+# 57.225 and so does a capture inside a capture that binds it. sash refuses
+# both statement-list captures (DD#139) until convert-capture-hoisting hoists
+# them
 run_convert "$(cat <<'EOF'
 x=$(a=(p); y=$(a=(q); echo "${a[0]}"); echo "$y")
 echo "$x"
@@ -2506,7 +2516,8 @@ bad=0
    && $(grep -c 'array a' <<<"$converted") = 1 ]] || bad=1
 for mode in native c; do
     SASH_MODE=$mode run_sash "$converted"
-    [[ $rc = 0 && -z $err && -z $rerr && $out = q ]] || bad=1
+    [[ $rc != 0 && -z $out && $err == *':1:3: error [SB5113] a capture holds one producer, not a statement list'* \
+       && $err == *':1:20: error [SB5113] a capture holds one producer, not a statement list'* ]] || bad=1
 done
 [[ $bad = 0 ]]; chk 57.225
 
@@ -2712,6 +2723,35 @@ cv713_roundtrip() {
     [[ $bad = 0 ]]
 }
 
+# DD139 refuses these bodies until convert-capture-hoisting lands. Keep
+# the conversion assertions: an earlier refusal must not hide lost patches.
+cv713_capture_refusal() {
+    local source=$1 expected=$2 count=$3 annotation mode converted fragment bad=0
+    shift 3
+    local bash_out bash_rc
+    bash_out=$(bash -c "$source")
+    bash_rc=$?
+    [[ $bash_rc = 0 && $bash_out = "$expected" ]] || bad=1
+    for annotation in no yes; do
+        if [[ $annotation = yes ]]; then
+            run_convert_annotate "$source"
+        else
+            run_convert "$source"
+        fi
+        converted=$out
+        [[ $rc = 0 && -z $err ]] || bad=1
+        for fragment; do
+            [[ $converted = *"$fragment"* ]] || bad=1
+        done
+        for mode in native c; do
+            SASH_MODE=$mode run_sash "$converted"
+            [[ $rc != 0 && -z $out &&
+               $(grep -c 'error \[SB5113\] a capture holds one producer, not a statement list' <<<"$err") = "$count" ]] || bad=1
+        done
+    done
+    [[ $bad = 0 ]]
+}
+
 cv713_roundtrip 'f() { printf "<%s>" "a
 b" $@; echo; }; f p q' $'<a\nb><p><q>'; chk cv713.1
 
@@ -2742,9 +2782,9 @@ cv713_roundtrip '/bin/true
 cv713_roundtrip '/bin/true
 x=$?; echo "after x=$x"' 'after x=0'; chk cv713.9
 
-cv713_roundtrip 'x="p
+cv713_capture_refusal 'x="p
 q$(a[0]=1; echo ${a[0]})"
-echo "$x"' $'p\nq1'
+echo "$x"' $'p\nq1' 1 $'x="p\nq$(array a; a[0]=1; echo ${a[0]})"'
 bad=$?
 converted=$(printf '%s' 'x=$(id -u)' |
     timeout "${SPEC_COMPILE_TIMEOUT:-$SPEC_TIMEOUT}" sash-convert 2>err)
@@ -2790,11 +2830,11 @@ echo "${#a[@]}"' $'a\nb 1\n2'; chk cv713.13
 cv713_roundtrip 'printf "<%s>" "a
 b" "$HOME" | wc -c' "$(printf '<%s>' $'a\nb' "$HOME" | wc -c)"; chk cv713.14
 
-cv713_roundtrip 'declare x=$(
+cv713_capture_refusal 'declare x=$(
   n=1
   echo $n
 )
-echo "$x"' 1; chk cv713.15
+echo "$x"' 1 1 $'x=$(\n  n=1' $'\n  echo $n\n)'; chk cv713.15
 
 cv713_roundtrip 'printf "%s\n" "$HOME" |
 grep "$HOME"' "$HOME"; chk cv713.16
@@ -2829,22 +2869,22 @@ cv713_roundtrip 'x="a || b"
 x="!"
 [[ "$x" = "!" ]] && echo bang' $'or\nbang'; chk cv713.22
 
-cv713_roundtrip '[ "$(a[0]=1; echo ${a[0]})" = 1 ] && echo y' y
-bad=$?
-run_convert '[ "$(a[0]=1; echo ${a[0]})" = 1 ] && echo y'
-[[ $bad = 0 && $rc = 0 && -z $err &&
-   $out == *'$(array a; a[0]=1; echo ${a[0]})'* ]]; chk cv713.23
+cv713_capture_refusal '[ "$(a[0]=1; echo ${a[0]})" = 1 ] && echo y' y 1 \
+    '$(array a; a[0]=1; echo ${a[0]})'; chk cv713.23
 
-cv713_roundtrip 'if [ -z "$(a[0]=1; echo ${a[0]})" ]; then echo empty; else echo set; fi
+cv713_capture_refusal 'if [ -z "$(a[0]=1; echo ${a[0]})" ]; then echo empty; else echo set; fi
 while [ -z "$(b[0]=1; echo ${b[0]})" ]; do echo loop; done
-echo out' $'set\nout'; chk cv713.24
+echo out' $'set\nout' 2 '$(array a; a[0]=1; echo ${a[0]})' \
+    '$(array b; b[0]=1; echo ${b[0]})'; chk cv713.24
 
-cv713_roundtrip '[[ "$(a[0]=1; echo ${a[0]})" = 1 ]] && echo y' y; chk cv713.25
+cv713_capture_refusal '[[ "$(a[0]=1; echo ${a[0]})" = 1 ]] && echo y' y 1 \
+    '$(array a; a[0]=1; echo ${a[0]})'; chk cv713.25
 
-cv713_roundtrip '[[ "$(a[0]=1; echo ${a[0]})" =~ [-1] ]] && echo y
+cv713_capture_refusal '[[ "$(a[0]=1; echo ${a[0]})" =~ [-1] ]] && echo y
 x="[-1]"
 [[ "$(b[0]=1; echo ${b[0]})" =~ [-1] && "$x" = "[-1]" ]] && echo preserved' \
-    $'y\npreserved'; chk cv713.26
+    $'y\npreserved' 2 '$(array a; a[0]=1; echo ${a[0]})' \
+    '$(array b; b[0]=1; echo ${b[0]})' '"$x" == "[-1]"'; chk cv713.26
 
 run_convert '[ "$(a[0]=1; echo ${a[0]})" -eq 1 ] && echo y'
 converted=$out
@@ -2853,14 +2893,17 @@ bad=0
    $out == *'# MANUAL: numeric comparison'* ]] || bad=1
 for mode in native c; do
     SASH_MODE=$mode run_sash "$converted"
-    [[ $rc != 0 && $err == *SB5019* ]] || bad=1
+    [[ $rc != 0 && -z $out &&
+       $err == *'error [SB5113] a capture holds one producer, not a statement list'* ]] || bad=1
 done
 [[ $bad = 0 ]]; chk cv713.27
 
-cv713_roundtrip 'x=$(a[0]=1; echo ${a[0]})
+cv713_capture_refusal 'x=$(a[0]=1; echo ${a[0]})
 echo "$x"
 [[ "$(b[0]=1; echo ${b[0]})" == 1 ]] && echo double
-test "$(c[0]=1; echo ${c[0]})" = 1 && echo command' $'1\ndouble\ncommand'; chk cv713.28
+test "$(c[0]=1; echo ${c[0]})" = 1 && echo command' $'1\ndouble\ncommand' 3 \
+    '$(array a; a[0]=1; echo ${a[0]})' '$(array b; b[0]=1; echo ${b[0]})' \
+    '$(array c; c[0]=1; echo ${c[0]})'; chk cv713.28
 
 cv713_roundtrip '[ "" ] || echo empty
 [ ! "a b" ] || echo negated

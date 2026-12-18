@@ -1,0 +1,30 @@
+str route=$(arg 1 main)
+attest route [[ -n $route ]]
+fn unused { exec /bin/true }
+fn replace {
+    exec /bin/sh -c 'echo $$ >exec-after; echo replaced; exit 7'
+    echo wrong-function
+}
+fn replace_int -> int { replace; return 9 }
+EXIT {
+    if [[ $route == exit ]] { replace }
+    echo wrong-EXIT
+}
+ERR {
+    if [[ ${route:!} == err ]] { replace }
+    echo wrong-ERR
+}
+if /bin/false { unused }
+/bin/sh -c 'echo $PPID >exec-before'
+echo before
+if [[ $route == main ]] {
+    exec /bin/sh -c 'echo $$ >exec-after; echo replaced; exit 7'
+}
+if [[ $route == function ]] { replace }
+if [[ $route == integer ]] {
+    int result=$(replace_int)
+    echo "wrong:$result"
+}
+if [[ $route == exit ]] { exit 3 }
+if [[ $route == err ]] { fail 5 }
+echo wrong-continuation

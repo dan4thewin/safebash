@@ -1,0 +1,21 @@
+/bin/mkdir -p files/folder.txt
+echo a >files/a.txt
+echo b >files/b.txt
+echo h >files/.hidden
+array paths=(prefix)
+rglob paths files '^.*[.]txt$' '^.hidden$'
+array _patterns=('^b[.]txt$' '^a[.]txt$')
+attest pattern in _patterns r?
+rglob paths files @_patterns
+for path in @paths { echo "$(basename "$path")" }
+array _empty=()
+attest absent in _empty r?
+int calls=0
+fn directory {
+    (( calls += 1 ))
+    echo absent
+}
+rglob paths "$(directory)" @{_empty:~}
+echo "empty:$(len paths):$calls"
+if rglob paths absent '^a' { echo wrong }
+else { echo "missing:$?:$(len paths)" }

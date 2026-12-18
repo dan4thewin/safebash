@@ -1,0 +1,35 @@
+fn fresh_output {
+    str local
+    if [[ $1 == first ]] { local=set }
+    echo "[$local]"
+}
+fn input_output {
+    str inner
+    if readline inner { attest inner [[ -n $inner ]]; echo "$inner" }
+}
+fn scoped {
+    str outer=$1
+    echo "scope:$outer:$(echo "$1:${A[0]}:$outer")"
+    for choice in first second {
+        echo "fresh:$(fresh_output $choice)"
+    }
+}
+array values=(slot)
+scoped word =values
+str state=parent
+fn change {
+    state=child
+    echo "$state"
+}
+echo "$(change)" | /bin/cat
+echo "after-stage:$state"
+fn job {
+    echo "$1"
+}
+job "$(change)" &
+- wait
+echo "after-job:$state"
+echo row | while readline row {
+    attest row [[ -n $row ]]
+    echo "$row:$(input_output)"
+}

@@ -109,14 +109,15 @@ rules.
 `break`, `return`, `exit`, and `fail` leave without executing updates of
 loops they exit. An omitted initializer or update does nothing; an omitted
 condition is true. Existing arithmetic parsing, comma normalization,
-operand checks, function/capture barriers, and lexical lifetime rules
-remain unchanged. This does not make C-style loops parent pipeline readers.
+operand checks, function~~/capture~~ barriers (DD139: a capture is not a
+body), and lexical lifetime rules remain unchanged. This does not make
+C-style loops parent pipeline readers.
 
 **Integration implementation, 2026-12-01:** the C++ roadmap's source-retention
 prerequisite replaces the old init-plus-while desugaring with `CFor`.
 Native and C lowering share an update destination, rather than appending
 the update to the body, which incorrectly let `continue` skip it.
-[Experiment journal 030](../../notes-exp/journal/030-c-for-source-retention.md)
+[journal 724.030](../journal/724.030-c-for-source-retention.md)
 records the repair. This is separate from the pending compound-result and
 conditional-block changes below.
 

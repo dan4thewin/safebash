@@ -357,15 +357,20 @@ elisions still reserve nothing. A real empty argument is different:
 
 Both backends track runtime token presence alongside accumulated write
 failure. An empty elision preserves both; a present argument counts even if
-its write fails. This applies to ordinary echo, pipeline stages and captured
-bodies without passing raw echo strings through the NUL-rejecting argv builder.
+its write fails. This applies to ordinary echo, pipeline stages and captures
+without passing raw echo strings through the NUL-rejecting argv builder.
 
-The `$(echo ...)` scalar-concat shortcut cannot represent a runtime-sized
+~~The `$(echo ...)` scalar-concat shortcut cannot represent a runtime-sized
 argument list. An echo capture containing elision uses the original body
 capture instead; a pure echo body still uses the in-process buffer, not a
-fork. Ordinary fixed-size echo captures keep their concat shortcut.
+fork. Ordinary fixed-size echo captures keep their concat shortcut.~~ The
+concat shortcut was removed on 2026-12-10 (`f86d530c`), and DD139 removed
+the statement-list capture route. An `$(echo …)` capture, eliding or not, is
+lowered as its producer; a pure echo still uses the in-process buffer, not
+a fork (84.82).
 
-Specs `optional_args.sh` 84.73-84.86 pin skipped/kept arguments, real empty
+Specs `optional_args.sh` 84.73-84.85 and 84.87 (DD139 retired 84.86, which
+forced the statement-list route) pin skipped/kept arguments, real empty
 tokens, all-elided newline bytes, pipeline and capture behavior, no-fork
 capture, and a one-write-only EIO on both elision join edges. The explicitly
 deferred integer-zero elision above is unchanged.

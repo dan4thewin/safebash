@@ -1194,8 +1194,11 @@ unset a[0] a[$(index)]'
 [[ $rc = 7 && -z $err && -z $rerr && $out = 2 ]]; chk unsetkey.11
 
 # Deletion reads the index, not the tainted contents of the target.
+# Counting disposes of the acquisition without resolving it, so the
+# deletion is a legal write and `a` stays tainted (DD#128 rule 9).
 run_sash '/bin/printf "one\0two\0" | read a
-int index=1
+int index=$(len a)
+(( index-- ))
 unset a[$index]
 echo ${a[0]:!}'
 [[ $rc = 0 && -z $err && -z $rerr && $out = one ]]; chk unsetkey.12

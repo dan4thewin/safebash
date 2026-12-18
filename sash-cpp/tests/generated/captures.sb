@@ -1,0 +1,12 @@
+str text=old
+echo "before:$text"
+text=$(/bin/sh -c 'printf "A\000B\n\n"')
+attest text [[ -n $text ]]
+echo "success:<$text>"
+if text=$(/bin/sh -c 'printf "F\000G\n\n"; exit 7') {
+    attest text [[ -n $text ]]
+    echo wrong
+} else {
+    echo "failure:$?:<${text:!}>"
+}
+exit 0

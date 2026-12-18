@@ -14,7 +14,7 @@ gates:
 **Historical handoff imported from the C++ experiment on 2026-12-01.**
 The evidence and open questions below describe its 2026-10-31 reference,
 not a fresh assessment of current main. Preserve this native task for
-reconciliation during the [baseline inventory](../../notes-exp/tasks/cpp-current-main-baseline.md);
+reconciliation during the [baseline inventory](cpp-current-main-baseline.md);
 importing it neither reopens a settled decision nor confirms a current bug.
 
 Reframed 2026-10-31 after DG questioned the failure-branch attest in the
@@ -141,3 +141,14 @@ FLAG for DG: the gate ("No else-adjacency change is made without a language
 decision") was overtaken without a ruling, and DG's 2026-10-31 remark calls
 the else attest "problematic". Confirm the current behaviour (so DD121 can
 state it and the idiom can be pinned), or order a revert.
+
+## Note, 2026-12-14
+
+Journal 718 (DG's acquisition-site ruling) moved the evidence cited above.
+errtaint.19 became errtaint.24 (err_attempt.sh), which is now a refusal:
+`predicate`'s own `getenv` acquisition leaves through the global `value`,
+and SB5067 rejects that at the definition (2:5) and at the ERR attempt
+(8:8). So it no longer shows an `else` attest compiling. errtaint.20 still
+asserts SB5088; SB5067 now co-fires at 2:17. predcap.7 (capture_cond.sh)
+remains the positive pin for an `else` attesting a condition's own capture.
+The question and the FLAG above are unchanged.

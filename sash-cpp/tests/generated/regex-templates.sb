@@ -1,0 +1,18 @@
+if result=$(sub ab12 '([a-z]+)([0-9]+)' '\2-\1-\0') { echo "groups:$result" }
+if result=$(sub abc x unused) { echo wrong } else { echo "miss:$result" }
+if result=$(sub a a '') { echo "empty:<$result>" } else { echo wrong }
+array formats=('\10:$&:$$:\0:\\')
+if result=$(sub a '(a)' "${formats[0]}") { echo "computed:$result" }
+str alias='$&'
+if alias=$(sub a a "$alias") { echo "alias:$alias" }
+str sugar=aa
+sugar =~ s/a/\0X/g
+echo "sugar:$sugar"
+str chain=${sugar:s/a/A/g,s/X/!/g}
+echo "chain:$chain"
+if result=$(sub x x $'N\@L') { echo "$result" }
+array other=($'\\q\\$`$&$1$99$\'\\')
+if result=$(sub x x "${other[0]}") { echo "literal:$result" }
+array split=('\' 1)
+if result=$(sub a '(a)' "${split[0]}${split[1]}") { echo "split:$result" }
+if result=$(sub x x $'\u00e9') { echo "bytes:$result" }

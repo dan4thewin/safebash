@@ -1,0 +1,16 @@
+array words=(one two)
+int array numbers=(4 5)
+map labels=([key]=value)
+int map counts=([key]=3)
+unset words numbers labels counts
+echo "zero:$(len words):$(len numbers):$(len labels):$(len counts)"
+words[9]=new
+labels[key]=again
+unset words[9] labels[key]
+echo "cells:$(len words):$(len labels)"
+fn clear { unset A B }
+words=(new)
+labels=([key]=again)
+clear =words =labels
+echo "slots:$(len words):$(len labels)"
+exit 0

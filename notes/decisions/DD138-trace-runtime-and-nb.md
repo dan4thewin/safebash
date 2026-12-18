@@ -34,7 +34,7 @@ depends: [DD32, DD55, DD109, DD126, DD127]
 # DD#138 — `--trace` debug runtime and NB trace notes
 
 DG decided this on 2026-12-08/09 while reviewing the IR-driven trace
-augmentor experiment (`notes-exp/tasks/ir-trace-augmentor.md`). It replaces
+augmentor experiment (`notes/tasks/ir-trace-augmentor.md`). It replaces
 DD#32's branch/loop tracing, which DG judged unhelpful.
 DG authorized adoption onto main on 2026-12-10, retaining the note-free
 interim wire contract and postponing consolidation of the experiment records.

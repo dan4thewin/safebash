@@ -1,0 +1,28 @@
+fn records {
+    int item=0
+    while (( item<20000 )) {
+        echo packet
+        (( item+=1 ))
+    }
+}
+int count=0
+records | while readline packet {
+    if [[ ${packet:!} == packet ]] {
+        (( count+=1 ))
+    }
+}
+echo "records:$count"
+/bin/sh -c 'printf "ready\n"; n=0; while [ ! -f ack ]; do n=$((n+1)); [ "$n" -lt 100 ] || exit 8; sleep 0.02; done; printf "done\n"' | while readline message {
+    if [[ ${message:!} == ready ]] {
+        echo acknowledged > ack
+    }
+    echo "${message:!}"
+}
+if /usr/bin/yes packet | while readline early {
+    echo "early:${early:!}"
+    break
+} {
+    echo unexpected
+} else {
+    echo "closed:$?"
+}

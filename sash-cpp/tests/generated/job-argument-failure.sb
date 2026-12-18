@@ -1,0 +1,8 @@
+EXIT { echo EXIT }
+ERR { echo ERR; exit 31 }
+int zero=0
+- /bin/echo "$((1 / zero))" &
+int child=$!
+int reaped=$(wait $child)
+int outcome=$(waitstatus)
+echo "argument:$((reaped == child)):$outcome"

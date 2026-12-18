@@ -12,8 +12,8 @@ status: accepted
 4. Ordinary producer handling does not catch operand/body failures or fatal
    faults. DD136 gives ERR-owned caught status calls a
    narrow full-call abandonment boundary, never a boundary inside a helper.
-5. Constant results are legal. Anonymous stdout bodies may return void, not
-   explicit statuses; source `-` cannot prefix a return.
+5. Constant results are legal. A capture never holds a `return` (DD139);
+   source `-` cannot prefix a return.
 6. Numeric value returns follow DD89. Signed decimal numerals remain values
    beyond i64, where SB4030 rejects them. String values require explicit
    arithmetic conversion; nonnumeral external producer names remain legal.
@@ -121,11 +121,17 @@ An explicit `return` inside an `if` or loop still belongs to the
 enclosing function; compatible forwarding of a function call remains
 unchanged. This does not add a compound-statement forwarding syntax.
 
-In an anonymous capture body, the status-producing return forms below are
+~~In an anonymous capture body, the status-producing return forms below are
 rejected (DG, 2026-11-06; DD#55/DD#86). Bare return and compatible void
-forwarding remain legal. A named status function retains these forms,
-including when called and explicitly handled/discarded inside a capture.
-Enforcement is pending in `reject-anonymous-capture-status-returns`.
+forwarding remain legal.~~ DD139 (2026-12-13) rejects every `return` in a
+capture, since a capture holds one producer. A named status function retains
+these forms, including when ~~called and explicitly handled/discarded inside~~
+a capture calls it and handles or discards its status.
+~~Enforcement is pending in `reject-anonymous-capture-status-returns`.~~
+~~Enforcement is pending in `enforce-capture-single-producer`.~~
+`enforce-capture-single-producer` enforces it (journal 716): `$(return 0)`
+draws SB5113 ("`return` produces no captured value"), and a `return` after
+another statement makes a statement list, which is SB5113 too.
 
 The `return` statement itself cannot carry a source `-` (DG,
 2026-11-08; DD55). Reject `- return N`, `- return CMD` and the bare or
@@ -220,7 +226,8 @@ and is not an unused-test statement. The new check remains pending in
 The kind/completeness refinement and SB4017 removal are implemented in
 journal 577 (`enforce-function-return-kinds` and
 `retire-return-ceremony-check`). Shared body lowering enforces the contract
-independently of predicate use, including anonymous capture bodies.
+independently of predicate use~~, including anonymous capture bodies~~.
+DD139 removed anonymous capture bodies (journal 716).
 
 ## Canonical predicates
 

@@ -29,7 +29,7 @@ both native and C. All pass after repair; independently removing only the
 arithmetic guard reproduces exactly those failures. `.7` preserves intrinsic
 literal meaning; `.8` preserves a legal collection capture followed by
 arithmetic. The complete files pass 186 and 484 checks per mode.
-[Experiment journal 040](../../notes-exp/journal/040-retained-call-bindings.md)
+[journal 724.040](../journal/724.040-retained-call-bindings.md)
 records the coupled retained-call work and ordinary acceptance gate.
 
 ## Historical evidence, 2026-10-29 and 2026-11-02

@@ -109,16 +109,20 @@ on a consequential fork violates Decision authority.
 - **sash-expand/** — restricted, non-executing Bash assignment-file loader
   (`docs/sash-expand.1`, DD54); its real-CLI tests live in `sash-expand/tests`
 - **sash-getopt/** — option-parsing helper (`mk sash-getopt-test`)
-- **C++ transpiler** — maintained on `cpp-current-main-integration`, not included
-  in main's tree; its independent Rust consumer reads the shared JSON IR
+- **sash-cpp/** — in-tree C++17 runtime and source-shaped transpiler. Its
+  independent Rust consumer reads the shared JSON IR version 10, without
+  importing compiler internals. `sash-cpp/transpiler/README.md` defines its
+  bounded capability manifest; adoption acceptance is tracked in journal 724
 - **sash-trace/** — independent IR→source trace augmentor (`sash-trace-augment`,
   DD#138 `NB` notes); a separate Cargo workspace that reads only `--emit-ir`
   JSON. Test with `cd sash-trace && mk -p 1 test CORPUS=…` after `mk corpus`
   (a spec campaign); see its README
 - **docs/** — GUIDE, REVIEW, TIMELINE, sash.1
 - **notes/** — iwe knowledge graph: journal, decisions, tasks, status, architecture
-- **notes-exp/** — preserved C++ and trace experiment records; consolidation is
-  postponed, and historical branch-relative references are not main's delivery status
+- **C++/trace records** — consolidated into `notes/`: historical journals
+  `724.*`, decisions `DD140.01`–`DD140.16`, and the existing task slugs.
+  Original paths/baselines are retained; historical results are not fresh
+  IR10 or whole-language acceptance
 - **audit/** — adversarial audit findings and remediation
 - **contrib/** — contributed scripts/tools
 - **exp/** — git submodule → safebash-exp (historical experiments, not needed for build)
@@ -168,10 +172,14 @@ paths and with `--no-taint`; there are no read-only or taint-inert exceptions.
 
 `CheckedTypes` supplies the checker's actual scalar/element types and
 array/map kinds, including implicit reader targets. Do not infer them again.
-Named and anonymous body lowering shares `transform::functions::lower_body`:
+Named body lowering goes through `transform::functions::lower_body`:
 it initializes newly owned locals with real meaningful-zero assignments,
 including on self-tail entry. Preserve globals, slots, arguments and active
 enclosing locals; a fresh private lifetime must not inherit expired taint.
+A `$( … )` capture is neither a body nor a scope (DD#139): structural
+validation (`capture.rs`) refuses anything but one producer with SB5113 and
+narrows the carrier to that `Producer`, which lowers in place and owns no
+locals.
 
 Every synthetic variable must go through `VersionState::reserve_temp_name`,
 with its actual `VarType`, before `define`. A counter or function-name prefix
@@ -208,6 +216,8 @@ preprocessor and global `ARITH_MAP` are gone.)
 - `type_check.rs` — type checking pass
 - `output_taint.rs` — DD#127 read-boundary source classification
 - `capture_purity.rs` — shared buffer eligibility for validation and lowering
+- `capture.rs` — DD#139 one-producer captures: SB5113 refusals, then the
+  narrowing of each capture to its `Producer`
 - `transform/` — IR → SSA transformation
   - `entry.rs` — ir_to_ssa, ir_to_ssa_typed
   - `statements.rs` — lower_one dispatch
@@ -271,6 +281,13 @@ Quote prose where YAML requires it, and do not mix inline and block lists.
 **The first blank line ends iwe's bare frontmatter**, even inside a literal
 block. Keep the header contiguous; encode necessary paragraph breaks as
 `\n` in a quoted value. Long narrative normally belongs in the body.
+
+The C++ adoption uses the decimal DD series `DD140.01`–`DD140.16` to keep
+the experiment's decisions distinct from native DD1–DD16. Its journals
+retain original numerical suffixes under `724.`; trace records use
+`724.102`–`724.107`. `original-path` identifies each migrated record.
+Do not treat their old dates, schema numbers or branch-local gate rows as
+measurements of the adoption. Journal 724 owns the new acceptance record.
 
 Task headers share one vocabulary (backlog grooming, 2026-12-12, journal 709).
 `status` is `open` or `done`. Blocked, deferred and awaiting-ruling work stays
@@ -376,7 +393,8 @@ Git configuration is shared by default. A common
 Check the effective setting and `git rev-parse --git-path hooks/pre-commit`;
 an absent `.git/hooks/pre-commit` does not mean hooks are inactive.
 Do not silently change other worktrees' effective settings. C++ experiment
-records remain under `notes-exp/`.
+records now live in `notes/journal/724.*`, `notes/decisions/DD140.*` and
+`notes/tasks/`, with original provenance preserved.
 
 ### Spec tests
 
@@ -398,6 +416,10 @@ To cancel a queued QEMU run, signal its verified `qemu-spec.py` controller
 and verify that its guest/helpers exit and its history lock is released.
 Stopping only the outer shell can leave `timeout`/`mk` and the sweep alive.
 Never delete the lock or select another history to bypass an active owner.
+An ordinary `mk gate` has the same hazard: its outer `timeout` and
+`spec/run.sh`'s inner one each lead a process group, and stopping the calling
+shell left both running (journal 722). Signal the inner `timeout`, then the
+outer, and confirm both groups are gone; a leftover sweep interleaves rows.
 
 `SPEC_COMPILE_TIMEOUT` gives compiler/converter/C-tool calls an independent
 budget, falling back to `SPEC_TIMEOUT` when unset. `SPEC_TIMEOUT` still
@@ -419,6 +441,10 @@ to whole seconds even with 9p2000.L; do not weaken or skip the comparisons.
 The QEMU init mounts a guest-local tmpfs there, never a host mount.
 `setup()` owns the `_spec_tmpdirs` cleanup array; append any additional
 `mktemp -d` fixture directory to it so normal exit and failure clean it too.
+Name ordinary fixtures relative to the private directory `setup()` enters,
+where the compiled program also runs, never by a fixed /tmp path. A fixed
+name is shared across modes, sweeps and sash-trace's harvested programs,
+which outlive the spec (journal 717).
 
 **`mk gate` is the spec gate in one command, and it exits nonzero on any
 mismatch** (`contrib/gate.sh`, journal 540). It runs `mk test`, then the
@@ -1867,16 +1893,22 @@ of names. Source classification is:
 Within a live binding, only a legal adjacent attest or a clean whole-subject
 replacement written directly on its failed path resolves taint (DD#128).
 Ordinary writes, unset, clean loop binding and self-copy through `:!` retain
-unresolved taint and its owners. Permission is subject-specific and does not
-enter helpers, captures or children. Fresh acquisition gets fresh adjacency;
+unresolved taint and its owners. Over a successful acquisition not yet
+disposed of (by resolution, a `:!` or `len` use, or the acquisition's own
+failure) any write is refused instead: SB5114, DD#128 rule 9. Permission
+is subject-specific and does not enter helpers, captures or children.
+Fresh acquisition gets fresh adjacency;
 new private lifetimes are initialized rather than declassified.
 
 Across a function boundary there is one rule (DD#127): own taint is
-attested in the body that produced it, or — when that body has exactly
-one call site — immediately after that call; received taint is never
-attested inside a body. Globals and A-E now share independent per-function
-summaries, mapped at each call; `SlotInfo` is gone. A passed global's unused
-identity flow must be omitted, or it undoes cleanup through its slot.
+attested in the body that produced it, and never leaves it through a global
+or slot (SB5067). A function's output is the exception: it is attested
+where a capture or reader acquires it, unless it reaches two or more
+syntactic acquisition sites, which makes the function shared and its own
+attester (SB5100). Received taint is never attested inside a body. Globals
+and A-E now share independent per-function summaries, mapped at each call;
+`SlotInfo` is gone. A passed global's unused identity flow must be omitted,
+or it undoes cleanup through its slot.
 DD#127's "Implementation status" lists the remaining precision boundaries.
 
 EXIT and ERR are independent executable roots over actual process-global

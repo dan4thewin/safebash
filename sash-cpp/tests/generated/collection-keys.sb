@@ -1,0 +1,40 @@
+map source=([z]=last [a]=first)
+source[""]=empty
+array accumulated=(prefix)
+keys source accumulated
+source[a]=changed
+unset source[z]
+source[m]=middle
+echo "snapshot:$(len accumulated):$(join accumulated ,)"
+keys source accumulated
+echo "append:$(len accumulated):$(join accumulated ,)"
+map empty=()
+keys empty accumulated
+echo "no-keys:$(len accumulated)"
+
+int map numbers=([b]=2 [a]=1)
+keys numbers automatic
+echo "automatic:$(join automatic ,)"
+fn fill {
+    keys B A
+}
+fn forward {
+    fill =B =A
+}
+array target=(before)
+forward =numbers =target
+echo "slots:$(join target ,)"
+
+int round
+for (( round=0; round<2; round++ )) {
+    keys numbers _fresh
+    echo "scratch:$(len _fresh):$(join _fresh ,)"
+    unset numbers
+}
+
+map bytes
+bytes[$'b\@k']=x
+bytes[$'a\@k']=y
+array binary
+keys bytes binary
+echo "binary:$(join binary ,)"

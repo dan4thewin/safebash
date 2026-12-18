@@ -1,0 +1,11 @@
+fn child {
+    echo child
+    exit 7
+}
+EXIT {
+    child &
+    int reaped=$(wait $!)
+    int outcome=$(waitstatus)
+    echo "EXIT:$((reaped > 0)):$outcome"
+}
+echo main

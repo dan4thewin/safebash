@@ -1,0 +1,42 @@
+str route=$(arg 1 complete)
+attest route [[ $route == complete || $route == missing || $route == directory ||
+               $route == nul || $route == condition || $route == discard ||
+               $route == operand ]]
+write $'data\@tail\r\n\n' > content
+write wrong-file > prefix
+str path=missing/file
+if [[ $route == complete ]] { path=content }
+if [[ $route == directory ]] { path=. }
+if [[ $route == nul ]] { path=$'prefix\@suffix' }
+str target=old
+int calls=0
+int divisor=0
+ERR {
+    echo "ERR:$?:$calls:${target:!}"
+    exit 31
+}
+fn filename {
+    (( calls += 1 ))
+    echo "$path"
+}
+fn number -> int {
+    (( calls += 1 ))
+    return $((1 / divisor))
+}
+fn load {
+    target=$(<$(filename))
+    attest target [[ -n $target ]]
+    return 7
+}
+if [[ $route == condition ]] {
+    if load { echo unexpected } else { echo unexpected }
+} elif [[ $route == discard ]] {
+    - load
+} elif [[ $route == operand ]] {
+    target=$(<$(number))
+    attest target [[ -n $target ]]
+} else {
+    target=$(<$(filename))
+    attest target [[ -n $target ]]
+}
+echo "published:$calls:$target"

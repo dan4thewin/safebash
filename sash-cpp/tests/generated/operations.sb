@@ -1,0 +1,35 @@
+fn positive { return 0 }
+fn negative { return 7 }
+
+if ! negative { echo negated }
+if negative && positive { echo wrong } else { echo short-and }
+if positive || negative { echo short-or }
+negative || echo fallback
+
+str nonempty=value empty=''
+if [[ ( -n $nonempty && -z $empty ) || $nonempty == wrong ]] {
+    echo lazy-test
+}
+if [[ $nonempty == wrong ]] {
+    echo wrong
+} elif [[ $nonempty != wrong ]] {
+    echo elif
+} else {
+    echo wrong
+}
+
+int counter=0
+until (( counter == 2 )) {
+    (( counter += 1 ))
+    echo "until=$counter"
+}
+for word in one '' two {
+    echo "<$word>"
+}
+int lhs=6 rhs=3
+echo "bits=$(( lhs & rhs )),$(( lhs | rhs )),$(( lhs ^ rhs ))"
+echo "math=$(( lhs / rhs )),$(( lhs ** rhs )),$(( -rhs ))"
+int denominator=$(argc)
+(( denominator -= 1 ))
+echo "lazy=$(( 0 && 1 / denominator )),$(( 1 || 1 / denominator ))"
+exit 0

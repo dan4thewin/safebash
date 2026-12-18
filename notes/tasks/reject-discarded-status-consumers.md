@@ -52,6 +52,16 @@ to grant whole-list reach. Coordinate review of errors.sh 55.145-55.147
 and any changed contracts, without duplicate coverage or predicting impact
 from only that three-spec block.
 
+The all-suppressed classification exists as
+`ir::Pipeline::has_unsuppressed_stage`, peeling with `stage_marks` as
+lowering's per-stage mask does. SB5012's `discards_status` and the taint
+abort accounting use it
+([bug-sb5012-misses-all-suppressed-pipeline](bug-sb5012-misses-all-suppressed-pipeline.md),
+journal 715). Use it for the consumer refusals too; do not add a second
+predicate. After that fix, `$?` in a handling branch of an all-suppressed
+condition pipeline draws SB5012 too. The condition itself still compiles;
+rejecting it is this task's work.
+
 ## Required boundaries and preservation controls
 
 Follow the existing shared predicate/statement classification and walkers.
@@ -118,3 +128,29 @@ fully suppressed pipeline as a condition, a suppressed middle clause in an
 or-list, and `return` of an or-list ending in a suppressed command. `return -
 /bin/false` is a pre-existing parse error (SB4014), not coverage. The filed
 kind was bug.
+
+## DD139, 2026-12-13
+
+[DD139](../decisions/DD139-capture-single-producer.md) removes capture
+bodies, so `- cmd; return 0` can no longer be a capture's text. The
+fresh-result guidance above applies to functions, including one called as
+`$(f)` or in a capture condition.
+
+## Related, 2026-12-13
+
+[bug-sb5012-misses-all-suppressed-pipeline](bug-sb5012-misses-all-suppressed-pipeline.md):
+a `$?` read after an all-suppressed pipeline reads 0 instead of drawing
+SB5012, and `return $?` forwards it. That is status availability, outside
+this task's consumer positions, but it needs this task's all-suppressed
+classification. Land the classification once and use it in both.
+
+## Backend divergence, 2026-12-15
+
+[bug-suppressed-wait-condition-reads-stale-test](bug-suppressed-wait-condition-reads-stale-test.md)
+(P2, journal 720): `- wait` in a condition or an `&&`/`||` decision compiles,
+and the backends disagree about it. Native reads whatever truth value the last
+test left, because `emit_wait` never sets one, and C always takes the true
+branch. Every other suppressed head probed is wrong only in the way this task
+already records: it compiles, but gives one answer in both backends.
+Delivering this task closes that bug as superseded. A `wait`-only subset may
+land first, as journal 663 did for `getenv`.

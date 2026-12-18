@@ -1,0 +1,15 @@
+int completed=0
+str target=old
+fn produce {
+    completed=9
+    /usr/bin/printf unpublished
+    /usr/bin/false
+    return 7
+}
+ERR {
+    echo "ERR:$?:$completed:${target:!}"
+    exit 31
+}
+target=$(- produce)
+attest target [[ -n $target ]]
+echo unreachable

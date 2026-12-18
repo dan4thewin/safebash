@@ -1,0 +1,17 @@
+str pipeline="prefix$(/usr/bin/printf 'A\000B\n\n' | /bin/cat)suffix"
+attest pipeline [[ -n $pipeline ]]
+echo "pipeline:[$pipeline]"
+fn general_output { echo inside; /usr/bin/printf 'outside\n\n' }
+str general="prefix$(general_output)suffix"
+attest general [[ -n $general ]]
+echo "general:[$general]"
+fn number -> int {
+    /usr/bin/printf 'number:'
+    return 7
+}
+str nested="prefix$(echo "v$(number)")suffix"
+attest nested [[ -n $nested ]]
+echo "nested:[$nested]"
+str ignored="prefix$(- /bin/sh -c 'printf ignored; exit 7')suffix"
+attest ignored [[ -n $ignored ]]
+echo "ignored:[$ignored]"

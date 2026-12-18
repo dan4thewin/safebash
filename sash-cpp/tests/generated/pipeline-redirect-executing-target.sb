@@ -1,0 +1,8 @@
+array paths=(late.out)
+int zero=0
+if : | /bin/echo "$((1 / zero))" >${paths[$((0))]:-unused} 2>late.err {
+    echo wrong
+} else {
+    echo "argument:$?"
+}
+echo done

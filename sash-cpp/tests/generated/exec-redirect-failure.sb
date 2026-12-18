@@ -1,0 +1,4 @@
+EXIT { echo wrong-EXIT }
+ERR { echo "ERR:$?"; exit 31 }
+exec @EXEC_PROGRAM@ 2>replacement.err
+echo wrong-continuation

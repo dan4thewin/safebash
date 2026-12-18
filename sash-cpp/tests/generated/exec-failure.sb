@@ -1,0 +1,27 @@
+str route=$(arg 1 main)
+attest route [[ -n $route ]]
+fn replace { exec @EXEC_PROGRAM@; echo wrong-function }
+fn replace_int -> int { replace; return 9 }
+EXIT {
+    if [[ $route == exit ]] { replace }
+    echo wrong-EXIT
+}
+ERR {
+    int incoming=$?
+    echo "ERR:$incoming"
+    if [[ ${route:!} == err ]] { replace }
+    exit 31
+}
+if [[ $route == function ]] { replace }
+if [[ $route == integer ]] {
+    int result=$(replace_int)
+    echo "wrong:$result"
+}
+if [[ $route == exit ]] { exit 3 }
+if [[ $route == err ]] { fail 127 }
+if [[ $route == condition ]] {
+    if exec @EXEC_PROGRAM@ { echo wrong-then } else { echo wrong-else }
+}
+if [[ $route == discard ]] { - exec @EXEC_PROGRAM@ }
+exec @EXEC_PROGRAM@
+echo wrong-continuation

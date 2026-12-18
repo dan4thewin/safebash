@@ -1,0 +1,7 @@
+str subject=ab
+if [[ $subject =~ 'a(?=b)' ]] { echo lookahead }
+str repeated=go-go
+if [[ $repeated =~ '^([a-z]+)-\1$' ]] { echo backreference }
+str binary=$'a\@b'
+if [[ $binary =~ '\x00b' ]] { echo counted }
+if matchall a '(|a)' _empty { echo "zero:$(len _empty)" }
