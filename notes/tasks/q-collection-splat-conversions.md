@@ -49,8 +49,8 @@ everywhere else. I see no spec that pins a1.
    implicit conversion.
 2. **Reject it** with SB4030, as a2 is, advising
    `for v in @s; do x+=("$v"); done`. That runs today (l1), and still runs
-   once [`loop-binder-element-type`](loop-binder-element-type.md) makes `v`
-   an int.
+   ~~once~~ now that [`loop-binder-element-type`](loop-binder-element-type.md)
+   ~~makes~~ has made `v` an int (journal 725).
 
 Recommendation: 2. As I see it, every other implicit int→text write is
 loud: a2, a3, `str t=$n`, and an int operand of `[[ ]]` (DD#30). DD#134
@@ -88,9 +88,10 @@ map. I accepted c2 for parity with c1.
    rule 7 to name `array a = @m`, and let SB5061 offer `(@m)` beside its
    loop advice.
 2. **Reject `(@m)`** in an array literal in both element types, advising the
-   loop. For an int map, the loop compiles only once
-   [`loop-binder-element-type`](loop-binder-element-type.md) lands; today
-   `v` is a string and the append is SB4030 (l2).
+   loop. For an int map, the loop ~~compiles only once~~ compiles since
+   [`loop-binder-element-type`](loop-binder-element-type.md) ~~lands; today
+   `v` is a string and the append is SB4030 (l2)~~ landed in journal 725:
+   `v` is an int, and l2 prints `1` and `2`.
 
 Recommendation: 1. As I read rule 7, the hazard it names is the bare
 spelling reading as DD#99's inverse, and `(@m)` names the values
@@ -102,3 +103,10 @@ Rechecked at e2471a1c: no ruling since journal 703 (status.md:76-79 lists it
 as asked). Probes unchanged: a1 `array x=(@s)` from an int array gives 10/20;
 b1 gives x and b5 `printf "%s\n" @{e:-x}` gives x; c1 gives p/q and c2 gives
 1/2; c3 `array x=@m` gives SB5061.
+
+## DD#134 landed (journal 725)
+
+Re-measured in native with journal 725's tree, I see every row of the table
+unchanged but l2: it now runs and prints `1` and `2`, because `v` binds as
+an int. For the same reason l1's unquoted spelling, `x+=($v)`, is now
+SB4030; the table's quoted form still runs.

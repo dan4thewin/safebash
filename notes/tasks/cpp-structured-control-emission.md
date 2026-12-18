@@ -14,8 +14,11 @@ original-path: "notes-exp/tasks/cpp-structured-control-emission.md"
 and owns the same component work in `notes/tasks/`. [Journal 724](../journal/724-cpp-main-adoption.md)
 records main integration and successful IR10 acceptance. Measurements
 below are historical, not renewed acceptance. [DD139](../decisions/DD139-capture-single-producer.md)
-supersedes anonymous-capture requirements; its isolated `$(exec f)` remains
-pending under [capture-exec-fork](capture-exec-fork.md).
+supersedes anonymous-capture requirements; its isolated `$(exec f)` ~~remains
+pending under capture-exec-fork~~ is native since
+[capture-exec-fork](capture-exec-fork.md) (journal 725). JSON11 lists it in
+`isolated_captures`; the C++ consumer refuses it until
+[cpp-language-completion](cpp-language-completion.md) delivers it.
 
 # Restore natural generated functions and control flow
 

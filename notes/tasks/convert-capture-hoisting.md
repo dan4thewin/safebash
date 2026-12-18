@@ -82,7 +82,8 @@ handle the status as bash does, with `$(- exec f)`
 The `sash-convert-713` repairs are complete
 ([journal 713.10](../journal/713.10-converter-main-integration.md)).
 They preserve inner patches and safe prefix placement; capture hoisting
-itself remains here, blocked on `capture-exec-fork`.
+itself remains here, ~~blocked on `capture-exec-fork`~~ unblocked since
+capture-exec-fork landed (journal 725).
 
 Two of that batch's tasks meet this one:
 - [bug-convert-test-capture-drops-collection-keyword](bug-convert-test-capture-drops-collection-keyword.md)

@@ -1,5 +1,5 @@
 title: DD#134 — A collection loop binder takes the element type
-status: accepted
+status: implemented
 
 1. `for NAME in @COLL` binds each element as if by `NAME=${COLL[K]}`:
    iterating an `int array`/`int map` binds integers; a string collection binds strings.
@@ -51,4 +51,11 @@ assigning it to a `str` is rejected. Write `"$v"` to convert. Rendering
 `$v` in output is unaffected. `${v:-0}` remains legal on an `int` (DD#123),
 so existing arithmetic loops keep compiling.
 
-Implementation: [loop-binder-element-type](../tasks/loop-binder-element-type.md).
+Implementation: [loop-binder-element-type](../tasks/loop-binder-element-type.md),
+delivered in [journal 725](../journal/725-the-call-that-runs-apart.md). The
+checker types the binder from the element type, and `CheckedTypes` carries
+that type to lowering. The cell read takes its type from the resolved
+collection, so codegen checks the two against each other (an ICE on
+disagreement). Both backends read an int cell raw through `sash_table_cell`,
+the reader DD#76 already used for an int-to-int cell copy. Specs
+134.1-134.14 and 86.40.

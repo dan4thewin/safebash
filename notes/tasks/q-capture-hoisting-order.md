@@ -239,4 +239,7 @@ unchanged. `$(f)` runs `f` in this process and its writes persist (rule 5),
 which is the global-mutation row's premise. Gate 4's capture boundary now
 means `$(f)`'s function boundary, plus `$(exec f)`'s process boundary.
 `$(exec f ARGS…)` evaluates its operands left to right in the child (DD139
-decision 6); [capture-exec-fork](capture-exec-fork.md) owns that.
+decision 6); [capture-exec-fork](capture-exec-fork.md) ~~owns that~~
+delivered the child's evaluation in journal 725 (cap.94). The child lowers
+the call as an ordinary one, so the order among its operands is an ordinary
+call's, which this task governs.

@@ -185,3 +185,18 @@ the capture kernel-backed (DD127). Pinning it is still this task's work.
 Probe p2 still compiles and collects `hi` and `replaced` in both backends.
 Rule 1 permits a function stage; refusing the `exec` inside it remains this
 task's work.
+
+## capture-exec-fork landed (journal 725)
+
+`$(exec f)` now forks. `exec PROGRAM` in `f` or a function it calls
+replaces only the child. cap.86 pins the result: the text the child wrote
+before the `exec`, then the program's text, with the program's status.
+When this task's transitive refusal lands, it must exempt exactly that
+child. A `$(g)` inside the child is an ordinary in-process capture, so `g`
+and its callees still refuse, as do a capture pipeline's function stages.
+
+cap.97's in-process half now pins the respelled fd-only control in native
+and C. `fn quiet { exec 2>/dev/null; echo hi }` with `str t=$(quiet)`
+prints `[hi]` through `${t:!}`, and a later `- /bin/ls /nonexistent-zz`
+writes nothing to stderr. Gate 3 can cite it. Its isolated half shows the
+same redirect staying inside `$(exec quiet)`'s child.

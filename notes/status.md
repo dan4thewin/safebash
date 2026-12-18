@@ -11,8 +11,10 @@ with both histories retained. The six repairs and four non-capture follow-ons
 are complete ([713.01](journal/713.01-source-anchored-converter-guidance.md)
 through [713.09](journal/713.09-shallow-converter-walker.md)).
 Integration preserves current DD139 capture refusals and main's newer
-compiler, C++ and trace work. Capture hoisting remains blocked on
-`$(exec f)`; no native behavior is changed for converter acceptance.
+compiler, C++ and trace work. Capture hoisting waited on
+`$(exec f)`, which [journal 725](journal/725-the-call-that-runs-apart.md)
+delivers, so [hoisting](tasks/convert-capture-hoisting.md) is unblocked; no
+native behavior is changed for converter acceptance.
 [713.10](journal/713.10-converter-main-integration.md) records integration
 and acceptance: 14,718 checks, 14,696 passing, 22 existing skips, no
 failures or flips. The generated block below is this converter worktree's
@@ -21,12 +23,13 @@ integrated gate; main's independent spec database is not replaced.
 **The whole C++ branch is adopted (2026-12-17).** DG directed folding
 `sash-cpp/` and its notes into main. Adoption merge `f44aefcd` joins main
 `49b46e3d` and `cpp-current-main-integration` at `822f9cf6`; main was
-fast-forwarded and pushed. The independent consumer and corpus now use IR10
-and current DD139/DD127/DD128/DD122 rules.
+fast-forwarded and pushed. The independent consumer and corpus now use IR11
+(IR10 at adoption) and current DD139/DD127/DD128/DD122 rules.
 [Journal 724](journal/724-cpp-main-adoption.md) records the distinct native,
 C++ and trace acceptance results. This is not whole-language completion.
-Native-only tracing, generated C++ signals, ERR attempts and pending
-`$(exec f)` remain outside the admitted C++ slice.
+Native-only tracing, generated C++ signals, ERR attempts and `$(exec f)`
+(native since journal 725; the consumer refuses it) remain outside the
+admitted C++ slice.
 
 The records are consolidated: C++/trace journals use `724.*`, decisions use
 DD140.01–DD140.16, and task slugs remain in `notes/tasks/`. The
@@ -149,14 +152,14 @@ landed in [journal 716](journal/716-one-producer-enforced.md) by DG's option
 B, and is committed as `ca69511c`. Structural validation refuses every other
 shape with a located SB5113 that names the repair. One conversion then
 narrows each capture to its producer, the anonymous-body machinery is
-deleted, and `--emit-ir` is version 10. The spec migration respelled 47
-specs, retired 106 and added 40; two reversion controls each turned exactly
-the 75 predicted ids red.
+deleted, and `--emit-ir` became version 10 (11 since journal 725). The
+spec migration respelled 47 specs, retired 106 and added 40; two reversion
+controls each turned exactly the 75 predicted ids red.
 [SB5050's capture-write gap](tasks/bug-sb5050-capture-writes.md) closed by
-construction (cap.76). `$(exec f)` still draws SB5011 until
-[capture-exec-fork](tasks/capture-exec-fork.md) lands. The converter's
-[hoisting](tasks/convert-capture-hoisting.md) follows it and coordinates with
-the `sash-convert-713` batch. DG's rulings on
+construction (cap.76). [`$(exec f)`](tasks/capture-exec-fork.md) landed in
+journal 725: it forks, and only the text and the status come back. The
+converter's [hoisting](tasks/convert-capture-hoisting.md) waited on it and
+coordinates with the `sash-convert-713` batch. DG's rulings on
 DD139's FLAGs (F1-F5) stand as
 [journal 714](journal/714-captures-hold-one-producer.md) records them. A
 `$(keys k)` or `$(argv)` nested in a producer's operand still ICEs, now at
@@ -298,7 +301,7 @@ does not claim the omitted C++ history was merged.
 [Journal 694](journal/694-main-ir-and-trace-adoption.md) records the scope,
 coupled harness repairs and fresh main acceptance.
 
-[JSON10](../docs/IR.md) now supplies the source-shaped tree, canonical
+[JSON11](../docs/IR.md) now supplies the source-shaped tree, canonical
 identities/types/operations and retained source facts on main. Shared source
 preparation owns names, const/scratch facts, contextual ERR imports, globals,
 descriptors and resolved command dependencies/exec targets. Native lowering
@@ -610,6 +613,29 @@ rollout analogy with the bulk-loader contrast.
 limitation with its guard and the combined-attest guidance.
 
 ## Just completed
+
+- **`$(exec f)` isolates a call.** DD139 rule 6 is implemented in native,
+  C and `--emit-ir`, which is now version 11 with an `isolated_captures`
+  fact. A forked child evaluates the operands and runs `f`; only the text
+  and the status come back, and the status behaves as an external
+  command's. `exec PROGRAM` in the child replaces only the child (F2), and
+  an integer `f` is SB4030 with the `fn out { - f }` advice (F3). Two
+  capture bugs found on the way are fixed: a forked child kept the capture
+  frames it inherited, and a background job in a buffered capture lost its
+  output. 23 new ids (cap.77-99), seven reversion stubs and a negative
+  control pin the work. The child does not wait for its jobs; that choice
+  is listed for DG's veto. A background job that holds copies of
+  descriptors it displaced or never uses, delaying a reader's end of file,
+  is a new P2 [bug task](tasks/bug-job-redirect-holds-displaced-descriptor.md)
+  with a FLAG for DG. The C++ consumer refuses `isolated_captures`, and
+  sash-trace reads IR11.
+  [Journal 725](journal/725-the-call-that-runs-apart.md) records it.
+- **Loop binders take their element type.** DD134 is implemented:
+  `for v in @a` over an int collection binds integers in both backends,
+  through slots too, and a mismatched existing binder is SB4030. 14 new ids
+  per mode (134.1-134.14), a negative control and a reversion stub pin it.
+  The C++ consumer needed no change. The tour's "Passing collections" now
+  uses `(( sum += v ))`. Journal 725 records it.
 
 - **A redirect is taken as meant.** At DG's choice of R2, a read beneath a
   redirect of fd 0 reads what the redirect names, `/dev/stdin` included, so
@@ -1095,9 +1121,9 @@ limitation with its guard and the combined-attest guidance.
   records the repair and its evidence.
 - **Loop-binder typing policy accepted.** DD134: `for v in @a` over an
   int collection binds integers, following ordinary assignment from a cell.
-  Implementation is queued in
-  [loop-binder-element-type](tasks/loop-binder-element-type.md);
-  [journal 632](journal/632-loop-binder-element-type.md) records the ruling.
+  [Journal 632](journal/632-loop-binder-element-type.md) records the ruling,
+  and [journal 725](journal/725-the-call-that-runs-apart.md) implements it
+  ([loop-binder-element-type](tasks/loop-binder-element-type.md)).
 - **Symmetric input lookups accepted.** DD101 gives bare `arg`/`getenv`
   text plus presence status requiring handling or discard. Both literal-default
   forms return only text; defaults apply on absence, never present-empty.
@@ -1167,24 +1193,25 @@ limitation with its guard and the combined-attest guidance.
 
 ## Last recorded gate
 
-Journal 723's third gate passes in main's worktree at rows 8413296-8427891
-of main's spec.db, on the final binary, whose sha256 begins `c257e7d6`. Its
-rows record `8d28339a`, the commit the then-uncommitted R2 work sat on.
-- It ran 14596 checks: 7453 native and 7143 C.
-- 14574 passed, and 22 C checks were skipped.
-- As predicted, its only first-ever ids are pread.82 in both modes, and it
-  recorded no retirements, failures, flips or ghosts.
-- Compiler, converter and expand units pass 317/27/34.
+[Journal 725](journal/725-the-call-that-runs-apart.md)'s second gate passes
+in main's worktree at rows 8442684-8457475 of main's spec.db, on the final
+binary, whose sha256 begins `a73bda03`. Its rows record `a63493ff`, the
+DD134 commit the then-uncommitted capture work sat on.
+- It ran 14792 checks: 7603 native and 7189 C.
+- 14769 passed, and 23 C checks were skipped: journal 723's 22 and
+  c:cap.95.
+- As predicted, it recorded no first-ever ids, retirements, failures,
+  flips or ghosts.
+- Compiler, converter and expand units pass 321/29/34.
 
-[Journal 723](journal/723-a-redirect-is-taken-as-meant.md)'s earlier gates
-precede it, with rows that also record `8d28339a`:
-- gate 2, at rows 8398702-8413295, ran 14594 checks, with pread.77-81 its
-  only first-ever ids;
-- the R2 gate, at rows 8384118-8398701, ran 14584 checks on `58eddb56`,
-  a binary without the taint-walk fix, with pread.47-76 first-ever and 14
-  ids retired per mode.
+Journal 725's first gate, at rows 8427892-8442683, ran the same 14792
+checks on `f712e6dd`, the binary before three refactors. Its 196
+first-ever ids were 134.1-14 and cap.77-99 in both modes, and 122 ids from
+journal 713.10's converter merge, whose sweeps ran in another worktree.
 
-Journal 722's gate ran at rows 8369568-8384117 (14550 checks), and
+Journal 723's gates precede them at rows 8384118-8427891, all recording
+`8d28339a`; its third gate ran 14596 checks. Journal 722's gate ran at rows
+8369568-8384117 (14550 checks), and
 [journal 721](journal/721-every-stage-reads-its-pipe.md)'s gates 2-5 at
 rows 8311388-8369567.
 
@@ -1195,9 +1222,9 @@ the peel's gates (journal 720) and journal 721's. Journal 719 gives the
 archive's path.
 
 <!-- BEGIN: mk-status (regenerated by contrib/status-update.sh) -->
-## Current branch: sash-convert-713
+## Current branch: main
 
-## Spec status: 14696 passing / 0 failing of 14718 (spec.db @ 52d06f65)
+## Spec status: 14769 passing / 0 failing of 14792 (spec.db @ a63493ff)
 
 _Regenerated 2026-12-18 by `mk status`. Edits inside this block will be
 overwritten; edit outside the BEGIN/END markers._

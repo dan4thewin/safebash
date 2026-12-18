@@ -79,8 +79,11 @@ depends: [DD14, DD55, DD58, DD86, DD88, DD122, DD126, DD127, DD128]
 
 # DD#139 — A capture holds one producer; `$(exec f)` isolates a function call
 
-**Accepted. Rules 1-5 and rule 7's non-function refusal are implemented;
-rule 6 and the rest of rule 7 are pending.**
+~~**Accepted. Rules 1-5 and rule 7's non-function refusal are implemented;
+rule 6 and the rest of rule 7 are pending.**~~
+**Accepted. Rules 1-6, rule 7's non-function refusal and its allowance in
+`$(exec f)`'s child are implemented; rule 7's transitive refusal is
+pending.**
 - [`enforce-capture-single-producer`](../tasks/enforce-capture-single-producer.md)
   implemented rules 1-5 and rule 7's refusal of an `exec`-headed capture
   whose operand is not a user function
@@ -88,10 +91,13 @@ rule 6 and the rest of rule 7 are pending.**
   `sash/src/capture.rs` refuses every other shape with SB5113, which names
   the repair. It then narrows each capture to its one producer, so no later
   pass holds a body. The anonymous-body machinery is deleted, and the JSON IR
-  is version 10.
-- [`capture-exec-fork`](../tasks/capture-exec-fork.md) owns rule 6 and rule
-  7's allowance in the child. Until it lands, `$(exec f)` draws SB5011
-  ("`exec` target 'f' not found"), so no program depends on the spelling.
+  ~~is~~ became version 10.
+- [`capture-exec-fork`](../tasks/capture-exec-fork.md) ~~owns~~ implemented
+  rule 6 and rule 7's allowance in the child
+  ([journal 725](../journal/725-the-call-that-runs-apart.md)). ~~Until it
+  lands, `$(exec f)` draws SB5011 ("`exec` target 'f' not found"), so no
+  program depends on the spelling.~~ The JSON IR is version 11, whose
+  `isolated_captures` fact lists each `$(exec f)`.
 - [`q-exec-in-capture`](../tasks/q-exec-in-capture.md) keeps rule 7's
   transitive refusal in `$(f)` and its callees.
 - [`convert-capture-hoisting`](../tasks/convert-capture-hoisting.md) owns
@@ -199,7 +205,7 @@ str y=$(h)
 fn build { cd "$1"; /bin/pwd; echo built }
 # $(f) shares effects: afterwards this process is in $dir too
 str shared=$(build "$dir")
-# Planned (capture-exec-fork): the cd stays in the child; only the
+# $(exec f) isolates effects: the cd stays in the child; only the
 # output and the status come back
 str isolated=$(exec build "$dir")
 ```
@@ -228,15 +234,15 @@ text needs an attest before use.
   "subshell equivalent"; neither EXIT nor ERR runs there. `-` applies even
   to a void `f`, whose child can still exit nonzero. Today `$(- f)` on a void
   `f` draws SB4076 ("returns nothing, so `-` has nothing to discard");
-  `$(- exec f)` must not.
+  `$(- exec f)` must not, and does not (cap.79).
 - **Taint.** The bytes arrive through a kernel read, so they are tainted
   (DD127); attest after the capture as usual. `f` is checked as an ordinary
   function. Nothing it binds or resolves returns, so ~~its single-use
   call-site permission (DD127) has nothing to map back~~ only its output
   reaches the caller. Since 2026-12-14 `$(exec f)` is one of `f`'s output
-  acquisition sites, like `$(f)` (DD127 rules 3-4). The site census gains
-  that arm when rule 6 lands
-  ([capture-exec-fork](../tasks/capture-exec-fork.md)).
+  acquisition sites, like `$(f)` (DD127 rules 3-4). ~~The site census gains
+  that arm when rule 6 lands~~ The site census has had that arm since
+  [capture-exec-fork](../tasks/capture-exec-fork.md) (journal 725, cap.89).
 - **Transport.** Always kernel-backed. A compiler-owned buffer copy never
   applies, because the producer is another process.
 - **Integer functions.** `int n=$(exec f)` is rejected because an integer
@@ -249,6 +255,17 @@ text needs an attest before use.
   status. A `$(g)` inside the child is an ordinary capture, so rule 7 still
   rejects `exec` in `g` and its callees: there the replaced process is the
   one collecting `g`'s output.
+- **Jobs.** A job the child starts belongs to the child, and the parent's
+  `wait` never finds it (cap.99). DD122 and DD126 do not say whether the
+  child waits for its jobs before it exits. The AI's choice, reported for
+  veto with the implementation (journal 725): it does not, and exits when
+  `f` returns. When no job holds a descriptor for the capture's pipe, the
+  capture completes as soon as `f` returns; a job that holds one delays the
+  text's end until it exits or closes it, as in bash. (A redirected job can
+  hold one it should not:
+  [bug-job-redirect-holds-displaced-descriptor](../tasks/bug-job-redirect-holds-displaced-descriptor.md).)
+  Waiting would delay every such capture by its slowest job, even one that
+  holds nothing.
 - **Non-function operands.** `$(exec /bin/echo hi)` and `$(exec
   >/dev/null)` are rejected; capture the external directly.
 
@@ -501,7 +518,8 @@ journal 714 has the method.
 New:
 - [`enforce-capture-single-producer`](../tasks/enforce-capture-single-producer.md),
   done ([journal 716](../journal/716-one-producer-enforced.md))
-- [`capture-exec-fork`](../tasks/capture-exec-fork.md)
+- [`capture-exec-fork`](../tasks/capture-exec-fork.md),
+  done ([journal 725](../journal/725-the-call-that-runs-apart.md))
 - [`convert-capture-hoisting`](../tasks/convert-capture-hoisting.md)
 - [`bug-sb5050-capture-writes`](../tasks/bug-sb5050-capture-writes.md),
   done (journal 716)

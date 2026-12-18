@@ -15,8 +15,11 @@ original-path: "notes-exp/tasks/cpp-process-reader-emission.md"
 and owns the same component work in `notes/tasks/`. [Journal 724](../journal/724-cpp-main-adoption.md)
 records main integration and successful IR10 acceptance. Measurements
 below are historical, not renewed acceptance. [DD139](../decisions/DD139-capture-single-producer.md)
-supersedes anonymous-capture requirements; its isolated `$(exec f)` remains
-pending under [capture-exec-fork](capture-exec-fork.md).
+supersedes anonymous-capture requirements; its isolated `$(exec f)` ~~remains
+pending under capture-exec-fork~~ is native since
+[capture-exec-fork](capture-exec-fork.md) (journal 725). JSON11 lists it in
+`isolated_captures`; the C++ consumer refuses it until
+[cpp-language-completion](cpp-language-completion.md) delivers it.
 
 This owner combines the missing process runtime mechanisms and their
 consumer mapping. It takes over the corresponding unchecked items in the
@@ -600,7 +603,10 @@ regressions pass.
   Direct integer-value calls are not stdout captures. Native's accepted
   [exec-in-stdout-capture owner](q-exec-in-capture.md) retains DD139 rule 7's
   transitive refusal in ordinary captured functions. The distinct isolated
-  `$(exec f)` remains pending under [capture-exec-fork](capture-exec-fork.md).
+  `$(exec f)` ~~remains pending under capture-exec-fork~~ is native since
+  [capture-exec-fork](capture-exec-fork.md) (journal 725); the consumer
+  refuses JSON11's `isolated_captures`, and
+  [language completion](cpp-language-completion.md) owns its C++ delivery.
 - [x] Support kernel-backed stdout producers, including nested/later writers
   and terminal exits, with source-correct completion and publication.
   Preserve raw capture bytes versus source trailing-newline treatment.

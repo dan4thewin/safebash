@@ -38,3 +38,10 @@ it in the same change, not only the C++ track.
 DD139 moved main's IR to version 10 (a capture's `producer` replaces its
 `body`). sash-trace's `IR_VERSION` and printer moved in the same change, as
 the note above requires. The NB wire form itself remains backlogged.
+
+## IR version 11 (journal 725)
+
+[capture-exec-fork](capture-exec-fork.md) moved main's IR to version 11,
+which lists each `$(exec f)` in a new `isolated_captures` fact. sash-trace's
+`IR_VERSION` moved in the same change; its printer already renders the
+capture as authored. The NB wire form itself remains backlogged.

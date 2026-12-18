@@ -102,6 +102,20 @@ exec from an exit code or from disappearance of the diagnostic alone.
 For a simple job with no forking operands, a syscall trace must show one
 launch fork rather than two; distinguish any restarted syscall entries.
 
+The wrapper also holds the job's displaced stdout. Its child saves fd 1
+before applying an attached redirect, then waits for the command. So a
+pipe reader that starts `/bin/sleep 1 >/dev/null &` waits a second for
+EOF, in native and C (journal 725). The reader can be a pipeline stage
+or `$(exec f)`. A command that closes its own stdout is still held, by
+the wrapper's own fd 1. The wrapper also inherits the DD#120 scope
+copies, so an outer reader of the program's stdout waits too
+(`bug-job-redirect-holds-displaced-descriptor`). Saved and scope copies
+are close-on-exec, and an `exec` closes the saved ones before `execve`,
+so a direct job leaves no holder. Pin the prompt EOF as an independent
+observable of the removed wrapper.
+`bug-job-redirect-holds-displaced-descriptor` owns the same effect for
+function and multi-command jobs, which keep their process.
+
 Cover success, nonzero completion, a terminating signal, the command's
 own stderr, exec-startup failure, arguments and redirects. Preserve
 wait-any and wait-by-pid collection and the one-statement latch rules.

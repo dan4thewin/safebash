@@ -18,8 +18,11 @@ original-path: "notes-exp/tasks/cpp-current-main-roadmap.md"
 and owns the same component work in `notes/tasks/`. [Journal 724](../journal/724-cpp-main-adoption.md)
 records main integration and successful IR10 acceptance. Measurements
 below are historical, not renewed acceptance. [DD139](../decisions/DD139-capture-single-producer.md)
-supersedes anonymous-capture requirements; its isolated `$(exec f)` remains
-pending under [capture-exec-fork](capture-exec-fork.md).
+supersedes anonymous-capture requirements; its isolated `$(exec f)` ~~remains
+pending under capture-exec-fork~~ is native since
+[capture-exec-fork](capture-exec-fork.md) (journal 725). JSON11 lists it in
+`isolated_captures`; the C++ consumer refuses it until
+[cpp-language-completion](cpp-language-completion.md) delivers it.
 
 ## Selected direction
 
@@ -98,16 +101,20 @@ acceptance; hand-written runtime pairs alone do not prove consumer support.
 | Iteration/cells | Sorted entry snapshots for map keys, source-ordinal Array traversal over current population, runtime-key unset, ordinary-word keys, checked scalar/cell types | Runtime alignment, source facts |
 | Values | Lookup text/presence versus eager default values; present-empty; counted bytes and current cstring escapes | Source facts, language completion |
 | New operation families | DD137 slice, common glob/rglob selector, mkdtemp directory argument and cpath? delivered in the bounded generated surface; remaining redirect/control forms stay explicit | Runtime and language completion; regex primitives reused by selectors |
-| Artifact seam | JSON version 10; single-producer captures with expression-keyed facts and no capture scopes/body-origin kinds; optional EXIT/ERR, exact numbers/strings, source FD set, retained exec targets and shared SSA admission; no regex certificate/check-history protocol | JSON producer; journal 724 owns adoption acceptance |
+| Artifact seam | JSON version ~~10~~ 11 (journal 725 adds `isolated_captures`, which the consumer refuses); single-producer captures with expression-keyed facts and no capture scopes/body-origin kinds; optional EXIT/ERR, exact numbers/strings, source FD set, retained exec targets and shared SSA admission; no regex certificate/check-history protocol | JSON producer; journal 724 owns adoption acceptance |
 | Signals | Whole-program relevance and every explicit/backend-emitted poll, including protected return/reader edges | Signal-plan bridge, checkpoint regression |
 
 The completed baseline owner expanded this table into the tracked
 [operation/fact inventory](cpp-current-main-inventory.json), with a
 source-token census and operation/fact/owner omission controls. This table
 remains a discrepancy seed, not a substitute for that maintained inventory.
-For example, DD134's element-typed loop binder is accepted but still pending
+For example, DD134's element-typed loop binder ~~is accepted but still pending
 on the inspected main; the emitter must use the actual checked binder type,
-not implement a different inference from that DD's desired future rule.
+not implement a different inference from that DD's desired future rule~~ was
+accepted but pending when this table was written. Journal 725 implements it,
+and the emitter's use of the checked binder type carried it unchanged: int
+binders over an int array, an int map and an `@A` slot print native's output
+through the consumer.
 Broader evaluation-order and file-recovery tasks also remain distinct from
 what current main has delivered. DG explicitly selected arguments-first
 attached redirects throughout C++ ahead of the native repair; that named

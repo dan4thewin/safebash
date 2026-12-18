@@ -161,7 +161,9 @@ child's `exit 3` would fail the parent's check where bash ignores it. A
 faithful hoist emits `$(- exec f)`. Today `$(- f)` on that void `f` draws
 SB4076 ("returns nothing, so `-` has nothing to discard"). DD139 and
 [capture-exec-fork](capture-exec-fork.md) now say that `$(- exec f)` must
-not.
+not. Since journal 725 it does not: with that `f`, `x=$(- exec f)` gives
+`[a]` through `${x:!}`, leaves 3 in `$?`, and the program goes on to print
+`after`, in native and C. The plain `$(- f)` still draws SB4076.
 
 DD139 leaves no capture bodies. That supersedes the Cause's "`cd` is legal
 in a capture body (DD86, journal 444)" and the repair options' "a capture

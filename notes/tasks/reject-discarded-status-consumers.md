@@ -62,6 +62,16 @@ predicate. After that fix, `$?` in a handling branch of an all-suppressed
 condition pipeline draws SB5012 too. The condition itself still compiles;
 rejecting it is this task's work.
 
+The isolated capture already complies: `if x=$(- exec f)` is SB4025
+(cap.81), because `is_capture_condition_rhs` asks an isolated producer's
+`status_consumed()`. Its intrinsic arm refuses a `-` too. The external
+arm peels the producer to its stage body, so `x=$(- cmd)` still compiles
+as the decision of `if`, `if !`, `while`, `||` and `&&`, and the decision
+reads the status the `-` discarded: `x=$(- /bin/false) || echo no`
+prints `no` (probed 2026-12-18, journal 725). Bring the external arm to
+the same answer through that classification, so the forms stay
+consistent; do not add a second predicate.
+
 ## Required boundaries and preservation controls
 
 Follow the existing shared predicate/statement classification and walkers.

@@ -73,8 +73,8 @@ records the decision and the measurements below.
 
 Owned elsewhere:
 - rule 6, `$(exec f ARGS…)`: [capture-exec-fork](capture-exec-fork.md).
-  Today `$(exec f)` gets SB5011 ("`exec` target 'f' not found"), so nothing
-  accepts that spelling in the meantime.
+  ~~Today `$(exec f)` gets SB5011 ("`exec` target 'f' not found"), so nothing
+  accepts that spelling in the meantime.~~ It landed in journal 725.
 - rule 7's transitive callee rule, `$(f)` where `f` or a callee runs `exec
   PROGRAM`: [q-exec-in-capture](q-exec-in-capture.md), with cap.36.
 - the converter: [convert-capture-hoisting](convert-capture-hoisting.md).

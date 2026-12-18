@@ -973,8 +973,9 @@ capture headed by `exec` unless it names a user function.
 This is a source restriction, not a new failure class or a change to
 DD128's `exit`/`fail` routing. Enforcement remains pending in
 `q-exec-in-capture` (journal 587). DG allowed `exec PROGRAM` in
-`$(exec f)`'s forked child on 2026-12-13 (DD139 rule 7, owned by
-`capture-exec-fork`): there the parent collects the output.
+`$(exec f)`'s forked child on 2026-12-13 (DD139 rule 7, ~~owned by~~ delivered
+by `capture-exec-fork` in journal 725, cap.86): there the parent collects
+the output.
 
 ### Bare call of int-typed function
 
