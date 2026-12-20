@@ -6,7 +6,7 @@ set -eu
 # Run only in native mode to avoid 3× redundancy.
 [[ ${SASH_MODE:-native} != native ]] && exit 0
 setup convert
-plan=394
+plan=420
 echo "1..$plan" >&3
 
 set +e
@@ -380,18 +380,20 @@ rc=$?; out=$(<out); err=$(<err)
 
 # --- DD#30 numeric comparison conversion ---
 
-# 30.5 convert [[ $x -gt N ]] to (( x > N ))
+# 30.5 convert [[ $x -gt N ]] to (( x > N )). Here x is a string — it is
+# never declared int — so its read takes the abort disposition, as any string
+# read in arithmetic must (DD#77); 57.246 runs the result.
 run_convert '#!/bin/bash
 if [[ $x -gt 5 ]]; then echo yes; fi'
-[[ $rc = 0 && $out == *'(( x > 5 ))'* && -z $err ]]; chk 30.5a
+[[ $rc = 0 && $out == *'(( ${x:?x is not an integer} > 5 ))'* && -z $err ]]; chk 30.5a
 
 run_convert '#!/bin/bash
 if [[ $x -le 10 ]]; then echo yes; fi'
-[[ $rc = 0 && $out == *'(( x <= 10 ))'* && -z $err ]]; chk 30.5b
+[[ $rc = 0 && $out == *'(( ${x:?x is not an integer} <= 10 ))'* && -z $err ]]; chk 30.5b
 
 run_convert '#!/bin/bash
 if [[ $x -eq 0 ]]; then echo yes; fi'
-[[ $rc = 0 && $out == *'(( x == 0 ))'* && -z $err ]]; chk 30.5c
+[[ $rc = 0 && $out == *'(( ${x:?x is not an integer} == 0 ))'* && -z $err ]]; chk 30.5c
 
 
 # --- DD#30 unset scalar conversion ---
@@ -760,13 +762,15 @@ i=1
 echo "${a[i+1]}"'
 [[ $rc = 0 && $out == *'${a[$(( ${i:?i is not an integer}+1 ))]}'* && -z $err ]]; chk 57.87
 
-# 57.88 a nested subscript nests as an expansion, not as arithmetic.
+# 57.88 a nested subscript is an expression like any other: it opens
+# arithmetic, where the inner cell's read takes its disposition. As an
+# expansion, `${a[0]}` of a string array would be a string index (SB4030).
 # tree-sitter-bash cannot parse this form at all — it yields an ERROR node —
-# so the rewrite runs off the raw text.
+# so the rewrite runs off the raw text. 57.248 runs the result.
 run_convert '#!/bin/bash
 declare -a a=(10 20 30)
 echo "${a[a[0]]}"'
-[[ $rc = 0 && $out == *'${a[${a[0]}]}'* && -z $err ]]; chk 57.88
+[[ $rc = 0 && $out == *'${a[$(( ${a[0]:?a is not an integer} ))]}'* && -z $err ]]; chk 57.88
 
 # 57.89 an integer literal is already a direct key — untouched
 run_convert '#!/bin/bash
@@ -1384,7 +1388,7 @@ n=$(printf '%s\n' "$out" | grep -c '# MANUAL: could not parse')
 run_convert '#!/bin/bash
 declare -a a
 echo ${a[a[0]]}'
-[[ $rc = 0 && $out == *'${a[${a[0]}]}'* && $out != *'# MANUAL: could not parse'*    && -z $err ]]; chk 57.176
+[[ $rc = 0 && $out == *'${a[$(( ${a[0]:?a is not an integer} ))]}'* && $out != *'# MANUAL: could not parse'*    && -z $err ]]; chk 57.176
 
 # 57.177 a long span is truncated to one bounded line — the note has to stay
 # a single comment, and the span can be arbitrarily long
@@ -3247,6 +3251,147 @@ cv713_modifier_review 'declare -i x=0; x=${x:=4}; echo "$x"' '${x:=4}' SB4034; c
 run_convert 'x=abc; echo "${x@U}"'
 [[ $out = *'use toupper/tolower for case'* && $out != *'use ${var^^}'* ]]; chk cv713.103
 cv713_roundtrip 'declare -i n=12; echo "${n^^}"' 12; chk cv713.104
+
+# ── Positionals and cells in arithmetic take a disposition (journal 726) ──
+# A positional is a string, and sash refuses a bare `$N` in arithmetic
+# (SB4030), so the converter gives every read there the abort disposition
+# DD#77 asks of a string: `${N:?argument N is not an integer}` in a function,
+# and at top level the hoisted `${argN:?argN is not an integer}`. A string
+# cell is read the same way; an int cell stays bare. Each case runs the
+# converted program in both backends against bash's output.
+
+# 57.236 a positional in a function's arithmetic
+cv713_roundtrip 'f() { echo $(( $1 + 1 )); }; f 4' 5; chk 57.236
+
+# 57.237 a top-level positional reads through the hoisted, attested argN
+cv713_roundtrip 'echo $(( $1 * 2 ))' 42 21; chk 57.237
+
+# 57.238 a non-integer positional aborts at run time and names the argument;
+#        bash would read `abc` as an unset variable, 0
+bad=0
+for source in 'f() { echo $(( $1 + 1 )); }; f abc' 'echo $(( $1 + 1 ))'; do
+    run_convert "$source"
+    [[ $rc = 0 && -z $err ]] || bad=1
+    converted=$out
+    case $source in
+        f*) message='argument 1 is not an integer' ;;
+        *)  message='arg1 is not an integer' ;;
+    esac
+    for mode in native c; do
+        SASH_MODE=$mode run_sash "$converted" abc
+        [[ $rc != 0 && -z $out && $rerr == *"$message"* ]] || bad=1
+    done
+done
+[[ $bad = 0 ]]; chk 57.238
+
+# 57.239 a positional index on an array is arithmetic (DD#80), so it takes
+#        the disposition there: `a[$(( ${1:?…} ))]=x`
+cv713_roundtrip 'f() { a=(10 20 30); a[$1]=x; echo "${a[@]}"; }; f 1' '10 x 30'; chk 57.239
+
+# 57.240 the same for a read, `${a[$(( ${1:?…} ))]}`
+cv713_roundtrip 'f() { a=(10 20 30); echo "${a[$1]}"; }; f 2' 30; chk 57.240
+
+# 57.241 a string array's cell in arithmetic: `${a[1]:?a is not an integer}`
+cv713_roundtrip 'a=(3 4); echo $(( a[1] * 2 ))' 8; chk 57.241
+
+# 57.242 an int array's cell is already an integer, and stays bare
+cv713_roundtrip 'declare -ai b=(3 4); echo $(( b[1] * 2 ))' 8 &&
+    run_convert 'declare -ai b=(3 4); echo $(( b[1] * 2 ))' &&
+    [[ $out == *'echo $(( b[1] * 2 ))'* ]]; chk 57.242
+
+# 57.243 a map key is the string bash used, never arithmetic: `foo-bar` is
+#        not a subtraction of two reads
+cv713_roundtrip 'declare -A m; m[foo-bar]=5; echo "${m[foo-bar]}"' 5; chk 57.243
+
+# 57.244 a string map's cell in arithmetic takes the disposition
+cv713_roundtrip 'declare -A m=([k]=5); echo $(( m[k] + 1 ))' 6; chk 57.244
+
+# 57.245 an int map's cell stays bare, with its key quoted: `m["k"]`
+cv713_roundtrip 'declare -Ai m=([k]=5); echo $(( m[k] + 1 ))' 6; chk 57.245
+
+# 57.246 a numeric test on a string variable (30.5a-c)
+cv713_roundtrip 'x=7; if [[ $x -gt 5 ]]; then echo yes; fi' yes; chk 57.246
+
+# 57.247 a string variable under unary minus: `-${x:?…}`
+cv713_roundtrip 'x=3; y=$(( -x )); echo $y' -3; chk 57.247
+
+# 57.248 a nested cell (57.88) runs
+cv713_roundtrip 'a=(1 2 3); echo ${a[a[0]]}' 2; chk 57.248
+
+# 57.249 a nested cell indexed by a positional takes both dispositions
+cv713_roundtrip 'f() { a=(1 2 3); echo ${a[a[$1]]}; }; f 1' 3; chk 57.249
+
+# 57.250 a positional that already has a disposition is left as written
+cv713_roundtrip 'f() { echo $(( ${1:?need n} + 1 )); }; f 4' 5 &&
+    run_convert 'f() { echo $(( ${1:?need n} + 1 )); }; f 4' &&
+    [[ $out == *'$(( ${1:?need n} + 1 ))'* && $out != *'is not an integer'* ]]; chk 57.250
+
+# 57.251 a positional in an arithmetic command
+cv713_roundtrip 'f() { (( $1 > 2 )) && echo big; }; f 4' big; chk 57.251
+
+# 57.252 tree-sitter merges two nested-subscript expansions on one line into
+#        one ERROR node. Its text is not one `${…}` — the first `[` does not
+#        close at the last `]` — so it is reported and passed through rather
+#        than rewritten as though it were.
+run_convert 'declare -ai b=(1 2); declare -i i=0; a=(x y z); echo ${a[b[i]]} ${a[b[$i]]}'
+[[ $rc = 0 && -z $err &&
+   $out == *'# MANUAL: could not parse `${a[b[i]]} ${a[b[$i]]}` — passed through unconverted'* &&
+   $out == *'echo ${a[b[i]]} ${a[b[$i]]}' ]]; chk 57.252
+
+# 57.253 nor is a subscript followed by an operator whose word ends in `]`
+cv713_roundtrip 'a=(x y); echo "${a[5]:-]}"' ']'; chk 57.253
+
+# 57.254 a hex index stays one literal. The old key rewrite read the `x1` of
+#        `0x1` as a variable and wrote `0${x1:?…}` (SB4020).
+cv713_roundtrip 'a=(3 4); echo "${a[0x1]}"' 4; chk 57.254
+
+# 57.255 `==` is a comparison, not an assignment. The side-effect extraction
+#        (57.10) took its second `=` for one and hoisted a bare `(( x == 2 ))`,
+#        which is SB5007.
+cv713_roundtrip 'x=1; y=$(( x == 2 )); echo "$y"' 0; chk 57.255
+
+# 57.256 nor is the `==` of a test inside a capture: m9 of
+#        bug-convert-output-fails-to-compile became two statements, the
+#        capture copied into the hoist. The capture is still SB4035, so only
+#        the conversion is checked.
+run_convert '/bin/true
+x=$(( $( [[ $? == 0 ]] && echo 1 ) + 1 ))'
+[[ $rc = 0 && -z $err && $out == *'x=$(( $( [['* &&
+   $(grep -c 'echo 1' <<< "$out") = 1 ]]; chk 57.256
+
+# 57.257 The converter keeps walking inside a span it could not parse, so a
+#        construct in it that does parse is still converted. In one quoted
+#        word the first expansion parses and the second does not, so the line
+#        under the note is no longer the span it quotes, and the note says so
+#        rather than claiming the span passed through unconverted (57.252 is
+#        the case where it did).
+run_convert 'declare -ai b=(1 2); declare -i i=0; a=(x y z); echo "${a[b[i]]} ${a[b[$i]]}"'
+[[ $rc = 0 && -z $err &&
+   $out == *'# MANUAL: could not parse `"${a[b[i]]} ${a[b[$i]]}"` — passed through; the parts inside it that did parse were converted'* &&
+   $out == *'echo "${a[$(( b[i] ))]} ${a[b[$i]]}"' &&
+   $out != *'unconverted'* ]]; chk 57.257
+
+# 57.258 a nested cell indexed by a plain variable: the index is arithmetic,
+#        where the inner cell and `i` each take a disposition. The base
+#        rewrote the inner cell as an expansion, `${a[${b[i]}]}`, whose string
+#        index `i` is SB4030.
+cv713_roundtrip 'a=(3 4 5); b=(1 2); i=0; echo "${a[b[i]]}"' 4; chk 57.258
+
+# 57.259 a positional operand of a numeric `[ … -gt … ]` takes the
+#        disposition too: `(( ${1:?…} > 2 ))`. Rendered as the bare digit, it
+#        became `(( 1 > 2 ))`, which reads no argument at all. Function-only:
+#        at top level the positional is already the hoisted `$arg1`.
+cv713_roundtrip 'f() { if [ $1 -gt 2 ]; then echo big; else echo small; fi; }; f 4; f 1' 'big
+small'; chk 57.259
+
+# 57.260 a positional map key in arithmetic is a string read of the hoisted
+#        argument, `${m[${arg1}]:?…}`. A top-level `$1` left there is SB5024.
+cv713_roundtrip 'declare -A m=([k]=5); echo $(( m[$1] + 1 ))' 6 k; chk 57.260
+
+# 57.261 a nested cell keyed by a positional still requests the top-level
+#        hoist: without `arg1=…`, the converted program compiles and then
+#        aborts on the unset `arg1`.
+cv713_roundtrip 'a=(1 2 3); echo ${a[a[$1]]}' 3 1; chk 57.261
 
 set -e
 tally

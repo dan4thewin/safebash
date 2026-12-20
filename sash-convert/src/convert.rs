@@ -400,11 +400,17 @@ fn convert_node(
             return convert_simple_read(node, source, patches, prefix_lines, collections);
         }
         "variable_name" => {
+            if names_enclosing_read(node) {
+                return false;
+            }
             return patch_arithmetic_read(node, node, source, patches, collections);
         }
         "expansion" => {
             return convert_braced_read(node, source, patches, prefix_lines, collections);
         }
+        // Never claims the recursion: a positional in the index still has to
+        // request its hoist, though its own patch lies inside this one.
+        "subscript" => convert_arith_cell(node, source, patches, collections),
         // Bash's deprecated `$[ … ]` is `$(( … ))` under an older spelling;
         // sash has only the second, and leaves the first as literal text.
         // Only the delimiters are replaced, so the recursion below still
@@ -458,10 +464,10 @@ fn convert_node(
         // tree-sitter-bash 0.25 cannot parse a nested subscript — `${a[a[0]]}`
         // yields an ERROR node spanning the whole expansion instead of an
         // `expansion`. Its own text is still the expansion's, so the DD#80
-        // rewrite applies unchanged. Returning early skips the recursion, which
+        // rewrite applies unchanged. That rewrite skips the recursion, which
         // would otherwise patch the malformed children underneath this span.
         "ERROR" => {
-            return convert_error_node(node, source, patches, prefix_lines, collections);
+            return convert_error_node(node, source, patches, prefix_lines, annotate, collections);
         }
         _ => {}
     }
@@ -509,7 +515,7 @@ fn convert_simple_read(
     {
         return true;
     }
-    convert_simple_expansion(node, source, patches, prefix_lines);
+    convert_simple_expansion(node, source, patches, prefix_lines, collections);
     false
 }
 
@@ -520,6 +526,10 @@ fn convert_braced_read(
     prefix_lines: &mut Vec<(usize, String)>,
     collections: &Names,
 ) -> bool {
+    // Like `convert_arith_cell`, this leaves the recursion to the walk.
+    if convert_braced_cell(node, source, patches, collections) {
+        return false;
+    }
     if modifiers::convert(node, source, patches, prefix_lines, collections) {
         return true;
     }
@@ -541,11 +551,37 @@ fn convert_error_node(
     source: &[u8],
     patches: &mut Vec<Patch>,
     prefix_lines: &mut Vec<(usize, String)>,
+    annotate: bool,
     collections: &Names,
 ) -> bool {
     let text = own_text(node, source);
     if let Some(inner) = text.strip_prefix("${").and_then(|t| t.strip_suffix('}')) {
-        if let Some(replacement) = subscript_expansion(inner, collections) {
+        let in_function = has_ancestor_kind(node, "function_definition");
+        if let Some(replacement) = subscript_expansion(inner, collections, in_function) {
+            // Nothing under this span is walked, so no positional read in it
+            // requests its own hoist; a top-level one the rewrite now reads
+            // by its hoisted name has to be requested here.
+            if !in_function {
+                let row = source[..own_start(node)]
+                    .iter()
+                    .filter(|&&b| b == b'\n')
+                    .count();
+                for digit in 1..=9 {
+                    let hoisted = format!("${{arg{digit}");
+                    let reads = replacement.match_indices(&hoisted).any(|(at, _)| {
+                        matches!(
+                            replacement.as_bytes().get(at + hoisted.len()),
+                            Some(b'}' | b':')
+                        )
+                    });
+                    if let Some(line) = reads
+                        .then(|| positional_hoist(0, 0, &digit.to_string()).prefix_line)
+                        .flatten()
+                    {
+                        prefix_lines.push((row, line));
+                    }
+                }
+            }
             patches.push(Patch::replace_node(
                 node,
                 replacement,
@@ -557,17 +593,34 @@ fn convert_error_node(
     // An unparsed region can otherwise silently downgrade to an external
     // command (`[ a=b ]`, for example). Report only the outermost ERROR:
     // nested errors can be artifacts of the same failed parse. Recursion
-    // continues so recognizable inner constructs still get converted.
-    if !has_ancestor_kind(node, "ERROR") {
-        prefix_lines.push((
+    // continues so recognizable inner constructs still get converted, and
+    // the note says whether any did, since the line under it then differs
+    // from the span it quotes.
+    if has_ancestor_kind(node, "ERROR") {
+        return false;
+    }
+    let at = prefix_lines.len();
+    let before = patches.len();
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        walk_node(child, source, patches, prefix_lines, annotate, collections);
+    }
+    let outcome = if patches.len() > before {
+        "passed through; the parts inside it that did parse were converted"
+    } else {
+        "passed through unconverted"
+    };
+    prefix_lines.insert(
+        at,
+        (
             node.start_position().row,
             format!(
-                "# MANUAL: could not parse `{}` — passed through unconverted",
+                "# MANUAL: could not parse `{}` — {outcome}",
                 summarize_span(text)
             ),
-        ));
-    }
-    false
+        ),
+    );
+    true
 }
 
 fn add_function_name_hint(node: Node, source: &[u8], prefix_lines: &mut Vec<(usize, String)>) {
@@ -1550,7 +1603,11 @@ fn convert_test_command(
     if is_double || is_single {
         let (start_trim, end_trim) = if is_double { (3, 3) } else { (2, 2) };
         let inner = text[start_trim..text.len() - end_trim].trim();
-        match try_numeric_comparison(inner) {
+        match try_numeric_comparison(
+            inner,
+            collections,
+            has_ancestor_kind(node, "function_definition"),
+        ) {
             NumericResult::Converted(replacement) => {
                 patches.push(Patch::replace_node(
                     node,
@@ -1836,8 +1893,9 @@ enum NumericResult {
 }
 
 /// Try to convert a numeric comparison like `$x -gt 5` to `(( x > 5 ))`.
-/// Only converts when operands are bare $var or integer literals.
-fn try_numeric_comparison(inner: &str) -> NumericResult {
+/// Only converts when both operands are integer literals or plain reads;
+/// see [`numeric_operand`].
+fn try_numeric_comparison(inner: &str, collections: &Names, in_function: bool) -> NumericResult {
     let tokens = test_tokens(inner);
     let parts: Vec<&str> = tokens.iter().map(|range| &inner[range.clone()]).collect();
     if parts.len() != 3 {
@@ -1852,45 +1910,38 @@ fn try_numeric_comparison(inner: &str) -> NumericResult {
         "-ge" => ">=",
         _ => return NumericResult::NotNumeric,
     };
-    // Check if operands are simple: bare $var, ${var}, or integer literal
-    let lhs_simple = is_simple_arith_operand(parts[0]);
-    let rhs_simple = is_simple_arith_operand(parts[2]);
-    if !lhs_simple || !rhs_simple {
+    let operand = |text| numeric_operand(text, collections, in_function);
+    let (Some(lhs), Some(rhs)) = (operand(parts[0]), operand(parts[2])) else {
         return NumericResult::TooComplex;
-    }
-    let lhs = strip_dollar(parts[0]);
-    let rhs = strip_dollar(parts[2]);
+    };
     NumericResult::Converted(format!("(( {} {} {} ))", lhs, op, rhs))
 }
 
-/// A simple arithmetic operand is: $var, ${var}, or an integer literal (optional leading -)
-fn is_simple_arith_operand(s: &str) -> bool {
-    if let Some(rest) = s.strip_prefix('$') {
-        // $var or ${var}
-        let inner = rest
-            .strip_prefix('{')
-            .and_then(|r| r.strip_suffix('}'))
-            .unwrap_or(rest);
-        inner.chars().all(|c| c.is_alphanumeric() || c == '_')
-    } else {
-        // integer literal
-        let s = s.strip_prefix('-').unwrap_or(s);
-        !s.is_empty() && s.chars().all(|c| c.is_ascii_digit())
+/// A numeric test's operand, as the arithmetic operand it becomes: an
+/// integer literal as written, an int read bare, and a string read — a
+/// positional included — with the disposition DD#30 requires. `None` for
+/// anything else. At top level a positional has already been rendered as
+/// its hoisted variable, so it is a string read like any other.
+fn numeric_operand(text: &str, collections: &Names, in_function: bool) -> Option<String> {
+    if is_int_literal(text) {
+        return Some(text.to_string());
     }
-}
-
-/// Strip leading $ from a variable reference (for arithmetic context).
-/// $var → var, ${var} → var, literals pass through unchanged.
-fn strip_dollar(s: &str) -> &str {
-    if let Some(rest) = s.strip_prefix('$') {
-        if let Some(inner) = rest.strip_prefix('{') {
-            inner.strip_suffix('}').unwrap_or(rest)
-        } else {
-            rest
-        }
-    } else {
-        s
+    if let Some((digit, _)) = positional_at(text).filter(|&(_, len)| len == text.len()) {
+        return in_function.then(|| positional_disposition(digit, in_function));
     }
+    let read = text.strip_prefix('$')?;
+    let name = read
+        .strip_prefix('{')
+        .and_then(|r| r.strip_suffix('}'))
+        .unwrap_or(read);
+    if !is_clean_ident(name) {
+        return None;
+    }
+    Some(if collections.ints.contains(name) {
+        name.to_string()
+    } else {
+        abort_disposition(name)
+    })
 }
 
 // ── Expansion conversions ─────────────────────────────────────
@@ -2312,7 +2363,10 @@ fn arith_disposition(
     if known_externals::lookup_env_var(name).is_some() {
         return None;
     }
-    if !in_arithmetic(outer, source) || is_arith_assign_target(outer) {
+    if !in_arithmetic(outer, source)
+        || is_arith_assign_target(outer)
+        || in_map_key(outer, source, collections)
+    {
         return None;
     }
     Some(abort_disposition(name))
@@ -2334,8 +2388,12 @@ fn is_arith_assign_target(node: Node) -> bool {
                     .child(1)
                     .is_some_and(|op| is_assign_operator(op.kind()))
         }
-        // `k++` / `--k`
-        "postfix_expression" | "unary_expression" => true,
+        // `k++` / `--k`. A `unary_expression` is also `-k`, `!k` and `~k`,
+        // which read their operand.
+        "postfix_expression" => true,
+        "unary_expression" => parent
+            .child_by_field_name("operator")
+            .is_some_and(|op| matches!(op.kind(), "++" | "--")),
         "variable_assignment" => parent.child_by_field_name("name") == Some(node),
         _ => false,
     }
@@ -2351,36 +2409,342 @@ fn is_assign_operator(op: &str) -> bool {
 }
 
 /// Rewrite an arithmetic expression given as **text** rather than as CST
-/// nodes. Only [`subscript_key`] needs this: bash parses `${a[i+1]}`'s index
-/// as one opaque `word`, so there are no operand nodes to patch, and the
-/// converter synthesises the `$(( … ))` wrapper from the raw text.
-fn arith_text_dispositions(expr: &str, collections: &Names) -> String {
+/// nodes: a subscript bash parses as one opaque `word` (`${a[i+1]}`'s
+/// index), or one a cell rewrite moves into a new position. There are no
+/// operand nodes to patch, so every read gets its disposition here, the
+/// same one its node would get: a positional, a `$x`, a bare `x` and a cell
+/// `a[k]` alike (see [`cell_read`]).
+fn arith_text_dispositions(expr: &str, collections: &Names, in_function: bool) -> String {
     let bytes = expr.as_bytes();
     let mut out = String::with_capacity(expr.len());
     let mut i = 0;
     while i < bytes.len() {
-        let c = bytes[i] as char;
-        if !(c.is_ascii_alphabetic() || c == '_') {
-            out.push(c);
-            i += 1;
+        let rest = &expr[i..];
+        if let Some((digit, len)) = positional_at(rest) {
+            out.push_str(&positional_disposition(digit, in_function));
+            i += len;
+            continue;
+        }
+        if bytes[i] == b'$' {
+            let read = &rest[..dollar_read_len(rest)];
+            let name = read[1..]
+                .strip_prefix('{')
+                .and_then(|r| r.strip_suffix('}'))
+                .unwrap_or(&read[1..]);
+            // A known env var is SB5018 until it is hoisted, which this
+            // cannot do from inside a subscript; it is left to say so.
+            if is_clean_ident(name)
+                && !collections.ints.contains(name)
+                && known_externals::lookup_env_var(name).is_none()
+            {
+                out.push_str(&abort_disposition(name));
+            } else {
+                out.push_str(read);
+            }
+            i += read.len();
+            continue;
+        }
+        // A numeric literal, including `0x1f` and `16#ff`, is never a read.
+        if bytes[i].is_ascii_digit() {
+            let start = i;
+            while i < bytes.len()
+                && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'_' | b'#' | b'@'))
+            {
+                i += 1;
+            }
+            out.push_str(&expr[start..i]);
+            continue;
+        }
+        if !(bytes[i].is_ascii_alphabetic() || bytes[i] == b'_') {
+            let ch = rest.chars().next().expect("non-empty");
+            out.push(ch);
+            i += ch.len_utf8();
             continue;
         }
         let start = i;
-        while i < bytes.len() && ((bytes[i] as char).is_ascii_alphanumeric() || bytes[i] == b'_') {
+        while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
             i += 1;
         }
         let ident = &expr[start..i];
-        // `$i` / `${i}` already carries its own spelling, and a `#` after an
-        // identifier is a bash base prefix (`16#ff`), not a variable read.
-        let sigil = start > 0 && matches!(bytes[start - 1], b'$' | b'{');
-        let base = i < bytes.len() && bytes[i] == b'#';
-        if sigil || base || collections.ints.contains(ident) {
+        if bytes.get(i) == Some(&b'[') {
+            if let Some(close) = matching_close(expr, i) {
+                out.push_str(&cell_read(
+                    ident,
+                    &expr[i + 1..close],
+                    collections,
+                    in_function,
+                    false,
+                ));
+                i = close + 1;
+                continue;
+            }
+        }
+        if bytes.get(i) == Some(&b'#') || collections.ints.contains(ident) {
             out.push_str(ident);
         } else {
             out.push_str(&abort_disposition(ident));
         }
     }
     out
+}
+
+/// The length of the `$…` read at the start of `text`: `${…}`, `$(…)` and
+/// `$((…))` through their matching close, `$name`, `$` and its digits, or
+/// `$` and one special character. A lone `$` is length 1.
+fn dollar_read_len(text: &str) -> usize {
+    let bytes = text.as_bytes();
+    match bytes.get(1) {
+        Some(b'{' | b'(') => matching_close(text, 1).map_or(text.len(), |close| close + 1),
+        Some(c) if c.is_ascii_alphabetic() || *c == b'_' => {
+            1 + bytes[1..]
+                .iter()
+                .take_while(|b| b.is_ascii_alphanumeric() || **b == b'_')
+                .count()
+        }
+        Some(c) if c.is_ascii_digit() => {
+            1 + bytes[1..].iter().take_while(|b| b.is_ascii_digit()).count()
+        }
+        Some(b'?' | b'#' | b'$' | b'!' | b'@' | b'*' | b'-') => 2,
+        _ => 1,
+    }
+}
+
+/// Whether `key` is exactly one `$…` read, with nothing around it.
+fn is_single_expansion(key: &str) -> bool {
+    key.starts_with('$') && dollar_read_len(key) == key.len()
+}
+
+/// The byte offset of the bracket that closes the one at `open` (`[`, `{`
+/// or `(`), counting only that bracket's own kind.
+fn matching_close(text: &str, open: usize) -> Option<usize> {
+    let bytes = text.as_bytes();
+    let (left, right) = match bytes.get(open)? {
+        b'[' => (b'[', b']'),
+        b'{' => (b'{', b'}'),
+        b'(' => (b'(', b')'),
+        _ => return None,
+    };
+    let mut depth = 0usize;
+    for (at, &b) in bytes.iter().enumerate().skip(open) {
+        if b == left {
+            depth += 1;
+        } else if b == right {
+            depth -= 1;
+            if depth == 0 {
+                return Some(at);
+            }
+        }
+    }
+    None
+}
+
+/// Whether `node` is in a map key: the index of a map's cell, or inside one,
+/// up to the nearest enclosing arithmetic or command substitution. A map key
+/// is a string (DD#80) — bash does not evaluate it arithmetically either —
+/// so a read there needs no integer disposition.
+fn in_map_key(node: Node, source: &[u8], collections: &Names) -> bool {
+    let mut prev = node;
+    let mut cur = node.parent();
+    while let Some(n) = cur {
+        match n.kind() {
+            "subscript" if n.child_by_field_name("index") == Some(prev) => {
+                return n
+                    .child_by_field_name("name")
+                    .is_some_and(|name| collections.maps.contains(node_text(name, source)));
+            }
+            "arithmetic_expansion" | "command_substitution" => return false,
+            _ => {}
+        }
+        prev = n;
+        cur = n.parent();
+    }
+    false
+}
+
+/// Whether a `variable_name` only names what an enclosing read reads: the
+/// subject of `$x` or `${x…}`, or the collection of a cell `a[k]`. The
+/// enclosing node owns the rewrite; wrapping the name itself would nest one
+/// expansion inside another (`${${x:?…}:-7}`, `${a:?…}[0]`).
+fn names_enclosing_read(node: Node) -> bool {
+    node.parent().is_some_and(|p| match p.kind() {
+        "expansion" | "simple_expansion" => true,
+        "subscript" => p.child_by_field_name("name") == Some(node),
+        _ => false,
+    })
+}
+
+/// A cell's collection name and its key's text, from the `subscript` node.
+fn cell_parts<'a>(cell: Node, source: &'a [u8]) -> Option<(&'a str, &'a str)> {
+    let name = node_text(cell.child_by_field_name("name")?, source);
+    let key = node_text(cell, source)
+        .strip_prefix(name)?
+        .strip_prefix('[')?
+        .strip_suffix(']')?;
+    is_clean_ident(name).then_some((name, key))
+}
+
+/// DD#30 (SB4030): a cell read in arithmetic, `a[k]` or `m[k]`, needs the
+/// same explicit disposition as a scalar read, and its index the direct
+/// form DD#80 requires of any subscript. The text is rewritten whole by
+/// [`cell_read`], so a patch nested in it is dropped by `apply_patches`.
+fn convert_arith_cell(node: Node, source: &[u8], patches: &mut Vec<Patch>, collections: &Names) {
+    if node.parent().is_some_and(|p| p.kind() == "expansion")
+        || !in_arithmetic(node, source)
+        || is_arith_assign_target(node)
+    {
+        return;
+    }
+    let Some((name, key)) = cell_parts(node, source) else {
+        return;
+    };
+    let in_function = has_ancestor_kind(node, "function_definition");
+    let text = node_text(node, source);
+    let replacement = cell_read(name, key, collections, in_function, false);
+    if replacement != text {
+        patches.push(Patch::replace_node(
+            node,
+            replacement,
+            Some(text.to_string()),
+        ));
+    }
+}
+
+/// [`convert_arith_cell`] for the braced spelling, `${a[k]}` in arithmetic.
+/// Only the plain read: `${#a[k]}`, `${a[k]:-x}` and the splats are other
+/// constructs. True when it patched.
+fn convert_braced_cell(
+    node: Node,
+    source: &[u8],
+    patches: &mut Vec<Patch>,
+    collections: &Names,
+) -> bool {
+    let Some(cell) = node
+        .named_child(0)
+        .filter(|c| c.kind() == "subscript" && node.named_child_count() == 1)
+    else {
+        return false;
+    };
+    let text = own_text(node, source);
+    if text.strip_prefix("${").and_then(|t| t.strip_suffix('}')) != Some(node_text(cell, source))
+        || !in_arithmetic(node, source)
+        || is_arith_assign_target(node)
+    {
+        return false;
+    }
+    let Some((name, key)) = cell_parts(cell, source).filter(|(_, key)| !matches!(*key, "@" | "*"))
+    else {
+        return false;
+    };
+    let in_function = has_ancestor_kind(node, "function_definition");
+    let replacement = cell_read(name, key, collections, in_function, true);
+    if replacement == text {
+        return false;
+    }
+    patches.push(Patch::replace_node(
+        node,
+        replacement,
+        Some(text.to_string()),
+    ));
+    true
+}
+
+/// The arithmetic read of one cell, written so it compiles. An int
+/// collection's cell is already an int; a string collection's takes the
+/// abort disposition, like a string scalar (DD#30). An array index becomes
+/// a direct key (DD#80); a map key stays the string bash used. `braced` is
+/// the `${a[k]}` spelling rather than the bare `a[k]`.
+///
+/// | collection   | `a[k]`              | `${a[k]}`          |
+/// |--------------|---------------------|--------------------|
+/// | string map   | `${m[k]:?m is not an integer}` | the same |
+/// | int map      | `m["k"]`            | `${m[k]}`          |
+/// | string array | `${a[i]:?a is not an integer}` | the same |
+/// | int array    | `a[i]`, `i` with dispositions | `${a[i]}`, `i` direct |
+fn cell_read(
+    name: &str,
+    key: &str,
+    collections: &Names,
+    in_function: bool,
+    braced: bool,
+) -> String {
+    let int = collections.ints.contains(name);
+    if collections.maps.contains(name) {
+        let key = map_key(key, in_function);
+        return if !int {
+            format!("${{{name}[{key}]:?{name} is not an integer}}")
+        } else if braced {
+            format!("${{{name}[{key}]}}")
+        } else if key.starts_with(['"', '\'']) {
+            // A bare word in a bare cell would be an arithmetic read.
+            format!("{name}[{key}]")
+        } else {
+            format!("{name}[\"{key}\"]")
+        };
+    }
+    if int && !braced {
+        return format!(
+            "{name}[{}]",
+            arith_text_dispositions(key, collections, in_function)
+        );
+    }
+    let index = array_index(key, collections, in_function);
+    if int {
+        format!("${{{name}[{index}]}}")
+    } else {
+        format!("${{{name}[{index}]:?{name} is not an integer}}")
+    }
+}
+
+/// A map key as bash wrote it, except that a top-level positional reads the
+/// variable [`positional_hoist`] gives it. Single quotes and a backslash
+/// keep a `$` literal.
+fn map_key(key: &str, in_function: bool) -> String {
+    if in_function {
+        return key.to_string();
+    }
+    let mut out = String::with_capacity(key.len() + 8);
+    let mut i = 0;
+    while i < key.len() {
+        let rest = &key[i..];
+        let len = if let Some((digit, len)) = positional_at(rest) {
+            out.push_str(&format!("${{arg{digit}}}"));
+            len
+        } else if let Some(quoted) = rest.strip_prefix('\'') {
+            let len = quoted.find('\'').map_or(rest.len(), |close| close + 2);
+            out.push_str(&rest[..len]);
+            len
+        } else {
+            let len = rest
+                .chars()
+                .take(if rest.starts_with('\\') { 2 } else { 1 })
+                .map(char::len_utf8)
+                .sum();
+            out.push_str(&rest[..len]);
+            len
+        };
+        i += len;
+    }
+    out
+}
+
+/// An array index as a direct key (DD#80): an integer literal or an int read
+/// as it stands, anything else as explicit arithmetic with dispositions.
+fn array_index(key: &str, collections: &Names, in_function: bool) -> String {
+    let read = key.strip_prefix('$').map(|r| {
+        r.strip_prefix('{')
+            .and_then(|r| r.strip_suffix('}'))
+            .unwrap_or(r)
+    });
+    if is_int_literal(key) || read.is_some_and(|name| collections.ints.contains(name)) {
+        key.to_string()
+    } else if is_clean_ident(key) && collections.ints.contains(key) {
+        format!("${key}")
+    } else {
+        format!(
+            "$(( {} ))",
+            arith_text_dispositions(key, collections, in_function)
+        )
+    }
 }
 
 /// Whether `node` sits inside an arithmetic context — `$(( … ))`, a bare
@@ -2554,6 +2918,7 @@ fn convert_simple_expansion(
     source: &[u8],
     patches: &mut Vec<Patch>,
     prefix_lines: &mut Vec<(usize, String)>,
+    collections: &Names,
 ) {
     // DD#46/DD#60: positionals are function-local. Inside a function body
     // they are the caller's args (clean) and pass through unchanged; only
@@ -2569,7 +2934,16 @@ fn convert_simple_expansion(
                 // Bash's unbraced positional consumes one digit, not the whole
                 // variable_name span supplied by tree-sitter (`$10`, `$1x`).
                 if name.as_bytes().first().is_some_and(u8::is_ascii_digit) {
-                    if !in_function {
+                    if name.len() == 1 && name != "0" {
+                        patches.extend(positional_read(
+                            node,
+                            name,
+                            start,
+                            end,
+                            source,
+                            collections,
+                        ));
+                    } else if !in_function {
                         let mut patch = positional_hoist(start, end, &name[..1]);
                         if name.len() > 1 {
                             patch.replacement = format!("${{arg{}}}{}", &name[..1], &name[1..]);
@@ -2668,6 +3042,104 @@ fn positional_hoist(start: usize, end: usize, index: &str) -> Patch {
              # MANUAL: tighten this predicate — sash-convert cannot know what ${index} must look like"
         )),
         original: None,
+    }
+}
+
+/// The disposition a single-digit positional read takes where an integer is
+/// required: the abort form every other string read takes (DD#30), named
+/// for the argument inside a function and for its hoisted variable at top
+/// level, which is where the value lives there (see [`positional_hoist`]).
+fn positional_disposition(digit: impl std::fmt::Display, in_function: bool) -> String {
+    if in_function {
+        format!("${{{digit}:?argument {digit} is not an integer}}")
+    } else {
+        abort_disposition(&format!("arg{digit}"))
+    }
+}
+
+/// How a `$N` / `${N}` read (N 1-9) is used, which decides its rewrite.
+enum PositionalUse {
+    /// A string, as anywhere else: no disposition.
+    Plain,
+    /// An arithmetic operand.
+    Arith,
+    /// The index of an array cell outside arithmetic, which DD#80 takes
+    /// as a direct key: it has to be an explicit arithmetic value.
+    Index,
+}
+
+fn positional_use(node: Node, source: &[u8], collections: &Names) -> PositionalUse {
+    if let Some(cell) = node
+        .parent()
+        .filter(|p| p.kind() == "subscript" && p.child_by_field_name("index") == Some(node))
+    {
+        // A map key is a string, which is what bash used too.
+        if cell
+            .child_by_field_name("name")
+            .is_some_and(|name| collections.maps.contains(node_text(name, source)))
+        {
+            return PositionalUse::Plain;
+        }
+        let braced = cell.parent().is_some_and(|p| p.kind() == "expansion");
+        return if !braced && in_arithmetic(cell, source) {
+            PositionalUse::Arith
+        } else {
+            PositionalUse::Index
+        };
+    }
+    if in_arithmetic(node, source)
+        && !is_arith_assign_target(node)
+        && !in_map_key(node, source, collections)
+    {
+        PositionalUse::Arith
+    } else {
+        PositionalUse::Plain
+    }
+}
+
+/// The rewrite of a single-digit positional read at `start..end`: the hoist
+/// at top level, and a disposition wherever it is used as an integer.
+fn positional_read(
+    node: Node,
+    digit: &str,
+    start: usize,
+    end: usize,
+    source: &[u8],
+    collections: &Names,
+) -> Option<Patch> {
+    let in_function = has_ancestor_kind(node, "function_definition");
+    let disposition = || positional_disposition(digit, in_function);
+    let replacement = match positional_use(node, source, collections) {
+        PositionalUse::Plain => None,
+        PositionalUse::Arith => Some(disposition()),
+        PositionalUse::Index => Some(format!("$(( {} ))", disposition())),
+    };
+    let original = Some(own_text(node, source).to_string());
+    if in_function {
+        return replacement.map(|r| Patch::replace_span(start, end, r, original));
+    }
+    let mut patch = positional_hoist(start, end, digit);
+    if let Some(replacement) = replacement {
+        patch.replacement = replacement;
+        patch.original = original;
+    }
+    Some(patch)
+}
+
+/// A single-digit positional read, `$1`-`$9` or `${1}`-`${9}`, at the start
+/// of `text`: its digit and its length. `$10` is `$1` followed by `0` in
+/// bash, but whether to read it that way is not settled, so it is not one.
+fn positional_at(text: &str) -> Option<(char, usize)> {
+    let bytes = text.as_bytes();
+    if bytes.first() != Some(&b'$') {
+        return None;
+    }
+    match (bytes.get(1), bytes.get(2), bytes.get(3)) {
+        (Some(d @ b'1'..=b'9'), next, _) if !next.is_some_and(u8::is_ascii_digit) => {
+            Some((*d as char, 2))
+        }
+        (Some(b'{'), Some(d @ b'1'..=b'9'), Some(b'}')) => Some((*d as char, 4)),
+        _ => None,
     }
 }
 
@@ -2816,7 +3288,16 @@ fn convert_expansion(
         // `own_start`, never `node.start_byte()`: in `"$1 ${1}"` the second
         // node begins on the blank, and replacing from there deletes it.
         if inner.chars().all(|c| c.is_ascii_digit()) {
-            if !in_function {
+            if inner.len() == 1 && inner != "0" {
+                patches.extend(positional_read(
+                    node,
+                    inner,
+                    start,
+                    node.end_byte(),
+                    source,
+                    collections,
+                ));
+            } else if !in_function {
                 patches.push(positional_hoist(start, node.end_byte(), inner));
             }
             return;
@@ -2871,7 +3352,7 @@ fn convert_expansion(
             convert_bracket_splat(node, name, kind, source, patches, prefix_lines, collections);
             return;
         }
-        if let Some(replacement) = subscript_expansion(inner, collections) {
+        if let Some(replacement) = subscript_expansion(inner, collections, in_function) {
             patches.push(Patch::replace_node(
                 node,
                 replacement,
@@ -3137,10 +3618,13 @@ fn splat_word_context<'tree>(target: Node<'tree>, source: &[u8]) -> (Node<'tree>
 ///
 /// Returns the rewritten `${…}` text, or `None` to leave the expansion alone.
 ///
-/// `inner` is the text between `${` and `}`.
-fn subscript_expansion(inner: &str, collections: &Names) -> Option<String> {
+/// `inner` is the text between `${` and `}`. The subscript must be the whole
+/// rest of it, its `[` closing at the final `]`: an unparsed span can run on
+/// through a second expansion (`${a[b[i]]} ${a[b[j]]}` is one ERROR node), and
+/// an operator can end in `]` (`${a[0]%]}`).
+fn subscript_expansion(inner: &str, collections: &Names, in_function: bool) -> Option<String> {
     let open = inner.find('[')?;
-    if !inner.ends_with(']') {
+    if matching_close(inner, open) != Some(inner.len() - 1) {
         return None;
     }
     let name = &inner[..open];
@@ -3148,17 +3632,32 @@ fn subscript_expansion(inner: &str, collections: &Names) -> Option<String> {
         return None;
     }
     let key = &inner[open + 1..inner.len() - 1];
-    let rewritten = subscript_key(key, collections.maps.contains(name), collections)?;
+    let rewritten = subscript_key(
+        key,
+        collections.maps.contains(name),
+        collections,
+        in_function,
+    )?;
     Some(format!("${{{}[{}]}}", name, rewritten))
 }
 
 /// The key half of [`subscript_expansion`]. `None` means "already direct,
 /// leave it".
-fn subscript_key(key: &str, is_map: bool, collections: &Names) -> Option<String> {
-    // Already direct: an expansion, a quoted literal, or a splat. An integer
+fn subscript_key(
+    key: &str,
+    is_map: bool,
+    collections: &Names,
+    in_function: bool,
+) -> Option<String> {
+    // A map key is the string bash used: bash does not evaluate it
+    // arithmetically, so a bareword or an expression there is not a read.
+    if is_map {
+        return None;
+    }
+    // Already direct: one expansion, a quoted literal, or a splat. An integer
     // literal is direct too, and is by far the common case.
     if key.is_empty()
-        || key.starts_with('$')
+        || is_single_expansion(key)
         || key.starts_with('"')
         || key.starts_with('\'')
         || key == "@"
@@ -3167,29 +3666,20 @@ fn subscript_key(key: &str, is_map: bool, collections: &Names) -> Option<String>
     {
         return None;
     }
-    // A bareword key on a map is already a direct key — that is the one place
-    // DD#80 keeps the bare spelling. On an array the same text is a variable
-    // read in bash, so it has to become one here.
+    // On an array a bareword is a variable read in bash, so it has to become
+    // one here.
     if is_clean_ident(key) {
-        return if is_map {
-            None
-        } else {
-            Some(format!("${}", key))
-        };
+        return Some(format!("${}", key));
     }
-    // A nested subscript `b[…]` is a value, so it nests as an expansion rather
-    // than opening arithmetic: `${a[${b[0]}]}`. Anything else is an expression
-    // and gets explicit arithmetic. Per DD#66 the arithmetic form is the safe
-    // default for an ambiguous name, since an int-indexed array is what bash
-    // meant.
-    if let Some(open) = key.find('[') {
-        if key.ends_with(']') && is_clean_ident(&key[..open]) {
-            return Some(format!("${{{}}}", key));
-        }
-    }
+    // Anything else is an expression and gets explicit arithmetic. Per DD#66
+    // the arithmetic form is the safe default for an ambiguous name, since an
+    // int-indexed array is what bash meant. A nested cell `b[…]` is one too:
+    // as an expansion, `${b[0]}` of a string array would be a string index
+    // (SB4030), so it takes its disposition in arithmetic like any other read:
+    // `${a[$(( ${b[0]:?b is not an integer} ))]}`.
     Some(format!(
         "$(( {} ))",
-        arith_text_dispositions(key, collections)
+        arith_text_dispositions(key, collections, in_function)
     ))
 }
 
@@ -4058,9 +4548,9 @@ fn contains_arith_assignment(expr: &str) -> bool {
             if next == b'=' {
                 continue;
             } // ==
-            if prev == b'!' || prev == b'<' || prev == b'>' {
+            if prev == b'!' || prev == b'<' || prev == b'>' || prev == b'=' {
                 continue;
-            } // !=, <=, >=
+            } // !=, <=, >=, and the second byte of ==
               // Also skip +=, -=, *=, /=, %=, &=, |=, ^=, <<=, >>=
             if prev == b'+'
                 || prev == b'-'
