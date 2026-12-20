@@ -1524,8 +1524,10 @@ run_sash 'echo ig | /bin/cat | /bin/cat | readline x
 echo "$x"'
 [[ $rc != 0 && -z $out && $err == *SB5020* ]]; chk tl.5
 
-# tl.6 attest still admits the value (the reject is not a dead end)
-run_sash 'echo ig | /bin/cat /etc/hostname | readline x
+# tl.6 attest still admits the value (the reject is not a dead end). The `-`
+# is DD#55's own advice: cat never reads its stdin, so under load it can exit
+# before echo writes, and the checked echo then aborts with SIGPIPE (exit 141).
+run_sash '- echo ig | /bin/cat /etc/hostname | readline x
 attest x p?
 echo "ok"'
 [[ $rc = 0 && $out = "ok" && -z $err ]]; chk tl.6
