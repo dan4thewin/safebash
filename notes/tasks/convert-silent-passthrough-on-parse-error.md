@@ -95,3 +95,9 @@ the whole suite produced zero new notes.
 `${a[a[0]]}` nested inside a larger unparseable span is not rewritten, because
 there it is not its own ERROR node. Confirmed against a stashed tree to
 predate this change.
+
+**Journal 726: the note's wording now follows that recursion.** When a
+construct inside the span converted, the line under the note no longer matched
+the span it quotes, yet the note still said "passed through unconverted". It
+now says "passed through; the parts inside it that did parse were converted"
+in that case (spec `57.257`; `57.252` is the verbatim control).

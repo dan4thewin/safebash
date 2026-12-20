@@ -83,3 +83,21 @@ read position a use-site, but no entry-by-entry audit or pinning specs are
 recorded. Twelve spot probes of tainted reads in amendment positions were all
 rejected (SB5020, SB5021 or SB4030), which is encouraging but is not the
 audit.
+
+## Journal 726, 2026-12-20: the slurped path in an assignment
+
+A `$(<…)` path is a read, and in an assignment's right-hand side neither
+taint gate checked it: `y=$(<$t); echo "${y:!}"`, with `$t` tainted, compiled
+clean on the base binary. That is this task's signature 1, an accepted
+laundering bypass. `ssa-taint-full-backstop.md`'s 2026-09-28 "slurp path:
+reject" row had measured the slurp only at a command argument, where the
+backstop caught it. Journal 726 closed it in `validate`
+(`reject_scalar_rhs_read`'s `SlurpFile` arm) and in the SSA backstop
+(`SsaInst::reads` now offers slurp paths). Specs `60.73`-`60.77` pin a whole
+path, a declaration, part of a path, a map index under a disposition and a
+path inside a larger string. `60.78`-`60.80` are controls, and
+`bkstp.29`-`bkstp.33` pin the backstop alone.
+
+As I read the 2026-08-26 amendment's position list, it does not name a
+`$(<…)` path. The path is the analogue of an input redirect target, which the
+list does name, so the grid may want it as a position of its own.

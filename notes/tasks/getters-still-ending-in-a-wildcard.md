@@ -128,3 +128,23 @@ So there are two pieces here, and the second is the consequential one:
 doc comment says `do not add a wildcard` must have no wildcard arm. **Both
 getters above now opt in** — adding the marker is the last step of fixing each,
 not the first.
+
+## Correction, 2026-12-20 (journal 726)
+
+This note's claim that `direct_exprs` yielding nothing for `ArithTest` "is
+not a live gap today" was wrong, and it was wrong once before this journal.
+Walks composed by hand from `direct_exprs` and `walk_expr_tree` never see a
+`(( … ))` test's `${…}` imports:
+
+- journal 710: `subscript_subjects` (SB5068);
+- journal 726: `check_scalar_splat` (SB5079). `(( ${m[@s]:-0} > 1 ))` with a
+  string `s` compiled clean on the base binary and segfaulted, while the
+  `$(( … ))` and value spellings drew SB5079;
+- journal 726: `check_len_in_stmt` (SB5039). `(( ${a[$(len nosuch)]:-0} > 1 ))`
+  panicked codegen, on base and on the branch until fixed, while the other
+  spellings drew SB5039;
+- journal 726: `check_argv_splat_stmt` (SB5025), behind a wider hole. On base
+  its expression walk missed a splat cell index in every spelling, so the
+  `(( … ))` form needed the compensation once the index was walked.
+
+`arithtest-compensations-beside-direct-exprs.md` owns the seam.

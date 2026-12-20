@@ -217,3 +217,23 @@ transform time, before taint analysis runs). Split out to
 `notes/tasks/ssa-taint-capture-form-builtins.md`. Gap 3 was closed in journal
 435. DG's deferral condition continues to hold: every shape here is SB5020
 under a normal compile.
+
+## 2026-12-20 (journal 726): the slurp path in an assignment
+
+The 2026-09-28 table's "`$(<$h)` slurp path: reject" row was measured only
+at a sink (`echo "$(<$t)"`). In an assignment the path never reached the
+backstop: `SsaInst::reads` returned no reads for `Assign`, and a slurp's
+own taint is asserted rather than inherited from its path, so the path's
+taint was dropped. `y=$(<$t)` compiled clean under `--no-taint-cst`, and
+in a normal compile as well, because the front end's
+`reject_scalar_rhs_read` grouped `SlurpFile` with its no-op arms. Both
+gates are fixed. The front end checks the path as a read (taint.sh
+60.73-60.80), and `SsaInst::reads` offers every slurp path inside an
+assignment's value, as it already did for `mkdtemp`'s parent directory
+(taint_switch.sh bkstp.29-33).
+
+The 2026-09-28 row "inline `$(getenv)` as an argument" was still open when
+this task closed. It now has its own task,
+[ssa-backstop-inline-taint-sources](ssa-backstop-inline-taint-sources.md),
+which also carries the question of what this escape means for DG's
+deferral.

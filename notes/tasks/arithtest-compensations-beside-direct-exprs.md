@@ -87,3 +87,51 @@ remain open.
 FLAG for DG: still DG's choice whether direct_exprs yields ArithTest's
 Expansion payloads or the per-caller compensations stay, justified in writing;
 the repaired caller remains evidence of the seam's misuse risk.
+
+## Journal 726, 2026-12-20
+
+Three more walks composed from `direct_exprs` lacked the compensation (see
+`getters-still-ending-in-a-wildcard.md`'s correction). Two were live in the
+`(( … ))` spelling only, measured on the base binary: `check_scalar_splat`
+(SB5079) and `check_len_in_stmt` (SB5039). Both now take journal 710's
+repair, `ir::walk_own_exprs` (types.sh `aseam.1`-`aseam.2`, control
+`aseam.7`). The third, `check_argv_splat_stmt` (SB5025), sat behind a wider
+hole: its expression walk missed a splat cell index in every spelling. It now
+compensates beside its calls (glob_splat.sh `gs.71`; `gs.68`-`gs.70` and
+`gs.78` pin the other spellings).
+
+A fourth hole sat beside the seam. The int-default walk stops at
+`$(( … ))`, and the arithmetic check reads only roots, so an int default
+nested in a root's cell index (`$(( ${a[${n:-hello}]:-0} ))`) was checked
+in neither spelling and panicked the lowering. `check_arith_expr_rules`,
+which already sees `(( … ))`, now walks those roots' value context
+(`walk_arith_value_defaults`); no new compensation. Specs: types.sh
+`aseam.3`-`aseam.4`, controls `aseam.5`-`aseam.6`.
+
+The positional pair this note names, `check_positionals_arith` and
+`dollar_at_arith`, is now one walk, `walk_param_names_in`: `walk_own_exprs`
+for the `Expr`s, plus `arith_param_names`, which inspects only
+`DollarVar`. That trims the `Expansion` arm this note expected to trim, and
+nothing is double-reported. The converse hazard also turned up:
+`check_elide_arith` handed a self-recursive callback the descending walk and
+reported SB5046 twice; it now takes the roots (optional_args.sh `84.89`).
+
+Census at journal 726, seven `direct_exprs` calls in six functions:
+
+| caller | `ArithTest` |
+|---|---|
+| `ir::walk_own_exprs` | compensates |
+| validate `check_elide_stmt` | compensates |
+| validate `check_argv_splat_stmt` (two calls) | compensates (new) |
+| validate `check_stmt_exprs_and_bodies` | compensates |
+| type_check `check_int_value_defaults` | arithmetic belongs to `check_arith_expr_rules`, which sees `(( … ))` |
+| validate `taint_redirect_inputs` | its statement is always the `Redirected` wrapper; the body goes to `taint_stmt` |
+
+The 2026-12-12 grooming's "the rest rely on other rules (an int default is
+SB4030; len is SB4035)" did not hold: SB4035 rejects a `$( … )` directly in
+arithmetic, not one inside a root's cell index, and the nested int default
+panicked.
+
+FLAG for DG: the choice above still stands. Four walks have now been
+composed from `direct_exprs` without the compensation, journal 710's and the
+three above. Three of the four were live bugs on their own.

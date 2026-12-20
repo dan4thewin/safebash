@@ -212,3 +212,37 @@ charter was mine, and it was wrong.
 cohort. See the probe table above: not currently exploitable, and awkward
 against the complexity gate (cc 7 / **cog 5**, so no dispatcher exemption
 and the 3x cog bar is 5.58). It wants its own change, shaped properly.
+
+## Journal 726, 2026-12-20: five of the suspects were live
+
+Journal 423's suspect list named `SlurpFile` as a blind spot of
+`check_elide_expr`, `check_positionals_expr`, `dollar_at_expr`,
+`check_argv_splat_expr` and `type_check::walk_value_default`. All five were
+live. On the base binary, with the slurp in an attested assignment:
+
+- `y=$(<$1); echo "${y:!}"` panicked both backends. `$(<$#)` panicked the
+  native one, and the C backend compiled it into a table read through a
+  string literal;
+- `y=$(<$@); echo "${y:!}"` compiled clean;
+- `str x=v; y=$(<${x:~}); echo "${y:!}"` panicked both backends;
+- `y=$(<$(argv 1))` panicked the lowering, and `y=$(<@a)` compiled clean;
+- `int n=0; y=$(<${n:-hello})` panicked the lowering in both backends.
+
+The list also named `check_argv_splat_expr` under "skipping `Arithmetic`",
+and that was live too: `int map m=([p]=5); echo $(( ${m[$(argv 1)]} + 1 ))`
+panicked the base lowering. Its index arms walked a cell index as a list
+position, where a named splat is legal, so `echo "${m[@a]}"` compiled and
+read a cell. `check_value_cmdsub_reads`, `check_subscript_types`,
+`validate_expr` and `check_unquoted_glob` were not probed in journal 726.
+
+The positional pair is now one walk (`walk_param_names_in`). The other three
+are total over `ExprKind`, with no wildcard. Specs: errors.sh
+`e.dd46.t8`-`t14`, optional_args.sh `84.88`, glob_splat.sh `gs.66`-`gs.71`
+and `gs.78`, and types.sh `dflt.1`.
+
+At a command argument the same shapes draw SB5020 and nothing else, measured
+on the base binary for `$(<$1)`, `$(<$@)` and `$(<${p:~})`. The slurped
+contents are themselves a tainted read, and that co-fire masks the walker.
+I have not established which spelling journal 423's `$(<…)` container used,
+or what it accepted as a pass. If it probed at a command argument, the
+co-fire would explain why those squares read clean.

@@ -207,3 +207,30 @@ I extracted no shared helper. As I read the two walks, they carry different
 state, a `Feed` and a `SlotCx`, so what they could share is the order
 itself. Gate 2 still applies to the pair: either one shared walk of the
 order replaces both, or their divergence is justified in writing.
+
+## Journal 726, 2026-12-20
+
+Three more instances of this task's pattern.
+
+- **The positional pair.** SB5024 (`check_positionals_expr`) and SB5045
+  (`dollar_at_expr`) each walked positionals in their own copy, and both
+  copies missed a positional used as a map index under a disposition (in a
+  value, in `$(( … ))` and in `(( … ))`) and as a slurped path. errors.sh's `e.dd46` header records the base failures: panics, a
+  C-backend miscompile and a clean compile. They are now one walk,
+  `walk_param_names_in`, over `ir::walk_own_exprs`.
+- **`check_scalar_splat` missed journal 710's repair to its sibling.**
+  Journal 710 moved `subscript_subjects` onto `walk_own_exprs`. Its SB5079
+  twin, whose doc said the walk was `check_scalar_subscript`'s, kept the old
+  composition and its `(( … ))` blind spot. Fixed the same way, along with
+  `check_len_in_stmt` (types.sh `aseam.1`-`aseam.2`).
+- **The converse hazard.** A self-recursive callback handed the descending
+  walk reports twice: `check_elide_arith` raised SB5046 twice through a
+  `(( … ))` test. It now takes `walk_arith_expansion_roots`.
+
+The sibling expression walkers `check_elide_expr`, `check_argv_splat_expr`
+and `type_check::walk_value_default` were made total rather than replaced.
+As I read them, each carries state that depends on position. `check_elide_expr`
+tracks whether a position may elide, and `check_argv_splat_expr` whether it is
+a scalar or a list. `walk_value_default` stops at `$(( … ))`, which the
+arithmetic pass owns. So gate 2 applies to them: their divergence from
+`walk_expr_tree` is position state, not a second copy of the structure.
