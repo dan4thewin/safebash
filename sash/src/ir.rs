@@ -1171,6 +1171,20 @@ pub(crate) fn is_plain_identifier(s: &str) -> bool {
     bytes.all(|c| c.is_ascii_alphanumeric() || c == b'_')
 }
 
+/// The read's definition of a positional: a single digit `"1".."9"` → its
+/// 0-based `args` index (DD#75 §5, `$1..$9` → `${args[0]}..${args[8]}`).
+/// `$0` is the program name, not a positional. The arity scan and SB5024 still
+/// classify by their own rules; `bug-multi-digit-positionals` owns making them
+/// agree with this one.
+pub(crate) fn positional_arg_index(name: &str) -> Option<usize> {
+    let b = name.as_bytes();
+    if b.len() == 1 && (b'1'..=b'9').contains(&b[0]) {
+        Some((b[0] - b'1') as usize)
+    } else {
+        None
+    }
+}
+
 /// Walk the `${…}` expansions embedded in an `ArithExpr` tree, applying `f` to
 /// each imported `Expr` (via `walk_expr_tree`).
 pub(crate) fn walk_arith_expansions<'a>(arith: &'a ArithExpr, f: &mut impl FnMut(&'a Expr)) {

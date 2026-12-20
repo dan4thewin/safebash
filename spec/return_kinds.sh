@@ -74,10 +74,10 @@ run_sash 'fn f -> int { return "" }; - f'
 run_sash 'fn f { return "" }; - f'
 [[ $err == *SB4030* && $err == *'`return` takes an integer result'* ]]; chk retkind.23
 
-run_sash 'fn f -> int { int n=$(($1)); if (( n == 0 )) { return 0 }; return f $((n-1)) }; int answer=$(f 3); echo "$answer"'
+run_sash 'fn f -> int { int n=$((${1:?})); if (( n == 0 )) { return 0 }; return f $((n-1)) }; int answer=$(f 3); echo "$answer"'
 [[ $rc = 0 && $out = 0 && -z $err ]]; chk retkind.24
 
-run_sash 'fn f { int n=$(($1)); if (( n == 0 )) { return 0 }; return f $((n-1)) }; if f 3 { echo yes }'
+run_sash 'fn f { int n=$((${1:?})); if (( n == 0 )) { return 0 }; return f $((n-1)) }; if f 3 { echo yes }'
 [[ $rc = 0 && $out = yes && -z $err ]]; chk retkind.25
 
 run_sash 'fn f -> int { if (( 1 )) { exit 7 }; return 0 }; - f; EXIT { echo exit }'

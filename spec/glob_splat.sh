@@ -10,7 +10,7 @@
 set -eu
 . common.sh
 setup glob_splat
-plan=85
+plan=98
 echo "1..$plan" >&3
 
 set +e
@@ -214,6 +214,69 @@ run_sash 'array s=(a b); map y; y=([k]=@s [j]=q); echo "$(len y) [${y[k]}]"'
 # ice.20 an int map's pair value is the same mistake, not an int splat
 run_sash 'int array s=(5 6); int map y=([k]=@s); echo "$(len y)"'
 [[ $rc != 0 && -z $out && $err == *SB5025* ]]; chk ice.20
+
+# gs.66-gs.71 …and in the two scalar positions the check never walked: a
+#   slurped file path and a map index (DD#69 rule 5: a splat is not a scalar;
+#   `$(argv)` is no more one). `$(argv 1)` there PANICKED the compiler, and
+#   `@a` compiled clean (journal 726).
+# gs.66 `$(argv 1)` as a slurped file path
+run_sash 'y=$(<$(argv 1)); echo "${y:!}"'
+[[ $rc != 0 && -z $out && $err == *SB5025* && $err == *'$(argv) is an array splat'* ]]; chk gs.66
+
+# gs.67 `@a` as a slurped file path
+run_sash 'array a=(p); y=$(<@a); echo "${y:!}"'
+[[ $rc != 0 && -z $out && $err == *SB5025* && $err == *'is not a scalar'* ]]; chk gs.67
+
+# gs.68 `@a` as a map index
+run_sash 'array a=(p); map m=([p]=5); echo "${m[@a]:-d}"'
+[[ $rc != 0 && -z $out && $err == *SB5025* && $err == *'is not a scalar'* ]]; chk gs.68
+
+# gs.69 …inside `$(( ))`
+run_sash 'array a=(p); map m=([p]=5); echo $(( ${m[@a]:-0} + 1 ))'
+[[ $rc != 0 && -z $out && $err == *SB5025* && $err == *'is not a scalar'* ]]; chk gs.69
+
+# gs.70 …and `$(argv 1)` there
+run_sash 'map m=([p]=5); echo $(( ${m[$(argv 1)]:-0} + 1 ))'
+[[ $rc != 0 && -z $out && $err == *SB5025* && $err == *'$(argv) is an array splat'* ]]; chk gs.70
+
+# gs.71 `@a` as a map index inside `(( ))`
+run_sash 'array a=(p); map m=([p]=5); (( ${m[@a]:-0} > 1 )) && echo y'
+[[ $rc != 0 && -z $out && $err == *SB5025* && $err == *'is not a scalar'* ]]; chk gs.71
+
+# gs.78 `@a` as a plain cell index, with no disposition. The index was walked
+#       as a list position, where a named splat is legal, so this compiled
+#       and read a cell (journal 726)
+run_sash 'array a=(p); map m=([p]=5); echo "${m[@a]}"'
+[[ $rc != 0 && -z $out && $err == *SB5025* && $err == *'is not a scalar'* ]]; chk gs.78
+
+# gs.72-gs.76 a capture's producer gets the same splat checks as the same
+#   command outside one. The statement walk did not descend into `$( )`, so
+#   these escaped: `$(argv 1)` PANICKED the compiler and `@a` compiled clean
+#   (journal 726).
+# gs.72 a splat as a map index in a capture's argument
+run_sash 'array a=(p); map m=([p]=5); y=$(/bin/echo "${m[@a]:-d}"); echo "${y:!}"'
+[[ $rc != 0 && -z $out && $err == *SB5025* && $err == *'is not a scalar'* ]]; chk gs.72
+
+# gs.73 an unquoted `$(argv 1)` as a capture's argument
+run_sash 'y=$(/bin/echo $(argv 1)); echo "${y:!}"'
+[[ $rc != 0 && -z $out && $err == *SB5025* && $err == *'$(argv) is an array splat'* ]]; chk gs.73
+
+# gs.74 a bare `@a` into the capture's external command
+run_sash 'array a=(p); y=$(/bin/echo @a); echo "${y:!}"'
+[[ $rc != 0 && -z $out && $err == *SB5032* ]]; chk gs.74
+
+# gs.75 a quoted splat in a capture, in a declaration
+run_sash 'str y=$(/bin/echo "$(argv 1)"); echo "${y:!}"'
+[[ $rc != 0 && -z $out && $err == *SB5026* && $err == *'quoting an array splat'* ]]; chk gs.75
+
+# gs.76 …and in a function body
+run_sash 'fn g { y=$(/bin/echo "$(argv 1)"); echo "${y:!}"; }; g'
+[[ $rc != 0 && -z $out && $err == *SB5026* && $err == *'quoting an array splat'* ]]; chk gs.76
+
+# gs.77 control: a dispositioned splat in a capture compiles and runs, from a
+#       full array and from an empty one
+run_sash 'array a=(p q); array e=(); y=$(/bin/echo @{a:-none}); z=$(/bin/echo @{e:-none}); echo "${y:!} ${z:!}"'
+[[ $rc = 0 && $out = "p q none" && -z $err && -z $rerr ]]; chk gs.77
 
 # gs.36 SB5030's own advice must be a form the compiler accepts. It used to
 #       read `echo $(join @a)`, which is SB5062 — a diagnostic recommending a

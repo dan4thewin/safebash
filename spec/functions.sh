@@ -186,7 +186,7 @@ a'
 [[ $rc != 0 && -z $out && -n $err ]]; chk 27.2
 # 27.3 int tail recursion (accumulator) lowers to a loop and runs
 run_sash 'fn fact -> int {
-  int n=$(($1)); int acc=$(($2))
+  int n=$((${1:?})); int acc=$((${2:?}))
   if (( n <= 1 )); then return $(( acc )); fi
   int n1=$(( n - 1 )); int a1=$(( n * acc ))
   return $(( (fact n1 a1) ))
@@ -195,9 +195,9 @@ int r=$(( (fact 5 1) )); echo "$r"'
 [[ $rc = 0 && $out = "120" && -z $err ]]; chk 27.3
 # 27.4 void tail recursion (`return F $x`) loops, running the body each iteration
 run_sash 'fn f {
-  if (( $1 <= 0 )); then echo done; return; fi
+  if (( ${1:?} <= 0 )); then echo done; return; fi
   echo "T$1"
-  int m=$(( $1 - 1 ))
+  int m=$(( ${1:?} - 1 ))
   return f $m
 }
 f 3'
@@ -205,12 +205,12 @@ f 3'
 # 27.5 a tail self-call is the ONLY allowed recursion — a non-tail call in the
 # same function (before the tail return) still rejects
 run_sash 'fn f -> int {
-  if (( $1 <= 0 )); then return 0; fi
+  if (( ${1:?} <= 0 )); then return 0; fi
   int junk=$(( (f 0) ))
   return $(( (f 0) ))
 }
 int x=$(( (f 2) )); echo $x'
-[[ $rc != 0 && -z $out && -n $err ]]; chk 27.5
+[[ $rc != 0 && -z $out && $err == *SB5037* && $err == *"recursive call to 'f' is not supported"* ]]; chk 27.5
 
 # 67.1 bash `name() { }` function sugar ≡ fn name { } (DD#67)
 run_sash 'greet() { echo hi; }
@@ -751,7 +751,7 @@ f @a | /bin/cat'
 
 # rec.1 the documented accumulator factorial compiles and runs
 run_sash 'fn fact -> int {
-  int n=$(($1)); int acc=$(($2))
+  int n=$((${1:?})); int acc=$((${2:?}))
   if (( n <= 1 )); then return $(( acc )); fi
   int n1=$(( n - 1 )); int a1=$(( n * acc ))
   return $(( (fact n1 a1) ))
@@ -762,7 +762,7 @@ echo $r'
 
 # rec.2 …and it is a loop, not a stack: a depth that would blow any inliner
 run_sash 'fn count -> int {
-  int n=$(($1)); int acc=$(($2))
+  int n=$((${1:?})); int acc=$((${2:?}))
   if (( n <= 0 )); then return $(( acc )); fi
   int n1=$(( n - 1 )); int a1=$(( acc + 1 ))
   return $(( (count n1 a1) ))
@@ -775,7 +775,7 @@ echo $r'
 # returns, so there is nothing to turn into a loop. This is what a direct
 # translation of the textbook factorial produces.
 run_sash 'fn f -> int {
-  int n=$(($1))
+  int n=$((${1:?}))
   if (( n <= 1 )); then return 1; fi
   int m=$(( n - 1 ))
   return $(( n * (f m) ))
@@ -786,12 +786,12 @@ echo $r'
 
 # rec.4 mutual recursion is SB5037 too
 run_sash 'fn a -> int {
-  int n=$(($1))
+  int n=$((${1:?}))
   if (( n <= 0 )); then return 0; fi
   int m=$(( n - 1 ))
   return $(( (b m) ))
 }
-fn b -> int { int n=$(($1)); return $(( (a n) )) }
+fn b -> int { int n=$((${1:?})); return $(( (a n) )) }
 int r=$(( (a 3) ))
 echo $r'
 [[ $rc != 0 && $err == *SB5037* ]]; chk rec.4
@@ -802,14 +802,14 @@ echo $r'
 # tail loop and emptied the output with rc 0 (B59).
 
 # rec.5 `$(f)` inside f, assigned
-run_sash 'fn f { if (( $1 > 0 )) { str s=$(f $(( $1 - 1 ))); echo "[$s]" }; echo "d$1" }
+run_sash 'fn f { if (( ${1:?} > 0 )) { str s=$(f $(( ${1:?} - 1 ))); echo "[$s]" }; echo "d$1" }
 f 2'
-[[ $rc != 0 && -z $out && $err == *':1:26: error [SB5037]'* ]]; chk rec.5
+[[ $rc != 0 && -z $out && $err == *':1:30: error [SB5037]'* ]]; chk rec.5
 
 # rec.6 `$(f)` inside f, as an argument
-SASH_CFLAGS=--no-taint run_sash 'fn f { if (( $1 > 0 )) { /bin/echo "[$(f $(( $1 - 1 )))]" }; echo "d$1" }
+SASH_CFLAGS=--no-taint run_sash 'fn f { if (( ${1:?} > 0 )) { /bin/echo "[$(f $(( ${1:?} - 1 )))]" }; echo "d$1" }
 f 2'
-[[ $rc != 0 && -z $out && $err == *':1:26: error [SB5037]'* ]]; chk rec.6
+[[ $rc != 0 && -z $out && $err == *':1:30: error [SB5037]'* ]]; chk rec.6
 
 # rec.7 B59's shape, `return g` in a capture inside g, assigned. DD#139 refuses
 # the statement list (SB5113) before any anonymous body could inherit g's tail
@@ -829,10 +829,10 @@ g 2'
 
 # rec.9 a condition capture of f inside f: its own SB4025 and SB5037, where
 # the compiler used to overflow its stack
-run_sash 'fn f { if (( $1 > 0 )) { if s=$(f $(( $1 - 1 ))) { echo "[$s]" } }; echo "d$1" }
+run_sash 'fn f { if (( ${1:?} > 0 )) { if s=$(f $(( ${1:?} - 1 ))) { echo "[$s]" } }; echo "d$1" }
 f 2'
-[[ $rc != 0 && -z $out && $err == *':1:31: error [SB4025]'* \
-   && $err == *':1:29: error [SB5037]'* ]]; chk rec.9
+[[ $rc != 0 && -z $out && $err == *':1:35: error [SB4025]'* \
+   && $err == *':1:33: error [SB5037]'* ]]; chk rec.9
 
 # --- fr.* redirect on a user-function call (`f > out.txt`) ---
 #
@@ -1537,26 +1537,26 @@ f a b c'
 [[ $rc = 0 && $out = '[a b c]' && -z $err ]]; chk 81.54
 
 # 81.55 an `-> int` call is arity-checked (B56): too few, in `$(( ))`
-run_sash 'fn f -> int { return $(( $1 + 1 )) }
+run_sash 'fn f -> int { return $(( ${1:?} + 1 )) }
 echo $(( (f) ))'
 [[ $rc != 0 && -z $out \
    && $err == *":2:1: error [SB5042] function 'f' expects 1 argument but was called with 0"* ]]; chk 81.55
 
 # 81.56 too many
-run_sash 'fn f -> int { return $(( $1 + 1 )) }
+run_sash 'fn f -> int { return $(( ${1:?} + 1 )) }
 echo $(( (f 1 2 3) ))'
 [[ $rc != 0 && -z $out \
    && $err == *":2:1: error [SB5043] function 'f' takes exactly 1 argument but was called with 3"* ]]; chk 81.56
 
 # 81.57 an `int` capture of an `-> int` function
-run_sash 'fn f -> int { return $(( $1 + 1 )) }
+run_sash 'fn f -> int { return $(( ${1:?} + 1 )) }
 int n=$(f)
 echo $n'
 [[ $rc != 0 && -z $out \
    && $err == *":2:1: error [SB5042] function 'f' expects 1 argument but was called with 0"* ]]; chk 81.57
 
 # 81.58 a call in an arithmetic condition, reported at its `((`
-run_sash 'fn f -> int { return $(( $1 + 1 )) }
+run_sash 'fn f -> int { return $(( ${1:?} + 1 )) }
 if (( (f) > 0 )) { echo pos }'
 [[ $rc != 0 && -z $out \
    && $err == *":2:4: error [SB5042] function 'f' expects 1 argument but was called with 0"* ]]; chk 81.58
@@ -1569,16 +1569,16 @@ echo $(( (f) ))'
 
 # 81.60 a self-tail call is a loop back edge, not an inlined call, and it is
 #       checked there too: too few
-run_sash 'fn f -> int { if (( $1 > 0 )) { return $(( (f) )) }; return 0 }
+run_sash 'fn f -> int { if (( ${1:?} > 0 )) { return $(( (f) )) }; return 0 }
 echo $(( (f 3) ))'
 [[ $rc != 0 && -z $out \
-   && $err == *":1:33: error [SB5042] function 'f' expects 1 argument but was called with 0"* ]]; chk 81.60
+   && $err == *":1:37: error [SB5042] function 'f' expects 1 argument but was called with 0"* ]]; chk 81.60
 
 # 81.61 too many
-run_sash 'fn f -> int { if (( $1 > 0 )) { return $(( (f $1-1 9) )) }; return 0 }
+run_sash 'fn f -> int { if (( ${1:?} > 0 )) { return $(( (f ${1:?}-1 9) )) }; return 0 }
 echo $(( (f 3) ))'
 [[ $rc != 0 && -z $out \
-   && $err == *":1:33: error [SB5043] function 'f' takes exactly 1 argument but was called with 2"* ]]; chk 81.61
+   && $err == *":1:37: error [SB5043] function 'f' takes exactly 1 argument but was called with 2"* ]]; chk 81.61
 
 # A present return-type arrow requires DD#16's `int`, in every definition
 # spelling. Missing types used to silently select the default string return.
@@ -1765,7 +1765,7 @@ echo $(caller =nums)'
 [[ $rc = 0 && $out = 8 && -z $err && -z $rerr ]]; chk tailcoll.1
 
 run_sash 'fn walk -> int {
-  int n=$(($1))
+  int n=$((${1:?}))
   if (( n <= 0 )) { return $(( ${A[0]} )) }
   int next=$(( n - 1 ))
   return $(walk $next =A)
@@ -1781,7 +1781,7 @@ echo $(walk 2 =nums)'
 
 # tailar.1 too few arguments in a self tail call
 run_sash 'fn f {
-  if (( $1 > 0 )) {
+  if (( ${1:?} > 0 )) {
     return f
   }
   echo "done $1"
@@ -1791,16 +1791,16 @@ f 3'
    && $err == *"function 'f' expects 1 argument but was called with 0"* ]]; chk tailar.1
 
 # tailar.2 too many
-run_sash 'fn f { if (( $1 > 0 )) { return f $(( $1 - 1 )) x }; echo "done $1" }
+run_sash 'fn f { if (( ${1:?} > 0 )) { return f $(( ${1:?} - 1 )) x }; echo "done $1" }
 f 3'
-[[ $rc != 0 && -z $out && $err == *':1:33: error [SB5043]'* \
+[[ $rc != 0 && -z $out && $err == *':1:37: error [SB5043]'* \
    && $err == *"function 'f' takes exactly 1 argument but was called with 2"* ]]; chk tailar.2
 
 # tailar.3 the same check when the function runs as a capture
-run_sash 'fn f { if (( $1 > 0 )) { return f }; echo "done $1" }
+run_sash 'fn f { if (( ${1:?} > 0 )) { return f }; echo "done $1" }
 x=$(f 3)
 echo "${x:!}"'
-[[ $rc != 0 && -z $out && $err == *':1:33: error [SB5042]'* \
+[[ $rc != 0 && -z $out && $err == *':1:37: error [SB5042]'* \
    && $err == *"function 'f' expects 1 argument but was called with 0"* ]]; chk tailar.3
 
 # capcyc.1-capcyc.2: `return g` in a function captured from inside g is
@@ -1811,14 +1811,14 @@ echo "${x:!}"'
 
 # capcyc.1 the capture is an assignment's value
 run_sash 'fn f { return g $1 }
-fn g { if (( $1 > 0 )) { str s=$(f $(( $1 - 1 ))); echo "[$s]" }; echo "g$1" }
+fn g { if (( ${1:?} > 0 )) { str s=$(f $(( ${1:?} - 1 ))); echo "[$s]" }; echo "g$1" }
 g 2'
 [[ $rc != 0 && -z $out && $err == *':1:15: error [SB5037]'* \
    && $err == *"recursive call to 'g' is not supported"* ]]; chk capcyc.1
 
 # capcyc.2 the capture is interpolated into an argument
 run_sash 'fn f { return g $1 }
-fn g { if (( $1 > 0 )) { echo "[$(f $(( $1 - 1 )))]" }; echo "g$1" }
+fn g { if (( ${1:?} > 0 )) { echo "[$(f $(( ${1:?} - 1 )))]" }; echo "g$1" }
 g 2'
 [[ $rc != 0 && -z $out && $err == *':1:15: error [SB5037]'* \
    && $err == *"recursive call to 'g' is not supported"* ]]; chk capcyc.2
@@ -1827,7 +1827,7 @@ g 2'
 # does not inherit its caller's tail loop either: `return g` in a stage `f` of
 # `g` is recursion, not a jump into the parent's loop from inside the child.
 run_sash 'fn f { return g $1 }
-fn g { if (( $1 > 0 )) { f $(( $1 - 1 )) | cat }; echo "g$1" }
+fn g { if (( ${1:?} > 0 )) { f $(( ${1:?} - 1 )) | cat }; echo "g$1" }
 g 2'
 [[ $rc != 0 && -z $out && $err == *':1:15: error [SB5037]'* \
    && $err == *"recursive call to 'g' is not supported"* ]]; chk stgcyc.1
@@ -1837,9 +1837,9 @@ g 2'
 
 # stgcyc.2 the same function called plainly and as a stage
 run_sash 'fn f {
-  if (( $1 > 0 )) {
+  if (( ${1:?} > 0 )) {
     echo "n=$1"
-    return f $(( $1 - 1 ))
+    return f $(( ${1:?} - 1 ))
   }
   echo done
 }
@@ -1849,9 +1849,9 @@ f 2 | /bin/cat'
 
 # stgcyc.3 as a stage of a background pipeline
 run_sash 'fn f {
-  if (( $1 > 0 )) {
+  if (( ${1:?} > 0 )) {
     echo "n=$1"
-    return f $(( $1 - 1 ))
+    return f $(( ${1:?} - 1 ))
   }
   echo done
 }

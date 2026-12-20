@@ -5,7 +5,7 @@
 set -eu
 . common.sh
 setup var_modifiers
-plan=199
+plan=226
 echo "1..$plan" >&3
 
 set +e
@@ -143,6 +143,99 @@ run_sash 'echo ${#HOME}'
 # bvb.5 a normal braced read / disposition stays clean (no false positive)
 run_sash 'x=5; echo "${x} ${x:-9}"'
 [[ $rc = 0 && $out = "5 5" && -z $err ]]; chk bvb.5
+
+# ── A read of a name bash defines and sash does not is SB5017/SB5018 in EVERY
+# read position, not only in a word. Each program reads the name in exactly
+# one channel. Before `check_rejected_reads` (journal 726) each of the
+# rejections below compiled to an empty or 0 read, ICEd, or drew a diagnostic
+# that advised the impossible. Compile-time, all modes. ──
+# rjr.1 a bare name in arithmetic
+run_sash 'echo $(( HOME ))'
+[[ $rc != 0 && -z $out && $err == *SB5018* && $err == *'$HOME is not available directly'* ]]; chk rjr.1
+# rjr.2 `$name` in arithmetic
+run_sash 'echo $(( $RANDOM + 1 ))'
+[[ $rc != 0 && -z $out && $err == *SB5017* && $err == *'$RANDOM does not exist in sash'* ]]; chk rjr.2
+# rjr.3 `${name}` in arithmetic
+run_sash 'echo $(( ${HOME} + 1 ))'
+[[ $rc != 0 && -z $out && $err == *SB5018* && $err == *'$HOME is not available directly'* ]]; chk rjr.3
+# rjr.4 an arithmetic subscript's subject
+run_sash 'echo $(( HOME[0] ))'
+[[ $rc != 0 && -z $out && $err == *SB5018* && $err == *'$HOME is not available directly'* ]]; chk rjr.4
+# rjr.5 an arithmetic subscript's index
+run_sash 'int array a=(1 2 3); echo $(( a[RANDOM] ))'
+[[ $rc != 0 && -z $out && $err == *SB5017* && $err == *'$RANDOM does not exist in sash'* ]]; chk rjr.5
+# rjr.6 `len`'s operand in a sexpr
+run_sash 'echo $(( (len RANDOM) ))'
+[[ $rc != 0 && -z $out && $err == *SB5017* && $err == *'$RANDOM does not exist in sash'* ]]; chk rjr.6
+# rjr.7 an expansion operand of a value intrinsic
+run_sash 'echo $(( (strlen $HOME) ))'
+[[ $rc != 0 && -z $out && $err == *SB5018* && $err == *'$HOME is not available directly'* ]]; chk rjr.7
+# rjr.8 an arithmetic condition
+run_sash 'if (( SECONDS > 0 )) { echo y }'
+[[ $rc != 0 && -z $out && $err == *SB5017* && $err == *'$SECONDS does not exist in sash'* ]]; chk rjr.8
+# rjr.9 an arithmetic for-loop's initializer
+run_sash 'for (( i = RANDOM; i < 3; i++ )); do echo $i; done'
+[[ $rc != 0 && -z $out && $err == *SB5017* && $err == *'$RANDOM does not exist in sash'* ]]; chk rjr.9
+# rjr.10 a compound assignment's operand
+run_sash 'int x=0; (( x += RANDOM )); echo $x'
+[[ $rc != 0 && -z $out && $err == *SB5017* && $err == *'$RANDOM does not exist in sash'* ]]; chk rjr.10
+# rjr.11 a word subscript's subject
+run_sash 'echo ${RANDOM[0]}'
+[[ $rc != 0 && -z $out && $err == *SB5017* && $err == *'$RANDOM does not exist in sash'* ]]; chk rjr.11
+# rjr.12 `len`/`join`'s collection operand
+run_sash 'echo $(len HOME)'
+[[ $rc != 0 && -z $out && $err == *SB5018* && $err == *'$HOME is not available directly'* ]]; chk rjr.12
+# rjr.13 `keys`'s operand
+run_sash 'for k in $(keys HOME); do echo $k; done'
+[[ $rc != 0 && -z $out && $err == *SB5018* && $err == *'$HOME is not available directly'* ]]; chk rjr.13
+# rjr.14 `slice`'s source
+run_sash 'slice HOME 0 out; echo $(join out)'
+[[ $rc != 0 && -z $out && $err == *SB5018* && $err == *'$HOME is not available directly'* ]]; chk rjr.14
+# rjr.15 a collection passed to a slot
+run_sash 'fn g { echo $(len A) }
+g =HOME'
+[[ $rc != 0 && -z $out && $err == *SB5018* && $err == *'$HOME is not available directly'* ]]; chk rjr.15
+# rjr.16 an indexed attest-all's source
+run_sash 'attest x in HOME [[ -n $x ]]; echo ok'
+[[ $rc != 0 && -z $out && $err == *SB5018* && $err == *'$HOME is not available directly'* ]]; chk rjr.16
+# rjr.17 a map attest-all's source
+run_sash 'attest k v in HOME [[ -n $k && -n $v ]]; echo ok'
+[[ $rc != 0 && -z $out && $err == *SB5018* && $err == *'$HOME is not available directly'* ]]; chk rjr.17
+# rjr.18 a declaration does not make the name sash's own: `array HOME` is
+#        still not the environment
+run_sash 'array HOME=(a b); echo "${HOME[1]}"'
+[[ $rc != 0 && -z $out && $err == *SB5018* && $err == *'$HOME is not available directly'* ]]; chk rjr.18
+# rjr.19 nor does `int SECONDS` make a clock
+run_sash 'int SECONDS=5; echo $(( SECONDS+1 ))'
+[[ $rc != 0 && -z $out && $err == *SB5017* && $err == *'$SECONDS does not exist in sash'* ]]; chk rjr.19
+# rjr.20 `$0` in arithmetic
+run_sash 'echo $(( $0 + 1 ))'
+[[ $rc != 0 && -z $out && $err == *SB5017* && $err == *'$0 is not available in sash'* ]]; chk rjr.20
+# rjr.21 a function body is walked too
+run_sash 'fn f -> int { return $(( RANDOM + 1 )); }
+echo $(( (f) ))'
+[[ $rc != 0 && -z $out && $err == *SB5017* && $err == *'$RANDOM does not exist in sash'* ]]; chk rjr.21
+# rjr.22 a sexpr's callee is a call, not a read: a function may be named RANDOM
+run_sash 'fn RANDOM -> int { return 5; }
+echo $(( (RANDOM) ))'
+[[ $rc = 0 && $out = 5 && -z $err ]]; chk rjr.22
+# rjr.23 a value intrinsic's bare operand is a literal, not a read
+run_sash 'echo $(( (strlen HOME) ))'
+[[ $rc = 0 && $out = 4 && -z $err ]]; chk rjr.23
+# rjr.24 a compiler-owned callee that yields no int owns its form (SB4030),
+#        and its bare word is not an arithmetic variable — no SB5031 for it
+run_sash 'echo $(( (echo nosuch) ))'
+[[ $rc != 0 && -z $out && $err == *SB4030* && $err == *'`echo` is a command, not a value'* && $err != *SB5031* ]]; chk rjr.24
+# rjr.25 … nor SB5056 for `_`
+run_sash 'echo $(( (getenv _) ))'
+[[ $rc != 0 && -z $out && $err == *SB4030* && $err == *"\`getenv\` can't be called in an arithmetic sexpr"* && $err != *SB5056* ]]; chk rjr.25
+# rjr.26 an expansion operand there is still a read
+run_sash 'echo $(( (getenv $HOME) ))'
+[[ $rc != 0 && -z $out && $err == *SB5018* && $err == *'$HOME is not available directly'* ]]; chk rjr.26
+# rjr.27 a user function's bare operand is an arithmetic variable (DD#58)
+run_sash 'fn f -> int { return $(( ${1:-0} + 1 )); }
+echo $(( (f HOME) ))'
+[[ $rc != 0 && -z $out && $err == *SB5018* && $err == *'$HOME is not available directly'* ]]; chk rjr.27
 
 # ── dropped ${var:OP} operators reject uniformly (DD#65, SB4034) ─────
 # Every split_operator op EXCEPT `:-` was dropped from sash; each rejects with

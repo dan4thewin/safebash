@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup types
-plan=604
+plan=619
 echo "1..$plan" >&3
 
 set +e
@@ -212,6 +212,46 @@ echo $(join a)'
 run_sash 'array a=(x); int i=0; echo ${a[${i:-oops}]:!}'
 [[ $rc != 0 && -z $out && $err == *SB4030* && $err == *default* ]]; chk alayout.2
 
+# dflt.1 …and into a slurped file path. The check stopped short of the path,
+#        and the string default PANICKED the SSA lowering (journal 726).
+run_sash 'int n=0; y=$(<${n:-hello}); echo "${y:!}"'
+[[ $rc != 0 && -z $out && $err == *SB4030* && $err == *'default for int `n`'* ]]; chk dflt.1
+
+# --- (( … )) and the arithmetic roots: three walks that missed (journal 726) ---
+# `direct_exprs` yields nothing for a `(( … ))` test, so a walk composed from it
+# and `walk_expr_tree` never saw the test's `${…}` imports; the `$(( … ))`
+# spelling was rejected all along. Separately, the int-default walk stopped at
+# arithmetic while the arithmetic check looked only at roots, so a default
+# nested in a root's cell index was checked in neither spelling.
+
+# aseam.1 SB5079 through a (( )) test: compiled clean and segfaulted. Once only.
+run_sash 'str s=x; map m=([p]=5); (( ${m[@s]:-0} > 1 )) && echo y'
+[[ $rc != 0 && -z $out && $err == *SB5079* && $(grep -c SB5079 <<<"$err") = 1 ]]; chk aseam.1
+
+# aseam.2 SB5039 through a (( )) test: the unchecked `len` operand ICE'd in codegen
+run_sash 'array a=(5 6); (( ${a[$(len nosuch)]:-0} > 1 )) && echo y'
+[[ $rc != 0 && -z $out && $err == *SB5039* && $err == *'`len nosuch`'* ]]; chk aseam.2
+
+# aseam.3 an int default in a root's quoted map key, (( )): ICE'd in lowering
+run_sash 'int n=0; map m=([p]=5); (( ${m["${n:-hello}"]:-0} > 1 )) && echo y'
+[[ $rc != 0 && -z $out && $err == *SB4030* && $err == *'default for int `n`'* ]]; chk aseam.3
+
+# aseam.4 an int default in a root's array index, $(( )): ICE'd in lowering
+run_sash 'int n=0; array a=(5 6); echo $(( ${a[${n:-hello}]:-0} + 1 ))'
+[[ $rc != 0 && -z $out && $err == *SB4030* && $err == *'default for int `n`'* ]]; chk aseam.4
+
+# aseam.5 control: a literal int default in a root's map key applies (key 7)
+run_sash 'int n=0; map m=([7]=5); echo $(( ${m["${n:-7}"]:-0} + 1 ))'
+[[ $rc = 0 && $out = 6 && -z $err ]]; chk aseam.5
+
+# aseam.6 control: a literal int default in a root's array index, (( ))
+run_sash 'int n=0; array a=(5 6); (( ${a[${n:-1}]:-0} > 1 )) && echo y'
+[[ $rc = 0 && $out = y && -z $err ]]; chk aseam.6
+
+# aseam.7 control: a known `len` operand in a (( )) test's cell index
+run_sash 'array a=(5 6 7); if (( ${a[$(len a)]:-9} > 8 )); then echo y; fi'
+[[ $rc = 0 && $out = y && -z $err ]]; chk aseam.7
+
 # --- DD#0 (implicit): bash control-flow constructs must apply
 # compile-time analyses uniformly. A type error at top level must
 # still fire when the same statement is wrapped in a Group, List
@@ -261,7 +301,7 @@ run_sash 'int x=9223372036854775807; echo $x'
 [[ $rc = 0 && $out = "9223372036854775807" && -z $err ]]; chk 16.1
 
 # 16.2 fn -> int return type, captured via $(( )) sexpr (DD#58)
-run_sash 'fn add -> int { return $(( $1 + $2 )); }
+run_sash 'fn add -> int { return $(( ${1:?} + ${2:?} )); }
 int x=$(( (add 3 4) ))
 echo "$x"'
 [[ $rc = 0 && $out = "7" && -z $err ]]; chk 16.2
@@ -540,7 +580,7 @@ echo "$s done"'
 # constw.16 an int function's tail call, which loops
 run_sash 'fn descend -> int {
 const k=$1
-int n=$(($1))
+int n=$((${1:?}))
 echo "k=$k" >&2
 if (( n == 0 )) { return 7 }
 int next=$((n - 1))
@@ -579,7 +619,7 @@ f c &
 # 2026-10-29), so the spelling is rejected and the specialization is gone.
 run_sash 'fn descend -> int {
 const k=$1
-int n=$(($1))
+int n=$((${1:?}))
 echo "k=$k" >&2
 if (( n == 0 )) { return 7 }
 int next=$((n - 1))
@@ -779,14 +819,14 @@ echo "$x"'
 [[ $rc = 0 && $out = "42" && -z $err ]]; chk 58.1
 
 # 58.2 $(( (add a b) )) sexpr call with args
-run_sash 'fn add -> int { return $(( $1 + $2 )); }
+run_sash 'fn add -> int { return $(( ${1:?} + ${2:?} )); }
 int x=$(( (add 3 4) ))
 echo "$x"'
 [[ $rc = 0 && $out = "7" && -z $err ]]; chk 58.2
 
 # 58.3 nested sexpr calls
-run_sash 'fn dbl -> int { return $(( $1 * 2 )); }
-fn add -> int { return $(( $1 + $2 )); }
+run_sash 'fn dbl -> int { return $(( ${1:?} * 2 )); }
+fn add -> int { return $(( ${1:?} + ${2:?} )); }
 int x=$(( (add (dbl 3) 4) ))
 echo "$x"'
 [[ $rc = 0 && $out = "10" && -z $err ]]; chk 58.3
@@ -1031,7 +1071,7 @@ echo "port=$(f)"'
 [[ $rc = 0 && $out = "port=42" && -z $err ]]; chk 58.32
 
 # 58.33 `$(f arg…)` passes positional args to the int function.
-run_sash 'fn add -> int { return $(( $1 + $2 )); }
+run_sash 'fn add -> int { return $(( ${1:?} + ${2:?} )); }
 int n=$(add 3 4); echo $n'
 [[ $rc = 0 && $out = "7" && -z $err ]]; chk 58.33
 
@@ -1040,11 +1080,11 @@ int n=$(add 3 4); echo $n'
 # bug-arith-sexpr-nested-cmdsub-arg: the `$(( ))` content collector must count
 # individual parens, so the `))` of `(2 + 1))` are two single closes, not the
 # arith terminator (which truncated the content and yielded a silent 0).
-run_sash 'fn dbl -> int { return $(( $1 * 2 )); }
+run_sash 'fn dbl -> int { return $(( ${1:?} * 2 )); }
 int x=$(( (dbl (2 + 1)) )); echo $x'
 [[ $rc = 0 && $out = "6" && -z $err ]]; chk 58.34
 # 58.35 the same nested-paren sexpr arg works in a `(( ))` condition
-run_sash 'fn dbl -> int { return $(( $1 * 2 )); }
+run_sash 'fn dbl -> int { return $(( ${1:?} * 2 )); }
 if (( (dbl (2 + 1)) == 6 )); then echo yes; else echo no; fi'
 [[ $rc = 0 && $out = "yes" && -z $err ]]; chk 58.35
 
@@ -1307,15 +1347,55 @@ run_sash 'array a=(1 2 3); int n=$(len a); echo $n'
 # 75.3 len on a map → entry count
 run_sash 'map m=([x]=1 [y]=2); int n=$(len m); echo $n'
 [[ $rc = 0 && $out = "2" && -z $err ]]; chk 75.3
-# 75.4 the `${#s}` string-length sugar is retired → SB4038 (use $(len s))
+# 75.4 the `${#s}` string-length sugar is retired → SB4038. It fires at parse,
+#      before a name has a type, so a bare name's advice gives both readings:
+#      `strlen` for a string, `len` for a collection (DD#75 §2). It once
+#      offered only `$(len s)`, which a string is refused (SB4030).
 run_sash 's=hello; int n=${#s}; echo $n'
-[[ $rc != 0 && -z $out && $err == *SB4038* ]]; chk 75.4
-# 75.5 the `${#a}` array-length sugar is retired → SB4038 (use $(len a))
+[[ $rc != 0 && -z $out && $err == *SB4038* \
+   && $err == *'the `${#…}` length sugar (`${#s}`) is retired — a string'"'"'s byte length is `$(strlen $s)` (`(strlen $s)` inside `$(( ))`); a collection'"'"'s count is `$(len s)` (`(len s)`)'* ]]; chk 75.4
+# 75.5 the `${#a}` array-length sugar → the same two readings
 run_sash 'array a=(1 2 3); int n=${#a}; echo $n'
-[[ $rc != 0 && -z $out && $err == *SB4038* ]]; chk 75.5
-# 75.6 `${#a}` inside $(( )) is retired too → SB4038 (use (len a))
+[[ $rc != 0 && -z $out && $err == *SB4038* \
+   && $err == *'(`${#a}`) is retired — a string'"'"'s byte length is `$(strlen $a)`'* && $err == *'a collection'"'"'s count is `$(len a)` (`(len a)`)'* ]]; chk 75.5
+# 75.6 `${#a}` inside $(( )) is retired too → the same two readings
 run_sash 'array a=(x y z w); echo $(( ${#a} + 1 ))'
-[[ $rc != 0 && -z $out && $err == *SB4038* ]]; chk 75.6
+[[ $rc != 0 && -z $out && $err == *SB4038* \
+   && $err == *'(`${#a}`) is retired — a string'"'"'s byte length is `$(strlen $a)`'* && $err == *'a collection'"'"'s count is `$(len a)` (`(len a)`)'* ]]; chk 75.6
+# 75.245-75.249 every other spelling gets its own class's advice. 75.245 and
+#      75.246 once quoted `${#a}` rather than the spelling written, and offered
+#      `$(len a)` even for a cell; the others offered `$(len 1)`, `$(len @)`
+#      and `$(len a:-x)`.
+# 75.245 `${#a[@]}` is always a count
+run_sash 'array a=(x yy); echo ${#a[@]}'
+[[ $rc != 0 && -z $out && $err == *SB4038* \
+   && $err == *'the `${#…}` length sugar (`${#a[@]}`) is retired — use `$(len a)` in value context or `(len a)` inside `$(( ))`'* ]]; chk 75.245
+# 75.246 `${#a[$i]}` measures one cell's text
+run_sash 'array a=(x yy); int i=1; echo ${#a[$i]}'
+[[ $rc != 0 && -z $out && $err == *SB4038* \
+   && $err == *'(`${#a[$i]}`) is retired — use `$(strlen ${a[$i]})` in value context or `(strlen ${a[$i]})` inside `$(( ))`'* ]]; chk 75.246
+# 75.247 `${#1}` measures an argument's text
+run_sash 'fn f { echo ${#1}; }
+f abc'
+[[ $rc != 0 && -z $out && $err == *SB4038* \
+   && $err == *'(`${#1}`) is retired — use `$(strlen $1)` in value context or `(strlen $1)` inside `$(( ))`'* ]]; chk 75.247
+# 75.248 `${#@}` is the argument count
+run_sash 'fn f { echo ${#@}; }
+f a b'
+[[ $rc != 0 && -z $out && $err == *SB4038* \
+   && $err == *'(`${#@}`) is retired — the argument count is `$#` (`$(len args)`)'* ]]; chk 75.248
+# 75.249 an operator form names no single operand, so the advice gives shapes
+run_sash 'str a=x; echo ${#a:-x}'
+[[ $rc != 0 && -z $out && $err == *SB4038* \
+   && $err == *'(`${#a:-x}`) is retired — a string'"'"'s byte length is `$(strlen VALUE)` and a collection'"'"'s count is `$(len NAME)` (`(strlen …)` / `(len …)` inside `$(( ))`)'* ]]; chk 75.249
+# 75.250 the cell spelling 75.246 names works in both contexts
+run_sash 'array a=(x yy); int i=1; echo $(strlen ${a[$i]}) $(( (strlen ${a[$i]}) + 1 ))'
+[[ $rc = 0 && $out = "2 3" && -z $err ]]; chk 75.250
+# 75.251 both count spellings 75.248 names work. Counting alone does not make
+#      a function variadic (DD#81 rule 4), so `@args` marks it.
+run_sash 'fn f { array _=(@args); echo $# $(len args); }
+f a b'
+[[ $rc = 0 && $out = "2 2" && -z $err ]]; chk 75.251
 
 # DD#75 §3 — `keys` is map-only (an indexed array's keys are trivially
 # 0..len-1; a scalar has none). Only maps have non-trivial string keys.

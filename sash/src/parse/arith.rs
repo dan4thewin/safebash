@@ -1410,6 +1410,13 @@ impl ArithParser {
     /// grouping ambiguity: a real grouping cannot have a `Var` juxtaposed
     /// with a second operand. Leaving them out made SB4035 recommend
     /// `${a[i]}` and then SB4020 reject it inside `(strlen …)`.
+    ///
+    /// A malformed operand (`BadLit`, `BadNum`, `UnterminatedBrace`) is admitted
+    /// for the same reason. Read as grouping, `(f $(g))` and `(f 010)` could only
+    /// fail with "expected `)`"; as a call, the argument raises its own
+    /// diagnostic, as it does in every other operand position (DD#72).
+    /// `UnterminatedBrace` keeps this set equal to `parse_primary`'s operand
+    /// arms; today the word scanner reports an unclosed `${` before this runs.
     fn is_func_arg_start(&self) -> bool {
         matches!(
             self.peek(),
@@ -1420,6 +1427,9 @@ impl ArithParser {
                     | ATok::LParen
                     | ATok::BareSubscript(_, _)
                     | ATok::ParamExpansion(_)
+                    | ATok::BadLit(_)
+                    | ATok::BadNum(_)
+                    | ATok::UnterminatedBrace(_)
             )
         )
     }

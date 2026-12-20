@@ -126,9 +126,14 @@ Originally `${#x}` was kept as Int-typed sugar for `$(len x)`; DG dropped it —
 a `${#…}` `$`-sigil hides a `len` call (the same "looks scalar, isn't" hazard
 that removed `$@`/`$*` in §5), and one length spelling beats paste-from-bash
 friendliness. Every `${#…}` form (`${#x}`, `${#a}`, `${#a[@]}`, `${#a[i]}`, and
-`${#a}` inside `$(( ))`) is now **SB4038** everywhere, pointing at `$(len x)` /
-`(len x)`. The converter rewrites bash `${#x}` → `$(len x)` (§6) so pasted bash
-still works. (This also let the never-wired `emit_strlen_elem` element-length
+`${#a}` inside `$(( ))`) is now **SB4038** everywhere, ~~pointing at `$(len x)` /
+`(len x)`~~ pointing at the replacement for what the spelling measured, after
+the 2026-09-10 split above: `$(len a)` for a count (`[@]`/`[*]`, `args`),
+`$(strlen …)` for a byte length (a subscripted cell, a positional), and both
+for a bare `${#x}`, since parsing cannot tell a string from a collection.
+~~The converter rewrites bash `${#x}` → `$(len x)` (§6) so pasted bash
+still works.~~ The converter rewrites each bash form to its bash meaning (§6),
+so pasted bash still works. (This also let the never-wired `emit_strlen_elem` element-length
 handler — which silently returned 0 — be deleted.)
 
 ## 3. `keys` is map-only

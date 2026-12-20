@@ -202,7 +202,7 @@ fn simple_expansion_to_value(var: &str, state: &VersionState) -> SsaValue {
 /// Used by both the expression path and the arithmetic path so `$1`/`$#` mean
 /// the same thing inside and outside `$(( ))`.
 pub(super) fn positional_to_value(var: &str, state: &VersionState) -> Option<SsaValue> {
-    if let Some(idx) = positional_arg_index(var) {
+    if let Some(idx) = crate::ir::positional_arg_index(var) {
         return Some(SsaValue::Subscript {
             array: state.lookup(&state.current_args_name),
             index: Box::new(SsaValue::Literal(idx.to_string())),
@@ -245,17 +245,6 @@ pub(super) fn resolve_args_name(name: &str, state: &VersionState) -> String {
 /// which is precisely the out-parameter form Part E exists for.
 pub(super) fn fill_target_name(e: &Expr, state: &VersionState) -> String {
     resolve_args_name(literal_name_of(e), state)
-}
-
-/// A single-digit positional name `"1".."9"` → its 0-based `args` index (n-1).
-/// `$0` (the program name) is not a positional and is handled elsewhere.
-fn positional_arg_index(var: &str) -> Option<usize> {
-    let b = var.as_bytes();
-    if b.len() == 1 && (b'1'..=b'9').contains(&b[0]) {
-        Some((b[0] - b'1') as usize)
-    } else {
-        None
-    }
 }
 
 fn parameter_expansion_to_value(pe: &ParameterExpansion, state: &VersionState) -> SsaValue {

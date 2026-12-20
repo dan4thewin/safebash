@@ -794,7 +794,7 @@ echo $p'
 [[ $rc = 0 && $out = $'7:one\n7:two\n-1' && -z $rerr ]]; chk pipeown.19
 
 run_sash 'fn count {
-  int n=$(($1))
+  int n=$((${1:?}))
   if (( n > 0 )) {
     - /usr/bin/seq 1 200000 | while readline v {
       attest v [[ -n $v ]]
@@ -810,7 +810,7 @@ echo $p'
 [[ $rc = 0 && $out = $'done\n-1' && -z $rerr ]]; chk pipeown.20
 
 run_sash 'fn count -> int {
-  int n=$(($1))
+  int n=$((${1:?}))
   if (( n > 0 )) {
     - /usr/bin/seq 1 200000 | while readline v {
       attest v [[ -n $v ]]
@@ -1067,7 +1067,7 @@ h x'
 
 # stgarg.2 arithmetic over the caller's `$1`
 run_sash 'fn f { echo "f$1" }
-fn g { f $(( $1 - 1 )) | /bin/cat }
+fn g { f $(( ${1:?} - 1 )) | /bin/cat }
 g 2'
 [[ $rc = 0 && $out = f1 && -z $rerr ]]; chk stgarg.2
 
@@ -1154,7 +1154,7 @@ echo done'
    && $rerr = $'./test_bin: /bin/false: command failed (exit 1)\n./test_bin: f: command failed (exit 1)' ]]; chk pf.82
 
 # pf.83 a self-tail function as a stage
-run_sash 'fn f { if (( $1 > 0 )) { /bin/false; echo "n $1"; return f $(( $1 - 1 )) } }
+run_sash 'fn f { if (( ${1:?} > 0 )) { /bin/false; echo "n $1"; return f $(( ${1:?} - 1 )) } }
 f 2 | /bin/cat
 echo done'
 [[ $rc = 1 && -z $out \
@@ -1251,7 +1251,7 @@ echo done'
 [[ $rc = 0 && $out = $'w:hi\ndone' && -z $rerr ]]; chk stgarg.19
 
 # stgarg.20 an int function in the argument's arithmetic
-run_sash 'fn sq -> int { return $(( $1 * $1 )) }
+run_sash 'fn sq -> int { return $(( ${1:?} * ${1:?} )) }
 /bin/echo "n=$(( (sq 3) + 1 ))" | /bin/cat
 echo done'
 [[ $rc = 0 && $out = $'n=10\ndone' && -z $rerr ]]; chk stgarg.20

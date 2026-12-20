@@ -952,9 +952,17 @@ fn check_arith_sexpr_arity(expr: &Expr, diags: &mut Vec<Diagnostic>) {
         return;
     };
     check_arith_const_faults(a, expr.span, diags);
+    check_arith_intrinsic_calls(a, expr.span, diags);
+}
+
+/// SB4045 for every value-intrinsic call in one arithmetic tree. Shared by the
+/// `$(( … ))` value and the `(( … ))` statement, condition and `for` slots:
+/// only the value was checked, so `if (( (strlen a b) > 0 ))` reached the
+/// transform's arity ICE.
+fn check_arith_intrinsic_calls(a: &ArithExpr, span: Span, diags: &mut Vec<Diagnostic>) {
     walk_arith_funccalls(a, &mut |name, args| {
         if let Some(complaint) = arith_intrinsic_complaint(name, args) {
-            diags.push(Diagnostic::error_span(expr.span, "SB4045", complaint));
+            diags.push(Diagnostic::error_span(span, "SB4045", complaint));
         }
     });
 }
@@ -1126,17 +1134,28 @@ fn arith_intrinsic_complaint(name: &str, args: &[ArithExpr]) -> Option<String> {
             args.len()
         ));
     }
-    if name != "len" && name != "strlen" {
-        return None;
-    }
-    if arith_intrinsic_operand_ok(&args[0]) {
-        return None;
-    }
-    Some(format!(
-        "`{name}` operand isn't a name or a value in an arithmetic call. Use a \
-         variable (`{name} $x`), a cell (`{name} ${{a[i]}}`), or capture the \
-         computed operand first: `t=$(( … ))` then `({name} $t)`."
-    ))
+    arith_operand_shape_complaint(name, args)
+}
+
+/// The operand-shape half of `arith_intrinsic_complaint`, for a call whose
+/// arity is already right. Only `len` and `strlen` take a name.
+fn arith_operand_shape_complaint(name: &str, args: &[ArithExpr]) -> Option<String> {
+    // `len` counts a collection, so a variable, a cell or a captured scalar is
+    // no remedy (SB5064, SB5062, SB4030). `strlen` measures text, and an
+    // unquoted `$(( … ))` stores an int, which it refuses (SB4030).
+    let advice = match name {
+        "len" => {
+            "`len` operand isn't a name in an arithmetic call. Use a collection name \
+             (`len a`)."
+        }
+        "strlen" => {
+            "`strlen` operand isn't a name or a value in an arithmetic call. Use a \
+             variable (`strlen $x`), a cell (`strlen ${a[i]}`), or store the computed \
+             text first: `t=$( … )` or `t=\"$(( … ))\"`, then `(strlen $t)`."
+        }
+        _ => return None,
+    };
+    (!arith_intrinsic_operand_ok(&args[0])).then(|| advice.to_string())
 }
 
 /// The operand shapes the transform's `reconstruct_intrinsic_command` rebuilds
@@ -1201,9 +1220,28 @@ fn check_sexpr_arg_reads(
             // when it names a function, which `check_arith_reads` would take
             // for a call and leave to reach the backend (B80).
             ("len", ArithExprKind::Var(operand)) => sink.record(operand, span, known),
+            // A compiler-owned callee that yields no int makes the whole form
+            // SB4030's, and its bare word means what it means in the word form
+            // — the environment name in `(getenv HOME)`, the literal in
+            // `(echo x)` — not an arithmetic variable. Read-checked, it put a
+            // read rule ahead of the form's own: `(getenv HOME)` was told to
+            // "use $(getenv HOME)", and `(echo x)`'s `x` was "assigned
+            // nowhere". Dead-var still counts it. A user function is not one
+            // of these: DD#58 gives its operands their arithmetic meaning.
+            (_, ArithExprKind::Var(operand)) if yields_no_int(name) => sink.collect_only(operand),
             _ => check_arith_reads(a, span, known, sink),
         }
     }
+}
+
+/// A compiler-owned sexpr callee that is not an int producer, whose form
+/// type_check rejects for the callee alone (SB4030).
+fn yields_no_int(name: &str) -> bool {
+    use crate::resolve::ArithDenotation as D;
+    matches!(
+        crate::resolve::arith_denotation(name),
+        Some(D::Str | D::Statement)
+    )
 }
 
 /// SB5070: an array splat in a *scalar* operand of a value intrinsic.
@@ -2787,18 +2825,6 @@ fn validate_assignment(a: &Assignment, span: Span, diags: &mut Vec<Diagnostic>) 
 
 fn validate_expr(expr: &Expr, _parent_span: Span, diags: &mut Vec<Diagnostic>) {
     match &expr.kind {
-        ExprKind::SimpleExpansion(var) => {
-            validate_var_name(var, expr.span, diags);
-        }
-        // A braced parameter expansion `${name…}` references `name` just like
-        // `$name` — validate the name identically (any operator/index) so a
-        // braced rejected / env var (`${RANDOM}` → SB5017, `${HOME}` /
-        // `${HOME:-x}` → SB5018) is not a silent bypass. `validate_var_name`
-        // only flags names in the rejected/env/positional lists, so a normal
-        // `${x}` / `${x:-9}` / `${a[i]:-N}` stays clean.
-        ExprKind::ParameterExpansion(pe) => {
-            validate_var_name(&pe.name, expr.span, diags);
-        }
         ExprKind::Array(elems) => {
             check_retired_regex_filter(elems, diags);
             for word in elems {
@@ -2984,35 +3010,29 @@ const ENV_VARS: &[&str] = &[
     "OLDPWD",
 ];
 
-fn validate_var_name(var: &str, span: Span, diags: &mut Vec<Diagnostic>) {
-    // SB5017: Rejected vars
-    for (name, msg) in REJECTED_VARS {
-        if var == *name {
-            diags.push(Diagnostic::error_span(span, "SB5017", msg.to_string()));
-            return;
-        }
+/// SB5017/SB5018: the diagnostic for a read of `name`, if bash defines it and
+/// sash does not — a rejected variable, `$0`, or an environment variable that
+/// is read only through `$(getenv NAME)`. `check_rejected_reads` asks this of
+/// every read, in every position.
+fn rejected_read_diag(name: &str, span: Span) -> Option<Diagnostic> {
+    if let Some((_, msg)) = REJECTED_VARS
+        .iter()
+        .chain(REJECTED_POSITIONAL)
+        .find(|(rejected, _)| *rejected == name)
+    {
+        return Some(Diagnostic::error_span(span, "SB5017", msg.to_string()));
     }
-    for (name, msg) in REJECTED_POSITIONAL {
-        if var == *name {
-            diags.push(Diagnostic::error_span(span, "SB5017", msg.to_string()));
-            return;
-        }
-    }
-    // SB5018: Bare env vars
-    for name in ENV_VARS {
-        if var == *name {
-            diags.push(Diagnostic::error_span(
-                span,
-                "SB5018",
-                format!(
-                    "${} is not available directly — use $(getenv {})",
-                    name, name
-                ),
-            ));
-            return;
-        }
-    }
-    // SB5009: IFS (also in REJECTED_VARS but keeping explicit for clarity)
+    ENV_VARS.contains(&name).then(|| {
+        Diagnostic::error_span(
+            span,
+            "SB5018",
+            format!("${name} is not available directly — use $(getenv {name})"),
+        )
+    })
+}
+
+fn flag_rejected_name(name: &str, span: Span, diags: &mut Vec<Diagnostic>) {
+    diags.extend(rejected_read_diag(name, span));
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────
@@ -3438,6 +3458,7 @@ fn validate_arith_context(
     // Specs cov.23 / cov.163-165 / 31.6 pin the parser's rejection.
     let kind = classify_arith_expr(expr);
     check_arith_const_faults(expr, span, diags);
+    check_arith_intrinsic_calls(expr, span, diags);
     if in_condition {
         validate_arith_in_condition(expr, span, diags);
     } else {
@@ -5912,7 +5933,7 @@ fn check_elide_stmt(stmt: &Statement, diags: &mut Vec<Diagnostic>) {
         _ => stmt.direct_exprs(&mut |e| check_elide_expr(e, false, diags)),
     }
     // A bare `(( … ))` holds an `ArithExpr` directly, which `direct_exprs`
-    // cannot surface (same shape as check_positionals_direct).
+    // cannot surface (same shape as walk_param_names_in).
     if let StmtKind::ArithTest(a) = &stmt.kind {
         check_elide_arith(a, diags);
     }
@@ -6026,11 +6047,16 @@ fn check_elide_children(stmt: &Statement, diags: &mut Vec<Diagnostic>) {
 /// Arithmetic is a value context: an imported `${…}` there can never be
 /// elided, so every embedded expansion is checked non-elidable. Without this
 /// the walk stopped at the `ArithExpr` boundary and `(( y = ${x:~} ))` reached
-/// codegen, where lowering a scalar `ElideEmpty` panics.
+/// codegen, where lowering a scalar `ElideEmpty` panics. Roots only:
+/// `check_elide_expr` recurses itself, so the descending walk reported a
+/// nested `$(( ${m[${x:~}]:-0} ))` elide twice.
 fn check_elide_arith(a: &crate::ir::ArithExpr, diags: &mut Vec<Diagnostic>) {
-    crate::ir::walk_arith_expansions(a, &mut |e| check_elide_expr(e, false, diags));
+    crate::ir::walk_arith_expansion_roots(a, &mut |e| check_elide_expr(e, false, diags));
 }
 
+/// **Total over `ExprKind` on purpose — do not add a wildcard.** The `_` this
+/// replaced skipped a `$(<…)` path, so `$(<${x:~})` reached lowering and
+/// panicked there instead of meeting SB5046.
 fn check_elide_expr(expr: &Expr, elidable: bool, diags: &mut Vec<Diagnostic>) {
     match &expr.kind {
         ExprKind::ParameterExpansion(pe) => check_elide_pexp(pe, expr.span, elidable, diags),
@@ -6041,12 +6067,16 @@ fn check_elide_expr(expr: &Expr, elidable: bool, diags: &mut Vec<Diagnostic>) {
         }
         ExprKind::AssocArray(pairs) => check_elide_pairs(pairs, diags),
         ExprKind::Subscript { index, .. } => check_elide_expr(index, false, diags),
+        // A slurp path names one file, so it needs a value.
+        ExprKind::SlurpFile(path) => check_elide_expr(path, false, diags),
         // A `[[ … ]]` test arrives as a command arg (elidable=true above), but
         // its operands are value positions — reset to non-elidable.
         ExprKind::Test(t) => check_elide_test(t, diags),
         // `$(( … ))` in value position — its operands are value positions too.
         ExprKind::Arithmetic(a) => check_elide_arith(a, diags),
-        _ => {}
+        // Statement recursion reaches a capture's producer (`child_bodies`).
+        ExprKind::CommandSubstitution(_) => {}
+        ExprKind::Literal(_) | ExprKind::SingleQuoted(_) | ExprKind::SimpleExpansion(_) => {}
     }
 }
 
@@ -6171,127 +6201,98 @@ fn check_elide_test(t: &TestExpr, diags: &mut Vec<Diagnostic>) {
 
 pub fn check_positionals(program: &Program) -> Vec<Diagnostic> {
     let mut diags = Vec::new();
-    for stmt in program.bodies().flatten() {
-        check_positionals_stmt(stmt, false, &mut diags);
-    }
+    // A function body's positionals are its caller's arguments; a read where
+    // no function encloses it names nothing.
+    walk_program_param_names(program, &mut |name, span, in_function| {
+        if !in_function {
+            flag_positional(name, span, &mut diags);
+        }
+    });
     diags
 }
 
-fn check_positionals_stmt(stmt: &Statement, in_function: bool, diags: &mut Vec<Diagnostic>) {
-    // A function body switches context: its positionals are the caller's
-    // statically-known args, so they are accepted (clean).
-    if let StmtKind::Function(f) = &stmt.kind {
-        for s in &f.body {
-            check_positionals_stmt(s, true, diags);
-        }
+/// Every parameter name the program reads — `$name`, `${name…}` and an
+/// arithmetic `$name` — with whether a function encloses the read. SB5024 and
+/// SB5045 both ask exactly that. A function body switches the context; a
+/// `$( … )` producer is a statement in the same context, which `child_bodies`
+/// yields.
+///
+/// One walk for both rules. Each used to carry its own copy of the expression
+/// traversal, and the copies drifted: SB5024's skipped a cell's index and a
+/// `$(<…)` path, so a top-level `${m[$1]:?…}` or `$(<$1)` reached codegen and
+/// ICEd; SB5045's skipped the path, so a top-level `$(<$@)` compiled and read
+/// an empty file name.
+fn walk_program_param_names(program: &Program, f: &mut impl FnMut(&str, Span, bool)) {
+    for stmt in program.bodies().flatten() {
+        walk_param_names_in(stmt, false, f);
+    }
+}
+
+fn walk_param_names_in(stmt: &Statement, in_function: bool, f: &mut impl FnMut(&str, Span, bool)) {
+    if let StmtKind::Function(func) = &stmt.kind {
+        walk_param_names_seq(&func.body, true, f);
         return;
     }
-    if !in_function {
-        check_positionals_direct(stmt, diags);
-    }
+    stmt_own_param_names(stmt, &mut |name, span| f(name, span, in_function));
     for body in stmt.child_bodies() {
-        for s in body {
-            check_positionals_stmt(s, in_function, diags);
-        }
+        walk_param_names_seq(body, in_function, f);
     }
 }
 
-/// Flag positionals owned directly by `stmt` (top-level context). A bare
-/// `(( ))` test/condition is `StmtKind::ArithTest`, which holds an
-/// `ArithExpr` directly (not wrapped in an `Expr`), so `direct_exprs`
-/// cannot surface it — descend explicitly.
-fn check_positionals_direct(stmt: &Statement, diags: &mut Vec<Diagnostic>) {
-    stmt.direct_exprs(&mut |expr| check_positionals_expr(expr, diags));
-    if let StmtKind::ArithTest(a) = &stmt.kind {
-        check_positionals_arith(a, stmt.span, diags);
-    }
-}
-
-/// Walk a top-level expression tree, flagging positional reads. A nested
-/// command substitution runs in the same (top-level) context, so it is
-/// re-entered at the statement level to keep any nested function body's
-/// positionals correctly scoped.
-fn check_positionals_expr(expr: &Expr, diags: &mut Vec<Diagnostic>) {
-    match &expr.kind {
-        ExprKind::SimpleExpansion(name) => flag_positional(name, expr.span, diags),
-        ExprKind::ParameterExpansion(pe) => {
-            flag_positional(&pe.name, expr.span, diags);
-            check_positionals_opt(pe.operand.as_deref(), diags);
-        }
-        ExprKind::DoubleQuoted(parts) | ExprKind::Concat(parts) | ExprKind::Array(parts) => {
-            check_positionals_seq(parts, diags)
-        }
-        ExprKind::AssocArray(pairs) => check_positionals_seq(pairs.iter().map(|(_, v)| v), diags),
-        ExprKind::Subscript { index, .. } => check_positionals_expr(index, diags),
-        ExprKind::Test(t) => check_positionals_test(t, diags),
-        ExprKind::Arithmetic(a) => check_positionals_arith(a, expr.span, diags),
-        _ => {}
-    }
-}
-
-/// DD#46: positionals reached via `$#`/`$1`/`$@` inside `(( ))` / `$(( ))`
-/// are still function-local. Walk the arith tree and flag positional
-/// `DollarVar`s (bare `Var`/lvalue names are not positionals).
-fn check_positionals_arith(a: &crate::ir::ArithExpr, span: Span, diags: &mut Vec<Diagnostic>) {
-    use crate::ir::ArithExprKind::*;
-    match &a.kind {
-        PreIncDec { .. } => unreachable!("{}", crate::ir::PREFIX_INCDEC_INVARIANT),
-        DollarVar(name) => flag_positional(name, span, diags),
-        // The only child that is an `Expr` rather than an `ArithExpr`, so
-        // `children()` does not yield it and the descent is spelled out here.
-        Expansion(inner) => check_positionals_expr(inner, diags),
-        _ => {
-            for child in a.children() {
-                check_positionals_arith(child, span, diags);
-            }
-        }
-    }
-}
-
-fn check_positionals_seq<'a>(
-    exprs: impl IntoIterator<Item = &'a Expr>,
-    diags: &mut Vec<Diagnostic>,
+fn walk_param_names_seq(
+    stmts: &[Statement],
+    in_function: bool,
+    f: &mut impl FnMut(&str, Span, bool),
 ) {
-    for e in exprs {
-        check_positionals_expr(e, diags);
+    for s in stmts {
+        walk_param_names_in(s, in_function, f);
     }
 }
 
-fn check_positionals_opt(expr: Option<&Expr>, diags: &mut Vec<Diagnostic>) {
-    if let Some(e) = expr {
-        check_positionals_expr(e, diags);
+/// The parameter names `stmt` reads itself, not those of its child bodies.
+fn stmt_own_param_names(stmt: &Statement, own: &mut impl FnMut(&str, Span)) {
+    crate::ir::walk_own_exprs(stmt, &mut |e| own_param_names(e, &mut *own));
+    // A `(( … ))` statement or condition: its `${…}` expansions came through
+    // `walk_own_exprs`; its bare `$N` reads are `ArithExpr` nodes.
+    if let StmtKind::ArithTest(a) = &stmt.kind {
+        arith_param_names(a, stmt.span, own);
     }
 }
 
-fn check_positionals_test(t: &TestExpr, diags: &mut Vec<Diagnostic>) {
-    match t {
-        TestExpr {
-            kind: TestExprKind::Unary { operand, .. },
-            ..
-        } => check_positionals_expr(operand, diags),
-        TestExpr {
-            kind: TestExprKind::Binary { left, right, .. },
-            ..
-        } => {
-            check_positionals_expr(left, diags);
-            check_positionals_expr(right, diags);
-        }
-        TestExpr {
-            kind: TestExprKind::Not(inner),
-            ..
-        } => check_positionals_test(inner, diags),
-        TestExpr {
-            kind: TestExprKind::And(l, r),
-            ..
-        }
-        | TestExpr {
-            kind: TestExprKind::Or(l, r),
-            ..
-        } => {
-            check_positionals_test(l, diags);
-            check_positionals_test(r, diags);
-        }
+/// One expression node's own parameter names. The walk hands over every node
+/// once — a container's parts, a `${…}`'s index and operand, a `$(<…)` path
+/// and each `${…}` inside arithmetic arrive as nodes of their own — so this
+/// looks at the node alone and never recurses.
+///
+/// **Total over `ExprKind` on purpose — do not add a wildcard.**
+fn own_param_names(expr: &Expr, f: &mut impl FnMut(&str, Span)) {
+    match &expr.kind {
+        ExprKind::SimpleExpansion(name) => f(name, expr.span),
+        ExprKind::ParameterExpansion(pe) => f(&pe.name, expr.span),
+        ExprKind::Arithmetic(a) => arith_param_names(a, expr.span, f),
+        ExprKind::Literal(_)
+        | ExprKind::SingleQuoted(_)
+        | ExprKind::DoubleQuoted(_)
+        | ExprKind::Concat(_)
+        | ExprKind::Array(_)
+        | ExprKind::AssocArray(_)
+        | ExprKind::Subscript { .. }
+        | ExprKind::Test(_)
+        | ExprKind::CommandSubstitution(_)
+        | ExprKind::SlurpFile(_) => {}
     }
+}
+
+/// An arithmetic tree's `$name` reads, at every node through
+/// [`ArithExpr::children`], a sexpr's arguments included. A bare word or an
+/// lvalue is not a parameter read, and an embedded `${…}` is an `Expr` the
+/// expression walk hands over itself. The diagnostic keeps the enclosing span.
+fn arith_param_names(a: &ArithExpr, span: Span, f: &mut impl FnMut(&str, Span)) {
+    crate::ir::walk_arith_nodes(a, &mut |n| {
+        if let ArithExprKind::DollarVar(name) = &n.kind {
+            f(name, span);
+        }
+    });
 }
 
 /// Emit SB5024 if `name` is a function-local scalar positional form (`$1`..`$N`
@@ -6372,117 +6373,15 @@ fn writes_binding(role: crate::bindings::BindingRole) -> bool {
 /// stay function-local (SB5024) rather than being rejected outright.
 pub fn check_dollar_at(program: &Program) -> Vec<Diagnostic> {
     let mut diags = Vec::new();
-    // Main and handlers have no function positionals, so `$@` there is
-    // the top-level reject and the advice
-    // points at `$(argv 1)` rather than `@args`.
-    for stmt in program_blocks(program).into_iter().flatten() {
-        dollar_at_stmt(stmt, false, &mut diags);
-    }
+    // Main and handlers have no function positionals, so `$@` there is the
+    // top-level reject and the advice points at `$(argv 1)` rather than
+    // `@args`.
+    walk_program_param_names(program, &mut |name, span, in_function| {
+        if name == "@" || name == "*" {
+            dollar_at_diag(span, name, in_function, &mut diags);
+        }
+    });
     diags
-}
-
-fn dollar_at_stmt(stmt: &Statement, in_fn: bool, diags: &mut Vec<Diagnostic>) {
-    if let StmtKind::Function(f) = &stmt.kind {
-        for s in &f.body {
-            dollar_at_stmt(s, true, diags);
-        }
-        return;
-    }
-    stmt.direct_exprs(&mut |e| dollar_at_expr(e, in_fn, diags));
-    if let StmtKind::ArithTest(a) = &stmt.kind {
-        dollar_at_arith(a, stmt.span, in_fn, diags);
-    }
-    for body in stmt.child_bodies() {
-        for s in body {
-            dollar_at_stmt(s, in_fn, diags);
-        }
-    }
-}
-
-fn dollar_at_expr(expr: &Expr, in_fn: bool, diags: &mut Vec<Diagnostic>) {
-    match &expr.kind {
-        ExprKind::SimpleExpansion(n) if n == "@" || n == "*" => {
-            dollar_at_diag(expr.span, n, in_fn, diags)
-        }
-        ExprKind::ParameterExpansion(pe) => dollar_at_pexp(expr.span, pe, in_fn, diags),
-        ExprKind::DoubleQuoted(parts) | ExprKind::Concat(parts) | ExprKind::Array(parts) => {
-            dollar_at_exprs(parts, in_fn, diags)
-        }
-        ExprKind::AssocArray(pairs) => {
-            for (_, v) in pairs {
-                dollar_at_expr(v, in_fn, diags);
-            }
-        }
-        ExprKind::Subscript { index, .. } => dollar_at_expr(index, in_fn, diags),
-        ExprKind::Arithmetic(a) => dollar_at_arith(a, expr.span, in_fn, diags),
-        ExprKind::Test(t) => dollar_at_test(t, in_fn, diags),
-        _ => {}
-    }
-}
-
-fn dollar_at_exprs(exprs: &[Expr], in_fn: bool, diags: &mut Vec<Diagnostic>) {
-    for e in exprs {
-        dollar_at_expr(e, in_fn, diags);
-    }
-}
-
-fn dollar_at_pexp(span: Span, pe: &ParameterExpansion, in_fn: bool, diags: &mut Vec<Diagnostic>) {
-    if pe.name == "@" || pe.name == "*" {
-        dollar_at_diag(span, &pe.name, in_fn, diags);
-    }
-    if let Some(index) = pe.index.as_deref() {
-        dollar_at_expr(index, in_fn, diags);
-    }
-    if let Some(op) = &pe.operand {
-        dollar_at_expr(op, in_fn, diags);
-    }
-}
-
-/// `$@` / `$*` reached through `$(( … ))` / `(( … ))` — a bare `$@` operand is
-/// an `ArithExpr::DollarVar`, so the `Expr` walk cannot surface it. Child
-/// operands are gathered by `ArithExpr::children` so this stays a three-way match.
-fn dollar_at_arith(a: &crate::ir::ArithExpr, span: Span, in_fn: bool, diags: &mut Vec<Diagnostic>) {
-    use crate::ir::ArithExprKind::*;
-    match &a.kind {
-        DollarVar(name) if name == "@" || name == "*" => dollar_at_diag(span, name, in_fn, diags),
-        Expansion(inner) => dollar_at_expr(inner, in_fn, diags),
-        _ => {
-            for child in a.children() {
-                dollar_at_arith(child, span, in_fn, diags);
-            }
-        }
-    }
-}
-
-fn dollar_at_test(t: &TestExpr, in_fn: bool, diags: &mut Vec<Diagnostic>) {
-    match t {
-        TestExpr {
-            kind: TestExprKind::Unary { operand, .. },
-            ..
-        } => dollar_at_expr(operand, in_fn, diags),
-        TestExpr {
-            kind: TestExprKind::Binary { left, right, .. },
-            ..
-        } => {
-            dollar_at_expr(left, in_fn, diags);
-            dollar_at_expr(right, in_fn, diags);
-        }
-        TestExpr {
-            kind: TestExprKind::Not(inner),
-            ..
-        } => dollar_at_test(inner, in_fn, diags),
-        TestExpr {
-            kind: TestExprKind::And(a, b),
-            ..
-        }
-        | TestExpr {
-            kind: TestExprKind::Or(a, b),
-            ..
-        } => {
-            dollar_at_test(a, in_fn, diags);
-            dollar_at_test(b, in_fn, diags);
-        }
-    }
 }
 
 fn dollar_at_diag(span: Span, sigil: &str, in_fn: bool, diags: &mut Vec<Diagnostic>) {
@@ -6601,10 +6500,7 @@ fn slot_requirement(name: &str) -> String {
 
 fn check_argv_splat_stmt(stmt: &Statement, cx: &mut SplatCx) {
     match &stmt.kind {
-        StmtKind::For(f) => {
-            check_for_header_splat(f, cx);
-            check_argv_splat_body(&f.body, cx);
-        }
+        StmtKind::For(f) => check_for_header_splat(f, cx),
         StmtKind::Declaration(d) => check_argv_splat_decl(d, cx),
         StmtKind::Assignment(a) => check_argv_splat_assignment(a, cx),
         StmtKind::Command(c) => {
@@ -6615,15 +6511,16 @@ fn check_argv_splat_stmt(stmt: &Statement, cx: &mut SplatCx) {
         // A redirect target is a single path, so it is a scalar position. This
         // was unchecked: `> @a` compiled and then misdirected — with one
         // element it silently became the target, with two it wrote nowhere.
-        StmtKind::Redirected(r) => {
-            check_redirect_target_splats(r, cx);
-            check_argv_splat_children(stmt, cx);
-        }
-        _ => {
-            stmt.direct_exprs(&mut |e| check_argv_splat_expr(e, cx));
-            check_argv_splat_children(stmt, cx);
-        }
+        StmtKind::Redirected(r) => check_redirect_target_splats(r, cx),
+        // A bare `(( … ))` holds an `ArithExpr` directly, which `direct_exprs`
+        // cannot surface (same shape as `check_elide_stmt`).
+        StmtKind::ArithTest(a) => check_arith_splats(a, cx),
+        _ => stmt.direct_exprs(&mut |e| check_argv_splat_expr(e, cx)),
     }
+    // Every arm recurses: `check_argv_splat_expr` stops at a capture, whose
+    // producer is reached only through `child_bodies`. Arms that returned
+    // early let `y=$(cmd "$(argv 1)")` through to the transform's ICE.
+    check_argv_splat_children(stmt, cx);
 }
 
 /// Every redirect target of a redirected statement, in scalar position.
@@ -7175,6 +7072,11 @@ fn keys_splat_diag(span: Span, c: &Command, cx: &SplatCx) -> Option<Diagnostic> 
 
 /// Walk an expression, flagging quoted splats (SB5026) and bare argv splats
 /// in a non-splat context (SB5025).
+///
+/// **Total over `ExprKind` on purpose — do not add a wildcard.** The `_` this
+/// replaced skipped `$(<…)` paths and `$(( … ))` operands, and indices were
+/// walked as list positions: `$(<$(argv 1))` panicked in lowering, while
+/// `$(<@a)` and `${m[@a]}` silently joined the array into one path or key.
 fn check_argv_splat_expr(expr: &Expr, cx: &mut SplatCx) {
     if let Some(diag) = argv_splat_self_diag(expr, cx) {
         cx.diags.push(diag);
@@ -7184,14 +7086,24 @@ fn check_argv_splat_expr(expr: &Expr, cx: &mut SplatCx) {
         ExprKind::Concat(parts) => check_concat_splat_seq(parts, cx),
         ExprKind::DoubleQuoted(parts) | ExprKind::Array(parts) => check_argv_splat_seq(parts, cx),
         ExprKind::AssocArray(pairs) => check_pair_value_splats(pairs, cx),
-        ExprKind::Subscript { index, .. } => check_argv_splat_expr(index, cx),
+        ExprKind::Subscript { index, .. } => check_scalar_position_splat(index, cx),
         ExprKind::ParameterExpansion(pe) => {
-            check_argv_splat_opt(pe.index.as_deref(), cx);
-            check_argv_splat_opt(pe.operand.as_deref(), cx);
+            check_scalar_position_opt(pe.index.as_deref(), cx);
+            check_scalar_position_opt(pe.operand.as_deref(), cx);
         }
+        ExprKind::SlurpFile(path) => check_scalar_position_splat(path, cx),
         ExprKind::Test(t) => check_argv_splat_test(t, cx),
-        _ => {}
+        ExprKind::Arithmetic(a) => check_arith_splats(a, cx),
+        // Statement recursion reaches a capture's producer (`child_bodies`).
+        ExprKind::CommandSubstitution(_) => {}
+        ExprKind::Literal(_) | ExprKind::SingleQuoted(_) | ExprKind::SimpleExpansion(_) => {}
     }
+}
+
+/// Every `${…}` operand of an arithmetic expression is one value. Roots only:
+/// `check_scalar_position_splat` recurses itself.
+fn check_arith_splats(a: &crate::ir::ArithExpr, cx: &mut SplatCx) {
+    crate::ir::walk_arith_expansion_roots(a, &mut |e| check_scalar_position_splat(e, cx));
 }
 
 /// A map literal's pair value is one cell, so it is a scalar position. It was
@@ -7238,14 +7150,15 @@ fn joined_splat_diag(span: Span) -> Diagnostic {
     )
 }
 
-fn check_argv_splat_opt(expr: Option<&Expr>, cx: &mut SplatCx) {
+fn check_scalar_position_opt(expr: Option<&Expr>, cx: &mut SplatCx) {
     if let Some(e) = expr {
-        check_argv_splat_expr(e, cx);
+        check_scalar_position_splat(e, cx);
     }
 }
 
-/// A scalar position (a `[[ ]]` operand, a redirect target): a named-array
-/// splat there is SB5025, exactly as it is on an assignment RHS. Only the
+/// A scalar position (a `[[ ]]` operand, a redirect target, a subscript index,
+/// a `$(<…)` path, an arithmetic operand): a named-array splat there is
+/// SB5025, exactly as it is on an assignment RHS (DD#69 rule 5). Only the
 /// assignment path used to check this, so the others accepted `@a` and then
 /// did the wrong thing silently.
 fn check_scalar_position_splat(e: &Expr, cx: &mut SplatCx) {
@@ -8692,7 +8605,8 @@ fn taint_scalar_assignment(
 /// RHS (`z=$y`, `z="$y"`, `z=${y}`, `z=${x:-$y}`) — no propagation. A *source*
 /// command substitution in value position (`z=$(getenv X)`, `z="$(getenv X)b"`)
 /// is the sanctioned assignment-from-source and is NOT rejected here; a source
-/// or tainted read in a `:-` *default* (a read position, DD#78) is.
+/// or tainted read in a `:-` *default* (a read position, DD#78) or in a
+/// `$(<…)` slurp's path is.
 fn reject_scalar_rhs_read(
     expr: &Expr,
     tainted: &HashSet<String>,
@@ -8752,7 +8666,15 @@ fn reject_scalar_rhs_read(
                 reject_scalar_rhs_read(e, tainted, output, diags)
             });
         }
-        // Nothing to reject, for five different reasons:
+        // `y=$(<FILE)` is assignment-from-source for the CONTENTS, exactly
+        // like `$(cat FILE)`, so `is_taint_source` taints the target. The PATH
+        // is not a value: it names the file to open, a read position as it is
+        // in `cat <FILE`, so it is checked with the read walker. Grouped with
+        // the no-ops below, `y=$(<$t)` opened a file named by the environment
+        // without an attest — a slurp has no body for `taint_cmdsub_bodies`
+        // to walk, so nothing else ever looked at the path.
+        ExprKind::SlurpFile(path) => check_expr_taint(path, tainted, output, diags),
+        // Nothing to reject, for four different reasons:
         //   `Literal`/`SingleQuoted` — no expansion, so no read.
         //   `Array`/`AssocArray` — never reach here;
         //     `taint_array_literal_assignment` handles them (SB5021) and
@@ -8761,9 +8683,6 @@ fn reject_scalar_rhs_read(
         //     sanctioned assignment-from-source: a source taints the target
         //     (`is_taint_source`), and the reads in its body are checked where
         //     the body is walked (`taint_cmdsub_bodies`).
-        //   `SlurpFile` — `x=$(<file)` in value position IS
-        //     assignment-from-source, exactly like `$(cat file)`, so
-        //     `is_taint_source` taints the target rather than rejecting it.
         //   `Test` — not a value-producing RHS form; reads inside a test are
         //     checked by `check_test_taint` where tests actually occur.
         // Grouped rather than split one-per-variant only to keep the arm count
@@ -8773,7 +8692,6 @@ fn reject_scalar_rhs_read(
         | ExprKind::Array(_)
         | ExprKind::AssocArray(_)
         | ExprKind::CommandSubstitution(_)
-        | ExprKind::SlurpFile(_)
         | ExprKind::Test(_) => {}
     }
 }
@@ -10528,7 +10446,9 @@ fn insert_read_target_arg(arg: &Expr, set: &mut HashSet<String>) {
 }
 
 /// Names handled by other rules (their own diagnostics) — skip so the typo
-/// check never double-diagnoses.
+/// check never double-diagnoses. A read of a rejected or environment name is
+/// SB5017/SB5018's, in every read position, from `check_rejected_reads` in
+/// the structural batch.
 fn handled_elsewhere(name: &str) -> bool {
     ENV_VARS.contains(&name)
         || REJECTED_VARS.iter().any(|(n, _)| *n == name)
@@ -11321,7 +11241,13 @@ fn scalar_subscript_diag(name: &str, span: Span) -> Diagnostic {
 /// code, matching `splat_not_subscriptable_diag`, which already reports a
 /// splat misuse that way.
 ///
-/// Introduction and the single walk are `check_scalar_subscript`'s.
+/// Introduction is `check_scalar_subscript`'s, and so is the walk: each
+/// statement's own expressions through `ir::walk_own_exprs`, which includes
+/// the imports inside a `(( … ))` test. This walk was `direct_exprs` composed
+/// with `walk_expr_tree` by hand, which yields nothing for an `ArithTest`, so
+/// `(( ${m[@s]:-0} > 1 ))` compiled clean and segfaulted while the `$(( … ))`
+/// spelling was rejected. Journal 710 made the same repair to the subscript
+/// walk (journal 726).
 pub fn check_scalar_splat(
     program: &Program,
     names: &crate::bindings::SourceNames,
@@ -11330,10 +11256,8 @@ pub fn check_scalar_splat(
     let mut diags = Vec::new();
     for block in program.bodies() {
         crate::ir::walk_stmt_tree(block, &mut |stmt| {
-            stmt.direct_exprs(&mut |e| {
-                crate::ir::walk_expr_tree(e, &mut |x| {
-                    flag_scalar_splat(x, &splattable, names, &mut diags);
-                });
+            crate::ir::walk_own_exprs(stmt, &mut |x| {
+                flag_scalar_splat(x, &splattable, names, &mut diags);
             });
         });
     }
@@ -13252,13 +13176,37 @@ pub fn check_operand_spelling(
     let mut cx = SplatCx::new(program, names);
     for body in program.bodies() {
         crate::ir::walk_scoped_stmts(body, "", &mut |stmt, in_fn| {
+            cx.in_function = !in_fn.is_empty();
             if let StmtKind::Command(c) = &stmt.kind {
-                cx.in_function = !in_fn.is_empty();
                 flag_operand_spelling(c, &mut cx);
             }
+            crate::ir::walk_own_arith_roots(stmt, &mut |a| flag_sexpr_operand_spelling(a, &mut cx));
         });
     }
     cx.diags
+}
+
+/// The sexpr spelling answers to the same rule as the command. The transform
+/// lowers `(len X)` by rebuilding the `Command` `len X` and handing it to the
+/// ordinary builder, so this rebuilds it with the transform's own function, as
+/// type check's `check_sexpr_intrinsic_operands` does. Only the command was
+/// checked: `(len $1)`, `(len 3)` and `(len ${a[0]})` reached lowering and
+/// ICEd, where `$(len $1)` was SB5062.
+fn flag_sexpr_operand_spelling(a: &ArithExpr, cx: &mut SplatCx) {
+    use crate::transform::expr_handlers::{is_arith_int_intrinsic, reconstruct_intrinsic_command};
+    walk_arith_funccalls(a, &mut |name, args| {
+        if !is_arith_int_intrinsic(name) {
+            return;
+        }
+        let Some(mut cmd) = reconstruct_intrinsic_command(name, args) else {
+            return;
+        };
+        // A rebuilt operand has no position; an arith node's is its root's.
+        for (arg, from) in cmd.args.iter_mut().zip(args) {
+            arg.span = from.span;
+        }
+        flag_operand_spelling(&cmd, cx);
+    });
 }
 
 fn flag_operand_spelling(c: &Command, cx: &mut SplatCx) {
@@ -13471,18 +13419,16 @@ fn check_len_in_scope(
 }
 
 /// One non-function statement's `$(len …)` operands, then its child bodies,
-/// which share its scope.
+/// which share its scope. `walk_own_exprs`, not `direct_exprs`: the latter
+/// yields nothing for a `(( … ))` test, so `(( ${a[$(len nosuch)]:-0} > 1 ))`
+/// reached codegen unchecked and ICE'd there (journal 726).
 fn check_len_in_stmt(
     stmt: &Statement,
     known: &HashSet<String>,
     funcs: &HashSet<&str>,
     diags: &mut Vec<Diagnostic>,
 ) {
-    stmt.direct_exprs(&mut |e| {
-        crate::ir::walk_expr_tree(e, &mut |sub| {
-            flag_len_cmdsub(sub, known, funcs, diags);
-        });
-    });
+    crate::ir::walk_own_exprs(stmt, &mut |sub| flag_len_cmdsub(sub, known, funcs, diags));
     for body in stmt.child_bodies() {
         check_len_in_scope(body, known, funcs, diags);
     }
@@ -13557,10 +13503,12 @@ fn len_operand_word(word: &ExprKind) -> Option<String> {
     is_plain_identifier(&name).then_some(name)
 }
 
-/// Read-recognition sink shared by SB5031 (flag an undeclared read) and the
-/// SB5050 dead-variable check (collect every read). The one traversal below
-/// drives a single `record` per variable read; the sink decides what to do —
-/// so the two passes can never diverge on "what counts as a read".
+/// Read-recognition sink shared by SB5031 (flag an undeclared read), the
+/// SB5050 dead-variable check (collect every read), SB5056 (a read of `_`) and
+/// SB5017/SB5018 (a read of a name bash defines and sash does not). The one
+/// traversal below drives a single `record` per variable read; the sink
+/// decides what to do — so the passes can never diverge on "what counts as a
+/// read".
 enum SinkMode<'a> {
     /// SB5031: flag a read whose name is not in the current scope's `known`.
     Flag(&'a mut Vec<Diagnostic>),
@@ -13568,6 +13516,10 @@ enum SinkMode<'a> {
     Collect(&'a mut HashSet<String>),
     /// SB5056 runs on source names before each discard receives its own identity.
     Discard(&'a mut Vec<Diagnostic>),
+    /// SB5017/SB5018 also run on source names, before binding gives a local
+    /// its own identity. Declared or not, and whatever the operator: neither
+    /// a declaration nor `${HOME:-x}` makes such a read legal.
+    Rejected(&'a mut Vec<Diagnostic>),
 }
 
 struct ReadSink<'a> {
@@ -13611,20 +13563,22 @@ impl ReadSink<'_> {
         }
     }
 
-    /// A collection operand — `len`/`join NAME`, `attest … in NAME`, `=NAME`
-    /// — in Flag mode. A genuinely unintroduced operand stays with its
+    /// A collection operand — `len`/`join NAME`, `attest … in NAME`, `=NAME`.
+    /// In Flag mode a genuinely unintroduced operand stays with its
     /// position's own rule (SB5039, SB4030, SB5066), whose wording names the
     /// position. Each of those advises declaring the name, and declaring a
     /// function's or a reserved name is itself an error (SB4019, SB5092), so
-    /// those two get the verdict `$x` and `@a` get (DD#58, DD#125). Collect
+    /// those two get the verdict `$x` and `@a` get (DD#58, DD#125). A rejected
+    /// or environment name is SB5017/SB5018 here, as in every read. Collect
     /// and Discard reach these operands by their own routes.
     fn flag_operand_name(&mut self, name: &str, span: Span, known: &HashSet<String>) {
-        let SinkMode::Flag(diags) = &mut self.mode else {
-            return;
-        };
-        match classify_read(name, span, known, self.funcs) {
-            ReadVerdict::Reserved(d) | ReadVerdict::Function(d) => diags.push(d),
-            ReadVerdict::Silent | ReadVerdict::Undefined => {}
+        match &mut self.mode {
+            SinkMode::Flag(diags) => match classify_read(name, span, known, self.funcs) {
+                ReadVerdict::Reserved(d) | ReadVerdict::Function(d) => diags.push(d),
+                ReadVerdict::Silent | ReadVerdict::Undefined => {}
+            },
+            SinkMode::Rejected(diags) => flag_rejected_name(name, span, diags),
+            SinkMode::Collect(_) | SinkMode::Discard(_) => {}
         }
     }
 
@@ -13676,6 +13630,7 @@ impl ReadSink<'_> {
     fn record_splat(&mut self, name: &str, span: Span, known: &HashSet<String>) {
         match &mut self.mode {
             SinkMode::Discard(diags) => flag_discard_name(name, span, diags),
+            SinkMode::Rejected(diags) => flag_rejected_name(name, span, diags),
             SinkMode::Collect(set) => {
                 set.insert(name.to_string());
             }
@@ -13690,6 +13645,9 @@ impl ReadSink<'_> {
     fn record_param(&mut self, name: &str, span: Span, known: &HashSet<String>, opt_out: bool) {
         match &mut self.mode {
             SinkMode::Discard(diags) => flag_discard_name(name, span, diags),
+            // No opt-out: `${HOME:-x}` is still a read of a name sash does
+            // not provide.
+            SinkMode::Rejected(diags) => flag_rejected_name(name, span, diags),
             SinkMode::Collect(set) => {
                 set.insert(name.to_string());
             }
@@ -13926,6 +13884,20 @@ fn flag_collection_operands(c: &Command, known: &HashSet<String>, sink: &mut Rea
     for (name, span) in collection_operands(c, sink.funcs) {
         sink.flag_operand_name(&name, span, known);
     }
+    if let (SinkMode::Rejected(diags), Some((name, span))) = (&mut sink.mode, own_rule_operand(c)) {
+        flag_rejected_name(&name, span, diags);
+    }
+}
+
+/// The bare source name `keys` and `slice` read. SB5017/SB5018 reject a
+/// rejected name here as in every read; Flag mode leaves a function's or a
+/// reserved name to their own SB4030, which states a fact and advises nothing
+/// impossible (journal 695).
+fn own_rule_operand(c: &Command) -> Option<(String, Span)> {
+    if !matches!(expr_literal_str(&c.name), "keys" | "slice") {
+        return None;
+    }
+    c.args.first().and_then(bare_name_operand)
 }
 
 /// The bare name `len`/`join` takes, and each `=NAME` at a user-function
@@ -14413,6 +14385,34 @@ pub fn check_discard_reads(program: &Program) -> Vec<Diagnostic> {
         check_reads_in_scope(block, &HashSet::new(), &mut sink);
     }
     diags
+}
+
+/// SB5017/SB5018: reject every read of a name bash defines and sash does not
+/// — in a word, in arithmetic, as a subscript's subject, and as the bare
+/// operand of `len`, `join`, `keys`, `slice`, `attest … in` or `=NAME`.
+///
+/// The rule used to live in `validate_expr`, which sees only a word's
+/// `$name` / `${name…}`, while `handled_elsewhere` silenced SB5031 for the
+/// same names: every other read channel ran with nothing checking it. An
+/// arithmetic read was empty or 0, and `len HOME` or `${HOME[0]}` ICEd.
+/// Journal 152 found the braced-word instance of that shape, and that fix
+/// added a second word channel rather than reaching the others.
+///
+/// Like SB5056, this runs on source names, before bindings, and after
+/// `validate()`'s batch: the read walk relies on its SB4020 to keep an
+/// assignment out of `$(( … ))`. A declaration makes no difference: `map
+/// HOME=…` is still not the environment.
+pub fn check_rejected_reads(program: &Program) -> Vec<Diagnostic> {
+    let mut diags = Vec::new();
+    let funcs = function_returns(program);
+    let mut sink = ReadSink {
+        mode: SinkMode::Rejected(&mut diags),
+        funcs: &funcs,
+    };
+    for block in program.bodies() {
+        check_reads_in_scope(block, &HashSet::new(), &mut sink);
+    }
+    dedup_identical(diags)
 }
 
 fn flag_discard_name(name: &str, span: Span, diags: &mut Vec<Diagnostic>) {
@@ -15783,13 +15783,6 @@ mod tests {
     #[should_panic(expected = "prefix ++/-- never survives the parser")]
     fn arith_has_incdec_rejects_prefix_incdec() {
         let _ = arith_has_incdec(&prefix_incdec());
-    }
-
-    #[test]
-    #[should_panic(expected = "prefix ++/-- never survives the parser")]
-    fn check_positionals_arith_rejects_prefix_incdec() {
-        let mut diags = Vec::new();
-        check_positionals_arith(&prefix_incdec(), Span::new(1, 1), &mut diags);
     }
 
     /// DD#116: `check_arith_reads`'s `SubscriptAssign` arm is unreachable by

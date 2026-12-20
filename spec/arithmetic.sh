@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup arithmetic
-plan=516
+plan=547
 echo "1..$plan" >&3
 
 set +e
@@ -133,21 +133,23 @@ run_sash 'int x=9223372036854775807; (( x += 1 )); echo $x'
 run_sash 'int x=9223372036854775807; (( x = x + 1 )); echo $x'
 [[ $rc != 0 && -z $out ]]; chk 25.3
 
-# 25.4 runtime MUL overflow (fn-arg operands) traps — the real DD#25 case
-run_sash 'fn mul { int a=$(($1)); int b=$(($2)); (( c = a * b )); echo $c; }
+# 25.4 runtime MUL overflow (fn-arg operands) traps — the real DD#25 case.
+# `-z $err` matters: with bare `$1` the program is SB4030 at compile time
+# (strict positionals), and `rc != 0` alone would pass without the trap.
+run_sash 'fn mul { int a=$((${1:?})); int b=$((${2:?})); (( c = a * b )); echo $c; }
 mul 3037000500 3037000500'
-[[ $rc != 0 && -z $out ]]; chk 25.4
+[[ $rc = 2 && -z $out && -z $err && $rerr == *"arithmetic overflow"* ]]; chk 25.4
 
 # 25.5 runtime ADD overflow traps
-run_sash 'fn add { int a=$(($1)); int b=$(($2)); (( c = a + b )); echo $c; }
+run_sash 'fn add { int a=$((${1:?})); int b=$((${2:?})); (( c = a + b )); echo $c; }
 add 9000000000000000000 1000000000000000000'
-[[ $rc != 0 && -z $out ]]; chk 25.5
+[[ $rc = 2 && -z $out && -z $err && $rerr == *"arithmetic overflow"* ]]; chk 25.5
 
 # 25.6 runtime SUB overflow (underflow) traps. The function is `subtract`,
 # not `sub`: `sub` is a value intrinsic, so `sub a b` as a statement was
 # SB5073 at COMPILE time and this spec passed on `rc != 0` without ever
 # reaching the trap it names. DD#125 now rejects the definition outright.
-run_sash 'fn subtract { int a=$(($1)); int b=$(($2)); (( c = a - b )); echo $c; }
+run_sash 'fn subtract { int a=$((${1:?})); int b=$((${2:?})); (( c = a - b )); echo $c; }
 subtract -9000000000000000000 1000000000000000000'
 [[ $rc != 0 && -z $out && -z $err ]]; chk 25.6
 
@@ -198,9 +200,9 @@ echo "$previous:$number"'
 [[ $rc = 1 && $err == *SB4030* && $err == *'bare string `other`'* ]]; chk aconv.6
 
 # 25.9 Pow overflow traps (was: saturated to i64::MAX silently)
-run_sash 'fn p { int a=$(($1)); int b=$(($2)); (( c = a ** b )); echo $c; }
+run_sash 'fn p { int a=$((${1:?})); int b=$((${2:?})); (( c = a ** b )); echo $c; }
 p 2 70'
-[[ $rc != 0 && -z $out ]]; chk 25.9
+[[ $rc = 2 && -z $out && -z $err && $rerr == *"arithmetic overflow"* ]]; chk 25.9
 
 # 25.10 Div i64::MIN / -1 traps cleanly (was: SIGFPE core dump, rc 136).
 # Assert the clean trap exit (sash_arith_overflow exits 2), not a crash.
@@ -274,7 +276,7 @@ run_sash 'int x=1; echo $(( x ? 1 : 8 >> -1 ))'
 
 # 25.8 overflow prints `<argv0>: arithmetic overflow` to stderr, which the
 # harness now captures as $rerr.
-run_sash 'fn mul { int a=$(($1)); int b=$(($2)); (( c = a * b )); echo $c; }
+run_sash 'fn mul { int a=$((${1:?})); int b=$((${2:?})); (( c = a * b )); echo $c; }
 mul 3037000500 3037000500'
 [[ $rc != 0 && $rerr == *"arithmetic overflow"* ]]; chk 25.8
 
@@ -564,9 +566,22 @@ run_sash 'echo $(( (strlen (getpid)) ))'
 # sx.32 `(len $<collection>)` — the collection read through the scalar sigil
 run_sash 'array a=(p q r); echo $(( (len $a) ))'
 [[ $rc != 0 && -z $out && $err == *SB5064* ]]; chk sx.32
-# sx.33 `(strlen $<int>)` — measuring an int's decimal rendering
+# sx.33 `(strlen $<int>)` — measuring an int's decimal rendering. The advice
+#       once said to double-quote the operand, which an arithmetic call cannot
+#       do; it now names the conversion stored first.
 run_sash 'int n=42; echo $(( (strlen $n) ))'
-[[ $rc != 0 && -z $out && $err == *SB4030* ]]; chk sx.33
+[[ $rc != 0 && -z $out && $err == *SB4030* \
+   && $err == *'`strlen` is a string operation but `n` is an int variable — an int is not implicitly text, and an arithmetic call cannot quote its operand. Convert explicitly by storing the double-quoted operand first, e.g. `text="${…}"` then `(strlen $text)`'* ]]; chk sx.33
+# sx.64 …and the spelling that advice names compiles and measures it
+run_sash 'int n=42; text="$n"; echo $(( (strlen $text) ))'
+[[ $rc = 0 && $out = 2 && -z $err ]]; chk sx.64
+# sx.70 …while the `$( … )` spelling keeps the advice to quote in place, which
+#       a command argument can do. The advice is chosen by spelling, so this
+#       pins the other half of sx.33's split (green on the pre-split binary).
+run_sash 'int n=42; s=$(strlen $n); echo "$s"'
+[[ $rc != 0 && -z $out && $err == *SB4030* \
+   && $err == *'`strlen` is a string operation but `n` is an int variable — an int is not implicitly text. Convert explicitly by double-quoting the operand, e.g. `$(strlen "${…}" …)`'* \
+   && $err != *'cannot quote'* ]]; chk sx.70
 # sx.34 the rule is not limited to intrinsics: a USER int function's sexpr
 # argument is an operand slot too, and `(f $a)` ran the call rather than
 # reporting what `$(f $a)` reports.
@@ -661,7 +676,7 @@ echo $(( m + 1 ))'
    && $err == *'`m` is a map, not a number — use one value (`${m[KEY]:-N}`) or its size (`(len m)`)'* \
    && $err != *'bare string'* ]]; chk sx.45
 # sx.46 a sexpr argument (printed 1)
-run_sash 'fn g -> int { return $(( $1 + 1 )); }
+run_sash 'fn g -> int { return $(( ${1:?} + 1 )); }
 int array q=(5)
 echo $(( (g q) ))'
 [[ $rc != 0 && -z $out && $err == *SB4030* \
@@ -672,7 +687,7 @@ echo $(( (s) + 1 ))'
 [[ $rc != 0 && -z $out && $err == *SB4030* \
    && $err == *'bare string `s` in arithmetic'* ]]; chk sx.47
 # sx.48 a user function's argument is an int operand too (printed 8)
-run_sash 'fn g -> int { return $(( $1 + 1 )); }
+run_sash 'fn g -> int { return $(( ${1:?} + 1 )); }
 str s=7
 echo $(( (g s) ))'
 [[ $rc != 0 && -z $out && $err == *SB4030* \
@@ -682,6 +697,85 @@ run_sash 'int array q=(5)
 echo $(( (wait q) ))'
 [[ $rc != 0 && -z $out && $err == *SB4030* \
    && $err == *'`q` is an array, not a number'* ]]; chk sx.49
+# sx.51-sx.56 `len` takes a collection NAME. Any other operand is SB5062 with
+#       that advice, in every arithmetic context. Each was an ICE: in
+#       literal_name_of (sx.51/53/56), "no codegen slot" (sx.52) or
+#       "undefined arrlen" (sx.54/55).
+LENMSG='`len` resolves its operand as a variable name, and does not resolve this spelling. Use a collection name (`len a`)'
+# sx.51 an argument
+run_sash 'fn f { echo $(( (len $1) )); }
+f x'
+[[ $rc != 0 && -z $out && $err == *SB5062* && $err == *"$LENMSG"* && $err != *ICE* ]]; chk sx.51
+# sx.52 a number
+run_sash 'echo $(( (len 3) ))'
+[[ $rc != 0 && -z $out && $err == *SB5062* && $err == *"$LENMSG"* && $err != *ICE* ]]; chk sx.52
+# sx.53 a cell
+run_sash 'array a=(1 2)
+echo $(( (len ${a[0]}) ))'
+[[ $rc != 0 && -z $out && $err == *SB5062* && $err == *"$LENMSG"* && $err != *ICE* ]]; chk sx.53
+# sx.54 the right-hand side of an assignment in `(( ))`
+run_sash 'int x=0
+(( x = (len 3) ))
+echo $x'
+[[ $rc != 0 && -z $out && $err == *SB5062* && $err == *"$LENMSG"* && $err != *ICE* ]]; chk sx.54
+# sx.55 an `if (( ))` condition
+run_sash 'if (( (len 3) > 0 )); then echo y; fi'
+[[ $rc != 0 && -z $out && $err == *SB5062* && $err == *"$LENMSG"* && $err != *ICE* ]]; chk sx.55
+# sx.56 a `for (( ))` bound
+run_sash 'fn f { for (( i = 0; i < (len $1); i++ )); do echo $i; done; }
+f x'
+[[ $rc != 0 && -z $out && $err == *SB5062* && $err == *"$LENMSG"* && $err != *ICE* ]]; chk sx.56
+# sx.57-sx.60 a value intrinsic's arity is SB4045 in the condition and
+#       statement contexts too. Each panicked: "argument count 2 is outside
+#       1..=1 after validation".
+# sx.57 an `if (( ))` condition
+run_sash 'if (( (strlen a b) > 0 )); then echo y; fi'
+[[ $rc != 0 && -z $out && $err == *'[SB4045] `strlen` expects 1 argument but got 2 — a value intrinsic must be called with its exact arity'* && $err != *ICE* ]]; chk sx.57
+# sx.58 a `while (( ))` condition, with no argument at all
+run_sash 'while (( (strlen) > 5 )); do echo y; done'
+[[ $rc != 0 && -z $out && $err == *'[SB4045] `strlen` expects 1 argument but got 0 — a value intrinsic must be called with its exact arity'* && $err != *ICE* ]]; chk sx.58
+# sx.59 a `for (( ))` bound
+run_sash 'for (( i = 0; i < (strlen a b); i++ )); do echo $i; done'
+[[ $rc != 0 && -z $out && $err == *'[SB4045] `strlen` expects 1 argument but got 2'* && $err != *ICE* ]]; chk sx.59
+# sx.60 a bare `(( ))` statement
+run_sash '(( (strlen a b) ))'
+[[ $rc != 0 && -z $out && $err == *'[SB4045] `strlen` expects 1 argument but got 2'* && $err != *ICE* ]]; chk sx.60
+# sx.61-sx.63 the operand advice names only spellings the intrinsic accepts.
+#       It once offered `len` a variable, a cell and `t=$(( … ))`, and offered
+#       `strlen` that same `t=$(( … ))`, which infers an int (sx.33's SB4030).
+# sx.61 `len` takes a collection name
+run_sash 'array a=(1 2)
+echo $(( (len a+1) ))'
+[[ $rc != 0 && -z $out && $err == *'[SB4045] `len` operand isn'"'"'t a name in an arithmetic call. Use a collection name (`len a`).'* ]]; chk sx.61
+# sx.62 `strlen` takes a value, so computed text is stored as text first
+run_sash 's=hello
+echo $(( (strlen s+1) ))'
+[[ $rc != 0 && -z $out && $err == *'[SB4045] `strlen` operand isn'"'"'t a name or a value in an arithmetic call. Use a variable (`strlen $x`), a cell (`strlen ${a[i]}`), or store the computed text first: `t=$( … )` or `t="$(( … ))"`, then `(strlen $t)`.'* ]]; chk sx.62
+# sx.63 …and the quoted spelling sx.62 names works
+run_sash 't="$(( 1 + 20 ))"
+echo $(( (strlen $t) ))'
+[[ $rc = 0 && $out = 2 && -z $err ]]; chk sx.63
+# sx.65-sx.69 a malformed operand in an arithmetic call reports its own fault.
+#       Each was SB4020's generic "expected `)` in arithmetic expression".
+# sx.65 a nested capture
+run_sash 'echo $(( (strlen $(echo abc)) ))'
+[[ $rc != 0 && -z $out && $err == *'[SB4035] a nested `$( … )` or `$(( … ))` is not an arithmetic operand'* && $err != *SB4020* ]]; chk sx.65
+# sx.66 a leading-zero literal
+run_sash 'fn g -> int { return 3; }
+echo $(( (g 010) ))'
+[[ $rc != 0 && -z $out && $err == *"[SB4035] invalid numeric literal '010'"* && $err != *SB4020* ]]; chk sx.66
+# sx.67 a stray `$`
+run_sash 'fn g -> int { return 3; }
+echo $(( (g $) ))'
+[[ $rc != 0 && -z $out && $err == *'[SB4035] stray `$` in arithmetic'* && $err != *SB4020* ]]; chk sx.67
+# sx.68 an out-of-range literal
+run_sash 'fn g -> int { return 3; }
+echo $(( (g 99999999999999999999) ))'
+[[ $rc != 0 && -z $out && $err == *'[SB4026] integer literal out of range: 99999999999999999999'* && $err != *SB4020* ]]; chk sx.68
+# sx.69 a stray `]`
+run_sash 'fn g -> int { return 3; }
+echo $(( (g ]) ))'
+[[ $rc != 0 && -z $out && $err == *'[SB4035] stray `]` in arithmetic'* && $err != *SB4020* ]]; chk sx.69
 
 # ── array/map subscripts as an rvalue in arithmetic (`${…}` value-import) ──
 # BUG: `${a[i]}` in `(( ))` read a bogus variable named "a[i]" → 0. `${…}` is a
@@ -1198,6 +1292,64 @@ run_sash 's=hello; echo $(( ${s:?not a number} + 0 ))'
 # dsp.5 the primary conversion idiom: int n=$(( ${s:?M} )) validates + converts
 run_sash 's=42; int n=$(( ${s:?bad} )); echo $n'
 [[ $rc = 0 && $out = "42" && -z $err ]]; chk dsp.5
+
+# ── DD#77: an argument is a string operand in arithmetic (journal 726) ──
+# A positional always holds a string, so a bare `$N` in arithmetic owes the
+# disposition a string variable does (SB4030), in every arithmetic context.
+# `$1` used to convert silently while `${args[0]}` was already refused.
+# posar.1 the advice names both dispositions (printed x=0)
+run_sash 'fn f { x=$(( $1 + 0 )); echo "x=$x"; }
+f abc'
+[[ $rc != 0 && -z $out && $err == *SB4030* \
+   && $err == *'positional `$1` in arithmetic — an argument is a string, so (like a string variable, DD#77) the string→int conversion must carry a disposition: `${1:-N}` (default N if not an integer) or `${1:?msg}` (abort if not an integer).'* ]]; chk posar.1
+# posar.2 the braced `${1}` is the same read (printed 4)
+run_sash 'fn f -> int { return $(( ${1} + 1 )); }
+echo $(( (f 3) ))'
+[[ $rc != 0 && -z $out && $err == *'[SB4030] positional `$1` in arithmetic'* ]]; chk posar.2
+# posar.3 a condition (printed big)
+run_sash 'fn f { if (( $1 > 2 )) { echo big; } }
+f 3'
+[[ $rc != 0 && -z $out && $err == *'[SB4030] positional `$1` in arithmetic'* ]]; chk posar.3
+# posar.4 an assignment inside `(( ))` (printed x=7)
+run_sash 'fn f { (( x = $1 )); echo "x=$x"; }
+f 7'
+[[ $rc != 0 && -z $out && $err == *'[SB4030] positional `$1` in arithmetic'* ]]; chk posar.4
+# posar.5 a `for (( ))` initializer (printed 1 2)
+run_sash 'fn f { for (( i = $1; i < 3; i++ )) { echo $i; } }
+f 1'
+[[ $rc != 0 && -z $out && $err == *'[SB4030] positional `$1` in arithmetic'* ]]; chk posar.5
+# posar.6 an argument of an arithmetic call (printed 6)
+run_sash 'fn g -> int { return $(( ${1:-0} * 2 )); }
+fn f -> int { return $(( (g $1) )); }
+echo $(( (f 3) ))'
+[[ $rc != 0 && -z $out && $err == *'[SB4030] positional `$1` in arithmetic'* ]]; chk posar.6
+# posar.7 an int-array index (printed 20)
+run_sash 'int array a=(10 20 30)
+fn f { echo $(( a[$1] )); }
+f 1'
+[[ $rc != 0 && -z $out && $err == *'[SB4030] positional `$1` in arithmetic'* ]]; chk posar.7
+# posar.8 a string-context index on an indexed array: the advice calls the
+#       argument the string it is. It once offered to declare `int 1=…`.
+run_sash 'array a=(10 20 30)
+fn f { echo "${a[$1]}"; }
+f 1'
+[[ $rc != 0 && -z $out && $err == *SB4030* \
+   && $err == *'`$1` is an argument (always a string), and an int-indexed array is indexed by number (DD#80)'* \
+   && $err == *'Declare `map a` for string keys'* && $err != *'int 1='* ]]; chk posar.8
+# posar.9 `${1:-0}` converts an integer argument and defaults anything else
+run_sash 'fn f { echo $(( ${1:-0} + 1 )); }
+f 7
+f abc'
+[[ $rc = 0 && $out = $'8\n1' && -z $err ]]; chk posar.9
+# posar.10 `${1:?M}` converts an integer argument and aborts with M otherwise
+run_sash 'fn f { echo $(( ${1:?not a number} + 1 )); }
+f 7
+f abc'
+[[ $rc != 0 && $out = 8 && -z $err && $rerr == *": not a number"* ]]; chk posar.10
+# posar.11 the string intrinsics still read `$1` as the text it is
+run_sash 'fn f { echo $(strlen $1) $(( (strlen $1) )); }
+f abcd'
+[[ $rc = 0 && $out = "4 4" && -z $err ]]; chk posar.11
 
 # ── DD#77 D4 / arith-disposition-hex-octal-default: the `:-` default in
 # arithmetic must be a DD#72 INTEGER LITERAL (decimal or `0x`/`0o`/`0b`).
@@ -2483,8 +2635,9 @@ run_sash 'echo $(( ${:-1} ))'
 run_sash 'echo $(( (echo) ))'
 [[ $rc != 0 && -z $out && $err == *SB4030* && $err == *"is a command, not a value"* ]]; chk 58.36
 # 58.37 with arguments too — a sexpr that carries args is unambiguously a call,
-# and the callee is still not callable. (The arg is a defined variable so the
-# SB5031 read check, which runs first, has nothing to say.)
+# and the callee is still not callable. (The operand is not read-checked: a
+# compiler-owned callee that yields no int makes the form SB4030's, and its
+# bare word is not an arithmetic variable, so an undefined one is no SB5031.)
 run_sash 'int n=1
 echo $(( (echo n) ))'
 [[ $rc != 0 && -z $out && $err == *SB4030* && $err == *"\`echo\`"* ]]; chk 58.37

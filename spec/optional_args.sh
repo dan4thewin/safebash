@@ -7,7 +7,7 @@ set -eu
 . common.sh
 setup optional_args
 set +e
-plan=102
+plan=105
 echo "1..$plan" >&3
 
 # ── Optional trailing args via `:-` (a trailing `${args[i]:-D}` is optional) ──
@@ -84,6 +84,21 @@ run_sash 'x=hi; [[ ${x:~} == y ]] && echo z'
 # 84.16 `:~` nested inside a concatenation (not a standalone token) → SB5046
 run_sash 'x=hi; /bin/echo foo${x:~}'
 [[ $rc != 0 && $err == *SB5046* ]]; chk 84.16
+
+# 84.88 `:~` as a slurped file path (value required) → SB5046. The elide check
+#       never reached the path, and both backends PANICKED (journal 726)
+run_sash 'str x=v; y=$(<${x:~}); echo "${y:!}"'
+[[ $rc != 0 && -z $out && $err == *SB5046* ]]; chk 84.88
+
+# 84.89 `:~` as a map index inside `(( ))` is reported ONCE. The arithmetic
+#       walk descended into the index and so did the check's own recursion,
+#       so the nested `${x:~}` drew two SB5046 (journal 726)
+run_sash 'str x=v; map m=([p]=5); (( ${m[${x:~}]:-0} > 1 )) && echo y'
+[[ $rc != 0 && -z $out && $(grep -c 'error \[SB5046\]' <<<"$err") = 1 ]]; chk 84.89
+
+# 84.90 …and inside `$(( ))`
+run_sash 'str x=v; map m=([p]=5); echo $(( ${m[${x:~}]:-0} + 1 ))'
+[[ $rc != 0 && -z $out && $(grep -c 'error \[SB5046\]' <<<"$err") = 1 ]]; chk 84.90
 
 # ── Rejects: arity structural (transform) ──
 # 84.17 an index read both bare and via a disposition → SB5047 (mixing)

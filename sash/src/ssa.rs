@@ -1019,6 +1019,27 @@ fn redirect_reads<'a>(
         .collect()
 }
 
+/// The path of every `$(<…)` slurp inside an assigned value. The contents
+/// propagate into the target, but the path names the file to open — the
+/// position `cat <FILE` reads — so it is an escape wherever the slurp sits.
+/// Without this, `y=$(<$t)` and `y="pre$(<$t)"` passed the backstop.
+fn slurp_path_reads(value: &SsaValue) -> Vec<(TaintRead<'_>, String)> {
+    let mut reads = Vec::new();
+    push_slurp_paths(value, &mut reads);
+    reads
+}
+
+fn push_slurp_paths<'a>(value: &'a SsaValue, out: &mut Vec<(TaintRead<'a>, String)>) {
+    if let SsaValue::SlurpFile(path) = value {
+        // `check_value_use` walks the whole path, a nested slurp's included.
+        out.push((TaintRead::Value(path), "a slurped file path".to_string()));
+        return;
+    }
+    for child in value.child_values() {
+        push_slurp_paths(child, out);
+    }
+}
+
 /// **Total over [`SsaTest`] on purpose — do not add a wildcard.**
 fn push_test_reads<'a>(t: &'a SsaTest, out: &mut Vec<(TaintRead<'a>, String)>) {
     let ctx = || "a test operand".to_string();
@@ -1063,8 +1084,9 @@ impl SsaInst {
     /// has always been exhaustive) and neither was listed on the read side.
     ///
     /// The positions deliberately absent are *propagation*, not escape:
-    /// Ordinary `Assign` values flow into their targets; a constructor's
-    /// filesystem input is an escape even when its result is clean.
+    /// Ordinary `Assign` values flow into their targets. A filesystem input
+    /// inside one — a mkdtemp parent, a `$(<…)` path — is an escape even
+    /// though the value it produces propagates.
     /// `Attest`/`AttestAll` read their source because validating it is the
     /// point of the form, and `CaptureEnd` defines rather than reads.
     /// `classify_inst_def` owns those propagated/defined values.
@@ -1209,6 +1231,7 @@ impl SsaInst {
             SsaInst::Assign { value, .. } if propagation => {
                 vec![(TaintRead::Value(value), "an assigned value".to_string())]
             }
+            SsaInst::Assign { value, .. } => slurp_path_reads(value),
             SsaInst::CollectionPublish { source, .. } if propagation => vec![(
                 TaintRead::Binding(source),
                 "a published collection".to_string(),
@@ -1238,8 +1261,7 @@ impl SsaInst {
             }
             // Taint propagates at definitions rather than escaping. Attest
             // retags preserve an already checked value and are not data reads.
-            SsaInst::Assign { .. }
-            | SsaInst::AttemptStart { .. }
+            SsaInst::AttemptStart { .. }
             | SsaInst::AttemptEnd { .. }
             | SsaInst::RecoverGlobal { .. }
             | SsaInst::Attest { .. }

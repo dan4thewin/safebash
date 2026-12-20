@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup taint
-plan=596
+plan=604
 echo "1..$plan" >&3
 
 set +e
@@ -885,6 +885,37 @@ run_sash 'y=$(echo hello); echo $y'
 # the new Test-operand read-check against over-rejecting clean values.
 run_sash 'x=hello; [[ $x == hello ]] && echo yes'
 [[ $rc = 0 && $out = "yes" && -z $err ]]; chk 60.55
+
+# ── a slurped file path is a use of what names it (journal 726) ────────────
+# `$(<PATH)` opens the file PATH names, so a tainted variable in PATH is a
+# tainted use like any other. The use-site check never looked inside the path:
+# each negative below compiled clean and opened whatever the environment
+# named. The SSA backstop was blind to it too (taint_switch.sh bkstp.29-33).
+printf hello > d60s.txt
+# 60.73 a tainted variable as the whole path
+run_sash 't=$(- getenv HOME); y=$(<$t); echo "${y:!}"'
+[[ $rc != 0 && -z $out && $err == *SB5020* && $err == *'$t used without attest'* ]]; chk 60.73
+# 60.74 …in a declaration
+run_sash 't=$(- getenv HOME); str y=$(<$t); echo "${y:!}"'
+[[ $rc != 0 && -z $out && $err == *SB5020* && $err == *'$t used without attest'* ]]; chk 60.74
+# 60.75 …as part of the path
+run_sash 't=$(- getenv HOME); y=$(<$t/x); echo "${y:!}"'
+[[ $rc != 0 && -z $out && $err == *SB5020* && $err == *'$t used without attest'* ]]; chk 60.75
+# 60.76 …as a map index in the path, under a disposition
+run_sash 't=$(- getenv HOME); map m=([k]=v); y=$(<${m[$t]:-x}); echo "${y:!}"'
+[[ $rc != 0 && -z $out && $err == *SB5020* && $err == *'$t used without attest'* ]]; chk 60.76
+# 60.77 …with the capture inside a larger string
+run_sash 't=$(- getenv HOME); y="pre$(<$t)"; echo "${y:!}"'
+[[ $rc != 0 && -z $out && $err == *SB5020* && $err == *'$t used without attest'* ]]; chk 60.77
+# 60.78 control: the forced read `${t:!}` (DD#91) takes the path through
+run_sash 't=$(- arg 1); y=$(<${t:!}); echo "${y:!}"' d60s.txt
+[[ $rc = 0 && $out = hello && -z $err && -z $rerr ]]; chk 60.78
+# 60.79 control: so does an adjacent attest (DD#128)
+run_sash 't=$(- arg 1); attest t [[ -n $t ]]; y=$(<$t); echo "${y:!}"' d60s.txt
+[[ $rc = 0 && $out = hello && -z $err && -z $rerr ]]; chk 60.79
+# 60.80 control: a clean path was never in question
+run_sash 'p=d60s.txt; y=$(<$p); echo "${y:!}"'
+[[ $rc = 0 && $out = hello && -z $err && -z $rerr ]]; chk 60.80
 
 # ── attest-fallback: `attest V [[t]] || V=DEFAULT` (DG 2026-09-01) ──────────
 # A attest as the left operand of `&&`/`||` is a *caught* gate (like `if attest`),

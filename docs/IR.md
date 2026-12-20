@@ -578,7 +578,7 @@ not replace the source's explicit discard, attempt marker or result consumer.
 This complete source is accepted without taint bypass:
 
 ```sash
-fn twice -> int { return $(( $1 * 2 )) }
+fn twice -> int { return $(( ${1:?} * 2 )) }
 int answer=$(twice 3)
 echo "$answer"
 ```

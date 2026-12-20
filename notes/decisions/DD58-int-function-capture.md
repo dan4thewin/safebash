@@ -57,7 +57,7 @@ status: implemented
 value is captured in arithmetic context via s-expression call syntax:
 
     fn f -> int { return 42; }
-    fn add -> int { return $(( $1 + $2 )); }
+    fn add -> int { return $(( ${1:?} + ${2:?} )); }
 
     int x=$((f))                      # zero-arg capture
     int y=$(( (add 3 4) + 1 ))        # call with args — sexpr

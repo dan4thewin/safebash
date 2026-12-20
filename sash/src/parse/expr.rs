@@ -834,17 +834,25 @@ fn try_braced_splat(content: &str, span: Span, origin: Origin) -> Result<Option<
     )))
 }
 
-/// `${#…}` length sugar — retired entirely (DD#75 §4, amended 2026-08-27).
+/// `${#…}` length sugar — retired entirely (DD#75 §2, amended 2026-08-27).
 /// Every form (`${#x}`, `${#a}`, `${#a[@]}`, `${#a[i]}`) is tagged
-/// `len_retired` for the parse-level reject; `$(len x)` (value) / `(len x)`
-/// (arithmetic) is the sole length spelling.
+/// `len_retired` for the parse-level reject. The text after `#` rides along as
+/// a literal operand, because the replacement depends on what the sugar
+/// measured (`len` counts collections, `strlen` counts bytes) and the spelling
+/// is all parsing has to go on.
 fn try_strlen_or_arrlen(content: &str, bytes: &[u8], span: Span) -> Option<Expr> {
     if bytes.first() != Some(&b'#') || bytes.len() <= 1 || bytes[1] == b'#' {
         return None;
     }
     let rest = &content[1..];
     let name = rest.split('[').next().unwrap_or(rest);
-    Some(Expr::param(name, Some("len_retired"), None, span))
+    let spelling = Expr::new(ExprKind::Literal(rest.to_string()), span);
+    Some(Expr::param(
+        name,
+        Some("len_retired"),
+        Some(Box::new(spelling)),
+        span,
+    ))
 }
 
 /// `${!var}` → indirection, or `${!var[@]}` → array keys.

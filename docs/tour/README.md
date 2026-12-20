@@ -619,7 +619,7 @@ Status functions
 
 ```bash
 fn is_even {
-  return (( $1 % 2 == 0 ))
+  return (( ${1:?} % 2 == 0 ))
 }
 for n in 1 2 3 4 {
   if is_even $n { echo $n is even }
@@ -636,7 +636,8 @@ for n in 1 2 3 4 {
 
 A function that returns a status works like a command in a condition.
 There is no implicit "status of the last command": a status function
-`return`s one on every path.
+`return`s one on every path. Arguments are strings, so the first one enters
+arithmetic as `${1:?}`.
 
 
 
@@ -645,7 +646,7 @@ Results are never ignored by accident
 
 ```bash
 fn is_even {
-  return (( $1 % 2 == 0 ))
+  return (( ${1:?} % 2 == 0 ))
 }
 is_even 3 # unhandled status
 echo after
@@ -668,7 +669,7 @@ Integer functions
 
 ```bash
 fn square -> int {
-  return $(( $1 * $1 ))
+  return $(( ${1:?} * ${1:?} ))
 }
 int nine=$(square 3)
 echo $nine $(( (square 3) + (square 4) ))
@@ -694,7 +695,7 @@ fn fact -> int {
   return $(_fact $1 1)
 }
 fn _fact -> int {
-  (( n = $1, acc = $2 ))
+  (( n = ${1:?}, acc = ${2:?} ))
   if (( n <= 1 )) { return $acc }
   (( acc *= n, n-- ))
   return $(_fact $n $acc)

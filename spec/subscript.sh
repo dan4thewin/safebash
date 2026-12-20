@@ -235,11 +235,13 @@ echo $arr[foo'
 # now reach the same rule (a positional is a string — see 80.31 for the fix).
 run_sash 'fn f { array arr=(p q r); echo $arr[$1] }
 f 2'
-[[ $rc != 0 && -z $out && $err == *SB4030* ]]; chk 80.34
+[[ $rc != 0 && -z $out && $err == *SB4030* \
+   && $err == *'`$1` is an argument (always a string)'* && $err != *'int 1='* ]]; chk 80.34
 # 80.34b the braced twin, same diagnostic — the pair is the agreement itself.
 run_sash 'fn f { array arr=(p q r); echo ${arr[$1]} }
 f 2'
-[[ $rc != 0 && -z $out && $err == *SB4030* ]]; chk 80.34b
+[[ $rc != 0 && -z $out && $err == *SB4030* \
+   && $err == *'`$1` is an argument (always a string)'* && $err != *'int 1='* ]]; chk 80.34b
 
 # ─── H. `name[` as a bare word: the early-outs of the dynamic-subscript
 #        sniffer. `looks_like_dynamic_subscript_assign` only commits to a
@@ -654,10 +656,12 @@ f a'
 # SB5031 (80.20/80.21) was a point-fix for the `@`/`*` members of this same
 # family; these are the rest of it.
 
-# 80.92 `$#` — the retired length sugar.
+# 80.92 `$#` — the retired length sugar. The advice once offered `$(len )`,
+#       with no operand to count.
 run_sash 'fn f { array _=(@args); echo $#[0] }
 f a'
-[[ $rc != 0 && -z $out && $err == *SB4038* ]]; chk 80.92
+[[ $rc != 0 && -z $out && $err == *SB4038* \
+   && $err == *'(`${#[0]}`) is retired'* && $err != *'(len )'* ]]; chk 80.92
 
 # 80.93 `$?` — the status parameter is not a collection.
 run_sash 'echo $?[0]'

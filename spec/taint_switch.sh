@@ -5,7 +5,7 @@
 set -eu
 . common.sh
 setup taint_switch
-plan=77
+plan=82
 echo "1..$plan" >&3
 
 set +e
@@ -424,6 +424,42 @@ array a=( k $t )
 map m = @{a:!?e}
 /bin/echo ${m[k]}'
 [[ $rc = 0 && $out = "$HOME" && -z $rerr ]]; chk bkstp.18
+
+# bkstp.29-bkstp.33 a slurped file path (`$(<PATH)`) is a use of whatever
+#         names it. The front end refuses a tainted one (taint.sh 60.73-60.77),
+#         but the SSA instruction never offered its path to the backstop, so
+#         with the front-end check off each negative compiled clean and opened
+#         the file the environment named (journal 726).
+# bkstp.29 NEGATIVE -- the whole path
+run_sash 'str t=$(- getenv HOME)
+y=$(<$t)
+echo "${y:!}"'
+[[ $rc != 0 && -z $out && $err == *"taint backstop"* &&
+   $err == *'used as a slurped file path'* ]]; chk bkstp.29
+# bkstp.30 NEGATIVE -- part of the path
+run_sash 'str t=$(- getenv HOME)
+y=$(<$t/x)
+echo "${y:!}"'
+[[ $rc != 0 && -z $out && $err == *"taint backstop"* &&
+   $err == *'used as a slurped file path'* ]]; chk bkstp.30
+# bkstp.31 NEGATIVE -- quoted and braced, in a declaration
+run_sash 'str t=$(- getenv HOME)
+str y=$(<"${t}")
+echo "${y:!}"'
+[[ $rc != 0 && -z $out && $err == *"taint backstop"* &&
+   $err == *'used as a slurped file path'* ]]; chk bkstp.31
+# bkstp.32 NEGATIVE -- the capture inside a larger string
+run_sash 'str t=$(- getenv HOME)
+y="pre$(<$t)"
+echo "${y:!}"'
+[[ $rc != 0 && -z $out && $err == *"taint backstop"* &&
+   $err == *'used as a slurped file path'* ]]; chk bkstp.32
+# bkstp.33 POSITIVE -- the forced read takes the path through
+printf hello > bkstp33.txt
+run_sash 'str t=$(- arg 1)
+y=$(<${t:!})
+echo "${y:!}"' bkstp33.txt
+[[ $rc = 0 && $out = hello && -z $err && -z $rerr ]]; chk bkstp.33
 unset SASH_CFLAGS
 
 # DD#127/W4: child definitions belong to that process, not its parent or

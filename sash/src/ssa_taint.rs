@@ -1313,8 +1313,10 @@ fn cmd_subst_taint(argv: &[SsaValue], user_functions: &std::collections::HashSet
 /// — `ArithExpr`/`ArgvIndex`/`TableValue`/`TableKey` at the eight loop-lowering
 /// sites in `transform/pipelines.rs`, and `AssocArray` from
 /// `parse::parse_array_literal`, which only the two assignment parsers call.
-/// `Assign` reports no `taint_reads` (see `SsaInst::taint_reads` in `ssa.rs`,
-/// "Propagation and definition sites"), so none of them can reach this walk.
+/// `Assign` never reports its value as a `taint_reads` operand — only the
+/// filesystem inputs nested inside it, a mkdtemp parent or a `$(<…)` path (see
+/// `SsaInst::taint_reads` in `ssa.rs`). Those are lowered from source words,
+/// which cannot produce any of the five, so none of them can reach this walk.
 ///
 /// They are therefore unreachable *by construction*, not merely unexercised:
 /// opening a route needs a change to the compiler's own source, so this can

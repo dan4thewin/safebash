@@ -4435,8 +4435,9 @@ fn rejected_param_operator_diag(pe: &ParameterExpansion, span: Span) -> Option<D
 
 /// DD#75 §4: reject a retired collection form (`[@]`/`[*]` bracket subscripts)
 /// or the retired `${#…}` length sugar, pointing at its canonical replacement.
-/// `@a` is the sole splat; length is `$(len a)`; keys are `$(keys m)` (maps
-/// only). Returns `None` for any non-retired operator.
+/// `@a` is the sole splat; a collection's count is `$(len a)` and a value's
+/// byte length `$(strlen …)`; keys are `$(keys m)` (maps only). Returns `None`
+/// for any non-retired operator.
 fn retired_bracket_operator_diag(
     pe: &ParameterExpansion,
     op: &str,
@@ -4449,10 +4450,7 @@ fn retired_bracket_operator_diag(
              retired — use `@{name}` for the splat, or `$(join {name})` for a \
              joined string"
         ),
-        "len_retired" => format!(
-            "the `${{#…}}` length sugar (`${{#{name}}}`) is retired — use \
-             `$(len {name})` in value context or `(len {name})` inside `$(( ))`"
-        ),
+        "len_retired" => retired_length_sugar_message(pe),
         "arrkeys_retired" => format!(
             "the `[@]`/`[*]` keys form `${{!{name}[@]}}` is retired — use \
              `$(keys {name})` (maps only; an indexed array's keys are 0..len-1)"
@@ -4460,6 +4458,92 @@ fn retired_bracket_operator_diag(
         _ => return None,
     };
     Some(parse_error(span, "SB4038", msg))
+}
+
+/// What a retired `${#…}` spelling measured, as far as its spelling says.
+enum LengthSugar<'a> {
+    /// `${#a[@]}`, `${#a[*]}`, `${#args}`: a collection's count.
+    Count(&'a str),
+    /// `${#a[i]}`, `${#1}`: the byte length of this operand.
+    Bytes(String),
+    /// `${#@}`, `${#*}`: the argument count.
+    ArgCount,
+    /// `${#x}`: a string's byte length, or a mistaken collection count.
+    Name(&'a str),
+    /// Anything else, which offers no operand worth repeating.
+    Other,
+}
+
+fn classify_length_sugar(rest: &str) -> LengthSugar<'_> {
+    if rest == "@" || rest == "*" {
+        return LengthSugar::ArgCount;
+    }
+    if positional_arg_index(rest).is_some() {
+        return LengthSugar::Bytes(format!("${rest}"));
+    }
+    let (name, tail) = rest.split_at(rest.find('[').unwrap_or(rest.len()));
+    named_length_sugar(name, tail)
+}
+
+/// `${#name}` or `${#name[sub]}`: `name` runs to the first `[` and `tail` is
+/// the rest, bracket included.
+fn named_length_sugar<'a>(name: &'a str, tail: &str) -> LengthSugar<'a> {
+    let sub = tail.strip_prefix('[').and_then(|t| t.strip_suffix(']'));
+    match (tail, sub) {
+        _ if !is_plain_identifier(name) => LengthSugar::Other,
+        ("", _) if name == "args" => LengthSugar::Count(name),
+        ("", _) => LengthSugar::Name(name),
+        (_, Some("@" | "*")) => LengthSugar::Count(name),
+        (_, Some(sub)) if brackets_balance(sub) => {
+            LengthSugar::Bytes(format!("${{{name}[{sub}]}}"))
+        }
+        _ => LengthSugar::Other,
+    }
+}
+
+/// A non-empty subscript whose `[`/`]` pair up, so `a[1][2]` is not one.
+fn brackets_balance(sub: &str) -> bool {
+    let mut depth = 0usize;
+    for c in sub.chars() {
+        match c {
+            '[' => depth += 1,
+            ']' if depth == 0 => return false,
+            ']' => depth -= 1,
+            _ => {}
+        }
+    }
+    !sub.is_empty() && depth == 0
+}
+
+/// DD#75 §2: `len` counts collections and `strlen` counts bytes, so the
+/// replacement for a retired `${#…}` depends on what it measured. The advice
+/// follows the spelling, the only evidence parsing has.
+fn retired_length_sugar_message(pe: &ParameterExpansion) -> String {
+    let rest = match pe.operand.as_deref() {
+        Some(Expr {
+            kind: ExprKind::Literal(s),
+            ..
+        }) => s.as_str(),
+        _ => unreachable!("`len_retired` carries the text after `#` as a literal"),
+    };
+    let head = format!("the `${{#…}}` length sugar (`${{#{rest}}}`) is retired");
+    match classify_length_sugar(rest) {
+        LengthSugar::Count(name) => format!(
+            "{head} — use `$(len {name})` in value context or `(len {name})` inside `$(( ))`"
+        ),
+        LengthSugar::Bytes(v) => format!(
+            "{head} — use `$(strlen {v})` in value context or `(strlen {v})` inside `$(( ))`"
+        ),
+        LengthSugar::ArgCount => format!("{head} — the argument count is `$#` (`$(len args)`)"),
+        LengthSugar::Name(name) => format!(
+            "{head} — a string's byte length is `$(strlen ${name})` (`(strlen ${name})` \
+             inside `$(( ))`); a collection's count is `$(len {name})` (`(len {name})`)"
+        ),
+        LengthSugar::Other => format!(
+            "{head} — a string's byte length is `$(strlen VALUE)` and a collection's \
+             count is `$(len NAME)` (`(strlen …)` / `(len …)` inside `$(( ))`)"
+        ),
+    }
 }
 
 /// Map an internal dropped-operator string to the form the user wrote, for
@@ -4573,6 +4657,17 @@ mod invariant_tests {
             unreachable!();
         };
         let _ = unrecognized_operator_diag(&pe, span);
+    }
+
+    #[test]
+    #[should_panic(expected = "`len_retired` carries the text after `#` as a literal")]
+    fn retired_length_sugar_rejects_a_missing_spelling() {
+        let span = Span::new(1, 1);
+        let expr = Expr::param("x", Some("len_retired"), None, span);
+        let ExprKind::ParameterExpansion(pe) = expr.kind else {
+            unreachable!();
+        };
+        let _ = retired_length_sugar_message(&pe);
     }
 
     #[test]

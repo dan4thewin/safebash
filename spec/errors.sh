@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup errors
-plan=714
+plan=721
 echo "1..$plan" >&3
 
 set +e
@@ -74,10 +74,11 @@ f'
 n=$(grep -c SB5018 <<< "$err")
 [[ $rc != 0 && -z $out && $n = 1 ]]; chk 0.9
 
-# 0.10 the walk must not LOSE a diagnostic: a rejected var reachable only
-# through a construct the statement recursion reaches via `child_bodies`
-# (a `case` pattern, a `for` word list, an `if` condition) is still caught.
-run_sash 'for x in $HOME; do /bin/echo "$x"; done'
+# 0.10 the walk must not LOSE a diagnostic: a rejected name read only in a
+# `for` word list is still caught. (A bare `$HOME` there is a scalar for-word,
+# which SB5009 reports in the batch before the reads; the splat keeps the word
+# list legal, so the read rule is what speaks.)
+run_sash 'for x in @HOME; do /bin/echo "$x"; done'
 n=$(grep -c SB5018 <<< "$err")
 [[ $rc != 0 && -z $out && $n = 1 ]]; chk 0.10
 
@@ -534,6 +535,41 @@ run_sash 'echo "${@}"'
 # e.dd46.t7 top-level $@ inside $(( )) → SB5045 (arith path)
 run_sash 'echo $(( $@ ))'
 [[ $rc != 0 && -z $out && $err == *SB5045* ]]; chk e.dd46.t7
+
+# e.dd46.t8-t14 the same rejection wherever a positional is read: a map index
+#   under a disposition, in arithmetic, and a slurped file path. These sat
+#   outside the positional walk (journal 726). At top level `$1` PANICKED
+#   both backends there and `$#` the native one, which the C backend
+#   compiled into a table read through a string literal; `$(<$@)` compiled
+#   clean. In a function the `$@` was invisible, so `f x` drew "takes
+#   exactly 0 arguments" (SB5043).
+# e.dd46.t8 a positional as a map index under a disposition
+run_sash 'map m=([k]=v); echo "${m[$1]:-d}"'
+[[ $rc != 0 && -z $out && $err == *SB5024* && $err == *'use $(arg 1)'* ]]; chk e.dd46.t8
+
+# e.dd46.t9 …inside `$(( ))`
+run_sash 'map m=([k]=5); echo $(( ${m[$1]:?bad} + 1 ))'
+[[ $rc != 0 && -z $out && $err == *SB5024* && $err == *'use $(arg 1)'* ]]; chk e.dd46.t9
+
+# e.dd46.t10 …inside `(( ))`
+run_sash 'map m=([k]=5); (( ${m[$1]:?bad} > 1 )) && echo y'
+[[ $rc != 0 && -z $out && $err == *SB5024* && $err == *'use $(arg 1)'* ]]; chk e.dd46.t10
+
+# e.dd46.t11 a positional as a slurped file path
+run_sash 'y=$(<$1); echo "${y:!}"'
+[[ $rc != 0 && -z $out && $err == *SB5024* && $err == *'use $(arg 1)'* ]]; chk e.dd46.t11
+
+# e.dd46.t12 …`$#` there too
+run_sash 'y=$(<$#); echo "${y:!}"'
+[[ $rc != 0 && -z $out && $err == *SB5024* && $err == *'use $(argc)'* ]]; chk e.dd46.t12
+
+# e.dd46.t13 `$@` as a slurped file path, which compiled clean
+run_sash 'y=$(<$@); echo "${y:!}"'
+[[ $rc != 0 && -z $out && $err == *SB5045* && $err == *'argv 1'* ]]; chk e.dd46.t13
+
+# e.dd46.t14 …and in a function body, where the advice is `@args`
+run_sash 'fn f { y=$(<$@); echo "${y:!}"; }; f x'
+[[ $rc != 0 && -z $out && $err == *SB5045* && $err == *'@args'* ]]; chk e.dd46.t14
 
 # ── DD#70/#71 dual: a value binding used in a boolean context is rejected ──
 # A boolean context (if/while/until cond, left of &&/||, operand of !) must
@@ -3437,14 +3473,15 @@ attest s [[ -n $s ]]
 echo "[$s]"'
 [[ $rc != 0 && -z $out && $err == *SB5018* ]]; chk csc.32
 
-# csc.34 the duplication guard. A capture's producer belongs to exactly one
-#        side of the recursion; if a wrapper statement took it BOTH from
-#        `validate_nested` and from the unconditional descent, this prints
-#        SB5017 twice. Journal 308 is the precedent — that failure mode
-#        multiplies with nesting depth, so an `if` inside a `while` is the
-#        cheapest shape that catches it.
+# csc.34 the duplication guard: one read, one SB5017, however deep the
+#        capture sits. Journal 308 is the precedent — a walk that reaches a
+#        producer from two sides multiplies with nesting depth, so an `if`
+#        inside a `while` is the cheapest shape that catches it. The read
+#        pass also drops byte-identical repeats, so this pins what the author
+#        sees, not the walk's shape. The `if` test is not vacuous, or SB5086
+#        would report first.
 run_sash 'while [[ -n $(- getenv HOME) ]]; do
-    if [[ -n a ]]; then
+    if [[ -n $(- getenv PATH) ]]; then
         str s=$(/bin/echo $RANDOM)
         echo "[$s]"
     fi
@@ -3698,7 +3735,7 @@ echo "[$x]"'
 [[ $rc = 1 && -z $out && -z $err && $rerr == *'/bin/false: command failed (exit 1)'* ]]; chk migratea.60
 
 run_sash 'fn descend -> int {
-int n=$(($1))
+int n=$((${1:?}))
 if (( n == 0 )) { /bin/false; return 7 }
 int next=$((n - 1))
 return $(- descend $next)
@@ -3710,7 +3747,7 @@ echo $(descend 2)'
 # These four pinned the old suppressed self-tail loop, which no program can
 # reach now: each spelling of it is SB4076.
 run_sash 'fn descend -> int {
-int n=$(($1))
+int n=$((${1:?}))
 /bin/false
 if (( n == 0 )) { return 7 }
 int next=$((n - 1))
@@ -3721,7 +3758,7 @@ echo $(descend 2)'
    && $err == *"binds the int that function 'descend' returns"* ]]; chk supval.10
 
 run_sash 'fn descend -> int {
-int n=$(($1))
+int n=$((${1:?}))
 if (( n == 0 )) { /bin/false; return 7 }
 int next=$((n - 1))
 return $(- descend $next)
@@ -3731,7 +3768,7 @@ echo $(- descend 10000)'
    && $err == *':7:6: error [SB4076]'* ]]; chk supval.11
 
 run_sash 'fn descend -> int {
-int n=$(($1))
+int n=$((${1:?}))
 if (( n == 1 )) { /bin/false }
 if (( n == 0 )) { return 7 }
 int next=$((n - 1))
@@ -3742,7 +3779,7 @@ echo $(descend 2)'
    && $err == *"binds the int that function 'descend' returns"* ]]; chk supval.12
 
 run_sash 'fn descend -> int {
-int n=$(($1))
+int n=$((${1:?}))
 if (( n == 0 )) { /bin/false; return 7 }
 int next=$((n - 1))
 return $(descend $next)
@@ -3752,7 +3789,7 @@ echo $(descend 2)'
 
 SASH_CFLAGS=--no-taint run_sash 'fn zero { echo 0; /bin/false }
 fn descend -> int {
-int n=$(($1))
+int n=$((${1:?}))
 if (( n == 0 )) { return 7 }
 return $(- descend $(zero))
 }

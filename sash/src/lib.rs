@@ -822,7 +822,12 @@ fn run_structural_checks(
     // `desugar_write`, which synthesises exactly that form internally.
     vdiags.extend(validate::check_echo_no_flags(program));
     exit_on_diagnostics(input, &vdiags);
-    exit_on_diagnostics(input, &validate::check_discard_reads(program));
+    // SB5056 and SB5017/SB5018 judge reads by source name, before bindings.
+    // They follow `validate()`'s batch because the read walk relies on its
+    // SB4020 to keep an assignment out of `$(( … ))`.
+    let mut reads = validate::check_discard_reads(program);
+    reads.extend(validate::check_rejected_reads(program));
+    exit_on_diagnostics(input, &reads);
 }
 
 /// Report a failing batch and stop.

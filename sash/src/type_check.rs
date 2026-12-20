@@ -297,6 +297,7 @@ fn check_arith_expr_rules(
     check_arith_default_literals(a, checks);
     check_arith_bare_map_subscript(a, span, env, &mut checks.errors);
     check_arith_expansion_string_cell(a, span, env, &mut checks.errors);
+    walk_arith_value_defaults(a, env, checks);
 }
 
 fn check_sexpr_string_producers(stmt: &Statement, env: &TypeEnv, checks: &mut DefaultChecks) {
@@ -526,7 +527,7 @@ fn check_sexpr_intrinsic_operands(
         return;
     };
     check_len_operand(&cmd, span, env, errors);
-    check_string_intrinsic_operands(&cmd, span, env, errors);
+    check_string_intrinsic_operands(&cmd, Spelling::Sexpr, span, env, errors);
 }
 
 /// The variables an arithmetic tree reads as integer operands (`x`, `$x`,
@@ -623,10 +624,12 @@ fn check_string_scalar_operand(
     env: &TypeEnv,
     errors: &mut Vec<TypeError>,
 ) {
-    if Some(name) != exempt_source
-        && env.types.vars.contains_key(name)
-        && env.var_type(name) == VarType::String
-    {
+    if Some(name) == exempt_source {
+        return;
+    }
+    if crate::ir::positional_arg_index(name).is_some() {
+        errors.push(positional_operand_error(name, span));
+    } else if env.types.vars.contains_key(name) && env.var_type(name) == VarType::String {
         errors.push(TypeError {
             message: format!(
                 "bare string `{name}` in arithmetic — a string→int conversion must \
@@ -635,6 +638,22 @@ fn check_string_scalar_operand(
             ),
             span,
         });
+    }
+}
+
+/// DD#77 D1 for a positional. `$1` reads `${args[0]}` (DD#75 §5), and an
+/// argument is a string whatever the caller passed, so the bare form owes the
+/// same disposition as the cell. Without this, `$1` converted silently: `f abc`
+/// made `$(( $1 + 0 ))` 0, while `${args[0]}` was rejected.
+fn positional_operand_error(name: &str, span: Span) -> TypeError {
+    TypeError {
+        message: format!(
+            "positional `${name}` in arithmetic — an argument is a string, so (like \
+             a string variable, DD#77) the string→int conversion must carry a \
+             disposition: `${{{name}:-N}}` (default N if not an integer) or \
+             `${{{name}:?msg}}` (abort if not an integer)."
+        ),
+        span,
     }
 }
 
@@ -670,6 +689,24 @@ fn check_arith_default_literals(a: &ArithExpr, checks: &mut DefaultChecks) {
                 ),
                 span: inner.span,
             });
+        }
+    });
+}
+
+/// The value context inside an arithmetic tree. A root `${…}`'s own `:-`
+/// default is arithmetic, `check_arith_default_literals`' rule, but its cell
+/// index (an array index, a quoted map key) holds ordinary words again, and an
+/// int subject's default there follows `check_int_value_defaults`' rule. That
+/// walk stops at `$(( … ))` and the arithmetic one checks only roots, so a
+/// nested `${n:-hello}` was checked by neither and reached int lowering, an
+/// ICE, in both spellings (journal 726). Driven from `check_arith_expr_rules`,
+/// which already sees `(( … ))` as well as `$(( … ))`.
+fn walk_arith_value_defaults(a: &ArithExpr, env: &TypeEnv, checks: &mut DefaultChecks) {
+    crate::ir::walk_arith_expansion_roots(a, &mut |root| {
+        if let ExprKind::ParameterExpansion(pe) = &root.kind {
+            walk_pe_children(pe, env, checks);
+        } else {
+            walk_value_default(root, env, checks);
         }
     });
 }
@@ -710,7 +747,8 @@ fn check_default_literal(operand: Option<&Expr>, checks: &mut DefaultChecks) -> 
 /// non-literal `D` (a string `hello`, an interpolation `$y`, `0xZZ`, or an
 /// empty default) would make the disposition mixed-type, so reject it (SB4030).
 /// Arithmetic-context PEs are owned by `check_arith_default_literals`, so this
-/// walk treats `$(( … ))` as opaque (no duplicate diagnostic).
+/// walk treats `$(( … ))` as opaque (no duplicate diagnostic). The value
+/// context nested inside one is walked by `walk_arith_value_defaults`.
 fn check_int_value_defaults(stmt: &Statement, env: &TypeEnv, checks: &mut DefaultChecks) {
     stmt.direct_exprs(&mut |e| walk_value_default(e, env, checks));
 }
@@ -719,6 +757,10 @@ fn check_int_value_defaults(stmt: &Statement, env: &TypeEnv, checks: &mut Defaul
 /// with a non-literal default. Mirrors `walk_expr_tree` but stops at
 /// `ExprKind::Arithmetic` (owned by `check_arith_default_literals`). A thin
 /// dispatcher — each arm delegates so the traversal stays flat.
+///
+/// **Total over `ExprKind` on purpose — do not add a wildcard.** The `_` this
+/// replaced skipped a `$(<…)` path, so `$(<${n:-hello})` on an `int n`
+/// reached lowering with a mixed-type disposition and panicked there.
 fn walk_value_default(expr: &Expr, env: &TypeEnv, checks: &mut DefaultChecks) {
     match &expr.kind {
         ExprKind::ParameterExpansion(pe) => walk_pe_default(pe, expr.span, env, checks),
@@ -729,16 +771,24 @@ fn walk_value_default(expr: &Expr, env: &TypeEnv, checks: &mut DefaultChecks) {
         // Statement recursion owns command substitutions and their slot scope.
         ExprKind::CommandSubstitution(_) => {}
         ExprKind::Subscript { index, .. } => walk_value_default(index, env, checks),
+        ExprKind::SlurpFile(path) => walk_value_default(path, env, checks),
         ExprKind::Test(t) => walk_value_test(t, env, checks),
-        // `$(( … ))` defaults are owned by check_arith_default_literals.
+        // `$(( … ))` belongs to the arithmetic pass: its roots' defaults are
+        // check_arith_default_literals', and what they contain comes back here
+        // through walk_arith_value_defaults.
         ExprKind::Arithmetic(_) => {}
-        _ => {}
+        ExprKind::Literal(_) | ExprKind::SingleQuoted(_) | ExprKind::SimpleExpansion(_) => {}
     }
 }
 
 /// Check a `${…}` node, then descend into its cell index and default operand.
 fn walk_pe_default(pe: &ParameterExpansion, span: Span, env: &TypeEnv, checks: &mut DefaultChecks) {
     check_int_pe_default(pe, span, env, checks);
+    walk_pe_children(pe, env, checks);
+}
+
+/// A `${…}` node's cell index and default operand, without the node itself.
+fn walk_pe_children(pe: &ParameterExpansion, env: &TypeEnv, checks: &mut DefaultChecks) {
     if let Some(index) = pe.index.as_deref() {
         walk_value_default(index, env, checks);
     }
@@ -1706,6 +1756,7 @@ fn string_operand_slots(name: &str) -> Option<std::ops::Range<usize>> {
 /// substring diagnostic above recommends.
 fn check_string_intrinsic_operands(
     c: &Command,
+    spelling: Spelling,
     span: Span,
     env: &TypeEnv,
     errors: &mut Vec<TypeError>,
@@ -1722,37 +1773,65 @@ fn check_string_intrinsic_operands(
             continue;
         }
         errors.push(TypeError {
-            message: int_operand_message(&name, arg),
+            message: int_operand_message(&name, arg, spelling),
             span,
         });
     }
 }
 
+/// Which spelling of an intrinsic call a diagnostic advises about.
+#[derive(Clone, Copy)]
+enum Spelling {
+    /// `$(strlen $t)`: the operand can be quoted in place.
+    Command,
+    /// `(strlen $t)` inside arithmetic: it cannot — a quoted operand there is
+    /// a parse error (SB4020), and a nested `$( … )` is SB4035.
+    Sexpr,
+}
+
 /// The SB4030 message for an int operand of a string intrinsic, naming the
 /// variable when the operand is a plain expansion.
-fn int_operand_message(name: &str, arg: &Expr) -> String {
+fn int_operand_message(name: &str, arg: &Expr, spelling: Spelling) -> String {
     if let Some(array) = splat_collection_name(&arg.kind) {
         return format!(
             "`{name}` expects string operands but `@{array}` expands integer elements; \
              construct a string array with explicit element conversions"
         );
     }
-    let operand = match &arg.kind {
+    let operand = int_operand_phrase(&arg.kind);
+    match spelling {
+        Spelling::Sexpr => format!(
+            "`{name}` is a string operation but {operand} — an int is not \
+             implicitly text, and an arithmetic call cannot quote its operand. \
+             Convert explicitly by storing the double-quoted operand first, \
+             e.g. `text=\"${{…}}\"` then `({name} $text)`"
+        ),
+        Spelling::Command => format!(
+            "`{name}` is a string operation but {operand} — an int is not \
+             implicitly text. Convert explicitly by double-quoting the operand, \
+             e.g. `$({name} {})`",
+            command_example_args(name)
+        ),
+    }
+}
+
+/// Why an intrinsic's operand is int-typed, as SB4030 words it.
+fn int_operand_phrase(kind: &ExprKind) -> String {
+    match kind {
         ExprKind::SimpleExpansion(v) => format!("`{v}` is an int variable"),
         ExprKind::Subscript { .. } => "that element is int-typed".to_string(),
         ExprKind::Arithmetic(_) => "an arithmetic expansion is int-typed".to_string(),
         _ => "that operand is int-typed".to_string(),
-    };
-    let example_args = if name == "arg" {
+    }
+}
+
+/// The operands a `$( … )` example shows: `arg` takes an index before its text.
+fn command_example_args(name: &str) -> &'static str {
+    if name == "arg" {
         "N \"${…}\""
     } else {
         "\"${…}\" …"
-    };
-    format!(
-        "`{name}` is a string operation but {operand} — an int is not \
-         implicitly text. Convert explicitly by double-quoting the operand, \
-         e.g. `$({name} {example_args})`"
-    )
+    }
 }
 
 /// `[[ ]]` compares strings, so a whole-int operand there is an implicit
@@ -2203,28 +2282,41 @@ fn array_index_error(name: &str, index: &Expr, env: &TypeEnv) -> String {
              declare `map {name}` for string keys"
         );
     }
-    let Some(v) = index_var_name(index) else {
-        return format!(
+    match index_var_name(index) {
+        Some(v) => var_index_error(name, v, env),
+        None => format!(
             "non-integer index on indexed array '{name}' — an int-indexed array is \
              indexed by number (DD#80). Use an integer literal, an `int` variable \
              (`${{{name}[$i]}}`), or `$(( … ))`; declare `map {name}` for string keys"
-        );
+        ),
+    }
+}
+
+/// `array_index_error` for a variable index, `${a[$v]}`.
+///
+/// A variable with no recorded type is not a mistake the author can see by
+/// reading the subscript, so say which fact is missing rather than only which
+/// spelling is wrong. A positional cannot be declared `int`.
+fn var_index_error(name: &str, v: &str, env: &TypeEnv) -> String {
+    let positional = crate::ir::positional_arg_index(v).is_some();
+    let why = match (positional, env.is_declared_str(v)) {
+        (true, _) => format!("`${v}` is an argument (always a string)"),
+        (false, true) => format!("`${v}` is string-typed"),
+        (false, false) => format!("`${v}` is not int-typed"),
     };
-    // A variable with no recorded type is not a mistake the author can see by
-    // reading the subscript, so say which fact is missing rather than only
-    // which spelling is wrong.
-    let why = if env.is_declared_str(v) {
-        format!("`${v}` is string-typed")
+    let declare = if positional {
+        format!("Declare `map {name}` for string keys")
     } else {
-        format!("`${v}` is not int-typed")
+        format!(
+            "Declaring `int {v}=…` also works when the value is an integer by \
+             construction; declare `map {name}` for string keys"
+        )
     };
     format!(
         "non-integer index on indexed array '{name}' — {why}, and an int-indexed \
          array is indexed by number (DD#80). Convert it: \
          `${{{name}[$(( ${{{v}:?not a number}} ))]}}` (abort if it isn't an integer) \
-         or `${{{name}[$(( ${{{v}:-0}} ))]}}` (0 if it isn't). Declaring `int {v}=…` \
-         also works when the value is an integer by construction; declare \
-         `map {name}` for string keys"
+         or `${{{name}[$(( ${{{v}:-0}} ))]}}` (0 if it isn't). {declare}"
     )
 }
 
@@ -2909,7 +3001,7 @@ fn check_command(c: &Command, span: Span, env: &mut TypeEnv, errors: &mut Vec<Ty
     check_keys_operand(c, span, env, errors);
     check_slice_bounds(c, env, errors);
     check_len_operand(c, span, env, errors);
-    check_string_intrinsic_operands(c, span, env, errors);
+    check_string_intrinsic_operands(c, Spelling::Command, span, env, errors);
     check_int_sink_operands(c, span, env, errors);
 }
 
