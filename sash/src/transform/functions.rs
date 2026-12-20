@@ -10,22 +10,70 @@ use crate::ssa::*;
 
 use super::statements::lower_stmts;
 
-/// DD#75 §5: bind the callee's implicit `args` array (0-indexed) from the
-/// call's argument values, and mark `args` a collection for the inlined scope
-/// so subscript/splat/length ops use the indexed-array path. `$1..$9`/`$@`/`$#`
-/// desugar to reads of this array (see `simple_expansion_to_value`).
-/// DD#75 §5: materialize the callee's implicit `args` array (0-indexed,
-/// read-only) under a FRESH unique name, so nested/recursive calls never
-/// collide — no save/restore of the array itself is needed. Records the name
-/// as the current positional scope; `$1..$9`/`$@`/`$#` (and a user-written
-/// `args`) resolve against it (see `positional_to_value`/`resolve_args_name`).
+/// Bind function `name`'s named parameters ([`bind_params`]), then
+/// materialize the remaining actuals as its implicit `args` array (DD#75 §5:
+/// 0-indexed, read-only) under a FRESH unique name, so nested/recursive calls
+/// never collide — no save/restore of the array itself is needed. Records the
+/// name as the current positional scope; `$1..$9`/`$@`/`$#` (and a
+/// user-written `args`) resolve against it (see
+/// `positional_to_value`/`resolve_args_name`).
 pub(super) fn setup_callee_args(
+    name: &str,
     arg_values: &[SsaValue],
     ssa: &mut SsaProgram,
     state: &mut VersionState,
     block: BlockId,
 ) {
-    state.current_args_name = materialize_args(arg_values, ssa, state, block).name;
+    let rest = bind_params(name, arg_values, ssa, state, block);
+    state.current_args_name = materialize_args(rest, ssa, state, block).name;
+}
+
+/// DD#141 rule 3: bind function `name`'s named parameters to the call's
+/// leading scalar actuals in `block`, returning the rest, which become its
+/// `args`. Each parameter takes its checked type, so an int actual is copied
+/// as an int and never passes through a string. A parameter the call does not
+/// supply (an arity error, already reported, or the definition's template)
+/// takes its meaningful zero: no lowered body reads a parameter its entry left
+/// unbound.
+pub(super) fn bind_params<'a>(
+    name: &str,
+    actuals: &'a [SsaValue],
+    ssa: &mut SsaProgram,
+    state: &mut VersionState,
+    block: BlockId,
+) -> &'a [SsaValue] {
+    let params = callee_params(name, state);
+    for (index, param) in params.iter().enumerate() {
+        let value = actuals
+            .get(index)
+            .cloned()
+            .unwrap_or_else(|| param_zero(param, state));
+        let target = state.define(param);
+        ssa.block_mut(block)
+            .insts
+            .push(SsaInst::Assign { target, value });
+    }
+    &actuals[params.len().min(actuals.len())..]
+}
+
+/// The bound names of function `name`'s named parameters, in order.
+fn callee_params(name: &str, state: &VersionState) -> Vec<String> {
+    state
+        .function_facts
+        .scalars
+        .get(name)
+        .expect("every source function has a retained scalar signature")
+        .params
+        .clone()
+}
+
+/// A parameter's meaningful zero (DD#62). No call deciding its type leaves it
+/// a string, as the checker reads it.
+fn param_zero(param: &str, state: &VersionState) -> SsaValue {
+    match state.type_map.get(param) {
+        Some(VarType::Int) => SsaValue::Literal("0".to_string()),
+        Some(VarType::String) | None => SsaValue::Literal(String::new()),
+    }
 }
 
 pub(super) fn materialize_args(
@@ -139,22 +187,6 @@ pub(super) fn restore_caller_slots(
     state: &mut VersionState,
 ) {
     state.collection_slots = saved;
-}
-
-/// DD#100: split a call's arguments into the scalar ones (which become the
-/// callee's `args`) and the collection ones (`=name` → `A`..`E`). Part C puts
-/// the scalars first, but the split is by form, not position, so a misordered
-/// call still lowers coherently while the validator reports it.
-pub(super) fn split_call_args(args: &[Expr]) -> (Vec<&Expr>, Vec<String>) {
-    let mut scalars = Vec::new();
-    let mut colls = Vec::new();
-    for a in args {
-        match crate::ir::collection_arg_name(a) {
-            Some(n) => colls.push(n),
-            None => scalars.push(a),
-        }
-    }
-    (scalars, colls)
 }
 
 /// Save the *name* of the current positional scope (a cheap string — the array
@@ -1268,25 +1300,61 @@ fn local_initial_value(name: &str, state: &mut VersionState) -> SsaValue {
 }
 
 /// DD#27/§5: emit a self tail-call as a loop back-edge. Rebinds the current
-/// function's `args` array to `new_args` (evaluated in the caller-of-the-tail
-/// scope, i.e. reading the current iteration's values) and branches to the
-/// loop header. Returns a fresh (dead) block for any trailing lowering. Shared
-/// by the two `return`-lowering sites (int `$(( (F …) ))` and producer
-/// `return F …`).
+/// function's named parameters and `args` array from `new_args` (evaluated in
+/// the caller-of-the-tail scope, i.e. reading the current iteration's values)
+/// and branches to the loop header. Returns a fresh (dead) block for any
+/// trailing lowering. Shared by the two `return`-lowering sites (int
+/// `$(( (F …) ))` and producer `return F …`).
+///
+/// Every version of a name shares its one storage slot, so the rebinding is a
+/// parallel assignment: each new parameter value is computed into a temporary
+/// before any parameter is overwritten, and `args` is rebuilt while the
+/// parameters still hold this iteration's values. Otherwise `return f $b $a`
+/// would read the `a` it had just written.
 pub(super) fn emit_tail_call(
-    header: usize,
-    args_name: &str,
+    (func, header, args_name): (&str, usize, &str),
     new_args: Vec<SsaValue>,
     ssa: &mut SsaProgram,
     state: &mut VersionState,
     mut block: BlockId,
 ) -> BlockId {
     let new_args = lift_int_func_args(new_args, ssa, state, &mut block);
+    let params = callee_params(func, state);
+    let staged: Vec<(String, VarRef)> = params
+        .into_iter()
+        .enumerate()
+        .map(|(index, param)| {
+            let value = new_args
+                .get(index)
+                .cloned()
+                .unwrap_or_else(|| param_zero(&param, state));
+            let var_type = state
+                .type_map
+                .get(&param)
+                .copied()
+                .unwrap_or(VarType::String);
+            let temp = state.reserve_temp_name(format!("__tail_{param}"), var_type);
+            let target = state.define(&temp);
+            ssa.block_mut(block).insts.push(SsaInst::Assign {
+                target: target.clone(),
+                value,
+            });
+            (param, target)
+        })
+        .collect();
+    let rest = new_args[staged.len().min(new_args.len())..].to_vec();
     let av = state.define(args_name);
     ssa.block_mut(block).insts.push(SsaInst::Assign {
         target: av,
-        value: SsaValue::IndexedArray(new_args),
+        value: SsaValue::IndexedArray(rest),
     });
+    for (param, temp) in staged {
+        let target = state.define(&param);
+        ssa.block_mut(block).insts.push(SsaInst::Assign {
+            target,
+            value: SsaValue::Var(temp),
+        });
+    }
     ssa.block_mut(block).terminator = Terminator::Goto(header);
     ssa.new_block("after_tail_call")
 }
@@ -1320,8 +1388,9 @@ pub(super) fn inline_int_func(
     let saved_slots = setup_callee_slots(colls, state);
     let saved_ro = enter_fn_body_scope(state);
 
-    // DD#75 §5: materialize the implicit `args` array (0-indexed).
-    setup_callee_args(args, ssa, state, *block);
+    // DD#75 §5: materialize the implicit `args` array (0-indexed), after
+    // binding any named parameters (DD#141).
+    setup_callee_args(name, args, ssa, state, *block);
 
     // Save exit status
     let saved_status = state.lookup("?");

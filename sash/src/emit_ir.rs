@@ -7,7 +7,7 @@ use crate::{PreparedProgram, TaintEnforcement};
 
 mod facts;
 
-pub(crate) const IR_VERSION: u64 = 11;
+pub(crate) const IR_VERSION: u64 = 12;
 
 pub(crate) fn emit_ir(prepared: &PreparedProgram) -> String {
     let ssa_taint = prepared
@@ -251,8 +251,21 @@ fn function(value: &Function) -> Value {
     };
     json!({
         "kind": "function", "name": value.name,
+        "parameters": sequence(&value.params, parameter),
         "return_annotation": annotation, "body": body(&value.body),
     })
+}
+
+/// DD#141: a named parameter as written; the calls decide an unannotated
+/// one's type, in `facts.types`.
+fn parameter(value: &Param) -> Value {
+    node(
+        value.source,
+        json!({
+            "kind": "parameter", "name": value.name,
+            "annotation": value.annotation.map(var_type),
+        }),
+    )
 }
 
 fn decl_assignment(value: &DeclAssignment) -> Value {

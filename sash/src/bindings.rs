@@ -409,11 +409,35 @@ impl Resolver {
     }
 
     fn function(&mut self, f: &mut Function, node: Option<NodeId>) {
-        let globals = self.globals.clone();
+        let mut scope = self.globals.clone();
         let owner = self
             .names
             .add_scope(ScopeKind::Function(f.name.clone()), node);
-        self.scope(&mut f.body, &globals, owner);
+        for param in &mut f.params {
+            self.parameter(param, &mut scope, owner);
+        }
+        self.scope(&mut f.body, &scope, owner);
+    }
+
+    /// DD#141 rule 8: a named parameter is a private local of its function.
+    /// It is bound before the body, so the body's reads resolve to it and a
+    /// body write cannot introduce a second local of the same name. A `_`
+    /// parameter discards its actual (DD#98) and is visible to nothing.
+    fn parameter(&mut self, param: &mut Param, scope: &mut Scope, owner: ScopeId) {
+        self.own_node(param.source, owner);
+        let site = Site {
+            source: param.source,
+            span: param.span,
+        };
+        let bound = if is_discard_binder(&param.name) {
+            self.local(owner, "_")
+        } else {
+            let bound = self.local(owner, &param.name);
+            scope.insert(param.name.clone(), bound.clone());
+            bound
+        };
+        param.name = bound;
+        self.reference(site, &param.name, owner, BindingRole::Target);
     }
 
     /// `span` is the declaration statement's: a declared name has no span of

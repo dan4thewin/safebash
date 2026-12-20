@@ -218,3 +218,26 @@ loop with a redirected `readline b < pread-in` inside. It reports SB4077 at
 3:5, then SB4072 at 6:1, `fn h`'s closing brace. The same loop at top level
 reports SB4077 alone. pread.44 asserts only SB4077's text; it can also assert
 that SB4072 is absent once gate 1 holds, beside v1, w2 and cs1 in gate 3.
+
+## Note, 2026-12-20 (DD#141 parameter lists, branch `dd141-named-parameters`)
+
+DD#141's parameter-list refusals are more instances of the second shape: the
+error comes before the body's `{`. Each malformed list reports its own
+diagnostic and then SB4072 at the body's `}`. For example, `fn f(int a, b) {
+echo hi; }` gives SB4080 at 1:13, then SB4072 at 1:27. Base gave the same
+SB4072 after its generic SB4014 "expected ')' after '('", so the cascade
+itself is not new. The parameter lists add one more symptom. When `recover`
+stops inside the list, the leftover `)` adds SB4014 "expected expression"
+before the SB4072:
+
+| Id | Program | Diagnostics |
+|---|---|---|
+| p1 | `fn f(a,` / `b) { echo hi; }` | SB4080 1:5; SB4014 2:2; SB4072 2:15 |
+| p2 | `fn f(a # c` / `) { echo hi; }` | SB4080 1:5; SB4014 2:1; SB4072 2:14 |
+| p3 | `fn f(` / `) { echo hi; }` | SB4080 1:5; SB4014 2:1; SB4072 2:14 |
+| p4 | `fn f(;) { echo hi; }` | SB4080 1:6; SB4014 1:7; SB4072 1:20 |
+
+Base compiled p3 and p4 as empty lists. Rejecting them is a DD#141 choice
+reported to DG; this note records only the recovery. Fix (b) has to skip the
+rest of the parameter list as well as the body. Otherwise p1-p4 keep their
+SB4014.

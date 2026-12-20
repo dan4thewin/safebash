@@ -290,6 +290,25 @@ pub fn render(doc: &Value, options: &Options) -> R<String> {
     Ok(out)
 }
 
+/// A DD#141 named parameter, spelled as the source declares it.
+fn parameter(v: &Value) -> R<String> {
+    let p = as_node(v)?;
+    if p.kind != "parameter" {
+        return Err(format!(
+            "invalid IR: expected a parameter, found {}",
+            p.kind
+        ));
+    }
+    let p = p.fields(&["name", "annotation"])?;
+    let name = p.str("name")?;
+    Ok(match p.opt("annotation") {
+        None => name.to_string(),
+        Some(Value::String(s)) if s == "int" => format!("int {name}"),
+        Some(Value::String(s)) if s == "string" => format!("str {name}"),
+        Some(other) => return Err(format!("invalid IR: parameter annotation {other}")),
+    })
+}
+
 /// A trace note. The runtime writes each note as one record.
 fn trace_echo(text: &str) -> String {
     format!("NB \"{text}\"")
@@ -555,15 +574,26 @@ impl Printer {
                 self.case(n, ind)?
             }
             "function" => {
-                let n = n.fields(&["name", "return_annotation", "body"])?;
+                let n = n.fields(&["name", "parameters", "return_annotation", "body"])?;
                 let name = n.str("name")?;
+                let params = n
+                    .arr("parameters")?
+                    .iter()
+                    .map(parameter)
+                    .collect::<R<Vec<_>>>()?;
+                // An empty list is a positional function, as is `fn f()`.
+                let params = if params.is_empty() {
+                    String::new()
+                } else {
+                    format!("({})", params.join(", "))
+                };
                 let result = match n.opt("return_annotation") {
                     None => String::new(),
                     Some(Value::String(s)) if s == "int" => " -> int".into(),
                     Some(other) => return Err(format!("invalid IR: return annotation {other}")),
                 };
                 let body = self.block(n.get("body"), ind, Some(format!("fn {name}")))?;
-                format!("fn {name}{result} {body}")
+                format!("fn {name}{params}{result} {body}")
             }
             "redirected" => {
                 let n = n.fields(&["statement", "redirects"])?;

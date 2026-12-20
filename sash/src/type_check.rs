@@ -97,6 +97,43 @@ struct TypeEnv {
     /// cleared: a fill fixes the name's kind for the whole program (DD#86),
     /// and `check_assignment_shape` judges whole assignments to it.
     filled: HashSet<String>,
+    /// DD#141: each named function's parameters, by bound name, in order.
+    named: HashMap<String, Vec<String>>,
+    /// DD#141: every named parameter's decided type, by bound name.
+    params: HashMap<String, ParamInfo>,
+}
+
+/// DD#141 rule 5: how the calls typed one named parameter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ParamDecision {
+    /// Rule 2: the definition wrote `int`/`str`, so the calls are checked.
+    Annotated(VarType),
+    /// The calls agree; `by` is the first one that decided it.
+    Called { ty: VarType, by: Span },
+    /// The calls disagree, which is their error. Int keeps a forwarding
+    /// cycle's types rising, so the inference still converges.
+    Conflict,
+    /// Only bare numeric literals reach it, and they decide nothing.
+    LiteralOnly,
+    /// No call reaches it with a value of known type.
+    Unconstrained,
+}
+
+impl ParamDecision {
+    fn declared(self) -> Option<VarType> {
+        match self {
+            Self::Annotated(ty) | Self::Called { ty, .. } => Some(ty),
+            Self::Conflict => Some(VarType::Int),
+            Self::LiteralOnly => Some(VarType::String),
+            Self::Unconstrained => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ParamInfo {
+    function: String,
+    decision: ParamDecision,
 }
 
 impl TypeEnv {
@@ -132,6 +169,8 @@ impl TypeEnv {
             assoc_arrays: HashSet::new(),
             declared_str: HashSet::new(),
             filled: HashSet::new(),
+            named: HashMap::new(),
+            params: HashMap::new(),
         }
     }
 
@@ -182,6 +221,13 @@ impl TypeEnv {
         crate::ir::is_collection_slot(name) && !self.known_slots.contains(name)
     }
 
+    /// DD#141: a parameter no call has typed yet, like an uncalled slot.
+    fn is_unconstrained_param(&self, name: &str) -> bool {
+        self.params
+            .get(name)
+            .is_some_and(|p| p.decision.declared().is_none())
+    }
+
     fn declare(&mut self, name: &str, vtype: VarType) {
         if self.bound.contains(name) {
             assert_eq!(
@@ -197,14 +243,14 @@ impl TypeEnv {
 
 enum ExpressionType {
     Known(VarType),
-    UnconstrainedSlot(VarType),
+    Unconstrained(VarType),
     Structural,
 }
 
 fn binding_expression_type(name: &str, env: &TypeEnv) -> ExpressionType {
     let ty = env.var_type(name);
-    if env.is_slot(name) {
-        ExpressionType::UnconstrainedSlot(ty)
+    if env.is_slot(name) || env.is_unconstrained_param(name) {
+        ExpressionType::Unconstrained(ty)
     } else {
         ExpressionType::Known(ty)
     }
@@ -213,7 +259,7 @@ fn binding_expression_type(name: &str, env: &TypeEnv) -> ExpressionType {
 /// The existing checker's provisional answer is not an inferred slot signature.
 fn expr_type(expr: &Expr, env: &TypeEnv) -> VarType {
     match expression_type(expr, env) {
-        ExpressionType::Known(ty) | ExpressionType::UnconstrainedSlot(ty) => ty,
+        ExpressionType::Known(ty) | ExpressionType::Unconstrained(ty) => ty,
         ExpressionType::Structural => VarType::String,
     }
 }
@@ -630,14 +676,13 @@ fn check_string_scalar_operand(
     if crate::ir::positional_arg_index(name).is_some() {
         errors.push(positional_operand_error(name, span));
     } else if env.types.vars.contains_key(name) && env.var_type(name) == VarType::String {
-        errors.push(TypeError {
-            message: format!(
-                "bare string `{name}` in arithmetic — a string→int conversion must \
-                 carry a disposition: `${{{name}:-N}}` (default N if not an integer) \
-                 or `${{{name}:?msg}}` (abort if not an integer)."
-            ),
-            span,
-        });
+        let mut message = format!(
+            "bare string `{name}` in arithmetic — a string→int conversion must \
+             carry a disposition: `${{{name}:-N}}` (default N if not an integer) \
+             or `${{{name}:?msg}}` (abort if not an integer)."
+        );
+        append_param_note(&mut message, name, env);
+        errors.push(TypeError { message, span });
     }
 }
 
@@ -860,15 +905,14 @@ fn check_int_pe_default(
         return;
     }
     let name = &pe.name;
-    checks.errors.push(TypeError {
-        message: format!(
-            "default for int `{name}` must be an integer literal (decimal or \
-             `0x`/`0o`/`0b`, e.g. `${{{name}:-0}}`) — an int `:-` default triggers on \
-             the identity element `0`, so the fallback must itself be an int, not a \
-             string, interpolation, or empty default."
-        ),
-        span,
-    });
+    let mut message = format!(
+        "default for int `{name}` must be an integer literal (decimal or \
+         `0x`/`0o`/`0b`, e.g. `${{{name}:-0}}`) — an int `:-` default triggers on \
+         the identity element `0`, so the fallback must itself be an int, not a \
+         string, interpolation, or empty default."
+    );
+    append_param_note(&mut message, name, env);
+    checks.errors.push(TypeError { message, span });
 }
 
 /// A sexpr callee that is not a valid int producer, as a type error — or
@@ -934,14 +978,10 @@ fn statement_callee_error(name: &str, span: Span) -> TypeError {
 /// `try_strlen_or_arrlen` emits `len_retired`, and the only AST producer of
 /// `arrlen` is `transform/pipelines.rs`, downstream of this pass.
 fn parameter_expansion_type(pe: &ParameterExpansion, env: &TypeEnv) -> ExpressionType {
-    let Some(op) = pe.operator.as_deref() else {
-        return binding_expression_type(&pe.name, env);
-    };
-    match op {
-        // Default and require dispositions preserve the subject's type.
-        ":-" | "-" | ":?" => binding_expression_type(&pe.name, env),
-        // All other strip ops (`%`, `#`, `/`, …) produce strings.
-        _ => ExpressionType::Known(VarType::String),
+    if preserves_subject_type(pe) {
+        binding_expression_type(&pe.name, env)
+    } else {
+        ExpressionType::Known(VarType::String)
     }
 }
 
@@ -1370,6 +1410,7 @@ pub fn type_check(program: &Program) -> Result<CheckedTypes, Vec<Diagnostic>> {
 
     for f in program.function_defs() {
         env.funcs.insert(f.name.clone(), f.return_type);
+        register_params(f, &mut env);
     }
 
     // DD#100: the full signature comes from the call sites, so infer it
@@ -1377,7 +1418,8 @@ pub fn type_check(program: &Program) -> Result<CheckedTypes, Vec<Diagnostic>> {
     (env.types.slot_signatures, env.types.collection_calls) =
         infer_collection_signatures(program, &mut errors);
 
-    check_body_types(program, &mut env, &mut errors);
+    let actuals = check_body_types(program, &mut env, &mut errors);
+    check_param_calls(&actuals, &env, &mut errors);
     run_stmt_pass(program, &env, &mut errors, check_subscript_keys);
 
     // DD#58/Option C: a string producer used in an arithmetic
@@ -1451,20 +1493,444 @@ pub fn type_check(program: &Program) -> Result<CheckedTypes, Vec<Diagnostic>> {
 /// Forward references and loop-carried copies may refine a first binding's
 /// default String to Int. Keep the prior facts, but not its binding order;
 /// only the stable pass's diagnostics describe the completed type map.
-fn check_body_types(program: &Program, env: &mut TypeEnv, errors: &mut Vec<TypeError>) {
+///
+/// DD#141 rule 5: the calls decide each named parameter's type, and a call
+/// may forward a parameter or a variable this pass only now typed, so the
+/// decisions join the same fixpoint. A class only rises (unknown → string →
+/// int), so the decisions converge; the stable pass's actuals are returned.
+fn check_body_types(
+    program: &Program,
+    env: &mut TypeEnv,
+    errors: &mut Vec<TypeError>,
+) -> Vec<ParamActual> {
     loop {
         let previous = env.clone();
         env.bound.clear();
         env.types.assignment_values.clear();
         env.types.integer_operands.clear();
         env.types.for_bindings.clear();
+        declare_params(env);
         let mut pending = Vec::new();
         check_program_bodies(program, env, &mut pending);
+        let mut actuals = Vec::new();
+        run_stmt_pass(program, env, &mut actuals, observe_param_actuals);
+        decide_params(&actuals, env);
         if *env == previous {
             errors.extend(pending);
-            return;
+            return actuals;
         }
     }
+}
+
+/// DD#141: seed each parameter with its annotation, or with no type until
+/// the calls decide one.
+fn register_params(f: &Function, env: &mut TypeEnv) {
+    if !f.is_named() {
+        return;
+    }
+    let names = f.params.iter().map(|p| p.name.clone()).collect();
+    env.named.insert(f.name.clone(), names);
+    for p in &f.params {
+        let decision = p
+            .annotation
+            .map_or(ParamDecision::Unconstrained, ParamDecision::Annotated);
+        let function = f.name.clone();
+        env.params
+            .insert(p.name.clone(), ParamInfo { function, decision });
+    }
+}
+
+/// A decided parameter is bound to its type for the whole pass.
+fn declare_params(env: &mut TypeEnv) {
+    let decided: Vec<(String, VarType)> = env
+        .params
+        .iter()
+        .filter_map(|(name, p)| Some((name.clone(), p.decision.declared()?)))
+        .collect();
+    for (name, ty) in decided {
+        env.declare(&name, ty);
+    }
+}
+
+/// DD#141 rule 5: one actual a call passes a named parameter.
+#[derive(Debug, Clone)]
+struct ParamActual {
+    param: String,
+    class: ActualClass,
+    /// The actual itself, where a disagreeing call is reported.
+    span: Span,
+    /// The call, which a later message names as the deciding one.
+    call: Span,
+    /// Rule 7: an arithmetic call `(f …)`, which binds ints.
+    sexpr: bool,
+    /// The parameter this actual forwards, whose own decision explains it.
+    forwards: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ActualClass {
+    /// A bare numeric literal, which decides nothing and fits either type.
+    Literal,
+    Int,
+    Str,
+    /// A value no call has typed yet: an unconstrained parameter or slot.
+    Unknown,
+}
+
+impl ActualClass {
+    fn decided(self) -> Option<VarType> {
+        match self {
+            Self::Int => Some(VarType::Int),
+            Self::Str => Some(VarType::String),
+            Self::Literal | Self::Unknown => None,
+        }
+    }
+}
+
+fn observe_param_actuals(stmt: &Statement, env: &TypeEnv, out: &mut Vec<ParamActual>) {
+    if let StmtKind::Command(c) = &stmt.kind {
+        observe_command_actuals(c, env, out);
+    }
+    let is_int_fn = |name: &str| env.funcs.get(name) == Some(&VarType::Int);
+    crate::resolve::walk_arith_call_sites(stmt, &is_int_fn, &mut |node, name| {
+        observe_sexpr_actuals(node, name, env, out);
+    });
+}
+
+/// Rule 3: a command call's leading scalar actuals bind the parameters.
+fn observe_command_actuals(c: &Command, env: &TypeEnv, out: &mut Vec<ParamActual>) {
+    let Some(params) = env.named.get(&expr_to_name(&c.name)) else {
+        return;
+    };
+    for (param, arg) in params.iter().zip(split_call_args(&c.args).0) {
+        // SB5087, at lowering, refuses a parameter this actual cannot fix.
+        if is_runtime_sized(arg) {
+            return;
+        }
+        out.push(ParamActual {
+            param: param.clone(),
+            class: actual_class(arg, env),
+            span: arg.span,
+            call: c.name.span,
+            sexpr: false,
+            forwards: typing_binding(arg)
+                .filter(|name| env.params.contains_key(*name))
+                .map(str::to_string),
+        });
+    }
+}
+
+/// Rule 7: an arithmetic call binds every parameter an int.
+fn observe_sexpr_actuals(node: &ArithExpr, name: &str, env: &TypeEnv, out: &mut Vec<ParamActual>) {
+    let (Some(params), ArithExprKind::FuncCall { args, .. }) = (env.named.get(name), &node.kind)
+    else {
+        return;
+    };
+    for (param, _) in params.iter().zip(args) {
+        out.push(ParamActual {
+            param: param.clone(),
+            class: ActualClass::Int,
+            span: node.span,
+            call: node.span,
+            sexpr: true,
+            forwards: None,
+        });
+    }
+}
+
+/// A splat or an elide, whose number of words is decided at run time — the
+/// AST shapes of `arg_min_tokens`' run-time arms.
+fn is_runtime_sized(arg: &Expr) -> bool {
+    match &arg.kind {
+        ExprKind::ParameterExpansion(pe) => {
+            splat_collection_name(&arg.kind).is_some() || pe.operator.as_deref() == Some(":~")
+        }
+        _ => false,
+    }
+}
+
+/// Rule 5: a bare numeric literal decides nothing; any other actual decides
+/// by its own checked type.
+fn actual_class(arg: &Expr, env: &TypeEnv) -> ActualClass {
+    if is_numeric_literal(arg) {
+        return ActualClass::Literal;
+    }
+    match expression_type(arg, env) {
+        ExpressionType::Known(VarType::Int) => ActualClass::Int,
+        ExpressionType::Known(VarType::String) | ExpressionType::Structural => ActualClass::Str,
+        ExpressionType::Unconstrained(_) => ActualClass::Unknown,
+    }
+}
+
+/// Rule 5: join each unannotated parameter's actuals, in source order.
+fn decide_params(actuals: &[ParamActual], env: &mut TypeEnv) {
+    let mut by_param: HashMap<&str, Vec<&ParamActual>> = HashMap::new();
+    for actual in actuals {
+        by_param.entry(&actual.param).or_default().push(actual);
+    }
+    for (name, info) in &mut env.params {
+        if matches!(info.decision, ParamDecision::Annotated(_)) {
+            continue;
+        }
+        let mut seen = by_param.remove(name.as_str()).unwrap_or_default();
+        seen.sort_by_key(|a| (a.span.line, a.span.col));
+        info.decision = decide_param(&seen);
+    }
+}
+
+fn decide_param(seen: &[&ParamActual]) -> ParamDecision {
+    let first = |class| seen.iter().find(|a| a.class == class).map(|a| a.call);
+    match (first(ActualClass::Int), first(ActualClass::Str)) {
+        (Some(_), Some(_)) => ParamDecision::Conflict,
+        (Some(by), None) => ParamDecision::Called {
+            ty: VarType::Int,
+            by,
+        },
+        (None, Some(by)) => ParamDecision::Called {
+            ty: VarType::String,
+            by,
+        },
+        (None, None) if seen.iter().any(|a| a.class == ActualClass::Literal) => {
+            ParamDecision::LiteralOnly
+        }
+        (None, None) => ParamDecision::Unconstrained,
+    }
+}
+
+/// What a disagreeing call is measured against.
+enum ParamExpectation<'a> {
+    /// Rule 6: the definition's annotation.
+    Annotated(VarType),
+    /// Rule 5: the first call that decided the parameter.
+    Call(&'a ParamActual),
+}
+
+impl ParamExpectation<'_> {
+    /// The type a call must pass, and the clause saying why.
+    fn want(&self) -> Option<(VarType, String)> {
+        match self {
+            ParamExpectation::Annotated(want) => Some((
+                *want,
+                format!("which is declared `{}`", annotation_keyword(*want)),
+            )),
+            ParamExpectation::Call(first) => {
+                let want = first.class.decided()?;
+                let why = format!(
+                    "which the call at {}:{} made {}",
+                    first.call.line,
+                    first.call.col,
+                    type_article(want)
+                );
+                Some((want, why))
+            }
+        }
+    }
+
+    fn first(&self) -> Option<&ParamActual> {
+        match self {
+            ParamExpectation::Annotated(_) => None,
+            ParamExpectation::Call(first) => Some(first),
+        }
+    }
+}
+
+/// Rules 5-7: report each call that disagrees with its parameter's type.
+fn check_param_calls(actuals: &[ParamActual], env: &TypeEnv, errors: &mut Vec<TypeError>) {
+    let mut sorted: Vec<&ParamActual> = actuals.iter().collect();
+    sorted.sort_by_key(|a| (a.span.line, a.span.col));
+    let mut deciding: HashMap<&str, &ParamActual> = HashMap::new();
+    for actual in sorted {
+        let Some(ty) = actual.class.decided() else {
+            continue;
+        };
+        let Some(expectation) = param_expectation(actual, env, &mut deciding) else {
+            continue;
+        };
+        if let Some(message) = param_call_error(actual, ty, &expectation, env) {
+            errors.push(TypeError {
+                message,
+                span: actual.span,
+            });
+        }
+    }
+}
+
+/// An annotated parameter is measured against its annotation. Under a
+/// conflict the first decided call in source order is the reference, so it is
+/// not itself reported. A parameter the calls agree on has nothing to check.
+fn param_expectation<'a>(
+    actual: &'a ParamActual,
+    env: &TypeEnv,
+    deciding: &mut HashMap<&'a str, &'a ParamActual>,
+) -> Option<ParamExpectation<'a>> {
+    match env.params[&actual.param].decision {
+        ParamDecision::Annotated(want) => Some(ParamExpectation::Annotated(want)),
+        ParamDecision::Conflict => {
+            let first = *deciding.entry(&actual.param).or_insert(actual);
+            (!std::ptr::eq(first, actual)).then_some(ParamExpectation::Call(first))
+        }
+        ParamDecision::Called { .. }
+        | ParamDecision::LiteralOnly
+        | ParamDecision::Unconstrained => None,
+    }
+}
+
+fn param_call_error(
+    actual: &ParamActual,
+    ty: VarType,
+    expectation: &ParamExpectation,
+    env: &TypeEnv,
+) -> Option<String> {
+    let (want, why) = expectation.want()?;
+    if ty == want {
+        return None;
+    }
+    let first = expectation.first();
+    let mut message = if actual.sexpr {
+        sexpr_param_message(actual, &why, env)
+    } else {
+        call_param_message(actual, ty, want, &why, first.is_some(), env)
+    };
+    let forwards = [
+        first.and_then(|f| f.forwards.as_deref()),
+        actual.forwards.as_deref(),
+    ];
+    for forwarded in forwards.into_iter().flatten() {
+        append_param_note(&mut message, forwarded, env);
+    }
+    Some(message)
+}
+
+/// Rule 7: an arithmetic call binds ints.
+fn sexpr_param_message(actual: &ParamActual, why: &str, env: &TypeEnv) -> String {
+    let param = &actual.param;
+    let function = &env.params[param].function;
+    format!(
+        "the arithmetic call `({function} …)` passes an int to parameter `{param}`, \
+         {why} — an arithmetic call binds ints, so it cannot feed a string \
+         parameter (DD#141 rule 7); capture `$({function} …)` instead"
+    )
+}
+
+fn call_param_message(
+    actual: &ParamActual,
+    ty: VarType,
+    want: VarType,
+    why: &str,
+    by_call: bool,
+    env: &TypeEnv,
+) -> String {
+    let param = &actual.param;
+    let function = &env.params[param].function;
+    let rule = if by_call {
+        " — every call must pass a parameter the same type (DD#141 rule 5)"
+    } else {
+        ""
+    };
+    format!(
+        "this call passes {} to parameter `{param}` of `{function}`, {why}{rule}{}",
+        type_article(ty),
+        conversion_hint(ty, want)
+    )
+}
+
+fn type_article(t: VarType) -> &'static str {
+    match t {
+        VarType::Int => "an int",
+        VarType::String => "a string",
+    }
+}
+
+fn annotation_keyword(t: VarType) -> &'static str {
+    match t {
+        VarType::Int => "int",
+        VarType::String => "str",
+    }
+}
+
+/// DD#141 rule 6: a body use that disagrees with a parameter's type says how
+/// the calls decided it, as a sentence of its own. An annotated parameter
+/// needs no explanation.
+fn append_param_note(message: &mut String, name: &str, env: &TypeEnv) {
+    let Some(note) = param_note(name, env) else {
+        return;
+    };
+    if !message.ends_with('.') {
+        message.push('.');
+    }
+    message.push(' ');
+    message.push_str(&note);
+}
+
+/// The note for the parameter an operand reads, if it reads one.
+fn note_expr_param(message: &mut String, expr: &Expr, env: &TypeEnv) {
+    if let Some(name) = typing_binding(expr) {
+        append_param_note(message, name, env);
+    }
+}
+
+fn param_note(name: &str, env: &TypeEnv) -> Option<String> {
+    let info = env.params.get(name)?;
+    let function = &info.function;
+    Some(match info.decision {
+        ParamDecision::Annotated(_) => return None,
+        ParamDecision::Called { ty, by } => format!(
+            "`{name}` is {} because the call at {}:{} passes one (DD#141 rule 5).",
+            type_article(ty),
+            by.line,
+            by.col
+        ),
+        ParamDecision::LiteralOnly => format!(
+            "`{name}` is a string: its calls pass only bare literals, which decide \
+             nothing (DD#141 rule 5). {}.",
+            annotate_advice(name, function, env)
+        ),
+        ParamDecision::Unconstrained => format!(
+            "No call passes `{name}` a typed value yet (DD#141 rule 5), so it is \
+             checked as a string. {}, or pass it an int.",
+            annotate_advice(name, function, env)
+        ),
+        ParamDecision::Conflict => format!(
+            "The calls to `{function}` disagree about `{name}`'s type (DD#141 \
+             rule 5); fix them first."
+        ),
+    })
+}
+
+/// Rule 2: an annotation is all or none.
+fn annotate_advice(name: &str, function: &str, env: &TypeEnv) -> String {
+    if env.named[function].len() == 1 {
+        format!("Declare it `int {name}`")
+    } else {
+        format!(
+            "Declare it `int {name}` and annotate `{function}`'s other parameters \
+             too (DD#141 rule 2)"
+        )
+    }
+}
+
+/// The binding whose type an expression carries unchanged, if any.
+fn typing_binding(expr: &Expr) -> Option<&str> {
+    match &expr.kind {
+        ExprKind::SimpleExpansion(name) | ExprKind::Subscript { name, .. } => Some(name),
+        ExprKind::ParameterExpansion(pe) => preserves_subject_type(pe).then_some(pe.name.as_str()),
+        ExprKind::Arithmetic(_)
+        | ExprKind::CommandSubstitution(_)
+        | ExprKind::Literal(_)
+        | ExprKind::DoubleQuoted(_)
+        | ExprKind::SingleQuoted(_)
+        | ExprKind::SlurpFile(_)
+        | ExprKind::Concat(_)
+        | ExprKind::Array(_)
+        | ExprKind::AssocArray(_)
+        | ExprKind::Test(_) => None,
+    }
+}
+
+/// Default and require dispositions preserve the subject's type; every other
+/// operator (`%`, `#`, `/`, …) produces a string.
+fn preserves_subject_type(pe: &ParameterExpansion) -> bool {
+    matches!(pe.operator.as_deref(), None | Some(":-" | "-" | ":?"))
 }
 
 fn check_program_bodies(program: &Program, env: &mut TypeEnv, errors: &mut Vec<TypeError>) {
@@ -1636,7 +2102,7 @@ fn record_scalar_type_at(
     };
     let ty = match ty {
         ExpressionType::Known(ty) => Some(ty),
-        ExpressionType::UnconstrainedSlot(_) => None,
+        ExpressionType::Unconstrained(_) => None,
         ExpressionType::Structural => return,
     };
     types.push((node, ty));
@@ -1672,12 +2138,14 @@ fn check_int_string_ops(stmt: &Statement, env: &TypeEnv, errors: &mut Vec<TypeEr
             return;
         };
         if pe.operator.as_deref() == Some("substring") && env.var_type(&pe.name) == VarType::Int {
+            let mut message = format!(
+                "substring of int variable `{0}` — a substring is a string \
+                 operation. Convert first: `s=\"${{{0}}}\"` then `${{s:1:2}}`",
+                pe.name
+            );
+            append_param_note(&mut message, &pe.name, env);
             errors.push(TypeError {
-                message: format!(
-                    "substring of int variable `{0}` — a substring is a string \
-                     operation. Convert first: `s=\"${{{0}}}\"` then `${{s:1:2}}`",
-                    pe.name
-                ),
+                message,
                 span: e.span,
             });
         }
@@ -1772,10 +2240,9 @@ fn check_string_intrinsic_operands(
         if ty != VarType::Int {
             continue;
         }
-        errors.push(TypeError {
-            message: int_operand_message(&name, arg, spelling),
-            span,
-        });
+        let mut message = int_operand_message(&name, arg, spelling);
+        note_expr_param(&mut message, arg, env);
+        errors.push(TypeError { message, span });
     }
 }
 
@@ -1897,7 +2364,7 @@ fn check_test_operand(
         return;
     }
     let hint = conversion_hint(VarType::Int, VarType::String);
-    let message = match context {
+    let mut message = match context {
         TestContext::Test => format!(
             "int value in a `[[ ]]` test, which compares strings{hint}, \
              or compare numbers with `(( … ))`"
@@ -1911,6 +2378,7 @@ fn check_test_operand(
              `attest n [[ -n \"$n\" ]]`)"
         ),
     };
+    note_expr_param(&mut message, operand, env);
     errors.push(TypeError {
         message,
         span: operand.span,
@@ -1954,10 +2422,9 @@ fn check_int_sink_operands(
             record_integer_operand(arg, value, env);
             continue;
         }
-        errors.push(TypeError {
-            message: int_sink_message(&name, arg),
-            span,
-        });
+        let mut message = int_sink_message(&name, arg);
+        note_expr_param(&mut message, arg, env);
+        errors.push(TypeError { message, span });
     }
 }
 
@@ -2160,11 +2627,13 @@ fn plain_read_proof(
         return Err(crate::redirect_proof::missing_proof(name));
     }
     if !quoted {
-        return Err(format!(
+        let mut message = format!(
             "redirect target `${0}` is an int — it is non-empty by type but \
              is not text. Double-quote it to convert: `\"${{{0}}}\"`",
             name
-        ));
+        );
+        append_param_note(&mut message, name, env);
+        return Err(message);
     }
     Ok(true)
 }
@@ -2225,7 +2694,8 @@ fn check_subscript_key_kind(
     } else {
         (!is_int_index(index, env)).then(|| array_index_error(name, index, env))
     };
-    if let Some(message) = message {
+    if let Some(mut message) = message {
+        note_expr_param(&mut message, index, env);
         errors.push(TypeError { message, span });
     }
 }
@@ -2304,7 +2774,8 @@ fn var_index_error(name: &str, v: &str, env: &TypeEnv) -> String {
         (false, true) => format!("`${v}` is string-typed"),
         (false, false) => format!("`${v}` is not int-typed"),
     };
-    let declare = if positional {
+    // Neither a positional nor a DD#141 parameter has a declaration to add.
+    let declare = if positional || env.params.contains_key(v) {
         format!("Declare `map {name}` for string keys")
     } else {
         format!(
@@ -2625,16 +3096,18 @@ fn element_conversion(to: VarType, var: &str) -> String {
 
 fn word_binding_error(f: &For, ltype: VarType, env: &TypeEnv) -> Option<TypeError> {
     let (word, rtype) = first_binding_mismatch(&f.words, ltype, env)?;
+    let mut message = format!(
+        "cannot bind {} value to {} loop variable `{}` — a `for` header \
+         binds its variable like an assignment, and a variable does not \
+         change type (DD#86){}",
+        type_name(rtype),
+        type_name(ltype),
+        f.variable,
+        conversion_hint(rtype, ltype),
+    );
+    note_expr_param(&mut message, word, env);
     Some(TypeError {
-        message: format!(
-            "cannot bind {} value to {} loop variable `{}` — a `for` header \
-             binds its variable like an assignment, and a variable does not \
-             change type (DD#86){}",
-            type_name(rtype),
-            type_name(ltype),
-            f.variable,
-            conversion_hint(rtype, ltype),
-        ),
+        message,
         // The offending word, not the whole header: with several words only
         // one may be wrong.
         span: word.span,
@@ -2730,26 +3203,19 @@ fn check_type_match(
     if ltype == rtype || (ltype == VarType::Int && is_numeric_literal(value)) {
         return;
     }
-    type_mismatch(ltype, rtype, name, span, errors);
+    let mut message = type_mismatch(ltype, rtype, name);
+    note_expr_param(&mut message, value, env);
+    errors.push(TypeError { message, span });
 }
 
-fn type_mismatch(
-    ltype: VarType,
-    rtype: VarType,
-    name: &str,
-    span: Span,
-    errors: &mut Vec<TypeError>,
-) {
-    errors.push(TypeError {
-        message: format!(
-            "cannot assign {} value to {} variable `{}`{}",
-            type_name(rtype),
-            type_name(ltype),
-            name,
-            conversion_hint(rtype, ltype),
-        ),
-        span,
-    });
+fn type_mismatch(ltype: VarType, rtype: VarType, name: &str) -> String {
+    format!(
+        "cannot assign {} value to {} variable `{}`{}",
+        type_name(rtype),
+        type_name(ltype),
+        name,
+        conversion_hint(rtype, ltype),
+    )
 }
 
 fn check_declaration(d: &Declaration, span: Span, env: &mut TypeEnv, errors: &mut Vec<TypeError>) {
@@ -2940,12 +3406,11 @@ fn check_collection_element(
     if var_type == VarType::String {
         check_type_match(var_type, value, name, value.span, env, errors);
     } else if !is_numeric_literal(value) && expr_type(value, env) != VarType::Int {
-        errors.push(TypeError {
-            message: format!(
-                "non-numeric element in int collection `{name}` — an int array/map holds integers"
-            ),
-            span,
-        });
+        let mut message = format!(
+            "non-numeric element in int collection `{name}` — an int array/map holds integers"
+        );
+        note_expr_param(&mut message, value, env);
+        errors.push(TypeError { message, span });
     }
 }
 
@@ -3152,10 +3617,12 @@ fn check_slice_bound(arg: &Expr, env: &mut TypeEnv, errors: &mut Vec<TypeError>)
         Some(value) => return record_integer_operand(arg, value, env),
         None => {}
     }
+    let mut message = "`slice` start and count must be nonnegative integers; \
+                       convert strings explicitly with `$(( ... ))`"
+        .to_string();
+    note_expr_param(&mut message, arg, env);
     errors.push(TypeError {
-        message: "`slice` start and count must be nonnegative integers; \
-                  convert strings explicitly with `$(( ... ))`"
-            .to_string(),
+        message,
         span: arg.span,
     });
 }
@@ -3268,7 +3735,8 @@ fn check_attest_convert_target(
     }
     let ltype = env.var_type(target);
     if ltype != VarType::Int {
-        type_mismatch(ltype, VarType::Int, target, span, errors);
+        let message = type_mismatch(ltype, VarType::Int, target);
+        errors.push(TypeError { message, span });
     }
 }
 

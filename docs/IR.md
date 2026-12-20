@@ -1,4 +1,4 @@
-# JSON IR, version 11
+# JSON IR, version 12
 
 `sash --emit-ir FILE.sb` writes one UTF-8 JSON document, pretty-printed with
 two-space indentation and a final newline. Every native compile embeds the
@@ -13,7 +13,9 @@ expression. It also renames the `abandoned_shared` origin to `abandoned`,
 because every function, not only a shared one, now owns the taint its abort
 path leaves behind (DD#127). Version 11 writes DD#139 rule 6's isolated
 capture `$(exec f)` as authored and lists each one in the new
-`isolated_captures` fact. A consumer must recognize the version explicitly;
+`isolated_captures` fact. Version 12 adds DD#141's named function parameters:
+a function node's `parameters` and the leading `parameters` of its scalar
+signature. A consumer must recognize the version explicitly;
 extraction does not upgrade old artifacts.
 
 The document separates the source-shaped `program` from linked, retained
@@ -47,7 +49,7 @@ Every document has these fields:
 
 | Field | Contents |
 |---|---|
-| `ir_version` | Integer `11` |
+| `ir_version` | Integer `12` |
 | `producer` | `name: "sash"`, `version`: compiler package-version string |
 | `validation` | `structure`, `binding_resolution`, `types`: `"enforced"`; `source_taint`, `ssa_taint`: `"enforced"` or `"bypassed"` |
 | `qualifications` | `command_resolution: "producer_filesystem"`, `lowering_observations: "native_linux"` |
@@ -138,6 +140,7 @@ Every row also has the common node fields above.
 |---|---|
 | `body` | `statements: S[]` |
 | `declaration_target` | `name: string`, `value: E?` |
+| `parameter` | `name: string`, `annotation: "int", "string" or null` |
 | `assignment` | `name`, `op`, `index: E?`, `value: E` |
 | `declaration` | `keyword`, `type`, `flags: string[]`, `assignments: declaration_target[]` |
 | `command` | `name: E`, `source_name: string?`, `args: E[]`, `best_effort: boolean` |
@@ -147,7 +150,7 @@ Every row also has the common node fields above.
 | `c_for` | `init: B`, `condition: B`, `update: B`, `body: B` |
 | `for` | `variable`, `words: E[]`, `body: B` |
 | `case` | `op`, `value: E`, `items: [{default: boolean, patterns: E[], body: B}]` |
-| `function` | `name`, `return_annotation: "int" or null`, `body: B` |
+| `function` | `name`, `parameters: parameter[]`, `return_annotation: "int" or null`, `body: B` |
 | `redirected` | `statement: S`, `redirects: [{fd: integer?, op, target: E}]` |
 | `list` | `op`, `left: S`, `right: S` |
 | `group` | `body: B` |
@@ -158,6 +161,12 @@ A command's `name` contains its resolved head; `source_name` retains its
 original spelling when resolution replaced it. Source binding names remain
 human-readable, not canonical fact identifiers. Function result inference
 lives in `facts.functions`, not `return_annotation`.
+
+A positional function has an empty `parameters` array. A parameter's `name`
+is its source spelling; `annotation` is its written type, or null when the
+function annotates none (DD#141 makes annotation all or none). The calls
+decide an unannotated parameter's type, which `facts.types` retains. Each
+parameter node is the `target` reference of its binding.
 
 C-style omissions are empty section bodies, including an omitted condition;
 no synthetic true expression is presented as source. Continue destinations
@@ -285,6 +294,8 @@ owners and identities.
 
 Temporary predicate-scope binders can lack a row in `types.bindings`.
 Their lexical identity remains present; the missing row is not a default type.
+So can an unannotated parameter of a function with no call site: no call
+decides its type (DD#141). An annotated parameter always has its row.
 
 A collection type is `{kind: "array" or "map", element: "int" or "string"}`.
 Assignment interpretation is either `scalar {target: scalar_type?,
@@ -301,13 +312,16 @@ integer literal, converted value and collection element type are distinct.
 |---|---|
 | `result` | `void`, `status` or `int` |
 | `exits` | `int`, `status`, or `returns {callees: string[]}`, each with `kind` |
-| `scalars` | `{arity, defects}` |
+| `scalars` | `{parameters, arity, defects}` |
+| `parameters` | Binding IDs of the named parameters, in order; empty for a positional function |
 | `arity` | `fixed {min, max}` or `variadic {floor}` |
 | `defects` | `hole {index}`, `mixed {index}`, `required_after_optional {index}` |
 | `collections` | Null, or `{arity, slots: [five nullable collection types]}` |
 
 An unavailable collection signature is different from zero arguments or a
-known count with unresolved slot types.
+known count with unresolved slot types. A call's leading scalar actuals bind
+`parameters`; `arity` and `defects` describe only the remaining actuals,
+which the function's `args` holds.
 
 `operations` contains `{source, name, target, intrinsic_verdict}`. Target kinds
 are `builtin {builtin}`, `intrinsic {denotation: "int", "string" or
@@ -353,6 +367,7 @@ the checker's actual scalar and collection types, not native storage copies.
 The late ERR safety gate consumes the retained imports; exporting that set
 does not migrate the check. `immutable` still includes lowering-created
 argument collections and is not replaced by source declarations alone.
+Named parameters (DD#141) are immutable bindings as well.
 Scratch mutation through collection arguments is now rejected during source
 checking, with the native SSA guard retained. This adds no wire field and
 does not migrate caught-scratch read permissions or the regex proof gate.
@@ -403,7 +418,7 @@ descriptor numbers are not source identities.
 
 `native_lowering` preserves actual native decisions, not a second executable
 program, with one legacy-namespace exception: `exec_targets` is now owned by
-shared source resolution. JSON11 retains its existing field location.
+shared source resolution. JSON12 retains its existing field location.
 This object has `origins`, `private_initializations`, `scratch_constructions`,
 `capture_results`, `exec_targets`, `stage_redirects`, `handler_inputs`,
 `observations` and `exiting_signals`.
@@ -426,7 +441,7 @@ the carrier and body IDs are different. Scratch construction rows are
 
 The C++ consumer obtains private declarations directly from checked lexical
 owners and binding types, not from these native initialization visits.
-JSON11 still requires `private_initializations`, but an empty array leaves
+JSON12 still requires `private_initializations`, but an empty array leaves
 generated C++ unchanged. Supplied rows must still have consistent origins,
 ownership and native storage types, without duplicate visits. This removes
 the native declaration dependency; other required admission joins remain.
@@ -438,7 +453,7 @@ observations. C++ emission instead uses the capture-keyed `acquisitions`
 classification and the parent expression's checked `scalar_words`
 type: `value` consumes that type, while `output` requires a string and captures
 stdout. `file_read` and `unresolved` are not command-capture classifications.
-JSON11 still requires `capture_results`, but empty evidence leaves generated
+JSON12 still requires `capture_results`, but empty evidence leaves generated
 C++ unchanged. Supplied rows must name unique command-substitution expressions,
 with matching source origins and the same channel/type as those frontend facts.
 
@@ -446,7 +461,7 @@ Capture channels are separate from presence/match results, transport and taint.
 `handler_inputs` contains
 `{handler: "exit" or "err", inputs: [{binding, value: native_variable_ref}]}`.
 Handler presence comes from `program`, and C++ global storage comes from
-checked bindings/types. JSON11 still requires `handler_inputs`, but its array
+checked bindings/types. JSON12 still requires `handler_inputs`, but its array
 may be empty even when source handlers are present. Supplied entries must
 name existing handlers; duplicate handlers/bindings, non-global inputs and
 invalid native variable references still refuse. Required ERR-import metadata
@@ -556,7 +571,7 @@ checked source operation/loop and stage marks. A captured named function may
 execute a parent-reader pipeline; DD139 rejects a read/readline stage or
 reader loop directly inside the capture's own pipeline producer.
 Read/readline contributes unless discarded; a final reader loop does not.
-JSON11 still requires `observations`, but empty evidence leaves these programs'
+JSON12 still requires `observations`, but empty evidence leaves these programs'
 generated C++ unchanged. Supplied reader launches require normal completion
 at every site. Repeated visits must agree with one another and the source;
 preserved-status completions do not satisfy normal completion. Discarded

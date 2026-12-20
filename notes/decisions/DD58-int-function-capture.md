@@ -21,6 +21,9 @@ status: implemented
    SB4019, and so is reading it as a variable, a splat or a collection
    operand. A bare word inside `$(( ))` is the nullary call, so a string
    function there is SB4030, as `(f)` is.
+9. An arithmetic call's operands are integers. They bind a DD141 named
+   callee's parameters directly, without a string round trip, and cannot
+   feed a `str` parameter (SB4030, DD141 rule 7).
 
 ---
 

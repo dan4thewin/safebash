@@ -127,14 +127,15 @@ source-shaped tree.
 The independent
 [`sash-to-cpp`](../sash-cpp/transpiler/README.md)
 Rust consumer and C++17 runtime live in-tree under `sash-cpp/`.
-The consumer reads the shared JSON11 contract without importing
+The consumer reads the shared JSON12 contract without importing
 compiler internals or linking the native runtime. Its supported slice emits
 real C++17 functions, typed references, structured control and private EXIT/ERR
 callbacks over the separate C++ runtime. The linked capability manifest, not
 that runtime's wider API inventory, defines admission. Captures contain one
 producer under DD139, not private bodies; removed capture-scope/origin records
-are not reconstructed by the consumer. Native-only tracing, generated signals
-and ERR attempts remain outside this target's supported slice.
+are not reconstructed by the consumer. Native-only tracing, generated signals,
+ERR attempts and DD141's named parameters remain outside this target's
+supported slice.
 [Journal 724](../notes/journal/724-cpp-main-adoption.md) records adoption and
 successful IR10 acceptance. Historical C++/trace evidence now lives in
 `notes/journal/724.*`, its decisions in `notes/decisions/DD140.*`, and its
@@ -202,7 +203,7 @@ Their origins distinguish exact half-open line/byte-column ranges, enclosing
 locations for reconstructed text, and generated nodes; diagnostic spans stay
 separate. PATH resolution also retains the original command spelling.
 IDs identify occurrences within one parse, not across source edits. JSON
-version 11 links these source occurrences to the retained checked facts;
+version 12 links these source occurrences to the retained checked facts;
 canonical binding IDs and lowering-origin IDs have distinct namespaces.
 
 `CheckedTypes` is the type checker's result, not a hint to a second inference
@@ -280,7 +281,8 @@ source identity through the shared word reconstruction, so a numeric word
 is not mislabeled integer merely because its surrounding expression is
 arithmetic. Binding-valued operand roles remain separate from word types.
 
-`FunctionFacts` retains scalar argument signatures,
+`FunctionFacts` retains scalar argument signatures (DD141's named
+parameters, then the inferred arity of `args`),
 definition defects, exit summaries, and effective result classes. The driver
 and lowering share this immutable table instead of repeating named-function
 arity and exit-summary inference. Contextual return checks remain; a
@@ -338,6 +340,17 @@ ordinary-name shape checks retain their earlier diagnostic stage.
 distinct argument identities and forbids overlap with globals named by the
 callee or its transitive callees. That check is independent of taint switches
 and supplies the non-aliasing assumption used by summaries.
+
+**Named parameters take the type their calls give them.** A
+[DD141](../notes/decisions/DD141-named-parameters.md) function binds its
+leading scalar actuals to immutable, private parameters; `args` holds only
+the rest. Unless the definition annotates them, the checker decides each
+parameter's type from its calls inside its existing body-type fixpoint,
+since a call may forward a parameter or variable typed only on a later pass.
+Body uses are then checked against that decision. Lowering
+assigns each parameter its actual with the checked type, so an integer never
+passes through a string. A self-tail call rebinds the parameters as one
+parallel assignment through reserved temporaries.
 
 **SSA is a block graph, not a source-function tree.** It contains the main
 entry, handler entries, process regions, instructions and terminators.
@@ -887,7 +900,7 @@ cross-process synchronization.
 
 Native executables embed source, IR and command-manifest text.
 `--extract` retrieves their original bytes. `--emit-ir` renders inert
-[JSON version 11](IR.md): the pre-binding source-shaped tree plus linked
+[JSON version 12](IR.md): the pre-binding source-shaped tree plus linked
 compiler facts, after the shared SSA taint gate. It retains handlers,
 best-effort markers, compound updates and C-style loop sections.
 Consumers must refuse unknown versions and unsupported constructs rather

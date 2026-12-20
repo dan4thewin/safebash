@@ -6,6 +6,9 @@ status: implemented
    annotation, and every returning path must supply that kind (DD55/DD58).
 3. Type crossings are explicit; arithmetic string operands require their
    disposition under DD77.
+4. An integer can also be a function's input: a DD141 named parameter is
+   `int` when annotated so or when its calls pass it integers, and it
+   crosses the call without a string round trip.
 
 ---
 

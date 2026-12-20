@@ -58,6 +58,8 @@ MUTATIONS = [
     ("missing-loop-transfer", "control", ("facts", "loop_transfers", 0), REMOVE, "invalid IR:"),
     ("missing-isolated-captures", "functions", ("facts", "isolated_captures"), REMOVE, "invalid IR:"),
     ("dangling-isolated-capture", "functions", ("facts", "isolated_captures"), [999999], "invalid IR:"),
+    ("missing-parameters", "functions", ("program", "body", "statements", 1, "parameters"), REMOVE, "invalid IR:"),
+    ("missing-scalar-parameters", "functions", ("facts", "functions", 0, "scalars", "parameters"), REMOVE, "invalid IR:"),
     ("missing-stage-redirects", "pipeline-redirects", ("facts", "native_lowering", "stage_redirects"), REMOVE, "invalid IR:"),
     ("dangling-stage-redirect", "pipeline-redirects", ("facts", "native_lowering", "stage_redirects", 0, "node"), 999999, "invalid IR:"),
     ("wrong-stage-redirect-source", "pipeline-redirects", ("facts", "native_lowering", "stage_redirects", 0, "value", "source", "node"), 999999, "invalid IR:"),
@@ -75,6 +77,11 @@ MUTATIONS = [
     ("retired-capture-scope", "functions", ("facts", "scopes", 1, "owner"), {"kind": "capture"}, "invalid IR:"),
 ]
 
+REFUSALS = {
+    "arithmetic-call-in-capture": "unsupported: arithmetic function/intrinsic call",
+    "named-parameters": "unsupported: named function parameters",
+}
+
 UNSUPPORTED = {
     "arithmetic-call-in-capture": "fn number -> int { /bin/echo inside; return 7 }\n"
                                   "str text=\"prefix$(echo $(( (number) )))\"\n"
@@ -87,6 +94,7 @@ UNSUPPORTED = {
     "command-group": "{ echo unsupported; }\n",
     "isolated-capture": "fn child { echo isolated }\nstr text=$(exec child)\n"
                         "attest text [[ -n $text ]]\necho \"$text\"\n",
+    "named-parameters": "fn greet(who) { echo \"hello $who\" }\ngreet world\n",
     "cfor-body-group": "int index=0\nfor (( index=0; index<1; index+=1 )) {\n"
                        "    { echo unsupported; }\n}\n",
 }
@@ -1027,9 +1035,7 @@ def main():
         require(bad != data, name + ": mutation did not apply")
         suite.case(name, lambda: suite.refuse(name, bad, "invalid IR:"))
     for name, source in UNSUPPORTED.items():
-        message = ("unsupported: arithmetic function/intrinsic call"
-                   if name == "arithmetic-call-in-capture"
-                   else "unsupported:")
+        message = REFUSALS.get(name, "unsupported:")
         suite.case(name, lambda: suite.source_refusal(name, source, message))
     suite.case("related-facts", lambda: related_controls(suite, documents))
     suite.case("stage-redirect-facts", lambda: stage_redirect_controls(suite, documents))

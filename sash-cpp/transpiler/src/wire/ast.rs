@@ -82,6 +82,7 @@ pub(crate) type Expr = Node<ExprKind>;
 pub(crate) type Arith = Node<ArithKind>;
 pub(crate) type Test = Node<TestKind>;
 pub(crate) type DeclTarget = Node<DeclTargetKind>;
+pub(crate) type Param = Node<ParamKind>;
 
 tagged!(BodyKind { Body { statements: Vec<Stmt> } });
 impl Body {
@@ -101,7 +102,7 @@ tagged!(StmtKind {
     CFor { init: Body, condition: Body, update: Body, body: Body },
     For { variable: String, words: Vec<Expr>, body: Body },
     Case { op: String, value: Expr, items: Vec<CaseItem> },
-    Function { name: String, return_annotation: Option<Annotation>, body: Body },
+    Function { name: String, parameters: Vec<Param>, return_annotation: Option<Annotation>, body: Body },
     Redirected { statement: Box<Stmt>, redirects: Vec<Redirect> },
     List { op: ListOp, left: Box<Stmt>, right: Box<Stmt> },
     Group { body: Body },
@@ -117,6 +118,7 @@ record!(Elif {
 record!(CaseItem { default: bool, patterns: Vec<Expr>, body: Body });
 record!(Redirect { fd: Option<u32>, op: RedirectOp, target: Expr });
 tagged!(DeclTargetKind { DeclarationTarget { name: String, value: Option<Expr> } });
+tagged!(ParamKind { Parameter { name: String, annotation: Option<Scalar> } });
 
 tagged!(ExprKind {
     Literal { value: String },

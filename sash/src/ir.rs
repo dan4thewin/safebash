@@ -50,6 +50,7 @@ pub enum SourceNodeKind {
     Arithmetic,
     Test,
     DeclarationTarget,
+    Parameter,
 }
 
 #[derive(Debug, Clone)]
@@ -1160,6 +1161,23 @@ pub(crate) fn collection_args(args: &[Expr]) -> Vec<String> {
     args.iter().filter_map(collection_arg_name).collect()
 }
 
+/// DD#100: split a call's arguments into the scalar ones (DD#141: a named
+/// callee's parameters, then its `args`) and the collection ones (`=name` →
+/// `A`..`E`). Part C puts the scalars first, but the split is by form, not
+/// position, so a misordered call still lowers coherently while the validator
+/// reports it.
+pub(crate) fn split_call_args(args: &[Expr]) -> (Vec<&Expr>, Vec<String>) {
+    let mut scalars = Vec::new();
+    let mut colls = Vec::new();
+    for a in args {
+        match collection_arg_name(a) {
+            Some(n) => colls.push(n),
+            None => scalars.push(a),
+        }
+    }
+    (scalars, colls)
+}
+
 /// A plausible user identifier — excludes punctuation specials (`$?`, `$$`,
 /// `$!`, `$#`, `$@`, `$*`, `$-`) and positionals (`$1`…) by construction.
 pub(crate) fn is_plain_identifier(s: &str) -> bool {
@@ -1628,11 +1646,7 @@ fn walk_statement_sources(
     visit: &mut impl FnMut(SourceNodeKind, &mut NodeSource),
 ) {
     visit(SourceNodeKind::Statement, &mut stmt.source);
-    if let StmtKind::Declaration(decl) = &mut stmt.kind {
-        decl.assignments.iter_mut().for_each(|target| {
-            visit(SourceNodeKind::DeclarationTarget, &mut target.source);
-        });
-    }
+    walk_statement_binder_sources(stmt, visit);
     walk_statement_value_sources(stmt, visit);
     for child in stmt.structural_children_mut() {
         match child {
@@ -1643,6 +1657,23 @@ fn walk_statement_sources(
                     .for_each(|stmt| walk_statement_sources(stmt, visit));
             }
         }
+    }
+}
+
+/// The names a statement binds have source identities of their own.
+fn walk_statement_binder_sources(
+    stmt: &mut Statement,
+    visit: &mut impl FnMut(SourceNodeKind, &mut NodeSource),
+) {
+    if let StmtKind::Declaration(decl) = &mut stmt.kind {
+        decl.assignments.iter_mut().for_each(|target| {
+            visit(SourceNodeKind::DeclarationTarget, &mut target.source);
+        });
+    }
+    if let StmtKind::Function(function) = &mut stmt.kind {
+        function.params.iter_mut().for_each(|param| {
+            visit(SourceNodeKind::Parameter, &mut param.source);
+        });
     }
 }
 
@@ -2520,8 +2551,37 @@ pub struct CaseItem {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Function {
     pub name: String,
+    /// DD#141: the named parameters, in order. Empty for a positional
+    /// function, including one written with an empty `()`.
+    pub params: Vec<Param>,
     pub return_type: VarType,
     pub body: Body,
+}
+
+impl Function {
+    /// DD#141: a function that names its parameters binds its leading scalar
+    /// actuals to them, and reaches only the rest through `args`.
+    pub fn is_named(&self) -> bool {
+        !self.params.is_empty()
+    }
+}
+
+/// DD#141: one named parameter. Binding resolution renames `name` in place to
+/// the bound local, as it renames every other binder.
+#[derive(Debug, Clone)]
+pub struct Param {
+    pub source: NodeSource,
+    pub span: Span,
+    pub name: String,
+    /// The written `int`/`str`; `None` when the calls decide the type. A
+    /// definition annotates every parameter or none (rule 2).
+    pub annotation: Option<VarType>,
+}
+
+impl PartialEq for Param {
+    fn eq(&self, other: &Self) -> bool {
+        self.name == other.name && self.annotation == other.annotation && self.span == other.span
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]

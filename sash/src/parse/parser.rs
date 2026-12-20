@@ -25,7 +25,7 @@ use super::expr::{
     is_identifier, keyword_to_str, parse_array_literal, parse_assignment_value, parse_expr,
     parse_operand_word, parse_subscript_index, span_from,
 };
-use super::lexer::{has_bare_spelling, Scanner, Tok};
+use super::lexer::{has_bare_spelling, LexSpan, Scanner, Tok};
 use crate::diagnostic::Diagnostic;
 use crate::ir::*;
 
@@ -1101,43 +1101,274 @@ fn parse_function(scanner: &mut Scanner) -> Result<Statement, Diagnostic> {
 
     let name = expect_identifier(scanner, span, "expected function name")?;
 
-    parse_optional_empty_parens(scanner, span)?;
-    finish_function_def(scanner, name, span)
+    let params = if matches!(scanner.peek().token, Tok::LParen) {
+        parse_param_list(scanner)?
+    } else {
+        Vec::new()
+    };
+    finish_function_def(scanner, name, params, span)
 }
 
 /// DD#67: bash `name() { ... }` function-definition sugar (no `fn`/
 /// `function` keyword). Produces the same `Function` IR as `fn name { }`.
-/// The leading `name ( )` shape is recognised by [`is_paren_function`].
+/// The leading `name (` shape is recognised by [`is_paren_function`].
 fn parse_paren_function(scanner: &mut Scanner) -> Result<Statement, Diagnostic> {
     let sp = scanner.peek().span;
     let span = span_from(scanner, sp.start);
     let name = expect_identifier(scanner, span, "expected function name")?;
-    expect(
-        scanner,
-        &Tok::LParen,
-        span,
-        "expected '(' in function definition",
-    )?;
-    expect(
-        scanner,
-        &Tok::RParen,
-        span,
-        "expected ')' in function definition",
-    )?;
-    finish_function_def(scanner, name, span)
+    let params = parse_param_list(scanner)?;
+    finish_function_def(scanner, name, params, span)
 }
 
-/// True if the upcoming tokens are `WORD ( )` — the bash `name()`
-/// function-definition prefix. `peek()` is the name word.
+/// True if the upcoming tokens begin a bash-style definition: `WORD ( )`, or
+/// (DD#141) `WORD (` bare words `)` followed by a return type or the body.
+/// A named list must have the definition in view, so `echo (a)` stays a
+/// command and keeps its error. `peek()` is the name word.
 fn is_paren_function(scanner: &mut Scanner) -> bool {
-    matches!(scanner.peek_n(1).token, Tok::LParen) && matches!(scanner.peek_n(2).token, Tok::RParen)
+    if !matches!(scanner.peek_n(1).token, Tok::LParen) {
+        return false;
+    }
+    let mut n = 2;
+    while is_param_list_token(&scanner.peek_n(n).token) {
+        n += 1;
+    }
+    matches!(scanner.peek_n(n).token, Tok::RParen) && (n == 2 || follows_named_list(scanner, n + 1))
+}
+
+/// Whether token `n`, just past a named list's `)`, continues a definition:
+/// a return type, or the body's `{` after any newlines and `;`.
+fn follows_named_list(scanner: &mut Scanner, mut n: usize) -> bool {
+    if is_return_arrow(scanner, n) {
+        return true;
+    }
+    while matches!(scanner.peek_n(n).token, Tok::Newline | Tok::Semi) {
+        n += 1;
+    }
+    matches!(scanner.peek_n(n).token, Tok::LBrace)
+}
+
+/// A token a parameter list may hold: a bare word, a reserved word (so
+/// `int`/`str` annotate and other spellings reach SB5092 as names), or the
+/// `=` of an attempted default, which [`parse_param_item`] explains.
+fn is_param_list_token(tok: &Tok) -> bool {
+    matches!(tok, Tok::Word(_) | Tok::Eq) || keyword_to_str(tok).is_some()
+}
+
+/// The lexer splits `->` into `-` and `>`, whatever the spacing.
+fn is_return_arrow(scanner: &mut Scanner, n: usize) -> bool {
+    matches!(&scanner.peek_n(n).token, Tok::Word(w) if w == "-")
+        && matches!(scanner.peek_n(n + 1).token, Tok::Gt)
+}
+
+/// DD#141: a definition's parenthesized list, with the scanner at `(`. An
+/// empty `()` is the positional form and names nothing (rule 1).
+///
+/// The lexer does not end a word at `,`, so `(int a,str b)` arrives as `int`,
+/// `a,str`, `b`. The tokens bound the list and refuse anything but bare
+/// words; the parameters are then read from the list's source text.
+fn parse_param_list(scanner: &mut Scanner) -> Result<Vec<Param>, Diagnostic> {
+    let open = scanner.next().span;
+    let close = param_list_close(scanner, open.start)?;
+    let text = scanner.source_slice(open.end, close.start).to_string();
+    if text.contains('\n') {
+        return Err(unclosed_param_list(scanner, open.start));
+    }
+    if text.trim_matches([' ', '\t']).is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut params = Vec::new();
+    let mut offset = open.end;
+    for item in text.split(',') {
+        params.push(parse_param_item(scanner, item, offset)?);
+        offset += item.len() + 1;
+    }
+    check_param_annotations(&params)?;
+    Ok(params)
+}
+
+/// Consumes a parameter list's tokens through its `)`, whose span it returns.
+fn param_list_close(scanner: &mut Scanner, open: usize) -> Result<LexSpan, Diagnostic> {
+    while is_param_list_token(&scanner.peek().token) {
+        scanner.next();
+    }
+    let next = scanner.peek().clone();
+    match next.token {
+        Tok::RParen => {
+            scanner.next();
+            Ok(next.span)
+        }
+        Tok::Newline | Tok::Eof => Err(unclosed_param_list(scanner, open)),
+        _ => Err(param_list_error(
+            scanner,
+            next.span.start,
+            "a parameter is a bare name, after `int` or `str` when the list is annotated"
+                .to_string(),
+        )),
+    }
+}
+
+/// One comma-separated entry of a parameter list, starting at byte `offset`:
+/// a name, or `int`/`str` and a name.
+fn parse_param_item(scanner: &Scanner, item: &str, offset: usize) -> Result<Param, Diagnostic> {
+    if let Some(at) = item.find('=') {
+        return Err(param_list_error(
+            scanner,
+            offset + at,
+            "a parameter has no default value; every call supplies each named parameter \
+             (DD#141 rule 9)"
+                .to_string(),
+        ));
+    }
+    let words = param_words(item, offset);
+    let (annotation, rest) = split_annotation(&words);
+    match rest {
+        [] => Err(empty_param_error(scanner, words.first(), offset)),
+        [(at, name)] => {
+            let start = words.first().map_or(*at, |(first, _)| *first);
+            param(scanner, name, annotation, start, *at)
+        }
+        [(_, first), (at, second), ..] => Err(extra_word_error(
+            scanner,
+            annotation.is_some(),
+            first,
+            *at,
+            second,
+        )),
+    }
+}
+
+/// An entry's blank-separated words, each with its byte offset.
+fn param_words(item: &str, offset: usize) -> Vec<(usize, &str)> {
+    item.split([' ', '\t'])
+        .scan(offset, |at, word| {
+            let start = *at;
+            *at += word.len() + 1;
+            Some((start, word))
+        })
+        .filter(|(_, word)| !word.is_empty())
+        .collect()
+}
+
+/// Separates a leading `int`/`str` from the words after it.
+fn split_annotation<'w, 's>(
+    words: &'w [(usize, &'s str)],
+) -> (Option<VarType>, &'w [(usize, &'s str)]) {
+    match words.split_first() {
+        Some(((_, word), rest)) if param_annotation(word).is_some() => {
+            (param_annotation(word), rest)
+        }
+        _ => (None, words),
+    }
+}
+
+/// An entry with no name: a bare type, or nothing between two commas.
+fn empty_param_error(
+    scanner: &Scanner,
+    first: Option<&(usize, &str)>,
+    offset: usize,
+) -> Diagnostic {
+    match first {
+        Some((at, ty)) => param_list_error(
+            scanner,
+            *at,
+            format!("`{ty}` needs a parameter name after it"),
+        ),
+        None => param_list_error(
+            scanner,
+            offset,
+            "a parameter list has no empty entries; remove the stray `,`".to_string(),
+        ),
+    }
+}
+
+/// An entry with a word after its name: a misplaced type or a missing `,`.
+fn extra_word_error(
+    scanner: &Scanner,
+    annotated: bool,
+    first: &str,
+    at: usize,
+    second: &str,
+) -> Diagnostic {
+    let message = match param_annotation(second) {
+        Some(_) if !annotated => format!(
+            "write the type before the name: `{second} {}`",
+            first.trim_end_matches(':')
+        ),
+        _ => format!("missing `,` between parameters `{first}` and `{second}`"),
+    };
+    param_list_error(scanner, at, message)
+}
+
+fn param(
+    scanner: &Scanner,
+    name: &str,
+    annotation: Option<VarType>,
+    start: usize,
+    at: usize,
+) -> Result<Param, Diagnostic> {
+    let span = span_from(scanner, at);
+    if !is_plain_identifier(name) {
+        return Err(invalid_name_error(span, name));
+    }
+    Ok(Param {
+        source: NodeSource {
+            id: None,
+            origin: scanner.source_range(start, at + name.len()),
+        },
+        span,
+        name: name.to_string(),
+        annotation,
+    })
+}
+
+fn param_annotation(word: &str) -> Option<VarType> {
+    match word {
+        "int" => Some(VarType::Int),
+        "str" => Some(VarType::String),
+        _ => None,
+    }
+}
+
+/// DD#141 rule 2: annotate every parameter or none.
+fn check_param_annotations(params: &[Param]) -> Result<(), Diagnostic> {
+    let typed = params.iter().find(|p| p.annotation.is_some());
+    let untyped = params.iter().find(|p| p.annotation.is_none());
+    if let (Some(typed), Some(untyped)) = (typed, untyped) {
+        let ty = match typed.annotation {
+            Some(VarType::Int) => "int",
+            _ => "str",
+        };
+        return Err(parse_error(
+            untyped.span,
+            "SB4080",
+            format!(
+                "annotate every parameter or none: `{}` has no type, but `{}` is `{ty}` \
+                 (DD#141 rule 2)",
+                untyped.name, typed.name
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn unclosed_param_list(scanner: &Scanner, open: usize) -> Diagnostic {
+    param_list_error(
+        scanner,
+        open,
+        "a parameter list must close with `)` on the line where it opens".to_string(),
+    )
+}
+
+fn param_list_error(scanner: &Scanner, offset: usize, message: String) -> Diagnostic {
+    parse_error(span_from(scanner, offset), "SB4080", message)
 }
 
 /// Shared tail of a function definition: optional `-> type`, then the
-/// `{ body }`. `name` and the leading parens (if any) are already consumed.
+/// `{ body }`. `name` and the parameter list (if any) are already consumed.
 fn finish_function_def(
     scanner: &mut Scanner,
     name: String,
+    params: Vec<Param>,
     span: Span,
 ) -> Result<Statement, Diagnostic> {
     let return_type = parse_optional_return_type(scanner)?;
@@ -1155,6 +1386,7 @@ fn finish_function_def(
     Ok(Statement::new(
         StmtKind::Function(Function {
             name,
+            params,
             return_type,
             body: (body),
         }),
@@ -1162,25 +1394,12 @@ fn finish_function_def(
     ))
 }
 
-/// Consume an optional `()` after the function name. Bash style:
-/// `name() { ... }` vs sash style `fn name { ... }`.
-fn parse_optional_empty_parens(scanner: &mut Scanner, span: Span) -> Result<(), Diagnostic> {
-    if matches!(scanner.peek().token, Tok::LParen) {
-        scanner.next();
-        expect(scanner, &Tok::RParen, span, "expected ')' after '('")?;
-    }
-    Ok(())
-}
-
 /// Consume an optional `-> int` return-type annotation. The lexer always emits
 /// `>` as its own token, so the arrow arrives **split** as `-` `>` for every
 /// spelling (`->int`, `-> int`, `()  ->  int`, `  ->  int`); there is no single
 /// `Word("->")` form to accept.
 fn parse_optional_return_type(scanner: &mut Scanner) -> Result<VarType, Diagnostic> {
-    let Tok::Word(w) = &scanner.peek().token else {
-        return Ok(VarType::String);
-    };
-    if w == "-" && matches!(scanner.peek_n(1).token, Tok::Gt) {
+    if is_return_arrow(scanner, 0) {
         let start = scanner.peek().span.start;
         scanner.next(); // consume -
         scanner.next(); // consume >
@@ -4226,16 +4445,20 @@ fn expect_identifier(scanner: &mut Scanner, span: Span, msg: &str) -> Result<Str
     let name_span = span_from(scanner, start);
     let name = expect_word(scanner, span, msg)?;
     if !is_plain_identifier(&name) {
-        Err(parse_error(
-            name_span,
-            "SB4014",
-            format!(
-                "invalid name `{name}`; use [A-Za-z_][A-Za-z0-9_]* (ASCII letters, digits and `_`, not starting with a digit)"
-            ),
-        ))
+        Err(invalid_name_error(name_span, &name))
     } else {
         Ok(name)
     }
+}
+
+fn invalid_name_error(span: Span, name: &str) -> Diagnostic {
+    parse_error(
+        span,
+        "SB4014",
+        format!(
+            "invalid name `{name}`; use [A-Za-z_][A-Za-z0-9_]* (ASCII letters, digits and `_`, not starting with a digit)"
+        ),
+    )
 }
 
 fn expect_word(scanner: &mut Scanner, span: Span, msg: &str) -> Result<String, Diagnostic> {

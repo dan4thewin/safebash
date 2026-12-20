@@ -13,8 +13,28 @@ pub(crate) struct FunctionFacts {
 
 #[derive(Debug, Clone)]
 pub(crate) struct ScalarSignature {
+    /// DD#141: the named parameters, which bind the leading scalar actuals.
+    /// `arity` and `defects` describe the rest, which `args` holds.
+    pub(crate) params: Vec<String>,
     pub(crate) arity: Arity,
     pub(crate) defects: Vec<ArityDefect>,
+}
+
+impl ScalarSignature {
+    /// The number of scalar actuals a call passes: the named parameters' plus
+    /// the rest's (DD#141 rule 3).
+    pub(crate) fn call_arity(&self) -> Arity {
+        let named = self.params.len();
+        match self.arity {
+            Arity::Fixed { min, max } => Arity::Fixed {
+                min: min + named,
+                max: max + named,
+            },
+            Arity::Variadic { floor } => Arity::Variadic {
+                floor: floor + named,
+            },
+        }
+    }
 }
 
 impl FunctionFacts {
@@ -26,7 +46,15 @@ impl FunctionFacts {
             .function_defs()
             .map(|f| {
                 let (arity, defects) = analyze_arity(&f.body);
-                (f.name.clone(), ScalarSignature { arity, defects })
+                let params = f.params.iter().map(|p| p.name.clone()).collect();
+                (
+                    f.name.clone(),
+                    ScalarSignature {
+                        params,
+                        arity,
+                        defects,
+                    },
+                )
             })
             .collect();
         Self {
@@ -134,9 +162,9 @@ pub(crate) fn analyze_arity(body: &[Statement]) -> (Arity, Vec<ArityDefect>) {
 ///
 /// An index read solely through a `:-`/`:~` disposition is optional, and stays
 /// optional when the function is also variadic. Chaining `optional` in here
-/// made `: @args` silently promote it back to required, so DD#81's documented
-/// way to accept a variable number rejected a call that the same body without
-/// `: @args` accepted.
+/// made a whole-argument access (then `: @args`, now `array _=(@args)`)
+/// silently promote it back to required, so DD#81's documented way to accept
+/// a variable number rejected a call that the same body without it accepted.
 fn variadic_floor(sig: &ArgSig) -> usize {
     sig.required.iter().max().map(|m| m + 1).unwrap_or(0)
 }
@@ -742,6 +770,7 @@ mod invariant_tests {
         let nested = Statement::new(
             StmtKind::Function(Function {
                 name: "inner".to_string(),
+                params: Vec::new(),
                 return_type: VarType::String,
                 body: (vec![
                     Statement::command(

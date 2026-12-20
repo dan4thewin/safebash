@@ -24,12 +24,15 @@ pub(crate) fn ir_to_ssa_typed(
     ssa.globals = source_globals(globals, types);
     ssa.user_fds = source_fds.to_vec();
     ssa.source_bindings = types.vars.keys().cloned().collect();
+    let params = parameter_names(program);
+    ssa.source_bindings.extend(params.iter().cloned());
     ssa.immutable_bindings.extend(
         ssa.binding_facts
             .consts
             .keys()
             .chain(ssa.binding_facts.scratch.sites.keys())
-            .cloned(),
+            .cloned()
+            .chain(params),
     );
     let mut state = VersionState::with_types(types.vars.clone());
     state.function_facts = std::rc::Rc::clone(functions);
@@ -129,6 +132,15 @@ fn source_globals(
         .collect()
 }
 
+/// DD#141 rule 8: every named parameter is an immutable source binding, even
+/// one that no call types (rule 5), whose body was checked as a string.
+fn parameter_names(program: &Program) -> Vec<String> {
+    program
+        .function_defs()
+        .flat_map(|f| f.params.iter().map(|p| p.name.clone()))
+        .collect()
+}
+
 fn reserve_source_names(program: &Program, names: &mut HashSet<String>) {
     for body in program.bodies() {
         walk_stmt_tree(body, &mut |stmt| reserve_stmt_names(stmt, names));
@@ -137,7 +149,6 @@ fn reserve_source_names(program: &Program, names: &mut HashSet<String>) {
 
 /// Total over statement metadata; do not add a wildcard.
 /// The shared walkers reach functions and captures.
-/// Literal operands cover command binders without duplicating their argument grammar.
 fn reserve_stmt_names(stmt: &Statement, names: &mut HashSet<String>) {
     match &stmt.kind {
         StmtKind::Assignment(a) => {
@@ -152,12 +163,15 @@ fn reserve_stmt_names(stmt: &Statement, names: &mut HashSet<String>) {
         StmtKind::Command(c) => {
             names.extend(crate::validate::attest_convert_target(c).map(str::to_owned));
         }
+        // DD#141: a parameter no call types has no checked type to reserve it.
+        StmtKind::Function(f) => {
+            names.extend(f.params.iter().map(|p| p.name.clone()));
+        }
         StmtKind::Pipeline(_)
         | StmtKind::If(_)
         | StmtKind::While(_)
         | StmtKind::CFor(_)
         | StmtKind::Case(_)
-        | StmtKind::Function(_)
         | StmtKind::Redirected(_)
         | StmtKind::List(_)
         | StmtKind::Group(_)
@@ -166,6 +180,11 @@ fn reserve_stmt_names(stmt: &Statement, names: &mut HashSet<String>) {
         | StmtKind::ArithTest(_)
         | StmtKind::ReturnProducer(_) => {}
     }
+    reserve_literal_operands(stmt, names);
+}
+
+/// Literal operands cover command binders without duplicating their argument grammar.
+fn reserve_literal_operands(stmt: &Statement, names: &mut HashSet<String>) {
     walk_own_exprs(stmt, &mut |expr| {
         if let ExprKind::Literal(name) | ExprKind::SingleQuoted(name) = &expr.kind {
             names.insert(name.clone());

@@ -5,7 +5,7 @@ supersedes: DD15
 
 1. `--emit-ir` emits inert, versioned JSON; an independent consumer reads
    that capture as a separate program without importing compiler internals.
-   The current format is version 11; Janet versions 1-5 are historical.
+   The current format is version 12; Janet versions 1-5 are historical.
 2. Emit every source-shaped IR node exhaustively, without wildcard fallbacks.
    Tags name structural nodes. A separate linked fact layer retains actual
    compiler answers, not exporter-private inference or executable SSA.
@@ -191,8 +191,9 @@ plan. JSON7 removes the former regex dialect/proof placeholders: DG's
 literal syntax through `--emit-ir --skip-regex-validation` to the consumer's
 selected engine. Ordinary native/C and default export remain unchanged.
 Later JSON versions are listed in the wire reference; version 10 follows
-DD#139, which gives a capture one producer statement instead of a body, and
-version 11 lists DD#139 rule 6's isolated `$(exec f)` captures.
+DD#139, which gives a capture one producer statement instead of a body,
+version 11 lists DD#139 rule 6's isolated `$(exec f)` captures, and version
+12 adds DD#141's named function parameters.
 Consumers must refuse missing required capabilities
 and unsupported nested constructs rather than treating recognized JSON as
 permission to execute. The independent generated C++ slice remains a

@@ -365,7 +365,7 @@ fn func_call_capture(
     // DD#100: split the `=name` collection arguments out before lowering, as
     // `inline_function_call` does — they bind slots rather than contributing to
     // `args`. They ride on the value because the capture is materialized later.
-    let (scalar_args, colls) = super::functions::split_call_args(&c.args);
+    let (scalar_args, colls) = crate::ir::split_call_args(&c.args);
     let args = scalar_args.iter().map(|a| arg_to_value(a, state)).collect();
     if state.function_int_typed.contains(name.as_str()) {
         (

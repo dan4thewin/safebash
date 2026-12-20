@@ -72,9 +72,9 @@
       "owner": "notes/tasks/ir-checked-source-facts.md"
     },
     "signature": {
-      "available": "CheckedTypes retains the checker's actual collection count/kind/element signatures and user-function call occurrences. Calls link to source occurrences and definitions; collection actuals retain canonical identities, original argument positions, callee-slot order, and concrete/forwarded/unknown bindings. Named input owners remain distinct from capture lexical scopes. Shared FunctionFacts retains fixed/variadic scalar requirements and definition defects for lowering.",
-      "missing": "The consumer uses JSON9 function/operation/collection-call joins for typed definitions and forwarding. Unknown signatures or unconstrained required slots refuse, remaining distinct from known zero arity; self-tail emission remains unsupported.",
-      "evidence": ["sash/src/type_check.rs#CollectionSignature", "sash/src/type_check.rs#CollectionCall", "sash/src/type_check.rs#CollectionArgument", "sash/src/type_check.rs#collection_call_types", "sash/src/type_check.rs#infer_collection_signatures", "sash/src/function_facts.rs#FunctionFacts", "sash/src/function_facts.rs#analyze_arity", "sash/src/emit_ir/facts.rs#functions", "sash/src/emit_ir/facts.rs#collection_call"],
+      "available": "CheckedTypes retains the checker's actual collection count/kind/element signatures and user-function call occurrences. Calls link to source occurrences and definitions; collection actuals retain canonical identities, original argument positions, callee-slot order, and concrete/forwarded/unknown bindings. Named input owners remain distinct from capture lexical scopes. Shared FunctionFacts retains fixed/variadic scalar requirements and definition defects for lowering. JSON12 adds DD141 named parameters: parameter nodes on each function and their binding IDs, in order, as the scalar signature's parameters; leading actuals bind them before args, and the calls decide unannotated types.",
+      "missing": "The consumer uses JSON9 function/operation/collection-call joins for typed definitions and forwarding. Unknown signatures or unconstrained required slots refuse, remaining distinct from known zero arity; self-tail emission remains unsupported. The consumer refuses DD141 named parameters before fact validation.",
+      "evidence": ["sash/src/type_check.rs#CollectionSignature", "sash/src/type_check.rs#CollectionCall", "sash/src/type_check.rs#CollectionArgument", "sash/src/type_check.rs#collection_call_types", "sash/src/type_check.rs#infer_collection_signatures", "sash/src/function_facts.rs#FunctionFacts", "sash/src/function_facts.rs#analyze_arity", "sash/src/emit_ir/facts.rs#functions", "sash/src/emit_ir/facts.rs#collection_call", "notes/decisions/DD141-named-parameters.md", "sash/src/emit_ir/facts.rs#scalar_signature"],
       "owner": "notes/tasks/ir-checked-source-facts.md"
     },
     "target": {
@@ -403,12 +403,12 @@
     {
       "id": "calls-and-functions",
       "covers": ["stmt:Command", "stmt:Function", "arith:FuncCall"],
-      "rule": "DD81/DD86/DD100: unique hoisted functions, checked scalar arity and one typed collection signature; slots are aliases with strict non-overlap.",
+      "rule": "DD81/DD86/DD100: unique hoisted functions, checked scalar arity and one typed collection signature; slots are aliases with strict non-overlap. DD141 named parameters bind leading scalar actuals outside args; the calls decide each unannotated type.",
       "facts": ["binding", "signature", "target", "operand", "result", "control"],
       "cpp": "Real generated functions use checked scalar/results and exact typed collection-reference slots, omitting unused scalar argument vectors. Forwarding, fresh private locals and owned arguments are exercised.",
-      "gap": "Unknown collection signatures and self-tail calls refuse. Admitted function value captures work in binding/operand positions; arbitrary arithmetic calls and redirected direct integer values remain unsupported.",
+      "gap": "Unknown collection signatures and self-tail calls refuse. Admitted function value captures work in binding/operand positions; arbitrary arithmetic calls and redirected direct integer values remain unsupported. DD141 named parameters refuse.",
       "first_slice": "required", "owner": "notes/tasks/cpp-first-generated-slice.md",
-      "evidence": ["sash/src/bindings.rs", "sash/src/type_check.rs#infer_collection_signatures", "sash/src/function_facts.rs#analyze_arity"],
+      "evidence": ["sash/src/bindings.rs", "sash/src/type_check.rs#infer_collection_signatures", "sash/src/function_facts.rs#analyze_arity", "notes/decisions/DD141-named-parameters.md", "sash/src/type_check.rs#ParamDecision", "sash/src/transform/functions.rs#bind_params"],
       "acceptance": "Typed slot forwarding preserves array/map and element types; source alias collisions reject; distinct return kinds remain distinct C++ interfaces."
     },
     {

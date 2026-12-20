@@ -23,6 +23,9 @@ supersedes anonymous-capture requirements; its isolated `$(exec f)` ~~remains
 pending under capture-exec-fork~~ is native since
 [capture-exec-fork](capture-exec-fork.md) (journal 725). JSON11 lists it in
 `isolated_captures`; the C++ consumer refuses it until this task delivers it.
+[DD141](../decisions/DD141-named-parameters.md)'s named function parameters
+are native as of journal 727; the consumer refuses JSON12's parameter nodes
+until this task delivers them as well.
 
 This is the final consumer-coverage owner under the
 [coordinator](cpp-current-main-roadmap.md), not a prerequisite for the

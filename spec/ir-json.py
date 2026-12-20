@@ -23,7 +23,7 @@ def load(path):
     raw = pathlib.Path(path).read_bytes()
     assert raw.endswith(b"\n")
     data = json.loads(raw)
-    assert data["ir_version"] == 11
+    assert data["ir_version"] == 12
     assert data["producer"]["name"] == "sash"
     assert data["capabilities"] == {
         "signal_plan": {"status": "unavailable"},
@@ -336,6 +336,54 @@ def modifiers(data):
     }, forms
 
 
+def parameters(data):
+    facts = data["facts"]
+    functions = {node["name"]: node for node in nodes(data, "function")}
+    written = {name: [(row["name"], row["annotation"]) for row in node["parameters"]]
+               for name, node in functions.items()}
+    assert written == {
+        "add": [("x", None), ("y", None)],
+        "greet": [("who", "string"), ("n", "int")],
+        "_unused": [("p", None)],
+        "pos": [],
+    }, written
+    bindings = {row["id"]: row for row in facts["bindings"]}
+    scopes = {row["id"]: row for row in facts["scopes"]}
+    references = {row["node"]: row["value"] for row in facts["references"]}
+    signatures = {row["name"]: row["scalars"] for row in facts["functions"]}
+    immutable = set(facts["binding_properties"]["immutable"])
+    for name, node in functions.items():
+        listed = signatures[name]["parameters"]
+        assert len(listed) == len(node["parameters"])
+        for row, binding in zip(node["parameters"], listed):
+            assert set(row) == {"id", "kind", "name", "annotation", "origin"}
+            assert row["origin"]["kind"] == "exact"
+            # The written parameter is the target of the binding its
+            # signature lists, in order.
+            assert references[row["id"]] == {
+                "reference": {"kind": "ordinary", "binding": binding},
+                "role": {"kind": "target"},
+            }
+            assert bindings[binding]["name"] == row["name"]
+            owner = scopes[bindings[binding]["owner"]]["owner"]
+            assert owner == {"kind": "function", "name": name}
+            assert binding in immutable
+    # Arity counts only the rest, which `args` holds.
+    assert signatures["add"]["arity"] == {"kind": "fixed", "min": 0, "max": 0}
+    assert signatures["greet"]["arity"] == {"kind": "fixed", "min": 0, "max": 1}
+    assert signatures["pos"]["arity"] == {"kind": "fixed", "min": 1, "max": 1}
+    # The calls decide an unannotated parameter's type; an uncalled
+    # function's parameter has no type row.
+    types = {row["binding"]: row for row in facts["types"]["bindings"]}
+    decided = {bindings[binding]["name"]: types.get(binding)
+               for signature in signatures.values() for binding in signature["parameters"]}
+    assert {name: row and (row["scalar_or_element"], row["collection"])
+            for name, row in decided.items()} == {
+        "x": ("int", None), "y": ("int", None),
+        "who": ("string", None), "n": ("int", None), "p": None,
+    }, decided
+
+
 CHECKS = {
     "envelope": envelope, "command": command, "arithmetic_loop": arithmetic_loop,
     "handlers": handlers, "increment": increment, "cell": cell, "c_for": c_for,
@@ -344,7 +392,7 @@ CHECKS = {
     "collections": collections, "capture_results": capture_results,
     "observations": observations, "isolated": isolated, "provenance": provenance,
     "storage": storage,
-    "modifiers": modifiers,
+    "modifiers": modifiers, "parameters": parameters,
 }
 
 CHECKS[sys.argv[1]](load(sys.argv[2]))

@@ -96,7 +96,7 @@ pending.**
   rule 6 and rule 7's allowance in the child
   ([journal 725](../journal/725-the-call-that-runs-apart.md)). ~~Until it
   lands, `$(exec f)` draws SB5011 ("`exec` target 'f' not found"), so no
-  program depends on the spelling.~~ The JSON IR is version 11, whose
+  program depends on the spelling.~~ Since JSON IR version 11, the
   `isolated_captures` fact lists each `$(exec f)`.
 - [`q-exec-in-capture`](../tasks/q-exec-in-capture.md) keeps rule 7's
   transitive refusal in `$(f)` and its callees.

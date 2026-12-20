@@ -262,7 +262,7 @@ fn try_producer_tail_call(
         return None;
     }
     let (func, header, aname) = (tail.func.clone(), tail.header, tail.args_name.clone());
-    let (scalar_args, coll_args) = super::functions::split_call_args(&c.args);
+    let (scalar_args, coll_args) = crate::ir::split_call_args(&c.args);
     if !coll_args.is_empty() {
         return None;
     }
@@ -274,7 +274,8 @@ fn try_producer_tail_call(
     // one. It used to be checked only because the `fn_` template inlined it
     // as an ordinary call; the template now loops, so the check is made here.
     super::cmd_handlers::check_callee_arity(&func, &new_args, state);
-    let after = super::functions::emit_tail_call(header, &aname, new_args, ssa, state, block);
+    let after =
+        super::functions::emit_tail_call((&func, header, &aname), new_args, ssa, state, block);
     state.stmt_span = enclosing;
     Some(after)
 }
@@ -347,7 +348,7 @@ fn lower_fn_template(
     let saved_slots = fns::setup_callee_slots(&[], state);
     let saved_ro = fns::enter_fn_body_scope(state);
     let saved_counter = state.args_counter;
-    fns::setup_callee_args(&[], ssa, state, fn_entry);
+    fns::setup_callee_args(name, &[], ssa, state, fn_entry);
     let header =
         ssa.new_checkpoint_block(&format!("call_{}", name), CheckpointKind::FunctionTemplate);
     ssa.block_mut(fn_entry).terminator = Terminator::Goto(header);

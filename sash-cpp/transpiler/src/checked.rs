@@ -33,6 +33,23 @@ fn refuse_isolated_captures(tree: &Tree, captures: &[u64]) -> Result<(), String>
     }
 }
 
+/// DD#141's named parameters take leading actuals outside `args`. The consumer
+/// validates neither their bindings nor the scalar signature's `parameters`,
+/// and it would emit those actuals into `args`; refuse before fact validation.
+fn refuse_named_parameters(tree: &Tree) -> Result<(), String> {
+    let first = tree.nodes.values().find_map(|node| match node {
+        AnyNode::Param(param) => Some(*param),
+        _ => None,
+    });
+    match first {
+        Some(param) => Err(crate::tree::locate(
+            param,
+            "unsupported: named function parameters".to_owned(),
+        )),
+        None => Ok(()),
+    }
+}
+
 pub(crate) fn stage_parts(command: &Stmt) -> (&Stmt, &'static str) {
     match &command.kind {
         StmtKind::Suppressed { statement } => (statement, "Discard"),
@@ -105,6 +122,7 @@ impl<'a> Checked<'a> {
         let facts = &document.facts;
         let tree = Tree::new(&document.program)?;
         refuse_isolated_captures(&tree, &facts.isolated_captures)?;
+        refuse_named_parameters(&tree)?;
         let scopes = unique(facts.scopes.iter().map(|scope| (scope.id, scope)), "scope")?;
         let globals: Vec<_> = facts
             .scopes

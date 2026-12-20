@@ -71,7 +71,7 @@ impl<'a> Emitter<'a> {
 
     pub fn render(mut self) -> Result<String, String> {
         self.admit()?;
-        self.line("// Generated from checked sash JSON IR version 11.");
+        self.line("// Generated from checked sash JSON IR version 12.");
         self.line("#include \"sash/source.hpp\"");
         self.line("");
         let source_names: Vec<_> = self.names.source_names().into_iter().cloned().collect();
@@ -262,6 +262,7 @@ impl<'a> Emitter<'a> {
                     }
                 }
                 AnyNode::Body(_) | AnyNode::Target(_) => {}
+                AnyNode::Param(_) => unreachable!("named parameters are refused before emission"),
             }
         }
         ensure(

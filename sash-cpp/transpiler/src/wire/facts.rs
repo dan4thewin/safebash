@@ -81,7 +81,7 @@ record!(Function {
 });
 choices!(ResultKind { Void, Status, Int });
 tagged!(Exits { Int {}, Status {}, Returns { callees: Vec<String> } });
-record!(ScalarSignature { arity: Arity, defects: Vec<ArityDefect> });
+record!(ScalarSignature { parameters: Vec<String>, arity: Arity, defects: Vec<ArityDefect> });
 tagged!(Arity { Fixed { min: usize, max: usize }, Variadic { floor: usize } });
 tagged!(ArityDefect {
     Hole { index: usize },

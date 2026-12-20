@@ -909,7 +909,7 @@ fn run_semantic_checks(
     if source_taint == TaintEnforcement::Enforced {
         tdiags.append(&mut taint_analysis.diagnostics);
     }
-    tdiags.extend(validate::check_positionals(program));
+    tdiags.extend(validate::check_positionals(program, names));
     tdiags.extend(validate::check_dollar_at(program));
     tdiags.extend(validate::check_argv_splat(program, names));
     tdiags.extend(validate::check_undeclared_reads(program));

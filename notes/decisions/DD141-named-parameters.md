@@ -4,7 +4,8 @@ depends: [DD16, DD30, DD58, DD75, DD77, DD81, DD84, DD86, DD98, DD100, DD125]
 
 1. A definition may name its scalar parameters, separated by commas:
    `fn NAME(a, b) { … }`, `fn NAME(int a, str b) -> int { … }`, or
-   `NAME(a, b) { … }`. An empty `()` keeps its positional meaning.
+   `NAME(a, b) { … }`. The list closes on the line where it opens. An
+   empty `()` keeps its positional meaning.
 2. Annotation is all or none: every parameter carries `int` or `str`, or
    none does. A mixed list is rejected.
 3. Named parameters bind the leading scalar actuals by position and never
@@ -47,8 +48,10 @@ depends: [DD16, DD30, DD58, DD75, DD77, DD81, DD84, DD86, DD98, DD100, DD125]
 
 ---
 
-Settled with DG on 2026-12-20. Implementation status: pending (branch
-`dd141-named-parameters`).
+Settled with DG on 2026-12-20 and implemented in
+[journal 727](../journal/727-the-calls-decide.md). Specs:
+`spec/named_params.sh` `141.1`-`141.65`, and `spec/misc.sh` `jir.22`
+for the IR.
 
 ## The question
 
@@ -176,18 +179,79 @@ These follow from existing rules or were chosen strict-first:
   accepted and `+5` and `0x10` are not (measured on 2026-12-20). The draft
   restricted it to canonical decimals, citing DD77 rule 3, but that rule
   governs the `:-N` default; the call follows the assignment it mirrors.
+- A parameter that no call decides is checked as a string, as rule 5's
+  DD100 precedent does for an uncalled function's slot. That precedent
+  carries an asymmetry: the undecided parameter is accepted as an
+  arithmetic operand, `$(( x + 1 ))`, but refused where an integer target
+  needs it, `int y=$x`, `return $x` or `exit $x`, with a note that no call
+  passes it a typed value yet. An uncalled DD100 slot behaves the same way:
+  `$(( ${A[0]} + 1 ))` is accepted and `int n=${A[0]}` is refused.
+  `notes/tasks/uncalled-function-undecided-types.md` asks DG whether to
+  keep the split for both.
+- SB5115's advice names what the actual became. For a parameter it says to
+  read that parameter by name; for one beyond them, the `args` cell; for a
+  `_` parameter, that the actual is discarded and the parameter must be
+  named to be read. For `$#` it offers `$(len args)`, which counts only the
+  actuals after the named parameters.
+- A parameter list closes on the line where it opens. Before DD141 the
+  parser also took `fn f(` ⏎ `)` and `fn f(;)` as an empty list; both are
+  now SB4080. Relaxing the line rule later would accept only programs that
+  are errors now.
+- A parameter read outside its function is SB5031, "assigned nowhere", as
+  a function's local is.
+- The IR spells the `str` annotation `"string"`, the IR's type vocabulary,
+  and carries no decided type in the function node; `facts.types` holds it
+  (see Artifacts).
+- The specs are `spec/named_params.sh`, ids `141.x`.
 
 ## Amendments
 
+Applied in place to each decision's rules list:
+
 - **DD75 rule 6:** `args` holds the actuals after the named parameters;
   `$N` and `$#` belong to functions without them.
-- **DD81 rule 3:** arity is the named count plus the inferred arity of the
-  rest.
-- **DD16:** an integer can be a function's input as well as its result.
-- **DD58:** a sexpr call binds integers to integer parameters directly.
+- **DD81 rule 3:** a call supplies one fixed-size actual per named
+  parameter, then the inferred arity of the rest.
+- **DD16 rule 4:** an integer can be a function's input as well as its
+  result.
+- **DD58 rule 9:** a sexpr call binds integers to integer parameters
+  directly, and cannot feed a `str` parameter.
+
+## Diagnostics
+
+| Rule | Refusal | Code |
+|---|---|---|
+| 1, 2, 9 | a malformed list: mixed annotation, a default value, an empty entry, a missing comma, `int` or `str` with no name, a list left open at the end of its line, or anything else where a parameter belongs | SB4080 |
+| 1 | a parameter name that is not an identifier | SB4014 |
+| 3 | a runtime-sized splat or elision reaching a named parameter | SB5087 |
+| 3 | a scalar actual after a collection actual | SB5066 |
+| 3 | too few or too many actuals | SB5042, SB5043 |
+| 4 | `$N`, `${N…}` or `$#` in a function with named parameters | SB5115 |
+| 5, 6, 7 | disagreeing calls, a call that disagrees with an annotation, a use that disagrees with the decided type, a sexpr call to a `str` parameter | SB4030 |
+| 8 | a repeated or shadowing name, or one redeclared in the body | SB5049 |
+| 8 | a parameter never read | SB5050 |
+| 8 | a write to a parameter | SB4044 |
+| 8 | `args` or a slot name `A`-`E` | SB5080 |
+| 8 | a function's name | SB4019 |
+
+A tainted actual is refused at the call as any unattested read is (SB5020).
+Every row is asserted by a spec in `141.28`-`141.65`.
 
 ## Artifacts
 
-`--emit-ir` records each function's parameters: spelling, annotation and
-decided type. That is a version bump; sash-trace reads the new field, and
-the C++ consumer in `sash-cpp/` must adopt or refuse it.
+`--emit-ir` version 12 carries the parameters (docs/IR.md):
+
+- A function node has `parameters`, an array of `parameter` nodes
+  `{id, kind, name, annotation, origin}` with `annotation` `"int"`,
+  `"string"` or null. A positional function's array is empty.
+- `facts.functions[].scalars.parameters` lists the parameters' binding IDs
+  in order; `arity` and `defects` there describe only `args`.
+- Each parameter has a `bindings` row owned by its function's scope, is the
+  `target` reference of its binding, and is listed among the immutable
+  bindings. It has a `types.bindings` row once its type is decided: always
+  when annotated, otherwise when a call decides it.
+
+sash-trace prints the list back, `fn NAME(int a, str b)`. The C++ consumer
+in `sash-cpp/` refuses a program with named parameters before validating
+its facts; [`cpp-language-completion`](../tasks/cpp-language-completion.md)
+owns adopting them.

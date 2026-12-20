@@ -4,7 +4,7 @@ set -eu
 . common.sh
 ir_check=$PWD/ir-json.py
 setup misc
-plan=215
+plan=216
 echo "1..$plan" >&3
 
 set +e
@@ -251,6 +251,21 @@ echo "${empty:-}" "${text:?needed}" "${text:1:2}" "${text:!}" ${empty:~}
     [[ $rc = 0 && -z $err ]] && python3 "$ir_check" modifiers ir.json; chk jir.20
 else
     skip_chk jir.20
+fi
+
+# DD#141: a named parameter is a source node. The facts link it to its
+# binding, its place in the signature and the type the calls decide.
+if in_modes native; then
+    run_sash_emit_ir 'fn add(x, y) -> int { return $(( x + y )) }
+fn greet(str who, int n) { echo "$who $n ${args[0]:-none}" }
+fn _unused(p) { echo "$p" }
+fn pos { echo "$1" }
+(( i = (add 3 4) ))
+greet bob $i extra
+pos z'
+    [[ $rc = 0 && -z $err ]] && python3 "$ir_check" parameters ir.json; chk jir.22
+else
+    skip_chk jir.22
 fi
 
 # 20.30 lastpipe always on

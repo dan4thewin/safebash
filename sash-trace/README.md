@@ -1,7 +1,7 @@
 # sash-trace-augment
 
 An independent tool that reads the compiler's checked
-[JSON IR11](../docs/IR.md) and prints equivalent sash source. By default it
+[JSON IR12](../docs/IR.md) and prints equivalent sash source. By default it
 also inserts `NB` trace notes
 ([DD#138](../notes/decisions/DD138-trace-runtime-and-nb.md)). Compile the
 result with `sash --trace`: the debug runtime writes the notes, together with

@@ -233,7 +233,10 @@ fn scalar_signature(value: &ScalarSignature) -> Value {
         Arity::Fixed { min, max } => json!({"kind": "fixed", "min": min, "max": max}),
         Arity::Variadic { floor } => json!({"kind": "variadic", "floor": floor}),
     };
-    json!({"arity": arity, "defects": sequence(&value.defects, arity_defect)})
+    json!({
+        "parameters": value.params, "arity": arity,
+        "defects": sequence(&value.defects, arity_defect),
+    })
 }
 
 fn arity_defect(value: &ArityDefect) -> Value {

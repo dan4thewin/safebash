@@ -14,7 +14,8 @@ one-producer captures. [Journal 724](../notes/journal/724-cpp-main-adoption.md)
 records main adoption and its measured acceptance.
 Historical platform/corpus results below are not renewed acceptance.
 Native-only `NB`/`--trace`, generated signals and ERR attempts remain unsupported
-by the consumer; native `$(exec f)`, listed in JSON11 `isolated_captures`, is refused.
+by the consumer; native `$(exec f)`, listed in JSON12 `isolated_captures`, and DD141's
+named function parameters are refused.
 Its capability manifest, build route and generated corpus are separate from the broader runtime API
 documented here. The following examples are hand-written:
 [greetings.cpp](examples/greetings.cpp) corresponds to
@@ -424,7 +425,7 @@ failures retain errno and terminate with 127. They bypass inspectable command
 wrappers, enter the ordinary failure route, and terminate directly if already
 inside ERR. Saved invoker diagnostics survive temporary redirection.
 
-The generated consumer uses the retained JSON11 target from main, named/integer
+The generated consumer uses the retained JSON12 target from main, named/integer
 functions, handlers and child bodies. Process-local stage state preserves typed
 child error publication even through separately rendered functions. Public
 `StageContext::exec` still uses argument-error status 2.
@@ -514,7 +515,7 @@ metadata supply an empty explicit set; 0, 1, and 2 are always reserved.
 The synchronous driver borrows and validates the initializer list without
 allocation; its reservation scope outlives failed snapshot construction
 and both handlers. Duplicate/unsorted entries do not change membership.
-JSON version 11 exports the compiler's canonical source-fd set; the generated
+JSON version 12 exports the compiler's canonical source-fd set; the generated
 driver passes it to `run` before private allocation, including through handlers.
 Private backup, capture, pipe, and diagnostic numbers are runtime/OS
 allocations, not compiler-assigned identities to encode in the IR.

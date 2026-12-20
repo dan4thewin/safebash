@@ -6,8 +6,9 @@ status: accepted
 2. Static function overrides are uniform; absolute paths explicitly name
    externals, and function names obey DD125's identifier/exclusion rules.
 3. Infer one scalar-argument signature from the body's `args` accesses and
-   check every call route. Literal positions are contiguous; DD84 governs
-   optional trailing positions.
+   check every call route. A function with DD141 named parameters takes one
+   fixed-size actual for each, then the inferred arity of `args`. Literal
+   positions are contiguous; DD84 governs optional trailing positions.
 4. Whole-argument access or dynamic indexing makes a signature variadic;
    merely counting arguments does not. Under DD136,
    `array _=(@args)` is an explicit whole-argument discard.

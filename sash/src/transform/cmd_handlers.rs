@@ -330,12 +330,13 @@ fn inline_function_body(
     // DD#100: a `=name` argument passes a COLLECTION by identity — it binds a
     // slot (`A`..`E`) rather than contributing a value to `args`, so split it
     // out before lowering.
-    let (scalar_args, coll_args) = super::functions::split_call_args(&c.args);
+    let (scalar_args, coll_args) = crate::ir::split_call_args(&c.args);
     let arg_values: Vec<SsaValue> = scalar_args.iter().map(|a| arg_to_value(a, state)).collect();
 
     check_callee_arity(name, &arg_values, state);
     let arg_values = lift_int_func_args(arg_values, ssa, state, &mut block);
-    let args = super::functions::materialize_args(&arg_values, ssa, state, block);
+    let rest = super::functions::bind_params(name, &arg_values, ssa, state, block);
+    let args = super::functions::materialize_args(rest, ssa, state, block);
     let checked =
         !state.result_context.consumes_result() || state.call_class(name) != Some(FnClass::Status);
     super::statements::lower_redirect_scope(
@@ -403,19 +404,39 @@ fn inline_prepared_function(
 pub(super) fn check_callee_arity(name: &str, arg_values: &[SsaValue], state: &mut VersionState) {
     use crate::function_facts::Arity;
 
-    let bounds = call_arg_bounds(arg_values);
     let signature = state
         .function_facts
         .scalars
         .get(name)
         .expect("every source function has a retained scalar signature");
-    let complaint = match signature.arity {
-        Arity::Fixed { min, max } => fixed_arity_msg(name, min, max, &bounds),
-        Arity::Variadic { floor } => variadic_arity_msg(name, floor, &bounds),
+    // DD#141 rule 3: a named parameter takes exactly one actual, so a
+    // runtime-sized one can only stand where the rest begins.
+    let named = signature
+        .params
+        .iter()
+        .zip(arg_values)
+        .find(|(_, v)| arg_min_tokens(v).1);
+    let complaint = match (named, signature.call_arity()) {
+        (Some((param, _)), _) => Some(named_dynamic_msg(name, param)),
+        (None, Arity::Fixed { min, max }) => {
+            fixed_arity_msg(name, min, max, &call_arg_bounds(arg_values))
+        }
+        (None, Arity::Variadic { floor }) => {
+            variadic_arity_msg(name, floor, &call_arg_bounds(arg_values))
+        }
     };
     if let Some(msg) = complaint {
         state.error_at_stmt(msg);
     }
+}
+
+/// SB5087: a splat or elide where a named parameter's one actual belongs.
+fn named_dynamic_msg(name: &str, param: &str) -> String {
+    format!(
+        "[SB5087] parameter `{param}` of function '{name}' takes exactly one actual — a \
+         splat or a `:~` elide has a run-time length, so it can only follow the named \
+         parameters' actuals (DD#141 rule 3). Pass `{param}` a single word"
+    )
 }
 
 /// What a call site can deliver, as the arity check needs to see it.
@@ -522,7 +543,7 @@ fn arity_range(min: usize, max: usize) -> String {
 /// SB5087: a runtime-variable argument count passed to a fixed-arity callee.
 fn arity_dynamic_msg(name: &str, min: usize, max: usize) -> String {
     format!(
-        "[SB5087] function '{}' takes {} — it cannot be called with a splat or a `:~` elide, whose argument count is only known at run time. Pass the arguments individually, or let '{}' accept a variable number with `: @args`",
+        "[SB5087] function '{}' takes {} — it cannot be called with a splat or a `:~` elide, whose argument count is only known at run time. Pass the arguments individually, or let '{}' accept a variable number with `array _=(@args)` (DD#81 rule 4)",
         name,
         arity_range(min, max),
         name

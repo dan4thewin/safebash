@@ -113,6 +113,7 @@ pub(crate) fn check_binding_facts(
     names: &crate::bindings::SourceNames,
 ) -> (crate::bindings::BindingFacts, Vec<Diagnostic>) {
     let (consts, mut diagnostics) = check_const_writes(program);
+    diagnostics.extend(check_param_writes(program, names));
     let (scratch, scratch_errors) = check_scratch_bindings(program, names);
     diagnostics.extend(scratch_errors);
     (
@@ -123,6 +124,60 @@ pub(crate) fn check_binding_facts(
         },
         diagnostics,
     )
+}
+
+/// SB4044 (DD#141 rule 8): a named parameter is immutable, through any
+/// channel a const is. A body that wants a different value copies the
+/// parameter into a local.
+///
+/// Parameters are not added to [`BindingFacts`]' consts: a self-tail call
+/// rebinds them, and lowering asserts a const is never redefined.
+///
+/// Bound names are unique program-wide, so one set covers every function.
+fn check_param_writes(program: &Program, names: &crate::bindings::SourceNames) -> Vec<Diagnostic> {
+    let params = live_param_names(program, names);
+    let mut diags = Vec::new();
+    if params.is_empty() {
+        return diags;
+    }
+    for block in program_blocks(program) {
+        walk_stmt_tree(block, &mut |stmt| {
+            flag_param_writes(stmt, &params, &mut diags)
+        });
+    }
+    diags
+}
+
+/// The bound names of every parameter that is not a `_` discard.
+fn live_param_names<'p>(
+    program: &'p Program,
+    names: &crate::bindings::SourceNames,
+) -> HashSet<&'p str> {
+    program
+        .function_defs()
+        .flat_map(|f| &f.params)
+        .filter(|p| !is_discard_binder(names.original(&p.name)))
+        .map(|p| p.name.as_str())
+        .collect()
+}
+
+fn flag_param_writes(stmt: &Statement, params: &HashSet<&str>, diags: &mut Vec<Diagnostic>) {
+    let mut hits = std::collections::BTreeSet::new();
+    stmt_written_names(stmt, &mut |name| {
+        if params.contains(name) {
+            hits.insert(name.to_string());
+        }
+    });
+    for name in hits {
+        diags.push(Diagnostic::error_span(
+            stmt.span,
+            "SB4044",
+            format!(
+                "parameter `{name}` cannot be written — a named parameter is immutable \
+                 (DD#141 rule 8). Copy it into a local variable and change that"
+            ),
+        ));
+    }
 }
 
 /// SB4044: a `const`/`readonly` variable cannot be reassigned, through any
@@ -640,10 +695,32 @@ fn const_reassign_diag(span: Span, name: &str) -> Diagnostic {
 /// declare, and a fill there is refused on its own (SB4045).
 fn check_redeclaration(program: &Program, diags: &mut Vec<Diagnostic>) {
     // Handler declarations belong to the same global scope as main.
-    let mut seen: HashMap<String, Span> = HashMap::new();
+    let mut seen = Seen::new();
     let mut bound: HashMap<String, Span> = HashMap::new();
     for body in program.bodies() {
         scan_scope_redecl(body, &mut seen, &mut bound, diags);
+    }
+}
+
+/// The declarations one scope has seen, by name.
+type Seen = HashMap<String, Declared>;
+
+/// What first declared a name in a scope. A second declaration's advice
+/// depends on it: a variable can simply be assigned instead, but a `const`
+/// or a named parameter cannot be written at all.
+#[derive(Clone, Copy)]
+enum Declared {
+    Variable(Span),
+    Const(Span),
+    Parameter(Span),
+}
+
+impl Declared {
+    fn of(d: &Declaration, span: Span) -> Self {
+        match d.keyword {
+            DeclKeyword::Readonly => Declared::Const(span),
+            DeclKeyword::Declare | DeclKeyword::Export => Declared::Variable(span),
+        }
     }
 }
 
@@ -651,12 +728,7 @@ fn check_redeclaration(program: &Program, diags: &mut Vec<Diagnostic>) {
 /// assignment, a reader or fill target, an attest conversion, or a `for`
 /// header. Only the first introduction counts, and a name already declared is
 /// not an introduction.
-fn note_binding(
-    name: &str,
-    span: Span,
-    seen: &HashMap<String, Span>,
-    bound: &mut HashMap<String, Span>,
-) {
+fn note_binding(name: &str, span: Span, seen: &Seen, bound: &mut HashMap<String, Span>) {
     if is_discard_binder(name) || seen.contains_key(name) || bound.contains_key(name) {
         return;
     }
@@ -668,7 +740,7 @@ fn note_binding(
 /// share `seen`; a function body is a new scope and gets a fresh map.
 fn scan_scope_redecl(
     stmts: &[Statement],
-    seen: &mut HashMap<String, Span>,
+    seen: &mut Seen,
     bound: &mut HashMap<String, Span>,
     diags: &mut Vec<Diagnostic>,
 ) {
@@ -679,14 +751,14 @@ fn scan_scope_redecl(
 
 fn scan_stmt_redecl(
     stmt: &Statement,
-    seen: &mut HashMap<String, Span>,
+    seen: &mut Seen,
     bound: &mut HashMap<String, Span>,
     diags: &mut Vec<Diagnostic>,
 ) {
-    // A function body is a new scope, so it starts from an empty map and its
-    // names never reach the caller's.
+    // A function body is a new scope, so it starts from its own parameters
+    // and its names never reach the caller's.
     if let StmtKind::Function(f) = &stmt.kind {
-        let (mut inner_seen, mut inner_bound) = (HashMap::new(), HashMap::new());
+        let (mut inner_seen, mut inner_bound) = (param_decls(f, diags), HashMap::new());
         scan_scope_redecl(&f.body, &mut inner_seen, &mut inner_bound, diags);
         return;
     }
@@ -708,12 +780,7 @@ fn scan_stmt_redecl(
 
 /// Every name the command binds, from the one shared list: reader and fill
 /// targets as well as an attest conversion's.
-fn note_command_bindings(
-    c: &Command,
-    span: Span,
-    seen: &HashMap<String, Span>,
-    bound: &mut HashMap<String, Span>,
-) {
+fn note_command_bindings(c: &Command, span: Span, seen: &Seen, bound: &mut HashMap<String, Span>) {
     let mut targets = HashSet::new();
     command_bound_names(c, &mut targets);
     for target in &targets {
@@ -721,28 +788,46 @@ fn note_command_bindings(
     }
 }
 
-fn note_arith_bindings(
-    e: &ArithExpr,
-    span: Span,
-    seen: &mut HashMap<String, Span>,
-    bound: &mut HashMap<String, Span>,
-) {
+fn note_arith_bindings(e: &ArithExpr, span: Span, seen: &Seen, bound: &mut HashMap<String, Span>) {
     crate::ir::walk_arith_var_writes(e, &mut |name| note_binding(name, span, seen, bound));
+}
+
+/// A function's named parameters, which its body's scope starts from
+/// (DD#141 rule 8). A name may appear once in the list; `_` discards an
+/// actual and is no name, so it may repeat.
+fn param_decls(f: &Function, diags: &mut Vec<Diagnostic>) -> Seen {
+    let mut seen = Seen::new();
+    for p in f.params.iter().filter(|p| !is_discard_binder(&p.name)) {
+        if seen.contains_key(&p.name) {
+            diags.push(Diagnostic::error_span(
+                p.span,
+                "SB5049",
+                format!(
+                    "parameter `{}` appears twice in `{}`'s parameter list — each \
+                     parameter needs its own name (DD#86, DD#141 rule 8)",
+                    p.name, f.name
+                ),
+            ));
+        } else {
+            seen.insert(p.name.clone(), Declared::Parameter(p.span));
+        }
+    }
+    seen
 }
 
 fn flag_redecl(
     d: &Declaration,
     span: Span,
-    seen: &mut HashMap<String, Span>,
+    seen: &mut Seen,
     bound: &mut HashMap<String, Span>,
     diags: &mut Vec<Diagnostic>,
 ) {
     for a in d.assignments.iter().filter(|a| !is_discard_binder(&a.name)) {
         match (seen.get(&a.name), bound.get(&a.name)) {
-            (Some(prev), _) => diags.push(redecl_diag(span, &a.name, prev.line)),
+            (Some(prev), _) => diags.push(redecl_diag(span, &a.name, *prev)),
             (None, Some(prev)) => diags.push(late_decl_diag(span, &a.name, prev.line)),
             (None, None) => {
-                seen.insert(a.name.clone(), span);
+                seen.insert(a.name.clone(), Declared::of(d, span));
             }
         }
     }
@@ -765,14 +850,33 @@ fn late_decl_diag(span: Span, name: &str, prev_line: usize) -> Diagnostic {
     )
 }
 
-fn redecl_diag(span: Span, name: &str, prev_line: usize) -> Diagnostic {
+/// A second declaration of a name in one scope. The advice follows what the
+/// first one was: only a variable can take the intended value by assignment.
+fn redecl_diag(span: Span, name: &str, prev: Declared) -> Diagnostic {
+    let (what, at, advice) = match prev {
+        Declared::Variable(at) => (
+            "already declared in this scope",
+            at,
+            format!("Assign to the existing variable with a bare `{name} = …`, or rename this one"),
+        ),
+        Declared::Const(at) => (
+            "already declared in this scope",
+            at,
+            "It is a `const`, so it cannot be assigned either; rename this one".to_string(),
+        ),
+        Declared::Parameter(at) => (
+            "a parameter of this function",
+            at,
+            "A parameter cannot be written (DD#141 rule 8); rename this variable".to_string(),
+        ),
+    };
     Diagnostic::error_span(
         span,
         "SB5049",
         format!(
-            "`{name}` is already declared in this scope (line {prev_line}) — sash has \
-             one declaration per name per scope (DD#86). Assign to the existing \
-             variable with a bare `{name} = …`, or rename this one"
+            "`{name}` is {what} (line {}) — sash has one declaration per name per \
+             scope (DD#86). {advice}",
+            at.line
         ),
     )
 }
@@ -793,15 +897,27 @@ fn check_no_shadow(program: &Program, diags: &mut Vec<Diagnostic>) {
 }
 
 /// Walk to each function body and scan it for typed declarations that shadow a
-/// global.
+/// global. A named parameter is a declaration of its function's scope too
+/// (DD#141 rule 8).
 fn scan_fn_shadow(stmts: &[Statement], globals: &HashSet<String>, diags: &mut Vec<Diagnostic>) {
     for stmt in stmts {
-        match &stmt.kind {
-            StmtKind::Function(f) => scan_body_shadow(&f.body, globals, diags),
-            _ => {
-                for body in stmt.child_bodies() {
-                    scan_fn_shadow(body, globals, diags);
-                }
+        scan_stmt_shadow(stmt, globals, diags);
+    }
+}
+
+fn scan_stmt_shadow(stmt: &Statement, globals: &HashSet<String>, diags: &mut Vec<Diagnostic>) {
+    match &stmt.kind {
+        StmtKind::Function(f) => {
+            let shadows = f
+                .params
+                .iter()
+                .filter(|p| !is_discard_binder(&p.name) && globals.contains(&p.name));
+            diags.extend(shadows.map(|p| param_shadow_diag(p.span, &p.name)));
+            scan_body_shadow(&f.body, globals, diags)
+        }
+        _ => {
+            for body in stmt.child_bodies() {
+                scan_fn_shadow(body, globals, diags);
             }
         }
     }
@@ -841,6 +957,19 @@ fn shadow_diag(span: Span, name: &str) -> Diagnostic {
             "cannot redeclare global `{name}` inside a function — sash has no variable \
              shadowing (DD#86). Write the global with a bare assignment `{name} = …`, or \
              rename this local so it does not collide with the top-level `{name}`"
+        ),
+    )
+}
+
+/// A parameter cannot become the global it names: the actual would have to
+/// write the global, and a parameter is private (DD#141 rule 8).
+fn param_shadow_diag(span: Span, name: &str) -> Diagnostic {
+    Diagnostic::error_span(
+        span,
+        "SB5049",
+        format!(
+            "parameter `{name}` would shadow the global `{name}` — sash has no \
+             variable shadowing (DD#86, DD#141 rule 8). Rename the parameter"
         ),
     )
 }
@@ -6199,21 +6328,25 @@ fn check_elide_test(t: &TestExpr, diags: &mut Vec<Diagnostic>) {
     }
 }
 
-pub fn check_positionals(program: &Program) -> Vec<Diagnostic> {
+pub fn check_positionals(
+    program: &Program,
+    names: &crate::bindings::SourceNames,
+) -> Vec<Diagnostic> {
     let mut diags = Vec::new();
     // A function body's positionals are its caller's arguments; a read where
-    // no function encloses it names nothing.
-    walk_program_param_names(program, &mut |name, span, in_function| {
-        if !in_function {
-            flag_positional(name, span, &mut diags);
-        }
+    // no function encloses it names nothing. A function that names its
+    // parameters reads its actuals by name (DD#141 rule 4).
+    walk_program_param_names(program, &mut |name, span, function| match function {
+        None => flag_positional(name, span, &mut diags),
+        Some(f) if f.is_named() => flag_named_positional(name, span, f, names, &mut diags),
+        Some(_) => {}
     });
     diags
 }
 
 /// Every parameter name the program reads — `$name`, `${name…}` and an
-/// arithmetic `$name` — with whether a function encloses the read. SB5024 and
-/// SB5045 both ask exactly that. A function body switches the context; a
+/// arithmetic `$name` — with the function that encloses the read, if any.
+/// SB5024, SB5045 and SB5115 all ask exactly that. A function body switches the context; a
 /// `$( … )` producer is a statement in the same context, which `child_bodies`
 /// yields.
 ///
@@ -6222,30 +6355,34 @@ pub fn check_positionals(program: &Program) -> Vec<Diagnostic> {
 /// `$(<…)` path, so a top-level `${m[$1]:?…}` or `$(<$1)` reached codegen and
 /// ICEd; SB5045's skipped the path, so a top-level `$(<$@)` compiled and read
 /// an empty file name.
-fn walk_program_param_names(program: &Program, f: &mut impl FnMut(&str, Span, bool)) {
+fn walk_program_param_names(program: &Program, f: &mut impl FnMut(&str, Span, Option<&Function>)) {
     for stmt in program.bodies().flatten() {
-        walk_param_names_in(stmt, false, f);
+        walk_param_names_in(stmt, None, f);
     }
 }
 
-fn walk_param_names_in(stmt: &Statement, in_function: bool, f: &mut impl FnMut(&str, Span, bool)) {
+fn walk_param_names_in<'p>(
+    stmt: &'p Statement,
+    function: Option<&'p Function>,
+    f: &mut impl FnMut(&str, Span, Option<&Function>),
+) {
     if let StmtKind::Function(func) = &stmt.kind {
-        walk_param_names_seq(&func.body, true, f);
+        walk_param_names_seq(&func.body, Some(func), f);
         return;
     }
-    stmt_own_param_names(stmt, &mut |name, span| f(name, span, in_function));
+    stmt_own_param_names(stmt, &mut |name, span| f(name, span, function));
     for body in stmt.child_bodies() {
-        walk_param_names_seq(body, in_function, f);
+        walk_param_names_seq(body, function, f);
     }
 }
 
-fn walk_param_names_seq(
-    stmts: &[Statement],
-    in_function: bool,
-    f: &mut impl FnMut(&str, Span, bool),
+fn walk_param_names_seq<'p>(
+    stmts: &'p [Statement],
+    function: Option<&'p Function>,
+    f: &mut impl FnMut(&str, Span, Option<&Function>),
 ) {
     for s in stmts {
-        walk_param_names_in(s, in_function, f);
+        walk_param_names_in(s, function, f);
     }
 }
 
@@ -6304,7 +6441,7 @@ fn flag_positional(name: &str, span: Span, diags: &mut Vec<Diagnostic>) {
         "$# is function-local — use $(argc) at top level \
          (C argc; subtract 1 for the user-arg count)"
             .to_string()
-    } else if name != "0" && !name.is_empty() && name.bytes().all(|b| b.is_ascii_digit()) {
+    } else if is_positional_digits(name) {
         format!(
             "${} is function-local — use $(arg {}) at top level",
             name, name
@@ -6313,6 +6450,57 @@ fn flag_positional(name: &str, span: Span, diags: &mut Vec<Diagnostic>) {
         return;
     };
     diags.push(Diagnostic::error_span(span, "SB5024", directive));
+}
+
+/// `$1`..`$N`. `$0` is SB5017's everywhere.
+fn is_positional_digits(name: &str) -> bool {
+    name != "0" && !name.is_empty() && name.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// SB5115 (DD#141 rule 4): a function that names its parameters reads each
+/// of their actuals by name and the rest through `args`, never by position.
+/// `$@`/`$*` are SB5045's everywhere.
+fn flag_named_positional(
+    name: &str,
+    span: Span,
+    f: &Function,
+    names: &crate::bindings::SourceNames,
+    diags: &mut Vec<Diagnostic>,
+) {
+    let advice = if name == "#" {
+        "`$(len args)` counts the actuals after the named parameters".to_string()
+    } else if is_positional_digits(name) {
+        positional_advice(name, &f.params, names)
+    } else {
+        return;
+    };
+    diags.push(Diagnostic::error_span(
+        span,
+        "SB5115",
+        format!(
+            "`${name}` reads an actual by position, but '{}' names its parameters \
+             (DD#141 rule 4) — {advice}",
+            f.name
+        ),
+    ));
+}
+
+/// Where `$digits` lives in a function with named parameters `params`.
+fn positional_advice(
+    digits: &str,
+    params: &[Param],
+    names: &crate::bindings::SourceNames,
+) -> String {
+    let Some(index) = digits.parse::<usize>().ok().and_then(|n| n.checked_sub(1)) else {
+        return "the actuals after the named parameters are `args`".to_string();
+    };
+    match params.get(index).map(|p| names.original(&p.name)) {
+        Some(source) if is_discard_binder(source) => {
+            "its `_` parameter discards that actual; name the parameter to read it".to_string()
+        }
+        Some(source) => format!("that actual is the parameter `{source}`; read it by name"),
+        None => format!("that actual is `${{args[{}]}}`", index - params.len()),
+    }
 }
 
 /// DD#75 §5: the implicit `args` array (and its cells/splat) is function-local,
@@ -6376,9 +6564,9 @@ pub fn check_dollar_at(program: &Program) -> Vec<Diagnostic> {
     // Main and handlers have no function positionals, so `$@` there is the
     // top-level reject and the advice points at `$(argv 1)` rather than
     // `@args`.
-    walk_program_param_names(program, &mut |name, span, in_function| {
+    walk_program_param_names(program, &mut |name, span, function| {
         if name == "@" || name == "*" {
-            dollar_at_diag(span, name, in_function, &mut diags);
+            dollar_at_diag(span, name, function.is_some(), &mut diags);
         }
     });
     diags
@@ -10749,23 +10937,30 @@ fn check_dead_in_functions(
 ) {
     walk_stmt_tree(stmts, &mut |stmt| {
         if let StmtKind::Function(f) = &stmt.kind {
-            check_fn_dead(&f.body, globals, usage, names, diags);
+            check_fn_dead(f, globals, usage, names, diags);
         }
     });
 }
 
 /// A write in a function to a non-global name is dead iff it is read nowhere in
-/// the function body.
+/// the function body. A named parameter is written by every call, so it is
+/// dead on the same terms (DD#141 rule 8).
 fn check_fn_dead(
-    body: &[Statement],
+    f: &Function,
     globals: &HashSet<String>,
     usage: &HashMap<String, SlotUse>,
     names: &crate::bindings::SourceNames,
     diags: &mut Vec<Diagnostic>,
 ) {
+    let body = &f.body;
     let mut fn_reads = HashSet::new();
     collect_reads(body, &mut fn_reads);
     collect_slot_arg_reads(body, usage, &mut fn_reads);
+    let unread = f
+        .params
+        .iter()
+        .filter(|p| !is_discard_binder(names.original(&p.name)) && !fn_reads.contains(&p.name));
+    diags.extend(unread.map(|p| unread_param_diag(p.span, &p.name)));
     let mut writes = Vec::new();
     collect_writes(body, &mut writes);
     report_dead(
@@ -10774,6 +10969,18 @@ fn check_fn_dead(
         names,
         diags,
     );
+}
+
+fn unread_param_diag(span: Span, name: &str) -> Diagnostic {
+    Diagnostic::error_span(
+        span,
+        "SB5050",
+        format!(
+            "parameter `{name}` is never read — every variable must be read somewhere \
+             (DD#86). Read `{name}`, or name the parameter `_` to discard its actual \
+             (DD#98, DD#141 rule 8)"
+        ),
+    )
 }
 
 /// Collect `(write-name, span)` for each assignment / typed declaration /
@@ -11557,6 +11764,11 @@ pub fn check_collection_args(program: &Program) -> Vec<Diagnostic> {
             .filter(|f| f.return_type == VarType::Int)
             .map(|f| f.name.clone())
             .collect(),
+        named_funcs: program
+            .function_defs()
+            .filter(|f| f.is_named())
+            .map(|f| f.name.clone())
+            .collect(),
         colls: &colls,
         usage: &usage,
         global_uses: &global_uses,
@@ -11570,6 +11782,7 @@ pub fn check_collection_args(program: &Program) -> Vec<Diagnostic> {
 struct CallArgCx<'a> {
     funcs: &'a HashSet<String>,
     int_funcs: HashSet<String>,
+    named_funcs: HashSet<String>,
     colls: &'a HashSet<String>,
     usage: &'a HashMap<String, SlotUse>,
     global_uses: &'a CollectionGlobalUses,
@@ -11785,7 +11998,7 @@ fn check_one_call_args(
     if !cx.funcs.contains(fname) {
         return; // not a user-function call — `=a` is an ordinary word
     }
-    check_scalars_first(c, span, diags);
+    check_scalars_first(c, span, cx.named_funcs.contains(fname), diags);
     let passed = collection_args(&c.args);
     check_slot_count(fname, passed.len(), span, diags);
     for name in &passed {
@@ -11839,28 +12052,40 @@ fn check_slot_global_overlap(
     }
 }
 
-/// Part C: every collection argument comes after every scalar one.
-fn check_scalars_first(c: &Command, span: Span, diags: &mut Vec<Diagnostic>) {
-    let mut seen_collection = None;
-    for arg in &c.args {
+/// Part C: every collection argument comes after every scalar one. A `named`
+/// callee binds its leading scalars to its parameters (DD#141 rule 3), so its
+/// source positions are not `args` indices.
+fn check_scalars_first(c: &Command, span: Span, named: bool, diags: &mut Vec<Diagnostic>) {
+    let why = if named {
+        "the call's leading words bind its named parameters and the rest are \
+         its `args` (DD#141 rule 3)"
+    } else {
+        "a call's source position is its `args` index"
+    };
+    if let Some(before) = collection_before_scalar(&c.args) {
+        diags.push(Diagnostic::error_span(
+            span,
+            "SB5066",
+            format!(
+                "a scalar argument follows the collection argument \
+                 `={before}` — list the scalars first (DD#100 Part C), so \
+                 that {why}"
+            ),
+        ));
+    }
+}
+
+/// The latest collection argument before the first scalar that follows one.
+fn collection_before_scalar(args: &[Expr]) -> Option<String> {
+    let mut seen = None;
+    for arg in args {
         match collection_arg_name(arg) {
-            Some(n) => seen_collection = Some(n),
-            None => {
-                if let Some(first) = &seen_collection {
-                    diags.push(Diagnostic::error_span(
-                        span,
-                        "SB5066",
-                        format!(
-                            "a scalar argument follows the collection argument \
-                             `={first}` — list the scalars first (DD#100 Part C), so \
-                             that a call's source position is its `args` index"
-                        ),
-                    ));
-                    return;
-                }
-            }
+            Some(n) => seen = Some(n),
+            None if seen.is_some() => return seen,
+            None => {}
         }
     }
+    None
 }
 
 fn check_slot_count(fname: &str, passed: usize, span: Span, diags: &mut Vec<Diagnostic>) {
@@ -13760,6 +13985,8 @@ fn check_function_scope(f: &Function, known: &HashSet<String>, sink: &mut ReadSi
     let mut fn_known = HashSet::new();
     collect_scope_names(&f.body, &mut fn_known);
     fn_known.extend(known.iter().cloned());
+    // DD#141: a named parameter is bound by every call.
+    fn_known.extend(f.params.iter().map(|p| p.name.clone()));
     // DD#75 §5: the implicit positional array `args` is in scope in every
     // function body (`$(( args[i] ))` / `${args[i]}`). Without this, the bare
     // arith cell read `$(( args[0] ))` was an SB5031 false positive
@@ -15126,7 +15353,8 @@ fn check_reserved_input_binders_stmt(stmt: &Statement, diags: &mut Vec<Diagnosti
 }
 
 /// The diagnostics for this statement's own binders: a `for` header's
-/// variable, or an attest-all predicate's binders.
+/// variable, an attest-all predicate's binders, or a function's named
+/// parameters (DD#141 rule 8).
 fn reserved_input_binders(stmt: &Statement) -> Vec<Diagnostic> {
     match &stmt.kind {
         StmtKind::For(f) => reserved_binder_diag(&f.variable, ReservedBinder::For, stmt.span)
@@ -15136,15 +15364,21 @@ fn reserved_input_binders(stmt: &Statement) -> Vec<Diagnostic> {
             .into_iter()
             .filter_map(|b| reserved_binder_diag(b, ReservedBinder::Attest, stmt.span))
             .collect(),
+        StmtKind::Function(f) => f
+            .params
+            .iter()
+            .filter_map(|p| reserved_binder_diag(&p.name, ReservedBinder::Parameter, p.span))
+            .collect(),
         _ => Vec::new(),
     }
 }
 
-/// The two binder forms SB5080 names, so its message says which to rename.
+/// The binder forms SB5080 names, so its message says which to rename.
 #[derive(Clone, Copy)]
 enum ReservedBinder {
     For,
     Attest,
+    Parameter,
 }
 
 impl ReservedBinder {
@@ -15152,6 +15386,7 @@ impl ReservedBinder {
         match self {
             ReservedBinder::For => "a `for` variable",
             ReservedBinder::Attest => "an `attest` binder",
+            ReservedBinder::Parameter => "a parameter",
         }
     }
 
@@ -15159,6 +15394,18 @@ impl ReservedBinder {
         match self {
             ReservedBinder::For => "loop variable",
             ReservedBinder::Attest => "binder",
+            ReservedBinder::Parameter => "parameter",
+        }
+    }
+
+    /// Why `args` cannot be this binder. A loop variable or binder would
+    /// write it; a parameter would take the name of the actuals it leaves.
+    fn args_reason(self) -> &'static str {
+        match self {
+            ReservedBinder::For | ReservedBinder::Attest => "it is immutable",
+            ReservedBinder::Parameter => {
+                "it holds the actuals after the named parameters (DD#141 rule 3)"
+            }
         }
     }
 }
@@ -15176,7 +15423,8 @@ fn reserved_binder_diag(name: &str, form: ReservedBinder, span: Span) -> Option<
     } else if name == "args" {
         format!(
             "`args` is the reserved function-argument array (DD#92) and cannot be \
-             {what} — it is immutable. Rename the {noun}"
+             {what} — {}. Rename the {noun}",
+            form.args_reason()
         )
     } else {
         return None;
@@ -15299,10 +15547,9 @@ impl NameGuard<'_> {
                 self.flag(&f.variable, "`for` variable", span, diags)
             }
             // The definition is what the other binders are compared against;
-            // a second definition of the same name is SB5109's.
-            (StmtKind::Function(f), ReservedScope::Bindings) => {
-                flag_reserved(&f.name, "function", span, diags)
-            }
+            // a second definition of the same name is SB5109's. Its named
+            // parameters are binders like any other (DD#141 rule 8).
+            (StmtKind::Function(f), ReservedScope::Bindings) => self.check_function(f, span, diags),
             (StmtKind::Command(c), ReservedScope::CommandTargets) => {
                 self.flag_command_bindings(c, span, diags)
             }
@@ -15310,6 +15557,13 @@ impl NameGuard<'_> {
         }
         for s in stmt.child_bodies().into_iter().flatten() {
             self.check_stmt(s, diags);
+        }
+    }
+
+    fn check_function(&self, f: &Function, span: Span, diags: &mut Vec<Diagnostic>) {
+        flag_reserved(&f.name, "function", span, diags);
+        for p in &f.params {
+            self.flag(&p.name, "parameter", p.span, diags);
         }
     }
 

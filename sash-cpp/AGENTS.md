@@ -68,11 +68,11 @@ The coordinator is `../notes/tasks/cpp-current-main-roadmap.md`;
 the old runtime-task slug remains the whole-library completion owner.
 The consumer is an independent Rust CLI in `transpiler/`, reading canonical
 JSON and emitting C++17 without importing compiler internals. The integration
-producer implements JSON version 11, documented in `../docs/IR.md`.
+producer implements JSON version 12, documented in `../docs/IR.md`.
 `transpiler/README.md` is the exact delivered capability manifest, not a
 whole-language claim. Handler presence comes from the source program and global
 storage from checked bindings/types, not native handler-input observations.
-JSON11 still requires that array and validates supplied rows; empty native
+JSON12 still requires that array and validates supplied rows; empty native
 evidence does not waive required ERR imports or taint provenance.
 Bounded runtime alignment, the first generated slice,
 regex, marked/redirected generated pipelines, parent readers, jobs/latches,
@@ -93,8 +93,9 @@ only after complete read/close; filename NUL is rejected. Direct slurp condition
 remaining selector subforms, generated signals and ERR attempts retain their
 owners. Anonymous capture statements/returns are retired, not queued features.
 Native `$(exec f)` (DD139 rule 6) is delivered; the consumer refuses a
-nonempty JSON11 `isolated_captures` before operation validation, and C++
-isolation remains with `cpp-language-completion`. `NB` and `--trace` remain native-only (DD138).
+nonempty JSON12 `isolated_captures` before operation validation, and C++
+isolation remains with `cpp-language-completion`. DD141's named parameters
+are refused before fact validation, with the same owner. `NB` and `--trace` remain native-only (DD138).
 Do not treat the old native tree or hand-written
 pairs as current-main/generated-code evidence.
 
@@ -173,7 +174,7 @@ Private function declarations use the body's checked lexical owner
 and each owned binding's actual checked type. Value-initialize those locals
 on entry; do not reset globals, enclosing locals, args, slots or predicate
 binders. Native initialization visits are optional evidence, not the
-declaration inventory. JSON11 still requires the array field and validates
+declaration inventory. JSON12 still requires the array field and validates
 any supplied rows; an empty array must not change generated code.
 Captures have no lexical owner, private declarations or body-entry origin.
 Their producer operands use the enclosing context; a called function still
@@ -183,7 +184,7 @@ Capture channels likewise come from the existing frontend acquisition keyed
 by the capture expression:
 `Value` consumes the parent expression's checked scalar type; `Output`
 captures stdout and must be string-typed. Do not infer the channel from command
-names or native capture-result visits. JSON11 requires `capture_results`, but
+names or native capture-result visits. JSON12 requires `capture_results`, but
 empty evidence must preserve generated code. Supplied observations still need
 consistent expression/parent identities, origins, channels and scalar types.
 Buffer eligibility, acquisition taint and separate status/verdicts stay distinct.
@@ -270,7 +271,7 @@ stay in their child after plumbing. Native timing/snapshot rows remain
 schema-checked observations, not translation inputs. Do not add an ordinary
 timing table or preserve native partial-lifting bugs. Keep measured native
 differences explicit in the corpus and the existing native repair owner.
-Command-bearing exec uses JSON11's retained resolved target, never a second
+Command-bearing exec uses JSON12's retained resolved target, never a second
 PATH lookup or the authored bare word. The shared source resolver supplies
 absolute paths; the consumer still independently rejects relative or
 NUL-containing targets in edited JSON.
@@ -329,7 +330,7 @@ verdict participation come from checked source operations/loops and stage marks,
 in ordinary pipelines and pipelines inside captured named functions. Final read/readline
 contributes unless discarded; final reader loops do not contribute a reader
 verdict. Do not recover this meaning from native launch/completion visits.
-JSON11 still requires `observations`, but an empty array must preserve emission
+JSON12 still requires `observations`, but an empty array must preserve emission
 for these programs. Supplied launches require normal completion at every site,
 not merely one per source node. Discarded lowering probes may leave orphan
 completions; repeated real lowerings must agree with each other and the source.
@@ -633,7 +634,7 @@ automatic cancellation, a latency bound, or force-kill.
 The producer exports the canonical source-FD inventory. Required signal
 semantics must likewise come from parsed constructs and shared language facts,
 not native poll masks or inlining visits. Preserve source admission and local
-protection without a second consumer flow checker. JSON11 still marks
+protection without a second consumer flow checker. JSON12 still marks
 `signal_plan` unavailable and the consumer still refuses signals; do not
 remove that refusal before real source/runtime execution is supported.
 The existing signal owner and checkpoint regression own that delivery.

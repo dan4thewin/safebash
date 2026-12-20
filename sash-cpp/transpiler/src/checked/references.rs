@@ -97,6 +97,7 @@ impl<'a> Checked<'a> {
             AnyNode::Body(_) | AnyNode::Test(_) => {
                 return Err(format!("invalid reference carrier at node {node}"))
             }
+            AnyNode::Param(_) => unreachable!("named parameters are refused before validation"),
         };
         ensure(name == expected, "source name/reference disagreement")?;
         ensure(value.role == role, "source reference role disagreement")

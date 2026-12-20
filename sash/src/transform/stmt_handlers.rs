@@ -702,7 +702,11 @@ fn lower_int_tail_call(
     super::cmd_handlers::check_callee_arity(name, args, state);
     let lifted = lift_int_func_args(args.clone(), ssa, state, block);
     Some(super::functions::emit_tail_call(
-        header, &aname, lifted, ssa, state, *block,
+        (name, header, &aname),
+        lifted,
+        ssa,
+        state,
+        *block,
     ))
 }
 
@@ -1868,7 +1872,7 @@ fn capture_inline(
     // element (DD#20/#22) and `=name` binds a slot (DD#100). This path kept
     // `expr_to_value` and no split, so `s=$(f @a)` joined the array into one
     // argument and `s=$(f =q)` left the slot unbound.
-    let (scalar_args, coll_args) = super::functions::split_call_args(&func_args);
+    let (scalar_args, coll_args) = crate::ir::split_call_args(&func_args);
     let arg_values: Vec<SsaValue> = scalar_args.iter().map(|e| arg_to_value(e, state)).collect();
     capture_func_into(
         &a.name,
@@ -1938,7 +1942,7 @@ pub(super) fn capture_func_into(
     let saved_slots = super::functions::setup_callee_slots(coll_args, state);
     let saved_ro = super::functions::enter_fn_body_scope(state);
 
-    super::functions::setup_callee_args(&arg_values, ssa, state, block);
+    super::functions::setup_callee_args(fname, &arg_values, ssa, state, block);
 
     let invocation = capture_source.map(CallSource::Capture);
     let call_block = ssa.new_checkpoint_block(

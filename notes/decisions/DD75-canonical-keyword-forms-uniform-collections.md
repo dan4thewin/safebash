@@ -22,10 +22,12 @@ status: accepted
    String joining is explicit with `join NAME [SEPARATOR]`; its literal
    separator defaults to a space, and an explicit empty separator stays
    empty. Join preserves complete values, order and embedded bytes.
-6. Each function has its own immutable, clean, zero-indexed `args` array.
-   `$1` through `$N` read its corresponding elements and `$#` is `len args`;
-   `$0` denotes the program name, not a function argument.
-   Argument iteration names its source explicitly.
+6. Each function has its own immutable, clean, zero-indexed `args` array,
+   holding the scalar actuals after any DD141 named parameters. In a
+   function without named parameters, `$1` through `$N` read its
+   corresponding elements and `$#` is `len args`; a function with them
+   rejects both (DD141 rule 4). `$0` denotes the program name, not a
+   function argument. Argument iteration names its source explicitly.
 7. Map-to-array assignment is not the inverse of DD#99's pairwise
    array-to-map conversion and is rejected; use explicit key or value
    traversal instead.

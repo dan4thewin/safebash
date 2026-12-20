@@ -10,6 +10,7 @@ pub(crate) enum AnyNode<'a> {
     Arith(&'a Arith),
     Test(&'a Test),
     Target(&'a DeclTarget),
+    Param(&'a Param),
 }
 
 pub(crate) fn id<K>(node: &Node<K>) -> Result<u64, String> {
@@ -42,6 +43,7 @@ impl<'a> AnyNode<'a> {
             Self::Arith(n) => id(n),
             Self::Test(n) => id(n),
             Self::Target(n) => id(n),
+            Self::Param(n) => id(n),
         }
     }
 
@@ -53,6 +55,7 @@ impl<'a> AnyNode<'a> {
             Self::Arith(n) => &n.origin,
             Self::Test(n) => &n.origin,
             Self::Target(n) => &n.origin,
+            Self::Param(n) => &n.origin,
         }
     }
 
@@ -67,6 +70,7 @@ impl<'a> AnyNode<'a> {
                 let DeclTargetKind::DeclarationTarget { value, .. } = &n.kind;
                 value.iter().map(Self::Expr).collect()
             }
+            Self::Param(_) => Vec::new(),
         }
     }
 }
@@ -121,7 +125,14 @@ fn statement_children(kind: &StmtKind) -> Vec<AnyNode<'_>> {
             }
             children
         }
-        StmtKind::Function { body, .. } | StmtKind::Group { body } => vec![Body(body)],
+        StmtKind::Function {
+            parameters, body, ..
+        } => parameters
+            .iter()
+            .map(Param)
+            .chain(std::iter::once(Body(body)))
+            .collect(),
+        StmtKind::Group { body } => vec![Body(body)],
         StmtKind::Redirected {
             statement,
             redirects,
