@@ -1831,7 +1831,7 @@ echo $(( (strlen $t) ))' hello
    && $err == *':2:6: error [SB5020] tainted variable $t used without attest'* ]]; chk atint.22
 
 run_sash 't=$(- arg 1)
-echo $(( 1 + (strlen (($t))) ))' hello
+echo $(( 1 + (strlen $t) ))' hello
 [[ $rc != 0 && -z $out && $err == *SB5020* && $err == *'$t'* ]]; chk atint.23
 
 run_sash 't=$(- arg 1)
@@ -1889,7 +1889,7 @@ echo $(( a[(strlen $t)] ))' hello
 # Attest, explicit per-read overrides, and len's cardinality exception remain.
 run_sash 't=$(- arg 1)
 attest t [[ $t == hello ]]
-int n=$(( (strlen ($t)) ))
+int n=$(( (strlen $t) ))
 echo "$(strlen $t):$n"' hello
 [[ $rc = 0 && $out = '5:5' && -z $err && -z $rerr ]]; chk atint.34
 

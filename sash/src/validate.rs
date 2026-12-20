@@ -25,6 +25,7 @@
 use crate::diagnostic::Diagnostic;
 use crate::ir::*;
 use crate::regex_validate::Syntax;
+use crate::ssa::arity_phrase;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::RangeInclusive;
 
@@ -1056,17 +1057,6 @@ fn cmdsub_arity_diag(
     )
 }
 
-/// "1 argument" / "0 or 1 arguments" / "3 arguments" — the permitted-count
-/// half of the SB4045 sentence, shared by the `$( )` and sexpr spellings so
-/// one mistake cannot be described two ways.
-fn arity_phrase(arity: &RangeInclusive<usize>) -> String {
-    let (lo, hi) = (*arity.start(), *arity.end());
-    if lo == hi {
-        return format!("{lo} argument{}", if lo == 1 { "" } else { "s" });
-    }
-    format!("{lo} or {hi} arguments")
-}
-
 /// SB4045 for the sexpr spelling: `(len a)` / `(strlen $s)` inside `$(( … ))`
 /// must have the arity and the operand shape the transform can lower.
 ///
@@ -1267,24 +1257,10 @@ fn arith_intrinsic_complaint(name: &str, args: &[ArithExpr]) -> Option<String> {
 }
 
 /// The operand-shape half of `arith_intrinsic_complaint`, for a call whose
-/// arity is already right. Only `len` and `strlen` take a name.
+/// arity is already right. Only `len` and `strlen` take a word.
 fn arith_operand_shape_complaint(name: &str, args: &[ArithExpr]) -> Option<String> {
-    // `len` counts a collection, so a variable, a cell or a captured scalar is
-    // no remedy (SB5064, SB5062, SB4030). `strlen` measures text, and an
-    // unquoted `$(( … ))` stores an int, which it refuses (SB4030).
-    let advice = match name {
-        "len" => {
-            "`len` operand isn't a name in an arithmetic call. Use a collection name \
-             (`len a`)."
-        }
-        "strlen" => {
-            "`strlen` operand isn't a name or a value in an arithmetic call. Use a \
-             variable (`strlen $x`), a cell (`strlen ${a[i]}`), or store the computed \
-             text first: `t=$( … )` or `t=\"$(( … ))\"`, then `(strlen $t)`."
-        }
-        _ => return None,
-    };
-    (!arith_intrinsic_operand_ok(&args[0])).then(|| advice.to_string())
+    let complaint = crate::ssa::word_operand_complaint(name)?;
+    (!arith_intrinsic_operand_ok(&args[0])).then(|| complaint.to_string())
 }
 
 /// The operand shapes the transform's `reconstruct_intrinsic_command` rebuilds

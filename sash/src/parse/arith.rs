@@ -16,7 +16,7 @@
 //!   - Mutation in expression context ($(())) rejected at parse time
 
 use super::expr::keyword_to_str;
-use super::lexer::{Scanner, Tok};
+use super::lexer::{FnNames, Scanner, Tok};
 use crate::diagnostic::Diagnostic;
 use crate::ir::*;
 
@@ -114,7 +114,7 @@ fn arith_bad_literal_error(span: Span, literal: &str) -> Diagnostic {
 /// Returns an Expr with Arithmetic kind.
 pub fn parse_arith_expansion(scanner: &mut Scanner, span: Span) -> Result<Expr, Diagnostic> {
     let content = collect_arith_content(scanner, span)?;
-    let expr = parse_arith_str(&content, span)?;
+    let expr = parse_arith_str(&content, span, scanner.fn_names())?;
     // SB5007: reject mutations inside $(( )). The prefix form is already gone
     // — `parse_arith_str` rejects it for every caller.
     if let Some(brief) = expansion_mutation_brief(&expr) {
@@ -167,7 +167,7 @@ fn expansion_mutation_brief(expr: &crate::ir::ArithExpr) -> Option<String> {
 /// Returns a structured ArithExpr for the caller to classify and lower.
 pub fn parse_arith_command(scanner: &mut Scanner, span: Span) -> Result<ArithExpr, Diagnostic> {
     let content = collect_arith_content(scanner, span)?;
-    parse_arith_slot(&content, span)
+    parse_arith_slot(&content, span, scanner.fn_names())
 }
 
 /// Reject prefix ++/-- anywhere in an arithmetic expression.
@@ -271,12 +271,21 @@ fn reject_nested_mutation(
 
 /// Parse an arithmetic string (already extracted from delimiters).
 /// This is the entry point for the Pratt parser.
-pub fn parse_arith_str(input: &str, span: Span) -> Result<ArithExpr, Diagnostic> {
+///
+/// The first of `parse`'s two passes parses no arithmetic: a call cannot be
+/// told from grouping before every function name is known (DD#58 rule 9). It
+/// gets `0`, which every caller accepts, so the first pass reports no error
+/// that the second would not report too.
+pub(super) fn parse_arith_str(
+    input: &str,
+    span: Span,
+    names: &FnNames,
+) -> Result<ArithExpr, Diagnostic> {
     let trimmed = input.trim();
-    if trimmed.is_empty() {
+    if trimmed.is_empty() || names.is_collecting() {
         return Ok(ArithExpr::new(ArithExprKind::Literal(0), span));
     }
-    let tokens = tokenize_arith(trimmed);
+    let (tokens, spans) = tokenize_arith(trimmed);
     // A run of nothing but *terminators* is a legitimately empty expression —
     // `$(( ; ))` is the spelling that reaches here. (The C-style `for (( ;; ))`
     // header does *not*: it splits into three empty slots, each of which takes
@@ -289,8 +298,11 @@ pub fn parse_arith_str(input: &str, span: Span) -> Result<ArithExpr, Diagnostic>
     }
     let mut parser = ArithParser {
         tokens,
+        spans,
+        src: trimmed,
         pos: 0,
         span,
+        names,
     };
     let expr = parser.parse_expr(0)?;
     let result = parser.fold_sequence(expr)?;
@@ -388,8 +400,8 @@ pub fn classify_arith_expr(expr: &ArithExpr) -> ArithKind {
 /// header called `parse_arith_str` directly and then **discarded the Err**,
 /// so a typo in a header was not a diagnostic but a silently different
 /// program — see `lower_c_style_for`.
-pub fn parse_arith_slot(text: &str, span: Span) -> Result<ArithExpr, Diagnostic> {
-    let expr = parse_arith_str(text, span)?;
+pub fn parse_arith_slot(text: &str, span: Span, names: &FnNames) -> Result<ArithExpr, Diagnostic> {
+    let expr = parse_arith_str(text, span, names)?;
     reject_nested_mutation(&expr, span)?;
     Ok(expr)
 }
@@ -419,26 +431,30 @@ pub fn lower_c_style_for(
     update: &str,
     body: Body,
     span: Span,
+    names: &FnNames,
 ) -> Result<Statement, Diagnostic> {
     Ok(Statement::new(
         StmtKind::CFor(CFor {
-            init: (c_for_clause(init, span)?),
-            condition: (c_for_clause(cond, span)?),
-            update: (c_for_clause(update, span)?),
+            init: (c_for_clause(init, span, names)?),
+            condition: (c_for_clause(cond, span, names)?),
+            update: (c_for_clause(update, span, names)?),
             body: (body),
         }),
         span,
     ))
 }
 
-fn c_for_clause(text: &str, span: Span) -> Result<Body, Diagnostic> {
+fn c_for_clause(text: &str, span: Span, names: &FnNames) -> Result<Body, Diagnostic> {
     let text = text.trim();
     if text.is_empty() {
         return Ok(Body::default());
     }
     // Keep DD31's mutation/comma lowering identical in every arithmetic slot.
     Ok(Body::new(
-        vec![lower_arith_command(parse_arith_slot(text, span)?, span)],
+        vec![lower_arith_command(
+            parse_arith_slot(text, span, names)?,
+            span,
+        )],
         span,
     ))
 }
@@ -584,14 +600,23 @@ fn atok_to_text(tok: &ATok) -> String {
     }
 }
 
-fn tokenize_arith(input: &str) -> Vec<ATok> {
+/// The tokens of `input`, and the byte range each one occupies in it. A call's
+/// arguments are told apart by whitespace (DD#58 rule 9), which tokenizing
+/// discards, so the ranges keep it: two tokens are glued when one ends where
+/// the next begins.
+fn tokenize_arith(input: &str) -> (Vec<ATok>, Vec<(usize, usize)>) {
     let bytes = input.as_bytes();
     let mut tokens = Vec::new();
+    let mut spans = Vec::new();
     let mut i = 0;
     while i < bytes.len() {
-        i = push_arith_token(input, bytes, i, &mut tokens);
+        let next = push_arith_token(input, bytes, i, &mut tokens);
+        if spans.len() < tokens.len() {
+            spans.push((i, next));
+        }
+        i = next;
     }
-    tokens
+    (tokens, spans)
 }
 
 /// One step of [`tokenize_arith`]: push at most one token and return the index
@@ -865,13 +890,17 @@ fn scan_balanced_brackets(bytes: &[u8], open: usize) -> Option<usize> {
     (close > open + 1).then_some(close + 1)
 }
 
-fn parse_bare_subscript_index(index: &str, span: Span) -> Result<ArithExpr, Diagnostic> {
+fn parse_bare_subscript_index(
+    index: &str,
+    span: Span,
+    names: &FnNames,
+) -> Result<ArithExpr, Diagnostic> {
     let trimmed = index.trim();
     if !trimmed.starts_with(['"', '\'']) && !trimmed.starts_with("$'") {
-        return parse_arith_str(index, span);
+        return parse_arith_str(index, span, names);
     }
     let origin = super::lexer::Origin::Within(span.line, span.col);
-    let word = super::expr::parse_subscript_index(index, span, origin)?;
+    let word = super::expr::parse_subscript_index(index, span, origin, names)?;
     let index = ArithExpr::new(ArithExprKind::Expansion(Box::new(word)), span);
     if index.quoted_subscript_key().is_none() {
         return Err(Diagnostic::error_span(
@@ -946,13 +975,19 @@ fn match_arith_op1(b: u8) -> Option<ATok> {
 
 // ── Pratt parser ──────────────────────────────────────────────────────
 
-struct ArithParser {
+struct ArithParser<'a> {
     tokens: Vec<ATok>,
+    /// Each token's byte range in `src`, parallel to `tokens`.
+    spans: Vec<(usize, usize)>,
+    src: &'a str,
     pos: usize,
     span: Span,
+    /// The program's function names, which decide whether a paren group is a
+    /// call (DD#58 rule 9).
+    names: &'a FnNames,
 }
 
-impl ArithParser {
+impl ArithParser<'_> {
     fn peek(&self) -> Option<&ATok> {
         self.tokens.get(self.pos)
     }
@@ -1206,15 +1241,17 @@ impl ArithParser {
         match tok {
             ATok::BareSubscript(name, idx) => {
                 self.advance();
-                Some(parse_bare_subscript_index(idx, self.span).map(|index| {
-                    ArithExpr::new(
-                        ArithExprKind::Subscript {
-                            name: name.clone(),
-                            index: Box::new(index),
-                        },
-                        self.span,
-                    )
-                }))
+                Some(
+                    parse_bare_subscript_index(idx, self.span, self.names).map(|index| {
+                        ArithExpr::new(
+                            ArithExprKind::Subscript {
+                                name: name.clone(),
+                                index: Box::new(index),
+                            },
+                            self.span,
+                        )
+                    }),
+                )
             }
             ATok::ParamExpansion(body) => {
                 // `${var:OP…}` — parse the body with the real parameter-expansion
@@ -1224,9 +1261,12 @@ impl ArithParser {
                 self.advance();
                 let origin = super::lexer::Origin::Within(self.span.line, self.span.col);
                 Some(
-                    crate::parse::expr::parse_parameter_expansion(body, self.span, origin).map(
-                        |expr| ArithExpr::new(ArithExprKind::Expansion(Box::new(expr)), self.span),
-                    ),
+                    crate::parse::expr::parse_parameter_expansion(
+                        body, self.span, origin, self.names,
+                    )
+                    .map(|expr| {
+                        ArithExpr::new(ArithExprKind::Expansion(Box::new(expr)), self.span)
+                    }),
                 )
             }
             _ => None,
@@ -1364,9 +1404,8 @@ impl ArithParser {
         ))
     }
 
-    /// `(...)` — either a DD#58 sexpr-style function call `(name args...)`
-    /// or ordinary parenthesised grouping. The opening `(` is at
-    /// `self.pos`; consumes through the matching `)`.
+    /// `(...)` — a DD#58 call `(name args...)` or ordinary grouping. The
+    /// opening `(` is at `self.pos`; consumes through the matching `)`.
     fn parse_lparen_form(&mut self) -> Result<ArithExpr, Diagnostic> {
         self.advance();
         if let Some(call) = self.try_parse_sexpr()? {
@@ -1380,20 +1419,28 @@ impl ArithParser {
         ))
     }
 
+    /// DD#58 rule 9: the first token decides. A group that starts with the
+    /// name of a function or an intrinsic is a call, whatever follows, so
+    /// `(f - 1)` is a malformed call rather than a subtraction; `((f) - 1)` is
+    /// the subtraction. A group that starts with any other name is grouping,
+    /// unless grouping cannot mean it: `(x)`, or `x` written beside an
+    /// operand. Those stay calls, so validation names the unknown function
+    /// (SB5011). A group owes its content, so a terminator before the name is
+    /// DD#94 trivia, a `;` as much as a line break: `(; f 1)` is `(f 1)`.
     fn try_parse_sexpr(&mut self) -> Result<Option<ArithExpr>, Diagnostic> {
+        self.skip_terminators();
         let Some(ATok::Var(name)) = self.peek().cloned() else {
             return Ok(None);
         };
-        let saved_pos = self.pos;
-        self.advance();
-        if self.peek() != Some(&ATok::RParen) && !self.is_func_arg_start() {
-            self.pos = saved_pos;
+        let callee = self.names.is_callee(&name);
+        if !callee && !self.opens_unknown_call() {
             return Ok(None);
         }
-        let mut args = Vec::new();
-        while self.peek() != Some(&ATok::RParen) && self.peek().is_some() {
-            args.push(self.parse_expr(0)?);
+        self.advance();
+        if callee && self.runs_on() {
+            return Err(self.name_glue_error(&name));
         }
+        let args = self.parse_call_args(&name)?;
         self.expect(&ATok::RParen)?;
         Ok(Some(ArithExpr::new(
             ArithExprKind::FuncCall { name, args },
@@ -1401,38 +1448,294 @@ impl ArithParser {
         )))
     }
 
-    /// Check if current token could start a function argument (for sexpr detection).
-    /// More restrictive than is_expr_start: excludes binary operators that
-    /// would indicate this is grouping, not a function call.
-    ///
-    /// The subscript and parameter-expansion forms are operands and can
-    /// never be read as a binary operator, so admitting them adds no
-    /// grouping ambiguity: a real grouping cannot have a `Var` juxtaposed
-    /// with a second operand. Leaving them out made SB4035 recommend
-    /// `${a[i]}` and then SB4020 reject it inside `(strlen …)`.
-    ///
-    /// A malformed operand (`BadLit`, `BadNum`, `UnterminatedBrace`) is admitted
-    /// for the same reason. Read as grouping, `(f $(g))` and `(f 010)` could only
-    /// fail with "expected `)`"; as a call, the argument raises its own
-    /// diagnostic, as it does in every other operand position (DD#72).
-    /// `UnterminatedBrace` keeps this set equal to `parse_primary`'s operand
-    /// arms; today the word scanner reports an unclosed `${` before this runs.
-    fn is_func_arg_start(&self) -> bool {
-        matches!(
-            self.peek(),
-            Some(
-                ATok::Num(_)
-                    | ATok::Var(_)
-                    | ATok::DollarVar(_)
-                    | ATok::LParen
-                    | ATok::BareSubscript(_, _)
-                    | ATok::ParamExpansion(_)
-                    | ATok::BadLit(_)
-                    | ATok::BadNum(_)
-                    | ATok::UnterminatedBrace(_)
-            )
+    /// Whether a group that starts with a name that is not a function is
+    /// still a call: the name alone, or the name beside an operand.
+    fn opens_unknown_call(&self) -> bool {
+        self.tokens
+            .get(self.pos + 1)
+            .is_some_and(|tok| *tok == ATok::RParen || is_operand_start(tok))
+    }
+
+    /// Whether the token at `pos` is written against the one before it and
+    /// continues the same word. A `)`, a separator or a `,` may touch anything
+    /// without joining it.
+    fn runs_on(&self) -> bool {
+        self.glued(self.pos) && !matches!(self.peek(), Some(ATok::RParen | ATok::Sep | ATok::Comma))
+    }
+
+    /// Whether token `i` is written against token `i - 1`. Tokenizing drops
+    /// whitespace; the byte ranges keep it.
+    fn glued(&self, i: usize) -> bool {
+        i > 0 && i < self.spans.len() && self.spans[i].0 == self.spans[i - 1].1
+    }
+
+    /// SB4020: a call's name runs into what follows it, as in `(f-1)` or
+    /// `(f$x)`. Whitespace separates a call's name and its arguments.
+    fn name_glue_error(&self, name: &str) -> Diagnostic {
+        let next = atok_to_text(&self.tokens[self.pos]);
+        arith_error(
+            self.span,
+            format!(
+                "in a call, the function name is followed by a space or `)`, but \
+                 `{name}` is followed by `{next}` — write `({name} ARG …)` to call \
+                 it, or `(({name}) …)` to use its result"
+            ),
         )
     }
+
+    /// A call's arguments, up to its `)`. The name is the token before `pos`.
+    fn parse_call_args(&mut self, name: &str) -> Result<Vec<ArithExpr>, Diagnostic> {
+        let call_start = self.pos - 1;
+        let mut args = Vec::new();
+        while self.at_call_arg(name)? {
+            args.push(self.parse_call_arg(name, call_start, args.len())?);
+        }
+        Ok(args)
+    }
+
+    /// Skip line breaks between arguments, and report whether another
+    /// argument follows. Whitespace separates arguments; `;` and `,` do not.
+    fn at_call_arg(&mut self, name: &str) -> Result<bool, Diagnostic> {
+        while self.peek() == Some(&ATok::Sep) && !self.at_semicolon() {
+            self.advance();
+        }
+        match self.peek() {
+            None | Some(ATok::RParen) => Ok(false),
+            Some(ATok::Sep) => Err(arith_error(
+                self.span,
+                format!(
+                    "`;` cannot separate call arguments — separate them with \
+                     spaces: `({name} ARG ARG …)`"
+                ),
+            )),
+            Some(ATok::Comma) => Err(arith_error(
+                self.span,
+                format!(
+                    "call arguments are separated by spaces, not `,` — write \
+                     `({name} ARG ARG …)`"
+                ),
+            )),
+            Some(_) => Ok(true),
+        }
+    }
+
+    /// Whether the separator at `pos` was written as `;` rather than as a
+    /// newline.
+    fn at_semicolon(&self) -> bool {
+        self.spans
+            .get(self.pos)
+            .is_some_and(|&(start, _)| self.src.as_bytes()[start] == b';')
+    }
+
+    /// One call argument, which is one value (DD#58 rule 9): an operand, or a
+    /// number with its `-` written against it. Anything more is an
+    /// expression, and an expression argument is parenthesized: `(f (n-1))`.
+    /// `nargs` counts the arguments before this one.
+    fn parse_call_arg(
+        &mut self,
+        name: &str,
+        call_start: usize,
+        nargs: usize,
+    ) -> Result<ArithExpr, Diagnostic> {
+        let start = self.pos;
+        let arg = match self.peek() {
+            Some(ATok::Minus) if self.signed_literal_follows() => {
+                self.parse_unary(IrUnaryArithOp::Neg)?
+            }
+            Some(tok) if is_operand_start(tok) => self.parse_prefix_atom()?,
+            _ => return Err(self.call_arg_error(name, call_start, nargs)),
+        };
+        if self.runs_on() {
+            return Err(self.not_one_value(name, nargs, start, self.pos));
+        }
+        Ok(arg)
+    }
+
+    /// Whether the `-` at `pos` is the sign of a number written against it.
+    fn signed_literal_follows(&self) -> bool {
+        self.glued(self.pos + 1)
+            && matches!(
+                self.tokens.get(self.pos + 1),
+                Some(ATok::Num(_) | ATok::BadNum(_) | ATok::BadLit(_))
+            )
+    }
+
+    /// SB4020 at a token that cannot start an argument. Written against what
+    /// follows it, it starts an expression (`(f -x)`); standing alone, it is
+    /// an operator where an argument belongs (`(f - 1)`), or where the call
+    /// is already complete (`(random % 6)`).
+    fn call_arg_error(&self, name: &str, call_start: usize, nargs: usize) -> Diagnostic {
+        if let Some(complete) = self.complete_call_error(name, call_start, nargs) {
+            return complete;
+        }
+        if self.word_end(self.pos) > self.pos + 1 {
+            return self.not_one_value(name, nargs, self.pos, self.pos);
+        }
+        if let Some(complaint) = word_operand_complaint(name, nargs) {
+            return self.word_operand_error(complaint);
+        }
+        let tok = &self.tokens[self.pos];
+        arith_error(
+            self.span,
+            format!(
+                "expected an argument for `{name}`, found `{}` — an argument is a \
+                 number, a variable or a parenthesized expression{}",
+                atok_to_text(tok),
+                result_hint(name, tok, nargs == 0)
+            ),
+        )
+    }
+
+    /// SB4020 at a binary operator after an intrinsic call that takes no more
+    /// arguments, as in `(random % 6)` or `(strlen $s + 1)`: the operator was
+    /// meant for the call's result. `None` for any other token, and for a call
+    /// that could take another argument, which includes every user function;
+    /// its arity is not known while parsing.
+    fn complete_call_error(
+        &self,
+        name: &str,
+        call_start: usize,
+        nargs: usize,
+    ) -> Option<Diagnostic> {
+        let arity = crate::ssa::value_intrinsic_arity(name)?;
+        let tok = &self.tokens[self.pos];
+        if nargs < *arity.end() || binary_op_for(tok).is_none() {
+            return None;
+        }
+        let call = self.src[self.spans[call_start].0..self.spans[self.pos - 1].1].trim_end();
+        Some(arith_error(
+            self.span,
+            format!(
+                "`{name}` takes {}, so `{}` cannot follow `{call}` in the call — to \
+                 use its result, write `(({call}) {} …)`",
+                crate::ssa::arity_phrase(&arity),
+                atok_to_text(tok),
+                atok_to_text(tok)
+            ),
+        ))
+    }
+
+    /// SB4045 for an operand of `len` or `strlen` that is not one word: the
+    /// complaint validation gives the same operand in parentheses.
+    fn word_operand_error(&self, complaint: &str) -> Diagnostic {
+        Diagnostic::error_at(
+            self.span.line,
+            self.span.col,
+            "SB4045",
+            complaint.to_string(),
+        )
+    }
+
+    /// SB4020: the source word from token `start` is more than one value.
+    /// `trigger` is where it stopped being one: an operand there means two
+    /// values written together; anything else means an expression. An operand
+    /// of `len` or `strlen` is one word, never an expression (DD#58 rule 9),
+    /// so it gets SB4045 instead.
+    fn not_one_value(&self, name: &str, nargs: usize, start: usize, trigger: usize) -> Diagnostic {
+        if let Some(complaint) = word_operand_complaint(name, nargs) {
+            return self.word_operand_error(complaint);
+        }
+        let end = self.word_end(start);
+        let word = &self.src[self.spans[start].0..self.spans[end - 1].1];
+        let advice = if self.tokens[start..end].iter().any(is_write_token) {
+            "an assignment or `++`/`--` cannot supply an argument".to_string()
+        } else if is_operand_start(&self.tokens[trigger]) {
+            "separate arguments with spaces".to_string()
+        } else {
+            format!("wrap an expression in parentheses: `({word})`")
+        };
+        arith_error(
+            self.span,
+            format!("call argument `{word}` is not a single value — {advice}"),
+        )
+    }
+
+    /// The end (exclusive) of the source word that starts at token `start`:
+    /// the tokens written against it, and anything inside parentheses it
+    /// opens.
+    fn word_end(&self, start: usize) -> usize {
+        let mut depth = word_depth_after(&self.tokens[start], 0).unwrap_or(0);
+        let mut end = start + 1;
+        while let Some(next) = self.word_step(end, depth) {
+            depth = next;
+            end += 1;
+        }
+        end
+    }
+
+    /// The parenthesis depth after token `i` if it continues the word, or
+    /// `None` where the word ends.
+    fn word_step(&self, i: usize, depth: usize) -> Option<usize> {
+        if depth == 0 && !self.glued(i) {
+            return None;
+        }
+        word_depth_after(self.tokens.get(i)?, depth)
+    }
+}
+
+/// Whether `tok` begins an operand. A call argument is one (DD#58 rule 9), and
+/// a name that is not a function still opens a call when written beside one.
+///
+/// The subscript and parameter-expansion forms are operands. Leaving them out
+/// once made SB4035 recommend `${a[i]}` and then SB4020 reject it inside
+/// `(strlen …)`.
+///
+/// A malformed operand (`BadLit`, `BadNum`, `UnterminatedBrace`) is included so
+/// that it raises its own diagnostic, as it does in every other operand
+/// position (DD#72), rather than a complaint about the call. The set equals
+/// `parse_prefix_atom`'s operand arms.
+fn is_operand_start(tok: &ATok) -> bool {
+    matches!(
+        tok,
+        ATok::Num(_)
+            | ATok::Var(_)
+            | ATok::DollarVar(_)
+            | ATok::LParen
+            | ATok::BareSubscript(_, _)
+            | ATok::ParamExpansion(_)
+            | ATok::BadLit(_)
+            | ATok::BadNum(_)
+            | ATok::UnterminatedBrace(_)
+    )
+}
+
+/// Whether `tok` writes: `++`, `--` or an assignment operator.
+fn is_write_token(tok: &ATok) -> bool {
+    matches!(tok, ATok::PlusPlus | ATok::MinusMinus) || assign_op_for(tok).is_some()
+}
+
+/// The parenthesis depth after `tok` in a call argument's source word, or
+/// `None` where the word ends: at a `)` it did not open, or at a separator or
+/// a `,` outside its parentheses.
+fn word_depth_after(tok: &ATok, depth: usize) -> Option<usize> {
+    match tok {
+        ATok::LParen => Some(depth + 1),
+        ATok::RParen => depth.checked_sub(1),
+        ATok::Sep | ATok::Comma if depth == 0 => None,
+        _ => Some(depth),
+    }
+}
+
+/// SB4045's complaint for the operand position of `len` or `strlen`, which
+/// takes one word; `None` for any other callee, and for a later argument,
+/// which is an arity mistake rather than an operand one.
+fn word_operand_complaint(name: &str, nargs: usize) -> Option<&'static str> {
+    if nargs > 0 {
+        return None;
+    }
+    crate::ssa::word_operand_complaint(name)
+}
+
+/// For `(f - 1)`: an operator in place of a call's first argument may have
+/// been meant for the call's result.
+fn result_hint(name: &str, tok: &ATok, first: bool) -> String {
+    if !first || binary_op_for(tok).is_none() {
+        return String::new();
+    }
+    format!(
+        "; to use the result of `{name}`, write `(({name}) {} …)`",
+        atok_to_text(tok)
+    )
 }
 
 // ── Lowering helpers ──────────────────────────────────────────────────
@@ -1674,6 +1977,8 @@ pub(super) struct CollectedArith {
 /// Closing parentheses stay individual: in `)))`, the first may close a group
 /// and the remaining two close the arithmetic construct.
 /// Preserve physical token adjacency: a shell token boundary can split `!=`.
+/// Preserve every gap too, as one space: a call's arguments are told apart by
+/// whitespace (DD#58 rule 9), so `(f (a))` must not collapse to `(f(a))`.
 pub(super) fn scan_arith_content(scanner: &mut Scanner) -> CollectedArith {
     let mut content = String::new();
     let mut depth = 2i32;
@@ -1684,6 +1989,7 @@ pub(super) fn scan_arith_content(scanner: &mut Scanner) -> CollectedArith {
     scanner.enter_arith();
     while !scanner.at_eof() {
         let tok = scanner.peek().clone();
+        push_gap(scanner, &mut content);
         if step_arith_collect(scanner, &tok.token, &mut content, &mut depth) {
             break;
         }
@@ -1694,6 +2000,19 @@ pub(super) fn scan_arith_content(scanner: &mut Scanner) -> CollectedArith {
         content,
         closed: depth == 0,
     }
+}
+
+/// Push a gap before the next token as one space, if it keeps one.
+fn push_gap(scanner: &mut Scanner, content: &mut String) {
+    if keeps_gap(content) && !scanner.next_is_adjacent() {
+        content.push(' ');
+    }
+}
+
+/// Whether a gap before the next token is kept: not at the start, where it
+/// has nothing to separate, nor after another gap.
+fn keeps_gap(content: &str) -> bool {
+    !content.is_empty() && !content.ends_with(char::is_whitespace)
 }
 
 /// One iteration of collect_arith_content. Mutates `content` and `depth`;
@@ -1756,17 +2075,7 @@ fn step_default_token(scanner: &mut Scanner, tok: &Tok, content: &mut String) ->
     };
     content.push_str(&text);
     scanner.next();
-    if !scanner.next_is_adjacent() && needs_separator_space(&scanner.peek().token, &text) {
-        content.push(' ');
-    }
     false
-}
-
-fn needs_separator_space(next: &Tok, prev_text: &str) -> bool {
-    !matches!(
-        next,
-        Tok::RParen | Tok::Semi | Tok::Newline | Tok::Eof | Tok::DblParen | Tok::LParen
-    ) && !prev_text.ends_with(' ')
 }
 
 /// Convert a token back to source text for arithmetic content collection.
@@ -1891,7 +2200,8 @@ mod tests {
     #[test]
     fn raw_arithmetic_rejects_an_unterminated_braced_operand() {
         for input in ["${x", "1 + ${x", "${x:-${y}"] {
-            let diagnostic = parse_arith_str(input, Span::new(7, 11)).unwrap_err();
+            let diagnostic =
+                parse_arith_str(input, Span::new(7, 11), &FnNames::default()).unwrap_err();
             assert_eq!(diagnostic.code, "SB4057");
             assert!(diagnostic
                 .message

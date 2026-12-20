@@ -38,7 +38,8 @@ depends: [DD16, DD30, DD58, DD75, DD77, DD81, DD84, DD86, DD98, DD100, DD125]
    disagreeing call is the error. An int reaches a string parameter only
    quoted, as `str s=$k` requires.
 7. A sexpr call `(f …)` binds integers to int parameters without a string
-   round trip. Its operands are arithmetic, so it cannot feed a string
+   round trip. Each operand is one arithmetic value (DD58 rule 9), so
+   `(f -5)` passes -5 and `(f (n-1))` passes n-1; it cannot feed a string
    parameter.
 8. Named parameters are immutable, clean, private bindings (DD86). A name
    may not repeat, shadow a global, or collide with `args`, a slot `A`–`E`,

@@ -110,8 +110,9 @@ run_sash 'echo "$(( (strlen 12345) ))" "$(( (strlen 0) ))"'
 # DD102 literal operands and DD58 grouped reads retain their lexical meaning.
 # DD#139 retired bindref.2 and bindref.4, which bound the same locals in an
 # anonymous capture body: a capture holds one producer and owns no scope.
-# bindref.1 and bindref.3 keep the function bodies, and sx.27 the grouped
-# `($s)` operand.
+# bindref.1 and bindref.3 keep the function bodies. Their grouped `($s)`
+# operand is now refused, because a `strlen` operand is one word (DD#58 rule 9,
+# sx.27).
 run_sash 'fn show { str token=abcd; echo "$(( (strlen token) )) $(( (strlen $token) ))" }; show'
 [[ $rc = 0 && $out = "5 4" && -z $err && -z $rerr ]]; chk bindref.1
 run_sash 'fn show { int count=7; echo "$(( (count) )) $(( count ))" }; show'

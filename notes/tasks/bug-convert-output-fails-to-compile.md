@@ -34,6 +34,8 @@ it a string.
 | e1c | `a=(p q); i=1; echo "${a[i]}"` | `array a=(p q); i=1; echo "${a[$i]}"` | SB4030 "non-integer index on indexed array 'a' — `$i` is not int-typed" |
 | op | `a=(3 4); i=1; echo "${a[i]:-d}"` | `array a=(3 4); …`, the read unchanged | SB4030 "non-integer index on indexed array 'a'" |
 | ek | `a=(3 4 5); echo "${a[$SHLVL]}"` | a `getenv` hoist into `shlvl`, then `"${a[$shlvl]}"` | SB4030 "non-integer index on indexed array 'a' — `$shlvl` is not int-typed" |
+| ln1 | `a=(xx yyy); i=0; echo "${#a[i + 1]}"` | `echo "$(strlen ${a[i + 1]})"`, the index unchanged | SB4041 "a subscript requires one operand word" |
+| ln2 | `a=(xx yyy); i=0; echo "${#a[i+1]}"` | `echo "$(strlen ${a[i+1]})"`, the same | SB4030 "non-integer index on indexed array 'a'" |
 | cl10 | `for i in a b; do :; done; for ((i=0;i<2;i++)); do :; done; echo "$i"` | unchanged | SB4030 "cannot assign int value to string variable `i`" |
 
 g05 was the odd one: m5's `m=$(( n * 2 ))` got its `${n:?…}`, but an operand
@@ -46,6 +48,12 @@ the key's bytes alone, because a patch over the whole expansion drops the
 patches nested inside it. ek's index is an environment read, which the
 `getenv` hoist makes a string; SB4030's own advice is
 `${a[$(( ${shlvl:?not a number} ))]}`.
+
+ln1 and ln2 are the length of a cell whose read journal 726 converts:
+`"${a[i + 1]}"` becomes `"${a[$(( ${i:?i is not an integer} + 1 ))]}"` and
+prints bash's `yyy`, but the cell inside `${#…}` keeps its index verbatim.
+Bash prints `3` for both; a literal index (`${#a[1]}`) converts and prints
+it. Found during journal 728, with the same output at `3b0c0deb`.
 
 **Numeric test operators.** sash compares numbers in `(( ))`; `-eq` and its
 kin in `[[ ]]` are SB5019.

@@ -12,7 +12,7 @@
 //! rejection by the post-parse `check_rejected()` pass in parser.rs.
 
 use super::error::parse_error;
-use super::lexer::{Origin, Scanner, StringPart, Tok};
+use super::lexer::{FnNames, Origin, Scanner, StringPart, Tok};
 use crate::diagnostic::Diagnostic;
 use crate::ir::*;
 
@@ -61,7 +61,12 @@ fn parse_expansion_arm(
             };
             let origin = scanner.origin_of(start + opener);
             scanner.next();
-            parts.push(parse_parameter_expansion(content, span, origin)?);
+            parts.push(parse_parameter_expansion(
+                content,
+                span,
+                origin,
+                scanner.fn_names(),
+            )?);
         }
         Tok::DollarParen => {
             scanner.next();
@@ -575,12 +580,12 @@ fn parts_to_expr(parts: Vec<Expr>, span: Span) -> Result<Expr, Diagnostic> {
 pub fn string_parts_to_exprs(
     parts: &[StringPart],
     span: Span,
-    _scanner: &Scanner,
+    scanner: &Scanner,
 ) -> Result<Vec<Expr>, Diagnostic> {
     let mut result = Vec::new();
     let mut i = 0;
     while i < parts.len() {
-        i += emit_string_part(&parts[i..], span, &mut result)?;
+        i += emit_string_part(&parts[i..], span, &mut result, scanner.fn_names())?;
     }
     Ok(result)
 }
@@ -596,6 +601,7 @@ fn emit_string_part(
     parts_from_here: &[StringPart],
     span: Span,
     result: &mut Vec<Expr>,
+    names: &FnNames,
 ) -> Result<usize, Diagnostic> {
     Ok(match &parts_from_here[0] {
         StringPart::Literal(s) => {
@@ -610,18 +616,18 @@ fn emit_string_part(
             1
         }
         StringPart::Expansion(content, origin) => {
-            result.push(parse_parameter_expansion(content, span, *origin)?);
+            result.push(parse_parameter_expansion(content, span, *origin, names)?);
             1
         }
         StringPart::CommandSub(content, origin) => {
-            result.push(command_sub_to_expr(content, span, *origin)?);
+            result.push(command_sub_to_expr(content, span, *origin, names)?);
             1
         }
         StringPart::ArithSub(content) => {
             // A malformed `$(( … ))` inside a double-quoted string used to be
             // swallowed into a literal 0 here, so `"$(( 1 +* 2 ))"` printed 0
             // while the identical expression outside quotes was a hard error.
-            let arith = super::arith::parse_arith_str(content.trim(), span)?;
+            let arith = super::arith::parse_arith_str(content.trim(), span, names)?;
             result.push(Expr::new(ExprKind::Arithmetic(Box::new(arith)), span));
             1
         }
@@ -661,9 +667,14 @@ fn emit_string_part(
 /// both the backtick rejection and the taint check. Backticks are rejected
 /// everywhere now (SB5076), and re-lexing the inner script is what surfaces
 /// the sentinel.
-fn command_sub_to_expr(content: &str, span: Span, origin: Origin) -> Result<Expr, Diagnostic> {
+fn command_sub_to_expr(
+    content: &str,
+    span: Span,
+    origin: Origin,
+    names: &FnNames,
+) -> Result<Expr, Diagnostic> {
     let src = format!("{})", content);
-    let mut sub = Scanner::with_origin(&src, origin);
+    let mut sub = Scanner::with_origin(&src, origin, names.clone());
     let parsed = parse_command_substitution(&mut sub, span);
     with_scanner_fatal(&sub, parsed)
 }
@@ -703,8 +714,9 @@ pub fn parse_parameter_expansion(
     content: &str,
     span: Span,
     origin: Origin,
+    names: &FnNames,
 ) -> Result<Expr, Diagnostic> {
-    if let Some(e) = try_leading_form(content, span, origin)? {
+    if let Some(e) = try_leading_form(content, span, origin, names)? {
         return Ok(e);
     }
 
@@ -713,13 +725,13 @@ pub fn parse_parameter_expansion(
         return Ok(Expr::param(name, None, None, span));
     }
 
-    if let Some(e) = try_subscript(content, name, name_end, span, origin)? {
+    if let Some(e) = try_subscript(content, name, name_end, span, origin, names)? {
         return Ok(e);
     }
 
     let rest = &content[name_end..];
 
-    if let Some(e) = parse_cell_operator(rest, name, span, origin.after(name))? {
+    if let Some(e) = parse_cell_operator(rest, name, span, origin.after(name), names)? {
         return Ok(e);
     }
 
@@ -736,11 +748,16 @@ pub fn parse_parameter_expansion(
 /// The forms told apart by their leading byte, before any name is scanned: no
 /// name at all (`${}`, `${:…}`), a braced splat `${@}` / `${*[…]}`, `${#…}`,
 /// and `${!…}`.
-fn try_leading_form(content: &str, span: Span, origin: Origin) -> Result<Option<Expr>, Diagnostic> {
+fn try_leading_form(
+    content: &str,
+    span: Span,
+    origin: Origin,
+    names: &FnNames,
+) -> Result<Option<Expr>, Diagnostic> {
     if names_no_variable(content) {
         return Ok(Some(unrecognized_parameter_operator(content, "", span)));
     }
-    if let Some(e) = try_braced_splat(content, span, origin)? {
+    if let Some(e) = try_braced_splat(content, span, origin, names)? {
         return Ok(Some(e));
     }
     let bytes = content.as_bytes();
@@ -783,8 +800,9 @@ fn parse_cell_operator(
     name: &str,
     span: Span,
     origin: Origin,
+    names: &FnNames,
 ) -> Result<Option<Expr>, Diagnostic> {
-    if let Some(e) = try_sed_op(rest, name, span, origin)?
+    if let Some(e) = try_sed_op(rest, name, span, origin, names)?
         .or_else(|| try_substring_op(rest, name, span))
         .or_else(|| try_at_transform(rest, name, span))
     {
@@ -809,7 +827,12 @@ fn parse_cell_operator(
 /// `validate::splat_not_subscriptable_diag` can see it — the brace-less
 /// `$a[K]` desugar routes `$@[0]` through here, and the two spellings must
 /// land on the same diagnostic (DG, 2026-10-03). Specs 80.20/80.21.
-fn try_braced_splat(content: &str, span: Span, origin: Origin) -> Result<Option<Expr>, Diagnostic> {
+fn try_braced_splat(
+    content: &str,
+    span: Span,
+    origin: Origin,
+    names: &FnNames,
+) -> Result<Option<Expr>, Diagnostic> {
     let sigil = match content.as_bytes().first() {
         Some(b'@') => "@",
         Some(b'*') => "*",
@@ -819,7 +842,7 @@ fn try_braced_splat(content: &str, span: Span, origin: Origin) -> Result<Option<
         let Some((idx, _)) = capture_balanced_subscript(content, 1) else {
             return Ok(None);
         };
-        let index = parse_subscript_index(&idx, span, origin.after(&content[..2]))?;
+        let index = parse_subscript_index(&idx, span, origin.after(&content[..2]), names)?;
         return Ok(Some(Expr::new(
             ExprKind::Subscript {
                 name: sigil.to_string(),
@@ -912,6 +935,7 @@ fn try_subscript(
     name_end: usize,
     span: Span,
     origin: Origin,
+    names: &FnNames,
 ) -> Result<Option<Expr>, Diagnostic> {
     if content.as_bytes()[name_end] != b'[' {
         return Ok(None);
@@ -927,7 +951,7 @@ fn try_subscript(
     };
     let after_bracket = &content[close + 1..];
     let index_origin = origin.after(&content[..=name_end]);
-    subscript_with_index(name, &idx, after_bracket, span, index_origin).map(Some)
+    subscript_with_index(name, &idx, after_bracket, span, index_origin, names).map(Some)
 }
 
 /// `${name[idx]…}` once the index is captured: `idx` is the text between the
@@ -939,6 +963,7 @@ fn subscript_with_index(
     after_bracket: &str,
     span: Span,
     origin: Origin,
+    names: &FnNames,
 ) -> Result<Expr, Diagnostic> {
     if idx == "@" || idx == "*" {
         return Ok(splat_subscript_expr(name, after_bracket, span));
@@ -949,7 +974,7 @@ fn subscript_with_index(
     // lowers to SSA temporaries like any other operand. An implicit/ambiguous
     // bare form (brackets/operators/mixed) parses to a `Literal`/`Concat` that
     // `validate::check_subscript_index` rejects (SB4041).
-    let index = Box::new(parse_subscript_index(idx, span, origin)?);
+    let index = Box::new(parse_subscript_index(idx, span, origin, names)?);
 
     if after_bracket.is_empty() {
         return Ok(Expr::new(
@@ -968,7 +993,7 @@ fn subscript_with_index(
     // pruned families (`#`/`%`/`/`/`@X`) reject on their operator string exactly
     // as for a scalar, and any other `:`-led op rejects as `cell_string_op`.
     let operator_origin = origin.after(idx).after("]");
-    subscript_operator_expr(name, index, after_bracket, span, operator_origin)
+    subscript_operator_expr(name, index, after_bracket, span, operator_origin, names)
 }
 
 /// Capture the `[ … ]` subscript index that starts at `content[open] == '['`,
@@ -1081,13 +1106,14 @@ pub(super) fn parse_subscript_index(
     idx: &str,
     span: Span,
     origin: Origin,
+    names: &FnNames,
 ) -> Result<Expr, Diagnostic> {
     let trimmed = idx.trim();
     let origin = origin.after(&idx[..idx.len() - idx.trim_start().len()]);
     if trimmed.is_empty() {
         return Err(subscript_word_error(span));
     }
-    let mut scanner = Scanner::with_origin(trimmed, origin);
+    let mut scanner = Scanner::with_origin(trimmed, origin, names.clone());
     let whole = parse_operand_word(&mut scanner).and_then(|mut expr| {
         if !scanner.at_eof() {
             return Err(subscript_word_error(span));
@@ -1120,6 +1146,7 @@ fn subscript_operator_expr(
     after: &str,
     span: Span,
     origin: Origin,
+    names: &FnNames,
 ) -> Result<Expr, Diagnostic> {
     // Sed on a cell (`${a[i]:s/RE/SUB/}`) desugars to `$(sub|gsub "${a[i]}" RE
     // SUB)` — the cell read as the subject — reusing the scalar `$(sub)`
@@ -1128,7 +1155,15 @@ fn subscript_operator_expr(
     // attaching it, which is why it cannot share the tail below.
     if let Some(body) = after.strip_prefix(":s/") {
         let subject = quoted_cell_expr(name, index, span);
-        return build_sed_or_malformed(body, subject, name, after, span, origin.after(":s/"));
+        return build_sed_or_malformed(
+            body,
+            subject,
+            name,
+            after,
+            span,
+            origin.after(":s/"),
+            names,
+        );
     }
     let mut expr = cell_attaching_operator(name, after, span)?;
     attach_cell_index(&mut expr, index);
@@ -1213,6 +1248,7 @@ fn try_sed_op(
     name: &str,
     span: Span,
     origin: Origin,
+    names: &FnNames,
 ) -> Result<Option<Expr>, Diagnostic> {
     let Some(body) = rest.strip_prefix(":s/") else {
         return Ok(None);
@@ -1225,6 +1261,7 @@ fn try_sed_op(
         rest,
         span,
         origin.after(":s/"),
+        names,
     )?))
 }
 
@@ -1239,8 +1276,9 @@ fn build_sed_or_malformed(
     rest: &str,
     span: Span,
     origin: Origin,
+    names: &FnNames,
 ) -> Result<Expr, Diagnostic> {
-    if let Some(expr) = build_sed_sub(body, subject, span, origin)? {
+    if let Some(expr) = build_sed_sub(body, subject, span, origin, names)? {
         return Ok(expr);
     }
     Ok(Expr::new(
@@ -1313,6 +1351,7 @@ pub(crate) fn build_sed_sub(
     subject: Expr,
     span: Span,
     origin: Origin,
+    names: &FnNames,
 ) -> Result<Option<Expr>, Diagnostic> {
     let mut value = subject;
     let mut rest = body;
@@ -1322,7 +1361,7 @@ pub(crate) fn build_sed_sub(
         };
         // `rest` is always a suffix of `body`, so this edit starts here.
         let edit_origin = origin.after(&body[..body.len() - rest.len()]);
-        value = build_one_sed_sub(re, sub, flags, value, span, edit_origin)?;
+        value = build_one_sed_sub(re, sub, flags, value, span, edit_origin, names)?;
         // DD#96: `,` chains edits, applied left to right — the next edit's
         // subject is this one's result. Only `s///` chains.
         let after = after.trim_start();
@@ -1351,6 +1390,7 @@ fn build_one_sed_sub(
     subject: Expr,
     span: Span,
     origin: Origin,
+    names: &FnNames,
 ) -> Result<Expr, Diagnostic> {
     // DD#63: "`g` is the `sub`/`gsub` choice, not a flag argument. There are
     // **no other flags**" — the engine has no `REG_ICASE` and takes nothing
@@ -1373,8 +1413,8 @@ fn build_one_sed_sub(
         ));
     }
     let cmd_name = if flags == "g" { "gsub" } else { "sub" };
-    let re_expr = *parse_interpolating_word(re, span, origin)?;
-    let sub_expr = *parse_interpolating_word(sub, span, origin.after(re).after("/"))?;
+    let re_expr = *parse_interpolating_word(re, span, origin, names)?;
+    let sub_expr = *parse_interpolating_word(sub, span, origin.after(re).after("/"), names)?;
     let cmd = Statement::new(
         StmtKind::Command(Command {
             source_name: None,
@@ -1551,8 +1591,13 @@ fn parse_disposition_operator(
 /// that rule answers is "when is a conditionally-taken operand evaluated, and
 /// what may it do"; a sed pattern is evaluated unconditionally, every time, so
 /// it never raises it.
-fn parse_interpolating_word(s: &str, span: Span, origin: Origin) -> Result<Box<Expr>, Diagnostic> {
-    let mut scanner = Scanner::with_origin(s, origin);
+fn parse_interpolating_word(
+    s: &str,
+    span: Span,
+    origin: Origin,
+    names: &FnNames,
+) -> Result<Box<Expr>, Diagnostic> {
+    let mut scanner = Scanner::with_origin(s, origin, names.clone());
     let parts = scanner.scan_default_body();
     let exprs = string_parts_to_exprs(&parts, span, &scanner);
     let exprs = with_scanner_fatal(&scanner, exprs)?;

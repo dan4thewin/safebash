@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup arithmetic
-plan=547
+plan=567
 echo "1..$plan" >&3
 
 set +e
@@ -541,10 +541,12 @@ run_sash 'echo $(( (itod 2 5) ))'
 run_sash 'array a=(10 200 3)
 echo $(( (strlen ${a[1]}) ))'
 [[ $rc = 0 && $out = 3 && -z $err ]]; chk sx.26
-# sx.27 redundant grouping around an operand
+# sx.27 an operand of `strlen` is one word (DD#58 rule 9), so a parenthesized
+#       one is refused rather than unwrapped
 run_sash 's=abcde
 echo $(( (strlen ($s)) ))'
-[[ $rc = 0 && $out = 5 && -z $err ]]; chk sx.27
+[[ $rc != 0 && -z $out \
+   && $err == *':2:6: error [SB4045] `strlen` operand isn'"'"'t a name or a value in an arithmetic call.'* ]]; chk sx.27
 # sx.28 `(len a)` on a cell-bearing array still counts elements
 run_sash 'array a=(10 200 3)
 echo $(( (len a) + (strlen ${a[1]}) ))'
@@ -776,6 +778,132 @@ echo $(( (g 99999999999999999999) ))'
 run_sash 'fn g -> int { return 3; }
 echo $(( (g ]) ))'
 [[ $rc != 0 && -z $out && $err == *'[SB4035] stray `]` in arithmetic'* && $err != *SB4020* ]]; chk sx.69
+
+# ── DD#58 rule 9: a call's first token decides it; an argument is one value ──
+# A group that starts with the name of a function or an intrinsic is a call,
+# whatever follows the name; a group that starts with any other name is
+# grouping. Arguments are separated by whitespace, line breaks included, and
+# each is one value: a number (with its `-` written against it), a variable, a
+# cell or a parenthesized expression. Before this, `(three -5)` was silently
+# `three() - 5` and `(f a -5)` silently passed `a - 5` (journal 728).
+# sx.71 a number's sign is part of the argument, in any position; after a
+#       variable's name the same `-1` is still subtraction
+run_sash 'fn f(int n) -> int { return $(( n )) }
+fn g(int a, int b) -> int { return $(( a * b )) }
+int x=3
+echo $(( (f -1) )) $(( (g 3 -5) )) $(( (x -1) ))'
+[[ $rc = 0 && $out = "-1 -15 2" && -z $err ]]; chk sx.71
+# sx.72 …including the one number whose magnitude is out of range alone
+run_sash 'fn f(int n) -> int { return $(( n )) }
+echo $(( (f -9223372036854775808) ))'
+[[ $rc = 0 && $out = "-9223372036854775808" && -z $err ]]; chk sx.72
+# sx.73 a line break separates arguments as a space does, and may open the call
+run_sash 'fn g(int a, int b) -> int { return $(( a * b )) }
+echo $(( (
+  g 2
+    5) ))'
+[[ $rc = 0 && $out = 10 && -z $err ]]; chk sx.73
+# sx.74 a function defined after the call is a callee too: the parser learns
+#       every function the program defines before it reads any arithmetic
+run_sash 'fn a -> int { return $(( (b -2) )) }
+fn b(int n) -> int { return $(( n * 10 )) }
+echo $(( (a) ))'
+[[ $rc = 0 && $out = -20 && -z $err ]]; chk sx.74
+# sx.75 the spellings the diagnostics below recommend for using a call's
+#       result in an expression (green on the pre-rule binary)
+run_sash 'fn three -> int { return 3 }
+str s=abc
+echo $(( ((three) - 1) )) $(( ((random) % 6) >= 0 )) $(( ((strlen $s) + 1) ))'
+[[ $rc = 0 && $out = "2 1 4" && -z $err ]]; chk sx.75
+# sx.76 a signed number after a function's name is an argument, so a call
+#       that meant `three() - 5` is an arity error rather than -2
+run_sash 'fn three -> int { return 3 }
+echo $(( (three -5) ))'
+[[ $rc != 0 && -z $out \
+   && $err == *"[SB5043] function 'three' takes exactly 0 arguments but was called with 1"* ]]; chk sx.76
+# sx.77 …and `(f a -5)` passes two arguments, not `a - 5`
+run_sash 'fn f(int n) -> int { return $(( n )) }
+int a=9
+echo $(( (f a -5) ))'
+[[ $rc != 0 && -z $out \
+   && $err == *"[SB5043] function 'f' takes exactly 1 argument but was called with 2"* ]]; chk sx.77
+# sx.78 an operator where the first argument belongs is refused, with the
+#       spelling that uses the call's result
+run_sash 'fn three -> int { return 3 }
+echo $(( (three - 1) ))'
+[[ $rc != 0 && -z $out \
+   && $err == *'[SB4020] expected an argument for `three`, found `-` — an argument is a number, a variable or a parenthesized expression; to use the result of `three`, write `((three) - …)`'* ]]; chk sx.78
+# sx.79 …and after an argument, without that hint
+run_sash 'fn g(int a, int b) -> int { return $(( a * b )) }
+echo $(( (g 1 - 2) ))'
+[[ $rc != 0 && -z $out \
+   && $err == *'[SB4020] expected an argument for `g`, found `-` — an argument is a number, a variable or a parenthesized expression'* \
+   && $err != *'to use the result'* ]]; chk sx.79
+# sx.80 after an intrinsic that takes no more arguments, an operator was meant
+#       for its result
+run_sash 'echo $(( (random % 6) ))'
+[[ $rc != 0 && -z $out \
+   && $err == *'[SB4020] `random` takes 0 arguments, so `%` cannot follow `random` in the call — to use its result, write `((random) % …)`'* ]]; chk sx.80
+# sx.81 …quoting the call as written, across a line break
+run_sash 'str s=abc
+echo $(( (strlen $s
+  + 1) ))'
+[[ $rc != 0 && -z $out \
+   && $err == *'[SB4020] `strlen` takes 1 argument, so `+` cannot follow `strlen $s` in the call — to use its result, write `((strlen $s) + …)`'* ]]; chk sx.81
+# sx.82 an operator in `len`'s operand position is an operand fault (SB4045),
+#       not an arity one
+run_sash 'array a=(p q r)
+echo $(( (len + 1) ))'
+[[ $rc != 0 && -z $out \
+   && $err == *'[SB4045] `len` operand isn'"'"'t a name in an arithmetic call. Use a collection name (`len a`).'* ]]; chk sx.82
+# sx.83 a sign written against anything but a number starts an expression,
+#       which is parenthesized
+run_sash 'fn f(int n) -> int { return $(( n )) }
+int x=3
+echo $(( (f -x) ))'
+[[ $rc != 0 && -z $out \
+   && $err == *'[SB4020] call argument `-x` is not a single value — wrap an expression in parentheses: `(-x)`'* ]]; chk sx.83
+# sx.84 an expression argument is quoted whole, through its own parentheses
+#       and up to the `,`
+run_sash 'fn g(int a, int b) -> int { return $(( a * b )) }
+int n=3
+echo $(( (g n*(n-1), 2) ))'
+[[ $rc != 0 && -z $out \
+   && $err == *'[SB4020] call argument `n*(n-1)` is not a single value — wrap an expression in parentheses: `(n*(n-1))`'* ]]; chk sx.84
+# sx.85 two values written together are missing a space; this once passed
+#       `x` and `$x` as two arguments
+run_sash 'fn g(int a, int b) -> int { return $(( a * b )) }
+int x=3
+echo $(( (g x$x) ))'
+[[ $rc != 0 && -z $out \
+   && $err == *'[SB4020] call argument `x$x` is not a single value — separate arguments with spaces'* ]]; chk sx.85
+# sx.86 an assignment cannot supply an argument
+run_sash 'fn f(int n) -> int { return $(( n )) }
+int x=3
+echo $(( (f x=1) ))'
+[[ $rc != 0 && -z $out \
+   && $err == *'[SB4020] call argument `x=1` is not a single value — an assignment or `++`/`--` cannot supply an argument'* ]]; chk sx.86
+# sx.87 a function's name written against what follows it
+run_sash 'fn f(int n) -> int { return $(( n )) }
+echo $(( (f-1) ))'
+[[ $rc != 0 && -z $out \
+   && $err == *'[SB4020] in a call, the function name is followed by a space or `)`, but `f` is followed by `-` — write `(f ARG …)` to call it, or `((f) …)` to use its result'* ]]; chk sx.87
+# sx.88 `;` does not separate arguments; it once did
+run_sash 'fn g(int a, int b) -> int { return $(( a * b )) }
+echo $(( (g 1; 2) ))'
+[[ $rc != 0 && -z $out \
+   && $err == *'[SB4020] `;` cannot separate call arguments — separate them with spaces: `(g ARG ARG …)`'* ]]; chk sx.88
+# sx.89 nor does `,`
+run_sash 'fn g(int a, int b) -> int { return $(( a * b )) }
+echo $(( (g 1, 2) ))'
+[[ $rc != 0 && -z $out \
+   && $err == *'[SB4020] call arguments are separated by spaces, not `,` — write `(g ARG ARG …)`'* ]]; chk sx.89
+# sx.90 a group owes its content, so a terminator before the name is DD#94
+# trivia, `;` as much as sx.73's line break; between arguments `;` is refused
+# (sx.88)
+run_sash 'fn g(int a, int b) -> int { return $(( a * b )) }
+echo $(( (; g 2 5) ))'
+[[ $rc = 0 && $out = 10 && -z $err ]]; chk sx.90
 
 # ── array/map subscripts as an rvalue in arithmetic (`${…}` value-import) ──
 # BUG: `${a[i]}` in `(( ))` read a bogus variable named "a[i]" → 0. `${…}` is a

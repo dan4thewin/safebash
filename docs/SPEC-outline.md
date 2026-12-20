@@ -176,17 +176,23 @@
         1. `$1` denotes `args[0]`; `$#` denotes `len args`; `$0` remains the program name.
         2. No writes to `args`; use `@args`, cell reads, `len` or `join`.
         3. Bare external `@args` requires a statically guaranteed argument.
+        4. Named parameters, `fn NAME(a, b)`, bind the leading scalar actuals as immutable, clean, private bindings and never enter `args`, which holds the rest. Their function cannot read `$N`, `${N…}` or `$#`.
+        5. Each call gives every named parameter one fixed-size actual; there are no default, optional or keyword parameters.
     5. One inferred scalar-argument contract per function.
         1. Literal positions are contiguous: required prefix, then optional tail.
         2. Bare/`:?` reads require a position; only `:-`/`:~` reads make it optional. Mixed classifications reject.
         3. Whole-argument use or dynamic indexing makes the function variadic; counting alone does not.
         4. Runtime-sized splats/elisions require a variadic callee and a guaranteed fixed prefix.
+        5. A named parameter is `int` or `str`, annotated for all or none. Unannotated, its calls decide it; body uses never do.
     6. Unannotated functions return void or status; `-> int` declares an integer result.
         1. Bare `return` and fall-through supply no result.
         2. Every returning nonvoid path supplies the declared/inferred kind; constant results, including zero, are legal.
         3. No implicit last-command return; `return PRODUCER` forwards a compatible kind, including through redirects.
         4. Numeric return operands must be integers; string conversion is explicit.
         5. Integer producers work as `(f ...)` arithmetic calls, not status predicates.
+            1. The first word decides: a group starting with a function or compiler-owned name is a call, so `(f - 1)` rejects and `((f) - 1)` subtracts. Another name is grouping; followed by an operand, it is an unknown function.
+            2. Whitespace separates arguments, each one integer: a number with its attached sign, a variable, cell or expansion, or a parenthesized expression or call. Integers bind int parameters directly and cannot feed `str` ones.
+            3. `len`/`strlen` take one word, never a parenthesized group.
         6. Bare arithmetic names must resolve to bindings or valid nullary integer calls.
     7. Self-tail calls repeat with fresh locals; other recursion rejects. Collection-slot tail rebinding is unsupported.
         1. Evaluate arguments before rebinding the next invocation's arguments/slots.

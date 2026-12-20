@@ -1,5 +1,6 @@
 title: "An uncalled function's undecided parameter or slot: accepted in arithmetic, refused by an int target"
-status: open
+status: done
+outcome: decided
 priority: P3
 kind: question
 component: [sash]
@@ -7,6 +8,21 @@ depends: []
 gates:
   - "DG rules whether an undecided type (a DD#141 parameter or DD#100 slot no call reaches) is unconstrained, a string, or keeps today's split"
   - "both families follow the ruling, and specs pin an arithmetic use and an int-target use of each"
+
+## Decision, 2026-12-20 (journal 728): an uncalled function is rejected
+
+DG did not take one of the options below. He ruled:
+
+> uncalled functions should simply be rejected like unused variables
+
+Whether that disposes of the undecided state entirely depends on what counts
+as a call, the point [`reject-uncalled-functions`](reject-uncalled-functions.md)
+leaves open along with the rejection it owns. Under its recommended reading,
+reachability from the top-level statements and the EXIT and ERR handlers,
+every accepted function has a call on a path from a root, and the AI expects
+no parameter or slot to stay undecided. Under the other reading, a call site
+anywhere, a self-calling function or a mutually calling pair survives, and a
+parameter only ever passed around such an island could stay undecided.
 
 # Undecided types in an uncalled function
 

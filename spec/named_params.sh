@@ -60,7 +60,7 @@ fn rot(a, b, c, n) {
 
 run_sash 'fn fact(int n, int acc) -> int {
   if (( n <= 1 )) { return $(( acc )) }
-  return $(( (fact n-1 n*acc) ))
+  return $(( (fact (n-1) (n*acc)) ))
 }
 (( r = (fact 20 1) ))
 echo $r'

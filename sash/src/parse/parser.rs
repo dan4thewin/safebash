@@ -25,7 +25,7 @@ use super::expr::{
     is_identifier, keyword_to_str, parse_array_literal, parse_assignment_value, parse_expr,
     parse_operand_word, parse_subscript_index, span_from,
 };
-use super::lexer::{has_bare_spelling, LexSpan, Scanner, Tok};
+use super::lexer::{has_bare_spelling, FnNames, LexSpan, Origin, Scanner, Tok};
 use crate::diagnostic::Diagnostic;
 use crate::ir::*;
 
@@ -126,7 +126,33 @@ pub(super) fn scanner_fatal(scanner: &Scanner) -> Option<Diagnostic> {
 }
 
 pub fn parse(source: &str) -> Result<(Program, Vec<Diagnostic>), Vec<Diagnostic>> {
-    let mut scanner = Scanner::new(source);
+    // DD#58 rule 9: whether an arithmetic `(name …)` is a call depends on
+    // every function the program defines, including one defined after the
+    // call, so a first pass that parses no arithmetic finds the names.
+    let (_, first, _) = parse_items(source, FnNames::collecting());
+    let known: std::collections::BTreeSet<String> =
+        first.function_defs().map(|f| f.name.clone()).collect();
+    let (scanner, mut program, diags) = parse_items(source, FnNames::knowing(known.clone()));
+
+    if let Some(d) = scanner_fatal(&scanner) {
+        return Err(vec![d]);
+    }
+
+    // Every diagnostic is a hard error (see `diagnostic::Diagnostic`), so any
+    // at all ends the parse.
+    if !diags.is_empty() {
+        return Err(diags);
+    }
+
+    assert_names_known(&known, &program);
+    assert_no_magic_sugar(&program);
+    program.identify_source_nodes();
+    Ok((program, diags))
+}
+
+/// One pass of [`parse`] over the whole program.
+fn parse_items(source: &str, names: FnNames) -> (Scanner, Program, Vec<Diagnostic>) {
+    let mut scanner = Scanner::with_origin(source, Origin::START, names);
     let mut program = Program {
         statements: Body::new(Vec::new(), Span::new(1, 1))
             .with_origin(scanner.source_range(0, source.len())),
@@ -141,20 +167,25 @@ pub fn parse(source: &str) -> Result<(Program, Vec<Diagnostic>), Vec<Diagnostic>
         parse_top_level_item(&mut scanner, &mut program, &mut handler_spans, &mut diags);
         skip_terminators(&mut scanner);
     }
+    (scanner, program, diags)
+}
 
-    if let Some(d) = scanner_fatal(&scanner) {
-        return Err(vec![d]);
-    }
-
-    // Every diagnostic is a hard error (see `diagnostic::Diagnostic`), so any
-    // at all ends the parse.
-    if !diags.is_empty() {
-        return Err(diags);
-    }
-
-    assert_no_magic_sugar(&program);
-    program.identify_source_nodes();
-    Ok((program, diags))
+/// DD#58 rule 9 invariant: the second pass knew exactly the functions the
+/// program defines.
+///
+/// The first pass differs from the second only in parsing no arithmetic, and
+/// no definition can sit inside arithmetic at the top level, so both passes
+/// see the same top-level definitions — the only ones SB5071 accepts. Were
+/// that to stop being true, a call to a function the second pass did not
+/// know would be parsed as ordinary grouping: `(f -1)` silently `f - 1`.
+fn assert_names_known(known: &std::collections::BTreeSet<String>, program: &Program) {
+    let defined: std::collections::BTreeSet<String> =
+        program.function_defs().map(|f| f.name.clone()).collect();
+    assert_eq!(
+        known, &defined,
+        "ICE: the two parse passes saw different top-level functions, so arithmetic \
+         calls were parsed without the program's names (DD#58 rule 9)"
+    );
 }
 
 /// DD#111 invariant: **no magic variable survives parse.** Every `$X`
@@ -1089,7 +1120,7 @@ fn parse_c_style_for(scanner: &mut Scanner, span: Span) -> Result<Statement, Dia
     skip_terminators(scanner);
     let body = parse_loop_body(scanner, span)?;
 
-    lower_c_style_for(init, cond, update, body, span)
+    lower_c_style_for(init, cond, update, body, span, scanner.fn_names())
 }
 
 // ── function ─────────────────────────────────────────────────
@@ -2948,7 +2979,7 @@ fn parse_assignment_lhs(
     let (index, origin) = scanner.take_subscript(open).unwrap_or_else(|| {
         unreachable!("looks_like_assignment guarantees `{raw_name}` must close its `[`")
     });
-    let index = parse_subscript_index(&index, span, origin)?;
+    let index = parse_subscript_index(&index, span, origin, scanner.fn_names())?;
     Ok((name.to_string(), Some(index)))
 }
 
@@ -2991,8 +3022,9 @@ fn parse_regex_mutation(
         .ok_or_else(|| sed_malformed_err(span))?;
     let body = strip_sed_prefix(&raw);
     let subject = quoted_var_subject(var_name, span);
-    let value = super::expr::build_sed_sub(body, subject, span, origin.after("s/"))?
-        .ok_or_else(|| sed_malformed_err(span))?;
+    let value =
+        super::expr::build_sed_sub(body, subject, span, origin.after("s/"), scanner.fn_names())?
+            .ok_or_else(|| sed_malformed_err(span))?;
     Ok(Statement::new(
         StmtKind::Assignment(Assignment {
             name: var_name.to_string(),
@@ -3352,7 +3384,7 @@ fn parse_unset_arg(scanner: &mut Scanner) -> Result<Expr, Diagnostic> {
     let (index, origin) = scanner
         .take_subscript(open)
         .ok_or_else(|| unset_target_error(span))?;
-    let index = parse_subscript_index(&index, span, origin)?;
+    let index = parse_subscript_index(&index, span, origin, scanner.fn_names())?;
     Ok(Expr::new(
         ExprKind::Subscript {
             name: name.to_string(),
@@ -5026,5 +5058,18 @@ mod invariant_tests {
             span,
         );
         let _ = wrap_pipeline_part(&mut Scanner::new(""), group);
+    }
+
+    /// [`parse`]'s two passes see the same top-level definitions by
+    /// construction, so only a direct call can hand the check a name the
+    /// program does not define. Were the passes to diverge, an arithmetic call
+    /// to a function the second pass did not know would silently become
+    /// grouping.
+    #[test]
+    #[should_panic(expected = "the two parse passes saw different top-level functions")]
+    fn names_known_rejects_a_name_the_program_does_not_define() {
+        let (program, _) = parse("fn f { : }\nf").expect("the fixture parses");
+        let known = ["f", "g"].map(String::from).into_iter().collect();
+        assert_names_known(&known, &program);
     }
 }

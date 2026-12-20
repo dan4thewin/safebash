@@ -21,9 +21,24 @@ status: implemented
    SB4019, and so is reading it as a variable, a splat or a collection
    operand. A bare word inside `$(( ))` is the nullary call, so a string
    function there is SB4030, as `(f)` is.
-9. An arithmetic call's operands are integers. They bind a DD141 named
-   callee's parameters directly, without a string round trip, and cannot
-   feed a `str` parameter (SB4030, DD141 rule 7).
+9. In an arithmetic call `(name arg …)`, the first word decides and each
+   argument is one value:
+   - A parenthesized group that starts with the name of a function the
+     program defines, anywhere in its source, or a name the compiler owns is
+     a call, whatever follows: `(f - 1)` is a malformed call, and
+     `((f) - 1)` subtracts. A group that starts with any other name is
+     grouping, unless the name stands beside an operand, as in `(x 3)`; that
+     is a call to an unknown function (SB5011).
+   - Whitespace, line breaks included, separates the name and the
+     arguments; `;` and `,` do not. Each argument is a number, with a `-`
+     written against it as its sign, a variable, cell or expansion such as
+     `$x`, `a[i]` or `${#s}`, or a parenthesized expression or call:
+     `(f (n-1) -1)`. Anything else is SB4020.
+   - The operand of `len` or `strlen` is one word, never a parenthesized
+     group (SB4045).
+   - The operands are integers. They bind a DD141 named callee's parameters
+     directly, without a string round trip, and cannot feed a `str`
+     parameter (SB4030, DD141 rule 7).
 
 ---
 
@@ -192,11 +207,105 @@ missing results and compatible forwarding.
 ## S-expression call syntax
 
 Inside `$(( ))` and `(( ))`, `(name args...)` where `name` is a
-known `-> int` function is a function call. `(expr)` where the first
-token is not a known function is arithmetic grouping (unchanged).
+~~known `-> int` function~~ function the program defines, or a name the
+compiler owns, is a function call. `(expr)` where the first
+token is not ~~a known function~~ such a name is arithmetic grouping
+(unchanged). A callee that yields no integer is then a type error (SB4030).
 
 The compiler has the function table from the first pass, so
 disambiguation is a compile-time decision.
+
+### The first word decides; an argument is one value (DG, 2026-12-20)
+
+The section above named the form but not how a call's arguments are
+delimited, and the parser's answer silently changed what a signed operand
+meant ([task](../tasks/sexpr-call-signed-operands.md)). It decided call or
+grouping by the token after the name and read each argument as a full
+expression. Measured on `3b0c0deb`, before the change, and after it:
+
+| Program | Before | Now |
+|---|---|---|
+| `(three -5)`, `three` nullary | -2, `three() - 5` | SB5043, called with 1 argument |
+| `(one 1 -5)` | one argument, `1 - 5` | two; SB5043 if `one` takes one |
+| `(f -1)` | SB5042, called with 0 arguments | f(-1) |
+| `(f -9223372036854775808)` | SB4026 | f(i64 min) |
+| `(three - 1)`, `(random % 6)` | `three() - 1`, `random() % 6` | SB4020, advising `((three) - …)` |
+| `(g 1; 2)` | g(1, 2) | SB4020: `;` does not separate arguments |
+| `(g x$x)` | g(x, $x) | SB4020: separate arguments with spaces |
+| a call continued on the next line | SB4020 | a call |
+| `(strlen ($s))` | the length of `$s` | SB4045 |
+
+DG:
+
+> the sexpr is badly wrong. in arith context, a set of parens starting with
+> an int returning function should pass whitespace-separated args to the
+> function. a nested set of parens would be an expression to evaluate
+> before passing. each argument must be or evaluate to a single number
+> before passing to the function. is this fully coherent?
+
+The AI judged it coherent: rule 8 already keeps function and variable names
+apart, so once the parser knows the names a paren group has one reading.
+Three forks remained, and DG settled them:
+
+> F1: first-token; F2: strict; F3: one word, no paren group
+
+- **F1, first token.** `(f-1)` and `(f(a))` start with `f`, so they are
+  calls, and a call's name is followed by whitespace or `)`; both are
+  errors. The alternative, a first-word reading, made `(f-1)` grouping,
+  `f() - 1`, beside a valid `(f -1)` with another meaning.
+- **F2, strict.** An argument is one value, and an expression argument is
+  parenthesized: `(fact (n-1) (n*acc))`. The alternative was a `let`-style
+  rule, any expression without spaces, under which `(f a-1)` is one
+  argument and `(f a -1)` two, both valid. Under the strict rule a
+  whitespace slip is an error, never another valid parse. `-x`, `!x`,
+  `~x`, `+5` and `--5` are not arguments; only a `-` written against a
+  numeric literal belongs to the word.
+- **F3, one word.** The operand of `len` or `strlen` is a collection name or
+  a string, not a number, so it is one word of its own kind. A paren group
+  in a call is a numeric expression, so `(strlen ($s))` is SB4045, as
+  `(strlen (getpid))` already was.
+
+Whitespace matters only directly inside a call's parentheses; inside a
+parenthesized argument it is ordinary arithmetic again. Statement calls
+already split arguments at whitespace, and `f a -5` passes -5 to an int
+parameter (DD30), so both call spellings now split the same way.
+
+| Refusal | Code | Specs |
+|---|---|---|
+| a callee's name written against what follows: `(f-1)`, `(f$x)` | SB4020 | `sx.87` |
+| `;` or `,` between arguments | SB4020 | `sx.88`, `sx.89` |
+| an argument that is more than one value: `(f -x)`, `(g n*(n-1), 2)`, `(g x$x)`, `(f x=1)` | SB4020 | `sx.83`-`sx.86` |
+| an operator where an argument belongs: `(three - 1)`, `(g 1 - 2)` | SB4020 | `sx.78`, `sx.79` |
+| an operator after an intrinsic call that takes no more arguments: `(random % 6)`, `(strlen $s + 1)` | SB4020 | `sx.80`, `sx.81` |
+| a `len` or `strlen` operand that is not one word: `(len + 1)`, `(len a+1)`, `(strlen ($s))` | SB4045 | `sx.82`, `sx.61`, `sx.27` |
+| an argument count the callee does not take | SB5042, SB5043 | `sx.76`, `sx.77` |
+
+Each message names the spelling that works: a wrapped expression, spaced
+arguments, or `((f) …)` for an operator meant for the call's result. The
+accepted forms are pinned by `sx.71`-`sx.75`: signed literals, the 64-bit
+minimum, a call across lines, a call before its definition, and the
+rewrites of the newly refused spellings. Implemented in
+[journal 728](../journal/728-the-first-word-decides.md).
+
+Choices made in implementation, for DG's veto:
+
+- The parser parses twice. A call may precede the definition it names, so
+  the first pass parses no arithmetic and collects the function names, and
+  the second parses with them.
+- `;` in an argument list is an error. The old parser read it as a
+  separator.
+- A name that is not a function, written beside an operand as in `(x 3)`,
+  is still a call, so SB5011 names the unknown function.
+- `(x)` on a variable still parses as a nullary call that resolution turns
+  into a read. With the names known it could parse as grouping;
+  [`arith-nullary-group-representation`](../tasks/arith-nullary-group-representation.md)
+  owns that cleanup.
+- Terminators before the name are skipped. A group owes its content, so
+  DD#94 makes a line break or a `;` there trivia, as before any operand:
+  `(; f 1)` is `(f 1)` (`sx.73`, `sx.90`). Between arguments a line break
+  separates and a `;` is refused.
+- The parser raises SB4045 for a `len` or `strlen` operand that is not one
+  word, with validation's message for the same operand in parentheses.
 
 ## Name collision
 

@@ -1103,6 +1103,10 @@ pub(crate) fn sexpr_args_are_int_operands(name: &str) -> bool {
 /// `None` for a shape that cannot be rebuilt — `validate::check_arith_sexpr_arity`
 /// (SB4045) rejects those, so this never silently yields a wrong answer.
 ///
+/// The operand of `len` or `strlen` is one word (DD#58 rule 9), so a
+/// parenthesized one is refused rather than unwrapped: `(strlen ($s))` once
+/// measured `$s`.
+///
 /// `validate` consumes this directly rather than keeping its own copy of the
 /// shape table: `arith_intrinsic_operand_ok` asks which shapes rebuild at all,
 /// and `sexpr_arg_is_literal_operand` asks which of them rebuild to a
@@ -1129,11 +1133,6 @@ pub(crate) fn intrinsic_operand_kind(a: &ArithExpr) -> Option<ExprKind> {
             kind: ArithExprKind::Expansion(inner),
             ..
         } => inner.kind.clone(),
-        // `(strlen ($s))` — redundant grouping around an operand.
-        ArithExpr {
-            kind: ArithExprKind::Paren(inner),
-            ..
-        } => return intrinsic_operand_kind(inner),
         _ => return None,
     })
 }

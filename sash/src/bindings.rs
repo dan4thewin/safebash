@@ -1867,7 +1867,7 @@ fn show {
     int n=7
     array items=(x)
     str token=abcd
-    echo "$(( n )) $(( (n) )) $(( answer )) $(( (answer) )) $(( (len items) )) $(( (strlen token) )) $(( (strlen ($token)) ))"
+    echo "$(( n )) $(( (n) )) $(( answer )) $(( (answer) )) $(( (len items) )) $(( (strlen token) )) $(( (strlen $token) ))"
 }
 show"#,
         );
@@ -2389,7 +2389,7 @@ fn sum -> int {
     int local=2
     int grouped=$(( (local) + local + $local ))
     int cells=$(( A[0] + B["key"] + B["$((local))"] + ${A[0]} + ${B[key]} + ${C[0]:-7} + ${D[key]:?missing} ))
-    int words=$(( (len A) + (strlen local) + (strlen ${C[0]:-9}) + (strlen (${D[key]:-9})) + (strlen ${C[$((local))]:-9}) ))
+    int words=$(( (len A) + (strlen local) + (strlen ${C[0]:-9}) + (strlen ${D[key]:-9}) + (strlen ${C[$((local))]:-9}) ))
     return $(( grouped + cells + words + unit + (unit) + (twice local) ))
 }
 fn relay -> int { return sum =A =B =C =D }
@@ -2589,7 +2589,7 @@ fn inspect {
     str quoted="$produced"
     str buffered=$(echo "$quoted")
     str nested=$(describe "$1" =A =C)
-    int computed=$(( (strlen 123) + (strlen ($third)) + (len A) ))
+    int computed=$(( (strlen 123) + (strlen $third) + (len A) ))
     echo "$declared $literal $first $second $third $fourth $defaulted $produced $quoted $buffered $nested $computed"
 }
 fn relay { inspect data =A =B =C =D }

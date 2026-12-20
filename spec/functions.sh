@@ -1575,7 +1575,7 @@ echo $(( (f 3) ))'
    && $err == *":1:37: error [SB5042] function 'f' expects 1 argument but was called with 0"* ]]; chk 81.60
 
 # 81.61 too many
-run_sash 'fn f -> int { if (( ${1:?} > 0 )) { return $(( (f ${1:?}-1 9) )) }; return 0 }
+run_sash 'fn f -> int { if (( ${1:?} > 0 )) { return $(( (f (${1:?}-1) 9) )) }; return 0 }
 echo $(( (f 3) ))'
 [[ $rc != 0 && -z $out \
    && $err == *":1:37: error [SB5043] function 'f' takes exactly 1 argument but was called with 2"* ]]; chk 81.61

@@ -1,5 +1,6 @@
 title: "Sexpr call operands: `(f -5)` is `f() - 5`, and `(g 1 -5)` passes one argument"
-status: open
+status: done
+outcome: decided
 priority: P2
 kind: question
 component: [sash, spec]
@@ -7,6 +8,25 @@ depends: []
 gates:
   - "DG rules how a sexpr call's argument list treats a leading `-` or `+` and a binary operator between juxtaposed operands"
   - "the ruling is recorded in DD58's rules list, and each spelling it names is pinned by a spec in both modes"
+
+## Decision, 2026-12-20 (journal 728): the first word decides
+
+DG did not take one of the options below as written. He ruled that a paren
+group starting with a function's name passes whitespace-separated arguments,
+that a nested paren group is an expression evaluated before passing, and that
+each argument is a single number. He then settled three forks: F1, the
+first token decides (`(f-1)` is a malformed call, not `f() - 1`); F2, strict
+(an argument is one value, so an expression argument is parenthesized); F3,
+the operand of `len` or `strlen` is one word with no paren group.
+
+That takes option (c)'s whitespace, only directly inside a call's
+parentheses, and option (b)'s refusals: a `-` written against a numeric
+literal is its sign, and anything else that is not one value is an error
+naming the spelling that works. So `(three -5)` is SB5043, `(one 1 -5)`
+passes two arguments, `(neg -5)` passes -5, and `(f - 5)` is SB4020.
+[DD58](../decisions/DD58-int-function-capture.md) rule 9 and its section
+"The first word decides; an argument is one value" record the rule; specs
+`sx.71`-`sx.89` pin each spelling in both modes.
 
 # Sexpr call operands with a sign
 

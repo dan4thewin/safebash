@@ -241,3 +241,26 @@ Base compiled p3 and p4 as empty lists. Rejecting them is a DD#141 choice
 reported to DG; this note records only the recovery. Fix (b) has to skip the
 rest of the parameter list as well as the body. Otherwise p1-p4 keep their
 SB4014.
+
+## Arithmetic call refusals, journal 728 (2026-12-20)
+
+DD58 rule 9's strict call grammar adds parse errors inside `$(( ))`: SB4020
+for an argument that is not one value, and SB4045 for an operand of `len` or
+`strlen` that is not one word. Inside a block they cascade the way w2 does:
+
+| Id | Program | Diagnostics |
+|---|---|---|
+| a1 | `fn g -> int { return 1; }` / `fn f { x=$(( (g - 1) )); echo $x; }` / `f` | SB4020 2:10; SB4072 2:35 |
+| a2 | `fn g -> int { return 1; }` / `x=$(( (g - 1) )); echo $x` | SB4020 2:3 alone |
+| a3 | `fn f { x=$(( (strlen +x) )); echo $x; }` / `f` | SB4045 1:10; SB4072 1:39 |
+| a4 | `fn f { x=$(( (strlen (x)) )); echo $x; }` / `f` | SB4045 1:10 alone |
+
+a2 is a1's statement at top level. a4 does not cascade because its SB4045 is
+not a parse error: the parser takes `(x)` as an argument, and validation
+(`arith_operand_shape_complaint`) refuses it after the whole program has
+parsed. Neither fix option needs anything new for these rows.
+
+On the base of journal 728 (3b0c0deb), a1 and a2 compiled, reading `(g - 1)`
+as `g() - 1`, and a3 and a4 each reported SB4045 at 1:10 alone. a3 is the
+row that got worse: validation used to refuse `(strlen +x)`, the parser
+now does, so the cascade's false SB4072 joins it.

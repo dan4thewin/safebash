@@ -212,6 +212,57 @@ fn advance_line_col((mut line, mut col): (usize, usize), bytes: &[u8]) -> (usize
     (line, col)
 }
 
+// ── Function names ───────────────────────────────────────────────────
+
+/// The names an arithmetic call may name (DD#58 rule 9).
+///
+/// In arithmetic, a parenthesized group whose first word names a function or
+/// a compiler-owned name is a call, and its arguments follow a stricter
+/// grammar than ordinary arithmetic. Which reading applies depends on the
+/// functions the *whole program* defines — a call may precede the definition
+/// it names — so [`super::parser::parse`] parses twice. The first pass parses
+/// no arithmetic at all and yields the program's function definitions; the
+/// second knows their names.
+///
+/// Every scanner carries one, and a scanner nested in another must carry its
+/// parent's: [`Scanner::with_origin`] takes it as a required argument, so a
+/// construction site that forgot the names is a compile error rather than a
+/// construct silently parsed without them.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct FnNames {
+    known: std::rc::Rc<std::collections::BTreeSet<String>>,
+    collecting: bool,
+}
+
+impl FnNames {
+    /// The first pass, which knows no names and parses no arithmetic.
+    pub(crate) fn collecting() -> Self {
+        Self {
+            collecting: true,
+            ..Self::default()
+        }
+    }
+
+    /// The second pass, which knows the program's function names.
+    pub(crate) fn knowing(names: std::collections::BTreeSet<String>) -> Self {
+        Self {
+            known: std::rc::Rc::new(names),
+            collecting: false,
+        }
+    }
+
+    /// Whether this is the first pass.
+    pub(crate) fn is_collecting(&self) -> bool {
+        self.collecting
+    }
+
+    /// Whether a parenthesized group starting with `name` is a call: `name`
+    /// is a function the program defines or a name the compiler owns.
+    pub(crate) fn is_callee(&self, name: &str) -> bool {
+        self.known.contains(name) || crate::resolve::arith_denotation(name).is_some()
+    }
+}
+
 // ── Scanner ──────────────────────────────────────────────────────────
 
 /// Scanner: wraps the source and produces SpannedToken on demand.
@@ -270,16 +321,22 @@ pub struct Scanner {
     /// blocks are open, so it cannot tell a stray block keyword (`fi`,
     /// `done`, …) from the closer of a block whose opener it skipped.
     recovered: bool,
+    /// The program's function names (see [`FnNames`]).
+    fn_names: FnNames,
 }
 
 impl Scanner {
+    /// A scanner over a whole program that knows no function names — for a
+    /// unit test that drives one parser routine directly.
+    #[cfg(test)]
     pub fn new(source: &str) -> Self {
-        Self::with_origin(source, Origin::START)
+        Self::with_origin(source, Origin::START, FnNames::default())
     }
 
-    /// A scanner over text that starts at `origin` in the program: the
-    /// re-lex of a nested construct.
-    pub fn with_origin(source: &str, origin: Origin) -> Self {
+    /// A scanner over text that starts at `origin` in the program: the whole
+    /// program, or the re-lex of a nested construct, which must be handed
+    /// its parent's `fn_names`.
+    pub fn with_origin(source: &str, origin: Origin, fn_names: FnNames) -> Self {
         Self {
             source: source.as_bytes().to_vec(),
             pos: 0,
@@ -293,7 +350,14 @@ impl Scanner {
             bad_escape: None,
             origin,
             recovered: false,
+            fn_names,
         }
+    }
+
+    /// The program's function names, to hand to a nested scanner or to the
+    /// arithmetic parser.
+    pub(crate) fn fn_names(&self) -> &FnNames {
+        &self.fn_names
     }
 
     /// Step past the closing delimiter of a construct opened at `open_at`, or
@@ -448,7 +512,8 @@ impl Scanner {
         let Some(close) = super::expr::balanced_subscript_close(&self.source, open) else {
             return false;
         };
-        let mut tail = Self::new(self.source_slice(close + 1, self.source.len()));
+        let tail = self.source_slice(close + 1, self.source.len());
+        let mut tail = Self::with_origin(tail, Origin::START, self.fn_names.clone());
         matches!(tail.peek().token, Tok::Eq | Tok::PlusAssign)
     }
 

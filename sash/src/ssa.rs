@@ -3092,6 +3092,43 @@ pub(crate) fn value_intrinsic_arity(name: &str) -> Option<RangeInclusive<usize>>
     }
 }
 
+/// "1 argument" / "0 or 1 arguments" / "3 arguments" — the permitted-count
+/// half of the SB4045 sentence, shared by the `$( )` and sexpr spellings so
+/// one mistake cannot be described two ways. The parser uses it too, for an
+/// operator written after an intrinsic call that is already complete.
+pub(crate) fn arity_phrase(arity: &RangeInclusive<usize>) -> String {
+    let (lo, hi) = (*arity.start(), *arity.end());
+    if lo == hi {
+        return format!("{lo} argument{}", if lo == 1 { "" } else { "s" });
+    }
+    format!("{lo} or {hi} arguments")
+}
+
+/// SB4045's complaint about the operand of an intrinsic that takes one word
+/// in an arithmetic call (DD#58 rule 9), or `None` for any other name.
+///
+/// `len` counts a collection, so a variable, a cell or a captured scalar is no
+/// remedy (SB5064, SB5062, SB4030). `strlen` measures text, and an unquoted
+/// `$(( … ))` stores an int, which it refuses (SB4030). Neither takes an
+/// expression, parenthesized or not. Validation raises this for an operand of
+/// the wrong shape, `(strlen (s+1))`, and the parser for an operand that is
+/// more than one word, `(strlen s+1)`, so the two spellings of one mistake
+/// answer alike.
+pub(crate) fn word_operand_complaint(name: &str) -> Option<&'static str> {
+    match name {
+        "len" => Some(
+            "`len` operand isn't a name in an arithmetic call. Use a collection name \
+             (`len a`).",
+        ),
+        "strlen" => Some(
+            "`strlen` operand isn't a name or a value in an arithmetic call. Use a \
+             variable (`strlen $x`), a cell (`strlen ${a[i]}`), or store the computed \
+             text first: `t=$( … )` or `t=\"$(( … ))\"`, then `(strlen $t)`.",
+        ),
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum IntrinsicVerdict {
     Presence,
