@@ -81,6 +81,60 @@ call `$(( f ))`. A scan of the syntax alone missed that form and reported 18
 programs. Both readings find the same 10 functions, so the fork changes no
 current program; it changes only what the rule guarantees.
 
+To reproduce, harvest with `cd sash-trace && mk -p 1 corpus`. That is a
+spec campaign, so serialize it with other sweeps. Then run the script below
+as `python3 uncalled.py target/trace-corpus/ir`. On this harvest it printed
+`programs=3791 with_functions=997 unmapped_ops=0`, then 9 programs and 10
+functions under each reading with `differ_programs=0`. After that comes one
+row per program: its id, then the functions uncalled under (i), under (ii),
+and under (ii) only.
+
+```python
+import json, sys, glob, os
+def ids(x, owner, m):
+    if isinstance(x, dict):
+        if 'id' in x: m[x['id']] = owner
+        for v in x.values(): ids(v, owner, m)
+    elif isinstance(x, list):
+        for v in x: ids(v, owner, m)
+tot = withfn = 0; rows = []; unmapped = 0
+for f in sorted(glob.glob(sys.argv[1] + '/*.json')):
+    d = json.load(open(f)); p = d['program']; tot += 1
+    tops = p['body']['statements']
+    defs = [s['name'] for s in tops if s.get('kind') == 'function']
+    if not defs: continue
+    withfn += 1
+    owner = {}
+    for s in tops: ids(s, s['name'] if s.get('kind') == 'function' else None, owner)
+    for k, v in p.items():
+        if k != 'body': ids(v, None, owner)
+    edges = {n: set() for n in defs}; roots = set(); named = set()
+    for o in d['facts']['operations']:
+        if o['target'].get('kind') != 'function': continue
+        node = o['source']['node']
+        if node not in owner: unmapped += 1; continue
+        c = owner[node]; named.add(o['name'])
+        (roots.add(o['name']) if c is None else edges[c].add(o['name']))
+    reach, todo = set(), list(roots)
+    while todo:
+        n = todo.pop()
+        if n in reach: continue
+        reach.add(n); todo += list(edges.get(n, ()))
+    un_i = [n for n in defs if n not in named]
+    un_ii = [n for n in defs if n not in reach]
+    if un_i or un_ii:
+        rows.append((os.path.basename(f)[:-5], un_i, un_ii, [n for n in un_ii if n not in un_i]))
+print(f"programs={tot} with_functions={withfn} unmapped_ops={unmapped}")
+print(f"(i): programs={sum(1 for r in rows if r[1])} functions={sum(len(r[1]) for r in rows)}")
+print(f"(ii): programs={sum(1 for r in rows if r[2])} functions={sum(len(r[2]) for r in rows)}  differ_programs={sum(1 for r in rows if r[3])}")
+for r in rows: print(*r, sep='  ')
+```
+
+Every node outside `program.body`, which includes the EXIT and ERR
+bodies, is mapped to the root, as are the top-level statements that are not
+definitions. `unmapped_ops` must be 0, or some call site has no owner and
+the counts are wrong.
+
 A rough scan of all 6868 spec programs, rejected ones included, finds about
 35 that define an uncalled function, among them `fnuniq.*`, `slotty.35`,
 `141.12`, `migratea.45`, `redirproof.12` and `unsetkey.27`. Rejected
