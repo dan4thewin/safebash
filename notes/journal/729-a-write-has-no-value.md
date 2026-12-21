@@ -327,6 +327,14 @@ extraction, and gate 2 after it.
   whether "reachable from main" means a top-level fall-through call or an
   explicit `fn main()`. The task records the answer: there is no
   `fn main()`, and "main" is the top-level statement list.
+  - Rechecking the task before reporting found two errors of mine, both
+    now corrected in it. Its examples of an island, `fn f { f }` and two
+    functions calling each other, are SB5037 today. The only island that
+    compiles is a direct self tail-call like `fn f(x) { return f $x }`.
+  - Its 2026-12-20 counts did not reproduce. Re-measured from the call
+    targets `--emit-ir` resolves, over 729's harvest: 9 of 3791 programs
+    define an uncalled function, 10 functions in all, and both readings
+    agree. A syntax-only scan misses `$(( f ))` and reports 18.
 - Three of the decisions above change a recorded contract: the advice
   task's amended gate 1, my reading of the nonadjacent gate 3, and the v12
   fold-in.
