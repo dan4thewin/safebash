@@ -434,10 +434,13 @@ This does not make operand failures unchecked or arithmetic faults
 recoverable. It is independent of DD70's effect/use check and does not
 retire discard for other eligible operations.
 
-**Enforcement pending:** `q-arith-test-statement-status` is now an open
-implementation bug for the arithmetic contract. Ordinary assignment
-prefixes and the no-reach repair retain their owner in
-`reject-nonadjacent-suppression`. Journal 593 records the policy.
+**Partial enforcement:** a write used as another calculation's operand is
+refused, and parentheses give a write no result (DD31; journal 729).
+`q-arith-test-statement-status` still owns the rest of the arithmetic
+contract, including the fresh status permission a write still leaves and
+source `-` on arithmetic. Ordinary assignment prefixes and the no-reach
+repair retain their owner in `reject-nonadjacent-suppression`. Journal 593
+records the policy.
 
 ### Control-flow statements have no result (DG, 2026-11-09)
 

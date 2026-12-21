@@ -189,3 +189,56 @@ comparison statement, `(( a > 0 ))` or `- (( a > 0 ))`, gets SB5007
 SB4020 (parse/arith.rs reject_nested_mutation 251-270), whose advice is
 misleading; filed as bug-sb4020-advice-for-nested-mutation. Neither covers the
 new no-result and value-only rules.
+
+## Journal 729, 2026-12-20
+
+Gate 3 is met. `classify_arith_expr` is total and recurses through `Paren`,
+so a parenthesized write is the bare write: in a statement, in every `for`
+slot, and as a condition comma's non-final part. A write used as another
+expression's operand has no value to supply. One constructor,
+`reject_mutation_operand`, refuses it with SB4020 "mutation of X cannot
+supply a value — perform it as its own `(( … ))` statement". That covers a
+test statement's operands, an assignment's value or index and an attest
+predicate. In a `$(( … ))` value the write is SB4020 with that context's two
+older texts, and in a condition it is SB5007. The hoist
+(`hoist_arith_mutations`, `hoist_mutation_node`) and its placement check
+(`check_arith_test_placement`) are deleted. A test still lowers through
+`lower_arith_test_structured` to `lower_arith_test_stmt`, which now holds no
+write; the hoisting described under "Recorded causes" is historical.
+
+Measured at the working tree in native and C, and natively at `ef838e74`:
+
+| Id | Program | Now | At `ef838e74` |
+|---|---|---|---|
+| h1 | `int a=-2; (( (a+=2) ))` | `rc=0 a=0` | `rc=1 a=0` |
+| h2 | `int a=1; (( (a+=2) ))` | `rc=0 a=3` | the same |
+| h3 | `int a=-2; (( (a+=2), 0 ))` | `rc=1 a=0` | the same |
+| t1 | `int a=0; (( a ))` | `rc=1` | the same |
+| t5 | `int a=0; (( a = 0 ))` | `rc=0 a=0` | the same |
+| | `int x=1; (( x + (x=-1) ))` | SB4020 | `rc=0 x=-1` |
+| w2 | `int a=1; (( (a+=2), a>0 ))` | SB5007 "comparison a > 0 as bare statement has no effect" | `rc=0 a=3` |
+| cov.259 | `int a=1; (( (a+=2), 1 ))` | `a=3` | the same |
+
+h1 now agrees with t5: a write's status is 0. Gate 1 still owns making that
+status unreadable. 31.186 reads it (`(( (a=0) )); echo "$? $a"` prints
+`0 0`) to pin the parenthesized write to the bare one; when gate 1 refuses
+that read, 31.186 is one of gate 6's status-source fixtures to migrate.
+Gate 2 still owns t1's bare test and the unused final values of h3 and
+cov.259. A parenthesized comparison statement,
+`(( (a > 0) ))`, now gets the bare comparison's SB5007 (31.193). Three
+programs that panicked at `transform/expr_handlers.rs:715` now get SB4020:
+31.182's `(( (f (a+=1)) ))`, 31.183's `(( v[(i=1)] ))` and journal 728's
+`(( (f (x=7)) ))`. Parentheses around an assignment no longer hide a write
+in its value from the parser: `(( (b = (a += 2)) ))` compiled at
+`ef838e74` and printed `2 2`, and is now SB4020 "mutation of a cannot
+supply a value" (31.195).
+
+Gate 4 is half met. A condition comma's parenthesized write is now a
+mutation prelude in both backends: `if (( (a+=2), a>0 ))` prints `y a=3`,
+`while (( ((b+=1)), b<3 ))` prints `w1 w2 b=3`, and 31.191 pins the form. w2
+above is refused for its unused comparison. cov.259 still compiles, so gate
+4 stays open, as do gates 1, 2 and 5-7.
+
+`bug-nested-arith-assign-dropped` records DG's 2026-08-28 fork A, which
+introduced the hoist. DD31's 2026-11-08 ruling superseded it, and that task
+now says so. `bug-sb4020-advice-for-nested-mutation` closed with this change.

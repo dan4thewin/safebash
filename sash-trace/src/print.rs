@@ -1282,13 +1282,6 @@ impl Printer {
                 let n = n.fields(&["name", "value"])?;
                 format!("{} = {}", n.str("name")?, self.arith(n.get("value"))?)
             }
-            "arith_compound_assign" => {
-                let n = n.fields(&["name", "op", "value"])?;
-                let op = n.str("op")?;
-                let sym =
-                    arith_symbol(op).ok_or_else(|| format!("invalid IR: arithmetic op {op:?}"))?;
-                format!("{} {sym}= {}", n.str("name")?, self.arith(n.get("value"))?)
-            }
             "arith_ternary" => {
                 let n = n.fields(&["condition", "then", "else"])?;
                 format!(

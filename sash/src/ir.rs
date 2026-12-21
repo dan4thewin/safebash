@@ -3237,44 +3237,33 @@ pub(crate) const PREFIX_INCDEC_INVARIANT: &str =
     "prefix ++/-- never survives the parser: reject_prefix_incdec raises \
      SB4020 at both arith entry points";
 
-/// Why `transform::statements::hoist_mutation_node` can assume a `(( … ))`
-/// statement or condition holds only plain and compound assignments.
+/// Why `emit_ir` never serialises an arithmetic `++`/`--`, compound assignment
+/// or `a[i]` mutation, and serialises `=` only as an attest predicate.
 ///
-/// `validate::check_arith_test_placement` (SB4020) runs over every `ArithTest`
-/// statement and rejects the whole tree if `arith_has_incdec`,
-/// `arith_has_subscript_assign`, or `arith_mutation_under_cond` holds. Those
-/// are whole-tree predicates, so by the time the transform hoists an embedded
-/// store there can be no `++`/`--` and no `a[i]` mutation anywhere in it.
+/// `emit_ir` renders the post-validate AST, so every such node has already
+/// been lowered away or rejected:
 ///
-/// Handling them anyway would be worse than ICEing: the hoist would emit a
-/// store for a form the compiler has already told the user it cannot apply,
-/// which is how a rejected construct turns into silently working code.
-/// Why `emit_ir` never serialises an arithmetic `++`/`--` or `a[i]` mutation.
+///   - a top-level `(( a++ ))`, `(( a[i] += 5 ))` or `(( (a=1) ))` was
+///     rewritten into a `Statement::Assignment` by `parse::lower_arith_command`,
+///     and a C-style `for` header was desugared the same way, so no `ArithExpr`
+///     survives;
+///   - a write used as an operand is rejected, whole-tree, wherever it stands:
+///     in an assignment's value or index by `parse::reject_nested_mutation`
+///     (SB4020), in a `(( … ))` statement by `validate_arith_as_statement`
+///     (SB4020), in a condition by `validate_arith_in_condition` (SB5007), and
+///     in a `$(( … ))` value by `validate::check_arith_value_mutation` (SB4020);
+///   - an attest predicate that is not exactly `(( TARGET = SOURCE ))` is
+///     SB5054. That top-level `=` is the one write `emit_ir` sees: DD#93 keeps
+///     it as the attest's conversion, so `Assign` has an arm and these do not.
 ///
-/// `emit_ir` renders the post-validate AST, so three things have already
-/// happened to every such node:
-///
-///   - a top-level `(( a++ ))` / `(( a[i] += 5 ))` was rewritten into a
-///     `Statement::Assignment` by `parse::lower_arith_command`, and a C-style
-///     `for` header was desugared the same way, so no `ArithExpr` survives;
-///   - inside a `$(( … ))` **value**, `validate::check_arith_value_mutation`
-///     (SB4020) rejects any mutation, whole-tree;
-///   - inside a `(( … ))` statement or condition,
-///     `validate::check_arith_test_placement` (SB4020) rejects `++`/`--` and
-///     `a[i]` mutations specifically, whole-tree. Plain and compound assigns
-///     are the exception it allows, which is why `Assign` / `CompoundAssign`
-///     do reach the serialiser and these two do not.
-///
-/// The one route that bypassed all three was DD#93's attest carve-out, closed
-/// in journal 344 by completing `parse::reject_nested_mutation`.
+/// A `(( … ))` statement's operands used to be the exception: the transform
+/// hoisted a plain or compound assignment out of them, so `Assign` and
+/// `CompoundAssign` reached the serialiser from any statement (journal 729).
+/// The attest route once bypassed every rule as well, closed in journal 344 by
+/// completing `parse::reject_nested_mutation`.
 pub(crate) const ARITH_IR_MUTATION_INVARIANT: &str =
-    "`++`/`--` and `a[i]` mutations are lowered away at parse time or rejected \
-     by validate (SB4020) before emit_ir renders the AST";
-
-pub(crate) const ARITH_TEST_HOISTABLE_INVARIANT: &str =
-    "`++`/`--` and `a[i]` mutations are rejected in a `(( … ))` statement or \
-     condition by validate::check_arith_test_placement (SB4020) before the \
-     transform runs, so only plain and compound assignments can be hoisted";
+    "`++`/`--`, compound and `a[i]` mutations are lowered away at parse time or \
+     rejected (SB4020, SB5007, SB5054) before emit_ir renders the AST";
 
 impl ArithExpr {
     pub(crate) fn quoted_subscript_key(&self) -> Option<&Expr> {
@@ -3417,10 +3406,9 @@ impl ArithExpr {
 }
 
 /// True if `a` contains an arithmetic mutation (`x = …`, `x += …`, `x++`/`x--`,
-/// `a[i] = …`) anywhere in its tree. Shared by `validate` (to reject a mutation
-/// that can't take effect where it sits — SB4020) and by the transform (to
-/// decide whether a `(( … ))` needs its embedded stores hoisted). A mutation
-/// node short-circuits to `true` without recursing into its rvalue.
+/// `a[i] = …`) anywhere in its tree. `validate` uses it to reject a mutation
+/// that can't take effect where it sits (SB4020). A mutation node
+/// short-circuits to `true` without recursing into its rvalue.
 pub(crate) fn arith_has_mutation(a: &ArithExpr) -> bool {
     mutation_target_in(a).is_some()
 }

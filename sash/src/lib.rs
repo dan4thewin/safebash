@@ -824,7 +824,8 @@ fn run_structural_checks(
     exit_on_diagnostics(input, &vdiags);
     // SB5056 and SB5017/SB5018 judge reads by source name, before bindings.
     // They follow `validate()`'s batch because the read walk relies on its
-    // SB4020 to keep an assignment out of `$(( … ))`.
+    // SB4020 and SB5007 to keep a write out of `$(( … ))` and out of a
+    // `(( … ))` test's operands.
     let mut reads = validate::check_discard_reads(program);
     reads.extend(validate::check_rejected_reads(program));
     exit_on_diagnostics(input, &reads);

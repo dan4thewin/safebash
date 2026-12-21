@@ -22,5 +22,6 @@ mod logos_tokens;
 mod parser;
 mod tests;
 
+pub(crate) use arith::reject_mutation_operand;
 pub use arith::{classify_arith_expr, parse_dd72_literal, ArithKind};
 pub use parser::parse;

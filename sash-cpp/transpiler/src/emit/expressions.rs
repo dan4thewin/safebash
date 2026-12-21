@@ -821,11 +821,10 @@ impl Emitter<'_> {
                 let index = self.arithmetic(index)?;
                 format!("sash::cell({name}, {index})")
             }
-            ArithKind::ArithAssign { .. } | ArithKind::ArithCompoundAssign { .. } => {
-                let (name, expression) = self.arithmetic_write(arith)?;
-                self.line(&format!("{expression};"));
-                return Ok(Value::read(name));
-            }
+            ArithKind::ArithAssign { .. } => unreachable!(
+                "admission keeps an arithmetic write to a converting attest's root, \
+                 whose value attest_convert evaluates"
+            ),
             ArithKind::ArithComma { items } => {
                 let (last, earlier) = items.split_last().ok_or("empty arithmetic comma")?;
                 for item in earlier {
@@ -837,28 +836,6 @@ impl Emitter<'_> {
             ArithKind::ArithCall { .. } => return self.unsupported(arith, "arithmetic call"),
         };
         Ok(Value::ordered(expression))
-    }
-
-    fn arithmetic_write(&mut self, arith: &Arith) -> Result<(String, String), String> {
-        let (name, ty) = self.reference(id(arith)?)?;
-        ensure(
-            ty == ValueType::INT,
-            "integer write has a non-integer binding",
-        )?;
-        let value = match &arith.kind {
-            ArithKind::ArithAssign { value, .. } => self.arithmetic(value)?.into_code(),
-            ArithKind::ArithCompoundAssign { op, value, .. } => {
-                let mut left = Value::read(name.clone());
-                let value = self.next_value(std::slice::from_mut(&mut left), |this| {
-                    this.arithmetic(value)
-                })?;
-                let mut operands = [left, value];
-                self.sequence_operands(&mut operands);
-                binary(*op, &operands[0], &operands[1])
-            }
-            _ => return Err("arithmetic write has no assignment".into()),
-        };
-        Ok((name.clone(), format!("{name} = {value}")))
     }
 
     pub(super) fn arithmetic_header(&mut self, arith: &Arith) -> Result<String, String> {
@@ -873,14 +850,7 @@ impl Emitter<'_> {
                     .map(|items| items.join(", "))
             }
             _ => self.expression_block("std::int64_t", |this| {
-                if matches!(
-                    arith.kind,
-                    ArithKind::ArithAssign { .. } | ArithKind::ArithCompoundAssign { .. }
-                ) {
-                    Ok(this.arithmetic_write(arith)?.1)
-                } else {
-                    Ok(this.arithmetic(arith)?.into_code())
-                }
+                Ok(this.arithmetic(arith)?.into_code())
             }),
         }
     }

@@ -728,8 +728,15 @@ fn attach_redirects_to_last_inst(ssa: &mut SsaProgram, blk_id: BlockId, redirect
     }
 }
 
-/// `(( expr ))` as a condition: evaluate arithmetic, set exit status based on
-/// result (0 = true if nonzero, 1 = false if zero).
+/// `(( expr ))` as a statement or condition: evaluate arithmetic, set exit
+/// status based on result (0 = true if nonzero, 1 = false if zero).
+///
+/// The expression holds no write. `lower_arith_command` made a top-level one,
+/// parenthesised or not, an assignment statement; one used as an operand is
+/// SB4020 in a statement and SB5007 in a condition (DD#31 rules 2 and 4). Such
+/// operands used to be hoisted here into stores ahead of the test (journal
+/// 729).
+///
 /// Feed the integer directly to `LetExit`; an untyped temporary would force an
 /// int -> string -> int roundtrip in both backends.
 fn lower_arith_test_stmt(
@@ -739,19 +746,6 @@ fn lower_arith_test_stmt(
     state: &mut VersionState,
     block: &mut BlockId,
 ) -> BlockId {
-    // Bug #3: a `(( … ))` statement / `if`/`while` condition whose value embeds
-    // an assignment (`(( (a=2) ))`, `(( 1 + (a=2) ))`) must apply the store —
-    // bash evaluates the assignment for its side effect and uses the assigned
-    // value. Hoist the embedded stores here (where we hold `&mut` state/block),
-    // leaving a mutation-free residual to evaluate. The common mutation-free
-    // condition skips this entirely.
-    let hoisted;
-    let expr: &ArithExpr = if arith_has_mutation(expr) {
-        hoisted = hoist_arith_mutations(expr, stmt.span, ssa, state, block);
-        &hoisted
-    } else {
-        expr
-    };
     let ir_expr = crate::ir::Expr::new(
         crate::ir::ExprKind::Arithmetic(Box::new(expr.clone())),
         stmt.span,
@@ -766,149 +760,6 @@ fn lower_arith_test_stmt(
         state.suppressed == 0,
     ));
     *block
-}
-
-/// Bug #3: apply the stores for assignments embedded in a `(( … ))` statement or
-/// condition, then return a mutation-free residual in which each assignment is a
-/// read of its now-stored target. Each store is emitted as an `Assignment`
-/// lowered through the standard path (`lower_one`), so taint / type / SSA
-/// bookkeeping match a top-level `(( a=2 ))`. `validate` (SB4020) has already
-/// rejected the forms this can't apply in place — an embedded `++`/`--`, an
-/// `a[i]` mutation, or a mutation under `&&`/`||`/`?:` — so those arms are
-/// defensive; the recursion only ever emits stores from unconditionally-
-/// evaluated positions.
-fn hoist_arith_mutations(
-    a: &ArithExpr,
-    span: Span,
-    ssa: &mut SsaProgram,
-    state: &mut VersionState,
-    block: &mut BlockId,
-) -> ArithExpr {
-    if let Some(residual) = hoist_mutation_node(a, span, ssa, state, block) {
-        return residual;
-    }
-    match a {
-        ArithExpr {
-            kind: ArithExprKind::BinOp { left, op, right },
-            ..
-        } => ArithExpr::generated(ArithExprKind::BinOp {
-            left: Box::new(hoist_arith_mutations(left, span, ssa, state, block)),
-            op: *op,
-            right: Box::new(hoist_arith_mutations(right, span, ssa, state, block)),
-        }),
-        ArithExpr {
-            kind: ArithExprKind::UnaryOp { op, operand },
-            ..
-        } => ArithExpr::generated(ArithExprKind::UnaryOp {
-            op: *op,
-            operand: Box::new(hoist_arith_mutations(operand, span, ssa, state, block)),
-        }),
-        ArithExpr {
-            kind:
-                ArithExprKind::Ternary {
-                    cond,
-                    true_val,
-                    false_val,
-                },
-            ..
-        } => ArithExpr::generated(ArithExprKind::Ternary {
-            cond: Box::new(hoist_arith_mutations(cond, span, ssa, state, block)),
-            true_val: Box::new(hoist_arith_mutations(true_val, span, ssa, state, block)),
-            false_val: Box::new(hoist_arith_mutations(false_val, span, ssa, state, block)),
-        }),
-        ArithExpr {
-            kind: ArithExprKind::Paren(inner),
-            ..
-        } => ArithExpr::generated(ArithExprKind::Paren(Box::new(hoist_arith_mutations(
-            inner, span, ssa, state, block,
-        )))),
-        ArithExpr {
-            kind: ArithExprKind::Comma(es),
-            ..
-        } => ArithExpr::generated(ArithExprKind::Comma(
-            es.iter()
-                .map(|e| hoist_arith_mutations(e, span, ssa, state, block))
-                .collect(),
-        )),
-        other => other.clone(),
-    }
-}
-
-/// Emit the store for a single arith mutation node and return its residual read
-/// (`Var` / `Subscript`); return `None` when `a` is not a mutation, so
-/// `hoist_arith_mutations` recurses structurally instead. `validate` (SB4020)
-/// has already rejected the mutation forms that can't be applied in place (an
-/// embedded `++`/`--`, an `a[i]` mutation, or a mutation under `&&`/`||`/`?:`),
-/// so those arms here are defensive — reached only from unconditionally-
-/// evaluated positions.
-fn hoist_mutation_node(
-    a: &ArithExpr,
-    span: Span,
-    ssa: &mut SsaProgram,
-    state: &mut VersionState,
-    block: &mut BlockId,
-) -> Option<ArithExpr> {
-    match a {
-        ArithExpr {
-            kind: ArithExprKind::Assign { var, value },
-            ..
-        } => {
-            let rhs = hoist_arith_mutations(value, span, ssa, state, block);
-            emit_arith_store(var.clone(), None, rhs, span, ssa, state, block);
-            Some(ArithExpr::generated(ArithExprKind::Var(var.clone())))
-        }
-        ArithExpr {
-            kind: ArithExprKind::CompoundAssign { var, op, value },
-            ..
-        } => {
-            let rhs = hoist_arith_mutations(value, span, ssa, state, block);
-            let full = ArithExpr::generated(ArithExprKind::BinOp {
-                left: Box::new(ArithExpr::generated(ArithExprKind::Var(var.clone()))),
-                op: *op,
-                right: Box::new(rhs),
-            });
-            emit_arith_store(var.clone(), None, full, span, ssa, state, block);
-            Some(ArithExpr::generated(ArithExprKind::Var(var.clone())))
-        }
-        ArithExpr {
-            kind: ArithExprKind::PreIncDec { .. },
-            ..
-        } => unreachable!("{}", crate::ir::PREFIX_INCDEC_INVARIANT),
-        ArithExpr {
-            kind: ArithExprKind::PostIncDec { .. },
-            ..
-        }
-        | ArithExpr {
-            kind: ArithExprKind::SubscriptAssign { .. },
-            ..
-        } => {
-            unreachable!("{}", crate::ir::ARITH_TEST_HOISTABLE_INVARIANT)
-        }
-        _ => None,
-    }
-}
-
-/// Emit `name[index] = value` (index `None` = scalar) as an `Assignment`
-/// statement lowered through the standard path, advancing `block`.
-fn emit_arith_store(
-    name: String,
-    index: Option<crate::ir::Expr>,
-    value: ArithExpr,
-    span: Span,
-    ssa: &mut SsaProgram,
-    state: &mut VersionState,
-    block: &mut BlockId,
-) {
-    let stmt = Statement::new(
-        StmtKind::Assignment(Assignment {
-            name,
-            index,
-            op: AssignOp::Set,
-            value: crate::ir::Expr::new(crate::ir::ExprKind::Arithmetic(Box::new(value)), span),
-        }),
-        span,
-    );
-    *block = lower_one(&stmt, ssa, state, *block);
 }
 
 /// DD#55: lower the suppressed operation with its own status discarded.
@@ -1368,12 +1219,9 @@ fn map_from_array_parts(
 
 /// The should-never-run assertions in this file guard shapes an earlier pass
 /// makes unreachable: the parser only builds `StmtKind::Negated` for a
-/// non-leading pipeline stage, `reject_prefix_incdec` raises SB4020 on every
-/// `PreIncDec`, and `check_arith_test_placement` (SB4020) rejects `++`/`--`
-/// and `a[i]` mutations in a `(( … ))` statement or condition before the
-/// transform runs. DG's rule for the coverage campaign: an unreachable
-/// assertion earns a unit test proving it catches what it claims. A test
-/// that stops panicking means the earlier pass has a hole.
+/// non-leading pipeline stage. DG's rule for the coverage campaign: an
+/// unreachable assertion earns a unit test proving it catches what it claims.
+/// A test that stops panicking means the earlier pass has a hole.
 #[cfg(test)]
 mod invariant_tests {
     use super::*;
@@ -1431,40 +1279,6 @@ mod invariant_tests {
         let (mut ssa, mut state, block) = fixtures();
         let negated = stmt(StmtKind::Negated(Box::new(inner)));
         lower_one(&negated, &mut ssa, &mut state, block);
-    }
-
-    #[test]
-    #[should_panic(expected = "prefix ++/-- never survives the parser")]
-    fn hoist_mutation_node_rejects_prefix_incdec() {
-        let (mut ssa, mut state, mut block) = fixtures();
-        let a = ArithExpr::generated(ArithExprKind::PreIncDec {
-            var: "x".to_string(),
-            inc: true,
-        });
-        hoist_mutation_node(&a, Span::new(1, 1), &mut ssa, &mut state, &mut block);
-    }
-
-    #[test]
-    fn hoist_mutation_node_rejects_the_non_hoistable_mutations() {
-        let cases = [
-            ArithExpr::generated(ArithExprKind::PostIncDec {
-                var: "x".to_string(),
-                inc: true,
-            }),
-            ArithExpr::generated(ArithExprKind::SubscriptAssign {
-                name: "a".to_string(),
-                index: Box::new(ArithExpr::generated(ArithExprKind::Literal(0))),
-                op: None,
-                value: Box::new(ArithExpr::generated(ArithExprKind::Literal(1))),
-            }),
-        ];
-        for a in cases {
-            let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let (mut ssa, mut state, mut block) = fixtures();
-                hoist_mutation_node(&a, Span::new(1, 1), &mut ssa, &mut state, &mut block)
-            }));
-            assert!(caught.is_err(), "SB4020 rejects {a:?} before the transform");
-        }
     }
 }
 

@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup arithmetic
-plan=567
+plan=578
 echo "1..$plan" >&3
 
 set +e
@@ -1570,42 +1570,32 @@ run_sash 's=5; echo $(( ${s:-"7"} ))'
 
 
 
-# --- bug #3: a nested / parenthesized arith assignment applies its store ---
-# (was silently dropped: `(( (a=2) ))` left a unchanged). Fork A: the transform
-# hoists an embedded assignment in an unconditional position so the side effect
-# persists and the value is the assigned value — matching bash. Forms it can't
-# apply in place (`$(( … ))` value, embedded `++`/`--`, `&&`/`||`/`?:`) are a
-# compile error (SB4020), never a silent wrong value.
+# --- DD#31 rule 4: parentheses do not give a mutation a result ---
+# A write at the top of a `(( … ))` statement, parenthesised or not, is an
+# assignment statement: it applies, and its status is 0. Used as an operand --
+# of an operator, a call, a subscript or another write -- it supplies no value,
+# which is SB4020 "cannot supply a value". In an `if`/`while` condition it is
+# SB5007, a condition being a pure test. Bug #3 was `(( (a=2) ))` silently
+# dropping its store. Its first fix hoisted operand writes in front of the
+# test; journal 729 replaced the hoist with this rule.
 
 # 31.25 a paren-wrapped assignment applies (statement (( )))
 run_sash 'int a=0; (( (a=2) )); echo $a'
 [[ $rc = 0 && $out = "2" && -z $err ]]; chk 31.25
 
-# 31.26 an assignment as a `+` operand applies; value discarded
-run_sash 'int a=0; (( 1 + (a=2) )); echo $a'
-[[ $rc = 0 && $out = "2" && -z $err ]]; chk 31.26
-
-# 31.27 two operand assignments both apply, left-to-right
-run_sash 'int a=0; int b=0; (( (a=2) + (b=3) )); echo "$a-$b"'
-[[ $rc = 0 && $out = "2-3" && -z $err ]]; chk 31.27
-
 # 31.28 a comma element that is a paren-wrapped assignment applies
 run_sash 'int a=0; int b=0; (( a=2, (b=3) )); echo "$a-$b"'
 [[ $rc = 0 && $out = "2-3" && -z $err ]]; chk 31.28
 
-# 31.29 an embedded assignment in an `if (( … ))` CONDITION is rejected — a
-# condition is a pure test (SUBSET.md), like `if (( x=5 ))` / `if (( x++ ))`.
-# The store belongs in a `(( … ))` statement (31.25-28 above).
+# 31.29 a paren-wrapped assignment in an `if (( … ))` CONDITION is rejected --
+# a condition is a pure test (DD#31), like `if (( x=5 ))` / `if (( x++ ))`.
+# The store belongs in a `(( … ))` statement (31.25, 31.28 above).
 run_sash 'int a=0; if (( (a=2) )); then echo yes; fi'
 [[ $rc != 0 && -z $out && $err == *SB5007* ]]; chk 31.29
 
-# 31.30 embedded compound-assign applies (value == new, bash-exact)
+# 31.30 a paren-wrapped compound assignment applies
 run_sash 'int a=1; (( (a+=5) )); echo $a'
 [[ $rc = 0 && $out = "6" && -z $err ]]; chk 31.30
-
-# 31.31 embedded compound-assign as an operand applies
-run_sash 'int a=1; (( 10 + (a+=5) )); echo $a'
-[[ $rc = 0 && $out = "6" && -z $err ]]; chk 31.31
 
 # 31.32 an embedded assignment in a `while (( … ))` CONDITION is rejected
 # (pure-test rule); mutate in the loop body or use the DD#31 comma form.
@@ -1621,37 +1611,74 @@ run_sash 'int a=0; (( ((a=7)) )); echo $a'
 run_sash 'int a=0; int x=$(( (a=2) + 1 )); echo "$x $a"'
 [[ $rc != 0 && -z $out && $err == *SB4020* ]]; chk 31.34
 
-# 31.35 an embedded `++`/`--` can't take effect (post/pre ordering) → SB4020
+# 31.35 an unparenthesised `x++` operand supplies no value either → SB4020
 run_sash 'int a=0; (( 1 + a++ ))'
-[[ $rc != 0 && -z $out && $err == *SB4020* ]]; chk 31.35
+[[ $rc != 0 && -z $out && $err == *SB4020*"mutation of a cannot supply a value"* ]]; chk 31.35
 
-# 31.36 an assignment under `?:` (conditionally evaluated) → SB4020
+# 31.36 nor does a write in a `?:` arm → SB4020
 run_sash 'int a=1; int b=0; (( a ? (b=2) : 0 ))'
-[[ $rc != 0 && -z $out && $err == *SB4020* ]]; chk 31.36
+[[ $rc != 0 && -z $out && $err == *SB4020*"mutation of b cannot supply a value"* ]]; chk 31.36
 
-# 31.137 a mutation-free `?:` BESIDE a hoisted mutation. 31.36 rejects a
-# mutation *under* `?:`; this is the legal neighbour, and it is the only way
-# the hoist recursion ever descends through a ternary — the whole expression
-# is only walked when it contains a mutation somewhere, and the ternary that
-# does not hold one still has to come out unchanged.
-run_sash 'int a=0; int b=1; (( (a=2) + (b > 0 ? 1 : 0) )); echo $a'
-[[ $rc = 0 && $out = "2" && -z $err ]]; chk 31.137
+# 31.178-185 a write used as an operand is SB4020, in one sentence wherever it
+# stands. Each was once something else: 31.178-181 compiled through the hoist,
+# 31.182-183 were ICEs (the write reached the value lowering), 31.184 named a
+# `$(( … ))` its author never wrote, and 31.185 advised "use (( )) statement
+# instead" from inside one (bug-sb4020-advice-for-nested-mutation).
+run_sash 'int a=0; (( 1 + (a=2) )); echo $a'
+[[ $rc != 0 && -z $out && $err == *SB4020*"mutation of a cannot supply a value — perform it as its own"*"statement"* && $err != *" first"* ]]; chk 31.178
+run_sash 'int a=1; (( 10 + (a+=5) )); echo $a'
+[[ $rc != 0 && -z $out && $err == *SB4020*"mutation of a cannot supply a value"* ]]; chk 31.179
+run_sash 'int a=0; (( !(a=1) )); echo $a'
+[[ $rc != 0 && -z $out && $err == *SB4020*"mutation of a cannot supply a value"* ]]; chk 31.180
+run_sash 'int a=1; int b=0; (( (b=2) ? a : 0 )); echo $b'
+[[ $rc != 0 && -z $out && $err == *SB4020*"mutation of b cannot supply a value"* ]]; chk 31.181
+run_sash 'fn f(x) -> int { return $(( x + 1 )) }
+int a=0; (( (f (a+=1)) )); echo $a'
+[[ $rc != 0 && -z $out && $err == *SB4020*"mutation of a cannot supply a value"* ]]; chk 31.182
+run_sash 'int array v=(1 2 3); int i=0; (( v[(i=1)] )); echo $i'
+[[ $rc != 0 && -z $out && $err == *SB4020*"mutation of i cannot supply a value"* ]]; chk 31.183
+run_sash 'int array v=(1 2 3); int i=0; (( v[i++] = 9 )); echo $i'
+[[ $rc != 0 && -z $out && $err == *SB4020*"mutation of i cannot supply a value"* ]]; chk 31.184
+run_sash 'int a=0; int b=0; (( b = (a += 2) )); echo "$a $b"'
+[[ $rc != 0 && -z $out && $err == *SB4020*"mutation of a cannot supply a value"* ]]; chk 31.185
 
-# 31.138 the same through the FALSE arm — both sides of the ternary are
-# rebuilt by the recursion, so one arm passing proves nothing about the other
-run_sash 'int a=0; int b=0; (( (a=2) + (b > 0 ? 1 : 9) )); echo $a'
-[[ $rc = 0 && $out = "2" && -z $err ]]; chk 31.138
+# 31.186-190 a parenthesised write is the bare write: status 0, legal for `++`
+# and for a cell, legal in a `for` loop's init and step, and refused in the
+# background with the bare write's SB4024. Before, `(( (a=0) ))` was a test of
+# the value (status 1), and `(( (a=1) )) &` compiled and lost its write in the
+# child.
+run_sash 'int a=1; (( (a=0) )); echo "$? $a"'
+[[ $rc = 0 && $out = "0 0" && -z $err ]]; chk 31.186
+run_sash 'int a=1; (( (a++) )); echo $a'
+[[ $rc = 0 && $out = "2" && -z $err ]]; chk 31.187
+run_sash 'int array v=(1 2 3); (( (v[0]+=1) )); echo ${v[0]}'
+[[ $rc = 0 && $out = "2" && -z $err ]]; chk 31.188
+run_sash 'int i=0; for (( (i=0); i<3; (i++) )) { echo $i }'
+[[ $rc = 0 && $out = $'0\n1\n2' && -z $err ]]; chk 31.189
+run_sash 'int a=0; (( (a=1) )) &
+- wait; echo $a'
+[[ $rc != 0 && -z $out && $err == *SB4024*"a variable assignment"*"background job"* ]]; chk 31.190
 
-# 31.139 the ternary CONDITION reads the variable the hoisted store just
-# wrote. bash evaluates left to right, so the store is visible: `a > 1` is
-# true. A hoist that moved the store after the ternary would read 0 and take
-# the other arm — silently, since the value is discarded.
-run_sash 'int a=0; (( (a=2) + (a > 1 ? 10 : 20) )); echo $a'
-[[ $rc = 0 && $out = "2" && -z $err ]]; chk 31.139
+# 31.191-194 conditions and comparisons see through parentheses too: a
+# condition comma's parenthesised write is DD#31's non-final mutation (31.191);
+# an operand write in a condition is one SB5007, not SB5007 and SB4020
+# (31.192); and a parenthesised comparison standing as a statement is the bare
+# one's SB5007 (31.193-194). All four used to differ from the bare spelling.
+run_sash 'int a=0; if (( (a++), a > 0 )) { echo "y $a" }'
+[[ $rc = 0 && $out = "y 1" && -z $err ]]; chk 31.191
+run_sash 'int a=0; while (( (a++) < 3 )) { echo $a }'
+[[ $rc != 0 && -z $out && $err == *SB5007*"mutation of a not allowed"* && $err != *SB4020* ]]; chk 31.192
+run_sash 'int a=1; (( (a > 0) )); echo $a'
+[[ $rc != 0 && -z $out && $err == *SB5007*"as bare statement has no effect"* ]]; chk 31.193
+run_sash 'int a=0; (( (a=1), a > 0 )); echo $a'
+[[ $rc != 0 && -z $out && $err == *SB5007*"comparison a > 0 as bare statement"* ]]; chk 31.194
 
-# 31.140 the residual still drives the exit status: a zero sum is false
-run_sash 'int a=1; int b=0; (( (a=0) + (b > 0 ? 1 : 0) )); echo "$a $?"'
-[[ $rc = 0 && $out = "0 1" && -z $err ]]; chk 31.140
+# 31.195 a parenthesised assignment is still an assignment, so a write in its
+# value is an operand: `(( (b = (a += 2)) ))` gets 31.185's SB4020 from the
+# parser. Journal 728's compiler did not look inside the parentheses; it
+# accepted the program and printed `2 2`.
+run_sash 'int a=0; int b=0; (( (b = (a += 2)) )); echo "$a $b"'
+[[ $rc != 0 && -z $out && $err == *SB4020*"mutation of a cannot supply a value — perform it as its own"* ]]; chk 31.195
 
 # ── DD#94: newlines / `;` / comments inside `(( ))` ──
 # Package A (DG 2026-09-07): a standalone `(( ))` is a sequence block — newline
@@ -1801,7 +1828,8 @@ run_sash 'int i=0; for (( ; i<2; i++ )); do echo "$i"; done'
 # other. It used to be the one of four that refused the form, because
 # `lower_c_style_for` called `lower_arith_test_structured` directly and so
 # skipped the `Comma` → `Group` decomposition — the mutation stayed embedded
-# in one `ArithTest` and `check_arith_test_placement` rejected it (SB4020).
+# in one `ArithTest` and `check_arith_test_placement` (since removed, journal
+# 729) rejected it (SB4020).
 # Bash compiles all four. Pin the whole matrix, not just the one that broke.
 
 # 31.53 `while` — the spelling DD#31 gives as its example
@@ -2374,12 +2402,14 @@ echo $a[0] $y'
 [[ $rc != 0 && -z $out && $err == *SB4020* && $err == *"mutation of y"* && $err != *"inside"* ]]; chk 31.119
 
 # 31.120 the control: same shape, scalar target. This is what 31.119 had to
-# match and did not.
+# match and did not. The advice makes no ordering claim: `y++` would supply
+# y's old value, so "perform it as its own statement first" would change x
+# (journal 729).
 run_sash 'int x=1
 int y=2
 (( x = y++ ))
 echo $x $y'
-[[ $rc != 0 && -z $out && $err == *SB4020* && $err == *"mutation of y"* ]]; chk 31.120
+[[ $rc != 0 && -z $out && $err == *SB4020*"mutation of y cannot supply a value — perform it as its own"* && $err != *" first"* ]]; chk 31.120
 
 # 31.121 the compound spelling of 31.119.
 run_sash 'int array a=(1)

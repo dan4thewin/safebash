@@ -15,7 +15,10 @@ path leaves behind (DD#127). Version 11 writes DD#139 rule 6's isolated
 capture `$(exec f)` as authored and lists each one in the new
 `isolated_captures` fact. Version 12 adds DD#141's named function parameters:
 a function node's `parameters` and the leading `parameters` of its scalar
-signature. A consumer must recognize the version explicitly;
+signature. It also stops producing `arith_compound_assign`: a write used as a
+`(( … ))` statement's operand is rejected rather than hoisted, so every
+compound assignment lowers to an assignment statement. A consumer must
+recognize the version explicitly;
 extraction does not upgrade old artifacts.
 
 The document separates the source-shaped `program` from linked, retained
@@ -237,7 +240,6 @@ supported operators explicitly, preserving lazy `and`/`or` evaluation.
 | `arith_binary` | `op`, `left: A`, `right: A` |
 | `arith_unary` | `op`, `operand: A` |
 | `arith_assign` | `name`, `value: A` |
-| `arith_compound_assign` | `name`, `op`, `value: A` |
 | `arith_ternary` | `condition: A`, `then: A`, `else: A` |
 | `arith_comma` | `items: A[]` |
 | `arith_call` | `name`, `args: A[]` |
@@ -247,6 +249,8 @@ supported operators explicitly, preserving lazy `and`/`or` evaluation.
 
 Binary operations are `add sub mul div mod pow eq ne lt le gt ge and or shl
 shr bit_and bit_or bit_xor`; unary operations are `neg pos not bit_not`.
+`arith_assign` occurs only as an attest predicate's top-level `=` (DD#93);
+every other arithmetic write is an assignment statement or a diagnostic.
 A structural `arith_var` can denote a nullary function: use the resolved
 operation fact rather than guessing from its spelling.
 

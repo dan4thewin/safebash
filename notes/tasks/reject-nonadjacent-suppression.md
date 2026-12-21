@@ -56,8 +56,12 @@ native/C probes and archive pointers. R1's former alias recommendation is
 rejected. All its outer-assignment examples now require compile-time
 refusal, not merely a runtime abort.
 
-R2 was historically lowered by `hoist_arith_mutations` into a suppressed
-assignment, allowing an operand capture's failure to disappear. DD31 now
+R2 is lowered at parse time into a suppressed assignment
+(`suppressed { assignment n = arithmetic }`), allowing an operand capture's
+failure to disappear. This paragraph used to attribute that lowering to
+`hoist_arith_mutations`, as `q-suppression-reach-residuals` did. Both were
+wrong: at 825fea9f, which recorded R2, `classify_arith_expr` already sent a
+top-level `=` to the assignment path (journal 729). DD31 now
 rejects that arithmetic prefix; `q-arith-test-statement-status` owns its
 refusal. Preserve the operand barrier on legal paths and account for
 unreachable paths rather than letting an earlier source refusal stand
@@ -125,3 +129,23 @@ lookup subset (journal 663, 51398851, lookup.30/.31/.64/.65). Still compiling:
 call (`- (( n += (f) ))` with a failing f aborts); captures in arithmetic are
 SB4035, so the capture half can only be shown on assignment forms. The filed
 kind was bug.
+
+## Journal 729, 2026-12-20
+
+`hoist_arith_mutations` is deleted: an arithmetic write is no longer hoisted
+out of an expression, and a write used as an operand is refused (SB4020, or
+SB5007 in a condition). R2 does not depend on the hoist. With
+`echo "after $n"` appended, `map m; m[k]=1; int n=0; - (( n = ${m[$(/bin/false)]:-0} ))`
+is SB5020 without flags. With `--no-taint` it still prints `after 0`, at
+`ef838e74` natively and at journal 729 in native and C. `--emit-ir` shows
+`suppressed { assignment n = arithmetic }`: the parse-time lowering of a
+top-level `(( n = … ))` into an assignment, not a hoist. Without the `-`, the
+program aborts on `/bin/false` as it should. Parentheses do not escape it:
+in both backends, `- (( (n = ${m[$(/bin/false)]:-0}) ))` also prints
+`after 0`. At journal 729 its IR differs from the bare spelling's only in
+source columns; at `ef838e74` it was a suppressed arithmetic test whose write
+the hoist applied, and it leaked the same way.
+
+My reading, not a ruling: gate 3's barrier obligation now concerns that
+lowering, since no hoist remains. The gate text is unchanged.
+`q-arith-test-statement-status` gate 2 still owns refusing R2's `-` itself.

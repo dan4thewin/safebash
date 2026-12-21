@@ -1,12 +1,12 @@
 title: Status
-modified: 2026-12-20
+modified: 2026-12-21
 
 # Current status
 
 ## Focus
 
-**An argument is read as a string (2026-12-20, branch
-`dd141-named-parameters`).** DG noticed `$1` and `${args[0]}` behaving
+**Branch `dd141-named-parameters` holds journals 726-729 (2026-12-20).**
+DG noticed `$1` and `${args[0]}` behaving
 differently when an int is passed. An undispositioned `$N` in arithmetic
 took the runtime's lenient numeric-prefix parse, against DD30 rule 1, DD75
 rule 6 and DD77 rule 1, so it was fixed as a bug: `$N` is SB4030 unless it
@@ -17,15 +17,18 @@ records the work, its controls and the gate, and lists the choices made
 without DG for his veto. DG then settled
 [DD141](decisions/DD141-named-parameters.md), named parameters whose types
 the calls decide, and [journal 727](journal/727-the-calls-decide.md)
-implements it on the same branch. The branch is not yet on main; merging
-it is DG's call. DD141's veto list names the choices made without him. DG
-then ruled on the two questions it surfaced.
+implements it on the same branch. DD141's veto list names the choices made
+without him. DG then ruled on the two questions it surfaced.
 [Journal 728](journal/728-the-first-word-decides.md) implements the first:
 in an arithmetic call the first word decides and each argument is one
-value (DD58 rule 9). The second, rejecting uncalled functions, is filed as
+value (DD58 rule 9). It also found two bugs in how a `(( … ))` test held a
+write. [Journal 729](journal/729-a-write-has-no-value.md) fixes them as
+gate 3 of [q-arith-test-statement-status](tasks/q-arith-test-statement-status.md)
+rules: parentheses give a write no result, and a write used as an operand
+is refused. The second question, rejecting uncalled functions, is filed as
 [reject-uncalled-functions](tasks/reject-uncalled-functions.md) and awaits
-his definition of "called". Next is the hoisting fix (journal 729), gate 3
-of [q-arith-test-statement-status](tasks/q-arith-test-statement-status.md).
+his definition of "called". That is next. The branch is not yet on main;
+merging it is DG's call.
 
 **Converter repairs are on main (2026-12-18).** DG directed folding
 `sash-convert-713` into main. Merge `ae999396` is pushed on both branches,
@@ -636,6 +639,29 @@ limitation with its guard and the combined-attest guidance.
 
 ## Just completed
 
+- **A write has no value.** Parentheses no longer give a write a result:
+  `(( (a=1) ))` is the assignment `(( a=1 ))`, with status 0, and the
+  rules for an assignment statement apply to it, so `(( (a=1) )) &` is
+  SB4024. A write used as another calculation's operand, in a `(( … ))`
+  statement or an attest predicate, is SB4020 "mutation of X cannot supply
+  a value — perform it as its own `(( … ))` statement". In a condition it
+  is one SB5007. That meets `q-arith-test-statement-status` gate 3, closes
+  the SB4020 advice bug and turns three ICEs into SB4020. The transform's
+  hoist, which ran such a write before the test that held it, is deleted.
+  IR v12 also stops producing `arith_compound_assign`, and sash-cpp and
+  sash-trace drop it. 21 new ids per mode (31.178-31.195, cov.377-cov.379)
+  pin the work, and 13 per mode retire with the behaviour they asserted.
+  Two reversion stubs and a negative control back them.
+  [Journal 729](journal/729-a-write-has-no-value.md) records it.
+- **The first word decides.** DD58 rule 9 is implemented: a parenthesized
+  arithmetic group that starts with the name of a function the program
+  defines, or a name the compiler owns, is a call whatever follows, and
+  each argument is one value. `(add 3 -4)` passes -4, and `(add 3 - 4)`
+  and `(add i-1 2)` are SB4020. The parser runs twice, so a call may
+  precede its definition. 20 new ids per mode (sx.71-sx.90) pin the work;
+  sx.27's contract flipped in place, and four specs were respelled. It
+  found the two hoisting bugs that journal 729 fixes.
+  [Journal 728](journal/728-the-first-word-decides.md) records it.
 - **The calls decide a parameter's type.** DD141 is implemented on branch
   `dd141-named-parameters`. `fn add(x, y)` and `add(int x, str y) {` bind
   leading actuals to immutable, private parameters; `args` holds the rest.
@@ -1241,6 +1267,23 @@ limitation with its guard and the combined-attest guidance.
 
 ## Last recorded gate
 
+[Journal 729](journal/729-a-write-has-no-value.md)'s three gates pass on
+branch `dd141-named-parameters` at rows 8533300-8578967 of main's spec.db.
+Their rows record `ef838e74`, the branch commit the then-uncommitted work
+sat on.
+- Gate 3, on binary `8d2e668d`, ran 15224 checks: 7832 native and 7392 C.
+  15200 passed, and the same 24 C checks as journal 728's were skipped.
+- Gate 1, on `d18b0984`, recorded 40 first-ever ids and 26 retirements;
+  gate 2 recorded none, and gate 3 the two for 31.195. All were predicted,
+  and no gate had failures, flips or ghosts.
+- Compiler, converter and expand units pass 321/29/34.
+
+[Journal 728](journal/728-the-first-word-decides.md)'s three gates passed
+at rows 8487680-8533299, all recording `3b0c0deb`. Gate 3, on `0abd2f2b`,
+ran 15208 checks (7824 native, 7384 C); 15184 passed, with journal 727's
+24 C skips. Its 40 first-ever ids were sx.71-sx.90 in both modes: 38 at
+gate 1 and sx.90's two at gate 3. Units passed 322/29/34.
+
 [Journal 727](journal/727-the-calls-decide.md)'s gate passes on branch
 `dd141-named-parameters` at rows 8472512-8487679 of main's spec.db, on
 binary `b80e3920`; its rows record `e5b347ff`, the branch commit the
@@ -1287,9 +1330,9 @@ archive's path.
 <!-- BEGIN: mk-status (regenerated by contrib/status-update.sh) -->
 ## Current branch: dd141-named-parameters
 
-## Spec status: 15184 passing / 0 failing of 15208 (spec.db @ 3b0c0deb)
+## Spec status: 15200 passing / 0 failing of 15224 (spec.db @ ef838e74)
 
-_Regenerated 2026-12-20 by `mk status`. Edits inside this block will be
+_Regenerated 2026-12-21 by `mk status`. Edits inside this block will be
 overwritten; edit outside the BEGIN/END markers._
 <!-- END: mk-status -->
 

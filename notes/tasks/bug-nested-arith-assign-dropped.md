@@ -8,6 +8,20 @@ gates:
   - "`(( 1 + (a=2) )); echo $a` prints 2"
   - "either the side-effect is emitted, or the nested-assignment form is a compile error — never a silent wrong value"
 
+## Superseded by DD31's 2026-11-08 ruling (journal 729, 2026-12-20)
+
+DG's fork A below hoisted an embedded write so that it kept bash's value.
+His later ruling (DD31 rules 2 and 4; journal 593) supersedes it: a write
+supplies no value, and parentheses do not give it one. Journal 729 deleted
+the hoist (`hoist_arith_mutations` and `check_arith_test_placement`).
+
+A parenthesized write is now the bare write, so `(( (a=2) ))` still stores
+and prints 2, and 31.33's `(( ((a=7)) ))` prints 7. A write used as an
+operand is a compile error: `(( 1 + (a=2) ))` is SB4020 "mutation of a
+cannot supply a value" (31.178). Gate 2's bash value is withdrawn with fork
+A. Gate 3 still holds, because each form either stores or is refused; none
+yields a silent wrong value.
+
 ## Resolution (2026-08-28) — fork A (DG-chosen), statement-only
 
 Implemented. A `(( … ))` **statement** now **hoists** an embedded assignment in

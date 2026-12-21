@@ -88,10 +88,7 @@ impl<'a> Checked<'a> {
                     (name.as_str(), value.role.clone())
                 }
                 ArithKind::ArithSubscript { name, .. } => (name.as_str(), BindingRole::Value {}),
-                ArithKind::ArithAssign { name, .. }
-                | ArithKind::ArithCompoundAssign { name, .. } => {
-                    (name.as_str(), BindingRole::Target {})
-                }
+                ArithKind::ArithAssign { name, .. } => (name.as_str(), BindingRole::Target {}),
                 _ => return Err(format!("invalid arithmetic reference at node {node}")),
             },
             AnyNode::Body(_) | AnyNode::Test(_) => {

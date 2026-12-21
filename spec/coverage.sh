@@ -6,7 +6,7 @@
 set -eu
 . common.sh
 setup coverage
-plan=371
+plan=368
 echo "1..$plan" >&3
 
 set +e
@@ -858,10 +858,12 @@ run_sash 's="x"; echo $s*'
 run_sash 'int x=abc'
 [[ $rc != 0 && -z $out && $err == *SB4030* && $err != *SB4026* ]]; chk cov.184
 
-# cov.185 an embedded subscript assignment in a condition `(( … ))` — the
-# array analogue of the embedded `++` case, and a separate check
+# cov.377 an embedded subscript assignment in a condition `(( … ))` — the
+# array analogue of the embedded `++` case — is one SB5007. It replaced
+# cov.185, which required a second, SB4020 report of the same write; journal
+# 729 retired that double fire along with the hoist.
 run_sash 'array a=(1 2); if (( (a[0]=1) )); then echo y; fi'
-[[ $rc != 0 && -z $out && $err == *SB5007* && $err == *SB4020* ]]; chk cov.185
+[[ $rc != 0 && -z $out && $err == *SB5007*"mutation of a[…] not allowed"* && $err != *SB4020* ]]; chk cov.377
 
 # cov.186 a mutation in a ternary CONDITION (not either arm) — cov.174/175
 # cover the arms, and the three tests are the three operands of one `||`
@@ -1333,32 +1335,26 @@ run_sash 'int x=1; /bin/echo "${x:-$(( ++x ))}"'
 run_sash 'int a[3]; int x=1; (( y = a[++x] ))'
 [[ $rc != 0 && -z $out && $err == *SB4020*prefix*++x*not\ allowed* ]]; chk cov.255
 
-# cov.256-261 a `(( … ))` statement whose value embeds a *compound* assignment.
-# `hoist_mutation_node` applies the store and leaves a read of the target
-# behind; only its plain-`Assign` arm had coverage, so every line of the
-# `CompoundAssign` arm was cold despite the form working.
+# cov.256, cov.258-259 a parenthesised *compound* assignment as a `(( … ))`
+# statement's write. `classify_arith_expr` sees through the `Paren`, and
+# `lower_arith_mutation_structured`'s `Paren` arm lowers the bare write it
+# holds (DD#31 rule 4, journal 729). In cov.259 the write is a comma's first
+# part. That comma's final `1` is an unused value, which DD#31 rejects; the
+# comma tail is not yet enforced (q-arith-test-statement-status).
 run_sash 'int a=1; (( (a+=2) )); echo $a'
 [[ $rc == 0 && $out == 3 ]]; chk cov.256
-run_sash 'int a=1; (( 1 + (a+=2) )); echo $a'
-[[ $rc == 0 && $out == 3 ]]; chk cov.257
 run_sash 'int a=10; (( (a-=3) )); echo $a'
 [[ $rc == 0 && $out == 7 ]]; chk cov.258
 run_sash 'int a=1; (( (a+=2), 1 )); echo $a'
 [[ $rc == 0 && $out == 3 ]]; chk cov.259
-run_sash 'int a=1; int b=2; (( (a+=2) + (b+=3) )); echo "$a $b"'
-[[ $rc == 0 && $out == "3 5" ]]; chk cov.260
-run_sash 'int a=1; (( -(a+=2) )); echo $a'
-[[ $rc == 0 && $out == 3 ]]; chk cov.261
 
-# cov.262-263 the two forms the hoist deliberately cannot apply — an embedded
-# `++`/`--` and an embedded `a[i]` assignment — are rejected by
-# `check_arith_test_placement` before the transform sees them. These are what
-# keep `ARITH_TEST_HOISTABLE_INVARIANT` true, i.e. what makes the ICE arm in
-# `hoist_mutation_node` unreachable rather than merely untested.
+# cov.378-379 a test statement's operand write is SB4020 from
+# `reject_mutation_operand`, which names the target -- a cell as `v[…]`. They
+# replaced cov.262-263, which pinned the retired hoist's refusal text.
 run_sash 'int a=1; (( 1 + (a++) ))'
-[[ $rc != 0 && -z $out && $err == *SB4020*embedded*++* ]]; chk cov.262
+[[ $rc != 0 && -z $out && $err == *SB4020*"mutation of a cannot supply a value"* ]]; chk cov.378
 run_sash 'int array v=(1 2 3); (( 1 + (v[0]=9) ))'
-[[ $rc != 0 && -z $out && $err == *SB4020*embedded*'a[i]'* ]]; chk cov.263
+[[ $rc != 0 && -z $out && $err == *SB4020*"mutation of v[…] cannot supply a value"* ]]; chk cov.379
 
 # cov.264-270 DD#127: a function cannot leave its own taint behind, whether
 # it is called twice (most of these) or once (cov.376, which replaced cov.266
@@ -1382,7 +1378,7 @@ run_sash 'f() { str l=$(- getenv HOME); attest l [[ -n $l ]]; echo ok; }; f'
 # cov.271-275 SB4020 through the DD#93 attest carve-out. `validate` exempts an
 # attest's `(( TARGET = EXPR ))` predicate from `check_arith_value_mutation`,
 # and the predicate is an `ExprKind::Arithmetic`, not a `StmtKind::ArithTest`,
-# so `check_arith_test_placement` does not see it either. That leaves the
+# so `validate_arith_as_statement` does not see it either. That leaves the
 # parser's `reject_nested_mutation` as the only gate on a mutation nested in
 # the RHS. It used to ask a local copy of the mutation predicate that stopped
 # at `BinOp`/`Paren` and omitted `SubscriptAssign`, so each shape below parsed

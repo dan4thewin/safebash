@@ -179,9 +179,7 @@ fn arithmetic_children(kind: &ArithKind) -> Vec<AnyNode<'_>> {
         | ArithKind::ArithDollarVar { .. } => Vec::new(),
         ArithKind::ArithBinary { left, right, .. } => vec![Arith(left), Arith(right)],
         ArithKind::ArithUnary { operand, .. } => vec![Arith(operand)],
-        ArithKind::ArithAssign { value, .. } | ArithKind::ArithCompoundAssign { value, .. } => {
-            vec![Arith(value)]
-        }
+        ArithKind::ArithAssign { value, .. } => vec![Arith(value)],
         ArithKind::ArithTernary {
             condition,
             then,

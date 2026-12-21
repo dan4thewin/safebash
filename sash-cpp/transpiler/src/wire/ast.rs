@@ -155,7 +155,6 @@ tagged!(ArithKind {
     ArithBinary { op: BinaryOp, left: Box<Arith>, right: Box<Arith> },
     ArithUnary { op: UnaryOp, operand: Box<Arith> },
     ArithAssign { name: String, value: Box<Arith> },
-    ArithCompoundAssign { name: String, op: BinaryOp, value: Box<Arith> },
     ArithTernary { condition: Box<Arith>, then: Box<Arith>, r#else: Box<Arith> },
     ArithComma { items: Vec<Arith> },
     ArithCall { name: String, args: Vec<Arith> },

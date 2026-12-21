@@ -65,12 +65,19 @@ arithmetic comparison into a legal statement. Ordinary operand checks
 and fatal arithmetic faults remain unchanged. An outer prefix cannot
 discard an operand's failure, and fatal faults remain fatal.
 
-**Enforcement pending:** `q-arith-test-statement-status` retains its slug
-and P3 priority but is now an implementation bug. It owns this arithmetic
-contract and the migration of status-source fixtures. Ordinary assignment
-prefixes remain with `reject-nonadjacent-suppression`; the comma tasks
-retain their shared classification and list-placement work. Journal 593
-records the ruling; no compiler change is claimed here.
+**Partial enforcement:** parentheses no longer give a write a result, and a
+write used as another expression's operand is refused at any depth (journal
+729). A parenthesized write is the bare write wherever it stands, including
+a condition comma's non-final part. As an operand, a write is SB4020 in a
+`(( … ))` statement, an assignment, an attest predicate or a `$(( … ))`
+value, and SB5007 in a condition; nothing is hoisted out of an expression
+any more. `q-arith-test-statement-status` still owns the rest: the status
+and fresh `$?` permission a write still leaves, source `-` on a mutation,
+bare tests and calculations, statement commas with a non-mutation part, and
+the migration of status-source fixtures. Ordinary assignment prefixes
+remain with `reject-nonadjacent-suppression`; the comma tasks retain their
+shared classification and list-placement work. Journal 593 records the
+ruling.
 
 ## Increment/decrement (Go rule)
 
@@ -112,8 +119,10 @@ twice, `for (( k++; k<3; k++ ))`.
 The non-final rule must hold before and after splitting, and parentheses
 must not disguise a mutation as a test. The final part obeys its enclosing
 context; a preceding write cannot make a discarded final comparison or
-calculation legal. The existing enforcement misses these distinctions in
-some forms, as recorded below and in `bug-arith-comma-nonfinal-part-unchecked`.
+calculation legal. Parentheses no longer disguise a mutation (journal 729):
+`if (( (a+=2), a>0 ))` keeps its write and consumes its comparison. The
+existing enforcement still misses the other distinctions in some forms, as
+recorded below and in `bug-arith-comma-nonfinal-part-unchecked`.
 The 2026-11-08 ruling settles the result contract, not the separate question
 of which logical-list positions accept an arithmetic comma.
 

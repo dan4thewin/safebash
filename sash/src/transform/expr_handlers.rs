@@ -686,13 +686,14 @@ fn arith_to_ssa(arith: &ArithExpr, expr: &Expr, state: &VersionState) -> SsaValu
             ..
         } => unaryop_to_ssa(*op, operand, expr, state),
         // A mutation (`x = …`, `x += …`, `x++`/`x--`, `a[i] = …`) never reaches
-        // the value path: in a `$(( … ))` value it is rejected by validate
-        // (SB4020, `check_arith_value_mutation`); in a `(( … ))` statement or
-        // condition it is either a top-level statement-mutation
-        // (`lower_arith_mutation_structured`) or hoisted into a preceding store
-        // by `lower_arith_test_stmt`, which leaves a mutation-free residual
-        // here. (Bug #3 fork A — this closed the half-wired value path that
-        // used to silently drop the store.)
+        // the value path. A top-level one in a `(( … ))` statement,
+        // parenthesised or not, is an assignment statement
+        // (`lower_arith_mutation_structured`), and an attest lowers its own
+        // `(( TARGET = SOURCE ))`. One used as an operand is rejected first:
+        // SB4020 in a `(( … ))` statement, an assignment, an attest or a
+        // `$(( … ))` value; SB5007 in a condition. (Bug #3 fork A closed the
+        // half-wired value path that used to drop the store silently; a
+        // statement's operands were hoisted into stores until journal 729.)
         ArithExpr {
             kind: ArithExprKind::PreIncDec { .. },
             ..
@@ -713,8 +714,9 @@ fn arith_to_ssa(arith: &ArithExpr, expr: &Expr, state: &VersionState) -> SsaValu
             kind: ArithExprKind::SubscriptAssign { .. },
             ..
         } => unreachable!(
-            "arith mutation in a value context is rejected by validate (SB4020) \
-             or hoisted before reaching the value path"
+            "arith mutation in a value context is rejected before lowering — \
+             SB4020 as an operand of a `(( … ))` statement, an assignment or an \
+             attest, or in a `$(( … ))` value; SB5007 in a condition"
         ),
         ArithExpr {
             kind:
@@ -1503,8 +1505,8 @@ mod tests {
         ));
     }
 
-    /// Bug #3 fork A: a mutation in a *value* context is either rejected by
-    /// SB4020 or hoisted into a preceding store, so the value path never
+    /// Bug #3 fork A: a mutation in a *value* context is rejected before
+    /// lowering (SB4020, or SB5007 in a condition), so the value path never
     /// meets one. The half-wired path this replaced silently dropped the
     /// store — the assignment simply did not happen.
     #[test]

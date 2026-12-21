@@ -143,3 +143,24 @@ though the gate requires rejection under DD31's 2026-11-08 ruling. `(( a ))`
 and `(( a, a ))` still compile; rejecting an unused arithmetic result belongs
 to q-arith-test-statement-status, so coordinate cov.259's verdict with that
 task.
+
+## Journal 729, 2026-12-20
+
+Measured at the working tree in native and C, against `ef838e74` natively.
+Gate 3 is met. `classify_arith_expr` sees through parentheses, so a
+parenthesized write is a mutation part. A write used as an operand cannot
+pass as one: `(( 1 + (b=1), a++ ))` and `(( a++, 1 + (b=1) ))` are SB4020
+"mutation of b cannot supply a value"; both compiled before and printed
+`a=1 b=1`. In a condition, `(( 1 + (b=1), a<3 ))` and `(( (b=1) + 1, a<3 ))`
+keep pc8's non-final message.
+
+Gate 4's first half is met. w1 prints `y a=3` (31.191 pins the shape), and
+`while (( ((b+=1)), b<3 ))` prints `w1 w2 b=3`. w2 is now SB5007 "comparison
+a > 0 as bare statement has no effect". cov.259 still prints `a=3`; its
+unused final `1` waits on `q-arith-test-statement-status`'s bare-calculation
+rule.
+
+Every row of the first table and of pc8 is unchanged: pc1, pc4 and pc7 print
+`a=0`; m3, m4 and m5 `a=1`; c1 and c5 `y a=1`; c4 `w1 w2 a=3`; c3 is SB5007
+with the bare-statement advice at 2:4; pc8 gives the non-final message.
+Gates 1, 2 and 5-8 stay open.

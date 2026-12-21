@@ -71,9 +71,11 @@ its capture; the surrounding binding has no result of its own to discard.
 ## R2. Arithmetic prefixes rejected; operand-barrier repair remains
 
 `map m; m[k]=1; int n=0; - (( n = ${m[$(/bin/false)]:-0} )); echo "after $n"`
-prints `after 0`. `hoist_arith_mutations` (transform/statements.rs) lowers
-the store as a suppressed assignment, so its operand capture inherits the
-`-`. The test form (noreach.14) aborts.
+prints `after 0`. ~~`hoist_arith_mutations` (transform/statements.rs) lowers
+the store as a suppressed assignment~~ The parser lowers a top-level
+`(( n = … ))` into an assignment (`suppressed { assignment n = arithmetic }`;
+the hoist never handled it, and journal 729 deleted the hoist), so its operand
+capture inherits the `-`. The test form (noreach.14) aborts.
 
 **Ruled, 2026-11-08:** reject this source prefix. DD31 makes mutations
 no-result writes; adjacency does not create a result to discard.

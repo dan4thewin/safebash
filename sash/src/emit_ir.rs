@@ -351,9 +351,6 @@ fn arith(value: &ArithExpr) -> Value {
         ArithExprKind::Assign { var, value } => json!({
             "kind": "arith_assign", "name": var, "value": arith(value),
         }),
-        ArithExprKind::CompoundAssign { var, op, value } => json!({
-            "kind": "arith_compound_assign", "name": var, "op": arith_op(*op), "value": arith(value),
-        }),
         ArithExprKind::Ternary {
             cond,
             true_val,
@@ -373,7 +370,9 @@ fn arith(value: &ArithExpr) -> Value {
         ArithExprKind::Subscript { name, index } => json!({
             "kind": "arith_subscript", "name": name, "index": arith(index),
         }),
-        ArithExprKind::PostIncDec { .. } | ArithExprKind::SubscriptAssign { .. } => {
+        ArithExprKind::CompoundAssign { .. }
+        | ArithExprKind::PostIncDec { .. }
+        | ArithExprKind::SubscriptAssign { .. } => {
             unreachable!("{}", ARITH_IR_MUTATION_INVARIANT)
         }
         ArithExprKind::PreIncDec { .. } => unreachable!("{}", PREFIX_INCDEC_INVARIANT),
@@ -409,6 +408,16 @@ mod invariant_tests {
             declaration["origin"],
             json!({"kind": "enclosing", "line": 7, "column": 1})
         );
+    }
+
+    #[test]
+    #[should_panic(expected = "lowered away at parse time")]
+    fn arith_rejects_compound_assign() {
+        arith(&ArithExpr::generated(ArithExprKind::CompoundAssign {
+            var: "x".into(),
+            op: IrArithOp::Add,
+            value: Box::new(ArithExpr::generated(ArithExprKind::Literal(1))),
+        }));
     }
 
     #[test]

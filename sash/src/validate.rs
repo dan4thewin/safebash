@@ -98,14 +98,11 @@ pub(crate) fn validate(program: &Program, syntax: Syntax) -> Vec<Diagnostic> {
 }
 
 /// SB4045 (a fixed-arity value-intrinsic called via `$( )` with the wrong
-/// number of arguments) and the two SB4020 rules, over one block.
+/// number of arguments) and the `$(( … ))` value-mutation rule (SB4020), over
+/// one block.
 fn check_block_value_rules(block: &[Statement], diags: &mut Vec<Diagnostic>) {
     for stmt in block {
         check_stmt_value_rules(stmt, diags);
-        // SB4020 (bug #3): a `(( … ))` statement / condition whose embedded
-        // mutation the transform can't hoist (`++`/`--`, `a[i]`, or under
-        // `&&`/`||`/`?:`).
-        check_arith_test_placement(stmt, diags);
     }
 }
 
@@ -3538,7 +3535,8 @@ fn check_vacuous_dispatch(c: &Case, diags: &mut Vec<Diagnostic>) {
 //
 // Rules:
 //   - In condition (if/while): mutations are rejected
-//   - As bare statement: comparisons are rejected (no-op)
+//   - As bare statement: comparisons are rejected (no-op), and a write used
+//     as an operand is rejected (SB4020)
 //   - Prefix ++/-- always rejected (use postfix or explicit)
 //   - DD#31: comma expressions allowed if non-final=mutation, final=comparison
 
@@ -3584,10 +3582,12 @@ fn validate_arith_in_condition(expr: &ArithExpr, span: Span, diags: &mut Vec<Dia
         validate_arith_comma_in_condition(exprs, span, diags);
         return;
     }
-    // A condition is a pure test: any mutation — a top-level one (`if (( x=5 ))`,
-    // `if (( x++ ))`) or one embedded under a paren / operator
-    // (`if (( (a=2) ))`, `while (( (i=i+1) <= 3 ))`) — is rejected. The statement
-    // form `(( … ))` is where an assignment belongs (there it is hoisted; bug #3).
+    // A condition is a pure test: a mutation embedded in it — under an
+    // operator (`while (( (i=i+1) <= 3 ))`) or in a call's argument — is
+    // rejected here. A top-level one, parenthesised or not (`if (( x=5 ))`,
+    // `if (( (a=2) ))`), never arrives: `lower_arith_command` made it an
+    // assignment statement, and `validate_assignment_stmt` gives it this same
+    // SB5007. The statement form `(( … ))` is where a write belongs.
     //
     // The message names the mutation's *target*, not the expression around it
     // (DG, 2026-09-23). Quoting the expression said `mutation ...` for
@@ -3611,22 +3611,22 @@ fn validate_arith_in_condition(expr: &ArithExpr, span: Span, diags: &mut Vec<Dia
 /// DD#31 comma expression in condition context: every non-final part must be
 /// a mutation.
 ///
-/// Only a **mutation-free** comma ever arrives here. One that holds a mutation
-/// anywhere classifies as `ArithKind::Mutation` (`classify_arith_expr`) and
-/// `lower_arith_command` splits it into a `Group` of statements before
-/// validation runs — so DD#31's other half, "the final part must be a
-/// comparison", is enforced on the decomposed form by `validate_assignment_stmt`
-/// (SB5007, mutation-in-condition), identically for `if`, `while`, `until`, and
-/// a C-style `for` header. A second check for it here used to be reachable only
-/// from the `for` header, which was the one context that skipped the
-/// decomposition; that was a bug, and closing it made this the only site that
-/// still reports the *non-final* half.
+/// No part that arrives here is itself a mutation, parenthesised or not. A
+/// comma with such a part classifies as `ArithKind::Mutation`
+/// (`classify_arith_expr`), and `lower_arith_command` splits it into a `Group`
+/// of statements before validation runs. DD#31's other half, "the final part
+/// must be a comparison", is then enforced on the decomposed form by
+/// `validate_assignment_stmt` (SB5007, mutation-in-condition), identically for
+/// `if`, `while`, `until`, and a C-style `for` header. A second check for it
+/// here used to be reachable only from the `for` header, which was the one
+/// context that skipped the decomposition; that was a bug, and closing it made
+/// this the only site that still reports the *non-final* half.
 ///
-/// It is live, and the mutation test below is a tautology given that
-/// precondition: a comma list containing a mutation **anywhere** was already
-/// decomposed, so everything arriving here is mutation-free and every non-final
-/// part is an error. The test is kept because it states the rule DD#31 actually
-/// specifies rather than the shape the current pass ordering happens to deliver.
+/// So every non-final part here is an error, and the mutation test below is a
+/// tautology given that precondition. It is kept because it states the rule
+/// DD#31 actually specifies rather than the shape the current pass ordering
+/// happens to deliver. A part may still hold a write as an operand
+/// (`if (( 1 + (a=1), a > 0 ))`); the non-final error is reported for it.
 ///
 /// Empty comma lists are no-ops.
 fn validate_arith_comma_in_condition(exprs: &[ArithExpr], span: Span, diags: &mut Vec<Diagnostic>) {
@@ -3649,8 +3649,13 @@ fn validate_arith_comma_in_condition(exprs: &[ArithExpr], span: Span, diags: &mu
 
 /// As a bare statement (`(( … ))` standalone): a comparison is a
 /// no-op (the program does nothing with the boolean); flag it (SB5007).
-/// (An assignment statement `(( x = … ))` never reaches here — it routes
-/// through the hoisting path / `check_arith_test_placement` SB4020.)
+///
+/// A test statement holds no write of its own: `classify_arith_expr` sends a
+/// top-level write, parenthesised or not, to the assignment path, so any write
+/// found here is an operand (`(( 1 + (a=1) ))`, `(( -(a=1) ))`,
+/// `(( b && (a=1) ))`) and supplies no value — SB4020, DD#31 rules 2 and 4,
+/// in the parser's own words. These used to be hoisted in front of the test
+/// (journal 729).
 fn validate_arith_as_statement(
     expr: &ArithExpr,
     kind: crate::parse::ArithKind,
@@ -3670,6 +3675,9 @@ fn validate_arith_as_statement(
                 desc
             ),
         ));
+    }
+    if let Err(diag) = crate::parse::reject_mutation_operand(expr, span) {
+        diags.push(diag);
     }
 }
 
@@ -3802,8 +3810,9 @@ fn check_stmt_value_rules(stmt: &Statement, diags: &mut Vec<Diagnostic>) {
 /// take effect — the value path is side-effect-free — so reject any embedded
 /// assignment / `++` / `--` and direct the user to a standalone `(( … ))`
 /// statement. (A `(( … ))` *statement* or condition is a `StmtKind::ArithTest`,
-/// not an `ExprKind::Arithmetic`, so it is handled by
-/// `check_arith_test_placement`, which lets the transform hoist the store.)
+/// not an `ExprKind::Arithmetic`: a write as its operand is
+/// `validate_arith_as_statement`'s SB4020, or `validate_arith_in_condition`'s
+/// SB5007.)
 fn check_arith_value_mutation(expr: &Expr, diags: &mut Vec<Diagnostic>) {
     if let ExprKind::Arithmetic(a) = &expr.kind {
         if arith_has_mutation(a) {
@@ -3815,111 +3824,6 @@ fn check_arith_value_mutation(expr: &Expr, diags: &mut Vec<Diagnostic>) {
                     .to_string(),
             ));
         }
-    }
-}
-
-/// SB4020 (bug #3): in a `(( … ))` statement or `if`/`while` condition, the
-/// transform hoists an embedded assignment in an unconditionally-evaluated
-/// position (`(( (a=2) ))`, `(( 1 + (a=2) ))`) so the store takes effect
-/// (matching bash). What it can't apply in place is rejected here: an embedded
-/// `++`/`--` (post/pre-value ordering), an `a[i]` mutation, or a mutation under
-/// a short-circuit / ternary operator (`&&` / `||` / `?:`), whose operand may
-/// go unevaluated.
-fn check_arith_test_placement(stmt: &Statement, diags: &mut Vec<Diagnostic>) {
-    if let StmtKind::ArithTest(a) = &stmt.kind {
-        if let Some(msg) = arith_unhoistable_reason(a) {
-            diags.push(Diagnostic::error_span(stmt.span, "SB4020", msg.to_string()));
-        }
-    }
-    for body in stmt.child_bodies() {
-        for s in body {
-            check_arith_test_placement(s, diags);
-        }
-    }
-}
-
-/// The reason an embedded mutation in a `(( … ))` statement/condition can't be
-/// hoisted, or `None` when every mutation is a plain / compound assignment in an
-/// unconditionally-evaluated position (which the transform emits in place).
-fn arith_unhoistable_reason(a: &ArithExpr) -> Option<&'static str> {
-    if arith_has_incdec(a) {
-        return Some(
-            "an embedded `++`/`--` in `(( … ))` can't take effect — use a \
-             separate `(( … ))` statement",
-        );
-    }
-    if arith_has_subscript_assign(a) {
-        return Some(
-            "an embedded `a[i]` assignment in `(( … ))` can't take effect — use \
-             a separate `(( … ))` statement",
-        );
-    }
-    if arith_mutation_under_cond(a) {
-        return Some(
-            "an assignment under `&&` / `||` / `?:` in `(( … ))` can't take \
-             effect reliably — use a separate `(( … ))` statement",
-        );
-    }
-    None
-}
-
-fn arith_has_incdec(a: &ArithExpr) -> bool {
-    if matches!(
-        a,
-        ArithExpr {
-            kind: ArithExprKind::PreIncDec { .. },
-            ..
-        }
-    ) {
-        unreachable!("{}", crate::ir::PREFIX_INCDEC_INVARIANT);
-    }
-    matches!(
-        a,
-        ArithExpr {
-            kind: ArithExprKind::PostIncDec { .. },
-            ..
-        }
-    ) || a.children().into_iter().any(arith_has_incdec)
-}
-
-fn arith_has_subscript_assign(a: &ArithExpr) -> bool {
-    matches!(
-        a,
-        ArithExpr {
-            kind: ArithExprKind::SubscriptAssign { .. },
-            ..
-        }
-    ) || a.children().into_iter().any(arith_has_subscript_assign)
-}
-
-/// A mutation located under a short-circuit (`&&` / `||`) or a ternary branch,
-/// whose evaluation is conditional — the transform can't hoist it (hoisting
-/// would run the store unconditionally). A ternary *condition* is
-/// unconditional, so recurse into it for a deeper short-circuit.
-fn arith_mutation_under_cond(a: &ArithExpr) -> bool {
-    match a {
-        ArithExpr {
-            kind:
-                ArithExprKind::BinOp {
-                    op: IrArithOp::And | IrArithOp::Or,
-                    ..
-                },
-            ..
-        } => arith_has_mutation(a),
-        ArithExpr {
-            kind:
-                ArithExprKind::Ternary {
-                    cond,
-                    true_val,
-                    false_val,
-                },
-            ..
-        } => {
-            arith_has_mutation(true_val)
-                || arith_has_mutation(false_val)
-                || arith_mutation_under_cond(cond)
-        }
-        _ => a.children().into_iter().any(arith_mutation_under_cond),
     }
 }
 
@@ -14218,8 +14122,9 @@ fn check_arith_reads(
             check_arith_reads(index, span, known, sink);
         }
         SubscriptAssign { .. } => unreachable!(
-            "SB4020 rejects an assignment inside `$(( … ))`, and the statement \
-             form `(( a[i] = 7 ))` is read by check_arith_compound — so no \
+            "SB4020 rejects an assignment inside `$(( … ))` or as a `(( … ))` \
+             statement's operand, SB5007 one in a condition, and a top-level \
+             `(( a[i] = 7 ))` is lowered to an assignment statement — so no \
              SubscriptAssign reaches the read walker. A correct-looking \
              recursion here would be an unverified claim: nothing exercises \
              it, so if the route ever opened it would open in silence, which \
@@ -15981,17 +15886,6 @@ mod tests {
         );
     }
 
-    /// `++x`. `parse::reject_prefix_incdec` raises SB4020 at both arith entry
-    /// points, so no validator walker can meet one. These call the two
-    /// arith walkers in this file directly with the node the parser would
-    /// never hand them.
-    fn prefix_incdec() -> crate::ir::ArithExpr {
-        crate::ir::ArithExpr::generated(crate::ir::ArithExprKind::PreIncDec {
-            var: "x".into(),
-            inc: true,
-        })
-    }
-
     #[test]
     #[should_panic(expected = "SB4014 rejects an `attest` with no name")]
     fn attest_arith_near_miss_rejects_a_nameless_lead() {
@@ -16009,15 +15903,10 @@ mod tests {
         let _ = attest_arith_near_miss(&c);
     }
 
-    #[test]
-    #[should_panic(expected = "prefix ++/-- never survives the parser")]
-    fn arith_has_incdec_rejects_prefix_incdec() {
-        let _ = arith_has_incdec(&prefix_incdec());
-    }
-
     /// DD#116: `check_arith_reads`'s `SubscriptAssign` arm is unreachable by
-    /// construction — SB4020 rejects an assignment inside `$(( … ))`, and the
-    /// statement form `(( a[i] = 7 ))` is read by `check_arith_compound`. It
+    /// construction — SB4020 rejects an assignment inside `$(( … ))` or as a
+    /// `(( … ))` statement's operand, SB5007 one in a condition, and a
+    /// top-level `(( a[i] = 7 ))` is lowered to an assignment statement. It
     /// held a correct-looking recursion, which in a *read* walker is the worst
     /// shape to leave cold: nothing exercises it, so if the route ever opened
     /// it would open in silence. That is how `SsaInst::Test` and `RedirectPush`

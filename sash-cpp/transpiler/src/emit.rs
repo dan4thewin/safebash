@@ -254,10 +254,7 @@ impl<'a> Emitter<'a> {
                     if let Some(operation) = self.checked.operations.get(&id(arith)?) {
                         self.admit_state_operation(arith, operation)?;
                     }
-                    if matches!(
-                        arith.kind,
-                        ArithKind::ArithAssign { .. } | ArithKind::ArithCompoundAssign { .. }
-                    ) {
+                    if matches!(arith.kind, ArithKind::ArithAssign { .. }) {
                         self.admit_write(arith)?;
                     }
                 }
@@ -533,23 +530,19 @@ impl<'a> Emitter<'a> {
         crate::tree::locate(node, error)
     }
 
+    /// JSON12's one arithmetic write is a converting attest's root
+    /// `(( TARGET = EXPR ))`. A source `(( … ))` write, parenthesised or not,
+    /// arrives as an ordinary assignment statement (DD#31 rule 4).
     fn admit_write(&self, arith: &Arith) -> Result<(), String> {
-        for parent in self.checked.tree.ancestors(id(arith)?) {
-            match self.checked.tree.get(parent)? {
-                AnyNode::Arith(Arith {
-                    kind: ArithKind::ArithParen { .. } | ArithKind::ArithComma { .. },
-                    ..
-                }) => {}
-                AnyNode::Stmt(Stmt {
-                    kind: StmtKind::ArithTest { .. },
-                    ..
-                }) => return Ok(()),
-                AnyNode::Expr(Expr {
-                    kind: ExprKind::Arithmetic { expression },
-                    ..
-                }) if expression.id == arith.id => {
-                    let owner = self.checked.tree.ancestors(parent).next();
-                    if owner
+        if let Some(parent) = self.checked.tree.ancestors(id(arith)?).next() {
+            if let AnyNode::Expr(Expr {
+                kind: ExprKind::Arithmetic { expression },
+                ..
+            }) = self.checked.tree.get(parent)?
+            {
+                let owner = self.checked.tree.ancestors(parent).next();
+                if expression.id == arith.id
+                    && owner
                         .and_then(|owner| self.checked.operations.get(&owner))
                         .is_some_and(|operation| {
                             matches!(
@@ -559,12 +552,9 @@ impl<'a> Emitter<'a> {
                                 }
                             )
                         })
-                    {
-                        return Ok(());
-                    }
-                    break;
+                {
+                    return Ok(());
                 }
-                _ => break,
             }
         }
         self.unsupported(arith, "arithmetic mutation used as a value")

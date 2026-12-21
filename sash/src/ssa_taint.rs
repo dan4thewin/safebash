@@ -1663,10 +1663,10 @@ mod tests {
     // These five `SsaValue` shapes are built **only** as the value of an
     // `SsaInst::Assign` — `ArgvIndex` and `TableValue`/`TableKey` by the
     // for-loop binding lowerings, `AssocArray` by a map literal, and
-    // `ArithExpr` by a hoisted `$(( … ))`. `SsaInst::taint_reads` returns no
-    // reads for `Assign` (a value there propagates into its target, where
-    // `classify_inst_def` owns it), so none of them can reach `check_value_use`
-    // from source.
+    // `ArithExpr` by those loops' index increments. `SsaInst::taint_reads`
+    // returns no reads for `Assign` (a value there propagates into its target,
+    // where `classify_inst_def` owns it), so none of them can reach
+    // `check_value_use` from source.
     //
     // Each test asserts the ICE, and the ICE *is* the claim: this shape is
     // still unreachable. The day one stops panicking, a read route was opened

@@ -137,8 +137,9 @@ pub fn parse_arith_expansion(scanner: &mut Scanner, span: Span) -> Result<Expr, 
 /// grown a `CompoundAssign` arm elsewhere had not grown one here.
 ///
 /// Top-level only, so **not** `ir::mutation_target_in` — that one descends.
-/// A nested mutation is `reject_nested_mutation`'s to report, and it has more
-/// to say.
+/// A nested mutation is `validate::check_arith_value_mutation`'s to report;
+/// `$(( … ))` never passes through `reject_nested_mutation`, which serves the
+/// statement slots.
 ///
 /// `SubscriptAssign` is deliberately **not** a mutation for this gate: saying
 /// nothing lets through the specific "an assignment or `++`/`--` inside
@@ -224,48 +225,88 @@ fn prefix_incdec_error(var: &str, inc: bool, span: crate::ir::Span) -> Diagnosti
     )
 }
 
-/// Reject nested mutations: e.g. `(( x = y++ ))` has `y++` inside an assignment.
+/// SB4020 for a write used as an operand: `(( n = (m += 1) ))`,
+/// `(( a[i++] = 1 ))`, `(( 1 + (a=1) ))`.
 ///
-/// This must ask `ir::mutation_target_in` — the canonical whole-tree predicate,
-/// which answers both "is there one" and "which" — rather than re-deriving the
-/// walk. A local copy used to stop at `BinOp` and
-/// `Paren` and to omit `SubscriptAssign` from the mutation set entirely, so
-/// `(( c = n ? (d++) : 1 ))`, `(( c = n + v[d++] ))`, `(( c = n + -(d++) ))`
-/// and `(( c = n + (v[0] = 3) ))` all parsed clean. In a plain `(( … ))`
-/// statement `validate::check_arith_test_placement` caught them anyway, but an
-/// `attest`'s predicate is an `ExprKind::Arithmetic` that DD#93 deliberately
-/// exempts from `check_arith_value_mutation`, leaving this the only gate — and
-/// the mutation then reached the value path and hit the `unreachable!()` in
-/// `transform::expr_handlers`. A partial re-derivation of a shared predicate is
-/// how an ICE gets built.
+/// DD#31 rules 2 and 4: a write supplies no value, and parentheses do not give
+/// it one. The message names the target (DG, 2026-09-23) and where a write
+/// belongs: a `(( … ))` statement of its own. It used to say "use (( ))
+/// statement instead" to an author already writing one
+/// (`bug-sb4020-advice-for-nested-mutation`).
 ///
-/// The **outer** match stays selective on purpose — it names the nodes that
-/// evaluate a sub-expression as an rvalue, which is not the same as "every
-/// node". Descending blindly would reject `(( (a=2) ))`, a form the transform
-/// hoists and DD#31 allows. But it must list *all* of them: `SubscriptAssign`
-/// was missing, so `(( a[0] = y++ ))` fell past this gate to
-/// `check_arith_value_mutation` and was told to look inside a `$(( … ))` its
-/// author never wrote. Scalar `(( x = y++ ))` named the culprit correctly; the
-/// two halves of one construct disagreeing is the same tell as the prefix-`++`
-/// index/value split above.
+/// It deliberately says nothing about order. "First" is right for `=` and
+/// `op=`, whose value would be the new one, but wrong for `y++`, whose value
+/// would be the old one (`(( x = y++ ))` means `(( x = y ))` then `(( y++ ))`),
+/// and wrong for a write in a `?:` arm or under `&&`/`||`, which only some
+/// evaluations perform. Only the author knows which was meant (journal 729).
+///
+/// The parser (an assignment's value or index, `reject_nested_mutation`) and
+/// validate (a test statement's operands, `validate_arith_as_statement`) share
+/// this one constructor, so one construct reports one sentence whichever pass
+/// meets it.
+pub(crate) fn reject_mutation_operand(operand: &ArithExpr, span: Span) -> Result<(), Diagnostic> {
+    crate::ir::mutation_target_in(operand).map_or(Ok(()), |target| {
+        Err(arith_error(
+            span,
+            format!(
+                "mutation of {target} cannot supply a value — perform it as its \
+                 own `(( … ))` statement"
+            ),
+        ))
+    })
+}
+
+/// Reject a write used as a value in an arithmetic statement or attest
+/// predicate: in an assignment's value (`(( x = y++ ))`), or in a cell
+/// assignment's index (`(( a[i++] = 1 ))`), at any depth.
+///
+/// **Total over `ArithExpr` on purpose — do not add a wildcard.**
+///
+/// Each arm says what its node holds:
+///   - an assignment's value and a cell assignment's index are operands, so
+///     any write anywhere in them is rejected, through the canonical
+///     whole-tree `ir::mutation_target_in`;
+///   - a comma part and a parenthesis are statement positions, so they recurse;
+///   - a test's operands (`BinOp`, `UnaryOp`, `Ternary`, a call's arguments,
+///     a cell read's index) are not judged here. Whether that test stands as a
+///     statement (SB4020) or a condition (SB5007) is validate's to tell, and
+///     `validate_arith_as_statement` reports it through the same constructor.
+///
+/// History. A local copy of the predicate used to stop at `BinOp` and `Paren`
+/// and to omit `SubscriptAssign`, so `(( c = n + (v[0] = 3) ))` parsed clean.
+/// An `attest` predicate is an `ExprKind::Arithmetic` that DD#93 exempts from
+/// `check_arith_value_mutation`, so this is its only gate, and the write
+/// reached the `unreachable!()` in `transform::expr_handlers` (journal 344).
+/// The index arm was missing too: `(( a[i++] = 1 ))` fell through to
+/// `check_arith_value_mutation`, whose message names a `$(( … ))` its author
+/// never wrote (journal 729).
 fn reject_nested_mutation(
     expr: &crate::ir::ArithExpr,
     span: crate::ir::Span,
 ) -> Result<(), Diagnostic> {
     match &expr.kind {
-        ArithExprKind::Assign { value, .. }
-        | ArithExprKind::CompoundAssign { value, .. }
-        | ArithExprKind::SubscriptAssign { value, .. } => {
-            crate::ir::mutation_target_in(value).map_or(Ok(()), |target| {
-                Err(arith_error(span, format!(
-                    "mutation of {target} not allowed in statement (( )) expression context — use (( )) statement instead"
-                )))
-            })
+        ArithExprKind::Assign { value, .. } | ArithExprKind::CompoundAssign { value, .. } => {
+            reject_mutation_operand(value, span)
         }
-        ArithExprKind::Comma(exprs) => {
-            exprs.iter().try_for_each(|expr| reject_nested_mutation(expr, span))
+        ArithExprKind::SubscriptAssign { index, value, .. } => {
+            reject_mutation_operand(index, span)?;
+            reject_mutation_operand(value, span)
         }
-        _ => Ok(()),
+        ArithExprKind::Comma(parts) => parts
+            .iter()
+            .try_for_each(|part| reject_nested_mutation(part, span)),
+        ArithExprKind::Paren(inner) => reject_nested_mutation(inner, span),
+        ArithExprKind::PreIncDec { .. } => unreachable!("{}", crate::ir::PREFIX_INCDEC_INVARIANT),
+        ArithExprKind::PostIncDec { .. }
+        | ArithExprKind::Literal(_)
+        | ArithExprKind::Var(_)
+        | ArithExprKind::DollarVar(_)
+        | ArithExprKind::BinOp { .. }
+        | ArithExprKind::UnaryOp { .. }
+        | ArithExprKind::Ternary { .. }
+        | ArithExprKind::FuncCall { .. }
+        | ArithExprKind::Expansion(_)
+        | ArithExprKind::Subscript { .. } => Ok(()),
     }
 }
 
@@ -335,59 +376,75 @@ fn reject_trailing_token(parser: &ArithParser, span: Span) -> Result<(), Diagnos
 }
 
 /// Classify an arithmetic expression as mutation vs. comparison/test.
+///
+/// **Total over `ArithExpr` on purpose — do not add a wildcard.**
+///
+/// `Paren` answers what its content answers: DD#31 rule 4, parentheses do not
+/// give a write a result. It used to fall into a catch-all `Test`, so
+/// `(( (a=1) ))` became a *test* whose store the transform hoisted in front of
+/// it. The hoisted store took effect, but the statement then took its status
+/// from the assigned value (`(( (a=0) ))` failed), the hoist reordered
+/// evaluation (`(( x + (x=-1) ))` added the new `x`), and every rule keyed on
+/// an assignment statement (redirect, pipeline stage, `&`, a condition's
+/// comma parts) answered for a test instead (journal 729).
 pub fn classify_arith_expr(expr: &ArithExpr) -> ArithKind {
-    match expr {
-        ArithExpr {
-            kind: ArithExprKind::PreIncDec { .. },
-            ..
-        } => unreachable!("{}", crate::ir::PREFIX_INCDEC_INVARIANT),
-        ArithExpr {
-            kind: ArithExprKind::Assign { .. },
-            ..
-        }
-        | ArithExpr {
-            kind: ArithExprKind::CompoundAssign { .. },
-            ..
-        }
-        | ArithExpr {
-            kind: ArithExprKind::PostIncDec { .. },
-            ..
-        }
-        | ArithExpr {
-            kind: ArithExprKind::SubscriptAssign { .. },
-            ..
-        } => ArithKind::Mutation,
-        ArithExpr {
-            kind: ArithExprKind::Comma(exprs),
-            ..
-        } => {
-            // If any part is a mutation, the whole thing is
-            if exprs
+    match &expr.kind {
+        ArithExprKind::PreIncDec { .. } => unreachable!("{}", crate::ir::PREFIX_INCDEC_INVARIANT),
+        ArithExprKind::Assign { .. }
+        | ArithExprKind::CompoundAssign { .. }
+        | ArithExprKind::PostIncDec { .. }
+        | ArithExprKind::SubscriptAssign { .. } => ArithKind::Mutation,
+        ArithExprKind::Paren(inner) => classify_arith_expr(inner),
+        // A comma with any mutation part is a mutation: `lower_arith_command`
+        // splits it into statements.
+        ArithExprKind::Comma(parts) => {
+            if parts
                 .iter()
-                .any(|e| classify_arith_expr(e) == ArithKind::Mutation)
+                .any(|part| classify_arith_expr(part) == ArithKind::Mutation)
             {
                 ArithKind::Mutation
             } else {
                 ArithKind::Test
             }
         }
-        ArithExpr {
-            kind:
-                ArithExprKind::BinOp {
-                    op:
-                        IrArithOp::Eq
-                        | IrArithOp::Ne
-                        | IrArithOp::Lt
-                        | IrArithOp::Le
-                        | IrArithOp::Gt
-                        | IrArithOp::Ge
-                        | IrArithOp::And
-                        | IrArithOp::Or,
-                    ..
-                },
-            ..
-        } => ArithKind::Comparison,
-        _ => ArithKind::Test,
+        ArithExprKind::BinOp { op, .. } => binop_kind(*op),
+        ArithExprKind::Literal(_)
+        | ArithExprKind::Var(_)
+        | ArithExprKind::DollarVar(_)
+        | ArithExprKind::UnaryOp { .. }
+        | ArithExprKind::Ternary { .. }
+        | ArithExprKind::FuncCall { .. }
+        | ArithExprKind::Expansion(_)
+        | ArithExprKind::Subscript { .. } => ArithKind::Test,
+    }
+}
+
+/// Whether a binary operator yields a comparison (a truth value a condition
+/// consumes) or a calculation.
+///
+/// **Total over `IrArithOp` on purpose — do not add a wildcard.** A new
+/// comparison operator must not become a calculation by default.
+fn binop_kind(op: IrArithOp) -> ArithKind {
+    match op {
+        IrArithOp::Eq
+        | IrArithOp::Ne
+        | IrArithOp::Lt
+        | IrArithOp::Le
+        | IrArithOp::Gt
+        | IrArithOp::Ge
+        | IrArithOp::And
+        | IrArithOp::Or => ArithKind::Comparison,
+        IrArithOp::Add
+        | IrArithOp::Sub
+        | IrArithOp::Mul
+        | IrArithOp::Div
+        | IrArithOp::Mod
+        | IrArithOp::Pow
+        | IrArithOp::Shl
+        | IrArithOp::Shr
+        | IrArithOp::BitAnd
+        | IrArithOp::BitOr
+        | IrArithOp::BitXor => ArithKind::Test,
     }
 }
 
@@ -1819,8 +1876,8 @@ fn binop_on_var(var: &str, op: IrArithOp, right: Box<ArithExpr>) -> ArithExpr {
 ///
 /// **Total over `ArithExpr` on purpose — do not add a wildcard.**
 /// `lower_arith_command` routes only `ArithKind::Mutation` here, and
-/// `classify_arith_expr` answers `Mutation` for exactly the six variants
-/// handled below. Naming the other ten makes a *new* `ArithExpr` variant a
+/// `classify_arith_expr` answers `Mutation` for exactly the seven variants
+/// handled below. Naming the other nine makes a *new* `ArithExpr` variant a
 /// compile error here rather than a silent one: the arm used to be `_ =>`
 /// lowering any unexpected shape to `ArithTest`, which evaluates its operand
 /// and discards it — a mutation that quietly stopped mutating.
@@ -1873,19 +1930,13 @@ fn lower_arith_mutation_structured(expr: &ArithExpr, span: Span) -> Statement {
         ArithExpr {
             kind: ArithExprKind::Comma(exprs),
             ..
-        } => {
-            let stmts: Vec<Statement> = exprs
-                .iter()
-                .map(|e| lower_arith_command(e.clone(), span))
-                .collect();
-            Statement::new(
-                StmtKind::Group(Group {
-                    body: (stmts).into(),
-                    origin: GroupOrigin::ArithComma,
-                }),
-                span,
-            )
-        }
+        } => arith_comma_group(exprs, span),
+        // DD#31 rule 4: parentheses do not give a write a result, so
+        // `(( (a=1) ))` is the statement `(( a=1 ))`.
+        ArithExpr {
+            kind: ArithExprKind::Paren(inner),
+            ..
+        } => lower_arith_mutation_structured(inner, span),
         ArithExpr {
             kind: ArithExprKind::Literal(_),
             ..
@@ -1915,10 +1966,6 @@ fn lower_arith_mutation_structured(expr: &ArithExpr, span: Span) -> Statement {
             ..
         }
         | ArithExpr {
-            kind: ArithExprKind::Paren(_),
-            ..
-        }
-        | ArithExpr {
             kind: ArithExprKind::Expansion(_),
             ..
         }
@@ -1927,10 +1974,25 @@ fn lower_arith_mutation_structured(expr: &ArithExpr, span: Span) -> Statement {
             ..
         } => unreachable!(
             "classify_arith_expr answers Mutation only for Assign, CompoundAssign, \
-             PostIncDec, PreIncDec, SubscriptAssign and Comma, and lower_arith_command \
-             routes only Mutation here: {expr:?}"
+             PostIncDec, PreIncDec, SubscriptAssign, Comma and a Paren around one, \
+             and lower_arith_command routes only Mutation here: {expr:?}"
         ),
     }
+}
+
+/// Each part of `(( a=1, b=2 ))` lowers as its own `(( … ))` command.
+fn arith_comma_group(exprs: &[ArithExpr], span: Span) -> Statement {
+    let stmts: Vec<Statement> = exprs
+        .iter()
+        .map(|e| lower_arith_command(e.clone(), span))
+        .collect();
+    Statement::new(
+        StmtKind::Group(Group {
+            body: stmts.into(),
+            origin: GroupOrigin::ArithComma,
+        }),
+        span,
+    )
 }
 
 fn arith_subscript_index(index: &ArithExpr, span: Span) -> Expr {
@@ -2213,7 +2275,7 @@ mod tests {
 
     /// `++x`. `reject_prefix_incdec` raises SB4020 at both arith entry
     /// points, so `ArithExpr::PreIncDec` never reaches a later pass. These
-    /// call the two accessors in this file directly with the node the parser
+    /// call the three accessors in this file directly with the node the parser
     /// would never hand them. A test that stops panicking means the parser
     /// has a hole.
     fn prefix_incdec() -> ArithExpr {
@@ -2235,13 +2297,23 @@ mod tests {
         let _ = lower_arith_mutation_structured(&prefix_incdec(), Span::new(1, 1));
     }
 
+    /// `parse_arith_slot` runs `parse_arith_str`, whose whole-tree
+    /// `reject_prefix_incdec` returns first, so the nested-mutation check
+    /// never meets one.
+    #[test]
+    #[should_panic(expected = "prefix ++/-- never survives the parser")]
+    fn reject_nested_mutation_rejects_prefix_incdec() {
+        let _ = reject_nested_mutation(&prefix_incdec(), Span::new(1, 1));
+    }
+
     /// `lower_arith_command` routes only `ArithKind::Mutation` into
     /// `lower_arith_mutation_structured`. These are the non-mutation shapes:
     /// `classify_arith_expr` answers `Comparison` or `Test` for every one, so
     /// none can arrive. The arm used to be `_ =>`, silently lowering them to
     /// `ArithTest` — a mutation that evaluates its operand and discards it. A
     /// test that stops panicking means the classifier and the lowering have
-    /// drifted apart.
+    /// drifted apart. A `Paren` around a non-mutation reaches the same ICE
+    /// through the lowering's own recursion, as its classification does.
     #[test]
     fn lower_arith_mutation_rejects_every_non_mutation_shape() {
         let shapes = [
