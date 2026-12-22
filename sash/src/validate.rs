@@ -10673,6 +10673,68 @@ fn fold_forwarded_slots(c: &Command, map: &HashMap<String, SlotUse>, u: &mut Slo
     }
 }
 
+// ── SB5116: reject a function that no call reaches ──────────────────
+//
+// DD#86: the function analogue of SB5050. A function must be reached by a
+// chain of calls from the top level, EXIT or ERR. Call sites count wherever
+// they are written, so a call under `if false` reaches; a function's call to
+// itself does not, so a self-tail-call island is unreached. Every unreached
+// function is reported, so a helper of an unreached function is named too.
+
+/// SB5116 (DD#86): reject each function that no call reaches.
+pub(crate) fn check_uncalled_functions(program: &Program) -> Vec<Diagnostic> {
+    let census = take_census(program);
+    let reached = census.reached();
+    program
+        .function_def_sites()
+        .filter(|(f, _, _)| !reached.contains(f.name.as_str()))
+        .map(|(f, span, _)| uncalled_fn_diag(span, &f.name, &census))
+        .collect()
+}
+
+fn uncalled_fn_diag(span: Span, name: &str, census: &Census) -> Diagnostic {
+    let callers = census.callers_of(name);
+    let (finding, advice) = if callers.is_empty() {
+        never_called(name, census.self_calls.contains(name))
+    } else {
+        called_only_by_unreached(name, &callers)
+    };
+    Diagnostic::error_span(
+        span,
+        "SB5116",
+        format!(
+            "{finding} — every function must be reached by calls from the top level, \
+             EXIT or ERR (DD#86). {advice}"
+        ),
+    )
+}
+
+/// SB5116's finding and advice for a function no other function calls.
+fn never_called(name: &str, by_itself: bool) -> (String, String) {
+    let except = if by_itself { " except by itself" } else { "" };
+    (
+        format!("function `{name}` is never called{except}"),
+        format!("Call `{name}`, or remove it"),
+    )
+}
+
+/// SB5116's finding and advice for a function only unreached functions call.
+fn called_only_by_unreached(name: &str, callers: &BTreeSet<&str>) -> (String, String) {
+    let names: Vec<_> = callers.iter().map(|c| format!("`{c}`")).collect();
+    let which = if callers.len() == 1 {
+        "which is never reached itself"
+    } else {
+        "which are never reached themselves"
+    };
+    (
+        format!(
+            "function `{name}` is called only by {}, {which}",
+            names.join(", ")
+        ),
+        format!("Call `{name}` from a reached function, or remove it"),
+    )
+}
+
 // ── SB5050: reject a variable assigned but never read (dead variable) ──
 //
 // DD#86: the dual of SB5031. Every variable must appear in both a write and a
@@ -12168,23 +12230,55 @@ struct CallSites {
 struct Census {
     fns: HashMap<String, CallSites>,
     callees: HashMap<String, BTreeSet<String>>,
+    /// The functions called from the top level, EXIT or ERR.
+    roots: BTreeSet<String>,
+    /// The functions whose bodies call themselves, which `callees` omits.
+    self_calls: BTreeSet<String>,
 }
 
 impl Census {
     fn record_call(&mut self, owner: &str, name: &str, span: Span) {
         if owner == name {
+            self.self_calls.insert(name.to_string());
             return;
         }
         let Some(sites) = self.fns.get_mut(name) else {
             return;
         };
         sites.calls.push(span);
-        if !owner.is_empty() {
-            self.callees
-                .entry(owner.to_string())
-                .or_default()
-                .insert(name.to_string());
+        let called = if owner.is_empty() {
+            &mut self.roots
+        } else {
+            self.callees.entry(owner.to_string()).or_default()
+        };
+        called.insert(name.to_string());
+    }
+
+    /// The functions a chain of calls reaches from the top level, EXIT or ERR.
+    fn reached(&self) -> HashSet<&str> {
+        let mut reached = HashSet::new();
+        let mut pending: Vec<&str> = self.roots.iter().map(String::as_str).collect();
+        while let Some(name) = pending.pop() {
+            if reached.insert(name) {
+                pending.extend(
+                    self.callees
+                        .get(name)
+                        .into_iter()
+                        .flatten()
+                        .map(String::as_str),
+                );
+            }
         }
+        reached
+    }
+
+    /// The functions whose bodies call `name`, in name order.
+    fn callers_of(&self, name: &str) -> BTreeSet<&str> {
+        self.callees
+            .iter()
+            .filter(|(_, called)| called.contains(name))
+            .map(|(owner, _)| owner.as_str())
+            .collect()
     }
 
     fn record_stmt(&mut self, stmt: &Statement, owner: &str) {

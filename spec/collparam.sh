@@ -691,9 +691,12 @@ setit =m
 echo $(len m)'
 [[ $rc != 0 && -z $out && $err == *SB4030* && $err == *'bare'* && $err == *'map'* ]]; chk slotty.34
 
+# No call decides an uncalled function's slot, so nothing about the slot is
+# rejected before SB5116 refuses the function itself (DD#86, DD#100).
 run_sash 'fn dormant { echo $(( ${A[0]} )); echo $(( A[0] )) }
 echo unused'
-[[ $rc = 0 && $out = unused && -z $err ]]; chk slotty.35
+[[ $rc != 0 && -z $out && $err == *'1:1: error [SB5116] function `dormant` is never called'* \
+   && $(grep -oE 'SB[0-9]{4}' <<< "$err" | sort -u) = SB5116 ]]; chk slotty.35
 
 run_sash 'fn count { echo $(len A) }
 array a=(word)
@@ -1329,10 +1332,14 @@ array a=(key declared)
 convert =a'
 [[ $rc = 0 && $out = declared && -z $err && -z $rerr ]]; chk slotassign.16
 
+# Slot writes in uncalled functions raise nothing before SB5116, which
+# refuses each function once, in definition order.
 run_sash 'fn unused { A=($(( 7 ))); B=([key]=$(( 8 ))); A+=($(( 9 ))) }
 fn unused_conversion { A=@B:~ }
 echo ok'
-[[ $rc = 0 && $out = ok && -z $err && -z $rerr ]]; chk slotassign.17
+[[ $rc != 0 && -z $out \
+   && $err == *'1:1: error [SB5116] function `unused` is never called'*'2:1: error [SB5116] function `unused_conversion` is never called'* \
+   && $(grep -oE 'SB[0-9]{4}' <<< "$err" | sort -u) = SB5116 ]]; chk slotassign.17
 
 run_sash 'fn fill {
 argv 1 A
@@ -1378,8 +1385,11 @@ echo $(( (plus (need)) ))'
 
 # Intrinsic word operands are data, not a nullary call of a same-spelled helper.
 run_sash 'fn need -> int { return $(len A) }
-echo $(( (strlen need) ))'
-[[ $rc = 0 && $out = 4 && -z $err && -z $rerr ]]; chk callslot.7
+array items=(one two)
+int count=$(need =items)
+echo $(( (strlen need) ))
+echo $count'
+[[ $rc = 0 && $out = $'4\n2' && -z $err && -z $rerr ]]; chk callslot.7
 
 run_sash 'fn need -> int { return $(len A) }
 array items=(one two)

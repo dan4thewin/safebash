@@ -619,12 +619,14 @@ EXIT { v=$(- getenv DD128_VALUE); attest v [[ $v == allowed ]] }
 ERR { - echo "$v" }'
 [[ $rc != 0 && $err == *'ERR incoming `v` may be tainted'* ]]; chk handler128.14
 
+# An uncalled function's refresh is no ERR input: SB5116 is the only error.
 run_sash '
 str v=clean
 fn unused { v=$(- getenv DD128_VALUE); attest v [[ $v == allowed ]] }
 fail 1
 ERR { - echo "$v" }'
-[[ $rc = 1 && $out = clean && -z $err && -z $rerr ]]; chk migratea.45
+[[ $rc != 0 && -z $out && $err == *'3:1: error [SB5116] function `unused` is never called'* \
+   && $(grep -oE 'SB[0-9]{4}' <<< "$err" | sort -u) = SB5116 ]]; chk migratea.45
 
 # A false refresh path must not permit a late attest of inherited input.
 run_sash '

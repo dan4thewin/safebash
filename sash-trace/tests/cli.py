@@ -8,12 +8,13 @@ augmentor publishes nothing until the whole document has been rendered.
 import argparse, copy, json, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
-SOURCE = '''fn unused {
+SOURCE = '''fn work {
     echo one
     /bin/true &
 }
 str g=start
 echo "$g"
+work
 '''
 
 def find(doc, pred):
@@ -28,7 +29,7 @@ def find(doc, pred):
             stack.extend(v)
     raise SystemExit('fixture node not found')
 
-def in_unused(doc):
+def in_work(doc):
     return doc['program']['body']['statements'][0]['body']['statements']
 
 def mutations(doc, text):
@@ -40,11 +41,11 @@ def mutations(doc, text):
     yield 'float', text.replace(version, version[:-1] + '.0,', 1).encode(), 'invalid IR'
     yield 'version', edit(lambda d: d.update(ir_version=9)), 'unsupported: ir_version 9'
     yield 'taint bypass', edit(lambda d: d['validation'].update(source_taint='bypassed')), 'unsupported: validation source_taint'
-    yield 'unknown kind', edit(lambda d: in_unused(d)[0].update(kind='mystery')), 'unknown statement kind'
-    yield 'unknown field', edit(lambda d: in_unused(d)[0].update(extra=1)), 'unknown field "extra"'
-    yield 'missing field', edit(lambda d: in_unused(d)[0].pop('best_effort')), 'without best_effort'
-    yield 'unquotable word', edit(lambda d: in_unused(d)[0]['args'][0].update(value='a b')), 'unquotable literal "a b"'
-    yield 'explicit background right', edit(lambda d: in_unused(d)[1]['right']['name'].update(value='/bin/false')),\
+    yield 'unknown kind', edit(lambda d: in_work(d)[0].update(kind='mystery')), 'unknown statement kind'
+    yield 'unknown field', edit(lambda d: in_work(d)[0].update(extra=1)), 'unknown field "extra"'
+    yield 'missing field', edit(lambda d: in_work(d)[0].pop('best_effort')), 'without best_effort'
+    yield 'unquotable word', edit(lambda d: in_work(d)[0]['args'][0].update(value='a b')), 'unquotable literal "a b"'
+    yield 'explicit background right', edit(lambda d: in_work(d)[1]['right']['name'].update(value='/bin/false')),\
         'background list with an explicit right operand'
 
 def harvest_controls(sash, script):
@@ -105,7 +106,7 @@ def main():
     doc = json.loads(text)
     failures = 0
     base = subprocess.run([a.augment, '-'], input=text.encode(), capture_output=True)
-    if base.returncode or b'NB "fn unused"' not in base.stdout:
+    if base.returncode or b'NB "fn work"' not in base.stdout:
         print('base document: expected success with an entry trace'); failures += 1
     for name, data, expect in mutations(doc, text):
         r = subprocess.run([a.augment, '-'], input=data, capture_output=True)

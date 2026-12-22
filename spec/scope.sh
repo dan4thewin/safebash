@@ -7,7 +7,7 @@ set -eu
 . common.sh
 setup scope
 set +e
-plan=121
+plan=130
 echo "1..$plan" >&3
 
 # 86.1 `str s` with no initializer declares a string, meaningful-zero ""
@@ -139,6 +139,108 @@ show'
 run_sash 'y = $(- getenv HOME)
 z = $y'
 [[ $rc != 0 && -z $out && $err == *SB5020* ]]; chk 86.20
+
+# ── DD#86: every function is called (SB5116) ─────────────────────
+# DG, 2026-12-20: "uncalled functions should simply be rejected like unused
+# variables"; 2026-12-22, reachability. A function must be reached by calls
+# from the top level, EXIT or ERR. Reachability follows call sites, not
+# control flow, so a call that never runs still counts; there is no escape
+# hatch.
+
+# 86.87 a function nothing calls → SB5116 at its `fn`, naming it
+run_sash 'echo hi
+fn f { echo f }'
+[[ $rc != 0 && -z $out \
+   && $err == *'2:1: error [SB5116] function `f` is never called'*'Call `f`, or remove it'* \
+   && $(grep -oE 'SB[0-9]{4}' <<< "$err" | sort -u) = SB5116 ]]; chk 86.87
+
+# 86.88 a self tail call does not reach the function that makes it
+run_sash 'fn countdown { if (( ${1:-0} > 0 )) { return countdown $(( ${1:-0} - 1 )) } }
+echo hi'
+[[ $rc != 0 && -z $out \
+   && $err == *'1:1: error [SB5116] function `countdown` is never called except by itself'* \
+   && $(grep -oE 'SB[0-9]{4}' <<< "$err" | sort -u) = SB5116 ]]; chk 86.88
+
+# 86.89 a call from an unreached function reaches nothing: both are refused,
+# and the callee's message names the caller that would have reached it
+run_sash 'fn helper { echo help }
+fn caller { helper }
+echo hi'
+[[ $rc != 0 && -z $out \
+   && $err == *'1:1: error [SB5116] function `helper` is called only by `caller`, which is never reached itself'*'Call `helper` from a reached function, or remove it'*'2:1: error [SB5116] function `caller` is never called'* \
+   && $(grep -c SB5116 <<< "$err") = 2 \
+   && $(grep -oE 'SB[0-9]{4}' <<< "$err" | sort -u) = SB5116 ]]; chk 86.89
+
+# 86.90 every unreached caller is named, and each function is refused once
+run_sash 'fn shared { echo s }
+fn first { shared }
+fn second { shared }
+echo hi'
+[[ $rc != 0 && -z $out \
+   && $err == *'1:1: error [SB5116] function `shared` is called only by `first`, `second`, which are never reached themselves'* \
+   && $err == *'2:1: error [SB5116] function `first` is never called'*'3:1: error [SB5116] function `second` is never called'* \
+   && $(grep -c SB5116 <<< "$err") = 3 \
+   && $(grep -oE 'SB[0-9]{4}' <<< "$err" | sort -u) = SB5116 ]]; chk 86.90
+
+# 86.91 a word that merely spells a function's name is not a call: an argument
+# to echo, or an intrinsic's data operand
+run_sash 'fn f { echo f }
+fn need -> int { return 1 }
+echo f
+echo $(( (strlen need) ))'
+[[ $rc != 0 && -z $out \
+   && $err == *'1:1: error [SB5116] function `f` is never called'*'2:1: error [SB5116] function `need` is never called'* \
+   && $(grep -c SB5116 <<< "$err") = 2 \
+   && $(grep -oE 'SB[0-9]{4}' <<< "$err" | sort -u) = SB5116 ]]; chk 86.91
+
+# 86.92 EXIT and ERR bodies are roots: a call there reaches its function, even
+# when the handler (here ERR) never runs
+run_sash 'fn greet { echo hi }
+fn farewell { echo bye }
+fn oops { echo oops }
+EXIT { farewell }
+ERR { oops }
+greet'
+[[ $rc = 0 && $out = $'hi\nbye' && -z $err && -z $rerr ]]; chk 86.92
+
+# 86.93 reachability follows call sites, not control flow: a call under
+# `if false`, or after `exit`, still counts
+run_sash 'fn never { echo never }
+fn late { echo late }
+if false { never }
+echo early
+exit 0
+late'
+[[ $rc = 0 && $out = early && -z $err && -z $rerr ]]; chk 86.93
+
+# 86.94 value forms call: a bare int function or a paren group in arithmetic,
+# a capture, and an isolating `$(exec f)`
+run_sash 'fn three -> int { return 3 }
+fn four -> int { return 4 }
+fn word { echo word }
+fn iso { echo iso }
+int n=$(( three + (four) ))
+str w=$(word)
+str s=$(exec iso)
+echo "$n $w ${s:!}"'
+[[ $rc = 0 && $out = "7 word iso" && -z $err && -z $rerr ]]; chk 86.94
+
+# 86.95 statement forms call: background, pipeline stage, `-` discard, `if`
+# condition, and a `return` tail call from a reached function
+run_sash 'fn worker { echo worker }
+fn stage { echo stage }
+fn fails { return 1 }
+fn probe { return 0 }
+fn inner { return 0 }
+fn outer { return inner }
+worker &
+- wait
+stage | /bin/cat
+- fails
+if probe { echo probed }
+- outer
+echo done'
+[[ $rc = 0 && $out = $'worker\nstage\nprobed\ndone' && -z $err && -z $rerr ]]; chk 86.95
 
 
 # ═══════════════ DD#98: `_` is the don't-care binder ═══════════════

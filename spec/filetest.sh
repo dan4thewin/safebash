@@ -530,11 +530,14 @@ writefile redir-call-a
 writefile redir-call-b'
 [[ $rc = 0 && -z $err && -z $rerr && $(<redir-call-a) = redir-call-a && $(<redir-call-b) = redir-call-b ]]; chk redirproof.11
 
-run_sash 'fn unused {
+# A proof in a function whose only call never runs is checked, and writes
+# nothing.
+run_sash 'fn dormant {
     _path=redir-unused-good
     attest _path -n
     echo unused > $_path
 }
+if false { dormant }
 echo defined'
 [[ $rc = 0 && -z $err && -z $rerr && $out = defined && ! -e redir-unused-good ]]; chk redirproof.12
 

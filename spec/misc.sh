@@ -148,16 +148,22 @@ if in_modes native; then
     collection_source='fn fill { A+=($1) }
 fn relay { fill $1 =A }
 fn sizes { echo $(len A) $(len B) $(len C) $(len D) }
-fn unconstrained { echo "${A[0]}" }
-fn relay_unknown { unconstrained =A }
+fn head { echo "${A[0]}" }
+fn relay_head { head =A }
 fn optional { echo "$1" "${2:-fallback}" }
 fn variadic { /bin/echo "$1" @args }
+fn three -> int { return 3 }
 array words=(first)
 int array nums=(2)
 map names=([k]=v)
 int map counts=([k]=3)
 sizes =words =nums =names =counts
 relay next =words
+relay_head =nums
+optional one
+variadic one two
+(( n = (three) + 1 ))
+echo $n
 for word in @words { echo "$word" }'
     run_sash_emit_ir "$collection_source"
     [[ $rc = 0 && -z $err ]] && python3 "$ir_check" collections ir.json; chk jir.13
@@ -258,10 +264,11 @@ fi
 if in_modes native; then
     run_sash_emit_ir 'fn add(x, y) -> int { return $(( x + y )) }
 fn greet(str who, int n) { echo "$who $n ${args[0]:-none}" }
-fn _unused(p) { echo "$p" }
+fn literal(p) { echo "$p" }
 fn pos { echo "$1" }
 (( i = (add 3 4) ))
 greet bob $i extra
+literal word
 pos z'
     [[ $rc = 0 && -z $err ]] && python3 "$ir_check" parameters ir.json; chk jir.22
 else

@@ -3127,11 +3127,12 @@ g'
 [[ $rc != 0 && -z $out && $(grep -c SB5062 <<< "$err") = 2 \
    && $(grep -c 'Use a bare map name (`keys m k`)' <<< "$err") = 1 \
    && $(grep -c '`m` is an indexed array' <<< "$err") = 1 ]]; chk 75.229
-# 75.221 an uncalled function's `keys A k` compiles: no call has chosen the
-# slot's kind, so there is nothing to reject (it was judged an indexed array)
+# 75.221 an uncalled function's `keys A k` raises nothing before SB5116: no
+# call has chosen the slot's kind, so there is nothing else to reject
 run_sash 'fn f { keys A k; echo $(join k ,); }
 echo hi'
-[[ $rc = 0 && $out = hi && -z $err ]]; chk 75.221
+[[ $rc != 0 && -z $out && $err == *'1:1: error [SB5116] function `f` is never called'* \
+   && $(grep -oE 'SB[0-9]{4}' <<< "$err" | sort -u) = SB5116 ]]; chk 75.221
 
 # ── 75.148-75.156: one diagnostic per error, and the hole that hid ────────
 # `check_subscript_in_stmt` was a private fork of `check_command`'s operand

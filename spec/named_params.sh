@@ -94,7 +94,8 @@ none 1 2'
 
 run_sash 'fn never(a, b) { echo "$a $b" }
 echo done'
-[[ $rc == 0 && $out == done ]]; chk 141.12
+[[ $rc != 0 && -z $out && $err == *'1:1: error [SB5116] function `never` is never called'* \
+   && $(grep -oE 'SB[0-9]{4}' <<< "$err" | sort -u) = SB5116 ]]; chk 141.12
 
 run_sash 'fn m(s, pat) { if [[ $s =~ $pat ]] { echo match } else { echo nomatch } }
 const p="^a"

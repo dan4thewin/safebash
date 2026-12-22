@@ -559,7 +559,10 @@ fn prepare_program_with(input: &str, text: &str, flags: &[&str], notes: Notes) -
         validation.source_taint,
     );
 
-    // DD#86: more-specific semantic/type/transform errors win over SB5050.
+    // DD#86: more-specific semantic/type/transform errors win over SB5116
+    // and SB5050; an unreached function's dead locals wait for it.
+    let uncalled = uncalled_functions(&source.bound, notes);
+    reject_bound_diagnostics(input, &source.names, uncalled);
     let dead = dead_variables(&source.bound, &source.names, notes);
     reject_bound_diagnostics(input, &source.names, dead);
 
@@ -600,6 +603,15 @@ fn prepare_source(
         types,
         functions,
         semantics,
+    }
+}
+
+/// SB5116, except in the note-free preparation: a function called only by a
+/// note is called in the program that runs (trial DD#138).
+fn uncalled_functions(bound: &ir::Program, notes: Notes) -> Vec<diagnostic::Diagnostic> {
+    match notes {
+        Notes::Keep => validate::check_uncalled_functions(bound),
+        Notes::Strip => Vec::new(),
     }
 }
 
@@ -1534,6 +1546,7 @@ fn unused {
         break
     }
 }
+NB "$(unused)"
 "#;
 
     const INTRINSIC_RESULTS: &str = r#"str missing=$(- getenv SASH_CPP_RESULT_MISSING)
@@ -1666,8 +1679,10 @@ echo $n
     #[test]
     fn prepared_loop_transfers_keep_body_boundaries_and_unused_definitions() {
         use validate::LoopTransferKind::{Break, Continue};
+        // A note is `unused`'s only caller (SB5116), so it has none in the
+        // note-free preparation that builds a `--trace` binary's embedded IR.
         for flags in [&[][..], &["--no-taint-cst"][..], &["--no-taint"][..]] {
-            let prepared = prepare_program("loop-bodies.sb", LOOP_BODIES, flags);
+            let prepared = prepare_program_with("loop-bodies.sb", LOOP_BODIES, flags, Notes::Strip);
             assert_loop_destinations(
                 &prepared,
                 &[
@@ -2047,6 +2062,13 @@ EXIT { echo "$value" >&1 }
 ERR { echo "${value:!}" 23>/dev/null }
 "#;
 
+    /// `text` plus a call to its one uncalled function. A full preparation
+    /// rejects that function (SB5116); `prepare_source` still walks the
+    /// uncalled body, which the source-only assertions pin.
+    fn calling(text: &str, function: &str) -> String {
+        format!("{text}{function}\n")
+    }
+
     struct CaptureSite<'a> {
         block: ssa::BlockId,
         source: &'a ssa::CaptureSource,
@@ -2259,7 +2281,8 @@ EXIT { /bin/date }
 
     #[test]
     fn prepared_resolution_export_is_independent_of_native_state() {
-        let mut prepared = prepare_program("resolution-export.sb", EXEC_TARGETS_SOURCE, &[]);
+        let source = calling(EXEC_TARGETS_SOURCE, "unused");
+        let mut prepared = prepare_program("resolution-export.sb", &source, &[]);
         run_ssa_taint_gate("resolution-export.sb", &mut prepared, &[]);
         let before: serde_json::Value = serde_json::from_str(&emit_ir::emit_ir(&prepared)).unwrap();
         let paths = [
@@ -3076,6 +3099,7 @@ attest other [[ $other == other ]]
 echo "$other"
 /bin/true | /bin/true
 echo "$value"
+fd_only
 replace
 EXIT { /bin/true; echo "${value:!}" }
 "#;
@@ -3297,7 +3321,8 @@ ERR { echo "$frozen" }
 
     #[test]
     fn prepared_frontend_program_properties_ignore_native_copies() {
-        let mut prepared = prepare_program("frontend-properties.sb", SOURCE, &[]);
+        let source = calling(SOURCE, "unused_descriptors");
+        let mut prepared = prepare_program("frontend-properties.sb", &source, &[]);
         run_ssa_taint_gate("frontend-properties.sb", &mut prepared, &[]);
         let before: serde_json::Value = serde_json::from_str(&emit_ir::emit_ir(&prepared)).unwrap();
         assert_eq!(
@@ -3488,7 +3513,8 @@ echo $(len incoming)
 
     #[test]
     fn prepared_program_retains_final_ssa_facts() {
-        let prepared = prepare_program("prepared-facts.sb", SOURCE, &[]);
+        let source = calling(SOURCE, "unused_descriptors");
+        let prepared = prepare_program("prepared-facts.sb", &source, &[]);
         assert_eq!(prepared.ssa.user_fds, vec![1, 7, 17, 19, 23, 31, 37]);
         assert_eq!(
             prepared.ssa.binding_facts.err_imports,

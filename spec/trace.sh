@@ -14,9 +14,10 @@
 # (like convert.sh) and its plan is counted in native alone.
 set -eu
 . common.sh
+ir_check=$PWD/ir-json.py
 setup trace
 [[ ${SASH_MODE:-native} != native ]] && exit 0
-plan=20
+plan=22
 echo "1..$plan" >&3
 
 set +e
@@ -195,6 +196,22 @@ echo hi'
 ir=$(${SASH:-sash} --extract nb_bin ir)
 src=$(${SASH:-sash} --extract nb_bin source)
 [[ $rc = 0 && $ir == *'"ir_version"'* && $ir != *'"NB"'* && $src == *"NB embedded"* ]]; chk nb.20
+
+# nb.21 a note's call is a call: a function only a note calls is reached
+# (SB5116, DD#86), and the note-free preparation does not refuse it
+nb_run 'fn head { echo "${A[0]}" }
+fn relay_head { head =A }
+fn greet(who) { echo "hi $who" }
+array words=(first)
+str name=bob
+NB "$(relay_head =words) $(greet $name)"
+echo done'
+[[ $rc = 0 && $out = done && $tl == *"NB first hi bob"* ]]; chk nb.21
+
+# nb.22 ...so the embedded IR shows those functions with no call: nothing
+# decides their signatures, slots or parameter types
+${SASH:-sash} --extract nb_bin ir > nb.json 2>/dev/null
+[[ -s nb.json ]] && python3 "$ir_check" undecided nb.json; chk nb.22
 
 set -e
 tally

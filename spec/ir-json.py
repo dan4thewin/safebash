@@ -194,8 +194,14 @@ def collections(data):
         {"kind": "map", "element": "string"}, {"kind": "map", "element": "int"}, None,
     ]
     assert functions["sizes"]["collections"] == {"arity": 4, "slots": expected}
-    assert functions["unconstrained"]["collections"] == {"arity": 1, "slots": [None] * 5}
-    assert functions["relay_unknown"]["collections"] is None
+    # A forwarding relay's own call decides the forwarded slot's type.
+    for name in ("head", "relay_head"):
+        assert functions[name]["collections"] == {"arity": 1, "slots": [expected[1]] + [None] * 4}
+    # Every function is reached (SB5116), so every one has a signature, even
+    # one only arithmetic calls, and every scalar word has a type. The
+    # undecided forms occur only in --trace's note-free IR (trace.sh nb.22).
+    assert functions["three"]["collections"] == {"arity": 0, "slots": [None] * 5}
+    assert all(row["collections"] is not None for row in facts["functions"])
     calls = facts["collection_calls"]
     forwarding = next(row for row in calls if row["caller"] == "relay")
     assert forwarding["callee"] == "fill"
@@ -203,7 +209,7 @@ def collections(data):
     assert forwarding["arguments"][0]["binding"] == {"kind": "forwarded", "index": 0}
     concrete = next(row for row in calls if row["callee"] == "relay")
     assert concrete["arguments"][0]["binding"] == {"kind": "collection", "type": expected[0]}
-    assert any(row["value"] is None for row in facts["types"]["scalar_words"])
+    assert all(row["value"] is not None for row in facts["types"]["scalar_words"])
 
 
 def capture_results(data):
@@ -344,7 +350,7 @@ def parameters(data):
     assert written == {
         "add": [("x", None), ("y", None)],
         "greet": [("who", "string"), ("n", "int")],
-        "_unused": [("p", None)],
+        "literal": [("p", None)],
         "pos": [],
     }, written
     bindings = {row["id"]: row for row in facts["bindings"]}
@@ -372,16 +378,32 @@ def parameters(data):
     assert signatures["add"]["arity"] == {"kind": "fixed", "min": 0, "max": 0}
     assert signatures["greet"]["arity"] == {"kind": "fixed", "min": 0, "max": 1}
     assert signatures["pos"]["arity"] == {"kind": "fixed", "min": 1, "max": 1}
-    # The calls decide an unannotated parameter's type; an uncalled
-    # function's parameter has no type row.
+    # The calls decide an unannotated parameter's type. `literal word` passes
+    # a nonnumeric word, which makes `p` a string (DD#141 rule 5).
     types = {row["binding"]: row for row in facts["types"]["bindings"]}
     decided = {bindings[binding]["name"]: types.get(binding)
                for signature in signatures.values() for binding in signature["parameters"]}
     assert {name: row and (row["scalar_or_element"], row["collection"])
             for name, row in decided.items()} == {
         "x": ("int", None), "y": ("int", None),
-        "who": ("string", None), "n": ("int", None), "p": None,
+        "who": ("string", None), "n": ("int", None), "p": ("string", None),
     }, decided
+
+
+def undecided(data):
+    # --trace embeds the program without its notes (DD#138 rule 8), so a
+    # function only a note calls appears there with no call: no signature,
+    # unresolved slots and an untyped parameter.
+    facts = data["facts"]
+    functions = {row["name"]: row for row in facts["functions"]}
+    assert functions["relay_head"]["collections"] is None
+    assert functions["greet"]["collections"] is None
+    assert functions["head"]["collections"] == {"arity": 1, "slots": [None] * 5}
+    bindings = {row["id"]: row["name"] for row in facts["bindings"]}
+    typed = {row["binding"] for row in facts["types"]["bindings"]}
+    who = functions["greet"]["scalars"]["parameters"]
+    assert [bindings[binding] for binding in who] == ["who"] and who[0] not in typed
+    assert any(row["value"] is None for row in facts["types"]["scalar_words"])
 
 
 CHECKS = {
@@ -392,7 +414,7 @@ CHECKS = {
     "collections": collections, "capture_results": capture_results,
     "observations": observations, "isolated": isolated, "provenance": provenance,
     "storage": storage,
-    "modifiers": modifiers, "parameters": parameters,
+    "modifiers": modifiers, "parameters": parameters, "undecided": undecided,
 }
 
 CHECKS[sys.argv[1]](load(sys.argv[2]))

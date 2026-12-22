@@ -1598,6 +1598,7 @@ printf 'payload\n' > d82a.txt
 # dd82.1 an external capture whose basename collides with a user function is
 #        still TAINTED — unattested use rejects exactly as without collision
 run_sash 'fn cat { echo fromfn; }
+cat
 str x=$(/bin/cat d82a.txt)
 echo $x'
 [[ $rc != 0 && -z $out && $err == *SB5020* ]]; chk dd82.1
@@ -1605,10 +1606,11 @@ echo $x'
 # dd82.2 …and attesting is what makes it usable: the collision changes
 #        nothing about the handling the value requires
 run_sash 'fn cat { echo fromfn; }
+cat
 str x=$(/bin/cat d82a.txt)
 attest x [[ -n $x ]]
 echo $x'
-[[ $rc = 0 && $out = "payload" ]]; chk dd82.2
+[[ $rc = 0 && $out = $'fromfn\npayload' ]]; chk dd82.2
 
 # dd82.3 control: same program with no colliding function — same outcome
 run_sash 'str x=$(/bin/cat d82a.txt)

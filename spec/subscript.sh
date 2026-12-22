@@ -1300,13 +1300,15 @@ echo $(len m) $(len other)'
 [[ $rc != 0 && -z $out && $err == *SB5063* \
    && $err == *'an unset target must be a bare collection name or name[INDEX]'* ]]; chk unsetkey.26
 
-# The former noalias.18 refusal is now a legal, still-checked uncalled body.
+# The former noalias.18 refusal is now a legal, still-checked body.
 run_sash 'map choices=([part]=keep)
 fn filter {
 keys choices parts
 for pre in @parts { unset choices[$pre] }
-}'
-[[ $rc = 0 && -z $out && -z $err && -z $rerr ]]; chk unsetkey.27
+}
+filter
+echo $(len choices)'
+[[ $rc = 0 && $out = 0 && -z $err && -z $rerr ]]; chk unsetkey.27
 
 run_sash 'map m=([alpha]=A)
 ERR { str key=alpha; unset m[$key] }

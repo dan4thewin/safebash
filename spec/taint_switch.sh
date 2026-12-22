@@ -578,10 +578,12 @@ show &
 - wait' dirty
 [[ $rc != 0 && -z $out && $err == *"tainted array a[...]"* && $err == *"SSA taint backstop"* ]]; chk procflow.13
 
-# Lowering a definition must not make its never-executed assignment current.
+# Lowering a definition must not make its never-executed assignment current;
+# the only call comes after the read.
 run_sash 'str x=$(/bin/echo dirty)
 fn clean { x=safe }
-echo "$x"'
+echo "$x"
+clean'
 [[ $rc != 0 && -z $out && $err == *"tainted variable x_"* && $err == *"SSA taint backstop"* ]]; chk procflow.14
 unset SASH_CFLAGS
 
