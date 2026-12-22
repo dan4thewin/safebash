@@ -481,3 +481,25 @@ block is regenerated: only its branch line changes.
 
 Still awaiting DG: the fix for the note-free preparation, and the other
 items under FLAG above.
+
+## The trace bug, explained (2026-12-22)
+
+DG asked for an explanation of the note-free preparation bug. Re-measured on
+main's `000c6794`, all three programs in the
+[task](../tasks/bug-note-free-preparation-rejects-valid-trace-programs.md)
+still fail as recorded. Each compiles and runs, with or without `--trace`,
+once its note becomes a `_=` discard. A first control that turned the note
+into `:` controlled nothing: `:` now takes only a void-function name (SB5108).
+
+The re-measurement found a silent form. When the note-free program passes,
+the build succeeds and the embedded IR records that program's types.
+`compile_native` lowers the kept preparation but embeds the stripped one's
+IR, so the binary and its IR can disagree. With `NB "$(f $n)"` and `f 5`, the
+program as written makes `x` an int, while `--extract … ir` records it as a
+string. The task now records this form, with each option's effect on it,
+and asks DG whether to gate it. DD#138's bug bullet and status.md name it.
+
+The task said option (c) refuses "the first and third programs". As I read
+(c), it also refuses the slot program, whose only deciding call is its note,
+so the task now says all three. As read from sash-trace's placement rules,
+the augmentor's own notes reach neither form; hand-written notes reach both.

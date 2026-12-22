@@ -83,6 +83,32 @@ a dead `int z=1` prepended, the report becomes SB5050 for `z`, which the
 kept preparation reaches only after accepting the write. `_=${x:!}` in place
 of the note compiles.
 
+The bug also has a silent form. When the note-free program passes, the build
+succeeds, but the embedded IR records the note-free program's types, not
+those of the program the binary runs: `compile_native` lowers the kept
+preparation and embeds the stripped one's IR.
+
+```sh
+fn f(x) { echo "x=$x" }
+int n=3
+NB "$(f $n)"
+f 5
+echo $n
+```
+
+As written, the note's call makes `x` an int: a final `f "str"` reports
+"this call passes a string to parameter `x` of `f`, which the call at 3:7
+made an int". `sash --extract BIN ir` records `__f_x` as `string`, because
+the bare literal in `f 5` decides nothing. `--emit-ir` on the same program
+with `_=$(f $n)` in place of the note records `int`. By rule 8's letter the
+embedded IR is accurate, since it describes the program with its notes
+removed, but that is not the program the binary runs.
+
+As read from sash-trace's placement rules, the augmentor's own notes reach
+neither form. They only read variables, never call a function or force a
+read, and removing them gives back the program the augmentor exported, which
+had already passed every check. Hand-written notes reach both.
+
 ## FLAG for DG: the fix approach
 
 The fix is mandatory; its shape touches DD#138's interim contract.
@@ -97,15 +123,27 @@ The fix is mandatory; its shape touches DD#138's interim contract.
   preparation adopts the kept preparation's call-decided facts: parameter
   decisions, slot signatures and collection counts. It re-runs no admission
   gate, because the kept preparation already passed them all. The IR then
-  states types decided by calls it does not show. This keeps the language
-  unchanged, but the type checker has to accept external decisions, and every
-  future check would need the same audit.
+  states types decided by calls it does not show, and it can describe a
+  program sash refuses: the third program, without its note, writes over an
+  undisposed acquisition. This keeps the language unchanged, but the type
+  checker has to accept external decisions, and every future check would
+  need the same audit.
 - **(c) Notes stop influencing checks.** A note's calls decide no type and
   its reads dispose of nothing, in both preparations. This keeps the interim
-  simple, but changes accepted programs: the first and third programs above
-  are refused, with an accurate message. A note's call still runs the
-  function, and a note can still write a global through it at run time.
+  simple, but changes accepted programs: all three programs above are
+  refused, with an accurate message. (This said "the first and third"; the
+  slot program's only deciding call is its note too.) The two preparations
+  then agree by construction, so the silent form goes as well. A note's call
+  still runs the function, and a note can still write a global through it at
+  run time.
 
 The AI recommends (a). It is the backlogged root fix, and this bug is the
 cost of the interim that the backlog entry did not price. If the transpiler
 track cannot take a wire change yet, (b) preserves every accepted program.
+
+A second question, added 2026-12-22: the gates above cover only refusals.
+The AI reads rule 8's intent as keeping notes off the wire, not re-typing the
+program, which would make the silent form part of this bug. If DG agrees, a
+further gate would require the embedded IR's types to be those the binary's
+program was checked with, pinned in trace.sh through `--extract`. (a), (b)
+and (c) all meet it.

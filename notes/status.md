@@ -41,7 +41,7 @@ that every function must be reached through a chain of call sites from the
 top level, EXIT or ERR, and [journal 730](journal/730-every-function-is-called.md)
 implements that as SB5116 (DD86 rule 6). It also found that the note-free
 preparation behind a `--trace` binary's embedded IR can refuse a valid
-program. The
+program, or embed types that differ from the binary's. The
 [bug](tasks/bug-note-free-preparation-rejects-valid-trace-programs.md)
 awaits DG's choice among three fixes; I recommend carrying `NB` on the
 wire.

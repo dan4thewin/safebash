@@ -76,7 +76,8 @@ interim wire contract and postponing consolidation of the experiment records.
   read only by a note is not dead, and a function called only by a note is
   called, in the program that runs. Every other check still runs there, so a
   note that a check depends on can make that preparation refuse a valid
-  program ([bug](../tasks/bug-note-free-preparation-rejects-valid-trace-programs.md)).
+  program, or accept it with types that differ from the binary's
+  ([bug](../tasks/bug-note-free-preparation-rejects-valid-trace-programs.md)).
   The embedded source and manifest still describe the program as written.
 
 ## Mechanism
