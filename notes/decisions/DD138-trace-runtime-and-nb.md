@@ -71,9 +71,13 @@ interim wire contract and postponing consolidation of the experiment records.
 - `--trace` with `--emit-ir`, `--emit-c` or `--manifest` is refused as a
   native-only option. `--runtime-lib=FILE` still overrides the archive.
 - The embedded IR comes from a second preparation of the program with notes
-  removed. That preparation skips only the dead-variable gate, because a
-  variable read only by a note is not dead in the program that runs. The
-  embedded source and manifest still describe the program as written.
+  removed. That preparation skips ~~only~~ the dead-variable gate and, since
+  journal 730, the uncalled-function gate (SB5050 and SB5116): a variable
+  read only by a note is not dead, and a function called only by a note is
+  called, in the program that runs. Every other check still runs there, so a
+  note that a check depends on can make that preparation refuse a valid
+  program ([bug](../tasks/bug-note-free-preparation-rejects-valid-trace-programs.md)).
+  The embedded source and manifest still describe the program as written.
 
 ## Mechanism
 

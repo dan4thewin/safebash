@@ -17,12 +17,21 @@ DG did not take one of the options below. He ruled:
 
 Whether that disposes of the undecided state entirely depends on what counts
 as a call, the point [`reject-uncalled-functions`](reject-uncalled-functions.md)
-leaves open along with the rejection it owns. Under its recommended reading,
+~~leaves open~~ settled along with the rejection it owns. Under its recommended reading,
 reachability from the top-level statements and the EXIT and ERR handlers,
-every accepted function has a call on a path from a root, and the AI expects
-no parameter or slot to stay undecided. Under the other reading, a call site
-anywhere, a self-calling function or a mutually calling pair survives, and a
-parameter only ever passed around such an island could stay undecided.
+every accepted function has a call on a path from a root, and ~~the AI expects
+no parameter or slot to stay undecided~~ no accepted program in journal 730's
+corpus scans has an undecided parameter or slot. Under the other reading, a
+call site anywhere, a self-calling function ~~or a mutually calling pair~~
+survives (SB5037 refuses every other recursion), and a parameter only ever
+passed around such an island could stay undecided.
+
+DG chose the recommended reading on 2026-12-22 ("go with (ii) as proposed"),
+and [journal 730](../journal/730-every-function-is-called.md) implements it
+as SB5116 (DD#86). The undecided state now survives only in the IR a
+`--trace` binary embeds, for a function only a note calls (DD#138 rule 8,
+spec nb.22). In an uncalled function, an int target is still SB4030, reported
+before SB5116 (141.62), and an arithmetic use reports SB5116 alone.
 
 # Undecided types in an uncalled function
 

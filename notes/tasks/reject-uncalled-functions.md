@@ -1,13 +1,14 @@
 title: "Reject a function the program never calls, as SB5050 rejects a variable it never reads"
-status: open
+status: done
+outcome: pushed
 priority: P2
 kind: compiler
 component: [sash, spec]
 depends: []
 gates:
-  - "DG settles what counts as a call (FLAG below)"
+  - "DG settles what counts as a call (settled 2026-12-22: reading (ii), below)"
   - "an uncalled function is refused with one located diagnostic naming it, in both backends, and specs pin a lone function, a self tail-call and a helper whose only caller is uncalled"
-  - "specs that define a function only to exercise its body call it or are retired, and DD#86 rule 6, DD#100, DD#119, DD#125, DD#127, DD#128 and DD#141 rule 5 drop or amend what they say about uncalled functions"
+  - "specs that define a function only to exercise its body call it or are retired, and DD#86 rule 6, DD#100, DD#119, DD#125, DD#127, DD#128 and DD#141 rule 5 drop or amend what they say about uncalled functions (journal 730: DD#119, DD#125 and DD#128 stay accurate unchanged; see Outcome)"
 
 # Reject uncalled functions
 
@@ -24,7 +25,7 @@ dead when no read names it anywhere in the program, even a read inside a
 function nothing calls, and a function local is dead when nothing in its
 function reads it.
 
-## FLAG for DG: what counts as a call
+## What counts as a call (DG chose (ii), 2026-12-22)
 
 The AI offered two readings, and DG asked whether "reachable from main"
 means any top-level fall-through call or an explicit `fn main()`. There is
@@ -55,7 +56,8 @@ The AI recommends (ii). Every reachable function then has a call on a path
 from a root, every call supplies every named parameter (DD#141 rules 3 and
 9), and `ParamDecision::Unconstrained` cannot survive in an accepted
 program. The AI expects the same of DD#100 slots, to be confirmed while
-implementing.
+implementing. (Journal 730's corpus scans found no undecided parameter or slot
+in an accepted program; see Outcome.)
 
 Details the AI would otherwise decide, open to DG's veto:
 
@@ -63,6 +65,54 @@ Details the AI would otherwise decide, open to DG's veto:
 - one error per uncalled function; a function whose only callers are
   themselves uncalled gets an error naming them;
 - no escape hatch like `: $v`: call the function or delete it.
+
+## Outcome (journal 730, 2026-12-22)
+
+DG, 2026-12-22: "go with (ii) as proposed". That adopts reachability and the
+three details above: SB5116, one error per function that names its unreached
+callers, and no escape hatch. Details are in
+[journal 730](../journal/730-every-function-is-called.md).
+
+- **Check.** `check_uncalled_functions` (`validate.rs`) walks the census's
+  call sites from the top-level statements and the EXIT and ERR bodies; a
+  function's calls to itself do not reach it. Each unreached function gets
+  one SB5116 at its `fn`, in definition order: "function `f` is never called
+  — every function must be reached by calls from the top level, EXIT or ERR
+  (DD#86). Call `f`, or remove it". A self tail-call adds "except by
+  itself". A function reached only from unreached ones is "called only by
+  `g`, which is never reached itself" instead, with "Call `h` from a reached
+  function, or remove it".
+- **Placement.** `prepare_program_with` raises SB5116 after every semantic,
+  type and transform check, immediately before SB5050. An uncalled body's own
+  errors therefore come first: SB4030 (141.62), SB5055 (ud.41), SB4079
+  (pread.23). A `--trace` build's note-free preparation skips SB5116 as it
+  skips SB5050, because a function only a note calls is reached in the
+  program as written (nb.21).
+- **Specs.** `scope.sh` 86.87-86.95, in both modes: a lone function, a self
+  tail-call, a helper whose only caller is unreached, several unreached
+  callers, words that only spell a name, EXIT and ERR roots, calls that never
+  run, and the value and statement call forms. `trace.sh` nb.21 and nb.22,
+  native only. Eleven specs that exercised an uncalled body now assert
+  SB5116 (slotty.35, slotassign.17, 141.12, migratea.45, 75.221) or call it
+  (callslot.7, redirproof.12, unsetkey.27, dd82.1, dd82.2, procflow.14). The
+  IR fixture shared by jir.13 and jir.14, and jir.22's, call their functions;
+  nb.22 now pins the IR of functions only a note calls.
+  `sash-trace/tests/cli.py`'s fixture calls its function.
+- **Docs.** DD#86 rule 6 and its new section "Every function is called";
+  DD#100; DD#127; DD#138's reversible choices; DD#141 rule 5 and its
+  undecided-type bullet; `docs/IR.md`. DD#119, DD#125 and DD#128 needed no
+  change: each says an uncalled body is still checked, or that it taints
+  nothing, and each remains true with SB5116 reported after the body's own
+  errors. DD#122's pread.23 sentence is likewise unchanged.
+- **Undecided types.** No accepted program in either corpus harvest has an
+  undecided parameter or slot. The state survives only in the IR a `--trace`
+  binary embeds, for a function only a note calls (nb.22).
+
+While implementing this, the AI found that a `--trace` build's note-free
+preparation can refuse a valid program. That bug predates SB5116 and is
+filed as
+[bug-note-free-preparation-rejects-valid-trace-programs](bug-note-free-preparation-rejects-valid-trace-programs.md),
+with its fix approach flagged for DG.
 
 ## Measured
 

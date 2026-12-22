@@ -1,0 +1,111 @@
+title: "Under --trace, the note-free preparation rejects programs that compile with their notes"
+status: open
+priority: P2
+kind: bug
+component: [sash]
+depends: []
+gates:
+  - "DG chooses the fix approach (FLAG below)"
+  - "a --trace program the checks accept with its notes also builds its embedded IR: a parameter or slot typed only by a note's call, and an acquisition disposed of only by a note's forced read"
+  - "trace.sh pins each shape, and DD#138's reversible-choices text matches what the second preparation skips"
+
+# The note-free preparation is not a re-description
+
+Found 2026-12-22 while implementing SB5116 (journal 730). It predates SB5116:
+the baseline binary at `05dd2758` behaves identically on every probe below.
+
+Trial [DD#138](../decisions/DD138-trace-runtime-and-nb.md) rule 8 embeds a
+`--trace` binary's IR with its notes removed. `native_artifacts`
+(`sash/src/lib.rs`) does that with a second `prepare_program_with(…,
+Notes::Strip)` after the program as written has passed every check. That
+second preparation re-runs the checks, and DD#138's reversible AI choice
+assumed only one of them could change: "That preparation skips only the
+dead-variable gate, because a variable read only by a note is not dead in
+the program that runs." SB5116 is now skipped there for the same reason.
+
+The assumption is false. DD#138 rule 5 makes a note's reads ordinary checked
+reads, and a note's capture is an ordinary call, so a note can decide a type
+or dispose of an acquisition. Without the note, the second preparation types
+or checks a different program, and its error, printed as the compile's
+result, describes a program the author did not write.
+
+## Evidence
+
+A note requires `--trace` (SB5110), so these programs exist only there. Each
+compiles without `--trace` once its `NB` becomes an ordinary statement, and
+each passes the kept preparation under `--trace`.
+
+A DD#141 parameter typed only by a note's call:
+
+```sh
+fn f(x) { int y=$x; echo $y }
+int n=3
+NB "$(f $n)"
+echo hi
+```
+
+```text
+1:11: error [SB4030] cannot assign string value to int variable `y` — …
+No call passes `x` a typed value yet (DD#141 rule 5), so it is checked as a
+string. Declare it `int x`, or pass it an int.
+```
+
+The kept preparation does count the note's call: with
+`fn f(x) { echo "$x" }` and a final `f "str"`, it reports "this call passes
+a string to parameter `x` of `f`, which the call at 3:7 made an int". The
+function need not be note-only: with `f 5` in place of `echo hi`, the
+stripped program types `x` from the literal alone and reports "its calls
+pass only bare literals, which decide nothing".
+
+A DD#100 slot typed only by a note's call:
+
+```sh
+fn f { int k=${A[0]}; echo $k }
+int array a=(4)
+NB "$(f =a)"
+echo hi
+```
+
+reports SB4030 at `int k=${A[0]}`.
+
+An acquisition disposed of only by a note's forced read (DD#128 rule 9):
+
+```sh
+str x
+readline x
+NB "${x:!}"
+x=foo
+echo "${x:!}"
+```
+
+reports SB5114 at 4:1. That error comes from the stripped preparation: with
+a dead `int z=1` prepended, the report becomes SB5050 for `z`, which the
+kept preparation reaches only after accepting the write. `_=${x:!}` in place
+of the note compiles.
+
+## FLAG for DG: the fix approach
+
+The fix is mandatory; its shape touches DD#138's interim contract.
+
+- **(a) NB on the wire.** Do
+  [trace-nb-wire-representation](trace-nb-wire-representation.md) now: an
+  `nb` tag, an IR version bump, and the embedded IR prepared from the
+  program as written. The second preparation, and this whole class, go away.
+  That task's gate requires the transpiler track's agreement first, and
+  sash-trace's strict `IR_VERSION` moves in the same change.
+- **(b) Seed the second preparation.** Keep rule 8's interim. The note-free
+  preparation adopts the kept preparation's call-decided facts: parameter
+  decisions, slot signatures and collection counts. It re-runs no admission
+  gate, because the kept preparation already passed them all. The IR then
+  states types decided by calls it does not show. This keeps the language
+  unchanged, but the type checker has to accept external decisions, and every
+  future check would need the same audit.
+- **(c) Notes stop influencing checks.** A note's calls decide no type and
+  its reads dispose of nothing, in both preparations. This keeps the interim
+  simple, but changes accepted programs: the first and third programs above
+  are refused, with an accurate message. A note's call still runs the
+  function, and a note can still write a global through it at run time.
+
+The AI recommends (a). It is the backlogged root fix, and this bug is the
+cost of the interim that the backlog entry did not price. If the transpiler
+track cannot take a wire change yet, (b) preserves every accepted program.

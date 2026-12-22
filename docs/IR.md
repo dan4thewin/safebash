@@ -79,7 +79,8 @@ It is restricted to IR export, without `--emit-c` or `--manifest`. Ordinary
 native/C compilation and default IR export retain Plan 9 syntax validation.
 
 The consumer always validates direct literal pattern uses with its selected
-engine, including those in unused definitions and unreached alternatives.
+engine, including those in functions that never run and unreached
+alternatives.
 Literal `r?` candidates and ordinary strings remain data, not static pattern
 uses. Dynamic pattern uses retain the frontend's proof requirement; this
 export route does not certify them merely because a caller supplied literal
@@ -89,7 +90,8 @@ are exported, and the consumer does not repeat the frontend's proof analysis.
 
 Consumers must reject unknown versions, duplicate object keys, unknown tags,
 missing required facts, dangling identities, and unsupported constructs,
-including inside uncalled functions, handlers, operands and nested captures.
+including inside functions that never run, handlers, operands and nested
+captures.
 Recognition of a tag does not imply support for its semantics. Do not recover
 from malformed input with an empty program, a default type or a dropped node.
 
@@ -298,8 +300,11 @@ owners and identities.
 
 Temporary predicate-scope binders can lack a row in `types.bindings`.
 Their lexical identity remains present; the missing row is not a default type.
-So can an unannotated parameter of a function with no call site: no call
-decides its type (DD#141). An annotated parameter always has its row.
+Exported IR gives every parameter its row: every function there has a call
+(SB5116, DD#86), and a call decides each parameter (DD#141). The IR that a
+`--trace` binary embeds is prepared with its notes removed (DD#138 rule 8),
+so an unannotated parameter of a function that only a note calls lacks its
+row there. An annotated parameter always has its row.
 
 A collection type is `{kind: "array" or "map", element: "int" or "string"}`.
 Assignment interpretation is either `scalar {target: scalar_type?,
@@ -323,9 +328,12 @@ integer literal, converted value and collection element type are distinct.
 | `collections` | Null, or `{arity, slots: [five nullable collection types]}` |
 
 An unavailable collection signature is different from zero arguments or a
-known count with unresolved slot types. A call's leading scalar actuals bind
-`parameters`; `arity` and `defects` describe only the remaining actuals,
-which the function's `args` holds.
+known count with unresolved slot types. Exported IR has neither, because
+every function there has a call (SB5116, DD#86). In the IR a `--trace`
+binary embeds, a function that only a note calls has no signature, and one
+that only such functions call can have a count with unresolved slot types.
+A call's leading scalar actuals bind `parameters`; `arity` and `defects`
+describe only the remaining actuals, which the function's `args` holds.
 
 `operations` contains `{source, name, target, intrinsic_verdict}`. Target kinds
 are `builtin {builtin}`, `intrinsic {denotation: "int", "string" or
@@ -409,12 +417,13 @@ jobs inside the call stay in the child. A consumer that does not implement
 isolation must refuse a nonempty array rather than read `exec` as replacement.
 
 `source_fds` is the canonical source descriptor set retained by checked source
-preparation, including unused functions, nested operands, handlers and literal
-close operands. Lowering consumes the same set; export does not depend on its
-native copy. A runtime must also reserve standard descriptors.
+preparation, including functions that never run, nested operands, handlers
+and literal close operands. Lowering consumes the same set; export does not
+depend on its native copy. A runtime must also reserve standard descriptors.
 `external_dependencies` is the sorted resolved dependency set retained by the
-shared source resolver, including command-bearing exec targets, unused functions
-and unreachable source. Inline builtins and fd-only exec add no executable.
+shared source resolver, including command-bearing exec targets, functions that
+never run and unreachable source. Inline builtins and fd-only exec add no
+executable.
 Export does not recollect dependencies from native lowering. Runtime private
 descriptor numbers are not source identities.
 

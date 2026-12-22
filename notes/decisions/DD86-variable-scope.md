@@ -26,8 +26,11 @@ status: accepted
    have independent identities and may have different types.
 6. Each function has exactly one hoisted, global source definition,
    directly in the main statement list, and one result kind and inferred
-   signature. Names use DD#125's ASCII identifier grammar and exclusions,
-   including for unused definitions.
+   signature. Names use DD#125's ASCII identifier grammar and exclusions.
+   Every function must be called: a chain of call sites must lead to it
+   from the top-level statements or an EXIT or ERR body. A call site
+   counts even where control never reaches it; a function's calls to
+   itself do not.
 7. Resolve lexical identities once for semantic checks, typing and SSA.
    Downstream passes share those identities and checked types; artifacts
    and diagnostics retain source spellings. Compiler temporaries must
@@ -250,6 +253,59 @@ never crosses to another function). The only uncatchable case is a typo that
 lands on *another* declared global — fundamentally undetectable, and rare.
 
 `const` is **not** exempt: an unread `const` is dead → error.
+
+## Every function is called (DG, 2026-12-20/22)
+
+The same rule for functions. DG, 2026-12-20
+([journal 728](../journal/728-the-first-word-decides.md)):
+
+> uncalled functions should simply be rejected like unused variables
+
+The AI offered two readings of "called": named by any call site, or reached
+from a root through a chain of call sites. DG asked whether "reachable from
+main" meant any top-level call or an explicit `fn main()`; there is no
+`fn main()`, and none was proposed
+([reject-uncalled-functions](../tasks/reject-uncalled-functions.md)).
+DG, 2026-12-22:
+
+> go with (ii) as proposed
+
+The roots are the top-level statement list and the EXIT and ERR bodies.
+DD#56 signal handlers name no functions, so there are no others. A function
+is called when a chain of call sites leads to it from a root. The chain
+follows call sites, not control flow: a call under `if false`, after
+`exit 0`, or in a handler that never runs still counts. Every call form
+counts: a command in any list, condition or pipeline, `f &`, an operand of
+`-` or `!`, a `return f` tail call, `$(f)`, `$(exec f)`, and an arithmetic
+call, bare `$(( f ))` or a group `(f …)`. Under `--trace`, so does a call in
+an `NB` note. A word that only spells the name, `echo f` or the operand of
+`(strlen f)`, calls nothing.
+
+A function's calls to itself do not count. SB5037 refuses every recursion
+but a self tail-call, so the only self-contained island is a function whose
+only caller is itself; it is not called. Neither is a function whose only
+callers are not called themselves.
+
+Each function that is not called is one SB5116 error at its definition, in
+definition order. The message says that nothing calls it, that only it calls
+itself, or which uncalled functions call it. There is no escape hatch like
+`: $v`: call the function or remove it.
+
+SB5116 is checked after typing and lowering, just before SB5050. An error
+in an uncalled function's body is therefore reported first (`ud.41`,
+`pread.23`), and SB5050 waits until every function is called. The note-free
+preparation behind a `--trace` binary's embedded IR skips SB5116 as it skips
+SB5050 (DD#138): a function called only by a note is called in the program
+that runs.
+
+Every call supplies each named parameter (DD#141 rule 3) and the function's
+whole slot signature (DD#100). With every function called, the AI expects
+no parameter or slot type to stay undecided in an accepted program; journal
+730's scans of the spec corpus found none. The state survives only in the
+IR a `--trace` binary embeds, for a function that only a note calls.
+
+Implemented in [journal 730](../journal/730-every-function-is-called.md).
+Specs: `spec/scope.sh` `86.87`-`86.95`.
 
 ## Explicitly rejected alternatives
 

@@ -30,8 +30,8 @@ depends: [DD16, DD30, DD58, DD75, DD77, DD81, DD84, DD86, DD98, DD100, DD125]
      accepts the bare numeric literals an established int target accepts
      (DD30 rule 2), and no other word.
 
-   Calls that disagree are rejected. A parameter of a function no call
-   reaches has no type yet, like a DD100 slot of an uncalled function.
+   Calls that disagree are rejected. Every function must be called (DD86
+   rule 6), so calls or an annotation decide every parameter.
 6. Body uses are checked against the decided type and never decide it.
    When the calls decided it, a disagreeing use is the error, and its
    message names the deciding call; when an annotation decided it, a
@@ -187,8 +187,14 @@ These follow from existing rules or were chosen strict-first:
   needs it, `int y=$x`, `return $x` or `exit $x`, with a note that no call
   passes it a typed value yet. An uncalled DD100 slot behaves the same way:
   `$(( ${A[0]} + 1 ))` is accepted and `int n=${A[0]}` is refused.
-  `notes/tasks/uncalled-function-undecided-types.md` asks DG whether to
-  keep the split for both.
+  ~~`notes/tasks/uncalled-function-undecided-types.md` asks DG whether to
+  keep the split for both.~~ DG closed that question by refusing every
+  function that is not called (DD86, SB5116; journals 728 and 730), so no
+  accepted program has an undecided parameter. The split now decides only
+  which error comes first: the int target is a type error, reported before
+  SB5116 (`141.62`), while the arithmetic use reports SB5116 alone. The
+  undecided state itself survives only in the IR a `--trace` binary embeds,
+  for a function that only a note calls (DD138 rule 8).
 - SB5115's advice names what the actual became. For a parameter it says to
   read that parameter by name; for one beyond them, the `args` cell; for a
   `_` parameter, that the actual is discarded and the parameter must be

@@ -109,7 +109,8 @@ checks them.
     consumes it, and what it then writes is its own.
   - Counting is syntactic: a capture inside a loop is one site, and one
     reader fed by several pipelines is one site.
-  - Every site counts, including one in an uncalled function or in a context
+  - Every site counts, including one in a function that never runs or that
+    nothing calls (which DD86's SB5116 also refuses), or in a context
     another rule refuses, and one whose value is read only with `:!`.
 - ~~**Single-use** — exactly one call site. An anonymous `$( )` body is
   single-use by construction.~~ Retired 2026-12-14: no rule depends on how
@@ -954,7 +955,8 @@ A function is shared when its own output reaches two or more distinct sites.
 `shared_output_sites` supplies them, in source order, for SB5100's message.
 The count is syntactic and deliberately generous: a capture in a loop is one
 site, one reader fed by several pipelines is one site (outown.64), and sites
-in uncalled functions, in contexts another rule refuses, or read only with
+in functions that never run or that nothing calls (DD86's SB5116 also
+refuses the latter), in contexts another rule refuses, or read only with
 `:!` all count. Over-counting can only refuse an attest; under-counting would
 accept two that might differ.
 
