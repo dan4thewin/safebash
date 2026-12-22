@@ -448,3 +448,36 @@ binary `000c6794`, the final tree. The sweep took 444 s. Since then only
 
 DG's choice of fix for the note-free preparation, then the merge of
 journals 726-730, which is his call.
+
+## Merged to main, 2026-12-22
+
+DG: "accept this work to main, fast forward". Main had not moved since
+`b833e429`, an ancestor of the branch. It fast-forwarded to
+`dd141-named-parameters` at `2ad69587`, bringing in journals 726-730, and
+`origin/main` is now `2ad69587`. The branch is kept, here and on origin.
+
+No second gate ran. Journal 719's merge needed one because main had its own
+worktree and spec.db. Here this worktree's spec.db is main's, and gate 2
+swept this tree. Since then only these notes and `ir-json.py`'s comment have
+changed, and two checks corroborate that:
+- Rebuilding from main recompiled `sash` and `sash-convert`. All five
+  release binaries came out byte for byte the same, `sash` still `000c6794`.
+- The four spec files that run `ir-json.py` passed natively on the final
+  tree, just before the fast-forward, each with ran equal to plan: `cli.sh`
+  123, `collparam.sh` 197, `misc.sh` 216 and `trace.sh` 22. They do not
+  record into spec.db, which still ends at gate 2's rowid 8609455.
+
+The merge's bookkeeping found
+[DD141's implementation task](../tasks/dd141-named-parameters.md) still
+open. Journal 727 implemented it without closing it. It is closed now as
+pushed, and its outcome maps each gate to journal 727's specs.
+`docs/sash.1` had nothing to amend.
+
+The tour teaches SB5050 under "Every variable is read" but has no section
+for SB5116. I filed
+[tour-every-function-is-called](../tasks/tour-every-function-is-called.md)
+(P4, docs) rather than write one during the merge. On main, status.md's
+block is regenerated: only its branch line changes.
+
+Still awaiting DG: the fix for the note-free preparation, and the other
+items under FLAG above.

@@ -1,5 +1,6 @@
 title: "Implement DD141: named function parameters, typed by their calls"
-status: open
+status: done
+outcome: pushed
 priority: P2
 kind: compiler
 component: [sash, sash-trace, sash-cpp, spec]
@@ -20,3 +21,31 @@ gates:
 2026-12-20, after [journal 726](../journal/726-an-argument-is-a-string.md)
 fixed the `$N` bug that prompted it. The implementation runs on branch
 `dd141-named-parameters`, after that journal's commits.
+
+## Outcome, 2026-12-22
+
+[Journal 727](../journal/727-the-calls-decide.md) implemented DD141 but
+left this task open. DG had main fast-forwarded to the branch at `2ad69587`
+on 2026-12-22
+([journal 730](../journal/730-every-function-is-called.md), "Merged to
+main"), so it is closed now. The gates map to journal 727's record and
+`spec/named_params.sh`, which runs in both modes:
+
+- **Parsing:** list syntax is 141.28-141.34 and 141.65; 141.22 keeps `()`
+  positional.
+- **Binding and arity:** 141.47-141.52.
+- **SB5115:** 141.43-141.46.
+- **Call-decided types:** 141.53-141.62.
+- **Ints end to end:** among 141.1-141.27, the inlined (141.3, 141.4),
+  int-function and sexpr (141.1, 141.2, 141.10, 141.14), tail (141.6,
+  141.7), pipeline-stage (141.8), `$(exec f)` (141.9) and ERR-attempt
+  (141.16) calls.
+- **Immutable, clean, private:** naming is 141.35-141.42, and taint and
+  privacy 141.63-141.64.
+- **IR:** version 12, with `jir.22`. sash-trace decodes it, and the C++
+  consumer refuses named parameters, which journal 727 lists for DG's veto.
+- **Controls and docs:** the negative control, two reversion stubs, the
+  DD75, DD81, DD16 and DD58 amendments, the GUIDE, and the predicted gate.
+
+`docs/sash.1` had nothing to amend. It documents the command line: no
+function syntax, no positional parameters and no IR version number.
