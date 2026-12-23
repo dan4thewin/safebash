@@ -1,9 +1,26 @@
 title: Status
-modified: 2026-12-22
+modified: 2026-12-23
 
 # Current status
 
 ## Focus
+
+**Native binaries no longer embed the IR (2026-12-23).** DG directed it:
+the IR dominated binary size (93% of `check.sb`'s 1,734,536 bytes) and can
+be recreated from the embedded source.
+[DD109](decisions/DD109-artifacts-on-every-compile.md) now embeds only the
+source and the manifest, plus a `.sash_artifacts` index so that an empty
+program's binary still identifies as a sash output. `--extract BIN ir` is
+refused with the recipe `sash --extract BIN > prog.sh; sash --emit-ir
+prog.sh`, and `--emit-ir`'s output is unchanged. Removing the note-free
+preparation also closed the
+[trace bug](tasks/bug-note-free-preparation-rejects-valid-trace-programs.md)
+journal 730 found. [Journal 731](journal/731-the-ir-leaves-the-binary.md)
+records the work, its gate and the choices made without DG. Two questions
+await him: how to replace the emitter coverage every compile used to give
+([q-emit-ir-coverage-without-embedding](tasks/q-emit-ir-coverage-without-embedding.md)),
+and whether NB on the wire is still wanted
+([trace-nb-wire-representation](tasks/trace-nb-wire-representation.md)).
 
 **The DD141 branch is on main (2026-12-22).** DG had main fast-forwarded
 from `b833e429` to `dd141-named-parameters` at `2ad69587`. The merge
@@ -40,11 +57,10 @@ is refused. The second question was rejecting uncalled functions. DG ruled
 that every function must be reached through a chain of call sites from the
 top level, EXIT or ERR, and [journal 730](journal/730-every-function-is-called.md)
 implements that as SB5116 (DD86 rule 6). It also found that the note-free
-preparation behind a `--trace` binary's embedded IR can refuse a valid
-program, or embed types that differ from the binary's. The
-[bug](tasks/bug-note-free-preparation-rejects-valid-trace-programs.md)
-awaits DG's choice among three fixes; I recommend carrying `NB` on the
-wire.
+preparation behind a `--trace` binary's embedded IR could refuse a valid
+program, or embed types that differ from the binary's. Journal 731 closed
+that [bug](tasks/bug-note-free-preparation-rejects-valid-trace-programs.md)
+by removing the embedded IR.
 
 **Converter repairs are on main (2026-12-18).** DG directed folding
 `sash-convert-713` into main. Merge `ae999396` is pushed on both branches,
@@ -64,7 +80,7 @@ integrated gate; main's independent spec database is not replaced.
 **The whole C++ branch is adopted (2026-12-17).** DG directed folding
 `sash-cpp/` and its notes into main. Adoption merge `f44aefcd` joins main
 `49b46e3d` and `cpp-current-main-integration` at `822f9cf6`; main was
-fast-forwarded and pushed. The independent consumer and corpus now use IR11
+fast-forwarded and pushed. The independent consumer and corpus now use IR12
 (IR10 at adoption) and current DD139/DD127/DD128/DD122 rules.
 [Journal 724](journal/724-cpp-main-adoption.md) records the distinct native,
 C++ and trace acceptance results. This is not whole-language completion.
@@ -342,13 +358,15 @@ does not claim the omitted C++ history was merged.
 [Journal 694](journal/694-main-ir-and-trace-adoption.md) records the scope,
 coupled harness repairs and fresh main acceptance.
 
-[JSON11](../docs/IR.md) now supplies the source-shaped tree, canonical
+[JSON12](../docs/IR.md) now supplies the source-shaped tree, canonical
 identities/types/operations and retained source facts on main. Shared source
 preparation owns names, const/scratch facts, contextual ERR imports, globals,
 descriptors and resolved command dependencies/exec targets. Native lowering
 consumes those facts rather than reconstructing them. Export reaches the
-shared SSA taint backstop, records bypasses explicitly and uses the same
-prepared artifact as native embedding. Existing upstream native-dependent
+shared SSA taint backstop and records bypasses explicitly. Native binaries
+have embedded no IR since 2026-12-23
+([DD109](decisions/DD109-artifacts-on-every-compile.md)); `--emit-ir`
+recreates it from the extracted source. Existing upstream native-dependent
 checks remain; a native-free producer and duplicate consumer validity analysis
 are not required. Portable signal plans are still unavailable.
 
@@ -356,9 +374,10 @@ are not required. Portable signal plans are still unavailable.
 trace with the native debug runtime and `NB` notes.
 [`sash-trace-augment`](../sash-trace/README.md) is an independent serialized-IR
 consumer. Its corpus works without `sash-cpp/`; required tour inputs still
-fail loudly when missing. Notes remain absent from exported/embedded IR
-under the accepted interim contract; the
-[wire-representation owner](tasks/trace-nb-wire-representation.md) stays open.
+fail loudly when missing. Notes remain absent from exported IR under the
+accepted interim contract, and binaries embed no IR (DD109); the
+[wire-representation owner](tasks/trace-nb-wire-representation.md) stays open,
+with a FLAG for DG.
 
 The [ARM trace-staging owner](tasks/trace-runtime-qemu-staging.md) is complete:
 explicit ordinary/trace archive pairs, checked guest-local read-only inputs
@@ -655,17 +674,25 @@ limitation with its guard and the combined-attest guidance.
 
 ## Just completed
 
+- **The IR leaves the binary.** At DG's direction, native binaries embed
+  only `.sash_source`, `.sash_manifest` and a new `.sash_artifacts` index;
+  `check.sb`'s binary drops from 1,734,536 to 128,552 bytes. `--extract
+  BIN ir` is refused with the `--emit-ir` recipe, and `--emit-ir`'s output
+  is byte-identical on the 156 of 163 corpus programs both compilers
+  accept. Removing the note-free preparation fixed the trace bug journal
+  730 found. 109.13-109.15 in both modes and native nb.23-nb.25 pin the
+  work; jir.9 and 109.2 in both modes and native nb.22 retired.
+  [Journal 731](journal/731-the-ir-leaves-the-binary.md) records it.
 - **Every function is called.** DD86 rule 6 now refuses a function that no
   chain of call sites reaches from the top level, EXIT or ERR: SB5116, one
   error at each such `fn`, naming its unreached callers or its self-call.
   It runs after every other check but SB5050. Exported IR now gives every
-  parameter a type and every function a signature; only the note-free
-  preparation behind a `--trace` binary's embedded IR skips the check and
-  can lack them. 86.87-86.95 in both modes and native nb.21-nb.22 pin the
-  work; the specs and the sash-trace CLI fixture that defined an uncalled
+  parameter a type and every function a signature. 86.87-86.95 in both
+  modes and native nb.21 pin the work (nb.22 retired with journal 731);
+  the specs and the sash-trace CLI fixture that defined an uncalled
   function now assert SB5116 or call it. It found that the note-free
-  preparation can refuse a valid `--trace` program, a bug that awaits DG's
-  choice of fix. [Journal 730](journal/730-every-function-is-called.md)
+  preparation could refuse a valid `--trace` program; journal 731 closed
+  that bug. [Journal 730](journal/730-every-function-is-called.md)
   records it.
 - **A write has no value.** Parentheses no longer give a write a result:
   `(( (a=1) ))` is the assignment `(( a=1 ))`, with status 0, and the
@@ -1295,6 +1322,15 @@ limitation with its guard and the combined-attest guidance.
 
 ## Last recorded gate
 
+[Journal 731](journal/731-the-ir-leaves-the-binary.md)'s gate passes on
+main at rows 8609456-8624703, on binary `281ae20e`. Its rows record
+`7ce33305`, the main commit the then-uncommitted work sat on.
+- It ran 15248 checks: 7846 native and 7402 C.
+- 15224 passed, and the same 24 C checks as journal 730's were skipped.
+- As predicted, it recorded 9 first-ever ids and 5 retirements, and no
+  failures, flips or ghosts.
+- Compiler, converter and expand units pass 321/29/34.
+
 [Journal 730](journal/730-every-function-is-called.md)'s two gates pass on
 branch `dd141-named-parameters` at rows 8578968-8609455 of main's spec.db.
 Their rows record `05dd2758`, the branch commit the then-uncommitted work
@@ -1371,9 +1407,9 @@ archive's path.
 <!-- BEGIN: mk-status (regenerated by contrib/status-update.sh) -->
 ## Current branch: main
 
-## Spec status: 15220 passing / 0 failing of 15244 (spec.db @ 05dd2758)
+## Spec status: 15224 passing / 0 failing of 15248 (spec.db @ 7ce33305)
 
-_Regenerated 2026-12-22 by `mk status`. Edits inside this block will be
+_Regenerated 2026-12-23 by `mk status`. Edits inside this block will be
 overwritten; edit outside the BEGIN/END markers._
 <!-- END: mk-status -->
 
