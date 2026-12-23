@@ -165,6 +165,8 @@ def sash_arguments(argv, cwd, work, root, runtime, linker, target):
                 argv[index] = path_argument(value, work, target)
                 regular(cwd / argv[index], work)
                 mode = "extract"
+        # Binaries no longer embed IR, but `ir` stays a section name here so
+        # the compiler itself refuses it with its recipe (cli.sh 109.14).
         elif mode == "extract" and arg in ("source", "ir", "manifest"):
             pass
         elif arg in SASH_FLAGS:

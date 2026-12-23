@@ -1,13 +1,14 @@
 title: "Under --trace, the note-free preparation rejects programs that compile with their notes"
-status: open
+status: done
+outcome: pushed
 priority: P2
 kind: bug
 component: [sash]
 depends: []
 gates:
-  - "DG chooses the fix approach (FLAG below)"
-  - "a --trace program the checks accept with its notes also builds its embedded IR: a parameter or slot typed only by a note's call, and an acquisition disposed of only by a note's forced read"
-  - "trace.sh pins each shape, and DD#138's reversible-choices text matches what the second preparation skips"
+  - "DG chooses the fix approach (FLAG below; settled 2026-12-23 by removing the embedded IR, see Outcome)"
+  - "a --trace program the checks accept with its notes also builds its embedded IR: a parameter or slot typed only by a note's call, and an acquisition disposed of only by a note's forced read (binaries embed no IR since 2026-12-23; each program builds and runs)"
+  - "trace.sh pins each shape, and DD#138's reversible-choices text matches what the second preparation skips (nb.23-nb.25; the second preparation is gone and DD#138 strikes its text)"
 
 # The note-free preparation is not a re-description
 
@@ -147,3 +148,31 @@ program, which would make the silent form part of this bug. If DG agrees, a
 further gate would require the embedded IR's types to be those the binary's
 program was checked with, pinned in trace.sh through `--extract`. (a), (b)
 and (c) all meet it.
+
+## Outcome, 2026-12-23
+
+The AI explained this bug to DG on 2026-12-23. DG's next directive was to
+stop embedding the IR in binaries: "the size of the IR is dominating the size
+of the binary. exclude it. I can be recreated from the embedded source at
+need" ([DD#109](../decisions/DD109-artifacts-on-every-compile.md),
+[journal 731](../journal/731-the-ir-leaves-the-binary.md)). The second,
+note-free preparation existed only to build that IR, so it went too. A
+`--trace` program is now prepared and checked once, as written, notes
+included. That is none of (a)-(c): the embedded half of DD#138's interim
+rule 8 is gone, and NB remains refused on the wire (SB5110). The AI reads
+the directive as settling the FLAG and closes this task on that reading;
+DG may reopen it.
+
+- The three programs in *Evidence* compile and run under `--trace`. `nb.23`
+  (parameter), `nb.24` (slot) and `nb.25` (forced read) in `spec/trace.sh`
+  pin them, checking both the program's output and the note's trace record.
+  All three fail on the pre-change binary at `7ce33305`.
+- The silent form is moot: binaries embed no IR, and `--emit-ir` on a traced
+  binary's extracted source refuses its notes (SB5110), so no IR describes a
+  traced program. The second question, about pinning the embedded IR's types
+  through `--extract`, is moot for the same reason.
+- DD#138 strikes the second-preparation paragraph and narrows rule 8. DD#86,
+  DD#100 and DD#141 strike their sentences about the note-free preparation.
+- The wire form ([trace-nb-wire-representation](trace-nb-wire-representation.md))
+  stays backlogged. It is now the only way a traced binary's IR could be
+  recreated.

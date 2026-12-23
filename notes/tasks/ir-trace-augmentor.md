@@ -139,8 +139,9 @@ DG's decisions, replacing the plain-echo stand-in. Open points are marked.
   otherwise open that fd onto a unique file in `/tmp`. Best effort; failure
   is silent. NB records and runtime records share the sink.
 - NB leaves status untouched (DG). For now NB stays out of exported IR and
-  the embedded IR is prepared without notes (DG's option b); the wire
-  representation is [backlogged](trace-nb-wire-representation.md).
+  the embedded IR is prepared without notes (DG's option b; binaries stopped
+  embedding IR on 2026-12-23, DD109, and the note-free preparation went with
+  it); the wire representation is [backlogged](trace-nb-wire-representation.md).
   DG chose fd 99 and a time value in each record.
 
 Implemented as trial [DD#138](../decisions/DD138-trace-runtime-and-nb.md);

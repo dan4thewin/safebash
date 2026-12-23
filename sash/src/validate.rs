@@ -5267,7 +5267,7 @@ pub(crate) struct TaintAnalysis {
     pub(crate) diagnostics: Vec<Diagnostic>,
     /// DD#122's faults found by the output-site census: a displaced or unread
     /// pipe into a pipeline stage (SB4078, SB4079). They are not a taint
-    /// question, so `--no-taint` keeps them; `prepare_program_with` reports
+    /// question, so `--no-taint` keeps them; `prepare_program` reports
     /// them after the type check and the transform.
     pub(crate) pipe_faults: Vec<Diagnostic>,
     pub(crate) signal_pairs: HashSet<(Span, Span)>,

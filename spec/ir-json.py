@@ -149,11 +149,6 @@ def escaping(data):
     assert nodes(data, "single_quoted")[0]["value"] == 'a\\"b'
 
 
-def embedded(data):
-    assert len(nodes(data, "if")) == 1
-    assert data["validation"]["ssa_taint"] == "enforced"
-
-
 def empty(data):
     envelope(data)
     assert data["program"]["body"]["statements"] == []
@@ -198,8 +193,8 @@ def collections(data):
     for name in ("head", "relay_head"):
         assert functions[name]["collections"] == {"arity": 1, "slots": [expected[1]] + [None] * 4}
     # Every function is reached (SB5116), so every one has a signature, even
-    # one only arithmetic calls, and every scalar word has a type. The
-    # undecided forms occur only in --trace's note-free IR (trace.sh nb.22).
+    # one only arithmetic calls, and every scalar word has a type. The schema
+    # still admits null in both places; nothing produces it any more.
     assert functions["three"]["collections"] == {"arity": 0, "slots": [None] * 5}
     assert all(row["collections"] is not None for row in facts["functions"])
     calls = facts["collection_calls"]
@@ -390,31 +385,15 @@ def parameters(data):
     }, decided
 
 
-def undecided(data):
-    # --trace embeds the program without its notes (DD#138 rule 8), so a
-    # function only a note calls appears there with no call: no signature,
-    # unresolved slots and an untyped parameter.
-    facts = data["facts"]
-    functions = {row["name"]: row for row in facts["functions"]}
-    assert functions["relay_head"]["collections"] is None
-    assert functions["greet"]["collections"] is None
-    assert functions["head"]["collections"] == {"arity": 1, "slots": [None] * 5}
-    bindings = {row["id"]: row["name"] for row in facts["bindings"]}
-    typed = {row["binding"] for row in facts["types"]["bindings"]}
-    who = functions["greet"]["scalars"]["parameters"]
-    assert [bindings[binding] for binding in who] == ["who"] and who[0] not in typed
-    assert any(row["value"] is None for row in facts["types"]["scalar_words"])
-
-
 CHECKS = {
     "envelope": envelope, "command": command, "arithmetic_loop": arithmetic_loop,
     "handlers": handlers, "increment": increment, "cell": cell, "c_for": c_for,
-    "escaping": escaping, "embedded": embedded, "empty": empty,
+    "escaping": escaping, "empty": empty,
     "source_names": source_names, "exact_values": exact_values,
     "collections": collections, "capture_results": capture_results,
     "observations": observations, "isolated": isolated, "provenance": provenance,
     "storage": storage,
-    "modifiers": modifiers, "parameters": parameters, "undecided": undecided,
+    "modifiers": modifiers, "parameters": parameters,
 }
 
 CHECKS[sys.argv[1]](load(sys.argv[2]))

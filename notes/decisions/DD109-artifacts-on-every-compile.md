@@ -1,24 +1,35 @@
-title: DD#109 — Every native compile embeds its IR and manifest
+title: DD#109 — Every native compile embeds its source and manifest
 status: implemented
 
-1. Every native compile carries source, inert IR and dependency manifest in
-   the output artifact; extraction returns their original text.
-2. The driver prepares emitted/embedded IR and manifest text from the same
-   retained checked program. Codegen embeds that text without regeneration.
-   Extraction defaults to source and does not translate IR schema versions.
+1. Every native compile carries its source and dependency manifest in the
+   output artifact, with a `.sash_artifacts` index naming them; extraction
+   returns their original text. Binaries do not embed the IR (DG,
+   2026-12-23): `--extract BINARY ir` is refused and names `--emit-ir` on
+   the extracted source instead.
+2. The driver renders the manifest text once from the retained checked
+   program, for `--manifest` or for embedding. Codegen embeds that text
+   without regeneration. Extraction defaults to source.
 3. An absent source or manifest section is empty only in an identified sash
-   output. Missing IR, unreadable data and non-UTF-8 data are errors.
+   output: one whose index names that artifact or, lacking an index, one
+   with a `.sash_source` section. An unreadable index, unreadable data and
+   non-UTF-8 data are errors.
 4. Terminal stdout emission modes remain separate from native binary creation.
 
 ---
 
-Every native compile now embeds three artifacts in the linked ELF as note
+~~Every native compile now embeds three artifacts in the linked ELF as note
 sections: the source (`.sash_source`, DD#45), the IR capture (`.sash_ir`,
 DD#104) and the manifest (`.sash_manifest`). They are retrieved with
-`sash --extract <binary> [source|ir|manifest]`.
+`sash --extract <binary> [source|ir|manifest]`.~~
+Every native compile embeds its source (`.sash_source`, DD#45) and manifest
+(`.sash_manifest`) in the linked ELF as note sections, beside an index
+(`.sash_artifacts`) naming them. They are retrieved with
+`sash --extract <binary> [source|manifest]`. Binaries also embedded the IR
+capture (`.sash_ir`, DD#104) until 2026-12-23; see *Why the IR left* below.
 
 DG's call. The flags that used to be the *only* way to get an IR capture or a
-manifest keep working unchanged.
+manifest keep working unchanged. `--emit-ir` is again the only way to get an
+IR capture.
 
 ## Why always-on
 
@@ -35,10 +46,14 @@ catches a missing `match` arm at build time, while everything downstream of it
 — escaping, nesting, node shape — is only checked on the paths someone
 actually emitted.
 
-Embedding on every compile closes that gap by construction. Every program the
+~~Embedding on every compile closes that gap by construction. Every program the
 spec suite compiles now renders its whole IR, so a variant that fails to
 render is a failure of *every* build rather than a latent gap in a
-rarely-taken flag.
+rarely-taken flag.~~
+Embedding on every compile closed that gap by construction while the IR was
+embedded. Since it left the binary, the gap is open again: only the specs
+that pass `--emit-ir` and the opt-in sash-trace campaign render the IR
+([question](../tasks/q-emit-ir-coverage-without-embedding.md)).
 
 The measurement that prompted it: `emit_ir.rs` was the single largest coverage
 hole in the compiler at **30.8% regions / 33.7% lines, 409 missed lines and 35
@@ -60,7 +75,8 @@ sidecars because:
 
 The original Janet measurement was 2680 B of IR in a 35440 B binary for a
 14-line program, roughly 8%. That historical cost was accepted; it is not a
-size estimate for the richer JSON/fact capture.
+size estimate for the richer JSON/fact capture. By 2026-12-23 that capture
+was about 1.6 MB of a 1.7 MB binary, which is why it left.
 
 ## The empty manifest is empty, not missing
 
@@ -70,22 +86,31 @@ is the common case, since an all-builtin program depends on nothing.
 
 Reading an absent `.sash_manifest` as an error would make the common case look
 broken, so an absent manifest reads back as an empty one. An empty-source
-program also loses its `.sash_source`, but its IR is always nonempty. Either
+program also loses its `.sash_source`~~, but its IR is always nonempty. Either
 `.sash_source` or `.sash_ir` therefore identifies a sash output whose absent
-source/manifest is empty; the source marker also preserves older outputs.
+source/manifest is empty; the source marker also preserves older outputs~~.
+The `.sash_artifacts` index is never empty, so it survives the link and
+identifies the output; an absent section it names reads back empty. An
+output from before the index is identified by its `.sash_source` alone.
 An ordinary ELF still errors. `--extract /bin/true manifest` fails, as it
-should, and a missing IR is never treated as empty.
+should~~, and a missing IR is never treated as empty~~.
 
 This fallback applies only to an **absent** section, not a failed read. A
 present but unreadable or non-UTF-8 artifact reports its own error rather
-than returning an empty string or the placeholder `<binary data>`.
+than returning an empty string or the placeholder `<binary data>`. So does
+an unreadable index: it is never read as naming nothing.
 
-The codegen artifact bundle requires all three texts, including legitimate
+~~The codegen artifact bundle requires all three texts, including legitimate
 empty bodies. The driver runs the shared SSA taint gate and prepares the IR
 and manifest once from its retained program; codegen receives those exact
 strings beside the original source. It does not reconstruct the capture from
-SSA or invoke the serializer independently. The obsolete optional fields had
-no production omission caller and contradicted the always-on invariant.
+SSA or invoke the serializer independently.~~
+The codegen artifact bundle requires both texts, including legitimate empty
+bodies. The driver runs the shared SSA taint gate and renders the manifest
+once from its retained program; codegen receives that exact string beside
+the original source and writes the index itself. The obsolete optional
+fields had no production omission caller and contradicted the always-on
+invariant.
 
 ## What did not change
 
@@ -96,26 +121,97 @@ no production omission caller and contradicted the always-on invariant.
 - `--emit-c` is out of scope: it writes C to stdout and produces no ELF, so
   there is nowhere to embed. Native compiles only, `-c` included.
 
-The embedded artifacts are byte-identical to what the flags print, including
-the JSON's final newline. Specs 109.2/109.3 compare the actual files directly.
+~~The embedded artifacts are byte-identical to what the flags print, including
+the JSON's final newline. Specs 109.2/109.3 compare the actual files directly.~~
+The embedded manifest is byte-identical to what `--manifest` prints; spec
+109.3 compares the actual files directly.
 The shared preparer supplies either output path; manifest retains its existing
 one-path-per-line representation and its earlier standalone admission boundary.
 
-The integration's emitted and embedded IR use JSON version 6 (DD104).
+~~The integration's emitted and embedded IR use JSON version 6 (DD104).
 Older binaries keep their stored Janet capture; extraction does not translate
-it. [The wire reference](../../docs/IR.md) describes the current format.
+it.~~ [The wire reference](../../docs/IR.md) describes the current format.
 IR export now reaches the SSA taint backstop, with existing bypasses recorded
 explicitly. This does not imply that JSON proves target support or authenticates
 an edited artifact.
 
+## Why the IR left (2026-12-23)
+
+DG: "the size of the IR is dominating the size of the binary. exclude it. I
+can be recreated from the embedded source at need". Binary sizes in bytes,
+measured on main at `7ce33305` and with the change:
+
+| program | with IR | without |
+|---|---:|---:|
+| `echo hi` | 29,992 | 25,552 |
+| empty program | 23,008 | 21,056 |
+| `tour.sb` | 176,952 | 62,160 |
+| `sash-snippet.sb` | 76,448 | 37,520 |
+| `check.sb` | 1,734,536 | 128,552 |
+
+`check.sb` now embeds 7,742 bytes of source, 148 of manifest and a 16-byte
+index. [Journal 731](../journal/731-the-ir-leaves-the-binary.md) records the
+change.
+
+**Recreating the IR.** `sash --extract BINARY > prog.sh`, then
+`sash --emit-ir prog.sh` with the build's IR-relevant options, gives the
+same bytes the binary would have carried (109.14); the IR does not record
+the input's file name. The AI measured three limits:
+
+- The binary does not record its options. `--no-taint` flips the IR's two
+  taint facts to `bypassed`, and `--sysroot` changes the paths commands
+  resolve to. `--heap-size` leaves the IR unchanged.
+- Command resolution (DD#23) reads the compiling machine's filesystem, so
+  elsewhere, or after the filesystem changes, a command can resolve to
+  another path or not at all.
+- A `--trace` binary's source keeps its `NB` notes, which `--emit-ir`
+  refuses (SB5110). Its IR cannot be recreated until NB has a wire form
+  ([backlog](../tasks/trace-nb-wire-representation.md)).
+
+A binary built before the change still carries its `.sash_ir`;
+`objcopy --dump-section .sash_ir=FILE BINARY` recovers it byte for byte,
+although `sash --extract` now refuses `ir`.
+
+**AI choices, reversible.**
+
+- The `.sash_artifacts` index. With the IR gone, an empty program's binary
+  had no `.sash_*` section left: the linker drops both zero-length ones, so
+  nothing identified it as a sash output. An index of embedded artifact
+  names identifies it and says which absent sections are empty.
+- The old identification by `.sash_ir` is dropped rather than kept for old
+  binaries. An empty-source binary built before the change therefore no
+  longer identifies as a sash output: extracting from it errors instead of
+  printing nothing. Older binaries with a source are unaffected.
+- `--extract BINARY ir` gets its own refusal naming the recipe, rather than
+  the unknown-section error, so the old spelling says where the IR went.
+
+**A side effect: the second, note-free preparation is gone.** It existed
+only to embed a `--trace` binary's IR without notes (DD#138), and refused
+valid traced programs whose checks depended on a note
+([bug](../tasks/bug-note-free-preparation-rejects-valid-trace-programs.md),
+`spec/trace.sh` `nb.23`-`nb.25`). DD#138's interim rule 8 keeps only its
+exported-IR half.
+
+**A cost: emitter coverage.** See *Why always-on* above. Whether to restore
+every-compile rendering without embedding is
+[a question for DG](../tasks/q-emit-ir-coverage-without-embedding.md).
+
 ## Specs
 
-The DD109 cohort in `spec/cli.sh` checks that IR round-trips out of a binary; IR and manifest
-sections equal their flag output byte-for-byte; an empty manifest extracts as
+The DD109 cohort in `spec/cli.sh` checks that ~~IR round-trips out of a
+binary; IR and manifest sections equal their~~ the manifest section equals
+its flag output byte-for-byte; an empty manifest extracts as
 empty at rc 0; the DD#45 no-argument spelling is preserved; an unknown section
 name is rejected; a non-sash binary still errors. Empty-source source and
-manifest extraction succeed, and all three artifact readers reject present
-but unreadable/non-UTF-8 section data. The current version assertions are
+manifest extraction succeed, and ~~all three~~ both artifact readers reject
+present but unreadable/non-UTF-8 section data. ~~The current version assertions are
 `jir.9` and `jir.10`; they structurally parse nonempty JSON, including the
-empty program. Historical version assertions retain their old identities
+empty program.~~ `jir.10` structurally parses the empty program's
+`--emit-ir` JSON. Historical version assertions retain their old identities
 only in spec history.
+
+Since 2026-12-23, `109.13` checks the section layout, including the empty
+program's lone index; `109.14` checks the `ir` refusal and that its recipe
+recreates the IR byte for byte; `109.15` checks that an unreadable index is an
+error. `jir.9` and `109.2`, which compared embedded IR with `--emit-ir`, are
+retired.

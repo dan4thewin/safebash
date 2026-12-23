@@ -521,7 +521,7 @@ fn builtin(value: BuiltinCmd) -> &'static str {
 mod invariant_tests {
     use super::*;
 
-    /// Trial DD#138: exported and embedded IR are prepared without notes.
+    /// Trial DD#138: `--emit-ir` refuses a note (SB5110), so no IR carries one.
     #[test]
     #[should_panic(expected = "prepared without NB")]
     fn a_trace_note_never_reaches_the_wire() {

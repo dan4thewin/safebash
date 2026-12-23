@@ -11,7 +11,7 @@ set -eu
 ir_check=$PWD/ir-json.py
 setup cli
 set +e
-plan=123
+plan=124
 echo "1..$plan" >&3
 
 SASH=$(command -v "${SASH:-sash}")
@@ -170,28 +170,13 @@ printf 'echo hi\n:\ntrue\n' > m5.sash
 out=$($SASH --manifest m5.sash 2>/dev/null); rc=$?
 [[ $rc = 0 && $out == *"/true"* ]]; chk cli.26
 
-# ── DD#109: every native compile embeds its IR and manifest ───────────────
-# `--emit-ir` and `--manifest` were terminal stdout modes only, so the
-# exhaustive IR emitter ran only when someone passed the flag. Embedding on
-# every compile makes "a new IR variant does not render" a failure of every
-# build instead of a latent gap in a rarely-taken path.
+# ── DD#109: every native compile embeds its source and manifest ───────────
+# `--manifest` was a terminal stdout mode only; every native binary now
+# carries its manifest beside its DD#45 source. Binaries embedded the IR too
+# until it came to dominate their size (journal 731); `--emit-ir` recreates
+# it from the extracted source (109.14).
 
-# A native binary carries its checked JSON capture, retrievable by section name.
-$SASH -c 'int n=3
-if (( n > 2 )) { echo big }' -o irbin 2>/dev/null
-"$SASH" --extract irbin ir >ir.json 2>/dev/null; rc=$?
-[[ $rc = 0 ]] && python3 "$ir_check" embedded ir.json; chk jir.9
-
-# 109.2 the embedded IR is byte-identical to what --emit-ir prints for the
-# same source. The section and the flag cannot drift apart.
-printf 'int n=3\nif (( n > 2 )) { echo big }\n' > ir.sash
-$SASH ir.sash -o irbin2 >/dev/null 2>&1
-"$SASH" --emit-ir ir.sash >flag-ir.json 2>art.err; flag_rc=$?
-"$SASH" --extract irbin2 ir >section-ir.json 2>>art.err; section_rc=$?
-[[ $flag_rc = 0 && $section_rc = 0 && ! -s art.err ]] \
-    && cmp -s flag-ir.json section-ir.json; chk 109.2
-
-# 109.3 likewise the manifest: the embedded section equals --manifest.
+# 109.3 the embedded manifest section equals what --manifest prints.
 printf 'date | cat\n' > mf.sash
 $SASH mf.sash -o mfbin >/dev/null 2>&1
 flag_mf=$($SASH --manifest mf.sash 2>/dev/null)
@@ -235,87 +220,134 @@ timeout "$SPEC_TIMEOUT" ./emptyartifacts >empty-run.out 2>empty-run.err; run_rc=
    && ! -s empty-run.out && ! -s empty-run.err \
    && ! -s empty-default.out && ! -s empty-explicit.out ]]; chk 109.8
 
-# The same binary has no dependencies; its nonempty IR survives even
-# when both of the other zero-length sections disappear at link time.
+# The same binary has no dependencies, so its manifest reads back empty too:
+# both zero-length sections disappear at link time, and the artifact index
+# (109.13) is what identifies the binary. --emit-ir renders the empty program.
 "$SASH" --extract emptyartifacts manifest >empty-manifest.out 2>art.err; manifest_rc=$?
-"$SASH" --extract emptyartifacts ir >empty-ir.out 2>art.err; ir_rc=$?
 "$SASH" --emit-ir -c '' >empty-flag-ir.out 2>art.err; flag_rc=$?
-[[ $manifest_rc = 0 && ! -s empty-manifest.out && $ir_rc = 0 && $flag_rc = 0 ]] \
-    && python3 "$ir_check" empty empty-ir.out \
-    && cmp -s empty-ir.out empty-flag-ir.out; chk jir.10
+[[ $manifest_rc = 0 && ! -s empty-manifest.out && $flag_rc = 0 ]] \
+    && python3 "$ir_check" empty empty-flag-ir.out; chk jir.10
 
 # 109.10 a valid ordinary ELF is not an empty sash program.
 out=$("$SASH" --extract /bin/true source 2>art.err); source_rc=$?
 err=$(<art.err)
 out2=$("$SASH" --extract /bin/true manifest 2>art.err); manifest_rc=$?
 err2=$(<art.err)
-out3=$("$SASH" --extract /bin/true ir 2>art.err); ir_rc=$?
-err3=$(<art.err)
-[[ $source_rc != 0 && $manifest_rc != 0 && $ir_rc != 0 \
-   && -z $out && -z $out2 && -z $out3 \
+[[ $source_rc != 0 && $manifest_rc != 0 && -z $out && -z $out2 \
    && $err == *"no .sash_source section found"* \
-   && $err2 == *"no .sash_manifest section found"* \
-   && $err3 == *"no .sash_ir section found"* ]]; chk 109.10
+   && $err2 == *"no .sash_manifest section found"* ]]; chk 109.10
 
 timeout "${SPEC_COMPILE_TIMEOUT:-$SPEC_TIMEOUT}" "$SASH" -c '/bin/true' -o artifact-fixture >/dev/null 2>art.err
 fixture_rc=$?
-corrupt_artifact() {
-    python3 - "$1" "$2" <<'PY'
+# Inspect or break a binary's `.sash_*` sections: `list BIN` prints their
+# names, `body BIN NAME` prints `.sash_NAME`, and `corrupt BIN NAME FAULT`
+# writes artifact-broken with that section unreadable or not UTF-8.
+artifact_tool() {
+    python3 - "$@" <<'PY'
 import struct
 import sys
 from pathlib import Path
 
-section, fault = sys.argv[1:]
-image = bytearray(Path("artifact-fixture").read_bytes())
+mode, binary = sys.argv[1:3]
+image = bytearray(Path(binary).read_bytes())
 assert image[:6] == b"\x7fELF\x02\x01", "fixture must be little-endian ELF64"
 shoff = struct.unpack_from("<Q", image, 40)[0]
 shentsize, shnum, shstrndx = struct.unpack_from("<HHH", image, 58)
 strings_header = shoff + shentsize * shstrndx
 offset, size = struct.unpack_from("<QQ", image, strings_header + 24)
-names = image[offset:offset + size]
+names = bytes(image[offset:offset + size])
+headers = {}
 for index in range(shnum):
     header = shoff + shentsize * index
     name_offset = struct.unpack_from("<I", image, header)[0]
-    name = names[name_offset:].split(b"\0", 1)[0]
-    if name != (".sash_" + section).encode():
-        continue
-    offset, size = struct.unpack_from("<QQ", image, header + 24)
-    assert size > 0, "fixture artifact must be nonempty"
-    if fault == "unreadable":
-        struct.pack_into("<Q", image, header + 24, len(image) + 1)
-    elif fault == "utf8":
-        image[offset] = 255
-    else:
-        raise AssertionError("unknown fixture fault")
-    Path("artifact-broken").write_bytes(image)
-    break
+    name = names[name_offset:].split(b"\0", 1)[0].decode()
+    if name.startswith(".sash_"):
+        headers[name] = header
+if mode == "list":
+    print(" ".join(sorted(headers)))
+    sys.exit(0)
+section = sys.argv[3]
+header = headers.get(".sash_" + section)
+assert header is not None, "fixture is missing " + section
+offset, size = struct.unpack_from("<QQ", image, header + 24)
+if mode == "body":
+    sys.stdout.write(image[offset:offset + size].decode())
+    sys.exit(0)
+assert mode == "corrupt" and size > 0, "fixture artifact must be nonempty"
+fault = sys.argv[4]
+if fault == "unreadable":
+    struct.pack_into("<Q", image, header + 24, len(image) + 1)
+elif fault == "utf8":
+    image[offset] = 255
 else:
-    raise AssertionError("fixture is missing " + section)
+    raise AssertionError("unknown fixture fault")
+Path("artifact-broken").write_bytes(image)
 PY
 }
 
 # A present but broken section is never an absent/empty artifact.
 ok=1; checked=0
-for section in source ir manifest; do
-    corrupt_artifact "$section" unreadable; patch_rc=$?
+for section in source manifest; do
+    artifact_tool corrupt artifact-fixture "$section" unreadable; patch_rc=$?
     out=$("$SASH" --extract artifact-broken "$section" 2>art.err); rc=$?
     err=$(<art.err)
     [[ $fixture_rc = 0 && $patch_rc = 0 && $rc != 0 && -z $out \
        && $err == *".sash_$section: unreadable:"* ]] || ok=0
     checked=$((checked + 1))
 done
-[[ $ok = 1 && $checked = 3 ]]; chk 109.11
+[[ $ok = 1 && $checked = 2 ]]; chk 109.11
 
 ok=1; checked=0
-for section in source ir manifest; do
-    corrupt_artifact "$section" utf8; patch_rc=$?
+for section in source manifest; do
+    artifact_tool corrupt artifact-fixture "$section" utf8; patch_rc=$?
     out=$("$SASH" --extract artifact-broken "$section" 2>art.err); rc=$?
     err=$(<art.err)
     [[ $fixture_rc = 0 && $patch_rc = 0 && $rc != 0 && -z $out \
        && $err == *".sash_$section: invalid UTF-8:"* ]] || ok=0
     checked=$((checked + 1))
 done
-[[ $ok = 1 && $checked = 3 ]]; chk 109.12
+[[ $ok = 1 && $checked = 2 ]]; chk 109.12
+
+# 109.13 a binary embeds its source and manifest plus the index naming them,
+# and no IR, which came to dominate its size (journal 731). The empty
+# program's binary keeps only the index: it is what lets 109.8 and jir.10
+# read that binary's two absent sections as empty.
+layout=$(artifact_tool list artifact-fixture); layout_rc=$?
+named=$(artifact_tool body artifact-fixture artifacts); named_rc=$?
+empty_layout=$(artifact_tool list emptyartifacts); empty_rc=$?
+empty_named=$(artifact_tool body emptyartifacts artifacts); empty_named_rc=$?
+[[ $fixture_rc = 0 && $layout_rc = 0 && $named_rc = 0 && $empty_rc = 0 \
+   && $empty_named_rc = 0 \
+   && $layout = ".sash_artifacts .sash_manifest .sash_source" \
+   && $named = $'source\nmanifest' \
+   && $empty_layout = .sash_artifacts && $empty_named = "$named" ]]; chk 109.13
+
+# 109.14 extracting the IR is refused with the recipe in its place:
+# --emit-ir on the extracted source, which recreates the IR byte for byte.
+# (A --trace binary's source keeps its notes, which --emit-ir refuses.)
+printf 'int n=3\nif (( n > 2 )) { echo big }\n' > ir.sash
+"$SASH" ir.sash -o irbin >/dev/null 2>&1
+out=$("$SASH" --extract irbin ir 2>art.err); ir_rc=$?
+err=$(<art.err)
+"$SASH" --emit-ir ir.sash >flag-ir.json 2>art.err; flag_rc=$?
+"$SASH" --extract irbin source >ir.sash 2>>art.err; source_rc=$?
+"$SASH" --emit-ir ir.sash >recreated-ir.json 2>>art.err; recreated_rc=$?
+[[ $ir_rc != 0 && -z $out && $err == *"binaries do not embed IR"* \
+   && $err == *"sash --emit-ir"* && $flag_rc = 0 && $source_rc = 0 \
+   && $recreated_rc = 0 && ! -s art.err ]] \
+    && cmp -s flag-ir.json recreated-ir.json; chk 109.14
+
+# 109.15 a broken index is reported, never read as naming no artifact, so
+# the empty program's two absent sections become errors rather than empty.
+artifact_tool corrupt emptyartifacts artifacts unreadable; patch_rc=$?
+ok=1; checked=0
+for section in source manifest; do
+    out=$("$SASH" --extract artifact-broken "$section" 2>art.err); rc=$?
+    err=$(<art.err)
+    [[ $rc != 0 && -z $out && $err == *".sash_artifacts: unreadable:"* ]] || ok=0
+    checked=$((checked + 1))
+done
+[[ $patch_rc = 0 && $ok = 1 && $checked = 2 ]]; chk 109.15
 
 # cli.27-29 `native_output_path`: with no `-o`, the binary is named from the
 # input. The spec runner always passes `-o`, so all three branches here were

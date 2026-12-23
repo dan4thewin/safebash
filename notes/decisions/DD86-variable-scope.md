@@ -293,16 +293,21 @@ itself, or which uncalled functions call it. There is no escape hatch like
 
 SB5116 is checked after typing and lowering, just before SB5050. An error
 in an uncalled function's body is therefore reported first (`ud.41`,
-`pread.23`), and SB5050 waits until every function is called. The note-free
+`pread.23`), and SB5050 waits until every function is called. ~~The note-free
 preparation behind a `--trace` binary's embedded IR skips SB5116 as it skips
 SB5050 (DD#138): a function called only by a note is called in the program
-that runs.
+that runs.~~ A `--trace` program is prepared once, notes included, so a
+function called only by a note is called. (The note-free preparation that
+skipped SB5116 and SB5050 left with the embedded IR, DD#109, 2026-12-23.)
 
 Every call supplies each named parameter (DD#141 rule 3) and the function's
 whole slot signature (DD#100). With every function called, the AI expects
 no parameter or slot type to stay undecided in an accepted program; journal
-730's scans of the spec corpus found none. The state survives only in the
-IR a `--trace` binary embeds, for a function that only a note calls.
+730's scans of the spec corpus found none. ~~The state survives only in the
+IR a `--trace` binary embeds, for a function that only a note calls.~~ That
+IR was its last known carrier, and binaries stopped embedding IR on
+2026-12-23 (DD#109). [Narrowing the IR's nulls](../tasks/narrow-emit-ir-undecided-nulls.md)
+waits on proof that no carrier remains.
 
 Implemented in [journal 730](../journal/730-every-function-is-called.md).
 Specs: `spec/scope.sh` `86.87`-`86.95`.
@@ -974,7 +979,7 @@ collection slots still receive their own function environments.
 
 Resolution distinguishes variable/name operands from literal values and map
 keys. Diagnostics and runtime attest labels recover source spellings;
-`--emit-ir`, embedded IR and embedded source retain the original AST/source.
+`--emit-ir`~~, embedded IR~~ and embedded source retain the original AST/source.
 C output and manifests reuse the checked SSA rather than rebuilding it from
 the original, unqualified AST.
 

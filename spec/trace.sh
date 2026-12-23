@@ -14,10 +14,9 @@
 # (like convert.sh) and its plan is counted in native alone.
 set -eu
 . common.sh
-ir_check=$PWD/ir-json.py
 setup trace
 [[ ${SASH_MODE:-native} != native ]] && exit 0
-plan=22
+plan=24
 echo "1..$plan" >&3
 
 set +e
@@ -189,16 +188,14 @@ rm -f $made
 nb_run '/bin/sh -c "if test -e /dev/fd/99; then echo leaked; else echo closed; fi"'
 [[ $rc = 0 && $out = closed ]]; chk nb.19
 
-# nb.20 the embedded IR describes the program without its notes; the
-# embedded source is the program as written
+# nb.20 the embedded source is the program as written, notes included
 nb_run 'NB embedded
 echo hi'
-ir=$(${SASH:-sash} --extract nb_bin ir)
 src=$(${SASH:-sash} --extract nb_bin source)
-[[ $rc = 0 && $ir == *'"ir_version"'* && $ir != *'"NB"'* && $src == *"NB embedded"* ]]; chk nb.20
+[[ $rc = 0 && $src == *"NB embedded"* ]]; chk nb.20
 
 # nb.21 a note's call is a call: a function only a note calls is reached
-# (SB5116, DD#86), and the note-free preparation does not refuse it
+# (SB5116, DD#86)
 nb_run 'fn head { echo "${A[0]}" }
 fn relay_head { head =A }
 fn greet(who) { echo "hi $who" }
@@ -208,10 +205,36 @@ NB "$(relay_head =words) $(greet $name)"
 echo done'
 [[ $rc = 0 && $out = done && $tl == *"NB first hi bob"* ]]; chk nb.21
 
-# nb.22 ...so the embedded IR shows those functions with no call: nothing
-# decides their signatures, slots or parameter types
-${SASH:-sash} --extract nb_bin ir > nb.json 2>/dev/null
-[[ -s nb.json ]] && python3 "$ir_check" undecided nb.json; chk nb.22
+# A note's reads and calls are ordinary checked ones (rule 5), so a note can
+# decide a type or dispose of an acquisition. The binary's program is checked
+# once, as written; nothing re-checks it with its notes removed.
+
+# nb.23 a DD#141 parameter typed only by a note's call
+nb_run 'fn f(x) { int y=$x; echo $y }
+int n=3
+NB "$(f $n)"
+echo hi'
+[[ $rc = 0 && $out = hi && -z $err && $tl == *"NB 3"* ]]; chk nb.23
+
+# nb.24 a DD#100 slot typed only by a note's call
+nb_run 'fn f { int k=${A[0]}; echo $k }
+int array a=(4)
+NB "$(f =a)"
+echo hi'
+[[ $rc = 0 && $out = hi && -z $err && $tl == *"NB 4"* ]]; chk nb.24
+
+# nb.25 an acquisition disposed of only by a note's forced read (DD#128
+# rule 9), so the next write is legal
+printf '%s\n' 'str x' 'readline x' 'NB "${x:!}"' 'x=foo' 'echo "${x:!}"' > nbacq.sb
+rm -f nbacq acq.log
+nb_compile --trace nbacq.sb -o nbacq
+out="" notes=""
+if (( rc == 0 )); then
+    out=$(timeout "$SPEC_TIMEOUT" ./nbacq <<< input 2>/dev/null 99>acq.log)
+    rc=$?
+    notes=$(cut -d' ' -f3- acq.log)
+fi
+[[ $rc = 0 && $out = foo && -z $err && $notes == *"NB input"* ]]; chk nb.25
 
 set -e
 tally

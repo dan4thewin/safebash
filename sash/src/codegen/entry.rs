@@ -69,13 +69,18 @@ fn panic_payload_message(payload: Box<dyn std::any::Any + Send>) -> String {
 }
 
 /// The verbatim artifacts embedded as ELF note sections by a native
-/// compile: the source (DD#45) plus the IR capture and the manifest
-/// (DD#109). Every native compile supplies all three, including empty bodies.
+/// compile: the source (DD#45) and the manifest (DD#109). Every native
+/// compile supplies both, including empty bodies. Binaries do not embed the
+/// IR; `--emit-ir` renders it from the source on demand (DD#109).
 pub struct Embedded<'a> {
     pub source: &'a str,
-    pub ir: &'a str,
     pub manifest: &'a str,
 }
+
+/// The note section naming, one per line, the artifacts a binary embeds.
+/// The linker drops a zero-length section, so an empty source or manifest is
+/// absent; the index is what tells extraction that it is empty, not missing.
+pub(crate) const ARTIFACT_INDEX: &str = ".sash_artifacts";
 
 pub fn compile_ssa(program: &SsaProgram, embedded: Embedded, isa: OwnedTargetIsa) -> Vec<u8> {
     let obj_builder =
@@ -455,9 +460,9 @@ fn emit_terminal_call(
         .trap(cranelift_codegen::ir::TrapCode::user(1).unwrap());
 }
 
-/// DD#45/DD#109: embed the source, the IR capture and the manifest as
-/// `.sash_source` / `.sash_ir` / `.sash_manifest` ELF note sections
-/// (retrievable via `--extract`). All three are embedded verbatim: the
+/// DD#45/DD#109: embed the source and the manifest as `.sash_source` /
+/// `.sash_manifest` ELF note sections (retrievable via `--extract`), plus the
+/// [`ARTIFACT_INDEX`] naming them. Both are embedded verbatim: the
 /// coercion/rewrite recorder lived in the old CST→IR lowerer and was removed
 /// with tree-sitter (commit 73caecf); structural bash→sash-native rewriting
 /// now lives in the separate `sash-convert` crate.
@@ -465,15 +470,20 @@ fn emit_terminal_call(
 /// Note sections survive `ld --gc-sections --strip-debug`, which is why the
 /// source section has been readable since DD#45.
 fn embed_artifacts(product: &mut cranelift_object::ObjectProduct, embedded: &Embedded) {
-    for (name, body) in [
-        (&b".sash_source"[..], embedded.source),
-        (&b".sash_ir"[..], embedded.ir),
-        (&b".sash_manifest"[..], embedded.manifest),
-    ] {
+    let artifacts = [("source", embedded.source), ("manifest", embedded.manifest)];
+    let index: String = artifacts
+        .iter()
+        .map(|(name, _)| format!("{name}\n"))
+        .collect();
+    let sections = artifacts
+        .into_iter()
+        .map(|(name, body)| (format!(".sash_{name}"), body))
+        .chain([(ARTIFACT_INDEX.to_string(), index.as_str())]);
+    for (name, body) in sections {
         let section_id =
             product
                 .object
-                .add_section(vec![], name.to_vec(), object::SectionKind::Note);
+                .add_section(vec![], name.into_bytes(), object::SectionKind::Note);
         product
             .object
             .append_section_data(section_id, body.as_bytes(), 1);
@@ -524,7 +534,6 @@ mod tests {
     fn codegen_ice_becomes_an_error_not_a_stacktrace() {
         let embedded = Embedded {
             source: "",
-            ir: "inert test artifact\n",
             manifest: "",
         };
         let ssa = crate::ssa::SsaProgram::new();
@@ -549,7 +558,6 @@ mod tests {
     fn a_reachable_function_template_is_an_invariant_violation() {
         let embedded = Embedded {
             source: "",
-            ir: "inert test artifact\n",
             manifest: "",
         };
         let mut ssa = crate::ssa::SsaProgram::new();

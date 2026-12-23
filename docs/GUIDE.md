@@ -232,12 +232,13 @@ The package records source-taint enforcement separately from the SSA gate.
 IR, native and C output reach the shared backstop; `--no-taint` records
 bypass rather than successful verification. `--no-taint-cst` bypasses source
 enforcement only. Source taint analysis is still computed under bypass.
-Manifest retains its earlier admission boundary. One driver-prepared IR/
-manifest bundle supplies standalone IR output or native embedding; codegen
-does not serialize independently. JSON qualifies producer-filesystem command
-resolution and native Linux lowering observations, and explicitly marks
-portable signal plans unavailable. Regex syntax belongs to the selected
-consumer engine; JSON carries no regex certificate or check-history protocol.
+Manifest retains its earlier admission boundary. The driver renders the
+manifest once, for `--manifest` or native embedding, and the IR only for
+`--emit-ir`; codegen does not serialize independently. JSON qualifies
+producer-filesystem command resolution and native Linux lowering
+observations, and explicitly marks portable signal plans unavailable. Regex
+syntax belongs to the selected consumer engine; JSON carries no regex
+certificate or check-history protocol.
 None of these records authenticates edited JSON or establishes target support.
 
 The existing loop-control validator also retains lexical `break`/`continue`
@@ -889,8 +890,8 @@ failures, reaps, exit status and `NB` notes to fd 99, or to a private `/tmp`
 file when fd 99 is not open at launch. Codegen lowers `NB` like `echo`'s
 words into `sash_trace_begin`/`part`/`end`, without touching status; both
 runtime variants define those functions, and only the trace variant records.
-`NB` is refused outside native `--trace`, and the IR embedded in a traced
-binary is prepared with its notes removed. The independent
+`NB` is refused outside native `--trace`, and a traced binary's embedded
+source keeps its notes. The independent
 [`sash-trace-augment`](../sash-trace/README.md) writes such notes
 automatically: it prints equivalent source from `--emit-ir` with notes at
 function entries, branch arms, loop bodies and scalar stores.
@@ -898,10 +899,14 @@ Concurrent processes can record in either order; in particular a child's
 `exec` record can precede its parent's `fork` record. Tracing adds no
 cross-process synchronization.
 
-Native executables embed source, IR and command-manifest text.
-`--extract` retrieves their original bytes. `--emit-ir` renders inert
-[JSON version 12](IR.md): the pre-binding source-shaped tree plus linked
-compiler facts, after the shared SSA taint gate. It retains handlers,
+Native executables embed source and command-manifest text, with a
+`.sash_artifacts` index naming them; `--extract` retrieves their original
+bytes. They do not embed the IR, which came to dominate their size (DD#109):
+`--emit-ir` on the extracted source, given the original options, recreates
+it, except for a `--trace` binary, whose notes `--emit-ir` refuses.
+`--emit-ir` renders inert [JSON version 12](IR.md): the pre-binding
+source-shaped tree plus linked compiler facts, after the shared SSA taint
+gate. It retains handlers,
 best-effort markers, compound updates and C-style loop sections.
 Consumers must refuse unknown versions and unsupported constructs rather
 than erase their semantics. `--manifest` reports dependencies retained by

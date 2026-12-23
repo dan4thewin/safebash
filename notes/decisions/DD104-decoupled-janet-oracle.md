@@ -24,8 +24,9 @@ supersedes: DD15
    literal validation in the consumer's selected engine and shared `r?`
    proof remaining in the frontend. No regex certificate or check-history
    protocol is required. Existing provenance does not authenticate edited JSON.
-7. Standalone and embedded IR use one driver-prepared artifact; extraction
-   reads its original bytes rather than translating or regenerating it (DD109).
+7. `--emit-ir` is the IR's only output. Native binaries do not embed it
+   (DD109, 2026-12-23); `--emit-ir` on a binary's extracted source recreates
+   it, given the build's IR-relevant options.
 
 ---
 
@@ -182,8 +183,10 @@ for those shared producers.
 DG selected **"use the backstop"** on 2026-12-02. IR serialization follows
 the shared SSA taint verifier, retaining `--no-taint-cst` and `--no-taint`
 with truthful provenance. Native/C admission is otherwise unchanged;
-manifest remains on its earlier path. The driver prepares artifact text
-once for stdout or native embedding. Extraction remains a verbatim read.
+manifest remains on its earlier path. ~~The driver prepares artifact text
+once for stdout or native embedding. Extraction remains a verbatim read.~~
+The driver renders the IR text once, for stdout; binaries have not embedded
+it since 2026-12-23 (DD109).
 
 The supplemental lowering facts are not a complete CFG or portable signal
 plan. JSON7 removes the former regex dialect/proof placeholders: DG's

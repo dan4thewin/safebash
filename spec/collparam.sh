@@ -845,10 +845,9 @@ first'
 printf '%s\n' 'fn first { array items=(word); echo ${items[0]} }; first' > bindings.sash
 "${SASH:-sash}" --emit-ir bindings.sash > bindings.ir 2>bindings.err; flag_rc=$?
 "${SASH:-sash}" bindings.sash -o bindings-bin >/dev/null 2>>bindings.err; native_rc=$?
-embedded=$("${SASH:-sash}" --extract bindings-bin ir 2>>bindings.err); extract_rc=$?
 source=$("${SASH:-sash}" --extract bindings-bin source 2>>bindings.err); source_rc=$?
-[[ $flag_rc = 0 && $native_rc = 0 && $extract_rc = 0 && $source_rc = 0 \
-   && $(<bindings.ir) = "$embedded" && $source = "$(<bindings.sash)" ]] \
+[[ $flag_rc = 0 && $native_rc = 0 && $source_rc = 0 \
+   && $source = "$(<bindings.sash)" ]] \
    && python3 "$ir_check" source_names bindings.ir; chk jir.11
 
 # A subscript does not turn an unknown name or a scalar into a collection.

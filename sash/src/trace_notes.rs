@@ -1,13 +1,11 @@
 //! Trial DD#138: `NB` trace notes and the `--trace` descriptor.
 //!
 //! A note is admitted only when compiling natively with `--trace`, and only
-//! as a standalone statement directly in a body. That placement is what lets
-//! [`strip`] remove notes exactly when the embedded IR is prepared without
-//! them. Under `--trace` the runtime owns [`TRACE_FD`], so a source that names
-//! it is refused.
+//! as a standalone statement directly in a body. Under `--trace` the runtime
+//! owns [`TRACE_FD`], so a source that names it is refused.
 
 use crate::diagnostic::Diagnostic;
-use crate::ir::{Body, ExprKind, Program, Statement, StmtKind, StructuralChildMut};
+use crate::ir::{ExprKind, Program, Statement, StmtKind};
 
 /// The descriptor the `--trace` runtime writes its records to.
 pub(crate) const TRACE_FD: i64 = 99;
@@ -88,42 +86,4 @@ fn inline_children(stmt: &Statement) -> Vec<&Statement> {
         | StmtKind::Group(_)
         | StmtKind::ArithTest(_) => vec![],
     }
-}
-
-/// Remove every note, for the embedded IR (DG's interim choice, trial
-/// DD#138). [`check`] has already confined notes to body statements.
-pub(crate) fn strip(program: &mut Program) {
-    for body in program.bodies_mut() {
-        strip_body(body);
-    }
-}
-
-fn strip_body(body: &mut Body) {
-    body.retain(|stmt| !is_note(stmt));
-    for stmt in body.iter_mut() {
-        strip_within(stmt);
-    }
-}
-
-fn strip_within(stmt: &mut Statement) {
-    // SB5113 refuses a note anywhere in a capture, so this removes nothing;
-    // it keeps the walk total over what a statement holds.
-    for capture in stmt.captures_mut() {
-        strip_within(capture.producer_mut().statement_mut());
-    }
-    for child in stmt.structural_children_mut() {
-        match child {
-            StructuralChildMut::Body(body) => strip_body(body),
-            StructuralChildMut::Inline(stmts) => stmts.iter_mut().for_each(strip_within),
-        }
-    }
-}
-
-/// Whether the program contains any note.
-pub(crate) fn has_notes(program: &Program) -> bool {
-    let mut found = false;
-    for body in program.bodies() {
-        crate::ir::walk_stmt_tree(body, &mut |stmt| found |= is_note(stmt));
-    }
-    found
 }

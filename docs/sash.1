@@ -11,7 +11,7 @@ sash \- compile safebash programs to static Linux executables
 .br
 .B sash \-\-extract
 .I binary
-.RB [ source | ir | manifest ]
+.RB [ source | manifest ]
 .SH DESCRIPTION
 .B sash
 compiles safebash, a deliberately constrained, Bash-derived language.
@@ -133,13 +133,17 @@ external programs may themselves need.
 Read an embedded artifact from an existing executable, without compiling
 source or executing the binary.
 An optional following selector chooses
-.BR source ,
-.B ir
+.B source
 or
 .BR manifest ;
 the default is
 .BR source .
 An invalid selector or an unreadable or missing artifact is an error.
+Executables do not embed IR: the selector
+.B ir
+is refused with a pointer to
+.B \-\-emit\-ir
+on the extracted source.
 .TP
 .BI \-\-heap-size= size
 Set the generated program's runtime heap reservation.
@@ -221,8 +225,12 @@ JSON records check provenance and target qualifications; it does not
 authenticate edited data or prove an independent target supports the program.
 Extraction is a separate artifact-reading operation.
 .PP
-Native executables embed the source, IR and command manifest for
-.BR \-\-extract .
+Native executables embed the source and command manifest for
+.BR \-\-extract ,
+with an index naming them.
+They do not embed the IR, which would dominate their size;
+.B \-\-emit\-ir
+recreates it from the extracted source, given the original options.
 Embedded source is recoverable text, not encrypted or authenticated.
 .PP
 Source checks, runtime validation and temporary-object writing preserve an

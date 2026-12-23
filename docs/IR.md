@@ -1,8 +1,9 @@
 # JSON IR, version 12
 
 `sash --emit-ir FILE.sb` writes one UTF-8 JSON document, pretty-printed with
-two-space indentation and a final newline. Every native compile embeds the
-same prepared text; `sash --extract PROGRAM ir` returns it verbatim. Versions
+two-space indentation and a final newline. Native binaries do not embed it
+(DD#109); `--emit-ir`, given the original options, recreates it from the
+source that `sash --extract PROGRAM` returns. Versions
 1-5 were Janet data; version 6 introduced JSON. Version 7 removed the
 `regex_dialect` qualification and `target_regex_proofs` placeholder.
 Version 8 adds retained stage-redirect timing and parent-target snapshots.
@@ -18,8 +19,8 @@ a function node's `parameters` and the leading `parameters` of its scalar
 signature. It also stops producing `arith_compound_assign`: a write used as a
 `(( … ))` statement's operand is rejected rather than hoisted, so every
 compound assignment lowers to an assignment statement. A consumer must
-recognize the version explicitly;
-extraction does not upgrade old artifacts.
+recognize the version explicitly; nothing upgrades an older document,
+including one recovered from a binary built before 2026-12-23 (DD#109).
 
 The document separates the source-shaped `program` from linked, retained
 compiler `facts`. It is inert data, not executable SSA or a C++ runtime-call
@@ -301,10 +302,7 @@ owners and identities.
 Temporary predicate-scope binders can lack a row in `types.bindings`.
 Their lexical identity remains present; the missing row is not a default type.
 Exported IR gives every parameter its row: every function there has a call
-(SB5116, DD#86), and a call decides each parameter (DD#141). The IR that a
-`--trace` binary embeds is prepared with its notes removed (DD#138 rule 8),
-so an unannotated parameter of a function that only a note calls lacks its
-row there. An annotated parameter always has its row.
+(SB5116, DD#86), and a call decides each parameter (DD#141).
 
 A collection type is `{kind: "array" or "map", element: "int" or "string"}`.
 Assignment interpretation is either `scalar {target: scalar_type?,
@@ -329,9 +327,7 @@ integer literal, converted value and collection element type are distinct.
 
 An unavailable collection signature is different from zero arguments or a
 known count with unresolved slot types. Exported IR has neither, because
-every function there has a call (SB5116, DD#86). In the IR a `--trace`
-binary embeds, a function that only a note calls has no signature, and one
-that only such functions call can have a count with unresolved slot types.
+every function there has a call (SB5116, DD#86).
 A call's leading scalar actuals bind `parameters`; `arity` and `defects`
 describe only the remaining actuals, which the function's `args` holds.
 

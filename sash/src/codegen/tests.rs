@@ -468,7 +468,6 @@ mod invariant_tests {
                 &ssa,
                 Embedded {
                     source: "",
-                    ir: "",
                     manifest: "",
                 },
                 crate::native::Target::host().unwrap().isa().unwrap(),

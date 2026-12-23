@@ -232,7 +232,8 @@ preprocessor and global `ARITH_MAP` are gone.)
 - `ssa.rs` — SSA representation (and printing)
 - `codegen/` — Cranelift code generation
   - `entry.rs` — compile_to_object, compile_ssa, lower_inst dispatch,
-    `embed_sash_source` (the `.sash_source` ELF section)
+    `embed_artifacts` (the `.sash_source`, `.sash_manifest` and
+    `.sash_artifacts` ELF sections)
   - `types.rs` — VarSlot, ExternFuncs, InstCtx
   - `arithmetic.rs` — emit_arith_op
   - `commands.rs` — lower_echo, lower_exec (fork/exec path)
@@ -253,12 +254,12 @@ preprocessor and global `ARITH_MAP` are gone.)
   localises a bug to one backend
 - `emit_ir.rs` / `emit_ir/` — `--emit-ir`, inert JSON source structure and
   retained checked facts after the SSA backstop (DD#104; `docs/IR.md`).
-  One driver-prepared artifact also supplies native embedding.
+  Native binaries do not embed it (DD#109).
 
 **Gone, despite what older notes say:** `emit_janet.rs` (the in-tree Janet
 backend, removed by DD#104 in favour of the `--emit-ir` seam),
 `emit_source.rs` (the `.sash_source` text now comes from
-`codegen/entry.rs::embed_sash_source`), and `oracle.rs`. There is no
+`codegen/entry.rs::embed_artifacts`), and `oracle.rs`. There is no
 `printer.rs`, `ssa_printer.rs`, `lower.rs`, `validator.rs`, `rule.rs`,
 `rules/`, `taint.rs`, or `known_externals.rs` under `sash/src` either —
 `known_externals.rs` belongs to `sash-convert`.

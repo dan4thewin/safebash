@@ -6,21 +6,22 @@ component: [sash, sash-trace, sash-cpp]
 depends:
   - DD138-trace-runtime-and-nb
 gates:
-  - "exported and embedded IR can carry NB without consumers misreading it"
+  - "exported IR can carry NB without consumers misreading it (this also said \"and embedded\"; binaries embed no IR since 2026-12-23, DD109)"
   - "the transpiler track agrees the wire change before it lands"
 
 # NB on the wire
 
 Trial [DD#138](../decisions/DD138-trace-runtime-and-nb.md) keeps `NB` out of
-exported IR and embeds a `--trace` binary's IR with its notes removed. DG
-chose that interim on 2026-12-09 and backlogged the alternative: an `nb`
+exported IR~~ and embeds a `--trace` binary's IR with its notes removed~~.
+DG chose that interim on 2026-12-09 and backlogged the alternative: an `nb`
 builtin tag in the wire vocabulary, documented in `docs/IR.md`, with an IR
 version bump so strict consumers refuse rather than misread it.
 
 This is a shared frontend/wire change. Coordinate with the C++ transpiler
 track before editing the producer; the consumer would refuse NB until it has
-its own trace support. Removing the interim also removes the second,
-note-free preparation in `compile_native` and its dead-variable exception.
+its own trace support. ~~Removing the interim also removes the second,
+note-free preparation in `compile_native` and its dead-variable exception.~~
+That preparation left with the embedded IR on 2026-12-23 (below).
 
 ## Backlog grooming, 2026-12-12
 
@@ -45,3 +46,22 @@ the note above requires. The NB wire form itself remains backlogged.
 which lists each `$(exec f)` in a new `isolated_captures` fact. sash-trace's
 `IR_VERSION` moved in the same change; its printer already renders the
 capture as authored. The NB wire form itself remains backlogged.
+
+## The embedded IR leaves, 2026-12-23
+
+On DG's directive, binaries no longer embed the IR
+([DD#109](../decisions/DD109-artifacts-on-every-compile.md),
+[journal 731](../journal/731-the-ir-leaves-the-binary.md)). The note-free
+preparation went with it, fixing
+[a bug](bug-note-free-preparation-rejects-valid-trace-programs.md) that
+this task was the AI's recommended fix for. The gate's embedded half is
+moot, and `--emit-ir` remains the only IR output; it still refuses NB
+(SB5110).
+
+What is left to motivate the wire form: `--emit-ir` on a traced program, and
+recreating a traced binary's IR from its extracted source, which DD#109 lists
+as a limit of the recipe.
+
+FLAG for DG: is the wire form still wanted? As the AI reads this task, much
+of its motivation went with the embedded IR: the wire form would have let
+that IR describe the program as written and retired the second preparation.

@@ -192,9 +192,10 @@ These follow from existing rules or were chosen strict-first:
   function that is not called (DD86, SB5116; journals 728 and 730), so no
   accepted program has an undecided parameter. The split now decides only
   which error comes first: the int target is a type error, reported before
-  SB5116 (`141.62`), while the arithmetic use reports SB5116 alone. The
+  SB5116 (`141.62`), while the arithmetic use reports SB5116 alone. ~~The
   undecided state itself survives only in the IR a `--trace` binary embeds,
-  for a function that only a note calls (DD138 rule 8).
+  for a function that only a note calls (DD138 rule 8).~~ That embedded IR,
+  the state's last known carrier, left binaries on 2026-12-23 (DD109).
 - SB5115's advice names what the actual became. For a parameter it says to
   read that parameter by name; for one beyond them, the `args` cell; for a
   `_` parameter, that the actual is discarded and the parameter must be

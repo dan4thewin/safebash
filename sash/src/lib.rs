@@ -382,7 +382,7 @@ fn kind_from_metadata(md: &std::fs::Metadata) -> FileKind {
 const USAGE: &str = "\
 Usage: sash [OPTION]... <script.sh>
        sash [OPTION]... -c 'script'
-       sash --extract <binary> [source|ir|manifest]
+       sash --extract <binary> [source|manifest]
 
   -c 'script'         compile SCRIPT, given inline
   -o <output>         write the binary to OUTPUT
@@ -394,7 +394,7 @@ Usage: sash [OPTION]... <script.sh>
   --manifest          print the program manifest on stdout
   --extract <binary> [section]
                       print an embedded section of BINARY: source
-                      (default), ir, or manifest (DD#45, DD#109)
+                      (default) or manifest (DD#45, DD#109)
   --no-taint          disable all taint checking (DD#82 escape hatch)
   --trace             link the debug runtime: fork, exec, reap, cd, exit and
                       NB notes are recorded to fd 99 (trial DD#138)
@@ -493,22 +493,7 @@ struct ValidationFacts {
     ssa_taint: Option<TaintEnforcement>,
 }
 
-/// Which program a preparation describes (trial DD#138).
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Notes {
-    /// The program as written: notes admitted only under native `--trace`.
-    Keep,
-    /// The same program with every note removed, for the embedded IR. Its
-    /// parse warnings were already reported, and a variable read only by a
-    /// note is not dead in the program that runs.
-    Strip,
-}
-
 fn prepare_program(input: &str, text: &str, flags: &[&str]) -> PreparedProgram {
-    prepare_program_with(input, text, flags, Notes::Keep)
-}
-
-fn prepare_program_with(input: &str, text: &str, flags: &[&str], notes: Notes) -> PreparedProgram {
     let regex_syntax = if flags.contains(&"--skip-regex-validation") {
         regex_validate::Syntax::Consumer
     } else {
@@ -522,13 +507,12 @@ fn prepare_program_with(input: &str, text: &str, flags: &[&str], notes: Notes) -
         },
         ssa_taint: None,
     };
-    let trace = flags.contains(&"--trace");
     let mut source = prepare_source(
         input,
         text,
         validation.source_taint,
         regex_syntax,
-        (notes, trace),
+        flags.contains(&"--trace"),
     );
 
     // Transform-time compile errors precede the dead-variable gate for every backend.
@@ -561,9 +545,9 @@ fn prepare_program_with(input: &str, text: &str, flags: &[&str], notes: Notes) -
 
     // DD#86: more-specific semantic/type/transform errors win over SB5116
     // and SB5050; an unreached function's dead locals wait for it.
-    let uncalled = uncalled_functions(&source.bound, notes);
+    let uncalled = validate::check_uncalled_functions(&source.bound);
     reject_bound_diagnostics(input, &source.names, uncalled);
-    let dead = dead_variables(&source.bound, &source.names, notes);
+    let dead = validate::check_dead_variables(&source.bound, &source.names);
     reject_bound_diagnostics(input, &source.names, dead);
 
     PreparedProgram {
@@ -579,9 +563,9 @@ fn prepare_source(
     text: &str,
     source_taint: TaintEnforcement,
     regex_syntax: regex_validate::Syntax,
-    notes: (Notes, bool),
+    trace: bool,
 ) -> CheckedSource {
-    let (readable, commands) = parse_and_resolve(input, text, regex_syntax, notes);
+    let (readable, commands) = parse_and_resolve(input, text, regex_syntax, trace);
     let (bound, names) = bindings::resolve(&readable, text);
     let (types, semantics, mut binding_facts) =
         run_semantic_checks(input, &bound, source_taint, &names);
@@ -606,39 +590,12 @@ fn prepare_source(
     }
 }
 
-/// SB5116, except in the note-free preparation: a function called only by a
-/// note is called in the program that runs (trial DD#138).
-fn uncalled_functions(bound: &ir::Program, notes: Notes) -> Vec<diagnostic::Diagnostic> {
-    match notes {
-        Notes::Keep => validate::check_uncalled_functions(bound),
-        Notes::Strip => Vec::new(),
-    }
-}
-
-/// SB5050, except in the note-free preparation: a variable read only by a
-/// note is not dead in the program that runs (trial DD#138).
-fn dead_variables(
-    bound: &ir::Program,
-    names: &bindings::SourceNames,
-    notes: Notes,
-) -> Vec<diagnostic::Diagnostic> {
-    match notes {
-        Notes::Keep => validate::check_dead_variables(bound, names),
-        Notes::Strip => Vec::new(),
-    }
-}
-
-/// Trial DD#138: admit the program's notes, or remove them all.
-fn apply_notes(input: &str, readable: &mut ir::Program, (notes, trace): (Notes, bool)) {
-    match notes {
-        Notes::Keep => {
-            let diags = trace_notes::check(readable, trace);
-            if !diags.is_empty() {
-                print_diags(input, &diags);
-                std::process::exit(1);
-            }
-        }
-        Notes::Strip => trace_notes::strip(readable),
+/// Trial DD#138: notes are admitted only under native `--trace`.
+fn check_notes(input: &str, readable: &ir::Program, trace: bool) {
+    let diags = trace_notes::check(readable, trace);
+    if !diags.is_empty() {
+        print_diags(input, &diags);
+        std::process::exit(1);
     }
 }
 
@@ -659,7 +616,7 @@ fn parse_and_resolve(
     input: &str,
     source: &str,
     regex_syntax: regex_validate::Syntax,
-    notes: (Notes, bool),
+    trace: bool,
 ) -> (ir::Program, resolve::ResolvedCommands) {
     let (program, parse_diags) = match parse::parse(source) {
         Ok(result) => result,
@@ -669,20 +626,16 @@ fn parse_and_resolve(
         }
     };
     let mut program = program;
-
-    // A note-free re-preparation already reported its warnings.
-    if notes.0 == Notes::Keep {
-        print_diags(input, &parse_diags);
-    }
+    print_diags(input, &parse_diags);
 
     // Structural validation (heredoc/export/declare/… rejections) runs
     // FIRST, before resolution: an unsupported construct must surface its
     // own diagnostic, not a spurious SB4032 on the tokens it leaves behind
     // (e.g. a rejected heredoc leaks its body lines as bare commands).
     run_structural_checks(input, &mut program, regex_syntax);
-    // Trial DD#138: notes are admitted or removed before resolution, so a
-    // command named only inside a note is never resolved or exported.
-    apply_notes(input, &mut program, notes);
+    // Trial DD#138: notes are admitted before resolution, so an inadmissible
+    // note is reported ahead of anything its words would resolve.
+    check_notes(input, &program, trace);
 
     // DD#23: resolve external command heads to absolute paths BEFORE the
     // taint/type checks, so they see the real exec form (`/usr/bin/cat`,
@@ -1031,7 +984,7 @@ fn transform_or_exit(input: &str, source: &CheckedSource) -> crate::ssa::SsaProg
 /// proceeds to native codegen).
 fn maybe_emit_alt_output(input: &str, flags: &[&str], prepared: &mut PreparedProgram) -> bool {
     if flags.contains(&"--emit-ir") {
-        print!("{}", prepare_artifacts(input, flags, prepared).ir);
+        emit_ir_to_stdout(input, flags, prepared);
         return true;
     }
     if flags.contains(&"--emit-c") {
@@ -1045,21 +998,11 @@ fn maybe_emit_alt_output(input: &str, flags: &[&str], prepared: &mut PreparedPro
     false
 }
 
-struct PreparedArtifacts {
-    ir: String,
-    manifest: String,
-}
-
-fn prepare_artifacts(
-    input: &str,
-    flags: &[&str],
-    prepared: &mut PreparedProgram,
-) -> PreparedArtifacts {
+/// `--emit-ir`: the inert JSON capture (DD#104), after the SSA taint backstop.
+/// Native binaries do not embed it (DD#109).
+fn emit_ir_to_stdout(input: &str, flags: &[&str], prepared: &mut PreparedProgram) {
     run_ssa_taint_gate(input, prepared, flags);
-    PreparedArtifacts {
-        ir: emit_ir::emit_ir(prepared),
-        manifest: manifest_text(&prepared.source.commands),
-    }
+    print!("{}", emit_ir::emit_ir(prepared));
 }
 
 /// `--emit-c`: lower to SSA, emit C source to stdout. The C oracle
@@ -1080,7 +1023,7 @@ fn emit_c_to_stdout(input: &str, flags: &[&str], prepared: &mut PreparedProgram)
     print!("{}", emit_c::emit_c(&prepared.ssa));
 }
 
-/// `--extract <binary> [source|ir|manifest]`: dump one embedded artifact
+/// `--extract <binary> [source|manifest]`: dump one embedded artifact
 /// section from a compiled binary. The section defaults to `source`, so the
 /// DD#45 spelling `--extract <binary>` keeps its original meaning.
 fn dump_sash_source(args: &[String]) {
@@ -1093,22 +1036,25 @@ fn dump_sash_source(args: &[String]) {
         .unwrap_or_else(native_error);
     let binary_path = &args[2];
     let which = args.get(3).map(String::as_str).unwrap_or("source");
-    let section = match which {
-        "source" => ".sash_source",
-        "ir" => ".sash_ir",
-        "manifest" => ".sash_manifest",
-        other => {
+    match which {
+        "source" | "manifest" => {}
+        "ir" => {
             eprintln!(
-                "sash: --extract: unknown section `{other}` (expected source, ir, or manifest)"
+                "sash: --extract: binaries do not embed IR (DD#109); \
+                 run `sash --emit-ir` on the extracted source"
             );
             std::process::exit(1);
         }
-    };
+        other => {
+            eprintln!("sash: --extract: unknown section `{other}` (expected source or manifest)");
+            std::process::exit(1);
+        }
+    }
     let data = std::fs::read(binary_path).unwrap_or_else(|e| {
         eprintln!("sash: {}: {}", binary_path, e);
         std::process::exit(1);
     });
-    match read_artifact_section(&data, section) {
+    match read_artifact_section(&data, which) {
         Ok(source) => print!("{source}"),
         Err(msg) => {
             eprintln!("sash: {binary_path}: {msg}");
@@ -1117,16 +1063,17 @@ fn dump_sash_source(args: &[String]) {
     }
 }
 
-/// Read one embedded artifact section body out of an object-file image.
+/// Read one embedded artifact's section body out of an object-file image.
 ///
 /// An unreadable section reports the underlying error rather than claiming
 /// the section is absent, which is what the previous loop did.
-fn read_artifact_section(image: &[u8], section: &str) -> Result<String, String> {
+fn read_artifact_section(image: &[u8], artifact: &str) -> Result<String, String> {
     use object::read::{Object, ObjectSection};
+    let section = format!(".sash_{artifact}");
     let obj =
         object::read::File::parse(image).map_err(|e| format!("not a valid object file: {e}"))?;
-    let Some(found) = obj.sections().find(|s| s.name() == Ok(section)) else {
-        if empty_artifact_section(&obj, section) {
+    let Some(found) = obj.sections().find(|s| s.name() == Ok(section.as_str())) else {
+        if empty_artifact(&obj, artifact)? {
             return Ok(String::new());
         }
         return Err(format!("no {section} section found"));
@@ -1139,13 +1086,21 @@ fn read_artifact_section(image: &[u8], section: &str) -> Result<String, String> 
         .map_err(|e| format!("{section}: invalid UTF-8: {e}"))
 }
 
-/// The linker drops empty source/manifest sections; the mandatory, nonempty IR
-/// also identifies an empty-source binary. Source keeps older outputs readable.
-fn empty_artifact_section(obj: &object::read::File<'_>, section: &str) -> bool {
-    use object::read::Object;
-    matches!(section, ".sash_source" | ".sash_manifest")
-        && (obj.section_by_name(".sash_source").is_some()
-            || obj.section_by_name(".sash_ir").is_some())
+/// The linker drops an empty source or manifest section. The binary's
+/// artifact index says which it embeds; an older output without one is
+/// identified by its source. A broken index is reported, never read as
+/// naming nothing.
+fn empty_artifact(obj: &object::read::File<'_>, artifact: &str) -> Result<bool, String> {
+    use object::read::{Object, ObjectSection};
+    let Some(index) = obj.section_by_name(codegen::ARTIFACT_INDEX) else {
+        return Ok(obj.section_by_name(".sash_source").is_some());
+    };
+    let names = index
+        .data()
+        .map_err(|e| format!("{}: unreadable: {e}", codegen::ARTIFACT_INDEX))?;
+    Ok(names
+        .split(|&byte| byte == b'\n')
+        .any(|name| name == artifact.as_bytes()))
 }
 
 struct ParsedCli<'a> {
@@ -1297,26 +1252,6 @@ fn native_error<T>(message: String) -> T {
     std::process::exit(1);
 }
 
-/// The artifacts a native binary embeds. DG's interim choice (trial DD#138):
-/// the IR describes the program without its notes; the manifest still covers
-/// what they run.
-fn native_artifacts(
-    input: &str,
-    source: &str,
-    flags: &[&str],
-    prepared: &mut PreparedProgram,
-) -> PreparedArtifacts {
-    if !trace_notes::has_notes(&prepared.source.readable) {
-        return prepare_artifacts(input, flags, prepared);
-    }
-    run_ssa_taint_gate(input, prepared, flags);
-    let mut stripped = prepare_program_with(input, source, flags, Notes::Strip);
-    PreparedArtifacts {
-        ir: prepare_artifacts(input, flags, &mut stripped).ir,
-        manifest: manifest_text(&prepared.source.commands),
-    }
-}
-
 fn compile_native(
     input: &str,
     source: &str,
@@ -1328,15 +1263,15 @@ fn compile_native(
         .native
         .as_ref()
         .expect("native mode has target options");
-    let artifacts = native_artifacts(input, source, &parsed.flags, prepared);
+    run_ssa_taint_gate(input, prepared, &parsed.flags);
+    let manifest = manifest_text(&prepared.source.commands);
     let runtime = options.runtime_path().unwrap_or_else(native_error);
     let isa = options.target.isa().unwrap_or_else(native_error);
 
     let ssa = &prepared.ssa;
     let embedded = codegen::Embedded {
         source,
-        ir: &artifacts.ir,
-        manifest: &artifacts.manifest,
+        manifest: &manifest,
     };
     let obj_bytes = match codegen::compile_to_object(ssa, embedded, isa) {
         Ok(bytes) => bytes,
@@ -1546,7 +1481,7 @@ fn unused {
         break
     }
 }
-NB "$(unused)"
+unused
 "#;
 
     const INTRINSIC_RESULTS: &str = r#"str missing=$(- getenv SASH_CPP_RESULT_MISSING)
@@ -1677,12 +1612,10 @@ echo $n
     }
 
     #[test]
-    fn prepared_loop_transfers_keep_body_boundaries_and_unused_definitions() {
+    fn prepared_loop_transfers_keep_body_boundaries_and_function_definitions() {
         use validate::LoopTransferKind::{Break, Continue};
-        // A note is `unused`'s only caller (SB5116), so it has none in the
-        // note-free preparation that builds a `--trace` binary's embedded IR.
         for flags in [&[][..], &["--no-taint-cst"][..], &["--no-taint"][..]] {
-            let prepared = prepare_program_with("loop-bodies.sb", LOOP_BODIES, flags, Notes::Strip);
+            let prepared = prepare_program("loop-bodies.sb", LOOP_BODIES, flags);
             assert_loop_destinations(
                 &prepared,
                 &[
@@ -2243,7 +2176,7 @@ EXIT { /bin/date }
             EXEC_TARGETS_SOURCE,
             TaintEnforcement::Enforced,
             regex_validate::Syntax::Plan9,
-            (Notes::Keep, false),
+            false,
         );
         let readable = source_statements(&source.readable);
         let bound = source_statements(&source.bound);
@@ -2311,7 +2244,7 @@ EXIT { /bin/date }
             "exec echo original\n",
             TaintEnforcement::Enforced,
             regex_validate::Syntax::Plan9,
-            (Notes::Keep, false),
+            false,
         );
         let id = source.readable.statements[0].source.id.unwrap();
         std::rc::Rc::make_mut(&mut source.commands)
@@ -3368,7 +3301,7 @@ echo $(len incoming)
 "#,
             TaintEnforcement::Enforced,
             regex_validate::Syntax::Plan9,
-            (Notes::Keep, false),
+            false,
         );
         assert!(
             source
@@ -3398,7 +3331,7 @@ echo $(len incoming)
             SOURCE,
             TaintEnforcement::Enforced,
             regex_validate::Syntax::Plan9,
-            (Notes::Keep, false),
+            false,
         );
         assert_eq!(
             source.globals,
@@ -3477,7 +3410,7 @@ echo $(len incoming)
                 text,
                 TaintEnforcement::Enforced,
                 regex_validate::Syntax::Plan9,
-                (Notes::Keep, false),
+                false,
             );
             assert_eq!(source.binding_facts.err_imports, expected);
         }
@@ -3490,7 +3423,7 @@ echo $(len incoming)
             "const answer=ready\necho \"$answer\" 7>/dev/null\nERR {}\n",
             TaintEnforcement::Enforced,
             regex_validate::Syntax::Plan9,
-            (Notes::Keep, false),
+            false,
         );
         assert!(source.globals.remove("answer"));
         assert_eq!(source.source_fds, vec![7]);

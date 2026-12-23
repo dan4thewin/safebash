@@ -64,9 +64,11 @@ containing `nonsense` evaluated to zero in arithmetic, and a string assigned
 through an int slot reached native codegen's non-integer-literal ICE.
 An uncalled function has no concrete call-site signature; unknown slots
 remain conservative rather than inventing a type. Since 2026-12-22 DD86
-refuses a function that is not called (SB5116), so only the note-free
+refuses a function that is not called (SB5116)~~, so only the note-free
 preparation behind a `--trace` binary's embedded IR still has one: a
-function that only a note calls (DD138).
+function that only a note calls (DD138)~~. The note-free preparation that
+still had one, for a function only a note calls (DD138), left with the
+embedded IR on 2026-12-23 (DD109).
 
 Specs `spec/collparam.sh` `slotty.1`-`slotty.40`; journal 525.
 

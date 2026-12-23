@@ -25,9 +25,10 @@ depends: [DD32, DD55, DD109, DD126, DD127]
    program may not name fd 99 (SB5112).
 7. `NB` must not separate a capture from its adjacent attest; that remains
    the ordinary adjacency rule (SB5088).
-8. Interim: the IR embedded in a `--trace` binary describes the program
-   with its notes removed. Exported IR never contains a note. Representing
-   NB on the wire is backlogged.
+8. Interim: exported IR never contains a note; `--emit-ir` refuses `NB`
+   (SB5110) and `--trace`. Representing NB on the wire is backlogged.
+   Binaries embed no IR (DD109); a `--trace` binary's embedded source keeps
+   its notes.
 
 ---
 
@@ -57,12 +58,16 @@ interim wire contract and postponing consolidation of the experiment records.
   value in each record.
 - Native only. For the wire, DG chose the interim of keeping NB out of
   exported and embedded IR, with a wire representation backlogged.
+  (On 2026-12-23 DG removed the IR from binaries altogether, DD109.)
 
 ## AI choices, reversible
 
-- `NB` is a standalone statement (SB5111). This is what lets the embedded IR
+- `NB` is a standalone statement (SB5111). ~~This is what lets the embedded IR
   be prepared exactly without notes: a note in a list or pipeline could not
-  be removed without changing the statement around it.
+  be removed without changing the statement around it.~~ That reason left
+  with the embedded IR (DD109, 2026-12-23). The AI keeps the rule: a
+  standalone note is also what keeps clause 5's status transparency simple,
+  and a whole statement is the natural unit for a future wire form.
 - The checker treats a note as transparent to `$?` availability and the
   latches (clause 5): a note ahead of a handling branch's first statement
   does not end the handling position.
@@ -70,14 +75,19 @@ interim wire contract and postponing consolidation of the experiment records.
   name and mode 0600, and the close-on-exec descriptor.
 - `--trace` with `--emit-ir`, `--emit-c` or `--manifest` is refused as a
   native-only option. `--runtime-lib=FILE` still overrides the archive.
-- The embedded IR comes from a second preparation of the program with notes
-  removed. That preparation skips ~~only~~ the dead-variable gate and, since
+- ~~The embedded IR comes from a second preparation of the program with notes
+  removed. That preparation skips~~ ~~only~~ ~~the dead-variable gate and, since
   journal 730, the uncalled-function gate (SB5050 and SB5116): a variable
   read only by a note is not dead, and a function called only by a note is
   called, in the program that runs. Every other check still runs there, so a
   note that a check depends on can make that preparation refuse a valid
   program, or accept it with types that differ from the binary's
-  ([bug](../tasks/bug-note-free-preparation-rejects-valid-trace-programs.md)).
+  ([bug](../tasks/bug-note-free-preparation-rejects-valid-trace-programs.md)).~~
+  Until 2026-12-23 the embedded IR came from a second preparation of the
+  program with notes removed, which could refuse a valid traced program
+  ([bug](../tasks/bug-note-free-preparation-rejects-valid-trace-programs.md),
+  now closed). Binaries no longer embed IR (DD109), so that preparation is
+  gone and the program is prepared once, notes included.
   The embedded source and manifest still describe the program as written.
 
 ## Mechanism
@@ -106,4 +116,6 @@ SB5110 and this decision). `mk build` builds the trace archive at
   order beyond each process's own sequence and the timestamps.
   A child's exec record may therefore precede its parent's fork record.
 - An unreaped background child has no reap record.
-- Exported IR cannot represent a traced program's notes (clause 8).
+- Exported IR cannot represent a traced program's notes (clause 8), so a
+  `--trace` binary's IR cannot be recreated from its extracted source
+  (DD109).
