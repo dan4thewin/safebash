@@ -15,7 +15,17 @@ CONTROLS = {
     'bare-words': ('cli', 'fn bare_safe(value: &str) -> bool {', 'fn bare_safe(value: &str) -> bool {\n    return true;'),
     'restricted': ('compile', 'fn restricted(stmt: &Value) -> bool {', 'fn restricted(stmt: &Value) -> bool {\n    if true { return false; }'),
     'value-rule': ('compile', '    fn acquires(&self, v: &Value) -> bool {', '    fn acquires(&self, v: &Value) -> bool {\n        if true { return false; }'),
+    'hand-notes': ('execute', '        words.push(self.word(name)?);\n',
+                   '        if head.kind == "literal" && head.get("value") == "NB" {\n'
+                   '            return Ok(":".to_string());\n        }\n        words.push(self.word(name)?);\n'),
 }
+
+def noted(doc):
+    """Whether the document has hand-written notes (trial DD#138)."""
+    return any(op['target'] == {'kind': 'builtin', 'builtin': 'nb'} for op in doc['facts']['operations'])
+
+# A control whose reversion only some documents can reach runs on those alone.
+CORPUS = {'hand-notes': noted}
 
 def main():
     p = argparse.ArgumentParser()
@@ -49,15 +59,17 @@ def main():
             print(f'{name}: stub did not build\n{build.stderr.decode()[-2000:]}'); return 2
         augment = str(a.work / name / 'target' / 'release' / 'sash-trace-augment')
         out = a.work / name / 'run'
+        select = CORPUS.get(name)
+        docs = [f for f in irs if select is None or select(json.loads(Path(f).read_bytes()))]
         shutil.rmtree(out, ignore_errors=True)
         if harness == 'cli':
             cmd = [sys.executable, tests / 'cli.py', '--augment', augment, '--sash', a.sash]
         elif harness == 'roundtrip':
-            cmd = [sys.executable, tests / 'roundtrip.py', '--augment', augment, '--sash', a.sash, '--work', out, *irs]
+            cmd = [sys.executable, tests / 'roundtrip.py', '--augment', augment, '--sash', a.sash, '--work', out, *docs]
         elif harness == 'compile':
-            cmd = [sys.executable, tests / 'roundtrip.py', '--trace', '--augment', augment, '--sash', a.sash, '--work', out, *irs]
+            cmd = [sys.executable, tests / 'roundtrip.py', '--trace', '--augment', augment, '--sash', a.sash, '--work', out, *docs]
         else:
-            cmd = [sys.executable, tests / 'execute.py', '--augment', augment, '--sash', a.sash, '--src', a.src, '--work', out, *irs]
+            cmd = [sys.executable, tests / 'execute.py', '--augment', augment, '--sash', a.sash, '--src', a.src, '--work', out, *docs]
         # Known exceptions are allowed, so red means this reversion was caught.
         if harness != 'cli':
             cmd[2:2] = ['--allow', tests / 'known-exceptions.list']

@@ -1,8 +1,10 @@
 //! Trial DD#138: `NB` trace notes and the `--trace` descriptor.
 //!
-//! A note is admitted only when compiling natively with `--trace`, and only
-//! as a standalone statement directly in a body. Under `--trace` the runtime
-//! owns [`TRACE_FD`], so a source that names it is refused.
+//! A note is admitted when compiling natively with `--trace`, and under
+//! `--emit-ir`, which carries it as the builtin `nb`. Either way it must be a
+//! standalone statement directly in a body. Under `--trace` the runtime owns
+//! [`TRACE_FD`], so a source that names it is refused; an exported program
+//! with notes is held to the same rule, so it is one `--trace` admits.
 
 use crate::diagnostic::Diagnostic;
 use crate::ir::{ExprKind, Program, Statement, StmtKind};
@@ -10,19 +12,46 @@ use crate::ir::{ExprKind, Program, Statement, StmtKind};
 /// The descriptor the `--trace` runtime writes its records to.
 pub(crate) const TRACE_FD: i64 = 99;
 
+/// How the selected mode treats notes.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Admission {
+    /// Native compilation without `--trace`, `--emit-c` and `--manifest`:
+    /// every note is refused (SB5110).
+    Refused,
+    /// Native `--trace`: notes are admitted and the runtime owns [`TRACE_FD`].
+    Trace,
+    /// `--emit-ir`: a program with notes is checked as `--trace` checks it;
+    /// one without is checked as an ordinary program.
+    Export,
+}
+
 /// Whether `stmt` is itself an `NB` command.
 pub(crate) fn is_note(stmt: &Statement) -> bool {
     matches!(&stmt.kind, StmtKind::Command(c)
         if matches!(&c.name.kind, ExprKind::Literal(name) if name == "NB"))
 }
 
-/// Admission of notes and of [`TRACE_FD`]. `trace` is native `--trace`.
-pub(crate) fn check(program: &Program, trace: bool) -> Vec<Diagnostic> {
+/// Admission of notes and of [`TRACE_FD`].
+pub(crate) fn check(program: &Program, admission: Admission) -> Vec<Diagnostic> {
+    let trace = match admission {
+        Admission::Refused => false,
+        Admission::Trace => true,
+        Admission::Export => has_notes(program),
+    };
     let mut diags = Vec::new();
     for body in program.bodies() {
         crate::ir::walk_stmt_tree(body, &mut |stmt| check_statement(stmt, trace, &mut diags));
     }
     diags
+}
+
+/// Whether any statement of `program` is a note, standalone or not.
+fn has_notes(program: &Program) -> bool {
+    let mut found = false;
+    for body in program.bodies() {
+        crate::ir::walk_stmt_tree(body, &mut |stmt| found |= is_note(stmt));
+    }
+    found
 }
 
 fn check_statement(stmt: &Statement, trace: bool, diags: &mut Vec<Diagnostic>) {

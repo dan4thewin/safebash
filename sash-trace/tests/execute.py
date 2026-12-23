@@ -3,9 +3,14 @@
 
 Each variant is compiled with the real CLI and run in a fresh directory with
 empty stdin. The augmented program is compiled with `--trace` and run with
-fd 99 on a log file (trial DD#138). Stdout, stderr and status must all match
-the original exactly. Programs whose original output differs between two
-runs are reported as nondeterministic, not compared.
+fd 99 on a log file (trial DD#138). A program with hand-written notes needs
+`--trace` in every variant, so all three are compiled and run that way, and
+its notes must survive: the printed program writes exactly the original's
+note records, and the augmented one writes them among its own. Records are
+compared as multisets, since forked writers may interleave. Stdout, stderr
+and status must all match the original exactly. Programs whose original
+output or note records differ between two runs are reported as
+nondeterministic, not compared.
 
 Every program sees a private /tmp: an empty tmpfs, mounted for the whole
 campaign in new user and mount namespaces that map only our own ids, and
@@ -72,6 +77,18 @@ def run(binary, timeout, log=None):
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
+def notes(ir):
+    """Whether the program has hand-written notes, which the IR carries as builtin nb."""
+    operations = json.loads(ir.read_bytes())['facts']['operations']
+    return any(op['target'] == {'kind': 'builtin', 'builtin': 'nb'} for op in operations)
+
+def note_records(log):
+    """The words of each NB record in a trace log, as a multiset."""
+    if log is None:
+        return collections.Counter()
+    fields = (line.split(b' ', 3) for line in log.read_bytes().splitlines())
+    return collections.Counter(f[3] if len(f) > 3 else b'' for f in fields if f[2:3] == [b'NB'])
+
 def build(sash, src, out, trace=False):
     flags = ['--trace'] if trace else []
     p = subprocess.run([sash, *flags, str(src), '-o', str(out)], capture_output=True, timeout=60)
@@ -87,23 +104,32 @@ def check(ir, a):
             return ir.stem, 'refused', p.stderr.decode().strip()
         (work / f'{name}.sb').write_bytes(p.stdout)
         variants[name] = work / f'{name}.sb'
-    bins = {}
+    noted = notes(ir)
+    bins, logs = {}, {}
     for name, src in (('original', original), *variants.items()):
-        ok, err = build(a.sash, src, work / name, trace=(name == 'augmented'))
+        traced = noted or name == 'augmented'
+        ok, err = build(a.sash, src, work / name, trace=traced)
         if not ok:
             return ir.stem, f'{name}-build', err.splitlines()[0] if err else ''
         bins[name] = work / name
-    first = run(bins['original'], a.timeout); second = run(bins['original'], a.timeout)
-    if first != second or first[0] == 'timeout':
+        logs[name] = (work / f'{name}.log').resolve() if traced else None
+    first = run(bins['original'], a.timeout, logs['original'])
+    written = note_records(logs['original'])
+    second = run(bins['original'], a.timeout, logs['original'])
+    if first != second or first[0] == 'timeout' or note_records(logs['original']) != written:
         return ir.stem, 'nondeterministic', ''
-    log = (work / 'trace.log').resolve()
     for name in ('printed', 'augmented'):
-        got = run(bins[name], a.timeout, log if name == 'augmented' else None)
+        got = run(bins[name], a.timeout, logs[name])
         if got[0] != first[0] or got[1] != first[1]:
             return ir.stem, f'{name}-differs', f'status {first[0]}->{got[0]} stdout {first[1][:60]!r}->{got[1][:60]!r}'
         if got[2] != first[2]:
             return ir.stem, f'{name}-stderr', f'{first[2][:80]!r} -> {got[2][:80]!r}'
-    traces = sum(1 for line in log.read_bytes().splitlines() if line.split(b' ')[2:3] == [b'NB'])
+        kept = note_records(logs[name])
+        lost = written - kept
+        extra = kept - written if name == 'printed' else collections.Counter()
+        if lost or extra:
+            return ir.stem, f'{name}-notes', f'lost {sorted(lost)[:3]!r} extra {sorted(extra)[:3]!r}'
+    traces = sum(note_records(logs['augmented']).values())
     shutil.rmtree(work, ignore_errors=True)
     return ir.stem, 'ok', traces
 

@@ -6,7 +6,9 @@
 # notes, one line per record, to fd 99: the caller's descriptor when one is
 # open at launch, otherwise a private /tmp/sash-trace.PROGRAM.PID.XXXXXX.
 # `NB` evaluates its words like `:` but leaves status untouched and writes
-# only to that sink. Without native `--trace` a note is refused.
+# only to that sink. Without native `--trace` a note is refused, except by
+# `--emit-ir`, which checks it as `--trace` does and exports it as the
+# builtin `nb` (IR version 13).
 #
 # The DD#32 branch trace (`tr.1`-`tr.5`, SASH_TRACE) is retired.
 #
@@ -14,9 +16,10 @@
 # (like convert.sh) and its plan is counted in native alone.
 set -eu
 . common.sh
+ir_check=$PWD/ir-json.py
 setup trace
 [[ ${SASH_MODE:-native} != native ]] && exit 0
-plan=24
+plan=30
 echo "1..$plan" >&3
 
 set +e
@@ -50,9 +53,9 @@ printf 'NB note\necho hi\n' > n1.sb
 nb_compile n1.sb -o n1
 [[ $rc != 0 && $err == *SB5110* && ! -e n1 ]]; chk nb.1
 
-# nb.2 ...and in IR export, whose output never contains a note
-nb_compile --emit-ir n1.sb
-[[ $rc != 0 && $err == *SB5110* ]]; chk nb.2
+# nb.2 IR export admits it, carrying the note as the builtin nb
+${SASH:-sash} --emit-ir n1.sb >n1.json 2>n1.err
+[[ $? = 0 && ! -s n1.err ]] && python3 "$ir_check" notes n1.json note; chk nb.2
 
 # nb.3 --trace is native-only
 printf 'echo hi\n' > n3.sb
@@ -68,6 +71,30 @@ printf 'echo hi 99>f\n/bin/cat f\n' > n5.sb
 nb_compile --trace n5.sb -o n5t; t=$rc terr=$err
 nb_compile n5.sb -o n5
 [[ $t != 0 && $terr == *SB5112* && $rc = 0 ]]; chk nb.5
+
+# nb.26 the C backend has no trace sink and still refuses a note (the
+# diagnostic, not emit_c's ICE that also names SB5110)
+nb_compile --emit-c n1.sb
+[[ $rc != 0 && $err == *"error [SB5110]"* ]]; chk nb.26
+
+# nb.27 so does the dependency manifest
+nb_compile --manifest n1.sb
+[[ $rc != 0 && $err == *"error [SB5110]"* ]]; chk nb.27
+
+# nb.28 IR export checks a program with notes as --trace does: an inline note
+# is still refused, but the note itself is admitted
+printf '/bin/true && NB note\n' > n28.sb
+nb_compile --emit-ir n28.sb
+[[ $rc != 0 && $err == *SB5111* && $err != *SB5110* ]]; chk nb.28
+
+# nb.29 ...and fd 99 belongs to the runtime that would record the note
+printf 'NB note\necho hi 99>f\n' > n29.sb
+nb_compile --emit-ir n29.sb
+[[ $rc != 0 && $err == *SB5112* && $err != *SB5110* ]]; chk nb.29
+
+# nb.30 a note-free export is an ordinary program, which may name fd 99
+nb_compile --emit-ir n5.sb
+[[ $rc = 0 && -z $err ]]; chk nb.30
 
 # nb.6 a note cannot separate a capture from its attest
 nb_run 'str v=$(/bin/echo x)
@@ -193,6 +220,12 @@ nb_run 'NB embedded
 echo hi'
 src=$(${SASH:-sash} --extract nb_bin source)
 [[ $rc = 0 && $src == *"NB embedded"* ]]; chk nb.20
+
+# nb.31 so that source still exports, notes included: a traced binary's IR
+# can be recreated from it (DD#109)
+${SASH:-sash} --extract nb_bin source >n31.sb 2>/dev/null
+${SASH:-sash} --emit-ir n31.sb >n31.json 2>n31.err
+[[ $? = 0 && $rc = 0 && ! -s n31.err ]] && python3 "$ir_check" notes n31.json embedded; chk nb.31
 
 # nb.21 a note's call is a call: a function only a note calls is reached
 # (SB5116, DD#86)

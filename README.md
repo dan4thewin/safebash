@@ -93,7 +93,7 @@ command dependencies, and `--extract` retrieves embedded source.
 The in-tree [C++17 runtime and transpiler](sash-cpp/README.md) provides a
 separate target, not a replacement for the native compiler or `--emit-c`.
 Its [independent Rust consumer](sash-cpp/transpiler/README.md) reads checked
-[JSON IR12](docs/IR.md) and emits source-shaped C++ against that runtime.
+[JSON IR13](docs/IR.md) and emits source-shaped C++ against that runtime.
 The capability manifest defines the supported subset; native-only tracing,
 generated signals, ERR recovery attempts, isolated `$(exec f)` captures and
 named function parameters are not implied by inclusion.

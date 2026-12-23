@@ -134,6 +134,7 @@ choices!(Builtin {
     Echo,
     Test,
     Noop,
+    Nb,
     Exit,
     Fail,
     Exec,

@@ -5,7 +5,9 @@
 //! (trial DD#138) are inserted at function entry, branch arms, loop bodies,
 //! handler entry and after scalar global stores; the result is compiled with
 //! `sash --trace`. A note never separates a capture from its attest: when the
-//! next statement contains an attest, the note moves after it.
+//! next statement contains an attest, the note moves after it. Notes written
+//! in the source arrive as ordinary `NB` commands and are printed in both
+//! modes.
 
 use serde_json::{Map, Value};
 use std::cell::Cell;

@@ -4,7 +4,8 @@ use std::process::ExitCode;
 const USAGE: &str = "usage: sash-trace-augment [--print] FILE\n\
 \n\
 Read checked sash JSON IR (FILE, or - for stdin) and write equivalent sash\n\
-source with NB trace notes, for `sash --trace`. --print omits the notes.\n";
+source with NB trace notes, for `sash --trace`. --print omits the notes it\n\
+would add; notes already in the source are kept.\n";
 
 fn main() -> ExitCode {
     let mut trace = true;

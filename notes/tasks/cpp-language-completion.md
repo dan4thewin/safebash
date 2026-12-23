@@ -25,7 +25,13 @@ pending under capture-exec-fork~~ is native since
 `isolated_captures`; the C++ consumer refuses it until this task delivers it.
 [DD141](../decisions/DD141-named-parameters.md)'s named function parameters
 are native as of journal 727; the consumer refuses JSON12's parameter nodes
-until this task delivers them as well.
+until this task delivers them as well. Since journal 734, JSON13 carries
+[DD138](../decisions/DD138-trace-runtime-and-nb.md)'s `NB` notes as the
+builtin `nb`; the consumer refuses them before fact validation, and this task
+owns that refusal. FLAG for DG: C++ trace support is not designed. The
+options are to keep refusing; to carry notes into generated C++ through a
+note-only sink; or to match the native debug runtime's records as well. The
+AI recommends refusing now and a note-only sink later.
 
 This is the final consumer-coverage owner under the
 [coordinator](cpp-current-main-roadmap.md), not a prerequisite for the

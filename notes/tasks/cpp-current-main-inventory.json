@@ -876,13 +876,13 @@
     {
       "id": "trace-notes",
       "covers": ["builtin:NB"],
-      "rule": "Trial DD138: NB is a native --trace note. Without --trace it is refused (SB5110), and --emit-ir has no --trace, so exported IR never carries it; native binaries embed no IR (DD109).",
+      "rule": "Trial DD138: NB is a native --trace note. --emit-ir checks a program with notes as --trace does and exports each as an ordinary command whose operation target is builtin nb (IR13); elsewhere it is refused (SB5110). Native binaries embed no IR (DD109).",
       "facts": ["location", "control"],
-      "cpp": "Never reaches the consumer: the producer refuses notes before command resolution and export.",
-      "gap": "A wire representation is backlogged (notes/tasks/trace-nb-wire-representation.md) and needs the transpiler track's agreement before the producer exports NB.",
-      "first_slice": "refuse", "owner": "notes/tasks/ir-trace-augmentor.md",
-      "evidence": ["sash/src/trace_notes.rs#check", "sash/src/lib.rs#check_notes"],
-      "acceptance": "An NB program fails --emit-ir with SB5110."
+      "cpp": "The consumer refuses a note before fact validation (unsupported: NB trace notes); C++ has no trace sink.",
+      "gap": "C++ trace support is not designed; DD138 keeps --trace native-only. FLAG for DG: keep refusing, or carry notes into generated C++ through a note-only sink.",
+      "first_slice": "refuse", "owner": "notes/tasks/cpp-language-completion.md",
+      "evidence": ["sash/src/trace_notes.rs#check", "sash/src/emit_ir/facts.rs#builtin", "sash-cpp/transpiler/src/checked.rs#refuse_trace_notes"],
+      "acceptance": "An NB program exports IR whose note's operation target is builtin nb, and the consumer refuses it with unsupported: NB trace notes."
     }
   ]
 }

@@ -512,7 +512,7 @@ fn prepare_program(input: &str, text: &str, flags: &[&str]) -> PreparedProgram {
         text,
         validation.source_taint,
         regex_syntax,
-        flags.contains(&"--trace"),
+        note_admission(flags),
     );
 
     // Transform-time compile errors precede the dead-variable gate for every backend.
@@ -563,9 +563,9 @@ fn prepare_source(
     text: &str,
     source_taint: TaintEnforcement,
     regex_syntax: regex_validate::Syntax,
-    trace: bool,
+    notes: trace_notes::Admission,
 ) -> CheckedSource {
-    let (readable, commands) = parse_and_resolve(input, text, regex_syntax, trace);
+    let (readable, commands) = parse_and_resolve(input, text, regex_syntax, notes);
     let (bound, names) = bindings::resolve(&readable, text);
     let (types, semantics, mut binding_facts) =
         run_semantic_checks(input, &bound, source_taint, &names);
@@ -590,9 +590,20 @@ fn prepare_source(
     }
 }
 
-/// Trial DD#138: notes are admitted only under native `--trace`.
-fn check_notes(input: &str, readable: &ir::Program, trace: bool) {
-    let diags = trace_notes::check(readable, trace);
+/// Trial DD#138: notes are admitted under native `--trace`, and under
+/// `--emit-ir` as `--trace` admits them.
+fn note_admission(flags: &[&str]) -> trace_notes::Admission {
+    if flags.contains(&"--trace") {
+        trace_notes::Admission::Trace
+    } else if flags.contains(&"--emit-ir") {
+        trace_notes::Admission::Export
+    } else {
+        trace_notes::Admission::Refused
+    }
+}
+
+fn check_notes(input: &str, readable: &ir::Program, notes: trace_notes::Admission) {
+    let diags = trace_notes::check(readable, notes);
     if !diags.is_empty() {
         print_diags(input, &diags);
         std::process::exit(1);
@@ -616,7 +627,7 @@ fn parse_and_resolve(
     input: &str,
     source: &str,
     regex_syntax: regex_validate::Syntax,
-    trace: bool,
+    notes: trace_notes::Admission,
 ) -> (ir::Program, resolve::ResolvedCommands) {
     let (program, parse_diags) = match parse::parse(source) {
         Ok(result) => result,
@@ -635,7 +646,7 @@ fn parse_and_resolve(
     run_structural_checks(input, &mut program, regex_syntax);
     // Trial DD#138: notes are admitted before resolution, so an inadmissible
     // note is reported ahead of anything its words would resolve.
-    check_notes(input, &program, trace);
+    check_notes(input, &program, notes);
 
     // DD#23: resolve external command heads to absolute paths BEFORE the
     // taint/type checks, so they see the real exec form (`/usr/bin/cat`,
@@ -2176,7 +2187,7 @@ EXIT { /bin/date }
             EXEC_TARGETS_SOURCE,
             TaintEnforcement::Enforced,
             regex_validate::Syntax::Plan9,
-            false,
+            trace_notes::Admission::Refused,
         );
         let readable = source_statements(&source.readable);
         let bound = source_statements(&source.bound);
@@ -2244,7 +2255,7 @@ EXIT { /bin/date }
             "exec echo original\n",
             TaintEnforcement::Enforced,
             regex_validate::Syntax::Plan9,
-            false,
+            trace_notes::Admission::Refused,
         );
         let id = source.readable.statements[0].source.id.unwrap();
         std::rc::Rc::make_mut(&mut source.commands)
@@ -3301,7 +3312,7 @@ echo $(len incoming)
 "#,
             TaintEnforcement::Enforced,
             regex_validate::Syntax::Plan9,
-            false,
+            trace_notes::Admission::Refused,
         );
         assert!(
             source
@@ -3331,7 +3342,7 @@ echo $(len incoming)
             SOURCE,
             TaintEnforcement::Enforced,
             regex_validate::Syntax::Plan9,
-            false,
+            trace_notes::Admission::Refused,
         );
         assert_eq!(
             source.globals,
@@ -3410,7 +3421,7 @@ echo $(len incoming)
                 text,
                 TaintEnforcement::Enforced,
                 regex_validate::Syntax::Plan9,
-                false,
+                trace_notes::Admission::Refused,
             );
             assert_eq!(source.binding_facts.err_imports, expected);
         }
@@ -3423,7 +3434,7 @@ echo $(len incoming)
             "const answer=ready\necho \"$answer\" 7>/dev/null\nERR {}\n",
             TaintEnforcement::Enforced,
             regex_validate::Syntax::Plan9,
-            false,
+            trace_notes::Admission::Refused,
         );
         assert!(source.globals.remove("answer"));
         assert_eq!(source.source_fds, vec![7]);

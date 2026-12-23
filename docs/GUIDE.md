@@ -127,7 +127,7 @@ source-shaped tree.
 The independent
 [`sash-to-cpp`](../sash-cpp/transpiler/README.md)
 Rust consumer and C++17 runtime live in-tree under `sash-cpp/`.
-The consumer reads the shared JSON12 contract without importing
+The consumer reads the shared JSON13 contract without importing
 compiler internals or linking the native runtime. Its supported slice emits
 real C++17 functions, typed references, structured control and private EXIT/ERR
 callbacks over the separate C++ runtime. The linked capability manifest, not
@@ -203,7 +203,7 @@ Their origins distinguish exact half-open line/byte-column ranges, enclosing
 locations for reconstructed text, and generated nodes; diagnostic spans stay
 separate. PATH resolution also retains the original command spelling.
 IDs identify occurrences within one parse, not across source edits. JSON
-version 12 links these source occurrences to the retained checked facts;
+version 13 links these source occurrences to the retained checked facts;
 canonical binding IDs and lowering-origin IDs have distinct namespaces.
 
 `CheckedTypes` is the type checker's result, not a hint to a second inference
@@ -890,8 +890,10 @@ failures, reaps, exit status and `NB` notes to fd 99, or to a private `/tmp`
 file when fd 99 is not open at launch. Codegen lowers `NB` like `echo`'s
 words into `sash_trace_begin`/`part`/`end`, without touching status; both
 runtime variants define those functions, and only the trace variant records.
-`NB` is refused outside native `--trace`, and a traced binary's embedded
-source keeps its notes. The independent
+`NB` is refused outside native `--trace` and `--emit-ir` (SB5110); a traced
+binary's embedded source keeps its notes, and `--emit-ir` checks a program
+with notes as `--trace` does and exports each as the builtin `nb`.
+`sash-trace-augment` prints them; the C++ consumer refuses them. The independent
 [`sash-trace-augment`](../sash-trace/README.md) writes such notes
 automatically: it prints equivalent source from `--emit-ir` with notes at
 function entries, branch arms, loop bodies and scalar stores.
@@ -903,9 +905,8 @@ Native executables embed source and command-manifest text, with a
 `.sash_artifacts` index naming them; `--extract` retrieves their original
 bytes. They do not embed the IR, which came to dominate their size (DD#109):
 `--emit-ir` on the extracted source, given the build's `--no-taint` and
-`--sysroot` options, recreates it unless the source has `NB` notes, which
-`--emit-ir` refuses.
-`--emit-ir` renders inert [JSON version 12](IR.md): the pre-binding
+`--sysroot` options, recreates it, `NB` notes included.
+`--emit-ir` renders inert [JSON version 13](IR.md): the pre-binding
 source-shaped tree plus linked compiler facts, after the shared SSA taint
 gate. It retains handlers,
 best-effort markers, compound updates and C-style loop sections.

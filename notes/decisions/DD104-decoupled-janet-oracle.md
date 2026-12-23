@@ -5,7 +5,7 @@ supersedes: DD15
 
 1. `--emit-ir` emits inert, versioned JSON; an independent consumer reads
    that capture as a separate program without importing compiler internals.
-   The current format is version 12; Janet versions 1-5 are historical.
+   The current format is version 13; Janet versions 1-5 are historical.
 2. Emit every source-shaped IR node exhaustively, without wildcard fallbacks.
    Tags name structural nodes. A separate linked fact layer retains actual
    compiler answers, not exporter-private inference or executable SSA.

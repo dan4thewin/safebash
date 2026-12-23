@@ -117,7 +117,8 @@ pub enum BuiltinCmd {
     Noop,
     /// `NB WORD…` — a trace note (trial DD#138). Evaluates its words like `:`,
     /// leaves status untouched and writes a record only to the `--trace`
-    /// runtime's sink. Refused outside native `--trace` (SB5110).
+    /// runtime's sink. Refused outside native `--trace` and `--emit-ir`
+    /// (SB5110); `--emit-ir` carries it as the builtin `nb`.
     Nb,
     Exit,
     Fail,

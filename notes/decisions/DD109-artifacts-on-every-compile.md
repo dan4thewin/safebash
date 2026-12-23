@@ -166,9 +166,12 @@ the input's file name. The AI measured three limits:
 - Command resolution (DD#23) reads the compiling machine's filesystem, so
   elsewhere, or after the filesystem changes, a command can resolve to
   another path or not at all.
-- A `--trace` binary's source keeps its `NB` notes, which `--emit-ir`
+- ~~A `--trace` binary's source keeps its `NB` notes, which `--emit-ir`
   refuses (SB5110). Its IR cannot be recreated until NB has a wire form
-  ([backlog](../tasks/trace-nb-wire-representation.md)).
+  ([backlog](../tasks/trace-nb-wire-representation.md)).~~ Since IR
+  version 13, `--emit-ir` exports a source's notes as the builtin `nb`, so a
+  `--trace` binary's IR is recreated like any other
+  ([journal 734](../journal/734-the-note-survives.md)).
 
 A binary built before the change still carries its `.sash_ir`;
 `objcopy --dump-section .sash_ir=FILE BINARY` recovers it byte for byte,

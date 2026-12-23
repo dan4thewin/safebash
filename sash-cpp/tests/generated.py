@@ -17,7 +17,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / "tests" / "generated"
-WIRE_VERSION = 12
+WIRE_VERSION = 13
 EXPECTED = {
     "readable-report": b"reports/daily.txt: 8\n",
     "reader-header-scratch": b"if 2\nif 2\nrepeat 2\nrepeat 1\nexpired 0\n"

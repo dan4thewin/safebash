@@ -1,5 +1,6 @@
 title: "Represent NB trace notes in the JSON IR"
-status: open
+status: done
+outcome: pushed
 priority: P3
 kind: compiler
 component: [sash, sash-trace, sash-cpp]
@@ -87,3 +88,29 @@ The wire form is wanted: a note is to reach `sash-trace-augment` and the
 transpiler through `--emit-ir`, not be refused there. DD#138 records the
 ruling, and its rule 8 is interim until this lands
 ([journal 733](../journal/733-the-stale-copy-was-mine.md)).
+
+## Landed ([journal 734](../journal/734-the-note-survives.md))
+
+IR version 13 carries a note. `--emit-ir` checks a program with any note as
+`--trace` does (SB5111, SB5112) and exports each note as authored: an
+ordinary command whose operation target, and native `command` observation,
+name the builtin `nb`. A note-free program exports as before. `--emit-c`
+and `--manifest` still refuse notes (SB5110). DD#138's rule 8 now states
+this instead of the interim.
+
+- sash-trace moved to version 13 in the same change. It prints a
+  hand-written note in both modes; `--print` omits only the notes it would
+  add. Its `execute` harness compiles every variant of a program with notes
+  under `--trace` and requires the original's note records to survive; the
+  new `hand-notes` control drops them to prove the harness can fail.
+- The C++ consumer moved to version 13 and refuses a note before fact
+  validation (`unsupported: NB trace notes`), a new consumer-boundary case.
+  The inventory's trace-notes row names that refusal, now owned by
+  [cpp-language-completion](cpp-language-completion.md), which also holds
+  the FLAG on C++ trace support.
+
+Gate 1: the version bump makes strict consumers refuse older documents, and
+both in-tree consumers name the new classification explicitly. Gate 2: the
+transpiler track has been in-tree since the 2026-12-17 adoption, and its
+consumer changed in this same commit under DG's ruling that a note should
+survive both consumers.

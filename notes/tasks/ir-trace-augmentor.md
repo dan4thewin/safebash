@@ -103,7 +103,8 @@ are gone ([journal](../journal/724.104-trace-20261209-augmentor-nb.md)). Remaini
 - Nothing is inserted inside `$( … )` bodies.
 - Programs using fd 99 cannot be traced.
 - The runtime's limits are DD#138's (native only, whole-line interleaving,
-  no record for an unreaped job, notes absent from exported IR).
+  no record for an unreaped job). Exported IR has carried notes since
+  version 13 ([journal 734](../journal/734-the-note-survives.md)).
 
 ## Findings for the IR
 

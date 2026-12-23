@@ -50,6 +50,24 @@ fn refuse_named_parameters(tree: &Tree) -> Result<(), String> {
     }
 }
 
+/// Trial DD#138's `NB` notes write only to the native `--trace` runtime's
+/// sink, which C++ does not have. Refuse a note rather than drop it.
+fn refuse_trace_notes(tree: &Tree, operations: &[Operation]) -> Result<(), String> {
+    let nb = CommandTarget::Builtin {
+        builtin: Builtin::Nb,
+    };
+    let Some(note) = operations.iter().find(|op| op.target == nb) else {
+        return Ok(());
+    };
+    let node = note.source.node.ok_or("trace note without a source node")?;
+    match tree.get(node)? {
+        AnyNode::Stmt(stmt) if matches!(stmt.kind, StmtKind::Command { .. }) => Err(
+            crate::tree::locate(stmt, "unsupported: NB trace notes".to_owned()),
+        ),
+        _ => Err(format!("trace note {node} is not a command")),
+    }
+}
+
 pub(crate) fn stage_parts(command: &Stmt) -> (&Stmt, &'static str) {
     match &command.kind {
         StmtKind::Suppressed { statement } => (statement, "Discard"),
@@ -123,6 +141,7 @@ impl<'a> Checked<'a> {
         let tree = Tree::new(&document.program)?;
         refuse_isolated_captures(&tree, &facts.isolated_captures)?;
         refuse_named_parameters(&tree)?;
+        refuse_trace_notes(&tree, &facts.operations)?;
         let scopes = unique(facts.scopes.iter().map(|scope| (scope.id, scope)), "scope")?;
         let globals: Vec<_> = facts
             .scopes

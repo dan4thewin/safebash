@@ -1,6 +1,6 @@
 title: "DD#138 — `--trace` debug runtime and NB trace notes"
 status: accepted
-depends: [DD32, DD55, DD109, DD126, DD127]
+depends: [DD32, DD55, DD104, DD109, DD126, DD127]
 
 1. `sash --trace` is native-only: it links the debug variant of the
    runtime (`sash-rt` built with the `trace` feature). There is no runtime
@@ -19,16 +19,21 @@ depends: [DD32, DD55, DD109, DD126, DD127]
    restrictions, writes a note to the sink, and leaves status, the test
    result and the DD126 latches untouched. Its reads are ordinary checked
    reads. It never writes to stdout or a capture.
-6. Without native `--trace`, a program containing `NB` does not compile
-   (SB5110). `NB` must be a statement of its own, not part of a list,
-   pipeline, redirect, `-`, `!` or `return` (SB5111). Under `--trace`, a
-   program may not name fd 99 (SB5112).
+6. Outside native `--trace` and `--emit-ir`, a program containing `NB` does
+   not compile (SB5110). `NB` must be a statement of its own, not part of a
+   list, pipeline, redirect, `-`, `!` or `return` (SB5111). Under `--trace`,
+   a program may not name fd 99 (SB5112); nor may a program with a note
+   under `--emit-ir`.
 7. `NB` must not separate a capture from its adjacent attest; that remains
    the ordinary adjacency rule (SB5088).
-8. Interim: exported IR never contains a note; `--emit-ir` refuses `NB`
-   (SB5110) and `--trace`. Representing NB on the wire is backlogged.
-   Binaries embed no IR (DD109); a `--trace` binary's embedded source keeps
-   its notes.
+8. `--emit-ir` checks a program with notes as `--trace` does and exports
+   each note as authored, an ordinary command whose operation target is the
+   builtin `nb` (IR version 13). A note-free program exports as before.
+   `--emit-c` and `--manifest` refuse notes (SB5110), and `--trace` combined
+   with any of the three is refused. Binaries embed no IR (DD109); a
+   `--trace` binary's embedded source keeps its notes, and `--emit-ir`
+   recreates its IR from that source. A consumer that cannot honour a note
+   refuses it: the C++ consumer does; `sash-trace-augment` prints it.
 
 ---
 
@@ -62,8 +67,9 @@ interim wire contract and postponing consolidation of the experiment records.
 - Asked the same day whether hand-written notes should survive
   `sash-trace-augment` and the transpiler, DG answered: "a hand-written NB
   line should survive". The wire form is wanted
-  ([task](../tasks/trace-nb-wire-representation.md)); rule 8 is interim
-  until it lands.
+  ([task](../tasks/trace-nb-wire-representation.md)); ~~rule 8 is interim
+  until it lands.~~ It landed as IR version 13
+  ([journal 734](../journal/734-the-note-survives.md)), replacing rule 8's interim.
 
 ## AI choices, reversible
 
@@ -95,6 +101,20 @@ interim wire contract and postponing consolidation of the experiment records.
   now closed). Binaries no longer embed IR (DD109), so that preparation is
   gone and the program is prepared once, notes included.
   The embedded source and manifest still describe the program as written.
+- Export admission (journal 734). Under `--emit-ir`, a program with any note,
+  inline ones included, is checked as `--trace` checks it, so SB5111 and
+  SB5112 apply and an exported document always describes a program some
+  native build admits. A note-free program is checked as an ordinary one,
+  so it may still name fd 99. No envelope field marks a traced program; the
+  `nb` operation is the fact.
+- `--emit-c` and `--manifest` keep SB5110. DG's ruling named the augmentor
+  and the transpiler, which read `--emit-ir`; the C backend has no trace
+  sink, and a `--trace` binary embeds its own manifest (DD109).
+- `sash-trace-augment --print` keeps hand-written notes and omits only the
+  notes it would add, so its output for a program with notes still needs
+  `--trace`. The C++ consumer refuses a note before fact validation
+  (`unsupported: NB trace notes`) rather than dropping it; C++ trace
+  support is not designed.
 
 ## Mechanism
 
@@ -107,13 +127,19 @@ hooks sit in `sash_fork`, `sash_exec`, `sash_wait`, `sash_wait_any`,
 `sash_chdir` and `sash_shutdown`; its sink is chosen in `sash_startup`
 before any descriptor binding or program code.
 
-The C backend and the IR emitter treat `NB` as unreachable (ICEs naming
-SB5110 and this decision). `mk build` builds the trace archive at
+~~The C backend and the IR emitter treat `NB` as unreachable (ICEs naming
+SB5110 and this decision).~~ The C backend treats `NB` as unreachable (an
+ICE naming SB5110). `trace_notes::check` takes the mode's `Admission`:
+refused, trace, or export, which is trace's for a program with a note and
+an ordinary program's otherwise. The IR emitter writes a note's command node
+as authored, with the operation target `builtin nb`; its native `command`
+observation names the same builtin. `mk build` builds the trace archive at
 `sash-rt/target/trace/release/libsash_rt.a`.
 
 ## Limits
 
 - Native x86_64/AArch64 Linux only; no C backend or C++ runtime support.
+  The C++ consumer refuses a note (`unsupported: NB trace notes`).
 - The ARM QEMU spec gate takes explicitly supplied ordinary/trace archives
   for the target and, when hosted in the guest, for the compiler host too.
   Staging, guest-local residency and omitted-option selection are covered;
@@ -122,6 +148,6 @@ SB5110 and this decision). `mk build` builds the trace archive at
   order beyond each process's own sequence and the timestamps.
   A child's exec record may therefore precede its parent's fork record.
 - An unreaped background child has no reap record.
-- Exported IR cannot represent a traced program's notes (clause 8), so a
+- ~~Exported IR cannot represent a traced program's notes (clause 8), so a
   `--trace` binary's IR cannot be recreated from its extracted source
-  (DD109).
+  (DD109).~~ Since IR version 13 it can (rule 8).

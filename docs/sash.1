@@ -189,7 +189,15 @@ otherwise to a new private file
 Recording is best effort and never changes the program's output or status.
 Native only; a program containing
 .B NB
-compiles only with this option.
+compiles natively only with this option.
+.B \-\-emit\-ir
+checks such a program as this option does and exports each note as the
+builtin
+.BR nb ;
+.B \-\-emit\-c
+and
+.B \-\-manifest
+refuse it.
 .TP
 .B \-\-no-taint
 Disable both frontend and SSA taint checking.
@@ -234,9 +242,7 @@ recreates it from the extracted source, given the build's
 .B \-\-no-taint
 and
 .B \-\-sysroot
-options, unless the source has
-.B NB
-notes, which it refuses.
+options.
 Embedded source is recoverable text, not encrypted or authenticated.
 .PP
 Source checks, runtime validation and temporary-object writing preserve an

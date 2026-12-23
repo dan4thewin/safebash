@@ -2372,7 +2372,7 @@ fn emit_command_body(
             writeln!(e.out, "    __exit_status = 0;").unwrap();
             writeln!(e.out, "    __test_result = 1;").unwrap();
         }
-        BuiltinCmd::Nb => unreachable!("SB5110 refuses {name} outside native --trace"),
+        BuiltinCmd::Nb => unreachable!("SB5110 refuses {name} under --emit-c"),
         BuiltinCmd::Other => emit_exec(e, name, args, checked, types),
         // DD#70: `! X` — flip the test result and $? (mirrors native
         // emit_negate_test_result). Was an unimplemented TODO, breaking `! f`.
@@ -5146,7 +5146,7 @@ mod tests {
 
     #[test]
     fn trace_note_in_the_c_backend_is_a_loud_ice() {
-        // Trial DD#138: SB5110 admits NB only under native --trace.
+        // Trial DD#138: SB5110 refuses NB under --emit-c.
         let msg = ices(BuiltinCmd::Nb, "NB");
         assert!(msg.contains("SB5110"), "got: {msg}");
     }

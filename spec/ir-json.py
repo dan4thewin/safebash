@@ -23,7 +23,7 @@ def load(path):
     raw = pathlib.Path(path).read_bytes()
     assert raw.endswith(b"\n")
     data = json.loads(raw)
-    assert data["ir_version"] == 12
+    assert data["ir_version"] == 13
     assert data["producer"]["name"] == "sash"
     assert data["capabilities"] == {
         "signal_plan": {"status": "unavailable"},
@@ -273,6 +273,19 @@ def observations(data):
     assert facts["external_dependencies"] == ["/bin/echo"]
 
 
+def notes(data):
+    # Trial DD#138 rule 8: a note is an ordinary command, written as authored,
+    # whose checked operation and native observation name the builtin nb.
+    [note] = [node for node in nodes(data, "command") if node["name"].get("value") == "NB"]
+    assert [arg["value"] for arg in note["args"]] == sys.argv[3:]
+    [operation] = [row for row in data["facts"]["operations"]
+                   if row["source"]["node"] == note["id"]]
+    assert operation["name"] == "NB"
+    assert operation["target"] == {"kind": "builtin", "builtin": "nb"}
+    lower = [row["fact"] for row in data["facts"]["native_lowering"]["observations"]]
+    assert {"kind": "command", "name": "NB", "builtin": "nb", "checked": True} in lower
+
+
 def provenance(data):
     assert [data["validation"][key] for key in ("source_taint", "ssa_taint")] == sys.argv[3:]
 
@@ -391,7 +404,8 @@ CHECKS = {
     "escaping": escaping, "empty": empty,
     "source_names": source_names, "exact_values": exact_values,
     "collections": collections, "capture_results": capture_results,
-    "observations": observations, "isolated": isolated, "provenance": provenance,
+    "observations": observations, "isolated": isolated, "notes": notes,
+    "provenance": provenance,
     "storage": storage,
     "modifiers": modifiers, "parameters": parameters,
 }

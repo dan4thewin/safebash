@@ -48,3 +48,11 @@ is what separates them.
 The narrowing is compatible for readers: a consumer that accepts null also
 accepts the narrower form. Whether it still warrants an IR version bump is
 for the transpiler track to say; the AI expects not.
+
+The C++ consumer refuses a null `collections` with `unsupported: unknown
+collection signature`. Its consumer-boundary case `unknown-signature` used
+to build that null from an uncalled function, a source SB5116 now refuses.
+No journal records a `slice-test` run between journals 729 and 734, so the
+case stayed red unnoticed. [Journal 734](../journal/734-the-note-survives.md)
+rebuilt it as a mutation of a valid document. Narrowing makes that null
+invalid IR, so the case's expected refusal changes with it.

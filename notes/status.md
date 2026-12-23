@@ -5,6 +5,21 @@ modified: 2026-12-23
 
 ## Focus
 
+**A hand-written NB note survives `--emit-ir` (2026-12-23).** DG ruled
+that a hand-written `NB` line should survive `sash-trace-augment` and the
+transpiler. IR version 13 carries a note as an ordinary command naming the
+builtin `nb`. `--emit-ir` checks a program with any note as `--trace` does
+(SB5111, SB5112), and a note-free program exports as before. `--emit-c`
+and `--manifest` still refuse a note (SB5110). sash-trace prints a
+hand-written note, and its `execute` harness requires the note's records
+to survive. The C++ consumer refuses a note (`unsupported: NB trace
+notes`), pending DG's choice on C++ trace support. The same entry rebuilt
+the C++ consumer suite's `unknown-signature` case, which SB5116 had broken
+since journal 730. [Journal 734](journal/734-the-note-survives.md) records
+the work, its gate, the choices made without DG and that FLAG;
+[trace-nb-wire-representation](tasks/trace-nb-wire-representation.md) is
+closed.
+
 **Native binaries no longer embed the IR (2026-12-23).** DG directed it:
 the IR dominated binary size (93% of `check.sb`'s 1,734,536 bytes) and can
 be recreated from the embedded source.
@@ -19,13 +34,9 @@ journal 730 found. [Journal 731](journal/731-the-ir-leaves-the-binary.md)
 records the work, its gate and the choices made without DG. DG answered the
 emitter-coverage question without an interim measure: the C++ transpiler,
 once further along, is to test the IR as another binary per spec
-([cpp-spec-mode](tasks/cpp-spec-mode.md)). He has since ruled that a
-hand-written `NB` line should survive `sash-trace-augment` and the
-transpiler, so the wire form
-([trace-nb-wire-representation](tasks/trace-nb-wire-representation.md)) is
-next. Until it lands, `--emit-ir` refuses a note (SB5110).
-[Journal 733](journal/733-the-stale-copy-was-mine.md) records that ruling
-and his others of the same day.
+([cpp-spec-mode](tasks/cpp-spec-mode.md)).
+[Journal 733](journal/733-the-stale-copy-was-mine.md) records his rulings
+of the same day.
 
 **The DD141 branch is on main (2026-12-22).** DG had main fast-forwarded
 from `b833e429` to `dd141-named-parameters` at `2ad69587`. The merge
@@ -85,7 +96,7 @@ integrated gate; main's independent spec database is not replaced.
 **The whole C++ branch is adopted (2026-12-17).** DG directed folding
 `sash-cpp/` and its notes into main. Adoption merge `f44aefcd` joins main
 `49b46e3d` and `cpp-current-main-integration` at `822f9cf6`; main was
-fast-forwarded and pushed. The independent consumer and corpus now use IR12
+fast-forwarded and pushed. The independent consumer and corpus now use IR13
 (IR10 at adoption) and current DD139/DD127/DD128/DD122 rules.
 [Journal 724](journal/724-cpp-main-adoption.md) records the distinct native,
 C++ and trace acceptance results. This is not whole-language completion.
@@ -363,7 +374,7 @@ does not claim the omitted C++ history was merged.
 [Journal 694](journal/694-main-ir-and-trace-adoption.md) records the scope,
 coupled harness repairs and fresh main acceptance.
 
-[JSON12](../docs/IR.md) now supplies the source-shaped tree, canonical
+[JSON13](../docs/IR.md) now supplies the source-shaped tree, canonical
 identities/types/operations and retained source facts on main. Shared source
 preparation owns names, const/scratch facts, contextual ERR imports, globals,
 descriptors and resolved command dependencies/exec targets. Native lowering
@@ -379,10 +390,9 @@ are not required. Portable signal plans are still unavailable.
 trace with the native debug runtime and `NB` notes.
 [`sash-trace-augment`](../sash-trace/README.md) is an independent serialized-IR
 consumer. Its corpus works without `sash-cpp/`; required tour inputs still
-fail loudly when missing. Notes remain absent from exported IR under the
-accepted interim contract, and binaries embed no IR (DD109). DG ruled on
-2026-12-23 that a hand-written note should survive, so the
-[wire-representation owner](tasks/trace-nb-wire-representation.md) is next.
+fail loudly when missing. Since [journal 734](journal/734-the-note-survives.md),
+exported IR carries a hand-written note (IR13) and the augmentor keeps it;
+the C++ consumer refuses one. Binaries embed no IR (DD109).
 
 The [ARM trace-staging owner](tasks/trace-runtime-qemu-staging.md) is complete:
 explicit ordinary/trace archive pairs, checked guest-local read-only inputs
@@ -679,16 +689,24 @@ limitation with its guard and the combined-attest guidance.
 
 ## Just completed
 
+- **A hand-written note survives export.** Under DG's ruling, IR version
+  13 carries an `NB` note as the builtin `nb`. `--emit-ir` holds a program
+  with notes to the `--trace` rules, sash-trace prints the note and checks
+  that its records survive, and the C++ consumer refuses it. The consumer
+  suite's `unknown-signature` case, broken by SB5116 since journal 730, is
+  rebuilt as an IR mutation. The choices made without DG are listed for
+  his veto, with a FLAG on C++ trace support.
+  [Journal 734](journal/734-the-note-survives.md) records it.
 - **DG's rulings recorded.** DG answered ten waiting items on 2026-12-23,
-  and each is recorded where it applies. The NB wire form is wanted and
-  comes next. DD58's `(f a -5)` and its narrowing are accepted. The false
-  SB4072 is deferred. The converter recommendations are accepted, with
-  implementation deferred. Journal 729's three changes, journal 731's
-  choices and the cpp-spec-mode reading are confirmed. AGENTS.md needed no
-  fix: the stale copy three journals reported was this session's own,
-  loaded from an older checkout, and AGENTS.md gains procedure instead.
-  Seventeen concluded branches are deleted (16 local, 16 on origin); three
-  are kept as questions.
+  and each is recorded where it applies. The NB wire form is wanted;
+  journal 734 lands it. DD58's `(f a -5)` and its narrowing are accepted.
+  The false SB4072 is deferred. The converter recommendations are
+  accepted, with implementation deferred. Journal 729's three changes,
+  journal 731's choices and the cpp-spec-mode reading are confirmed.
+  AGENTS.md needed no fix: the stale copy three journals reported was this
+  session's own, loaded from an older checkout, and AGENTS.md gains
+  procedure instead. Seventeen concluded branches are deleted (16 local,
+  16 on origin); three are kept as questions.
   [Journal 733](journal/733-the-stale-copy-was-mine.md) records it.
 - **sash-trace's execute gets a private /tmp.** At DG's direction,
   `execute.py` runs its whole campaign in new user and mount namespaces,
@@ -1348,6 +1366,15 @@ limitation with its guard and the combined-attest guidance.
 
 ## Last recorded gate
 
+[Journal 734](journal/734-the-note-survives.md)'s gate passes on main at
+rows 8624704-8639957, on binary `897d81d2`. Its rows record `55d74a8c`,
+the main commit the then-uncommitted work sat on.
+- It ran 15254 checks: 7852 native and 7402 C.
+- 15230 passed, and the same 24 C checks as journal 731's were skipped.
+- As predicted, it recorded 6 first-ever ids, native nb.26-nb.31, and no
+  retirements, failures, flips or ghosts.
+- Compiler, converter and expand units pass 320/29/34.
+
 [Journal 731](journal/731-the-ir-leaves-the-binary.md)'s gate passes on
 main at rows 8609456-8624703, on binary `281ae20e`. Its rows record
 `7ce33305`, the main commit the then-uncommitted work sat on.
@@ -1433,7 +1460,7 @@ archive's path.
 <!-- BEGIN: mk-status (regenerated by contrib/status-update.sh) -->
 ## Current branch: main
 
-## Spec status: 15224 passing / 0 failing of 15248 (spec.db @ 7ce33305)
+## Spec status: 15230 passing / 0 failing of 15254 (spec.db @ 55d74a8c)
 
 _Regenerated 2026-12-23 by `mk status`. Edits inside this block will be
 overwritten; edit outside the BEGIN/END markers._

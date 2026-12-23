@@ -480,9 +480,7 @@ fn builtin(value: BuiltinCmd) -> &'static str {
         BuiltinCmd::Echo => "echo",
         BuiltinCmd::Test => "test",
         BuiltinCmd::Noop => "noop",
-        BuiltinCmd::Nb => {
-            unreachable!("exported IR is prepared without NB (SB5110, trial DD#138)")
-        }
+        BuiltinCmd::Nb => "nb",
         BuiltinCmd::Exit => "exit",
         BuiltinCmd::Fail => "fail",
         BuiltinCmd::Exec => "exec",
@@ -514,17 +512,5 @@ fn builtin(value: BuiltinCmd) -> &'static str {
         BuiltinCmd::Basename => "basename",
         BuiltinCmd::Dirname => "dirname",
         BuiltinCmd::Other => "other",
-    }
-}
-
-#[cfg(test)]
-mod invariant_tests {
-    use super::*;
-
-    /// Trial DD#138: `--emit-ir` refuses a note (SB5110), so no IR carries one.
-    #[test]
-    #[should_panic(expected = "prepared without NB")]
-    fn a_trace_note_never_reaches_the_wire() {
-        builtin(BuiltinCmd::Nb);
     }
 }

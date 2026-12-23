@@ -43,7 +43,8 @@ The AI has not measured how much emitter coverage was lost; `mk cov` at
 - **(b) The spec harness also exports.** `run_sash` runs `--emit-ir` on each
   program it compiles, in one mode, and fails the spec if export fails where
   native compilation succeeded. It must skip compiles that `--emit-ir`
-  refuses by design, such as `--trace` (SB5110) and `--target`. The cost
+  refuses by design, such as `--target`. A `--trace` compile exports without
+  that flag since IR version 13 carries its notes (journal 734). The cost
   falls on tests only. Measured per program on 2026-12-23: 2.2 ms against a
   17.4 ms native compile for `echo hi`, 7.2 ms against 25.1 ms for
   `docs/tour/tour.sb`, and 190 ms against 196 ms for `docs/tour/check.sb`.

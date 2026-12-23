@@ -80,6 +80,7 @@ MUTATIONS = [
 REFUSALS = {
     "arithmetic-call-in-capture": "unsupported: arithmetic function/intrinsic call",
     "named-parameters": "unsupported: named function parameters",
+    "trace-notes": "unsupported: NB trace notes",
 }
 
 UNSUPPORTED = {
@@ -90,11 +91,11 @@ UNSUPPORTED = {
     "arithmetic-default": "str value=\"\"\necho \"$(( ${value:-3} + 1 ))\"\n",
     "signals": "signal 2 EXIT\necho safe\n",
     "err-attempt": "fn attempt { /bin/false }\nERR { : attempt }\nfail\n",
-    "unknown-signature": "fn unused { echo safe }\necho ready\n",
     "command-group": "{ echo unsupported; }\n",
     "isolated-capture": "fn child { echo isolated }\nstr text=$(exec child)\n"
                         "attest text [[ -n $text ]]\necho \"$text\"\n",
     "named-parameters": "fn greet(who) { echo \"hello $who\" }\ngreet world\n",
+    "trace-notes": "NB note\necho hi\n",
     "cfor-body-group": "int index=0\nfor (( index=0; index<1; index+=1 )) {\n"
                        "    { echo unsupported; }\n}\n",
 }
@@ -1003,6 +1004,11 @@ def main():
     for name, fixture, path, value, message in MUTATIONS:
         data = mutated(documents[fixture], path, value)
         suite.case(name, lambda: suite.refuse(name, data, message))
+    # No accepted source has an uncalled function (SB5116), but the wire still
+    # allows a null collection signature.
+    unknown = mutated(documents["functions"], ("facts", "functions", 0, "collections"), None)
+    suite.case("unknown-signature", lambda: suite.refuse(
+        "unknown-signature", unknown, "unsupported: unknown collection signature", located=True))
     for name in ("functions", "inputs", "capture-scopes", "buffer-scopes"):
         suite.case("source-private-entry-" + name,
                    lambda: source_entry_control(suite, name, documents[name]))
