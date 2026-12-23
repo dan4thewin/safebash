@@ -230,7 +230,13 @@ Native executables embed the source and command manifest for
 with an index naming them.
 They do not embed the IR, which would dominate their size;
 .B \-\-emit\-ir
-recreates it from the extracted source, given the original options.
+recreates it from the extracted source, given the build's
+.B \-\-no-taint
+and
+.B \-\-sysroot
+options, unless the source has
+.B NB
+notes, which it refuses.
 Embedded source is recoverable text, not encrypted or authenticated.
 .PP
 Source checks, runtime validation and temporary-object writing preserve an

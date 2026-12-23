@@ -295,3 +295,48 @@ and `status.md` have changed.
 - `/tmp` holds 114 empty `sash.*` directories and two trace logs,
   `sash-trace.nbparam.1067410.55c389` and `sash-trace.tr.1895277.c714f5`.
   I have not removed them.
+
+## Addendum: DG's answers, same day
+
+**Emitter coverage.** DG: "I expect when the transpiler is further along,
+it will become the means by which the IR is tested, by virtue of adding
+another binary for each spec." I read that as no interim measure, closed
+[the question](../tasks/q-emit-ir-coverage-without-embedding.md) as decided
+and filed [cpp-spec-mode](../tasks/cpp-spec-mode.md) for the work. Measured
+for it: `echo hi` takes 1.1 s to compile as C++, against 18 ms native, and
+the transpiler refused `docs/tour/tour.sb` (`getpid`).
+
+**NB.** DG asked whether a hand-written NB line is lost without the IR when
+its program goes through augment or the transpiler. I probed
+`x=3; NB x is $x; echo "$x"`:
+
+- `--emit-ir` refuses it (SB5110), and refuses `--trace` alongside, so
+  neither consumer can be reached: the line is refused, not dropped.
+- `--trace` builds it, the run records `NB x is 3`, and `--extract` returns
+  the source with the line intact, which `--emit-ir` refuses again.
+- The embedded IR never carried notes, because it came from the note-free
+  preparation, so removing it changed nothing here.
+
+Only the wire form would carry the line, so the answer went to that task's
+open FLAG.
+
+**Docs.** The probe showed that `docs/sash.1` and `docs/IR.md` overstated
+the recipe. "Given the original options" fails whenever the build used
+`--trace`, `--target`, `--runtime-lib` or `--linker`, which `--emit-ir`
+refuses, and neither page said that NB notes block it. Both now name
+`--no-taint` and `--sysroot`, the build options that change the IR, and the
+NB limit; GUIDE.md's sentence matches. DD#109 already had it right.
+
+**The `/tmp` residue is a known leak.** Every name ends in the native
+runtime's 32-hex mkdtemp suffix, so compiled programs made them, not the
+compiler, and today's gate made none. The 114 are three clusters of 38, each
+about 30 seconds long, at 12:58 and 23:40 on 2026-12-20 and 02:51 on
+2026-12-22 (UTC). The last matches the trace corpus's execute work
+directories. Journal 717 measured exactly this, 38 per sash-trace execute
+run, and filed
+[sash-trace-execute-leaves-mkdtemp-dirs](../tasks/sash-trace-execute-leaves-mkdtemp-dirs.md),
+which is still open. I added today's counts there, with a probe showing that
+its private-/tmp option works here without root. The two trace logs are
+DD#138 fallback files from programs named nbparam and tr, dated during the
+DD141 and journal 730 work. They are probably from my probes, but nothing
+confirms it, so I left them.

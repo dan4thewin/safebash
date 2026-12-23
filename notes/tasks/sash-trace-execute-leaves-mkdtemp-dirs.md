@@ -14,7 +14,8 @@ gates:
 [Journal 717](../journal/717-fixtures-stay-private.md) found that every
 `mk -p 1 execute` run leaves 38 empty, owner-only /tmp/sash.<hex>
 directories. Nothing reuses them, so they do not affect the figures, but
-they accumulate. 836 remain from earlier campaigns, and await DG's word.
+they accumulate. At journal 717, 836 remained from earlier campaigns,
+awaiting DG's word; they have since gone (see the 2026-12-23 note).
 
 ## Cause
 
@@ -50,3 +51,29 @@ parent itself.
   another process's directories.
 - **Trace `mkdirat` as mkdtemp.sh does.** Exact, but it needs strace, and
   ptrace perturbs the behaviour being compared.
+
+## Measured, 2026-12-23
+
+The leak continues at the rate journal 717 measured.
+- /tmp holds 114 empty sash.<hex> directories: three clusters of 38, at
+  12:58 and 23:40 on 2026-12-20 and 02:51 on 2026-12-22 (UTC). Each lasts
+  about 30 seconds.
+- The 2026-12-22 cluster falls inside the trace corpus's work-directory
+  timestamps (02:45-02:52), so it is that day's execute run.
+- That day's gate sweep, at 05dd2758, made none, and neither did
+  2026-12-23's at 7ce33305.
+- The 836 older directories, and the 3,530 /tmp/sash-trace.prog.* files
+  journal 717 left for DG, are no longer in /tmp. I do not know what removed
+  them.
+
+The private-/tmp option works on this machine without mapping root, but not
+through util-linux's mount(8):
+- `unshare --user --map-current-user --mount` creates the namespaces, then
+  mount(8) refuses with "must be superuser to use mount", because the mapped
+  uid is not 0.
+- A direct mount(2) works. A forked Python child unshared
+  `CLONE_NEWUSER | CLONE_NEWNS`, mapped its own uid and gid, made / private,
+  and bind-mounted a private directory over /tmp. A directory it then
+  created in /tmp appeared in the private directory, not the real /tmp.
+- execute.py runs its programs from a thread pool, so the setup would
+  belong in a wrapper process before the exec, not in a `preexec_fn`.

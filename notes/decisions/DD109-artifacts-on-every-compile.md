@@ -52,8 +52,10 @@ render is a failure of *every* build rather than a latent gap in a
 rarely-taken flag.~~
 Embedding on every compile closed that gap by construction while the IR was
 embedded. Since it left the binary, the gap is open again: only the specs
-that pass `--emit-ir` and the opt-in sash-trace campaign render the IR
-([question](../tasks/q-emit-ir-coverage-without-embedding.md)).
+that pass `--emit-ir` and the opt-in sash-trace campaign render the IR. DG
+expects the C++ transpiler, once further along, to close it as another
+binary per spec ([question](../tasks/q-emit-ir-coverage-without-embedding.md),
+[task](../tasks/cpp-spec-mode.md)).
 
 The measurement that prompted it: `emit_ir.rs` was the single largest coverage
 hole in the compiler at **30.8% regions / 33.7% lines, 409 missed lines and 35
@@ -192,9 +194,12 @@ valid traced programs whose checks depended on a note
 `spec/trace.sh` `nb.23`-`nb.25`). DD#138's interim rule 8 keeps only its
 exported-IR half.
 
-**A cost: emitter coverage.** See *Why always-on* above. Whether to restore
-every-compile rendering without embedding is
-[a question for DG](../tasks/q-emit-ir-coverage-without-embedding.md).
+**A cost: emitter coverage.** See *Why always-on* above. Asked whether to
+restore every-compile rendering without embedding
+([question](../tasks/q-emit-ir-coverage-without-embedding.md)), DG answered:
+"I expect when the transpiler is further along, it will become the means by
+which the IR is tested, by virtue of adding another binary for each spec"
+([task](../tasks/cpp-spec-mode.md)).
 
 ## Specs
 

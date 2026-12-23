@@ -65,3 +65,15 @@ as a limit of the recipe.
 FLAG for DG: is the wire form still wanted? As the AI reads this task, much
 of its motivation went with the embedded IR: the wire form would have let
 that IR describe the program as written and retired the second preparation.
+
+DG asked the same day whether a hand-written NB line is lost, now that
+binaries carry no IR, when its program goes through `sash-trace-augment` or
+the transpiler. Probed with `x=3; NB x is $x; echo "$x"`: the line is refused,
+not lost. Both consumers read only `--emit-ir` output, and `--emit-ir`
+refuses the program (SB5110) and `--trace` with it. A `--trace` build records
+`NB x is 3`, and `--extract` returns the source with the line, which
+`--emit-ir` refuses again. The embedded IR never carried notes either, since
+it came from the note-free preparation. The wire form is the only route by
+which the line would reach augment; the transpiler would still refuse it
+until it has trace support of its own. That sharpens the FLAG: should
+hand-written notes survive those consumers?

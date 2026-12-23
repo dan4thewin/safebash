@@ -902,8 +902,9 @@ cross-process synchronization.
 Native executables embed source and command-manifest text, with a
 `.sash_artifacts` index naming them; `--extract` retrieves their original
 bytes. They do not embed the IR, which came to dominate their size (DD#109):
-`--emit-ir` on the extracted source, given the original options, recreates
-it, except for a `--trace` binary, whose notes `--emit-ir` refuses.
+`--emit-ir` on the extracted source, given the build's `--no-taint` and
+`--sysroot` options, recreates it unless the source has `NB` notes, which
+`--emit-ir` refuses.
 `--emit-ir` renders inert [JSON version 12](IR.md): the pre-binding
 source-shaped tree plus linked compiler facts, after the shared SSA taint
 gate. It retains handlers,

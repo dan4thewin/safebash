@@ -2,8 +2,9 @@
 
 `sash --emit-ir FILE.sb` writes one UTF-8 JSON document, pretty-printed with
 two-space indentation and a final newline. Native binaries do not embed it
-(DD#109); `--emit-ir`, given the original options, recreates it from the
-source that `sash --extract PROGRAM` returns. Versions
+(DD#109); `--emit-ir`, given the build's `--no-taint` and `--sysroot`
+options, recreates it from the source that `sash --extract PROGRAM` returns,
+unless that source has `NB` notes, which `--emit-ir` refuses (DD#138). Versions
 1-5 were Janet data; version 6 introduced JSON. Version 7 removed the
 `regex_dialect` qualification and `target_regex_proofs` placeholder.
 Version 8 adds retained stage-redirect timing and parent-target snapshots.

@@ -16,11 +16,15 @@ prog.sh`, and `--emit-ir`'s output is unchanged. Removing the note-free
 preparation also closed the
 [trace bug](tasks/bug-note-free-preparation-rejects-valid-trace-programs.md)
 journal 730 found. [Journal 731](journal/731-the-ir-leaves-the-binary.md)
-records the work, its gate and the choices made without DG. Two questions
-await him: how to replace the emitter coverage every compile used to give
-([q-emit-ir-coverage-without-embedding](tasks/q-emit-ir-coverage-without-embedding.md)),
-and whether NB on the wire is still wanted
+records the work, its gate and the choices made without DG. DG answered the
+emitter-coverage question without an interim measure: the C++ transpiler,
+once further along, is to test the IR as another binary per spec
+([cpp-spec-mode](tasks/cpp-spec-mode.md)). Still awaiting him: whether NB on
+the wire is wanted
 ([trace-nb-wire-representation](tasks/trace-nb-wire-representation.md)).
+A hand-written `NB` line cannot reach `sash-trace-augment` or the
+transpiler, because `--emit-ir` refuses it (SB5110); only the wire form
+would carry it.
 
 **The DD141 branch is on main (2026-12-22).** DG had main fast-forwarded
 from `b833e429` to `dd141-named-parameters` at `2ad69587`. The merge

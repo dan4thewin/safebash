@@ -1,5 +1,6 @@
 title: "Should every spec compile still render the IR now that binaries do not embed it?"
-status: open
+status: done
+outcome: decided
 priority: P3
 kind: question
 component: [sash, spec]
@@ -65,3 +66,21 @@ The AI has not measured how much emitter coverage was lost; `mk cov` at
 The AI leans toward (b). It restores the every-program exercise at test time
 only, keeps user builds as fast as they now are, and adds no compiler path.
 The lean is pending a measured sweep cost.
+
+## DG's answer, 2026-12-23
+
+> I expect when the transpiler is further along, it will become the means by
+> which the IR is tested, by virtue of adding another binary for each spec.
+
+As the AI reads this, DG chose none of (b)-(e). The every-spec exercise is to
+return as a C++ mode of the spec suite, one more binary per spec beside
+native and C, and the gap in (a) stands until then. The work, and this
+task's second gate, move to [cpp-spec-mode](cpp-spec-mode.md). DG may veto
+the reading.
+
+That mode tests more than (b) would have. (b) proves only that every
+program's IR renders. A C++ binary built from the IR that agrees with native
+proves the IR carries the program's meaning. The two checks arrive at
+different times: rendering returns in full once the mode exports every spec
+program, because export happens before the transpiler can refuse anything,
+while meaning is checked only for programs the transpiler admits.
