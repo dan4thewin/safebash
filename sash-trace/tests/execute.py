@@ -6,10 +6,56 @@ empty stdin. The augmented program is compiled with `--trace` and run with
 fd 99 on a log file (trial DD#138). Stdout, stderr and status must all match
 the original exactly. Programs whose original output differs between two
 runs are reported as nondeterministic, not compared.
+
+Every program sees a private /tmp: an empty tmpfs, mounted for the whole
+campaign in new user and mount namespaces that map only our own ids, and
+discarded with them. `$(mkdtemp)` without DIR always uses /tmp (DD#135), and
+some corpus programs leave the directory they made there. Some also test
+/tmp's own attributes; mounting it noatime keeps reads from changing `-N /tmp`.
 """
-import argparse, collections, concurrent.futures as cf, json, os, re, shutil, subprocess, sys, tempfile
+import argparse, collections, concurrent.futures as cf, ctypes, json, os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
+CLONE_NEWNS, CLONE_NEWUSER = 0x00020000, 0x10000000
+MS_NOSUID, MS_NODEV, MS_NOATIME, MS_REC, MS_PRIVATE = 0x2, 0x4, 0x400, 0x4000, 0x40000
+
+def fail(message):
+    print(f'execute: cannot give the programs a private /tmp: {message}', file=sys.stderr)
+    sys.exit(2)
+
+def mount_private_tmp():
+    """Enter new user and mount namespaces, mapping only our own ids, and mount an empty tmpfs on /tmp."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.mount.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_char_p, ctypes.c_ulong, ctypes.c_void_p]
+    def call(what, result):
+        if result:
+            err = ctypes.get_errno()
+            raise OSError(err, f'{what}: {os.strerror(err)}')
+    uid, gid, outer = os.getuid(), os.getgid(), os.stat('/tmp').st_dev
+    call('unshare', libc.unshare(CLONE_NEWUSER | CLONE_NEWNS))
+    for name, line in (('setgroups', 'deny'), ('uid_map', f'{uid} {uid} 1'), ('gid_map', f'{gid} {gid} 1')):
+        Path('/proc/self', name).write_text(line)
+    # Keep the mount out of the namespace we came from.
+    call('make / private', libc.mount(None, b'/', None, MS_REC | MS_PRIVATE, None))
+    call('mount /tmp', libc.mount(b'tmpfs', b'/tmp', b'tmpfs', MS_NOSUID | MS_NODEV | MS_NOATIME, b'mode=1777'))
+    if os.stat('/tmp').st_dev == outer or os.listdir('/tmp') or not os.statvfs('/tmp').f_flag & os.ST_NOATIME:
+        raise OSError('/tmp is not a fresh noatime mount')
+
+def private_tmp(a):
+    """Give this process and every child a private /tmp, discarded when the last of them exits.
+
+    A threaded process cannot enter a new user namespace, so this runs before
+    the pool starts. Every path the campaign uses must lie outside /tmp, which
+    the mount hides.
+    """
+    for path in (os.getcwd(), a.work, a.src, a.augment, a.sash, *([a.allow] if a.allow else []), *a.ir):
+        real = os.path.realpath(path)
+        if real == '/tmp' or real.startswith('/tmp/'):
+            fail(f'{path} is under /tmp, which the private /tmp would hide')
+    try:
+        mount_private_tmp()
+    except OSError as e:
+        fail(e)
 
 def run(binary, timeout, log=None):
     d = tempfile.mkdtemp(prefix='sta-', dir=os.path.dirname(os.path.abspath(binary)))
@@ -69,9 +115,15 @@ def main():
     p.add_argument('--allow', type=Path, help='file listing known, documented exceptions')
     p.add_argument('ir', nargs='+', type=Path)
     a = p.parse_args()
+    private_tmp(a)
+    try:
+        return campaign(a)
+    finally:
+        print('left in the private /tmp and discarded:', len(os.listdir('/tmp')))
+
+def campaign(a):
     with cf.ThreadPoolExecutor(a.jobs) as ex:
         results = list(ex.map(lambda f: check(f, a), a.ir))
-    a.work.mkdir(parents=True, exist_ok=True)
     (a.work / 'results.json').write_text(json.dumps(results, indent=1))
     counts = collections.Counter(r[1] for r in results)
     print(dict(counts))

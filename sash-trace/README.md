@@ -83,9 +83,9 @@ A program that uses fd 99 itself cannot be compiled with `--trace` (SB5112).
 |---|---|
 | `build`, `check` | Locked build; `cargo fmt` and clippy with warnings denied |
 | `corpus` | Harvests every program the native spec suite compiles and the tour, plus generated C++ fixtures when `sash-cpp/` is present, and exports their IR. It first removes an earlier harvest's sources and IR. Runs spec files: serialize with other spec campaigns |
-| `cli-test` | Malformed and unsupported documents are refused with no output; harvesting works without C++, missing required inputs still fail, and a re-harvest keeps nothing from the previous one |
+| `cli-test` | Malformed and unsupported documents are refused with no output; harvesting works without C++, missing required inputs still fail, and a re-harvest keeps nothing from the previous one; `execute` keeps a program's `/tmp` writes private and refuses a work tree under `/tmp` |
 | `roundtrip` | Printed source re-exports to the same program tree and checked facts (ignoring locations and authored command spellings), and printing again is stable; augmented source compiles with `--trace` |
-| `execute` | Original, printed and augmented programs give identical stdout, stderr and status; the augmented one runs with fd 99 on a log |
+| `execute` | Original, printed and augmented programs give identical stdout, stderr and status; the augmented one runs with fd 99 on a log. The campaign runs in unprivileged user and mount namespaces with an empty `noatime` tmpfs on `/tmp`, discarded with them, so nothing a program leaves there outlives it. Without user namespaces it exits 2 |
 | `controls` | Disables each mechanism in a private copy and requires the matching harness to fail |
 | `test` | `check cli-test roundtrip execute` |
 

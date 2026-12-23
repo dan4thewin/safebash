@@ -1,13 +1,14 @@
 title: "sash-trace's execute leaves mkdtemp's directories in /tmp"
-status: open
+status: done
+outcome: pushed
 priority: P4
 kind: tooling
 component: [sash-trace]
 depends: []
 gates:
-  - "an `execute` run leaves no new /tmp/sash.<hex> directory, shown by listings before and after it"
-  - "the repair removes only directories the run's programs created, never another process's"
-  - "the campaign's figures are unchanged"
+  - "an `execute` run leaves no new /tmp/sash.<hex> directory, shown by listings before and after it (two campaigns on 2026-12-23: identical listings, and each discarded 38 entries with its private /tmp)"
+  - "the repair removes only directories the run's programs created, never another process's (the private tmpfs holds only the campaign's entries and goes with its namespaces; the real /tmp is never touched)"
+  - "the campaign's figures are unchanged (same summary and 2740 traced programs; two programs' trace counts change because /tmp is now ours, see Outcome)"
 
 # sash-trace's execute leaves mkdtemp's directories in /tmp
 
@@ -75,5 +76,29 @@ through util-linux's mount(8):
   `CLONE_NEWUSER | CLONE_NEWNS`, mapped its own uid and gid, made / private,
   and bind-mounted a private directory over /tmp. A directory it then
   created in /tmp appeared in the private directory, not the real /tmp.
-- execute.py runs its programs from a thread pool, so the setup would
-  belong in a wrapper process before the exec, not in a `preexec_fn`.
+- ~~execute.py runs its programs from a thread pool, so the setup would
+  belong in a wrapper process before the exec, not in a `preexec_fn`.~~
+  Superseded: execute.py enters the namespaces itself, before its thread
+  pool starts (see Outcome).
+
+## Outcome, 2026-12-23
+
+At DG's direction ("handle the cleanup for the mkdtemp calls"),
+[journal 732](../journal/732-a-private-tmp-for-execute.md) takes the first
+option, a private tmpfs on /tmp, with two refinements:
+- **One per campaign, not one per run.** A wrapper process per run measured
+  about 18 ms per launch, an estimated 34 s more on a 39 s campaign. Every
+  run inherits the harness's namespaces instead.
+- **Mounted noatime, after a bind failed.** The first version bound a
+  directory under WORK over /tmp, as the measurement above did. Inside the
+  checkout, the Copilot CLI session's file watcher read each new directory,
+  so `-N /tmp` depended on timing. Remounting the bind noatime is refused
+  (EPERM); a fresh tmpfs accepts it, and goes with its namespaces even if
+  the harness is killed.
+
+Each campaign still makes 38 entries in /tmp; they are now counted and
+discarded with the private /tmp. Four corpus programs from
+spec/signals.sh's `errnul.4` test /tmp's own attributes. Compared with the
+real /tmp, `-O` and `-G` now hold, because the private /tmp is ours rather
+than root's; `-N` and `-k` agree. The 152 directories already leaked are
+removed.

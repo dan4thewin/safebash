@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Refusal fixtures for the augmentor CLI.
+"""Refusal fixtures for the augmentor CLI, and checks on the harnesses themselves.
 
 A real IR document is produced by the compiler, then mutated. Each mutation
 must be refused with status 1, the expected message, and no stdout: the
 augmentor publishes nothing until the whole document has been rendered.
+harvest.sh and execute.py's private /tmp are checked after the mutations.
 """
 import argparse, copy, json, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
@@ -96,6 +97,33 @@ def harvest_controls(sash, script):
                 assert missing.encode() in result.stderr, (name, result.stderr)
     print('Trace corpus controls passed: optional C++ fixtures, required tour inputs, earlier harvests replaced.')
 
+def execute_isolation(sash, augment):
+    """execute.py runs every program with a private /tmp and refuses a work tree the mount would hide."""
+    tests = Path(__file__).resolve().parent
+    scratch = tests.parent / 'target'; scratch.mkdir(exist_ok=True)
+    marker = Path('/tmp', f'sash-trace-isolation.{os.getpid()}.{os.urandom(4).hex()}')
+    with tempfile.TemporaryDirectory(prefix='isolation-', dir=scratch) as directory:
+        root = Path(directory); (root / 'src').mkdir(); (root / 'ir').mkdir()
+        src = root / 'src' / 'probe.sb'; src.write_text(f'echo contained > {marker}\n')
+        with open(root / 'ir' / 'probe.json', 'wb') as ir:
+            subprocess.run([sash, '--emit-ir', str(src)], stdout=ir, check=True)
+        command = [sys.executable, str(tests / 'execute.py'), '--augment', augment, '--sash', sash,
+                   '--src', str(root / 'src'), '--work', str(root / 'work'), str(root / 'ir' / 'probe.json')]
+        result = subprocess.run(command, capture_output=True, text=True, timeout=120)
+        leaked = marker.exists()
+        marker.unlink(missing_ok=True)
+        assert not leaked and result.returncode == 0, (leaked, result.returncode, result.stdout, result.stderr)
+        # Each of the four runs wrote the marker, and every write landed in the private /tmp.
+        assert "{'ok': 1}" in result.stdout and 'left in the private /tmp and discarded: 1\n' in result.stdout, result.stdout
+        hidden = Path('/tmp', marker.name + '.work')
+        command[command.index('--work') + 1] = str(hidden)
+        refused = subprocess.run(command, capture_output=True, text=True, timeout=60)
+        created = hidden.exists()
+        shutil.rmtree(hidden, ignore_errors=True)
+        assert refused.returncode == 2 and 'under /tmp' in refused.stderr and not created, (
+            refused.returncode, refused.stderr)
+    print('Execute isolation passed: program writes to /tmp stay private; a work tree under /tmp is refused.')
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument('--augment', required=True); p.add_argument('--sash', required=True)
@@ -116,6 +144,7 @@ def main():
             failures += 1
     total = 1 + sum(1 for _ in mutations(doc, text))
     harvest_controls(a.sash, Path(__file__).with_name('harvest.sh'))
+    execute_isolation(a.sash, a.augment)
     print({'ok': total - failures, 'failed': failures})
     return 1 if failures else 0
 

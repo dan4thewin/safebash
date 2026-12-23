@@ -678,6 +678,16 @@ limitation with its guard and the combined-attest guidance.
 
 ## Just completed
 
+- **sash-trace's execute gets a private /tmp.** At DG's direction,
+  `execute.py` runs its whole campaign in new user and mount namespaces,
+  with an empty tmpfs mounted noatime on /tmp. The 38 directories each
+  campaign leaves there go with it, and the 152 already leaked are
+  removed. Without unprivileged user namespaces `execute` exits 2. The
+  figures are unchanged, and `cli-test` gains an isolation probe. A first
+  version bound a directory in the checkout instead, where this Copilot CLI
+  session's file watcher read every new directory and made `-N /tmp`
+  depend on timing. [Journal 732](journal/732-a-private-tmp-for-execute.md)
+  records it.
 - **The IR leaves the binary.** At DG's direction, native binaries embed
   only `.sash_source`, `.sash_manifest` and a new `.sash_artifacts` index;
   `check.sb`'s binary drops from 1,734,536 to 128,552 bytes. `--extract
@@ -838,8 +848,8 @@ limitation with its guard and the combined-attest guidance.
   spec files name their fixtures relative to `setup()`'s private directory.
   sash-trace's harvested programs no longer share /tmp files, and four
   execute runs on a fresh corpus match the per-program prediction. Each run
-  still leaves 38 empty mkdtemp directories in /tmp, which a
-  [P4 task](tasks/sash-trace-execute-leaves-mkdtemp-dirs.md) owns.
+  then left 38 empty mkdtemp directories in /tmp; journal 732 gave execute
+  a private /tmp.
   [Journal 717](journal/717-fixtures-stay-private.md) records the port.
 - **Backlog groomed.** The 164 tasks that were not `done` now use `open` or
   `done`; 21 close with a recorded `outcome` and the rest carry a `kind`,
