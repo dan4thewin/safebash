@@ -76,7 +76,7 @@ As the AI reads this, DG chose none of (b)-(e). The every-spec exercise is to
 return as a C++ mode of the spec suite, one more binary per spec beside
 native and C, and the gap in (a) stands until then. The work, and this
 task's second gate, move to [cpp-spec-mode](cpp-spec-mode.md). DG may veto
-the reading.
+the reading. DG confirmed it the same day: "cpp-spec-mode, reading - yes".
 
 That mode tests more than (b) would have. (b) proves only that every
 program's IR renders. A C++ binary built from the IR that agrees with native

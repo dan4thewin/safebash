@@ -19,12 +19,13 @@ journal 730 found. [Journal 731](journal/731-the-ir-leaves-the-binary.md)
 records the work, its gate and the choices made without DG. DG answered the
 emitter-coverage question without an interim measure: the C++ transpiler,
 once further along, is to test the IR as another binary per spec
-([cpp-spec-mode](tasks/cpp-spec-mode.md)). Still awaiting him: whether NB on
-the wire is wanted
-([trace-nb-wire-representation](tasks/trace-nb-wire-representation.md)).
-A hand-written `NB` line cannot reach `sash-trace-augment` or the
-transpiler, because `--emit-ir` refuses it (SB5110); only the wire form
-would carry it.
+([cpp-spec-mode](tasks/cpp-spec-mode.md)). He has since ruled that a
+hand-written `NB` line should survive `sash-trace-augment` and the
+transpiler, so the wire form
+([trace-nb-wire-representation](tasks/trace-nb-wire-representation.md)) is
+next. Until it lands, `--emit-ir` refuses a note (SB5110).
+[Journal 733](journal/733-the-stale-copy-was-mine.md) records that ruling
+and his others of the same day.
 
 **The DD141 branch is on main (2026-12-22).** DG had main fast-forwarded
 from `b833e429` to `dd141-named-parameters` at `2ad69587`. The merge
@@ -379,9 +380,9 @@ trace with the native debug runtime and `NB` notes.
 [`sash-trace-augment`](../sash-trace/README.md) is an independent serialized-IR
 consumer. Its corpus works without `sash-cpp/`; required tour inputs still
 fail loudly when missing. Notes remain absent from exported IR under the
-accepted interim contract, and binaries embed no IR (DD109); the
-[wire-representation owner](tasks/trace-nb-wire-representation.md) stays open,
-with a FLAG for DG.
+accepted interim contract, and binaries embed no IR (DD109). DG ruled on
+2026-12-23 that a hand-written note should survive, so the
+[wire-representation owner](tasks/trace-nb-wire-representation.md) is next.
 
 The [ARM trace-staging owner](tasks/trace-runtime-qemu-staging.md) is complete:
 explicit ordinary/trace archive pairs, checked guest-local read-only inputs
@@ -678,6 +679,17 @@ limitation with its guard and the combined-attest guidance.
 
 ## Just completed
 
+- **DG's rulings recorded.** DG answered ten waiting items on 2026-12-23,
+  and each is recorded where it applies. The NB wire form is wanted and
+  comes next. DD58's `(f a -5)` and its narrowing are accepted. The false
+  SB4072 is deferred. The converter recommendations are accepted, with
+  implementation deferred. Journal 729's three changes, journal 731's
+  choices and the cpp-spec-mode reading are confirmed. AGENTS.md needed no
+  fix: the stale copy three journals reported was this session's own,
+  loaded from an older checkout, and AGENTS.md gains procedure instead.
+  Seventeen concluded branches are deleted (16 local, 16 on origin); three
+  are kept as questions.
+  [Journal 733](journal/733-the-stale-copy-was-mine.md) records it.
 - **sash-trace's execute gets a private /tmp.** At DG's direction,
   `execute.py` runs its whole campaign in new user and mount namespaces,
   with an empty tmpfs mounted noatime on /tmp. The 38 directories each

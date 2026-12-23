@@ -18,6 +18,10 @@ DG, 2026-12-23, answering
 > I expect when the transpiler is further along, it will become the means by
 > which the IR is tested, by virtue of adding another binary for each spec.
 
+The AI read this as no interim measure: the IR's every-spec exercise returns
+with this mode, and the gap stands until then. DG confirmed the reading the
+same day: "cpp-spec-mode, reading - yes".
+
 That day binaries stopped embedding the IR
 ([DD#109](../decisions/DD109-artifacts-on-every-compile.md),
 [journal 731](../journal/731-the-ir-leaves-the-binary.md)), so ordinary

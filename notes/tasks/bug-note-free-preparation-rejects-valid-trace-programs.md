@@ -110,7 +110,7 @@ neither form. They only read variables, never call a function or force a
 read, and removing them gives back the program the augmentor exported, which
 had already passed every check. Hand-written notes reach both.
 
-## FLAG for DG: the fix approach
+## FLAG for DG (answered below): the fix approach
 
 The fix is mandatory; its shape touches DD#138's interim contract.
 
@@ -161,7 +161,8 @@ note-free preparation existed only to build that IR, so it went too. A
 included. That is none of (a)-(c): the embedded half of DD#138's interim
 rule 8 is gone, and NB remains refused on the wire (SB5110). The AI reads
 the directive as settling the FLAG and closes this task on that reading;
-DG may reopen it.
+DG may reopen it. DG confirmed the closure on 2026-12-23 ("journal 731,
+OK").
 
 - The three programs in *Evidence* compile and run under `--trace`. `nb.23`
   (parameter), `nb.24` (slot) and `nb.25` (forced read) in `spec/trace.sh`

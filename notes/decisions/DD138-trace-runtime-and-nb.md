@@ -59,6 +59,11 @@ interim wire contract and postponing consolidation of the experiment records.
 - Native only. For the wire, DG chose the interim of keeping NB out of
   exported and embedded IR, with a wire representation backlogged.
   (On 2026-12-23 DG removed the IR from binaries altogether, DD109.)
+- Asked the same day whether hand-written notes should survive
+  `sash-trace-augment` and the transpiler, DG answered: "a hand-written NB
+  line should survive". The wire form is wanted
+  ([task](../tasks/trace-nb-wire-representation.md)); rule 8 is interim
+  until it lands.
 
 ## AI choices, reversible
 
@@ -67,7 +72,8 @@ interim wire contract and postponing consolidation of the experiment records.
   be removed without changing the statement around it.~~ That reason left
   with the embedded IR (DD109, 2026-12-23). The AI keeps the rule: a
   standalone note is also what keeps clause 5's status transparency simple,
-  and a whole statement is the natural unit for a future wire form.
+  and a whole statement is the natural unit for a future wire form. DG
+  accepted keeping it on 2026-12-23 ("journal 731, OK").
 - The checker treats a note as transparent to `$?` availability and the
   latches (clause 5): a note ahead of a handling branch's first statement
   does not end the handling position.

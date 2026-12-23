@@ -79,10 +79,25 @@ that might be deliberate (check `notes/decisions/` first), or
 before any destructive/irreversible operation (history rewrite,
 mass delete, force-push).
 
+Two kinds of change DG has said need no approval (2026-12-23):
+- correcting a stale fact in AGENTS.md or another doc ("minor changes like
+  this need no approval");
+- deleting a branch whose work has fully landed on main, locally and on
+  origin ("concluded branches can be deleted"). Record its SHA in the
+  journal.
+
+A branch with commits main lacks is not concluded; ask. Ask too before
+freeing a concluded branch that a worktree has checked out, because that means
+removing the worktree and its local artifacts.
+
 ## First thing every session
 
 Read `notes/status.md`. It tells you the current priority and
 what was just completed.
+
+The instructions a session loads can come from an older checkout. Before
+calling this file stale, read it on disk at HEAD; three journals reported
+fixed text as stale that way (journal 733).
 
 Keep it a concise current handoff, not an accumulating session log.
 Replace superseded progress; put dated history in `notes/journal/`.

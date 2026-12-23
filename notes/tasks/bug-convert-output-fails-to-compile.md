@@ -205,12 +205,13 @@ variable assigned to the result") is orphaned above `length_expansion`'s.
 
 ## Fix
 
-Recommendation (made during D1, not yet ruled), by group:
+Recommendation (made during D1; DG accepted it 2026-12-23, implementation
+deferred), by group:
 
 - **Int typing:** when bash treats a name as an integer (`declare -i`,
   `local -i`, `let`, `(( ))`, or a later `$(( ))` assignment), declare it
   `int` or an int array, and convert its other assignments to arithmetic.
-  Journal 726 adds (not yet ruled): an index read from a string or the
+  Journal 726 adds (accepted 2026-12-23): an index read from a string or the
   environment takes the use-site disposition SB4030 advises,
   `${a[$(( ${i:?…} ))]}`, as journal 726 already does for a positional
   (op, ek, and e1c's read).
@@ -229,19 +230,19 @@ Recommendation (made during D1, not yet ruled), by group:
   journal 726); x05, m5 and cf4 get a `# MANUAL:` marker naming the change.
   So does ng1 (journal 698): bash counts a negative index back from the
   highest index, which a converter cannot compute from `len` without knowing
-  the array is dense. Journal 726 adds (not yet ruled): a continuation before
-  a test's closing `]` stays a continuation, as it does after `[` (lc2);
+  the array is dense. Journal 726 adds (accepted 2026-12-23): a continuation
+  before a test's closing `]` stays a continuation, as it does after `[` (lc2);
   `${HOME:-…}` and `${#HOME}` read through the `getenv` hoist as `${HOME}`
   does (ev2, ev3); a `base#digits` literal becomes its value, written with
   `0x`, `0o` or `0b` for bases 16, 8 and 2, and `16#$x` gets a marker (bh).
-- **Collections and fills** (journal 698, not yet ruled): a valueless
+- **Collections and fills** (journal 698, accepted 2026-12-23): a valueless
   `local` declares rather than becoming a command (cl1, cl2); a fill's
   redirect goes on its first stage, and its `!` on the last (cl6, cl7);
   `-g` keeps a function's array global (cl4). sash has no constant array
   (spec 35.2) and no `export` (DD53), so cl3, cl3b and cl5 get a
   `# MANUAL:` marker. cl9, cl11 and cl12 need their list or loop
   restructured, or a marker.
-- **Splats beside other words** (journal 700, not yet ruled): extend
+- **Splats beside other words** (journal 700, accepted 2026-12-23): extend
   `57.235`'s for-in marker from `convert_bracket_splat` to `"$@"`
   (`convert_function_args` can reach the context through
   `splat_word_context`) and to `"${!m[@]}"`. For sw1 and sw2 a temporary
@@ -249,7 +250,7 @@ Recommendation (made during D1, not yet ruled), by group:
   `array t=(x @args)`, then `for v in @t`, compiles and prints bash's
   `[x]`, `[p]`, `[q]`. `$(keys m)` cannot enter an array literal (SB5025),
   so sw4 has no such shortcut.
-- **Arithmetic side effects** (journal 726, not yet ruled): finish clause
+- **Arithmetic side effects** (journal 726, accepted 2026-12-23): finish clause
   57.10 rather than copy. When the expansion is one assignment and the whole
   right-hand side of a plain assignment, move it: `(( z = 4 + 1 ))`, then
   `y=$(( z ))`. The pair compiles and prints bash's `5 5`, in a function
@@ -286,9 +287,9 @@ true && echo 1 )` does not trigger it. "Without the `$?` (m10) … there is no
 extra statement" therefore holds only if m10 also drops the test. All variants
 give SB4035 on both lines.
 
-FLAG for DG: the Fix section's per-group recommendations are still "not yet
-ruled" (D1; journals 698, 700): int typing, numeric operators, `: @args`,
-collections/fills and splat temporary arrays.
+FLAG for DG (answered below): the Fix section's per-group recommendations
+are still "not yet ruled" (D1; journals 698, 700): int typing, numeric
+operators, `: @args`, collections/fills and splat temporary arrays.
 
 ## Recheck, journal 726
 
@@ -332,6 +333,19 @@ because the converter keeps walking inside a span it could not parse
 journal 726 makes it say that the parts which did parse were converted
 (spec 57.257).
 
-FLAG for DG: journal 726's additions to the Fix section are not yet ruled
-either: the index disposition, lc2's continuation, the environment
-modifiers, `base#` literals and the 57.10 move.
+FLAG for DG (answered below): journal 726's additions to the Fix section are
+not yet ruled either: the index disposition, lc2's continuation, the
+environment modifiers, `base#` literals and the 57.10 move.
+
+## DG's ruling (2026-12-23)
+
+> accept converter recommendations, defer implementation
+
+The AI reads this as accepting every recommendation in the Fix section: the
+D1 groups and the additions from journals 698, 700 and 726. That is more
+than the two items the AI's summary to DG named, ln1/ln2 and journal 726's
+index disposition. ln1 and ln2 have no recommendation of their own. The AI
+reads their fix as that disposition extended to the cell inside `${#…}`,
+which keeps its index verbatim today. DG may narrow the reading. The task
+stays open, a bug whose fix is accepted and deferred
+([journal 733](../journal/733-the-stale-copy-was-mine.md)).

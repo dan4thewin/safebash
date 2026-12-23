@@ -349,6 +349,11 @@ extraction, and gate 2 after it.
   `sash-cpp/` and no `notes-exp/`, and `sash-cpp/AGENTS.md` and status.md
   put those records in `notes/` (`724.*`, DD140.01-DD140.16). I left
   AGENTS.md alone.
+
+  > **Correction (journal 733, 2026-12-23).** This is wrong. The root
+  > AGENTS.md had said neither thing since `f44aefcd` (2026-12-17), an
+  > ancestor of `b833e429`. The stale text was the session's own copy of the
+  > instructions, loaded from an older checkout.
 - The branch holds journals 726-729, and `main` is still at `b833e429`.
   Merging is DG's call.
 

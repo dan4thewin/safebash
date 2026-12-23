@@ -204,11 +204,11 @@ new lines: parse_body_until (parser.rs:558) still returns the first error via
 newline or `;`; stray_block_keyword (382) keeps its has_recovered guard;
 unrecognized_operator_diag is at 4246.
 
-FLAG for DG: the recovery approach is unruled: (b) brace-aware recovery from
-the statement's starting depth (the recommendation; it fixes both shapes and
-keeps z1/z2), with (a) in-block recovery as a follow-up to report k3's later
-errors; (a) alone; or (c) the one-line has_recovered guard on `}`, which gate
-2 forbids.
+FLAG for DG (deferred by DG, below): the recovery approach is unruled: (b)
+brace-aware recovery from the statement's starting depth (the
+recommendation; it fixes both shapes and keeps z1/z2), with (a) in-block
+recovery as a follow-up to report k3's later errors; (a) alone; or (c) the
+one-line has_recovered guard on `}`, which gate 2 forbids.
 
 ## Note, 2026-12-15 (journal 721)
 
@@ -264,3 +264,11 @@ On the base of journal 728 (3b0c0deb), a1 and a2 compiled, reading `(g - 1)`
 as `g() - 1`, and a3 and a4 each reported SB4045 at 1:10 alone. a3 is the
 row that got worse: validation used to refuse `(strlen +x)`, the parser
 now does, so the cascade's false SB4072 joins it.
+
+## DG's ruling (2026-12-23): deferred
+
+> false SB4072 - defer
+
+DG deferred choosing the recovery approach. The bug stays open, with options
+(a)-(c) and the recommendation above unchanged, until he takes it up
+([journal 733](../journal/733-the-stale-copy-was-mine.md)).

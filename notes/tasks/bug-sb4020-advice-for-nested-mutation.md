@@ -26,7 +26,8 @@ Gate 1 originally ended "statement first". That word was the AI's at filing
 `(( x = y++ ))` reads `y` and then increments it, so a separate `(( y++ ))`
 first gives `x` the new value. A write in a `?:` arm or a `&&`/`||` operand
 is conditional and has no fixed order. The message makes no ordering claim,
-and the gate is amended to match.
+and the gate is amended to match. DG accepted the amendment on 2026-12-23
+("journal 729: 3 changes OK").
 
 31.178 pins the advice and asserts that it does not contain " first", and
 31.120 does the same on the postfix shape. A stub that put "first" back

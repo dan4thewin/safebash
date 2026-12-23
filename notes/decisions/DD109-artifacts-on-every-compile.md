@@ -187,6 +187,8 @@ although `sash --extract` now refuses `ir`.
 - `--extract BINARY ir` gets its own refusal naming the recipe, rather than
   the unknown-section error, so the old spelling says where the IR went.
 
+DG accepted these on 2026-12-23: "journal 731, OK".
+
 **A side effect: the second, note-free preparation is gone.** It existed
 only to embed a `--trace` binary's IR without notes (DD#138), and refused
 valid traced programs whose checks depended on a note

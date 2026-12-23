@@ -62,9 +62,10 @@ What is left to motivate the wire form: `--emit-ir` on a traced program, and
 recreating a traced binary's IR from its extracted source, which DD#109 lists
 as a limit of the recipe.
 
-FLAG for DG: is the wire form still wanted? As the AI reads this task, much
-of its motivation went with the embedded IR: the wire form would have let
-that IR describe the program as written and retired the second preparation.
+FLAG for DG (answered below): is the wire form still wanted? As the AI
+reads this task, much of its motivation went with the embedded IR: the wire
+form would have let that IR describe the program as written and retired the
+second preparation.
 
 DG asked the same day whether a hand-written NB line is lost, now that
 binaries carry no IR, when its program goes through `sash-trace-augment` or
@@ -77,3 +78,12 @@ it came from the note-free preparation. The wire form is the only route by
 which the line would reach augment; the transpiler would still refuse it
 until it has trace support of its own. That sharpens the FLAG: should
 hand-written notes survive those consumers?
+
+## DG's ruling (2026-12-23)
+
+> a hand-written NB line should survive
+
+The wire form is wanted: a note is to reach `sash-trace-augment` and the
+transpiler through `--emit-ir`, not be refused there. DD#138 records the
+ruling, and its rule 8 is interim until this lands
+([journal 733](../journal/733-the-stale-copy-was-mine.md)).

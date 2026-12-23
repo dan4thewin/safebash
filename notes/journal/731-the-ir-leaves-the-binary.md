@@ -292,6 +292,11 @@ and `status.md` have changed.
 - AGENTS.md's *Current state* says the C++ transpiler is not in main's
   tree, but `sash-cpp/` is tracked on main. This is part of the staleness
   journal 729 noted; I left it alone.
+
+  > **Correction (journal 733, 2026-12-23).** This, and the FLAG above's
+  > "stale root AGENTS.md", are wrong. Main's AGENTS.md has said `sash-cpp/`
+  > is in-tree since `f44aefcd` (2026-12-17). The stale text was the
+  > session's own copy of the instructions, loaded from an older checkout.
 - `/tmp` holds 114 empty `sash.*` directories and two trace logs,
   `sash-trace.nbparam.1067410.55c389` and `sash-trace.tr.1895277.c714f5`.
   I have not removed them.

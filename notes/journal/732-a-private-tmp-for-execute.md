@@ -226,3 +226,8 @@ These are mine, for DG's veto:
   items, journal 729's three contract decisions, the stale root AGENTS.md
   *Current state*, the `dd141-named-parameters` branch, and the reading of
   [cpp-spec-mode](../tasks/cpp-spec-mode.md).
+
+  > **Correction (journal 733, 2026-12-23).** The root AGENTS.md was not
+  > stale. Its *Current state* has been current since `f44aefcd`
+  > (2026-12-17); the stale text was the session's own copy of the
+  > instructions, loaded from an older checkout.

@@ -287,6 +287,10 @@ minimum, a call across lines, a call before its definition, and the
 rewrites of the newly refused spellings. Implemented in
 [journal 728](../journal/728-the-first-word-decides.md).
 
+DG accepted both consequences on 2026-12-23: "(f a -5) should be 2 args;
+narrowing is acceptable". `(f a -5)` passes `a` and -5, and the spellings
+above stay refused.
+
 Choices made in implementation, for DG's veto:
 
 - The parser parses twice. A call may precede the definition it names, so

@@ -146,6 +146,7 @@ in both backends, `- (( (n = ${m[$(/bin/false)]:-0}) ))` also prints
 source columns; at `ef838e74` it was a suppressed arithmetic test whose write
 the hoist applied, and it leaked the same way.
 
-My reading, not a ruling: gate 3's barrier obligation now concerns that
-lowering, since no hoist remains. The gate text is unchanged.
+My reading, which DG accepted on 2026-12-23 ("journal 729: 3 changes OK"):
+gate 3's barrier obligation now concerns that lowering, since no hoist
+remains. The gate text is unchanged.
 `q-arith-test-statement-status` gate 2 still owns refusing R2's `-` itself.
