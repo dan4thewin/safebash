@@ -590,15 +590,17 @@ fn prepare_source(
     }
 }
 
-/// Trial DD#138: notes are admitted under native `--trace`, and under
-/// `--emit-ir` as `--trace` admits them.
+/// Trial DD#138: notes are admitted under native `--trace`, and as `--trace`
+/// admits them when the IR or the manifest is the output that runs. The C
+/// backend has no trace sink, so it refuses them, including when `--emit-c`
+/// takes precedence over `--manifest`.
 fn note_admission(flags: &[&str]) -> trace_notes::Admission {
     if flags.contains(&"--trace") {
-        trace_notes::Admission::Trace
-    } else if flags.contains(&"--emit-ir") {
-        trace_notes::Admission::Export
-    } else {
-        trace_notes::Admission::Refused
+        return trace_notes::Admission::Trace;
+    }
+    match alt_output(flags) {
+        Some(AltOutput::Ir | AltOutput::Manifest) => trace_notes::Admission::Export,
+        Some(AltOutput::C) | None => trace_notes::Admission::Refused,
     }
 }
 
@@ -989,24 +991,40 @@ fn transform_or_exit(input: &str, source: &CheckedSource) -> crate::ssa::SsaProg
     ssa
 }
 
+/// A terminal "emit an alternative output and exit" mode.
+#[derive(Clone, Copy)]
+enum AltOutput {
+    Ir,
+    C,
+    Manifest,
+}
+
+/// The terminal mode that runs. Given several, `--emit-ir` takes precedence,
+/// then `--emit-c`, then `--manifest`; note admission follows the same choice.
+fn alt_output(flags: &[&str]) -> Option<AltOutput> {
+    if flags.contains(&"--emit-ir") {
+        Some(AltOutput::Ir)
+    } else if flags.contains(&"--emit-c") {
+        Some(AltOutput::C)
+    } else if flags.contains(&"--manifest") {
+        Some(AltOutput::Manifest)
+    } else {
+        None
+    }
+}
+
 /// Handle the terminal "emit an alternative output and exit" flags
 /// (`--emit-ir`, `--emit-c`, `--manifest`). Returns `true` if one
 /// fired (caller should return); `false` if none matched (caller
 /// proceeds to native codegen).
 fn maybe_emit_alt_output(input: &str, flags: &[&str], prepared: &mut PreparedProgram) -> bool {
-    if flags.contains(&"--emit-ir") {
-        emit_ir_to_stdout(input, flags, prepared);
-        return true;
+    match alt_output(flags) {
+        Some(AltOutput::Ir) => emit_ir_to_stdout(input, flags, prepared),
+        Some(AltOutput::C) => emit_c_to_stdout(input, flags, prepared),
+        Some(AltOutput::Manifest) => print!("{}", manifest_text(&prepared.source.commands)),
+        None => return false,
     }
-    if flags.contains(&"--emit-c") {
-        emit_c_to_stdout(input, flags, prepared);
-        return true;
-    }
-    if flags.contains(&"--manifest") {
-        print!("{}", manifest_text(&prepared.source.commands));
-        return true;
-    }
-    false
+    true
 }
 
 /// `--emit-ir`: the inert JSON capture (DD#104), after the SSA taint backstop.

@@ -7,8 +7,9 @@
 # open at launch, otherwise a private /tmp/sash-trace.PROGRAM.PID.XXXXXX.
 # `NB` evaluates its words like `:` but leaves status untouched and writes
 # only to that sink. Without native `--trace` a note is refused, except by
-# `--emit-ir`, which checks it as `--trace` does and exports it as the
-# builtin `nb` (IR version 13).
+# `--emit-ir` and `--manifest`, which check it as `--trace` does; `--emit-ir`
+# exports it as the builtin `nb` (IR version 13). Given both, `--emit-c`
+# takes precedence over `--manifest` and refuses it.
 #
 # The DD#32 branch trace (`tr.1`-`tr.5`, SASH_TRACE) is retired.
 #
@@ -19,7 +20,7 @@ set -eu
 ir_check=$PWD/ir-json.py
 setup trace
 [[ ${SASH_MODE:-native} != native ]] && exit 0
-plan=30
+plan=32
 echo "1..$plan" >&3
 
 set +e
@@ -77,9 +78,14 @@ nb_compile n5.sb -o n5
 nb_compile --emit-c n1.sb
 [[ $rc != 0 && $err == *"error [SB5110]"* ]]; chk nb.26
 
-# nb.27 so does the dependency manifest
-nb_compile --manifest n1.sb
-[[ $rc != 0 && $err == *"error [SB5110]"* ]]; chk nb.27
+# nb.27 the dependency manifest admits a note: it prints the manifest that
+# the --trace build embeds
+printf 'NB note\n/bin/cat /dev/null\n' > n27.sb
+nb_compile --trace n27.sb -o n27t; t=$rc
+traced=$(${SASH:-sash} --extract n27t manifest 2>&1); x=$?
+manifest=$(${SASH:-sash} --manifest n27.sb 2>n27.err); rc=$?
+[[ $t = 0 && $x = 0 && $rc = 0 && ! -s n27.err && $manifest = /bin/cat \
+   && $traced = "$manifest" ]]; chk nb.27
 
 # nb.28 IR export checks a program with notes as --trace does: an inline note
 # is still refused, but the note itself is admitted
@@ -95,6 +101,20 @@ nb_compile --emit-ir n29.sb
 # nb.30 a note-free export is an ordinary program, which may name fd 99
 nb_compile --emit-ir n5.sb
 [[ $rc = 0 && -z $err ]]; chk nb.30
+
+# nb.32 the manifest checks a program with notes as --trace does, so fd 99
+# belongs to the runtime; a note-free program may still name it
+nb_compile --manifest n29.sb; t=$rc terr=$err
+nb_compile --manifest n5.sb
+[[ $t != 0 && $terr == *SB5112* && $terr != *SB5110* && $rc = 0 \
+   && -z $err ]]; chk nb.32
+
+# nb.33 given both, --emit-c takes precedence over --manifest in either
+# order, so the C backend still refuses the note (the diagnostic, not the ICE)
+nb_compile --emit-c --manifest n1.sb; c=$rc cerr=$err
+nb_compile --manifest --emit-c n1.sb
+[[ $c != 0 && $cerr == *"error [SB5110]"* && $rc != 0 \
+   && $err == *"error [SB5110]"* ]]; chk nb.33
 
 # nb.6 a note cannot separate a capture from its attest
 nb_run 'str v=$(/bin/echo x)

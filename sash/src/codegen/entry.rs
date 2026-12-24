@@ -68,16 +68,16 @@ fn panic_payload_message(payload: Box<dyn std::any::Any + Send>) -> String {
     }
 }
 
-/// The verbatim artifacts embedded as ELF note sections by a native
-/// compile: the source (DD#45) and the manifest (DD#109). Every native
-/// compile supplies both, including empty bodies. Binaries do not embed the
-/// IR; `--emit-ir` renders it from the source on demand (DD#109).
+/// The verbatim artifacts a native compile embeds as ELF sections: the
+/// source (DD#45) and the manifest (DD#109). Every native compile supplies
+/// both, including empty bodies. Binaries do not embed the IR; `--emit-ir`
+/// renders it from the source on demand (DD#109).
 pub struct Embedded<'a> {
     pub source: &'a str,
     pub manifest: &'a str,
 }
 
-/// The note section naming, one per line, the artifacts a binary embeds.
+/// The section naming, one per line, the artifacts a binary embeds.
 /// The linker drops a zero-length section, so an empty source or manifest is
 /// absent; the index is what tells extraction that it is empty, not missing.
 pub(crate) const ARTIFACT_INDEX: &str = ".sash_artifacts";
@@ -461,14 +461,17 @@ fn emit_terminal_call(
 }
 
 /// DD#45/DD#109: embed the source and the manifest as `.sash_source` /
-/// `.sash_manifest` ELF note sections (retrievable via `--extract`), plus the
+/// `.sash_manifest` ELF sections (retrievable via `--extract`), plus the
 /// [`ARTIFACT_INDEX`] naming them. Both are embedded verbatim: the
 /// coercion/rewrite recorder lived in the old CST→IR lowerer and was removed
 /// with tree-sitter (commit 73caecf); structural bash→sash-native rewriting
 /// now lives in the separate `sash-convert` crate.
 ///
-/// Note sections survive `ld --gc-sections --strip-debug`, which is why the
-/// source section has been readable since DD#45.
+/// Each is unallocated `SHT_PROGBITS` holding raw text, which ELF tools read
+/// as data (`readelf -p`). They were `SHT_NOTE` without note headers, which
+/// `readelf -n` reported as corrupt. Either type survives
+/// `ld --gc-sections --strip-debug` and GNU `strip`; `llvm-strip` removes
+/// either (DD#109).
 fn embed_artifacts(product: &mut cranelift_object::ObjectProduct, embedded: &Embedded) {
     let artifacts = [("source", embedded.source), ("manifest", embedded.manifest)];
     let index: String = artifacts
@@ -483,7 +486,7 @@ fn embed_artifacts(product: &mut cranelift_object::ObjectProduct, embedded: &Emb
         let section_id =
             product
                 .object
-                .add_section(vec![], name.into_bytes(), object::SectionKind::Note);
+                .add_section(vec![], name.into_bytes(), object::SectionKind::Other);
         product
             .object
             .append_section_data(section_id, body.as_bytes(), 1);

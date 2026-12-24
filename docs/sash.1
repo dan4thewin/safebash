@@ -191,13 +191,14 @@ Native only; a program containing
 .B NB
 compiles natively only with this option.
 .B \-\-emit\-ir
-checks such a program as this option does and exports each note as the
-builtin
-.BR nb ;
-.B \-\-emit\-c
 and
 .B \-\-manifest
-refuse it.
+check such a program as this option does;
+.B \-\-emit\-ir
+exports each note as the builtin
+.BR nb .
+.B \-\-emit\-c
+refuses it.
 .TP
 .B \-\-no-taint
 Disable both frontend and SSA taint checking.
@@ -235,8 +236,21 @@ Extraction is a separate artifact-reading operation.
 .PP
 Native executables embed the source and command manifest for
 .BR \-\-extract ,
-with an index naming them.
-They do not embed the IR, which would dominate their size;
+with an index naming them, as the unallocated ELF data sections
+.BR .sash_source ,
+.B .sash_manifest
+and
+.BR .sash_artifacts .
+Other ELF tools read them too, for example
+.B readelf \-p .sash_source
+or
+.BR "objcopy \-\-dump\-section .sash_source=FILE" .
+GNU
+.B strip
+keeps them;
+.B llvm\-strip
+removes them.
+Executables do not embed the IR, which would dominate their size;
 .B \-\-emit\-ir
 recreates it from the extracted source, given the build's
 .B \-\-no-taint

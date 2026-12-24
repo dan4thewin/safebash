@@ -92,10 +92,13 @@ ruling, and its rule 8 is interim until this lands
 ## Landed ([journal 734](../journal/734-the-note-survives.md))
 
 IR version 13 carries a note. `--emit-ir` checks a program with any note as
-`--trace` does (SB5111, SB5112) and exports each note as authored: an
-ordinary command whose operation target, and native `command` observation,
-name the builtin `nb`. A note-free program exports as before. `--emit-c`
-and `--manifest` still refuse notes (SB5110). DD#138's rule 8 now states
+`--trace` does (~~SB5111,~~ SB5112; SB5111 applies in every mode) and
+exports each note as authored: an ordinary command whose operation target,
+and native `command` observation, name the builtin `nb`. A note-free
+program exports as before.
+`--emit-c` ~~and `--manifest` still refuse notes~~ still refuses notes
+(SB5110); `--manifest` admits them since
+[journal 735](../journal/735-data-not-notes.md). DD#138's rule 8 now states
 this instead of the interim.
 
 - sash-trace moved to version 13 in the same change. It prints a

@@ -11,7 +11,7 @@ set -eu
 ir_check=$PWD/ir-json.py
 setup cli
 set +e
-plan=124
+plan=125
 echo "1..$plan" >&3
 
 SASH=$(command -v "${SASH:-sash}")
@@ -240,8 +240,9 @@ err2=$(<art.err)
 timeout "${SPEC_COMPILE_TIMEOUT:-$SPEC_TIMEOUT}" "$SASH" -c '/bin/true' -o artifact-fixture >/dev/null 2>art.err
 fixture_rc=$?
 # Inspect or break a binary's `.sash_*` sections: `list BIN` prints their
-# names, `body BIN NAME` prints `.sash_NAME`, and `corrupt BIN NAME FAULT`
-# writes artifact-broken with that section unreadable or not UTF-8.
+# names, `kinds BIN` prints each name with its sh_type and sh_flags, `body
+# BIN NAME` prints `.sash_NAME`, and `corrupt BIN NAME FAULT` writes
+# artifact-broken with that section unreadable or not UTF-8.
 artifact_tool() {
     python3 - "$@" <<'PY'
 import struct
@@ -265,6 +266,11 @@ for index in range(shnum):
         headers[name] = header
 if mode == "list":
     print(" ".join(sorted(headers)))
+    sys.exit(0)
+if mode == "kinds":
+    for name in sorted(headers):
+        sh_type, sh_flags = struct.unpack_from("<IQ", image, headers[name] + 4)
+        print(name, sh_type, sh_flags)
     sys.exit(0)
 section = sys.argv[3]
 header = headers.get(".sash_" + section)
@@ -348,6 +354,15 @@ for section in source manifest; do
     checked=$((checked + 1))
 done
 [[ $patch_rc = 0 && $ok = 1 && $checked = 2 ]]; chk 109.15
+
+# 109.16 each artifact is ordinary unallocated data, SHT_PROGBITS (1) with no
+# flags, which readelf -p reads. As SHT_NOTE (7) without note headers, they
+# read as corrupt notes to readelf -n and llvm-readelf --notes (journal 735).
+kinds=$(artifact_tool kinds artifact-fixture); kinds_rc=$?
+empty_kinds=$(artifact_tool kinds emptyartifacts); empty_kinds_rc=$?
+[[ $fixture_rc = 0 && $kinds_rc = 0 && $empty_kinds_rc = 0 \
+   && $kinds = $'.sash_artifacts 1 0\n.sash_manifest 1 0\n.sash_source 1 0' \
+   && $empty_kinds = ".sash_artifacts 1 0" ]]; chk 109.16
 
 # cli.27-29 `native_output_path`: with no `-o`, the binary is named from the
 # input. The spec runner always passes `-o`, so all three branches here were

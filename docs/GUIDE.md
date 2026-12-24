@@ -890,10 +890,12 @@ failures, reaps, exit status and `NB` notes to fd 99, or to a private `/tmp`
 file when fd 99 is not open at launch. Codegen lowers `NB` like `echo`'s
 words into `sash_trace_begin`/`part`/`end`, without touching status; both
 runtime variants define those functions, and only the trace variant records.
-`NB` is refused outside native `--trace` and `--emit-ir` (SB5110); a traced
-binary's embedded source keeps its notes, and `--emit-ir` checks a program
-with notes as `--trace` does and exports each as the builtin `nb`.
-`sash-trace-augment` prints them; the C++ consumer refuses them. The independent
+`NB` is refused outside native `--trace`, `--emit-ir` and `--manifest`
+(SB5110); a traced binary's embedded source keeps its notes. `--emit-ir`
+and `--manifest` check a program with notes as `--trace` does, and
+`--emit-ir` exports each as the builtin `nb`, which `sash-trace-augment`
+prints and the C++ consumer refuses. Admission follows the terminal output
+that runs, so `--emit-c` refuses notes even beside `--manifest`. The independent
 [`sash-trace-augment`](../sash-trace/README.md) writes such notes
 automatically: it prints equivalent source from `--emit-ir` with notes at
 function entries, branch arms, loop bodies and scalar stores.
@@ -903,7 +905,9 @@ cross-process synchronization.
 
 Native executables embed source and command-manifest text, with a
 `.sash_artifacts` index naming them; `--extract` retrieves their original
-bytes. They do not embed the IR, which came to dominate their size (DD#109):
+bytes. All three are unallocated `SHT_PROGBITS` sections, which `readelf -p`
+also reads. Executables do not embed the IR, which came to dominate their
+size (DD#109):
 `--emit-ir` on the extracted source, given the build's `--no-taint` and
 `--sysroot` options, recreates it, `NB` notes included.
 `--emit-ir` renders inert [JSON version 13](IR.md): the pre-binding

@@ -3,7 +3,9 @@ status: implemented
 
 1. Every native compile carries its source and dependency manifest in the
    output artifact, with a `.sash_artifacts` index naming them; extraction
-   returns their original text. Binaries do not embed the IR (DG,
+   returns their original text. All three are unallocated `SHT_PROGBITS`
+   sections of raw text, without flags (DG, 2026-12-24), so ELF tools read
+   them as data. Binaries do not embed the IR (DG,
    2026-12-23): `--extract BINARY ir` is refused and names `--emit-ir` on
    the extracted source instead.
 2. The driver renders the manifest text once from the retained checked
@@ -22,8 +24,10 @@ sections: the source (`.sash_source`, DD#45), the IR capture (`.sash_ir`,
 DD#104) and the manifest (`.sash_manifest`). They are retrieved with
 `sash --extract <binary> [source|ir|manifest]`.~~
 Every native compile embeds its source (`.sash_source`, DD#45) and manifest
-(`.sash_manifest`) in the linked ELF as note sections, beside an index
-(`.sash_artifacts`) naming them. They are retrieved with
+(`.sash_manifest`) in the linked ELF ~~as note sections~~, beside an index
+(`.sash_artifacts`) naming them. All three are unallocated `SHT_PROGBITS`
+sections; until 2026-12-24 they were note sections (see *Section type*
+below). They are retrieved with
 `sash --extract <binary> [source|manifest]`. Binaries also embedded the IR
 capture (`.sash_ir`, DD#104) until 2026-12-23; see *Why the IR left* below.
 
@@ -72,8 +76,11 @@ sidecars because:
 - the output of a compile stays one file — 4548 spec compiles do not start
   littering two extra files each, and no spec that inspects a directory
   changes behaviour;
-- note sections survive `ld --gc-sections --strip-debug`, which is why
-  `.sash_source` has been readable since DD#45.
+- ~~note sections survive `ld --gc-sections --strip-debug`, which is why
+  `.sash_source` has been readable since DD#45.~~ the link's
+  `--gc-sections --strip-debug` keeps them. It keeps unallocated
+  `SHT_PROGBITS` sections too, so the note type was not what preserved
+  them (*Section type* below).
 
 The original Janet measurement was 2680 B of IR in a 35440 B binary for a
 14-line program, roughly 8%. That historical cost was accepted; it is not a
@@ -206,6 +213,36 @@ restore every-compile rendering without embedding
 which the IR is tested, by virtue of adding another binary for each spec"
 ([task](../tasks/cpp-spec-mode.md)).
 
+## Section type (2026-12-24)
+
+Until this date the three sections were `SHT_NOTE`, but they hold raw text
+with no note header. A note reader parses the text's first bytes as a note's
+name size, descriptor size and type. For a program running `date`, GNU
+binutils 2.47 `readelf -n` and `readelf -a` warned about every section, five
+warnings in all: "Corrupt note: only 5 bytes remain" for the source, and
+"note with invalid namesz and/or descsz" for the manifest and the index, whose
+text supplied the sizes (`/usr` read as a name size of 0x7273752f). LLVM
+20.1.2 `llvm-readelf --notes` reported "ELF note overflows container".
+
+The AI offered three fixes: (a) unallocated `SHT_PROGBITS`, (b) conforming
+unallocated notes with a name and type, and (c) conforming allocated notes
+that a `PT_NOTE` segment would map. DG: "readelf fix (a)".
+
+Codegen now asks the object writer for `SectionKind::Other`, which it writes
+as `SHT_PROGBITS` with no flags. Offsets, sizes and contents are unchanged.
+The AI measured, with the tools above:
+
+- `readelf -n`, `readelf -a` and `llvm-readelf --notes` report nothing about
+  them. `readelf -p .sash_source` and `objcopy --dump-section` read them.
+- GNU `strip` and `objcopy --strip-all` keep them, as they kept the note
+  sections; `llvm-strip` and `llvm-objcopy --strip-all` remove either type,
+  after which `--extract` reports the section missing.
+- Extraction finds sections by name, so this compiler extracts binaries
+  built with note sections, and the previous compiler extracts new ones.
+
+[Journal 735](../journal/735-data-not-notes.md) records the change; `109.16`
+checks the type and flags.
+
 ## Specs
 
 The DD109 cohort in `spec/cli.sh` checks that ~~IR round-trips out of a
@@ -224,4 +261,5 @@ Since 2026-12-23, `109.13` checks the section layout, including the empty
 program's lone index; `109.14` checks the `ir` refusal and that its recipe
 recreates the IR byte for byte; `109.15` checks that an unreadable index is an
 error. `jir.9` and `109.2`, which compared embedded IR with `--emit-ir`, are
-retired.
+retired. Since 2026-12-24, `109.16` checks that each section is unallocated
+`SHT_PROGBITS` without flags, the empty program's lone index included.

@@ -19,18 +19,22 @@ depends: [DD32, DD55, DD104, DD109, DD126, DD127]
    restrictions, writes a note to the sink, and leaves status, the test
    result and the DD126 latches untouched. Its reads are ordinary checked
    reads. It never writes to stdout or a capture.
-6. Outside native `--trace` and `--emit-ir`, a program containing `NB` does
-   not compile (SB5110). `NB` must be a statement of its own, not part of a
-   list, pipeline, redirect, `-`, `!` or `return` (SB5111). Under `--trace`,
-   a program may not name fd 99 (SB5112); nor may a program with a note
-   under `--emit-ir`.
+6. Native compilation without `--trace`, and `--emit-c`, refuse a program
+   containing `NB` (SB5110); native `--trace`, `--emit-ir` and `--manifest`
+   admit it. Admission follows the output that runs: given both, `--emit-c`
+   takes precedence over `--manifest` and refuses it. `NB` must be a
+   statement of its own, not part of a list, pipeline, redirect, `-`, `!` or
+   `return` (SB5111). Under `--trace`, a program may not name fd 99
+   (SB5112); nor may a program with a note under `--emit-ir` or
+   `--manifest`.
 7. `NB` must not separate a capture from its adjacent attest; that remains
    the ordinary adjacency rule (SB5088).
-8. `--emit-ir` checks a program with notes as `--trace` does and exports
-   each note as authored, an ordinary command whose operation target is the
-   builtin `nb` (IR version 13). A note-free program exports as before.
-   `--emit-c` and `--manifest` refuse notes (SB5110), and `--trace` combined
-   with any of the three is refused. Binaries embed no IR (DD109); a
+8. `--emit-ir` and `--manifest` check a program with notes as `--trace`
+   does. `--emit-ir` exports each note as authored, an ordinary command whose
+   operation target is the builtin `nb` (IR version 13); `--manifest` prints
+   the manifest a `--trace` build embeds. A note-free program is checked and
+   exported as before. `--emit-c` refuses notes (SB5110), and `--trace`
+   combined with any of the three is refused. Binaries embed no IR (DD109); a
    `--trace` binary's embedded source keeps its notes, and `--emit-ir`
    recreates its IR from that source. A consumer that cannot honour a note
    refuses it: the C++ consumer does; `sash-trace-augment` prints it.
@@ -70,6 +74,10 @@ interim wire contract and postponing consolidation of the experiment records.
   ([task](../tasks/trace-nb-wire-representation.md)); ~~rule 8 is interim
   until it lands.~~ It landed as IR version 13
   ([journal 734](../journal/734-the-note-survives.md)), replacing rule 8's interim.
+- Told on 2026-12-24 that `--manifest` had no real reason to refuse a note,
+  DG answered: "yes, --mainfest to admit notes". `--manifest` now checks a
+  program with notes as `--emit-ir` does (rules 6 and 8;
+  [journal 735](../journal/735-data-not-notes.md)).
 
 ## AI choices, reversible
 
@@ -101,15 +109,26 @@ interim wire contract and postponing consolidation of the experiment records.
   now closed). Binaries no longer embed IR (DD109), so that preparation is
   gone and the program is prepared once, notes included.
   The embedded source and manifest still describe the program as written.
-- Export admission (journal 734). Under `--emit-ir`, a program with any note,
-  inline ones included, is checked as `--trace` checks it, so SB5111 and
-  SB5112 apply and an exported document always describes a program some
-  native build admits. A note-free program is checked as an ordinary one,
-  so it may still name fd 99. No envelope field marks a traced program; the
-  `nb` operation is the fact.
-- `--emit-c` and `--manifest` keep SB5110. DG's ruling named the augmentor
+- Export admission (journal 734). Under `--emit-ir`, and since journal 735
+  `--manifest`, a program with any note, inline ones included, is checked as
+  `--trace` checks it, so ~~SB5111 and SB5112 apply~~ the note is admitted
+  and SB5112 applies (SB5111 applies in every mode), and an exported document
+  always describes a program some native build admits. A note-free program
+  is checked as an ordinary one, so it may still name fd 99. No envelope
+  field marks a traced program; the `nb` operation is the fact.
+- ~~`--emit-c` and `--manifest` keep SB5110. DG's ruling named the augmentor
   and the transpiler, which read `--emit-ir`; the C backend has no trace
-  sink, and a `--trace` binary embeds its own manifest (DD109).
+  sink, and a `--trace` binary embeds its own manifest (DD109).~~
+  `--emit-c` keeps SB5110: DG's ruling named the augmentor and the
+  transpiler, which read `--emit-ir`, and the C backend has no trace sink.
+  DG admitted notes to `--manifest` on 2026-12-24 (above).
+- Admission follows the output that runs (journal 735). The CLI accepts
+  several terminal modes at once and runs one: `--emit-ir`, else `--emit-c`,
+  else `--manifest`. One helper now makes that choice for both output and
+  admission, so `--emit-c --manifest` refuses a note with SB5110 instead of
+  admitting it and reaching the C backend's ICE. Whether combined terminal
+  modes should be refused instead is not decided
+  ([question](../tasks/q-combined-terminal-modes.md)).
 - `sash-trace-augment --print` keeps hand-written notes and omits only the
   notes it would add, so its output for a program with notes still needs
   `--trace`. The C++ consumer refuses a note before fact validation
@@ -131,10 +150,11 @@ before any descriptor binding or program code.
 SB5110 and this decision).~~ The C backend treats `NB` as unreachable (an
 ICE naming SB5110). `trace_notes::check` takes the mode's `Admission`:
 refused, trace, or export, which is trace's for a program with a note and
-an ordinary program's otherwise. The IR emitter writes a note's command node
-as authored, with the operation target `builtin nb`; its native `command`
-observation names the same builtin. `mk build` builds the trace archive at
-`sash-rt/target/trace/release/libsash_rt.a`.
+an ordinary program's otherwise. `note_admission` derives it from the same
+`alt_output` choice that selects the terminal output. The IR emitter writes
+a note's command node as authored, with the operation target `builtin nb`;
+its native `command` observation names the same builtin. `mk build` builds
+the trace archive at `sash-rt/target/trace/release/libsash_rt.a`.
 
 ## Limits
 

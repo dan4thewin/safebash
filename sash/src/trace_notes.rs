@@ -1,10 +1,11 @@
 //! Trial DD#138: `NB` trace notes and the `--trace` descriptor.
 //!
-//! A note is admitted when compiling natively with `--trace`, and under
-//! `--emit-ir`, which carries it as the builtin `nb`. Either way it must be a
-//! standalone statement directly in a body. Under `--trace` the runtime owns
-//! [`TRACE_FD`], so a source that names it is refused; an exported program
-//! with notes is held to the same rule, so it is one `--trace` admits.
+//! A note is admitted when compiling natively with `--trace`; under
+//! `--emit-ir`, which carries it as the builtin `nb`; and under `--manifest`.
+//! In every mode a note must be a standalone statement directly in a body.
+//! Under `--trace` the runtime owns [`TRACE_FD`], so a source that names it is
+//! refused; an exported program with notes is held to the same rule, so it is
+//! one `--trace` admits.
 
 use crate::diagnostic::Diagnostic;
 use crate::ir::{ExprKind, Program, Statement, StmtKind};
@@ -15,13 +16,13 @@ pub(crate) const TRACE_FD: i64 = 99;
 /// How the selected mode treats notes.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Admission {
-    /// Native compilation without `--trace`, `--emit-c` and `--manifest`:
-    /// every note is refused (SB5110).
+    /// Native compilation without `--trace`, and `--emit-c`: every note is
+    /// refused (SB5110).
     Refused,
     /// Native `--trace`: notes are admitted and the runtime owns [`TRACE_FD`].
     Trace,
-    /// `--emit-ir`: a program with notes is checked as `--trace` checks it;
-    /// one without is checked as an ordinary program.
+    /// `--emit-ir` and `--manifest`: a program with notes is checked as
+    /// `--trace` checks it; one without is checked as an ordinary program.
     Export,
 }
 
