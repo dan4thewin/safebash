@@ -244,22 +244,58 @@ fn file_stdin_and_dash_agree() {
     }
 }
 
+/// Help wins over every other argument and goes to standard output; a
+/// malformed command line is reported with the help on standard error, and
+/// each option may be given once, by either spelling (journal 738).
 #[test]
 fn help_and_argument_errors() {
-    let help = success(command().arg("--help").output().unwrap());
-    assert!(help.contains("Usage: sash-expand [-0|--null] [FILE]"));
-    assert!(help.contains("replace each value LF with a space"));
     for args in [
-        vec!["--unknown"],
-        vec!["--help", "extra"],
-        vec!["one", "two"],
-        vec!["-0", "one", "two"],
-        vec!["--null=on"],
+        vec!["--help"],
+        vec!["-h"],
+        vec!["--unknown", "one", "two", "-h"],
     ] {
-        let output = command().args(args).output().unwrap();
-        assert_eq!(output.status.code(), Some(1));
+        let help = success(command().args(&args).output().unwrap());
+        assert!(
+            help.starts_with("Usage: sash-expand [OPTION]... [FILE]\n"),
+            "{args:?}: {help}"
+        );
+        assert!(help.contains("replace each value LF with a space"));
+    }
+    for (args, lines, usage) in [
+        (
+            vec!["--unknown"],
+            vec!["unrecognized option '--unknown'"],
+            true,
+        ),
+        (
+            vec!["--null=on"],
+            vec!["unrecognized option '--null=on'", "--null takes no value"],
+            true,
+        ),
+        (vec!["one", "two"], vec!["unexpected operand 'two'"], true),
+        (
+            vec!["-0", "--null"],
+            vec!["-0/--null may only be supplied once"],
+            false,
+        ),
+        (vec![""], vec!["the input file name is empty"], false),
+    ] {
+        let output = command().args(&args).output().unwrap();
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
         assert!(output.stdout.is_empty());
-        assert!(String::from_utf8(output.stderr).unwrap().contains("usage:"));
+        let error = String::from_utf8(output.stderr).unwrap();
+        let expected: String = lines
+            .iter()
+            .map(|line| format!("sash-expand: {line}\n"))
+            .collect();
+        if usage {
+            assert!(
+                error.starts_with(&format!("{expected}Usage: sash-expand ")),
+                "{args:?}: {error}"
+            );
+        } else {
+            assert_eq!(error, expected, "{args:?}");
+        }
     }
     let fixture = Fixture::new(b"A=ok\n");
     std::fs::rename(fixture.path(), fixture.0.join("-input")).unwrap();
@@ -541,7 +577,7 @@ fn input_errors_and_nesting_limit() {
     assert_eq!(output.status.code(), Some(1));
     assert!(String::from_utf8(output.stderr).unwrap().contains("UTF-8"));
     // `io::stdin()` read a write-only descriptor as empty input (journal 737).
-    for (args, label) in [(vec![], "<stdin>"), (vec!["-"], "-")] {
+    for args in [vec![], vec!["-"]] {
         let stdin = std::fs::OpenOptions::new()
             .write(true)
             .open(fixture.path())
@@ -550,8 +586,8 @@ fn input_errors_and_nesting_limit() {
         assert_eq!(output.status.code(), Some(1));
         assert!(output.stdout.is_empty());
         let error = String::from_utf8(output.stderr).unwrap();
-        let expected = format!("sash-expand: {label}: Bad file descriptor");
-        assert!(error.starts_with(&expected), "{error}");
+        let expected = "sash-expand: standard input: Bad file descriptor";
+        assert!(error.starts_with(expected), "{error}");
     }
     expand_fails("A=a\0b\n");
     let nested = format!("A={}x{}\n", "${X:-".repeat(80), "}".repeat(80));
@@ -590,7 +626,7 @@ fn stdout_policy_covers_help_delivery_and_reporting_errors() {
         assert_eq!(output.status.code(), Some(1));
         let error = String::from_utf8(output.stderr).unwrap();
         assert!(
-            error.contains("stdout:") && error.contains("No space left"),
+            error.contains("standard output:") && error.contains("No space left"),
             "{error}"
         );
         assert!(!error.contains("panicked"), "{error}");
@@ -618,7 +654,7 @@ fn stdout_policy_covers_help_delivery_and_reporting_errors() {
             .unwrap();
         assert_eq!(output.status.code(), Some(1));
         let error = String::from_utf8(output.stderr).unwrap();
-        assert!(error.contains("stdout:") && error.contains("Bad file descriptor"));
+        assert!(error.contains("standard output:") && error.contains("Bad file descriptor"));
     }
 }
 
@@ -643,4 +679,52 @@ fn closed_stdout_discards_output_without_hiding_input_errors() {
             assert!(String::from_utf8(output.stderr).unwrap().contains("syntax"));
         }
     }
+}
+
+/// A standard input closed at startup reads as `/dev/null` would: empty
+/// input, so no assignments (DD133 rule 5, journal 738).
+#[test]
+fn closed_stdin_reads_as_dev_null() {
+    use std::os::unix::process::CommandExt;
+    for args in [&[][..], &["-"][..], &["-0"][..]] {
+        let mut cmd = command();
+        cmd.args(args);
+        let empty = cmd.stdin(Stdio::null()).output().unwrap();
+        unsafe {
+            cmd.pre_exec(|| {
+                rustix::io::close(0);
+                Ok(())
+            });
+        }
+        let closed = cmd.output().unwrap();
+        for output in [empty, closed] {
+            assert!(output.status.success(), "{args:?}: {output:?}");
+            assert!(output.stdout.is_empty(), "{args:?}: {output:?}");
+            assert!(output.stderr.is_empty(), "{args:?}: {output:?}");
+        }
+    }
+}
+
+/// A file name is bytes, but the input must be UTF-8, whether it comes from
+/// a file or from standard input (journal 738).
+#[test]
+fn input_that_is_not_utf8_is_refused() {
+    let fixture = Fixture::new(b"A=\xff\n");
+    let output = command().arg(fixture.path()).output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        format!(
+            "sash-expand: {}: the input is not valid UTF-8\n",
+            fixture.path().display()
+        )
+    );
+    let output = stdin_output(b"A=\xff\n", &[], &[]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        "sash-expand: standard input: the input is not valid UTF-8\n"
+    );
 }

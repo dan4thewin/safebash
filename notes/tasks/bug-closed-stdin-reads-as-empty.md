@@ -1,5 +1,6 @@
 title: "A standard input closed at startup reads as empty input"
-status: open
+status: done
+outcome: decided
 priority: P3
 kind: bug
 component: [sash, sash-convert, sash-expand, sash-trace]
@@ -11,6 +12,30 @@ gates:
   - "specs or the helpers' CLI tests pin the closed and `/dev/null` cases per tool, and a reversion turns the closed case red"
 
 # A closed standard input reads as empty input
+
+## Decision, 2026-12-25 (journal 738): option 3
+
+DG chose option 3: "accept and document". A standard input already closed
+when a tool starts reads as `/dev/null` would. DD133 rule 5 and its
+"Closed standard input" section record it as the input dual of rule 3's
+discard. `sash.1`, `sash-convert.1`, `sash-expand.1` and sash-trace's
+README state it where they describe the input, in place of the BUGS
+paragraphs.
+
+Each pin compares a closed stdin with `</dev/null`:
+- `sash-convert`: `closed_stdin_reads_as_dev_null`, with no operand and
+  with `-`;
+- `sash-expand`: the test of the same name, with no operand, `-` and `-0`;
+- `sash-trace-augment -`: `stream_controls` in `sash-trace/tests/cli.py`;
+- `sash -` and `sash --extract -`: spec `cli.118`, in both modes.
+
+The decided behaviour is the existing one, so there is no code to revert.
+The reversion control was a refusing stand-in instead: a wrapper that exits
+1 with "standard input is closed" when descriptor 0 is missing, and
+otherwise runs the real tool. Every pin went red against it, and `cli.118`
+was the only red check in `cli.sh`. All are green against the real tools.
+
+## Finding (journal 737)
 
 Found while implementing journal 737. Measured 2026-12-25 with the release
 tools:
@@ -35,8 +60,9 @@ input (it named a file `-` before). For the helpers it predates 737.
 
 DD133 rule 3 makes a deliberately closed **stdout** an explicit discard;
 its body likens that to "directing output to `/dev/null`". No decision
-covers the stdin dual. The man pages' BUGS sections (`sash.1`,
-`sash-convert.1`, `sash-expand.1`) record the current behaviour.
+covers the stdin dual. ~~The man pages' BUGS sections (`sash.1`,
+`sash-convert.1`, `sash-expand.1`) record the current behaviour.~~
+Journal 738 moves that text into each page's description of its input.
 
 FLAG for DG: the approach is a consequential fork, since each option
 touches process startup or a decision:

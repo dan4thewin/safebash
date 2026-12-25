@@ -9,6 +9,10 @@ status: implemented
    Preserve independent errors and ordinary successful results.
 4. Do not claim delivery from buffering, invent successful partial output,
    roll back emitted bytes or remove completed artifacts.
+5. A standard input already closed when a tool starts reads as `/dev/null`
+   would: as empty input. This holds in every tool that reads standard
+   input, `sash-trace-augment` included. A tool that cannot accept empty
+   input reports the empty input, not a closed descriptor.
 
 ---
 
@@ -20,7 +24,9 @@ DG selected this policy on 2026-11-10 (journal 611):
 The 2026-12-11 `sash-expand` loader delivery implements this contract for
 the helper's output and help paths. The converter-branch delivery
 ([713.08](../journal/713.08-converter-stdout-delivery.md)) implements converted
-stdout and fallible diagnostic reporting, preserving help on stderr.
+stdout and fallible diagnostic reporting~~, preserving help on stderr~~.
+[Journal 738](../journal/738-bytes-and-one-grammar.md) moves `sash-convert`'s
+help to stdout, where every tool now prints it.
 ~~`sash` remains queued in the shared owner; these partial deliveries do not
 mark the cross-tool decision implemented.~~
 [Journal 737](../journal/737-least-surprise.md) delivers `sash`, which
@@ -34,6 +40,9 @@ It covers their actual CLI output, including usage, emitted C/IR, extracted
 source, manifests, conversion/expansion output and the native compiler's
 completion message. A completion message is not exempt merely because the
 binary has already been built.
+
+Rule 5 is the input dual of rule 3, and covers standard input in every
+tool that reads it (see "Closed standard input" below).
 
 This is not a change to compiled programs' `echo`/`write`, pipeline results,
 SIGPIPE handling, DD55 suppression or DD130's runtime failure classes.
@@ -131,3 +140,21 @@ getopt(1)'s statuses, where 1 already means a parse error, so a failed
 write exits 3 as upstream's does. A stdout closed at startup is a discard,
 detected with `fcntl` since C has no reopen; a closed pipe is not reported,
 and ends the command with SIGPIPE unless that signal is ignored.
+
+## Closed standard input
+
+DG, 2026-12-25, on [the closed-stdin task](../tasks/bug-closed-stdin-reads-as-empty.md)'s
+three options: "accept and document" ([journal 738](../journal/738-bytes-and-one-grammar.md)).
+
+Before `main`, Rust's std polls descriptors 0-2 and opens `/dev/null` in
+place of each one it finds closed, so by the time a tool reads `-`, a
+closed standard input cannot be told from `</dev/null`. Rule 5 records that
+as the behaviour rather than detecting the closed descriptor first: the
+input dual of a closed stdout's discard. A tool that accepts empty input
+succeeds with an empty result (`sash -` compiles an empty program;
+`sash-convert` and `sash-expand` produce empty output). One that cannot
+reports the empty input as it would from `/dev/null`: `sash --extract -`
+finds no valid object file, and `sash-trace-augment -` finds no IR
+document. A standard input open only for writing is still an error that
+names it.
+

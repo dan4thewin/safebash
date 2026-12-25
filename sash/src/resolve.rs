@@ -20,6 +20,9 @@ use crate::diagnostic::Diagnostic;
 use crate::ir::*;
 use crate::ssa::BuiltinCmd;
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::path::PathBuf;
 
 #[derive(Debug, Default, Clone)]
 pub(crate) struct ResolvedCommands {
@@ -522,34 +525,86 @@ pub(crate) fn resolve_commands(program: &mut Program) -> (ResolvedCommands, Vec<
     (resolved, diags)
 }
 
+/// Where a DD#23 PATH search ended.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum PathSearch {
+    /// The first runnable match.
+    Found(String),
+    /// No absolute PATH directory holds a runnable match.
+    Missing,
+    /// The first runnable match is under a directory whose name is not
+    /// UTF-8. A program names its commands in UTF-8 (its IR and its embedded
+    /// manifest are text), so it cannot run that one; a later match would be
+    /// a different program from the one the shell finds.
+    NotUtf8(PathBuf),
+}
+
+impl PathSearch {
+    /// The search's answer when `path` is the first runnable match.
+    fn first_match(path: OsString) -> PathSearch {
+        match path.into_string() {
+            Ok(path) => PathSearch::Found(path),
+            Err(path) => PathSearch::NotUtf8(path.into()),
+        }
+    }
+}
+
+#[cfg(test)]
+impl PathSearch {
+    /// The match a program can run, if any.
+    pub(crate) fn found(self) -> Option<String> {
+        match self {
+            PathSearch::Found(path) => Some(path),
+            PathSearch::Missing | PathSearch::NotUtf8(_) => None,
+        }
+    }
+}
+
 /// DD#23: search PATH (honoring `--sysroot`, including a `.squashfs` image)
 /// for `name`, returning its absolute path. A candidate that is present but
 /// not executable does not win the search — the shell's own rule, and the one
 /// that keeps resolution from baking in a path that can only fail at `exec`.
-/// Shared by this front-end pass and the transform's
-/// `resolve_pipeline_command`.
-pub(crate) fn resolve_command_path(name: &str) -> Option<String> {
+///
+/// PATH is read as bytes, as the kernel reads it. Read as a string, a PATH
+/// holding one directory that is not UTF-8 was no PATH at all, and every
+/// external command was "not found" (journal 738).
+pub(crate) fn resolve_command_path(name: &str) -> PathSearch {
     let sysroot = crate::get_sysroot();
-    let path_var = std::env::var("PATH").unwrap_or_default();
+    let path_var = std::env::var_os("PATH").unwrap_or_default();
     // DD#23: only search absolute PATH dirs. A relative dir (`.`, `..`, an
     // empty entry = cwd) would yield a path that binds to the runtime cwd —
     // the "search ambiguity" DD#23 forbids. A command found only via such a
     // dir stays unresolved (→ SB5011).
-    for dir in path_var.split(':').filter(|d| d.starts_with('/')) {
-        let target_path = format!("{}/{}", dir, name);
+    for dir in path_var
+        .as_bytes()
+        .split(|&b| b == b':')
+        .filter(|dir| dir.starts_with(b"/"))
+    {
+        let target_path = OsString::from_vec([dir, b"/", name.as_bytes()].concat());
         if resolved_path_executable(&sysroot, &target_path) {
-            return Some(target_path);
+            return PathSearch::first_match(target_path);
         }
     }
-    None
+    PathSearch::Missing
 }
 
 /// Does the resolution root hold a program at `target_path`? A present but
 /// unrunnable entry — a directory, a device node, a mode-0444 file — answers
 /// no, so a PATH search keeps looking rather than resolving to something that
 /// can only fail at `exec` time.
-fn resolved_path_executable(sysroot: &Option<String>, target_path: &str) -> bool {
+fn resolved_path_executable(sysroot: &Option<OsString>, target_path: &OsStr) -> bool {
     crate::root_path_facts(sysroot, target_path).is_ok_and(|f| f.is_executable())
+}
+
+/// Why a PATH match cannot be used: `what` is the position, as SB5011's
+/// other messages name it.
+fn not_utf8_match(what: &str, name: &str, path: &std::path::Path) -> String {
+    format!(
+        "{what} '{name}' is found at '{}', which is not valid UTF-8 — a program \
+         can only name a command by a UTF-8 path; put a directory with a UTF-8 \
+         name that holds it earlier in PATH",
+        path.display()
+    )
 }
 
 /// Why the resolution root cannot run `path`, phrased as a diagnostic clause,
@@ -562,7 +617,7 @@ fn resolved_path_executable(sysroot: &Option<String>, target_path: &str) -> bool
 /// and the whole value of SB5095 over a runtime 127 is that it names which.
 pub(crate) fn command_path_fault(path: &str) -> Option<String> {
     let sysroot = crate::get_sysroot();
-    let facts = match crate::root_path_facts(&sysroot, path) {
+    let facts = match crate::root_path_facts(&sysroot, OsStr::new(path)) {
         Ok(f) => f,
         Err(crate::PathMiss::Absent) => return Some("no such file".to_string()),
         Err(crate::PathMiss::LinkLoop) => {
@@ -743,12 +798,17 @@ fn resolve_command(c: &mut Command, funcs: &HashSet<String>) -> Result<Option<St
     // file does not know. That is an orthogonal question to the one the unit
     // test asks, and reporting it is strictly better than crashing on it.
     match resolve_command_path(name) {
-        Some(abs) => {
+        PathSearch::Found(abs) => {
             c.source_name = Some(name.clone());
             c.name.kind = ExprKind::Literal(abs.clone());
             Ok(Some(abs))
         }
-        None => Err(Diagnostic::error_span(
+        PathSearch::NotUtf8(path) => Err(Diagnostic::error_span(
+            c.name.span,
+            "SB5011",
+            not_utf8_match("command", name, &path),
+        )),
+        PathSearch::Missing => Err(Diagnostic::error_span(
             c.name.span,
             "SB5011",
             format!(
@@ -796,24 +856,34 @@ pub(crate) fn resolve_exec_target(target: &Expr) -> Result<String, Diagnostic> {
         ));
     };
     if name.starts_with('/') {
-        if let Some(diag) = command_path_diag("`exec` target ", name, target.span) {
-            return Err(diag);
-        }
-        return Ok(name.clone());
+        return command_path_diag("`exec` target ", name, target.span)
+            .map_or_else(|| Ok(name.clone()), Err);
     }
-    let path = (!name.contains('/') && !name.contains('$'))
-        .then(|| resolve_command_path(name))
-        .flatten();
-    path.ok_or_else(|| {
-        Diagnostic::error_span(
+    match exec_target_search(name) {
+        PathSearch::Found(path) => Ok(path),
+        PathSearch::NotUtf8(path) => Err(Diagnostic::error_span(
+            target.span,
+            "SB5011",
+            not_utf8_match("`exec` target", name, &path),
+        )),
+        PathSearch::Missing => Err(Diagnostic::error_span(
             target.span,
             "SB5011",
             format!(
                 "`exec` target '{}' not found — use an absolute path or a command on PATH",
                 name
             ),
-        )
-    })
+        )),
+    }
+}
+
+/// The PATH search for an `exec` target that is not an absolute path. A name
+/// holding a `/` or a `$` is not searched for, so it is not found.
+fn exec_target_search(name: &str) -> PathSearch {
+    if name.contains('/') || name.contains('$') {
+        return PathSearch::Missing;
+    }
+    resolve_command_path(name)
 }
 
 /// The SB5095 diagnostic for `path`, or `None` if the resolution root can run
@@ -921,8 +991,9 @@ mod shadowed_arm_tests {
             "test premise: the name must get past the guard above, or this \
              exercises the guard instead of the arm it targets"
         );
-        assert!(
-            resolve_command_path(name).is_none(),
+        assert_eq!(
+            resolve_command_path(name),
+            PathSearch::Missing,
             "test premise: the name must not resolve on PATH or in the sysroot"
         );
         let mut c = cmd(ExprKind::Literal(name.into()));

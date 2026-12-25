@@ -23,8 +23,9 @@ automatically a bug. Also supports `--emit-c`, `--emit-ir`,
 `--manifest`, `--extract`, `--trace`, `--no-taint`, `--heap-size` and
 `--sysroot`; `sash --help` lists the full set. (`--janet`/`--janet-map` are
 **gone** — the Janet backend was removed by DD#104 in favour of the
-`--emit-ir` seam.) (`--emit-source`/`--annotate`/`--nolint` are **sash-convert**
-flags — `sash` rejects them, DD#57.)
+`--emit-ir` seam.) (`sash` rejects `--annotate`, which is a **sash-convert**
+flag, and the retired `--emit-source` and `--nolint`, pointing each to
+sash-convert, DD#57.)
 
 Read the journal prologue (`notes/journal/001-prologue.md`) before
 your first session. It sets the tone for everything.
@@ -309,6 +310,11 @@ backend, removed by DD#104 in favour of the `--emit-ir` seam),
 - `docs/GUIDE.md` — architecture overview (public-facing)
 - the safe subset is defined by the DDs in `notes/decisions/` (SUBSET.md was
   removed 2026-08-29 — it had drifted from the DDs and was misleading)
+
+Cite commits sparingly in notes. A hash stops resolving once history is
+rewritten or the only clone holding it is deleted, and DG accepts that old
+links may go stale. Name the journal, DD or task instead; "things important
+enough to have enduring links should have tags" (DG, 2026-12-25).
 
 Decision filenames use `DD<number>-lowercase-kebab-case.md`; task filenames
 use `lowercase-kebab-case.md`. Both start with valid bare YAML containing
@@ -737,11 +743,12 @@ reproduce an intermittent failure deterministically (recreate the directory by
 name) before and after the fix, or you have not fixed it.
 
 **Nor may a capture collect the harness's xtrace.** The spec file runs under
-`set -x` with stderr on the trace, so a subshell or group redirected as a
-whole, `err=$( (cmd) 2>&1 )` or `{ …; } 2>&1`, captures the trace lines of
-every command inside it along with the program's stderr. A simple command's
-own redirection does not: write `"$SASH" … 2>err.txt` and read the file
-(journal 737).
+`set -x` with stderr on the trace, so any compound command redirected as a
+whole — a subshell, a group, `case`, `if` or a loop, as in
+`err=$( (cmd) 2>&1 )`, `{ …; } 2>&1` or `case … esac 2>err.txt` — captures
+the trace lines of every command inside it along with the program's stderr.
+A simple command's own redirection does not: write `"$SASH" … 2>err.txt` and
+read the file (journals 737 and 738).
 
 **`plan=` inside a spec file is per-mode, not per-sweep.** It is +N even in a
 dual-mode file -- the file runs once per mode and `plan` is compared against

@@ -1,5 +1,6 @@
 //! Native target selection and the host-side linker boundary.
 
+use std::ffi::OsStr;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -123,20 +124,16 @@ impl Target {
 
 /// The build checkout's runtime archive; trial DD#138's `--trace` links the
 /// debug variant.
-fn default_runtime(flags: &[&str]) -> &'static str {
-    if flags.contains(&"--trace") {
+fn default_runtime(trace: bool) -> &'static str {
+    if trace {
         "../sash-rt/target/trace/release/libsash_rt.a"
     } else {
         "../sash-rt/target/release/libsash_rt.a"
     }
 }
 
-fn option_value<'a>(flags: &[&'a str], prefix: &str) -> Option<&'a str> {
-    flags.iter().find_map(|flag| flag.strip_prefix(prefix))
-}
-
 fn select_path(
-    value: Option<&str>,
+    value: Option<&OsStr>,
     default: PathBuf,
     cross: bool,
     option: &str,
@@ -155,20 +152,24 @@ pub(crate) struct Options {
 }
 
 impl Options {
-    pub(crate) fn parse(flags: &[&str]) -> Result<Self, String> {
+    /// The values of `--target=`, `--runtime-lib=` and `--linker=`, and
+    /// whether `--trace` was given.
+    pub(crate) fn parse(
+        target: Option<&str>,
+        runtime_lib: Option<&OsStr>,
+        linker: Option<&OsStr>,
+        trace: bool,
+    ) -> Result<Self, String> {
         let host = Target::host()?;
-        let target = option_value(flags, "--target=")
-            .map(Target::parse)
-            .transpose()?
-            .unwrap_or(host);
+        let target = target.map(Target::parse).transpose()?.unwrap_or(host);
         let runtime_lib = select_path(
-            option_value(flags, "--runtime-lib="),
-            Path::new(env!("CARGO_MANIFEST_DIR")).join(default_runtime(flags)),
+            runtime_lib,
+            Path::new(env!("CARGO_MANIFEST_DIR")).join(default_runtime(trace)),
             target != host,
             "--runtime-lib=FILE",
         )?;
         let linker = select_path(
-            option_value(flags, "--linker="),
+            linker,
             PathBuf::from("ld"),
             target != host,
             "--linker=PROGRAM",

@@ -367,13 +367,13 @@ impl Drop for OutputFixture {
     }
 }
 
-/// One grammar for operands and options (journal 737): `-` is stdin, and
-/// `-o -` stdout; `--` ends options; a second operand or `-o`, an argument
-/// that is not UTF-8 and an output naming the input are refused, not dropped.
+/// One grammar for operands and options, `sash`'s (journals 737 and 738):
+/// `-` is stdin, and `-o -` stdout; `--` ends options; a second operand, a
+/// repeated option, an empty name and an output naming the input are
+/// refused, not dropped.
 #[test]
 fn operands_and_options_are_refused_rather_than_dropped() {
     use std::fs::{File, OpenOptions};
-    use std::os::unix::ffi::OsStrExt;
     use std::process::Stdio;
     let fixture = OutputFixture::new("grammar");
     let input = fixture.0.join("input.sh");
@@ -391,18 +391,24 @@ fn operands_and_options_are_refused_rather_than_dropped() {
 
     let output = fixture.command().arg(&input).output().unwrap();
     refused(output, "unexpected operand");
-    let output = fixture
-        .command()
-        .args(["-o", "converted", "-o", "converted"])
-        .output()
-        .unwrap();
-    refused(output, "-o may only be supplied once");
+    for (args, expected) in [
+        (
+            &["-o", "converted", "-o", "converted"][..],
+            "-o may only be supplied once",
+        ),
+        (
+            &["--annotate", "--annotate"],
+            "--annotate may only be supplied once",
+        ),
+        (&["-o", ""], "'-o' needs a nonempty operand"),
+    ] {
+        refused(fixture.command().args(args).output().unwrap(), expected);
+    }
     assert!(!fixture.0.join("converted").exists());
-    let output = bare()
-        .arg(std::ffi::OsStr::from_bytes(b"\xff.sh"))
-        .output()
-        .unwrap();
-    refused(output, "is not valid UTF-8");
+    refused(
+        bare().arg("").output().unwrap(),
+        "the input file name is empty",
+    );
     let output = bare()
         .args(["input.sh", "-o", "input.sh"])
         .output()
@@ -418,7 +424,7 @@ fn operands_and_options_are_refused_rather_than_dropped() {
     for args in [vec![], vec!["-"]] {
         let stdin = OpenOptions::new().write(true).open(&input).unwrap();
         let output = bare().args(&args).stdin(stdin).output().unwrap();
-        refused(output, "stdin: Bad file descriptor");
+        refused(output, "standard input: Bad file descriptor");
     }
 
     std::fs::copy(&input, fixture.0.join("-dash.sh")).unwrap();
@@ -438,6 +444,114 @@ fn operands_and_options_are_refused_rather_than_dropped() {
         assert!(output.stderr.is_empty());
     }
     assert!(!fixture.0.join("-").exists());
+}
+
+/// Help wins over every other argument and goes to standard output; a
+/// malformed command line is reported with the usage on standard error.
+#[test]
+fn help_wins_and_grammar_errors_show_the_usage() {
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_sash-convert"))
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for args in [&["--help"][..], &["-h"], &["--bogus", "a", "b", "-h", "-o"]] {
+        let output = run(args);
+        assert!(output.status.success(), "{args:?}");
+        let help = String::from_utf8(output.stdout).unwrap();
+        assert!(help.starts_with("Usage: sash-convert "), "{args:?}: {help}");
+        assert!(output.stderr.is_empty(), "{args:?}");
+    }
+    for (args, lines) in [
+        (&["--bogus"][..], &["unrecognized option '--bogus'"][..]),
+        (
+            &["-ofile"],
+            &[
+                "unrecognized option '-ofile'",
+                "-o takes its operand as the next argument",
+            ],
+        ),
+        (
+            &["--annotate=yes"],
+            &[
+                "unrecognized option '--annotate=yes'",
+                "--annotate takes no value",
+            ],
+        ),
+        (&["-o"], &["'-o' needs an operand"]),
+        (&["a.sh", "b.sh"], &["unexpected operand 'b.sh'"]),
+    ] {
+        let output = run(args);
+        assert_eq!(output.status.code(), Some(1), "{args:?}");
+        assert!(output.stdout.is_empty(), "{args:?}");
+        let error = String::from_utf8(output.stderr).unwrap();
+        let expected: String = lines
+            .iter()
+            .map(|line| format!("sash-convert: {line}\n"))
+            .collect();
+        assert!(
+            error.starts_with(&format!("{expected}Usage: sash-convert ")),
+            "{args:?}: {error}"
+        );
+    }
+}
+
+/// A path is whatever bytes the system accepts (journal 738), and `-o`
+/// replaces a previous output as `sash` does: a regular file or a symlink,
+/// which is replaced rather than followed. A partial output is removed.
+#[test]
+fn paths_are_bytes_and_outputs_are_replaced() {
+    use std::os::unix::ffi::OsStrExt;
+    let fixture = OutputFixture::new("replace");
+    let dir = &fixture.0;
+    let bare = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_sash-convert"));
+        command.current_dir(dir);
+        command
+    };
+    let (input, converted) = (
+        std::ffi::OsStr::from_bytes(b"\xff.sh"),
+        std::ffi::OsStr::from_bytes(b"\xfe.sh"),
+    );
+    std::fs::copy(dir.join("input.sh"), dir.join(input)).unwrap();
+    let output = bare().arg(input).arg("-o").arg(converted).output().unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert_eq!(std::fs::read(dir.join(converted)).unwrap(), b"echo ok\n");
+
+    std::fs::write(dir.join("target"), "kept\n").unwrap();
+    std::os::unix::fs::symlink("target", dir.join("link")).unwrap();
+    let output = bare().args(["input.sh", "-o", "link"]).output().unwrap();
+    assert!(output.status.success(), "{:?}", output.stderr);
+    assert!(!dir.join("link").symlink_metadata().unwrap().is_symlink());
+    assert_eq!(std::fs::read(dir.join("link")).unwrap(), b"echo ok\n");
+    assert_eq!(std::fs::read(dir.join("target")).unwrap(), b"kept\n");
+
+    let output = bare()
+        .args(["input.sh", "-o", "/dev/null"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        "sash-convert: cannot remove previous output /dev/null: \
+         not a regular file or symlink\n"
+    );
+
+    let output = Command::new("bash")
+        .current_dir(dir)
+        .args(["-c", "trap '' XFSZ; ulimit -f 0; exec \"$@\"", "fsize"])
+        .arg(env!("CARGO_BIN_EXE_sash-convert"))
+        .args(["input.sh", "-o", "partial"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let error = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        error.contains("cannot write output partial: File too large"),
+        "{error}"
+    );
+    assert!(!dir.join("partial").exists());
 }
 
 #[test]
@@ -481,7 +595,7 @@ fn stdout_delivery_and_reporting_errors_do_not_panic() {
             assert_eq!(output.status.code(), Some(1));
             let error = String::from_utf8(output.stderr).unwrap();
             assert!(
-                error.contains("stdout:") && error.contains(cause),
+                error.contains("standard output:") && error.contains(cause),
                 "{error}"
             );
             assert!(!error.contains("panicked"), "{error}");
@@ -560,9 +674,78 @@ fn stdout_discard_preserves_bytes_files_and_independent_errors() {
         .command()
         .arg("--help")
         .stdout(Stdio::null())
+        .stderr(Stdio::piped())
         .output()
         .unwrap();
     assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+}
+
+/// A standard input closed at startup reads as `/dev/null` would: empty
+/// input, converted to empty output (DD133 rule 5, journal 738).
+#[test]
+fn closed_stdin_reads_as_dev_null() {
+    use std::os::unix::process::CommandExt;
+    use std::process::Stdio;
+    for args in [&[][..], &["-"][..]] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_sash-convert"));
+        command.args(args);
+        let empty = command.stdin(Stdio::null()).output().unwrap();
+        unsafe {
+            command.pre_exec(|| {
+                rustix::io::close(0);
+                Ok(())
+            });
+        }
+        let closed = command.output().unwrap();
+        for output in [empty, closed] {
+            assert!(output.status.success(), "{args:?}: {output:?}");
+            assert!(output.stdout.is_empty(), "{args:?}: {output:?}");
+            assert!(output.stderr.is_empty(), "{args:?}: {output:?}");
+        }
+    }
+}
+
+/// A file name is bytes, but the script must be UTF-8, whether it comes
+/// from a file or from standard input (journal 738).
+#[test]
+fn a_script_that_is_not_utf8_is_refused() {
+    use std::io::Write as _;
+    use std::process::Stdio;
+    let fixture = OutputFixture::new("not-utf8");
+    let input = fixture.0.join("bad.sh");
+    std::fs::write(&input, b"echo \xff\n").unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_sash-convert"))
+        .arg(&input)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
     assert!(output.stdout.is_empty());
-    assert!(String::from_utf8(output.stderr).unwrap().contains("Usage:"));
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        format!(
+            "sash-convert: {}: the script is not valid UTF-8\n",
+            input.display()
+        )
+    );
+    let mut child = Command::new(env!("CARGO_BIN_EXE_sash-convert"))
+        .arg("-")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(b"echo \xff\n")
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        "sash-convert: standard input: the script is not valid UTF-8\n"
+    );
 }

@@ -41,18 +41,23 @@ pub(crate) mod transform;
 pub mod type_check;
 pub(crate) mod validate;
 
+use std::borrow::Cow;
 use std::collections::HashMap;
+use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-static SYSROOT: Mutex<Option<String>> = Mutex::new(None);
+/// The `--sysroot` path as given. Like every path, it need not be UTF-8.
+static SYSROOT: Mutex<Option<OsString>> = Mutex::new(None);
 
 /// Set the sysroot path for cross-compilation command resolution.
-pub(crate) fn set_sysroot(path: String) {
+pub(crate) fn set_sysroot(path: OsString) {
     *SYSROOT.lock().unwrap() = Some(path);
 }
 
 /// Get the current sysroot path (if set).
-pub(crate) fn get_sysroot() -> Option<String> {
+pub(crate) fn get_sysroot() -> Option<OsString> {
     SYSROOT.lock().unwrap().clone()
 }
 
@@ -105,8 +110,12 @@ impl PathFacts {
 #[derive(Clone)]
 struct SquashEntry {
     facts: PathFacts,
-    link: Option<String>,
+    link: Option<Vec<u8>>,
 }
+
+/// A squashfs listing: absolute in-image path → entry. Names are bytes, as
+/// the image records them; one that is not UTF-8 is still a file.
+type SquashListing = HashMap<Vec<u8>, SquashEntry>;
 
 /// Cache of the squashfs listing (absolute in-image path → entry), keyed by
 /// the image it was read from. The key is what makes the cache safe to hold
@@ -114,8 +123,7 @@ struct SquashEntry {
 /// the same process would silently be answered from the first image's
 /// listing. One compile per process is all the CLI does today, so the key
 /// costs nothing and removes the trap rather than documenting it.
-static SQUASHFS_CACHE: Mutex<Option<(String, std::collections::HashMap<String, SquashEntry>)>> =
-    Mutex::new(None);
+static SQUASHFS_CACHE: Mutex<Option<(OsString, SquashListing)>> = Mutex::new(None);
 
 /// The three bits one `rwx` triple of an `ls`-style mode string carries. A
 /// lowercase `s`/`t` holds its execute bit and an uppercase `S`/`T` does not,
@@ -130,8 +138,7 @@ fn triple_bits(t: &[u8]) -> u32 {
 /// Permission bits from an `ls`-style mode string (`-rwxr-sr-t`). Only the
 /// nine permission characters are read; the leading type character is
 /// `kind_from_listing`'s business.
-fn mode_from_listing(modestr: &str) -> u32 {
-    let b = modestr.as_bytes();
+fn mode_from_listing(b: &[u8]) -> u32 {
     if b.len() < 10 {
         return 0;
     }
@@ -141,8 +148,8 @@ fn mode_from_listing(modestr: &str) -> u32 {
 /// The file type an `ls`-style mode string's leading character names. A
 /// symlink's own kind is never the answer — `squashfs_path_facts` follows it
 /// and reports the target's — so it lands in `Other` and is overwritten there.
-fn kind_from_listing(modestr: &str) -> Option<FileKind> {
-    match modestr.as_bytes().first()? {
+fn kind_from_listing(modestr: &[u8]) -> Option<FileKind> {
+    match modestr.first()? {
         b'-' => Some(FileKind::Regular),
         b'd' => Some(FileKind::Directory),
         _ => Some(FileKind::Other),
@@ -153,21 +160,30 @@ fn kind_from_listing(modestr: &str) -> Option<FileKind> {
 /// columnar, but a device node's size column is `major, minor` and a file
 /// name may contain spaces, so the path is located by its `squashfs-root`
 /// prefix rather than by counting fields. `None` is the image root itself.
-fn path_and_link(line: &str, is_link: bool) -> Option<(String, Option<String>)> {
-    let rest = line[line.find(" squashfs-root")? + 1..].strip_prefix("squashfs-root")?;
-    let (path, link) = match rest.split_once(" -> ") {
-        Some((p, target)) if is_link => (p, Some(target.to_string())),
+fn path_and_link(line: &[u8], is_link: bool) -> Option<(Vec<u8>, Option<Vec<u8>>)> {
+    let rest = line[find_bytes(line, b" squashfs-root")? + 1..].strip_prefix(b"squashfs-root")?;
+    let (path, link) = match find_bytes(rest, b" -> ") {
+        Some(arrow) if is_link => (&rest[..arrow], Some(rest[arrow + 4..].to_vec())),
         _ => (rest, None),
     };
-    (!path.is_empty()).then(|| (path.to_string(), link))
+    (!path.is_empty()).then(|| (path.to_vec(), link))
+}
+
+/// Where `needle` first occurs in `haystack`.
+fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
 }
 
 /// Parse one `unsquashfs -ll` line into an in-image absolute path and its
 /// entry.
-fn parse_squashfs_line(line: &str) -> Option<(String, SquashEntry)> {
-    let modestr = line.split_whitespace().next()?;
+fn parse_squashfs_line(line: &[u8]) -> Option<(Vec<u8>, SquashEntry)> {
+    let modestr = line
+        .split(u8::is_ascii_whitespace)
+        .find(|field| !field.is_empty())?;
     let kind = kind_from_listing(modestr)?;
-    let (path, link) = path_and_link(line, modestr.starts_with('l'))?;
+    let (path, link) = path_and_link(line, modestr.starts_with(b"l"))?;
     let facts = PathFacts {
         kind,
         mode: mode_from_listing(modestr),
@@ -180,9 +196,10 @@ fn parse_squashfs_line(line: &str) -> Option<(String, SquashEntry)> {
 /// Separated from the cache so the up-front `--sysroot` check and the
 /// resolution path share one reader: a fault must read the same whether it is
 /// found before compilation starts or during it.
-fn read_squashfs_listing(image: &str) -> Result<HashMap<String, SquashEntry>, String> {
+fn read_squashfs_listing(image: &OsStr) -> Result<SquashListing, String> {
     let output = std::process::Command::new("unsquashfs")
-        .args(["-ll", "-no-progress", image])
+        .args(["-ll", "-no-progress"])
+        .arg(image)
         .output()
         .map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => "unsquashfs is not installed".to_string(),
@@ -197,8 +214,9 @@ fn read_squashfs_listing(image: &str) -> Result<HashMap<String, SquashEntry>, St
             .unwrap_or("unsquashfs could not read it");
         return Err(why.to_string());
     }
-    Ok(String::from_utf8_lossy(&output.stdout)
-        .lines()
+    Ok(output
+        .stdout
+        .split(|&b| b == b'\n')
         .filter_map(parse_squashfs_line)
         .collect())
 }
@@ -216,21 +234,22 @@ fn read_squashfs_listing(image: &str) -> Result<HashMap<String, SquashEntry>, St
 ///
 /// A successful read *primes* the cache, so `unsquashfs` runs exactly once
 /// even though the check happens long before the first path lookup.
-fn check_sysroot(path: &str) -> Result<(), String> {
+fn check_sysroot(path: &OsStr) -> Result<(), String> {
     match sysroot_fault(path) {
-        Some(why) => Err(format!("--sysroot={path}: {why}")),
+        Some(why) => Err(format!("--sysroot={}: {why}", path.display())),
         None => Ok(()),
     }
 }
 
 /// A `.squashfs`/`.sqsh` sysroot is an image read with `unsquashfs`; any other
 /// is a directory.
-fn is_image(path: &str) -> bool {
-    path.ends_with(".squashfs") || path.ends_with(".sqsh")
+fn is_image(path: &OsStr) -> bool {
+    let path = path.as_bytes();
+    path.ends_with(b".squashfs") || path.ends_with(b".sqsh")
 }
 
 /// Why `path` cannot serve as a resolution root, or `None` if it can.
-fn sysroot_fault(path: &str) -> Option<String> {
+fn sysroot_fault(path: &OsStr) -> Option<String> {
     if is_image(path) {
         return image_sysroot_fault(path);
     }
@@ -239,10 +258,10 @@ fn sysroot_fault(path: &str) -> Option<String> {
 
 /// A successful read *primes* the cache, so `unsquashfs` runs exactly once
 /// even though this happens long before the first path lookup.
-fn image_sysroot_fault(path: &str) -> Option<String> {
+fn image_sysroot_fault(path: &OsStr) -> Option<String> {
     match read_squashfs_listing(path) {
         Ok(entries) => {
-            *SQUASHFS_CACHE.lock().unwrap() = Some((path.to_string(), entries));
+            *SQUASHFS_CACHE.lock().unwrap() = Some((path.to_owned(), entries));
             None
         }
         Err(why) => Some(why),
@@ -252,7 +271,7 @@ fn image_sysroot_fault(path: &str) -> Option<String> {
 /// A directory sysroot has the identical failure shape to an unreadable image
 /// — every lookup under a root that is not there reports "no such file" — so
 /// it earns the same up-front answer.
-fn dir_sysroot_fault(path: &str) -> Option<String> {
+fn dir_sysroot_fault(path: &OsStr) -> Option<String> {
     match std::fs::metadata(path) {
         Ok(m) if m.is_dir() => None,
         Ok(_) => Some("not a directory".to_string()),
@@ -275,13 +294,14 @@ fn dir_sysroot_fault(path: &str) -> Option<String> {
 /// a second sysroot entry point appears, if the cache key changes, or if
 /// priming becomes conditional.
 fn squashfs_listing(
-    sysroot: &str,
-) -> std::sync::MutexGuard<'static, Option<(String, HashMap<String, SquashEntry>)>> {
+    sysroot: &OsStr,
+) -> std::sync::MutexGuard<'static, Option<(OsString, SquashListing)>> {
     let cache = SQUASHFS_CACHE.lock().unwrap();
     assert!(
         matches!(cache.as_ref(), Some((root, _)) if root == sysroot),
         "check_sysroot primes SQUASHFS_CACHE for the --sysroot image before \
-         compilation starts, so the listing for '{sysroot}' is already here"
+         compilation starts, so the listing for '{}' is already here",
+        sysroot.display()
     );
     cache
 }
@@ -307,25 +327,27 @@ pub(crate) enum PathMiss {
 /// failure SB5095 cannot afford.
 ///
 /// `..` at the root stays at the root, as the kernel does.
-fn normalize_path(path: &str) -> String {
-    let mut parts: Vec<&str> = Vec::new();
-    for part in path.split('/') {
+fn normalize_path(path: &[u8]) -> Vec<u8> {
+    let mut parts: Vec<&[u8]> = Vec::new();
+    for part in path.split(|&b| b == b'/') {
         match part {
-            "" | "." => {}
-            ".." => {
+            b"" | b"." => {}
+            b".." => {
                 parts.pop();
             }
             p => parts.push(p),
         }
     }
-    format!("/{}", parts.join("/"))
+    let mut normal = vec![b'/'];
+    normal.extend_from_slice(&parts.join(&b'/'));
+    normal
 }
 
 /// Resolve `path` within a squashfs image, following symlinks. The hop limit
 /// is what keeps a cyclic link from hanging the compiler; a target is read
 /// relative to the link's own directory unless it is absolute, exactly as the
 /// kernel would read it inside that image.
-fn squashfs_path_facts(sysroot: &str, path: &str) -> Result<PathFacts, PathMiss> {
+fn squashfs_path_facts(sysroot: &OsStr, path: &[u8]) -> Result<PathFacts, PathMiss> {
     let listing = squashfs_listing(sysroot);
     let entries = &listing.as_ref().ok_or(PathMiss::Absent)?.1;
     let mut current = normalize_path(path);
@@ -334,11 +356,14 @@ fn squashfs_path_facts(sysroot: &str, path: &str) -> Result<PathFacts, PathMiss>
         let Some(target) = &entry.link else {
             return Ok(entry.facts);
         };
-        current = normalize_path(&if target.starts_with('/') {
+        current = normalize_path(&if target.starts_with(b"/") {
             target.clone()
         } else {
-            let dir = current.rsplit_once('/').map_or("", |(d, _)| d);
-            format!("{}/{}", dir, target)
+            let dir = current
+                .iter()
+                .rposition(|&b| b == b'/')
+                .map_or(&b""[..], |slash| &current[..slash]);
+            [dir, b"/", target].concat()
         });
     }
     Err(PathMiss::LinkLoop)
@@ -346,10 +371,15 @@ fn squashfs_path_facts(sysroot: &str, path: &str) -> Result<PathFacts, PathMiss>
 
 /// What the resolution root says about `path`: a directory sysroot, a
 /// `.squashfs`/`.sqsh` image, or — with no `--sysroot` — the build host.
-pub(crate) fn root_path_facts(sysroot: &Option<String>, path: &str) -> Result<PathFacts, PathMiss> {
+pub(crate) fn root_path_facts(
+    sysroot: &Option<OsString>,
+    path: &OsStr,
+) -> Result<PathFacts, PathMiss> {
     match sysroot {
-        Some(sr) if is_image(sr) => squashfs_path_facts(sr, path),
-        Some(sr) => host_path_facts(&format!("{}{}", sr, path)),
+        Some(sr) if is_image(sr) => squashfs_path_facts(sr, path.as_bytes()),
+        Some(sr) => host_path_facts(&OsString::from_vec(
+            [sr.as_bytes(), path.as_bytes()].concat(),
+        )),
         None => host_path_facts(path),
     }
 }
@@ -358,7 +388,7 @@ pub(crate) fn root_path_facts(sysroot: &Option<String>, path: &str) -> Result<Pa
 /// `symlink_metadata`): `/bin/sh -> dash` is a runnable program and the
 /// compiler must say so. A chain that loops surfaces as `ELOOP`, which the
 /// squashfs branch reaches by its own hop limit.
-fn host_path_facts(path: &str) -> Result<PathFacts, PathMiss> {
+fn host_path_facts(path: &OsStr) -> Result<PathFacts, PathMiss> {
     use std::os::unix::fs::PermissionsExt;
     let md = std::fs::metadata(path).map_err(|e| miss_from_io(&e))?;
     Ok(PathFacts {
@@ -391,30 +421,12 @@ fn kind_from_metadata(md: &std::fs::Metadata) -> FileKind {
 
 /// The `sash` command. `args` is the whole argument vector, program name
 /// first; `cli` owns the grammar.
-pub fn cli_main(args: Vec<std::ffi::OsString>) {
+pub fn cli_main(args: Vec<OsString>) {
     let args = args.get(1..).unwrap_or_default();
-    let text: Vec<String> = args
-        .iter()
-        .map(|arg| arg.to_string_lossy().into_owned())
-        .collect();
-    let parsed = cli::parse(&text);
-    if !matches!(parsed, Ok(cli::Cli::Help)) {
-        refuse_non_utf8(args);
-    }
-    match parsed.unwrap_or_else(cli_error) {
+    match cli::parse(args).unwrap_or_else(cli_error) {
         cli::Cli::Help => write_stdout(&format!("{}\n", cli::USAGE)),
         cli::Cli::Extract(request) => extract(&request),
         cli::Cli::Compile(parsed) => compile(&parsed),
-    }
-}
-
-/// Refuse an argument that is not UTF-8, unless a help option wins first.
-/// Parsing sees such an argument with its invalid bytes replaced, which
-/// changes no option's spelling: every option name is ASCII. `std::env::args`
-/// panicked on it, exiting 101 (journal 737).
-fn refuse_non_utf8(args: &[std::ffi::OsString]) {
-    if let Some(arg) = args.iter().find(|arg| arg.to_str().is_none()) {
-        fatal(format!("argument {arg:?} is not valid UTF-8"))
     }
 }
 
@@ -462,9 +474,9 @@ fn compile(parsed: &cli::ParsedCli<'_>) {
     match &parsed.backend {
         cli::Backend::Native(options) => {
             let output = native_output_path(parsed);
-            let (source, mut prepared) = prepare_input(parsed, Some(&output));
+            let (source, mut prepared) = prepare_input(parsed, Some(output.as_path()));
             compile_native(
-                parsed.input,
+                &parsed.label,
                 &source,
                 &mut prepared,
                 &parsed.flags,
@@ -473,9 +485,10 @@ fn compile(parsed: &cli::ParsedCli<'_>) {
             );
         }
         cli::Backend::Text(mode) => {
-            let (_, mut prepared) = prepare_input(parsed, parsed.output_path);
-            let (text, what) = text_output(parsed.input, &parsed.flags, &mut prepared, *mode);
-            deliver(&text, parsed.input, parsed.output_path, what);
+            let output = parsed.output_path.map(Path::new);
+            let (_, mut prepared) = prepare_input(parsed, output);
+            let (text, what) = text_output(&parsed.label, &parsed.flags, &mut prepared, *mode);
+            deliver(&text, &parsed.label, output, what);
         }
     }
 }
@@ -485,7 +498,7 @@ fn compile(parsed: &cli::ParsedCli<'_>) {
 fn configure(parsed: &cli::ParsedCli<'_>) {
     if let Some(path) = parsed.sysroot {
         check_sysroot(path).unwrap_or_else(fatal);
-        set_sysroot(path.to_string());
+        set_sysroot(path.to_owned());
     }
     if let Some(bytes) = parsed.heap_size {
         set_heap_size(bytes);
@@ -494,10 +507,10 @@ fn configure(parsed: &cli::ParsedCli<'_>) {
 
 /// Read and check the program, once its output is known not to be one of its
 /// inputs.
-fn prepare_input(parsed: &cli::ParsedCli<'_>, output: Option<&str>) -> (String, PreparedProgram) {
+fn prepare_input(parsed: &cli::ParsedCli<'_>, output: Option<&Path>) -> (String, PreparedProgram) {
     check_output(output, &compile_inputs(parsed));
     let source = read_source(parsed.input, parsed.inline_source);
-    let prepared = prepare_program(parsed.input, &source, &parsed.flags);
+    let prepared = prepare_program(&parsed.label, &source, &parsed.flags);
     (source, prepared)
 }
 
@@ -1006,12 +1019,12 @@ fn text_output(
 
 /// Write a text mode's output to standard output, or to the `-o` file with a
 /// completion line, as a native build reports its binary.
-fn deliver(text: &str, from: &str, output: Option<&str>, what: &str) {
+fn deliver(text: &str, from: &str, output: Option<&Path>, what: &str) {
     match output {
         None => write_stdout(text),
         Some(path) => {
-            native::write_output(std::path::Path::new(path), text.as_bytes()).unwrap_or_else(fatal);
-            write_stdout(&format!("sash: {from} -> {path} ({what})\n"));
+            native::write_output(path, text.as_bytes()).unwrap_or_else(fatal);
+            write_stdout(&format!("sash: {from} -> {} ({what})\n", path.display()));
         }
     }
 }
@@ -1020,17 +1033,18 @@ fn deliver(text: &str, from: &str, output: Option<&str>, what: &str) {
 /// compiled binary (DD#45, DD#109).
 fn extract(request: &cli::ExtractRequest<'_>) {
     let binary = request.binary;
-    check_output(request.output, &[input_file("the binary", binary)]);
+    let output = request.output.map(Path::new);
+    check_output(output, &[input_file("the binary", binary)]);
     let text = read_binary(binary)
         .map_err(|e| e.to_string())
         .and_then(|image| read_artifact_section(&image, request.section))
         .unwrap_or_else(|e| fatal(format!("{}: {e}", input_label(binary))));
     let what = format!("embedded {}", request.section);
-    deliver(&text, binary, request.output, &what);
+    deliver(&text, &binary.to_string_lossy(), output, &what);
 }
 
 /// A binary operand's bytes; `-` is standard input.
-fn read_binary(path: &str) -> std::io::Result<Vec<u8>> {
+fn read_binary(path: &OsStr) -> std::io::Result<Vec<u8>> {
     if path != "-" {
         return std::fs::read(path);
     }
@@ -1080,24 +1094,31 @@ fn empty_artifact(obj: &object::read::File<'_>, artifact: &str) -> Result<bool, 
 }
 
 /// The program text: `-c`'s operand, standard input for `-`, or the file.
-fn read_source(input: &str, inline_source: Option<&str>) -> String {
+/// A file name is bytes, but the text must be UTF-8, as `-c`'s must.
+fn read_source(input: &OsStr, inline_source: Option<&str>) -> String {
     if let Some(text) = inline_source {
         return text.to_string();
     }
-    let text = if input == "-" {
-        std_stream(&std::io::stdin()).and_then(std::io::read_to_string)
+    let bytes = if input == "-" {
+        std_stream(&std::io::stdin()).and_then(|mut stdin| {
+            let mut bytes = Vec::new();
+            std::io::Read::read_to_end(&mut stdin, &mut bytes).map(|_| bytes)
+        })
     } else {
-        std::fs::read_to_string(input)
+        std::fs::read(input)
     };
-    text.unwrap_or_else(|e| fatal(format!("{}: {e}", input_label(input))))
+    let label = input_label(input);
+    let bytes = bytes.unwrap_or_else(|e| fatal(format!("{label}: {e}")));
+    String::from_utf8(bytes)
+        .unwrap_or_else(|_| fatal(format!("{label}: the script is not valid UTF-8")))
 }
 
 /// An input operand as an I/O error names it.
-fn input_label(input: &str) -> &str {
+fn input_label(input: &OsStr) -> Cow<'_, str> {
     if input == "-" {
-        "standard input"
+        Cow::Borrowed("standard input")
     } else {
-        input
+        input.to_string_lossy()
     }
 }
 
@@ -1121,7 +1142,7 @@ fn stdin_id() -> Option<FileId> {
     file_id(std_stream(&std::io::stdin()).ok()?.metadata())
 }
 
-fn named_file(what: &str, path: &std::path::Path) -> NamedFile {
+fn named_file(what: &str, path: &Path) -> NamedFile {
     (
         format!("{what} {}", path.display()),
         file_id(std::fs::metadata(path)),
@@ -1129,10 +1150,11 @@ fn named_file(what: &str, path: &std::path::Path) -> NamedFile {
 }
 
 /// A script or binary operand; `-` is standard input.
-fn input_file(what: &str, path: &str) -> NamedFile {
-    match path {
-        "-" => ("standard input".to_string(), stdin_id()),
-        path => named_file(what, std::path::Path::new(path)),
+fn input_file(what: &str, path: &OsStr) -> NamedFile {
+    if path == "-" {
+        ("standard input".to_string(), stdin_id())
+    } else {
+        named_file(what, Path::new(path))
     }
 }
 
@@ -1143,7 +1165,7 @@ fn compile_inputs(parsed: &cli::ParsedCli<'_>) -> Vec<NamedFile> {
         inputs.push(input_file("the source file", parsed.input));
     }
     if let Some(image) = parsed.sysroot.filter(|root| is_image(root)) {
-        inputs.push(named_file("the sysroot image", std::path::Path::new(image)));
+        inputs.push(named_file("the sysroot image", Path::new(image)));
     }
     if let cli::Backend::Native(options) = &parsed.backend {
         inputs.push(named_file("the runtime archive", options.runtime_lib()));
@@ -1160,7 +1182,7 @@ fn compile_inputs(parsed: &cli::ParsedCli<'_>) -> Vec<NamedFile> {
 /// being read. `sash p.sh -o p.sh` replaced the script with its own binary and
 /// exited 0 (journal 737). Files are compared by identity, as `cp` compares
 /// them, so another name for an input is refused too.
-fn check_output(output: Option<&str>, inputs: &[NamedFile]) {
+fn check_output(output: Option<&Path>, inputs: &[NamedFile]) {
     let Some(path) = output else {
         return;
     };
@@ -1169,7 +1191,10 @@ fn check_output(output: Option<&str>, inputs: &[NamedFile]) {
         .iter()
         .find(|(_, input)| id.is_some() && *input == id)
     {
-        fatal(format!("output {path} is the same file as {label}"))
+        fatal(format!(
+            "output {} is the same file as {label}",
+            path.display()
+        ))
     }
 }
 
@@ -1210,17 +1235,21 @@ fn manifest_text(commands: &resolve::ResolvedCommands) -> String {
 /// A name with nothing else in its last component, such as `.sh` or `..sh`,
 /// gets `.out` appended instead: stripping the suffix there named nothing, or
 /// a directory, and the link failed with a confusing error (journal 737).
-fn native_output_path(parsed: &cli::ParsedCli<'_>) -> String {
+fn native_output_path(parsed: &cli::ParsedCli<'_>) -> PathBuf {
     let input = parsed.input;
-    let stem = [".sh", ".bash"]
+    let stem = [&b".sh"[..], b".bash"]
         .into_iter()
-        .find_map(|suffix| input.strip_suffix(suffix))
-        .filter(|stem| !matches!(stem.rsplit('/').next(), Some("" | "." | "..")));
+        .find_map(|suffix| input.as_bytes().strip_suffix(suffix))
+        .filter(|stem| !matches!(stem.rsplit(|&b| b == b'/').next(), Some(b"" | b"." | b"..")));
     match (parsed.output_path, stem) {
-        (Some(path), _) => path.to_string(),
-        (None, _) if parsed.inline_source.is_some() || input == "-" => "a.out".to_string(),
-        (None, Some(stem)) => stem.to_string(),
-        (None, None) => format!("{input}.out"),
+        (Some(path), _) => PathBuf::from(path),
+        (None, _) if parsed.inline_source.is_some() || input == "-" => PathBuf::from("a.out"),
+        (None, Some(stem)) => PathBuf::from(OsStr::from_bytes(stem)),
+        (None, None) => {
+            let mut path = input.to_owned();
+            path.push(".out");
+            PathBuf::from(path)
+        }
     }
 }
 
@@ -1230,7 +1259,7 @@ fn compile_native(
     source: &str,
     prepared: &mut PreparedProgram,
     flags: &[&str],
-    output: &str,
+    output: &Path,
     options: &native::Options,
 ) {
     run_ssa_taint_gate(input, prepared, flags);
@@ -1253,9 +1282,12 @@ fn compile_native(
         }
     };
     options
-        .link(&obj_bytes, &runtime, std::path::Path::new(output))
+        .link(&obj_bytes, &runtime, output)
         .unwrap_or_else(fatal);
-    write_stdout(&format!("sash: {input} -> {output} (static binary)\n"));
+    write_stdout(&format!(
+        "sash: {input} -> {} (static binary)\n",
+        output.display()
+    ));
 }
 
 /// Facts about `unsquashfs -ll` output format that no spec can reach.
@@ -1269,8 +1301,8 @@ fn compile_native(
 mod invariant_tests {
     use super::*;
 
-    fn parse(line: &str) -> (String, SquashEntry) {
-        parse_squashfs_line(line).expect("line should parse")
+    fn parse(line: &str) -> (Vec<u8>, SquashEntry) {
+        parse_squashfs_line(line.as_bytes()).expect("line should parse")
     }
 
     #[test]
@@ -1278,7 +1310,7 @@ mod invariant_tests {
         let (path, entry) =
             parse("-rwxr-xr-x dg/dg                 39256 2026-10-09 22:21 squashfs-root/my tool");
         assert_eq!(
-            path, "/my tool",
+            path, b"/my tool",
             "the name is not the last whitespace field"
         );
         assert_eq!(entry.facts.kind, FileKind::Regular);
@@ -1291,7 +1323,7 @@ mod invariant_tests {
         // counts columns reads the path from the wrong place on this line.
         let (path, entry) =
             parse("crw-rw-rw- root/root             1,  5 2026-10-09 22:16 squashfs-root/dev/zero");
-        assert_eq!(path, "/dev/zero");
+        assert_eq!(path, b"/dev/zero");
         assert_eq!(entry.facts.kind, FileKind::Other);
         assert!(!entry.facts.is_executable(), "a device is not a program");
     }
@@ -1301,8 +1333,8 @@ mod invariant_tests {
         let (path, entry) = parse(
             "lrwxrwxrwx dg/dg                    15 2026-10-09 22:18 squashfs-root/usr/bin/good -> ../lib/realtool",
         );
-        assert_eq!(path, "/usr/bin/good");
-        assert_eq!(entry.link.as_deref(), Some("../lib/realtool"));
+        assert_eq!(path, b"/usr/bin/good");
+        assert_eq!(entry.link.as_deref(), Some(&b"../lib/realtool"[..]));
     }
 
     #[test]
@@ -1311,7 +1343,7 @@ mod invariant_tests {
         // regular file is free to have one in its name.
         let (path, entry) =
             parse("-rw-r--r-- dg/dg                    7 2026-10-09 22:21 squashfs-root/a -> b");
-        assert_eq!(path, "/a -> b");
+        assert_eq!(path, b"/a -> b");
         assert_eq!(entry.link, None);
     }
 
@@ -1319,7 +1351,7 @@ mod invariant_tests {
     fn the_image_root_itself_is_not_an_entry() {
         assert!(
             parse_squashfs_line(
-                "drwxrwxr-x dg/dg                   124 2026-10-09 22:16 squashfs-root"
+                b"drwxrwxr-x dg/dg                   124 2026-10-09 22:16 squashfs-root"
             )
             .is_none(),
             "the root would key the empty path"
@@ -1343,7 +1375,7 @@ mod invariant_tests {
         // `unsquashfs` we do not control decided to print. The guard turns
         // that into "no permissions", which cannot be mistaken for runnable.
         let (path, entry) = parse("x dg/dg 1 2026-10-09 22:21 squashfs-root/odd");
-        assert_eq!(path, "/odd");
+        assert_eq!(path, b"/odd");
         assert_eq!(entry.facts.mode, 0, "an unreadable mode grants nothing");
         assert!(!entry.facts.is_executable());
     }
@@ -1352,9 +1384,21 @@ mod invariant_tests {
     fn dotdot_cannot_climb_past_the_root() {
         // The kernel clamps here; a `pop` on an empty component list has to
         // do the same, or a target of `../..` would escape the image.
-        assert_eq!(normalize_path("/../../etc/passwd"), "/etc/passwd");
-        assert_eq!(normalize_path("/usr/bin/../lib/x"), "/usr/lib/x");
-        assert_eq!(normalize_path("/./a//b/"), "/a/b");
+        assert_eq!(normalize_path(b"/../../etc/passwd"), b"/etc/passwd");
+        assert_eq!(normalize_path(b"/usr/bin/../lib/x"), b"/usr/lib/x");
+        assert_eq!(normalize_path(b"/./a//b/"), b"/a/b");
+        assert_eq!(normalize_path(b"/.."), b"/");
+    }
+
+    /// A name is bytes, as the image records it. The listing was read
+    /// through a lossy conversion, which gave every invalid sequence the
+    /// same U+FFFD: two different names could share one key.
+    #[test]
+    fn a_name_that_is_not_utf8_keeps_its_bytes() {
+        let line = b"lrwxrwxrwx dg/dg 9 2026-12-25 10:00 squashfs-root/bin/\xfftool -> ../\xfe/x";
+        let (path, entry) = parse_squashfs_line(line).expect("line should parse");
+        assert_eq!(path, b"/bin/\xfftool");
+        assert_eq!(entry.link.as_deref(), Some(&b"../\xfe/x"[..]));
     }
 
     /// `squashfs_listing` hands back a cache `check_sysroot` has already
@@ -1371,9 +1415,9 @@ mod invariant_tests {
     #[test]
     fn listing_requires_the_cache_to_be_primed() {
         let caught = std::panic::catch_unwind(|| {
-            drop(super::squashfs_listing(
+            drop(super::squashfs_listing(OsStr::new(
                 "/no_such_image_for_this_test.squashfs",
-            ));
+            )));
         });
         let err = caught.expect_err("an unprimed listing must not be answered");
         let msg = err
@@ -2151,7 +2195,7 @@ EXIT { /bin/date }
         let bound = source_statements(&source.bound);
         let mut targets: Vec<_> = source.commands.exec_targets.iter().collect();
         targets.sort_unstable_by_key(|(id, _)| **id);
-        let external_echo = resolve::resolve_command_path("echo").unwrap();
+        let external_echo = resolve::resolve_command_path("echo").found().unwrap();
         assert_eq!(
             source.commands.external_deps,
             [
@@ -3472,8 +3516,8 @@ mod native_error_tests {
                 "",
                 &mut prepared,
                 &[],
-                "/dev/null/not-created",
-                &crate::native::Options::parse(&[]).unwrap(),
+                std::path::Path::new("/dev/null/not-created"),
+                &crate::native::Options::parse(None, None, None, false).unwrap(),
             );
             unreachable!("the native driver must exit on a codegen error");
         }

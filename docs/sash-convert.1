@@ -19,7 +19,12 @@ With no input filename, or with
 .B \-
 as the filename, it reads standard input.
 Otherwise it reads the named file.
-Input must be UTF-8.
+A standard input already closed when
+.B sash-convert
+starts reads as empty, as
+.B /dev/null
+would.
+The source must be UTF-8 text; a file name is taken as bytes and need not be.
 Output goes to standard output unless
 .B \-o
 names a file.
@@ -46,27 +51,49 @@ See BUGS before using annotated output.
 Write to the named file instead of standard output;
 .B "\-o \-"
 names standard output itself.
-An existing file is replaced; no backup is made.
+An existing regular file or symlink at the output pathname is removed
+before the new file is created; no backup is made, and a symlink's target
+is left alone.
+Directories and other special-file destinations, such as
+.BR /dev/null ,
+are refused, and a file that could not be written in full is removed.
 An output that is the input file, by any name, is refused before
 anything is converted.
 .TP
-.B \-h, \-\-help
-Print usage to standard error and exit 0.
-.PP
-These are the supported options;
+.BR \-h ", " \-\-help
+Print usage to standard output and exit 0.
+This takes precedence over every other argument and error, unless the
+token is the operand of
 .B \-o
-may be given only once.
+or follows
+.BR \-\- .
+.PP
+These are the supported options, following
+.BR sash (1)'s
+rules.
+Options and operands may appear in any order, and each option may be given
+at most once.
+Options are not abbreviated, and each takes its value one way only;
+.B \-o
+takes the next argument as its operand, verbatim even if it begins with
+.BR \- ,
+and a value given another way, as in
+.B \-ofile
+or
+.BR \-\-annotate=yes ,
+is refused with a hint naming the accepted form.
+A malformed command line is reported with the usage.
+An empty file name is an error.
+.B \-\-
+ends the options, so that a later argument beginning with a dash is the
+input filename.
+At most one input filename is accepted.
 There is no
 .BR \-\-emit-source ,
 .BR \-\-nolint ,
 or
 .B \-\-version
 option.
-.B \-\-
-ends the options, so that a later argument beginning with a dash is the
-input filename.
-At most one input filename is accepted, and every argument must be valid
-UTF-8.
 .SH REVIEW ANNOTATIONS
 .TP
 .B "# MANUAL:"
@@ -149,10 +176,6 @@ mid-line.
 The comment can hide later code or become part of a string, changing
 the generated program.
 Review comment placement; successful conversion does not detect this defect.
-.PP
-A standard input already closed when
-.B sash-convert
-starts reads as an empty script.
 .SH SEE ALSO
 .BR sash (1),
 .BR sash-getopt (1),

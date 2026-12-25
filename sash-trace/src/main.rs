@@ -1,56 +1,161 @@
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 use std::os::fd::AsFd;
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "usage: sash-trace-augment [--print] [--] FILE\n\
-\n\
-Read checked sash JSON IR (FILE, or - for stdin) and write equivalent sash\n\
-source with NB trace notes, for `sash --trace`. --print omits the notes it\n\
-would add; notes already in the source are kept.\n";
+/// The command line follows `sash`'s rules (journal 738): help wins and goes
+/// to standard output, each option may be given once, every argument is
+/// accounted for, and a path is whatever bytes the system accepts.
+const USAGE: &str = "\
+Usage: sash-trace-augment [OPTION]... FILE
 
-fn main() -> ExitCode {
-    let mut trace = true;
-    let mut file = None;
-    let mut options = true;
-    for arg in std::env::args_os().skip(1) {
-        match arg.to_str() {
-            Some("--") if options => options = false,
-            Some("--print") if options => trace = false,
-            Some("--help" | "-h") if options => return write_stdout(USAGE),
-            _ if options && arg.as_encoded_bytes().starts_with(b"-") && arg != "-" => {
-                let arg = arg.to_string_lossy();
-                return usage_error(&format!(
-                    "sash-trace-augment: unrecognized option '{arg}'\n"
-                ));
-            }
-            _ if file.is_none() => file = Some(arg),
-            _ => return usage_error(""),
+  --print       omit the NB notes it would add; notes already in the
+                source are kept
+  -h, --help    print this help on stdout and exit 0
+
+Read checked sash JSON IR from FILE, or from standard input when FILE is -,
+and write equivalent sash source with NB trace notes, for `sash --trace`.
+-- ends the options, and each option may be given once.
+";
+
+/// The options. None takes a value.
+const OPTIONS: &[&str] = &["--print", "-h", "--help"];
+
+/// Why the command failed: each line is reported as
+/// `sash-trace-augment: LINE`, and the usage follows when the command line
+/// is malformed. No line is a closed pipe on standard output, which fails
+/// quietly (DD#133).
+struct Failure {
+    lines: Vec<String>,
+    usage: bool,
+}
+
+impl From<String> for Failure {
+    fn from(line: String) -> Self {
+        Self {
+            lines: vec![line],
+            usage: false,
         }
     }
-    let Some(file) = file else {
-        return usage_error("");
-    };
-    let bytes = match read_input(&file) {
-        Ok(bytes) => bytes,
-        Err(e) => {
-            let file = Path::new(&file).display();
-            report(&format!("sash-trace-augment: {file}: {e}\n"));
-            return ExitCode::FAILURE;
-        }
-    };
-    match sash_trace_augment::render(&bytes, &sash_trace_augment::Options { trace }) {
-        Ok(text) => write_stdout(&text),
-        Err(e) => {
-            report(&format!("sash-trace-augment: {e}\n"));
+}
+
+fn grammar(line: String) -> Failure {
+    Failure {
+        lines: vec![line],
+        usage: true,
+    }
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(failure) => {
+            for line in &failure.lines {
+                report(&format!("sash-trace-augment: {line}\n"));
+            }
+            if failure.usage {
+                report(USAGE);
+            }
             ExitCode::FAILURE
         }
     }
 }
 
+/// What to augment: FILE, and whether to add notes.
+struct Request {
+    file: OsString,
+    trace: bool,
+}
+
+fn run() -> Result<(), Failure> {
+    let Some(request) = parse(std::env::args_os().skip(1))? else {
+        return write_stdout(USAGE);
+    };
+    let bytes =
+        read_input(&request.file).map_err(|e| format!("{}: {e}", input_label(&request.file)))?;
+    let options = sash_trace_augment::Options {
+        trace: request.trace,
+    };
+    let text = sash_trace_augment::render(&bytes, &options).map_err(|e| e.to_string())?;
+    write_stdout(&text)
+}
+
+/// Read the arguments after the program name; `None` asks for help, which
+/// wins over any error.
+fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Option<Request>, Failure> {
+    let mut options = Vec::new();
+    let mut operands = Vec::new();
+    let mut unknown = Vec::new();
+    while let Some(arg) = args.next() {
+        if arg == "--" {
+            operands.extend(args.by_ref());
+        } else if arg == "-" || !arg.as_bytes().starts_with(b"-") {
+            operands.push(arg);
+        } else if let Some(&name) = OPTIONS.iter().find(|&&name| arg == name) {
+            options.push(name);
+        } else {
+            unknown.push(arg);
+        }
+    }
+    if options.iter().any(|name| matches!(*name, "-h" | "--help")) {
+        return Ok(None);
+    }
+    if let Some(token) = unknown.first() {
+        return Err(unrecognized(token));
+    }
+    if let Some(name) = repeated(&options) {
+        return Err(format!("{name} may only be supplied once").into());
+    }
+    let file = match &operands[..] {
+        [] => return Err(grammar("no input file".into())),
+        [file] if file.is_empty() => return Err("the input file name is empty".to_string().into()),
+        [file] => file.clone(),
+        [_, extra, ..] => return Err(grammar(format!("unexpected operand '{}'", extra.display()))),
+    };
+    Ok(Some(Request {
+        file,
+        trace: !options.contains(&"--print"),
+    }))
+}
+
+fn unrecognized(token: &OsStr) -> Failure {
+    let token = token.to_string_lossy();
+    let mut failure = grammar(format!("unrecognized option '{token}'"));
+    // A value given to a switch: `--print=yes`.
+    failure.lines.extend(
+        OPTIONS
+            .iter()
+            .find(|name| {
+                token
+                    .strip_prefix(**name)
+                    .is_some_and(|rest| rest.starts_with('='))
+            })
+            .map(|name| format!("{name} takes no value")),
+    );
+    failure
+}
+
+/// The earliest second occurrence of an option.
+fn repeated(options: &[&'static str]) -> Option<&'static str> {
+    options
+        .iter()
+        .enumerate()
+        .find_map(|(i, name)| options[..i].contains(name).then_some(*name))
+}
+
+/// FILE as an I/O error names it.
+fn input_label(file: &OsStr) -> String {
+    if file == "-" {
+        "standard input".into()
+    } else {
+        Path::new(file).display().to_string()
+    }
+}
+
 /// FILE's bytes; `-` is standard input.
-fn read_input(file: &OsString) -> std::io::Result<Vec<u8>> {
+fn read_input(file: &OsStr) -> std::io::Result<Vec<u8>> {
     if file != "-" {
         return std::fs::read(file);
     }
@@ -69,21 +174,15 @@ fn stream(fd: &impl AsFd) -> std::io::Result<std::fs::File> {
 /// Write to standard output as DD#133 has the compiler tools do: a closed
 /// pipe exits 1 without a diagnostic, and any other failure is reported and
 /// exits 1. `print!` panicked on both.
-fn write_stdout(text: &str) -> ExitCode {
+fn write_stdout(text: &str) -> Result<(), Failure> {
     match stream(&std::io::stdout()).and_then(|mut out| out.write_all(text.as_bytes())) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => ExitCode::FAILURE,
-        Err(e) => {
-            report(&format!("sash-trace-augment: standard output: {e}\n"));
-            ExitCode::FAILURE
-        }
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => Err(Failure {
+            lines: Vec::new(),
+            usage: false,
+        }),
+        Err(e) => Err(format!("standard output: {e}").into()),
     }
-}
-
-/// A refused command line: MESSAGE, then the usage text, and exit 2.
-fn usage_error(message: &str) -> ExitCode {
-    report(&format!("{message}{USAGE}"));
-    ExitCode::from(2)
 }
 
 /// Write to standard error. A failed write goes unreported: there is nowhere

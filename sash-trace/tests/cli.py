@@ -125,9 +125,11 @@ def execute_isolation(sash, augment):
     print('Execute isolation passed: program writes to /tmp stay private; a work tree under /tmp is refused.')
 
 def stream_controls(augment, text):
-    """Arguments and standard streams (journal 737): an unknown option, a second
-    operand or none is a usage error; `--` ends options and a path need not be
-    UTF-8; a stream the augmentor cannot use is reported; a closed pipe is quiet."""
+    """Arguments and standard streams (journals 737, 738): the command line
+    follows sash's grammar, so help wins and goes to stdout, a malformed line
+    exits 1 with the usage, and an option may be given once; `--` ends options
+    and a path need not be UTF-8; a closed stdin reads as /dev/null would; a
+    stream the augmentor cannot use is reported; a closed pipe is quiet."""
     with tempfile.TemporaryDirectory(prefix='sash-trace-cli-') as directory:
         root = Path(directory)
         augment = str(Path(augment).resolve())
@@ -137,24 +139,42 @@ def stream_controls(augment, text):
             r = subprocess.run([augment, *args], cwd=root, stdin=stdin, stdout=stdout,
                                stderr=stderr, timeout=30)
             return r.returncode, r.stdout or b'', r.stderr or b''
+        usage = run(['--help'])[1]
+        assert usage.startswith(b'Usage: sash-trace-augment '), usage
         traced = b'NB "fn work"'
-        for args, status, out, err in (
-            (['--bogus'], 2, b'', b"unrecognized option '--bogus'"),
-            (['fixture.json', 'fixture.json'], 2, b'', b'usage:'),
-            ([], 2, b'', b'usage:'),
-            (['--help'], 0, b'usage:', b''),
-            (['--', '-dash.json'], 0, traced, b''),
-            ([b'\xff.json'], 0, traced, b''),
+        for args, status, out, lines, with_usage in (
+            (['-h'], 0, usage, [], False),
+            (['--bogus', 'a', 'b', '--print', '--print', '--help'], 0, usage, [], False),
+            (['--bogus'], 1, b'', ["unrecognized option '--bogus'"], True),
+            (['--print=yes', 'fixture.json'], 1, b'',
+             ["unrecognized option '--print=yes'", '--print takes no value'], True),
+            (['--print', 'fixture.json', '--print'], 1, b'', ['--print may only be supplied once'], False),
+            (['fixture.json', 'fixture.json'], 1, b'', ["unexpected operand 'fixture.json'"], True),
+            ([], 1, b'', ['no input file'], True),
+            ([''], 1, b'', ['the input file name is empty'], False),
+            (['--', '--help'], 1, b'', ['--help: No such file or directory (os error 2)'], False),
         ):
-            got = run(args)
-            assert got[0] == status and out in got[1] and err in got[2], (args, got)
-            assert bool(got[1]) == bool(out) and bool(got[2]) == bool(err), (args, got)
+            err = b''.join(b'sash-trace-augment: ' + line.encode() + b'\n' for line in lines)
+            assert run(args) == (status, out, err + (usage if with_usage else b'')), (args, run(args))
+        for args in (['--', '-dash.json'], [b'\xff.json'], ['--print', '-'], ['-']):
+            stdin = open(root / 'fixture.json', 'rb') if args[-1] == '-' else subprocess.DEVNULL
+            try:
+                got = run(args, stdin=stdin)
+            finally:
+                if stdin != subprocess.DEVNULL:
+                    stdin.close()
+            assert got[0] == 0 and got[2] == b'' and (traced in got[1]) == ('--print' not in args), (args, got)
+        empty = run(['-'])
+        assert empty[0] == 1 and b'invalid IR: EOF' in empty[2], empty
+        closed = subprocess.run(['bash', '-c', 'exec "$@" <&-', 'closed', augment, '-'],
+                                cwd=root, capture_output=True, timeout=30)
+        assert (closed.returncode, closed.stdout, closed.stderr) == empty, (closed, empty)
         writer = os.open(root / 'fixture.json', os.O_WRONLY)
         try:
             got = run(['-'], stdin=writer)
         finally:
             os.close(writer)
-        assert got == (1, b'', b'sash-trace-augment: -: Bad file descriptor (os error 9)\n'), got
+        assert got == (1, b'', b'sash-trace-augment: standard input: Bad file descriptor (os error 9)\n'), got
         for args in (['fixture.json'], ['--help']):
             with open('/dev/full', 'wb') as full:
                 got = run(args, stdout=full)
@@ -175,7 +195,7 @@ def stream_controls(augment, text):
         with open('/dev/full', 'wb') as full:
             got = run(['missing.json'], stderr=full)
         assert got[0] == 1, got
-    print('Stream controls passed: usage errors, `--`, non-UTF-8 paths, unusable streams, quiet closed pipes.')
+    print('Stream controls passed: help precedence, usage errors, `--`, non-UTF-8 paths, closed stdin, unusable streams, quiet closed pipes.')
 
 def main():
     p = argparse.ArgumentParser()

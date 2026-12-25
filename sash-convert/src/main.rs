@@ -1,15 +1,70 @@
-use std::io::{self, Write};
+use std::ffi::{OsStr, OsString};
+use std::io::{self, Read, Write};
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
 use std::process::{Command, ExitCode};
 
 mod convert;
 mod known_externals;
 
+/// The command line follows `sash`'s rules (journal 738): help wins and goes
+/// to standard output, each option may be given once, every argument is
+/// accounted for, and a path is whatever bytes the system accepts.
+const USAGE: &str = "\
+Usage: sash-convert [OPTION]... [input.sh]
+
+  -o <output>   write the converted source to OUTPUT
+  --annotate    add '# was:' comments showing the original text of
+                mechanical rewrites
+  -h, --help    print this help on stdout and exit 0
+
+The script is read from INPUT, or from standard input when INPUT is - or
+absent. The source goes to standard output unless -o names a file; -o -
+also means standard output. -- ends the options, and each option may be
+given once.";
+
+/// The options. `-o` takes the next argument as its operand, verbatim.
+const OPTIONS: &[&str] = &["-o", "--annotate", "-h", "--help"];
+
+/// Why the command failed: each line is reported as `sash-convert: LINE`,
+/// and the usage follows when the command line is malformed. No line is a
+/// closed pipe on standard output, which fails quietly (DD#133).
+struct Failure {
+    lines: Vec<String>,
+    usage: bool,
+}
+
+impl From<String> for Failure {
+    fn from(line: String) -> Self {
+        Self {
+            lines: vec![line],
+            usage: false,
+        }
+    }
+}
+
+impl From<&str> for Failure {
+    fn from(line: &str) -> Self {
+        line.to_string().into()
+    }
+}
+
+fn grammar(line: String) -> Failure {
+    Failure {
+        lines: vec![line],
+        usage: true,
+    }
+}
+
 fn main() -> ExitCode {
     match run() {
         Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            if !error.is_empty() {
-                report(format_args!("sash-convert: {error}"));
+        Err(failure) => {
+            for line in &failure.lines {
+                report(format_args!("sash-convert: {line}"));
+            }
+            if failure.usage {
+                report(USAGE);
             }
             ExitCode::FAILURE
         }
@@ -20,96 +75,204 @@ fn report(message: impl std::fmt::Display) {
     let _ = writeln!(io::stderr().lock(), "{message}");
 }
 
-fn run() -> Result<(), String> {
-    let mut input_file: Option<String> = None;
-    let mut output_file: Option<String> = None;
-    let mut annotate = false;
-    let mut options = true;
+/// What to convert. `None` is the standard stream.
+struct Request {
+    input: Option<OsString>,
+    output: Option<OsString>,
+    annotate: bool,
+}
 
-    let mut args = std::env::args_os().skip(1);
-    while let Some(arg) = args.next() {
-        let arg = utf8(arg)?;
-        match arg.as_str() {
-            "--" if options => options = false,
-            "--annotate" if options => annotate = true,
-            "-o" if options => {
-                let path = utf8(args.next().ok_or("-o requires an argument")?)?;
-                if output_file.replace(path).is_some() {
-                    return Err("-o may only be supplied once".into());
-                }
-            }
-            "-h" | "--help" if options => {
-                report("Usage: sash-convert [--annotate] [-o output] [input.sh]");
-                report("  Converts bash scripts to sash-native source.");
-                report("  Reads stdin if no input file given, or for -.");
-                report("  Writes stdout if no -o given, or for -o -.");
-                return Ok(());
-            }
-            flag if options && flag.starts_with('-') && flag != "-" => {
-                return Err(format!("unknown flag: {flag}"));
-            }
-            _ if input_file.is_some() => return Err(format!("unexpected operand '{arg}'")),
-            _ => input_file = Some(arg),
-        }
-    }
-
-    let output_file = output_file.filter(|path| path != "-");
-    if let Some(path) = output_file.as_deref() {
-        refuse_same_file(path, input_file.as_deref())?;
-    }
-
-    // Read input
-    let source = match input_file.as_deref() {
-        Some(path) if path != "-" => {
-            std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?
-        }
-        _ => stream(&io::stdin())
-            .and_then(io::read_to_string)
-            .map_err(|e| format!("stdin: {e}"))?,
+fn run() -> Result<(), Failure> {
+    let Some(request) = parse(std::env::args_os().skip(1))? else {
+        return write_stdout(&format!("{USAGE}\n"));
     };
+    if let Some(output) = &request.output {
+        refuse_same_file(Path::new(output), request.input.as_deref())?;
+    }
+
+    let (label, source) = match &request.input {
+        Some(path) => (path.display().to_string(), std::fs::read(path)),
+        None => (
+            "standard input".to_string(),
+            stream(&io::stdin()).and_then(|mut stdin| {
+                let mut bytes = Vec::new();
+                stdin.read_to_end(&mut bytes).map(|_| bytes)
+            }),
+        ),
+    };
+    let source = source.map_err(|e| format!("{label}: {e}"))?;
+    // A file name is bytes, but the script must be UTF-8.
+    let source =
+        String::from_utf8(source).map_err(|_| format!("{label}: the script is not valid UTF-8"))?;
 
     // Run shellcheck for analysis
-    let sc_findings = run_shellcheck(input_file.as_deref(), &source);
+    let sc_findings = run_shellcheck(&source);
 
-    // Convert
-    let output = convert::convert(&source, &sc_findings, annotate);
+    let output = convert::convert(&source, &sc_findings, request.annotate);
 
-    // Write output
-    if let Some(path) = output_file {
-        std::fs::write(&path, &output).map_err(|e| format!("{path}: {e}"))?;
-    } else {
-        write_stdout(&output)?;
+    match &request.output {
+        Some(path) => Ok(write_output(Path::new(path), output.as_bytes())?),
+        None => write_stdout(&output),
+    }
+}
+
+/// Read the arguments after the program name; `None` asks for help, which
+/// wins over any error. `-` is standard input, and `-o -` standard output.
+fn parse(mut args: impl Iterator<Item = OsString>) -> Result<Option<Request>, Failure> {
+    let mut options: Vec<(&'static str, OsString)> = Vec::new();
+    let mut operands = Vec::new();
+    let mut unknown = Vec::new();
+    let mut missing = None;
+    while let Some(arg) = args.next() {
+        if arg == "--" {
+            operands.extend(args.by_ref());
+        } else if arg == "-" || !arg.as_bytes().starts_with(b"-") {
+            operands.push(arg);
+        } else if let Some(&name) = OPTIONS.iter().find(|&&name| arg == name) {
+            let operand = match name {
+                "-o" => args.next().unwrap_or_else(|| {
+                    missing = Some(name);
+                    OsString::new()
+                }),
+                _ => OsString::new(),
+            };
+            options.push((name, operand));
+        } else {
+            unknown.push(arg);
+        }
+    }
+    if options
+        .iter()
+        .any(|(name, _)| matches!(*name, "-h" | "--help"))
+    {
+        return Ok(None);
+    }
+    if let Some(token) = unknown.first() {
+        return Err(unrecognized(token));
+    }
+    if let Some(name) = repeated(&options) {
+        return Err(format!("{name} may only be supplied once").into());
+    }
+    if let Some(name) = missing {
+        return Err(grammar(format!("'{name}' needs an operand")));
+    }
+    let output = options
+        .iter()
+        .find(|(name, _)| *name == "-o")
+        .map(|(_, path)| path.clone());
+    if output.as_ref().is_some_and(|path| path.is_empty()) {
+        return Err("'-o' needs a nonempty operand".into());
+    }
+    let input = match &operands[..] {
+        [] => None,
+        [input] if input.is_empty() => return Err("the input file name is empty".into()),
+        [input] => Some(input.clone()),
+        [_, extra, ..] => return Err(grammar(format!("unexpected operand '{}'", extra.display()))),
+    };
+    Ok(Some(Request {
+        input: input.filter(|path| path != "-"),
+        output: output.filter(|path| path != "-"),
+        annotate: options.iter().any(|(name, _)| *name == "--annotate"),
+    }))
+}
+
+fn unrecognized(token: &OsStr) -> Failure {
+    let token = token.to_string_lossy();
+    let mut failure = grammar(format!("unrecognized option '{token}'"));
+    failure.lines.extend(spelling_hint(&token));
+    failure
+}
+
+/// A known option given its value the other way: `-ofile`, `--annotate=x`.
+fn spelling_hint(token: &str) -> Option<String> {
+    if token.starts_with("-o") {
+        return Some("-o takes its operand as the next argument".into());
+    }
+    OPTIONS
+        .iter()
+        .find(|&&name| {
+            token
+                .strip_prefix(name)
+                .is_some_and(|rest| rest.starts_with('='))
+        })
+        .map(|name| format!("{name} takes no value"))
+}
+
+/// The earliest second occurrence of an option.
+fn repeated(options: &[(&'static str, OsString)]) -> Option<&'static str> {
+    options.iter().enumerate().find_map(|(i, (name, _))| {
+        options[..i]
+            .iter()
+            .any(|(earlier, _)| earlier == name)
+            .then_some(*name)
+    })
+}
+
+/// Refuse an output naming the file the script is read from, which writing
+/// it would replace. Files are compared by identity, as `sash` compares its
+/// own (journal 737), so another name for the input is refused too.
+fn refuse_same_file(output: &Path, input: Option<&OsStr>) -> Result<(), Failure> {
+    let Some(target) = file_id(std::fs::metadata(output)) else {
+        return Ok(());
+    };
+    let (label, source) = match input {
+        Some(path) => (
+            format!("the source file {}", path.display()),
+            file_id(std::fs::metadata(path)),
+        ),
+        None => (
+            "standard input".to_string(),
+            file_id(stream(&io::stdin()).and_then(|stdin| stdin.metadata())),
+        ),
+    };
+    if source == Some(target) {
+        return Err(format!("output {} is the same file as {label}", output.display()).into());
     }
     Ok(())
 }
 
-/// An argument as a string. `std::env::args` panicked on one that is not
-/// UTF-8, exiting 101 (journal 737).
-fn utf8(arg: std::ffi::OsString) -> Result<String, String> {
-    arg.into_string()
-        .map_err(|arg| format!("argument {arg:?} is not valid UTF-8"))
+/// A regular file's identity: its device and inode numbers. Nothing else
+/// can be both read and replaced.
+fn file_id(metadata: io::Result<std::fs::Metadata>) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    metadata
+        .ok()
+        .filter(std::fs::Metadata::is_file)
+        .map(|m| (m.dev(), m.ino()))
 }
 
-/// Refuse an output naming the file the script is read from, which writing
-/// it would replace. sash refuses the same for its source (journal 737).
-fn refuse_same_file(output: &str, input: Option<&str>) -> Result<(), String> {
-    use std::os::unix::fs::MetadataExt;
-    let Ok(target) = std::fs::metadata(output) else {
-        return Ok(());
-    };
-    let (label, source) = match input {
-        Some(path) if path != "-" => (format!("the source file {path}"), std::fs::metadata(path)),
-        _ => (
-            "standard input".to_string(),
-            stream(&io::stdin()).and_then(|stdin| stdin.metadata()),
+/// Write the source to a new file at `path`, replacing a previous file there
+/// as `sash` replaces its outputs: only a regular file or a symlink, which is
+/// replaced rather than followed. A partial file is removed.
+fn write_output(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    remove_output(path)
+        .map_err(|e| format!("cannot remove previous output {}: {e}", path.display()))?;
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|e| format!("cannot create output {}: {e}", path.display()))?
+        .write_all(bytes)
+        .map_err(|e| format!("cannot write output {}: {e}", path.display()));
+    written.map_err(|error| match remove_output(path) {
+        Ok(()) => error,
+        Err(e) => format!(
+            "{error}; cannot remove failed output {}: {e}",
+            path.display()
         ),
+    })
+}
+
+fn remove_output(path: &Path) -> Result<(), String> {
+    let metadata = match path.symlink_metadata() {
+        Ok(metadata) => metadata,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.to_string()),
     };
-    match source {
-        Ok(source) if (source.dev(), source.ino()) == (target.dev(), target.ino()) => {
-            Err(format!("output {output} is the same file as {label}"))
-        }
-        _ => Ok(()),
+    if !metadata.is_file() && !metadata.is_symlink() {
+        return Err("not a regular file or symlink".into());
     }
+    std::fs::remove_file(path).map_err(|e| e.to_string())
 }
 
 /// A standard stream as a file of its own. `io::stdin()` reports EBADF as
@@ -119,7 +282,7 @@ fn stream(fd: &impl std::os::fd::AsFd) -> io::Result<std::fs::File> {
     fd.as_fd().try_clone_to_owned().map(std::fs::File::from)
 }
 
-fn write_stdout(output: &str) -> Result<(), String> {
+fn write_stdout(output: &str) -> Result<(), Failure> {
     // Stdout silently accepts EBADF on an open read-only descriptor.
     // Raw, unbuffered writes preserve that error and need no later flush.
     // A closed stdout cannot reach this: Rust startup reopens it on
@@ -128,11 +291,16 @@ fn write_stdout(output: &str) -> Result<(), String> {
     let mut remaining = output.as_bytes();
     while !remaining.is_empty() {
         match rustix::io::write(&stdout, remaining) {
-            Ok(0) => return Err("stdout: write returned zero bytes".into()),
+            Ok(0) => return Err("standard output: write returned zero bytes".into()),
             Ok(written) => remaining = &remaining[written..],
             Err(rustix::io::Errno::INTR) => continue,
-            Err(rustix::io::Errno::PIPE) => return Err(String::new()),
-            Err(error) => return Err(format!("stdout: {error}")),
+            Err(rustix::io::Errno::PIPE) => {
+                return Err(Failure {
+                    lines: Vec::new(),
+                    usage: false,
+                })
+            }
+            Err(error) => return Err(format!("standard output: {error}").into()),
         }
     }
     Ok(())
@@ -150,7 +318,7 @@ pub struct ScFinding {
 }
 
 /// Run shellcheck on the source and parse JSON output.
-fn run_shellcheck(path: Option<&str>, source: &str) -> Vec<ScFinding> {
+fn run_shellcheck(source: &str) -> Vec<ScFinding> {
     let mut cmd = Command::new("shellcheck");
     cmd.args(["-f", "json", "-o", "all", "-s", "bash"]);
 
@@ -159,8 +327,6 @@ fn run_shellcheck(path: Option<&str>, source: &str) -> Vec<ScFinding> {
     cmd.stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null());
-
-    let _ = path; // not used — we always pipe
 
     let mut child = match cmd.spawn() {
         Ok(c) => c,

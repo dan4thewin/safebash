@@ -5223,8 +5223,13 @@ fn resolve_on_path(name: &str) -> bool {
     }
     // Shared, sysroot-aware resolution (DD#23): honors --sysroot=<dir> and
     // --sysroot=<image.squashfs> so a cross-compile target's commands aren't
-    // rejected just because they're absent from the build host's PATH.
-    crate::resolve::resolve_command_path(name).is_some()
+    // rejected just because they're absent from the build host's PATH. A
+    // match whose path is not UTF-8 is found: `resolve` says why it cannot be
+    // used, which "not found" here would hide.
+    !matches!(
+        crate::resolve::resolve_command_path(name),
+        crate::resolve::PathSearch::Missing
+    )
 }
 
 // ── Taint tracking (SB5020) ───────────────────────────────────────

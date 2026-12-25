@@ -27,6 +27,15 @@ or the text supplied with
 .BR \-c :
 exactly one of these.
 A further operand, or an empty file name, is an error.
+A standard input already closed when
+.B sash
+starts reads as empty, as
+.B /dev/null
+would:
+.B "sash \-"
+then compiles an empty program, and
+.B "sash \-\-extract \-"
+reports that the empty input is not a valid object file.
 The recommended source suffix is
 .BR .sb ;
 the compiler does not require a particular suffix.
@@ -53,7 +62,10 @@ the other value options take theirs in the same argument, as
 An empty file operand or value is an error.
 .B \-\-
 ends the options: every later argument is an operand.
-Every argument must be valid UTF-8.
+File names and path values are taken as bytes and need not be UTF-8;
+the source text, including the
+.B \-c
+operand, must be UTF-8.
 .TP
 .BI "\-c " source
 Compile the supplied source text instead of reading a file.
@@ -366,6 +378,10 @@ Only absolute PATH entries participate; relative and empty entries are
 ignored.
 Explicit absolute command paths are checked directly.
 Candidates must be regular files with execute permission.
+A PATH entry need not be UTF-8, but the first match must have a UTF-8
+path, since a program names its commands by UTF-8 paths.
+A first match at any other path is an error (SB5011); a directory with a
+UTF-8 name that holds the command, earlier in PATH, resolves it.
 .PP
 Resolved absolute paths are compiled into the program.
 Those commands must be available at the corresponding paths when it runs.
@@ -467,14 +483,6 @@ There is no multiline-anchor flag.
 .SH BUGS
 An internal compiler error is reported as a Rust panic, usually with exit
 status 101.
-.PP
-A standard input already closed when
-.B sash
-starts reads as empty:
-.B "sash \-"
-then compiles an empty program and succeeds, and
-.B "sash \-\-extract \-"
-reports an invalid object file instead of the missing input.
 .SH SEE ALSO
 .BR sash-convert (1),
 .BR sash-expand (1),

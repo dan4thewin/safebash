@@ -29,7 +29,12 @@
  *      the canonicalized option stream splits unambiguously with no quoting
  *      to parse (feed it to a NUL-delimited `read`);
  *    * output is never quoted — the `-s shell` / `-u` shell-quoting modes
- *      are gone (accepted-and-ignored for drop-in compatibility).
+ *      are gone, and refused rather than ignored (journal 738).
+ *
+ *  The helper's own options follow sash(1)'s rules where getopt(1) leaves
+ *  room (journal 738): help wins over any error in them, and each may be
+ *  given once, except `-l`, which adds more names each time. `-T` and `-V`
+ *  act only once the whole command line is valid.
  *
  *  Everything else — the getopt(3)/getopt_long(3) option-parsing core, the
  *  `-o` / `-l` / `-n` / `-a` / `-q` / `-Q` / `-T` / `-U` flags — is preserved.
@@ -290,6 +295,20 @@ static void add_long_options(struct getopt_control *ctl, char *options)
 	add_longopt(ctl, NULL, 0);	/* ensure long_options[] is not full */
 }
 
+/* Refuse a second -o, -n or other non-accumulating option of the helper:
+ * util-linux let the last -o or -n silently replace the first. */
+static void __attribute__((__noreturn__))
+refuse_repeat(const struct option *longopts, int opt)
+{
+	char message[64];
+
+	while (longopts->name && longopts->val != opt)
+		longopts++;
+	snprintf(message, sizeof message, "-%c/--%s may only be supplied once",
+		 opt, longopts->name ? longopts->name : "?");
+	parse_error(message);
+}
+
 static void __attribute__((__noreturn__)) usage(void)
 {
 	printf("Usage: sash-getopt [options] [--] optstring parameters\n"
@@ -302,11 +321,11 @@ static void __attribute__((__noreturn__)) usage(void)
 	       " -q, --quiet                   disable error reporting by getopt(3)\n"
 	       " -Q, --quiet-output            no normal output\n"
 	       " -T, --test                    test for getopt(1) version\n"
-	       " -u, --unquoted                accepted and ignored (output is always unquoted)\n"
-	       " -s, --shell <shell>           accepted and ignored (output is always NUL-separated)\n"
 	       " -U, --unknown                 keep unknown options\n"
 	       " -h, --help                    display this help\n"
-	       " -V, --version                 display version\n");
+	       " -V, --version                 display version\n\n"
+	       "Help wins over any error in these options. Each may be given once,\n"
+	       "except -l, which adds more names each time.\n");
 	exit(0);
 }
 
@@ -314,6 +333,8 @@ int main(int argc, char *argv[])
 {
 	struct getopt_control ctl = { 0 };
 	int opt;
+	int act = 0;			/* -T or -V, whichever came first */
+	bool seen[256] = { false };
 
 	/* Stop scanning as soon as a non-option argument is found! */
 	static const char *shortopts = "+ao:l:n:qQs:TuUhV";
@@ -359,7 +380,22 @@ int main(int argc, char *argv[])
 		return generate_output(&ctl, argv + 1, argc - 1);
 	}
 
+	/* Help wins over any error in the helper's own options, as in sash(1):
+	 * look for it before reporting anything. Both passes tokenize alike;
+	 * opterr only decides whether getopt(3) reports what it finds. */
+	opterr = 0;
 	while ((opt = getopt_long(argc, argv, shortopts, longopts, NULL)) != EOF)
+		if (opt == 'h')
+			usage();
+	opterr = 1;
+	optind = 0;
+
+	while ((opt = getopt_long(argc, argv, shortopts, longopts, NULL)) != EOF) {
+		if (opt == '?' || opt == ':')
+			parse_error(NULL);
+		if (opt != 'l' && seen[(unsigned char)opt])
+			refuse_repeat(longopts, opt);
+		seen[(unsigned char)opt] = true;
 		switch (opt) {
 		case 'a':
 			getopt_long_fp = getopt_long_only;
@@ -379,25 +415,29 @@ int main(int argc, char *argv[])
 		case 'Q':
 			ctl.quiet_output = 1;
 			break;
-		case 's':	/* accepted and ignored — output is always NUL-separated */
-		case 'u':	/* accepted and ignored — output is always unquoted */
-			break;
+		case 's':
+			parse_error("-s/--shell is not supported: the output is NUL-separated and never quoted");
+		case 'u':
+			parse_error("-u/--unquoted is not supported: the output is never quoted");
 		case 'T':
-			return TEST_EXIT_CODE;
+		case 'V':
+			if (!act)
+				act = opt;
+			break;
 		case 'U':
 			ctl.ignore_unknown = 1;
 			break;
-		case 'V':
-			printf("sash-getopt (vendored util-linux getopt, NUL/unquoted)\n");
-			return 0;
-		case '?':
-		case ':':
-			parse_error(NULL);
-		case 'h':
-			usage();
 		default:
 			parse_error("internal error, contact the author.");
 		}
+	}
+
+	if (act == 'T')
+		return TEST_EXIT_CODE;
+	if (act == 'V') {
+		printf("sash-getopt (vendored util-linux getopt, NUL/unquoted)\n");
+		return 0;
+	}
 
 	if (!ctl.optstr) {
 		if (optind >= argc)

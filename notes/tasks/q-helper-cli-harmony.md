@@ -1,5 +1,6 @@
 title: "Should the helper tools adopt sash's command-line rules?"
-status: open
+status: done
+outcome: decided
 priority: P3
 kind: question
 component: [sash-convert, sash-expand, sash-trace]
@@ -9,6 +10,40 @@ gates:
   - "the adopted rules hold in each helper's CLI tests, with its man page or README updated"
 
 # Helper command lines still differ from sash's
+
+## Decision, 2026-12-25 (journal 738)
+
+DG: "no backward-compat needed, strive for consistency, if the OS treats a
+path as legal, I see no reason to demure". That overrides the
+recommendation below to keep each helper's usage status and help stream.
+It also settles the open choice: a path need not be UTF-8 in any tool,
+`sash` included; the source and input text still must be.
+
+Journal 738 gives every helper `sash`'s grammar. Measured on its tree, the
+rows of the table below now read the same in `sash`, `sash-convert`,
+`sash-expand` and `sash-trace-augment`:
+- help goes to stdout, `-h` is help, and help wins over any error in the
+  options, wherever it stands;
+- an unknown option is `unrecognized option '--bogus'`, followed by the
+  usage;
+- a usage error exits 1;
+- an option given twice is refused (`--print may only be supplied once`),
+  as is a second operand (`unexpected operand 'X'`);
+- a path that is not UTF-8 is used as given;
+- `sash-convert -o` replaces an existing regular file or symlink as
+  `sash`'s text `-o` does. It refuses to overwrite its own input, through
+  a symlink too.
+
+`sash-getopt` keeps getopt(1)'s interface, where status 1 means an error in
+the arguments being parsed, so its usage status stays 2. Within that
+interface its own options gain help precedence and refuse a repeat, except
+`-l`, which accumulates as getopt(1)'s does. `-s` and `-u`, accepted and
+ignored before, are refused. `-T` and `-V` act only once the helper's own
+options are all valid, and the first of the two given wins.
+`contrib/test-getopt.sh` pins each of these through `-T`; `-V` takes the
+same path.
+
+## Question (journal 737)
 
 DG, 2026-12-25: "use least surprise for args; needs consistency/coherency,
 no silent ignoring". Journal 737 applied that to the whole of `sash`'s

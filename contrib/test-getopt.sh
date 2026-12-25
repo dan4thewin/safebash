@@ -38,6 +38,11 @@ check "long option"                     '--alpha|--|'           -- -o '' -l alph
 check "short opt value"                 '-b|v|--|'              -- -o b: -- -b v
 # Trailing non-option args after --.
 check "positional args preserved"       '--|one|two three|'     -- -o '' -- one 'two three'
+# The helper's own options (journal 738): -l alone accumulates, and a -h that
+# is a parsed argument or an operand is not a request for help.
+check "-l adds more names"              '--alpha|--beta|--|'    -- -o '' -l alpha -l beta -- --alpha --beta
+check "a parsed -h is not help"         '-h|--|'                -- -o h -- -h
+check "-n takes -h as its name"         '-a|--|'                -- -n -h -o a -- -a
 
 # stream <name> <status> <stderr> <command running "$GETOPT">
 stream() {
@@ -54,6 +59,25 @@ stream() {
         fail=1
     fi
 }
+
+# Help wins over any error in the helper's own options; each option but -l
+# may be given once; the quoting options are refused rather than ignored;
+# -T and -V act only once the helper's own options are valid (journal 738).
+try="Try 'sash-getopt --help' for more information."
+stream "help wins over an error"     0 ''      '"$GETOPT" --bogus -o a -o b --help >/dev/null'
+stream "help goes to stdout"         0 'Usage: sash-getopt [options] [--] optstring parameters' \
+                                               '"$GETOPT" -q -h 2>/dev/null | sed -n 1p'
+stream "a second -o is refused"      2 "sash-getopt: -o/--options may only be supplied once
+$try"                                          '"$GETOPT" -o a -o b -- -a'
+stream "a repeated switch is refused" 2 "sash-getopt: -q/--quiet may only be supplied once
+$try"                                          '"$GETOPT" -q -o a -q -- -a'
+stream "-s is refused"               2 "sash-getopt: -s/--shell is not supported: the output is NUL-separated and never quoted
+$try"                                          '"$GETOPT" -s bash -o a -- -a'
+stream "-u is refused"               2 "sash-getopt: -u/--unquoted is not supported: the output is never quoted
+$try"                                          '"$GETOPT" -u -o a -- -a'
+stream "-T does not hide an error"   2 "$GETOPT: unrecognized option '--bogus'
+$try"                                          '"$GETOPT" -T --bogus'
+stream "-T probes"                   4 ''      '"$GETOPT" -T -o a'
 
 # Output that never reached stdout is status 3, as util-linux's closestream
 # has it (journal 737). A closed stdout is a deliberate discard and a reader

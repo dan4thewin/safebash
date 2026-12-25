@@ -6,7 +6,8 @@ sash-expand \- expand a restricted KEY=value configuration file
 .RB [ \-0 | \-\-null ]
 .RI [ FILE ]
 .br
-.B sash-expand \-\-help
+.B sash-expand
+.BR \-h | \-\-help
 .SH DESCRIPTION
 .B sash-expand
 reads UTF-8 Bash-style assignments, evaluates a restricted set of variable
@@ -19,11 +20,26 @@ It does not implement complete Bash sourcing.
 With no filename, or with
 .B \-
 as the filename, read standard input.
-.B \-\-help
-prints usage.
-Use
+A standard input already closed when
+.B sash-expand
+starts reads as empty, as
+.B /dev/null
+would.
+A filename is taken as bytes and need not be UTF-8.
+.PP
+The command line follows
+.BR sash (1)'s
+rules.
+Options and operands may appear in any order, and each option may be given
+at most once, by either spelling.
+Options are not abbreviated and take no value; a value given anyway, as in
+.BR \-\-null=on ,
+is refused with a hint.
+A malformed command line is reported with the help text.
+At most one filename is accepted, and an empty one is an error.
 .B \-\-
-before a filename beginning with a dash.
+ends the options, so that a later argument beginning with a dash is the
+filename.
 .SH OPTIONS
 .TP
 .BR \-0 ", " \-\-null
@@ -33,8 +49,11 @@ Without this option, replace each LF in the final value with one ASCII
 space and terminate each record with LF.
 This option affects output only, not assignment evaluation or help text.
 .TP
-.B \-\-help
-Print usage and exit.
+.BR \-h ", " \-\-help
+Print usage to standard output and exit 0.
+This takes precedence over every other argument and error, unless the
+token follows
+.BR \-\- .
 .SH INPUT FORMAT
 Accept only simple
 .B NAME=value
@@ -211,10 +230,6 @@ followed by LF.
 Null output is the bytes
 .BR "LABEL=first\ensecond\e0" ,
 where \en denotes the preserved LF and \e0 denotes the record's NUL.
-.SH BUGS
-A standard input already closed when
-.B sash-expand
-starts reads as empty input.
 .SH SEE ALSO
 .BR sash (1),
 .BR sash-getopt (1),

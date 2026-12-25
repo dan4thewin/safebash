@@ -25,6 +25,27 @@ Use
 .B \-\-
 to separate this helper's options from the arguments to parse.
 The older form with a positional short-option specification is also accepted.
+.PP
+The helper's own options follow
+.BR sash (1)'s
+rules where
+.BR getopt (1)
+leaves room.
+Help takes precedence over any error in them.
+Each may be given at most once, except
+.BR \-l .
+.B \-T
+and
+.B \-V
+act only once all of the helper's own options are valid,
+and the first of the two given wins.
+The
+.B \-s
+and
+.B \-u
+quoting options of
+.BR getopt (1)
+are refused rather than ignored, since the output is never quoted.
 .SH OPTION SPECIFICATIONS
 Each letter in
 .I shortopts
@@ -83,18 +104,17 @@ mode.
 Also suppress option-parser diagnostics.
 This does not make an invalid option successful: parsing still exits 1.
 .TP
-.BI "\-s, \-\-shell " shell
-Accepted for compatibility and ignored.
-Output is always NUL-terminated and unquoted.
-.TP
-.B \-u, \-\-unquoted
-Accepted for compatibility and ignored.
-.TP
 .B \-T, \-\-test
 Produce no normal output and exit 4.
 .TP
 .B \-h, \-\-help
 Print usage to standard output and exit 0.
+This takes precedence over any error in the helper's own options.
+A
+.B \-h
+after
+.B \-\-
+is an argument to parse, not a request for help.
 .TP
 .B \-V, \-\-version
 Print version information to standard output and exit 0.
@@ -141,7 +161,9 @@ Arguments parsed successfully, or help/version requested.
 An error in the arguments being parsed.
 .TP
 .B 2
-An invalid invocation of the helper.
+An invalid invocation of the helper, including a repeated option.
+The other helpers use 1 for this; here 1 is reserved for errors in the
+arguments being parsed.
 .TP
 .B 3
 Memory allocation failed, or the output could not be written to standard

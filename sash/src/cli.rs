@@ -6,6 +6,10 @@
 //! accepted only in the modes where it has an effect, at most once, and in one
 //! spelling; anything else is refused before any file is read.
 
+use std::borrow::Cow;
+use std::ffi::{OsStr, OsString};
+use std::os::unix::ffi::OsStrExt;
+
 use crate::native;
 use crate::AltOutput;
 
@@ -158,24 +162,30 @@ pub(crate) enum Cli<'a> {
     Compile(ParsedCli<'a>),
 }
 
+/// Paths are the arguments as given, so a name that is not UTF-8 opens the
+/// file it names (DG, 2026-12-25: "if the OS treats a path as legal, I see no
+/// reason to demure").
 pub(crate) struct ExtractRequest<'a> {
     /// A file name, or `-` for standard input.
-    pub(crate) binary: &'a str,
-    pub(crate) section: &'a str,
+    pub(crate) binary: &'a OsStr,
+    pub(crate) section: &'static str,
     /// `None` is standard output.
-    pub(crate) output: Option<&'a str>,
+    pub(crate) output: Option<&'a OsStr>,
 }
 
 pub(crate) struct ParsedCli<'a> {
-    /// The switch and attached-value tokens, as the passes test for them.
-    pub(crate) flags: Vec<&'a str>,
+    /// The switches, as the passes test for them.
+    pub(crate) flags: Vec<&'static str>,
     /// `None` is the default: native's derived name, or standard output.
-    pub(crate) output_path: Option<&'a str>,
+    pub(crate) output_path: Option<&'a OsStr>,
     pub(crate) inline_source: Option<&'a str>,
     /// The file name, `-` for standard input, or `-c`.
-    pub(crate) input: &'a str,
+    pub(crate) input: &'a OsStr,
+    /// `input` as messages name it: a name that is not UTF-8 is shown with
+    /// U+FFFD in place of each invalid sequence.
+    pub(crate) label: Cow<'a, str>,
     pub(crate) heap_size: Option<usize>,
-    pub(crate) sysroot: Option<&'a str>,
+    pub(crate) sysroot: Option<&'a OsStr>,
     pub(crate) backend: Backend,
 }
 
@@ -216,24 +226,26 @@ impl From<String> for CliError {
     }
 }
 
+/// Messages show an argument with U+FFFD in place of each sequence that is
+/// not UTF-8. Every option name is ASCII, so matching reads the bytes.
 struct CliOption<'a> {
     spec: &'static OptionSpec,
-    token: &'a str,
+    token: &'a OsStr,
     /// The attached value or the operand; empty for a switch.
-    value: &'a str,
+    value: &'a OsStr,
 }
 
 #[derive(Default)]
 struct CliAccum<'a> {
     options: Vec<CliOption<'a>>,
-    operands: Vec<&'a str>,
-    unknown: Vec<&'a str>,
+    operands: Vec<&'a OsStr>,
+    unknown: Vec<&'a OsStr>,
     /// An option that ended the command line without its operand.
     missing: Option<&'static str>,
 }
 
 impl<'a> CliAccum<'a> {
-    fn take(&mut self, token: &'a str, rest: &mut impl Iterator<Item = &'a str>) {
+    fn take(&mut self, token: &'a OsStr, rest: &mut impl Iterator<Item = &'a OsStr>) {
         if token == "--" {
             self.operands.extend(rest);
         } else if is_operand(token) {
@@ -250,15 +262,15 @@ impl<'a> CliAccum<'a> {
     fn take_value(
         &mut self,
         spec: &'static OptionSpec,
-        token: &'a str,
-        rest: &mut impl Iterator<Item = &'a str>,
-    ) -> &'a str {
+        token: &'a OsStr,
+        rest: &mut impl Iterator<Item = &'a OsStr>,
+    ) -> &'a OsStr {
         match spec.takes {
-            Takes::Nothing => "",
-            Takes::Attached => &token[spec.name.len()..],
+            Takes::Nothing => OsStr::new(""),
+            Takes::Attached => OsStr::from_bytes(&token.as_bytes()[spec.name.len()..]),
             Takes::File | Takes::Script => rest.next().unwrap_or_else(|| {
                 self.missing = Some(spec.name);
-                ""
+                OsStr::new("")
             }),
         }
     }
@@ -266,24 +278,24 @@ impl<'a> CliAccum<'a> {
 
 /// `-` names standard input; any other argument not starting with `-` is an
 /// operand, the empty one included.
-fn is_operand(token: &str) -> bool {
-    token == "-" || !token.starts_with('-')
+fn is_operand(token: &OsStr) -> bool {
+    token == "-" || !token.as_bytes().starts_with(b"-")
 }
 
-fn find_spec(token: &str) -> Option<&'static OptionSpec> {
+fn find_spec(token: &OsStr) -> Option<&'static OptionSpec> {
     OPTIONS.iter().find(|spec| match spec.takes {
-        Takes::Attached => token.starts_with(spec.name),
+        Takes::Attached => token.as_bytes().starts_with(spec.name.as_bytes()),
         Takes::Nothing | Takes::File | Takes::Script => token == spec.name,
     })
 }
 
 /// Read the arguments after the program name.
-pub(crate) fn parse(args: &[String]) -> Result<Cli<'_>, CliError> {
+pub(crate) fn parse(args: &[OsString]) -> Result<Cli<'_>, CliError> {
     if args.is_empty() {
         return Err(CliError::usage());
     }
     let mut acc = CliAccum::default();
-    let mut rest = args.iter().map(String::as_str);
+    let mut rest = args.iter().map(OsString::as_os_str);
     while let Some(token) = rest.next() {
         acc.take(token, &mut rest);
     }
@@ -306,10 +318,11 @@ fn check_tokens(acc: &CliAccum<'_>) -> Result<(), CliError> {
     if let Some(flag) = acc
         .unknown
         .iter()
-        .find(|token| CONVERTER_FLAGS.contains(token))
+        .find(|token| CONVERTER_FLAGS.iter().any(|flag| **token == *flag))
     {
         return Err(format!(
-            "'{flag}' is not a valid flag — use sash-convert for source transformations"
+            "'{}' is not a valid flag — use sash-convert for source transformations",
+            flag.display()
         )
         .into());
     }
@@ -325,11 +338,12 @@ fn check_tokens(acc: &CliAccum<'_>) -> Result<(), CliError> {
     }
 }
 
-fn unrecognized(token: &str) -> CliError {
+fn unrecognized(token: &OsStr) -> CliError {
+    let token = token.to_string_lossy();
     let mut error = CliError::grammar(format!("unrecognized option '{token}'"));
     error
         .lines
-        .extend(OPTIONS.iter().find_map(|spec| spelling_hint(spec, token)));
+        .extend(OPTIONS.iter().find_map(|spec| spelling_hint(spec, &token)));
     error
 }
 
@@ -370,7 +384,12 @@ fn check_modes<'s, 'a>(
             .iter()
             .filter(|option| group.contains(&option.spec.name));
         if let (Some(first), Some(second)) = (members.next(), members.next()) {
-            return Err(format!("{} cannot be used with {}", second.token, first.token).into());
+            return Err(format!(
+                "{} cannot be used with {}",
+                second.token.display(),
+                first.token.display()
+            )
+            .into());
         }
     }
     let selected = options
@@ -387,7 +406,7 @@ fn check_modes<'s, 'a>(
 }
 
 fn inapplicable(option: &CliOption<'_>, mode: &str) -> String {
-    let token = option.token;
+    let token = option.token.display();
     match option.spec.modes {
         [NATIVE] => format!("{token} is native-only and cannot be used with {mode}"),
         modes if !modes.contains(&NATIVE) => format!("{token} requires {}", modes.join(" or ")),
@@ -415,7 +434,7 @@ fn empty_value(spec: &OptionSpec) -> Option<String> {
     }
 }
 
-fn value_of<'a>(acc: &CliAccum<'a>, name: &str) -> Option<&'a str> {
+fn value_of<'a>(acc: &CliAccum<'a>, name: &str) -> Option<&'a OsStr> {
     acc.options
         .iter()
         .find(|option| option.spec.name == name)
@@ -435,18 +454,18 @@ fn request<'a>(
 
 fn extract_request<'a>(
     acc: &CliAccum<'a>,
-    binary: &'a str,
+    binary: &'a OsStr,
 ) -> Result<ExtractRequest<'a>, CliError> {
     let section = match acc.operands[..] {
         [] => "source",
-        [section] => section,
+        [section] => check_section(section)?,
         [_, extra, ..] => {
             return Err(CliError::grammar(format!(
-                "--extract: unexpected operand '{extra}'"
+                "--extract: unexpected operand '{}'",
+                extra.display()
             )))
         }
     };
-    check_section(section)?;
     Ok(ExtractRequest {
         binary,
         section,
@@ -454,9 +473,10 @@ fn extract_request<'a>(
     })
 }
 
-fn check_section(section: &str) -> Result<(), String> {
-    match section {
-        "source" | "manifest" => Ok(()),
+fn check_section(section: &OsStr) -> Result<&'static str, String> {
+    match section.to_string_lossy().as_ref() {
+        "source" => Ok("source"),
+        "manifest" => Ok("manifest"),
         "ir" => Err("--extract: binaries do not embed IR (DD#109); \
                      run `sash --emit-ir` on the extracted source"
             .into()),
@@ -470,20 +490,27 @@ fn compile_request<'a>(
     acc: &CliAccum<'a>,
     mode: Option<AltOutput>,
 ) -> Result<ParsedCli<'a>, CliError> {
-    let inline_source = value_of(acc, "-c");
+    let inline_source = value_of(acc, "-c").map(inline_script).transpose()?;
     let input = compile_input(&acc.operands, inline_source.is_some())?;
     let heap_size = value_of(acc, "--heap-size=")
-        .map(parse_heap_size)
+        .map(|size| parse_heap_size(&size.to_string_lossy()))
         .transpose()?;
-    let flags = flag_tokens(acc);
+    let flags = switches(acc);
+    let target = value_of(acc, "--target=").map(OsStr::to_string_lossy);
     let backend = match mode {
         Some(output) => Backend::Text(output),
-        None => Backend::Native(native::Options::parse(&flags)?),
+        None => Backend::Native(native::Options::parse(
+            target.as_deref(),
+            value_of(acc, "--runtime-lib="),
+            value_of(acc, "--linker="),
+            flags.contains(&"--trace"),
+        )?),
     };
     Ok(ParsedCli {
         output_path: output_path(value_of(acc, "-o"), &backend)?,
         inline_source,
         input,
+        label: input.to_string_lossy(),
         heap_size,
         sysroot: value_of(acc, "--sysroot="),
         flags,
@@ -491,34 +518,50 @@ fn compile_request<'a>(
     })
 }
 
+/// A program given inline is source text, which must be UTF-8 like a
+/// script file's.
+fn inline_script(script: &OsStr) -> Result<&str, String> {
+    script
+        .to_str()
+        .ok_or_else(|| "-c: the script is not valid UTF-8".to_string())
+}
+
 /// One input: a file operand, `-` for standard input, or `-c`.
-fn compile_input<'a>(operands: &[&'a str], inline: bool) -> Result<&'a str, CliError> {
+fn compile_input<'a>(operands: &[&'a OsStr], inline: bool) -> Result<&'a OsStr, CliError> {
     match (operands, inline) {
-        ([], true) => Ok("-c"),
+        ([], true) => Ok(OsStr::new("-c")),
         ([], false) => Err(CliError::grammar("no input script".into())),
-        ([""], false) => Err(String::from("the input file name is empty").into()),
-        ([input], false) => Ok(*input),
-        ([extra, ..], true) | ([_, extra, ..], false) => {
-            Err(CliError::grammar(format!("unexpected operand '{extra}'")))
+        ([input], false) if input.is_empty() => {
+            Err(String::from("the input file name is empty").into())
         }
+        ([input], false) => Ok(*input),
+        ([extra, ..], true) | ([_, extra, ..], false) => Err(CliError::grammar(format!(
+            "unexpected operand '{}'",
+            extra.display()
+        ))),
     }
 }
 
-fn flag_tokens<'a>(acc: &CliAccum<'a>) -> Vec<&'a str> {
+/// The switches given. An option with a value is read by name instead.
+fn switches(acc: &CliAccum<'_>) -> Vec<&'static str> {
     acc.options
         .iter()
-        .filter(|option| matches!(option.spec.takes, Takes::Nothing | Takes::Attached))
-        .map(|option| option.token)
+        .filter(|option| option.spec.takes == Takes::Nothing)
+        .map(|option| option.spec.name)
         .collect()
 }
 
 /// `-o -` is standard output, which only a text mode can write.
-fn output_path<'a>(path: Option<&'a str>, backend: &Backend) -> Result<Option<&'a str>, CliError> {
+fn output_path<'a>(
+    path: Option<&'a OsStr>,
+    backend: &Backend,
+) -> Result<Option<&'a OsStr>, CliError> {
     match (path, backend) {
-        (Some("-"), Backend::Native(_)) => {
+        (Some(path), Backend::Native(_)) if path == "-" => {
             Err(String::from("-o -: a native binary cannot be written to standard output").into())
         }
-        (Some("-"), Backend::Text(_)) | (None, _) => Ok(None),
+        (Some(path), Backend::Text(_)) if path == "-" => Ok(None),
+        (None, _) => Ok(None),
         (Some(path), _) => Ok(Some(path)),
     }
 }

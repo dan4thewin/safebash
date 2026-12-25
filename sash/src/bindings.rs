@@ -1154,7 +1154,9 @@ ERR { echo $(( number )) }
         assert!(diagnostics.is_empty(), "{diagnostics:?}");
         let (bound, names) = resolve(&source, &text);
         let types = crate::type_check::type_check(&bound).unwrap();
-        let printf = crate::resolve::resolve_command_path("printf").unwrap();
+        let printf = crate::resolve::resolve_command_path("printf")
+            .found()
+            .unwrap();
         let commands = operation_commands(&bound);
         let mut nodes = HashSet::new();
         for operation in &types.operations {
@@ -3021,7 +3023,11 @@ inspect =_items"#,
         assert_eq!(command.source_name.as_deref(), Some("printf"));
         assert_eq!(
             command.name.kind,
-            ExprKind::Literal(crate::resolve::resolve_command_path("printf").unwrap())
+            ExprKind::Literal(
+                crate::resolve::resolve_command_path("printf")
+                    .found()
+                    .unwrap()
+            )
         );
         let head_source = command.name.source;
         let (mut bound, names) = resolve(&resolved, &text);

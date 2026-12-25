@@ -11,7 +11,7 @@ set -eu
 ir_check=$PWD/ir-json.py
 setup cli
 set +e
-plan=158
+plan=162
 echo "1..$plan" >&3
 
 SASH=$(command -v "${SASH:-sash}")
@@ -1163,20 +1163,31 @@ ok=0
 "$SASH" -c 'x=$HOME' -o closed-bin >&- 2>closed.err; rc=$?
 [[ $ok = 1 && $rc = 1 && ! -e closed-bin && $(<closed.err) == *'[SB5018]'* ]]; chk cli.109
 
-# cli.110 an argument that is not UTF-8 is refused by name, wherever it
-# stands; it used to panic
-ok=1
-for spelling in input output inline; do
-    case $spelling in
-        input) argv=($'\xff.sh'); shown='\xFF.sh' ;;
-        output) argv=(-c 'echo no' -o $'\xff'); shown='\xFF' ;;
-        inline) argv=(-c $'echo \xff' -o nonutf8-bin); shown='echo \xFF' ;;
+# cli.110 a file name is bytes and need not be UTF-8, but the script text
+# must be: input and output names that are not UTF-8 compile, shown with
+# U+FFFD (journal 737 refused them, and they panicked before that), and text
+# that is not UTF-8 is refused by its source, -c, file and stdin alike
+fffd=$'\xef\xbf\xbd'
+printf 'echo bytes\n' > $'\xff.sh'
+"$SASH" $'\xff.sh' >nonutf8.out 2>nonutf8.err; rc=$?
+ok=0
+[[ $rc = 0 && ! -s nonutf8.err \
+   && $(<nonutf8.out) = "sash: $fffd.sh -> $fffd (static binary)" \
+   && $(./$'\xff') = bytes ]] && ok=1
+"$SASH" -c 'echo out' -o $'\xfe' >nonutf8.out 2>nonutf8.err; rc=$?
+[[ $rc = 0 && ! -s nonutf8.err && $(./$'\xfe') = out ]] || ok=0
+printf 'echo \xff\n' > nonutf8-text.sh
+for source in inline file stdin; do
+    case $source in
+        inline) shown=-c; argv=(-c $'echo \xff') ;;
+        file) shown=nonutf8-text.sh; argv=(nonutf8-text.sh) ;;
+        stdin) shown='standard input'; argv=(-) ;;
     esac
-    "$SASH" "${argv[@]}" >nonutf8.out 2>nonutf8.err; rc=$?
+    "$SASH" "${argv[@]}" -o nonutf8-bin <nonutf8-text.sh >nonutf8.out 2>nonutf8.err; rc=$?
     [[ $rc = 1 && ! -s nonutf8.out \
-       && $(<nonutf8.err) = "sash: argument \"$shown\" is not valid UTF-8" ]] || ok=0
+       && $(<nonutf8.err) = "sash: $shown: the script is not valid UTF-8" ]] || ok=0
 done
-[[ $ok = 1 && ! -e $'\xff' && ! -e nonutf8-bin ]]; chk cli.110
+[[ $ok = 1 && ! -e nonutf8-bin ]]; chk cli.110
 
 # cli.111 a help token wins over anything else on the line, an argument that
 # is not UTF-8 included, but an option's operand is taken verbatim even when
@@ -1221,6 +1232,81 @@ for value in 5é é; do
        && $(<heap.err) = "sash: --heap-size=$value: expected a positive size like 512K, 64M, or 2G" ]] || ok=0
 done
 [[ $ok = 1 ]]; chk cli.114
+
+# cli.115 a PATH directory whose name is not UTF-8 no longer hides the rest
+# of PATH: every command used to be unresolvable (SB5011), because the whole
+# of PATH was read as text (journal 738)
+mkdir pathgood pathbad$'\xff'
+printf '#!/bin/sh\necho hello\n' > pathgood/cli115tool
+chmod +x pathgood/cli115tool
+cp pathgood/cli115tool pathbad$'\xff'/cli115tool
+PATH="$PWD/pathnone"$'\xff'":$PWD/pathgood:$PATH" \
+    "$SASH" -c 'cli115tool' -o path-bin >path.out 2>path.err; rc=$?
+[[ $rc = 0 && ! -s path.err && $(./path-bin) = hello ]]; chk cli.115
+
+# cli.116 a command whose first match on PATH has a path that is not UTF-8
+# is refused by that path (SB5011), command and `exec` target alike, since a
+# program names its commands by UTF-8 paths; a directory with a UTF-8 name
+# earlier in PATH resolves it (journal 738)
+shown="$PWD/pathbad$fffd/cli115tool"
+advice='which is not valid UTF-8 — a program can only name a command by a UTF-8 path; put a directory with a UTF-8 name that holds it earlier in PATH'
+ok=1
+for form in command exec; do
+    case $form in
+        command) src=cli115tool; what="-c:1:1: error [SB5011] command 'cli115tool'" ;;
+        exec) src='exec cli115tool'; what="-c:1:6: error [SB5011] \`exec\` target 'cli115tool'" ;;
+    esac
+    PATH="$PWD/pathbad"$'\xff'":$PWD/pathgood:$PATH" \
+        "$SASH" -c "$src" -o pathbad-bin >path.out 2>path.err; rc=$?
+    [[ $rc = 1 && ! -s path.out \
+       && $(<path.err) = "$what is found at '$shown', $advice" ]] || ok=0
+done
+PATH="$PWD/pathgood:$PWD/pathbad"$'\xff'":$PATH" \
+    "$SASH" -c 'exec cli115tool' -o pathgood-bin >path.out 2>path.err; rc=$?
+[[ $ok = 1 && $rc = 0 && ! -s path.err && ! -e pathbad-bin \
+   && $(./pathgood-bin) = hello ]]; chk cli.116
+
+# cli.117 every path value is bytes: a --sysroot, --runtime-lib or --linker
+# whose name is not UTF-8 is used as given; journal 737 refused each
+mkdir -p sysroot$'\xff'/bin linker$'\xff'
+: > sysroot$'\xff'/bin/cli117tool
+chmod +x sysroot$'\xff'/bin/cli117tool
+PATH=/bin "$SASH" --sysroot="$PWD/sysroot"$'\xff' -c 'cli117tool' -o bytes-sysroot \
+    >bytes.out 2>bytes.err; rc=$?
+ok=0
+[[ $rc = 0 && ! -s bytes.err \
+   && $(<bytes.out) = 'sash: -c -> bytes-sysroot (static binary)' ]] && ok=1
+cp "$SASH_RT_LIB" runtime$'\xff'.a
+cp 'native tools/linker' linker$'\xff'/linker
+rm -f native.argv
+"$SASH" --runtime-lib=runtime$'\xff'.a --linker="$PWD/linker"$'\xff'/linker \
+    -c 'echo bytes' -o bytes-native >bytes.out 2>bytes.err; rc=$?
+native_args=()
+[[ ! -f native.argv ]] || mapfile -t native_args < native.argv
+[[ $ok = 1 && $rc = 0 && ! -s bytes.err && $(./bytes-native) = bytes \
+   && ${native_args[3]} = "$(realpath runtime$'\xff'.a)" ]]; chk cli.117
+
+# cli.118 a standard input already closed at startup reads as /dev/null
+# would (DD133 rule 5): `sash -` compiles an empty program, and
+# `--extract -` reports that the empty input is no object file. Unchanged
+# behaviour, decided in journal 738: a preservation pin.
+ok=1
+for stdin in closed null; do
+    case $stdin in
+        closed) "$SASH" - -o empty-$stdin 0<&- >empty.out 2>empty.err ;;
+        null) "$SASH" - -o empty-$stdin </dev/null >empty.out 2>empty.err ;;
+    esac; rc=$?
+    [[ $rc = 0 && ! -s empty.err \
+       && $(<empty.out) = "sash: - -> empty-$stdin (static binary)" ]] || ok=0
+    out=$(./empty-$stdin 2>&1); [[ $? = 0 && -z $out ]] || ok=0
+    case $stdin in
+        closed) "$SASH" --extract - 0<&- >empty.out 2>empty.err ;;
+        null) "$SASH" --extract - </dev/null >empty.out 2>empty.err ;;
+    esac; rc=$?
+    [[ $rc = 1 && ! -s empty.out \
+       && $(<empty.err) == 'sash: standard input: not a valid object file: '* ]] || ok=0
+done
+[[ $ok = 1 ]]; chk cli.118
 
 "$SASH" '--linker=ld --version' -c 'echo no' -o linker-string >native.out 2>native.err; rc=$?
 [[ $rc = 1 && ! -s native.out && ! -e linker-string \
