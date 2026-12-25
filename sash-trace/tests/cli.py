@@ -124,6 +124,59 @@ def execute_isolation(sash, augment):
             refused.returncode, refused.stderr)
     print('Execute isolation passed: program writes to /tmp stay private; a work tree under /tmp is refused.')
 
+def stream_controls(augment, text):
+    """Arguments and standard streams (journal 737): an unknown option, a second
+    operand or none is a usage error; `--` ends options and a path need not be
+    UTF-8; a stream the augmentor cannot use is reported; a closed pipe is quiet."""
+    with tempfile.TemporaryDirectory(prefix='sash-trace-cli-') as directory:
+        root = Path(directory)
+        augment = str(Path(augment).resolve())
+        for name in ('fixture.json', '-dash.json', os.fsdecode(b'\xff.json')):
+            (root / name).write_text(text)
+        def run(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE):
+            r = subprocess.run([augment, *args], cwd=root, stdin=stdin, stdout=stdout,
+                               stderr=stderr, timeout=30)
+            return r.returncode, r.stdout or b'', r.stderr or b''
+        traced = b'NB "fn work"'
+        for args, status, out, err in (
+            (['--bogus'], 2, b'', b"unrecognized option '--bogus'"),
+            (['fixture.json', 'fixture.json'], 2, b'', b'usage:'),
+            ([], 2, b'', b'usage:'),
+            (['--help'], 0, b'usage:', b''),
+            (['--', '-dash.json'], 0, traced, b''),
+            ([b'\xff.json'], 0, traced, b''),
+        ):
+            got = run(args)
+            assert got[0] == status and out in got[1] and err in got[2], (args, got)
+            assert bool(got[1]) == bool(out) and bool(got[2]) == bool(err), (args, got)
+        writer = os.open(root / 'fixture.json', os.O_WRONLY)
+        try:
+            got = run(['-'], stdin=writer)
+        finally:
+            os.close(writer)
+        assert got == (1, b'', b'sash-trace-augment: -: Bad file descriptor (os error 9)\n'), got
+        for args in (['fixture.json'], ['--help']):
+            with open('/dev/full', 'wb') as full:
+                got = run(args, stdout=full)
+            assert got[0] == 1 and b'standard output: No space left' in got[2], (args, got)
+            with open('/dev/null', 'rb') as read_only:
+                got = run(args, stdout=read_only)
+            assert got[0] == 1 and b'standard output: Bad file descriptor' in got[2], (args, got)
+            reader, writer = os.pipe()
+            os.close(reader)
+            try:
+                got = run(args, stdout=writer)
+            finally:
+                os.close(writer)
+            assert got[:3:2] == (1, b''), (args, got)
+            closed = subprocess.run(['bash', '-c', 'exec "$@" >&-', 'closed', augment, *args],
+                                    cwd=root, capture_output=True, timeout=30)
+            assert (closed.returncode, closed.stderr) == (0, b''), (args, closed)
+        with open('/dev/full', 'wb') as full:
+            got = run(['missing.json'], stderr=full)
+        assert got[0] == 1, got
+    print('Stream controls passed: usage errors, `--`, non-UTF-8 paths, unusable streams, quiet closed pipes.')
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument('--augment', required=True); p.add_argument('--sash', required=True)
@@ -143,6 +196,7 @@ def main():
             print(f'{name}: expected refusal containing {expect!r}; got status {r.returncode}, stdout {len(r.stdout)} bytes, stderr {err.strip()!r}')
             failures += 1
     total = 1 + sum(1 for _ in mutations(doc, text))
+    stream_controls(a.augment, text)
     harvest_controls(a.sash, Path(__file__).with_name('harvest.sh'))
     execute_isolation(a.sash, a.augment)
     print({'ok': total - failures, 'failed': failures})

@@ -37,7 +37,7 @@ CC_FLAGS = {
     "-fno-stack-protector", "-lpthread",
 }
 SASH_FLAGS = {
-    "--no-taint", "--no-taint-cst", "--no-taint-ssa", "--trace",
+    "--no-taint", "--no-taint-cst", "--trace",
     "--emit-c", "--emit-ir", "--manifest", "-h", "--help",
     # compiler.sh must exercise the compiler's refusals, not bridge refusals.
     "--emit-source", "--annotate", "--nolint",
@@ -143,10 +143,28 @@ def request_data(job, work, target):
     return tool, owned(Path(path_argument(cwd, work, target)), work), mask, bool(merged), argv, env
 
 
+def untransported(arg):
+    """Refuse `-` and `--` by name (journal 737). The client never forwards
+    standard input to sash, nor to a converter request naming `-`; `--` would
+    need sash's operand rule mirrored here and in the client's stdin rule."""
+    what = "standard input ('-')" if arg == "-" else f"'{arg}'"
+    return ValueError(f"{what} is not transported through the bridge")
+
+
+def default_output(source):
+    """sash's `native_output_path`: the script's name without `.sh` or
+    `.bash`, or the whole name plus `.out` where stripping would leave only
+    "", `.` or `..` (journal 737)."""
+    name = source.name
+    stem = next((name[:-len(s)] for s in (".sh", ".bash") if name.endswith(s)), None)
+    return source.with_name(name + ".out" if stem in (None, "", ".", "..") else stem)
+
+
 def sash_arguments(argv, cwd, work, root, runtime, linker, target):
     argv = list(argv)
     mode, source, output = "native", None, None
-    inline = False
+    inline = extracting = False
+    operands = []
     index = 0
     while index < len(argv):
         arg = argv[index]
@@ -162,13 +180,11 @@ def sash_arguments(argv, cwd, work, root, runtime, linker, target):
                 output = cwd / argv[index]
                 owned(output, work)
             else:
+                if value == "-":
+                    raise untransported(value)
                 argv[index] = path_argument(value, work, target)
                 regular(cwd / argv[index], work)
-                mode = "extract"
-        # Binaries no longer embed IR, but `ir` stays a section name here so
-        # the compiler itself refuses it with its recipe (cli.sh 109.14).
-        elif mode == "extract" and arg in ("source", "ir", "manifest"):
-            pass
+                mode, extracting = "extract", True
         elif arg in SASH_FLAGS:
             if arg == "--trace":
                 runtime = work / "repo" / RUNTIME_PATHS["trace_runtime"]
@@ -176,22 +192,27 @@ def sash_arguments(argv, cwd, work, root, runtime, linker, target):
                 mode = arg
         elif arg.startswith("--heap-size="):
             pass
+        elif arg in ("-", "--"):
+            raise untransported(arg)
         elif arg.startswith("-"):
             raise ValueError(f"compiler option is not permitted through the bridge: {arg}")
         else:
-            argv[index] = path_argument(arg, work, target)
+            operands.append(index)
+        index += 1
+    # As in sash, an operand may come before `--extract`. There it is the
+    # section, passed as written: binaries no longer embed IR, but `ir` must
+    # reach the compiler, which refuses it with its recipe (cli.sh 109.14).
+    if not extracting:
+        for index in operands:
+            argv[index] = path_argument(argv[index], work, target)
             source = cwd / argv[index]
             regular(source, work)
-        index += 1
     if mode == "native":
         if output is None:
             if inline:
                 output = cwd / "a.out"
             elif source is not None:
-                name = source.name
-                name = name[:-5] if name.endswith(".bash") else (
-                    name[:-3] if name.endswith(".sh") else name + ".out")
-                output = source.with_name(name)
+                output = default_output(source)
             else:
                 raise ValueError("native bridge request has no source")
         selected = [
@@ -217,6 +238,8 @@ def converter_arguments(argv, cwd, work, target):
             owned(cwd / argv[index], work)
         elif arg in ("--annotate", "--help", "-h"):
             pass
+        elif arg in ("-", "--"):
+            raise untransported(arg)
         elif arg.startswith("-"):
             raise ValueError(f"converter option is not permitted through the bridge: {arg}")
         else:

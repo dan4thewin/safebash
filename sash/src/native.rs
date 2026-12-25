@@ -10,9 +10,6 @@ use object::read::archive::{ArchiveFile, ArchiveMember};
 use object::read::elf::{ElfFile64, ProgramHeader};
 use object::{Architecture, Object, ObjectKind};
 
-const OPTION_PREFIXES: [&str; 3] = ["--target=", "--runtime-lib=", "--linker="];
-const OTHER_MODES: [&str; 4] = ["--emit-c", "--emit-ir", "--manifest", "--extract"];
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Target {
     X86_64,
@@ -134,55 +131,8 @@ fn default_runtime(flags: &[&str]) -> &'static str {
     }
 }
 
-pub(crate) fn is_option(flag: &str) -> bool {
-    OPTION_PREFIXES
-        .iter()
-        .any(|prefix| flag.starts_with(prefix))
-}
-
-pub(crate) fn reject_options_in_mode<'a>(
-    flags: impl IntoIterator<Item = &'a str>,
-    mode: &str,
-) -> Result<(), String> {
-    // `--trace` selects the native debug runtime (trial DD#138).
-    if let Some(flag) = flags
-        .into_iter()
-        .find(|flag| is_option(flag) || *flag == "--trace")
-    {
-        return Err(format!(
-            "{flag} is native-only and cannot be used with {mode}"
-        ));
-    }
-    Ok(())
-}
-
-/// At most one non-native mode runs, so a second one is refused rather than
-/// ignored (DG, 2026-12-25). It used to be dropped by a fixed precedence.
-pub(crate) fn check_mode_flags(flags: &[&str]) -> Result<(), String> {
-    let mut modes = flags.iter().filter(|flag| OTHER_MODES.contains(flag));
-    let Some(mode) = modes.next() else {
-        return Ok(());
-    };
-    if let Some(second) = modes.next() {
-        return Err(if second == mode {
-            format!("{mode} may only be supplied once")
-        } else {
-            format!("{second} cannot be used with {mode}")
-        });
-    }
-    reject_options_in_mode(flags.iter().copied(), mode)
-}
-
-fn option_value<'a>(flags: &[&'a str], prefix: &str) -> Result<Option<&'a str>, String> {
-    let mut values = flags.iter().filter_map(|flag| flag.strip_prefix(prefix));
-    let value = values.next();
-    if values.next().is_some() {
-        return Err(format!("{prefix} may only be supplied once"));
-    }
-    match value {
-        Some("") => Err(format!("{prefix} needs a nonempty value")),
-        _ => Ok(value),
-    }
+fn option_value<'a>(flags: &[&'a str], prefix: &str) -> Option<&'a str> {
+    flags.iter().find_map(|flag| flag.strip_prefix(prefix))
 }
 
 fn select_path(
@@ -205,32 +155,53 @@ pub(crate) struct Options {
 }
 
 impl Options {
-    pub(crate) fn parse(flags: &[&str]) -> Result<Option<Self>, String> {
-        if flags.iter().any(|flag| OTHER_MODES.contains(flag)) {
-            return Ok(None);
-        }
+    pub(crate) fn parse(flags: &[&str]) -> Result<Self, String> {
         let host = Target::host()?;
-        let target = option_value(flags, "--target=")?
+        let target = option_value(flags, "--target=")
             .map(Target::parse)
             .transpose()?
             .unwrap_or(host);
         let runtime_lib = select_path(
-            option_value(flags, "--runtime-lib=")?,
+            option_value(flags, "--runtime-lib="),
             Path::new(env!("CARGO_MANIFEST_DIR")).join(default_runtime(flags)),
             target != host,
             "--runtime-lib=FILE",
         )?;
         let linker = select_path(
-            option_value(flags, "--linker=")?,
+            option_value(flags, "--linker="),
             PathBuf::from("ld"),
             target != host,
             "--linker=PROGRAM",
         )?;
-        Ok(Some(Self {
+        Ok(Self {
             target,
             runtime_lib,
             linker,
-        }))
+        })
+    }
+
+    /// The runtime archive, as given or defaulted.
+    pub(crate) fn runtime_lib(&self) -> &Path {
+        &self.runtime_lib
+    }
+
+    /// The linker's file: the path as given, or for a bare name the first
+    /// executable in `PATH`, where `Command` finds it.
+    pub(crate) fn linker_file(&self) -> Option<PathBuf> {
+        use std::os::unix::fs::PermissionsExt;
+        if self
+            .linker
+            .parent()
+            .is_some_and(|dir| !dir.as_os_str().is_empty())
+        {
+            return Some(self.linker.clone());
+        }
+        std::env::split_paths(&std::env::var_os("PATH")?)
+            .map(|dir| dir.join(&self.linker))
+            .find(|path| {
+                path.metadata()
+                    .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            })
     }
 
     pub(crate) fn runtime_path(&self) -> Result<PathBuf, String> {
@@ -320,6 +291,27 @@ fn with_cleanup(result: Result<(), String>, cleanup: Result<(), String>) -> Resu
         (Err(e), _) | (_, Err(e)) => Err(e),
         (Ok(()), Ok(())) => Ok(()),
     }
+}
+
+/// Write a text mode's output to a new file at `path`, replacing a previous
+/// file there as the link replaces a binary. A partial file is removed.
+pub(crate) fn write_output(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    remove_output(path)
+        .map_err(|e| format!("cannot remove previous output {}: {e}", path.display()))?;
+    let written = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|e| format!("cannot create output {}: {e}", path.display()))?
+        .write_all(bytes)
+        .map_err(|e| format!("cannot write output {}: {e}", path.display()));
+    written.or_else(|error| {
+        with_cleanup(
+            Err(error),
+            remove_output(path)
+                .map_err(|e| format!("cannot remove failed output {}: {e}", path.display())),
+        )
+    })
 }
 
 fn remove_output(path: &Path) -> Result<(), String> {

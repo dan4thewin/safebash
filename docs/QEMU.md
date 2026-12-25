@@ -8,6 +8,9 @@ injection stay together in the output kernel.
 `cli.sh` instead runs on the compiler host because it tests compiler
 defaults, resource limits, signals and linker failures. Its results are
 identified separately, not represented as selected-target execution checks.
+The bridge forwards standard input only to a converter request that names no
+input file. It refuses `-`, `--extract -` and `--` by name, for sash and the
+converter alike; a spec that needs them belongs in `cli.sh`.
 
 | `compiler_location` | `target` | Compiler kernel | Program/spec kernel |
 |---|---|---|---|

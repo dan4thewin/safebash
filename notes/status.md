@@ -5,6 +5,26 @@ modified: 2026-12-25
 
 ## Focus
 
+**Every argument means what it says (2026-12-25).** DG ruled that
+arguments follow least surprise, consistently, with nothing silently
+ignored. He had the dd56 branch deleted without a bundle and asked whether
+bundling the clone's backup ref has value. `sash`'s command line is now one
+table-driven grammar in `sash/src/cli.rs`. Help wins; options and operands
+come in any order; `-` is standard input and `--` ends the options. Each
+option may appear once, and only where it has an effect, and the usage
+follows grammar errors only. The text modes and `--extract` honour `-o`,
+and an output that is one of the inputs is refused, compared by device and
+inode. Seven bugs are fixed, four of them panics; `sash p.sh -o p.sh` used
+to replace the script with its own binary.
+[DD133](decisions/DD133-cli-stdout-failures.md) is implemented for `sash`,
+which completes it. The helpers stop dropping what they ignored, and the
+QEMU bridge mirrors the new operand rules.
+[Journal 737](journal/737-least-surprise.md) records the work, its gate,
+the choices made without DG and the clone answer. It ends with three
+questions: a [closed stdin](tasks/bug-closed-stdin-reads-as-empty.md),
+[helper harmony](tasks/q-helper-cli-harmony.md), and whether to delete the
+clone, with or without a 140 KB bundle.
+
 **A second output mode is refused (2026-12-25).** DG ruled that a second
 output flag be rejected, that C++ trace support go to the backlog with its
 scope open, and that failed builds, completed worktrees and completed
@@ -21,10 +41,8 @@ invocation runs one output, and
 its first gate. The failed C++ build cohort, four worktrees and two merged
 branches are deleted. [Journal 736](journal/736-one-of-each.md) records the
 work, its gate, the choices made without DG and what "superseded" meant for
-`agent/dd56-signum-keyword`. It ends with four questions: whether `-o` and
-`--heap-size=` should still be ignored in some modes, whether an unknown
-single-dash token is an operand, and whether to delete that branch and the
-`safebash-exp-c` clone.
+`agent/dd56-signum-keyword`. DG answered its four questions; journal 737
+applies the answers.
 
 **`--manifest` admits notes, and the embedded sections are data
 (2026-12-24).** DG ruled that `--manifest` should admit notes, that the
@@ -728,6 +746,14 @@ limitation with its guard and the combined-attest guidance.
 
 ## Just completed
 
+- **Every argument means what it says.** Under DG's ruling, `sash` parses
+  one table-driven grammar: it refuses what it used to ignore, honours `-o`
+  in every mode and refuses an output that is one of its inputs. Seven bugs
+  are fixed, four of them panics, and DD133 is implemented. The helpers and
+  the QEMU bridge follow. The dd56 branch is deleted, and the entry answers
+  the clone question. The choices made without DG are listed for his veto,
+  with three questions. [Journal 737](journal/737-least-surprise.md)
+  records it.
 - **A second output mode is refused.** Under DG's ruling, two output
   modes, or one twice, are a driver error, and so is every other input the
   CLI used to drop. C++ trace support is a backlog task whose scope is
@@ -1405,9 +1431,10 @@ limitation with its guard and the combined-attest guidance.
   is implemented on main, using stock tree-sitter-bash syntax and a
   restricted evaluator, with `/etc/os-release` as the concrete use case. Its
   [UTF-8 processing](tasks/bug-expand-utf8-value-processing.md) and
-  [lone-quote](tasks/bug-expand-lone-quote.md) defects close. The remaining
+  [lone-quote](tasks/bug-expand-lone-quote.md) defects close. The
   [CLI stdout-error](tasks/bug-stdout-write-failure-panics.md) and
-  [converter annotation](tasks/bug-convert-annotate-midline.md) work remains.
+  [converter annotation](tasks/bug-convert-annotate-midline.md) work that
+  remained is closed too, by journals 737 and 713.01.
 - Accepted DDs are not necessarily implemented; task records carry delivery
   status. [DD131](decisions/DD131-directory-selectors-scratch-collections.md)
   and [DD132](decisions/DD132-validated-regex-immutable-scratch.md) are now
@@ -1419,6 +1446,18 @@ limitation with its guard and the combined-attest guidance.
   DD135 does not resume that work or unrelated implementation tasks.
 
 ## Last recorded gate
+
+[Journal 737](journal/737-least-surprise.md)'s gate passes on main at rows
+8685814-8701137, on binary `c388e39f`. Its rows record `57764ac9`, the
+main commit the then-uncommitted work sat on.
+- It ran 15324 checks: 7888 native and 7436 C.
+- 15300 passed, and the same 24 C checks as journal 736's were skipped.
+- As predicted, its only flips were regexresult.25's two recoveries, and
+  it recorded no first-ever ids, retirements, failures or ghosts.
+- An earlier sweep, rows 8670490-8685813, recorded the 50 first-ever ids,
+  cli.90-cli.114 in both modes. It failed regexresult.25, which passed
+  both taint switches at once; the spec now passes `--no-taint` alone.
+- Compiler, converter and expand units pass 320/30/34.
 
 [Journal 736](journal/736-one-of-each.md)'s gate passes on main at rows
 8655216-8670489, on binary `e775db43`. Its rows record `a225895e`, the
@@ -1532,7 +1571,7 @@ archive's path.
 <!-- BEGIN: mk-status (regenerated by contrib/status-update.sh) -->
 ## Current branch: main
 
-## Spec status: 15250 passing / 0 failing of 15274 (spec.db @ a225895e)
+## Spec status: 15300 passing / 0 failing of 15324 (spec.db @ 57764ac9)
 
 _Regenerated 2026-12-25 by `mk status`. Edits inside this block will be
 overwritten; edit outside the BEGIN/END markers._

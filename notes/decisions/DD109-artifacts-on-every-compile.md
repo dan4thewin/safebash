@@ -15,7 +15,9 @@ status: implemented
    output: one whose index names that artifact or, lacking an index, one
    with a `.sash_source` section. An unreadable index, unreadable data and
    non-UTF-8 data are errors.
-4. Terminal stdout emission modes remain separate from native binary creation.
+4. Terminal emission modes remain separate from native binary creation:
+   they write their text to standard output, or to the `-o` file (journal
+   737), and build no binary.
 
 ---
 
@@ -125,6 +127,8 @@ invariant.
 
 - `--emit-ir`, `--manifest` and `--emit-c` remain terminal stdout modes that
   skip the binary. Specs use that form and it is the pipeline-friendly one.
+  (Since journal 737, `-o` sends their text to a file instead; it was
+  silently ignored before.)
 - `--extract <binary>` with no section argument still prints the source, so
   the DD#45 spelling keeps its original meaning.
 - `--emit-c` is out of scope: it writes C to stdout and produces no ELF, so

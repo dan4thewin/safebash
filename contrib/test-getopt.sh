@@ -39,6 +39,40 @@ check "short opt value"                 '-b|v|--|'              -- -o b: -- -b v
 # Trailing non-option args after --.
 check "positional args preserved"       '--|one|two three|'     -- -o '' -- one 'two three'
 
+# stream <name> <status> <stderr> <command running "$GETOPT">
+stream() {
+    local name=$1 want_rc=$2 want_err=$3 command=$4
+    (( n++ ))
+    local err rc
+    err=$(GETOPT=$GETOPT bash -c "$command" 2>&1); rc=$?
+    if [[ $rc == "$want_rc" && "$err" == "$want_err" ]]; then
+        echo "ok $n - $name"
+    else
+        echo "not ok $n - $name"
+        echo "    want: [$want_rc] [$want_err]"
+        echo "    got:  [$rc] [$err]"
+        fail=1
+    fi
+}
+
+# Output that never reached stdout is status 3, as util-linux's closestream
+# has it (journal 737). A closed stdout is a deliberate discard and a reader
+# that went away is quiet, as DD#133 has the compiler tools do.
+fifo_dir=$(mktemp -d)
+trap 'rm -rf "$fifo_dir"' EXIT
+mkfifo "$fifo_dir/fifo"
+# Fd 9 writes to a FIFO whose only reader is then closed: every write is EPIPE.
+exec 8<>"$fifo_dir/fifo" 9>"$fifo_dir/fifo"
+exec 8<&-
+full='sash-getopt: write error: No space left on device'
+stream "help to a full device"   3 "$full" '"$GETOPT" --help >/dev/full'
+stream "fields to a full device" 3 "$full" '"$GETOPT" -o a -- -a >/dev/full'
+stream "read-only stdout"        3 'sash-getopt: write error: Bad file descriptor' \
+                                           '"$GETOPT" -o a -- -a 1</dev/null'
+stream "closed stdout discards"  0 ''      '"$GETOPT" -o a -- -a >&-'
+stream "closed pipe is quiet"    3 ''      'trap "" PIPE; exec "$GETOPT" -o a -- -a >&9'
+exec 9>&-
+
 if (( fail )); then
     echo "FAILED sash-getopt smoke test"
     exit 1

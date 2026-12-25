@@ -126,6 +126,41 @@ def trace_runtime_arguments(module, work):
             assert f"--runtime-lib={selected}" in arguments, (target, arguments, selected)
 
 
+def sash_operand_arguments(module, work):
+    """Journal 737: the bridge names a native binary by sash's rule, takes an
+    operand before `--extract` as its section, and refuses `-` and `--` by
+    name, since the client forwards no standard input for them."""
+    cwd = work / "operands"
+    cwd.mkdir()
+
+    def sash(argv):
+        return module.sash_arguments(argv, cwd, work, None, work / "runtime.a", "ld", "x86_64")
+
+    def convert(argv):
+        return module.converter_arguments(argv, cwd, work, "x86_64")
+
+    for name, binary in (
+        ("p.sh", "p"), ("p.bash", "p"), ("p", "p.out"), (".sh", ".sh.out"),
+        ("..sh", "..sh.out"), ("...sh", "...sh.out"), (".bash", ".bash.out"),
+    ):
+        (cwd / name).write_text(":\n")
+        _, output, mode = sash([name])
+        assert (output, mode) == (cwd / binary, "native"), (name, output, mode)
+    (cwd / "image").write_bytes(b"")
+    for argv in (["source", "--extract", "image"], ["--extract", "image", "ir"]):
+        assert sash(argv) == (argv, None, "extract"), (argv, sash(argv))
+    for parse, argv in (
+        (sash, ["-"]), (sash, ["--extract", "-", "source"]), (sash, ["--", "p.sh"]),
+        (convert, ["-"]), (convert, ["--", "p.sh"]),
+    ):
+        try:
+            parse(argv)
+        except ValueError as error:
+            assert "is not transported through the bridge" in str(error), (argv, str(error))
+        else:
+            raise AssertionError(f"bridge transported {argv}")
+
+
 def trace_runtime_artifacts(module, root):
     from unittest.mock import patch
 
@@ -310,6 +345,7 @@ def host_controls():
             arguments, work, work, None, work / "runtime.a", "ld", "aarch64")
         assert output == translated
         trace_runtime_arguments(module, work)
+        sash_operand_arguments(module, work)
         trace_runtime_artifacts(module, root / "trace-artifacts")
         target_root = root / "target-root"
         target_root.mkdir()

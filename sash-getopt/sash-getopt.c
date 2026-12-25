@@ -21,7 +21,8 @@
  *  ── sash modifications (2026-09-02) ──────────────────────────────────
  *  The util-linux internal dependencies (nls / xalloc / strutils /
  *  closestream) were stripped and replaced with the minimal inline helpers
- *  below, and the OUTPUT FORMAT was changed:
+ *  below (closestream's exit-time stdout check was restored 2026-12-25), and
+ *  the OUTPUT FORMAT was changed:
  *
  *    * fields are separated by a NUL byte (`\0`), not spaces, and there is
  *      no trailing newline — a NUL cannot occur inside an argv element, so
@@ -34,6 +35,8 @@
  *  `-o` / `-l` / `-n` / `-a` / `-q` / `-Q` / `-T` / `-U` flags — is preserved.
  */
 
+#include <errno.h>
+#include <fcntl.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -42,7 +45,8 @@
 #include <getopt.h>
 
 /* Exit codes (from util-linux getopt.h):
- *   0) success  1) getopt(3) error  2) parameter error  3) OOM  4) -T */
+ *   0) success  1) getopt(3) error  2) parameter error  3) OOM or a failed
+ *   write to stdout (upstream's CLOSE_EXIT_CODE)  4) -T */
 #define GETOPT_EXIT_CODE   1
 #define PARAMETER_EXIT_CODE 2
 #define OOM_EXIT_CODE      3
@@ -72,6 +76,24 @@ static int (*getopt_long_fp)(int argc, char *const *argv, const char *optstr,
 			     const struct option *longopts, int *longindex);
 
 /* ── minimal replacements for the util-linux helpers ─────────────────── */
+
+/* closestream: output that never reached stdout is a failure, not success
+ * (journal 737). An inherited closed stdout is a deliberate discard, as in
+ * DD#133; a reader that went away is quiet, but not successful. */
+static bool stdout_closed;
+
+static void close_stdout(void)
+{
+	if (stdout_closed)
+		return;
+	errno = 0;
+	if (fflush(stdout) == 0 && !ferror(stdout))
+		return;
+	if (errno != EPIPE)
+		fprintf(stderr, "sash-getopt: write error%s%s\n",
+			errno ? ": " : "", errno ? strerror(errno) : "");
+	_exit(OOM_EXIT_CODE);
+}
 
 static void oom(void)
 {
@@ -310,6 +332,9 @@ int main(int argc, char *argv[])
 		{ "version", no_argument, NULL, 'V' },
 		{ NULL, 0, NULL, 0 }
 	};
+
+	stdout_closed = fcntl(STDOUT_FILENO, F_GETFD) == -1 && errno == EBADF;
+	atexit(close_stdout);
 
 	if (getenv("GETOPT_COMPATIBLE"))
 		ctl.compatible = 1;

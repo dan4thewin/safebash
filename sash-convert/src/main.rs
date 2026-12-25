@@ -1,4 +1,4 @@
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
 use std::process::{Command, ExitCode};
 
 mod convert;
@@ -21,76 +21,109 @@ fn report(message: impl std::fmt::Display) {
 }
 
 fn run() -> Result<(), String> {
-    // Capture explicit discard before input or child pipes can reuse fd 1.
-    let discard = match rustix::io::fcntl_getfd(io::stdout()) {
-        Ok(_) => false,
-        Err(rustix::io::Errno::BADF) => true,
-        Err(error) => return Err(format!("stdout: {error}")),
-    };
-    let args: Vec<String> = std::env::args().collect();
-
-    let mut input_file: Option<&str> = None;
-    let mut output_file: Option<&str> = None;
+    let mut input_file: Option<String> = None;
+    let mut output_file: Option<String> = None;
     let mut annotate = false;
+    let mut options = true;
 
-    let mut i = 1;
-    while i < args.len() {
-        match args[i].as_str() {
-            "--annotate" => annotate = true,
-            "-o" => {
-                i += 1;
-                if i < args.len() {
-                    output_file = Some(&args[i]);
-                } else {
-                    return Err("-o requires an argument".into());
+    let mut args = std::env::args_os().skip(1);
+    while let Some(arg) = args.next() {
+        let arg = utf8(arg)?;
+        match arg.as_str() {
+            "--" if options => options = false,
+            "--annotate" if options => annotate = true,
+            "-o" if options => {
+                let path = utf8(args.next().ok_or("-o requires an argument")?)?;
+                if output_file.replace(path).is_some() {
+                    return Err("-o may only be supplied once".into());
                 }
             }
-            "-h" | "--help" => {
+            "-h" | "--help" if options => {
                 report("Usage: sash-convert [--annotate] [-o output] [input.sh]");
                 report("  Converts bash scripts to sash-native source.");
-                report("  Reads stdin if no input file given.");
+                report("  Reads stdin if no input file given, or for -.");
+                report("  Writes stdout if no -o given, or for -o -.");
                 return Ok(());
             }
-            arg if arg.starts_with('-') => {
-                return Err(format!("unknown flag: {arg}"));
+            flag if options && flag.starts_with('-') && flag != "-" => {
+                return Err(format!("unknown flag: {flag}"));
             }
-            _ => input_file = Some(&args[i]),
+            _ if input_file.is_some() => return Err(format!("unexpected operand '{arg}'")),
+            _ => input_file = Some(arg),
         }
-        i += 1;
+    }
+
+    let output_file = output_file.filter(|path| path != "-");
+    if let Some(path) = output_file.as_deref() {
+        refuse_same_file(path, input_file.as_deref())?;
     }
 
     // Read input
-    let source = if let Some(path) = input_file {
-        std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?
-    } else {
-        let mut buf = String::new();
-        io::stdin()
-            .read_to_string(&mut buf)
-            .map_err(|e| format!("stdin: {e}"))?;
-        buf
+    let source = match input_file.as_deref() {
+        Some(path) if path != "-" => {
+            std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?
+        }
+        _ => stream(&io::stdin())
+            .and_then(io::read_to_string)
+            .map_err(|e| format!("stdin: {e}"))?,
     };
 
     // Run shellcheck for analysis
-    let sc_findings = run_shellcheck(input_file, &source);
+    let sc_findings = run_shellcheck(input_file.as_deref(), &source);
 
     // Convert
     let output = convert::convert(&source, &sc_findings, annotate);
 
     // Write output
     if let Some(path) = output_file {
-        std::fs::write(path, &output).map_err(|e| format!("{path}: {e}"))?;
+        std::fs::write(&path, &output).map_err(|e| format!("{path}: {e}"))?;
     } else {
-        write_stdout(&output, discard)?;
+        write_stdout(&output)?;
     }
     Ok(())
 }
 
-fn write_stdout(output: &str, discard: bool) -> Result<(), String> {
-    if discard {
+/// An argument as a string. `std::env::args` panicked on one that is not
+/// UTF-8, exiting 101 (journal 737).
+fn utf8(arg: std::ffi::OsString) -> Result<String, String> {
+    arg.into_string()
+        .map_err(|arg| format!("argument {arg:?} is not valid UTF-8"))
+}
+
+/// Refuse an output naming the file the script is read from, which writing
+/// it would replace. sash refuses the same for its source (journal 737).
+fn refuse_same_file(output: &str, input: Option<&str>) -> Result<(), String> {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(target) = std::fs::metadata(output) else {
         return Ok(());
+    };
+    let (label, source) = match input {
+        Some(path) if path != "-" => (format!("the source file {path}"), std::fs::metadata(path)),
+        _ => (
+            "standard input".to_string(),
+            stream(&io::stdin()).and_then(|stdin| stdin.metadata()),
+        ),
+    };
+    match source {
+        Ok(source) if (source.dev(), source.ino()) == (target.dev(), target.ino()) => {
+            Err(format!("output {output} is the same file as {label}"))
+        }
+        _ => Ok(()),
     }
+}
+
+/// A standard stream as a file of its own. `io::stdin()` reports EBADF as
+/// end of input, which read a write-only descriptor as an empty script
+/// (journal 737).
+fn stream(fd: &impl std::os::fd::AsFd) -> io::Result<std::fs::File> {
+    fd.as_fd().try_clone_to_owned().map(std::fs::File::from)
+}
+
+fn write_stdout(output: &str) -> Result<(), String> {
     // Stdout silently accepts EBADF on an open read-only descriptor.
     // Raw, unbuffered writes preserve that error and need no later flush.
+    // A closed stdout cannot reach this: Rust startup reopens it on
+    // /dev/null, the discard DD#133 accepts (journals 713.08 and 737).
     let stdout = io::stdout();
     let mut remaining = output.as_bytes();
     while !remaining.is_empty() {

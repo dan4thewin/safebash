@@ -363,10 +363,81 @@ impl OutputFixture {
 
 impl Drop for OutputFixture {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(self.0.join("input.sh"));
-        let _ = std::fs::remove_file(self.0.join("converted"));
-        let _ = std::fs::remove_dir(&self.0);
+        let _ = std::fs::remove_dir_all(&self.0);
     }
+}
+
+/// One grammar for operands and options (journal 737): `-` is stdin, and
+/// `-o -` stdout; `--` ends options; a second operand or `-o`, an argument
+/// that is not UTF-8 and an output naming the input are refused, not dropped.
+#[test]
+fn operands_and_options_are_refused_rather_than_dropped() {
+    use std::fs::{File, OpenOptions};
+    use std::os::unix::ffi::OsStrExt;
+    use std::process::Stdio;
+    let fixture = OutputFixture::new("grammar");
+    let input = fixture.0.join("input.sh");
+    let bare = || {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_sash-convert"));
+        command.current_dir(&fixture.0);
+        command
+    };
+    let refused = |output: std::process::Output, expected: &str| {
+        let error = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(1), "{error}");
+        assert!(output.stdout.is_empty());
+        assert!(error.contains(expected), "{error}");
+    };
+
+    let output = fixture.command().arg(&input).output().unwrap();
+    refused(output, "unexpected operand");
+    let output = fixture
+        .command()
+        .args(["-o", "converted", "-o", "converted"])
+        .output()
+        .unwrap();
+    refused(output, "-o may only be supplied once");
+    assert!(!fixture.0.join("converted").exists());
+    let output = bare()
+        .arg(std::ffi::OsStr::from_bytes(b"\xff.sh"))
+        .output()
+        .unwrap();
+    refused(output, "is not valid UTF-8");
+    let output = bare()
+        .args(["input.sh", "-o", "input.sh"])
+        .output()
+        .unwrap();
+    refused(output, "the same file as the source file input.sh");
+    let output = bare()
+        .args(["-o", "input.sh"])
+        .stdin(File::open(&input).unwrap())
+        .output()
+        .unwrap();
+    refused(output, "the same file as standard input");
+    assert_eq!(std::fs::read(&input).unwrap(), b"echo ok\n");
+    for args in [vec![], vec!["-"]] {
+        let stdin = OpenOptions::new().write(true).open(&input).unwrap();
+        let output = bare().args(&args).stdin(stdin).output().unwrap();
+        refused(output, "stdin: Bad file descriptor");
+    }
+
+    std::fs::copy(&input, fixture.0.join("-dash.sh")).unwrap();
+    for args in [
+        vec!["--", "-dash.sh"],
+        vec!["-", "-o", "-"],
+        vec!["-o", "-", "--", "-"],
+    ] {
+        let output = bare()
+            .args(&args)
+            .stdin(File::open(&input).unwrap())
+            .stderr(Stdio::piped())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{args:?}: {:?}", output.stderr);
+        assert_eq!(output.stdout, b"echo ok\n", "{args:?}");
+        assert!(output.stderr.is_empty());
+    }
+    assert!(!fixture.0.join("-").exists());
 }
 
 #[test]

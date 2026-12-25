@@ -5,7 +5,8 @@ mod assignments;
 use std::collections::HashMap;
 use std::env;
 use std::fs;
-use std::io::{self, Read, Write};
+use std::io::{self, Write};
+use std::os::fd::AsFd;
 use std::process::ExitCode;
 
 const HELP: &str = "\
@@ -37,12 +38,6 @@ fn main() -> ExitCode {
 }
 
 fn run() -> Result<(), String> {
-    // Test the inherited descriptor before opening input, which could reuse fd 1.
-    let discard = match rustix::io::fcntl_getfd(io::stdout()) {
-        Ok(_) => false,
-        Err(rustix::io::Errno::BADF) => true,
-        Err(error) => return Err(format!("stdout: {error}")),
-    };
     let usage = "usage: sash-expand [-0|--null] [FILE]";
     let mut path = None;
     let mut null_terminated = false;
@@ -67,18 +62,21 @@ fn run() -> Result<(), String> {
         if path.is_some() {
             return Err(usage.into());
         }
-        return output(HELP, discard);
+        return output(HELP);
     }
     let label = path
         .as_ref()
         .map(|p| p.to_string_lossy().into_owned())
         .unwrap_or_else(|| "<stdin>".into());
     let source = if path.as_ref().is_none_or(|p| p == "-") {
-        let mut source = String::new();
+        // `io::stdin()` reports EBADF as end of input, which read a
+        // write-only descriptor as an empty file (journal 737).
         io::stdin()
-            .read_to_string(&mut source)
-            .map_err(|error| format!("{label}: {error}"))?;
-        source
+            .as_fd()
+            .try_clone_to_owned()
+            .map(fs::File::from)
+            .and_then(io::read_to_string)
+            .map_err(|error| format!("{label}: {error}"))?
     } else {
         fs::read_to_string(path.as_ref().expect("file path"))
             .map_err(|error| format!("{label}: {error}"))?
@@ -95,15 +93,14 @@ fn run() -> Result<(), String> {
     }
     let rendered = assignments::load(&source, vars, null_terminated)
         .map_err(|error| format!("{label}:{error}"))?;
-    output(&rendered, discard)
+    output(&rendered)
 }
 
-fn output(text: &str, discard: bool) -> Result<(), String> {
-    if discard {
-        return Ok(());
-    }
-    // Rust's Stdout ignores EBADF even on an inherited read-only descriptor.
-    // Use unbuffered writes so only the initial closed-fd check permits discard.
+fn output(text: &str) -> Result<(), String> {
+    // Rust's Stdout ignores EBADF even on an inherited read-only descriptor;
+    // unbuffered writes report it. A closed stdout cannot reach this: Rust
+    // startup reopens it on /dev/null, the discard DD#133 accepts (journals
+    // 713.08 and 737).
     let stdout = io::stdout();
     let mut remaining = text.as_bytes();
     while !remaining.is_empty() {

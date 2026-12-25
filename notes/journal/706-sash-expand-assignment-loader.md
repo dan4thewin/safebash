@@ -53,6 +53,14 @@ standard Rust stdout's surprising successful treatment of EBADF on an open
 read-only descriptor. Failed stderr delivery cannot introduce an I/O panic.
 There is no buffered destructor whose flush failure can disappear.
 
+> **Correction (journal 737, 2026-12-25).** The initial descriptor check
+> could not fire on Linux. Before `main`, Rust's std opens `/dev/null` in
+> place of a closed descriptor 0, 1 or 2, so the check always found fd 1
+> open; an inherited closed stdout was discarded by that route instead.
+> Journal 713.08 had traced the reopen for the converter. Journal 737
+> removes the check, and DD133's Implementation section records the
+> mechanism.
+
 ## Evidence and integration
 
 The existing real-CLI suite now has 30 tests. Its one old unquoted-space

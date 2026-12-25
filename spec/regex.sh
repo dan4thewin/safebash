@@ -1731,7 +1731,7 @@ attest re r?
 if _out=$(sub abc "$re" X) { echo "$_out" } else { echo wrong }'
 [[ $rc = 0 && $out = Xbc && -z $err && -z $rerr ]]; chk regexresult.24
 
-SASH_CFLAGS='--no-taint --no-taint-cst' run_sash 'str re=a
+SASH_CFLAGS=--no-taint run_sash 'str re=a
 if out=$(sub abc "$re" X) { echo "$out" }'
 [[ $rc != 0 && $err == *SB5106* ]]; chk regexresult.25
 

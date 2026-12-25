@@ -1,4 +1,4 @@
-.TH SASH-EXPAND 1 "2026-12-11" "safebash" "User Commands"
+.TH SASH-EXPAND 1 "2026-12-25" "safebash" "User Commands"
 .SH NAME
 sash-expand \- expand a restricted KEY=value configuration file
 .SH SYNOPSIS
@@ -211,6 +211,10 @@ followed by LF.
 Null output is the bytes
 .BR "LABEL=first\ensecond\e0" ,
 where \en denotes the preserved LF and \e0 denotes the record's NUL.
+.SH BUGS
+A standard input already closed when
+.B sash-expand
+starts reads as empty input.
 .SH SEE ALSO
 .BR sash (1),
 .BR sash-getopt (1),

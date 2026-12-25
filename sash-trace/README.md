@@ -19,8 +19,12 @@ sash-trace-augment --print prog.json > prog.norm.sb # equivalent source, no adde
 sash --trace prog.traced.sb -o prog.traced && ./prog.traced 99> trace.log
 ```
 
-`FILE` may be `-` for stdin. Errors are reported as `invalid IR: …` or
-`unsupported: …` with status 1, and nothing is written to stdout.
+`FILE` may be `-` for stdin, and `--` ends the options. Errors are reported
+as `invalid IR: …` or `unsupported: …` with status 1, and nothing is written
+to stdout. A malformed command line prints the usage with status 2. Stdout
+follows the compiler tools' [DD#133](../notes/decisions/DD133-cli-stdout-failures.md)
+contract: a closed pipe exits 1 quietly, another write failure is reported
+with status 1, and a stdout closed at startup discards the output.
 
 ## Boundary
 

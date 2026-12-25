@@ -175,6 +175,12 @@ directory and ran `git worktree prune`.
   occupies 2.0G. It also holds `backup/cpp-runtime-before-hand-parser-20261101`
   at `f8c715ab` ("Port standalone C++ runtime to macOS", 2026-10-31), which
   is not in main's repository at all.
+
+  > **Correction (journal 737, 2026-12-25).** That holds for the ref and its
+  > tip commit, not for the work. Journal 724.009 rebased all twelve of its
+  > commits onto `2fc6a22c`, identical under range-diff, and the rebased tip
+  > `3ab0a613` is an ancestor of main. The other eleven original commits
+  > remain in main's object store only as unreachable objects.
 - `/mnt/dg/src/safebash-exp`, the experiments repository behind the `exp`
   submodule, which is not completed work.
 

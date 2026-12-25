@@ -7,6 +7,8 @@ status: implemented
    the independent SSA backstop for native and C emission.
 3. Both switches leave parsing, structural validation, types, arity,
    naming, collection non-aliasing and other non-taint rules in force.
+4. The two cannot be combined: `--no-taint-cst` keeps the SSA backstop that
+   `--no-taint` disables (journal 737).
 
 ---
 

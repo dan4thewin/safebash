@@ -11,7 +11,7 @@ set -eu
 ir_check=$PWD/ir-json.py
 setup cli
 set +e
-plan=133
+plan=158
 echo "1..$plan" >&3
 
 SASH=$(command -v "${SASH:-sash}")
@@ -87,9 +87,11 @@ noarg_text=$($SASH 2>&1 >/dev/null)
 [[ $help_text = "$noarg_text" ]]; chk cli.11
 
 # cli.12 ...and the --extract misuse path prints it too (it had a third,
-# one-line string of its own)
+# one-line string of its own), after naming the missing operand the way a
+# bare -o does (cli.18)
 extract_text=$($SASH --extract 2>&1 >/dev/null)
-[[ $extract_text = "$noarg_text" ]]; chk cli.12
+[[ $(head -1 <<< "$extract_text") = "sash: '--extract' needs an operand" \
+   && $(tail -n +2 <<< "$extract_text") = "$noarg_text" ]]; chk cli.12
 
 # cli.13 the usage text covers every advertised flag
 missing=""
@@ -756,14 +758,16 @@ for option in "--target=$native_host" "--runtime-lib=$SASH_RT_LIB" --linker=ld; 
 done
 [[ $ok = 1 ]]; chk cli.52
 
-# An option-looking output or extraction filename is not a native option.
-# Extraction refuses -o itself (cli.85), naming -o rather than its operand.
+# An option-looking output or extraction filename is not a native option:
+# an option's operand is the next argument, taken verbatim.
 "$SASH" --emit-ir -o --target=aarch64 -c 'echo operand' >native.out 2>native.err; rc=$?
 ok=0
-[[ $rc = 0 && -s native.out && ! -s native.err ]] && ok=1
+[[ $rc = 0 && $(<native.out) = 'sash: -c -> --target=aarch64 (JSON IR)' \
+   && ! -s native.err && $(head -c1 ./--target=aarch64) = '{' ]] && ok=1
+rm -f ./--target=aarch64
 "$SASH" --extract mybin source -o --target=aarch64 >native.out 2>native.err; rc=$?
-[[ $rc = 1 && ! -s native.out \
-   && $(<native.err) = 'sash: -o cannot be used with --extract' ]] || ok=0
+[[ $rc = 0 && $(<native.out) = 'sash: mybin -> --target=aarch64 (embedded source)' \
+   && ! -s native.err && $(<./--target=aarch64) = 'echo hello' ]] || ok=0
 cp mybin ./--target=aarch64
 "$SASH" --extract --target=aarch64 source >native.out 2>native.err; rc=$?
 [[ $ok = 1 && $rc = 0 && $(<native.out) = 'echo hello' && ! -s native.err ]]; chk cli.53
@@ -810,12 +814,11 @@ done
 [[ $ok = 1 && $rc = 1 && ! -s mode.out \
    && $(<mode.err) = 'sash: --extract may only be supplied once' ]]; chk cli.84
 
-# cli.85 an option after the section is refused, not ignored; -o's file is
-# never written
+# cli.85 a compile option after the section is refused, not ignored (-o
+# applies to extraction too: cli.91)
 ok=1
-for spelling in --no-taint --sysroot=/ --heap-size=1M -o -c; do
+for spelling in --no-taint --no-taint-cst --sysroot=/ --heap-size=1M -c; do
     case $spelling in
-        -o) extra=(-o extract-out) ;;
         -c) extra=(-c 'echo no') ;;
         *) extra=("$spelling") ;;
     esac
@@ -823,7 +826,7 @@ for spelling in --no-taint --sysroot=/ --heap-size=1M -o -c; do
     [[ $rc = 1 && ! -s ex.out \
        && $(<ex.err) = "sash: $spelling cannot be used with --extract" ]] || ok=0
 done
-[[ $ok = 1 && ! -e extract-out ]]; chk cli.85
+[[ $ok = 1 ]]; chk cli.85
 
 # cli.86 ...an unknown option there is unrecognized, as anywhere else, and a
 # second operand is refused rather than dropped
@@ -833,7 +836,7 @@ ok=0
    && $(head -1 ex.err) = "sash: unrecognized option '--bogus'" ]] && ok=1
 "$SASH" --extract mybin source extra >ex.out 2>ex.err; rc=$?
 [[ $ok = 1 && $rc = 1 && ! -s ex.out \
-   && $(<ex.err) = "sash: --extract: unexpected operand 'extra'" ]]; chk cli.86
+   && $(head -1 ex.err) = "sash: --extract: unexpected operand 'extra'" ]]; chk cli.86
 
 # cli.87 -o and -c are each given at most once; the last used to win
 "$SASH" -c 'echo no' -o first-out -o second-out >op.out 2>op.err; rc=$?
@@ -871,6 +874,353 @@ done
 "$SASH" --heap-size=1K --heap-size=64M -c 'echo no' -o two-heaps >op.out 2>op.err; rc=$?
 [[ $ok = 1 && $rc = 1 && ! -s op.out && ! -e two-heaps \
    && $(<op.err) = 'sash: --heap-size= may only be supplied once' ]]; chk cli.89
+
+# cli.90-cli.114 every argument is used as written or refused by name, never
+# silently ignored (DG, 2026-12-25), and standard output follows DD133. Text
+# -o used to be accepted and dropped, `-` and `--` were not understood, an
+# output could overwrite its own input, and a failed write panicked.
+
+# cli.90 a text mode honours -o: the file holds exactly what standard output
+# would have, and standard output carries only the completion line. `-o -`
+# names standard output itself.
+ok=1
+for mode in --emit-ir --emit-c --manifest; do
+    case $mode in
+        --emit-ir) kind='JSON IR' ;;
+        --emit-c) kind='C source' ;;
+        --manifest) kind=manifest ;;
+    esac
+    "$SASH" "$mode" -c '/bin/echo hi' >text.want 2>text.err || ok=0
+    rm -f text.got
+    "$SASH" "$mode" -c '/bin/echo hi' -o text.got >text.out 2>text.err; rc=$?
+    [[ $rc = 0 && ! -s text.err && $(<text.out) = "sash: -c -> text.got ($kind)" \
+       && -s text.want ]] && cmp -s text.want text.got || ok=0
+    "$SASH" "$mode" -c '/bin/echo hi' -o - >text.dash 2>text.err; rc=$?
+    [[ $rc = 0 && ! -s text.err ]] && cmp -s text.want text.dash || ok=0
+done
+[[ $ok = 1 ]]; chk cli.90
+
+# cli.91 extraction honours -o the same way, for either section and from
+# standard input; it used to refuse -o outright
+ok=1
+"$SASH" --extract mybin -o ex.src >ex.out 2>ex.err; rc=$?
+[[ $rc = 0 && ! -s ex.err && $(<ex.out) = 'sash: mybin -> ex.src (embedded source)' \
+   && $(<ex.src) = 'echo hello' ]] || ok=0
+"$SASH" --extract mybin manifest -o ex.man >ex.out 2>ex.err; rc=$?
+[[ $rc = 0 && ! -s ex.err \
+   && $(<ex.out) = 'sash: mybin -> ex.man (embedded manifest)' && -f ex.man ]] || ok=0
+"$SASH" --extract mybin -o - >ex.out 2>ex.err; rc=$?
+[[ $rc = 0 && ! -s ex.err && $(<ex.out) = 'echo hello' ]] || ok=0
+"$SASH" --extract - -o ex.stdin <mybin >ex.out 2>ex.err; rc=$?
+[[ $ok = 1 && $rc = 0 && ! -s ex.err \
+   && $(<ex.out) = 'sash: - -> ex.stdin (embedded source)' \
+   && $(<ex.stdin) = 'echo hello' ]]; chk cli.91
+
+# cli.92 a native binary is never written to standard output; `-o -` used to
+# link a file named `-`
+"$SASH" -c 'echo no' -o - >nat.out 2>nat.err; rc=$?
+[[ $rc = 1 && ! -s nat.out && ! -e ./- \
+   && $(<nat.err) = 'sash: -o -: a native binary cannot be written to standard output' ]]; chk cli.92
+
+# cli.93 a text -o replaces its output as a native one does (DD129): a file
+# is replaced, a symlink by a regular file with its target untouched, and a
+# directory, FIFO or device is refused rather than written through
+printf 'old\n' > text.old
+"$SASH" --emit-ir -c 'echo hi' -o text.old >text.out 2>text.err; rc=$?
+ok=0
+[[ $rc = 0 && ! -s text.err && $(head -c1 text.old) = '{' ]] && ok=1
+printf 'target\n' > text.target; ln -sf text.target text.link
+"$SASH" --emit-ir -c 'echo hi' -o text.link >text.out 2>text.err; rc=$?
+[[ $rc = 0 && ! -s text.err && ! -L text.link && $(head -c1 text.link) = '{' \
+   && $(<text.target) = target ]] || ok=0
+mkdir text.dir; mkfifo text.fifo
+for output in text.dir text.fifo /dev/null; do
+    timeout "${SPEC_COMPILE_TIMEOUT:-$SPEC_TIMEOUT}" "$SASH" --emit-ir -c 'echo hi' -o "$output" \
+        >text.out 2>text.err; rc=$?
+    [[ $rc = 1 && ! -s text.out \
+       && $(<text.err) = "sash: cannot remove previous output $output: not a regular file or symlink" ]] || ok=0
+done
+[[ $ok = 1 && -d text.dir && -p text.fifo && -c /dev/null ]]; chk cli.93
+
+# cli.94 a failed write removes the partial output instead of leaving a
+# truncated artifact under the requested name. Standard error goes to the
+# pipe, which the file-size limit cannot truncate; redirecting the exec'd
+# command itself keeps the subshell's xtrace out of the capture.
+err=$( (trap '' XFSZ
+        exec prlimit --fsize=64 "$SASH" --emit-ir -c 'echo x' -o big.json 2>&1 >/dev/null) ); rc=$?
+[[ $rc = 1 && ! -e big.json \
+   && $err = 'sash: cannot write output big.json: File too large (os error 27)' ]]; chk cli.94
+
+# cli.95 `-` reads the script from standard input in every mode, and names
+# it `-` in diagnostics; it used to be opened as a file named `-`
+printf 'echo from-stdin\n' > in.sash
+ok=1
+"$SASH" - -o stdin-bin <in.sash >in.out 2>in.err; rc=$?
+[[ $rc = 0 && ! -s in.err && $(<in.out) = 'sash: - -> stdin-bin (static binary)' \
+   && $(./stdin-bin) = from-stdin ]] || ok=0
+"$SASH" --emit-ir - <in.sash >in.out 2>in.err; rc=$?
+[[ $rc = 0 && ! -s in.err && $(head -c1 in.out) = '{' ]] || ok=0
+"$SASH" --extract - <stdin-bin >in.out 2>in.err; rc=$?
+[[ $rc = 0 && ! -s in.err && $(<in.out) = 'echo from-stdin' ]] || ok=0
+printf 'x=$HOME\n' | "$SASH" - -o stdin-bad >in.out 2>in.err; rc=$?
+[[ $ok = 1 && $rc = 1 && ! -s in.out && ! -e stdin-bad \
+   && $(<in.err) == '-:1:3: error [SB5018] '* ]]; chk cli.95
+
+# cli.96 `--` ends the options, so a script named like an option compiles,
+# and after it even --help is a file name; `--` used to be unrecognized
+printf 'echo dashed\n' > ./-dashed.sash
+"$SASH" -o dashed-bin -- -dashed.sash >dd.out 2>dd.err; rc=$?
+ok=0
+[[ $rc = 0 && ! -s dd.err && $(<dd.out) = 'sash: -dashed.sash -> dashed-bin (static binary)' \
+   && $(./dashed-bin) = dashed ]] && ok=1
+"$SASH" -- --help >dd.out 2>dd.err; rc=$?
+[[ $ok = 1 && $rc = 1 && ! -s dd.out \
+   && $(<dd.err) = 'sash: --help: No such file or directory (os error 2)' ]]; chk cli.96
+
+# cli.97 a near-miss spelling names the form that would have been accepted
+ok=1
+while IFS='|' read -r token hint; do
+    "$SASH" "$token" -c 'echo no' -o hint-out >hint.out 2>hint.err; rc=$?
+    [[ $rc = 1 && ! -s hint.out && ! -e hint-out \
+       && $(sed -n 1p hint.err) = "sash: unrecognized option '$token'" \
+       && $(sed -n 2p hint.err) = "sash: $hint" \
+       && $(tail -n +3 hint.err) = "$noarg_text" ]] || ok=0
+done <<'EOF'
+--sysroot|--sysroot takes its value in the same argument, as --sysroot=VALUE
+-oout|-o takes its operand as the next argument
+--emit-c=x|--emit-c takes no value
+--extract=mybin|--extract takes its operand as the next argument
+EOF
+[[ $ok = 1 ]]; chk cli.97
+
+# cli.98 a switch is given at most once, like a mode or a value option; a
+# repeat used to be accepted silently
+ok=1
+for args in '--no-taint --no-taint' '--no-taint-cst --no-taint-cst' '--trace --trace' \
+            '--emit-ir --skip-regex-validation --skip-regex-validation'; do
+    read -ra argv <<< "$args"
+    "$SASH" "${argv[@]}" -c 'echo no' -o repeat-out >rep.out 2>rep.err; rc=$?
+    [[ $rc = 1 && ! -s rep.out && ! -e repeat-out \
+       && $(<rep.err) = "sash: ${argv[-1]} may only be supplied once" ]] || ok=0
+done
+[[ $ok = 1 ]]; chk cli.98
+
+# cli.99 --no-taint and --no-taint-cst are alternatives: together they are
+# refused in either order, naming the second
+ok=1
+for pair in '--no-taint --no-taint-cst' '--no-taint-cst --no-taint'; do
+    read -r first second <<< "$pair"
+    "$SASH" "$first" "$second" -c 'echo no' -o pair-out >pair.out 2>pair.err; rc=$?
+    [[ $rc = 1 && ! -s pair.out && ! -e pair-out \
+       && $(<pair.err) = "sash: $second cannot be used with $first" ]] || ok=0
+done
+[[ $ok = 1 ]]; chk cli.99
+
+# cli.100 --heap-size= sizes the heap of a native or C program and is refused
+# by the modes that produce none (cli.85 has --extract); --emit-ir and
+# --manifest used to accept it silently. The mode is checked before the value.
+ok=1
+for args in '--emit-ir --heap-size=1M' '--manifest --heap-size=1M' '--emit-ir --heap-size=abc'; do
+    read -r mode heap <<< "$args"
+    "$SASH" "$mode" "$heap" -c 'echo no' >heap.out 2>heap.err; rc=$?
+    [[ $rc = 1 && ! -s heap.out \
+       && $(<heap.err) = "sash: $heap cannot be used with $mode" ]] || ok=0
+done
+"$SASH" --emit-c --heap-size=1M -c 'echo yes' >heap.out 2>heap.err; rc=$?
+[[ $ok = 1 && $rc = 0 && ! -s heap.err ]] && grep -q 1048576 heap.out; chk cli.100
+
+# cli.101 an empty operand or value is refused by name rather than taken as a
+# file name or a default (the native-only values: cli.50)
+ok=1
+"$SASH" -c 'echo no' -o '' >empty.out 2>empty.err; rc=$?
+[[ $rc = 1 && ! -s empty.out && $(<empty.err) = "sash: '-o' needs a nonempty operand" ]] || ok=0
+"$SASH" --extract '' >empty.out 2>empty.err; rc=$?
+[[ $rc = 1 && ! -s empty.out \
+   && $(<empty.err) = "sash: '--extract' needs a nonempty operand" ]] || ok=0
+for value in --sysroot= --heap-size=; do
+    "$SASH" "$value" -c 'echo no' -o empty-value >empty.out 2>empty.err; rc=$?
+    [[ $rc = 1 && ! -s empty.out && ! -e empty-value \
+       && $(<empty.err) = "sash: $value needs a nonempty value" ]] || ok=0
+done
+"$SASH" '' -o empty-input >empty.out 2>empty.err; rc=$?
+[[ $ok = 1 && $rc = 1 && ! -s empty.out && ! -e empty-input \
+   && $(<empty.err) = 'sash: the input file name is empty' ]]; chk cli.101
+
+# cli.102 options and operands come in any order: a mode after the script,
+# and extraction's section before --extract BINARY
+printf 'echo ordered\n' > ord.sash
+"$SASH" --emit-ir ord.sash >ord.want 2>ord.err; rc=$?
+"$SASH" ord.sash --emit-ir >ord.got 2>>ord.err; rc2=$?
+ok=0
+[[ $rc = 0 && $rc2 = 0 && ! -s ord.err && -s ord.want ]] && cmp -s ord.want ord.got && ok=1
+"$SASH" --extract mybin source >ord.want 2>ord.err; rc=$?
+"$SASH" source --extract mybin >ord.got 2>>ord.err; rc2=$?
+[[ $ok = 1 && $rc = 0 && $rc2 = 0 && ! -s ord.err && -s ord.want ]] \
+    && cmp -s ord.want ord.got; chk cli.102
+
+# cli.103 an output that is an input file, by any name, is refused before
+# anything is written; the script used to be replaced by its own binary, and
+# the runtime archive by the program linked from it
+printf 'echo same\n' > same.sash
+cp same.sash same.keep
+ln -sf same.sash same.link
+ln -f same.sash same.hard
+ok=1
+for args in 'same.sash same.sash' '--emit-ir same.sash same.sash' \
+            'same.sash same.link' 'same.sash same.hard'; do
+    read -ra argv <<< "$args"
+    output=${argv[-1]}; unset 'argv[-1]'
+    "$SASH" "${argv[@]}" -o "$output" >same.out 2>same.err; rc=$?
+    [[ $rc = 1 && ! -s same.out \
+       && $(<same.err) = "sash: output $output is the same file as the source file same.sash" ]] \
+        && cmp -s same.sash same.keep || ok=0
+done
+"$SASH" - -o same.sash <same.sash >same.out 2>same.err; rc=$?
+[[ $rc = 1 && ! -s same.out \
+   && $(<same.err) = 'sash: output same.sash is the same file as standard input' ]] \
+    && cmp -s same.sash same.keep && [[ -L same.link ]] || ok=0
+cp mybin same.bin
+"$SASH" --extract same.bin -o same.bin >same.out 2>same.err; rc=$?
+[[ $rc = 1 && ! -s same.out \
+   && $(<same.err) = 'sash: output same.bin is the same file as the binary same.bin' ]] \
+    && cmp -s same.bin mybin || ok=0
+cp "$SASH_RT_LIB" same-rt.a
+"$SASH" --runtime-lib=same-rt.a -c 'echo no' -o same-rt.a >same.out 2>same.err; rc=$?
+[[ $ok = 1 && $rc = 1 && ! -s same.out \
+   && $(<same.err) = 'sash: output same-rt.a is the same file as the runtime archive same-rt.a' ]] \
+    && cmp -s same-rt.a "$SASH_RT_LIB"; chk cli.103
+
+# cli.104 a failed write to standard output is reported with status 1
+# (DD133 rule 2); every mode used to panic with status 101
+ok=1
+for args in '--help' '--emit-ir' '--emit-c' '--manifest' '--extract mybin'; do
+    read -ra argv <<< "$args"
+    [[ $args = --extract* ]] || argv+=(-c '/bin/echo hi')
+    "$SASH" "${argv[@]}" >/dev/full 2>full.err; rc=$?
+    [[ $rc = 1 \
+       && $(<full.err) = 'sash: standard output: No space left on device (os error 28)' ]] || ok=0
+done
+[[ $ok = 1 ]]; chk cli.104
+
+# cli.105 when only a native build's completion line fails, the status is 1
+# and the finished binary stays (DD133 rule 4): reported for a full device,
+# quiet for a closed pipe (rule 2)
+"$SASH" -c 'echo full' -o full-bin >/dev/full 2>full.err; rc=$?
+ok=0
+[[ $rc = 1 && $(./full-bin) = full \
+   && $(<full.err) = 'sash: standard output: No space left on device (os error 28)' ]] && ok=1
+mkfifo pipe.fifo
+exec 8<>pipe.fifo 9>pipe.fifo 8<&-
+"$SASH" -c 'echo piped' -o pipe-bin >&9 2>pipe.err; rc=$?
+exec 9>&-
+[[ $ok = 1 && $rc = 1 && ! -s pipe.err && $(./pipe-bin) = piped ]]; chk cli.105
+
+# cli.106 a closed pipe ends any other output quietly with status 1; it used
+# to panic, and --extract exited 0 as though it had delivered
+exec 8<>pipe.fifo 9>pipe.fifo 8<&-
+ok=1
+for args in '--help' '--emit-ir' '--emit-c' '--manifest' '--extract mybin' \
+            '--emit-ir -o pipe.json'; do
+    read -ra argv <<< "$args"
+    [[ $args = --extract* || $args = --help ]] || argv+=(-c '/bin/echo hi')
+    "$SASH" "${argv[@]}" >&9 2>pipe.err; rc=$?
+    [[ $rc = 1 && ! -s pipe.err ]] || ok=0
+done
+exec 9>&-
+[[ $ok = 1 && $(head -c1 pipe.json) = '{' ]]; chk cli.106
+
+# cli.107 an unwritable standard error does not turn a refusal, or a failed
+# write to standard output, into a panic: the status stays 1 (DD133 rule 2)
+ok=1
+for args in '--bogus' '-c x=$HOME -o stderr-full'; do
+    read -ra argv <<< "$args"
+    "$SASH" "${argv[@]}" >/dev/null 2>/dev/full; rc=$?
+    [[ $rc = 1 ]] || ok=0
+done
+"$SASH" --emit-ir -c 'echo x' >/dev/full 2>/dev/full; rc=$?
+[[ $ok = 1 && $rc = 1 && ! -e stderr-full ]]; chk cli.107
+
+# cli.108 a standard stream opened the wrong way is an error, not lost data:
+# output to a read-only stdout used to exit 0 with nothing written
+: > bad.sink
+ok=1
+"$SASH" --emit-ir -c 'echo x' 1<bad.sink 2>bad.err; rc=$?
+[[ $rc = 1 && ! -s bad.sink \
+   && $(<bad.err) = 'sash: standard output: Bad file descriptor (os error 9)' ]] || ok=0
+for args in '- -o bad-in' '--extract -'; do
+    read -ra argv <<< "$args"
+    "$SASH" "${argv[@]}" 0>>bad.sink >bad.out 2>bad.err; rc=$?
+    [[ $rc = 1 && ! -s bad.out \
+       && $(<bad.err) = 'sash: standard input: Bad file descriptor (os error 9)' ]] || ok=0
+done
+[[ $ok = 1 && ! -e bad-in ]]; chk cli.108
+
+# cli.109 an inherited closed stdout is an explicit discard, not a failure
+# (DD133 rule 3); a compile error still fails. Unchanged: a preservation pin.
+"$SASH" --emit-ir -c 'echo x' >&- 2>closed.err; rc=$?
+ok=0
+[[ $rc = 0 && ! -s closed.err ]] && ok=1
+"$SASH" -c 'x=$HOME' -o closed-bin >&- 2>closed.err; rc=$?
+[[ $ok = 1 && $rc = 1 && ! -e closed-bin && $(<closed.err) == *'[SB5018]'* ]]; chk cli.109
+
+# cli.110 an argument that is not UTF-8 is refused by name, wherever it
+# stands; it used to panic
+ok=1
+for spelling in input output inline; do
+    case $spelling in
+        input) argv=($'\xff.sh'); shown='\xFF.sh' ;;
+        output) argv=(-c 'echo no' -o $'\xff'); shown='\xFF' ;;
+        inline) argv=(-c $'echo \xff' -o nonutf8-bin); shown='echo \xFF' ;;
+    esac
+    "$SASH" "${argv[@]}" >nonutf8.out 2>nonutf8.err; rc=$?
+    [[ $rc = 1 && ! -s nonutf8.out \
+       && $(<nonutf8.err) = "sash: argument \"$shown\" is not valid UTF-8" ]] || ok=0
+done
+[[ $ok = 1 && ! -e $'\xff' && ! -e nonutf8-bin ]]; chk cli.110
+
+# cli.111 a help token wins over anything else on the line, an argument that
+# is not UTF-8 included, but an option's operand is taken verbatim even when
+# it reads --help
+"$SASH" --bogus --emit-c --emit-ir --help >help.out 2>help.err; rc=$?
+ok=0
+[[ $rc = 0 && ! -s help.err && $(<help.out) = "$help_text" ]] && ok=1
+"$SASH" $'\xff' --help >help.out 2>help.err; rc=$?
+[[ $rc = 0 && ! -s help.err && $(<help.out) = "$help_text" ]] || ok=0
+"$SASH" --emit-ir -o --help -c 'echo x' >help.out 2>help.err; rc=$?
+[[ $ok = 1 && $rc = 0 && ! -s help.err && $(<help.out) = 'sash: -c -> --help (JSON IR)' \
+   && $(head -c1 ./--help) = '{' ]]; chk cli.111
+rm -f ./--help
+
+# cli.112 a script named only by the suffix keeps it in the default output
+# name instead of stripping the name to nothing; linking used to fail
+mkdir suffix
+printf 'echo suffix\n' > .sh
+printf 'echo nested\n' > suffix/.sh
+"$SASH" .sh >suffix.out 2>suffix.err; rc=$?
+ok=0
+[[ $rc = 0 && ! -s suffix.err && $(<suffix.out) = 'sash: .sh -> .sh.out (static binary)' \
+   && $(./.sh.out) = suffix ]] && ok=1
+"$SASH" suffix/.sh >suffix.out 2>suffix.err; rc=$?
+[[ $ok = 1 && $rc = 0 && ! -s suffix.err \
+   && $(<suffix.out) = 'sash: suffix/.sh -> suffix/.sh.out (static binary)' \
+   && $(./suffix/.sh.out) = nested ]]; chk cli.112
+
+# cli.113 options without an input say what is missing before the usage;
+# only the bare usage used to be printed
+"$SASH" --no-taint >noin.out 2>noin.err; rc=$?
+[[ $rc = 1 && ! -s noin.out && $(head -1 noin.err) = 'sash: no input script' \
+   && $(tail -n +2 noin.err) = "$noarg_text" ]]; chk cli.113
+
+# cli.114 a --heap-size= value ending in a multibyte character is refused
+# like any other malformed size; it used to panic, because the last byte was
+# cut off as a suffix before the suffix was checked
+ok=1
+for value in 5é é; do
+    "$SASH" --heap-size="$value" -c 'echo no' -o heap-utf8 >heap.out 2>heap.err; rc=$?
+    [[ $rc = 1 && ! -s heap.out && ! -e heap-utf8 \
+       && $(<heap.err) = "sash: --heap-size=$value: expected a positive size like 512K, 64M, or 2G" ]] || ok=0
+done
+[[ $ok = 1 ]]; chk cli.114
 
 "$SASH" '--linker=ld --version' -c 'echo no' -o linker-string >native.out 2>native.err; rc=$?
 [[ $rc = 1 && ! -s native.out && ! -e linker-string \

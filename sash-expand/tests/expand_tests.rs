@@ -540,6 +540,19 @@ fn input_errors_and_nesting_limit() {
     let output = stdin_output(&[b'A', b'=', 0xff], &[], &[]);
     assert_eq!(output.status.code(), Some(1));
     assert!(String::from_utf8(output.stderr).unwrap().contains("UTF-8"));
+    // `io::stdin()` read a write-only descriptor as empty input (journal 737).
+    for (args, label) in [(vec![], "<stdin>"), (vec!["-"], "-")] {
+        let stdin = std::fs::OpenOptions::new()
+            .write(true)
+            .open(fixture.path())
+            .unwrap();
+        let output = command().args(args).stdin(stdin).output().unwrap();
+        assert_eq!(output.status.code(), Some(1));
+        assert!(output.stdout.is_empty());
+        let error = String::from_utf8(output.stderr).unwrap();
+        let expected = format!("sash-expand: {label}: Bad file descriptor");
+        assert!(error.starts_with(&expected), "{error}");
+    }
     expand_fails("A=a\0b\n");
     let nested = format!("A={}x{}\n", "${X:-".repeat(80), "}".repeat(80));
     assert!(expand_fails(&nested).contains("nesting"));

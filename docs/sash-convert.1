@@ -1,4 +1,4 @@
-.TH SASH-CONVERT 1 "2026-11-12" "safebash" "User Commands"
+.TH SASH-CONVERT 1 "2026-12-25" "safebash" "User Commands"
 .SH NAME
 sash-convert \- translate Bash source into a safebash starting point
 .SH SYNOPSIS
@@ -15,12 +15,14 @@ It is a separate source-conversion tool, not a mode of
 It does not execute the input, compile the output, or prove that the two
 programs are equivalent.
 .PP
-With no input filename, it reads standard input.
+With no input filename, or with
+.B \-
+as the filename, it reads standard input.
 Otherwise it reads the named file.
 Input must be UTF-8.
 Output goes to standard output unless
 .B \-o
-is supplied.
+names a file.
 The recommended suffix for generated safebash source is
 .BR .sb ;
 the converter does not choose an output filename automatically.
@@ -41,27 +43,30 @@ Manual-review annotations are produced independently of this option.
 See BUGS before using annotated output.
 .TP
 .BI "\-o " output.sb
-Write to the named file instead of standard output.
+Write to the named file instead of standard output;
+.B "\-o \-"
+names standard output itself.
 An existing file is replaced; no backup is made.
+An output that is the input file, by any name, is refused before
+anything is converted.
 .TP
 .B \-h, \-\-help
 Print usage to standard error and exit 0.
 .PP
-These are the supported options.
+These are the supported options;
+.B \-o
+may be given only once.
 There is no
 .BR \-\-emit-source ,
 .BR \-\-nolint ,
 or
 .B \-\-version
 option.
-Neither
-.B \-
-as a stdin alias nor
 .B \-\-
-as an option terminator is implemented.
-Omit the input filename to read stdin; prefix a dash-leading filename
-with a directory such as
-.BR ./ .
+ends the options, so that a later argument beginning with a dash is the
+input filename.
+At most one input filename is accepted, and every argument must be valid
+UTF-8.
 .SH REVIEW ANNOTATIONS
 .TP
 .B "# MANUAL:"
@@ -106,7 +111,8 @@ Conversion and output completed, or help was requested.
 The generated program can still require manual changes.
 .TP
 .B 1
-An invocation, input or output error was reported.
+An invocation, input or output error occurred.
+Each is reported on standard error, except a closed pipe on standard output.
 .SH EXAMPLES
 Given
 .BR input.bash :
@@ -143,6 +149,10 @@ mid-line.
 The comment can hide later code or become part of a string, changing
 the generated program.
 Review comment placement; successful conversion does not detect this defect.
+.PP
+A standard input already closed when
+.B sash-convert
+starts reads as an empty script.
 .SH SEE ALSO
 .BR sash (1),
 .BR sash-getopt (1),

@@ -160,6 +160,26 @@ All compiler logic lives in `lib.rs`. Internal modules use
 `pub(crate)` — Rust warns on dead code. Modules used by
 integration tests are `pub`.
 
+`cli.rs` owns `sash`'s whole command-line grammar: one option table
+(operand kind and the modes each option affects), the exclusive groups and
+help precedence. A new option is a table row, never a second ad hoc check
+in `lib.rs`. Each option is given at most once, only in a mode it affects,
+and nothing is silently ignored (DG, 2026-12-25, journal 737). The QEMU
+bridge mirrors this grammar's operand rules, and sash-convert's, to map
+paths (`sash_arguments` and `converter_arguments` in
+`contrib/qemu-spec.py`), and leaves the other refusals to the guest's
+compiler. Change that copy, and its host controls in `qemu-spec-check.py`,
+in the same commit as the grammar.
+
+**std hides stream errors from Rust CLIs.** Before `main`, std reopens a
+closed descriptor 0, 1 or 2 on `/dev/null`, so a closed stdout is already
+a discard and a closed stdin reads as empty; no `fcntl` check after that
+can see either. `std::io::stdout()` reports EBADF as success and `stdin()`
+as end of input, which loses output sent to a read-only descriptor. Write
+and read the standard streams through a duplicate (`try_clone_to_owned`) or
+raw `rustix`, as every Rust tool here does (DD#133's Implementation
+section).
+
 ### Pipeline
 
 hand-written parser (logos lexer + recursive descent) → Program (AST,
@@ -217,6 +237,7 @@ preprocessor and global `ARITH_MAP` are gone.)
 ### Key source files (`sash/src/`)
 
 - `lib.rs` — entry point, cli_main
+- `cli.rs` — the `sash` command-line grammar (option table, modes, help)
 - `parse/` — hand-written lexer + recursive-descent parser → Program/AST
   - `mod.rs` — parse module root
   - `logos_tokens.rs` — logos `Tok` enum (lexer tokens)
@@ -714,6 +735,13 @@ once because they share one. **It renders identically to a real regression.**
 Match the full code shape, `grep -cE 'SB[0-9]{4}'`, never a bare `SB`; and
 reproduce an intermittent failure deterministically (recreate the directory by
 name) before and after the fix, or you have not fixed it.
+
+**Nor may a capture collect the harness's xtrace.** The spec file runs under
+`set -x` with stderr on the trace, so a subshell or group redirected as a
+whole, `err=$( (cmd) 2>&1 )` or `{ …; } 2>&1`, captures the trace lines of
+every command inside it along with the program's stderr. A simple command's
+own redirection does not: write `"$SASH" … 2>err.txt` and read the file
+(journal 737).
 
 **`plan=` inside a spec file is per-mode, not per-sweep.** It is +N even in a
 dual-mode file -- the file runs once per mode and `plan` is compared against

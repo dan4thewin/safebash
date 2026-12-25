@@ -1,4 +1,4 @@
-.TH SASH-GETOPT 1 "2026-11-12" "safebash" "User Commands"
+.TH SASH-GETOPT 1 "2026-12-25" "safebash" "User Commands"
 .SH NAME
 sash-getopt \- normalize command options into NUL-terminated fields
 .SH SYNOPSIS
@@ -144,7 +144,14 @@ An error in the arguments being parsed.
 An invalid invocation of the helper.
 .TP
 .B 3
-Memory allocation failed.
+Memory allocation failed, or the output could not be written to standard
+output.
+A closed pipe is not reported: it ends the command with
+.BR SIGPIPE ,
+or with status 3 if that signal is ignored.
+A standard output already closed when
+.B sash-getopt
+starts discards the output.
 .TP
 .B 4
 The

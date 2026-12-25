@@ -1,3 +1,14 @@
+/// Write one diagnostic line to standard error. A failed write goes
+/// unreported: there is nowhere left to report it, and every caller is about
+/// to exit 1, which says the same. `eprintln!` panicked instead, exiting 101
+/// (journal 737).
+macro_rules! report {
+    ($($arg:tt)*) => {{
+        use std::io::Write as _;
+        let _ = writeln!(std::io::stderr().lock(), $($arg)*);
+    }};
+}
+
 // Modules used by integration tests — must be pub
 pub mod emit_c;
 pub mod emit_ir;
@@ -8,6 +19,7 @@ pub mod parse;
 pub(crate) mod bindings;
 pub(crate) mod capture;
 pub(crate) mod capture_purity;
+pub(crate) mod cli;
 pub mod codegen;
 pub(crate) mod diagnostic;
 pub(crate) mod function_facts;
@@ -204,16 +216,22 @@ fn read_squashfs_listing(image: &str) -> Result<HashMap<String, SquashEntry>, St
 ///
 /// A successful read *primes* the cache, so `unsquashfs` runs exactly once
 /// even though the check happens long before the first path lookup.
-fn check_sysroot(path: &str) {
-    if let Some(why) = sysroot_fault(path) {
-        eprintln!("sash: --sysroot={path}: {why}");
-        std::process::exit(1);
+fn check_sysroot(path: &str) -> Result<(), String> {
+    match sysroot_fault(path) {
+        Some(why) => Err(format!("--sysroot={path}: {why}")),
+        None => Ok(()),
     }
+}
+
+/// A `.squashfs`/`.sqsh` sysroot is an image read with `unsquashfs`; any other
+/// is a directory.
+fn is_image(path: &str) -> bool {
+    path.ends_with(".squashfs") || path.ends_with(".sqsh")
 }
 
 /// Why `path` cannot serve as a resolution root, or `None` if it can.
 fn sysroot_fault(path: &str) -> Option<String> {
-    if path.ends_with(".squashfs") || path.ends_with(".sqsh") {
+    if is_image(path) {
         return image_sysroot_fault(path);
     }
     dir_sysroot_fault(path)
@@ -330,9 +348,7 @@ fn squashfs_path_facts(sysroot: &str, path: &str) -> Result<PathFacts, PathMiss>
 /// `.squashfs`/`.sqsh` image, or — with no `--sysroot` — the build host.
 pub(crate) fn root_path_facts(sysroot: &Option<String>, path: &str) -> Result<PathFacts, PathMiss> {
     match sysroot {
-        Some(sr) if sr.ends_with(".squashfs") || sr.ends_with(".sqsh") => {
-            squashfs_path_facts(sr, path)
-        }
+        Some(sr) if is_image(sr) => squashfs_path_facts(sr, path),
         Some(sr) => host_path_facts(&format!("{}{}", sr, path)),
         None => host_path_facts(path),
     }
@@ -373,87 +389,116 @@ fn kind_from_metadata(md: &std::fs::Metadata) -> FileKind {
     }
 }
 
-/// The one usage text. Every call site prints this — there used to be three
-/// different strings, each advertising a different subset of the real flags.
-///
-/// `--no-taint-cst` is deliberately absent (DG, 2026-09-12): it is a testing
-/// aid, not a general-use flag. It is still accepted; it is just not
-/// advertised here. `docs/sash.1` documents it, marked as such.
-const USAGE: &str = "\
-Usage: sash [OPTION]... <script.sh>
-       sash [OPTION]... -c 'script'
-       sash --extract <binary> [source|manifest]
-
-  -c 'script'         compile SCRIPT, given inline
-  -o <output>         write the binary to OUTPUT
-  -h, --help          print this help on stdout and exit 0
-  --emit-c            emit C source on stdout instead of a binary
-  --emit-ir           emit structured JSON IR and checked facts on stdout (DD#104)
-  --skip-regex-validation
-                      leave regex syntax validation to the IR consumer (requires --emit-ir)
-  --manifest          print the program manifest on stdout
-  --extract <binary> [section]
-                      print an embedded section of BINARY: source
-                      (default) or manifest (DD#45, DD#109)
-  --no-taint          disable all taint checking (DD#82 escape hatch)
-  --trace             link the debug runtime: fork, exec, reap, cd, exit and
-                      NB notes are recorded to fd 99 (trial DD#138)
-  --heap-size=<size>  heap reservation, e.g. 512K, 64M, 2G (default 256M)
-  --target=<arch>     native Linux target: aarch64 or x86_64 (default host)
-  --runtime-lib=FILE  target runtime archive (required for cross-compilation)
-  --linker=PROGRAM    GNU-ld-compatible linker (required for cross-compilation)
-  --sysroot=<path>    resolve external commands under PATH";
-
-/// Every `--` flag the driver accepts. An unknown one used to be collected
-/// and never looked at, so `sash --emit-C f.sash` silently produced a native
-/// ELF and exited 0 — a different artifact than the one asked for.
-/// `--sysroot=` is prefix-matched rather than listed, since it carries a
-/// value in the same token.
-const KNOWN_FLAGS: &[&str] = &[
-    "--emit-c",
-    "--emit-ir",
-    "--skip-regex-validation",
-    "--manifest",
-    "--no-taint",
-    "--no-taint-cst",
-    "--trace",
-    "--help",
-];
-
-/// Converter-only flags (DD#57). Recognised so the diagnostic can point at
-/// `sash-convert` rather than reporting a plain unknown flag.
-const CONVERTER_FLAGS: &[&str] = &["--emit-source", "--annotate", "--nolint"];
-
-fn is_known_flag(flag: &str) -> bool {
-    KNOWN_FLAGS.contains(&flag)
-        || flag.starts_with("--sysroot=")
-        || flag.starts_with("--heap-size=")
-        || native::is_option(flag)
+/// The `sash` command. `args` is the whole argument vector, program name
+/// first; `cli` owns the grammar.
+pub fn cli_main(args: Vec<std::ffi::OsString>) {
+    let args = args.get(1..).unwrap_or_default();
+    let text: Vec<String> = args
+        .iter()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    let parsed = cli::parse(&text);
+    if !matches!(parsed, Ok(cli::Cli::Help)) {
+        refuse_non_utf8(args);
+    }
+    match parsed.unwrap_or_else(cli_error) {
+        cli::Cli::Help => write_stdout(&format!("{}\n", cli::USAGE)),
+        cli::Cli::Extract(request) => extract(&request),
+        cli::Cli::Compile(parsed) => compile(&parsed),
+    }
 }
 
-pub fn cli_main(args: Vec<String>) {
-    if args.len() < 2 {
-        eprintln!("{USAGE}");
-        std::process::exit(1);
+/// Refuse an argument that is not UTF-8, unless a help option wins first.
+/// Parsing sees such an argument with its invalid bytes replaced, which
+/// changes no option's spelling: every option name is ASCII. `std::env::args`
+/// panicked on it, exiting 101 (journal 737).
+fn refuse_non_utf8(args: &[std::ffi::OsString]) {
+    if let Some(arg) = args.iter().find(|arg| arg.to_str().is_none()) {
+        fatal(format!("argument {arg:?} is not valid UTF-8"))
     }
+}
 
-    if args[1] == "--extract" {
-        dump_sash_source(&args);
-        return;
+/// Report a refused command line, with the usage text when it is malformed.
+fn cli_error<T>(error: cli::CliError) -> T {
+    for line in &error.lines {
+        report!("sash: {line}");
     }
-
-    let parsed = parse_cli_args(&args);
-    let input = parsed.input;
-    let source = read_source(input, parsed.inline_source);
-
-    apply_and_check_flags(&parsed.flags);
-
-    let mut prepared = prepare_program(input, &source, &parsed.flags);
-    if maybe_emit_alt_output(input, &parsed.flags, &mut prepared) {
-        return;
+    if error.usage {
+        report!("{}", cli::USAGE);
     }
+    std::process::exit(1)
+}
 
-    compile_native(input, &source, &mut prepared, &parsed);
+/// Report `sash: MESSAGE` and exit 1.
+fn fatal<T>(message: String) -> T {
+    report!("sash: {message}");
+    std::process::exit(1)
+}
+
+/// Write to standard output, under DD#133: a closed pipe exits 1 without a
+/// diagnostic, and any other failure is reported and exits 1. `print!`
+/// panicked on both, exiting 101 (journal 737).
+fn write_stdout(text: &str) {
+    use std::io::Write as _;
+    match std_stream(&std::io::stdout()).and_then(|mut out| out.write_all(text.as_bytes())) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => std::process::exit(1),
+        Err(e) => fatal(format!("standard output: {e}")),
+    }
+}
+
+/// A standard stream as a file of its own. `std::io::stdout()` and `stdin()`
+/// report EBADF as success, which loses output sent to a read-only
+/// descriptor and reads a write-only one as empty (journal 737). A closed
+/// stream cannot reach this: std reopens it on /dev/null before `main`, the
+/// discard DD#133 accepts.
+fn std_stream(stream: &impl std::os::fd::AsFd) -> std::io::Result<std::fs::File> {
+    stream.as_fd().try_clone_to_owned().map(std::fs::File::from)
+}
+
+/// Build the native binary, or a text mode's output.
+fn compile(parsed: &cli::ParsedCli<'_>) {
+    configure(parsed);
+    match &parsed.backend {
+        cli::Backend::Native(options) => {
+            let output = native_output_path(parsed);
+            let (source, mut prepared) = prepare_input(parsed, Some(&output));
+            compile_native(
+                parsed.input,
+                &source,
+                &mut prepared,
+                &parsed.flags,
+                &output,
+                options,
+            );
+        }
+        cli::Backend::Text(mode) => {
+            let (_, mut prepared) = prepare_input(parsed, parsed.output_path);
+            let (text, what) = text_output(parsed.input, &parsed.flags, &mut prepared, *mode);
+            deliver(&text, parsed.input, parsed.output_path, what);
+        }
+    }
+}
+
+/// Apply the settings the passes read globally. A sysroot is checked before
+/// compilation starts.
+fn configure(parsed: &cli::ParsedCli<'_>) {
+    if let Some(path) = parsed.sysroot {
+        check_sysroot(path).unwrap_or_else(fatal);
+        set_sysroot(path.to_string());
+    }
+    if let Some(bytes) = parsed.heap_size {
+        set_heap_size(bytes);
+    }
+}
+
+/// Read and check the program, once its output is known not to be one of its
+/// inputs.
+fn prepare_input(parsed: &cli::ParsedCli<'_>, output: Option<&str>) -> (String, PreparedProgram) {
+    check_output(output, &compile_inputs(parsed));
+    let source = read_source(parsed.input, parsed.inline_source);
+    let prepared = prepare_program(parsed.input, &source, &parsed.flags);
+    (source, prepared)
 }
 
 struct CheckedSource {
@@ -661,111 +706,6 @@ fn parse_and_resolve(
     (program, commands)
 }
 
-/// Apply `--sysroot=`. Flag *validity* is checked earlier, in
-/// `check_flags`, so an unknown or converter-only flag is rejected before
-/// the source file is even read.
-fn apply_and_check_flags(flags: &[&str]) {
-    for flag in flags {
-        if let Some(path) = flag.strip_prefix("--sysroot=") {
-            set_sysroot(path.to_string());
-        }
-        if let Some(size) = flag.strip_prefix("--heap-size=") {
-            set_heap_size(parse_heap_size(size));
-        }
-    }
-}
-
-/// Split a size operand into its digit run and its multiplier.
-fn heap_size_scale(spec: &str) -> (&str, usize) {
-    let body = &spec[..spec.len().saturating_sub(1)];
-    match spec.as_bytes().last() {
-        Some(b'K' | b'k') => (body, 1024),
-        Some(b'M' | b'm') => (body, 1024 * 1024),
-        Some(b'G' | b'g') => (body, 1024 * 1024 * 1024),
-        _ => (spec, 1),
-    }
-}
-
-/// Parse a `--heap-size=` operand into bytes.
-///
-/// Rejects junk, zero, and overflow rather than clamping: a heap that
-/// silently differs from the one asked for would resurface much later as an
-/// unexplained `out of memory`, far from its cause.
-fn parse_heap_size(spec: &str) -> usize {
-    let (digits, scale) = heap_size_scale(spec);
-    let bytes = if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        None
-    } else {
-        digits
-            .parse::<usize>()
-            .ok()
-            .and_then(|n| n.checked_mul(scale))
-    };
-    match bytes {
-        Some(n) if n > 0 => n,
-        _ => {
-            eprintln!("sash: --heap-size={spec}: expected a positive size like 512K, 64M, or 2G");
-            eprintln!("{USAGE}");
-            std::process::exit(1);
-        }
-    }
-}
-
-/// Handle `--help`, then refuse unknown, conflicting or repeated flags.
-///
-/// `--help` used to be collected as an unknown flag, leave no positional
-/// input, and fall into the "no input" branch — usage on *stderr* with exit
-/// 1. It now prints on stdout and exits 0.
-fn check_flags(flags: &[&str]) {
-    print_help_if_asked(flags);
-    reject_converter_flags(flags);
-    native::check_mode_flags(flags).unwrap_or_else(native_error);
-    check_regex_mode_flags(flags);
-    reject_unrecognized_flags(flags);
-    for prefix in ["--sysroot=", "--heap-size="] {
-        require_single_value(flags, prefix);
-    }
-}
-
-fn print_help_if_asked(flags: &[&str]) {
-    if flags.contains(&"--help") {
-        println!("{USAGE}");
-        std::process::exit(0);
-    }
-}
-
-fn reject_converter_flags(flags: &[&str]) {
-    if let Some(f) = flags.iter().find(|f| CONVERTER_FLAGS.contains(*f)) {
-        eprintln!("sash: '{f}' is not a valid flag — use sash-convert for source transformations");
-        std::process::exit(1);
-    }
-}
-
-fn reject_unrecognized_flags(flags: &[&str]) {
-    if let Some(f) = flags.iter().find(|f| !is_known_flag(f)) {
-        eprintln!("sash: unrecognized option '{f}'");
-        eprintln!("{USAGE}");
-        std::process::exit(1);
-    }
-}
-
-/// A repeated value flag used to keep one value silently. `--sysroot=` was
-/// validated at its first value and applied at its last, so an invalid root
-/// surfaced as a missing command blamed on the source.
-fn require_single_value(flags: &[&str], prefix: &str) {
-    if flags.iter().filter(|f| f.starts_with(prefix)).count() > 1 {
-        eprintln!("sash: {prefix} may only be supplied once");
-        std::process::exit(1);
-    }
-}
-
-fn check_regex_mode_flags(flags: &[&str]) {
-    if flags.contains(&"--skip-regex-validation") && !flags.contains(&"--emit-ir") {
-        eprintln!("sash: --skip-regex-validation requires --emit-ir");
-        std::process::exit(1);
-    }
-}
-
 /// Structural validation rules (DD-level rejections of unsupported bash
 /// constructs: heredocs, export/declare, flat map literals, …), in batches.
 /// Exits the process on the first failing batch. Runs before command
@@ -851,7 +791,7 @@ fn run_ssa_taint_gate(input: &str, prepared: &mut PreparedProgram, flags: &[&str
     let taint_ices = ssa_taint::verify_ssa_taint(ssa);
     if !taint_ices.is_empty() {
         for ice in &taint_ices {
-            eprintln!("{}: {}", input, ssa.source_names.restore(ice));
+            report!("{}: {}", input, ssa.source_names.restore(ice));
         }
         std::process::exit(1);
     }
@@ -999,7 +939,7 @@ fn transform_or_exit(input: &str, source: &CheckedSource) -> crate::ssa::SsaProg
     );
     if !diags.is_empty() {
         for d in &diags {
-            eprintln!("{}:{}", input, source.names.restore(d));
+            report!("{}:{}", input, source.names.restore(d));
         }
         std::process::exit(1);
     }
@@ -1014,8 +954,8 @@ enum AltOutput {
     Manifest,
 }
 
-/// The terminal mode requested, if any. `native::check_mode_flags` refuses a
-/// second one, so note admission and the output cannot disagree.
+/// The terminal mode requested, if any. `cli::parse` refuses a second one,
+/// so note admission and the output cannot disagree.
 fn alt_output(flags: &[&str]) -> Option<AltOutput> {
     if flags.contains(&"--emit-ir") {
         Some(AltOutput::Ir)
@@ -1028,107 +968,75 @@ fn alt_output(flags: &[&str]) -> Option<AltOutput> {
     }
 }
 
-/// Handle the terminal "emit an alternative output and exit" flags
-/// (`--emit-ir`, `--emit-c`, `--manifest`). Returns `true` if one
-/// fired (caller should return); `false` if none matched (caller
-/// proceeds to native codegen).
-fn maybe_emit_alt_output(input: &str, flags: &[&str], prepared: &mut PreparedProgram) -> bool {
-    match alt_output(flags) {
-        Some(AltOutput::Ir) => emit_ir_to_stdout(input, flags, prepared),
-        Some(AltOutput::C) => emit_c_to_stdout(input, flags, prepared),
-        Some(AltOutput::Manifest) => print!("{}", manifest_text(&prepared.source.commands)),
-        None => return false,
-    }
-    true
-}
-
-/// `--emit-ir`: the inert JSON capture (DD#104), after the SSA taint backstop.
-/// Native binaries do not embed it (DD#109).
-fn emit_ir_to_stdout(input: &str, flags: &[&str], prepared: &mut PreparedProgram) {
-    run_ssa_taint_gate(input, prepared, flags);
-    print!("{}", emit_ir::emit_ir(prepared));
-}
-
-/// `--emit-c`: lower to SSA, emit C source to stdout. The C oracle
-/// (notes/tasks/add-c-oracle.md). gcc-compiled output of this C
-/// linked against libsash_rt.a is a differential oracle against
-/// Cranelift-compiled output of the same SSA — any disagreement
-/// is a bug somewhere in the compiler.
-fn emit_c_to_stdout(input: &str, flags: &[&str], prepared: &mut PreparedProgram) {
-    // DD#82: the SSA taint backstop runs here too. It is the *second* layer —
-    // the CST pass normally rejects first — but `--no-taint-cst` disables that
-    // one, and the backstop also covers documented CST gaps (see the note at
-    // validate.rs:2569). Omitting it here left `--emit-c` with no taint
-    // enforcement whatsoever under `--no-taint-cst`: `x=$(getenv HOME); echo $x`
-    // compiled and printed the value, where native exits 1. The c backend is
-    // also the differential oracle, so it has to run the same gates or the
-    // comparison is between two different compilers.
-    run_ssa_taint_gate(input, prepared, flags);
-    print!("{}", emit_c::emit_c(&prepared.ssa));
-}
-
-/// `--extract <binary> [source|manifest]`: dump one embedded artifact
-/// section from a compiled binary. The section defaults to `source`, so the
-/// DD#45 spelling `--extract <binary>` keeps its original meaning.
-fn dump_sash_source(args: &[String]) {
-    if args.len() < 3 {
-        eprintln!("{USAGE}");
-        std::process::exit(1);
-    }
-    let binary_path = &args[2];
-    let which = extract_section(&collect_cli_args(&args[2..]));
-    match which {
-        "source" | "manifest" => {}
-        "ir" => {
-            eprintln!(
-                "sash: --extract: binaries do not embed IR (DD#109); \
-                 run `sash --emit-ir` on the extracted source"
-            );
-            std::process::exit(1);
+/// A text mode's output, and what the completion line calls it.
+fn text_output(
+    input: &str,
+    flags: &[&str],
+    prepared: &mut PreparedProgram,
+    mode: AltOutput,
+) -> (String, &'static str) {
+    match mode {
+        AltOutput::Manifest => (manifest_text(&prepared.source.commands), "manifest"),
+        // `--emit-ir`: the inert JSON capture (DD#104), after the SSA taint
+        // backstop. Native binaries do not embed it (DD#109).
+        AltOutput::Ir => {
+            run_ssa_taint_gate(input, prepared, flags);
+            (emit_ir::emit_ir(prepared), "JSON IR")
         }
-        other => {
-            eprintln!("sash: --extract: unknown section `{other}` (expected source or manifest)");
-            std::process::exit(1);
-        }
-    }
-    let data = std::fs::read(binary_path).unwrap_or_else(|e| {
-        eprintln!("sash: {}: {}", binary_path, e);
-        std::process::exit(1);
-    });
-    match read_artifact_section(&data, which) {
-        Ok(source) => print!("{source}"),
-        Err(msg) => {
-            eprintln!("sash: {binary_path}: {msg}");
-            std::process::exit(1);
+        // `--emit-c`: the C oracle (notes/tasks/add-c-oracle.md). gcc-compiled
+        // output of this C linked against libsash_rt.a is a differential
+        // oracle against Cranelift-compiled output of the same SSA — any
+        // disagreement is a bug somewhere in the compiler.
+        //
+        // DD#82: the SSA taint backstop runs here too. It is the *second*
+        // layer — the CST pass normally rejects first — but `--no-taint-cst`
+        // disables that one, and the backstop also covers documented CST gaps
+        // (see the note at validate.rs:2569). Omitting it here left `--emit-c`
+        // with no taint enforcement whatsoever under `--no-taint-cst`:
+        // `x=$(getenv HOME); echo $x` compiled and printed the value, where
+        // native exits 1. The c backend is also the differential oracle, so it
+        // has to run the same gates or the comparison is between two different
+        // compilers.
+        AltOutput::C => {
+            run_ssa_taint_gate(input, prepared, flags);
+            (emit_c::emit_c(&prepared.ssa), "C source")
         }
     }
 }
 
-/// The optional section operand after `--extract <binary>`. Anything else
-/// there is refused; trailing options and operands used to be ignored.
-fn extract_section<'a>(acc: &CliAccum<'a>) -> &'a str {
-    print_help_if_asked(&acc.flags);
-    let modes: Vec<&str> = std::iter::once("--extract")
-        .chain(acc.flags.iter().copied())
-        .collect();
-    native::check_mode_flags(&modes).unwrap_or_else(native_error);
-    reject_converter_flags(&acc.flags);
-    reject_unrecognized_flags(&acc.flags);
-    let operand_flag = [("-o", &acc.output_paths), ("-c", &acc.inline_sources)]
-        .into_iter()
-        .find_map(|(flag, values)| (!values.is_empty()).then_some(flag));
-    if let Some(flag) = acc.flags.first().copied().or(operand_flag) {
-        eprintln!("sash: {flag} cannot be used with --extract");
-        std::process::exit(1);
-    }
-    match acc.positional[..] {
-        [] => "source",
-        [section] => section,
-        [_, extra, ..] => {
-            eprintln!("sash: --extract: unexpected operand '{extra}'");
-            std::process::exit(1);
+/// Write a text mode's output to standard output, or to the `-o` file with a
+/// completion line, as a native build reports its binary.
+fn deliver(text: &str, from: &str, output: Option<&str>, what: &str) {
+    match output {
+        None => write_stdout(text),
+        Some(path) => {
+            native::write_output(std::path::Path::new(path), text.as_bytes()).unwrap_or_else(fatal);
+            write_stdout(&format!("sash: {from} -> {path} ({what})\n"));
         }
     }
+}
+
+/// `--extract <binary> [source|manifest]`: one embedded artifact section of a
+/// compiled binary (DD#45, DD#109).
+fn extract(request: &cli::ExtractRequest<'_>) {
+    let binary = request.binary;
+    check_output(request.output, &[input_file("the binary", binary)]);
+    let text = read_binary(binary)
+        .map_err(|e| e.to_string())
+        .and_then(|image| read_artifact_section(&image, request.section))
+        .unwrap_or_else(|e| fatal(format!("{}: {e}", input_label(binary))));
+    let what = format!("embedded {}", request.section);
+    deliver(&text, binary, request.output, &what);
+}
+
+/// A binary operand's bytes; `-` is standard input.
+fn read_binary(path: &str) -> std::io::Result<Vec<u8>> {
+    if path != "-" {
+        return std::fs::read(path);
+    }
+    let mut image = Vec::new();
+    std::io::Read::read_to_end(&mut std_stream(&std::io::stdin())?, &mut image)?;
+    Ok(image)
 }
 
 /// Read one embedded artifact's section body out of an object-file image.
@@ -1171,136 +1079,109 @@ fn empty_artifact(obj: &object::read::File<'_>, artifact: &str) -> Result<bool, 
         .any(|name| name == artifact.as_bytes()))
 }
 
-struct ParsedCli<'a> {
-    flags: Vec<&'a str>,
-    output_path: Option<&'a str>,
-    inline_source: Option<&'a str>,
-    input: &'a str,
-    native: Option<native::Options>,
-}
-
-#[derive(Default)]
-struct CliAccum<'a> {
-    flags: Vec<&'a str>,
-    positional: Vec<&'a str>,
-    output_paths: Vec<&'a str>,
-    inline_sources: Vec<&'a str>,
-}
-
-fn parse_cli_args(args: &[String]) -> ParsedCli<'_> {
-    let acc = collect_cli_args(args);
-    check_flags(&acc.flags);
-    refuse_repeated_operands(&acc);
-    refuse_extra_inputs(&acc);
-    if let Some(path) = acc.flags.iter().find_map(|f| f.strip_prefix("--sysroot=")) {
-        check_sysroot(path);
-    }
-    ParsedCli {
-        native: native::Options::parse(&acc.flags).unwrap_or_else(native_error),
-        input: resolve_input(&acc.positional, acc.inline_sources.first().copied()),
-        flags: acc.flags,
-        output_path: acc.output_paths.first().copied(),
-        inline_source: acc.inline_sources.first().copied(),
-    }
-}
-
-/// A second `-o` or `-c` used to replace the first without a word.
-fn refuse_repeated_operands(acc: &CliAccum<'_>) {
-    for (flag, values) in [("-o", &acc.output_paths), ("-c", &acc.inline_sources)] {
-        if values.len() > 1 {
-            eprintln!("sash: {flag} may only be supplied once");
-            std::process::exit(1);
-        }
-    }
-}
-
-/// One input: a file operand or `-c`. Any other operand used to be ignored,
-/// and beside `-c` the inline text compiled while diagnostics named the file.
-fn refuse_extra_inputs(acc: &CliAccum<'_>) {
-    let files = if acc.inline_sources.is_empty() { 1 } else { 0 };
-    if let Some(extra) = acc.positional.get(files) {
-        eprintln!("sash: unexpected operand '{extra}'");
-        eprintln!("{USAGE}");
-        std::process::exit(1);
-    }
-}
-
-fn collect_cli_args(args: &[String]) -> CliAccum<'_> {
-    let mut acc = CliAccum::default();
-    let mut i = 1;
-    while i < args.len() {
-        i += take_cli_arg(args, i, &mut acc);
-    }
-    acc
-}
-
-/// Consume the argument at `i`, returning how many tokens it used — 2 for an
-/// option that takes an operand, 1 otherwise.
-fn take_cli_arg<'a>(args: &'a [String], i: usize, acc: &mut CliAccum<'a>) -> usize {
-    match args[i].as_str() {
-        "-o" => {
-            acc.output_paths.push(cli_operand(args, i, "-o"));
-            2
-        }
-        "-c" => {
-            acc.inline_sources.push(cli_operand(args, i, "-c"));
-            2
-        }
-        "-h" => {
-            acc.flags.push("--help");
-            1
-        }
-        s if s.starts_with("--") => {
-            acc.flags.push(s);
-            1
-        }
-        s => {
-            acc.positional.push(s);
-            1
-        }
-    }
-}
-
-/// The operand of `-o` / `-c`. A missing `-o` operand used to be silently
-/// ignored, so `sash f.sash -o` compiled to the default path and exited 0.
-fn cli_operand<'a>(args: &'a [String], i: usize, flag: &str) -> &'a str {
-    match args.get(i + 1) {
-        Some(v) => v.as_str(),
-        None => {
-            eprintln!("sash: '{flag}' needs an operand");
-            eprintln!("{USAGE}");
-            std::process::exit(1);
-        }
-    }
-}
-
-fn resolve_input<'a>(positional: &[&'a str], inline_source: Option<&str>) -> &'a str {
-    match positional.first() {
-        Some(f) => f,
-        None if inline_source.is_some() => "-c",
-        None => {
-            eprintln!("{USAGE}");
-            std::process::exit(1);
-        }
-    }
-}
-
+/// The program text: `-c`'s operand, standard input for `-`, or the file.
 fn read_source(input: &str, inline_source: Option<&str>) -> String {
-    if let Some(src) = inline_source {
-        src.to_string()
+    if let Some(text) = inline_source {
+        return text.to_string();
+    }
+    let text = if input == "-" {
+        std_stream(&std::io::stdin()).and_then(std::io::read_to_string)
     } else {
-        std::fs::read_to_string(input).unwrap_or_else(|e| {
-            eprintln!("sash: {}: {}", input, e);
-            std::process::exit(1);
-        })
+        std::fs::read_to_string(input)
+    };
+    text.unwrap_or_else(|e| fatal(format!("{}: {e}", input_label(input))))
+}
+
+/// An input operand as an I/O error names it.
+fn input_label(input: &str) -> &str {
+    if input == "-" {
+        "standard input"
+    } else {
+        input
+    }
+}
+
+/// A file's identity: its device and inode numbers.
+type FileId = (u64, u64);
+
+/// A file and what a diagnostic calls it.
+type NamedFile = (String, Option<FileId>);
+
+/// A regular file's identity. Nothing else can be both read and replaced.
+fn file_id(metadata: std::io::Result<std::fs::Metadata>) -> Option<FileId> {
+    use std::os::unix::fs::MetadataExt;
+    metadata
+        .ok()
+        .filter(std::fs::Metadata::is_file)
+        .map(|m| (m.dev(), m.ino()))
+}
+
+/// Standard input's identity.
+fn stdin_id() -> Option<FileId> {
+    file_id(std_stream(&std::io::stdin()).ok()?.metadata())
+}
+
+fn named_file(what: &str, path: &std::path::Path) -> NamedFile {
+    (
+        format!("{what} {}", path.display()),
+        file_id(std::fs::metadata(path)),
+    )
+}
+
+/// A script or binary operand; `-` is standard input.
+fn input_file(what: &str, path: &str) -> NamedFile {
+    match path {
+        "-" => ("standard input".to_string(), stdin_id()),
+        path => named_file(what, std::path::Path::new(path)),
+    }
+}
+
+/// The files a compilation reads.
+fn compile_inputs(parsed: &cli::ParsedCli<'_>) -> Vec<NamedFile> {
+    let mut inputs = Vec::new();
+    if parsed.inline_source.is_none() {
+        inputs.push(input_file("the source file", parsed.input));
+    }
+    if let Some(image) = parsed.sysroot.filter(|root| is_image(root)) {
+        inputs.push(named_file("the sysroot image", std::path::Path::new(image)));
+    }
+    if let cli::Backend::Native(options) = &parsed.backend {
+        inputs.push(named_file("the runtime archive", options.runtime_lib()));
+        inputs.extend(
+            options
+                .linker_file()
+                .map(|ld| named_file("the linker", &ld)),
+        );
+    }
+    inputs
+}
+
+/// Refuse an output that is one of the inputs: replacing it destroys the file
+/// being read. `sash p.sh -o p.sh` replaced the script with its own binary and
+/// exited 0 (journal 737). Files are compared by identity, as `cp` compares
+/// them, so another name for an input is refused too.
+fn check_output(output: Option<&str>, inputs: &[NamedFile]) {
+    let Some(path) = output else {
+        return;
+    };
+    let id = file_id(std::fs::metadata(path));
+    if let Some((label, _)) = inputs
+        .iter()
+        .find(|(_, input)| id.is_some() && *input == id)
+    {
+        fatal(format!("output {path} is the same file as {label}"))
     }
 }
 
 fn print_diags(input: &str, diags: &[diagnostic::Diagnostic]) {
     for d in diags {
-        eprintln!(
+        report!(
             "{}:{}:{}: error [{}] {}",
-            input, d.line, d.col, d.code, d.message
+            input,
+            d.line,
+            d.col,
+            d.code,
+            d.message
         );
     }
 }
@@ -1324,43 +1205,38 @@ fn manifest_text(commands: &resolve::ResolvedCommands) -> String {
     text
 }
 
-/// Default path: type-check, taint-verify, codegen, and link a static ELF.
-/// Where a native build writes its binary: an explicit `-o`, `a.out` for
-/// `-c`, else the source name with its shell suffix dropped.
-fn native_output_path(input: &str, output_path: Option<&str>, is_inline: bool) -> String {
-    if let Some(p) = output_path {
-        return p.to_string();
+/// Where a native build writes its binary: an explicit `-o`; `a.out` for `-c`
+/// or standard input; else the script's name without its `.sh` or `.bash`.
+/// A name with nothing else in its last component, such as `.sh` or `..sh`,
+/// gets `.out` appended instead: stripping the suffix there named nothing, or
+/// a directory, and the link failed with a confusing error (journal 737).
+fn native_output_path(parsed: &cli::ParsedCli<'_>) -> String {
+    let input = parsed.input;
+    let stem = [".sh", ".bash"]
+        .into_iter()
+        .find_map(|suffix| input.strip_suffix(suffix))
+        .filter(|stem| !matches!(stem.rsplit('/').next(), Some("" | "." | "..")));
+    match (parsed.output_path, stem) {
+        (Some(path), _) => path.to_string(),
+        (None, _) if parsed.inline_source.is_some() || input == "-" => "a.out".to_string(),
+        (None, Some(stem)) => stem.to_string(),
+        (None, None) => format!("{input}.out"),
     }
-    if is_inline {
-        return "a.out".to_string();
-    }
-    input
-        .strip_suffix(".sh")
-        .or_else(|| input.strip_suffix(".bash"))
-        .unwrap_or(&format!("{}.out", input))
-        .to_string()
 }
 
-fn native_error<T>(message: String) -> T {
-    eprintln!("sash: {message}");
-    std::process::exit(1);
-}
-
+/// Type-check, taint-verify, codegen, and link a static ELF.
 fn compile_native(
     input: &str,
     source: &str,
     prepared: &mut PreparedProgram,
-    parsed: &ParsedCli<'_>,
+    flags: &[&str],
+    output: &str,
+    options: &native::Options,
 ) {
-    let output = native_output_path(input, parsed.output_path, parsed.inline_source.is_some());
-    let options = parsed
-        .native
-        .as_ref()
-        .expect("native mode has target options");
-    run_ssa_taint_gate(input, prepared, &parsed.flags);
+    run_ssa_taint_gate(input, prepared, flags);
     let manifest = manifest_text(&prepared.source.commands);
-    let runtime = options.runtime_path().unwrap_or_else(native_error);
-    let isa = options.target.isa().unwrap_or_else(native_error);
+    let runtime = options.runtime_path().unwrap_or_else(fatal);
+    let isa = options.target.isa().unwrap_or_else(fatal);
 
     let ssa = &prepared.ssa;
     let embedded = codegen::Embedded {
@@ -1371,16 +1247,15 @@ fn compile_native(
         Ok(bytes) => bytes,
         Err(diags) => {
             for d in &diags {
-                eprintln!("{}:{}", input, ssa.source_names.restore(d));
+                report!("{}:{}", input, ssa.source_names.restore(d));
             }
             std::process::exit(1);
         }
     };
     options
-        .link(&obj_bytes, &runtime, std::path::Path::new(&output))
-        .unwrap_or_else(native_error);
-
-    println!("sash: {} -> {} (static binary)", input, output);
+        .link(&obj_bytes, &runtime, std::path::Path::new(output))
+        .unwrap_or_else(fatal);
+    write_stdout(&format!("sash: {input} -> {output} (static binary)\n"));
 }
 
 /// Facts about `unsquashfs -ll` output format that no spec can reach.
@@ -3567,18 +3442,12 @@ echo $(len incoming)
             (vec!["--no-taint-cst"], Bypassed, Enforced),
             (vec!["--no-taint"], Bypassed, Bypassed),
         ] {
-            for mode in ["--emit-ir", "--manifest", "--emit-c"] {
+            for mode in [AltOutput::Ir, AltOutput::Manifest, AltOutput::C] {
                 let mut prepared = prepare_program("prepared-gates.sb", "echo ready", &flags);
                 assert_eq!(prepared.validation.source_taint, source);
                 assert_eq!(prepared.validation.ssa_taint, None);
-                let mut output_flags = flags.clone();
-                output_flags.push(mode);
-                assert!(maybe_emit_alt_output(
-                    "prepared-gates.sb",
-                    &output_flags,
-                    &mut prepared
-                ));
-                let expected = (mode != "--manifest").then_some(ssa);
+                text_output("prepared-gates.sb", &flags, &mut prepared, mode);
+                let expected = (!matches!(mode, AltOutput::Manifest)).then_some(ssa);
                 assert_eq!(prepared.validation.ssa_taint, expected);
             }
         }
@@ -3602,13 +3471,9 @@ mod native_error_tests {
                 "native-codegen-fixture.sash",
                 "",
                 &mut prepared,
-                &super::ParsedCli {
-                    flags: vec![],
-                    output_path: Some("/dev/null/not-created"),
-                    inline_source: None,
-                    input: "native-codegen-fixture.sash",
-                    native: crate::native::Options::parse(&[]).unwrap(),
-                },
+                &[],
+                "/dev/null/not-created",
+                &crate::native::Options::parse(&[]).unwrap(),
             );
             unreachable!("the native driver must exit on a codegen error");
         }

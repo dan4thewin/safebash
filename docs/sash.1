@@ -12,6 +12,8 @@ sash \- compile safebash programs to static Linux executables
 .B sash \-\-extract
 .I binary
 .RB [ source | manifest ]
+.RB [ \-o
+.IR output ]
 .SH DESCRIPTION
 .B sash
 compiles safebash, a deliberately constrained, Bash-derived language.
@@ -19,9 +21,12 @@ It checks the source, generates native code and links a static ELF
 executable against the safebash runtime.
 It does not interpret the source or run the resulting program.
 .PP
-Input is a UTF-8 source file or the text supplied with
-.BR \-c ,
-exactly one of the two; a further operand is an error.
+Input is a UTF-8 source file, standard input named by
+.BR \- ,
+or the text supplied with
+.BR \-c :
+exactly one of these.
+A further operand, or an empty file name, is an error.
 The recommended source suffix is
 .BR .sb ;
 the compiler does not require a particular suffix.
@@ -32,34 +37,70 @@ For Bash input, use the separate
 tool and review its generated source and annotations before compiling.
 This page describes the compiler command, not the full language.
 .SH OPTIONS
+Options and operands may appear in any order.
+Each option may be given at most once, and only in a mode it affects:
+one that does not apply to the selected mode is an error, never ignored.
+Options are not abbreviated, and each takes its value one way only;
+a value given the other way is refused with a hint naming the accepted form.
 .BR \-c ,
 .B \-o
-and each option that takes a value may be given at most once.
+and
+.B \-\-extract
+take the next argument as their operand, verbatim even if it begins with
+.BR \- ;
+the other value options take theirs in the same argument, as
+.BI \-\-sysroot= root\fR.
+An empty file operand or value is an error.
+.B \-\-
+ends the options: every later argument is an operand.
+Every argument must be valid UTF-8.
 .TP
 .BI "\-c " source
 Compile the supplied source text instead of reading a file.
 Quote it for the invoking shell so that shell does not expand it first.
 .TP
 .BI "\-o " output
-Write the native executable to
+Write the native executable, or the output of
+.BR \-\-emit-c ,
+.BR \-\-emit-ir ,
+.B \-\-manifest
+or
+.BR \-\-extract ,
+to
 .IR output .
-Without this option,
+Given a file, a text mode prints a completion message on standard output
+in place of its payload, as a native build does.
+.B "\-o \-"
+names standard output itself, which only a text mode can write: a native
+executable is never written to standard output.
+Without this option, text modes write to standard output, and a native
+build names its executable:
 .B \-c
-uses
-.BR a.out .
-File input loses a trailing
+and standard input use
+.BR a.out ;
+file input loses a trailing
 .B .sh
 or
 .B .bash
-suffix; other filenames have
+suffix, unless that would leave the last path component empty,
+.B .\&
+or
+.BR .. ;
+other filenames have
 .B .out
 appended.
 Thus
 .B program.sb
 defaults to
-.BR program.sb.out .
+.BR program.sb.out ,
+and
+.B .sh
+to
+.BR .sh.out .
 An explicit output path is recommended.
-This option does not redirect inspection or C output.
+An output that is a file the invocation reads (the script, the binary
+being extracted, the runtime archive, the linker or a sysroot image) is
+refused before anything is written, whichever name either is given.
 .TP
 .BI \-\-target= architecture
 Select native Linux output:
@@ -101,14 +142,18 @@ or
 .BR SASH_RT_LIB .
 .TP
 .B \-\-emit-c
-Write C source to standard output instead of creating an executable.
+Write C source to standard output, or to the
+.B \-o
+file, instead of creating an executable.
 The generated C uses the same runtime ABI as native output and must be
 compiled and linked against a matching
 .BR libsash_rt.a .
 It is not a standalone libc-based translation.
 .TP
 .B \-\-emit-ir
-Write versioned, inert JSON to standard output: the source-shaped frontend
+Write versioned, inert JSON to standard output, or to the
+.B \-o
+file: the source-shaped frontend
 IR plus linked lexical, type, function and operation facts.
 This is not executable SSA. It reaches the shared SSA taint backstop and
 records any requested taint bypass.
@@ -124,21 +169,32 @@ proof for parameter patterns; literal caller arguments alone do not certify
 them. Ordinary native/C compilation and default IR export remain unchanged.
 .TP
 .B \-\-manifest
-Write resolved external-command dependencies to standard output,
-one absolute path per line.
+Write resolved external-command dependencies to standard output, or to the
+.B \-o
+file, one absolute path per line.
 The manifest does not describe libraries or further commands that those
 external programs may themselves need.
 .TP
 .BI "\-\-extract " binary
 Read an embedded artifact from an existing executable, without compiling
 source or executing the binary.
-An optional following selector chooses
+A
+.I binary
+named
+.B \-
+is read from standard input.
+An optional operand, anywhere on the command line, chooses
 .B source
 or
 .BR manifest ;
 the default is
 .BR source .
-Any further operand, or any option other than
+The artifact goes to standard output, or to the
+.B \-o
+file.
+A second operand, or any option other than
+.B \-o
+and
 .BR \-\-help ,
 is refused.
 An invalid selector or an unreadable or missing artifact is an error.
@@ -164,7 +220,7 @@ For example:
 .BR 64M ,
 .BR 2G .
 This setting is compiled into native and C output, not read from the
-program's environment.
+program's environment; the other modes refuse it.
 It does not limit compiler memory or external-command memory.
 .TP
 .BI \-\-sysroot= root
@@ -207,6 +263,9 @@ refuses it.
 Disable both frontend and SSA taint checking.
 Parsing, structural validation and type checking remain enabled.
 This explicitly disables taint checks; it does not validate external data.
+It disables the SSA check that
+.B \-\-no-taint-cst
+keeps, so the two cannot be combined.
 .TP
 .B \-\-no-taint-cst
 Testing switch: disable frontend/AST taint checking while retaining the
@@ -215,6 +274,9 @@ The spelling is historical; the compiler no longer has a CST.
 .TP
 .BR \-h ", " \-\-help
 Print usage and the main options to standard output, then exit successfully.
+This takes precedence over every other argument and error, unless the
+token is another option's operand or follows
+.BR \-\- .
 .SH OUTPUT
 The default operation creates a native executable and prints a completion
 message to standard output.
@@ -231,7 +293,9 @@ or
 instead of native compilation; a second one, or the same one twice, is an
 error, as is any of them beside
 .BR \-\-extract .
-Their payload goes to standard output; use shell redirection to save it.
+Their payload goes to standard output, or with
+.B \-o
+to a file, a completion message then taking its place on standard output.
 .PP
 IR, native and C emission reach the same final SSA taint check.
 Manifest output retains its earlier frontend/lowering admission boundary.
@@ -266,19 +330,35 @@ Embedded source is recoverable text, not encrypted or authenticated.
 .PP
 Source checks, runtime validation and temporary-object writing preserve an
 existing output.
-Immediately before linking, an existing regular file or symlink at the
-output pathname is removed.
+Immediately before linking, or before a text mode writes its
+.B \-o
+file, an existing regular file or symlink at the output pathname is removed.
 Other hard links and symlink targets are left alone.
-Directories and other special-file destinations are refused.
+Directories and other special-file destinations, such as
+.BR /dev/null ,
+are refused.
 .PP
 A successful linker must create a regular, static executable for the
 selected target, with a nonzero entry point.
-Failed or invalid linker output is removed; cleanup errors are reported.
+Failed or invalid linker output is removed, as is a text output file that
+could not be written in full; cleanup errors are reported.
 Object files use exclusive temporary names beside the output, not
 .IR output.o .
 Concurrent writers to the same output are not supported.
 A valid executable can remain if only subsequent temporary-object cleanup
 or the completion message fails.
+.PP
+A failure to write standard output ends the command with exit status 1.
+A closed pipe, for example after
+.B head
+has read enough, ends it without a message; any other failure is reported.
+A standard output already closed when
+.B sash
+starts discards what is written to it, as
+.B /dev/null
+would; one open only for reading is an error.
+Output already written is not withdrawn.
+Failure to write standard error does not change the exit status.
 .SH COMMAND RESOLUTION
 Bare external-command names are resolved at compile time using the
 compiler process's PATH.
@@ -320,7 +400,8 @@ is not an override honored by the native driver.
 The requested compilation, inspection, extraction or help operation succeeded.
 .TP
 .B 1
-A reported usage, input, validation, compilation or linking error occurred.
+A usage, input, validation, compilation, linking or output error occurred.
+Each is reported on standard error, except a closed pipe on standard output.
 .PP
 Unexpected compiler failures may return another nonzero status; see BUGS.
 These are compiler exit statuses, not the exit status of the generated
@@ -344,9 +425,9 @@ Inspect source without linking, or retrieve source from a native binary:
 .PP
 .EX
 sash \-\-manifest program.sb
-sash \-\-emit-ir program.sb > program.ir
+sash \-\-emit-ir program.sb \-o program.ir
 sash \-\-emit-c program.sb > program.c
-sash \-\-extract program source > recovered.sb
+sash \-\-extract program source \-o recovered.sb
 .EE
 .PP
 Record a traced run on descriptor 99:
@@ -384,10 +465,16 @@ global searches; $ has no exception before a trailing newline.
 Dot and negated character classes exclude newline.
 There is no multiline-anchor flag.
 .SH BUGS
-Some stdout write failures still cause a Rust panic, usually exiting 101,
-rather than a normal diagnostic, including writes to a broken pipe or full
-device.
-A failed completion message can occur after an executable has been created.
+An internal compiler error is reported as a Rust panic, usually with exit
+status 101.
+.PP
+A standard input already closed when
+.B sash
+starts reads as empty:
+.B "sash \-"
+then compiles an empty program and succeeds, and
+.B "sash \-\-extract \-"
+reports an invalid object file instead of the missing input.
 .SH SEE ALSO
 .BR sash-convert (1),
 .BR sash-expand (1),

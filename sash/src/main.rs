@@ -1,4 +1,3 @@
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    sash::cli_main(args);
+    sash::cli_main(std::env::args_os().collect());
 }

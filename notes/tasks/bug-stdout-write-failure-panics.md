@@ -1,5 +1,6 @@
 title: "Handle CLI stdout failures consistently, without panics"
-status: open
+status: done
+outcome: pushed
 priority: P3
 kind: bug
 component: [sash, sash-convert]
@@ -42,8 +43,10 @@ the helper-specific implementation below does not prescribe the other CLIs.
 ## Partial delivery: sash-expand, 2026-12-11
 
 The [assignment loader](sash-expand-bash-assignment-loader.md) implements
-DD133 for its final bindings and new help path. It checks inherited stdout
-before opening input and uses unbuffered public-rustix writes: standard
+DD133 for its final bindings and new help path. ~~It checks inherited stdout
+before opening input~~ (journal 737: the check could never fire, because
+Rust startup reopens a closed stdout on `/dev/null`; it was removed) and uses
+unbuffered public-rustix writes: standard
 Rust stdout otherwise treats even an open read-only descriptor's EBADF as
 successful discard. Only an actually closed inherited descriptor is exempt.
 Short writes and EINTR are handled; no buffered destructor can hide delivery
@@ -73,6 +76,38 @@ controls, dependency-edge-only lock reconciliation and full acceptance.
 This task remains open for `sash`. The converter observations below now
 describe its pre-repair behavior; no native compiler/runtime source is changed
 by the converter delivery.
+
+## Delivery: sash, journal 737
+
+[Journal 737](../journal/737-least-surprise.md) routes every `sash` stdout
+write through one writer (DD133's Implementation section records the
+handling) and closes this task. Specs, all dual-mode:
+
+- `cli.104`: a failed write in each mode (help, `--emit-c`, `--emit-ir`,
+  `--manifest`, `--extract`) is reported with status 1, not a panic;
+- `cli.105`: a native build whose completion line alone fails exits 1 and
+  keeps a working binary, reported for `/dev/full` and quiet for a closed
+  pipe;
+- `cli.106`: a closed pipe ends any other output quietly with status 1
+  (`--extract` used to exit 0), and a text mode's `-o` file stays when only
+  its completion line fails;
+- `cli.107`: with stderr unwritable, a malformed command line, a compile
+  error and a failed `--emit-ir` write each exit 1, not 101;
+- `cli.108`: a read-only stdout or a write-only stdin is an error, not
+  lost output or an empty program;
+- `cli.109`: closed stdout stays a discard and a compile error still fails,
+  a preservation pin that is green on the original binary.
+
+On the pre-change binary, `cli.104`-`cli.108` are red and `cli.109` is green.
+Five rebuilt reversions turn exactly the predicted specs red: a loud EPIPE
+and a status-0 EPIPE each turn `cli.105` and `cli.106`; removing the binary
+after a failed completion line turns `cli.105`; status 0 for other write
+errors turns `cli.104`, `cli.105` and `cli.108`; a panicking report turns
+`cli.107`.
+
+The same delivery replaced the converter's and loader's dead closed-stdout
+checks, and brought `sash-trace-augment` and `sash-getopt` into line
+(DD133's Implementation section).
 
 ## Original evidence
 
@@ -105,6 +140,8 @@ compiler and a five-second timeout per invocation:
 
 The pipe case is deterministic and does not rely on `head` winning a race.
 The closed-stdout case proves the outcome, not the precise Rust mechanism.
+(Journal 737 names it: std reopens a closed descriptor 0, 1 or 2 on
+`/dev/null` before `main`.)
 JSON with results, argv, HEAD and the compiler hash is in the session's
 `files/cli-stdout-policy-20261110.json`. No fresh emit-C, completion-message,
 converter or expansion-tool execution accompanied these controls.

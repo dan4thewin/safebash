@@ -1,5 +1,5 @@
 title: DD#133 - Compiler-tool stdout failures
-status: accepted
+status: implemented
 
 1. Apply this stdout contract to `sash`, `sash-expand` and `sash-convert`,
    including buffered flushes and completion messages.
@@ -21,9 +21,11 @@ The 2026-12-11 `sash-expand` loader delivery implements this contract for
 the helper's output and help paths. The converter-branch delivery
 ([713.08](../journal/713.08-converter-stdout-delivery.md)) implements converted
 stdout and fallible diagnostic reporting, preserving help on stderr.
-`sash` remains queued in
-[the shared owner](../tasks/bug-stdout-write-failure-panics.md); these partial
-deliveries do not mark the cross-tool decision implemented.
+~~`sash` remains queued in the shared owner; these partial deliveries do not
+mark the cross-tool decision implemented.~~
+[Journal 737](../journal/737-least-surprise.md) delivers `sash`, which
+completes the decision; [the shared owner](../tasks/bug-stdout-write-failure-panics.md)
+records the evidence for all three tools.
 
 ## Scope
 
@@ -91,3 +93,41 @@ remains the precedent.
 
 No common writer ABI, buffering strategy or signal implementation is
 selected here. Record the chosen policy with the handling when implemented.
+
+## Implementation
+
+Recorded with the `sash` delivery (journal 737). Each Rust tool builds a
+payload in memory and writes it whole, so no buffered flush is left to
+fail later.
+
+- **Closed pipe.** The Rust runtime ignores SIGPIPE, so a closed pipe
+  arrives as a `BrokenPipe` write error, and the tool exits 1 without a
+  diagnostic.
+- **Closed stdout.** Before `main`, std reopens a closed descriptor 0, 1
+  or 2 on `/dev/null`. An inherited closed stdout therefore writes to
+  `/dev/null`: that is the discard this decision accepts, and it needs no
+  code of its own. The `fcntl` checks `sash-convert` and `sash-expand`
+  carried for it could never fire; journal 737 removes them.
+- **Bypassing std's stdout.** `std::io::stdout()` reports EBADF as
+  success, so output sent to a descriptor open only for reading
+  (`1</dev/null`) was lost with status 0. `sash` and `sash-trace-augment`
+  write through a `File` on a duplicate of descriptor 1; `sash-convert` and
+  `sash-expand` write descriptor 1 directly with `rustix`. Either way the
+  error is reported, as rule 2 requires. `std::io::stdin()` maps EBADF to
+  end of input the same way, so every tool reads standard input through a
+  duplicate.
+- **Stderr.** A report that cannot be written is dropped rather than
+  panicking. The exit status still says the command failed.
+- **`sash`.** Usage, every text mode's output, extracted sections and both
+  completion lines (the native binary's, and a text mode's `-o` file's)
+  go through one writer, `write_stdout` in `lib.rs`. A failed completion
+  line keeps the file it reports.
+
+Two helpers outside this decision's scope were brought into line in the
+same delivery, as consequences of DG's 2026-12-25 "no silent ignoring":
+`sash-trace-augment` follows the same rule and handling, and `sash-getopt`,
+which is C, restores util-linux's exit-time `close_stdout`. It keeps
+getopt(1)'s statuses, where 1 already means a parse error, so a failed
+write exits 3 as upstream's does. A stdout closed at startup is a discard,
+detected with `fcntl` since C has no reopen; a closed pipe is not reported,
+and ends the command with SIGPIPE unless that signal is ignored.
