@@ -156,11 +156,21 @@ pub(crate) fn reject_options_in_mode<'a>(
     Ok(())
 }
 
+/// At most one non-native mode runs, so a second one is refused rather than
+/// ignored (DG, 2026-12-25). It used to be dropped by a fixed precedence.
 pub(crate) fn check_mode_flags(flags: &[&str]) -> Result<(), String> {
-    if let Some(mode) = flags.iter().find(|flag| OTHER_MODES.contains(flag)) {
-        reject_options_in_mode(flags.iter().copied(), mode)?;
+    let mut modes = flags.iter().filter(|flag| OTHER_MODES.contains(flag));
+    let Some(mode) = modes.next() else {
+        return Ok(());
+    };
+    if let Some(second) = modes.next() {
+        return Err(if second == mode {
+            format!("{mode} may only be supplied once")
+        } else {
+            format!("{second} cannot be used with {mode}")
+        });
     }
-    Ok(())
+    reject_options_in_mode(flags.iter().copied(), mode)
 }
 
 fn option_value<'a>(flags: &[&'a str], prefix: &str) -> Result<Option<&'a str>, String> {

@@ -1,5 +1,6 @@
 title: "Should sash refuse more than one terminal output mode?"
-status: open
+status: done
+outcome: decided
 kind: question
 component: [sash, spec]
 priority: P3
@@ -9,6 +10,20 @@ gates:
   - "if refused, specs pin the refusal and nb.33 asserts it; if kept, the man page states the precedence and contrib/qemu-spec.py follows it"
 
 # Combined terminal modes are silently accepted
+
+## Ruling
+
+DG chose option 2 on 2026-12-25: "reject second output flag"
+([journal 736](../journal/736-one-of-each.md)). A second terminal mode is a
+driver error, whether it differs from the first or repeats it:
+`sash --emit-c --manifest -c '/bin/true'` now prints
+"sash: --manifest cannot be used with --emit-c" and exits 1. `--extract`
+counts as a mode for this check. `cli.82` and `cli.83` pin the refusal, and
+`nb.33` asserts it in both orders instead of SB5110. No precedence remains,
+so `alt_output` picks the one mode given and the QEMU bridge needs no
+change: it registers C only from a successful `--emit-c`.
+
+The original question follows unchanged.
 
 Found 2026-12-24 while admitting notes to `--manifest`
 ([journal 735](../journal/735-data-not-notes.md)).

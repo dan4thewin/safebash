@@ -1,9 +1,30 @@
 title: Status
-modified: 2026-12-24
+modified: 2026-12-25
 
 # Current status
 
 ## Focus
+
+**A second output mode is refused (2026-12-25).** DG ruled that a second
+output flag be rejected, that C++ trace support go to the backlog with its
+scope open, and that failed builds, completed worktrees and completed
+branches be deleted. He also asked what "superseded" meant. Any two of
+`--emit-c`, `--emit-ir`, `--manifest` and `--extract`, or one of them
+twice, now exit 1 before anything is read, so the note admission and the
+output cannot disagree. The same rule refuses the other inputs the CLI
+dropped: a repeated `-o`, `-c`, `--sysroot=` or `--heap-size=`, a second
+input, and anything after `--extract`'s section.
+[DD138](decisions/DD138-trace-runtime-and-nb.md) rule 6 now says one
+invocation runs one output, and
+[q-combined-terminal-modes](tasks/q-combined-terminal-modes.md) is closed.
+[cpp-trace-support](tasks/cpp-trace-support.md) is open at P3; its scope is
+its first gate. The failed C++ build cohort, four worktrees and two merged
+branches are deleted. [Journal 736](journal/736-one-of-each.md) records the
+work, its gate, the choices made without DG and what "superseded" meant for
+`agent/dd56-signum-keyword`. It ends with four questions: whether `-o` and
+`--heap-size=` should still be ignored in some modes, whether an unknown
+single-dash token is an operand, and whether to delete that branch and the
+`safebash-exp-c` clone.
 
 **`--manifest` admits notes, and the embedded sections are data
 (2026-12-24).** DG ruled that `--manifest` should admit notes, that the
@@ -16,12 +37,8 @@ admission: `--emit-ir`, else `--emit-c`, else `--manifest`. `.sash_source`,
 `.sash_manifest` and `.sash_artifacts` are now unallocated `SHT_PROGBITS`
 sections, so `readelf -a` no longer warns about them and
 `readelf -p .sash_source` prints the source. Older binaries still extract.
-Two questions await DG.
-[build-provenance-section](tasks/build-provenance-section.md) asks what
-provenance to embed.
-[q-combined-terminal-modes](tasks/q-combined-terminal-modes.md) asks whether
-to refuse combined terminal modes, which the CLI silently accepts and the
-QEMU bridge resolves differently.
+[build-provenance-section](tasks/build-provenance-section.md) asks DG what
+provenance to embed; his ruling on combined terminal modes is journal 736's.
 [Journal 735](journal/735-data-not-notes.md) records the work, its gate and
 the choices made without DG.
 
@@ -33,10 +50,11 @@ builtin `nb`. `--emit-ir` checks a program with any note as `--trace` does
 refuses a note (SB5110); `--manifest` did too until journal 735. sash-trace
 prints a hand-written note, and its `execute` harness requires the note's
 records to survive. The C++ consumer refuses a note (`unsupported: NB trace
-notes`), pending DG's choice on C++ trace support. The same entry rebuilt
-the C++ consumer suite's `unknown-signature` case, which SB5116 had broken
-since journal 730. [Journal 734](journal/734-the-note-survives.md) records
-the work, its gate, the choices made without DG and that FLAG;
+notes`); C++ trace support is now [on the backlog](tasks/cpp-trace-support.md).
+The same entry rebuilt the C++ consumer suite's `unknown-signature` case,
+which SB5116 had broken since journal 730.
+[Journal 734](journal/734-the-note-survives.md) records the work, its gate,
+the choices made without DG and that FLAG;
 [trace-nb-wire-representation](tasks/trace-nb-wire-representation.md) is
 closed.
 
@@ -99,9 +117,10 @@ that [bug](tasks/bug-note-free-preparation-rejects-valid-trace-programs.md)
 by removing the embedded IR.
 
 **Converter repairs are on main (2026-12-18).** DG directed folding
-`sash-convert-713` into main. Merge `ae999396` is pushed on both branches,
-with both histories retained. The six repairs and four non-capture follow-ons
-are complete ([713.01](journal/713.01-source-anchored-converter-guidance.md)
+`sash-convert-713` into main. Merge `ae999396` is on main, with both
+histories retained; journal 736 deleted the merged branch and its worktree.
+The six repairs and four non-capture follow-ons are complete
+([713.01](journal/713.01-source-anchored-converter-guidance.md)
 through [713.09](journal/713.09-shallow-converter-walker.md)).
 Integration preserves current DD139 capture refusals and main's newer
 compiler, C++ and trace work. Capture hoisting waited on
@@ -110,8 +129,8 @@ delivers, so [hoisting](tasks/convert-capture-hoisting.md) is unblocked; no
 native behavior is changed for converter acceptance.
 [713.10](journal/713.10-converter-main-integration.md) records integration
 and acceptance: 14,718 checks, 14,696 passing, 22 existing skips, no
-failures or flips. The generated block below is this converter worktree's
-integrated gate; main's independent spec database is not replaced.
+failures or flips. That acceptance ran in the converter worktree against
+its own spec database, whose row boundary journal 736 records.
 
 **The whole C++ branch is adopted (2026-12-17).** DG directed folding
 `sash-cpp/` and its notes into main. Adoption merge `f44aefcd` joins main
@@ -709,6 +728,14 @@ limitation with its guard and the combined-attest guidance.
 
 ## Just completed
 
+- **A second output mode is refused.** Under DG's ruling, two output
+  modes, or one twice, are a driver error, and so is every other input the
+  CLI used to drop. C++ trace support is a backlog task whose scope is
+  open. The failed C++ build cohort, four worktrees and two merged
+  branches are deleted, and the entry explains what "superseded" meant for
+  the dd56 branch. The choices made without DG are listed for his veto,
+  with four questions. [Journal 736](journal/736-one-of-each.md) records
+  it.
 - **`--manifest` admits notes; the sections are data.** Under DG's ruling,
   `--manifest` checks a program with notes as `--trace` does and prints its
   manifest, and one helper keeps the output and the admission in step. The
@@ -1393,6 +1420,15 @@ limitation with its guard and the combined-attest guidance.
 
 ## Last recorded gate
 
+[Journal 736](journal/736-one-of-each.md)'s gate passes on main at rows
+8655216-8670489, on binary `e775db43`. Its rows record `a225895e`, the
+main commit the then-uncommitted work sat on.
+- It ran 15274 checks: 7863 native and 7411 C.
+- 15250 passed, and the same 24 C checks as journal 735's were skipped.
+- As predicted, it recorded 16 first-ever ids, cli.82-cli.89 in both
+  modes, and no retirements, failures, flips or ghosts.
+- Compiler, converter and expand units pass 320/29/34.
+
 [Journal 735](journal/735-data-not-notes.md)'s gate passes on main at
 rows 8639958-8655215, on binary `1cebd5f2`. Its rows record `cc8abf13`,
 the main commit the then-uncommitted work sat on.
@@ -1496,9 +1532,9 @@ archive's path.
 <!-- BEGIN: mk-status (regenerated by contrib/status-update.sh) -->
 ## Current branch: main
 
-## Spec status: 15234 passing / 0 failing of 15258 (spec.db @ cc8abf13)
+## Spec status: 15250 passing / 0 failing of 15274 (spec.db @ a225895e)
 
-_Regenerated 2026-12-24 by `mk status`. Edits inside this block will be
+_Regenerated 2026-12-25 by `mk status`. Edits inside this block will be
 overwritten; edit outside the BEGIN/END markers._
 <!-- END: mk-status -->
 

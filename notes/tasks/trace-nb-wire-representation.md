@@ -109,8 +109,9 @@ this instead of the interim.
 - The C++ consumer moved to version 13 and refuses a note before fact
   validation (`unsupported: NB trace notes`), a new consumer-boundary case.
   The inventory's trace-notes row names that refusal, now owned by
-  [cpp-language-completion](cpp-language-completion.md), which also holds
-  the FLAG on C++ trace support.
+  [cpp-language-completion](cpp-language-completion.md)~~, which also holds
+  the FLAG on C++ trace support~~. DG put C++ trace support on the backlog
+  on 2026-12-25 ([cpp-trace-support](cpp-trace-support.md)).
 
 Gate 1: the version bump makes strict consumers refuse older documents, and
 both in-tree consumers name the new classification explicitly. Gate 2: the

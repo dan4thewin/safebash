@@ -137,6 +137,14 @@ Later pairs were not reached by that fail-fast setup run. The independent
 measurements below now classify all fifteen; they do not justify bypassing
 taint or declaring the remaining inventory complete.
 
+**Removed 2026-12-25.** At DG's direction to delete completed worktrees and
+branches, the linked checkout and branch `cpp-current-main-integration`
+(last `72b64b4f`, contained in main) are gone, locally and on origin.
+[Journal 736](../journal/736-one-of-each.md) records the checkout's spec-history
+boundary. The native repository now has no linked or detached worktree. The
+independent experiment clone `~/src/safebash-exp-c` is retained; it holds a
+backup ref that main lacks, and its removal awaits DG.
+
 ## Source-pair classification and frontend repair, 2026-12-01
 
 [Journal 724.025](../journal/724.025-current-main-pairs-and-lexical-globals.md)

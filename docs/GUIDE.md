@@ -894,8 +894,8 @@ runtime variants define those functions, and only the trace variant records.
 (SB5110); a traced binary's embedded source keeps its notes. `--emit-ir`
 and `--manifest` check a program with notes as `--trace` does, and
 `--emit-ir` exports each as the builtin `nb`, which `sash-trace-augment`
-prints and the C++ consumer refuses. Admission follows the terminal output
-that runs, so `--emit-c` refuses notes even beside `--manifest`. The independent
+prints and the C++ consumer refuses. One invocation runs one terminal output,
+so `--emit-c` beside `--manifest` is refused rather than ranked. The independent
 [`sash-trace-augment`](../sash-trace/README.md) writes such notes
 automatically: it prints equivalent source from `--emit-ir` with notes at
 function entries, branch arms, loop bodies and scalar stores.

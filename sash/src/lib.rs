@@ -591,9 +591,8 @@ fn prepare_source(
 }
 
 /// Trial DD#138: notes are admitted under native `--trace`, and as `--trace`
-/// admits them when the IR or the manifest is the output that runs. The C
-/// backend has no trace sink, so it refuses them, including when `--emit-c`
-/// takes precedence over `--manifest`.
+/// admits them when the IR or the manifest is the output. The C backend has
+/// no trace sink, so it refuses them.
 fn note_admission(flags: &[&str]) -> trace_notes::Admission {
     if flags.contains(&"--trace") {
         return trace_notes::Admission::Trace;
@@ -712,41 +711,57 @@ fn parse_heap_size(spec: &str) -> usize {
     }
 }
 
-/// Handle `--help` and reject anything not in `KNOWN_FLAGS`.
+/// Handle `--help`, then refuse unknown, conflicting or repeated flags.
 ///
 /// `--help` used to be collected as an unknown flag, leave no positional
 /// input, and fall into the "no input" branch — usage on *stderr* with exit
 /// 1. It now prints on stdout and exits 0.
 fn check_flags(flags: &[&str]) {
+    print_help_if_asked(flags);
+    reject_converter_flags(flags);
+    native::check_mode_flags(flags).unwrap_or_else(native_error);
+    check_regex_mode_flags(flags);
+    reject_unrecognized_flags(flags);
+    for prefix in ["--sysroot=", "--heap-size="] {
+        require_single_value(flags, prefix);
+    }
+}
+
+fn print_help_if_asked(flags: &[&str]) {
     if flags.contains(&"--help") {
         println!("{USAGE}");
         std::process::exit(0);
     }
+}
+
+fn reject_converter_flags(flags: &[&str]) {
     if let Some(f) = flags.iter().find(|f| CONVERTER_FLAGS.contains(*f)) {
         eprintln!("sash: '{f}' is not a valid flag — use sash-convert for source transformations");
         std::process::exit(1);
     }
-    native::check_mode_flags(flags).unwrap_or_else(native_error);
-    check_regex_mode_flags(flags);
+}
+
+fn reject_unrecognized_flags(flags: &[&str]) {
     if let Some(f) = flags.iter().find(|f| !is_known_flag(f)) {
         eprintln!("sash: unrecognized option '{f}'");
         eprintln!("{USAGE}");
         std::process::exit(1);
     }
-    if let Some(path) = flags.iter().find_map(|f| f.strip_prefix("--sysroot=")) {
-        check_sysroot(path);
+}
+
+/// A repeated value flag used to keep one value silently. `--sysroot=` was
+/// validated at its first value and applied at its last, so an invalid root
+/// surfaced as a missing command blamed on the source.
+fn require_single_value(flags: &[&str], prefix: &str) {
+    if flags.iter().filter(|f| f.starts_with(prefix)).count() > 1 {
+        eprintln!("sash: {prefix} may only be supplied once");
+        std::process::exit(1);
     }
 }
 
 fn check_regex_mode_flags(flags: &[&str]) {
-    if flags.contains(&"--skip-regex-validation")
-        && (!flags.contains(&"--emit-ir")
-            || flags.contains(&"--emit-c")
-            || flags.contains(&"--manifest"))
-    {
-        eprintln!(
-            "sash: --skip-regex-validation requires --emit-ir without --emit-c or --manifest"
-        );
+    if flags.contains(&"--skip-regex-validation") && !flags.contains(&"--emit-ir") {
+        eprintln!("sash: --skip-regex-validation requires --emit-ir");
         std::process::exit(1);
     }
 }
@@ -999,8 +1014,8 @@ enum AltOutput {
     Manifest,
 }
 
-/// The terminal mode that runs. Given several, `--emit-ir` takes precedence,
-/// then `--emit-c`, then `--manifest`; note admission follows the same choice.
+/// The terminal mode requested, if any. `native::check_mode_flags` refuses a
+/// second one, so note admission and the output cannot disagree.
 fn alt_output(flags: &[&str]) -> Option<AltOutput> {
     if flags.contains(&"--emit-ir") {
         Some(AltOutput::Ir)
@@ -1060,11 +1075,8 @@ fn dump_sash_source(args: &[String]) {
         eprintln!("{USAGE}");
         std::process::exit(1);
     }
-    let options = collect_cli_args(&args[2..]);
-    native::reject_options_in_mode(options.flags.iter().copied(), "--extract")
-        .unwrap_or_else(native_error);
     let binary_path = &args[2];
-    let which = args.get(3).map(String::as_str).unwrap_or("source");
+    let which = extract_section(&collect_cli_args(&args[2..]));
     match which {
         "source" | "manifest" => {}
         "ir" => {
@@ -1087,6 +1099,33 @@ fn dump_sash_source(args: &[String]) {
         Ok(source) => print!("{source}"),
         Err(msg) => {
             eprintln!("sash: {binary_path}: {msg}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// The optional section operand after `--extract <binary>`. Anything else
+/// there is refused; trailing options and operands used to be ignored.
+fn extract_section<'a>(acc: &CliAccum<'a>) -> &'a str {
+    print_help_if_asked(&acc.flags);
+    let modes: Vec<&str> = std::iter::once("--extract")
+        .chain(acc.flags.iter().copied())
+        .collect();
+    native::check_mode_flags(&modes).unwrap_or_else(native_error);
+    reject_converter_flags(&acc.flags);
+    reject_unrecognized_flags(&acc.flags);
+    let operand_flag = [("-o", &acc.output_paths), ("-c", &acc.inline_sources)]
+        .into_iter()
+        .find_map(|(flag, values)| (!values.is_empty()).then_some(flag));
+    if let Some(flag) = acc.flags.first().copied().or(operand_flag) {
+        eprintln!("sash: {flag} cannot be used with --extract");
+        std::process::exit(1);
+    }
+    match acc.positional[..] {
+        [] => "source",
+        [section] => section,
+        [_, extra, ..] => {
+            eprintln!("sash: --extract: unexpected operand '{extra}'");
             std::process::exit(1);
         }
     }
@@ -1144,19 +1183,45 @@ struct ParsedCli<'a> {
 struct CliAccum<'a> {
     flags: Vec<&'a str>,
     positional: Vec<&'a str>,
-    output_path: Option<&'a str>,
-    inline_source: Option<&'a str>,
+    output_paths: Vec<&'a str>,
+    inline_sources: Vec<&'a str>,
 }
 
 fn parse_cli_args(args: &[String]) -> ParsedCli<'_> {
     let acc = collect_cli_args(args);
     check_flags(&acc.flags);
+    refuse_repeated_operands(&acc);
+    refuse_extra_inputs(&acc);
+    if let Some(path) = acc.flags.iter().find_map(|f| f.strip_prefix("--sysroot=")) {
+        check_sysroot(path);
+    }
     ParsedCli {
         native: native::Options::parse(&acc.flags).unwrap_or_else(native_error),
-        input: resolve_input(&acc.positional, acc.inline_source),
+        input: resolve_input(&acc.positional, acc.inline_sources.first().copied()),
         flags: acc.flags,
-        output_path: acc.output_path,
-        inline_source: acc.inline_source,
+        output_path: acc.output_paths.first().copied(),
+        inline_source: acc.inline_sources.first().copied(),
+    }
+}
+
+/// A second `-o` or `-c` used to replace the first without a word.
+fn refuse_repeated_operands(acc: &CliAccum<'_>) {
+    for (flag, values) in [("-o", &acc.output_paths), ("-c", &acc.inline_sources)] {
+        if values.len() > 1 {
+            eprintln!("sash: {flag} may only be supplied once");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// One input: a file operand or `-c`. Any other operand used to be ignored,
+/// and beside `-c` the inline text compiled while diagnostics named the file.
+fn refuse_extra_inputs(acc: &CliAccum<'_>) {
+    let files = if acc.inline_sources.is_empty() { 1 } else { 0 };
+    if let Some(extra) = acc.positional.get(files) {
+        eprintln!("sash: unexpected operand '{extra}'");
+        eprintln!("{USAGE}");
+        std::process::exit(1);
     }
 }
 
@@ -1174,11 +1239,11 @@ fn collect_cli_args(args: &[String]) -> CliAccum<'_> {
 fn take_cli_arg<'a>(args: &'a [String], i: usize, acc: &mut CliAccum<'a>) -> usize {
     match args[i].as_str() {
         "-o" => {
-            acc.output_path = Some(cli_operand(args, i, "-o"));
+            acc.output_paths.push(cli_operand(args, i, "-o"));
             2
         }
         "-c" => {
-            acc.inline_source = Some(cli_operand(args, i, "-c"));
+            acc.inline_sources.push(cli_operand(args, i, "-c"));
             2
         }
         "-h" => {

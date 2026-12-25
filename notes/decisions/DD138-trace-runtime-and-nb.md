@@ -21,8 +21,8 @@ depends: [DD32, DD55, DD104, DD109, DD126, DD127]
    reads. It never writes to stdout or a capture.
 6. Native compilation without `--trace`, and `--emit-c`, refuse a program
    containing `NB` (SB5110); native `--trace`, `--emit-ir` and `--manifest`
-   admit it. Admission follows the output that runs: given both, `--emit-c`
-   takes precedence over `--manifest` and refuses it. `NB` must be a
+   admit it. One invocation runs one output; a second output mode is refused
+   before admission is considered. `NB` must be a
    statement of its own, not part of a list, pipeline, redirect, `-`, `!` or
    `return` (SB5111). Under `--trace`, a program may not name fd 99
    (SB5112); nor may a program with a note under `--emit-ir` or
@@ -122,18 +122,23 @@ interim wire contract and postponing consolidation of the experiment records.
   `--emit-c` keeps SB5110: DG's ruling named the augmentor and the
   transpiler, which read `--emit-ir`, and the C backend has no trace sink.
   DG admitted notes to `--manifest` on 2026-12-24 (above).
-- Admission follows the output that runs (journal 735). The CLI accepts
+- ~~Admission follows the output that runs (journal 735). The CLI accepts
   several terminal modes at once and runs one: `--emit-ir`, else `--emit-c`,
   else `--manifest`. One helper now makes that choice for both output and
   admission, so `--emit-c --manifest` refuses a note with SB5110 instead of
   admitting it and reaching the C backend's ICE. Whether combined terminal
   modes should be refused instead is not decided
-  ([question](../tasks/q-combined-terminal-modes.md)).
+  ([question](../tasks/q-combined-terminal-modes.md)).~~
+  DG ruled on 2026-12-25 that a second terminal mode is refused
+  ([question](../tasks/q-combined-terminal-modes.md), journal 736), so no
+  precedence remains: `--emit-c --manifest` is a driver error before any
+  note is admitted or refused, and output and admission cannot disagree.
 - `sash-trace-augment --print` keeps hand-written notes and omits only the
   notes it would add, so its output for a program with notes still needs
   `--trace`. The C++ consumer refuses a note before fact validation
   (`unsupported: NB trace notes`) rather than dropping it; C++ trace
-  support is not designed.
+  support is not designed. DG put it on the backlog on 2026-12-25 with its
+  scope undecided ([task](../tasks/cpp-trace-support.md)).
 
 ## Mechanism
 

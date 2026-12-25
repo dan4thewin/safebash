@@ -79,7 +79,7 @@ For the C++ consumer, produce IR with
 `sash --emit-ir --skip-regex-validation FILE.sb`. This explicitly defers
 engine-specific literal pattern syntax while keeping shared language,
 immutability, same-value/all-reaching-path `r?` proof and taint checking.
-It is restricted to IR export, without `--emit-c` or `--manifest`. Ordinary
+It is restricted to IR export (`--emit-ir`). Ordinary
 native/C compilation and default IR export retain Plan 9 syntax validation.
 
 The consumer always validates direct literal pattern uses with its selected

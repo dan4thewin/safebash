@@ -879,7 +879,7 @@
       "rule": "Trial DD138: NB is a native --trace note. --emit-ir checks a program with notes as --trace does and exports each as an ordinary command whose operation target is builtin nb (IR13); elsewhere it is refused (SB5110). Native binaries embed no IR (DD109).",
       "facts": ["location", "control"],
       "cpp": "The consumer refuses a note before fact validation (unsupported: NB trace notes); C++ has no trace sink.",
-      "gap": "C++ trace support is not designed; DD138 keeps --trace native-only. FLAG for DG: keep refusing, or carry notes into generated C++ through a note-only sink.",
+      "gap": "C++ trace support is not designed; DD138 keeps --trace native-only. DG put it on the backlog on 2026-12-25 with its scope undecided (notes/tasks/cpp-trace-support.md); the refusal stands until then.",
       "first_slice": "refuse", "owner": "notes/tasks/cpp-language-completion.md",
       "evidence": ["sash/src/trace_notes.rs#check", "sash/src/emit_ir/facts.rs#builtin", "sash-cpp/transpiler/src/checked.rs#refuse_trace_notes"],
       "acceptance": "An NB program exports IR whose note's operation target is builtin nb, and the consumer refuses it with unsupported: NB trace notes."

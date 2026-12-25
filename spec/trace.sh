@@ -8,8 +8,8 @@
 # `NB` evaluates its words like `:` but leaves status untouched and writes
 # only to that sink. Without native `--trace` a note is refused, except by
 # `--emit-ir` and `--manifest`, which check it as `--trace` does; `--emit-ir`
-# exports it as the builtin `nb` (IR version 13). Given both, `--emit-c`
-# takes precedence over `--manifest` and refuses it.
+# exports it as the builtin `nb` (IR version 13). Only one output mode runs
+# per invocation, so `--emit-c` beside `--manifest` is refused outright.
 #
 # The DD#32 branch trace (`tr.1`-`tr.5`, SASH_TRACE) is retired.
 #
@@ -109,12 +109,12 @@ nb_compile --manifest n5.sb
 [[ $t != 0 && $terr == *SB5112* && $terr != *SB5110* && $rc = 0 \
    && -z $err ]]; chk nb.32
 
-# nb.33 given both, --emit-c takes precedence over --manifest in either
-# order, so the C backend still refuses the note (the diagnostic, not the ICE)
+# nb.33 a second output mode is refused in either order before the note is
+# considered; --emit-c used to outrank --manifest (DG, 2026-12-25)
 nb_compile --emit-c --manifest n1.sb; c=$rc cerr=$err
 nb_compile --manifest --emit-c n1.sb
-[[ $c != 0 && $cerr == *"error [SB5110]"* && $rc != 0 \
-   && $err == *"error [SB5110]"* ]]; chk nb.33
+[[ $c = 1 && $cerr = 'sash: --manifest cannot be used with --emit-c' && $rc = 1 \
+   && $err = 'sash: --emit-c cannot be used with --manifest' ]]; chk nb.33
 
 # nb.6 a note cannot separate a capture from its attest
 nb_run 'str v=$(/bin/echo x)

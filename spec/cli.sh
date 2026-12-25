@@ -11,7 +11,7 @@ set -eu
 ir_check=$PWD/ir-json.py
 setup cli
 set +e
-plan=125
+plan=133
 echo "1..$plan" >&3
 
 SASH=$(command -v "${SASH:-sash}")
@@ -757,14 +757,120 @@ done
 [[ $ok = 1 ]]; chk cli.52
 
 # An option-looking output or extraction filename is not a native option.
+# Extraction refuses -o itself (cli.85), naming -o rather than its operand.
 "$SASH" --emit-ir -o --target=aarch64 -c 'echo operand' >native.out 2>native.err; rc=$?
 ok=0
 [[ $rc = 0 && -s native.out && ! -s native.err ]] && ok=1
 "$SASH" --extract mybin source -o --target=aarch64 >native.out 2>native.err; rc=$?
-[[ $rc = 0 && $(<native.out) = 'echo hello' && ! -s native.err ]] || ok=0
+[[ $rc = 1 && ! -s native.out \
+   && $(<native.err) = 'sash: -o cannot be used with --extract' ]] || ok=0
 cp mybin ./--target=aarch64
 "$SASH" --extract --target=aarch64 source >native.out 2>native.err; rc=$?
 [[ $ok = 1 && $rc = 0 && $(<native.out) = 'echo hello' && ! -s native.err ]]; chk cli.53
+
+# cli.82-cli.89 one invocation takes one output mode, one input and at most
+# one of each operand or value option (DG, 2026-12-25). A second mode used to
+# lose to a fixed precedence, a repeated -o, -c, --sysroot= or --heap-size=
+# kept one value silently, and anything after `--extract BINARY [SECTION]`
+# was dropped.
+
+# cli.82 a second output mode is refused in either order, naming the second
+ok=1
+for first in --emit-c --emit-ir --manifest; do
+    for second in --emit-c --emit-ir --manifest; do
+        [[ $first = "$second" ]] && continue
+        "$SASH" "$first" "$second" -c 'echo no' >mode.out 2>mode.err; rc=$?
+        [[ $rc = 1 && ! -s mode.out \
+           && $(<mode.err) = "sash: $second cannot be used with $first" ]] || ok=0
+    done
+done
+[[ $ok = 1 ]]; chk cli.82
+
+# cli.83 ...and so is the same mode twice
+ok=1
+for mode in --emit-c --emit-ir --manifest; do
+    "$SASH" "$mode" "$mode" -c 'echo no' >mode.out 2>mode.err; rc=$?
+    [[ $rc = 1 && ! -s mode.out \
+       && $(<mode.err) = "sash: $mode may only be supplied once" ]] || ok=0
+done
+[[ $ok = 1 ]]; chk cli.83
+
+# cli.84 extraction is one of the modes: it takes no compile mode, a compile
+# mode takes no misplaced --extract, and --extract is not given twice
+ok=1
+for mode in --emit-c --emit-ir --manifest; do
+    "$SASH" --extract mybin "$mode" >mode.out 2>mode.err; rc=$?
+    [[ $rc = 1 && ! -s mode.out \
+       && $(<mode.err) = "sash: $mode cannot be used with --extract" ]] || ok=0
+    "$SASH" "$mode" --extract -c 'echo no' >mode.out 2>mode.err; rc=$?
+    [[ $rc = 1 && ! -s mode.out \
+       && $(<mode.err) = "sash: --extract cannot be used with $mode" ]] || ok=0
+done
+"$SASH" --extract mybin source --extract >mode.out 2>mode.err; rc=$?
+[[ $ok = 1 && $rc = 1 && ! -s mode.out \
+   && $(<mode.err) = 'sash: --extract may only be supplied once' ]]; chk cli.84
+
+# cli.85 an option after the section is refused, not ignored; -o's file is
+# never written
+ok=1
+for spelling in --no-taint --sysroot=/ --heap-size=1M -o -c; do
+    case $spelling in
+        -o) extra=(-o extract-out) ;;
+        -c) extra=(-c 'echo no') ;;
+        *) extra=("$spelling") ;;
+    esac
+    "$SASH" --extract mybin source "${extra[@]}" >ex.out 2>ex.err; rc=$?
+    [[ $rc = 1 && ! -s ex.out \
+       && $(<ex.err) = "sash: $spelling cannot be used with --extract" ]] || ok=0
+done
+[[ $ok = 1 && ! -e extract-out ]]; chk cli.85
+
+# cli.86 ...an unknown option there is unrecognized, as anywhere else, and a
+# second operand is refused rather than dropped
+"$SASH" --extract mybin source --bogus >ex.out 2>ex.err; rc=$?
+ok=0
+[[ $rc = 1 && ! -s ex.out \
+   && $(head -1 ex.err) = "sash: unrecognized option '--bogus'" ]] && ok=1
+"$SASH" --extract mybin source extra >ex.out 2>ex.err; rc=$?
+[[ $ok = 1 && $rc = 1 && ! -s ex.out \
+   && $(<ex.err) = "sash: --extract: unexpected operand 'extra'" ]]; chk cli.86
+
+# cli.87 -o and -c are each given at most once; the last used to win
+"$SASH" -c 'echo no' -o first-out -o second-out >op.out 2>op.err; rc=$?
+ok=0
+[[ $rc = 1 && ! -s op.out && ! -e first-out && ! -e second-out \
+   && $(<op.err) = 'sash: -o may only be supplied once' ]] && ok=1
+"$SASH" -c 'echo no' -c 'echo yes' -o twice-c >op.out 2>op.err; rc=$?
+[[ $ok = 1 && $rc = 1 && ! -s op.out && ! -e twice-c \
+   && $(<op.err) = 'sash: -c may only be supplied once' ]]; chk cli.87
+
+# cli.88 exactly one input: a second script, or a script beside -c, is
+# refused. Beside -c the inline text used to compile under the file's name,
+# so its diagnostics blamed a file that was never read.
+printf 'echo one\n' > one.sash
+"$SASH" one.sash extra.sash -o two-inputs >op.out 2>op.err; rc=$?
+ok=0
+[[ $rc = 1 && ! -s op.out && ! -e two-inputs \
+   && $(head -1 op.err) = "sash: unexpected operand 'extra.sash'" ]] && ok=1
+"$SASH" -c 'x=$HOME' one.sash -o inline-and-file >op.out 2>op.err; rc=$?
+[[ $ok = 1 && $rc = 1 && ! -s op.out && ! -e inline-and-file \
+   && $(head -1 op.err) = "sash: unexpected operand 'one.sash'" \
+   && $(grep -cE 'SB[0-9]{4}' op.err) = 0 ]]; chk cli.88
+
+# cli.89 a value option is given at most once. --sysroot= was checked at its
+# first value and applied at its last, so a bad root surfaced as a command
+# missing from the source; --heap-size= kept its last value silently.
+ok=1
+for roots in '/ /nonexistent' '/nonexistent /'; do
+    read -r first second <<< "$roots"
+    "$SASH" --sysroot="$first" --sysroot="$second" -c '/bin/true' -o two-roots \
+        >op.out 2>op.err; rc=$?
+    [[ $rc = 1 && ! -s op.out && ! -e two-roots \
+       && $(<op.err) = 'sash: --sysroot= may only be supplied once' ]] || ok=0
+done
+"$SASH" --heap-size=1K --heap-size=64M -c 'echo no' -o two-heaps >op.out 2>op.err; rc=$?
+[[ $ok = 1 && $rc = 1 && ! -s op.out && ! -e two-heaps \
+   && $(<op.err) = 'sash: --heap-size= may only be supplied once' ]]; chk cli.89
 
 "$SASH" '--linker=ld --version' -c 'echo no' -o linker-string >native.out 2>native.err; rc=$?
 [[ $rc = 1 && ! -s native.out && ! -e linker-string \
@@ -1088,13 +1194,13 @@ ok=1
 for mode in native c manifest; do
     flags=()
     case $mode in
-        c) flags=(--emit-ir --emit-c) ;;
-        manifest) flags=(--emit-ir --manifest) ;;
+        c) flags=(--emit-c) ;;
+        manifest) flags=(--manifest) ;;
     esac
     "$SASH" --skip-regex-validation "${flags[@]}" -c 'echo unused' \
         >regex-ir.out 2>regex-ir.err; rc=$?
     [[ $rc = 1 && ! -s regex-ir.out &&
-       $(<regex-ir.err) == *'--skip-regex-validation requires --emit-ir'* ]] || ok=0
+       $(<regex-ir.err) = 'sash: --skip-regex-validation requires --emit-ir' ]] || ok=0
 done
 [[ $ok = 1 ]]; chk irregex.1
 

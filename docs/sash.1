@@ -1,4 +1,4 @@
-.TH SASH 1 "2026-11-28" "safebash" "User Commands"
+.TH SASH 1 "2026-12-25" "safebash" "User Commands"
 .SH NAME
 sash \- compile safebash programs to static Linux executables
 .SH SYNOPSIS
@@ -20,7 +20,8 @@ executable against the safebash runtime.
 It does not interpret the source or run the resulting program.
 .PP
 Input is a UTF-8 source file or the text supplied with
-.BR \-c .
+.BR \-c ,
+exactly one of the two; a further operand is an error.
 The recommended source suffix is
 .BR .sb ;
 the compiler does not require a particular suffix.
@@ -31,6 +32,9 @@ For Bash input, use the separate
 tool and review its generated source and annotations before compiling.
 This page describes the compiler command, not the full language.
 .SH OPTIONS
+.BR \-c ,
+.B \-o
+and each option that takes a value may be given at most once.
 .TP
 .BI "\-c " source
 Compile the supplied source text instead of reading a file.
@@ -112,11 +116,7 @@ records any requested taint bypass.
 .B \-\-skip-regex-validation
 Defer literal regex syntax validation to the IR consumer's selected engine.
 Requires
-.B \-\-emit-ir
-without
-.B \-\-emit-c
-or
-.BR \-\-manifest .
+.BR \-\-emit-ir .
 Language, immutable-pattern proof and taint checks remain.
 This export route requires actual successful
 .B r?
@@ -138,6 +138,9 @@ or
 .BR manifest ;
 the default is
 .BR source .
+Any further operand, or any option other than
+.BR \-\-help ,
+is refused.
 An invalid selector or an unreadable or missing artifact is an error.
 Executables do not embed IR: the selector
 .B ir
@@ -220,12 +223,14 @@ location and an
 .B SBnnnn
 code, while driver and I/O errors may be unnumbered.
 .PP
-Use one of
+Use at most one of
 .BR \-\-emit-c ,
 .B \-\-emit-ir
 or
 .B \-\-manifest
-instead of native compilation.
+instead of native compilation; a second one, or the same one twice, is an
+error, as is any of them beside
+.BR \-\-extract .
 Their payload goes to standard output; use shell redirection to save it.
 .PP
 IR, native and C emission reach the same final SSA taint check.
