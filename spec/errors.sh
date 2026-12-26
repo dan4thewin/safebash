@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup errors
-plan=721
+plan=735
 echo "1..$plan" >&3
 
 set +e
@@ -1000,6 +1000,187 @@ run_sash 'cptool991'
 PATH=$_cp991_path
 [[ $rc = 0 && $out = "second" && -z $err ]]; chk cmdpath.17
 rm -rf cp991_d1 cp991_d2 cp991_noexec cp991_link
+
+# cmdpath.18-23 SB5117 (journal 739, DD23 rule 8): an executed path is listed in the
+# program's manifest, so it is written in its one spelling and reads as what
+# it is. Spelling is a property of the text, so it is checked before the file
+# is looked for: a path that names nothing is refused for its spelling alone.
+spelling="a program's manifest lists each path it runs in one spelling"
+legible="a program's manifest lists the paths it runs, so each must read as what it is; give the program a plain path, such as a symlink to it with a plain name"
+
+# cmdpath.18 an empty component, a `.` component and a trailing `/` each give
+#            a path a second spelling; the advice is the one.
+ok=1
+for head in /usr//bin/true /usr/./bin/true /usr/bin/true/ /usr/bin/true/. /nonexistent_cp991//x; do
+    case $head in
+        /usr//bin/true) why='holds an empty component (`//`)' fix=/usr/bin/true ;;
+        /usr/./bin/true | /usr/bin/true/.) why='holds a `.` component' fix=/usr/bin/true ;;
+        /usr/bin/true/) why='ends in `/`' fix=/usr/bin/true ;;
+        /nonexistent_cp991//x) why='holds an empty component (`//`)' fix=/nonexistent_cp991/x ;;
+    esac
+    run_sash "$head"
+    [[ $rc != 0 && -z $out && $err != *$'\n'* \
+       && $err == *":1:1: error [SB5117] command path '$head' $why — $spelling; write '$fix'" ]] || ok=0
+done
+[[ $ok = 1 ]]; chk cmdpath.18
+
+# cmdpath.19 a `..` component is refused, not resolved in the text: the
+#            kernel takes it from where a symlink before it leads.
+run_sash '/usr/bin/../bin/true'
+[[ $rc != 0 && -z $out && $err != *$'\n'* \
+   && $err == *":1:1: error [SB5117] command path '/usr/bin/../bin/true' holds a \`..\` component — the kernel takes \`..\` from wherever a symlink before it leads, not from the text; write the path without it" ]]; chk cmdpath.19
+
+# cmdpath.20 a path must read as what it is: a trailing space, a whitespace
+#            character other than space, a control character (ESC, and a
+#            newline, which the message once printed raw) and an invisible
+#            one are each refused, and shown escaped. The last three are
+#            written with `$'…'`, since the source cannot hold them raw
+#            (SB4081, srctext.*).
+cp_heads=("'/usr/bin/true '" $'/usr/bin/true\xc2\xa0' "\$'/usr/bin/true\\x1b'" "\$'/usr/bin/true\\n'"
+    "\$'/usr/bin/true\\u200b'")
+cp_shown=('/usr/bin/true ' '/usr/bin/true\u00A0' '/usr/bin/true\u001B' '/usr/bin/true\u000A'
+    '/usr/bin/true\u200B')
+cp_whys=('ends in a space' 'holds U+00A0, a whitespace character other than space'
+    'holds U+001B, a control character' 'holds U+000A, a control character'
+    'holds U+200B, an invisible character')
+ok=1
+for i in "${!cp_heads[@]}"; do
+    run_sash "${cp_heads[i]}"
+    [[ $rc != 0 && -z $out && $err != *$'\n'* \
+       && $err == *":1:1: error [SB5117] command path '${cp_shown[i]}' ${cp_whys[i]} — $legible" ]] || ok=0
+done
+[[ $ok = 1 ]]; chk cmdpath.20
+
+# cmdpath.21 ...and a bare name likewise, before PATH is searched for it.
+cp_heads=("'true '" $'tr\xc2\xa0ue' "\$'tr\\x1bue'" "\$'tr\\nue'" "\$'tr\\u200bue'")
+cp_shown=('true ' 'tr\u00A0ue' 'tr\u001Bue' 'tr\u000Aue' 'tr\u200Bue')
+ok=1
+for i in "${!cp_heads[@]}"; do
+    run_sash "${cp_heads[i]}"
+    [[ $rc != 0 && -z $out && $err != *$'\n'* \
+       && $err == *":1:1: error [SB5117] command '${cp_shown[i]}' ${cp_whys[i]} — $legible" ]] || ok=0
+done
+[[ $ok = 1 ]]; chk cmdpath.21
+
+# cmdpath.22 an `exec` target is an executed path like any command head.
+ok=1
+run_sash 'exec /usr//bin/true'
+[[ $rc != 0 && -z $out && $err != *$'\n'* \
+   && $err == *":1:6: error [SB5117] \`exec\` target '/usr//bin/true' holds an empty component (\`//\`) — $spelling; write '/usr/bin/true'" ]] || ok=0
+run_sash "exec 'true '"
+[[ $rc != 0 && -z $out && $err != *$'\n'* \
+   && $err == *":1:6: error [SB5117] \`exec\` target 'true ' ends in a space — $legible" ]] || ok=0
+run_sash "exec \$'tr\\x1bue'"
+[[ $rc != 0 && -z $out && $err != *$'\n'* \
+   && $err == *":1:6: error [SB5117] \`exec\` target 'tr\\u001Bue' holds U+001B, a control character — $legible" ]] || ok=0
+[[ $ok = 1 ]]; chk cmdpath.22
+
+# cmdpath.23 the controls: a space inside a name reads as itself, so such a
+#            path runs, and one that names nothing is refused for that
+#            (SB5095), not for its spelling.
+rm -rf 'cp991 dir'; mkdir 'cp991 dir' && cp /bin/echo 'cp991 dir/say'
+run_sash "'$PWD/cp991 dir/say' hi"
+ok=0; [[ $rc = 0 && $out = hi && -z $err ]] && ok=1
+run_sash "'/usr/bin/tr ue'"
+[[ $ok = 1 && $rc != 0 && -z $out && $err != *$'\n'* \
+   && $err == *":1:1: error [SB5095] command path '/usr/bin/tr ue' is not an executable program — no such file" ]]; chk cmdpath.23
+rm -rf 'cp991 dir'
+
+# srctext.1-8 SB4081 (journal 739, DD142): a program's text holds only what a
+# reader can see for what it is. TAB and LF are the only control characters
+# it may hold, and it holds no invisible (default-ignorable) character, which
+# could make the code read differently from how it runs. The rule reads the
+# text before the lexer does, so it is the only error reported. A whitespace
+# character other than space is left alone: it reads as a space, which is
+# harmless in a string or comment, and SB5117 refuses it in an executed path.
+# The line and paragraph separators are the exception (srctext.8).
+controls="TAB and LF are the only ones a program's text may hold, because a reader cannot see the rest for what they are"
+invisible="it can make the code read differently from how it runs"
+
+# srctext.1 a carriage return is named, with the fix for the usual cause: a
+#           file saved with CRLF line endings.
+run_sash $'echo a\necho hi\r\necho c'
+[[ $rc != 0 && -z $out && $err != *$'\n'* \
+   && $err == *":2:8: error [SB4081] the source holds U+000D, a control character (a carriage return) — a line ends in LF alone; save the file with LF line endings" ]]; chk srctext.1
+
+# srctext.2 ...and so is a byte-order mark that starts the source. sash does
+#           not skip one, so it would be the first character of a word.
+run_sash $'\xef\xbb\xbfecho hi'
+[[ $rc != 0 && -z $out && $err != *$'\n'* \
+   && $err == *":1:1: error [SB4081] the source starts with U+FEFF, an invisible character (a byte-order mark) — UTF-8 needs none, and sash does not skip one; save the file as UTF-8 without a BOM" ]]; chk srctext.2
+
+# srctext.3 anywhere else U+FEFF is one more invisible character.
+run_sash $'echo a\xef\xbb\xbf'
+[[ $rc != 0 && -z $out && $err != *$'\n'* \
+   && $err == *":1:7: error [SB4081] the source holds U+FEFF, an invisible character — $invisible; remove it, or write \`\$'\\uFEFF'\` to put one in a string" ]]; chk srctext.3
+
+# srctext.4 every other control character is refused where it stands, in a
+#           comment as in code (ESC, NEL, DEL, VT, FF), with the escape that
+#           puts one in a string. It is reported alone: the last source's
+#           parse error is never reached.
+ok=1
+for src in $'echo a\x1bb' $'# note\xc2\x85x\necho hi' $'echo a\x7f' $'echo a\x0bb' $'echo a\x0cb' \
+    $'echo a\x1bb\nif then'; do
+    case $src in
+        *$'\x1b'*) point=001B ;;
+        *$'\xc2\x85'*) point=0085 ;;
+        *$'\x7f'*) point=007F ;;
+        *$'\x0b'*) point=000B ;;
+        *$'\x0c'*) point=000C ;;
+    esac
+    run_sash "$src"
+    [[ $rc != 0 && -z $out && $err != *$'\n'* \
+       && $err == *":1:7: error [SB4081] the source holds U+$point, a control character — $controls; remove it, or write \`\$'\\u$point'\` to put one in a string" ]] || ok=0
+done
+[[ $ok = 1 ]]; chk srctext.4
+
+# srctext.5 an invisible character is refused where it stands: ZWSP, an RLO
+#           in a comment, VS16 and ZWJ.
+ok=1
+for src in $'echo a\xe2\x80\x8bb' $'# note \xe2\x80\xae x\necho hi' $'echo a\xef\xb8\x8f' $'echo a\xe2\x80\x8db'; do
+    case $src in
+        *$'\xe2\x80\x8b'*) point=200B col=7 ;;
+        *$'\xe2\x80\xae'*) point=202E col=8 ;;
+        *$'\xef\xb8\x8f'*) point=FE0F col=7 ;;
+        *$'\xe2\x80\x8d'*) point=200D col=7 ;;
+    esac
+    run_sash "$src"
+    [[ $rc != 0 && -z $out && $err != *$'\n'* \
+       && $err == *":1:$col: error [SB4081] the source holds U+$point, an invisible character — $invisible; remove it, or write \`\$'\\u$point'\` to put one in a string" ]] || ok=0
+done
+[[ $ok = 1 ]]; chk srctext.5
+
+# srctext.6 a NUL is a control character like the rest. No argument can hold
+#           one, so this source is a file.
+printf 'echo a\0b\n' > srctext6.sash
+timeout "${SPEC_COMPILE_TIMEOUT:-$SPEC_TIMEOUT}" "${SASH:-sash}" srctext6.sash -o srctext6-bin \
+    </dev/null >srctext6.out 2>srctext6.err; rc=$?
+[[ $rc = 1 && ! -s srctext6.out && ! -e srctext6-bin \
+   && $(<srctext6.err) = "srctext6.sash:1:7: error [SB4081] the source holds U+0000, a control character — $controls; remove it, or write \`\$'\\u0000'\` to put one in a string" ]]; chk srctext.6
+rm -f srctext6.sash srctext6.out srctext6.err
+
+# srctext.7 the controls: a TAB, and a no-break space in a comment and in a
+#           string, compile; and `$'\u200b'` puts an invisible character in a
+#           string, as the advice says.
+run_sash $'echo\ta\n# note\xc2\xa0x\necho "b\xc2\xa0c"\necho $\'\\u200b\''
+[[ $rc = 0 && -z $err && $out = $'a\nb\xc2\xa0c\n\xe2\x80\x8b' ]]; chk srctext.7
+
+# srctext.8 the line and paragraph separators are refused where they stand,
+#           as a carriage return is: an editor may break the line at one, so
+#           the end of a comment can show as a line of code while sash reads
+#           on. `$'\u2028'` still puts one in a string.
+ok=1
+for src in $'# note\xe2\x80\xa8exit 1\necho hi' $'echo "a\xe2\x80\xa9b"'; do
+    case $src in
+        *$'\xe2\x80\xa8'*) point=2028 name="a line separator" col=7 ;;
+        *$'\xe2\x80\xa9'*) point=2029 name="a paragraph separator" col=8 ;;
+    esac
+    run_sash "$src"
+    [[ $rc != 0 && -z $out && $err != *$'\n'* \
+       && $err == *":1:$col: error [SB4081] the source holds U+$point, a whitespace character other than space ($name) — a line ends in LF alone, and an editor may break the line here where sash does not; remove it, or write \`\$'\\u$point'\` to put one in a string" ]] || ok=0
+done
+run_sash $'echo $\'a\\u2028b\''
+[[ $ok = 1 && $rc = 0 && -z $err && $out = $'a\xe2\x80\xa8b' ]]; chk srctext.8
 
 # ── Compound-condition catch (DD#55; DG 2026-08-19). `&&`/`||` operands in a
 # condition are caught (not aborted); a `;` list's non-final member and an

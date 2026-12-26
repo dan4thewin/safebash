@@ -11,7 +11,7 @@ set -eu
 ir_check=$PWD/ir-json.py
 setup cli
 set +e
-plan=162
+plan=180
 echo "1..$plan" >&3
 
 SASH=$(command -v "${SASH:-sash}")
@@ -448,10 +448,10 @@ sr_err=$(cat sq5.err)
 
 # sq.1-15 the squashfs sysroot resolved against a REAL image.
 #
-# Every line of the `unsquashfs -ll` parser and the symlink follower was cold
+# Every line of the `unsquashfs -lln` parser and the symlink follower was cold
 # until this block existed — cli.31-32 exercise the switch, never the parse.
 # Several checks below are the only record in the tree of a fact about
-# `unsquashfs -ll` output format, so each one names which fact it holds.
+# `unsquashfs -lln` output format, so each one names which fact it holds.
 #
 # Do NOT add `PATH=/bin` to these: the compiler resolves `unsquashfs` through
 # PATH, and restricting it makes every check pass for the wrong reason (an
@@ -473,6 +473,9 @@ cp /bin/true sqtree/noexec && chmod 444 sqtree/noexec
 cp /bin/true sqtree/setuid && chmod 4644 sqtree/setuid
 cp /bin/true sqtree/setuid_exec && chmod 4755 sqtree/setuid_exec
 cp /bin/true sqtree/sticky_exec && chmod 1755 sqtree/sticky_exec
+cp /bin/true sqtree/setgid && chmod 2644 sqtree/setgid
+cp /bin/true sqtree/setgid_exec && chmod 2755 sqtree/setgid_exec
+cp /bin/true sqtree/sticky && chmod 1644 sqtree/sticky
 printf 'dev d 755 0 0\ndev/zero c 666 0 0 1 5\n' > sq.pf
 mksquashfs sqtree img.squashfs -no-progress -quiet -pf sq.pf >/dev/null 2>&1
 SQ="$PWD/img.squashfs"
@@ -507,7 +510,7 @@ $SASH --sysroot="$SQ" -c '/usr/bin/dangle' -o sqe >/dev/null 2>sqe.err; rc=$?
 #      hanging the compiler, and `PathMiss::LinkLoop` is why it does not
 #      report "no such file" — the end of a loop is not an empty directory.
 $SASH --sysroot="$SQ" -c '/loop1' -o sqf >/dev/null 2>sqf.err; rc=$?
-[[ $rc != 0 && $(<sqf.err) == *"SB5095"*"symlink chain does not terminate"* ]]; chk sq.6
+[[ $rc != 0 && $(<sqf.err) == *"SB5095"*"its symlinks loop or chain past the kernel's 40-link limit"* ]]; chk sq.6
 
 # sq.7 a directory is named as one.
 $SASH --sysroot="$SQ" -c '/bin' -o sqg >/dev/null 2>sqg.err; rc=$?
@@ -526,13 +529,14 @@ $SASH --sysroot="$SQ" -c '/noexec' -o sqi >/dev/null 2>sqi.err; rc=$?
 [[ $rc != 0 && $(<sqi.err) == *"SB5095"*"mode 0444 grants no execute"* ]]; chk sq.9
 
 # sq.10 `-rwSr--r--`: an UPPERCASE S is setuid WITHOUT execute. The mode must
-#       come out 0644, not 0744 — reading the character as an execute bit
-#       here would wave through a file nothing can run.
+#       come out 4644, not 4744 — reading the character as an execute bit
+#       here would wave through a file nothing can run. The setuid bit stays
+#       in the mode the message quotes, as `ls` and `stat` would show it.
 $SASH --sysroot="$SQ" -c '/setuid' -o sqj >/dev/null 2>sqj.err; rc=$?
-[[ $rc != 0 && $(<sqj.err) == *"SB5095"*"mode 0644 grants no execute"* ]]; chk sq.10
+[[ $rc != 0 && $(<sqj.err) == *"SB5095"*"mode 4644 grants no execute"* ]]; chk sq.10
 
 # sq.11 `-rwsr-xr-x`: a LOWERCASE s is setuid WITH execute, so this resolves.
-#       The pair sq.10/sq.11 is the whole reason `triple_bits` reads the
+#       The pair sq.10/sq.11 is the whole reason `PERMISSIONS` reads the
 #       character instead of testing it for `x`; testing for `x` would reject
 #       every setuid binary in a real image.
 $SASH --sysroot="$SQ" -c '/setuid_exec' -o sqk >/dev/null 2>sqk.err; rc=$?
@@ -560,6 +564,228 @@ $SASH --sysroot="$SQ" -c '/bin/tool
 printf '/bin/tool\n/usr/bin/updown\n' > sqman.sash
 out=$($SASH --sysroot="$SQ" --manifest sqman.sash 2>/dev/null); rc=$?
 [[ $rc = 0 && $out == *"/bin/tool"* && $out == *"/usr/bin/updown"* ]]; chk sq.15
+
+# sq.16-21 what a listing may hold (journal 739). The listing is parsed
+# strictly: a line that is not an entry exactly as `unsquashfs -lln` prints
+# one refuses the whole image, because a name or a symlink target holding a
+# newline spells lines of its own. Names are found by position, so they may
+# hold anything else. Each refusal refuses its image outright, so each gets
+# an image of its own.
+
+# sq.16 a name holding a newline refuses the image. The first tree's directory
+#       path spells a whole entry line; the old parser listed `/fake` from it,
+#       a program the image does not hold. The second name is innocent and is
+#       refused all the same: no text after a name's newline is trusted.
+mkdir -p "sqforge/x"$'\n'"-rwxr-xr-x 0/0 10 2024-01-01 00:00 squashfs-root/fake"
+mkdir sqnlname && cp /bin/true sqnlname/$'a\nb'
+ok=1
+for img in sqforge sqnlname; do
+    case $img in
+        sqforge) rest='-rwxr-xr-x 0' ;;
+        sqnlname) rest='b' ;;
+    esac
+    mksquashfs $img $img.squashfs -no-progress -quiet >/dev/null
+    $SASH --sysroot="$PWD/$img.squashfs" -c '/fake' -o sqp >/dev/null 2>sqp.err; rc=$?
+    [[ $rc != 0 && ! -e sqp && $(<sqp.err) = "sash: --sysroot=$PWD/$img.squashfs: line 3 of its listing is not an entry as \`unsquashfs -lln\` prints one — a name holding a newline splits its entry across lines: '$rest'" ]] || ok=0
+done
+[[ $ok = 1 ]]; chk sq.16
+
+# sq.17 a symlink's target is found by its length, the size column, so a
+#       newline in the target leaves its line shorter than the listing says.
+mkdir sqnltarget && cp /bin/true sqnltarget/tool && ln -s $'tool\nx' sqnltarget/lnk
+mksquashfs sqnltarget sqnltarget.squashfs -no-progress -quiet >/dev/null
+$SASH --sysroot="$PWD/sqnltarget.squashfs" -c '/tool' -o sqq >/dev/null 2>sqq.err; rc=$?
+[[ $rc != 0 && ! -e sqq && $(<sqq.err) == "sash: --sysroot=$PWD/sqnltarget.squashfs: line 2 of its listing is a symlink whose target is not the length the listing gives it — a name or target holding a newline or NUL: 'lrwxrwxrwx "*" squashfs-root/lnk -> tool'" ]]; chk sq.17
+
+# sq.18 ...and a target holding `->` refuses it too: fitting a newline's
+#       shorter line to the length could otherwise put the true ` -> ` inside
+#       the target.
+mkdir sqarrow && cp /bin/true sqarrow/tool && ln -s 'tool -> x' sqarrow/lnk
+mksquashfs sqarrow sqarrow.squashfs -no-progress -quiet >/dev/null
+$SASH --sysroot="$PWD/sqarrow.squashfs" -c '/tool' -o sqr >/dev/null 2>sqr.err; rc=$?
+[[ $rc != 0 && ! -e sqr && $(<sqr.err) == "sash: --sysroot=$PWD/sqarrow.squashfs: line 2 of its listing is a symlink whose target holds \`->\`, which a listing cannot tell apart from a name holding a newline: 'lrwxrwxrwx "*" squashfs-root/lnk -> tool -> x'" ]]; chk sq.18
+
+# sq.19 a name may hold a space or ` -> `: a symlink's name is what precedes
+#       its target's length, not what precedes the first arrow. A symlink
+#       NAMED `tool2 -> nothing` used to read as a link from `tool2`, which
+#       replaced the real program's entry, so neither resolved.
+mkdir -p sqnames/bin
+cp /bin/true sqnames/bin/tool2
+ln -s tool2 'sqnames/bin/tool2 -> nothing'
+cp /bin/true 'sqnames/bin/a -> b'
+cp /bin/true 'sqnames/bin/my tool'
+mksquashfs sqnames sqnames.squashfs -no-progress -quiet >/dev/null
+printf '%s\n' /bin/tool2 "'/bin/tool2 -> nothing'" "'/bin/a -> b'" "'/bin/my tool'" > sqnames.sash
+out=$($SASH --sysroot="$PWD/sqnames.squashfs" --manifest sqnames.sash 2>sqs.err); rc=$?
+[[ $rc = 0 && ! -s sqs.err \
+   && $out = $'/bin/a -> b\n/bin/my tool\n/bin/tool2\n/bin/tool2 -> nothing' ]]; chk sq.19
+
+# sq.20 every other node type a listing prints parses, and none is a program:
+#       block devices, one with a three-digit major that widens its size
+#       column, a FIFO, and a socket whose mode grants execute (sq.8 is the
+#       character device).
+mkdir sqnodes
+printf '%s\n' 'dev d 755 0 0' 'dev/blk b 660 0 6 8 0' 'dev/big b 660 0 6 259 0' \
+    'dev/fifo i 644 0 0 f' 'dev/sock i 755 0 0 s' > sqnodes.pf
+mksquashfs sqnodes sqnodes.squashfs -no-progress -quiet -pf sqnodes.pf >/dev/null
+printf '%s\n' /dev/blk /dev/big /dev/fifo /dev/sock > sqnodes.sash
+$SASH --sysroot="$PWD/sqnodes.squashfs" --manifest sqnodes.sash >sqt.out 2>sqt.err; rc=$?
+expected=() n=0
+for node in blk big fifo sock; do
+    expected+=("sqnodes.sash:$((++n)):1: error [SB5095] command path '/dev/$node' is not an executable program — it is not a regular file")
+done
+[[ $rc != 0 && ! -s sqt.out && $(<sqt.err) = "$(printf '%s\n' "${expected[@]}")" ]]; chk sq.20
+
+# sq.21 the group and other positions read their special bits as sq.10-12
+#       read the owner's: `S` (setgid without execute) and `T` (sticky
+#       without execute) refuse, and `s` resolves.
+$SASH --sysroot="$SQ" -c '/setgid
+/setgid_exec
+/sticky' -o squ >/dev/null 2>squ.err; rc=$?
+[[ $rc != 0 && ! -e squ && $(<squ.err) = "-c:1:1: error [SB5095] command path '/setgid' is not an executable program — mode 2644 grants no execute permission
+-c:3:1: error [SB5095] command path '/sticky' is not an executable program — mode 1644 grants no execute permission" ]]; chk sq.21
+
+# sq.22-29 one resolver for an image and a directory sysroot, and it is the
+# kernel's (journal 739): a symlink is followed inside the root, an absolute
+# target names the root's own path, `..` is taken physically and stops at the
+# root, and a chain may be 40 links long (MAXSYMLINKS). Each check runs
+# against both roots, built from one tree. The old resolvers disagreed with
+# each other and with the kernel.
+mkdir -p sq2tree/usr/bin sq2tree/usr/sbin sq2tree/a/b/c sq2tree/esc \
+    sq2tree/bad$'\xff' sq2host
+cp /bin/true sq2tree/usr/bin/onlyhere
+cp /bin/true sq2tree/usr/sbin/onlysbin
+ln -s usr/bin sq2tree/bin
+ln -s /usr/sbin sq2tree/sbin
+ln -s /usr/bin/onlyhere sq2tree/usr/bin/final
+ln -s ../../../../usr/bin/onlyhere sq2tree/usr/bin/up
+cp /bin/true sq2tree/a/b/tool
+printf 'decoy\n' > sq2tree/tool
+ln -s a/b/c sq2tree/lnk
+ln -s lnk/../tool sq2tree/phys
+ln -s usr/bin/ sq2tree/ub
+ln -s /usr/bin/ sq2tree/uba
+ln -s usr/bin// sq2tree/ub2
+cp /bin/true sq2tree/usr/bin/tool2
+ln -s tool2/ sq2tree/usr/bin/slashed
+cp /bin/true sq2tree/bad$'\xff'/tool
+ln -s /bad$'\xff'/tool sq2tree/usr/bin/viabad
+cp /bin/true sq2host/tool
+cp /bin/true sq2host/sq24tool
+ln -s "$PWD/sq2host/tool" sq2tree/esc/hostlink
+ln -s "$PWD/sq2host" sq2tree/hostbin
+cp /bin/true sq2tree/c0
+for ((i = 1; i <= 41; i++)); do ln -s c$((i - 1)) sq2tree/c$i; done
+mksquashfs sq2tree sq2.squashfs -no-progress -quiet >/dev/null
+sq2roots=("$PWD/sq2.squashfs" "$PWD/sq2tree")
+
+# sq.22 a link leads within the root, relative or absolute, to a directory or
+#       to the program itself. The image resolver lost both links to a
+#       directory, and a directory sysroot followed each absolute one onto
+#       the host.
+printf '%s\n' /bin/onlyhere /sbin/onlysbin /usr/bin/final > sq22.sash
+ok=1
+for root in "${sq2roots[@]}"; do
+    out=$($SASH --sysroot="$root" --manifest sq22.sash 2>sqv.err); rc=$?
+    [[ $rc = 0 && ! -s sqv.err && $out = $'/bin/onlyhere\n/sbin/onlysbin\n/usr/bin/final' ]] || ok=0
+done
+[[ $ok = 1 ]]; chk sq.22
+
+# sq.23 a PATH search in a root takes the first PATH directory holding the
+#       program, through the root's own links, and lists the program there.
+#       The image resolver could not see through `/bin`, and listed a later
+#       PATH directory's `/usr/bin/onlyhere`.
+ok=1
+for root in "${sq2roots[@]}"; do
+    out=$(PATH="/bin:$PATH" $SASH --sysroot="$root" -c 'onlyhere' --manifest 2>sqw.err); rc=$?
+    [[ $rc = 0 && ! -s sqw.err && $out = /bin/onlyhere ]] || ok=0
+done
+[[ $ok = 1 ]]; chk sq.23
+
+# sq.24 nothing leads out of the root: a link to a host path, and a PATH
+#       directory that is one, are read inside it, where neither program is.
+#       A directory sysroot used to follow both onto the host and list a
+#       program the target does not have.
+ok=1
+for root in "${sq2roots[@]}"; do
+    $SASH --sysroot="$root" -c '/esc/hostlink' --manifest >sqx.out 2>sqx.err; rc=$?
+    [[ $rc != 0 && ! -s sqx.out && $(<sqx.err) = "-c:1:1: error [SB5095] command path '/esc/hostlink' is not an executable program — no such file" ]] || ok=0
+    PATH="/hostbin:$PATH" $SASH --sysroot="$root" -c 'sq24tool' --manifest >sqx.out 2>sqx.err; rc=$?
+    [[ $rc != 0 && ! -s sqx.out && $(<sqx.err) = "-c:1:1: error [SB5011] command 'sq24tool' not found — use absolute path or define as function" ]] || ok=0
+done
+[[ $ok = 1 ]]; chk sq.24
+
+# sq.25 `..` stops at the root, as at a chroot's: a target climbing past it
+#       continues from the root's own top. A directory sysroot used to climb
+#       out onto the host.
+ok=1
+for root in "${sq2roots[@]}"; do
+    out=$($SASH --sysroot="$root" -c '/usr/bin/up' --manifest 2>sqy.err); rc=$?
+    [[ $rc = 0 && ! -s sqy.err && $out = /usr/bin/up ]] || ok=0
+done
+[[ $ok = 1 ]]; chk sq.25
+
+# sq.26 `..` after a link is taken from where the link leads, not from the
+#       text: `/phys` is `lnk/../tool` and `lnk` is `a/b/c`, so it names
+#       `/a/b/tool`. Read as text it names `/tool`, a decoy nothing can run,
+#       which is what the image resolver refused it as.
+ok=1
+for root in "${sq2roots[@]}"; do
+    out=$($SASH --sysroot="$root" -c '/phys' --manifest 2>sqz.err); rc=$?
+    [[ $rc = 0 && ! -s sqz.err && $out = /phys ]] || ok=0
+done
+[[ $ok = 1 ]]; chk sq.26
+
+# sq.27 a target ending in `/` names a directory: a link to one resolves
+#       however its slashes fall, and a link to a program written with one
+#       does not, since a program is not a directory. The image resolver
+#       looked the slash up as part of a name and lost all three directories;
+#       a directory sysroot followed the absolute one onto the host. "no such
+#       file" is how every root reports the kernel's ENOTDIR.
+printf '%s\n' /ub/onlyhere /uba/onlyhere /ub2/onlyhere > sq27.sash
+ok=1
+for root in "${sq2roots[@]}"; do
+    out=$($SASH --sysroot="$root" --manifest sq27.sash 2>sqaa.err); rc=$?
+    [[ $rc = 0 && ! -s sqaa.err && $out = $'/ub/onlyhere\n/ub2/onlyhere\n/uba/onlyhere' ]] || ok=0
+    $SASH --sysroot="$root" -c '/usr/bin/slashed' --manifest >sqaa.out 2>sqaa.err; rc=$?
+    [[ $rc != 0 && ! -s sqaa.out && $(<sqaa.err) = "-c:1:1: error [SB5095] command path '/usr/bin/slashed' is not an executable program — no such file" ]] || ok=0
+done
+[[ $ok = 1 ]]; chk sq.27
+
+# sq.28 a chain of 40 links resolves and one of 41 does not, in an image, a
+#       directory sysroot and on the host alike: the kernel's MAXSYMLINKS.
+#       The image resolver stopped short of 40. A 41-link chain ends, so the
+#       refusal must not say it does not; the kernel's ELOOP cannot tell it
+#       from a loop, and the clause is true of both.
+ok=1
+for root in "${sq2roots[@]}" host; do
+    case $root in
+        host) at=$(pwd -P)/sq2tree sysroot=() ;;
+        *) at= sysroot=(--sysroot="$root") ;;
+    esac
+    $SASH "${sysroot[@]}" -c "$at/c40
+$at/c41" --manifest >sqab.out 2>sqab.err; rc=$?
+    [[ $rc != 0 && ! -s sqab.out && $(<sqab.err) = "-c:2:1: error [SB5095] command path '$at/c41' is not an executable program — its symlinks loop or chain past the kernel's 40-link limit" ]] || ok=0
+done
+[[ $ok = 1 ]]; chk sq.28
+
+# sq.29 a name that is not UTF-8 is listed and followed like any other: a
+#       link through the directory `/bad\xff` resolves, and the manifest lists
+#       the path the program runs. A directory sysroot used to follow the
+#       absolute link onto the host.
+ok=1
+for root in "${sq2roots[@]}"; do
+    out=$($SASH --sysroot="$root" -c '/usr/bin/viabad' --manifest 2>sqac.err); rc=$?
+    [[ $rc = 0 && ! -s sqac.err && $out = /usr/bin/viabad ]] || ok=0
+done
+[[ $ok = 1 ]]; chk sq.29
+
+# sq.30 a relative image operand may start with `-`. `unsquashfs` reads every
+#       argument before the image as an option, and used to refuse this one
+#       as a syntax error.
+cp sq2.squashfs ./-sq2.squashfs
+out=$($SASH --sysroot=-sq2.squashfs -c '/bin/onlyhere' --manifest 2>sqad.err); rc=$?
+[[ $rc = 0 && ! -s sqad.err && $out = /bin/onlyhere ]]; chk sq.30
 
 # cli.33-36 the `K` and `G` multipliers. cli.23 covers `M`, which is the only
 # suffix any spec had ever spelled. Accepting the suffix is not the claim
@@ -678,7 +904,7 @@ ln -s host-loop-a host-loop-b
 $SASH -c "$PWD/host-loop-a" >host-loop.out 2>host-loop.err; rc=$?
 sr_err=$(<host-loop.err)
 [[ $rc != 0 && ! -s host-loop.out && $sr_err == *SB5095* \
-   && $sr_err == *'symlink chain does not terminate'* ]]; chk cli.44
+   && $sr_err == *"its symlinks loop or chain past the kernel's 40-link limit"* ]]; chk cli.44
 
 # Native target, archive and linker selection; filenames remain single operands.
 native_host=$(uname -m)
@@ -1246,10 +1472,11 @@ PATH="$PWD/pathnone"$'\xff'":$PWD/pathgood:$PATH" \
 
 # cli.116 a command whose first match on PATH has a path that is not UTF-8
 # is refused by that path (SB5011), command and `exec` target alike, since a
-# program names its commands by UTF-8 paths; a directory with a UTF-8 name
-# earlier in PATH resolves it (journal 738)
+# program's manifest lists the paths it runs and each must read as what it
+# is (journal 739); a directory with a UTF-8 name earlier in PATH resolves it
+# (journal 738)
 shown="$PWD/pathbad$fffd/cli115tool"
-advice='which is not valid UTF-8 — a program can only name a command by a UTF-8 path; put a directory with a UTF-8 name that holds it earlier in PATH'
+advice="which is not valid UTF-8 — a program's manifest lists the paths it runs, so each must read as what it is; put a directory with a plain path that holds it earlier in PATH"
 ok=1
 for form in command exec; do
     case $form in
@@ -1307,6 +1534,61 @@ for stdin in closed null; do
        && $(<empty.err) == 'sash: standard input: not a valid object file: '* ]] || ok=0
 done
 [[ $ok = 1 ]]; chk cli.118
+
+# cli.119-121 a command found on PATH is listed by the path the program will
+# run, so that path is held to the rules for every executed path (journal
+# 739): it is listed in its one spelling, and one the kernel reads otherwise
+# than its text says, or that does not read as what it is, refuses the
+# command. A directory with a plain path earlier in PATH resolves it.
+
+# cli.119 a PATH directory spelled with a trailing `/`, a `.` component or
+#         doubled slashes lists the command at the one spelling of its path.
+mkdir -p pd/bin pd/up
+printf '#!/bin/sh\necho hello\n' > pd/bin/cli119tool
+chmod +x pd/bin/cli119tool
+ok=1
+for dir in "$PWD/pd/bin/" "$PWD/pd/./bin" "$PWD//pd//bin"; do
+    out=$(PATH="$dir:$PATH" "$SASH" -c 'cli119tool' --manifest 2>pd.err); rc=$?
+    [[ $rc = 0 && ! -s pd.err && $out = "$PWD/pd/bin/cli119tool" ]] || ok=0
+done
+[[ $ok = 1 ]]; chk cli.119
+
+# cli.120 a PATH directory holding a `..` component refuses the command,
+#         command and `exec` target alike: the kernel takes `..` from where a
+#         symlink before it leads, so the text cannot say which program runs.
+ok=1
+for form in command exec; do
+    case $form in
+        command) src=cli119tool; what="-c:1:1: error [SB5011] command 'cli119tool'" ;;
+        exec) src='exec cli119tool'; what="-c:1:6: error [SB5011] \`exec\` target 'cli119tool'" ;;
+    esac
+    PATH="$PWD/pd/up/../bin:$PATH" "$SASH" -c "$src" --manifest >pd.out 2>pd.err; rc=$?
+    [[ $rc = 1 && ! -s pd.out \
+       && $(<pd.err) = "$what is found at '$PWD/pd/up/../bin/cli119tool', which holds a \`..\` component — the kernel takes \`..\` from wherever a symlink before it leads, not from the text; put a directory with a plain path that holds it earlier in PATH" ]] || ok=0
+done
+[[ $ok = 1 ]]; chk cli.120
+
+# cli.121 a PATH directory holding a control, invisible or non-space
+#         whitespace character refuses a command found in it, shown escaped.
+#         A newline is one such control: before journal 739 it split the
+#         manifest's entry for the command in two. After the directory that
+#         holds the command it is never consulted, so it is harmless there.
+advice="a program's manifest lists the paths it runs, so each must read as what it is; put a directory with a plain path that holds it earlier in PATH"
+ok=1
+for dir in esc nl nbsp zwsp; do
+    case $dir in
+        esc) raw=pathesc$'\x1b' shown='pathesc\u001B' what='U+001B, a control character' ;;
+        nl) raw=pathnl$'\n' shown='pathnl\u000A' what='U+000A, a control character' ;;
+        nbsp) raw=pathnbsp$'\xc2\xa0' shown='pathnbsp\u00A0' what='U+00A0, a whitespace character other than space' ;;
+        zwsp) raw=pathzwsp$'\xe2\x80\x8b' shown='pathzwsp\u200B' what='U+200B, an invisible character' ;;
+    esac
+    mkdir "$raw" && cp pd/bin/cli119tool "$raw"/
+    PATH="$PWD/$raw:$PATH" "$SASH" -c 'cli119tool' --manifest >pd.out 2>pd.err; rc=$?
+    [[ $rc = 1 && ! -s pd.out \
+       && $(<pd.err) = "-c:1:1: error [SB5011] command 'cli119tool' is found at '$PWD/$shown/cli119tool', which holds $what — $advice" ]] || ok=0
+done
+PATH="$PWD/pd/bin:$PWD/pathesc"$'\x1b'":$PATH" "$SASH" -c 'cli119tool' -o pd-bin >pd.out 2>pd.err; rc=$?
+[[ $ok = 1 && $rc = 0 && ! -s pd.err && $(./pd-bin) = hello ]]; chk cli.121
 
 "$SASH" '--linker=ld --version' -c 'echo no' -o linker-string >native.out 2>native.err; rc=$?
 [[ $rc = 1 && ! -s native.out && ! -e linker-string \

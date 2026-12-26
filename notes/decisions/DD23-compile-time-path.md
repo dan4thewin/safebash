@@ -11,6 +11,26 @@ status: partial
 4. Record resolved external dependencies in the manifest. Runtime execution
    does not search PATH; explicit `/usr/bin/env` delegation may do so.
 5. Runtime `[[ -x path ]]` remains a test, not a compile-time command head.
+6. A sysroot resolves as the kernel would resolve it mounted at `/`: one
+   component at a time, every symlink followed inside the root (an absolute
+   target restarts at the root's top), `..` taken from the directory reached
+   and clamped at the root, and at most 40 links. A directory sysroot never
+   reads the host's tree.
+7. An image is listed once, by `unsquashfs -lln` (squashfs-tools 4.4 or
+   later), before compilation starts. Every line must be an entry exactly as
+   printed, the root first and no path twice, or the image is refused as a
+   usage error. A symlink's target is the size column's length of bytes after
+   ` -> `, and may not hold `->`.
+8. Every path a program runs is UTF-8 and legible: no control characters, no
+   Default_Ignorable code points, no whitespace but the space, and no
+   trailing space. A path holding `/` is also in its one plain spelling: no
+   `..`, empty or `.` component, and no trailing `/`. A command name, command
+   path or `exec` target written in the source that breaks this is SB5117,
+   whose message gives the plain spelling except for `..`.
+9. A PATH search places the name under each absolute directory, written in
+   its plain spelling. The first runnable match decides: if its path breaks
+   rule 8 (not UTF-8, illegible, or through a `..`), the name is SB5011, and
+   no later match is taken.
 
 ---
 
@@ -183,14 +203,19 @@ is **SB5095**, and the diagnostic names which fault it is:
 - `it is a directory`
 - `it is not a regular file` (device node, socket, FIFO)
 - `mode 0444 grants no execute permission`
-- `its symlink chain does not terminate`
+- ~~`its symlink chain does not terminate`~~ `its symlinks loop or chain past
+  the kernel's 40-link limit` — a 41-link chain ends, and the kernel's ELOOP
+  cannot tell it from a loop (journal 739)
 
 "Command not found" would have been the wrong sentence for four of those
 five — a reader told that about a mode-0644 file goes looking for the file.
 
 The resolution root is the same one the PATH search uses: the build host, or
 `--sysroot=<dir>`, or `--sysroot=<image.squashfs>`. Symlinks are followed
-(`/bin/sh -> dash` is a program), in the image as well as on the host.
+(`/bin/sh -> dash` is a program), ~~in the image as well as on the host~~
+every one in the path, in either kind of sysroot, as rule 6 says. Until
+journal 739 an image followed only a path's last link, and a directory
+sysroot read absolute targets from the host.
 
 The rule applies uniformly in every position a command head appears —
 top-level, pipeline stage, `$( )`, `&`, `-` — exactly as SB5051 does, and
@@ -253,7 +278,8 @@ target runs as. Filed as `notes/tasks/target-user-access-check.md`.
 
 Impl: `lib.rs` (`FileKind`/`PathFacts`/`PathMiss`/`root_path_facts`, and the
 squashfs listing moved from `unsquashfs -l` to `-ll` so it can report type
-and mode at all), `resolve.rs` (`command_path_fault`,
+and mode at all; journal 739 moved these to `sysroot.rs` and the listing to
+`-lln`), `resolve.rs` (`command_path_fault`,
 `resolved_path_executable`, the SB5095 arm in `resolve_command`),
 `validate.rs` (`check_exec_target`). Specs `errors.sh` cmdpath.1-17.
 SB5095 is a new code.
@@ -289,3 +315,118 @@ Impl: `ir.rs` (`cmdsub_bodies_mut`, `own_expr_roots_mut`,
 `push_cmdsub_bodies_mut`, `walk_arith_expansion_roots_mut`,
 `walk_test_operands_mut`), `resolve.rs` (`resolve_stmt`). Specs `taint.sh`
 capres.1-20. Journal 538.
+
+## Addendum (2026-12-26) — kernel-faithful sysroots and legible executed paths (SB5117)
+
+DG, on the paths a program runs: *"In the case of what a safebash script
+itself will later execute (and will be listed within the manifest), I think
+strictness is justified: only UTF-8 and no newlines. Suggest other
+constraints if any."* I proposed seven items and four ways to read an image;
+DG ruled *"B; 1-5,7 yes; 6 no (scope creep)"*. Rules 6-9 above are the
+outcome. Item 7, the source-text rule, is DD142. Journal 739.
+
+### Two resolvers, and neither was the kernel's
+
+An image and a directory sysroot were resolved by different code, and each
+departed from the kernel that will run the program. Measured on the journal
+738 binary:
+
+- **A name could forge an image's listing.** The `unsquashfs -ll` output was
+  split on newlines and a line that did not parse was dropped, so a directory
+  path holding a newline followed by a whole entry line made the image appear
+  to hold a program it does not (sq.16). The name and target of a symlink
+  were split at the first ` -> `, so a symlink *named* `tool2 -> nothing`
+  replaced the real `tool2`'s entry, and neither resolved (sq.19).
+- **An image followed only a path's last link.** A merged-usr image
+  (`/bin -> usr/bin`) refused `/bin/sh`, and a PATH search through `/bin`
+  listed a later directory's program (sq.22, sq.23). `..` was taken from the
+  text (sq.26), a target ending in `/` was looked up as part of a name
+  (sq.27), and a chain stopped at 8 links where the kernel allows 40 (sq.28).
+- **A directory sysroot read the host.** It handed `sysroot ++ path` to the
+  host's own resolution, so an absolute symlink target, or a `..` past the
+  root's top, was read on the build host, and the manifest listed programs
+  the target does not have (sq.22, sq.24, sq.25, sq.27, sq.29).
+- **Smaller faults.** A relative image operand starting with `-` was read by
+  `unsquashfs` as an option (sq.30). SB5095 quoted a setuid file's mode
+  without its setuid bit (sq.10). An image accepted a written head ending in
+  `/` and listed it with the slash.
+
+Rule 6 replaces both resolvers with one walk (`sysroot.rs`), which does what
+the kernel does with the root mounted at `/`. A directory sysroot is read one
+component at a time with `symlink_metadata` and `read_link`, never through
+the host's own resolution.
+
+### How an image is read (option B)
+
+The options were (A) to query `unsquashfs` per path; (B) one strict listing;
+(C) a squashfs reader in Rust, a new dependency tree with its compression
+codecs; and (D) a pseudo-file listing (`-pf`), rejected on measurement. B
+keeps the single listing and makes it sound:
+
+- `-lln` prints numeric owners, so an entry line starts `MODE UID/GID`. The
+  root comes first, and a directory comes before its contents.
+- A name is found by position, so it may hold a space or ` -> ` (sq.19). A
+  symlink's target is the size column's count of bytes after ` -> `.
+- A line that is not an entry exactly as printed, or a path listed twice,
+  refuses the whole image as a usage error. No part of it is trusted.
+
+Why a name cannot forge an entry: a name holding a newline is listed first as
+the last component of its own entry, because a directory precedes its
+contents. The text after the newline then runs to the end of that line,
+holding no `/`, or, for a symlink, reaches a `/` only in the target, after
+` -> `. An entry line needs `MODE UID/` before its first `/`, and that holds
+no `>`. So the line after the newline never parses, and the image is refused
+(sq.16).
+
+Why a target cannot forge one: a target holding a newline leaves its line
+shorter than its length. Taking that length from the line's end, the parsed
+target begins one byte early, and the byte before it is `>`; two bytes
+early, and the byte before it is `-`; three or more, and the parsed target
+holds `->`. The first two fail the ` -> ` that must precede a target, and the
+third is refused because a target may not hold `->` (sq.17, sq.18). A NUL
+truncates a printed target the same way.
+
+Residual: squashfs-tools before 4.5.1 prints a name holding `/` or NUL
+unchecked, which a crafted image can contain; the argument above needs
+names without them. sash does not check the installed version. `-lln` itself
+needs 4.4.
+
+### What a program may run
+
+| Item | Rule | Disposition |
+|------|------|-------------|
+| 1 | No control characters (`Cc`) | accepted, rule 8 |
+| 2 | No `Default_Ignorable_Code_Point` | accepted, rule 8 |
+| 3 | No whitespace but U+0020, and no trailing space | accepted, rule 8 |
+| 4 | One plain spelling: no `//`, `.`, `..` or trailing `/` | accepted, rules 8-9 |
+| 5 | Not doing: ASCII-only, NFC, confusables, metacharacter bans, length limits | agreed |
+| 6 | File-trust checks (owner, writability) and symlink/shebang provenance | declined, scope creep; not filed |
+| 7 | The same standard for source text | accepted, DD142 |
+
+The rules read the path the program executes, not the symlink targets along
+it. Spelling is a property of the text, so it is judged before the file is
+looked for: a written path that names nothing is refused for its spelling
+alone (cmdpath.18). `..` is refused rather than resolved, because the kernel
+takes it from wherever a symlink before it leads, so the text cannot say
+which program runs (cmdpath.19, cli.120).
+
+A written name, path or `exec` target is **SB5117**, and the message gives
+the plain spelling except for `..` (cmdpath.18-22). A PATH match keeps
+**SB5011**, as journal 738's non-UTF-8 match does (DG: keep SB5011). Its
+directory is joined in its plain spelling silently (cli.119), and a first
+match through `..`, or at a path that does not read as what it is, refuses
+the name (cli.120, cli.121). Every diagnostic that echoes a name or path
+writes each unseen character as its `$'…'` escape and names it, so the
+message cannot carry a terminal control sequence of its own.
+
+SB5095's message now names its subject in both positions: `command path`
+or `` `exec` target ``. A 41-link chain ends, so the old clause "its symlink
+chain does not terminate" was false of it; the clause now covers both causes
+of the kernel's ELOOP (sq.28, struck in place above). ENOTDIR still reports
+"no such file", in every root (sq.27).
+
+Impl: `sysroot.rs` (`Walk`, `resolve_in_root`, `parse_listing`,
+`read_squashfs_listing`), `legible.rs` (the three classes and the escape),
+`resolve.rs` (`executed_path_fault`, `PathFault`, `resolve_command_path`).
+Specs `cli.sh` sq.16-30 and cli.119-121, `errors.sh` cmdpath.18-23,
+`exec.sh` ex.59-63.

@@ -25,9 +25,10 @@ use super::expr::{
     is_identifier, keyword_to_str, parse_array_literal, parse_assignment_value, parse_expr,
     parse_operand_word, parse_subscript_index, span_from,
 };
-use super::lexer::{has_bare_spelling, FnNames, LexSpan, Origin, Scanner, Tok};
+use super::lexer::{advance_line_col, has_bare_spelling, FnNames, LexSpan, Origin, Scanner, Tok};
 use crate::diagnostic::Diagnostic;
 use crate::ir::*;
+use crate::legible;
 
 fn take_handler(
     scanner: &mut Scanner,
@@ -125,7 +126,85 @@ pub(super) fn scanner_fatal(scanner: &Scanner) -> Option<Diagnostic> {
     None
 }
 
+/// SB4081 (DD#142): the first character in the source that a reader cannot
+/// see for what it is, anywhere — comments and quoted strings included,
+/// because a comment or a string is exactly where a bidirectional override
+/// hides code that reads differently from how it runs.
+fn unseen_source_char(source: &str) -> Option<Diagnostic> {
+    let (at, c, class) = source
+        .char_indices()
+        .find_map(|(at, c)| refused_in_source(c).map(|class| (at, c, class)))?;
+    let (line, col) = advance_line_col((1, 1), &source.as_bytes()[..at]);
+    Some(parse_error(
+        Span::new(line, col),
+        "SB4081",
+        unseen_source_message(at, c, class),
+    ))
+}
+
+/// The class SB4081 refuses `c` for. TAB and LF are the two controls a
+/// program's text is made of, and LF is its one line break. Other whitespace
+/// is seen as space, so it may stand in text; a command name or executed path
+/// that holds one is SB5117's business. The line and paragraph separators are
+/// whitespace too, but an editor may break the line at one where sash does
+/// not, as at a carriage return.
+fn refused_in_source(c: char) -> Option<legible::Class> {
+    match legible::classify(c)? {
+        legible::Class::Control if c == '\t' || c == '\n' => None,
+        legible::Class::Whitespace if c != '\u{2028}' && c != '\u{2029}' => None,
+        class => Some(class),
+    }
+}
+
+fn unseen_source_message(at: usize, c: char, class: legible::Class) -> String {
+    let what = legible::describe(c, class);
+    match (c, at) {
+        ('\r', _) => format!(
+            "the source holds {what} (a carriage return) — a line ends in LF \
+             alone; save the file with LF line endings"
+        ),
+        ('\u{2028}', _) => line_separator_message(&what, c, "a line separator"),
+        ('\u{2029}', _) => line_separator_message(&what, c, "a paragraph separator"),
+        ('\u{FEFF}', 0) => format!(
+            "the source starts with {what} (a byte-order mark) — UTF-8 needs \
+             none, and sash does not skip one; save the file as UTF-8 without \
+             a BOM"
+        ),
+        _ => unseen_char_message(&what, c, class),
+    }
+}
+
+fn line_separator_message(what: &str, c: char, name: &str) -> String {
+    let escape = legible::escape_char(c);
+    format!(
+        "the source holds {what} ({name}) — a line ends in LF alone, and an \
+         editor may break the line here where sash does not; remove it, or \
+         write `$'{escape}'` to put one in a string"
+    )
+}
+
+fn unseen_char_message(what: &str, c: char, class: legible::Class) -> String {
+    let escape = legible::escape_char(c);
+    if class == legible::Class::Control {
+        return format!(
+            "the source holds {what} — TAB and LF are the only ones a program's \
+             text may hold, because a reader cannot see the rest for what they \
+             are; remove it, or write `$'{escape}'` to put one in a string"
+        );
+    }
+    format!(
+        "the source holds {what} — it can make the code read differently from \
+         how it runs; remove it, or write `$'{escape}'` to put one in a string"
+    )
+}
+
 pub fn parse(source: &str) -> Result<(Program, Vec<Diagnostic>), Vec<Diagnostic>> {
+    // DD#142: a character the reader cannot see makes every later diagnostic
+    // about text the reader has not got, so it is reported first and alone.
+    if let Some(d) = unseen_source_char(source) {
+        return Err(vec![d]);
+    }
+
     // DD#58 rule 9: whether an arithmetic `(name …)` is a call depends on
     // every function the program defines, including one defined after the
     // call, so a first pass that parses no arithmetic finds the names.
@@ -3108,15 +3187,40 @@ fn quoted_var_subject(var_name: &str, span: Span) -> Expr {
 /// Use the consumed spelling: ANSI-C quotes have already become `Literal`
 /// nodes. Compiler-owned forms such as `[[` already have an unquoted spelling,
 /// even when that spelling is a delimiter rather than a bare word.
+///
+/// `normalize_exec_target` holds `exec`'s target to the same rules (DD#14).
 fn normalize_command_head(name: Expr, spelling: &str) -> Result<Expr, Diagnostic> {
     if !spelling.contains(['\'', '"']) {
         return Ok(name);
     }
+    judge_constant_head(name)
+}
+
+/// `exec`'s target, held to a head's rules (DD#14). A target has no
+/// assignment reading, so an unquoted constant spelled in pieces (`a-b=1`,
+/// split at the `=`) is this family's business too: it has no bare spelling,
+/// and the one way to say it is one single-quoted word.
+fn normalize_exec_target(target: Expr, spelling: &str) -> Result<Expr, Diagnostic> {
+    if !spelling.contains(['\'', '"']) && !matches!(target.kind, ExprKind::Concat(_)) {
+        return Ok(target);
+    }
+    judge_constant_head(target)
+}
+
+/// The quoting rules for a head whose spelling makes them its business.
+fn judge_constant_head(name: Expr) -> Result<Expr, Diagnostic> {
     let Some(text) = constant_head_text(&name.kind) else {
         return Ok(name);
     };
     if text.is_empty() {
         return Err(empty_command_head_diag(name.span));
+    }
+    // A name no program may run is SB5117's, whatever its quoting, and
+    // neither SB5096 message is true of it: no quoting makes it runnable, and
+    // `has_bare_spelling` reads a character the source cannot hold (SB4081)
+    // as an ordinary word byte. It also keeps every text SB5096 quotes plain.
+    if crate::resolve::executed_path_fault(&text).is_some() {
+        return Ok(Expr::new(ExprKind::Literal(text), name.span));
     }
     if crate::resolve::is_intrinsic(&text) || has_bare_spelling(&text) {
         return Err(superfluous_quoted_head_diag(&text, name.span));
@@ -3213,16 +3317,39 @@ fn wrong_quoted_head_diag(text: &str, span: Span) -> Diagnostic {
     )
 }
 
+/// What a command's head asks of the words after it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ArgRule {
+    /// Ordinary words.
+    Plain,
+    /// `unset`'s targets, each a bare name or `name[INDEX]`.
+    Unset,
+    /// `exec`'s first word names the program that replaces the process, so it
+    /// is held to a command head's quoting rules (DD#14).
+    Exec,
+}
+
+impl ArgRule {
+    /// The rule a command's head gives the words after it.
+    fn for_head(head: &Expr) -> Self {
+        match &head.kind {
+            ExprKind::Literal(name) if name == "unset" => ArgRule::Unset,
+            ExprKind::Literal(name) if name == "exec" => ArgRule::Exec,
+            _ => ArgRule::Plain,
+        }
+    }
+}
+
 /// Collect a command's words and redirects until a terminator.
 fn parse_command_words(
     scanner: &mut Scanner,
     span: Span,
-    unset: bool,
+    rule: ArgRule,
 ) -> Result<(Vec<Expr>, Vec<Redirect>), Diagnostic> {
     let mut args = Vec::new();
     let mut redirects: Vec<Redirect> = Vec::new();
     while !scanner.at_eof() {
-        if !parse_command_element(scanner, span, unset, &mut args, &mut redirects)? {
+        if !parse_command_element(scanner, span, rule, &mut args, &mut redirects)? {
             break;
         }
     }
@@ -3233,8 +3360,8 @@ fn parse_command(scanner: &mut Scanner, span: Span) -> Result<Statement, Diagnos
     let start = scanner.peek().span.start;
     let name_expr = parse_expr(scanner)?;
     let name_expr = normalize_command_head(name_expr, scanner.consumed_source_since(start))?;
-    let unset = matches!(&name_expr.kind, ExprKind::Literal(name) if name == "unset");
-    let (args, redirects) = parse_command_words(scanner, span, unset)?;
+    let rule = ArgRule::for_head(&name_expr);
+    let (args, redirects) = parse_command_words(scanner, span, rule)?;
     let command = command_from_words(name_expr, args)?;
 
     if !redirects.is_empty() {
@@ -3308,7 +3435,7 @@ fn brace_after_word(scanner: &mut Scanner) -> Result<bool, Diagnostic> {
 fn parse_command_element(
     scanner: &mut Scanner,
     span: Span,
-    unset: bool,
+    rule: ArgRule,
     args: &mut Vec<Expr>,
     redirects: &mut Vec<Redirect>,
 ) -> Result<bool, Diagnostic> {
@@ -3346,19 +3473,28 @@ fn parse_command_element(
             parse_fd_prefixed(scanner, &w, span, args, redirects)?;
         }
 
-        _ => args.push(parse_command_arg(scanner, unset, args)?),
+        _ => args.push(parse_command_arg(scanner, rule, args)?),
     }
     Ok(true)
 }
 
 fn parse_command_arg(
     scanner: &mut Scanner,
-    unset: bool,
+    rule: ArgRule,
     args: &[Expr],
 ) -> Result<Expr, Diagnostic> {
-    if !unset {
-        return parse_expr(scanner);
+    match rule {
+        ArgRule::Unset => parse_unset_target(scanner, args),
+        ArgRule::Exec if args.is_empty() => {
+            let start = scanner.peek().span.start;
+            let target = parse_expr(scanner)?;
+            normalize_exec_target(target, scanner.consumed_source_since(start))
+        }
+        ArgRule::Exec | ArgRule::Plain => parse_expr(scanner),
     }
+}
+
+fn parse_unset_target(scanner: &mut Scanner, args: &[Expr]) -> Result<Expr, Diagnostic> {
     if matches!(
         args.last().map(|arg| &arg.kind),
         Some(ExprKind::Subscript { .. })

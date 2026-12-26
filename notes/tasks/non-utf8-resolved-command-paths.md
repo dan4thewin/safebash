@@ -1,5 +1,6 @@
 title: "A command first found at a path that is not UTF-8 is refused"
-status: open
+status: done
+outcome: decided
 priority: P3
 kind: compiler
 component: [sash, sash-trace, sash-cpp, spec]
@@ -11,6 +12,18 @@ gates:
   - "cli.116 becomes the positive case, red on journal 738's binary"
 
 # A command first found at a path that is not UTF-8 is refused
+
+## Decided, journal 739: SB5011's refusal stays
+
+DG ruled on the paths a program runs: *"I think strictness is justified:
+only UTF-8 and no newlines."* DD#23 rules 8 and 9 make that the contract,
+so neither the IR nor the manifest needs a form for a path that is not
+UTF-8, and cli.116 stays the refusal case. A first match whose path is not
+UTF-8, is illegible, or passes through `..` is SB5011, and no later match
+is taken. Its message now gives the reason, and the advice names a
+directory with a plain path. The analysis below is kept as found.
+
+## As found
 
 DG, 2026-12-25: "if the OS treats a path as legal, I see no reason to
 demure". Journal 738 applies that to every path argument and to PATH

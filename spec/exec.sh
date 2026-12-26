@@ -20,7 +20,7 @@
 set -eu
 . common.sh
 setup exec
-plan=73
+plan=78
 echo "1..$plan" >&3
 
 set +e
@@ -388,6 +388,38 @@ run_sash 'exec /bin/ech*'
 run_sash 'exec /bin/ech* *'
 [[ $rc != 0 && -z $out && $err == *SB5095* \
    && $(grep -c '\[SB5029\]' <<<"$err") = 1 ]]; chk diagmsg.10
+
+# The target is a command head, so a literal single-quoted word names a path
+# that has no bare spelling, and the head's quoting rules (DD14) apply to it.
+rm -rf 'ex59 dir'; mkdir 'ex59 dir' && cp /bin/echo 'ex59 dir/say'
+run_sash "exec '$PWD/ex59 dir/say' hello"
+[[ $rc = 0 && $out = hello && -z $err && -z $rerr ]]; chk ex.59
+
+run_sash "exec 'true'"
+[[ $rc != 0 && -z $out && $err != *$'\n'* \
+   && $err == *":1:6: error [SB5096] command name \`true\` is quoted but can be written without quotes — write \`true\`; quote a command name only when it has no bare spelling, as with a path containing a space" ]]; chk ex.60
+
+run_sash "exec ''"
+[[ $rc != 0 && -z $out && $err != *$'\n'* \
+   && $err == *":1:6: error [SB4074] empty command name — a name of zero length can denote neither a sash intrinsic nor a program on disk; quotes in command position say a name that has no bare spelling, such as a path containing a space, not the absence of a name" ]]; chk ex.61
+
+# A bare target holding `=` is a name with no bare spelling, not an assignment.
+ok=1
+for t in a-b=1 x=y /usr/bin/a=b; do
+    run_sash "exec $t"
+    [[ $rc != 0 && -z $out && $err != *$'\n'* \
+       && $err == *":1:6: error [SB5096] command name \`$t\` has no bare spelling, so it must be one single-quoted word — write \`'$t'\`; double quotes in command position would make the name a runtime value, and a concatenation says in pieces what one quoted word says whole" ]] || ok=0
+done
+[[ $ok = 1 ]]; chk ex.62
+
+# Quoted as SB5096 asks, each is then resolved like any other target.
+run_sash "exec '/usr/bin/a=b'"
+ok=0
+[[ $rc != 0 && -z $out && $err != *$'\n'* \
+   && $err == *":1:6: error [SB5095] \`exec\` target '/usr/bin/a=b' is not an executable program — no such file" ]] && ok=1
+run_sash "exec 'a-b=1'"
+[[ $ok = 1 && $rc != 0 && -z $out && $err != *$'\n'* \
+   && $err == *":1:6: error [SB5011] \`exec\` target 'a-b=1' not found — use an absolute path or a command on PATH" ]]; chk ex.63
 
 set -e
 tally

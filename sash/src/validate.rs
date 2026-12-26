@@ -5046,7 +5046,7 @@ fn check_command_head(
         "SB5011",
         format!(
             "command '{}' not found — use absolute path or define as function",
-            name
+            crate::legible::escape(name)
         ),
     ));
 }
@@ -5223,9 +5223,10 @@ fn resolve_on_path(name: &str) -> bool {
     }
     // Shared, sysroot-aware resolution (DD#23): honors --sysroot=<dir> and
     // --sysroot=<image.squashfs> so a cross-compile target's commands aren't
-    // rejected just because they're absent from the build host's PATH. A
-    // match whose path is not UTF-8 is found: `resolve` says why it cannot be
-    // used, which "not found" here would hide.
+    // rejected just because they're absent from the build host's PATH. A name
+    // no program may run (SB5117), or a first match at a path no program may
+    // run (SB5011), counts as found: `resolve` says why it cannot be used,
+    // which "not found" here would hide.
     !matches!(
         crate::resolve::resolve_command_path(name),
         crate::resolve::PathSearch::Missing

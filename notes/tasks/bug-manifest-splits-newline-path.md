@@ -1,5 +1,6 @@
 title: "The manifest splits a resolved path that contains a newline"
-status: open
+status: done
+outcome: pushed
 priority: P2
 kind: bug
 component: [sash, spec]
@@ -10,6 +11,21 @@ gates:
   - "fresh-id specs pin both in both modes, red on journal 738's binary"
 
 # The manifest splits a resolved path that contains a newline
+
+## Fixed, journal 739: a path the program runs holds no newline
+
+DG ruled on the paths a program runs: *"I think strictness is justified:
+only UTF-8 and no newlines."* That is option 4 below, applied before any
+manifest is written, so the manifest's format is unchanged. DD#23 rule 8
+holds every executed path to legibility, and a newline is a control
+character. A command path, command name or `exec` target written with one
+is SB5117 (cmdpath.20, cmdpath.21). A command first found under a PATH
+directory that holds one is SB5011 (cli.121), and so is the crafted
+`…/x<LF>/usr/bin` below. Each message shows the newline as `\u000A`;
+journal 738's SB5095 printed it raw, splitting the diagnostic as well.
+The history below is kept as found.
+
+## As found
 
 Found while writing journal 738's PATH specs. `sash.1` promises the
 manifest "one absolute path per line", and DD#23's security argument rests

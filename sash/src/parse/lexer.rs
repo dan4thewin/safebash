@@ -200,7 +200,10 @@ impl Origin {
 
 /// Step a 1-based (line, column) over `bytes`. A column counts bytes, not
 /// characters — the unit [`Scanner::line_col`] has always reported.
-fn advance_line_col((mut line, mut col): (usize, usize), bytes: &[u8]) -> (usize, usize) {
+pub(super) fn advance_line_col(
+    (mut line, mut col): (usize, usize),
+    bytes: &[u8],
+) -> (usize, usize) {
     for &b in bytes {
         if b == b'\n' {
             line += 1;
@@ -1586,7 +1589,7 @@ impl Scanner {
                 return self.sed_payload_ends_cleanly(comma).then_some(end);
             }
             // Blanks and a newline may follow it (DD#96 continuation).
-            end = self.scan_one_sed_edit(self.skip_bytes(comma + 1, b" \t\n\r"))?;
+            end = self.scan_one_sed_edit(self.skip_bytes(comma + 1, b" \t\n"))?;
         }
     }
 
@@ -1607,7 +1610,7 @@ impl Scanner {
         while let Some(&b) = self.source.get(j) {
             j += 1;
             match b {
-                b'\n' | b'\r' => return None, // unterminated payload
+                b'\n' => return None, // unterminated payload
                 b'/' if slashes == 1 => return Some(j),
                 b'/' => slashes = 1,
                 _ => {}
@@ -1630,7 +1633,7 @@ impl Scanner {
     fn sed_payload_ends_cleanly(&self, j: usize) -> bool {
         matches!(
             self.source.get(j),
-            None | Some(b'\n' | b'\r' | b';' | b'|' | b'&' | b')')
+            None | Some(b'\n' | b';' | b'|' | b'&' | b')')
         )
     }
 
@@ -2329,6 +2332,10 @@ pub(crate) fn always_ends_bare_word(b: u8) -> bool {
 ///
 /// `unit tests cross-check this against the real Scanner` — see
 /// `bare_spelling_agrees_with_the_scanner`.
+///
+/// It reads bytes, so a character the source cannot hold (SB4081) — an
+/// invisible one, say — counts as an ordinary word byte, and the answer is
+/// yes. `normalize_command_head` sends such text to SB5117 before asking.
 pub(crate) fn has_bare_spelling(s: &str) -> bool {
     let b = s.as_bytes();
     if b.is_empty() {

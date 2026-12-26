@@ -14,15 +14,20 @@
 //! heads (`$(getenv …)`, `$(argv …)`, …), and user-function calls.
 //!
 //! Resolution honors `--sysroot=<dir>` and `--sysroot=<image.squashfs>` via
-//! `resolve_command_path` (the squashfs case reads `unsquashfs -l`).
+//! `resolve_command_path` and `crate::sysroot`, which resolves a path inside
+//! either root as the kernel would with that root mounted at `/`.
+//!
+//! Every path a program runs is listed in its manifest, so each must read as
+//! what it is (DD#23): `executed_path_fault` refuses one that does not, by
+//! SB5117 where the source spells it and SB5011 where a PATH search finds it.
 
 use crate::diagnostic::Diagnostic;
 use crate::ir::*;
+use crate::legible;
 use crate::ssa::BuiltinCmd;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
-use std::path::PathBuf;
 
 #[derive(Debug, Default, Clone)]
 pub(crate) struct ResolvedCommands {
@@ -532,19 +537,23 @@ pub(crate) enum PathSearch {
     Found(String),
     /// No absolute PATH directory holds a runnable match.
     Missing,
-    /// The first runnable match is under a directory whose name is not
-    /// UTF-8. A program names its commands in UTF-8 (its IR and its embedded
-    /// manifest are text), so it cannot run that one; a later match would be
-    /// a different program from the one the shell finds.
-    NotUtf8(PathBuf),
+    /// The name cannot end a path a program runs, so it is not searched for.
+    BadName(PathFault),
+    /// The first runnable match is at a path no program may run. A later
+    /// match would be a different program from the one the shell finds, so
+    /// the search does not go on to one.
+    Refused(OsString, PathFault),
 }
 
 impl PathSearch {
     /// The search's answer when `path` is the first runnable match.
     fn first_match(path: OsString) -> PathSearch {
         match path.into_string() {
-            Ok(path) => PathSearch::Found(path),
-            Err(path) => PathSearch::NotUtf8(path.into()),
+            Err(path) => PathSearch::Refused(path, PathFault::NotUtf8),
+            Ok(text) => match executed_path_fault(&text) {
+                Some(fault) => PathSearch::Refused(text.into(), fault),
+                None => PathSearch::Found(text),
+            },
         }
     }
 }
@@ -555,7 +564,7 @@ impl PathSearch {
     pub(crate) fn found(self) -> Option<String> {
         match self {
             PathSearch::Found(path) => Some(path),
-            PathSearch::Missing | PathSearch::NotUtf8(_) => None,
+            PathSearch::Missing | PathSearch::BadName(_) | PathSearch::Refused(..) => None,
         }
     }
 }
@@ -568,8 +577,14 @@ impl PathSearch {
 /// PATH is read as bytes, as the kernel reads it. Read as a string, a PATH
 /// holding one directory that is not UTF-8 was no PATH at all, and every
 /// external command was "not found" (journal 738).
+///
+/// A directory contributes its plain spelling, so PATH's `/usr/bin/` and
+/// `/usr//bin` both find `/usr/bin/NAME`, the path the manifest records.
 pub(crate) fn resolve_command_path(name: &str) -> PathSearch {
-    let sysroot = crate::get_sysroot();
+    if let Some(fault) = executed_path_fault(name) {
+        return PathSearch::BadName(fault);
+    }
+    let sysroot = crate::sysroot::get_sysroot();
     let path_var = std::env::var_os("PATH").unwrap_or_default();
     // DD#23: only search absolute PATH dirs. A relative dir (`.`, `..`, an
     // empty entry = cwd) would yield a path that binds to the runtime cwd —
@@ -580,7 +595,8 @@ pub(crate) fn resolve_command_path(name: &str) -> PathSearch {
         .split(|&b| b == b':')
         .filter(|dir| dir.starts_with(b"/"))
     {
-        let target_path = OsString::from_vec([dir, b"/", name.as_bytes()].concat());
+        let target_path =
+            OsString::from_vec([plain_components(dir).as_slice(), b"/", name.as_bytes()].concat());
         if resolved_path_executable(&sysroot, &target_path) {
             return PathSearch::first_match(target_path);
         }
@@ -593,18 +609,181 @@ pub(crate) fn resolve_command_path(name: &str) -> PathSearch {
 /// no, so a PATH search keeps looking rather than resolving to something that
 /// can only fail at `exec` time.
 fn resolved_path_executable(sysroot: &Option<OsString>, target_path: &OsStr) -> bool {
-    crate::root_path_facts(sysroot, target_path).is_ok_and(|f| f.is_executable())
+    crate::sysroot::root_path_facts(sysroot, target_path).is_ok_and(|f| f.is_executable())
 }
 
-/// Why a PATH match cannot be used: `what` is the position, as SB5011's
-/// other messages name it.
-fn not_utf8_match(what: &str, name: &str, path: &std::path::Path) -> String {
-    format!(
-        "{what} '{name}' is found at '{}', which is not valid UTF-8 — a program \
-         can only name a command by a UTF-8 path; put a directory with a UTF-8 \
-         name that holds it earlier in PATH",
-        path.display()
+/// Why a name or path cannot be one a program runs, whatever the resolution
+/// root holds there (DD#23). Its manifest lists every path a program runs, and
+/// each must read as what it is: plain text, in one spelling, saying where
+/// it leads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PathFault {
+    /// Not UTF-8. Only a PATH search finds one; source text is UTF-8.
+    NotUtf8,
+    /// A character a reader cannot see for what it is.
+    Char(char, legible::Class),
+    /// A space at the very end, which no listing shows.
+    TrailingSpace,
+    /// A `..` component, which the kernel takes from wherever a symlink
+    /// before it leads rather than from the text.
+    DotDot,
+    /// An empty component, as `//` spells one.
+    DoubleSlash,
+    /// A `.` component.
+    Dot,
+    /// A `/` at the end.
+    TrailingSlash,
+}
+
+impl PathFault {
+    /// The fault, as a clause about the path.
+    fn why(self) -> String {
+        match self {
+            PathFault::NotUtf8 => "is not valid UTF-8".to_string(),
+            PathFault::Char(c, class) => format!("holds {}", legible::describe(c, class)),
+            PathFault::TrailingSpace => "ends in a space".to_string(),
+            PathFault::DotDot => "holds a `..` component".to_string(),
+            PathFault::DoubleSlash => "holds an empty component (`//`)".to_string(),
+            PathFault::Dot => "holds a `.` component".to_string(),
+            PathFault::TrailingSlash => "ends in `/`".to_string(),
+        }
+    }
+
+    /// Why the fault matters.
+    fn reason(self) -> &'static str {
+        match self {
+            PathFault::NotUtf8 | PathFault::Char(..) | PathFault::TrailingSpace => {
+                "a program's manifest lists the paths it runs, so each must read as what it is"
+            }
+            PathFault::DotDot => {
+                "the kernel takes `..` from wherever a symlink before it leads, not from the text"
+            }
+            PathFault::DoubleSlash | PathFault::Dot | PathFault::TrailingSlash => {
+                "a program's manifest lists each path it runs in one spelling"
+            }
+        }
+    }
+
+    /// What to write instead of `path`, which the source spells.
+    fn fix(self, path: &str) -> String {
+        match self {
+            PathFault::NotUtf8 | PathFault::Char(..) | PathFault::TrailingSpace => {
+                "give the program a plain path, such as a symlink to it with a plain name"
+                    .to_string()
+            }
+            PathFault::DotDot => "write the path without it".to_string(),
+            PathFault::DoubleSlash | PathFault::Dot | PathFault::TrailingSlash => {
+                format!("write '{}'", canonical(path))
+            }
+        }
+    }
+}
+
+/// The fault that keeps `path` — a command name, or a path a program would
+/// run — from being one a program may run, or `None` if it has none.
+///
+/// The spelling rules apply only to a path: a bare name is not one until a
+/// PATH search places it under a directory.
+pub(crate) fn executed_path_fault(path: &str) -> Option<PathFault> {
+    if let Some((c, class)) = legible::first_unseen(path) {
+        return Some(PathFault::Char(c, class));
+    }
+    if path.ends_with(' ') {
+        return Some(PathFault::TrailingSpace);
+    }
+    if !path.contains('/') {
+        return None;
+    }
+    shape_fault(path)
+}
+
+/// The first spelling fault in a path, in priority order. `..` comes first
+/// because no rewrite of the text removes it; the rest all have the one fix
+/// `canonical` gives. `path` holds a `/`.
+fn shape_fault(path: &str) -> Option<PathFault> {
+    let parts: Vec<&str> = path.split('/').collect();
+    // The parts between the first `/` and the last: an empty one there is a
+    // `//`, where the empty first and last parts are the leading `/` and a
+    // trailing one.
+    let interior = &parts[1..parts.len() - 1];
+    [
+        (parts.contains(&".."), PathFault::DotDot),
+        (interior.contains(&""), PathFault::DoubleSlash),
+        (parts.contains(&"."), PathFault::Dot),
+        (
+            path.len() > 1 && path.ends_with('/'),
+            PathFault::TrailingSlash,
+        ),
+    ]
+    .into_iter()
+    .find_map(|(hit, fault)| hit.then_some(fault))
+}
+
+/// `path` without its empty and `.` components, each one it keeps written
+/// after a `/`; empty for the root. `..` is kept, because only the walk can
+/// say where it leads.
+fn plain_components(path: &[u8]) -> Vec<u8> {
+    let mut plain = Vec::with_capacity(path.len());
+    for part in path
+        .split(|&b| b == b'/')
+        .filter(|part| !part.is_empty() && *part != b".")
+    {
+        plain.push(b'/');
+        plain.extend_from_slice(part);
+    }
+    plain
+}
+
+/// The one spelling of an absolute `path` that holds no `..`: what SB5117
+/// tells the source to write.
+fn canonical(path: &str) -> String {
+    match plain_components(path.as_bytes()) {
+        plain if plain.is_empty() => "/".to_string(),
+        // Split at `/` alone, so UTF-8 in is UTF-8 out.
+        plain => String::from_utf8_lossy(&plain).into_owned(),
+    }
+}
+
+/// SB5117: the source spells a command name or path no program may run.
+/// `what` names the position.
+fn path_fault_diag(what: &str, path: &str, fault: PathFault, span: Span) -> Diagnostic {
+    Diagnostic::error_span(
+        span,
+        "SB5117",
+        format!(
+            "{what} '{}' {} — {}; {}",
+            legible::escape(path),
+            fault.why(),
+            fault.reason(),
+            fault.fix(path)
+        ),
     )
+}
+
+/// Why a PATH search for `name` gives a program nothing to run, or the path
+/// it found. `what` names the position, as each message does; `missing` is
+/// the advice for a name not found, which differs by position.
+fn searched(
+    what: &str,
+    name: &str,
+    search: PathSearch,
+    missing: &str,
+    span: Span,
+) -> Result<String, Diagnostic> {
+    let message = match search {
+        PathSearch::Found(path) => return Ok(path),
+        PathSearch::BadName(fault) => return Err(path_fault_diag(what, name, fault, span)),
+        PathSearch::Refused(path, fault) => format!(
+            "{what} '{}' is found at '{}', which {} — {}; put a directory with a plain \
+             path that holds it earlier in PATH",
+            legible::escape(name),
+            legible::escape(&path.to_string_lossy()),
+            fault.why(),
+            fault.reason()
+        ),
+        PathSearch::Missing => format!("{what} '{}' not found — {missing}", legible::escape(name)),
+    };
+    Err(Diagnostic::error_span(span, "SB5011", message))
 }
 
 /// Why the resolution root cannot run `path`, phrased as a diagnostic clause,
@@ -616,18 +795,20 @@ fn not_utf8_match(what: &str, name: &str, path: &std::path::Path) -> String {
 /// wildcard.** Each variant is a different answer to "why can this not run",
 /// and the whole value of SB5095 over a runtime 127 is that it names which.
 pub(crate) fn command_path_fault(path: &str) -> Option<String> {
-    let sysroot = crate::get_sysroot();
-    let facts = match crate::root_path_facts(&sysroot, OsStr::new(path)) {
+    let sysroot = crate::sysroot::get_sysroot();
+    let facts = match crate::sysroot::root_path_facts(&sysroot, OsStr::new(path)) {
         Ok(f) => f,
-        Err(crate::PathMiss::Absent) => return Some("no such file".to_string()),
-        Err(crate::PathMiss::LinkLoop) => {
-            return Some("its symlink chain does not terminate".to_string())
+        Err(crate::sysroot::PathMiss::Absent) => return Some("no such file".to_string()),
+        // The kernel's ELOOP: a loop and a chain that merely runs long read
+        // the same, so the clause must be true of both.
+        Err(crate::sysroot::PathMiss::LinkLoop) => {
+            return Some("its symlinks loop or chain past the kernel's 40-link limit".to_string())
         }
     };
     match facts.kind {
-        crate::FileKind::Directory => return Some("it is a directory".to_string()),
-        crate::FileKind::Other => return Some("it is not a regular file".to_string()),
-        crate::FileKind::Regular => {}
+        crate::sysroot::FileKind::Directory => return Some("it is a directory".to_string()),
+        crate::sysroot::FileKind::Other => return Some("it is not a regular file".to_string()),
+        crate::sysroot::FileKind::Regular => {}
     }
     if facts.mode & 0o111 == 0 {
         return Some(format!(
@@ -786,37 +967,29 @@ fn resolve_command(c: &mut Command, funcs: &HashSet<String>) -> Result<Option<St
     if !is_resolvable_external(name, funcs) {
         return Ok(None);
     }
-    // The `None` arm is cold, and now unreachable by construction: `validate`
-    // only blesses a bare name through `BUILTINS` (every entry an intrinsic,
-    // so `is_resolvable_external` already returned above — pinned by
-    // `every_builtin_name_is_an_intrinsic`), a declared function (likewise),
-    // or `resolve_on_path`, which calls *this same* `resolve_command_path`.
+    // A `Missing` search is cold here, and unreachable by construction:
+    // `validate` only blesses a bare name through `BUILTINS` (every entry an
+    // intrinsic, so `is_resolvable_external` already returned above — pinned
+    // by `every_builtin_name_is_an_intrinsic`), a declared function
+    // (likewise), or `resolve_on_path`, which calls *this same*
+    // `resolve_command_path` and blesses every answer but `Missing`, so that
+    // SB5117 and SB5011 here can say why a name it found cannot be used.
     //
     // It stays a diagnostic rather than an `unreachable!()` because it is the
     // graceful backstop for exactly the drift that put `kill` in `BUILTINS`
     // without an implementation: a name `validate` calls a builtin that this
     // file does not know. That is an orthogonal question to the one the unit
     // test asks, and reporting it is strictly better than crashing on it.
-    match resolve_command_path(name) {
-        PathSearch::Found(abs) => {
-            c.source_name = Some(name.clone());
-            c.name.kind = ExprKind::Literal(abs.clone());
-            Ok(Some(abs))
-        }
-        PathSearch::NotUtf8(path) => Err(Diagnostic::error_span(
-            c.name.span,
-            "SB5011",
-            not_utf8_match("command", name, &path),
-        )),
-        PathSearch::Missing => Err(Diagnostic::error_span(
-            c.name.span,
-            "SB5011",
-            format!(
-                "command '{}' not found — use absolute path or define as function",
-                name
-            ),
-        )),
-    }
+    let abs = searched(
+        "command",
+        name,
+        resolve_command_path(name),
+        "use absolute path or define as function",
+        c.name.span,
+    )?;
+    c.source_name = Some(name.clone());
+    c.name.kind = ExprKind::Literal(abs.clone());
+    Ok(Some(abs))
 }
 
 /// DD#23 on a command head that spells out a path.
@@ -836,11 +1009,11 @@ fn check_path_head(name: &str, span: Span) -> Result<(), Diagnostic> {
             "SB5051",
             format!(
                 "relative external path '{}' — DD#23 requires an absolute path (starting with '/')",
-                name
+                legible::escape(name)
             ),
         ));
     }
-    command_path_diag("", name, span).map_or(Ok(()), Err)
+    command_path_diag("command path", name, span).map_or(Ok(()), Err)
 }
 
 /// Exec always selects an external program, including builtin spellings.
@@ -856,25 +1029,16 @@ pub(crate) fn resolve_exec_target(target: &Expr) -> Result<String, Diagnostic> {
         ));
     };
     if name.starts_with('/') {
-        return command_path_diag("`exec` target ", name, target.span)
+        return command_path_diag("`exec` target", name, target.span)
             .map_or_else(|| Ok(name.clone()), Err);
     }
-    match exec_target_search(name) {
-        PathSearch::Found(path) => Ok(path),
-        PathSearch::NotUtf8(path) => Err(Diagnostic::error_span(
-            target.span,
-            "SB5011",
-            not_utf8_match("`exec` target", name, &path),
-        )),
-        PathSearch::Missing => Err(Diagnostic::error_span(
-            target.span,
-            "SB5011",
-            format!(
-                "`exec` target '{}' not found — use an absolute path or a command on PATH",
-                name
-            ),
-        )),
-    }
+    searched(
+        "`exec` target",
+        name,
+        exec_target_search(name),
+        "use an absolute path or a command on PATH",
+        target.span,
+    )
 }
 
 /// The PATH search for an `exec` target that is not an absolute path. A name
@@ -886,20 +1050,23 @@ fn exec_target_search(name: &str) -> PathSearch {
     resolve_command_path(name)
 }
 
-/// The SB5095 diagnostic for `path`, or `None` if the resolution root can run
-/// it. The single authority for the rule, shared by the command-head pass here
-/// and `validate`'s `exec`-target check: two positions, one standard, and no
-/// second implementation to drift from this one.
+/// The SB5117 or SB5095 diagnostic for `path`, or `None` if a program may run
+/// it and the resolution root can. The single authority for both rules,
+/// shared by the command-head pass here and `validate`'s `exec`-target check:
+/// two positions, one standard, and no second implementation to drift from
+/// this one.
 ///
-/// `what` prefixes the message to name the position. A command head needs no
-/// prefix; an `exec` target says so, because a failed `exec` has already torn
-/// down the process image that would have reported it.
+/// `what` names the position: a command path, or an `exec` target.
 pub(crate) fn command_path_diag(what: &str, path: &str, span: Span) -> Option<Diagnostic> {
+    if let Some(fault) = executed_path_fault(path) {
+        return Some(path_fault_diag(what, path, fault, span));
+    }
     let why = command_path_fault(path)?;
+    // `executed_path_fault` passed it, so it holds nothing to escape.
     Some(Diagnostic::error_span(
         span,
         "SB5095",
-        format!("{}'{}' is not an executable program — {}", what, path, why),
+        format!("{what} '{path}' is not an executable program — {why}"),
     ))
 }
 

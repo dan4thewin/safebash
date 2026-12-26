@@ -40,6 +40,15 @@ The recommended source suffix is
 .BR .sb ;
 the compiler does not require a particular suffix.
 .PP
+The source holds no control character but TAB and LF, no invisible
+\%(Default_Ignorable) character, and no line or paragraph separator
+(U+2028, U+2029), in comments and strings as well as code (SB4081).
+A line ends in LF alone, so a file with CRLF line endings, or one that
+starts with a byte-order mark, is refused.
+An escape such as
+.B "$'\eu200d'"
+puts such a character in a string.
+.PP
 safebash is not a drop-in Bash replacement.
 For Bash input, use the separate
 .BR sash-convert (1)
@@ -238,13 +247,28 @@ It does not limit compiler memory or external-command memory.
 .BI \-\-sysroot= root
 Check external-command paths against a directory or a SquashFS image
 instead of the build host's root.
+Paths resolve as the kernel would resolve them with the root mounted at
+.BR / :
+each symlink is followed inside the root, an absolute target restarts at
+its top,
+.B ..
+stops there, and at most 40 links are followed.
+A directory sysroot never reads the build host's tree.
 Image filenames must end in
 .B .squashfs
 or
 .BR .sqsh ,
 and require
 .B unsquashfs
-on the compiler's PATH.
+(squashfs-tools 4.4 or later) on the compiler's PATH.
+An image is listed once, before compilation, and one whose listing does not
+parse exactly is refused.
+Versions before 4.5.1 print a name holding
+.B /
+or a NUL byte unchecked, so use 4.5.1 or later with an image you did not
+build;
+.B sash
+does not check the version.
 The selected root is not prepended to the paths embedded in the program.
 This option does not select a machine architecture, target runtime or linker,
 and does not run the program in a chroot.
@@ -376,12 +400,37 @@ Bare external-command names are resolved at compile time using the
 compiler process's PATH.
 Only absolute PATH entries participate; relative and empty entries are
 ignored.
+The name is placed under each entry written in its plain spelling, so
+.B /usr//bin/
+gives
+\fB/usr/bin/\fIname\fR.
 Explicit absolute command paths are checked directly.
 Candidates must be regular files with execute permission.
-A PATH entry need not be UTF-8, but the first match must have a UTF-8
-path, since a program names its commands by UTF-8 paths.
-A first match at any other path is an error (SB5011); a directory with a
-UTF-8 name that holds the command, earlier in PATH, resolves it.
+.PP
+The first match decides.
+A PATH entry need not be UTF-8, but the path of its match must be UTF-8,
+legible as described below, and free of
+.B ..
+components, since the kernel takes
+.B ..
+from wherever a symlink before it leads.
+Otherwise the name is an error (SB5011) and no later match is taken;
+a directory with a plain path that holds the command, earlier in PATH,
+resolves it.
+.PP
+A program's manifest lists every path it runs, so each must read as what
+it is: no control or invisible character, no whitespace but the space,
+and no trailing space.
+A command name, command path or
+.B exec
+target written in the source must also take its one plain spelling, with
+no
+.BR .. ,
+empty or
+.B .
+component and no trailing
+.BR / .
+Either fault there is SB5117.
 .PP
 Resolved absolute paths are compiled into the program.
 Those commands must be available at the corresponding paths when it runs.
