@@ -1284,6 +1284,7 @@ fn stable_index(value: &SsaValue) -> bool {
         | SsaValue::Substring { .. }
         | SsaValue::AssocArray(_)
         | SsaValue::Subscript { .. }
+        | SsaValue::TableJoin { .. }
         | SsaValue::IndexedArray(_)
         | SsaValue::IntCell(_)
         | SsaValue::Ternary { .. }

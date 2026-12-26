@@ -1802,6 +1802,15 @@ pub enum SsaValue {
         array: VarRef,
         index: VarRef,
     },
+    /// DD#106: `$(join a [SEP])` — the collection's values in order, joined by
+    /// an ordinary value operand. The transform lowers an absent SEP to `" "`,
+    /// so the back ends never see "absent", and an explicit `""` concatenates.
+    /// (A back end that keyed on an empty operand once joined `$(join a "")`
+    /// with spaces while the other concatenated.)
+    TableJoin {
+        array: VarRef,
+        separator: Box<SsaValue>,
+    },
     /// DD#20/DD#22: `@a` (= `${a[@]}`) in command-argument position.
     /// Expands to one verbatim argv entry per array element at codegen
     /// time — NO word splitting within an element, empty array → zero
@@ -1877,7 +1886,8 @@ impl SsaValue {
             | Self::ArgvIndex(var)
             | Self::ArithExpr { var, .. }
             | Self::ParamExpansion { var, .. }
-            | Self::Subscript { array: var, .. } => f(var),
+            | Self::Subscript { array: var, .. }
+            | Self::TableJoin { array: var, .. } => f(var),
             Self::ArraySplat {
                 array, disposition, ..
             } => {
@@ -1949,6 +1959,7 @@ impl SsaValue {
             | Self::IndexedArray(_)
             | Self::ArraySplat { .. }
             | Self::Subscript { .. }
+            | Self::TableJoin { .. }
             | Self::Ternary { .. } => {
                 for value in self.child_values() {
                     value.read_variables(f);
@@ -1966,7 +1977,8 @@ impl SsaValue {
             | Self::ArithExpr { var, .. }
             | Self::ParamExpansion { var, .. }
             | Self::Subscript { array: var, .. }
-            | Self::ArraySplat { array: var, .. } => f(var),
+            | Self::ArraySplat { array: var, .. }
+            | Self::TableJoin { array: var, .. } => f(var),
             Self::TableValue { array, index, .. } | Self::TableKey { array, index } => {
                 f(array);
                 f(index);
@@ -2018,6 +2030,7 @@ impl SsaValue {
             }
             Self::AssocArray(pairs) => pairs.iter_mut().map(|(_, value)| value).collect(),
             Self::Subscript { index, .. } => vec![index],
+            Self::TableJoin { separator, .. } => vec![separator],
             Self::CaseConvert { subject, .. } | Self::StrLen { subject } => vec![subject],
             Self::ElideEmpty { source, .. }
             | Self::Trusted { source }
@@ -2090,6 +2103,7 @@ impl SsaValue {
 
             // Single-subject wrappers.
             SsaValue::Subscript { index, .. } => vec![index],
+            SsaValue::TableJoin { separator, .. } => vec![separator],
             SsaValue::CaseConvert { subject, .. } => vec![subject],
             SsaValue::StrLen { subject } => vec![subject],
             SsaValue::ElideEmpty { source, .. } => vec![source],
@@ -4164,6 +4178,10 @@ mod value_walk_tests {
                 array: var(),
                 index: var(),
             },
+            SsaValue::TableJoin {
+                array: var(),
+                separator: word(),
+            },
             SsaValue::ArraySplat {
                 array: var(),
                 disposition: None,
@@ -4246,6 +4264,10 @@ mod value_walk_tests {
                 array: var("keys"),
                 index: var("key_index"),
             },
+            SsaValue::TableJoin {
+                array: var("joined"),
+                separator: Box::new(SsaValue::Var(var("separator"))),
+            },
         ]);
         let mut read = Vec::new();
         value.read_variables(&mut |var| read.push(var.name.clone()));
@@ -4271,6 +4293,8 @@ mod value_walk_tests {
                 "value_index",
                 "keys",
                 "key_index",
+                "joined",
+                "separator",
             ]
         );
         assert_eq!(read, visited);

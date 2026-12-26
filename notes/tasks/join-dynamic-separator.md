@@ -1,5 +1,6 @@
 title: "join: support a dynamic (non-literal) separator"
-status: open
+status: done
+outcome: pushed
 priority: P3
 kind: compiler
 component: [sash]
@@ -68,3 +69,24 @@ no longer exists. Current consumers: emit_arr_values_joined/arrjoin_separator
 check_join_form/flag_join_separator (validate.rs:10776/10788). The ICE test
 join_non_literal_separator_is_a_loud_ice (expr_handlers.rs:1268) must change.
 sash_table_join (sash-rt lib.rs:2766) already takes a counted separator.
+
+## Resolution, journal 743
+
+Every `join` now lowers to `SsaValue::TableJoin { array, separator }`, whose
+separator is a value; the `arrjoin` operator and its helpers in both back ends
+are gone. That is the first option above, applied to every `join` rather than
+beside a literal path, so there is one path and no other `ParamExpansion`
+consumer changed. An absent separator becomes the value `" "` in
+`join_intrinsic`; `""` and a run-time empty value concatenate (`jsep.10`).
+`--emit-ir` needed no change: it exports source structure.
+
+SB5074 is retired and DD106 is amended. `jsep.1`-`.3` and `.8` are positive
+specs. SB5020 already covered the separator; SB5070 and SB4030 now do too
+(`jsep.11`-`.14`). `join` reads its collection after evaluating the separator
+(`jsep.15`, `.16`), a reading reported to DG for veto (DD106 rule 3).
+`literal_word_text` keeps its `readline` caller. The ICE unit test was deleted.
+
+Under native, the pre-change binary fails exactly `jsep.1`-`.3`, `.8`-`.16`,
+`75.252`, `75.253` and `cov.143`. Stubbing the two rule extensions turned
+exactly `jsep.13` and `.14` red in `errors.sh`: the stub printed `xp qy` and
+`x3y`.

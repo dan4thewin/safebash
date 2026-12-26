@@ -144,7 +144,8 @@ pub(super) fn retain_args(
             | SsaValue::Ternary { .. }
             | SsaValue::Trusted { .. }
             | SsaValue::TableValue { .. }
-            | SsaValue::TableKey { .. } => retain_scalar(arg, ssa, state, block),
+            | SsaValue::TableKey { .. }
+            | SsaValue::TableJoin { .. } => retain_scalar(arg, ssa, state, block),
         })
         .collect()
 }
@@ -410,6 +411,12 @@ pub(super) fn lift_int_func_calls(
             index: lift_boxed(*index, ssa, state, block),
             is_integer_key,
             is_integer_value,
+        },
+        // The collection operand is a name, read when the join runs — after
+        // its separator, the last operand, has been evaluated.
+        SsaValue::TableJoin { array, separator } => SsaValue::TableJoin {
+            array,
+            separator: lift_boxed(*separator, ssa, state, block),
         },
         SsaValue::ArraySplat {
             array,
@@ -889,6 +896,7 @@ pub(super) fn needs_lift(val: &SsaValue) -> bool {
         | SsaValue::Substring { .. }
         | SsaValue::IntCell(_)
         | SsaValue::Subscript { .. }
+        | SsaValue::TableJoin { .. }
         | SsaValue::ArraySplat { .. }
         | SsaValue::ArithBinOp { .. }
         | SsaValue::RegexMatch { .. }

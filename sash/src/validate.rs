@@ -1392,11 +1392,11 @@ fn yields_no_int(name: &str) -> bool {
 /// makes `$(join a SEP)` the explicit way to ask for a joined string, so the
 /// message names it.
 ///
-/// `len`, `join` and `keys` are excluded: they take a collection by name, so
-/// `@a` there is not a silent reinterpretation (`keys @a` is already SB5025,
-/// and `len @a` / `join @a` are open questions of their own — DD#75).
-/// `strlen` is **not** in that group — DD#102 made it take a value like
-/// `toupper` — so `strlen @a` was the one silent join left.
+/// `len`, `join` and `keys` take a collection by name as their first operand,
+/// where a splat is SB5062's (`keys @a` is SB5025). `join`'s separator is a
+/// value (DD#106), so it is scanned like `rglob`'s directory. `strlen` is
+/// **not** in the by-name group — DD#102 made it take a value like `toupper`
+/// — so `strlen @a` was the one silent join left.
 fn check_cmdsub_splat_operand(
     expr: &Expr,
     collections: &HashSet<String>,
@@ -1405,14 +1405,27 @@ fn check_cmdsub_splat_operand(
     let ExprKind::CommandSubstitution(capture) = &expr.kind else {
         return;
     };
-    let Some(c) = capture.producer().value_command() else {
+    let producer = capture.producer();
+    let Some(c) = producer.value_command() else {
         return;
     };
-    check_command_splat_operand(c, collections, true, diags);
+    let suppressed = matches!(producer.statement().kind, StmtKind::Suppressed(_));
+    check_command_splat_operand(c, collections, SplatSite::Capture { suppressed }, diags);
+}
+
+/// Where a scalar-operand command stands, which only picks the syntax
+/// SB5070's remedy is written in.
+#[derive(Clone, Copy)]
+enum SplatSite {
+    /// `if match S @a`, `cd @a`: the remedy is the bare command.
+    Statement,
+    /// A `$( )` value. `suppressed` keeps the user's `-`, which a two-result
+    /// command needs there (SB4018).
+    Capture { suppressed: bool },
 }
 
 /// The operand scan shared by both positions a scalar-operand command can
-/// occupy. `in_cmdsub` only picks the syntax the remedy is written in.
+/// occupy.
 ///
 /// Keying this on the `$( )` *syntax* rather than on the command is what let
 /// `if match S @a` through: `match` is legal both as a `$( )` value and as a
@@ -1422,25 +1435,25 @@ fn check_cmdsub_splat_operand(
 fn check_command_splat_operand(
     c: &Command,
     collections: &HashSet<String>,
-    in_cmdsub: bool,
+    site: SplatSite,
     diags: &mut Vec<Diagnostic>,
 ) {
     let ExprKind::Literal(name) = &c.name.kind else {
         return;
     };
-    let args = match name.as_str() {
-        "rglob" => c.args.get(1..2).unwrap_or_default(),
-        _ if is_scalar_operand_intrinsic(name) => &c.args,
+    let (first, args) = match name.as_str() {
+        "rglob" | "join" => (1, c.args.get(1..2).unwrap_or_default()),
+        _ if is_scalar_operand_intrinsic(name) => (0, &c.args[..]),
         _ => return,
     };
-    for arg in args {
+    for (index, arg) in (first..).zip(args) {
         let Some(collection) = splat_collection_name(&arg.kind) else {
             continue;
         };
         if !splat_subject_is_collection(collection, collections) {
             continue;
         }
-        let remedy = splat_join_remedy(name, collection, c.args.len(), in_cmdsub);
+        let remedy = splat_join_remedy(name, collection, index, c.args.len(), site);
         diags.push(Diagnostic::error_span(
             arg.span,
             "SB5070",
@@ -1455,16 +1468,41 @@ fn check_command_splat_operand(
 }
 
 /// The `join` rewrite SB5070 advises, spelled in the caller's syntax: wrapped
-/// in `$( )` for the value form, bare for the statement form, and with the
-/// trailing `…` only when the command actually takes further arguments (`cd`
-/// does not).
-fn splat_join_remedy(name: &str, collection: &str, nargs: usize, in_cmdsub: bool) -> String {
-    let rest = if nargs > 1 { " …" } else { "" };
-    let joined = format!("{name} \"$(join {collection} SEP)\"{rest}");
-    if in_cmdsub {
-        format!("$({joined})")
+/// in `$( )` for the value form, with its `-` if written, and bare for the
+/// statement form. The joined text stands at the splat's own position, with a
+/// `…` for the arguments written before it and one for any after it (`cd`
+/// takes none).
+fn splat_join_remedy(
+    name: &str,
+    collection: &str,
+    index: usize,
+    nargs: usize,
+    site: SplatSite,
+) -> String {
+    site.spell(format!(
+        "{name}{} \"$(join {collection} SEP)\"{}",
+        elided_arguments(index > 0),
+        elided_arguments(index + 1 < nargs)
+    ))
+}
+
+/// The `…` a remedy writes for arguments it leaves as they were.
+fn elided_arguments(present: bool) -> &'static str {
+    if present {
+        " …"
     } else {
-        joined
+        ""
+    }
+}
+
+impl SplatSite {
+    /// `command` as written at this site.
+    fn spell(self, command: String) -> String {
+        match self {
+            Self::Statement => command,
+            Self::Capture { suppressed: false } => format!("$({command})"),
+            Self::Capture { suppressed: true } => format!("$(- {command})"),
+        }
     }
 }
 
@@ -1511,7 +1549,7 @@ fn check_stmt_splat_operands(
     diags: &mut Vec<Diagnostic>,
 ) {
     if let Some(c) = statement_form_command(stmt, value) {
-        check_command_splat_operand(c, collections, false, diags);
+        check_command_splat_operand(c, collections, SplatSite::Statement, diags);
     }
     crate::ir::walk_own_exprs(stmt, &mut |e| {
         check_cmdsub_splat_operand(e, collections, diags);
@@ -1548,7 +1586,8 @@ fn splat_subject_is_collection(name: &str, collections: &HashSet<String>) -> boo
 
 /// The commands whose operands are lowered as **scalar values**, so an array
 /// splat in one is never right. `len` / `join` / `keys` are the
-/// collection-by-name intrinsics and are deliberately absent.
+/// collection-by-name intrinsics and are deliberately absent; `join`'s
+/// separator has its own arm in [`check_command_splat_operand`].
 ///
 /// This is one list for both positions on purpose. `match` is legal as a
 /// `$( )` value *and* as a DD#70 boolean statement; `cd` is statement-only.
@@ -11111,47 +11150,22 @@ pub fn check_len_operands(program: &Program) -> Vec<Diagnostic> {
     diags
 }
 
-/// `$(join …)` form: arity (SB5040) and a literal separator (SB5074).
+/// `$(join …)` form: arity (SB5040).
 ///
-/// Arity: a collection and an optional separator. `$(join)` (0 args)
-/// previously reached the transform and **panicked the compiler**
-/// (`ICE: join requires at least one argument`); more than 2 args silently
-/// dropped the extras. Rejecting both here guarantees the transform's arity.
+/// A collection and an optional separator. `$(join)` (0 args) previously
+/// reached the transform and **panicked the compiler** (`ICE: join requires
+/// at least one argument`); more than 2 args silently dropped the extras.
+/// Rejecting both here guarantees the transform's arity.
 ///
-/// Separator: the SSA operand is a compile-time `String`, so a non-literal
-/// separator has nothing to lower to — it was being rendered as *source text*
-/// (`$(join a "$sep")` joined with the four characters `"$sep"`). Rejecting
-/// it here guarantees `ir::literal_word_text` succeeds in the transform.
+/// The separator is an ordinary string value (DD#106); the rules for any value
+/// operand apply to it (SB5020, SB5070, SB4030). SB5074, which required a
+/// literal because the SSA operand was once a compile-time `String`, is retired.
 pub fn check_join_form(program: &Program) -> Vec<Diagnostic> {
     let mut diags = Vec::new();
     for stmt in program.bodies().flatten() {
-        crate::ir::walk_all_exprs(stmt, &mut |e| {
-            flag_join_arity(e, &mut diags);
-            flag_join_separator(e, &mut diags);
-        });
+        crate::ir::walk_all_exprs(stmt, &mut |e| flag_join_arity(e, &mut diags));
     }
     diags
-}
-
-/// SB5074: `$(join arr SEP)` where `SEP` is not a compile-time literal.
-fn flag_join_separator(expr: &Expr, diags: &mut Vec<Diagnostic>) {
-    let Some(c) = join_call(expr) else {
-        return;
-    };
-    let Some(sep) = c.args.get(1) else {
-        return;
-    };
-    if crate::ir::literal_word_text(sep).is_some() {
-        return;
-    }
-    diags.push(Diagnostic::error_span(
-        sep.span,
-        "SB5074",
-        "`join`'s separator is fixed at compile time, so it must be a literal \
-         — an expansion cannot be used here. Write the separator directly, \
-         e.g. `$(join a \",\")`"
-            .to_string(),
-    ));
 }
 
 /// The `join` command inside a `$( )`, if this expression is one.

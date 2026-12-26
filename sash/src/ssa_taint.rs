@@ -1118,6 +1118,10 @@ fn value_is_tainted(
             ..
         } => param_expansion_taint(vref, operator, taint),
 
+        SsaValue::TableJoin { array, separator } => {
+            join_taint(array, separator, taint, user_functions)
+        }
+
         // Any-tainted composites: tainted iff any owned sub-value is tainted.
         // `child_values()` yields exactly the taint-carrying operands, so the
         // array/assoc/arith/regex/case/ternary and DD#65 `:-` default all reduce
@@ -1372,6 +1376,10 @@ fn check_value_use(
             check_tainted_array(array, context, taint, errors, names);
             check_value_use(index, taint, errors, context, names);
         }
+        SsaValue::TableJoin { array, separator } => {
+            check_tainted_var(array, " in join", context, taint, errors, names);
+            check_value_use(separator, taint, errors, context, names);
+        }
         SsaValue::ArraySplat {
             array, disposition, ..
         } => check_splat_use(array, disposition, taint, errors, context, names),
@@ -1472,6 +1480,20 @@ fn param_expansion_taint(var: &VarRef, operator: &str, taint: &HashMap<String, T
         Taint::Clean
     } else {
         taint_of_var(taint, var)
+    }
+}
+
+/// A join exposes the collection's element data, which DD#24's cardinality
+/// exemption does not cover, and its separator, an ordinary value operand.
+fn join_taint(
+    array: &VarRef,
+    separator: &SsaValue,
+    taint: &HashMap<String, Taint>,
+    user_functions: &std::collections::HashSet<String>,
+) -> Taint {
+    match taint_of_var(taint, array) {
+        Taint::Tainted => Taint::Tainted,
+        Taint::Clean => value_is_tainted(separator, taint, user_functions),
     }
 }
 

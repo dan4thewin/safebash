@@ -15,7 +15,7 @@ use std::collections::HashMap;
 
 use super::arithmetic::emit_arith_op;
 use super::types::{emit_int_to_str, find_array_slot, var_slot, ExternFuncs, VarSlot};
-use super::value_handlers::{handle_cmdsub, handle_param_expansion};
+use super::value_handlers::{handle_cmdsub, handle_param_expansion, handle_table_join};
 use crate::ssa::*;
 
 /// Call `sash_atoi(ptr, len) -> i64`. Used wherever a string slice needs
@@ -110,6 +110,16 @@ pub(super) fn lower_value(
             var,
             operator,
             operand,
+            builder,
+            module,
+            vars,
+            literals,
+            externs,
+            exit_status_var,
+        ),
+        SsaValue::TableJoin { array, separator } => handle_table_join(
+            array,
+            separator,
             builder,
             module,
             vars,
@@ -2125,6 +2135,7 @@ mod invariant_tests {
             "arrvals_,",
             "arrvals_,,",
             "strlen",
+            "arrjoin",
         ] {
             let message = native_value_ice(
                 SsaValue::ParamExpansion {

@@ -243,3 +243,20 @@ decision 6); [capture-exec-fork](capture-exec-fork.md) ~~owns that~~
 delivered the child's evaluation in journal 725 (cap.94). The child lowers
 the call as an ordinary one, so the order among its operands is an ordinary
 call's, which this task governs.
+
+## Join's collection operand, 2026-12-26
+
+Journal 743 made `join`'s separator a value. `join` reads its collection when
+it runs, after the separator: with `fn f { a=(y z); write "+"; }`,
+`$(join a "$(f)")` gives `y+z` (`jsep.15`, `.16`). As the implementer reads
+DD86 rule 9, the earlier value a collection-name operand retains is its name
+(DD100), not its contents. A subscript also reads its collection after its key,
+though there the data forces the order. That reading was reported to DG for
+veto; this task should not snapshot a collection operand's contents without
+his ruling.
+
+The general bug is unchanged. Rechecked 2026-12-26: `str s=x`,
+`fn f { s=y; write "+"; }`, `echo "$s" "$(f)"` prints `y +` (required `x +`);
+with f replacing `a=(x y)` by `(y z)`, `echo "${a[0]}" "$(f)" "${a[0]}"` prints
+`y + y` (required `x + y`).
+

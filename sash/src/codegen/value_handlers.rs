@@ -32,8 +32,10 @@ pub(super) fn handle_param_expansion(
             let arr_len = emit_table_len(s_ptr, builder, module, externs);
             emit_int_to_str(builder, module, externs, arr_len)
         }
-        "arrvals" | "arrjoin" => {
-            emit_array_join_expansion(operator, operand, s_ptr, builder, module, literals, externs)
+        // `${a[@]}` in a scalar word: the values joined by one space.
+        "arrvals" => {
+            let (sep_ptr, sep_len) = space_separator(builder, module, literals);
+            emit_table_join(s_ptr, sep_ptr, sep_len, builder, module, externs)
         }
         _ => emit_string_op_expansion(operator, operand, s_ptr, s_len, builder, module, externs),
     }
@@ -63,42 +65,63 @@ fn emit_table_len(
     builder.inst_results(call)[0]
 }
 
+/// DD#106: `$(join a SEP)`. SEP is lowered first: it is the command's
+/// argument, and the collection is read when the join runs.
 #[allow(clippy::too_many_arguments)]
-fn emit_array_join_expansion(
-    operator: &str,
-    operand: &str,
-    s_ptr: cranelift_codegen::ir::Value,
+pub(super) fn handle_table_join(
+    array: &VarRef,
+    separator: &SsaValue,
     builder: &mut FunctionBuilder,
     module: &mut ObjectModule,
+    vars: &HashMap<String, VarSlot>,
     literals: &HashMap<String, cranelift_module::DataId>,
     externs: &ExternFuncs,
+    exit_status_var: Variable,
 ) -> (cranelift_codegen::ir::Value, cranelift_codegen::ir::Value) {
-    let (sep_ptr, sep_len) = intern_join_separator(operator, operand, builder, module, literals);
+    let (sep_ptr, sep_len) = lower_value(
+        separator,
+        builder,
+        module,
+        vars,
+        literals,
+        externs,
+        exit_status_var,
+    );
+    let (table_ptr, _) = load_var(array, vars, builder);
+    emit_table_join(table_ptr, sep_ptr, sep_len, builder, module, externs)
+}
+
+/// `sash_table_join(table, sep, sep_len, &len)`: the values in order.
+fn emit_table_join(
+    table_ptr: cranelift_codegen::ir::Value,
+    sep_ptr: cranelift_codegen::ir::Value,
+    sep_len: cranelift_codegen::ir::Value,
+    builder: &mut FunctionBuilder,
+    module: &mut ObjectModule,
+    externs: &ExternFuncs,
+) -> (cranelift_codegen::ir::Value, cranelift_codegen::ir::Value) {
     let len_slot =
         builder.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 3));
     let len_ptr = builder.ins().stack_addr(I64, len_slot, 0);
     let join = module.declare_func_in_func(externs.table_join, builder.func);
     let call = builder
         .ins()
-        .call(join, &[s_ptr, sep_ptr, sep_len, len_ptr]);
+        .call(join, &[table_ptr, sep_ptr, sep_len, len_ptr]);
     let ptr = builder.inst_results(call)[0];
     let len = builder.ins().stack_load(I64, len_slot, 0);
     (ptr, len)
 }
 
-/// Resolve the separator: `arrjoin` uses the operand, `arrvals` a single space.
-fn intern_join_separator(
-    operator: &str,
-    operand: &str,
+/// The single space `${a[@]}` joins with in a scalar word.
+fn space_separator(
     builder: &mut FunctionBuilder,
     module: &mut ObjectModule,
     literals: &HashMap<String, cranelift_module::DataId>,
 ) -> (cranelift_codegen::ir::Value, cranelift_codegen::ir::Value) {
-    let sep_str = if operator == "arrjoin" { operand } else { " " };
-    let sep_data_id = intern_or_declare(literals, sep_str);
+    let sep_data_id = intern_or_declare(literals, " ");
     let sep_gv = module.declare_data_in_func(sep_data_id, builder.func);
     let sep_ptr = builder.ins().global_value(I64, sep_gv);
-    let sep_len = builder.ins().iconst(I64, sep_str.len() as i64);
+    let sep_len = builder.ins().iconst(I64, 1);
     (sep_ptr, sep_len)
 }
 

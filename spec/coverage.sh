@@ -655,10 +655,11 @@ run_sash 'echo $(len args)'
 run_sash 'str s=abc; echo $(len s)'
 [[ $rc != 0 && -z $out && $err == *SB4030* ]]; chk cov.142
 
-# cov.143-145 join_intrinsic's argument-shape rejections
-# cov.143 the separator is fixed at compile time, so an expansion is refused
-run_sash 'array a=(p q); str s=-; echo $(join a $s)'
-[[ $rc != 0 && -z $out && $err == *SB5074* ]]; chk cov.143
+# cov.143-145 join_intrinsic's argument shapes
+# cov.143 the separator is an ordinary value, so an int function call in it is
+#         lifted and inlined like any other operand's
+run_sash 'array a=(p q); fn g -> int { return 7; }; echo $(join a "$(( (g) ))")'
+[[ $rc = 0 && $out = p7q && -z $err ]]; chk cov.143
 # cov.144 too many arguments
 run_sash 'array a=(p q); echo $(join a , x)'
 [[ $rc != 0 && -z $out && $err == *SB5040* ]]; chk cov.144

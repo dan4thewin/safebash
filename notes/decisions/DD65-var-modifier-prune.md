@@ -107,7 +107,9 @@ vm.dr16-18. The now-dead per-element codegen (`apply_per_element_op`,
 
 Journal 519 removes the leftover native interner's NUL-split support for that
 retired family. Native dispatch now accepts only the actual joined-value
-operators, `arrvals` and `arrjoin`, matching C: a malformed `arrvals_<op>` must
+~~operators, `arrvals` and `arrjoin`~~ operator, `arrvals` (journal 743
+replaced `arrjoin` with `SsaValue::TableJoin`, whose separator is a value),
+matching C: a malformed `arrvals_<op>` must
 reach the existing loud refusal, not silently become an ordinary join.
 
 ## Moved to builtins

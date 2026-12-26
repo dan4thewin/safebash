@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup errors
-plan=779
+plan=787
 echo "1..$plan" >&3
 
 set +e
@@ -1530,23 +1530,27 @@ keys tbl'
 
 
 
-# ── `join`'s separator is fixed at compile time (SB5074) ──
-# The SSA operand is a compile-time String, so a non-literal separator had
-# nothing to lower to — the transform rendered the argument's *source text*
-# instead, and `$(join a "$sep")` silently joined with the four characters
-# `"$sep"`. A wrong answer, not a crash. Front-end — all modes.
+# ── `join`'s separator is an ordinary string value (DD#106, amended) ──
+# The separator was once a compile-time literal: its SSA operand was a String,
+# so a non-literal separator had nothing to lower to, and the transform
+# rendered the argument's *source text* — `$(join a "$sep")` joined with the
+# four characters `"$sep"`. DD#106 first refused every expansion there; the
+# separator is now a lowered value, exactly as `toupper`'s operand is, so the
+# string-operand rules (taint, SB4030, SB5070) apply to it unchanged. An
+# absent separator is a space; an explicitly empty one concatenates.
 
+# jsep.1-3 a variable, quoted or not, and a clean capture
 run_sash 'array a=(x y)
 sep=-
 echo $(join a $sep)'
-[[ $rc != 0 && -z $out && $err == *SB5074* ]]; chk jsep.1
+[[ $rc = 0 && $out = "x-y" && -z $err ]]; chk jsep.1
 run_sash 'array a=(x y)
 sep=-
 echo $(join a "$sep")'
-[[ $rc != 0 && -z $out && $err == *SB5074* ]]; chk jsep.2
+[[ $rc = 0 && $out = "x-y" && -z $err ]]; chk jsep.2
 run_sash 'array a=(x y)
 echo $(join a "$(echo -)")'
-[[ $rc != 0 && -z $out && $err == *SB5074* ]]; chk jsep.3
+[[ $rc = 0 && $out = "x-y" && -z $err ]]; chk jsep.3
 
 # jsep.4-7 every literal spelling still works, including the empty separator
 run_sash 'array a=(x y)
@@ -1562,12 +1566,67 @@ run_sash 'array a=(x y)
 echo $(join a)'
 [[ $rc = 0 && $out = "x y" && -z $err ]]; chk jsep.7
 
+# jsep.8 a concatenation is one string value
 run_sash 'array a=(x y)
 str sep=-
 echo $(join a "${sep}tail")'
-[[ $rc != 0 && -z $out && $err == *SB5074* \
-   && $err == *'separator is fixed at compile time'* \
-   && $err == *'an expansion cannot be used here'* ]]; chk jsep.8
+[[ $rc = 0 && $out = "x-taily" && -z $err ]]; chk jsep.8
+
+# jsep.9 a function's output
+run_sash 'array a=(x y)
+fn f { write "+"; }
+echo $(join a "$(f)")'
+[[ $rc = 0 && $out = "x+y" && -z $err ]]; chk jsep.9
+
+# jsep.10 an empty VALUE concatenates exactly as `""` does; only an absent
+# separator is a space. One sentinel for both was DD#106's sibling bug.
+run_sash 'array a=(x y)
+str e=""
+echo "[$(join a "$e")][$(join a "")][$(join a)]"'
+[[ $rc = 0 && $out = "[xy][xy][x y]" && -z $err ]]; chk jsep.10
+
+# jsep.11 a tainted separator is refused like any tainted operand, and only
+# by the taint rule
+run_sash 'array a=(x y)
+t=$(- getenv JSEP)
+echo $(join a "$t")'
+[[ $rc != 0 && -z $out && $err == *'[SB5020] tainted variable $t used without attest'* \
+   && $(grep -cE 'SB[0-9]{4}' <<< "$err") = 1 ]]; chk jsep.11
+
+# jsep.12 ... and once attested, a separator chosen at run time is used
+run_sash_under 'array a=(x y)
+t=$(- getenv JSEP)
+attest t [[ $t =~ ^[\-,]$ ]]
+echo $(join a "$t")' env JSEP=,
+[[ $rc = 0 && $out = "x,y" && -z $err && -z $rerr ]]; chk jsep.12
+
+# jsep.13 a splat is one argument per element, not a separator (SB5070)
+run_sash 'array a=(x y)
+array b=(p q)
+echo $(join a @b)'
+[[ $rc != 0 && -z $out && $err == *SB5070* \
+   && $err == *'write `$(join … "$(join b SEP)")`'* ]]; chk jsep.13
+
+# jsep.14 an int is not implicitly text (SB4030)
+run_sash 'array a=(x y)
+int n=3
+echo $(join a $n)'
+[[ $rc != 0 && -z $out && $err == *SB4030* \
+   && $err == *'`join` is a string operation but `n` is an int variable'* \
+   && $err == *'$(join a "${…}")'* ]]; chk jsep.14
+
+# jsep.15-16 the collection is a name, read when `join` runs — after its
+# separator, as a subscript reads its collection after its key
+# (`${m[$(f)]}`) — so writes made by the separator's function are seen: a
+# whole-array replacement and an element write alike
+run_sash 'array a=(x y)
+fn f { a=(y z); write "+"; }
+echo $(join a "$(f)")'
+[[ $rc = 0 && $out = "y+z" && -z $err ]]; chk jsep.15
+run_sash 'array a=(p q)
+fn f { a[0]=z; write "+"; }
+echo $(join a "$(f)")'
+[[ $rc = 0 && $out = "z+q" && -z $err ]]; chk jsep.16
 
 # ── a string intrinsic on an int operand is a type error (SB4030) ──
 # `$(toupper $n)` on an `int n=42` used to yield "42" — the implicit coercion

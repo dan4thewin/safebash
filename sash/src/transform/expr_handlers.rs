@@ -580,35 +580,23 @@ fn len_intrinsic(c: &Command, state: &VersionState) -> SsaValue {
     }
 }
 
+/// DD#106: `$(join a [SEP])` → `SsaValue::TableJoin`. The collection comes
+/// first, as a bare name (DD#100; SB5062), consistent with `len`/`keys`. SEP
+/// is an ordinary lowered value, exactly as `toupper`'s operand is; an absent
+/// SEP is a single space, and an explicit `""` concatenates.
 fn join_intrinsic(c: &Command, state: &VersionState) -> SsaValue {
-    // DD#75: `join arr` → space-separated; `join arr sep` → sep-separated.
-    // Array first, separator second (least-surprise, collection-first —
-    // consistent with `len`/`keys`).
-    let (arr_expr, sep) = if c.args.len() == 2 {
-        // INVARIANT: validate::flag_join_separator (SB5074) rejects a
-        // non-literal separator before transform. The predecessor of this
-        // call fell back to the argument's *source text*, so
-        // `$(join a "$sep")` silently joined with the four characters
-        // `"$sep"` — a wrong answer, not a crash.
-        let Some(sep) = crate::ir::literal_word_text(&c.args[1]) else {
-            unreachable!("join separator literal guaranteed by validate::flag_join_separator");
-        };
-        (&c.args[0], sep)
-    } else if c.args.len() == 1 {
-        (&c.args[0], " ".to_string())
-    } else {
+    let separator = match c.args.as_slice() {
+        [_] => SsaValue::Literal(" ".to_string()),
+        [_, sep] => expr_to_value(sep, state),
         // INVARIANT: validate::check_join_arity (SB5040) rejects a 0-arg (and
         // >2-arg) `$(join …)` before transform, so this is unreachable.
-        unreachable!("join arity guaranteed by validate::check_join_arity");
+        _ => unreachable!("join arity guaranteed by validate::check_join_arity"),
     };
-    // The array operand is a bare name (DD#100; SB5062).
-    let arr_name = collection_operand_name(arr_expr);
+    let arr_name = collection_operand_name(&c.args[0]);
     let arr_name = super::expressions::resolve_args_name(&arr_name, state);
-    let v = state.lookup(&arr_name);
-    SsaValue::ParamExpansion {
-        var: v,
-        operator: "arrjoin".to_string(),
-        operand: sep,
+    SsaValue::TableJoin {
+        array: state.lookup(&arr_name),
+        separator: Box::new(separator),
     }
 }
 
@@ -1265,34 +1253,6 @@ mod tests {
     // `"$(len @a)"` all raise it, at the one site that raises it). Both
     // handlers used to carry an arm for it; there is deliberately none now,
     // so there is nothing here to assert. See `collection_operand_name`.
-
-    /// `$(join a "$sep")`. SB5074 rejects a non-literal separator; the
-    /// predecessor of this guard fell back to the argument's *source text*
-    /// and silently joined with the five characters `"$sep"`.
-    #[test]
-    fn join_non_literal_separator_is_a_loud_ice() {
-        let c = Command {
-            source_name: None,
-            best_effort: false,
-            name: lit("join"),
-            args: vec![
-                lit("a"),
-                Expr::new(
-                    ExprKind::SimpleExpansion("sep".to_string()),
-                    Span::new(1, 1),
-                ),
-            ],
-        };
-        let st = state();
-        let caught =
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| join_intrinsic(&c, &st)));
-        let err = caught.expect_err("a non-literal separator reaching join_intrinsic must ICE");
-        let msg = ice_text(&err);
-        assert!(
-            msg.contains("flag_join_separator"),
-            "the ICE must name the validation rule that guarantees it: {msg}"
-        );
-    }
 
     /// `$(join)`. SB5040 rejects a 0-arg (and >2-arg) join.
     #[test]

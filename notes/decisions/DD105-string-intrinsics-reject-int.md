@@ -96,9 +96,11 @@ whereas `$(arg 1 "$n")` explicitly converts the default. Do not quote the
 integer index in that advice. Eagerness and absence-only selection are DD101's
 rules; `:-`/`:?` still take literal operands.
 
-`join` is absent deliberately — its first operand is a collection
+~~`join` is absent deliberately — its first operand is a collection
 (SB4030 already) and its separator must be a literal (DD#106), so
-neither slot can hold an int.
+neither slot can hold an int.~~ Since DD#106's amendment (journal 743),
+`join`'s separator is an ordinary string slot, so rule 1 covers it
+(`jsep.14`); its collection operand keeps its own SB4030 check.
 
 ## Consequences
 

@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup types
-plan=619
+plan=621
 echo "1..$plan" >&3
 
 set +e
@@ -2636,6 +2636,22 @@ run_sash 'array a=(p q)
 x=$(- match abc @a)
 echo "$x"'
 [[ $rc != 0 && -z $out && $(grep -cE 'SB5070' <<< "$err") = 1 ]]; chk 75.185
+
+# 75.252-253 SB5070's remedy rewrites the splat where it stands. It used to put
+# the joined text at argument 0 and drop a `-`, so for a splat in a later
+# operand it advised rewriting the wrong one (journal 743).
+# 75.252 a later operand of a suppressed value command
+run_sash 'array b=(p q)
+str s=abc
+x=$(- sub "$s" @b z)
+echo "$x"'
+[[ $rc != 0 && -z $out && $err == *SB5070* \
+   && $err == *'write `$(- sub … "$(join b SEP)" …)`'* ]]; chk 75.252
+# 75.253 the pattern operand of a statement-position `match`
+run_sash 'array b=(p q)
+if match abc @b; then echo y; else echo n; fi'
+[[ $rc != 0 && -z $out && $err == *SB5070* \
+   && $err == *'write `match … "$(join b SEP)"`'* ]]; chk 75.253
 
 # 75.117-75.127 the bulk-fill TARGET TYPE. A fill writes the DD#33 raw-8-byte
 # i64 keys 0, 1, 2 …; a map is string-keyed, so filling one wrote a key of

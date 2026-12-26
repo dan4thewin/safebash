@@ -2193,16 +2193,14 @@ fn check_substring_operand(stmt: &Statement, errors: &mut Vec<TypeError>) {
     });
 }
 
-/// String-operand slots; exclude `arg`'s index and directory selectors' target.
-///
-/// `join` is absent deliberately — its first operand is a collection
-/// (SB4030 via `check_join_operand`) and its separator must already be a
-/// literal (SB5074), so neither slot can hold an int.
+/// String-operand slots; exclude `arg`'s index, directory selectors' target
+/// and `join`'s collection, which `check_join_operand` types instead. `join`'s
+/// separator is an ordinary string value (DD#106).
 fn string_operand_slots(name: &str) -> Option<std::ops::Range<usize>> {
     match name {
         "toupper" | "tolower" | "strlen" | "basename" | "dirname" | "mkdtemp" => Some(0..1),
         "getenv" | "match" | "matchall" => Some(0..2),
-        "arg" => Some(1..2),
+        "arg" | "join" => Some(1..2),
         "sub" | "gsub" => Some(0..3),
         "glob" | "rglob" => Some(1..usize::MAX),
         _ => None,
@@ -2292,12 +2290,13 @@ fn int_operand_phrase(kind: &ExprKind) -> String {
     }
 }
 
-/// The operands a `$( … )` example shows: `arg` takes an index before its text.
+/// The operands a `$( … )` example shows: `arg` takes an index before its
+/// text, and `join` a collection before its separator.
 fn command_example_args(name: &str) -> &'static str {
-    if name == "arg" {
-        "N \"${…}\""
-    } else {
-        "\"${…}\" …"
+    match name {
+        "arg" => "N \"${…}\"",
+        "join" => "a \"${…}\"",
+        _ => "\"${…}\" …",
     }
 }
 
@@ -2875,7 +2874,7 @@ pub(crate) fn keys_non_map_reason(name: &str, indexed: bool) -> String {
 
 /// DD#75: `join`'s array operand (the first argument — `join arr [sep]`)
 /// must be a declared array/map. A scalar / undefined / literal operand
-/// would segfault in codegen (`arrjoin` on a non-table), so reject it here.
+/// would segfault in codegen (a table join on a non-table), so reject it here.
 fn check_join_operand(c: &Command, span: Span, env: &TypeEnv, errors: &mut Vec<TypeError>) {
     if expr_to_name(&c.name) != "join" {
         return;

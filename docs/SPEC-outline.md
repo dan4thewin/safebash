@@ -156,7 +156,7 @@
         3. `@{a:-WORD}` supplies exactly one literal argument when empty, including an empty argument.
         4. `@{a:?MESSAGE}` aborts when empty; `@{a:~}` supplies zero arguments.
         5. Braceless dispositions also work: `@a:-WORD`, `@a:?MESSAGE`, `@a:~`.
-    7. `join COLLECTION [SEPARATOR]` produces one string; literal separator, default one space, empty means concatenate.
+    7. `join COLLECTION [SEPARATOR]` produces one string; the separator is an ordinary string value, evaluated before the collection is read, default one space, empty means concatenate.
         1. Join collections explicitly for echo.
     8. Array-to-map assignment reads key/value pairs and requires an odd-tail disposition.
         1. `@{a:-KEY}` makes the trailing item the value of literal `KEY`.

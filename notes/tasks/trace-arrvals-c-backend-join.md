@@ -5,7 +5,7 @@ kind: cleanup
 component: [sash]
 depends: []
 gates:
-  - "either a spec drives `arrjoin_separator` with a non-`arrjoin` operator, or the `arrvals` alternative is removed from `emit_c.rs`'s join dispatch"
+  - "either a spec drives the `arrvals` arm of the C backend's parameter-expansion dispatch, or that arm is removed"
   - "the answer is a trace through the passes, not an inference from a green sweep"
 
 # Is `arrvals` a second ghost in the C backend's join?
@@ -82,3 +82,15 @@ FLAG for DG: journal 522 kept the arms as a unit-tested "backend contract";
 does this gate still stand? AGENTS.md "Cold arms" and DG's 2026-10-06 rule
 against unreachable arms for rejected spellings point to deletion or an ICE
 once the trace proves them unreachable.
+
+## Journal 743, 2026-12-26
+
+`join` no longer takes this path. Every `join` lowers to
+`SsaValue::TableJoin`, and the `arrjoin` operator, `arrjoin_separator`,
+`emit_arr_values_joined` and `intern_join_separator` are gone. What remains is
+the `arrvals` arm in each back end, a table join with a fixed space:
+`emit_c.rs:3264` through `emit_table_join_c`, and
+`codegen/value_handlers.rs:36`. The first gate named the deleted helper; it now
+names the surviving arm, with the same intent. The question, the unit test and
+the FLAG for DG are unchanged.
+

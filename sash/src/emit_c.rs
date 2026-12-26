@@ -732,12 +732,14 @@ fn collect_value_vars(value: &SsaValue, types: &mut VarTypes) {
     match value {
         SsaValue::Var(vref)
         | SsaValue::ArithExpr { var: vref, .. }
-        | SsaValue::ParamExpansion { var: vref, .. } => {
-            types
-                .entry((vref.name.clone(), vref.version))
-                .or_insert(vref.var_type);
+        | SsaValue::ParamExpansion { var: vref, .. } => record_value_var(vref, types),
+        SsaValue::TableJoin { array, separator } => {
+            record_value_var(array, types);
+            collect_value_vars(separator, types);
         }
-        SsaValue::Concat(parts) | SsaValue::IndexedArray(parts) => {
+        SsaValue::Concat(parts)
+        | SsaValue::IndexedArray(parts)
+        | SsaValue::CmdSubst { argv: parts, .. } => {
             for p in parts {
                 collect_value_vars(p, types);
             }
@@ -755,13 +757,14 @@ fn collect_value_vars(value: &SsaValue, types: &mut VarTypes) {
             collect_value_vars(true_val, types);
             collect_value_vars(false_val, types);
         }
-        SsaValue::CmdSubst { argv, .. } => {
-            for v in argv {
-                collect_value_vars(v, types);
-            }
-        }
         _ => {}
     }
+}
+
+fn record_value_var(vref: &VarRef, types: &mut VarTypes) {
+    types
+        .entry((vref.name.clone(), vref.version))
+        .or_insert(vref.var_type);
 }
 
 /// Source globals have static process storage, including valid empty collections.
@@ -1665,6 +1668,12 @@ fn lower_value_as_str_aggregate(e: &mut Emit, value: &SsaValue, types: &VarTypes
             ..
         } => crate::ssa::table_value_in_wrong_context("the C backend", true),
         SsaValue::TableKey { array, index } => emit_table_key(e, &array.name, index, types),
+        // DD#106: `$(join a SEP)` — SEP first, then the collection, as native.
+        SsaValue::TableJoin { array, separator } => {
+            let (sep_ptr, sep_len) = lower_value_as_str(e, separator, types);
+            let (table, _) = load_var_or_empty_c(e, array, types);
+            emit_table_join_c(e, &table, &sep_ptr, &sep_len)
+        }
         // DD#91: `${x:!}` is a pure taint annotation — emit exactly what the
         // bare expansion would. Without this arm it fell to the `_` catch-all
         // and emitted a `/* TODO */` comment in place of the value.
@@ -3236,8 +3245,9 @@ fn highest_version(name: &str, types: &VarTypes) -> Option<((String, u32), VarTy
 /// Mirrors `handle_param_expansion` from codegen/value_handlers.rs:18.
 /// Loads the var as (ptr, len), then dispatches on operator.
 ///
-/// Collection length/join, globs and substring retain parameter operators.
-/// Scalar length is SsaValue::StrLen, not a slot-length parameter operator.
+/// Collection length, the `${a[@]}` space join, globs and substring retain
+/// parameter operators. Scalar length is SsaValue::StrLen and `$(join …)` is
+/// SsaValue::TableJoin, not slot parameter operators.
 fn emit_param_expansion(
     e: &mut Emit,
     var: &VarRef,
@@ -3251,7 +3261,7 @@ fn emit_param_expansion(
         // Phase 5: arrlen / arrvals — table-based vars.
         // The var's _ptr slot holds the table pointer; _len holds 0.
         "arrlen" => emit_arrlen(e, &s_ptr),
-        "arrvals" | "arrjoin" => emit_arr_values_joined(e, operator, &s_ptr, operand),
+        "arrvals" => emit_table_join_c(e, &s_ptr, "\" \"", "1"),
         // DD#65: only `substring` (`:off:len`) survives as a ParamExpansion
         // op here; `:-` is `SsaValue::DefaultValue`, the `:s/` sed op is a
         // `SsaValue::RegexReplace`, and every dropped op is given a distinct
@@ -4862,41 +4872,16 @@ fn emit_arrlen(e: &mut Emit, table_expr: &str) -> CStr {
     emit_itoa_temp(e, &format!("{}_n", t))
 }
 
-/// Join collection values with the operand separator (`arrvals`: a space).
-fn emit_arr_values_joined(
-    e: &mut Emit,
-    operator: &str,
-    table_expr: &str,
-    sep_operand: &str,
-) -> CStr {
-    let sep = arrjoin_separator(operator, sep_operand);
+/// `sash_table_join(table, sep, sep_len, &len)`: the values in order. Mirrors
+/// native's `emit_table_join`.
+fn emit_table_join_c(e: &mut Emit, table_expr: &str, sep_ptr: &str, sep_len: &str) -> CStr {
     let t = e.fresh();
     writeln!(
         e.out,
-        "    i64 {t}_len; const char* {t}_ptr = sash_table_join((SashTable*){table_expr}, \"{sep}\", {sep_len}, &{t}_len);",
-        sep = c_escape(sep),
-        sep_len = sep.len()
+        "    i64 {t}_len; const char* {t}_ptr = sash_table_join((SashTable*){table_expr}, {sep_ptr}, {sep_len}, &{t}_len);"
     )
     .unwrap();
     (format!("{t}_ptr"), format!("{t}_len"))
-}
-
-/// The separator for a join: `arrjoin` uses its operand, `arrvals` uses a
-/// single space. Mirrors the native backend's
-/// `intern_join_separator`.
-///
-/// Dispatching on the *operator* is load-bearing. Keying on "the operand is
-/// empty" instead conflated two different things — `$(join a)`, which has no
-/// separator and means a space, and `$(join a "")`, which has an explicitly
-/// empty one and means straight concatenation. The c backend joined the
-/// latter with spaces while native concatenated, so the two backends
-/// disagreed on the same source.
-fn arrjoin_separator<'a>(operator: &str, operand: &'a str) -> &'a str {
-    if operator == "arrjoin" {
-        operand
-    } else {
-        " "
-    }
 }
 
 /// A string collection's `SsaValue::TableValue`. Mirrors native's
@@ -5216,6 +5201,7 @@ mod tests {
             "arrvals_,",
             "arrvals_,,",
             "strlen",
+            "arrjoin",
         ] {
             let payload = std::panic::catch_unwind(|| {
                 emit_param_expansion(

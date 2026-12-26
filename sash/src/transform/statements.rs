@@ -1246,7 +1246,7 @@ mod invariant_tests {
     #[test]
     fn a_non_fill_parameter_operator_is_not_a_map_fill() {
         let ExprKind::ParameterExpansion(pe) =
-            Expr::param("a", Some("arrjoin"), None, Span::default()).kind
+            Expr::param("a", Some("arrvals"), None, Span::default()).kind
         else {
             unreachable!()
         };
