@@ -498,8 +498,11 @@ types, rather than a generic expansion's string type, govern string operands.
 The shared proof analysis requires valid immutable regex values, including
 possible splat defaults. Present-cell proofs survive byte-preserving quoting,
 but copies through forced reads and mutable intermediates do not convey
-validity. Compiler-owned literal argument batches can establish static facts;
-a source-created array still needs its own successful check.
+validity. A retained command operand's literal splat default is a direct
+pattern word and is validated statically, by the consumer's engine on the
+syntax-skip export route; a function's literal arguments establish no proof
+for its parameters, and a source-created array still needs its own
+successful check.
 
 Earlier mixed-list elements are also retained before later effects.
 The shared word-concatenation path retains earlier component values,
@@ -750,13 +753,12 @@ elements and alternative lexical proof scopes. Writes and lifetime starts
 invalidate dependent facts; complete scalar quoting preserves identity, while
 byte-changing composition requires validation of the finished value.
 
-The syntax-skip export route also refuses automatic certification of literal
-function arguments: a parameter used as a pattern needs actual `r?` proof,
-even when the caller supplied a valid literal. A malformed literal candidate
-may therefore reach an authored `r?` false path. Genuine caller-side proof
-still propagates through unchanged immutable values. Ordinary native/C and
-default export retain their old automatic argument certification until the
-[native follow-up](../notes/tasks/regex-literal-argument-validation.md).
+Literal function arguments are never certified automatically: a parameter
+used as a pattern needs actual `r?` proof, even when the caller supplied a
+valid literal. A malformed literal candidate may therefore reach an authored
+`r?` false path. Genuine caller-side proof still propagates through unchanged
+immutable values. Every route applies this rule; the syntax-skip export
+route adopted it first.
 
 Inlined helper control flow, captured or not, carries these facts without
 adding source-level regex types. Background/pipeline children inherit at

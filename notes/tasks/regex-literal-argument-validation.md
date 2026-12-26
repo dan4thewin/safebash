@@ -1,5 +1,6 @@
 title: Require explicit regex validation for literal function arguments
-status: open
+status: done
+outcome: pushed
 priority: P2
 kind: compiler
 component: [sash]
@@ -85,3 +86,32 @@ implementation pending (2026-12-04)" (DD132 ~129-137). `fn f { if [[ abc =~ $1
 be rejected; `f "["` gives SB5106 at the call site. Anchors: materialize_args
 is at transform/functions.rs:32; element_certificate and array are in
 regex_proof.rs. The filed kind was work.
+
+## Resolution, journal 742
+
+`retain_args` now records each synthetic array it builds for a command
+operand's splat in `SsaProgram::retained_words`; `Checker::array` certifies
+literal elements only for those. Argument arrays from every call route
+(inlined, template, int-function and capture) no longer certify.
+
+`regexproof.51` keeps its program and now expects SB5106. `regexproof.106`-`.108`
+add both literal forms at each call, the local-check and print-only runtime
+path, and capture and pipeline calls under `--no-taint`. Existing specs
+already pinned explicit caller proof (`regexproof.25`, `.28`, `.32`), an
+unvalidated caller value (`.20`), the retained default (`rglob.13`, `.14`) and
+direct static syntax (`39.36`-`.41`, `rglob.9`, `.17`).
+
+The original binary fails `.51`, `.106` and `.108` in both modes and passes
+`.107`. Restoring the old condition failed exactly those three native checks;
+dropping the retained-word record failed exactly `rglob.13` and `.14`.
+
+The same condition had refused a retained default under
+`--emit-ir --skip-regex-validation`: its literal certification was limited to
+Plan 9 syntax, so `rglob _paths . @{_p:-'^a'}` raised SB5106 there while
+native accepted it. DD104 rule 6 defers literal syntax to the consumer's
+engine on that route, so this was a bug. A retained default is now a direct
+pattern word on every route. `irregex.11` pins both a valid and a malformed
+default (SB5023 on default export, deferred under skip) and a source array's
+literal element (still SB5106 under skip). The pre-fix binary fails only
+`irregex.11`, in both modes. Built from this tree, the C++ consumer refuses
+the deferred malformed default and compiles the valid one.

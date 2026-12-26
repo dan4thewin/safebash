@@ -207,8 +207,9 @@ language, immutability, taint or successful-`r?` flow checking. Parameter
 patterns require actual proof, even when called with literal bytes. Genuine
 caller proof propagates through unchanged immutable values; malformed
 literal candidates passed to `r?` can take the authored false path.
-Ordinary native/C admission retains its old argument-certification behavior
-until the separately queued native change.
+Native/C admission applies the same rule since journal 742. A retained
+command operand's literal splat default, such as `rglob`'s `@{p:-'^a'}`, is a
+direct pattern word: the consumer validates its syntax.
 
 The consumer always checks direct literal pattern uses with the actual
 selected C++17 ECMAScript engine. Build `sash-regex-check` with the same

@@ -105,11 +105,15 @@ pub(super) fn retain_args(
     args.into_iter()
         .map(|arg| match arg {
             SsaValue::Literal(_) => arg,
-            SsaValue::ArraySplat { .. } => SsaValue::ArraySplat {
-                array: materialize_args(&[arg], ssa, state, block),
-                disposition: None,
-                int_cells: false,
-            },
+            SsaValue::ArraySplat { .. } => {
+                let array = materialize_args(&[arg], ssa, state, block);
+                ssa.retained_words.insert(array.name.clone());
+                SsaValue::ArraySplat {
+                    array,
+                    disposition: None,
+                    int_cells: false,
+                }
+            }
             SsaValue::ElideEmpty { source, taint_off } => SsaValue::ElideEmpty {
                 source: Box::new(retain_scalar(*source, ssa, state, block)),
                 taint_off,

@@ -2504,6 +2504,11 @@ pub struct SsaProgram {
     pub(crate) globals: BTreeMap<String, GlobalType>,
     pub(crate) source_bindings: std::collections::HashSet<String>,
     pub(crate) immutable_bindings: std::collections::HashSet<String>,
+    /// Synthetic arrays that retain one command operand's splat
+    /// (`transform::functions::retain_args`). Its literal default is a direct
+    /// pattern word, so it keeps static validation; a call's `args` array is
+    /// never one, and literal arguments certify no parameter (DD#132 rule 3).
+    pub(crate) retained_words: std::collections::HashSet<String>,
     pub(crate) caught_scratch: HashMap<usize, String>,
     pub(crate) redirect_targets: HashMap<usize, String>,
     pub(crate) function_templates: Vec<BlockId>,
@@ -2662,6 +2667,7 @@ impl SsaProgram {
             globals: BTreeMap::new(),
             source_bindings: std::collections::HashSet::new(),
             immutable_bindings: std::collections::HashSet::new(),
+            retained_words: std::collections::HashSet::new(),
             caught_scratch: HashMap::new(),
             redirect_targets: HashMap::new(),
             function_templates: Vec::new(),

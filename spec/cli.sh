@@ -11,7 +11,7 @@ set -eu
 ir_check=$PWD/ir-json.py
 setup cli
 set +e
-plan=180
+plan=181
 echo "1..$plan" >&3
 
 SASH=$(command -v "${SASH:-sash}")
@@ -2010,5 +2010,26 @@ done
     'if text=$(sub x x "\q") { echo "$text" }' \
     >regex-ir.out 2>regex-ir.err; rc=$?
 [[ $rc = 1 && ! -s regex-ir.out && $(<regex-ir.err) == *SB4033* ]]; chk irregex.10
+
+# A retained operand's literal splat default is a direct pattern word too, so
+# its syntax defers; a source array's literal element still needs proof.
+ok=1
+for pattern in "'^a'" "'['"; do
+    source="array _p=(); rglob _paths . @{_p:-$pattern}; echo \"\$(len _paths)\""
+    "$SASH" --emit-ir -c "$source" >regex-ir.out 2>regex-ir.err; rc=$?
+    case $pattern in
+        "'^a'") [[ $rc = 0 && ! -s regex-ir.err ]] || ok=0 ;;
+        *) [[ $rc = 1 && ! -s regex-ir.out && $(<regex-ir.err) == *SB5023* ]] || ok=0 ;;
+    esac
+    "$SASH" --emit-ir --skip-regex-validation -c "$source" \
+        >regex-ir.out 2>regex-ir.err; rc=$?
+    [[ $rc = 0 && ! -s regex-ir.err ]] &&
+        python3 "$ir_check" envelope regex-ir.out || ok=0
+done
+"$SASH" --emit-ir --skip-regex-validation \
+    -c "array _p=(a); rglob _paths . @{_p:-'^a'}; echo \"\$(len _paths)\"" \
+    >regex-ir.out 2>regex-ir.err; rc=$?
+[[ $rc = 1 && ! -s regex-ir.out && $(<regex-ir.err) == *SB5106* ]] || ok=0
+[[ $ok = 1 ]]; chk irregex.11
 set -e
 tally

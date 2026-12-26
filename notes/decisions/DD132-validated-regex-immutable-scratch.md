@@ -126,15 +126,21 @@ A-E forwarding. Globals, captures, children and EXIT/ERR must not obtain
 proof merely by naming a binding checked in another execution context.
 Preserve the existing independent-body and handler-entry contracts.
 
-**Accepted refinement, native implementation pending (2026-12-04):**
+**Accepted refinement (2026-12-04), implemented natively in journal 742:**
 literal function arguments do not automatically certify their parameters.
 Both a well-formed and a malformed literal argument require the function's
 runtime pattern use to have an actual `r?` proof. Local validation admits
 both calls; an invalid candidate takes the authored false path. Explicit
 caller-side proof for an unchanged immutable value may still propagate.
 DG requested the [native change be backlogged](../tasks/regex-literal-argument-validation.md)
-while the C++ transpiler proceeds under this intended rule. The current
-native compiler's synthetic-argument literal exemption is not yet removed.
+while the C++ transpiler proceeds under this intended rule. ~~The current
+native compiler's synthetic-argument literal exemption is not yet removed.~~
+Native/C compilation and default IR export now refuse it as well. The only
+synthetic array whose literal splat default still counts as a direct,
+statically validated pattern word is a retained command operand's, such as
+an `rglob` pattern operand's `@{p:-'^a'}`. Like every direct literal pattern,
+its syntax defers to the consumer's engine under `--skip-regex-validation`
+(DD104 rule 6).
 
 **No `:!`-bearing read in a regex-pattern operand**, including combined
 override/disposition forms and indirect spellings through sugar. This

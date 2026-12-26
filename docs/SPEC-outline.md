@@ -326,7 +326,7 @@
         3. `$(- sub ...)`/`$(- gsub ...)` retain text and discard boolean.
     6. Runtime regex validation
         1. `r?` validates the complete candidate using the consumers' dialect; malformed candidates, even literals, give quiet false.
-        2. Runtime pattern operands must be immutable and successfully tested by `r?` on every reaching path for that same value/instance.
+        2. Runtime pattern operands must be immutable and successfully tested by `r?` on every reaching path for that same value/instance. Direct literal patterns are validated statically; a literal argument validates no parameter.
         3. Resource faults remain fatal.
         4. Cleanliness, immutability, freshness and regex validity are independent.
         5. Whole-scalar quoting preserves proof; byte-changing composition requires validation of the finished pattern.

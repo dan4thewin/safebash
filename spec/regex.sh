@@ -6,7 +6,7 @@
 set -eu
 . common.sh
 setup regex
-plan=332
+plan=335
 echo "1..$plan" >&3
 
 set +e
@@ -1396,8 +1396,37 @@ run_sash 'ERR {
 fail 1'
 [[ $rc = 1 && $out = handler && -z $err && -z $rerr ]]; chk regexproof.40
 
+# DD#132 rule 3: a literal argument does not validate the parameter it binds
+# (journal 742). Until then this program compiled and printed `matched`.
 run_sash 'fn select { if match a "$1" { echo matched } }; select a'
-[[ $rc = 0 && $out = matched && -z $err && -z $rerr ]]; chk regexproof.51
+[[ $rc != 0 && $err == *":1:49: error [SB5106] runtime regex pattern at 1:16 needs an immutable value validated by r? on every reaching path"* ]]; chk regexproof.51
+
+# A valid and a malformed literal are the same missing proof, reported at each
+# call; the malformed one is not a static syntax error.
+run_sash 'fn f { if [[ abc =~ $1 ]] { echo match } else { echo miss } }
+f "^a"; f "["'
+[[ $rc != 0 && $(grep -cE 'SB[0-9]{4}' <<<"$err") = 2 \
+   && $err == *":2:1: error [SB5106] runtime regex pattern at 1:11 needs an immutable value validated by r? on every reaching path"* \
+   && $err == *":2:9: error [SB5106] runtime regex pattern at 1:11 needs an immutable value validated by r? on every reaching path"* ]]; chk regexproof.106
+
+# A local r? admits either literal: the malformed one takes the authored false
+# branch, and a literal that is only printed is data.
+run_sash 'fn show { echo "$1" }
+fn f {
+    if [[ r? $1 ]] {
+        if [[ abc =~ $1 ]] { echo match } else { echo miss }
+    } else { echo invalid }
+}
+show "["; f "["; f "^a"; f x'
+[[ $rc = 0 && $out = $'[\ninvalid\nmatch\nmiss' && -z $err && -z $rerr ]]; chk regexproof.107
+
+# Neither a capture nor a pipeline stage is a route around rule 3, and
+# disabling taint checks supplies no proof (rule 4).
+SASH_CFLAGS=--no-taint run_sash 'fn f { if match a "$1" { echo y } }
+str v=$(f "^a"); f "^a" | cat; echo "$v"'
+[[ $rc != 0 && $(grep -cE 'SB[0-9]{4}' <<<"$err") = 2 \
+   && $err == *":2:1: error [SB5106] runtime regex pattern at 1:11 "* \
+   && $err == *":2:18: error [SB5106] runtime regex pattern at 1:11 "* ]]; chk regexproof.108
 
 run_sash 'str p=a
 fn select {

@@ -935,9 +935,12 @@ impl Checker<'_> {
     }
 
     fn array(&self, name: &str, values: &[SsaValue], before: &Facts, after: &mut Facts) {
-        let literals = self.syntax == crate::regex_validate::Syntax::Plan9
-            && self.program.immutable_bindings.contains(name)
-            && !self.program.source_bindings.contains(name);
+        // DD#132 rule 3: a retained operand's literal default is a direct
+        // pattern word, validated statically like any other: here for Plan 9,
+        // by the IR consumer's engine under --skip-regex-validation. A literal
+        // call argument certifies no parameter in either mode, so a call's
+        // `args` array never qualifies.
+        let literals = self.program.retained_words.contains(name);
         let mut index = Some(0usize);
         let mut all = unconditional();
         for value in values {

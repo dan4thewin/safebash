@@ -184,10 +184,8 @@ Defer literal regex syntax validation to the IR consumer's selected engine.
 Requires
 .BR \-\-emit-ir .
 Language, immutable-pattern proof and taint checks remain.
-This export route requires actual successful
-.B r?
-proof for parameter patterns; literal caller arguments alone do not certify
-them. Ordinary native/C compilation and default IR export remain unchanged.
+Ordinary native/C compilation and default IR export validate literal
+patterns themselves.
 .TP
 .B \-\-manifest
 Write resolved external-command dependencies to standard output, or to the

@@ -84,11 +84,12 @@ native/C compilation and default IR export retain Plan 9 syntax validation.
 
 The consumer always validates direct literal pattern uses with its selected
 engine, including those in functions that never run and unreached
-alternatives.
+alternatives. A retained command operand's literal splat default, such as
+`rglob`'s `@{p:-'^a'}`, is one of them.
 Literal `r?` candidates and ordinary strings remain data, not static pattern
-uses. Dynamic pattern uses retain the frontend's proof requirement; this
-export route does not certify them merely because a caller supplied literal
-bytes. Genuine caller-side `r?` proof for an unchanged immutable value still
+uses. Dynamic pattern uses retain the frontend's proof requirement; no route
+certifies them merely because a caller supplied literal bytes. Genuine
+caller-side `r?` proof for an unchanged immutable value still
 propagates. No regex certificates, syntax-skip marker or deferred-check ledger
 are exported, and the consumer does not repeat the frontend's proof analysis.
 

@@ -37,11 +37,6 @@
       "owner": "notes/tasks/cpp-language-completion.md"
     },
     {
-      "rule": "Ordinary native/C and default IR export still certify some literal function arguments implicitly. The C++ syntax-skip route already requires genuine r? proof for parameter patterns; removing native automatic certification remains separate backlog work.",
-      "evidence": ["notes/tasks/regex-literal-argument-validation.md", "sash/src/regex_proof.rs"],
-      "owner": "notes/tasks/cpp-regex-target-alignment.md"
-    },
-    {
       "rule": "DD74 requires attached-exec setup failure to survive compatible return forwarding. Native instead enters ERR; DG directed keeping correct C++ forwarding and backlogging native repair. The generated corpus asserts the separate outcomes rather than calling them common-contract agreement.",
       "evidence": ["notes/tasks/bug-return-exec-redirect-setup-aborts.md", "notes/decisions/DD74-predicate-functions-explicit-return.md"],
       "owner": "notes/tasks/cpp-process-reader-emission.md"
