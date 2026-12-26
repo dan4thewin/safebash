@@ -1,5 +1,5 @@
 title: DD#106 — `join`'s separator is a string value; absent means a space
-status: accepted
+status: implemented
 depends: [DD75]
 
 1. `join`'s separator is an ordinary string operand — a literal, an

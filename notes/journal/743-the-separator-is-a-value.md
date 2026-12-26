@@ -122,7 +122,10 @@ integer-function separator, `p7q`.
 
 DD106 is amended in place. Its title, rules and slug change, since "literal"
 no longer describes it: the file is now `DD106-join-separator.md`, and nothing
-linked the old name. Its status stays accepted. DD105's note that `join`'s
+linked the old name. Its status is now implemented, as journals 725 and 737
+recorded for DD134 and DD133: all three rules are delivered. (I first kept
+it at accepted, misreading the rule that preserves dispositions; that rule
+governs formatting repairs, not a delivery.) DD105's note that `join`'s
 separator "must be a literal" and DD65's `arrjoin` mention are struck.
 `SPEC-outline.md` §7 no longer says "literal separator". The task is closed;
 `trace-arrvals-c-backend-join`'s first gate named the deleted
