@@ -34,6 +34,12 @@ The last row is correct as it stands. `collect_arith_content` rejoins
 exactly the right advice for it (aclose.14 pins it). `1.5` is arguably a
 numeric literal too, though sash has no fractional numbers to point at.
 
+Journal 740 (2026-12-26) took the backtick row out of the fallback.
+`arith_bad_literal_error` gives a backtick an arm of its own: SB5076, still at
+the `$((` (1:6 in the row's program), saying that sash has no backtick command
+substitution and naming what works in arithmetic. 67.12 pins it, so the first
+gate already holds for the backtick.
+
 The same rows inside an sexpr's first argument (`(strlen "$s")`) reported
 SB4020 "expected `)`" until the M1 fix on the same branch, which admits a
 malformed operand into the call's argument list. They now report this
@@ -58,7 +64,7 @@ Distinguish the `BadLit` producers instead of letting the fallback speak for
 all of them. `scan_arith_number` and `scan_radix_literal` produce real
 malformed literals, and both begin with a digit. The unknown-byte fallback
 produces a single character. A quote could say that arithmetic has no
-quoting, and a backtick could echo F14's nested-`$( … )` message. `#` keeps
-its current text.
+quoting. A backtick now has its own message (journal 740), which echoes F14's
+nested-`$( … )` advice. `#` keeps its current text.
 
 The message wording is a reversible choice. Decide it, and report it to DG.

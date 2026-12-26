@@ -3,9 +3,9 @@ status: partial
 
 1. Resolve external command heads to absolute executable regular-file paths
    at compile time, using the build host or the selected directory/image sysroot.
-2. Relative paths in command heads are errors; PATH search skips relative
-   entries. Literal absolute heads and exec targets undergo the same
-   executable-file check.
+2. Relative paths in command heads and `exec` targets are errors (SB5051);
+   PATH search skips relative entries. Literal absolute heads and exec
+   targets undergo the same executable-file check.
 3. Resolution precedes semantic checks and reaches every executable capture
    body through the shared expression traversal.
 4. Record resolved external dependencies in the manifest. Runtime execution
@@ -31,6 +31,16 @@ status: partial
    its plain spelling. The first runnable match decides: if its path breaks
    rule 8 (not UTF-8, illegible, or through a `..`), the name is SB5011, and
    no later match is taken.
+10. A command name or `exec` target is one bare word if the name has a bare
+    spelling, and otherwise one single-quoted or cstring word, of which only
+    a cstring can hold `'`. Among others, a name holding a space, a quote,
+    `$` or `=`, or ending in `\`, has no bare spelling. Any other constant
+    spelling, such as quotes or an escape the name does not need, a bare
+    word for a name with no bare spelling, double quotes, or pieces, is
+    SB5096, and its message gives the spelling to write. A command head that
+    reads as an assignment to a non-name (`a-b=1`, `9x="y"`) keeps SB5011's
+    assignment message. An empty name is SB4074, a part known only at runtime
+    is SB5011, and a rule 8 fault is SB5117, whatever the quoting.
 
 ---
 
@@ -430,3 +440,64 @@ Impl: `sysroot.rs` (`Walk`, `resolve_in_root`, `parse_listing`,
 `resolve.rs` (`executed_path_fault`, `PathFault`, `resolve_command_path`).
 Specs `cli.sh` sq.16-30 and cli.119-121, `errors.sh` cmdpath.18-23,
 `exec.sh` ex.59-63.
+
+## Addendum (2026-12-26) — how a command name is written (rule 10)
+
+Rule 10 gathers a rule that had lived only in journals, DD#14's `exec`
+bullet and the parser's comments. DG set it on 2026-10-10 (journal 488): a
+quoted head "should only be used when there is no unquoted way to say the
+command name". On 2026-10-11 (journal 493) he split its diagnostics by
+constancy and made an empty name SB4074, and one code, SB5096, took both
+directions of the one rule. Journal 517 held compiler-owned intrinsics to
+it and accepted a whole `$'…'` word where quoting is needed; journal 739
+held `exec` targets to it.
+
+Journal 740 found it applied only to a head whose spelling held a quote
+character. An unquoted constant that is not one bare word reached the
+general SB5011, whose reason, "a variable or expansion can't be resolved at
+compile time", is true of none of them. Measured on journal 739's binary
+and the new one:
+
+| Head | Was | Now |
+|------|-----|-----|
+| `ech$\\o`, `$\\x` | SB5011 | SB5096: write `ech\o`, `\x` |
+| `echo$\n` | SB5011 | SB5117 (rule 8) |
+| `echo$`, `=1` | SB5011 | SB5096: write `'echo$'`, `'=1'` |
+| `a$\'b` | SB5096: write `'a'b'` | SB5096: write `$'a\'b'` |
+| `9x="y"`, `a-b='x'` | SB5096: write `'9x=y'` | SB5011's assignment message |
+| `'x\'`, `$'x\\'` | SB5096: write `x\` | accepted |
+| `=`, `==`, `x\;` | runs | SB5096: write `'='`, `'=='`, `'x\'` |
+| `$`, on PATH | SB5011, not found | SB5096: write `'$'` |
+| `'$'`, `exec '$'`, on PATH | SB5011, not found | runs |
+| `exec ./x` | SB5011, not found | SB5051, as the head `./x` is |
+
+The parser now judges every head that is not one bare word: one quoted,
+escaped with a `$\X` cstring (DD#115 rule 5), or spelled in pieces, as a
+literal `$` (DD#64 rule 4) or an `=` leaves it. A head that reads as an
+assignment to a non-name is exempt by that reading, whatever its value's
+quoting, so `a-b=1` keeps its message without the old proxy of looking for
+a quote character (qhead.20), and SB5011's reason is again true of every
+head that receives it (qhead.21). `'a'b'` is not one word, so a name
+holding `'` is advised as a `$'…'` word. A trailing `\` continues the line
+or, at the end of the file, vanishes (DD#64 rule 2), so a bare `x\` alone
+on its line does not name `x\`: followed by `echo hi`, it reads as `xecho`.
+That is where the old advice for `'x\'` led, and only a spelling that hangs
+on what follows, such as `x\;`, named it. Such a name now has no bare
+spelling, so its quoted forms are accepted.
+
+A bare word is judged too when its name has no bare spelling. A lone `$`,
+`=` or `==`, or `x\` before a separator, reads as the name it spells. So `=`
+ran beside `'='`, and once `'x\'` was accepted, `x\;` beside it: one name
+had two spellings (qhead.47-51). The spelling SB5096 gives is then
+searched for like any other name. The PATH search skipped a name holding
+`$`, so `'$'` was not found while it stood on PATH (qhead.52). And an
+`exec` target spelling a relative path is SB5051 under rule 2, as a head
+is; it was reported not found, though nothing had searched for it
+(relpath.7).
+
+Impl: `parse/parser.rs` (`normalize_command_head`, `head_is_judged`,
+`superfluous_quoted_head_diag`, `wrong_quoted_head_diag`), `parse/lexer.rs`
+(`has_bare_spelling`), `validate.rs` (`malformed_assignment_target`, shared
+with the parser, and `is_valid_command`'s PATH search), `resolve.rs`
+(`check_path`, shared by heads and `exec` targets). Specs `errors.sh`
+qhead.20-21, qhead.34-52 and relpath.7.

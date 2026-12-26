@@ -711,7 +711,7 @@ for root in "${sq2roots[@]}"; do
     $SASH --sysroot="$root" -c '/esc/hostlink' --manifest >sqx.out 2>sqx.err; rc=$?
     [[ $rc != 0 && ! -s sqx.out && $(<sqx.err) = "-c:1:1: error [SB5095] command path '/esc/hostlink' is not an executable program — no such file" ]] || ok=0
     PATH="/hostbin:$PATH" $SASH --sysroot="$root" -c 'sq24tool' --manifest >sqx.out 2>sqx.err; rc=$?
-    [[ $rc != 0 && ! -s sqx.out && $(<sqx.err) = "-c:1:1: error [SB5011] command 'sq24tool' not found — use absolute path or define as function" ]] || ok=0
+    [[ $rc != 0 && ! -s sqx.out && $(<sqx.err) = "-c:1:1: error [SB5011] command 'sq24tool' not found — use an absolute path or a command on PATH, or define it as a function" ]] || ok=0
 done
 [[ $ok = 1 ]]; chk sq.24
 

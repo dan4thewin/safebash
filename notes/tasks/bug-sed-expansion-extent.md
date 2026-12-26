@@ -263,3 +263,21 @@ FLAG for DG: choose (a), supersede the Lexer note so that `/` is `\x2f`, or
 (b), make the scanners skip `$'…'` by escape-aware rules. Gate 5 requires a
 DD63 addendum, and DD63's Lexer note (~line 316) still states (b). The drafted
 unified-scanner fix is also unreviewed.
+
+## Note, 2026-12-26 (journal 740)
+
+Three more rows, found while checking backticks in payloads. Each is the same
+on 31b5eba0 and after journal 740. All three are parse errors, so the
+backend does not enter.
+
+| Id | Program | Today | Expected |
+|---|---|---|---|
+| q5 | `str x=abc` / `/bin/echo ${x:s/a/"b"/}` | SB4072 at 2:23 | `"b"bc`, as `x =~ s/a/"b"/` prints |
+| q6 | the same, inside `"…"` | SB4032 at 2:11, "malformed `${…:s/…}` substitution" | `"b"bc` |
+| m10 | `str x=abc` / `/bin/echo ${x:s/a/$(/bin/echo Q)/}` | SB4032 at 2:11, "unsupported substitution flag `bin`" | the statement form's SB4032, "expected s/RE/SUB/[flags] with three `/` delimiters" |
+
+q5 and q6 are B65 with a paired quote: `scan_sed_payload` stops at the first
+`"`. Under DD#63 a `/` inside `$( )` still delimits, so m10 is rightly
+refused. Its message shows the text after the third `/` read as flags. It
+should match `x =~ s/a/$(/bin/echo Q)/`'s once the statement form's grammar
+decides the extent.

@@ -6,10 +6,9 @@ depends: [DD23, DD115]
    but TAB and LF, and no `Default_Ignorable_Code_Point` character, anywhere:
    in code, comments and quoted strings alike. Any other is SB4081.
 2. The line and paragraph separators, U+2028 and U+2029, are SB4081 too
-   (trial: an extension the AI made under item 7, for DG's veto; journal
-   739). SB4081 passes any other whitespace, such as NBSP; a command name or
-   executed path that holds whitespace other than the space is SB5117
-   (DD23 rule 8).
+   (an extension of item 7 that DG kept; journals 739 and 740). SB4081
+   passes any other whitespace, such as NBSP; a command name or executed
+   path that holds whitespace other than the space is SB5117 (DD23 rule 8).
 3. SB4081 is checked before the source is lexed, for a file and `-c` alike,
    and is the only error reported. It names the first such character by code
    point, at the line and byte column every parse diagnostic uses. Its advice
@@ -54,10 +53,11 @@ as approved did not name them. Some editors break the line at one where sash
 does not, so the end of a comment can show as a line of code while sash
 reads on: `# note`, U+2028, `exit 1` can display as a comment above an
 `exit`, but it is one comment. That is the carriage return's hazard, so the
-AI refuses them with it, under item 7's purpose, and reports the extension
-for DG's veto (journal 739). Other whitespace, such as NBSP or the
-typographic spaces, reads as a space. It is harmless in a comment, a string
-or an argument, and a command name holding it is SB5117 (DD23 rule 8).
+AI refused them with it, under item 7's purpose, and reported the extension
+for DG's veto (journal 739). DG kept it: *"OK to recommendations"* (journal
+740). Other whitespace, such as NBSP or the typographic spaces, reads as a
+space. It is harmless in a comment, a string or an argument, and a command
+name holding it is SB5117 (DD23 rule 8).
 
 ## Consequences
 
@@ -75,12 +75,15 @@ Measured on the journal 738 binary:
   `$'\uFE0F'` and `$'\u200D'` spell them.
 - **Converted text can be refused.** `sash-convert` copies a raw control
   from its bash input, so a CRLF bash file converts to text sash refuses,
-  visibly, with SB4081. Whether the converter should write such characters
+  visibly, with SB4081. ~~Whether the converter should write such characters
   as escapes instead is open
-  (`notes/tasks/q-convert-unseen-source-chars.md`).
+  (`notes/tasks/q-convert-unseen-source-chars.md`).~~ DG chose to leave it
+  so (option A of that question, journal 740): a converted program should
+  not differ from its input in a way the author did not write. `convert.sh`
+  57.262-263 pin a CR and an ESC carried through and refused.
 
 Impl: `parse/parser.rs` (`unseen_source_char`, `refused_in_source`, run
 first in `parse`), `legible.rs` (the classes, shared with SB5117; its
 `Default_Ignorable_Code_Point` table is Unicode 15.0's). The
 lexer's sed-payload scanner no longer treats a CR as a line end, since
-none reaches it. Specs `errors.sh` srctext.1-8.
+none reaches it. Specs `errors.sh` srctext.1-8, `convert.sh` 57.262-263.

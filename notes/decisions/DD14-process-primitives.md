@@ -5,7 +5,8 @@ status: implemented
 2. Fd-only `exec` changes the running process's descriptors persistently;
    command-bearing `exec` replaces it with a statically resolved external.
 3. Exec targets obey ordinary resolution, taint and manifest rules, and a
-   command head's quoting and executed-path rules (SB5096, SB4074, SB5117).
+   command head's quoting and executed-path rules (DD#23 rules 8 and 10;
+   SB5096, SB4074, SB5117).
    Successful replacement does not return or run terminal handlers.
 4. `close` takes one literal descriptor in the OS descriptor range; its
    operational failure follows DD55/DD130.
@@ -41,14 +42,16 @@ exactly like a command head:
   absolute path or a PATH-resolvable name). A **variable/expansion** target is
   a runtime-chosen command → **SB5011** (the security rule: `exec` must not
   replace the process with an unresolved target). An unresolvable name →
-  SB5011 (not found).
-- It is quoted as a command head is (journal 739). One single-quoted word
-  names a literal path that has no bare spelling, such as one holding a
-  space. Quotes the name does not need are SB5096, an empty name is SB4074,
-  and a bare target spelled in pieces, such as `a-b=1`, has no bare spelling
-  and is SB5096. Until journal 739 every quoted target was refused as an
+  SB5011 (not found). A relative path (`./x`) is SB5051, as a head is
+  (DD#23 rule 2, relpath.7); until journal 740 it was reported not found.
+- It is written as a command head is (DD#23 rule 10; journals 739 and 740).
+  One single-quoted word names a literal path that has no bare spelling, such
+  as one holding a space. Quotes or an escape the name does not need are
+  SB5096, an empty name is SB4074, and a bare target spelled in pieces, such
+  as `a-b=1`, has no bare spelling and is SB5096, since a target has no
+  assignment reading. Until journal 739 every quoted target was refused as an
   expansion (SB5011), so a path holding a space could not be a target at all
-  (ex.59-63).
+  (ex.59-63, qhead.45-46).
 - Its path is an executed path (DD#23 rule 8): one not in its plain
   spelling, or one that does not read as what it is, is SB5117 (cmdpath.22).
 - A bare name is resolved to its external absolute path (DD#23), bypassing the

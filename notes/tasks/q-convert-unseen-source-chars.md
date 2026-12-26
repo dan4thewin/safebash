@@ -1,5 +1,6 @@
 title: "sash-convert copies characters that sash's SB4081 refuses"
-status: open
+status: done
+outcome: decided
 kind: question
 component: [sash-convert]
 priority: P3
@@ -9,6 +10,18 @@ gates:
   - "sash-convert follows the ruling, and convert.sh pins a CRLF input and a raw control in a string"
 
 # sash-convert copies characters that sash's SB4081 refuses
+
+## Decided, journal 740: option A
+
+DG accepted the recommendation: *"OK to recommendations"*. The converter
+copies what it is given, and sash refuses the result with SB4081, which
+names the character. Nothing in `sash-convert` changed. `convert.sh`
+57.262-263 pin the gates' two cases: a CRLF input and an ESC inside a
+string each convert with status 0 and the byte intact, and sash refuses
+each result. DD#142's Consequences record the ruling. The analysis below is
+kept as found.
+
+## As found
 
 DD#142 (journal 739) refuses raw control, invisible and line-separator
 characters anywhere in sash source. `sash-convert` copies them from its bash

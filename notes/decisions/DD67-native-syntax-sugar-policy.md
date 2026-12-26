@@ -51,6 +51,21 @@ previously command substitution, and `sash-convert` rewrites them to `$( … )`
 is unaffected: it has been a literal character since 2026-08-28, and stays
 one.
 
+**Where the refusal is made (journal 740, 2026-12-26).** The scanner gives
+an unquoted backtick a token of its own, `Tok::Backtick`. It carries no text,
+so nothing can read it as a word. Each place that takes a word refuses it
+with SB5076 at the backtick: a command head or argument, inside a word
+(`` a`b` ``), an `exec` target, a declared or function name, a parameter
+list, a `[[ ]]` operand and a subscript. In arithmetic, SB5076 adds that a
+`$( … )` is no operand either. It is reported at the arithmetic's start, as
+SB4035 is. A parse error ends its statement, so only a statement's first
+backtick is reported. Before, the scanner emitted the placeholder word
+`` `backtick` ``, which a single-quoted `` '`backtick`' `` could imitate as a
+command head or a `${…}` operand.
+
+A backtick in a `${…}` operand or an `s/…/…/` payload is still literal text,
+pending DG's ruling (`notes/tasks/q-backtick-in-expansion-operand.md`).
+
 **Semantic** breaks are *not* sugar candidates — they change meaning, not
 spelling. E.g. DD#64 (no shell backslash) and DD#62 (`==` exact) stay
 native-only; there is no bash-compat sugar for them.

@@ -11,7 +11,7 @@
 //! The `!` (indirect) and `@X` (transform) operators are flagged for
 //! rejection by the post-parse `check_rejected()` pass in parser.rs.
 
-use super::error::parse_error;
+use super::error::{backtick_error, parse_error};
 use super::lexer::{FnNames, Origin, Scanner, StringPart, Tok};
 use crate::diagnostic::Diagnostic;
 use crate::ir::*;
@@ -197,6 +197,7 @@ fn absorb_one_part(
         Tok::Dollar(_) | Tok::DollarBrace(_) | Tok::DollarParen | Tok::DollarDblParen => {
             parse_expansion_arm(scanner, tok, span, start, parts)?;
         }
+        Tok::Backtick => return Err(backtick_error(span)),
         // A `$( )` closer beats DD#71 absorb, exactly as `]]` does for a
         // `[[ ]]` operand. DD#71 scopes absorb "to whitespace / closer", and
         // inside a substitution body `)` *is* the closer. Without this
@@ -1969,8 +1970,8 @@ pub fn span_from(scanner: &Scanner, offset: usize) -> Span {
 /// This is the **only** list of reserved-word tokens in the word parser.
 /// `literal_token_text` consults it rather than repeating the set; it used to
 /// repeat it, and the two drifted. `Tok::Str` was missing from both, so the
-/// bare word `str` was a parse error in *every* word context â command
-/// argument, assignment value, `[[ ]]` operand, `for` list â while all 21 of
+/// bare word `str` was a parse error in *every* word context — command
+/// argument, assignment value, `[[ ]]` operand, `for` list — while all 21 of
 /// its siblings lowered to a literal. Keep this list and
 /// `lexer::classify_word_token`'s promotion table in step; `spec/coverage.sh`
 /// cov.299-305 pin every spelling end-to-end (journal 347).

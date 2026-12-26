@@ -760,6 +760,14 @@ fn path_fault_diag(what: &str, path: &str, fault: PathFault, span: Span) -> Diag
     )
 }
 
+/// The advice for a command name that names nothing. `validate` gives it, and
+/// so does `resolve_command`'s backstop; one constant keeps them one message.
+pub(crate) const MISSING_COMMAND_ADVICE: &str =
+    "use an absolute path or a command on PATH, or define it as a function";
+
+/// The same advice for an `exec` target, which cannot name a function.
+const MISSING_EXEC_TARGET_ADVICE: &str = "use an absolute path or a command on PATH";
+
 /// Why a PATH search for `name` gives a program nothing to run, or the path
 /// it found. `what` names the position, as each message does; `missing` is
 /// the advice for a name not found, which differs by position.
@@ -961,7 +969,7 @@ fn resolve_command(c: &mut Command, funcs: &HashSet<String>) -> Result<Option<St
     // A head that already carries a path is not a search, so it never reaches
     // `resolve_command_path`; DD#23 judges it on its own terms.
     if name.contains('/') {
-        check_path_head(name, c.name.span)?;
+        check_path("command path", name, c.name.span)?;
         return Ok(Some(name.clone()));
     }
     if !is_resolvable_external(name, funcs) {
@@ -971,7 +979,7 @@ fn resolve_command(c: &mut Command, funcs: &HashSet<String>) -> Result<Option<St
     // `validate` only blesses a bare name through `BUILTINS` (every entry an
     // intrinsic, so `is_resolvable_external` already returned above — pinned
     // by `every_builtin_name_is_an_intrinsic`), a declared function
-    // (likewise), or `resolve_on_path`, which calls *this same*
+    // (likewise), or `is_valid_command`'s PATH search, which calls *this same*
     // `resolve_command_path` and blesses every answer but `Missing`, so that
     // SB5117 and SB5011 here can say why a name it found cannot be used.
     //
@@ -984,7 +992,7 @@ fn resolve_command(c: &mut Command, funcs: &HashSet<String>) -> Result<Option<St
         "command",
         name,
         resolve_command_path(name),
-        "use absolute path or define as function",
+        MISSING_COMMAND_ADVICE,
         c.name.span,
     )?;
     c.source_name = Some(name.clone());
@@ -992,17 +1000,19 @@ fn resolve_command(c: &mut Command, funcs: &HashSet<String>) -> Result<Option<St
     Ok(Some(abs))
 }
 
-/// DD#23 on a command head that spells out a path.
+/// DD#23 on a command head or `exec` target that spells out a path. `what`
+/// names the position, as `command_path_diag`'s messages do.
 ///
 /// A **relative** one (`./x`, `../x`, `a/b`) binds to the runtime cwd — the
-/// "search ambiguity" DD#23 forbids — and is SB5051.
+/// "search ambiguity" DD#23 forbids — and is SB5051. An `exec` target used
+/// to be told it was "not found", though nothing had looked for it.
 ///
 /// An **absolute** one skips the PATH search, which is how it became the one
 /// spelling of "this program is not here" that nobody checked: a bare name is
 /// SB5011 and a relative one SB5051, both at compile time, while the path the
 /// author was most explicit about compiled clean and failed at `exec`. SB5095
 /// closes that, and names which fault it found.
-fn check_path_head(name: &str, span: Span) -> Result<(), Diagnostic> {
+fn check_path(what: &str, name: &str, span: Span) -> Result<(), Diagnostic> {
     if !name.starts_with('/') {
         return Err(Diagnostic::error_span(
             span,
@@ -1013,7 +1023,7 @@ fn check_path_head(name: &str, span: Span) -> Result<(), Diagnostic> {
             ),
         ));
     }
-    command_path_diag("command path", name, span).map_or(Ok(()), Err)
+    command_path_diag(what, name, span).map_or(Ok(()), Err)
 }
 
 /// Exec always selects an external program, including builtin spellings.
@@ -1028,26 +1038,17 @@ pub(crate) fn resolve_exec_target(target: &Expr) -> Result<String, Diagnostic> {
                 .to_string(),
         ));
     };
-    if name.starts_with('/') {
-        return command_path_diag("`exec` target", name, target.span)
-            .map_or_else(|| Ok(name.clone()), Err);
+    if name.contains('/') {
+        check_path("`exec` target", name, target.span)?;
+        return Ok(name.clone());
     }
     searched(
         "`exec` target",
         name,
-        exec_target_search(name),
-        "use an absolute path or a command on PATH",
+        resolve_command_path(name),
+        MISSING_EXEC_TARGET_ADVICE,
         target.span,
     )
-}
-
-/// The PATH search for an `exec` target that is not an absolute path. A name
-/// holding a `/` or a `$` is not searched for, so it is not found.
-fn exec_target_search(name: &str) -> PathSearch {
-    if name.contains('/') || name.contains('$') {
-        return PathSearch::Missing;
-    }
-    resolve_command_path(name)
 }
 
 /// The SB5117 or SB5095 diagnostic for `path`, or `None` if a program may run
@@ -1145,10 +1146,10 @@ mod shadowed_arm_tests {
     /// `resolve_command_path` cannot find. Unreachable by construction —
     /// `validate` only blesses a bare name via `BUILTINS` (all intrinsics,
     /// so the guard above returns first), a declared function (likewise), or
-    /// `resolve_on_path`, which calls this same resolver. It is kept as the
-    /// backstop for exactly the drift that once put `kill` in `BUILTINS`
-    /// with no implementation. If this test stops producing SB5011, that
-    /// backstop is gone.
+    /// `is_valid_command`'s PATH search, which calls this same resolver. It is
+    /// kept as the backstop for exactly the drift that once put `kill` in
+    /// `BUILTINS` with no implementation. If this test stops producing SB5011,
+    /// that backstop is gone.
     #[test]
     fn an_unresolvable_bare_external_reports_sb5011_rather_than_crashing() {
         let funcs = HashSet::new();

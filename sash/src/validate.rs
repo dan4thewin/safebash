@@ -4940,14 +4940,18 @@ fn check_stmt_bodies(stmt: &Statement, cx: &CmdCx, diags: &mut Vec<Diagnostic>) 
 /// `ec"ho"`, `'ec'ho` — reached the general message below and were told the
 /// identical untruth. DG, 2026-10-11: "why would `\"\"` as a command use a
 /// different error from `\'\'`?" They are now decided in the parser by
-/// `normalize_command_head`, which judges every quoted *constant* head.
+/// `normalize_command_head`. The claim below was still false of unquoted
+/// constants until journal 740: a `$\X` piece (`ech$\\o`), a literal `$`
+/// (`echo$`) and a leading `=` (`=1`) reached it too. The parser now judges
+/// every constant head that is not one bare word, except the malformed
+/// assignment answered here.
 ///
 /// So the general message's stated reason is true of everything that still
 /// receives it: whatever reaches it is either a malformed assignment target
 /// (handled above) or a head containing a genuine expansion. Pinned by
 /// `spec/errors.sh` qhead.20-21, which assert both sides of that — an
 /// unquoted `Concat` keeps the assignment message, and an interpolating head
-/// keeps this one.
+/// keeps this one — and by qhead.36-46, the unquoted constants.
 fn bad_command_head_diag(name: &Expr) -> Diagnostic {
     if let Some(target) = malformed_assignment_target(&name.kind) {
         return Diagnostic::error_span(
@@ -4978,7 +4982,10 @@ fn bad_command_head_diag(name: &Expr) -> Diagnostic {
 ///
 /// An expansion to the *left* of the `=` (`9x[$i]=1`) returns `None` — that word
 /// really does contain an expansion, so the dynamic-head wording fits it.
-fn malformed_assignment_target(kind: &ExprKind) -> Option<String> {
+///
+/// `normalize_command_head` asks the same question, so the parser leaves this
+/// reading to the assignment message whatever the value's quoting (`9x="y"`).
+pub(crate) fn malformed_assignment_target(kind: &ExprKind) -> Option<String> {
     let ExprKind::Concat(parts) = kind else {
         return None;
     };
@@ -5045,8 +5052,9 @@ fn check_command_head(
         stmt.span,
         "SB5011",
         format!(
-            "command '{}' not found — use absolute path or define as function",
-            crate::legible::escape(name)
+            "command '{}' not found — {}",
+            crate::legible::escape(name),
+            crate::resolve::MISSING_COMMAND_ADVICE
         ),
     ));
 }
@@ -5209,18 +5217,14 @@ fn is_valid_command(name: &str, funcs: &HashSet<String>) -> bool {
     // position `*` is an ordinary filename byte, so `ech*` names a program
     // that does not exist and must be rejected rather than quietly falling
     // through to the PATH search for `echo`.
-    // PATH-resolvable: check if command exists on system PATH
-    if resolve_on_path(name) {
-        return true;
-    }
-    false
-}
-
-fn resolve_on_path(name: &str) -> bool {
-    // Don't resolve names with special characters
-    if name.contains('/') || name.contains('$') {
-        return false;
-    }
+    //
+    // PATH-resolvable. The search takes the name whatever it holds, since
+    // `/` was judged above. It once skipped a name holding `$` as a "special
+    // character", but a literal head holding one is a constant name by now:
+    // the parser judges its spelling (SB5096), and an expansion is SB5011.
+    // So `'$'` was reported "not found" while it stood on PATH (DD#23 rules
+    // 9-10).
+    //
     // Shared, sysroot-aware resolution (DD#23): honors --sysroot=<dir> and
     // --sysroot=<image.squashfs> so a cross-compile target's commands aren't
     // rejected just because they're absent from the build host's PATH. A name

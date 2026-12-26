@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup errors
-plan=735
+plan=755
 echo "1..$plan" >&3
 
 set +e
@@ -904,7 +904,8 @@ run_sash 'const x=/usr/bin/echo; $x hi'
 # relpath.* DD#23: a relative external path (`./x`, `foo/bar`) is a COMPILE
 # error (SB5051) — a resolved external head must be absolute so it can't bind
 # to the runtime cwd ("no PATH injection, no search ambiguity"). Uniform across
-# positions: a top-level head, inside `$( )`, and a pipeline stage. An absolute
+# positions: a top-level head, inside `$( )`, a pipeline stage and an `exec`
+# target. An absolute
 # path still compiles+runs; a bare unknown name is still "not found" (SB5011),
 # NOT a relative-path error (the two are distinct).
 run_sash 'foo/bar baz'
@@ -919,6 +920,9 @@ run_sash 'nosuchcmd991 x'
 [[ $rc != 0 && $err == *SB5011* && $err != *SB5051* ]]; chk relpath.5
 run_sash './tool a | /bin/cat'
 [[ $rc != 0 && -z $out && $err == *SB5051* ]]; chk relpath.6
+# An `exec` target was told it was "not found", though nothing looked for it.
+run_sash 'exec ./tool -a'
+[[ $rc != 0 && -z $out && $err == *":1:6: error [SB5051] relative external path './tool' — DD#23 requires an absolute path (starting with '/')" ]]; chk relpath.7
 
 # cmdpath.* DD#23/SB5095: an ABSOLUTE command head skips the PATH search, but
 # the compiler still knows whether the program is there and whether it can be
@@ -3789,8 +3793,9 @@ run_sash '"/qh dir/qh tool" hi'
 
 # qhead.20 the load-bearing non-capture. `a-b=1` is a `Concat` of *bare*
 # literals, so a constancy test alone would capture it and replace its good
-# diagnostic with a quoting one. The gate is the consumed source spelling: this
-# family is about quoting, so an unquoted head is not its business.
+# diagnostic with a quoting one. It reads as an assignment whose target is not
+# a name, so the parser leaves it to validate's assignment message, although
+# it judges every other head that is not one bare word (journal 740).
 run_sash 'a-b=1'
 [[ $rc != 0 && -z $out && $err == *"is not a valid variable name"* && $err != *SB5096* ]]; chk qhead.20
 
@@ -3830,6 +3835,98 @@ run_sash "\$'$PWD/qh_dir/qh tool'"
 # Lookahead may scan this comment, but its quotes do not belong to the head.
 run_sash 'echo ok # "not a quoted head"'
 [[ $rc = 0 && $out = ok && -z $rerr ]]; chk qhead.33
+
+# qhead.34-35 no single-quoted word can hold a `'`, so a name holding one is
+# advised as one `$'…'` word, with `'` and `\` escaped (DD#115) — and that
+# advice, compiled exactly as written, runs the program. The advice used to be
+# the single-quoted spelling, which cannot parse (journal 740).
+printf '#!/bin/sh\necho quoted\n' > "qh_dir/it's\\b"
+chmod +x "qh_dir/it's\\b"
+run_sash "\"$PWD/qh_dir/it's\\b\" hi"
+[[ $rc != 0 && -z $out && $err == *":1:1: error [SB5096] command name \`$PWD/qh_dir/it's\\b\` has no bare spelling, and no single-quoted word can hold its \`'\`, so it must be one \`\$'…'\` word — write \`\$'$PWD/qh_dir/it\\'s\\\\b'\`; double quotes in command position would make the name a runtime value, and a concatenation says in pieces what one quoted word says whole" ]]; chk qhead.34
+qh_advice=${err#*write \`}
+qh_advice=${qh_advice%%\`;*}
+run_sash "$qh_advice hi"
+[[ $rc = 0 && $out = quoted && -z $rerr ]]; chk qhead.35
+
+# qhead.36-46 a head that is not one bare word is judged even unquoted
+# (journal 740). Each of these used to reach validate's general SB5011, whose
+# "a variable or expansion can't be resolved" none of them has, or else
+# advice that changed the program. A `$\X` escape shows only in the spelling;
+# a literal `$` (DD#64 rule 4) or a leading `=` shows in the pieces.
+printf '#!/bin/sh\necho escaped\n' > 'qh_dir/e\cho'
+chmod +x 'qh_dir/e\cho'
+run_sash "$PWD/qh_dir/e\$\\\\cho hi"
+[[ $rc != 0 && -z $out && $err == *":1:1: error [SB5096] command name \`$PWD/qh_dir/e\\cho\` is written with an escape but can be written without one — write \`$PWD/qh_dir/e\\cho\`, since a backslash outside \`\$'…'\` is literal; escape a command name only when it has no bare spelling" ]]; chk qhead.36
+qh_advice=${err#*write \`}
+qh_advice=${qh_advice%%\`*}
+run_sash "$qh_advice hi"
+[[ $rc = 0 && $out = escaped && -z $rerr ]]; chk qhead.37
+run_sash '$\n hi'
+[[ $rc != 0 && -z $out && $err == *":1:1: error [SB5117] command '\\u000A' holds U+000A, a control character — a program's manifest lists the paths it runs, so each must read as what it is; give the program a plain path, such as a symlink to it with a plain name" ]]; chk qhead.38
+printf '#!/bin/sh\necho dollar\n' > 'qh_dir/a$'
+chmod +x 'qh_dir/a$'
+run_sash "$PWD/qh_dir/a\$ hi"
+[[ $rc != 0 && -z $out && $err == *":1:1: error [SB5096] command name \`$PWD/qh_dir/a\$\` has no bare spelling, so it must be one single-quoted word — write \`'$PWD/qh_dir/a\$'\`; double quotes in command position would make the name a runtime value, and a concatenation says in pieces what one quoted word says whole" ]]; chk qhead.39
+qh_advice=${err#*write \`}
+qh_advice=${qh_advice%%\`*}
+run_sash "$qh_advice hi"
+[[ $rc = 0 && $out = dollar && -z $rerr ]]; chk qhead.40
+run_sash '=1'
+[[ $rc != 0 && -z $out && $err == *":1:1: error [SB5096] command name \`=1\` has no bare spelling, so it must be one single-quoted word — write \`'=1'\`; double quotes in command position would make the name a runtime value, and a concatenation says in pieces what one quoted word says whole" ]]; chk qhead.41
+
+# qhead.42 a malformed assignment keeps the assignment message whatever its
+# value's quoting, as `9x="$(argv 1)"` always did. The quoting rule would have
+# told its author to write a command named `'9x=y'`.
+run_sash '9x="y"'
+[[ $rc != 0 && -z $out && $err == *":1:1: error [SB5011] \`9x\` is not a valid variable name, so this is neither an assignment nor a runnable command — a name is letters, digits and \`_\`, and cannot start with a digit" && $err != *SB5096* ]]; chk qhead.42
+
+# qhead.43-44 a name ending in `\` has no bare spelling: a bare `t\` at the end
+# of a line continues it. The quoted spelling is the advice, and it is
+# accepted; it used to be told to write the bare continuation.
+printf '#!/bin/sh\necho trailing\n' > 'qh_dir/t\'
+chmod +x 'qh_dir/t\'
+run_sash "$PWD/qh_dir/t\$\\\\"
+[[ $rc != 0 && -z $out && $err == *":1:1: error [SB5096] command name \`$PWD/qh_dir/t\\\` has no bare spelling, so it must be one single-quoted word — write \`'$PWD/qh_dir/t\\'\`; double quotes in command position would make the name a runtime value, and a concatenation says in pieces what one quoted word says whole" ]]; chk qhead.43
+qh_advice=${err#*write \`}
+qh_advice=${qh_advice%%\`*}
+run_sash "$qh_advice"
+[[ $rc = 0 && $out = trailing && -z $rerr ]]; chk qhead.44
+
+# qhead.45-46 an `exec` target is held to the same rules (DD#14).
+run_sash "exec $PWD/qh_dir/e\$\\\\cho"
+[[ $rc != 0 && -z $out && $err == *":1:6: error [SB5096] command name \`$PWD/qh_dir/e\\cho\` is written with an escape but can be written without one — write \`$PWD/qh_dir/e\\cho\`, since a backslash outside \`\$'…'\` is literal; escape a command name only when it has no bare spelling" ]]; chk qhead.45
+run_sash 'exec $\n'
+[[ $rc != 0 && -z $out && $err == *":1:6: error [SB5117] \`exec\` target '\\u000A' holds U+000A, a control character — a program's manifest lists the paths it runs, so each must read as what it is; give the program a plain path, such as a symlink to it with a plain name" ]]; chk qhead.46
+
+# qhead.47-51 a bare word for a name with no bare spelling is judged too. A
+# lone `$`, `=` or `==`, or `t\` before a separator, reads as the name it
+# spells, so it compiled beside the quoted spelling and gave one name two
+# (journal 740). Each is now told the one spelling, which runs.
+mkdir -p qh_path
+printf '#!/bin/sh\necho lone-dollar\n' > 'qh_path/$'
+printf '#!/bin/sh\necho lone-equals\n' > 'qh_path/='
+chmod +x 'qh_path/$' 'qh_path/='
+PATH="$PWD/qh_path:$PATH" run_sash '$ hi'
+[[ $rc != 0 && -z $out && $err == *":1:1: error [SB5096] command name \`\$\` has no bare spelling, so it must be one single-quoted word — write \`'\$'\`; double quotes in command position would make the name a runtime value, and a concatenation says in pieces what one quoted word says whole" ]]; chk qhead.47
+qh_advice=${err#*write \`}
+qh_advice=${qh_advice%%\`*}
+PATH="$PWD/qh_path:$PATH" run_sash "$qh_advice hi"
+[[ $rc = 0 && $out = lone-dollar && -z $rerr ]]; chk qhead.48
+PATH="$PWD/qh_path:$PATH" run_sash '= hi'
+qh_eq=$err
+run_sash '== hi'
+[[ $qh_eq == *":1:1: error [SB5096] command name \`=\` has no bare spelling, so it must be one single-quoted word — write \`'='\`; double quotes"* && $err == *":1:1: error [SB5096] command name \`==\` has no bare spelling, so it must be one single-quoted word — write \`'=='\`; double quotes"* ]]; chk qhead.49
+run_sash "$PWD/qh_dir/t\\;"
+[[ $rc != 0 && -z $out && $err == *":1:1: error [SB5096] command name \`$PWD/qh_dir/t\\\` has no bare spelling, so it must be one single-quoted word — write \`'$PWD/qh_dir/t\\'\`; double quotes in command position would make the name a runtime value, and a concatenation says in pieces what one quoted word says whole" ]]; chk qhead.50
+run_sash "exec $PWD/qh_dir/t\\;"
+[[ $rc != 0 && -z $out && $err == *":1:6: error [SB5096] command name \`$PWD/qh_dir/t\\\` has no bare spelling, so it must be one single-quoted word — write \`'$PWD/qh_dir/t\\'\`; double quotes"* ]]; chk qhead.51
+
+# qhead.52 the spelling SB5096 gives is then searched for like any other
+# name. A name holding `$` was never searched for, so `'$'` on PATH was
+# "not found", as a command name and as an `exec` target (journal 740).
+PATH="$PWD/qh_path:$PATH" run_sash "exec $qh_advice"
+[[ $rc = 0 && $out = lone-dollar && -z $err && -z $rerr ]]; chk qhead.52
 
 # These parser fallthroughs are reachable, not invariant failures.
 run_sash '-'

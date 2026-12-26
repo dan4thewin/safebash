@@ -405,6 +405,11 @@ The name is placed under each entry written in its plain spelling, so
 gives
 \fB/usr/bin/\fIname\fR.
 Explicit absolute command paths are checked directly.
+A relative one, such as
+.BR ./x ,
+is refused (SB5051), as a command name or an
+.B exec
+target.
 Candidates must be regular files with execute permission.
 .PP
 The first match decides.
@@ -431,6 +436,22 @@ empty or
 component and no trailing
 .BR / .
 Either fault there is SB5117.
+.PP
+A command name or
+.B exec
+target written in the source is one bare word if the name has a bare
+spelling, and otherwise one single-quoted or
+.B "$'...'\&"
+word; only the latter can hold a single quote.
+Among others, a name holding a space, a quote,
+.B $
+or
+.BR = ,
+or ending in a backslash, has no bare spelling.
+Quotes or an escape the name does not need, a bare word for a name with
+no bare spelling, double quotes, and a name spelled in pieces are refused
+(SB5096), and the message gives the spelling to write.
+An empty name is refused too (SB4074).
 .PP
 Resolved absolute paths are compiled into the program.
 Those commands must be available at the corresponding paths when it runs.

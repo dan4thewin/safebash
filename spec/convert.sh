@@ -6,7 +6,7 @@ set -eu
 # Run only in native mode to avoid 3× redundancy.
 [[ ${SASH_MODE:-native} != native ]] && exit 0
 setup convert
-plan=420
+plan=422
 echo "1..$plan" >&3
 
 set +e
@@ -3392,6 +3392,22 @@ cv713_roundtrip 'declare -A m=([k]=5); echo $(( m[$1] + 1 ))' 6 k; chk 57.260
 #        hoist: without `arg1=…`, the converted program compiles and then
 #        aborts on the unset `arg1`.
 cv713_roundtrip 'a=(1 2 3); echo ${a[a[$1]]}' 3 1; chk 57.261
+
+# 57.262-263 DD#142 refuses a raw control anywhere in sash source, and the
+#        converter copies the characters it is given rather than rewriting
+#        them (DG, journal 740: option A of q-convert-unseen-source-chars). The
+#        conversion succeeds with the byte intact, and sash refuses the result,
+#        naming the character where the bash file holds it.
+run_convert $'echo hi\r'
+converted=$out bad=0
+[[ $rc = 0 && -z $err && $converted = $'echo hi\r' ]] || bad=1
+SASH_MODE=native run_sash "$converted"
+[[ $bad = 0 && $rc != 0 && -z $out && $err = "-c:1:8: error [SB4081] the source holds U+000D, a control character (a carriage return) — a line ends in LF alone; save the file with LF line endings" ]]; chk 57.262
+run_convert $'echo "a\eb"'
+converted=$out bad=0
+[[ $rc = 0 && -z $err && $converted = $'echo "a\eb"' ]] || bad=1
+SASH_MODE=native run_sash "$converted"
+[[ $bad = 0 && $rc != 0 && -z $out && $err = "-c:1:8: error [SB4081] the source holds U+001B, a control character — TAB and LF are the only ones a program's text may hold, because a reader cannot see the rest for what they are; remove it, or write \`\$'\\u001B'\` to put one in a string" ]]; chk 57.263
 
 set -e
 tally

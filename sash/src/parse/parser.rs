@@ -20,7 +20,7 @@
 use super::arith::{
     collect_arith_content_raw, lower_arith_command, lower_c_style_for, parse_arith_command,
 };
-use super::error::parse_error;
+use super::error::{backtick_error, parse_error};
 use super::expr::{
     is_identifier, keyword_to_str, parse_array_literal, parse_assignment_value, parse_expr,
     parse_operand_word, parse_subscript_index, span_from,
@@ -48,8 +48,7 @@ fn take_handler(
         }
     };
     // A handler body gets the main list's rejected-construct check: without
-    // it a backtick printed its placeholder, and every dropped operator
-    // reached codegen as an ICE.
+    // it every dropped operator reached codegen as an ICE.
     for stmt in body.iter() {
         check_rejected(stmt, diags);
     }
@@ -1258,10 +1257,11 @@ fn follows_named_list(scanner: &mut Scanner, mut n: usize) -> bool {
 }
 
 /// A token a parameter list may hold: a bare word, a reserved word (so
-/// `int`/`str` annotate and other spellings reach SB5092 as names), or the
-/// `=` of an attempted default, which [`parse_param_item`] explains.
+/// `int`/`str` annotate and other spellings reach SB5092 as names), the
+/// `=` of an attempted default, which [`parse_param_item`] explains, or a
+/// backtick, which [`param_list_close`] refuses as itself (SB5076).
 fn is_param_list_token(tok: &Tok) -> bool {
-    matches!(tok, Tok::Word(_) | Tok::Eq) || keyword_to_str(tok).is_some()
+    matches!(tok, Tok::Word(_) | Tok::Eq | Tok::Backtick) || keyword_to_str(tok).is_some()
 }
 
 /// The lexer splits `->` into `-` and `>`, whatever the spacing.
@@ -1299,6 +1299,10 @@ fn parse_param_list(scanner: &mut Scanner) -> Result<Vec<Param>, Diagnostic> {
 /// Consumes a parameter list's tokens through its `)`, whose span it returns.
 fn param_list_close(scanner: &mut Scanner, open: usize) -> Result<LexSpan, Diagnostic> {
     while is_param_list_token(&scanner.peek().token) {
+        if matches!(scanner.peek().token, Tok::Backtick) {
+            let at = scanner.peek().span.start;
+            return Err(backtick_error(span_from(scanner, at)));
+        }
         scanner.next();
     }
     let next = scanner.peek().clone();
@@ -3170,30 +3174,42 @@ fn quoted_var_subject(var_name: &str, span: Span) -> Expr {
 /// of diagnostics (SB4025 + SB5011) where every other unrunnable head gets
 /// exactly one.
 ///
-/// Every *quoted constant* head is judged here, not just a wholly
-/// single-quoted one (DG, 2026-10-11). The six shapes `""`, `"echo"`,
-/// `"/bin/echo"`, `"ec"ho`, `ec"ho"` and `'ec'ho` used to fall through to
-/// `validate`'s general SB5011, which explains the rejection as "a variable
-/// or expansion can't be resolved at compile time" — a cause none of them
-/// has. `bad_command_head_diag`'s own doc names that fault and special-cases
-/// it for `a-b=1`; these were the same fault, unfixed. Deciding them here
-/// leaves SB5011's text true of every input that still receives it.
+/// Every head that is not one bare word with a bare spelling is judged here:
+/// a quoted one, an escaped one, one spelled in pieces, and a bare word for a
+/// name that has no bare spelling (DD#23 rule 10). DG, 2026-10-11, widened
+/// the first from a wholly single-quoted head to every quoted *constant*: the
+/// six shapes `""`, `"echo"`, `"/bin/echo"`, `"ec"ho`, `ec"ho"` and `'ec'ho`
+/// used to fall through to `validate`'s general SB5011, which explains the
+/// rejection as "a variable or expansion can't be resolved at compile time" —
+/// a cause none of them has. Journal 740 found the same untruth told to
+/// unquoted constants: a `$\X` piece (`ech$\\o`, `echo$\n`), a literal `$`
+/// (`echo$`, DD#64 rule 4) and a leading `=` (`=1`). Deciding them all here
+/// leaves SB5011's text true of every input that still receives it. The bare
+/// words (a lone `$`, `=` or `==`, or `t\` before a separator) were told
+/// nothing: each compiled, and so did its quoted spelling, giving one name
+/// two.
 ///
-/// The gate is quoting in the consumed spelling, and it is load-bearing:
-/// `a-b=1` is a `Concat` of bare literals, so a constancy test alone would capture it and
-/// replace its good diagnostic with a quoting one. This family is about
-/// quoting, so an unquoted head is not its business.
+/// An escape shows only in the consumed spelling: `$\\` lexes as a cstring
+/// word, as `$'\\'` does, with no quote character in it. Pieces show in the
+/// shape, a `Concat`, and a bare word's want of quotes in its text.
 ///
-/// Use the consumed spelling: ANSI-C quotes have already become `Literal`
-/// nodes. Compiler-owned forms such as `[[` already have an unquoted spelling,
+/// One `Concat` is not this family's business: `a-b=1` reads as an assignment
+/// whose target is not a name, and `validate`'s assignment message says so
+/// whatever the value's quoting (`9x="y"`). Judging it would tell its author
+/// to write a command named `'a-b=1'`. `malformed_assignment_target` is the
+/// one test of that reading, shared with `validate`.
+///
+/// Compiler-owned forms such as `[[` already have an unquoted spelling,
 /// even when that spelling is a delimiter rather than a bare word.
 ///
 /// `normalize_exec_target` holds `exec`'s target to the same rules (DD#14).
 fn normalize_command_head(name: Expr, spelling: &str) -> Result<Expr, Diagnostic> {
-    if !spelling.contains(['\'', '"']) {
+    if !head_is_judged(&name, spelling)
+        || crate::validate::malformed_assignment_target(&name.kind).is_some()
+    {
         return Ok(name);
     }
-    judge_constant_head(name)
+    judge_constant_head(name, spelling)
 }
 
 /// `exec`'s target, held to a head's rules (DD#14). A target has no
@@ -3201,14 +3217,38 @@ fn normalize_command_head(name: Expr, spelling: &str) -> Result<Expr, Diagnostic
 /// split at the `=`) is this family's business too: it has no bare spelling,
 /// and the one way to say it is one single-quoted word.
 fn normalize_exec_target(target: Expr, spelling: &str) -> Result<Expr, Diagnostic> {
-    if !spelling.contains(['\'', '"']) && !matches!(target.kind, ExprKind::Concat(_)) {
+    if !head_is_judged(&target, spelling) {
         return Ok(target);
     }
-    judge_constant_head(target)
+    judge_constant_head(target, spelling)
+}
+
+/// Whether a head is anything but one bare word with a bare spelling: quoted,
+/// escaped with a `$\X` cstring, spelled in pieces, or a bare word whose text
+/// `has_bare_spelling` says needs quoting. That function's bias towards
+/// "needs quoting" costs such a word a pair of quotes, as it costs a quoted
+/// one: `$` reads bare as the name `$`, but rule 10 gives that name the one
+/// spelling `'$'`.
+fn head_is_judged(name: &Expr, spelling: &str) -> bool {
+    !head_is_bare(spelling)
+        || match &name.kind {
+            ExprKind::Concat(_) => true,
+            ExprKind::Literal(text) => !has_bare_spelling(text),
+            _ => false,
+        }
+}
+
+/// Whether a head's spelling holds neither a quote nor a `$\X` escape.
+fn head_is_bare(spelling: &str) -> bool {
+    !head_is_quoted(spelling) && !spelling.contains("$\\")
+}
+
+fn head_is_quoted(spelling: &str) -> bool {
+    spelling.contains(['\'', '"'])
 }
 
 /// The quoting rules for a head whose spelling makes them its business.
-fn judge_constant_head(name: Expr) -> Result<Expr, Diagnostic> {
+fn judge_constant_head(name: Expr, spelling: &str) -> Result<Expr, Diagnostic> {
     let Some(text) = constant_head_text(&name.kind) else {
         return Ok(name);
     };
@@ -3223,16 +3263,18 @@ fn judge_constant_head(name: Expr) -> Result<Expr, Diagnostic> {
         return Ok(Expr::new(ExprKind::Literal(text), name.span));
     }
     if crate::resolve::is_intrinsic(&text) || has_bare_spelling(&text) {
-        return Err(superfluous_quoted_head_diag(&text, name.span));
+        return Err(superfluous_quoted_head_diag(&text, spelling, name.span));
     }
-    normalize_literal_head(name, text)
+    normalize_literal_head(name, text, spelling)
 }
 
-fn normalize_literal_head(name: Expr, text: String) -> Result<Expr, Diagnostic> {
-    // Preserve whole literal heads, including decoded ANSI-C quotes. A
-    // concatenation is not an alternative spelling of one quoted word.
+fn normalize_literal_head(name: Expr, text: String, spelling: &str) -> Result<Expr, Diagnostic> {
+    // Preserve whole quoted literal heads, including decoded ANSI-C quotes. A
+    // concatenation is not an alternative spelling of one quoted word, and a
+    // bare word does not spell a name that has no bare spelling.
     let text = match name.kind {
-        ExprKind::SingleQuoted(text) | ExprKind::Literal(text) => text,
+        ExprKind::SingleQuoted(text) => text,
+        ExprKind::Literal(text) if !head_is_bare(spelling) => text,
         _ => return Err(wrong_quoted_head_diag(&text, name.span)),
     };
     Ok(Expr::new(ExprKind::Literal(text), name.span))
@@ -3283,34 +3325,64 @@ fn empty_command_head_diag(span: Span) -> Diagnostic {
 /// text unquoted, because the head may have been written with either quote
 /// character or assembled from several pieces, and the advice is the same for
 /// all of them: write the one bare word.
-fn superfluous_quoted_head_diag(text: &str, span: Span) -> Diagnostic {
-    parse_error(
-        span,
-        "SB5096",
+///
+/// A head that reaches here without a quote in its spelling is escaped. One
+/// in pieces without an escape holds a literal `$` or `=`, and a bare word is
+/// judged only when it has no bare spelling, so neither has one to offer. The
+/// one escape that can leave one is `$\\` (DD#115 rule 5): `$\'` and `$\"`
+/// give characters a bare word cannot hold, and the rest give bytes that are
+/// SB5117's. Its backslash is literal in a bare word (DD#64 rule 1), so the
+/// bare word names the same command — except at the end, where
+/// `has_bare_spelling` already says there is none.
+fn superfluous_quoted_head_diag(text: &str, spelling: &str, span: Span) -> Diagnostic {
+    let message = if head_is_quoted(spelling) {
         format!(
             "command name `{text}` is quoted but can be written without \
              quotes — write `{text}`; quote a command name only when it has \
              no bare spelling, as with a path containing a space"
-        ),
-    )
+        )
+    } else {
+        format!(
+            "command name `{text}` is written with an escape but can be \
+             written without one — write `{text}`, since a backslash outside \
+             `$'…'` is literal; escape a command name only when it has no bare \
+             spelling"
+        )
+    };
+    parse_error(span, "SB5096", message)
 }
 
 /// SB5096 for a constant that *does* need quoting but is not said the one way
 /// sash accepts. Same code as the superfluous case on purpose: both are the
-/// single rule "a command name is one bare word, or one single-quoted word
-/// when it has no bare spelling", and a second code would split one rule in
-/// two.
+/// single rule "a command name is one bare word, or one quoted word when it
+/// has no bare spelling" (DD#23 rule 10), and a second code would split one
+/// rule in two.
 ///
 /// Double quotes are not merely redundant here — they are the spelling that
 /// interpolates, so accepting them would make the head's constancy an
 /// accident of its contents.
+///
+/// No single-quoted word can hold a `'`, so a name holding one is advised as
+/// a `$'…'` word, with `\` and `'` escaped (DD#115). Nothing else in it needs
+/// an escape: a name holding a character a reader cannot see is SB5117's,
+/// before this is asked.
 fn wrong_quoted_head_diag(text: &str, span: Span) -> Diagnostic {
+    let (why, form, spelling) = if text.contains('\'') {
+        let escaped = text.replace('\\', "\\\\").replace('\'', "\\'");
+        (
+            ", and no single-quoted word can hold its `'`",
+            "`$'…'` word",
+            format!("$'{escaped}'"),
+        )
+    } else {
+        ("", "single-quoted word", format!("'{text}'"))
+    };
     parse_error(
         span,
         "SB5096",
         format!(
-            "command name `{text}` has no bare spelling, so it must be one \
-             single-quoted word — write `'{text}'`; double quotes in command \
+            "command name `{text}` has no bare spelling{why}, so it must be \
+             one {form} — write `{spelling}`; double quotes in command \
              position would make the name a runtime value, and a \
              concatenation says in pieces what one quoted word says whole"
         ),
@@ -4645,6 +4717,10 @@ fn expect_word(scanner: &mut Scanner, span: Span, msg: &str) -> Result<String, D
             scanner.next();
             Ok(name)
         }
+        Tok::Backtick => {
+            let at = scanner.peek().span.start;
+            Err(backtick_error(span_from(scanner, at)))
+        }
         _ => Err(parse_error(span, "SB4014", msg.to_string())),
     }
 }
@@ -4657,16 +4733,8 @@ fn check_rejected(stmt: &Statement, diags: &mut Vec<Diagnostic>) {
 }
 
 fn check_rejected_expr(expr: &Expr, diags: &mut Vec<Diagnostic>) {
-    match &expr.kind {
-        ExprKind::Literal(s) if s == "`backtick`" => {
-            diags.push(parse_error(
-                expr.span,
-                "SB5076",
-                "sash has no backtick command substitution — use $(...)".to_string(),
-            ));
-        }
-        ExprKind::ParameterExpansion(pe) => check_rejected_param_expansion(pe, expr.span, diags),
-        _ => {}
+    if let ExprKind::ParameterExpansion(pe) = &expr.kind {
+        check_rejected_param_expansion(pe, expr.span, diags);
     }
 }
 

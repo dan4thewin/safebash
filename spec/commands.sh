@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup commands
-plan=229
+plan=237
 echo "1..$plan" >&3
 
 set +e
@@ -54,6 +54,42 @@ run_sash 'x=`echo hi`; echo $x'
 #      "ambiguous nesting" case, because no backtick spelling is accepted.
 run_sash 'x=`echo \`date\``; echo $x'
 [[ $rc != 0 && -z $out && $err == *SB5076* ]]; chk 67.5
+
+# 67.7-67.14 an unquoted backtick is one token with no text (`Tok::Backtick`,
+#      journal 740), refused where it stands, at its own column. The scanner
+#      used to hand the parser a placeholder literal, `backtick` in backticks,
+#      for a check after the parse to find. Whatever judged words first judged
+#      the placeholder instead: the command-head check called it a name with no
+#      bare spelling (SB5096), a name position an invalid name (SB4014), the
+#      arithmetic lexer an invalid numeric literal (SB4035), and a quoted word
+#      with the same text was refused as a backtick.
+# 67.7 a backtick at a command head.
+run_sash '`/bin/echo hi`'
+[[ $rc != 0 && -z $out && $err == *":1:1: error [SB5076] sash has no backtick command substitution — use \$(...)"* && $err != *SB5096* ]]; chk 67.7
+# 67.8 attached to a word at the head, it is refused at the backtick.
+run_sash 'a`/bin/echo hi`'
+[[ $rc != 0 && -z $out && $err == *":1:2: error [SB5076]"* && $err != *SB5096* ]]; chk 67.8
+# 67.9 an `exec` target.
+run_sash 'exec `/bin/echo hi`'
+[[ $rc != 0 && -z $out && $err == *":1:6: error [SB5076]"* && $err != *SB5096* ]]; chk 67.9
+# 67.10 a declaration's name.
+run_sash 'str `x`=1'
+[[ $rc != 0 && -z $out && $err == *":1:5: error [SB5076]"* && $err != *SB4014* ]]; chk 67.10
+# 67.11 a parameter list.
+run_sash 'fn f(`x`) { : }'
+[[ $rc != 0 && -z $out && $err == *":1:6: error [SB5076]"* && $err != *SB4014* ]]; chk 67.11
+# 67.12 arithmetic, where a `$( … )` is refused too, so the advice names what
+#       works there.
+run_sash 'x=$(( `y` + 1 ))'
+[[ $rc != 0 && -z $out && $err == *":1:3: error [SB5076] sash has no backtick command substitution, and a \`\$( … )\` is not an arithmetic operand either — capture the output into a variable first"* ]]; chk 67.12
+# 67.13 a quoted word holding the placeholder's text is text: a default
+#       operand ...
+run_sash "str x=''
+/bin/echo \${x:-'\`backtick\`'}"
+[[ $rc = 0 && $out = '`backtick`' && -z $err ]]; chk 67.13
+# 67.14 ... and a command name, looked up like any other.
+run_sash "'\`backtick\`' hi"
+[[ $rc != 0 && -z $out && $err == *"[SB5011] command '\`backtick\`' not found"* && $err != *SB5076* ]]; chk 67.14
 
 # 67.6 single-bracket `[` is an ordinary literal (DD#67), no longer a
 #      test construct. `[[ … ]]` is the only test form; `arr[i]` subscript

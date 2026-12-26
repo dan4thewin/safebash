@@ -12,3 +12,13 @@ pub fn parse_error(span: Span, code: &'static str, message: String) -> Diagnosti
         message,
     }
 }
+
+/// SB5076 for a [`Tok::Backtick`](super::lexer::Tok::Backtick) at `span`:
+/// DD#67 dropped backtick command substitution, in every position.
+pub fn backtick_error(span: Span) -> Diagnostic {
+    parse_error(
+        span,
+        "SB5076",
+        "sash has no backtick command substitution — use $(...)".to_string(),
+    )
+}

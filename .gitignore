@@ -63,3 +63,6 @@ spec/cl_fd_out
 plan.md
 coverage.db
 .commitmsg
+
+# Python bytecode, written beside any contrib/ script that is imported.
+__pycache__/

@@ -9,7 +9,8 @@
 //!     abandoned by DD#86 — `local` is not a token, so it lexes as an
 //!     ordinary word and resolution reports it as an unknown command.)
 //!   - Heredocs are rejected at the scanner level (emits __HEREDOC__ sentinel).
-//!   - Backticks are rejected (emits `backtick` sentinel; parser raises SB5076).
+//!   - Backticks are rejected: an unquoted `` `…` `` is one [`Tok::Backtick`],
+//!     and the parser raises SB5076 wherever it stands (DD#67).
 //!   - Single brackets `[` are NOT operators — they appear only inside words
 //!     (array subscripts, case patterns). Only `[[` is a token.
 //!   - Adjacency tracking: `next_is_adjacent()` lets the parser decide whether
@@ -119,6 +120,12 @@ pub enum Tok {
     DollarBrace(String), // ${...} raw content for sub-parsing
     DollarParen,         // $( — start of command substitution
 
+    /// An unquoted `` `…` ``, spanning its whole text. DD#67 dropped the form,
+    /// so every position that meets one reports SB5076. It is a token of its
+    /// own rather than a placeholder word, because any word text could also
+    /// be spelled by a quoted or escaped string, and that one was.
+    Backtick,
+
     // Comments
     Comment(String),
 
@@ -138,6 +145,7 @@ impl Tok {
                 | Tok::DollarBrace(_)
                 | Tok::DollarParen
                 | Tok::DollarDblParen
+                | Tok::Backtick
         )
     }
 }
@@ -980,8 +988,8 @@ impl Scanner {
     /// DD#67 (DG, 2026-09-14): backticks are **dropped**, not sugar. The
     /// mapping to `$(cmd)` is not 1-to-1 — nesting needs `\``, which DD#64
     /// removes — so the form fails DD#67's own keep-as-sugar test. Every
-    /// backtick scans to the `` `backtick` `` sentinel; the parser rejects it
-    /// with SB5076 and `sash-convert` rewrites the source to `$( … )`.
+    /// backtick scans to one [`Tok::Backtick`]; the parser rejects it with
+    /// SB5076 and `sash-convert` rewrites the source to `$( … )`.
     fn scan_backtick(&mut self, start: usize) -> SpannedToken {
         self.pos += 1; // opening `
         self.skip_backtick_body();
@@ -989,7 +997,7 @@ impl Scanner {
             self.pos += 1; // closing `
         }
         SpannedToken {
-            token: Tok::Word("`backtick`".to_string()),
+            token: Tok::Backtick,
             span: LexSpan {
                 start,
                 end: self.pos,
@@ -2336,6 +2344,11 @@ pub(crate) fn always_ends_bare_word(b: u8) -> bool {
 /// It reads bytes, so a character the source cannot hold (SB4081) — an
 /// invisible one, say — counts as an ordinary word byte, and the answer is
 /// yes. `normalize_command_head` sends such text to SB5117 before asking.
+///
+/// A backslash is literal outside a cstring (DD#64 rule 1) except before a
+/// newline, where it continues the line, and at the end of the file, where it
+/// vanishes (rule 2). So a name *ending* in one has no bare spelling: written
+/// alone on its line, `x\` would join the next line instead of naming `x\`.
 pub(crate) fn has_bare_spelling(s: &str) -> bool {
     let b = s.as_bytes();
     if b.is_empty() {
@@ -2349,6 +2362,7 @@ pub(crate) fn has_bare_spelling(s: &str) -> bool {
             b'+' => next == Some(b'='),
             b'@' => next == Some(b'{'),
             b'[' | b']' => next == Some(c),
+            b'\\' => next.is_none(),
             _ => false,
         }
     })
@@ -2524,6 +2538,9 @@ mod invariant_tests {
             "a[[b",
             "#lead",
             "a$b",
+            "a\\b",
+            "a\\",
+            "\\",
         ];
         for text in cases {
             if !has_bare_spelling(text) {
@@ -2548,7 +2565,17 @@ mod invariant_tests {
     #[test]
     fn a_name_needing_quotes_has_no_bare_spelling() {
         use super::has_bare_spelling;
-        for text in ["my tool", "/opt/my tool", "a;b", "a|b", "a$b", "", "#lead"] {
+        for text in [
+            "my tool",
+            "/opt/my tool",
+            "a;b",
+            "a|b",
+            "a$b",
+            "",
+            "#lead",
+            "a\\",
+            "\\",
+        ] {
             assert!(
                 !has_bare_spelling(text),
                 "{text:?} must be reported as needing quotes"

@@ -57,55 +57,55 @@ fn arith_range_error(span: Span, literal: &str) -> Diagnostic {
 /// Create a parse error for a malformed / unsupported numeric literal (SB4035,
 /// DD#72): a leading-zero integer (use `0o…` for octal or drop the zero), a
 /// bash arbitrary-base literal `base#digits` (use `0x`/`0o`/`0b`), or an
-/// invalid prefix digit (`0o8`). Distinct from SB4026 (out of range).
+/// invalid prefix digit (`0o8`). Distinct from SB4026 (out of range). A
+/// backtick reaching here is SB5076 instead (DD#67), with arithmetic advice.
 fn arith_bad_literal_error(span: Span, literal: &str) -> Diagnostic {
-    // A stray `[` / `]` reaching the numeric-literal path means a subscript
-    // did not form — an unbalanced `$a[1`, a misplaced `1[2]`. All three cell
-    // spellings read here now (DG 2026-10-04), so name them rather than emit a
-    // generic numeric-literal message about a bracket.
-    if literal == "[" || literal == "]" {
-        return Diagnostic::error_at(
-            span.line,
-            span.col,
+    let (code, message) = match literal {
+        // A stray `[` / `]` reaching the numeric-literal path means a subscript
+        // did not form — an unbalanced `$a[1`, a misplaced `1[2]`. All three cell
+        // spellings read here now (DG 2026-10-04), so name them rather than emit a
+        // generic numeric-literal message about a bracket.
+        "[" | "]" => (
             "SB4035",
             format!(
                 "stray `{literal}` in arithmetic — a cell read needs a balanced \
                  subscript: `a[i]` (bare), `$a[i]`, or `${{a[i]}}`"
             ),
-        );
-    }
-    // A `$` that starts no variable (`scan_arith_dollar`). `$(` is a nested
-    // `$( … )` / `$(( … ))`, which is not an operand; the advice names forms
-    // that work (`int n=$(f)` does not for a string-producing `f`: SB4030).
-    if literal == "$(" {
-        return Diagnostic::error_at(
-            span.line,
-            span.col,
+        ),
+        // A `$` that starts no variable (`scan_arith_dollar`). `$(` is a nested
+        // `$( … )` / `$(( … ))`, which is not an operand; the advice names forms
+        // that work (`int n=$(f)` does not for a string-producing `f`: SB4030).
+        "$(" => (
             "SB4035",
             "a nested `$( … )` or `$(( … ))` is not an arithmetic operand — \
              capture it into a variable first (a string capture converts with a \
              disposition, `${s:-0}`), call an int function as `(f)` (DD#58), \
              and group with plain `( … )`"
                 .to_string(),
-        );
-    }
-    if literal == "$" {
-        return Diagnostic::error_at(
-            span.line,
-            span.col,
+        ),
+        "$" => (
             "SB4035",
             "stray `$` in arithmetic — a variable is `$name`, `${name}` or bare `name`".to_string(),
-        );
-    }
-    Diagnostic::error_at(
-        span.line,
-        span.col,
-        "SB4035",
-        format!(
-            "invalid numeric literal '{literal}' — use 0x/0o/0b prefixes; \
-             leading-zero octal and base#digits are not supported"
         ),
-    )
+        // A backtick (DD#67 dropped the form). The word-level advice, `$(...)`,
+        // would only lead to the `$(` refusal above, so this names what works.
+        "`" => (
+            "SB5076",
+            "sash has no backtick command substitution, and a `$( … )` is not an \
+             arithmetic operand either — capture the output into a variable first \
+             (a string capture converts with a disposition, `${s:-0}`), or call an \
+             int function as `(f)` (DD#58)"
+                .to_string(),
+        ),
+        _ => (
+            "SB4035",
+            format!(
+                "invalid numeric literal '{literal}' — use 0x/0o/0b prefixes; \
+                 leading-zero octal and base#digits are not supported"
+            ),
+        ),
+    };
+    Diagnostic::error_at(span.line, span.col, code, message)
 }
 
 // ── Public API ─────────────────────────────────────────────────────────
@@ -2129,7 +2129,7 @@ fn step_rparen(scanner: &mut Scanner, content: &mut String, depth: &mut i32) -> 
 
 fn step_default_token(scanner: &mut Scanner, tok: &Tok, content: &mut String) -> bool {
     let text = match tok {
-        Tok::SingleQuoted(_) | Tok::DoubleQuoted(_) | Tok::AnsiCQuoted(_) => {
+        Tok::SingleQuoted(_) | Tok::DoubleQuoted(_) | Tok::AnsiCQuoted(_) | Tok::Backtick => {
             let span = scanner.peek().span;
             scanner.source_slice(span.start, span.end).to_string()
         }
@@ -2157,6 +2157,7 @@ fn step_default_token(scanner: &mut Scanner, tok: &Tok, content: &mut String) ->
 ///
 /// Quoted tokens retain their original source in `step_default_token`:
 /// rebuilding decoded parts would lose interpolation or decode C escapes twice.
+/// So does a backtick, whose token holds no text.
 ///
 /// **Total over `Tok` on purpose — do not add a wildcard.**
 fn tok_to_text(tok: &Tok) -> String {
@@ -2237,6 +2238,11 @@ fn tok_to_text(tok: &Tok) -> String {
         Tok::Word(w) => w.clone(),
         Tok::SingleQuoted(_) | Tok::DoubleQuoted(_) | Tok::AnsiCQuoted(_) => {
             unreachable!("quoted tokens retain their source in step_default_token")
+        }
+        // Its source reaches the arithmetic lexer, which refuses the backtick
+        // itself (SB5076, `arith_bad_literal_error`).
+        Tok::Backtick => {
+            unreachable!("a backtick retains its source in step_default_token")
         }
         // Expansions.
         Tok::Dollar(v) => format!("${}", v),
@@ -2367,7 +2373,8 @@ mod tests {
     /// `step_arith_collect` intercepts all four paren tokens before
     /// `step_default_token` — the sole caller of `tok_to_text` — because
     /// rendering them is depth-sensitive. A spelling here would be a second,
-    /// already-disagreeing answer (DD#116, rival).
+    /// already-disagreeing answer (DD#116, rival). The quoted tokens and the
+    /// backtick are taken from source by `step_default_token` itself.
     #[test]
     fn tok_to_text_rejects_intercepted_tokens() {
         for tok in [
@@ -2378,6 +2385,7 @@ mod tests {
             Tok::SingleQuoted("key".into()),
             Tok::DoubleQuoted(Vec::new()),
             Tok::AnsiCQuoted("key".into()),
+            Tok::Backtick,
         ] {
             let caught = std::panic::catch_unwind(|| tok_to_text(&tok));
             assert!(caught.is_err(), "{tok:?} should be unreachable here");

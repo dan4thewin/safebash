@@ -9,12 +9,12 @@ this file are in its git history.
 
 ## Focus
 
-**What a program runs, and its own text, read as they are (journal 739,
+**What a program runs, and how its source says it (journals 739-740,
 2026-12-26).** DG ruled that a path a program will run holds only UTF-8 and
 no newline. Of my proposals he chose option B for reading a squashfs image,
 accepted items 1-5 and 7, and declined item 6, file-trust checks, as scope
-creep. [DD23](decisions/DD23-compile-time-path.md) rules 6-9 and its
-2026-12-26 addendum record the outcome:
+creep. [DD23](decisions/DD23-compile-time-path.md) rules 6-10 and its
+2026-12-26 addenda record the outcome:
 
 - A sysroot, directory or image, resolves as the kernel would with it
   mounted at `/`: one component at a time, with at most 40 links. A
@@ -27,24 +27,35 @@ creep. [DD23](decisions/DD23-compile-time-path.md) rules 6-9 and its
   spelling. A command name, path or `exec` target written otherwise is
   SB5117; a PATH match that breaks the rule is SB5011. A path holding a
   newline no longer splits the manifest.
-- Source text holds no control character but TAB and LF, and no invisible
-  one: SB4081, [DD142](decisions/DD142-source-text.md). A CRLF file and a
-  leading byte-order mark are refused.
-- A quoted `exec` target is judged as a quoted command head is (SB5096,
-  SB4074; [DD14](decisions/DD14-process-primitives.md)).
+- Source text holds no control character but TAB and LF, no invisible one,
+  and neither line nor paragraph separator: SB4081,
+  [DD142](decisions/DD142-source-text.md). A CRLF file and a leading
+  byte-order mark are refused. `sash-convert` copies such characters, and
+  sash refuses the result.
+- A command name or `exec` target is one bare word if its name has a bare
+  spelling, and otherwise one single-quoted or `$'…'` word (rule 10;
+  SB5096, SB4074). The parser judges every head except a bare word with a
+  bare spelling, so SB5011's "variable or expansion" reason reaches only a
+  head with a part known at runtime. A relative `exec` target is SB5051,
+  as a relative head is.
+- An unquoted backtick is a token with no text, refused with SB5076 where
+  it stands ([DD67](decisions/DD67-native-syntax-sugar-policy.md)).
 
-The [newline manifest bug](tasks/bug-manifest-splits-newline-path.md) is
-fixed, and the [non-UTF-8 match](tasks/non-utf8-resolved-command-paths.md)
-is closed as decided. [Journal 739](journal/739-what-runs-as-it-reads.md)
-records the work, its gate and the choices made without DG. Two are his to
-rule on: refusing U+2028 and U+2029 as well (DD142 rule 2, a trial), and
-whether the converter should escape what SB4081 refuses
-([q-convert-unseen-source-chars](tasks/q-convert-unseen-source-chars.md)).
+[Journal 739](journal/739-what-runs-as-it-reads.md) fixed the
+[newline manifest bug](tasks/bug-manifest-splits-newline-path.md) and closed
+the [non-UTF-8 match](tasks/non-utf8-resolved-command-paths.md) as decided.
+[Journal 740](journal/740-the-reason-it-gives.md) records DG's acceptance
+of both recommendations, the fixes for 739's noticed items, the misreported
+heads that writing rule 10 down found, and the backtick placeholder that
+judging them exposed. It lists eleven choices made without DG, for his
+veto, and one offer, and filed two FLAGs:
+[a heredoc read as a word](tasks/bug-heredoc-sentinel-is-a-word.md) and
+[backticks in `${…}` operands](tasks/q-backtick-in-expansion-operand.md).
 
 ## Awaiting DG
 
-On 2026-12-26, 67 open tasks await DG's ruling: the 28 `kind: question`
-tasks and 39 others whose notes carry a `FLAG for DG`. To list them, from
+On 2026-12-26, 68 open tasks await DG's ruling: the 28 `kind: question`
+tasks and 40 others whose notes carry a `FLAG for DG`. To list them, from
 `notes/tasks`:
 
 ```sh
@@ -70,9 +81,9 @@ the [DD24 use-site audit](tasks/audit-dd24-use-site-list.md) (P1),
 record the six items done.
 
 Working the chain found further bugs, and the bug policy put each ahead of
-the next item. Those still open are among the 66 open bugs: one P1,
+the next item. Those still open are among the 67 open bugs: one P1,
 [a discarded call loses an attested global](tasks/bug-discarded-call-loses-attested-global.md)
-(native), 32 P2, 24 P3 and 9 P4. To list the open bugs by priority, from
+(native), 32 P2, 25 P3 and 9 P4. To list the open bugs by priority, from
 `notes/tasks`:
 
 ```sh
@@ -127,17 +138,19 @@ The other open P1 is the [C++ roadmap](tasks/cpp-current-main-roadmap.md).
 
 ## Last recorded gate
 
-[Journal 739](journal/739-what-runs-as-it-reads.md)'s gate passes on main
-at rows 8731802-8747207: 15406 checks, 7929 native and 7477 C. 15382
-passed, and 24 C checks were skipped. Its 74 first-ever ids were the 37
-new specs in each mode, as predicted; it recorded no retirements,
-failures, flips or ghosts. Compiler, converter and expand units pass
-320/34/36. Earlier gates are in their journals.
+[Journal 740](journal/740-the-reason-it-gives.md)'s final gate passes on
+main at rows 8778106-8793569: 15464 checks, 7959 native and 7505 C. 15440
+passed, and 24 C checks were skipped, the same as at journal 739. It
+followed two behaviour-preserving fixes the commit hook required, so it
+predicted no first-ever ids; the gate before it recorded the 30 expected.
+Neither recorded retirements, failures, flips or ghosts. Compiler,
+converter and expand units pass 320/34/36. Earlier gates are in their
+journals.
 
 <!-- BEGIN: mk-status (regenerated by contrib/status-update.sh) -->
 ## Current branch: main
 
-## Spec status: 15382 passing / 0 failing of 15406 (spec.db @ 6a24c4c7)
+## Spec status: 15440 passing / 0 failing of 15464 (spec.db @ 31b5eba0)
 
 _Regenerated 2026-12-26 by `mk status`. Edits inside this block will be
 overwritten; edit outside the BEGIN/END markers._

@@ -23,6 +23,10 @@ echo "${a[0]}"
 absolute path or define as function". The author wrote the DD#63 statement
 form, and `a[0]` can be neither an absolute path nor a function name.
 
+Journal 740 reworded SB5011's advice to "use an absolute path or a command on
+PATH, or define it as a function". Probed afterwards, dg4's code and position
+are unchanged, and so is the misfit: `a[0]` is not a command on PATH either.
+
 ## Controls (e2471a1c, both backends)
 
 - dg6, the spaced element assignment `a[0] = y`, prints `y`.

@@ -272,3 +272,22 @@ now does, so the cascade's false SB4072 joins it.
 DG deferred choosing the recovery approach. The bug stays open, with options
 (a)-(c) and the recommendation above unchanged, until he takes it up
 ([journal 733](../journal/733-the-stale-copy-was-mine.md)).
+
+## Backtick refusals, journal 740 (2026-12-26)
+
+Journal 740 moved the backtick refusal (SB5076) from validation into the
+parser, as journal 728 did for a3, so it now unwinds like any parse error:
+
+| Id | Program | Diagnostics | On 31b5eba0 |
+|---|---|---|---|
+| b1 | `fn f { /bin/echo `x`; }` / `f` | SB5076 1:18; SB4072 1:23 | SB5076 1:18 alone |
+| b2 | `fn f { /bin/echo `x` }` / `f` | SB5076 1:18 alone | same |
+| b3 | `{ `x`; }` | SB5076 1:3; SB4072 1:8 | SB5076 1:3 alone |
+| b4 | `fn f { /bin/echo `a` `b`; /bin/echo ok; }` / `f` | SB5076 1:18; SB4072 1:41 | SB5076 1:18 and 1:22 |
+| b5 | `if /bin/true { /bin/echo `x`; } else { /bin/echo y; }` | SB5076 1:26; SB4072 1:31 and 1:53 | SB5076 1:26 alone |
+
+b2 does not cascade because nothing separates the error from its `}`;
+handler128.18's program has that shape. As I read fix options (a)-(c), each
+removes the SB4072s in b1 and b3-b5 (b5 is k4's `else` shape). None brings
+back b4's second backtick, because under each one an error still ends its
+statement.
