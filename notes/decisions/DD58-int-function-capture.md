@@ -140,8 +140,8 @@ to status-less value intrinsics: `$(- strlen abc)` cannot consume the
 integer and also claim to discard a separate status that does not exist.
 Ordinary `$(strlen abc)` and arithmetic calls remain legal. This neither
 grants intrinsic redirect syntax nor forbids ordinary integer-value
-discard such as `- wait`. Intrinsic enforcement is separately queued in
-`reject-statusless-intrinsic-suppression` (journal 590).
+discard such as `- wait`. Journal 741 enforces the intrinsic rule
+(SB4076); journal 590 records the ruling.
 
 Quoting/interpolating one of these integer captures renders the integer
 under DD#30; it never substitutes the function's stdout instead.

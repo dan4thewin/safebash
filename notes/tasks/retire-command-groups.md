@@ -123,3 +123,10 @@ parser.rs:1419-1434; cited 1365-1380). Groups are still pinned by bc.g4-g8
 and bng.22/.23. `&&`/or-list blocks stay as `if` sugar. A pipe, redirect or
 `&` on a group is already refused by SB4022/SB4021/SB4024, which is not
 evidence for this retirement.
+
+Note, journal 741: `retire-suppression-on-compounds` landed, so `- { … }`
+no longer compiles. It is SB4014 at the `-` in both backends ("`-`
+suppresses one command, and a `{ }` group is a compound — put the `-` on
+each command inside…"). p518.23 retired with it, and p518.22 had retired
+earlier. csfx.17 keeps SB4021, which fires first. The other group
+permissions listed above are unchanged.

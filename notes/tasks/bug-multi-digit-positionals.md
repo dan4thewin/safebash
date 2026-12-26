@@ -111,3 +111,7 @@ reads argument 1 ([a]).
 FLAG for DG: gate 1 needs (a) accept `${N}` for every N >= 1 including leading
 zeros (the task's recommendation) or (b) accept only `${1}`-`${9}`, recorded
 as a DD75 addendum.
+
+Note, journal 741: once this task and `bug-digit-led-names` land, the
+`arith_to_ssa` unbound-fallback ICE recorded in `bug-digit-led-names` can be
+considered.

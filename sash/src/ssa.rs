@@ -204,6 +204,19 @@ pub(crate) enum CaptureRole {
     Exec,
 }
 
+/// DD#55: how a builtin that transfers control leaves the statement running
+/// it. A source `-` cannot prefix one (SB4076): it has no failure of its own
+/// to discard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ControlTransfer {
+    /// `return`: to the caller, which judges the status at the call.
+    Return,
+    /// `exit`, `fail`: out of the program, through EXIT or ERR (DD#128).
+    Termination,
+    /// `break`, `continue`: out of, or round, an enclosing loop.
+    Loop,
+}
+
 impl BuiltinCmd {
     /// Classify a raw command name into a [`BuiltinCmd`] variant.
     /// Unrecognized names map to [`BuiltinCmd::Other`].
@@ -509,6 +522,63 @@ impl BuiltinCmd {
             | Self::TableDeleteIdx => {
                 unreachable!("`from_name` never yields a compiler-internal opcode")
             }
+        }
+    }
+
+    /// DD#55: whether this builtin transfers control, and how — the commands a
+    /// source `-` cannot prefix.
+    ///
+    /// **Total over the enum on purpose — do not add a wildcard.** A new
+    /// builtin must say whether it leaves the statement that runs it.
+    pub(crate) fn control_transfer(self) -> Option<ControlTransfer> {
+        match self {
+            Self::Return => Some(ControlTransfer::Return),
+            Self::Exit | Self::Fail => Some(ControlTransfer::Termination),
+            Self::Break | Self::Continue => Some(ControlTransfer::Loop),
+            // Each runs to completion and continues with the next statement,
+            // or is never written in source (the compiler-internal opcodes).
+            Self::Cd
+            | Self::Close
+            | Self::Wait
+            | Self::Unset
+            | Self::Signal
+            | Self::Argv
+            | Self::Slice
+            | Self::Glob
+            | Self::Rglob
+            | Self::Read
+            | Self::Keys
+            | Self::Match
+            | Self::MatchAll
+            | Self::Attest
+            | Self::Exec
+            | Self::Nb
+            | Self::Echo
+            | Self::Write
+            | Self::Noop
+            | Self::Other
+            | Self::Test
+            | Self::Mapfile
+            | Self::Len
+            | Self::Strlen
+            | Self::Join
+            | Self::Sub
+            | Self::Gsub
+            | Self::Toupper
+            | Self::Tolower
+            | Self::Basename
+            | Self::Dirname
+            | Self::NegateTestResult
+            | Self::SetTestFromStatus
+            | Self::SetTestFromPipe
+            | Self::LetExit
+            | Self::TestValue
+            | Self::StoreBgPid
+            | Self::TrapSignal
+            | Self::SignalFlag
+            | Self::SignalCheckpoint
+            | Self::TableDelete
+            | Self::TableDeleteIdx => None,
         }
     }
 
@@ -3148,13 +3218,48 @@ impl IntrinsicVerdict {
 }
 
 /// Scalar-intrinsic verdicts, independent of value types and operational checks.
-/// Arity admission remains with each caller; absence says nothing about other results.
+/// Arity admission remains with each caller. Absence alone does not make a
+/// call value-only; [`capture_value_only`] is that classification.
 pub(crate) fn intrinsic_verdict(name: &str, arg_count: usize) -> Option<IntrinsicVerdict> {
     match name {
         "arg" | "getenv" if arg_count == 1 => Some(IntrinsicVerdict::Presence),
         "mkdtemp" => Some(IntrinsicVerdict::Creation),
         _ if BuiltinCmd::from_name(name).is_regex_value() => Some(IntrinsicVerdict::Match),
         _ => None,
+    }
+}
+
+/// DD#55 R3: whether a capture of the compiler's `name` with `arg_count`
+/// operands consumes the call's only result, leaving a `-` before it nothing
+/// to discard (SB4076).
+///
+/// The classification is by result, from the canonical tables. The call
+/// yields a value: an integer or text ([`crate::resolve::arith_denotation`]),
+/// or `argv`'s splat (DD#60, [`CaptureRole::Argv`]). It has no
+/// [`intrinsic_verdict`] beside that value. A function, an external or an
+/// output builtin captures stdout, so it is not judged here.
+///
+/// A lookup is judged in its two forms (DD#101). The bare form has a presence
+/// status; a literal default resolves absence and leaves none. Any other
+/// count is malformed, and SB4045 or SB5036 reports it.
+///
+/// `getcwd` is held. Whether its failure gains a recoverable status for
+/// `$(- getcwd)` to discard awaits DG's ruling in
+/// `notes/tasks/bug-intrinsic-failure-is-fabricated-success.md`.
+pub(crate) fn capture_value_only(name: &str, arg_count: usize) -> bool {
+    use crate::resolve::ArithDenotation as D;
+    if intrinsic_verdict(name, arg_count).is_some() {
+        return false;
+    }
+    match name {
+        "getcwd" => return false,
+        "arg" | "getenv" => return arg_count == 2,
+        _ => {}
+    }
+    match crate::resolve::arith_denotation(name) {
+        Some(D::Int | D::Str) => true,
+        Some(D::Statement) => BuiltinCmd::from_name(name).capture_role() == CaptureRole::Argv,
+        None => false,
     }
 }
 

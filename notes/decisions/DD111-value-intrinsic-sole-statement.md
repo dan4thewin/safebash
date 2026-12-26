@@ -55,8 +55,8 @@ even when the string is used; `$(- arg N)` / `$(- getenv NAME)` discard
 only presence and leave the value tainted. With a default, either
 lookup returns only a value, so an inner `-` discards nothing and rejects.
 The 2026-11-12/13 lookup changes are implemented in native and C
-(`require-getenv-status-handling`, journal 663); general statusless-prefix
-rejection remains with `reject-statusless-intrinsic-suppression`. Neither grants new
+(`require-getenv-status-handling`, journal 663). Journal 741 enforces the
+general statusless-prefix rejection (SB4076). Neither grants new
 statement-position meaning to an intrinsic or changes the sole-statement rule.
 
 DD135 adds `$(mkdtemp [DIR])`: a direct constructed pathname plus

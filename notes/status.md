@@ -9,54 +9,34 @@ this file are in its git history.
 
 ## Focus
 
-**What a program runs, and how its source says it (journals 739-740,
-2026-12-26).** DG ruled that a path a program will run holds only UTF-8 and
-no newline. Of my proposals he chose option B for reading a squashfs image,
-accepted items 1-5 and 7, and declined item 6, file-trust checks, as scope
-creep. [DD23](decisions/DD23-compile-time-path.md) rules 6-10 and its
-2026-12-26 addenda record the outcome:
+**Working the open compiler backlog (journal 741, 2026-12-26).** DG
+directed a pass over the open `kind: compiler` tasks that skips anything
+not fully determined, or large or complex.
+[Journal 741](journal/741-nothing-to-discard.md) gives each skip its reason
+and delivers the three determined tasks. A source `-` is now refused where
+it has nothing to discard:
 
-- A sysroot, directory or image, resolves as the kernel would with it
-  mounted at `/`: one component at a time, with at most 40 links. A
-  directory sysroot no longer reads the host's tree, and an image no longer
-  follows only a path's last link.
-- An image is listed once by `unsquashfs -lln` and parsed strictly. A
-  listing that does not parse exactly refuses the image, so a crafted name
-  or target can no longer forge an entry.
-- Every path a program runs is UTF-8 and legible, in its one plain
-  spelling. A command name, path or `exec` target written otherwise is
-  SB5117; a PATH match that breaks the rule is SB5011. A path holding a
-  newline no longer splits the manifest.
-- Source text holds no control character but TAB and LF, no invisible one,
-  and neither line nor paragraph separator: SB4081,
-  [DD142](decisions/DD142-source-text.md). A CRLF file and a leading
-  byte-order mark are refused. `sash-convert` copies such characters, and
-  sash refuses the result.
-- A command name or `exec` target is one bare word if its name has a bare
-  spelling, and otherwise one single-quoted or `$'…'` word (rule 10;
-  SB5096, SB4074). The parser judges every head except a bare word with a
-  bare spelling, so SB5011's "variable or expansion" reason reaches only a
-  head with a part known at runtime. A relative `exec` target is SB5051,
-  as a relative head is.
-- An unquoted backtick is a token with no text, refused with SB5076 where
-  it stands ([DD67](decisions/DD67-native-syntax-sugar-policy.md)).
+- on a capture whose builtin returns only its value, such as
+  `$(- strlen s)` (SB4076);
+- on `return`, `exit`, `fail`, `break` and `continue` (SB4076);
+- before a `{ }` group, an `if`, a loop or a `[[ ]]` dispatch (SB4014).
 
-[Journal 739](journal/739-what-runs-as-it-reads.md) fixed the
-[newline manifest bug](tasks/bug-manifest-splits-newline-path.md) and closed
-the [non-UTF-8 match](tasks/non-utf8-resolved-command-paths.md) as decided.
-[Journal 740](journal/740-the-reason-it-gives.md) records DG's acceptance
-of both recommendations, the fixes for 739's noticed items, the misreported
-heads that writing rule 10 down found, and the backtick placeholder that
-judging them exposed. It lists eleven choices made without DG, for his
-veto, and one offer, and filed two FLAGs:
-[a heredoc read as a word](tasks/bug-heredoc-sentinel-is-a-word.md) and
-[backticks in `${…}` operands](tasks/q-backtick-in-expansion-operand.md).
+It also records two rulings. A heredoc becomes a scanner fatal, which is
+[in the backlog](tasks/bug-heredoc-sentinel-is-a-word.md), and backticks in
+`${…}` operands stay as they are. Journals 739 and 740 covered what a
+program runs and how its source spells it
+([DD23](decisions/DD23-compile-time-path.md) rules 6-10,
+[DD142](decisions/DD142-source-text.md)).
 
 ## Awaiting DG
 
-On 2026-12-26, 68 open tasks await DG's ruling: the 28 `kind: question`
-tasks and 40 others whose notes carry a `FLAG for DG`. To list them, from
-`notes/tasks`:
+On 2026-12-26, 67 open tasks await DG's ruling: the 28 `kind: question`
+tasks and 39 others whose notes carry a `FLAG for DG`. Journal 741 added
+two: whether a program may handle a
+[`getcwd` failure](tasks/bug-intrinsic-failure-is-fabricated-success.md)
+(a P2 bug, which also asks DG to confirm `random`'s disposition), and
+whether [binding a reserved name](tasks/q-reserved-name-writes.md) is
+refused at the binder. To list them all, from `notes/tasks`:
 
 ```sh
 grep -l '^kind: question' $(grep -l '^status: open' *.md)
@@ -64,12 +44,15 @@ grep -l 'FLAG for DG' $(grep -L '^kind: question' $(grep -l '^status: open' *.md
 ```
 
 Most journals since 720 also list the choices made without DG, for his
-veto.
+veto; journal 741 lists ten.
 
 ## Next
 
-The fourteen-item chain DG directed on 2026-12-11 has eight items left, in
-order:
+In the compiler-backlog pass, the next determined tasks are
+[regex literal argument validation](tasks/regex-literal-argument-validation.md)
+(P2) and [a dynamic `join` separator](tasks/join-dynamic-separator.md) (P3).
+
+The chain DG directed on 2026-12-11 has eight items left, in order:
 [uniform caught attest and prompt EXIT](tasks/uniform-caught-attest-prompt-exit.md),
 the [DD24 use-site audit](tasks/audit-dd24-use-site-list.md) (P1),
 [splat checks in capture operands](tasks/bug-splat-check-skips-capture-bodies.md),
@@ -77,13 +60,11 @@ the [DD24 use-site audit](tasks/audit-dd24-use-site-list.md) (P1),
 [map-literal drops](tasks/bug-map-literal-drops-elements.md),
 [`wait` pid truncation](tasks/bug-wait-pid-selector-truncation.md),
 [`readline` error as EOF](tasks/bug-readline-error-reported-as-eof.md) and
-[hoisting order](tasks/q-capture-hoisting-order.md). Journals 695-720
-record the six items done.
+[hoisting order](tasks/q-capture-hoisting-order.md).
 
-Working the chain found further bugs, and the bug policy put each ahead of
-the next item. Those still open are among the 67 open bugs: one P1,
+67 bugs are open: one P1,
 [a discarded call loses an attested global](tasks/bug-discarded-call-loses-attested-global.md)
-(native), 32 P2, 25 P3 and 9 P4. To list the open bugs by priority, from
+(native), 32 P2, 25 P3 and 9 P4. To list them by priority, from
 `notes/tasks`:
 
 ```sh
@@ -138,19 +119,17 @@ The other open P1 is the [C++ roadmap](tasks/cpp-current-main-roadmap.md).
 
 ## Last recorded gate
 
-[Journal 740](journal/740-the-reason-it-gives.md)'s final gate passes on
-main at rows 8778106-8793569: 15464 checks, 7959 native and 7505 C. 15440
-passed, and 24 C checks were skipped, the same as at journal 739. It
-followed two behaviour-preserving fixes the commit hook required, so it
-predicted no first-ever ids; the gate before it recorded the 30 expected.
-Neither recorded retirements, failures, flips or ghosts. Compiler,
-converter and expand units pass 320/34/36. Earlier gates are in their
-journals.
+[Journal 741](journal/741-nothing-to-discard.md)'s gate passed at rows
+8793570-8809051: 15482 checks, 7968 native and 7514 C. 15458 passed, and
+24 C checks were skipped. It predicted, and found, 68 first-ever ids and 50
+retirements (34 and 25 per mode), with no failures, flips or ghosts.
+Compiler, converter and expand units pass 320/34/36. Earlier gates are in
+their journals.
 
 <!-- BEGIN: mk-status (regenerated by contrib/status-update.sh) -->
 ## Current branch: main
 
-## Spec status: 15440 passing / 0 failing of 15464 (spec.db @ 31b5eba0)
+## Spec status: 15458 passing / 0 failing of 15482 (spec.db @ 33a98b62)
 
 _Regenerated 2026-12-26 by `mk status`. Edits inside this block will be
 overwritten; edit outside the BEGIN/END markers._

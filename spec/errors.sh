@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup errors
-plan=755
+plan=779
 echo "1..$plan" >&3
 
 set +e
@@ -788,7 +788,7 @@ run_sash '/bin/echo abc | ! - /bin/grep -q z'
 run_sash 'f() { return ! /bin/echo abc | /bin/grep -q z }
 if f; then echo T; fi'
 [[ $rc != 0 && -z $out && $err == *SB4040* ]]; chk bng.12
-# bng.13-bng.25 (journal 537; DD#70 2026-10-26): `-` and `!` on one stage are
+# bng.13-bng.26 (journal 537; DD#70 2026-10-26): `-` and `!` on one stage are
 # SB4019 wherever they meet, an unconsumed terminal `!` is SB4018, and a `!` on
 # a `{ }` group in a condition is still a group condition.
 # bng.13 `! - a | b` is bng.11's `! -` at the head of a pipeline; it was
@@ -854,12 +854,17 @@ if f { echo y } else { echo n }'
 #        operand
 run_sash 'if ! for x in a b { echo $x } || /bin/true { echo y }'
 [[ $rc = 0 && $out = $'a\nb\ny' && -z $rerr ]]; chk bng.24
-# bng.25 (positive) `- until` parses like `- while`; it was SB4014
-#        "expected expression" at its condition
+# bng.25 pinned that `- until` parses like `- while` (it was SB4014
+#        "expected expression" at its condition). It is retired, journal 741:
+#        `-` before any compound is now refused (DD#55). bng.26 keeps the
+#        parse honest, since only a parsed `until` reaches the refusal, whose
+#        message names the loop.
 run_sash 'int n=0
 - until (( n >= 2 )) { n+=1 }
 echo "$n"'
-[[ $rc = 0 && $out = "2" && -z $rerr ]]; chk bng.25
+[[ $rc != 0 && -z $out \
+   && $err == *':2:1: error [SB4014] `-` suppresses one command, and an `until` loop is a compound'* \
+   && $err == *'`until … { - cmd }`'* ]]; chk bng.26
 
 # e.b70.fndisc `f || :` does NOT discard a `-> int` function's return.
 # DD#70 offered `|| :` as the discard for an `-> int` function, but by DD#74
@@ -4002,11 +4007,10 @@ echo "[$x]"'
 # from the command's operands (DD#55 2026-10-30), so fail's /bin/false aborts.
 # supval.7, .8 and .18-.21 printed fail's output before that.
 # Bypass taint only to reach these status/lowering checks (DD#127).
-SASH_CFLAGS=--no-taint run_sash 'fn boom { echo token; /bin/false }
-str x=$(- toupper $(boom))
-echo "[$x]"'
-[[ $rc = 1 && -z $out && -z $err && $rerr == *'/bin/false: command failed (exit 1)'* ]]; chk migratea.59
-
+# migratea.59, .61 and .62 spelled this with `toupper`, `basename` and
+# `strlen`, which return only their value: `-` on such a capture is SB4076
+# now (journal 741), so they are retired. regex.sh's regexresult.27 keeps
+# the claim for an in-process head that has a status to discard.
 SASH_CFLAGS=--no-taint run_sash 'fn boom { echo token; /bin/false }
 str x=$(- echo $(boom))
 echo "[$x]"'
@@ -4099,16 +4103,6 @@ echo after'
    && $err == *"function 'speak' returns nothing"* ]]; chk supval.17
 
 SASH_CFLAGS=--no-taint run_sash 'fn boom { echo token; /bin/false }
-str x=$(- basename $(boom))
-echo "$x"'
-[[ $rc = 1 && -z $out && -z $err && $rerr == *'/bin/false: command failed (exit 1)'* ]]; chk migratea.61
-
-SASH_CFLAGS=--no-taint run_sash 'fn boom { echo token; /bin/false }
-int n=$(- strlen $(boom))
-echo "$n"'
-[[ $rc = 1 && -z $out && -z $err && $rerr == *'/bin/false: command failed (exit 1)'* ]]; chk migratea.62
-
-SASH_CFLAGS=--no-taint run_sash 'fn boom { echo token; /bin/false }
 str x=$(- /bin/echo $(boom))
 echo "[$x]"'
 [[ $rc = 1 && -z $out && -z $err && $rerr == *'/bin/false: command failed (exit 1)'* ]]; chk migratea.63
@@ -4155,14 +4149,189 @@ SASH_CFLAGS=--no-taint run_sash 'echo $(- getpid extra)'
 SASH_CFLAGS=--no-taint run_sash 'echo $(- wait 1 2)'
 [[ $rc != 0 && -z $out && $err == *SB4045* && $err == *'got 2'* ]]; chk supval.30
 
+# supval.31 and supval.33 meet SB4076 as well since journal 741 (`status`
+# returns only its value); each still pins its own SB5012. supval.32, a
+# handled `$(- status)` that compiled, is retired: supval.44 pins the
+# inverted contract.
 run_sash 'echo $(- status)'
 [[ $rc != 0 && -z $out && $err == *SB5012* ]]; chk supval.31
 
-run_sash 'if /bin/false { : } else { echo $(- status) }'
-[[ $rc = 0 && $out = 1 && -z $err && -z $rerr ]]; chk supval.32
-
 run_sash '- /bin/false; echo $(- status)'
 [[ $rc != 0 && -z $out && $err == *SB5012* ]]; chk supval.33
+
+# supval.36-supval.47: a builtin that returns only its value gives `-` nothing
+# to discard in a capture, because the capture consumes that value (DD#55
+# rule 2; journal 741). Each refusal is the program's only diagnostic,
+# and each control (the same program without `-`) compiles. A builtin with a
+# status of its own keeps `-`: `match` and `sub` (DD#132), `mkdtemp`, a bare
+# `getenv` or `arg` (DD#101). The defaulted lookups are lookup.25/.26, and
+# arity is checked first (supval.23, .29, .30).
+run_sash 'int n=$(- strlen abc)
+echo "$n"'
+[[ $rc != 0 && -z $out && $(grep -c 'error \[SB' <<< "$err") = 1 \
+   && $err == *':1:9: error [SB4076] `strlen` returns only its value, which the capture consumes, so `-` has nothing to discard — use `$(strlen …)` without `-`'* ]]; chk supval.36
+
+run_sash 'echo "[$(- toupper b)]"'
+[[ $rc != 0 && -z $out && $(grep -c 'error \[SB' <<< "$err") = 1 \
+   && $err == *':1:10: error [SB4076] `toupper` returns only its value'* \
+   && $err == *'use `$(toupper …)` without `-`'* ]]; chk supval.37
+
+# ... a builtin that takes no argument is advised without `…`
+run_sash 'echo $(- epochseconds)'
+[[ $rc != 0 && -z $out && $(grep -c 'error \[SB' <<< "$err") = 1 \
+   && $err == *':1:8: error [SB4076] `epochseconds` returns only its value'* \
+   && $err == *'use `$(epochseconds)` without `-`'* ]]; chk supval.38
+
+# ... a capture nested in a call's argument
+run_sash 'fn f { echo "<$1>" }
+str x=$(f "$(- basename /a/b)")
+echo "$x"'
+[[ $rc != 0 && -z $out && $(grep -c 'error \[SB' <<< "$err") = 1 \
+   && $err == *':2:14: error [SB4076] `basename` returns only its value'* ]]; chk supval.39
+
+# ... `join args` in a body (81.54 made that function variadic)
+run_sash 'fn f { str s=$(- join args); echo "[$s]" }
+f a b c'
+[[ $rc != 0 && -z $out && $(grep -c 'error \[SB' <<< "$err") = 1 \
+   && $err == *':1:16: error [SB4076] `join` returns only its value'* ]]; chk supval.40
+
+# ... the splats a for-loop iterates (peel.8 and peel.6 iterated these)
+run_sash 'int n=0
+for a in $(- argv) { _="${a:!}"; (( n += 1 )) }
+echo "$n"' p q
+[[ $rc != 0 && -z $out && $(grep -c 'error \[SB' <<< "$err") = 1 \
+   && $err == *':2:12: error [SB4076] `argv` returns only its value'* \
+   && $err == *'use `$(argv)` without `-`'* ]]; chk supval.41
+
+run_sash 'map m=([b]=2 [a]=1)
+for k in $(- keys m) { echo "$k" }'
+[[ $rc != 0 && -z $out && $(grep -c 'error \[SB' <<< "$err") = 1 \
+   && $err == *':2:12: error [SB4076] `keys` returns only its value'* ]]; chk supval.42
+
+# ... `wait`, whose value is the reaped pid (DD#126), and `status`, whose
+#     value is the status being handled; the capture binds either one
+#     (misc.sh's cap.99 spelled `$(- wait)`; supval.32 compiled `$(- status)`)
+run_sash 'int w=$(- wait)
+echo "$w"'
+[[ $rc != 0 && -z $out && $(grep -c 'error \[SB' <<< "$err") = 1 \
+   && $err == *':1:9: error [SB4076] `wait` returns only its value'* \
+   && $err == *'use `$(wait)` without `-`'* ]]; chk supval.43
+
+run_sash 'if /bin/false { : } else { echo $(- status) }'
+[[ $rc != 0 && -z $out && $(grep -c 'error \[SB' <<< "$err") = 1 \
+   && $err == *':1:35: error [SB4076] `status` returns only its value'* ]]; chk supval.44
+
+# ... an array-literal element, which --no-taint does not change
+SASH_CFLAGS=--no-taint run_sash 'array a=("$(- tolower B)" c)
+echo "${a[0]}${a[1]}"'
+[[ $rc != 0 && -z $out && $(grep -c 'error \[SB' <<< "$err") = 1 \
+   && $err == *':1:13: error [SB4076] `tolower` returns only its value'* ]]; chk supval.45
+
+# ... interpolated into a string
+run_sash 'str s="pre$(- strlen abcd)post"
+echo "$s"'
+[[ $rc != 0 && -z $out && $(grep -c 'error \[SB' <<< "$err") = 1 \
+   && $err == *':1:13: error [SB4076] `strlen` returns only its value'* ]]; chk supval.46
+
+# ... a `[[ ]]` operand
+run_sash 'if [[ $(- toupper b) == B ]] { echo y }'
+[[ $rc != 0 && -z $out && $(grep -c 'error \[SB' <<< "$err") = 1 \
+   && $err == *':1:9: error [SB4076] `toupper` returns only its value'* ]]; chk supval.47
+
+# dashxfer.1-dashxfer.9: `-` before `return`, `exit`, `fail`, `break` or
+# `continue` has nothing to discard (DD#55; journal 741). A return hands its
+# status to the caller, which may discard it at the call; exit and fail end
+# the program; a loop transfer has no failure of its own. Each refusal is the
+# program's only diagnostic, and each control (the same program without `-`)
+# compiles.
+run_sash 'fn f { echo a; - return }
+f'
+[[ $rc != 0 && -z $out && $(grep -c 'error \[SB' <<< "$err") = 1 \
+   && $err == *':1:16: error [SB4076] `-` has nothing to discard on `return` — a `return` hands its status to the caller, which may discard it at the call (`- f`). Drop the `-`'* ]]; chk dashxfer.1
+
+run_sash 'fn f { - return 3 }
+f || echo "s $?"'
+[[ $rc != 0 && -z $out && $(grep -c 'error \[SB' <<< "$err") = 1 \
+   && $err == *':1:8: error [SB4076] `-` has nothing to discard on `return`'* ]]; chk dashxfer.2
+
+# ... a return that forwards a call's status
+run_sash 'fn g { return 4 }
+fn f { echo a
+- return g }
+f || echo "s $?"'
+[[ $rc != 0 && -z $out && $(grep -c 'error \[SB' <<< "$err") = 1 \
+   && $err == *':3:1: error [SB4076] `-` has nothing to discard on `return`'* ]]; chk dashxfer.3
+
+run_sash '- exit; echo resumed'
+[[ $rc != 0 && -z $out && $(grep -c 'error \[SB' <<< "$err") = 1 \
+   && $err == *':1:1: error [SB4076] `-` has nothing to discard on `exit` — it ends the program, and no prefix makes it resumable. Drop the `-`'* ]]; chk dashxfer.4
+
+run_sash 'fn f { echo a; - fail 2 }
+f'
+[[ $rc != 0 && -z $out && $(grep -c 'error \[SB' <<< "$err") = 1 \
+   && $err == *':1:16: error [SB4076] `-` has nothing to discard on `fail` — it ends the program'* ]]; chk dashxfer.5
+
+run_sash 'for x in a b { echo "$x"; - break }'
+[[ $rc != 0 && -z $out && $(grep -c 'error \[SB' <<< "$err") = 1 \
+   && $err == *':1:27: error [SB4076] `-` has nothing to discard on `break` — a loop transfer has no failure of its own. Drop the `-`'* ]]; chk dashxfer.6
+
+run_sash 'for x in a b { for y in c d { echo "$x$y"; - continue 2 } }'
+[[ $rc != 0 && -z $out && $(grep -c 'error \[SB' <<< "$err") = 1 \
+   && $err == *':1:44: error [SB4076] `-` has nothing to discard on `continue`'* ]]; chk dashxfer.7
+
+# ... in a handler
+run_sash 'EXIT { echo bye; - exit 11 }
+echo main'
+[[ $rc != 0 && -z $out && $(grep -c 'error \[SB' <<< "$err") = 1 \
+   && $err == *':1:18: error [SB4076] `-` has nothing to discard on `exit`'* ]]; chk dashxfer.8
+
+SASH_CFLAGS=--no-taint run_sash 'int n=0
+while (( n < 3 )) { n+=1; - break 1 }
+echo "$n"'
+[[ $rc != 0 && -z $out && $(grep -c 'error \[SB' <<< "$err") = 1 \
+   && $err == *':2:27: error [SB4076] `-` has nothing to discard on `break`'* ]]; chk dashxfer.9
+
+# dashcmp.1-dashcmp.7: `-` suppresses one command, so before a compound (a
+# `{ }` group, an `if`, a loop) or a `[[ ]]` dispatch it is refused, naming
+# where the `-` belongs (DD#55; journal 741). bng.26, termination.sh and
+# pipe_functions.sh pin the spellings that used to compile.
+run_sash '- if /bin/true { echo y }'
+[[ $rc != 0 && -z $out && $(grep -c 'error \[SB' <<< "$err") = 1 \
+   && $err == *':1:1: error [SB4014] `-` suppresses one command, and an `if` is a compound — put the `-` on each command inside whose failure you mean to discard: `if … { - cmd }`'* ]]; chk dashcmp.1
+
+run_sash '- for x in a b { echo "$x" }'
+[[ $rc != 0 && -z $out && $(grep -c 'error \[SB' <<< "$err") = 1 \
+   && $err == *':1:1: error [SB4014] `-` suppresses one command, and a `for` loop is a compound'* \
+   && $err == *'`for … { - cmd }`'* ]]; chk dashcmp.2
+
+run_sash 'str x=b
+- [[ $x == a { echo A } b { echo B } ]]'
+[[ $rc != 0 && -z $out && $(grep -c 'error \[SB' <<< "$err") = 1 \
+   && $err == *':2:1: error [SB4014] `-` suppresses one command, and a `[[ ]]` dispatch is a compound'* \
+   && $err == *'`[[ $x == pat { - cmd } ]]`'* ]]; chk dashcmp.3
+
+# ... nested in other compounds
+run_sash 'for x in a b { if /bin/true { - while /bin/false { echo "$x" } } }'
+[[ $rc != 0 && -z $out && $(grep -c 'error \[SB' <<< "$err") = 1 \
+   && $err == *':1:31: error [SB4014] `-` suppresses one command, and a `while` loop is a compound'* ]]; chk dashcmp.4
+
+# ... in handlers
+run_sash 'echo main
+EXIT { - { echo bye } }'
+[[ $rc != 0 && -z $out && $(grep -c 'error \[SB' <<< "$err") = 1 \
+   && $err == *':2:8: error [SB4014] `-` suppresses one command, and a `{ }` group is a compound'* \
+   && $err == *'`{ - cmd }`'* ]]; chk dashcmp.5
+
+run_sash 'echo main
+ERR { - for x in a { echo "$x" } }'
+[[ $rc != 0 && -z $out && $(grep -c 'error \[SB' <<< "$err") = 1 \
+   && $err == *':2:7: error [SB4014] `-` suppresses one command, and a `for` loop is a compound'* ]]; chk dashcmp.6
+
+# ... a pipeline's last stage
+run_sash '/bin/printf "a\nb\n" | - until ! readline x { echo "got ${x:!}" }
+echo after'
+[[ $rc != 0 && -z $out && $(grep -c 'error \[SB' <<< "$err") = 1 \
+   && $err == *':1:24: error [SB4014] `-` suppresses one command, and an `until` loop is a compound'* ]]; chk dashcmp.7
 
 run_sash 'if /bin/true { echo branch; }; echo "$?"'
 [[ $rc != 0 && -z $out && $err == *SB5012* && $err == *'handling scope has ended'* ]]; chk diagmsg.2
@@ -4458,9 +4627,12 @@ SASH_CFLAGS=--no-taint run_sash '- [[ $(/bin/false) == x ]]
 echo after'
 [[ $rc = 1 && -z $out && -z $err && $rerr == *'/bin/false: command failed (exit 1)'* ]]; chk noreach.11
 
-# noreach.12 a value intrinsic's argument capture
-SASH_CFLAGS=--no-taint run_sash 'int n=$(- strlen $(/bin/false))
-echo "$n"'
+# noreach.12 an intrinsic's argument capture. (It was `$(- strlen …)`; since
+#            journal 741 that `-` is SB4076, because `strlen` returns only
+#            its value. A bare `getenv` has a presence status to discard,
+#            DD#101.)
+SASH_CFLAGS=--no-taint run_sash 'str x=$(- getenv "$(/bin/false)")
+echo "[$x]"'
 [[ $rc = 1 && -z $out && -z $err && $rerr == *'/bin/false: command failed (exit 1)'* ]]; chk noreach.12
 
 # noreach.13 a stage's operand capture in a capture condition

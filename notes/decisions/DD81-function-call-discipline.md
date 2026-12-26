@@ -484,7 +484,8 @@ Batch-531 F5 unit B (journal 543).
   `81.54`). `-` changes how a status is checked (DD#55), not what runs, and
   `join` is an intrinsic, so this is not `-` on a user function
   (`q-suppression-on-user-functions`).~~ DD55 now rejects status-less
-  value-intrinsic suppression; ordinary `$(join args)` remains whole-args access.
+  value-intrinsic suppression (SB4076; journal 741 retired `81.54`);
+  ordinary `$(join args)` remains whole-args access.
 - **`$(keys args)` is not whole-args access.** Part B and the table above
   list it, but `keys` takes a map, so it is SB4030 (`75.100`). The scan no
   longer looks for it.

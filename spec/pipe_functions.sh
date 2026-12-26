@@ -331,17 +331,23 @@ echo after'
 run_sash 'while read A | read B; do echo x; done'
 [[ $rc != 0 && -z $out \
    && $err == *':1:7: error [SB4022] `read` runs in this process only as a pipeline'\''s last stage'* ]]; chk pf.46
-# pf.47 (positive) a suppressed reader loop as the last stage (ICE)
+# pf.47 and pf.48 (positive) ran a suppressed reader loop as the last stage,
+#       and in a condition (each had been an ICE). They are retired, journal
+#       741: `-` before a loop is refused (DD#55), so pf.88 and pf.89 pin
+#       the refusal. A reader's own failure is handled by a condition
+#       (p518.21).
 run_sash '/bin/echo a | - while readline x { echo "got ${x:!}" }
 echo after'
-[[ $rc = 0 && $out = $'got a\nafter' && -z $rerr ]]; chk pf.47
-# pf.48 (positive) ... in a condition (ICE)
+[[ $rc != 0 && -z $out \
+   && $err == *':1:15: error [SB4014] `-` suppresses one command, and a `while` loop is a compound'* \
+   && $err == *'`while … { - cmd }`'* ]]; chk pf.88
 run_sash 'if /bin/printf "a\nb\n" | - while readline x { echo "got ${x:!}" } {
   echo t
 } else {
   echo f
 }'
-[[ $rc = 0 && $out = $'got a\ngot b\nt' && -z $rerr ]]; chk pf.48
+[[ $rc != 0 && -z $out \
+   && $err == *':1:27: error [SB4014] `-` suppresses one command, and a `while` loop is a compound'* ]]; chk pf.89
 # pf.84 (positive) `a | - readline y` in a captured function (was pf.49, the
 #       same statements as an anonymous capture body, which DD#139 retired:
 #       native died with the bare-command bug, and gcc rejected the C output)
@@ -566,16 +572,25 @@ run_sash_under 'if echo data | readline x { echo ${x:!} } else { echo $(status) 
     strace -qq -o fault.log -e inject=pipe2:error=EMFILE:when=1
 [[ $rc = 0 && $out = 1 && -z $rerr ]]; chk p518.21
 
+# errmig.54 a fork failure under `-` is still fatal, and ERR sees the reader's
+#           target unchanged (DD#130). It was `- { echo data | read a }`;
+#           `-` before a group is refused since journal 741, so it now
+#           prefixes the stage.
 run_sash_under 'array a=(old)
 ERR { - echo "${a[0]:!}" }
-- { echo data | read a }
+- echo data | read a
 echo ${a[0]:!}' strace -qq -o fault.log -e inject=clone:error=EAGAIN:when=1
 [[ $rc = 1 && $out = old && -z $err \
    && $rerr = './test_bin: fork: error 11' ]]; chk errmig.54
 
-run_sash_under '- { echo data | while readline x { attest x [[ -n $x ]]; echo $x } }
-echo continued' strace -qq -o fault.log -e inject=pipe2:error=EMFILE:when=1
-[[ $rc = 0 && $out = continued && -z $rerr ]]; chk p518.23
+# p518.23 suppressed a pipe2 failure by wrapping the pipeline in `- { … }`.
+# It is retired (journal 741): `-` before a group is refused (DD#55), rather
+# than kept as a way to discard a fatal construction fault (DD#130). A
+# reader's construction failure is handled by a condition (p518.21).
+run_sash '- { echo data | while readline x { attest x [[ -n $x ]]; echo $x } }
+echo continued'
+[[ $rc != 0 && -z $out \
+   && $err == *':1:1: error [SB4014] `-` suppresses one command, and a `{ }` group is a compound'* ]]; chk p518.31
 
 rm -f finished
 run_sash_under 'if /bin/sh -c "sleep 0.05; echo done > finished" | /bin/cat | readline x { attest x [[ -n $x ]]; echo $x } else { /bin/cat finished }' \

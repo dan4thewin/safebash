@@ -1,5 +1,6 @@
 title: "A `-` never prefixes a compound (`{`, `if`, `while`, `until`, `for`, `case`)"
-status: open
+status: done
+outcome: pushed
 priority: P3
 kind: compiler
 component: [sash]
@@ -8,6 +9,40 @@ gates:
   - "`dash_prefixes_command` (parser.rs) rejects a `-` before a compound, with a diagnostic that says to put the `-` on the command inside, in both backends"
   - "the six spec lines below are rewritten or re-pinned to the new diagnostic"
   - "DD#55 and DD#70 say a `-` prefixes one command"
+
+## Delivered, journal 741
+
+A `-` before a `{ }` group, `if`, `while`, `until`, `for` or a DD#66
+`[[ ]]` dispatch is SB4014 at the `-`, in native and C, naming where the
+prefix belongs: "`-` suppresses one command, and an `if` is a compound —
+put the `-` on each command inside whose failure you mean to discard:
+`if … { - cmd }`". `case` stays SB4029.
+
+1. The refusal sits at a different site from the one gate 1 names, for
+   DG's veto. `dash_prefixes_command` still admits the compound so that
+   it parses, and `suppression_target_error` refuses the finished
+   statement from `check_rejected`. A fatal error at the `-` inside a
+   `{ }` body would cascade into a spurious SB4072 at its `}`
+   (`bug-parse-error-in-block-cascades-sb4072`, deferred). A form that
+   another rule forbids keeps that rule's answer: `! - {` is SB4019 and
+   `- { } 2>f` is SB4021. dashcmp.1–7 pin the refusal, each as its
+   program's only diagnostic, including a compound nested in two others
+   (.4), EXIT and ERR handlers (.5, .6) and a final pipeline stage (.7).
+2. The six lines: bng.25 is retired for bng.26, which keeps `- until`'s
+   parse honest by pinning the refusal that names it. csfx.17 is
+   unchanged, since SB4021 still answers first. pf.47/.48 are retired for
+   pf.88/.89. errmig.54, p518.22's successor since journal 664, now puts
+   the `-` on the stage. p518.23 is retired for p518.31. w5 is dashcmp.7.
+3. DD#55 says the ban is enforced, and DD#70 says the prefixed `X` is one
+   command or call. DD#122 rule 5's `-` half now cites pf.88/.89 and
+   dashcmp.7.
+
+The ids are first-ever, and every one was red on journal 740's binary.
+Discarding `suppression_target_error`'s answer turned 22 red natively:
+the 11 above (dashcmp.1–7, bng.26, pf.88/.89, p518.31) and the 11
+control-transfer specs that share the check. The predicted gate passed.
+
+## As filed
 
 DG, 2026-10-30 (`q-suppression-on-user-functions`, "Rulings, 2026-10-30"):
 "suppression should never apply to a construct like for or while". This

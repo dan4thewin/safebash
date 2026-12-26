@@ -14,20 +14,19 @@ fn check_intrinsic_capture(expr: &Expr, state: &VersionState) {
     let Some((stmt, name, c)) = single_command_subst(expr) else {
         return;
     };
-    let discarded = matches!(stmt.kind, StmtKind::Suppressed(_));
-    let call = call_spelling(&name, c);
-    let result = intrinsic_verdict(&name, c.args.len()).and_then(IntrinsicVerdict::required_use);
-    let what = match (discarded, name.as_str(), result, c.args.len()) {
-        (true, "arg" | "getenv", _, 2) => format!(
-            "[SB4076] a defaulted `{name}` lookup returns only text, so `-` has nothing \
-             to discard — use `$({call})` without `-`"
-        ),
-        (false, _, Some(result), _) => format!(
-            "[SB4018] `{name}` returns text and a {result} — consume the {result} \
-             with `if x=$({call}) {{ … }}`, or discard it with `$(- {call})`"
-        ),
-        _ => return,
+    if matches!(stmt.kind, StmtKind::Suppressed(_)) {
+        return;
+    }
+    let Some(result) =
+        intrinsic_verdict(&name, c.args.len()).and_then(IntrinsicVerdict::required_use)
+    else {
+        return;
     };
+    let call = call_spelling(&name, c);
+    let what = format!(
+        "[SB4018] `{name}` returns text and a {result} — consume the {result} \
+         with `if x=$({call}) {{ … }}`, or discard it with `$(- {call})`"
+    );
     let at = expr.span;
     state
         .expr_diagnostics
@@ -80,7 +79,7 @@ fn check_function_capture(expr: &Expr, state: &VersionState) {
 
 /// The call as the capture advice spells it back: its arguments, which the
 /// advice does not need, elided as `…`.
-fn call_spelling(name: &str, c: &Command) -> String {
+pub(crate) fn call_spelling(name: &str, c: &Command) -> String {
     if c.args.is_empty() {
         name.to_string()
     } else {

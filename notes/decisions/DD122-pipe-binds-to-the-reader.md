@@ -303,7 +303,8 @@ statement, beneath its `-`/`!` marks (`Statement::stage_marks`), is a
   SB4073 (a last-stage loop that never reads the pipe) name the loop the
   user wrote: SB4073 said `while` for an `until`.
 
-DD#55's later compound-prefix ban also rejects `-` on the final loop.
+DD#55's later compound-prefix ban also rejects `-` on the final loop:
+SB4014 since journal 741 (pf.88, pf.89; errors.sh dashcmp.7).
 DD#55/DD#70 treat it as resultless: its body remains checked, and
 unsuppressed producer status supplies the separate pipeline aggregate.
 This does not withdraw the status-handling forms on final
@@ -311,7 +312,8 @@ This does not withdraw the status-handling forms on final
 
 A mark on a reader no longer changes its taint (DD#24 addendum 2026-10-26).
 
-Specs: pipe_functions.sh pf.35-pf.68 (pf.52, `a | b &`, is DD#55's);
+Specs: pipe_functions.sh pf.35-pf.68 (pf.52, `a | b &`, is DD#55's;
+~~pf.47, pf.48~~ are retired by journal 741 for pf.88, pf.89);
 coverage.sh cov.182 (now pins SB5069 with `&&`, since `read A | read B` is
 SB4022 by pf.46); taint.sh 24.22-24.25, ~~24.28, 24.29~~ 24.30-24.32
 (re-expressed 2026-12-14, journal 718). Journal 537.

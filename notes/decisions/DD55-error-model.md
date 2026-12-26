@@ -250,8 +250,10 @@ subsequent 2026-11-08 ruling rejects arithmetic prefixes. Operand captures
 remain checked, including inside an arithmetic write; lowering that write
 cannot create permission to suppress a command nested in its expression.
 
-The existing ban on compound prefixes remains
-`retire-suppression-on-compounds`. DD88/DD101 capture conditions remain
+The ban on compound prefixes is enforced: `-` before a `{ }` group, an
+`if`, a loop or a `[[ ]]` dispatch is SB4014 at the `-`, naming where the
+prefix belongs (`retire-suppression-on-compounds`, journal 741).
+DD88/DD101 capture conditions remain
 legal handling forms; they do not license an outer assignment `-`.
 No body, operand, taint or fatal-fault boundary changes.
 
@@ -365,9 +367,13 @@ other fatal faults remain fatal under DD130; they do not supply a status
 for this prefix to discard. Recoverable attached-redirect handling still
 requires an otherwise legal handling form and does not change result kind.
 
-**Enforcement pending:** `reject-statusless-intrinsic-suppression` owns
-the refusal and preservation controls. R3 closes the last policy question
-in `q-suppression-reach-residuals`, not its queued implementation work.
+**Implemented (journal 741):** a `-` on a capture whose builtin returns
+only its value is SB4076 at the `-`, in every placement the capture may
+take (errors.sh supval.36-supval.47). The classification follows result
+channels in the canonical builtin tables, not a name list: bare lookups,
+`mkdtemp` and the regex family keep their discard. `getcwd` is held until
+DG rules on its failure contract
+(`bug-intrinsic-failure-is-fabricated-success`).
 Journal 590 records the ruling. Control-word/no-op prefixes and discarded
 tests are tracked separately in `q-suppression-and-stage-residuals`;
 the control-transfer ruling follows.
@@ -409,12 +415,13 @@ intentional no-op and retains the meaningful `- : >optional.log` file
 operation. Arithmetic prefixes are separately rejected by DD31's
 2026-11-08 result/context rule; discarded-test usefulness follows DD70.
 
-**Enforcement pending:** `reject-control-transfer-suppression` owns the
-located refusal and preservation controls. Q1's control-transfer cohort
+**Implemented (journal 741):** `-` on any of the five transfers is SB4076
+at the `-`, naming the transfer and why it has nothing to discard
+(errors.sh dashxfer.1-dashxfer.9; termination.sh exfail.40/.41 replace
+exfail.14/.17, which ran the prefixed forms). Q1's control-transfer cohort
 in `q-suppression-and-stage-residuals` is settled. Its other forms follow
-DD70 and the arithmetic ruling below; implementation remains queued.
-Journal 591 records the decision; no new diagnostic number or
-implementation architecture is selected here.
+DD70 and the arithmetic ruling below; their enforcement remains queued
+with their own owners. Journal 591 records the decision.
 
 ### Assignments and mutations have no result (DG, 2026-11-08)
 
@@ -459,9 +466,8 @@ capture output and pipeline aggregates remain under their existing
 contracts. This is not a new way to catch a body failure.
 
 `q-compound-as-condition` owns pending enforcement. The earlier
-compound-suppression ban retains its owner in
-`retire-suppression-on-compounds`; a `-` cannot give a statement a
-result. Journal 597.
+compound-suppression ban is enforced (journal 741); a `-` cannot give a
+statement a result. Journal 597.
 
 ## Explicit handling
 
@@ -1170,7 +1176,8 @@ and lost their effect with the child; the readers drew the compound-stage
 SB4022. `-` prefixes a command: on `attest`, a declaration, `fn`/`function`
 or either handler declaration it is SB4014 at the `-`. These drew SB5011
 "command '-' not found" or an unrelated SB4014. ~~`- until` now parses like
-`- while`.~~ Current resultless-compound rules reject those prefixes.
+`- while`.~~ Current resultless-compound rules reject those prefixes
+(SB4014, journal 741).
 
 **Background failure ownership.** Under the accepted direct-exec rule,
 an exec failure is reported by the child as an errno diagnostic followed
@@ -1189,8 +1196,9 @@ continues after the failed fork. That change remains in
 and once-only fatal dispatch remain; END's old silent exception is gone
 (historical row e1).
 
-Specs: errors.sh 55.107-55.144, 71.4, bng.18, bng.25, csfx.4-csfx.8;
-pipe_functions.sh pf.52. Journal 537.
+Specs: errors.sh 55.107-55.144, 71.4, bng.18, ~~bng.25~~ (retired by
+journal 741; bng.26 pins the refusal), csfx.4-csfx.8; pipe_functions.sh
+pf.52. Journal 537.
 
 ## Addendum (2026-10-29, batch-531 port F5): a body called from a condition is checked
 
@@ -1352,12 +1360,14 @@ compound prefixes unchanged; the historical probes remain in
 DG's 2026-11-08 adjacency ruling above rejects the assignment prefixes,
 including the void-function-capture route, and the no-reach rule requires
 arithmetic-write operands to stay checked. Enforcement is queued in
-`reject-nonadjacent-suppression`; compound refusal remains separately
-queued in `retire-suppression-on-compounds`. DG also rejected R3's
-status-less value-intrinsic captures; enforcement is queued in
-`reject-statusless-intrinsic-suppression` (journal 590). The historical
+`reject-nonadjacent-suppression`; compound refusal is enforced (journal
+741). DG also rejected R3's status-less value-intrinsic captures
+(journal 590); journal 741 enforces that too. ~~The historical
 noreach.12 spelling needs review when that rule lands: a refusal for an
-inert prefix cannot stand in for proof of the operand barrier.
+inert prefix cannot stand in for proof of the operand barrier.~~
+noreach.12 now spells the barrier as `$(- getenv "$(/bin/false)")`. A
+bare lookup's presence status is a legal discard, so the operand failure
+still has to abort.
 DD31 also rejects arithmetic prefixes (journal 593). Review historical
 arithmetic barrier fixtures, including noreach.14, with
 `q-arith-test-statement-status`; an earlier source refusal is not proof

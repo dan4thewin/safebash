@@ -1438,14 +1438,14 @@ cap_runs '[hi] w=-1' 'fn f {
   echo hi
 }
 str t=$(exec f)
-int w=$(- wait)
+int w=$(wait)
 echo "[${t:!}] w=$w"' \
     && cap_runs '[hi] w=1' 'fn f {
   /bin/true &
   echo hi
 }
 str t=$(f)
-int w=$(- wait)
+int w=$(wait)
 echo "[${t:!}] w=$(( w > 0 ))"'; chk cap.99
 
 # cap.22 A MALFORMED `$( )` BODY INSIDE DOUBLE QUOTES IS A DIAGNOSTIC. The

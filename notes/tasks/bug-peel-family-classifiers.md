@@ -329,3 +329,11 @@ refuses each with SB5113. Its .33 is now peel.31, and new specs fill
 .32-.41. peel.20 was later retired as a rival of DD#74's tail specs. Before
 gate 1, spec.db held no `peel.*` row, and gates 1-3 counted each new peel id
 as first-ever (72, 2 and 8 across both modes).
+
+(2026-12-26) Journal 741 refuses `-` on a capture of a builtin that returns
+only its value (SB4076, `reject-statusless-intrinsic-suppression`). That
+retires peel.1-9 and peel.27-31: rows B43, B45, B48, B42 and B46, the
+`join` row and the function-locals row. Each of the 14 programs is now
+SB4076 at the `-`, in both backends, before any classifier sees it.
+errors.sh's supval block pins the refusal. The peel itself still serves
+the surviving rows, peel.10-19, .21-26 and .32-41.

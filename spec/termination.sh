@@ -44,8 +44,13 @@ run_sash 'if fail 0 { echo wrong }; echo resumed; ERR { - echo err }'
 run_sash 'fail 7 || echo resumed; ERR { - echo err }'
 [[ $rc = 7 && $out = err && -z $err ]]; chk exfail.13
 
+# exfail.14 and exfail.17 ran `- fail` and `- exit 7`, which ended the
+# program as the unprefixed forms do. They are retired (journal 741): `-` has
+# nothing to discard on a termination, so exfail.40 and exfail.41 pin the
+# refusal.
 run_sash '- fail; echo resumed; ERR { - echo err }'
-[[ $rc = 1 && $out = err && -z $err ]]; chk exfail.14
+[[ $rc != 0 && -z $out \
+   && $err == *':1:1: error [SB4076] `-` has nothing to discard on `fail` — it ends the program, and no prefix makes it resumable. Drop the `-`'* ]]; chk exfail.40
 
 run_sash 'if exit 7 { echo wrong }; echo resumed; EXIT { echo exit }'
 [[ $rc = 7 && $out = exit && -z $err ]]; chk exfail.15
@@ -54,7 +59,8 @@ run_sash 'exit 7 || echo resumed; EXIT { echo exit }'
 [[ $rc = 7 && $out = exit && -z $err ]]; chk exfail.16
 
 run_sash '- exit 7; echo resumed; EXIT { echo exit }'
-[[ $rc = 7 && $out = exit && -z $err ]]; chk exfail.17
+[[ $rc != 0 && -z $out \
+   && $err == *':1:1: error [SB4076] `-` has nothing to discard on `exit`'* ]]; chk exfail.41
 
 run_sash 'exit 9; EXIT { int c=$?; echo "$c"; exit 11 }; ERR { - echo wrong }'
 [[ $rc = 11 && $out = 9 && -z $err && -z $rerr ]]; chk exfail.18

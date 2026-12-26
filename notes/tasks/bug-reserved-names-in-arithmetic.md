@@ -1,5 +1,6 @@
 title: "Bug: reserved and environment names escape SB5017/SB5018 outside a word — arithmetic reads them as empty or 0, and `len HOME` ICEs (native) or reads a string as a table (C)"
-status: open
+status: done
+outcome: pushed
 priority: P2
 kind: bug
 component: [sash]
@@ -11,6 +12,26 @@ gates:
   - "every program under Correctly rejected today keeps its diagnostic"
   - "the old rejections are a subset of the new: a temporary sentinel, proved able to fire, finds no program the old check rejects and the new one accepts"
   - "a spec pins each read channel in both backends; each fails on the pre-fix binary"
+
+## Closed, journal 741
+
+[Journal 726](../journal/726-an-argument-is-a-string.md) fixed this with a
+pass that refuses every read channel of these names with SB5017 or SB5018.
+Its Next list had this task's closure, which waited only for the gate rows
+to be checked. Journal 741 checked them, on its own binary:
+
+- Gates 1–4: all 30 programs in the tables below, compiled natively and
+  with `--emit-c` (60 compiles), are refused with the expected code and no
+  ICE. The `$0` rows give "$0 is not available in sash — use $(arg 0)".
+- Gate 5: journal 726 proved its sentinel could fire
+  (`SASH_SENTINEL_STUB=HOME`, exit 97). The sentinel then found nothing
+  missing over the corpus and a full sweep, and was removed.
+- Gate 6: rjr.1–27 (var_modifiers.sh) pin the read channels in both modes.
+  25 were red natively on the pre-fix binary; rjr.22/.23 are the positive
+  controls.
+
+The open question below moved to `q-reserved-name-writes`, with fresh
+measurements. The `arith_to_ssa` follow-up moved to `bug-digit-led-names`.
 
 ## What
 
@@ -161,7 +182,8 @@ and bug-multi-digit-positionals are open.
 FLAG for DG: should writes and declarations of reserved/environment names be
 rejected? `int RANDOM=4` prints [4], `int HOME=3` prints [3], and `((
 SECONDS++ ))` compiles. DD125's reserved set does not cover these names, and
-DD79 Part 2 governs only SB5031.
+DD79 Part 2 governs only SB5031. (Moved to `q-reserved-name-writes`, journal
+741, where none of these compiles any longer.)
 
 ## Peel consolidation, 2026-12-15
 
@@ -175,4 +197,4 @@ the same results:
   HOME").
 - In C, both compile and print `[4294926249]`.
 
-Batch-531 keeps B42 unticked until this task lands.
+Batch-531 keeps B42 unticked until this task lands. (Ticked in journal 741.)

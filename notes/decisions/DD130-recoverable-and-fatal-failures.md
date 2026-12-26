@@ -224,5 +224,7 @@ Stopping further work does not undo work that already completed.
   work so fatal causes are not accidentally discarded.
 
 `q-setup-failure-suppressibility` is resolved as a question, not as an
-implementation. `retire-suppression-on-compounds` no longer awaits a
-blanket setup-suppression ruling.
+implementation. `retire-suppression-on-compounds` no longer awaited a
+blanket setup-suppression ruling, and journal 741 delivered it: a
+`- { a | b }` group is refused (p518.31), not kept as a way to discard a
+fatal construction fault.

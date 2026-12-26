@@ -7,10 +7,16 @@ depends: []
 gates:
   - "`/bin/echo __HEREDOC__` prints `__HEREDOC__`: no word a user can write reads as a heredoc"
   - "every `<<` and `<<-` reports SB5002 and nothing from its would-be body (h2 is not SB4057)"
-  - "DG rules on the FLAG below before the structure changes"
+  - "option (a), DG's ruling: `<<` and `<<-` are a scanner fatal, and the `__HEREDOC__` sentinel, `check_heredocs` and `heredoc_in` are gone"
   - "fresh-id specs pin h1 and h2 in both modes; cov.14, cov.101 and cov.102 still pass"
 
 # A heredoc becomes a placeholder word
+
+## Ruled, journal 741: option (a), backlogged
+
+DG, 2026-12-26: *"backlog rejection of <<"*. `<<` and `<<-` become a
+scanner fatal, as recommended below, and the work waits in the backlog.
+Until it lands, h1 and h2 behave as the table shows.
 
 ## What
 
@@ -54,4 +60,4 @@ the path that finish-heredoc-removal's second gate kept on purpose: "the
 lexer's `__HEREDOC__` sentinel + validate's SB5002 rejection remain the single
 path for `<<` / `<<-`".
 
-FLAG for DG: choose (a) or (b).
+DG chose (a) on 2026-12-26 (above).

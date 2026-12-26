@@ -1,5 +1,6 @@
 title: "Is an unquoted backtick in a `${…}` operand or an `s/…/…/` payload text, or a refused substitution?"
-status: open
+status: done
+outcome: decided
 priority: P3
 kind: question
 component: [sash, spec]
@@ -9,6 +10,13 @@ gates:
   - "every row under What follows the ruling in both backends, cov.364 and vm.bl18 included"
 
 # An unquoted backtick in an operand or a payload
+
+## Decided, journal 741: no action
+
+DG, 2026-12-26: *"no action on backticks"*. As I read it, every row below
+keeps its result: o1-o5 and o7 stay text, and o6 (cov.364) stays SB5076.
+Nothing changed, and DD#67's backtick section records the ruling. The
+analysis below is kept as found.
 
 ## What
 
@@ -54,4 +62,4 @@ Recommendation: (a). A bash user reads o1 as running `b`. Printing the source
 instead is silently different, and dropping the form was meant to make that
 loud.
 
-FLAG for DG: choose (a) or (b).
+DG chose neither change (above).

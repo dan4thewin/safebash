@@ -2185,31 +2185,35 @@ y="$y$(/bin/echo b)"
 attest y [[ $y =~ ^[a-z]+$ ]]
 echo "[$y]"'
 [[ $rc = 0 && $out = "[hib]" && -z $err && -z $rerr ]]; chk capwalk.4
-# capwalk.5 a suppressed `join` of a tainted collection, in a declaration.
-#           (`len` reads `a` too: a program whose only reader is `$(- join ..)`
-#           meets the false SB5050 of bug-peel-family-classifiers first.)
+# capwalk.5 a `join` of a tainted collection in a capture gets a located
+#           report, in a declaration. (These pinned `$(- join a ,)` when the
+#           walk first descended through `-` to reach the reader, journal 555.
+#           `join` returns only its value, so that spelling is now SB4076 and
+#           the unsuppressed reader is what remains to locate, journal 741.
+#           The `len` line dates from the since-fixed false SB5050 of
+#           bug-peel-family-classifiers; it is kept as a second reader.)
 run_sash 'array a=()
 argv 1 a
 int n=$(len a)
-str y=$(- join a ,)
+str y=$(join a ,)
 echo "$n $y"'
 [[ $rc != 0 && -z $out \
-   && $err == *":4:16: error [SB5020] join of tainted collection 'a' without attest"* ]]; chk capwalk.5
+   && $err == *":4:14: error [SB5020] join of tainted collection 'a' without attest"* ]]; chk capwalk.5
 # capwalk.6 ... in a command's argument
 run_sash 'array a=()
 argv 1 a
 int n=$(len a)
-echo "$n $(- join a ,)"'
+echo "$n $(join a ,)"'
 [[ $rc != 0 && -z $out \
-   && $err == *":4:19: error [SB5020] join of tainted collection 'a' without attest"* ]]; chk capwalk.6
+   && $err == *":4:17: error [SB5020] join of tainted collection 'a' without attest"* ]]; chk capwalk.6
 # capwalk.7 ... in an array element
 run_sash 'array a=()
 argv 1 a
 int n=$(len a)
-array b=("$(- join a ,)")
+array b=("$(join a ,)")
 echo "$n ${b[0]}"'
 [[ $rc != 0 && -z $out \
-   && $err == *":4:20: error [SB5020] join of tainted collection 'a' without attest"* ]]; chk capwalk.7
+   && $err == *":4:18: error [SB5020] join of tainted collection 'a' without attest"* ]]; chk capwalk.7
 # capwalk.13 a call's arguments are read before it fills its slots — but a
 #           call can no longer leave a slot newly tainted: a body may not
 #           place received taint in a collection (SB5021), and its own taint
@@ -2849,9 +2853,11 @@ echo "$n"'
 [[ $rc != 0 && -z $out && $err == *SB5098* \
    && $err == *'its arithmetic calls function `f`'* ]]; chk atpred.3
 
-# atpred.5 a suppressed capture runs code, even with an in-place head
+# atpred.5 a suppressed capture runs code, even with an in-place head.
+#          (`match` has a status to discard; `$(- toupper b)`, the old
+#          spelling, is now SB4076 because `toupper` returns only its value.)
 run_sash 'x=$(- arg 1)
-attest x [[ $x == $(- toupper b) ]]
+attest x [[ $x == $(- match b b) ]]
 echo "$x"' B
 [[ $rc != 0 && -z $out && $err == *:2:19:*SB5098* \
    && $err == *'`$(- …)` is a suppressed capture'* ]]; chk atpred.5

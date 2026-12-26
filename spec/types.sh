@@ -2629,9 +2629,11 @@ echo "$r"'
 # value-command scan skipped (journal 701); 75.115 pins the scan for function
 # bodies and if-conditions.
 
-# 75.185 a suppressed value command is still the value command: reported once
+# 75.185 a suppressed value command is still the value command: reported
+#        once. (`match` has a status for `-` to discard; the old spelling,
+#        `$(- toupper @a)`, is now SB4076, journal 741.)
 run_sash 'array a=(p q)
-x=$(- toupper @a)
+x=$(- match abc @a)
 echo "$x"'
 [[ $rc != 0 && -z $out && $(grep -cE 'SB5070' <<< "$err") = 1 ]]; chk 75.185
 

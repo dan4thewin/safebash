@@ -225,12 +225,12 @@ and must itself be explicitly handled or discarded (DD101). Their literal-
 default forms are value-only and reject the inert capture prefix.
 DD135's `mkdtemp` instead has a real operational creation status beside its
 direct value; ordinary implicit checking, capture-condition handling or
-inner status discard applies. Its pending implementation does not change
+inner status discard applies. Its implementation (DD135) does not change
 the mandatory-consumption rule for lookup presence.
 Ordinary `- int_fn` and `- wait` still discard their actual values,
 rather than capture them. Fatal faults do not create a discardable
-status. `reject-statusless-intrinsic-suppression` owns pending enforcement
-(journal 590).
+status. Journal 741 enforces this rule (SB4076); journal 590 records the
+ruling.
 
 **A control transfer is not a discard site (DG, 2026-11-08; DD55).**
 Reject source `-` on `return`, `exit`, `fail`, `break` and `continue`,
@@ -238,8 +238,8 @@ including through redirects. It neither discards an outgoing return
 value nor makes a terminal or loop transfer resumable. Ordinary `- f`
 at a non-void call site remains eligible for discard; no-reach and
 result kinds stay.
-`reject-control-transfer-suppression` owns pending enforcement (journal
-591). DD31 separately rejects arithmetic prefixes (journal 593): a
+Journal 741 enforces this rule (SB4076); journal 591 records the ruling.
+DD31 separately rejects arithmetic prefixes (journal 593): a
 mutation has no result, and a comparison cannot become an arithmetic
 statement by discarding its result. The statement-effect rule below
 preserves intentional no-ops without exempting pointless computations.

@@ -63,8 +63,10 @@ backtick is reported. Before, the scanner emitted the placeholder word
 `` `backtick` ``, which a single-quoted `` '`backtick`' `` could imitate as a
 command head or a `${…}` operand.
 
-A backtick in a `${…}` operand or an `s/…/…/` payload is still literal text,
-pending DG's ruling (`notes/tasks/q-backtick-in-expansion-operand.md`).
+A backtick in a `${…}` operand or an `s/…/…/` payload is literal text, and
+an unterminated one in a brace-less operand is SB5076 (cov.364). DG ruled
+on 2026-12-26 that these need no action
+(`notes/tasks/q-backtick-in-expansion-operand.md`).
 
 **Semantic** breaks are *not* sugar candidates — they change meaning, not
 spelling. E.g. DD#64 (no shell backslash) and DD#62 (`==` exact) stay

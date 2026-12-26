@@ -75,6 +75,11 @@ the same errnos for other operations. Its
 that an argv guard cannot fail, without making that failure catchable or
 relabeling the other currently uncatchable operations.
 
+[`$(getcwd)` and `$(random)`](bug-intrinsic-failure-is-fabricated-success.md)
+(journal 741) are two value intrinsics whose runtime failures currently
+become successful values. Their causes belong in this inventory; that bug
+owns the fix and DG's ruling on getcwd's handling surface.
+
 Keep DD128's once-only/main-process handler ownership, allocation-free
 dispatch and actual-global state, DD55's no-reach rule, and typed function
 results. A child's completion status is not a new process-wide fatal

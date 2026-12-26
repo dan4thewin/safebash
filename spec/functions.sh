@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup functions
-plan=274
+plan=273
 echo "1..$plan" >&3
 
 set +e
@@ -1530,11 +1530,10 @@ run_sash 'fn f { map m=([a]=$(join args)); echo "[${m[a]}]" }
 f x y'
 [[ $rc = 0 && $out = '[x y]' && -z $err ]]; chk 81.53
 
-# 81.54 so does a suppressed `$(- join args)` (B49): the capture's shape is
-#       read through ir::value_command, which peels the `-`
-run_sash 'fn f { str s=$(- join args); echo "[$s]" }
-f a b c'
-[[ $rc = 0 && $out = '[a b c]' && -z $err ]]; chk 81.54
+# 81.54 (B49, a suppressed `$(- join args)` making the function variadic) is
+#       retired, journal 741: `join` returns only its value, so `-` on its
+#       capture is SB4076 and no suppressed spelling remains to be variadic.
+#       errors.sh's supval block pins the refusal for `join args`.
 
 # 81.55 an `-> int` call is arity-checked (B56): too few, in `$(( ))`
 run_sash 'fn f -> int { return $(( ${1:?} + 1 )) }

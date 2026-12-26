@@ -209,8 +209,8 @@ Existing process-placement restrictions apply to `fail` as they do to `exit`.
 DD55 additionally rejects the source spellings `- exit` and `- fail`
 (DG, 2026-11-08), with or without a status operand or attached redirect.
 Remove the prefix; it is not permission to discard a transfer or an
-operand failure. Enforcement is pending in
-`reject-control-transfer-suppression`; the routing above is unchanged.
+operand failure. Journal 741 enforces this (SB4076; termination.sh
+exfail.40/.41); the routing above is unchanged.
 
 The last predicate's truth value does not turn normal fall-through into an
 abort. Likewise, a signal-triggered EXIT normally carries `128 + signum`;

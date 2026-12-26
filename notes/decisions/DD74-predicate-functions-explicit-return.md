@@ -138,7 +138,8 @@ The `return` statement itself cannot carry a source `-` (DG,
 forwarding variants, including through redirects. Remove the prefix;
 ordinary producer handling and the outgoing result are unchanged.
 This is distinct from legal discard at a non-void function's call site.
-Enforcement is pending in `reject-control-transfer-suppression`.
+Journal 741 enforces this: each form is SB4076 at the `-` (errors.sh
+dashxfer.1-dashxfer.3).
 
 | form | status |
 |---|---|

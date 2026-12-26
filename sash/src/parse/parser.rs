@@ -2026,6 +2026,9 @@ fn at_suppression(scanner: &mut Scanner) -> bool {
 /// can prefix: a word, or a compound or test keyword. (`until` was missing,
 /// so `- until …` fell to the ordinary-word path and failed at its `((`.)
 /// `!` is not one: `- !` is SB4019 — see [`unsuppressible_error`].
+///
+/// A compound or a control transfer still parses here, and DD#55 refuses it
+/// on the finished statement ([`suppression_target_error`]), not at the `-`.
 fn dash_prefixes_command(scanner: &mut Scanner) -> bool {
     let next = &scanner.peek_n(1).token;
     next.is_word_like()
@@ -2107,6 +2110,99 @@ fn unsuppressible_error(next: &Tok, span: Span) -> Option<Diagnostic> {
         _ => return None,
     };
     Some(parse_error(span, code, message))
+}
+
+/// The SB4014 text for a `-` before a compound.
+fn compound_suppression_message(compound: &str, example: &str) -> String {
+    format!(
+        "`-` suppresses one command, and {compound} is a compound — put the `-` on \
+         each command inside whose failure you mean to discard: `{example}`"
+    )
+}
+
+/// The SB4076 text for a `-` before a control transfer (DD#55).
+fn transfer_suppression_message(word: &str, transfer: crate::ssa::ControlTransfer) -> String {
+    use crate::ssa::ControlTransfer as T;
+    let why = match transfer {
+        T::Return => {
+            "a `return` hands its status to the caller, which may discard it at the \
+             call (`- f`)"
+        }
+        T::Termination => "it ends the program, and no prefix makes it resumable",
+        T::Loop => "a loop transfer has no failure of its own",
+    };
+    format!("`-` has nothing to discard on `{word}` — {why}. Drop the `-`")
+}
+
+/// DD#55: a `-` prefixes one command. A compound — a `{ }` group, `if`, a
+/// loop or a `[[ ]]` dispatch — is not one (SB4014), and a control transfer
+/// has no failure of its own to discard (SB4076). Located at the `-`.
+///
+/// Judged on the finished statement, from [`check_rejected`], rather than as
+/// a fatal error at the `-`. A fatal error inside a `{ }` body aborts the
+/// whole top-level statement, and recovery then reports its closing `}` as
+/// SB4072 (`bug-parse-error-in-block-cascades-sb4072`). A form another rule
+/// already forbids keeps that rule's answer: `! - {` (SB4019), `- { } 2>f`
+/// (SB4021), `a | - exit` (SB4022), `- exit &` (SB4024), `- exit 2>f`
+/// (SB4046) all fail during parsing, before this runs, and `$(- exit)` is
+/// SB5113's, because [`check_rejected`] does not enter a capture.
+///
+/// **Total over `StmtKind` — do not add a wildcard.** A new compound must
+/// be classified here, not admitted by default.
+fn suppression_target_error(stmt: &Statement) -> Option<Diagnostic> {
+    let StmtKind::Suppressed(inner) = &stmt.kind else {
+        return None;
+    };
+    let target = dash_target(inner);
+    let (compound, example) = match &target.kind {
+        StmtKind::Group(_) => ("a `{ }` group", "{ - cmd }"),
+        StmtKind::If(_) => ("an `if`", "if … { - cmd }"),
+        StmtKind::While(w) if w.until => ("an `until` loop", "until … { - cmd }"),
+        StmtKind::While(_) => ("a `while` loop", "while … { - cmd }"),
+        StmtKind::For(_) | StmtKind::CFor(_) => ("a `for` loop", "for … { - cmd }"),
+        // `dispatch_in` is the one place a dispatch is recognised.
+        StmtKind::Case(_)
+        | StmtKind::Redirected(_)
+        | StmtKind::Suppressed(_)
+        | StmtKind::Negated(_) => {
+            dispatch_in(target)?;
+            ("a `[[ ]]` dispatch", "[[ $x == pat { - cmd } ]]")
+        }
+        StmtKind::Command(_) | StmtKind::ReturnProducer(_) => {
+            let (builtin, name) = head_builtin(target)?;
+            let transfer = builtin.control_transfer()?;
+            return Some(parse_error(
+                stmt.span,
+                "SB4076",
+                transfer_suppression_message(name, transfer),
+            ));
+        }
+        // One command's status, or a statement `-` never reaches here:
+        // `dash_target` descends a list, `push_suppression_into_pipeline`
+        // moves a pipeline's `-` onto its first stage, and a declaration or
+        // definition is refused at the `-` (`unsuppressible_error`).
+        StmtKind::Assignment(_)
+        | StmtKind::Declaration(_)
+        | StmtKind::Pipeline(_)
+        | StmtKind::Function(_)
+        | StmtKind::List(_)
+        | StmtKind::ArithTest(_) => return None,
+    };
+    Some(parse_error(
+        stmt.span,
+        "SB4014",
+        compound_suppression_message(compound, example),
+    ))
+}
+
+/// The statement a head `-` is written before. It takes the whole `&&`/`||`
+/// list or `&` job ([`Reach`]), so `- exit 3 && b` stands before `exit 3`, the
+/// leftmost operand of the left fold.
+fn dash_target(inner: &Statement) -> &Statement {
+    match &inner.kind {
+        StmtKind::List(l) => dash_target(&l.left),
+        _ => inner,
+    }
 }
 
 /// What a `-` prefixes, by where it stands — see [`Reach`].
@@ -3941,10 +4037,17 @@ fn in_process_stage_message(builtin: crate::ssa::BuiltinCmd, name: &str) -> Stri
 
 /// The builtin `stmt` runs, if it is one whose effect lands on the process
 /// that runs it ([`crate::ssa::BuiltinCmd::acts_on_its_process`]) — what a
-/// forked child, a pipeline stage or a `&` job, would discard. A DD#74
-/// `return <producer>` runs `return` too: as a stage (`a | return b`) it was
-/// refused as "a compound command".
+/// forked child, a pipeline stage or a `&` job, would discard.
 fn in_process_builtin(stmt: &Statement) -> Option<(crate::ssa::BuiltinCmd, &str)> {
+    head_builtin(stmt).filter(|(builtin, _)| builtin.acts_on_its_process())
+}
+
+/// What a command statement runs, by its literal head, with the name as
+/// written: `BuiltinCmd::Other` for a function or an external, `None` for an
+/// expansion head or any other statement. A DD#74 `return <producer>` runs
+/// `return` too: as a stage (`a | return b`) it was refused as "a compound
+/// command".
+fn head_builtin(stmt: &Statement) -> Option<(crate::ssa::BuiltinCmd, &str)> {
     let name = match &stmt.kind {
         StmtKind::Command(c) => match &c.name.kind {
             ExprKind::Literal(name) => name.as_str(),
@@ -3953,8 +4056,7 @@ fn in_process_builtin(stmt: &Statement) -> Option<(crate::ssa::BuiltinCmd, &str)
         StmtKind::ReturnProducer(_) => "return",
         _ => return None,
     };
-    let builtin = crate::ssa::BuiltinCmd::from_name(name);
-    builtin.acts_on_its_process().then_some((builtin, name))
+    Some((crate::ssa::BuiltinCmd::from_name(name), name))
 }
 
 /// DD#122: the final stage of a pipeline must *consume* the pipe.
@@ -4729,6 +4831,9 @@ fn expect_word(scanner: &mut Scanner, span: Span, msg: &str) -> Result<String, D
 fn check_rejected(stmt: &Statement, diags: &mut Vec<Diagnostic>) {
     walk_exprs(stmt, &mut |expr| {
         check_rejected_expr(expr, diags);
+    });
+    walk_scoped_structural_stmts(std::slice::from_ref(stmt), "", &mut |s, _| {
+        diags.extend(suppression_target_error(s));
     });
 }
 

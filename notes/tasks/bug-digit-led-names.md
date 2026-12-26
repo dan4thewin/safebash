@@ -118,3 +118,15 @@ journal 681, specs declident.*). The read rows are unchanged:
 - In C, `${1x:s/a/b/}` and `${1x:~}` fail in gcc (p1x_ptr/p1x_len undeclared).
 - Arithmetic reads `$1x` and `${1x}` as 0.
 - The controls [$1x] → [ax] and [$12] → [a2] are unchanged.
+
+## Follow-up, moved here in journal 741
+
+Once this task and `bug-multi-digit-positionals` land, no unbound name
+should reach arithmetic lowering. At that point, consider an ICE in
+`arith_to_ssa`'s unbound fallback (`sash/src/transform/expr_handlers.rs`).
+It lowers `Var` through `positional_to_value(..).unwrap_or_else(||
+var_to_ssa(..))` and `DollarVar` through `.unwrap_or_else(||
+SsaValue::Var(state.lookup(name)))`, and both backends read the unbound
+version as empty. The note came from `bug-reserved-names-in-arithmetic`,
+whose part of the precondition journal 726 met. That task closed in journal
+741.

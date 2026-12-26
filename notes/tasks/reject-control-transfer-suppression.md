@@ -1,5 +1,6 @@
 title: Reject suppression prefixes on control transfers
-status: open
+status: done
+outcome: pushed
 priority: P3
 kind: compiler
 component: [sash]
@@ -10,6 +11,38 @@ gates:
   - "Unprefixed transfers, non-void call-site discard eligibility, compatible forwarding, constant results, no-reach and terminal routing retain their contracts"
   - "Fixtures are otherwise legal under current return/capture/type rules; historical Q1 results are not treated as fresh evidence"
   - "Changed contracts use fresh global ids; focused before/reversion controls and the predicted ordinary gate pass"
+
+## Delivered, journal 741
+
+A `-` on `return`, `exit`, `fail`, `break` or `continue` is SB4076 at the
+`-`, in native and C. Each message says why the prefix has nothing to
+discard, and to drop it. For `return`: "a `return` hands its status to
+the caller, which may discard it at the call (`- f`)". For `exit` and
+`fail`: "it ends the program, and no prefix makes it resumable". For
+`break` and `continue`: "a loop transfer has no failure of its own". The
+parser judges the finished statement in `suppression_target_error`
+(called from `check_rejected`) through `BuiltinCmd::control_transfer`. A
+head `-` on a list stands before its leftmost operand, so `- exit 3 && b`
+is refused.
+
+1. dashxfer.1–9 pin the refusal, each as its program's only diagnostic,
+   in both modes; dashxfer.9 runs under `--no-taint`.
+2. They cover bare, valued and forwarding returns (.1, .2, .3), a default
+   `exit` (.4), `fail 2` (.5), `break` (.6), a counted `continue 2` (.7),
+   `exit 11` in an EXIT handler (.8) and `break 1` (.9), in function
+   bodies, nested loops and a handler. exfail.40/.41 pin `- fail` and
+   `- exit 7` beside ERR and EXIT handlers. A redirect on any of the five
+   transfers is SB4046 with or without `-`, and `$(- exit)` or
+   `$(- return)` is SB5113.
+3. No spec flipped, including exfail.13/.15/.16's unprefixed routing.
+   Each refusal's control, its program without `-`, compiles in both
+   backends and runs as expected. `- f` at a call site still compiles.
+4. The fixtures were written fresh against current rules; Q1's tables were
+   not reused.
+5. The ids are first-ever, and every one was red on journal 740's binary.
+   Stubbing `control_transfer` to answer `None` turned 11 red natively:
+   dashxfer.1–9 and exfail.40/.41, which replace exfail.14/.17. The
+   predicted gate passed.
 
 ## Accepted rule
 

@@ -150,3 +150,19 @@ My reading, which DG accepted on 2026-12-23 ("journal 729: 3 changes OK"):
 gate 3's barrier obligation now concerns that lowering, since no hoist
 remains. The gate text is unchanged.
 `q-arith-test-statement-status` gate 2 still owns refusing R2's `-` itself.
+
+## Note, journal 741
+
+The three neighbouring owners landed:
+- `reject-statusless-intrinsic-suppression`: a `-` before a value-only
+  capture is SB4076. noreach.12 now fails its operand on the legal
+  `$(- getenv "$(/bin/false)")`.
+- `reject-control-transfer-suppression`: a `-` before `return`, `exit`,
+  `fail`, `break` or `continue` is SB4076.
+- `retire-suppression-on-compounds`: a `-` before a group, `if`, loop or
+  `[[ ]]` dispatch is SB4014.
+
+Each judges only the statement a head `-` stands before (`dash_target`,
+the leftmost operand of an `&&`/`||` list). `- a || b` still parses as one
+suppressed list, so this task's adjacency check and the whole-list binding
+are unchanged.

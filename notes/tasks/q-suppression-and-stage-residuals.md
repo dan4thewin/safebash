@@ -358,3 +358,8 @@ Each SB5073 still says "A bare statement would discard the value".
 FLAG for DG: rule on Q4 (a here-string on a compound reports the redirect) and
 Q6 (a value intrinsic as a pipeline stage), each (a) or (b); this can then
 close.
+
+Note, journal 741: Q1's control-transfer cohort is implemented
+(`reject-control-transfer-suppression`, SB4076), as are the
+statusless-capture and compound refusals. Q4 and Q6 still await DG, per the
+FLAG above.

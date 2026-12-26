@@ -143,3 +143,12 @@ Two consequences for the gates:
   with taint checking on. That is the plain read's taint refusal. With a
   forced read (i3), the program compiles under taint checking too and
   prints `[out]`, so SB5020 does not guard the kind switch.
+
+Note, journal 741: `reject-statusless-intrinsic-suppression` landed. A `-`
+before a value-only intrinsic capture, integer or string, is SB4076 at the
+`-`. `ssa::capture_value_only` classifies it from the canonical builtin. A
+redirect on an intrinsic is SB4046, with or without `-`, in both backends
+(`$(len a 2>/dev/null)`, `$(- len a 2>/dev/null)`, `$(strlen abc 2>&1)`),
+so no redirect wrapper reaches an intrinsic's result kind. A function
+capture is not value-only and keeps its `-`. This task's integer-function
+cases are unchanged.

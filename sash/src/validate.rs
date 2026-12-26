@@ -978,6 +978,12 @@ fn param_shadow_diag(span: Span, name: &str) -> Diagnostic {
 /// command and aborts at runtime ("bare command passed to sash_exec"); a
 /// lenient one (`len`) silently ignores extra args. This makes arity a uniform
 /// compile-time error.
+///
+/// A call this arity check admits then meets DD#55 R3
+/// ([`inert_capture_discard`]), so a count it rejects draws only SB4045.
+/// `arg` and `join` count their operands in later rules (SB5036, SB5040);
+/// a lookup's verdict depends on its count and is judged only in its two
+/// forms, while `$(- join)` is reported for its `-` first.
 fn check_cmdsub_arity(expr: &Expr, diags: &mut Vec<Diagnostic>) {
     let ExprKind::CommandSubstitution(capture) = &expr.kind else {
         return;
@@ -988,12 +994,42 @@ fn check_cmdsub_arity(expr: &Expr, diags: &mut Vec<Diagnostic>) {
     let ExprKind::Literal(name) = &c.name.kind else {
         return;
     };
-    let Some(arity) = crate::ssa::value_intrinsic_arity(name) else {
-        return;
-    };
-    if !arity.contains(&c.args.len()) {
-        diags.push(cmdsub_arity_diag(name, &arity, c.args.len(), c.name.span));
+    match crate::ssa::value_intrinsic_arity(name) {
+        Some(arity) if !arity.contains(&c.args.len()) => {
+            diags.push(cmdsub_arity_diag(name, &arity, c.args.len(), c.name.span));
+        }
+        _ => diags.extend(inert_capture_discard(
+            capture.producer().statement(),
+            name,
+            c,
+        )),
     }
+}
+
+/// SB4076 (DD#55 R3): `$(- c)`, where the capture consumes `c`'s only result
+/// ([`crate::ssa::capture_value_only`]). Located at the `-`, in every placement
+/// the capture itself may take.
+fn inert_capture_discard(stmt: &Statement, name: &str, c: &Command) -> Option<Diagnostic> {
+    use crate::ssa::IntrinsicVerdict;
+    if !matches!(stmt.kind, StmtKind::Suppressed(_))
+        || !crate::ssa::capture_value_only(name, c.args.len())
+    {
+        return None;
+    }
+    let call = crate::transform::expr_handlers::call_spelling(name, c);
+    let what = if crate::ssa::intrinsic_verdict(name, 1) == Some(IntrinsicVerdict::Presence) {
+        format!("a defaulted `{name}` lookup returns only text")
+    } else {
+        format!("`{name}` returns only its value")
+    };
+    Some(Diagnostic::error_span(
+        stmt.span,
+        "SB4076",
+        format!(
+            "{what}, which the capture consumes, so `-` has nothing to discard — \
+             use `$({call})` without `-`"
+        ),
+    ))
 }
 
 /// The SB4045 text for a value intrinsic called inside `$( )`.

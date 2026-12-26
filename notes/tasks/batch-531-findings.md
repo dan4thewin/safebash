@@ -84,6 +84,10 @@ B43-B46, B48, B50 and B121. Before it, 21 entries were unchecked and 114
 checked; now 13 are unchecked and 122 checked. B42 stays unchecked until
 `bug-reserved-names-in-arithmetic` fixes its `len HOME` half.
 
+(2026-12-26) Journal 741 ticks B42 and closes
+`bug-reserved-names-in-arithmetic`, which journal 726 had fixed. Now 12 are
+unchecked and 123 checked.
+
 ## Index
 
 ### 2. F13 re-lexed text positions
@@ -499,7 +503,7 @@ Originally filed while researching B55:
     peeled, so a clean producer leaves the reader clean (24.22-24.25,
     24.28, 24.29). A clean-fed `while readline` loop is still tainted, by
     another function: `bug-validator-taints-clean-pipe-while-reader`.
-- [ ] **B42** (open; DD55, DD75). `x=$(- len a)` is a false SB5050; `$(- len
+- [x] **B42** (open; DD55, DD75). `x=$(- len a)` is a false SB5050; `$(- len
   HOME)` ICEs in native and yields garbage in C.
   - Tracked by `bug-peel-family-classifiers` (journal 537); its `len HOME`
     half by `bug-reserved-names-in-arithmetic`.
@@ -507,11 +511,20 @@ Originally filed while researching B55:
     and is pinned by peel.27 and .28 (journal 720). This stays unticked
     until `bug-reserved-names-in-arithmetic` lands: `$(len HOME)` and
     `$(- len HOME)` still ICE at `codegen/types.rs:341`.
+  - (2026-12-26) Ticked in journal 741. On journal 740's binary, both
+    backends already refused `$(- len HOME)` with SB5018 at the operand
+    (journal 726's read pass), and `$(- len a)` printed `[2]`. Journal 741
+    refuses `-` on every value-only capture, so both are now SB4076 at the
+    `-`. `$(len HOME)` stays SB5018 (rjr.12). peel.27/.28 retired with the
+    other `-` peel specs. supval.36–47 pin SB4076 through other value-only
+    builtins; none names `len`.
 - [x] **B43** (open; DD55). `len_cmdsub_operand` does not peel Suppressed.
   - Tracked by `bug-peel-family-classifiers` (journal 537).
   - Landed in journal 720: `len_cmdsub_operand` reads through
     `value_command`, so `x=$(- len nosuch)` is SB5039, like its control
     (peel.1).
+  - (2026-12-26) Journal 741 retired peel.1: the `-` form is now SB4076 at
+    the `-`, before SB5039 is checked.
 - [x] **B44** (open; DD86). A nested `keys m k` is not counted as a read: a
   false SB5050.
   - Tracked by `bug-peel-family-classifiers` (journal 537).
@@ -521,11 +534,15 @@ Originally filed while researching B55:
   - Tracked by `bug-peel-family-classifiers` (journal 537).
   - Landed in journal 720: `join_call` reads through `value_command`, so
     the three rows are SB5074 and SB5040, like their controls (peel.2-.4).
+  - (2026-12-26) Journal 741 retired peel.2-.4: the `-` forms are now
+    SB4076 at the `-` (`join`, supval.40).
 - [x] **B46** (open; DD55). `flag_operand_spelling` ICEs on a suppressed
   capture.
   - Tracked by `bug-peel-family-classifiers` (journal 537).
   - Fixed by ab44e4de (journal 705): `$(- len @a)` is SB5062. Journal 720
     pins it (peel.29).
+  - (2026-12-26) Journal 741 retired peel.29: `$(- len @a)` is now SB4076
+    at the `-`, before SB5062.
 - [x] **B47** (fixed; DD60/DD65/DD101). The historical `flag_arg_builtin`
   did not peel Suppressed, bypassing SB4070 and SB5038.
   - Its replacement, `flag_input_lookup`, uses `single_value_command`;
@@ -547,6 +564,9 @@ Originally filed while researching B55:
     `argv_splat_start` read through `value_command`. `x=$(- keys m)` and
     `x=$(- argv 1)` are SB5025, like their controls (peel.5, .9), and the
     iterations run (peel.6-.8).
+  - (2026-12-26) Journal 741 retired peel.5-.9: each `-` form, assigned
+    or iterated, is now SB4076 at the `-` (`keys` and `argv`, supval.41
+    and .42).
 - [x] **B50** (open; DD55). `x=$(- sub abc b '\q')` prints `a\qc`; the
   unsuppressed form is SB4033.
   - Tracked by `bug-peel-family-classifiers` (journal 537).
