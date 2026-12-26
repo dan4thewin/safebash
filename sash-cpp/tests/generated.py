@@ -17,7 +17,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / "tests" / "generated"
-WIRE_VERSION = 13
+WIRE_VERSION = 14
 EXPECTED = {
     "readable-report": b"reports/daily.txt: 8\n",
     "reader-header-scratch": b"if 2\nif 2\nrepeat 2\nrepeat 1\nexpired 0\n"
@@ -105,7 +105,7 @@ EXPECTED = {
     "filesystem-tests": b"regular\ndirectory\nowner\ndangling\nkinds\nempty\ntime\n"
     b"same\nmissing\nmissing-empty\nnul\n",
     "filesystem-paths": b"entered\nmissing:1\nunchanged\ncreated\nspelled\ndefault\n"
-    b"missing:[]:1\nempty:[]\nnul:[]\ndiscard:[]\n",
+    b"missing:[]:1\nempty:[]\nnul:[]\ndiscard:[]\ncwd-missing:[]:1\ncwd-discard:[]\n",
     "core-boundaries": b"ERR:1:old:1:kept:0\n",
     "lookup-names": b"present:[prefix=value]\nselected:[prefix=value]\n"
     b"present:[]\nselected:[]\n" + b"absent:[]\nselected:[fallback]\n" * 2
@@ -436,7 +436,7 @@ CASES = [
     ("core-boundaries", [mode], 1, diagnostic)
     for mode, diagnostic in (
         ("arg", b"arg"), ("arg-default", b"arg"), ("slice-start", b"slice"),
-        ("slice-count", b"slice"), ("mkdtemp", b"mkdtemp"),
+        ("slice-count", b"slice"), ("mkdtemp", b"mkdtemp"), ("getcwd", b"getcwd"),
         ("redirected", b"arg"), ("discarded", b"arg"))
 ] + [
     ("expression-failures", [mode], 31, diagnostic)

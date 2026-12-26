@@ -90,15 +90,17 @@ sash function's arity comes from the arguments it reads.
 |---|---|---|---|
 | x06 | `/bin/true` / `[[ ${?} == 0 ]] && echo ok` | `[[ "${?}" == 0 ]]` (`$?` becomes `$(status)`; `${?}` does not) | SB4034 "the `?` parameter operator (in ${…}) isn't part of sash" |
 | x05 | `x="a  b"` / `[ "$x" = "a  b" ] && echo same \|\| echo collapsed` | `[[ $x == "a b" ]] && echo same \|\| echo collapsed` | SB4053 "`&&` and `\|\|` in one list are ambiguous" |
-| m5 | `x=$RANDOM` | unchanged | SB5017 "$RANDOM does not exist in sash" |
+| m5 | `x=$RANDOM` | unchanged | SB5017 "'$RANDOM' is assigned nowhere — unlike bash, sash gives RANDOM no special meaning" (journal 744's wording) |
 | cf4 | `x=$(( $(echo 3) + 1 ))` | unchanged | SB4035 "a nested `$( … )` or `$(( … ))` is not an arithmetic operand" |
 | m9 | `/bin/true` / `x=$(( $( [[ $? == 0 ]] && echo 1 ) + 1 ))` | `x=$(( $( [[ "$(status)" == 0 ]] && echo 1 ) + 1 ))`, one statement since journal 726 | SB4035 |
 | ng1 | `a=(p q); echo "${a[-1]}"` | `array a=(p q)`, the read unchanged | SB4030 "negative literal index on indexed array 'a' — indices do not count from the end" |
 | lc1 | `[ \` / `  1 = 1 ] && echo y` (a line continuation inside a test) | `: && echo y`, under the CHECK for a folded literal test (0cd09a7b) | none |
 | lc2 | `x=1` / `[ "$x" = 1 \` / `  ] && echo y` | `[[ $x == 1 \ ]] && echo y`, on one line | SB4014 "expected '{' block body" |
 | ev1 | `echo "${HOME}"` | a `getenv` hoist into `home`, then `echo "$home"` (421f0db0) | none |
-| ev2 | `echo "${HOME:-none}"` | unchanged | SB5018 "$HOME is not available directly — use $(getenv HOME)" |
+| ev2 | `echo "${HOME:-none}"` | unchanged | SB5018 "'$HOME' is assigned nowhere — unlike bash, sash does not import HOME from the environment" (journal 744's wording) |
 | ev3 | `echo "${#HOME}"` | `echo "$(strlen $HOME)"` | SB5018, the same |
+| ev4 | `HOME=/tmp/h` / `echo "$HOME"` | `HOME=/tmp/h`, then the `getenv` hoist into `home` and `echo "$home"` | SB5050 "variable `HOME` is assigned but never read (dead variable)" |
+| ev5 | `PATH=/usr/local/bin:$PATH` / `echo "$PATH"` | both reads take the hoist into `path`, giving `PATH=/usr/local/bin:$path` | SB5050, the same for `PATH` |
 | aq1 | `x=2` / `echo $(( "$x" + 1 ))` | `echo $(( "${x:?x is not an integer}" + 1 ))` | SB4035 "invalid numeric literal '"'" |
 | bh | `x=$(( 16#1f ))` | unchanged; `${a[16#1]}` becomes `${a[$(( 16#1 ))]}` | SB4035 "invalid numeric literal '#' — use 0x/0o/0b prefixes; leading-zero octal and base#digits are not supported" |
 
@@ -266,6 +268,8 @@ deferred), by group:
   `bug-arith-operator-expansion-unconverted`, `bug-convert-dollar-ten` and
   `convert-brace-forms-passthrough`.
 - `bug-convert-test-whitespace-collapse`: x05's first line is its w2.
+- `q-bash-name-self-reference`: ev5's right-hand side is its question, asked
+  of the compiler.
 
 Found during the batch-531 port (step D1, converting the D1 corpus and
 checking that each output compiles). Filed under DG's rule for the port that
@@ -349,3 +353,36 @@ reads their fix as that disposition extended to the cell inside `${#…}`,
 which keeps its index verbatim today. DG may narrow the reading. The task
 stays open, a bug whose fix is accepted and deferred
 ([journal 733](../journal/733-the-stale-copy-was-mine.md)).
+
+## Recheck, journal 744
+
+Journal 744 implements DD53 rule 5. A bash or environment name that no
+binding can see reads as SB5017 or SB5018, worded like SB5031's "assigned
+nowhere"; once a binding can see it, it is an ordinary variable. The rows
+below were converted by this tree's converter, which journal 744 does not
+change, then compiled by the base compiler and by journal 744's:
+
+- m5, ev2 and ev3 keep their codes, with the new wording quoted above.
+- ev4 and ev5 are new, found by probing around ev1-ev3. Both are SB5050 on
+  the base and on journal 744's compiler, which now adds "Unlike bash,
+  assigning HOME does not change the environment of the commands sash runs".
+  The hoist is the fault: it reads the environment where bash reads the
+  assignment, so a compiling ev4 would print the inherited `HOME` instead of
+  bash's `/tmp/h`. Before journal 744 sash could not read an assigned `HOME`
+  at all, so the hoist was the only spelling that compiled.
+- `IFS=:` then `echo "[$IFS]"` was SB5009 on the base. It now compiles and
+  prints bash's `[:]`, so it is not a row.
+
+Recommendation, for the singletons: hoist only a read the inherited value
+can reach, that is, one before the name's first assignment, including that
+assignment's own right-hand side. Later reads stay the program's variable.
+ev4 then converts to itself, and ev5 to its first read's hoist followed by
+`PATH=/usr/local/bin:$path` and `echo "$PATH"`. Both compile and print what
+bash prints (measured). Assigning an environment name also needs a
+`# MANUAL:` marker, because bash exports the new value to the commands the
+script runs and sash does not (DD53); a command that needs it must run as
+`/usr/bin/env NAME=… CMD`. Assigning `IFS` needs one too, since it changes
+no splitting. The order of reads and the first assignment is flow
+information the converter does not yet track.
+
+FLAG for DG: journal 744's addition to the Fix section is not yet ruled.

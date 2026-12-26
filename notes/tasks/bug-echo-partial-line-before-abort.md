@@ -125,3 +125,12 @@ journal 605) and kept this a bug; unchanged. `[${x:?m}]` prints `[` then m, rc
 prints `[`; the `> out.txt` variant leaves `[` in the file. An strace of `echo
 a "$a" b c` shows six write(1) calls. This task also owns R2 of
 q-f2-residuals.
+
+## Another trigger, journal 744
+
+A failed `random` draw is now fatal (journal 744), so it reaches this bug as
+the other aborts do. Under `strace -e inject=getrandom:error=ENOSYS`,
+`echo "drew $(( (random) % 1 ))"` prints `drew ` and then reports
+`random: getrandom: Function not implemented`, status 1, in both backends.
+Before journal 744 it printed a fabricated `drew 0`. A `$(random)` capture
+does not reach the bug: the capture runs before `echo` starts.

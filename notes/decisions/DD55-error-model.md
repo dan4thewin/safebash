@@ -371,9 +371,11 @@ requires an otherwise legal handling form and does not change result kind.
 only its value is SB4076 at the `-`, in every placement the capture may
 take (errors.sh supval.36-supval.47). The classification follows result
 channels in the canonical builtin tables, not a name list: bare lookups,
-`mkdtemp` and the regex family keep their discard. `getcwd` is held until
+`mkdtemp` and the regex family keep their discard. ~~`getcwd` is held until
 DG rules on its failure contract
-(`bug-intrinsic-failure-is-fabricated-success`).
+(`bug-intrinsic-failure-is-fabricated-success`).~~ `getcwd` keeps its
+discard too: DG gave its failure an operational status (DD130 rule 7,
+journal 744).
 Journal 590 records the ruling. Control-word/no-op prefixes and discarded
 tests are tracked separately in `q-suppression-and-stage-residuals`;
 the control-transfer ruling follows.

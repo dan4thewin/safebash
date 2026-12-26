@@ -5,7 +5,7 @@
 set -eu
 . common.sh
 setup var_modifiers
-plan=226
+plan=242
 echo "1..$plan" >&3
 
 set +e
@@ -123,6 +123,12 @@ run_sash 'echo "${foo:-$HOME}"'
 run_sash 'echo "${foo:-"x"}"'
 [[ $rc = 0 && $out = '"x"' && -z $err ]]; chk vm.dv12
 
+# SB5017/SB5018's refusal of a bash name the program assigns nowhere (journal
+# 744). Each names the name and says how bash differs.
+home_msg="'\$HOME' is assigned nowhere — unlike bash, sash does not import HOME from the environment"
+random_msg="'\$RANDOM' is assigned nowhere — unlike bash, sash gives RANDOM no special meaning"
+seconds_msg="'\$SECONDS' is assigned nowhere — unlike bash, sash gives SECONDS no special meaning"
+
 # ── Braced rejected/env vars reject like the unbraced form (was a silent
 # bypass: `${RANDOM}`/`${HOME}` compiled to empty — validate_expr only checked
 # `$name`, not `${name…}`). Compile-time, all modes. ──
@@ -133,9 +139,10 @@ run_sash 'echo ${RANDOM}'
 run_sash 'echo ${HOME}'
 [[ $rc != 0 && -z $out && $err == *SB5018* ]]; chk bvb.2
 # bvb.3 an operator form referencing an env var still rejects (the name is a
-#       reference regardless of the modifier)
+#       reference regardless of the modifier): a default is no substitute for
+#       assigning the name
 run_sash 'echo ${HOME:-x}'
-[[ $rc != 0 && -z $out && $err == *SB5018* ]]; chk bvb.3
+[[ $rc != 0 && -z $out && $err == *SB5018* && $err == *"$home_msg"* ]]; chk bvb.3
 # bvb.4 the retired `${#…}` length sugar rejects at parse (SB4038) regardless
 #       of the operand — fires before the env-var reference check
 run_sash 'echo ${#HOME}'
@@ -144,77 +151,79 @@ run_sash 'echo ${#HOME}'
 run_sash 'x=5; echo "${x} ${x:-9}"'
 [[ $rc = 0 && $out = "5 5" && -z $err ]]; chk bvb.5
 
-# ── A read of a name bash defines and sash does not is SB5017/SB5018 in EVERY
-# read position, not only in a word. Each program reads the name in exactly
-# one channel. Before `check_rejected_reads` (journal 726) each of the
-# rejections below compiled to an empty or 0 read, ICEd, or drew a diagnostic
-# that advised the impossible. Compile-time, all modes. ──
+# ── A read of a name bash defines, where the program assigns it nowhere, is
+# SB5017/SB5018 in EVERY read position, not only in a word. Each program reads
+# the name in exactly one channel. Before `check_rejected_reads` (journal 726)
+# each of the rejections below compiled to an empty or 0 read, ICEd, or drew a
+# diagnostic that advised the impossible. Once the program assigns the name it
+# is an ordinary variable (journal 744; rjr.18, rjr.19 and rjr.28 onward).
+# Compile-time, all modes. ──
 # rjr.1 a bare name in arithmetic
 run_sash 'echo $(( HOME ))'
-[[ $rc != 0 && -z $out && $err == *SB5018* && $err == *'$HOME is not available directly'* ]]; chk rjr.1
+[[ $rc != 0 && -z $out && $err == *SB5018* && $err == *"$home_msg"* ]]; chk rjr.1
 # rjr.2 `$name` in arithmetic
 run_sash 'echo $(( $RANDOM + 1 ))'
-[[ $rc != 0 && -z $out && $err == *SB5017* && $err == *'$RANDOM does not exist in sash'* ]]; chk rjr.2
+[[ $rc != 0 && -z $out && $err == *SB5017* && $err == *"$random_msg"* ]]; chk rjr.2
 # rjr.3 `${name}` in arithmetic
 run_sash 'echo $(( ${HOME} + 1 ))'
-[[ $rc != 0 && -z $out && $err == *SB5018* && $err == *'$HOME is not available directly'* ]]; chk rjr.3
+[[ $rc != 0 && -z $out && $err == *SB5018* && $err == *"$home_msg"* ]]; chk rjr.3
 # rjr.4 an arithmetic subscript's subject
 run_sash 'echo $(( HOME[0] ))'
-[[ $rc != 0 && -z $out && $err == *SB5018* && $err == *'$HOME is not available directly'* ]]; chk rjr.4
+[[ $rc != 0 && -z $out && $err == *SB5018* && $err == *"$home_msg"* ]]; chk rjr.4
 # rjr.5 an arithmetic subscript's index
 run_sash 'int array a=(1 2 3); echo $(( a[RANDOM] ))'
-[[ $rc != 0 && -z $out && $err == *SB5017* && $err == *'$RANDOM does not exist in sash'* ]]; chk rjr.5
+[[ $rc != 0 && -z $out && $err == *SB5017* && $err == *"$random_msg"* ]]; chk rjr.5
 # rjr.6 `len`'s operand in a sexpr
 run_sash 'echo $(( (len RANDOM) ))'
-[[ $rc != 0 && -z $out && $err == *SB5017* && $err == *'$RANDOM does not exist in sash'* ]]; chk rjr.6
+[[ $rc != 0 && -z $out && $err == *SB5017* && $err == *"$random_msg"* ]]; chk rjr.6
 # rjr.7 an expansion operand of a value intrinsic
 run_sash 'echo $(( (strlen $HOME) ))'
-[[ $rc != 0 && -z $out && $err == *SB5018* && $err == *'$HOME is not available directly'* ]]; chk rjr.7
+[[ $rc != 0 && -z $out && $err == *SB5018* && $err == *"$home_msg"* ]]; chk rjr.7
 # rjr.8 an arithmetic condition
 run_sash 'if (( SECONDS > 0 )) { echo y }'
-[[ $rc != 0 && -z $out && $err == *SB5017* && $err == *'$SECONDS does not exist in sash'* ]]; chk rjr.8
+[[ $rc != 0 && -z $out && $err == *SB5017* && $err == *"$seconds_msg"* ]]; chk rjr.8
 # rjr.9 an arithmetic for-loop's initializer
 run_sash 'for (( i = RANDOM; i < 3; i++ )); do echo $i; done'
-[[ $rc != 0 && -z $out && $err == *SB5017* && $err == *'$RANDOM does not exist in sash'* ]]; chk rjr.9
+[[ $rc != 0 && -z $out && $err == *SB5017* && $err == *"$random_msg"* ]]; chk rjr.9
 # rjr.10 a compound assignment's operand
 run_sash 'int x=0; (( x += RANDOM )); echo $x'
-[[ $rc != 0 && -z $out && $err == *SB5017* && $err == *'$RANDOM does not exist in sash'* ]]; chk rjr.10
+[[ $rc != 0 && -z $out && $err == *SB5017* && $err == *"$random_msg"* ]]; chk rjr.10
 # rjr.11 a word subscript's subject
 run_sash 'echo ${RANDOM[0]}'
-[[ $rc != 0 && -z $out && $err == *SB5017* && $err == *'$RANDOM does not exist in sash'* ]]; chk rjr.11
+[[ $rc != 0 && -z $out && $err == *SB5017* && $err == *"$random_msg"* ]]; chk rjr.11
 # rjr.12 `len`/`join`'s collection operand
 run_sash 'echo $(len HOME)'
-[[ $rc != 0 && -z $out && $err == *SB5018* && $err == *'$HOME is not available directly'* ]]; chk rjr.12
+[[ $rc != 0 && -z $out && $err == *SB5018* && $err == *"$home_msg"* ]]; chk rjr.12
 # rjr.13 `keys`'s operand
 run_sash 'for k in $(keys HOME); do echo $k; done'
-[[ $rc != 0 && -z $out && $err == *SB5018* && $err == *'$HOME is not available directly'* ]]; chk rjr.13
+[[ $rc != 0 && -z $out && $err == *SB5018* && $err == *"$home_msg"* ]]; chk rjr.13
 # rjr.14 `slice`'s source
 run_sash 'slice HOME 0 out; echo $(join out)'
-[[ $rc != 0 && -z $out && $err == *SB5018* && $err == *'$HOME is not available directly'* ]]; chk rjr.14
+[[ $rc != 0 && -z $out && $err == *SB5018* && $err == *"$home_msg"* ]]; chk rjr.14
 # rjr.15 a collection passed to a slot
 run_sash 'fn g { echo $(len A) }
 g =HOME'
-[[ $rc != 0 && -z $out && $err == *SB5018* && $err == *'$HOME is not available directly'* ]]; chk rjr.15
+[[ $rc != 0 && -z $out && $err == *SB5018* && $err == *"$home_msg"* ]]; chk rjr.15
 # rjr.16 an indexed attest-all's source
 run_sash 'attest x in HOME [[ -n $x ]]; echo ok'
-[[ $rc != 0 && -z $out && $err == *SB5018* && $err == *'$HOME is not available directly'* ]]; chk rjr.16
+[[ $rc != 0 && -z $out && $err == *SB5018* && $err == *"$home_msg"* ]]; chk rjr.16
 # rjr.17 a map attest-all's source
 run_sash 'attest k v in HOME [[ -n $k && -n $v ]]; echo ok'
-[[ $rc != 0 && -z $out && $err == *SB5018* && $err == *'$HOME is not available directly'* ]]; chk rjr.17
-# rjr.18 a declaration does not make the name sash's own: `array HOME` is
-#        still not the environment
+[[ $rc != 0 && -z $out && $err == *SB5018* && $err == *"$home_msg"* ]]; chk rjr.17
+# rjr.18 a declaration makes the name the program's own (journal 744):
+#        `array HOME` is an ordinary array, never the environment
 run_sash 'array HOME=(a b); echo "${HOME[1]}"'
-[[ $rc != 0 && -z $out && $err == *SB5018* && $err == *'$HOME is not available directly'* ]]; chk rjr.18
-# rjr.19 nor does `int SECONDS` make a clock
+[[ $rc = 0 && $out = b && -z $err ]]; chk rjr.18
+# rjr.19 … and `int SECONDS` an ordinary integer, never a clock
 run_sash 'int SECONDS=5; echo $(( SECONDS+1 ))'
-[[ $rc != 0 && -z $out && $err == *SB5017* && $err == *'$SECONDS does not exist in sash'* ]]; chk rjr.19
+[[ $rc = 0 && $out = 6 && -z $err ]]; chk rjr.19
 # rjr.20 `$0` in arithmetic
 run_sash 'echo $(( $0 + 1 ))'
 [[ $rc != 0 && -z $out && $err == *SB5017* && $err == *'$0 is not available in sash'* ]]; chk rjr.20
 # rjr.21 a function body is walked too
 run_sash 'fn f -> int { return $(( RANDOM + 1 )); }
 echo $(( (f) ))'
-[[ $rc != 0 && -z $out && $err == *SB5017* && $err == *'$RANDOM does not exist in sash'* ]]; chk rjr.21
+[[ $rc != 0 && -z $out && $err == *SB5017* && $err == *"$random_msg"* ]]; chk rjr.21
 # rjr.22 a sexpr's callee is a call, not a read: a function may be named RANDOM
 run_sash 'fn RANDOM -> int { return 5; }
 echo $(( (RANDOM) ))'
@@ -231,11 +240,85 @@ run_sash 'echo $(( (getenv _) ))'
 [[ $rc != 0 && -z $out && $err == *SB4030* && $err == *"\`getenv\` can't be called in an arithmetic sexpr"* && $err != *SB5056* ]]; chk rjr.25
 # rjr.26 an expansion operand there is still a read
 run_sash 'echo $(( (getenv $HOME) ))'
-[[ $rc != 0 && -z $out && $err == *SB5018* && $err == *'$HOME is not available directly'* ]]; chk rjr.26
+[[ $rc != 0 && -z $out && $err == *SB5018* && $err == *"$home_msg"* ]]; chk rjr.26
 # rjr.27 a user function's bare operand is an arithmetic variable (DD#58)
 run_sash 'fn f -> int { return $(( ${1:-0} + 1 )); }
 echo $(( (f HOME) ))'
-[[ $rc != 0 && -z $out && $err == *SB5018* && $err == *'$HOME is not available directly'* ]]; chk rjr.27
+[[ $rc != 0 && -z $out && $err == *SB5018* && $err == *"$home_msg"* ]]; chk rjr.27
+
+# ── A bash name the program assigns is its own ordinary variable (DG,
+# journal 744). The refusal above is for a name assigned nowhere, as SB5031's
+# is for any other name. Binders and scopes follow the ordinary rules: a
+# function's own binding is local, and a global binding is visible in a
+# function. All modes. ──
+# rjr.28 an assignment, then a word read
+run_sash 'HOME=/h
+echo $HOME'
+[[ $rc = 0 && $out = /h && -z $err ]]; chk rjr.28
+# rjr.29 a name bash gives a meaning has none once assigned
+run_sash 'RANDOM=7
+echo "$RANDOM"'
+[[ $rc = 0 && $out = 7 && -z $err ]]; chk rjr.29
+# rjr.30 IFS too: its assignment is no longer SB5009, and it splits nothing
+run_sash 'IFS=,
+echo "[$IFS]"'
+[[ $rc = 0 && $out = '[,]' && -z $err ]]; chk rjr.30
+# rjr.31 a function's own binding
+run_sash 'fn f { HOME=/h; echo "f $HOME" }
+f'
+[[ $rc = 0 && $out = 'f /h' && -z $err ]]; chk rjr.31
+# rjr.32 a global binding, read in a function
+run_sash 'HOME=/h
+fn f { echo "f $HOME" }
+f'
+[[ $rc = 0 && $out = 'f /h' && -z $err ]]; chk rjr.32
+# rjr.33 a function's local binding assigns no global: only the top-level read
+#        is refused
+run_sash 'fn f { HOME=/h; echo $HOME }
+f
+echo $HOME'
+[[ $rc != 0 && -z $out && $err == *":3:6: error [SB5018] $home_msg"* \
+   && $(grep -c SB5018 <<<"$err") = 1 ]]; chk rjr.33
+# rjr.34 a disposition reads an assigned name like any other
+run_sash 'HOME=/h
+echo "${HOME:-x}"'
+[[ $rc = 0 && $out = /h && -z $err ]]; chk rjr.34
+# rjr.35 a `for` binder
+run_sash 'for HOME in a b { echo $HOME }'
+[[ $rc = 0 && $out = $'a\nb' && -z $err ]]; chk rjr.35
+# rjr.36 a function parameter
+run_sash 'fn f(HOME) { echo "[$HOME]" }
+f x'
+[[ $rc = 0 && $out = '[x]' && -z $err ]]; chk rjr.36
+# rjr.37 a function of the name binds no variable: reading it as one is
+#        SB4019, whose advice can be taken, not SB5017
+run_sash 'fn RANDOM -> int { return 5; }
+echo $RANDOM'
+[[ $rc != 0 && -z $out && $err == *SB4019* && $err == *'`RANDOM` is a function, not a variable'* \
+   && $err != *SB5017* ]]; chk rjr.37
+# rjr.38 a write never read is SB5050, which says the environment is untouched
+run_sash 'HOME=/h
+echo ok'
+[[ $rc != 0 && -z $out && $err == *SB5050* \
+   && $err == *'Unlike bash, assigning HOME does not change the environment of the commands sash runs; use /usr/bin/env HOME=… CMD for that (DD#53)'* ]]; chk rjr.38
+# rjr.39 … or that the write has no other effect
+run_sash 'RANDOM=4
+echo ok'
+[[ $rc != 0 && -z $out && $err == *SB5050* \
+   && $err == *'Unlike bash, sash gives RANDOM no special meaning, so the write has no other effect'* ]]; chk rjr.39
+# rjr.40-43 a refusal names sash's own spelling where one exists
+run_sash 'echo $PWD'
+[[ $rc != 0 && -z $out && $err == *SB5018* \
+   && $err == *"'\$PWD' is assigned nowhere — unlike bash, sash does not import PWD from the environment. Use \$(getcwd) for the current directory or \$(getenv PWD) for the inherited value, or assign PWD first"* ]]; chk rjr.40
+run_sash 'echo $SRANDOM'
+[[ $rc != 0 && -z $out && $err == *SB5017* \
+   && $err == *"'\$SRANDOM' is assigned nowhere — unlike bash, sash gives SRANDOM no special meaning. Use \$(random) for a random number, or assign SRANDOM first"* ]]; chk rjr.41
+run_sash 'echo $EPOCHSECONDS'
+[[ $rc != 0 && -z $out && $err == *SB5017* \
+   && $err == *"'\$EPOCHSECONDS' is assigned nowhere — unlike bash, sash gives EPOCHSECONDS no special meaning. Use \$(epochseconds) for the current time, or assign EPOCHSECONDS first"* ]]; chk rjr.42
+run_sash 'echo $IFS'
+[[ $rc != 0 && -z $out && $err == *SB5017* \
+   && $err == *"'\$IFS' is assigned nowhere — unlike bash, sash gives IFS no special meaning (word splitting is eliminated by design). Assign IFS first"* ]]; chk rjr.43
 
 # ── dropped ${var:OP} operators reject uniformly (DD#65, SB4034) ─────
 # Every split_operator op EXCEPT `:-` was dropped from sash; each rejects with

@@ -116,7 +116,7 @@ choices!(Denotation {
 choices!(IntrinsicVerdict {
     Presence,
     Match,
-    Creation
+    Operation
 });
 choices!(Builtin {
     Write,

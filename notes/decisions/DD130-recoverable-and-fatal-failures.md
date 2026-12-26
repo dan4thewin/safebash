@@ -14,9 +14,10 @@ status: accepted
 6. Direct slurp capture-conditions succeed on complete reads, including
    empty ones. Handled failure binds this attempt's bytes, never old data;
    unhandled slurps remain checked before assignment.
-7. DD135's direct `mkdtemp` creation has operational status: handled
-   recoverable failure binds empty text and failure; ordinary unhandled
-   failure aborts before assignment. Fatal causes remain fatal.
+7. DD135's direct `mkdtemp` creation and the `getcwd` lookup have
+   operational status: handled recoverable failure binds empty text and
+   failure; ordinary unhandled failure aborts before assignment. Fatal
+   causes remain fatal.
 8. Apply DD128's once-only, allocation-free fatal dispatch and process
    ownership. Partial pipelines close pipes and wait for started stages
    without forced termination.
@@ -144,6 +145,24 @@ This is a constructor-local application of the cause/state rule, not an
 errno-wide policy for other operations. Original delivery is recorded in
 [journal 641](../journal/641-mkdtemp-and-tour-cleanup.md); the parent-directory
 extension is in [journal 678](../journal/678-mkdtemp-parent-directory.md).
+
+**`$(getcwd)` has the same operational status** (DG, 2026-12-26; journal
+744). Until then a failed lookup, such as a removed working directory, was
+published as successful empty text
+([bug task](../tasks/bug-intrinsic-failure-is-fabricated-success.md)).
+DG chose that task's option (a), modelled on `mkdtemp`: an unhandled
+failure aborts with `getcwd: <cause>` before assignment, while a
+capture-condition or an inner `-` continues with this attempt's empty
+text and failure, never an earlier value. A kernel answer that is not an
+absolute path (Linux's `(unreachable)` prefix) is `ENOENT`, for this
+capture and for the directory selectors alike (DD73 rule 3). Runtime heap
+exhaustion remains fatal.
+
+`random` stays single-channel: it has no neutral failure value, so there is
+no handling form. Journal 744 retries an interrupted `getrandom` and treats
+every other cause as a fatal fault (`random: getrandom: <cause>`). That
+classification is provisional until DG confirms it; the flag lives in
+`runtime-failure-classification`, not here.
 
 **Direct file reads have an accepted handling surface** (DG, 2026-11-10;
 DD88, journal 610): `if text=$(<file) { ... }` binds the read's text and

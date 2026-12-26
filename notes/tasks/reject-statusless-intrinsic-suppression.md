@@ -30,7 +30,9 @@ Value-only: `len`, `strlen`, `wait`, `keys`, `join`, `toupper`, `tolower`,
 result keeps `-`: `match`, `sub` and `gsub` (DD#132), `mkdtemp` (DD#135),
 and bare `arg`/`getenv` (DD#101). `getcwd` is held among them while
 `bug-intrinsic-failure-is-fabricated-success` asks DG whether its failure
-is a status; that task also carries `random`'s failure handling.
+is a status; that task also carries `random`'s failure handling. (Journal
+744 settled both: `getcwd` has an operational status and keeps `-`
+(DD130 rule 7); `random` stays value-only.)
 
 1. supval.36–47 pin the refusal, each as its program's only diagnostic,
    at the `-`, in both modes; supval.45 runs under `--no-taint`.

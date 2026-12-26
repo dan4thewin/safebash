@@ -103,7 +103,23 @@ impl Emitter<'_> {
             }
             _ => return self.unsupported(node, "mkdtemp argument shape"),
         };
-        let result = self.temp(&format!("sash::try_mkdtemp({parent})"));
+        self.path_result(&format!("sash::try_mkdtemp({parent})"), usage)
+    }
+
+    pub(super) fn getcwd_value(
+        &mut self,
+        node: &Stmt,
+        args: &[Expr],
+        usage: Use,
+    ) -> Result<String, String> {
+        if !args.is_empty() {
+            return self.unsupported(node, "getcwd argument shape");
+        }
+        self.path_result("sash::try_getcwd()", usage)
+    }
+
+    fn path_result(&mut self, call: &str, usage: Use) -> Result<String, String> {
+        let result = self.temp(call);
         self.checked_result(
             &format!("{result}.result"),
             &format!("{result}.result.status"),

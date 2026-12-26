@@ -769,8 +769,8 @@ fn lift_cmdsub(
     if matches!(argv.as_slice(), [SsaValue::Literal(name)] if name == "mkdtemp") {
         argv.push(SsaValue::Literal("/tmp".into()));
     }
-    if matches!(argv.first(), Some(SsaValue::Literal(name)) if name == "mkdtemp") {
-        let temp = state.reserve_temp_name("__mkdtemp".into(), VarType::String);
+    if let Some(SsaValue::Literal(name)) = argv.first().filter(|_| is_operation_capture(&argv)) {
+        let temp = state.reserve_temp_name(format!("__{name}"), VarType::String);
         let target = state.define(&temp);
         ssa.block_mut(*block).insts.push(SsaInst::Assign {
             target: target.clone(),
@@ -881,7 +881,7 @@ pub(super) fn needs_lift(val: &SsaValue) -> bool {
         SsaValue::CmdSubst { argv, .. } => {
             defaulted_lookup(argv)
                 || external_capture_head(argv).is_some()
-                || matches!(argv.first(), Some(SsaValue::Literal(name)) if name == "mkdtemp")
+                || is_operation_capture(argv)
                 || argv.iter().any(needs_lift)
         }
         SsaValue::DefaultValue { .. }

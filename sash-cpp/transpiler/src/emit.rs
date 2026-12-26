@@ -71,7 +71,7 @@ impl<'a> Emitter<'a> {
 
     pub fn render(mut self) -> Result<String, String> {
         self.admit()?;
-        self.line("// Generated from checked sash JSON IR version 13.");
+        self.line("// Generated from checked sash JSON IR version 14.");
         self.line("#include \"sash/source.hpp\"");
         self.line("");
         let source_names: Vec<_> = self.names.source_names().into_iter().cloned().collect();
@@ -343,8 +343,8 @@ impl<'a> Emitter<'a> {
                                 (args.len() == 1).then_some(IntrinsicVerdict::Presence),
                             ),
                             "argc" | "status" | "getcpid" | "waitstatus" => (Denotation::Int, None),
-                            "getcwd" => (Denotation::String, None),
-                            "mkdtemp" => (Denotation::String, Some(IntrinsicVerdict::Creation)),
+                            "getcwd" => (Denotation::String, Some(IntrinsicVerdict::Operation)),
+                            "mkdtemp" => (Denotation::String, Some(IntrinsicVerdict::Operation)),
                             other => {
                                 return self.unsupported(stmt, &format!("intrinsic {other:?}"))
                             }
@@ -530,7 +530,7 @@ impl<'a> Emitter<'a> {
         crate::tree::locate(node, error)
     }
 
-    /// JSON13's one arithmetic write is a converting attest's root
+    /// JSON14's one arithmetic write is a converting attest's root
     /// `(( TARGET = EXPR ))`. A source `(( … ))` write, parenthesised or not,
     /// arrives as an ordinary assignment statement (DD#31 rule 4).
     fn admit_write(&self, arith: &Arith) -> Result<(), String> {

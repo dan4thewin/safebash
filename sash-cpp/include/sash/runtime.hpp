@@ -271,6 +271,7 @@ struct PathResult {
     std::string path;
     CommandResult result;
 };
+[[nodiscard]] PathResult try_getcwd();
 [[nodiscard]] PathResult try_mkdtemp(std::string_view parent = "/tmp");
 
 template <typename T> using Array = std::map<std::int64_t, T>;

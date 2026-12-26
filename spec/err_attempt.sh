@@ -1,7 +1,7 @@
 #!/bin/bash
 # Provisional DD136: ERR owns whole-call recovery, not helper-local returns.
 . common.sh
-plan=67
+plan=68
 setup err_attempt
 
 set +e
@@ -231,6 +231,20 @@ run_sash_under "$source" strace -qq -o mkdir-fail.trace -e trace=mkdirat \
     -e inject=mkdirat:error=ENOSPC:when=1
 [[ $control = 1 && $rc = 9 && $out = resumed && -z $err && -z $rerr ]] &&
     grep -q 'mkdirat(.*ENOSPC.*INJECTED' mkdir-fail.trace; chk errtry.34
+
+# errtry.48 `$(getcwd)` is an operation too (journal 744): its unchecked
+# failure abandons the attempt instead of reading as an empty directory
+source='fn action { str dir=$(getcwd); echo "made [$dir]" }
+ERR { : action; echo resumed }
+fail 9'
+run_sash_under "$source" strace -qq -o cwd-ok.trace -e trace=getcwd
+control=0
+[[ $rc = 9 && $out = "made [$(pwd -P)]"$'\n'resumed && -z $rerr ]] &&
+    grep -q 'getcwd(.* = [0-9]' cwd-ok.trace && control=1
+run_sash_under "$source" strace -qq -o cwd-fail.trace -e trace=getcwd \
+    -e inject=getcwd:error=ENOENT:when=1
+[[ $control = 1 && $rc = 9 && $out = resumed && -z $err && -z $rerr ]] &&
+    grep -q 'getcwd(.*ENOENT.*INJECTED' cwd-fail.trace; chk errtry.48
 
 source='fn action { fail 7 }
 ERR { : action >saved; echo resumed }

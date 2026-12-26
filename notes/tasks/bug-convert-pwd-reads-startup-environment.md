@@ -44,7 +44,9 @@ It is the **physical** path, from getcwd(2). Bash's `$PWD` is the
 **logical** one: it keeps a symlink that `cd` went through.
 
 1. **`$(getcwd)`, with a CHECK that it is the physical path.** It follows
-   every `cd`, and differs from bash only under a symlinked directory.
+   every `cd`. It differs from bash under a symlinked directory, and in a
+   removed or unreachable one: there an unchecked `$(getcwd)` aborts (DD130
+   rule 7, since journal 744), while bash's `$PWD` keeps the old path.
 2. **`$(getcwd)` only when the script contains a `cd`, else the
    environment.** The read depends on code elsewhere in the script, and a
    function called from several places blurs it.

@@ -1,0 +1,59 @@
+title: "Does a binder that reads its own bash name count as setting it?"
+status: open
+priority: P3
+kind: question
+component: [sash]
+depends: []
+gates:
+  - "DG decides whether a binder that reads the bash name it binds (`str PATH=/usr/local/bin:$PATH`, `(( SECONDS++ ))`) makes that name the program's own for SB5017/SB5018"
+  - "if it does not: each such form draws the read's SB5017/SB5018 in both backends, pinned at fresh ids that are red on the before binary, and DD53 rule 5 records the rule"
+
+# Does a binder that reads its own bash name count as setting it?
+
+Filed by journal 744. DG's ruling there: a bash name read "as they would in
+bash, i.e. without setting it" is an error like SB5031, and "if the author
+explicitly sets it, they should be able to use it" (DD53 rule 5). The
+implementation uses SB5031's scope rule. That rule is flow-insensitive: a
+binding anywhere in a read's scope makes every read there the program's own,
+including a read inside the binding itself.
+
+## Measured, journal 744
+
+Native and `--emit-c` agree (lines separated by `/`):
+
+| Program | Result |
+|---|---|
+| `str PATH=/usr/local/bin:$PATH` / `echo "[$PATH]"` | prints `[/usr/local/bin:]` |
+| `echo "[$PATH]"` / `str PATH=/opt` / `echo "[$PATH]"` | prints `[]`, then `[/opt]` |
+| `(( SECONDS++ ))` / `echo "[$SECONDS]"` | prints `[1]` |
+| `str P=/usr/local/bin:$P` / `echo "[$P]"` | prints `[/usr/local/bin:]` |
+| `echo "[$Q]"` | SB5031 |
+
+The first row is bash's most common `PATH` idiom. It compiles without a
+diagnostic, and the program has silently dropped the inherited value. The
+fourth row shows that this is exactly what an ordinary name does: a read
+before any write gets the meaningful zero (SPEC-outline 3.6).
+
+## Options
+
+(a) **Parity, as now.** A bash name follows SB5031's rule exactly, which is
+the ruling's letter ("an error like SB5031"). Cost: the idiom above compiles
+and means something other than what its author expects.
+
+(b) **A self-referential binder does not count.** For SB5017/SB5018 only, a
+binder whose value reads the name it binds does not make the name the
+program's own; another binder still does. `str PATH=/usr/local/bin:$PATH`
+alone is then SB5018 at the read, while `str PATH=/opt` followed by
+`str PATH=$PATH:/x` stays legal. Cost: a second notion of "binds", narrower
+than SB5031's, in the rejected-read walk. It stays flow-insensitive, so the
+second row still compiles.
+
+(c) **Flow-sensitive.** Every path to a read of a bash name must first
+assign it. This catches the second row too. Cost: a definite-assignment
+analysis that sash has for no other name, and a rule that differs from
+SB5031's rather than narrowing it.
+
+As I read the ruling, its purpose is to catch a bash name used "as they would
+in bash", and (b) catches the commonest such use with a syntactic test.
+Recommendation: (b). The second row's shape is rarer, and (c)'s analysis
+seems out of proportion to it.

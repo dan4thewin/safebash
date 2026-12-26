@@ -240,29 +240,43 @@ pub(super) fn handle_cmdsub(
     let Some(SsaValue::Literal(name)) = argv_values.first() else {
         panic!("ICE: command substitution with a non-literal head reached codegen")
     };
-    if name == "mkdtemp" {
-        assert_eq!(
-            argv_values.len(),
-            2,
-            "ICE: mkdtemp expects one lowered parent"
-        );
-        let parent = lower_value(
-            &argv_values[1],
-            builder,
-            module,
-            vars,
-            literals,
-            externs,
-            exit_status_var,
-        );
-        return emit_mkdtemp(
-            parent,
-            suppressed,
-            builder,
-            module,
-            externs,
-            exit_status_var,
-        );
+    match name.as_str() {
+        "mkdtemp" => {
+            assert_eq!(
+                argv_values.len(),
+                2,
+                "ICE: mkdtemp expects one lowered parent"
+            );
+            let (parent_ptr, parent_len) = lower_value(
+                &argv_values[1],
+                builder,
+                module,
+                vars,
+                literals,
+                externs,
+                exit_status_var,
+            );
+            return emit_operation(
+                externs.mkdtemp,
+                &[parent_ptr, parent_len],
+                suppressed,
+                builder,
+                module,
+                exit_status_var,
+            );
+        }
+        "getcwd" => {
+            assert_eq!(argv_values.len(), 1, "ICE: getcwd takes no operand");
+            return emit_operation(
+                externs.getcwd,
+                &[],
+                suppressed,
+                builder,
+                module,
+                exit_status_var,
+            );
+        }
+        _ => {}
     }
     try_native_intrinsic(
         name,
@@ -277,12 +291,16 @@ pub(super) fn handle_cmdsub(
     .expect("ICE: non-intrinsic command substitution must be lifted to a pipeline")
 }
 
-fn emit_mkdtemp(
-    (parent_ptr, parent_len): (cranelift_codegen::ir::Value, cranelift_codegen::ir::Value),
+/// DD130 rule 7: an operation intrinsic (`mkdtemp`, `getcwd`) takes its
+/// operands, then `checked`, then out-pointers for the length and the status.
+/// A checked failure aborts in the runtime; otherwise the status becomes `$?`
+/// beside the (empty, on failure) text.
+fn emit_operation(
+    func_id: cranelift_module::FuncId,
+    operands: &[cranelift_codegen::ir::Value],
     suppressed: bool,
     builder: &mut FunctionBuilder,
     module: &mut ObjectModule,
-    externs: &ExternFuncs,
     exit_status_var: Variable,
 ) -> (cranelift_codegen::ir::Value, cranelift_codegen::ir::Value) {
     let out =
@@ -290,11 +308,10 @@ fn emit_mkdtemp(
     let len_addr = builder.ins().stack_addr(I64, out, 0);
     let status_addr = builder.ins().stack_addr(I64, out, 8);
     let checked = builder.ins().iconst(I64, i64::from(!suppressed));
-    let func = module.declare_func_in_func(externs.mkdtemp, builder.func);
-    let call = builder.ins().call(
-        func,
-        &[parent_ptr, parent_len, checked, len_addr, status_addr],
-    );
+    let func = module.declare_func_in_func(func_id, builder.func);
+    let mut args = operands.to_vec();
+    args.extend([checked, len_addr, status_addr]);
+    let call = builder.ins().call(func, &args);
     let ptr = builder.inst_results(call)[0];
     let len = builder.ins().stack_load(I64, out, 0);
     let status = builder.ins().stack_load(I64, out, 8);
@@ -364,13 +381,14 @@ fn lower_input_lookup(
     )
 }
 
-/// The **string rendering** of a nullary intrinsic: `$(getcwd)`,
-/// `$(epochseconds)`, `$(getppid)`, `$(getpid)`, `$(random)`, `$(argc)`,
-/// `$(signum)`, `$(waitstatus)`.
+/// The **string rendering** of a nullary int intrinsic: `$(epochseconds)`,
+/// `$(getppid)`, `$(getpid)`, `$(random)`, `$(argc)`, `$(signum)`,
+/// `$(waitstatus)`.
 ///
-/// Only `getcwd` is genuinely string-valued — the runtime hands back a
-/// `(ptr, len)` and there is no int to speak of. Every other name is an
-/// **int** intrinsic, and this function deliberately does not know how to
+/// `getcwd`, the one genuinely string-valued nullary intrinsic, is not here:
+/// it reports an operation status (DD130 rule 7), so it is lifted and lowered
+/// by `handle_cmdsub` beside `mkdtemp`. Every name here is an **int**
+/// intrinsic, and this function deliberately does not know how to
 /// compute one. It asks `int_intrinsic_i64`, the single producer, and then
 /// denotes the conversion with `emit_int_to_str` — the shape the `wait` arm
 /// in `try_native_intrinsic` already had, and the one DG asked for
@@ -400,22 +418,12 @@ fn try_nullary_intrinsic(
     externs: &ExternFuncs,
     exit_status_var: Variable,
 ) -> Option<(cranelift_codegen::ir::Value, cranelift_codegen::ir::Value)> {
-    if name == "getcwd" {
-        let func_ref = module.declare_func_in_func(externs.getcwd, builder.func);
-        let out_slot =
-            builder.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 3));
-        let out_addr = builder.ins().stack_addr(I64, out_slot, 0);
-        let call = builder.ins().call(func_ref, &[out_addr]);
-        let ptr = builder.inst_results(call)[0];
-        let len = builder.ins().stack_load(I64, out_slot, 0);
-        return Some((ptr, len));
-    }
     let v = int_intrinsic_i64(name, builder, module, externs, exit_status_var)?;
     Some(emit_int_to_str(builder, module, externs, v))
 }
 
 /// Compile-time intrinsic dispatch for `$(epochseconds)`, `$(getppid)`,
-/// `$(getcwd)`, `$(getenv NAME)`, `$(argc)`, `$(signum)`, `$(argv N)`.
+/// `$(getenv NAME)`, `$(argc)`, `$(signum)`, `$(argv N)`.
 /// Returns `Some((ptr, len))` when
 /// `name` matches a known intrinsic and the arity check passes; `None`
 /// to fall through to the external-command exec path.
@@ -506,7 +514,7 @@ pub(super) fn emit_wait_value(
 /// contexts: `lower_value_as_int` (arith/int context) calls this directly,
 /// and `try_nullary_intrinsic` calls it too and wraps the result in
 /// `emit_int_to_str` for string context. Returns `None` for a name with no
-/// direct i64 — `getcwd`, which is genuinely string-valued, and every
+/// direct i64 — the string-valued operations (`getcwd`, `mkdtemp`) and every
 /// non-intrinsic. Source `status` lowers to its managed slot, but the direct
 /// API still snapshots that slot as an i64. DD#58/Option C.
 pub(super) fn int_intrinsic_i64(

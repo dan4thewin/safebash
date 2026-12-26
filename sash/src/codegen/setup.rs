@@ -771,9 +771,9 @@ pub(super) fn declare_runtime_functions(module: &mut ObjectModule) -> ExternFunc
         .declare_function("sash_chdir", Linkage::Import, &chdir_sig)
         .expect("declare sash_chdir");
 
-    // sash_getcwd(out_len_ptr) -> ptr
+    // sash_getcwd(checked, out_len_ptr, out_status_ptr) -> ptr
     let mut getcwd_sig = module.make_signature();
-    getcwd_sig.params.push(AbiParam::new(I64)); // out_len ptr
+    getcwd_sig.params.extend([AbiParam::new(I64); 3]);
     getcwd_sig.returns.push(AbiParam::new(I64)); // result ptr
     let getcwd_func = module
         .declare_function("sash_getcwd", Linkage::Import, &getcwd_sig)
@@ -818,9 +818,6 @@ pub(super) fn declare_runtime_functions(module: &mut ObjectModule) -> ExternFunc
     let random_func = module
         .declare_function("sash_random", Linkage::Import, &getpid_sig)
         .expect("declare");
-
-    // sash_getcwd(out_len) -> ptr  (same sig as existing)
-    // Already declared via pwd — reuse getcwd_func below
 
     // sash_epochseconds() -> i64  (same nullary → i64 signature)
     let epochseconds_func = module

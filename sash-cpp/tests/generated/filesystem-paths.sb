@@ -23,4 +23,11 @@ if result=$(mkdtemp "") { echo wrong } else { echo "empty:[$result]" }
 if result=$(mkdtemp $'data\@suffix') { echo wrong } else { echo "nul:[$result]" }
 str ignored=$(- mkdtemp absent)
 echo "discard:[$ignored]"
+/bin/mkdir gone
+cd gone
+/bin/rmdir ../gone
+result=old
+if result=$(getcwd) { echo wrong } else { echo "cwd-missing:[$result]:$(status)" }
+str dropped=$(- getcwd)
+echo "cwd-discard:[$dropped]"
 exit 0

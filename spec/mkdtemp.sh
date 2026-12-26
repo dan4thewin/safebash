@@ -1,7 +1,8 @@
 #!/bin/bash
-# DD135: direct values/statuses, owned directories, and failure boundaries.
+# DD135: direct values/statuses, owned directories, and failure boundaries;
+# DD130 rule 7 for `getcwd`, and `random`'s draw (journal 744).
 . common.sh
-plan=66
+plan=74
 setup mkdtemp
 
 set +e
@@ -497,6 +498,85 @@ run_parent 'if p=$(mkdtemp .) { echo wrong } else { echo "[$p]" $? }' \
    && $(grep -c 'getcwd(.*(unreachable)/x.*INJECTED' parent.trace) == 1 \
    && $(grep -cE '^(getrandom|mkdirat)\(' parent.trace) == 0 ]]; chk mkd.67
 clean_created parent.trace
+
+# ── DD130 rule 7 (journal 744): `$(getcwd)` reports an operation status as
+# `$(mkdtemp)` does. Each value is a fresh string; a failure is never read as
+# an empty directory, and a condition or `-` handles it. ──
+here=$(pwd -P)
+
+# gcwd.1 a value read before `cd` keeps its text. The runtime once returned
+# one static buffer, which the second read overwrote.
+run_sash 'str a=$(getcwd)
+cd /
+str b=$(getcwd)
+echo "[$a] [$b]"'
+[[ $rc == 0 && -z $err && -z $rerr && $out == "[$here] [/]" ]]; chk gcwd.1
+
+# A directory removed while it is the cwd has no path. The program removes its
+# own, since `run_sash_under` runs the binary by a relative path.
+# gcwd.2 `-` discards the status; an unhandled failure then reports and stops
+mkdir -p gone
+run_sash 'cd gone
+/bin/rmdir ../gone
+str v=$(- getcwd)
+echo "v [$v]"
+str w=$(getcwd)
+echo "lost [$w]"'
+[[ $rc == 1 && -z $err && $out == 'v []' \
+   && $rerr == *': getcwd: No such file or directory' ]]; chk gcwd.2
+
+# gcwd.3 an argument is no exception
+mkdir -p gone
+run_sash 'cd gone
+/bin/rmdir ../gone
+echo "arg [$(getcwd)]"'
+[[ $rc == 1 && -z $err && -z $out \
+   && $rerr == *': getcwd: No such file or directory' ]]; chk gcwd.3
+
+# gcwd.4 a condition handles the failure and empties the target
+mkdir -p gone
+run_sash 'cd gone
+/bin/rmdir ../gone
+str w=old
+if w=$(getcwd) { echo "yes [$w]" } else { echo "no [$w]" $? }'
+[[ $rc == 0 && -z $err && -z $rerr && $out == 'no [] 1' ]]; chk gcwd.4
+
+# gcwd.5 the report names the actual cause
+run_sash_under 'str w=$(getcwd)
+echo "lost [$w]"' "${tracer[@]}" -o cwd-error.trace -e inject=getcwd:error=ENAMETOOLONG
+[[ $rc == 1 && -z $err && -z $out && $rerr == *': getcwd: File name too long' \
+   && $(grep -c 'getcwd(.*ENAMETOOLONG.*INJECTED' cwd-error.trace) == 1 ]]; chk gcwd.5
+
+# gcwd.6 "(unreachable)/..." is not a directory, as for mkd.67
+run_sash_under 'str w=$(getcwd)
+echo "lost [$w]"' "${tracer[@]}" -o cwd-unreachable.trace \
+    -e inject=getcwd:retval=16:poke_exit=@arg1=28756e726561636861626c65292f7800
+[[ $rc == 1 && -z $err && -z $out && $rerr == *': getcwd: No such file or directory' \
+   && $(grep -c 'getcwd(.*(unreachable)/x.*INJECTED' cwd-unreachable.trace) == 1 ]]; chk gcwd.6
+
+# ── `$(random)` has one result channel, and no number can stand for a failed
+# draw (journal 744). An interrupted draw is retried; any other failure is a
+# fatal fault, never a fabricated 0. ──
+# rand.1 a capture and an arithmetic call alike. (Each draws before `echo`:
+# a fault inside an `echo` operand currently leaves its prefix on stdout,
+# bug-echo-partial-line-before-abort.)
+all_fatal=1
+for source in 'int r=$(random)
+echo "drew $r"' 'int r=$(( (random) % 1 ))
+echo "drew $r"'; do
+    run_sash_under "$source" "${tracer[@]}" -o random-error.trace -e inject=getrandom:error=ENOSYS
+    [[ $rc == 1 && -z $err && -z $out && $rerr == *': random: getrandom: Function not implemented' \
+       && $(grep -c 'getrandom(.*ENOSYS.*INJECTED' random-error.trace) == 1 ]] || all_fatal=0
+done
+[[ $all_fatal == 1 ]]; chk rand.1
+
+# rand.2 an interrupted draw is retried, not read as 0
+run_sash_under 'int r=$(random)
+(( r != 0 )) && echo drawn' "${tracer[@]}" -o random-interrupted.trace \
+    -e inject=getrandom:error=EINTR:when=1
+[[ $rc == 0 && -z $err && -z $rerr && $out == drawn \
+   && $(grep -c 'getrandom(.*EINTR.*INJECTED' random-interrupted.trace) == 1 \
+   && $(grep -c '^getrandom(' random-interrupted.trace) == 2 ]]; chk rand.2
 
 set -e
 tally

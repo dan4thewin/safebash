@@ -1,5 +1,6 @@
 title: "Is a name whose reads SB5017/SB5018 refuse also refused where it is bound?"
-status: open
+status: done
+outcome: decided
 priority: P3
 kind: question
 component: [sash]
@@ -60,3 +61,34 @@ DD125 names "a declaration, assignment, `for` variable, read target, or
 As I read DD125's principle, (b) follows from it, and its message meets
 the author at the real problem. Nothing compiles today either way, so (a)
 loses no safety.
+
+## Resolution, journal 744
+
+DG chose neither option. His ruling, 2026-12-26: "bash-like names should get
+an error like SB5031 if someone tried to use one as they would in bash, i.e.
+without setting it, possibly with an addendum that unlike bash, the name is
+not special. If the author explicitly sets it, they should be able to use
+it." So the names are not reserved at the binder; they are ordinary names,
+and the read refusal now covers only a read SB5031 would refuse (DD53 rule 5).
+
+The table above, re-measured; native and `--emit-c` agree:
+
+| Program (lines separated by `/`) | Result |
+|---|---|
+| `int RANDOM=4` / `echo "[$(( RANDOM ))]"` | prints `[4]` |
+| `int HOME=3` / `echo "[$(( HOME ))]"` | prints `[3]` |
+| `(( SECONDS++ ))` / `echo done` | prints `done` |
+| `int SECONDS=0` / `(( SECONDS++ ))` | compiles |
+| `fn f { int RANDOM=4; echo "$(( RANDOM + 1 ))" }` / `f` | prints `5` |
+| `RANDOM=4` / `echo ok` | SB5050 at 1:1 |
+| `int RANDOM=4` / `echo ok` | SB5050 at 1:1 |
+| `fn f { HOME=x }` / `f` / `echo ok` | SB5050 at 1:8 |
+| `readline HOME` / `echo ok` | SB5050 at 1:1 |
+| `for HOME in a b { echo x }` | SB5050 at 1:1 |
+| `array IFS=(a)` / `echo ok` | SB5050 at 1:1 |
+
+Each SB5050 now ends with a note on how bash differs, for example "Unlike
+bash, assigning HOME does not change the environment of the commands sash
+runs; use /usr/bin/env HOME=… CMD for that (DD#53)". The third row binds
+`SECONDS` by reading it; whether such a binder should count is
+`q-bash-name-self-reference`.

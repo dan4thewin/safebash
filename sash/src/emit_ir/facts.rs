@@ -309,7 +309,7 @@ fn intrinsic_verdict(value: IntrinsicVerdict) -> &'static str {
     match value {
         IntrinsicVerdict::Presence => "presence",
         IntrinsicVerdict::Match => "match",
-        IntrinsicVerdict::Creation => "creation",
+        IntrinsicVerdict::Operation => "operation",
     }
 }
 

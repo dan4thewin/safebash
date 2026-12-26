@@ -7,8 +7,9 @@ status: accepted
 2. Literal directory prefixes and DD#39's bounded final-component wildcard
    follow this same rule; DD#69 governs ordering and composition.
 3. Failed cwd lookup or directory open/read is an operation failure under
-   DD#130, never a relative-path fallback, EOF or empty success. Successful
-   enumeration with no matches yields zero elements.
+   DD#130, never a relative-path fallback, EOF or empty success. A cwd
+   answer that is not absolute (Linux's `(unreachable)/…`) is a failed
+   lookup. Successful enumeration with no matches yields zero elements.
 4. Absolutization protects glob-produced paths, not arbitrary external
    arguments. Use an explicit basename operation when a shorter value is
    wanted; cardinality dispositions and taint remain separate concerns.
@@ -190,3 +191,14 @@ the historical completion record in `glob-absolute-paths` is qualified
 accordingly. Journals 647/653 record the later matching, composition and
 error-handling implementation; journal 661 records adoption. None of that
 delivery is attributed to the July result.
+
+## Unreachable cwd (journal 744)
+
+Linux answers `getcwd` with `(unreachable)/…` for a working directory
+outside the process root, for example after `chroot`. The selectors did
+not check for it. In a real chroot without a directory change, a relative
+`glob` built paths like `/(unreachable)/tmp/j744/g/t`; with such an answer
+injected, a handled relative `glob` panicked in the runtime (`sash:
+panic`, exit 99). The selectors and `$(getcwd)` now share one lookup,
+which reports a non-absolute answer as `ENOENT`, so the relative attempt
+fails like any other failed lookup under rule 3 (`globsel.46`).

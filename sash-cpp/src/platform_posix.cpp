@@ -1438,6 +1438,14 @@ std::string getcwd() {
     return std::string(buffer.data());
 }
 
+PathResult try_getcwd() {
+    try {
+        return {getcwd(), {}};
+    } catch (const SetupError &error) {
+        return {{}, path_failure("getcwd", error.code().value())};
+    }
+}
+
 PathResult try_mkdtemp(std::string_view parent) {
     if (!filename(parent)) {
         return {{}, path_failure("mkdtemp: invalid parent", EINVAL)};

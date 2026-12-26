@@ -1,5 +1,6 @@
 title: "`$(getcwd)` and `$(random)` turn a runtime failure into a successful value"
-status: open
+status: done
+outcome: pushed
 priority: P2
 kind: bug
 component: [sash-rt, sash]
@@ -96,3 +97,29 @@ disposition. Until then, `reject-statusless-intrinsic-suppression` (journal
 - `runtime-failure-classification` owns the shared inventory. These two
   causes belong in it whichever option lands.
 - `mkdtemp-value-intrinsic` is the delivered model for option (a).
+
+## Resolution, journal 744
+
+DG chose (a) for `getcwd` on 2026-12-26: it has an operational status, like
+`mkdtemp` (DD130 rule 7). He did not rule on `random`, so its disposition
+below is the recommendation above, implemented as the bug's floor; the FLAG
+for his confirmation moves to `runtime-failure-classification`.
+
+- **Gate 1.** An unhandled `$(getcwd)` failure prints `getcwd: <cause>` and
+  exits 1 before assignment, in an assignment or an argument (`gcwd.2`,
+  `gcwd.3`), and abandons a DD136 attempt (`errtry.48`). The report names
+  the actual cause (`gcwd.5`, injected `ENAMETOOLONG`).
+- **Gate 2.** `sash_random` retries `EINTR` (`rand.2`); any other failure
+  prints `random: getrandom: <cause>` and exits 1, which `-` cannot
+  suppress, in a capture or an arithmetic call (`rand.1`).
+- **Gate 3.** A capture-condition handles a failure and empties its target
+  (`gcwd.4`); `$(- getcwd)` discards the status and stays legal.
+- **Gate 4.** Those ids, with `gcwd.6` and `globsel.46` below, are new in
+  both modes and fail on the before binary.
+
+Two more bugs surfaced. `sash_getcwd` returned one static buffer, so a
+second read overwrote the first value's text (`gcwd.1`); each read is now a
+fresh copy. And Linux answers `(unreachable)/…` for a cwd outside the
+process's root. The runtime now treats any answer that does not start with
+`/` as `ENOENT`, for `$(getcwd)` (`gcwd.6`) and for the glob selectors, which
+share the lookup and had panicked on it (`globsel.46`, DD73).

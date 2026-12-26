@@ -332,14 +332,18 @@ impl Emitter<'_> {
         let operation = self.checked.operation(id(statement)?)?;
         match &kind {
             CaptureKind::Value { r#type } => {
-                if operation.name == "mkdtemp"
+                if matches!(operation.name.as_str(), "getcwd" | "mkdtemp")
                     && matches!(operation.target, CommandTarget::Intrinsic { .. })
                 {
                     ensure(
                         *r#type == Scalar::String,
-                        "mkdtemp capture is not string typed",
+                        "path capture is not string typed",
                     )?;
-                    let value = self.mkdtemp_value(statement, args, usage)?;
+                    let value = if operation.name == "getcwd" {
+                        self.getcwd_value(statement, args, usage)?
+                    } else {
+                        self.mkdtemp_value(statement, args, usage)?
+                    };
                     return Ok(self.capture_result((Value::retained(value), Scalar::String), usage));
                 }
                 if matches!(operation.name.as_str(), "arg" | "getenv")
@@ -559,7 +563,6 @@ impl Emitter<'_> {
                 )?;
                 (format!("sash::{name}({value})"), Scalar::String)
             }
-            ("getcwd", []) => ("sash::getcwd()".into(), Scalar::String),
             ("join", [collection, separator @ ..]) if separator.len() <= 1 => {
                 let (collection, ty) = self.reference(id(collection)?)?;
                 ensure(ty.collection.is_some(), "join operand is not a collection")?;

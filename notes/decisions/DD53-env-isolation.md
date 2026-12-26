@@ -9,6 +9,11 @@ status: implemented
 3. Delegate per-command environments to `/usr/bin/env`. A sash binding is
    resultless and needs a separator before a following command (DD71).
 4. `cd` requires exactly one directory argument, literal or computed.
+5. Names bash defines (`RANDOM`, `IFS`, `SECONDS`, …) or imports from the
+   environment (`HOME`, `PATH`, `PWD`, …) have no special meaning. Reading
+   one is refused (SB5017/SB5018, naming any sash alternative) unless the
+   program binds it where the read can see it, under SB5031's scope rule;
+   a bound one is an ordinary variable.
 
 ---
 
@@ -32,8 +37,10 @@ eager defaults.
 
 `$HOME` in sash source refers to a sash variable named `HOME`. It
 does NOT implicitly read the `HOME` environment variable. If no sash
-variable named `HOME` has been assigned, ~~`$HOME` is empty.~~ its read is
-subject to the ordinary undeclared-name check.
+variable named `HOME` has been assigned, ~~`$HOME` is empty.~~ ~~its read is
+subject to the ordinary undeclared-name check.~~ its read is SB5018, which
+says that sash does not import `HOME` and offers `$(getenv HOME)` (rule 5).
+A program that assigns `HOME` reads its own variable.
 
 Scripts that need env values must be explicit:
 
@@ -147,3 +154,50 @@ Impl: `validate.rs` (`check_cd_arg` → SB4066, dispatched from
 `check_command_head` beside `check_close_arg`), `codegen/inst_handlers.rs`,
 `emit_c.rs`. Specs `spec/errors.sh` cd.1–cd.3 (both backends). SB4066 is a new
 code.
+
+## Addendum 2026-12-26 — bash's names are ordinary names (journal 744)
+
+DG: "bash-like names should get an error like SB5031 if someone tried to use
+one as they would in bash, i.e. without setting it, possibly with an addendum
+that unlike bash, the name is not special. If the author explicitly sets it,
+they should be able to use it."
+
+Before, every read of a listed name was refused, even where the program bound
+the name itself. `str HOME=/x; echo "$HOME"` drew "$HOME is not available
+directly — use $(getenv HOME)", and `int RANDOM=5; echo "$RANDOM"` drew
+"$RANDOM does not exist in sash". A bare `IFS=,` was refused at the binder
+(SB5009). No DD reserved these names; they were reserved in effect, and
+`q-reserved-name-writes` asked whether to say so at the binder.
+
+Now the refusal is the read that SB5031 would refuse for any other name, and
+it says how bash differs:
+
+    '$HOME' is assigned nowhere — unlike bash, sash does not import HOME from
+    the environment. Read it with $(getenv HOME), or assign HOME first to use
+    it as an ordinary variable
+
+Bash's own names (SB5017) say "sash gives RANDOM no special meaning" instead.
+Where sash has its own spelling, the advice names it: `$(random)`,
+`$(epochseconds)`, `$(getenv HOSTNAME)`, or `$(getcwd)` for `PWD`
+(`rjr.40`-`rjr.43`). `IFS` adds "(word splitting is eliminated by design)".
+`$0` is unchanged (SB5017, `$(arg 0)`). Further:
+
+- A bound name is an ordinary variable in every read channel: words,
+  arithmetic, subscripts and collection operands (`rjr.18`, `rjr.19`,
+  `rjr.28`-`rjr.36`).
+- A binder that is never read is SB5050, as for any name, with a note that
+  the write has no bash effect. For an environment name, it does not change
+  the environment of the commands sash runs, and `/usr/bin/env NAME=… CMD`
+  does that; for a shell name, the write has no other effect (`rjr.38`,
+  `rjr.39`). The `IFS` binder refusal is gone (`22.2`).
+- A function of the same name makes the read SB4019, as for any function
+  name (`rjr.37`).
+- A default does not opt out: `${HOME:-none}` with no `HOME` bound is still
+  SB5018 (`bvb.3`).
+- "Binds" is SB5031's scope rule, which is flow-insensitive. A binder that
+  reads its own name, `str PATH=/usr/local/bin:$PATH`, compiles and reads the
+  meaningful zero, giving `/usr/local/bin:`, exactly as an ordinary name
+  does. Whether such a binder should count is
+  [`q-bash-name-self-reference`](../tasks/q-bash-name-self-reference.md).
+
+No DD listed bash's shell names before; rule 5 is their first record.

@@ -13,7 +13,7 @@
 set -eu
 . common.sh
 setup glob
-plan=137
+plan=138
 echo "1..$plan" >&3
 
 set +e
@@ -277,6 +277,18 @@ opened=$(sed -nE '/"glob-data"/s/.* = ([0-9]+)$/\1/p' glob-cwd.trace)
     && $(grep -c getcwd glob-cwd.trace) = 1 && -n $opened ]] \
     && grep -qE 'getcwd\(.*ENOENT.*INJECTED' glob-cwd.trace \
     && grep -qE "^close\\($opened\\) += 0$" glob-cwd.trace; chk globsel.29
+
+# globsel.46 "(unreachable)/..." is no cwd (journal 744): the relative attempt
+# fails as an absent one does, and releases its fd
+run_sash_under "array a=(old)
+if glob a 'glob-data/a.sel' { echo wrong } else { echo \"\$(join a)\" }" \
+    strace -qq -e "trace=$SASH_OPEN_SYSCALL,getcwd,close" -o glob-unreachable.trace \
+    -e inject=getcwd:retval=16:poke_exit=@arg1=28756e726561636861626c65292f7800
+opened=$(sed -nE '/"glob-data"/s/.* = ([0-9]+)$/\1/p' glob-unreachable.trace)
+[[ $rc = 0 && $out = old && -z $err && -z $rerr \
+    && $(grep -c getcwd glob-unreachable.trace) = 1 && -n $opened ]] \
+    && grep -q 'getcwd(.*(unreachable)/x.*INJECTED' glob-unreachable.trace \
+    && grep -qE "^close\\($opened\\) += 0$" glob-unreachable.trace; chk globsel.46
 
 run_sash_under 'array a=(old); int i=0
 while (( i < 40 )) {

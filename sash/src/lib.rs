@@ -1019,6 +1019,8 @@ if all_if=$(gsub aa a b) { echo "gsub=$all_if" }
 str directory=$(mkdtemp)
 /bin/rmdir "$directory"
 if directory_if=$(mkdtemp) { /bin/rmdir "$directory_if" } else { exit 1 }
+str here=$(getcwd)
+if here_if=$(getcwd) { echo "$here|$here_if" } else { exit 1 }
 "#;
 
     const RESULT_USES: &str = r#"fn number -> int { return 7 }
@@ -1146,7 +1148,7 @@ echo $n
 
     #[test]
     fn prepared_result_verdicts_join_the_checked_operations() {
-        use ssa::IntrinsicVerdict::{Creation, Match, Presence};
+        use ssa::IntrinsicVerdict::{Match, Operation, Presence};
         let prepared = prepare_program("intrinsic-results.sb", INTRINSIC_RESULTS, &[]);
         let statements = source_statements(&prepared.source.readable);
         let operations = &prepared.source.types.operations;
@@ -1167,7 +1169,8 @@ echo $n
             ("match", vec![Some(Match), Some(Match)]),
             ("sub", vec![Some(Match), Some(Match)]),
             ("gsub", vec![Some(Match), Some(Match)]),
-            ("mkdtemp", vec![Some(Creation), Some(Creation)]),
+            ("mkdtemp", vec![Some(Operation), Some(Operation)]),
+            ("getcwd", vec![Some(Operation), Some(Operation)]),
             ("toupper", vec![None]),
             ("strlen", vec![None]),
         ] {
@@ -1183,7 +1186,7 @@ echo $n
                 .iter()
                 .filter(|operation| operation.intrinsic_verdict.is_some())
                 .count(),
-            12
+            14
         );
     }
 
@@ -1829,6 +1832,8 @@ EXIT { /bin/date }
                     Value(String),
                     Value(String),
                     Value(Int),
+                    Value(String),
+                    Value(String),
                     Value(String),
                     Value(String),
                     Value(String),

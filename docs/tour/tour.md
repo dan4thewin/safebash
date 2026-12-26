@@ -845,11 +845,12 @@ Values from outside the program — the environment, its arguments, and
 the output of commands — are *tainted*. A tainted value cannot be used
 until it has been checked.
 
-Environment variables are not shell variables: `$HOME` is an error, and
-you write `$(getenv HOME)`. Handle presence with a capture-condition, as
-`||` does above, or explicitly ignore it with `$(- getenv HOME)`.
-Presence and acceptable contents are separate questions; neither handling
-nor discard validates the text. Bare `$(arg N)` follows the same rule.
+Environment variables are not shell variables: reading `$HOME` without
+assigning it is an error, and you write `$(getenv HOME)`. Handle presence
+with a capture-condition, as `||` does above, or explicitly ignore it with
+`$(- getenv HOME)`. Presence and acceptable contents are separate
+questions; neither handling nor discard validates the text. Bare
+`$(arg N)` follows the same rule.
 
 <!-- end_slide -->
 

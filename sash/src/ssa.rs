@@ -3224,7 +3224,8 @@ pub(crate) fn word_operand_complaint(name: &str) -> Option<&'static str> {
 pub(crate) enum IntrinsicVerdict {
     Presence,
     Match,
-    Creation,
+    /// DD130 rule 7: an operation status beside the value (`mkdtemp`, `getcwd`).
+    Operation,
 }
 
 impl IntrinsicVerdict {
@@ -3232,7 +3233,7 @@ impl IntrinsicVerdict {
         match self {
             Self::Presence => Some("lookup status"),
             Self::Match => Some("boolean"),
-            Self::Creation => None,
+            Self::Operation => None,
         }
     }
 }
@@ -3243,10 +3244,18 @@ impl IntrinsicVerdict {
 pub(crate) fn intrinsic_verdict(name: &str, arg_count: usize) -> Option<IntrinsicVerdict> {
     match name {
         "arg" | "getenv" if arg_count == 1 => Some(IntrinsicVerdict::Presence),
-        "mkdtemp" => Some(IntrinsicVerdict::Creation),
+        "mkdtemp" | "getcwd" => Some(IntrinsicVerdict::Operation),
         _ if BuiltinCmd::from_name(name).is_regex_value() => Some(IntrinsicVerdict::Match),
         _ => None,
     }
+}
+
+/// A capture carrier whose intrinsic reports an operation status. The
+/// transform lifts it into its own assignment, which is where DD136 attempts
+/// and capture-conditions find that status.
+pub(crate) fn is_operation_capture(argv: &[SsaValue]) -> bool {
+    matches!(argv.first(), Some(SsaValue::Literal(name))
+        if intrinsic_verdict(name, argv.len() - 1) == Some(IntrinsicVerdict::Operation))
 }
 
 /// DD#55 R3: whether a capture of the compiler's `name` with `arg_count`
@@ -3262,19 +3271,13 @@ pub(crate) fn intrinsic_verdict(name: &str, arg_count: usize) -> Option<Intrinsi
 /// A lookup is judged in its two forms (DD#101). The bare form has a presence
 /// status; a literal default resolves absence and leaves none. Any other
 /// count is malformed, and SB4045 or SB5036 reports it.
-///
-/// `getcwd` is held. Whether its failure gains a recoverable status for
-/// `$(- getcwd)` to discard awaits DG's ruling in
-/// `notes/tasks/bug-intrinsic-failure-is-fabricated-success.md`.
 pub(crate) fn capture_value_only(name: &str, arg_count: usize) -> bool {
     use crate::resolve::ArithDenotation as D;
     if intrinsic_verdict(name, arg_count).is_some() {
         return false;
     }
-    match name {
-        "getcwd" => return false,
-        "arg" | "getenv" => return arg_count == 2,
-        _ => {}
+    if matches!(name, "arg" | "getenv") {
+        return arg_count == 2;
     }
     match crate::resolve::arith_denotation(name) {
         Some(D::Int | D::Str) => true,

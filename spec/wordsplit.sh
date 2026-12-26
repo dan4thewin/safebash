@@ -12,9 +12,11 @@ set +e
 run_sash 'x="hello world"; echo $x'
 [[ $rc = 0 && $out = "hello world" && -z $err ]]; chk 22.1
 
-# 22.2 IFS does not exist
+# 22.2 IFS is an ordinary name (journal 744): a write never read is SB5050,
+# which says that, unlike bash, the write splits nothing
 run_sash 'IFS=:; echo ok'
-[[ $rc != 0 && -z $out && -n $err ]]; chk 22.2
+[[ $rc != 0 && -z $out && $err == *SB5050* \
+   && $err == *'Unlike bash, sash gives IFS no special meaning (word splitting is eliminated by design), so the write has no other effect'* ]]; chk 22.2
 
 # 22.3 for x in $choices → compile error
 run_sash 'x="a b c"; for y in $x; do echo $y; done'

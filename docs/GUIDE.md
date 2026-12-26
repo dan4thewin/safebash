@@ -127,7 +127,7 @@ source-shaped tree.
 The independent
 [`sash-to-cpp`](../sash-cpp/transpiler/README.md)
 Rust consumer and C++17 runtime live in-tree under `sash-cpp/`.
-The consumer reads the shared JSON13 contract without importing
+The consumer reads the shared JSON14 contract without importing
 compiler internals or linking the native runtime. Its supported slice emits
 real C++17 functions, typed references, structured control and private EXIT/ERR
 callbacks over the separate C++ runtime. The linked capability manifest, not
@@ -173,10 +173,11 @@ descriptor-isolation proofs. Analysis survives taint bypass, including its
 unenforced diagnostics, while enforcement remains separately recorded.
 
 The shared intrinsic classifier distinguishes presence (`arg`/`getenv`),
-match (`match`/`sub`/`gsub`) and creation (`mkdtemp`) verdicts. Checked command
-operations retain that answer; defaulted lookups have no presence verdict.
-Existing capture checks use the same classification without conflating
-creation's checking policy with mandatory explicit lookup/regex handling.
+match (`match`/`sub`/`gsub`) and operation (`mkdtemp`/`getcwd`) verdicts.
+Checked command operations retain that answer; defaulted lookups have no
+presence verdict. Existing capture checks use the same classification without
+conflating the operational checking policy with mandatory explicit
+lookup/regex handling.
 This is partial result metadata, not a resultless classification for every
 operation without an intrinsic verdict. Source discard, handling, negation
 and best-effort remain distinct from an SSA command's operational check flag.
@@ -203,7 +204,7 @@ Their origins distinguish exact half-open line/byte-column ranges, enclosing
 locations for reconstructed text, and generated nodes; diagnostic spans stay
 separate. PATH resolution also retains the original command spelling.
 IDs identify occurrences within one parse, not across source edits. JSON
-version 13 links these source occurrences to the retained checked facts;
+version 14 links these source occurrences to the retained checked facts;
 canonical binding IDs and lowering-origin IDs have distinct namespaces.
 
 `CheckedTypes` is the type checker's result, not a hint to a second inference
@@ -912,7 +913,7 @@ also reads. Executables do not embed the IR, which came to dominate their
 size (DD#109):
 `--emit-ir` on the extracted source, given the build's `--no-taint` and
 `--sysroot` options, recreates it, `NB` notes included.
-`--emit-ir` renders inert [JSON version 13](IR.md): the pre-binding
+`--emit-ir` renders inert [JSON version 14](IR.md): the pre-binding
 source-shaped tree plus linked compiler facts, after the shared SSA taint
 gate. It retains handlers,
 best-effort markers, compound updates and C-style loop sections.

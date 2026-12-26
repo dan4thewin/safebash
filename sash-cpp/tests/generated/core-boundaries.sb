@@ -21,6 +21,11 @@ fn probe {
         slice source 0 $bound target
     } elif [[ $1 == mkdtemp ]] {
         result=$(mkdtemp absent)
+    } elif [[ $1 == getcwd ]] {
+        /bin/mkdir gone
+        cd gone
+        /bin/rmdir ../gone
+        result=$(getcwd)
     }
     echo body-reached
     return 0

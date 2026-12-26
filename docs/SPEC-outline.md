@@ -30,6 +30,7 @@
     4. Declare with `str NAME[=VALUE]` or `int NAME[=VALUE]`; `const` freezes a scalar's value.
     5. First binding fixes type; no redeclaration or shadowing.
     6. Meaningful scalar zeros: `""`, `0`; known but unwritten paths receive them. Unknown names reject.
+        1. Names bash defines or imports (`RANDOM`, `IFS`, `HOME`, `PATH`, …) have no special meaning: unknown ones reject with that note, and bound ones are ordinary variables.
     7. Every named binding needs a read. `_` is a repeatable, unreadable discard target.
         1. Each discard site is independent; scalar/list sinks may have different types, and RHS checks/effects still run.
     8. `NAME=VALUE` assigns; assignment replaces, string `+=` concatenates and integer mutation calculates.
@@ -244,6 +245,7 @@
         2. Explicit value lookups in the body read the current map, with ordinary missing-cell behavior.
         3. `keys MAP ARRAY` supplies the same independent key snapshot to its destination.
     8. Process/environment values: `getpid` (also `$$`), `getppid`, `getcwd`, `epochseconds`, `epochuseconds` (integer Unix wall-clock microseconds), `random`.
+        1. `getcwd` has operational status, as `mkdtemp` does: a removed or unreachable directory fails, a handled failure supplies empty text, and an unchecked one aborts before assignment.
     9. `$(mkdtemp [DIR])` atomically creates a new owner-only directory under `DIR` (default `/tmp`) and returns its absolute pathname.
         1. `DIR` is an ordinary checked string evaluated once; anchor relative parents after operand evaluation without collapsing symlinks or `..`.
         2. Empty/NUL-bearing or unusable parents fail; no parent creation, name template or `TMPDIR` use. Retry collisions, never adopt an existing object or fall back to another directory.

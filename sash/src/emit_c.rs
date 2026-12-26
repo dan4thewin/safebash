@@ -293,7 +293,11 @@ fn emit_prologue(out: &mut String) {
     writeln!(out, "extern i64 sash_getpid(void);").unwrap();
     writeln!(out, "extern i64 sash_getppid(void);").unwrap();
     writeln!(out, "extern i64 sash_random(void);").unwrap();
-    writeln!(out, "extern char* sash_getcwd(i64* out_len);").unwrap();
+    writeln!(
+        out,
+        "extern const char* sash_getcwd(i64 checked, i64* out_len, i64* out_status);"
+    )
+    .unwrap();
     writeln!(
         out,
         "extern const char* sash_slurp_file(const char* p, i64 l, i64* out_len);"
@@ -3647,26 +3651,13 @@ fn emit_case_conversion_c(e: &mut Emit, upper: bool, s_ptr: &str, s_len: &str) -
 // ═══════════════════════════════════════════════════════════════
 
 /// No-argument "process info" intrinsics ($(epochseconds), $(signum),
-/// $(getpid), $(getppid), $(random), $(getcwd), $(argc)). Split out of
+/// $(getpid), $(getppid), $(random), $(argc)), rendered as text. Split out of
 /// `try_native_intrinsic_c` to keep that dispatcher under the complexity
-/// gate. Returns Some when `name` is one of them.
+/// gate. Returns Some when `name` is one of them. `$(getcwd)` reports an
+/// operation status, so `emit_cmdsub` lowers it beside `mkdtemp`.
 fn try_process_intrinsic_c(e: &mut Emit, name: &str) -> Option<CStr> {
-    if let Some(value) = int_intrinsic_i64_c(e, name) {
-        return Some(emit_itoa_temp(e, &value));
-    }
-    match name {
-        "getcwd" => {
-            let t = e.fresh();
-            writeln!(
-                e.out,
-                "    i64 {t}_l; const char* {t}_p = sash_getcwd(&{t}_l);",
-                t = t
-            )
-            .unwrap();
-            Some((format!("{}_p", t), format!("{}_l", t)))
-        }
-        _ => None,
-    }
+    let value = int_intrinsic_i64_c(e, name)?;
+    Some(emit_itoa_temp(e, &value))
 }
 
 /// Shared by integer and string contexts; only the latter formats the result.
@@ -3815,21 +3806,39 @@ fn emit_cmdsub(e: &mut Emit, argv: &[SsaValue], suppressed: bool, types: &VarTyp
     let Some(SsaValue::Literal(name)) = argv.first() else {
         panic!("ICE: command substitution with a non-literal head reached codegen")
     };
-    if name == "mkdtemp" {
-        assert_eq!(argv.len(), 2, "ICE: mkdtemp expects one lowered parent");
-        let (parent_ptr, parent_len) = lower_value_as_str(e, &argv[1], types);
-        let t = e.fresh();
-        let checked = i64::from(!suppressed);
-        writeln!(
-            e.out,
-            "    i64 {t}_l, {t}_s; const char* {t}_p = sash_mkdtemp({parent_ptr}, {parent_len}, {checked}, &{t}_l, &{t}_s);\n\
-             __exit_status = {t}_s;"
-        )
-        .unwrap();
-        return (format!("{t}_p"), format!("{t}_l"));
+    match name.as_str() {
+        "mkdtemp" => {
+            assert_eq!(argv.len(), 2, "ICE: mkdtemp expects one lowered parent");
+            let (parent_ptr, parent_len) = lower_value_as_str(e, &argv[1], types);
+            return emit_operation_c(
+                e,
+                "sash_mkdtemp",
+                &format!("{parent_ptr}, {parent_len}, "),
+                suppressed,
+            );
+        }
+        "getcwd" => {
+            assert_eq!(argv.len(), 1, "ICE: getcwd takes no operand");
+            return emit_operation_c(e, "sash_getcwd", "", suppressed);
+        }
+        _ => {}
     }
     try_native_intrinsic_c(e, name, argv, types)
         .expect("ICE: non-intrinsic command substitution must be lifted to a pipeline")
+}
+
+/// DD130 rule 7; mirrors `emit_operation` (codegen/value_handlers.rs). The
+/// operands come first, then `checked` and the length and status out-pointers.
+fn emit_operation_c(e: &mut Emit, func: &str, operands: &str, suppressed: bool) -> CStr {
+    let t = e.fresh();
+    let checked = i64::from(!suppressed);
+    writeln!(
+        e.out,
+        "    i64 {t}_l, {t}_s; const char* {t}_p = {func}({operands}{checked}, &{t}_l, &{t}_s);\n\
+         __exit_status = {t}_s;"
+    )
+    .unwrap();
+    (format!("{t}_p"), format!("{t}_l"))
 }
 
 /// Mirrors `try_native_intrinsic` (codegen/value_handlers.rs).

@@ -838,13 +838,13 @@
     {
       "id": "miscellaneous-values",
       "covers": ["intrinsic:mkdtemp", "intrinsic:epochseconds", "intrinsic:epochuseconds", "intrinsic:random", "intrinsic:getpid", "intrinsic:getppid", "intrinsic:getcwd"],
-      "rule": "DD101/DD116/DD135: intrinsic-specific types/effects/results, including mkdtemp's directory operand and text-plus-status, and actual process/cwd reads.",
+      "rule": "DD101/DD116/DD130/DD135: intrinsic-specific types/effects/results, including mkdtemp's directory operand, getcwd/mkdtemp text-plus-operational status (DD130 rule 7), and actual process/cwd reads.",
       "facts": ["type", "operand", "result", "target"],
-      "cpp": "Generated getcwd returns counted cwd text; mkdtemp accepts the optional parent (default /tmp), preserving text-plus-creation status and checked/discarded/caught publication. Directory creation is owner-only and allocates its result storage before creation.",
+      "cpp": "Generated getcwd and mkdtemp yield counted text plus operational status with checked/discarded/caught publication; mkdtemp accepts the optional parent (default /tmp). Directory creation is owner-only and allocates its result storage before creation.",
       "gap": "Time/random/pid value families remain outside this increment; there is no generic integer/string intrinsic fallback.",
       "first_slice": "required", "owner": "notes/tasks/cpp-language-completion.md",
       "evidence": ["sash/src/resolve.rs#INTRINSICS", "sash/src/ssa.rs#value_intrinsic_arity", "sash-cpp/include/sash/runtime.hpp"],
-      "acceptance": "mkdtemp failure is not a fabricated pathname; pid/time values retain int types and cwd remains counted string data."
+      "acceptance": "getcwd and mkdtemp failures are not fabricated pathnames; pid/time values retain int types and cwd remains counted string data."
     },
     {
       "id": "signals",

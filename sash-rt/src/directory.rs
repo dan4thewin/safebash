@@ -5,7 +5,7 @@ use rustix::fs::{open, Mode, OFlags, RawDir};
 
 use crate::{
     alloc_cstr, glob_pattern, sash_abort, sash_alloc, sash_arith_overflow, sash_emsg, sash_free_c,
-    sash_getcwd, sash_table_set, set_last_errno, SashTable, TableBatch,
+    sash_table_set, set_last_errno, SashTable, TableBatch,
 };
 
 struct Bytes {
@@ -181,17 +181,12 @@ fn absolute_prefix<'a>(
     directory: &'a [u8],
     operation: &'static [u8],
 ) -> Result<Bytes, Failure<'a>> {
-    let mut cwd_len = 0;
+    let mut cwd_buf = [0u8; 4096];
     let cwd = if directory.starts_with(b"/") {
         &b""[..]
     } else {
-        let cwd_ptr = sash_getcwd(&mut cwd_len);
-        if cwd_ptr.is_null() {
-            let errno =
-                unsafe { rustix::io::Errno::from_raw_os_error(crate::SASH_LAST_ERRNO as i32) };
-            return Err(Failure::System(operation, directory, errno));
-        }
-        unsafe { slice::from_raw_parts(cwd_ptr, cwd_len as usize) }
+        crate::current_directory(&mut cwd_buf)
+            .map_err(|error| Failure::System(operation, directory, error))?
     };
     let capacity = cwd
         .len()

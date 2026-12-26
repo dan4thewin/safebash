@@ -4694,6 +4694,9 @@ void filesystem_paths() {
         require(std::filesystem::create_directories(long_path), "create long cwd fixture");
         require(sash::try_chdir(long_path).success() && sash::getcwd() == long_path,
                 "getcwd grows beyond its initial buffer");
+        const auto found = sash::try_getcwd();
+        require(found.result.success() && found.path == long_path,
+                "try_getcwd publishes the grown cwd text");
         const auto unchanged = sash::getcwd();
         const auto nul = root + std::string("\0ignored", 8);
         require(!sash::try_chdir(nul).success() && sash::getcwd() == unchanged,
@@ -4731,6 +4734,10 @@ void filesystem_paths() {
         }
         const auto relative = sash::try_mkdtemp(".");
         const auto absolute = sash::try_mkdtemp(root);
+        const auto missing = sash::try_getcwd();
+        require(missing.path.empty() && missing.result.status == 1 &&
+                    missing.result.diagnostic.rfind("getcwd: ", 0) == 0,
+                "a removed cwd is a failed lookup with no published text");
         require(caught && !relative.result.success() && relative.path.empty() &&
                     absolute.result.success(),
                 "relative creation requires cwd, while an absolute parent does not");

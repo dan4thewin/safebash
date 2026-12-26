@@ -126,7 +126,7 @@ on a consequential fork violates Decision authority.
   (`docs/sash-expand.1`, DD54); its real-CLI tests live in `sash-expand/tests`
 - **sash-getopt/** — option-parsing helper (`mk sash-getopt-test`)
 - **sash-cpp/** — in-tree C++17 runtime and source-shaped transpiler. Its
-  independent Rust consumer reads the shared JSON IR version 13, without
+  independent Rust consumer reads the shared JSON IR version 14, without
   importing compiler internals. `sash-cpp/transpiler/README.md` defines its
   bounded capability manifest; adoption acceptance is tracked in journal 724
 - **sash-trace/** — independent IR→source trace augmentor (`sash-trace-augment`,
@@ -1977,8 +1977,9 @@ deferring ordinary failure or explicit exit/fail. DD#128's accepted
 `explicit-exit-and-fail`.
 
 Env vars ($HOME, $PATH, etc.) are NOT special — they're just
-`$(getenv NAME)`, which is tainted. The validator (SB5018) rejects
-bare `$HOME` and directs to `$(getenv HOME)`.
+`$(getenv NAME)`, which is tainted. The validator (SB5018) rejects a
+`$HOME` the program never assigns and directs to `$(getenv HOME)`; an
+assigned `HOME` is an ordinary variable (DD53 rule 5).
 
 ## Learnings from 2026-05-11 session
 

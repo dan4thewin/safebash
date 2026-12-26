@@ -76,9 +76,21 @@ that an argv guard cannot fail, without making that failure catchable or
 relabeling the other currently uncatchable operations.
 
 [`$(getcwd)` and `$(random)`](bug-intrinsic-failure-is-fabricated-success.md)
-(journal 741) are two value intrinsics whose runtime failures currently
-become successful values. Their causes belong in this inventory; that bug
-owns the fix and DG's ruling on getcwd's handling surface.
+(journal 741) were two value intrinsics whose runtime failures became
+successful values. Journal 744 fixed both; their entries in this inventory:
+
+- `getcwd`, by DG's ruling (DD130 rule 7): every cause the lookup reports is
+  an operation failure with status, including an unlinked or unreachable
+  cwd (`ENOENT`). An unhandled one aborts with `getcwd: <cause>`. Running out
+  of heap while copying the answer stays fatal.
+- `random`: an interrupted `getrandom` is retried. Every other cause, in
+  practice `ENOSYS` before Linux 3.17, is a fatal fault reported as
+  `random: getrandom: <cause>`, which `-` cannot suppress.
+
+FLAG for DG: confirm `random`'s fatal classification. It has a single
+result channel, so a recoverable class would first need a handling surface.
+Journal 744 implemented the bug task's recommendation as the floor; no DD
+rule records it yet.
 
 Keep DD128's once-only/main-process handler ownership, allocation-free
 dispatch and actual-global state, DD55's no-reach rule, and typed function

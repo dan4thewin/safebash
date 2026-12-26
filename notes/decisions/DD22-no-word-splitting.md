@@ -10,8 +10,9 @@ status: implemented
 
 ---
 
-~~`$var` and `"$var"` are identical.~~ No implicit splitting. IFS doesn't
-exist. `for x in $choices` is a compile error — ~~use
+~~`$var` and `"$var"` are identical.~~ No implicit splitting. ~~IFS doesn't
+exist.~~ IFS has no meaning; it is an ordinary name (DD53 rule 5, journal
+744). `for x in $choices` is a compile error — ~~use
 `for x in "${arr[@]}"`.~~ Use `for x in @arr` (DD75).
 
 <del>

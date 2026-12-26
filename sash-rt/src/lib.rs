@@ -326,6 +326,7 @@ fn errno_str(errno: i64) -> Option<&'static [u8]> {
         30 => b"Read-only file system",
         32 => b"Broken pipe",
         36 => b"File name too long",
+        38 => b"Function not implemented",
         40 => b"Too many levels of symbolic links",
         122 => b"Disk quota exceeded",
         _ => return None,
@@ -1077,12 +1078,7 @@ fn temp_directory_path(parent: &[u8]) -> Result<(*mut u8, usize), rustix::io::Er
     let cwd = if parent.starts_with(b"/") {
         &[][..]
     } else {
-        let len = linux_syscalls::getcwd(&mut cwd_buf)?;
-        let cwd = &cwd_buf[..len - 1];
-        if !cwd.starts_with(b"/") {
-            return Err(rustix::io::Errno::NOENT);
-        }
-        cwd
+        current_directory(&mut cwd_buf)?
     };
     let cwd_sep = usize::from(!cwd.is_empty() && !cwd.ends_with(b"/"));
     let parent_sep = usize::from(!parent.ends_with(b"/"));
@@ -3773,22 +3769,46 @@ pub extern "C" fn sash_chdir(path_ptr: *const u8, path_len: i64) -> i64 {
     }
 }
 
-/// Get current working directory. Returns (ptr, len).
-/// Caller must not free — uses a static buffer.
+/// The current directory, written into `buffer` without the kernel's NUL.
+///
+/// Linux reports a directory outside the process root as `(unreachable)/…`.
+/// That is not a usable path, so it fails as `ENOENT`, as glibc's does.
+/// PATH_MAX is 4096, so a buffer that size never fails with `ERANGE`.
+pub(crate) fn current_directory(buffer: &mut [u8]) -> Result<&[u8], rustix::io::Errno> {
+    let len = linux_syscalls::getcwd(buffer)?;
+    let path = &buffer[..len.saturating_sub(1)];
+    if path.starts_with(b"/") {
+        Ok(path)
+    } else {
+        Err(rustix::io::Errno::NOENT)
+    }
+}
+
+/// DD130 rule 7: the current directory and an operation status, as
+/// `sash_mkdtemp` reports. Every result is a fresh string, so a value read
+/// before a later `cd` keeps its text.
 #[unsafe(no_mangle)]
-pub extern "C" fn sash_getcwd(out_len: *mut i64) -> *const u8 {
-    static mut CWD_BUF: [u8; 4096] = [0u8; 4096];
-    unsafe {
-        match linux_syscalls::getcwd(&mut CWD_BUF) {
-            Ok(len) => {
-                *out_len = (len - 1) as i64;
-                CWD_BUF.as_ptr()
-            }
-            Err(error) => {
-                set_last_errno(error);
+pub extern "C" fn sash_getcwd(checked: i64, out_len: *mut i64, out_status: *mut i64) -> *const u8 {
+    let mut buffer = [0u8; 4096];
+    match current_directory(&mut buffer) {
+        Ok(path) => unsafe {
+            let result = alloc_cstr(path.len());
+            core::ptr::copy_nonoverlapping(path.as_ptr(), result, path.len());
+            *out_len = path.len() as i64;
+            *out_status = 0;
+            result
+        },
+        Err(error) => {
+            unsafe {
                 *out_len = 0;
-                core::ptr::null()
+                *out_status = 1;
             }
+            set_last_errno(error);
+            if checked != 0 {
+                sash_emsg(b"getcwd".as_ptr(), 6, core::ptr::null(), 0);
+                sash_abort(1);
+            }
+            b"\0".as_ptr()
         }
     }
 }
@@ -3847,11 +3867,18 @@ pub extern "C" fn sash_getppid() -> i64 {
 /// `getrandom(2)` (the same kernel CSPRNG as `/dev/urandom`). DG
 /// (2026-07-07): `$(random)` range. Clearing the sign bit keeps it
 /// non-negative and uniform over 63 bits.
+///
+/// `random` has a single result channel, and no number can stand for a
+/// failure, so a failed draw is a DD130 fatal fault. `fill_random` retries
+/// an interrupted call.
 #[no_mangle]
 pub extern "C" fn sash_random() -> i64 {
     let mut buf = [0u8; 8];
-    // 8 bytes is never a short read from the seeded CSPRNG.
-    let _ = rustix::rand::getrandom(&mut buf, rustix::rand::GetRandomFlags::empty());
+    if let Err(error) = fill_random(&mut buf) {
+        set_last_errno(error);
+        sash_emsg(b"random".as_ptr(), 6, b"getrandom".as_ptr(), 9);
+        sash_abort(1);
+    }
     i64::from_ne_bytes(buf) & i64::MAX
 }
 

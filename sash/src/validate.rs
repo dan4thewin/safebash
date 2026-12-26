@@ -6,8 +6,8 @@
 //! Two independent analyses:
 //!   1. **Structural validation** — walks IR checking rule violations:
 //!      SB5001 (export), SB5006 (globs), SB5007 (arith mutations),
-//!      SB5009 (IFS/word-split), SB5011 (command resolution),
-//!      SB5012 ($? state machine), SB5017/5018 (rejected/env vars),
+//!      SB5009 (word splitting), SB5011 (command resolution),
+//!      SB5012 ($? state machine), SB5017/5018 (unset bash/env names),
 //!      SB5019 (numeric test ops), SB5023 (regex validation)
 //!   2. **Taint tracking** (`check_taint`) — forward dataflow:
 //!      sources (getenv, argv, external commands, stdin read) →
@@ -15,7 +15,8 @@
 //!
 //! SECURITY: This module + parse/ are the complete validation surface.
 //! Together they guarantee: no tainted data reaches execution without
-//! attest, no dynamic dispatch, no unknown commands, no rejected vars.
+//! attest, no dynamic dispatch, no unknown commands, no read of a bash
+//! name the program never sets.
 //!
 //! Trust model:
 //!   - Parser guarantees: only recognized syntax reaches IR
@@ -1850,7 +1851,6 @@ fn validate_assignment_stmt(
     in_condition: bool,
     diags: &mut Vec<Diagnostic>,
 ) {
-    validate_assignment(a, span, diags);
     // SB5007: arithmetic assignment in condition context.
     // The DD#31 comma pattern is handled at the Group level.
     //
@@ -1890,10 +1890,10 @@ fn validate_assignment_stmt(
 /// Qualifying shapes: a single external `$(cmd)`, an all-external pipeline
 /// `$(a | b)`, an isolated call `$(exec f)` (DD139 rule 6: the child's status),
 /// bare `$(arg N)` / `$(getenv NAME)` (DD101 lookup status),
-/// `$(mkdtemp)` (DD135 creation status), or a regex text/boolean capture
-/// (DD132). Defaulted lookups and source-discarded results do not qualify, nor
-/// does an isolated call's discarded or negated status.
-/// Nor do concatenations or literal RHSs.
+/// `$(mkdtemp)` / `$(getcwd)` (DD130 rule 7 operational status), or a regex
+/// text/boolean capture (DD132). Defaulted lookups and source-discarded
+/// results do not qualify, nor does an isolated call's discarded or negated
+/// status. Nor do concatenations or literal RHSs.
 ///
 /// Redirects are peeled and not judged here. Whether a redirect leaves the
 /// capture with a writer is a property of **every** capture, not of this one
@@ -1932,7 +1932,7 @@ fn is_intrinsic_capture_condition(stmt: &Statement, c: &crate::ir::Command) -> b
     }
     match crate::ssa::intrinsic_verdict(name, c.args.len()) {
         Some(crate::ssa::IntrinsicVerdict::Presence) => true,
-        Some(crate::ssa::IntrinsicVerdict::Match | crate::ssa::IntrinsicVerdict::Creation) => {
+        Some(crate::ssa::IntrinsicVerdict::Match | crate::ssa::IntrinsicVerdict::Operation) => {
             crate::ssa::value_intrinsic_arity(name)
                 .is_some_and(|arity| arity.contains(&c.args.len()))
         }
@@ -1972,7 +1972,7 @@ fn nonstatus_in_condition_diag(span: Span, what: &str, is_capture: bool) -> Diag
         format!(
             "{what} captures a value, but a capture-condition needs a status or boolean — a \
              single external command (`if x=$(cmd) {{ … }}`), an isolated call `$(exec f)`, \
-             a bare `$(arg N)` or `$(getenv NAME)` lookup, `$(mkdtemp)`, \
+             a bare `$(arg N)` or `$(getenv NAME)` lookup, `$(mkdtemp)`, `$(getcwd)`, \
              or a `match`/`sub`/`gsub` capture. Use a direct untyped binding with an available result, not a typed declaration, \
              discarded status, value-only intrinsic or concatenation. Bind it, then test: \
              `x=…; if [[ … ]]`."
@@ -2989,17 +2989,6 @@ fn reject_flat_map_literal(a: &DeclAssignment, diags: &mut Vec<Diagnostic>) {
     ));
 }
 
-fn validate_assignment(a: &Assignment, span: Span, diags: &mut Vec<Diagnostic>) {
-    // SB5009: IFS assignment rejected
-    if a.name == "IFS" {
-        diags.push(Diagnostic::error_span(
-            span,
-            "SB5009",
-            "IFS does not exist in sash — word splitting is eliminated by design".to_string(),
-        ));
-    }
-}
-
 fn validate_expr(expr: &Expr, _parent_span: Span, diags: &mut Vec<Diagnostic>) {
     match &expr.kind {
         ExprKind::Array(elems) => {
@@ -3133,82 +3122,164 @@ fn check_retired_regex_filter(elems: &[Expr], diags: &mut Vec<Diagnostic>) {
     }
 }
 
-// ── SB5017/5018: Rejected variables ─────────────────────────────────
+// ── SB5017/5018: bash names the program never sets ──────────────────
+//
+// DG (journal 744): a name bash gives a meaning is an ordinary name in sash.
+// A program that sets one may use it like any other variable; reading one it
+// never sets, as a bash script would, is refused rather than read as empty.
 
-const REJECTED_VARS: &[(&str, &str)] = &[
-    ("RANDOM", "$RANDOM does not exist in sash"),
-    ("BASH_VERSION", "$BASH_VERSION does not exist in sash"),
-    ("BASH_SOURCE", "$BASH_SOURCE does not exist in sash"),
-    ("BASH_LINENO", "$BASH_LINENO does not exist in sash"),
-    ("FUNCNAME", "$FUNCNAME does not exist in sash"),
-    ("GROUPS", "$GROUPS does not exist in sash"),
-    ("DIRSTACK", "$DIRSTACK does not exist in sash"),
-    ("PIPESTATUS", "$PIPESTATUS does not exist in sash"),
-    ("SHELLOPTS", "$SHELLOPTS does not exist in sash"),
-    ("BASHOPTS", "$BASHOPTS does not exist in sash"),
-    ("MACHTYPE", "$MACHTYPE does not exist in sash"),
-    ("OSTYPE", "$OSTYPE does not exist in sash"),
-    ("HOSTTYPE", "$HOSTTYPE does not exist in sash"),
+/// SB5017: names bash defines itself, each with any meaning note and the
+/// alternative its diagnostic offers.
+const BASH_VARS: &[(&str, &str, &str)] = &[
+    ("RANDOM", "", "Use $(random) for a random number"),
+    ("BASH_VERSION", "", ""),
+    ("BASH_SOURCE", "", ""),
+    ("BASH_LINENO", "", ""),
+    ("FUNCNAME", "", ""),
+    ("GROUPS", "", ""),
+    ("DIRSTACK", "", ""),
+    ("PIPESTATUS", "", ""),
+    ("SHELLOPTS", "", ""),
+    ("BASHOPTS", "", ""),
+    ("MACHTYPE", "", ""),
+    ("OSTYPE", "", ""),
+    ("HOSTTYPE", "", ""),
     (
         "HOSTNAME",
-        "$HOSTNAME does not exist in sash — use $(getenv HOSTNAME)",
+        "",
+        "Read the environment's with $(getenv HOSTNAME)",
     ),
-    ("SECONDS", "$SECONDS does not exist in sash"),
-    ("EPOCHSECONDS", "$EPOCHSECONDS does not exist in sash"),
-    ("EPOCHREALTIME", "$EPOCHREALTIME does not exist in sash"),
-    ("SRANDOM", "$SRANDOM does not exist in sash"),
+    ("SECONDS", "", ""),
     (
-        "IFS",
-        "IFS does not exist in sash — word splitting is eliminated by design",
+        "EPOCHSECONDS",
+        "",
+        "Use $(epochseconds) for the current time",
     ),
+    ("EPOCHREALTIME", "", ""),
+    ("SRANDOM", "", "Use $(random) for a random number"),
+    ("IFS", " (word splitting is eliminated by design)", ""),
 ];
 
 const REJECTED_POSITIONAL: &[(&str, &str)] = &[("0", "$0 is not available in sash — use $(arg 0)")];
 
-/// SB5018: Bare env vars require $(getenv NAME)
-const ENV_VARS: &[&str] = &[
-    "HOME",
-    "PATH",
-    "USER",
-    "SHELL",
-    "TERM",
-    "LANG",
-    "LC_ALL",
-    "LC_CTYPE",
-    "DISPLAY",
-    "XDG_RUNTIME_DIR",
-    "TMPDIR",
-    "EDITOR",
-    "VISUAL",
-    "PAGER",
-    "LOGNAME",
-    "MAIL",
-    "PWD",
-    "OLDPWD",
+/// SB5018: names bash imports from the environment, each with the alternative
+/// its diagnostic offers when `$(getenv NAME)` is not the whole answer.
+const ENV_VARS: &[(&str, &str)] = &[
+    ("HOME", ""),
+    ("PATH", ""),
+    ("USER", ""),
+    ("SHELL", ""),
+    ("TERM", ""),
+    ("LANG", ""),
+    ("LC_ALL", ""),
+    ("LC_CTYPE", ""),
+    ("DISPLAY", ""),
+    ("XDG_RUNTIME_DIR", ""),
+    ("TMPDIR", ""),
+    ("EDITOR", ""),
+    ("VISUAL", ""),
+    ("PAGER", ""),
+    ("LOGNAME", ""),
+    ("MAIL", ""),
+    (
+        "PWD",
+        "Use $(getcwd) for the current directory or $(getenv PWD) for the inherited value",
+    ),
+    ("OLDPWD", ""),
 ];
 
-/// SB5017/SB5018: the diagnostic for a read of `name`, if bash defines it and
-/// sash does not — a rejected variable, `$0`, or an environment variable that
-/// is read only through `$(getenv NAME)`. `check_rejected_reads` asks this of
-/// every read, in every position.
-fn rejected_read_diag(name: &str, span: Span) -> Option<Diagnostic> {
-    if let Some((_, msg)) = REJECTED_VARS
+/// How bash would have treated a name sash gives no meaning.
+enum BashName {
+    /// SB5017: bash defines it itself.
+    Shell {
+        note: &'static str,
+        alt: &'static str,
+    },
+    /// SB5018: bash imports it from the environment.
+    Env { alt: &'static str },
+}
+
+impl BashName {
+    /// A refused read of `name`: its code, what bash would have done that
+    /// sash does not, and sash's own spelling, if any.
+    fn refusal(self, name: &str) -> (&'static str, String, String) {
+        match self {
+            BashName::Shell { note, alt } => (
+                "SB5017",
+                format!("sash gives {name} no special meaning{note}"),
+                alt.to_string(),
+            ),
+            BashName::Env { alt } => (
+                "SB5018",
+                format!("sash does not import {name} from the environment"),
+                match alt {
+                    "" => format!("Read it with $(getenv {name})"),
+                    alt => alt.to_string(),
+                },
+            ),
+        }
+    }
+}
+
+fn bash_name(name: &str) -> Option<BashName> {
+    if let Some(&(_, note, alt)) = BASH_VARS.iter().find(|(bash, ..)| *bash == name) {
+        return Some(BashName::Shell { note, alt });
+    }
+    ENV_VARS
         .iter()
-        .chain(REJECTED_POSITIONAL)
+        .find(|(env, _)| *env == name)
+        .map(|&(_, alt)| BashName::Env { alt })
+}
+
+/// SB5017/SB5018: the diagnostic for a read of `name` the program never sets,
+/// if bash would have supplied it — a bash or environment name, or `$0`.
+/// `check_rejected_reads` asks this of every such read, in every position.
+fn rejected_read_diag(name: &str, span: Span) -> Option<Diagnostic> {
+    if let Some((_, msg)) = REJECTED_POSITIONAL
+        .iter()
         .find(|(rejected, _)| *rejected == name)
     {
         return Some(Diagnostic::error_span(span, "SB5017", msg.to_string()));
     }
-    ENV_VARS.contains(&name).then(|| {
-        Diagnostic::error_span(
-            span,
-            "SB5018",
-            format!("${name} is not available directly — use $(getenv {name})"),
-        )
+    let (code, meaning, alt) = bash_name(name)?.refusal(name);
+    let advice = match alt.as_str() {
+        "" => format!("Assign {name} first to use it as an ordinary variable"),
+        alt => format!("{alt}, or assign {name} first to use it as an ordinary variable"),
+    };
+    Some(Diagnostic::error_span(
+        span,
+        code,
+        format!("'${name}' is assigned nowhere — unlike bash, {meaning}. {advice}"),
+    ))
+}
+
+/// SB5050's note for a dead write to a bash name: bash would have given the
+/// write an effect that a sash write does not have.
+fn bash_write_note(name: &str) -> Option<String> {
+    Some(match bash_name(name)? {
+        BashName::Shell { note, .. } => format!(
+            "Unlike bash, sash gives {name} no special meaning{note}, so the write has no \
+             other effect"
+        ),
+        BashName::Env { .. } => format!(
+            "Unlike bash, assigning {name} does not change the environment of the commands \
+             sash runs; use /usr/bin/env {name}=… CMD for that (DD#53)"
+        ),
     })
 }
 
-fn flag_rejected_name(name: &str, span: Span, diags: &mut Vec<Diagnostic>) {
+/// A read of a name the program sets is its own variable's, and a function's
+/// name is SB4019's (Flag mode), whose advice is takeable.
+fn flag_rejected_name(
+    name: &str,
+    span: Span,
+    known: &HashSet<String>,
+    funcs: &HashMap<String, VarType>,
+    diags: &mut Vec<Diagnostic>,
+) {
+    if known.contains(name) || funcs.contains_key(name) {
+        return;
+    }
     diags.extend(rejected_read_diag(name, span));
 }
 
@@ -9270,7 +9341,9 @@ fn command_can_abort(name: &str, handled: bool) -> bool {
     use crate::ssa::BuiltinCmd;
     match BuiltinCmd::from_name(name) {
         BuiltinCmd::Fail | BuiltinCmd::Slice => true,
-        BuiltinCmd::Other => !handled && (name.starts_with('/') || name == "mkdtemp"),
+        BuiltinCmd::Other => {
+            !handled && (name.starts_with('/') || matches!(name, "mkdtemp" | "getcwd"))
+        }
         BuiltinCmd::Echo
         | BuiltinCmd::Write
         | BuiltinCmd::Cd
@@ -10599,15 +10672,13 @@ fn insert_read_target_arg(arg: &Expr, set: &mut HashSet<String>) {
 }
 
 /// Names handled by other rules (their own diagnostics) — skip so the typo
-/// check never double-diagnoses. A read of a rejected or environment name is
-/// SB5017/SB5018's, in every read position, from `check_rejected_reads` in
-/// the structural batch.
+/// check never double-diagnoses. An unset bash name needs no entry: the
+/// structural batch's `check_rejected_reads` refuses it on this scope rule
+/// first, and a set one is an ordinary variable.
 fn handled_elsewhere(name: &str) -> bool {
-    ENV_VARS.contains(&name)
-        || REJECTED_VARS.iter().any(|(n, _)| *n == name)
-        // DD#100: `A`..`E` are bound by the caller, never assigned in scope.
-        // SB5065 owns them (in-scope inside a function, rejected at top level).
-        || is_collection_slot(name)
+    // DD#100: `A`..`E` are bound by the caller, never assigned in scope.
+    // SB5065 owns them (in-scope inside a function, rejected at top level).
+    is_collection_slot(name)
         // DD#75 §5: so is `args`, and SB5024 rejects it outside a function.
         || name == "args"
 }
@@ -10618,10 +10689,8 @@ fn handled_elsewhere(name: &str) -> bool {
 /// reads (out of scope); their index is still checked.
 pub fn check_undeclared_reads(program: &Program) -> Vec<Diagnostic> {
     let mut diags = Vec::new();
-    let mut globals = HashSet::new();
-    for body in program.bodies() {
-        collect_scope_names(body, &mut globals);
-    }
+    // The scope rule SB5017/SB5018 share (`check_rejected_reads`).
+    let globals = crate::bindings::global_names(program);
     // DD#58: function names stay out of `globals` — a function is not a
     // variable. The sink tells a bare arithmetic call (`$(( g ))`) from a read.
     let funcs = function_returns(program);
@@ -10932,7 +11001,7 @@ fn report_dead(
             && is_dead(name)
             && reported.insert(name.clone())
         {
-            diags.push(dead_var_diag(*span, name));
+            diags.push(dead_var_diag(*span, name, names.original(name)));
         }
     }
 }
@@ -11112,14 +11181,19 @@ fn record_collection_operand(c: &Command, set: &mut HashSet<String>) {
     }
 }
 
-fn dead_var_diag(span: Span, name: &str) -> Diagnostic {
+/// `name` is the bound spelling the message quotes, which restoration maps
+/// back; `source` is the author's, which decides the closing note.
+fn dead_var_diag(span: Span, name: &str, source: &str) -> Diagnostic {
+    let note = match bash_write_note(source) {
+        Some(note) => format!(". {note}"),
+        None => " (a stray write is usually a misspelled target)".to_string(),
+    };
     Diagnostic::error_span(
         span,
         "SB5050",
         format!(
             "variable `{name}` is assigned but never read (dead variable) — every variable \
-             must be read somewhere (DD#86). Remove the assignment, or read `{name}` \
-             (a stray write is usually a misspelled target)"
+             must be read somewhere (DD#86). Remove the assignment, or read `{name}`{note}"
         ),
     )
 }
@@ -13709,10 +13783,7 @@ fn flag_len_cmdsub(
     if name == "args" || is_collection_slot(&name) {
         return;
     }
-    if known.contains(&name)
-        || handled_elsewhere(&name)
-        || read_sink_answers(&name, funcs.contains(name.as_str()))
-    {
+    if known.contains(&name) || read_sink_answers(&name, funcs.contains(name.as_str())) {
         return;
     }
     diags.push(Diagnostic::error_span(
@@ -13764,7 +13835,7 @@ fn len_operand_word(word: &ExprKind) -> Option<String> {
 
 /// Read-recognition sink shared by SB5031 (flag an undeclared read), the
 /// SB5050 dead-variable check (collect every read), SB5056 (a read of `_`) and
-/// SB5017/SB5018 (a read of a name bash defines and sash does not). The one
+/// SB5017/SB5018 (a read of a bash name the program never sets). The one
 /// traversal below drives a single `record` per variable read; the sink
 /// decides what to do — so the passes can never diverge on "what counts as a
 /// read".
@@ -13776,8 +13847,9 @@ enum SinkMode<'a> {
     /// SB5056 runs on source names before each discard receives its own identity.
     Discard(&'a mut Vec<Diagnostic>),
     /// SB5017/SB5018 also run on source names, before binding gives a local
-    /// its own identity. Declared or not, and whatever the operator: neither
-    /// a declaration nor `${HOME:-x}` makes such a read legal.
+    /// its own identity. A bash name the read's scope sets is an ordinary
+    /// variable; one it never sets is refused whatever the operator, since
+    /// `${HOME:-x}` is exactly how a bash script reads it (journal 744).
     Rejected(&'a mut Vec<Diagnostic>),
 }
 
@@ -13827,16 +13899,16 @@ impl ReadSink<'_> {
     /// position's own rule (SB5039, SB4030, SB5066), whose wording names the
     /// position. Each of those advises declaring the name, and declaring a
     /// function's or a reserved name is itself an error (SB4019, SB5092), so
-    /// those two get the verdict `$x` and `@a` get (DD#58, DD#125). A rejected
-    /// or environment name is SB5017/SB5018 here, as in every read. Collect
-    /// and Discard reach these operands by their own routes.
+    /// those two get the verdict `$x` and `@a` get (DD#58, DD#125). A bash
+    /// name the scope never sets is SB5017/SB5018 here, as in every read.
+    /// Collect and Discard reach these operands by their own routes.
     fn flag_operand_name(&mut self, name: &str, span: Span, known: &HashSet<String>) {
         match &mut self.mode {
             SinkMode::Flag(diags) => match classify_read(name, span, known, self.funcs) {
                 ReadVerdict::Reserved(d) | ReadVerdict::Function(d) => diags.push(d),
                 ReadVerdict::Silent | ReadVerdict::Undefined => {}
             },
-            SinkMode::Rejected(diags) => flag_rejected_name(name, span, diags),
+            SinkMode::Rejected(diags) => flag_rejected_name(name, span, known, self.funcs, diags),
             SinkMode::Collect(_) | SinkMode::Discard(_) => {}
         }
     }
@@ -13889,7 +13961,7 @@ impl ReadSink<'_> {
     fn record_splat(&mut self, name: &str, span: Span, known: &HashSet<String>) {
         match &mut self.mode {
             SinkMode::Discard(diags) => flag_discard_name(name, span, diags),
-            SinkMode::Rejected(diags) => flag_rejected_name(name, span, diags),
+            SinkMode::Rejected(diags) => flag_rejected_name(name, span, known, self.funcs, diags),
             SinkMode::Collect(set) => {
                 set.insert(name.to_string());
             }
@@ -13904,9 +13976,9 @@ impl ReadSink<'_> {
     fn record_param(&mut self, name: &str, span: Span, known: &HashSet<String>, opt_out: bool) {
         match &mut self.mode {
             SinkMode::Discard(diags) => flag_discard_name(name, span, diags),
-            // No opt-out: `${HOME:-x}` is still a read of a name sash does
-            // not provide.
-            SinkMode::Rejected(diags) => flag_rejected_name(name, span, diags),
+            // No opt-out: `${HOME:-x}` with HOME set nowhere is a bash
+            // script's read of the environment, which sash does not provide.
+            SinkMode::Rejected(diags) => flag_rejected_name(name, span, known, self.funcs, diags),
             SinkMode::Collect(set) => {
                 set.insert(name.to_string());
             }
@@ -14146,12 +14218,12 @@ fn flag_collection_operands(c: &Command, known: &HashSet<String>, sink: &mut Rea
         sink.flag_operand_name(&name, span, known);
     }
     if let (SinkMode::Rejected(diags), Some((name, span))) = (&mut sink.mode, own_rule_operand(c)) {
-        flag_rejected_name(&name, span, diags);
+        flag_rejected_name(&name, span, known, sink.funcs, diags);
     }
 }
 
-/// The bare source name `keys` and `slice` read. SB5017/SB5018 reject a
-/// rejected name here as in every read; Flag mode leaves a function's or a
+/// The bare source name `keys` and `slice` read. SB5017/SB5018 reject an
+/// unset bash name here as in every read; Flag mode leaves a function's or a
 /// reserved name to their own SB4030, which states a fact and advises nothing
 /// impossible (journal 695).
 fn own_rule_operand(c: &Command) -> Option<(String, Span)> {
@@ -14649,8 +14721,8 @@ pub fn check_discard_reads(program: &Program) -> Vec<Diagnostic> {
     diags
 }
 
-/// SB5017/SB5018: reject every read of a name bash defines and sash does not
-/// — in a word, in arithmetic, as a subscript's subject, and as the bare
+/// SB5017/SB5018: reject every read of a bash name the program never sets —
+/// in a word, in arithmetic, as a subscript's subject, and as the bare
 /// operand of `len`, `join`, `keys`, `slice`, `attest … in` or `=NAME`.
 ///
 /// The rule used to live in `validate_expr`, which sees only a word's
@@ -14662,17 +14734,23 @@ pub fn check_discard_reads(program: &Program) -> Vec<Diagnostic> {
 ///
 /// Like SB5056, this runs on source names, before bindings, and after
 /// `validate()`'s batch: the read walk relies on its SB4020 to keep an
-/// assignment out of `$(( … ))`. A declaration makes no difference: `map
-/// HOME=…` is still not the environment.
+/// assignment out of `$(( … ))`.
+///
+/// DG (journal 744): sash gives these names no meaning, so a program that
+/// sets one has an ordinary variable. "Sets" is SB5031's scope rule, on the
+/// same walk: a name a read's scope introduces, the globals included, is the
+/// author's. A read of a function's name stays SB4019's, whose advice can be
+/// taken. Everything else bash would have supplied is refused here.
 pub fn check_rejected_reads(program: &Program) -> Vec<Diagnostic> {
     let mut diags = Vec::new();
+    let globals = crate::bindings::global_names(program);
     let funcs = function_returns(program);
     let mut sink = ReadSink {
         mode: SinkMode::Rejected(&mut diags),
         funcs: &funcs,
     };
     for block in program.bodies() {
-        check_reads_in_scope(block, &HashSet::new(), &mut sink);
+        check_reads_in_scope(block, &globals, &mut sink);
     }
     dedup_identical(diags)
 }
