@@ -97,10 +97,12 @@ Single-request publication is not failure atomicity. The current native
 `echo_write_tracked` and C emitter test for a negative result, while
 `sash_write` returns the actual byte count; that comparison alone cannot
 prove full transfer. Include short-write and interruption paths in the
-repair rather than reporting a dropped suffix as success. Coordinate
+repair rather than reporting a dropped suffix as success. ~~Coordinate
 progress/cause handling with `runtime-failure-classification` under
-DD55/DD130. No particular retry policy or new errno/status mapping was
-chosen by the single-write ruling.
+DD55/DD130.~~ The cause classification is settled: journal 747 made an
+`EMFILE`, `ENFILE` or `ENOMEM` write fatal (DD130 rule 3), and other causes
+keep their status under DD55/DD130. No particular retry policy or new
+errno/status mapping was chosen by the single-write ruling.
 
 `q-capture-hoisting-order` owns general expression order;
 `q-stage-capture-redirect-order` owns stage redirect timing. Reuse their

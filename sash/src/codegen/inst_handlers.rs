@@ -265,6 +265,10 @@ fn guard_pipeline_setup(
     if operation == "fork" {
         emit_abort_diagnostic(builder, module, ctx.externs, one, msg);
     } else {
+        // DD130 rule 3: an exhausted pipe is fatal once the setup is undone.
+        let exhausted_ref =
+            module.declare_func_in_func(ctx.externs.abort_if_exhausted, builder.func);
+        builder.ins().call(exhausted_ref, &[ptr, len, empty, zero]);
         emit_status_abort_check(builder, module, ctx, setup.checked, msg);
         builder.ins().jump(setup.done, &[]);
     }

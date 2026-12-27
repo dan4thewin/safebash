@@ -284,8 +284,8 @@ fn emit_dup_fd(
     let target_val = builder
         .ins()
         .iconst(cranelift_codegen::ir::types::I64, target_fd);
-    let dup2_ref = module.declare_func_in_func(externs.dup2, builder.func);
-    let call = builder.ins().call(dup2_ref, &[target_val, fd_val]);
+    let dup_ref = module.declare_func_in_func(externs.redirect_dup, builder.func);
+    let call = builder.ins().call(dup_ref, &[target_val, fd_val]);
     builder.inst_results(call)[0]
 }
 

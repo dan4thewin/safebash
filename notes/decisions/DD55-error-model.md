@@ -3,7 +3,10 @@ status: implemented
 
 1. Keep operational failure statuses, boolean answers, integers and void
    distinct. Recoverable failures abort when unchecked; fatal faults cannot
-   become resumable results (DD130).
+   become resumable results (DD130). An absent lookup (`arg`, `getenv`) is
+   an answer with a consumption obligation; a failed operation (commands,
+   captures, `mkdtemp`, `getcwd`, slurp, redirects, `cd`) takes the
+   implicit check.
 2. Source `-` discards one eligible adjacent command result, not operand or
    body failures. A discarded result cannot also be captured, tested or
    forwarded as that same result.
@@ -73,6 +76,17 @@ uniformly fatal under DD136. Broader cause-specific file-I/O handling
 remains separately owned; this delivery does not implement every missing
 handling surface.
 
+**Answers and operations** (DG, 2026-12-27; journals 746 and 747). Rule 1
+draws its line between an answer and an operational failure. An absent
+lookup is not a failure: absence is a normal answer that the text cannot
+show, because it looks exactly like a present empty value. So `arg` and
+`getenv` (DD101) carry a compile-time obligation to consume or discard the
+answer. A failed operation has an errno that no program wants to read as
+a normal answer, so it takes the implicit check: an unhandled one aborts,
+and a condition or `-` continues. `read` and `readline` have an answer but
+no I/O-error channel; that gap is a
+[separate question](../tasks/q-read-error-channel.md).
+
 ## Terminal handlers (DD#128)
 
 An uncaught main-process failure enters **ERR**, not EXIT. Normal
@@ -106,7 +120,8 @@ compile-time ERR NUL proofs retire with SB5101; runtime guards remain.
 DD135's implemented readonly-import and `0?` contracts remain independent
 of taint and recovery.
 
-Arithmetic faults, heap exhaustion and fork failure are fatal faults.
+Arithmetic faults, heap exhaustion, fork failure and `EMFILE`/`ENFILE`/`ENOMEM`
+from sash-owned operations are fatal faults (DD130 rule 3).
 A first fault in main or EXIT attempts ERR once without allocating for dispatch;
 a fault in ERR terminates. Neither handler resumes interrupted code or
 re-enters itself, and ERR cannot transfer back to EXIT. Falling off a handler

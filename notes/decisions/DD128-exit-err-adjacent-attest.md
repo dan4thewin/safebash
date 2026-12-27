@@ -108,8 +108,8 @@ Separate orderly termination from failure cleanup:
   outstanding taint. An unrelated later assignment cannot.
 - **Fatal runtime faults remain fatal.** A first fault attempts ERR once;
   a fault inside ERR terminates cleanup. Arithmetic faults, heap
-  exhaustion and fork failure are not made recoverable by entering an
-  error handler (DD130).
+  exhaustion, `EMFILE`/`ENFILE`/`ENOMEM` and fork failure are not made
+  recoverable by entering an error handler (DD130).
 
 These are rules for reasoning about control flow and trust. They do not
 promise that cleanup always finishes, that external commands terminate, or
@@ -672,7 +672,7 @@ Taint and regex reasoning follow the actual failed prefix, not a later
 normal return. The boundary is inactive before either continuation starts.
 
 This narrow contextual boundary does not globally reclassify ordinary file
-errors as fatal. `runtime-failure-classification` and
+errors as fatal. DD130's classification (journals 746 and 747) and
 `recoverable-file-failures` retain their broader obligations.
 
 ## 8. Fatal runtime faults
@@ -683,6 +683,8 @@ The fatal classes that no ERR attempt can recover are:
   counts.
 - Exhaustion of the runtime heap.
 - Fork failure (DD130; uniform routing is implemented with DD136).
+- `EMFILE`, `ENFILE` and `ENOMEM` from a sash-owned operation (DD130
+  rule 3; DG, 2026-12-27, journal 747).
 
 They remain fatal, including inside ERR. Neither `if` nor `-` promises
 recovery from them. Do not ban an operation merely because those fatal

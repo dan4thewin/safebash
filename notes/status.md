@@ -9,23 +9,24 @@ this file are in its git history.
 
 ## Focus
 
-**Runtime-failure classification has its inventory and first repairs
-([journal 746](journal/746-the-open-belongs-to-the-command.md), 2026-12-27).**
-A redirect's failed open is now handled wherever its command's own result is
-handled: under `-`, on a caught list's right side, in a capture-condition, or
-when `return` forwards it
-([DD130](decisions/DD130-recoverable-and-fatal-failures.md) rule 4). The
-runtime now resets an inherited ignored `SIGCHLD` and treats a wait error as
-fatal. A bad path operand reports its real errno, where it used to give
-"error 0" or act on a NUL-truncated path.
-The journal answers DG's mkdtemp-versus-`arg` question with a
-recommendation. That question and five other policy cases are flagged in the
-[task](tasks/runtime-failure-classification.md).
+**Exhausting descriptors or memory is fatal at every sash-owned operation
+([journal 747](journal/747-a-hard-limit-is-not-a-status.md), 2026-12-27).**
+DG ruled on the six cases journal 746 flagged. `EMFILE`, `ENFILE` and
+`ENOMEM` now abort with a diagnostic where a redirect, descriptor
+duplication, pipe, `cd`, file test, directory scan, `readline`, `mkdtemp`,
+`getcwd` or `echo` used to report them as a status
+([DD130](decisions/DD130-recoverable-and-fatal-failures.md) rule 3). In a
+forked child only the child ends. DD55 rule 1 records the line between an
+answer and an operation. The
+[classification task](tasks/runtime-failure-classification.md) is closed;
+`random`'s classification, the read error channel and `signal 17 IGN`
+continue as questions.
 
-Earlier the same day, journal 745 began refusing a read of a bash or
-environment name that some path reaches unassigned (DD53 rule 5). Journal
-744 implemented the journal 741 rulings on `getcwd`, `$(random)` and bash
-names. The compiler-backlog pass
+Earlier the same day, journal 746 made a redirect's failed open handled
+wherever its command's own result is (DD130 rule 4). Journal 745 refuses a
+read of a bash or environment name that some path reaches unassigned (DD53
+rule 5), and journal 744 implemented the journal 741 rulings on `getcwd`,
+`$(random)` and bash names. The compiler-backlog pass
 ([journals 741](journal/741-nothing-to-discard.md)-[743](journal/743-the-separator-is-a-value.md))
 records why each remaining compiler task was skipped.
 
@@ -52,7 +53,8 @@ the [DD24 use-site audit](tasks/audit-dd24-use-site-list.md) (P1),
 [sparse map conversion](tasks/bug-map-from-sparse-array.md),
 [map-literal drops](tasks/bug-map-literal-drops-elements.md),
 [`wait` pid truncation](tasks/bug-wait-pid-selector-truncation.md),
-[`readline` error as EOF](tasks/bug-readline-error-reported-as-eof.md) and
+[`readline` error as EOF](tasks/bug-readline-error-reported-as-eof.md), which
+now waits on the [read-channel question](tasks/q-read-error-channel.md), and
 [hoisting order](tasks/q-capture-hoisting-order.md).
 
 65 bugs are open: one P1,
@@ -97,10 +99,9 @@ The other open P1 is the [C++ roadmap](tasks/cpp-current-main-roadmap.md).
 - [Multiline regex syntax](tasks/regex-multiline-mode.md) is a deferred
   decision, and the [converter migration](tasks/convert-glob-scratch-regex-migration.md)
   for DD131/DD132 remains open.
-- [Failure classification](tasks/runtime-failure-classification.md) waits
-  on DG for six policy cases. For
-  [recoverable file handling](tasks/recoverable-file-failures.md), redirects
-  are delivered; slurp capture-conditions and the other file APIs remain.
+- For [recoverable file handling](tasks/recoverable-file-failures.md),
+  redirects are delivered; slurp capture-conditions and the other file APIs
+  remain, `read` and `readline` behind the read-channel question.
 - The [public language specification](tasks/specification-document.md) and
   [source license notices](tasks/apply-source-license-notices.md) are
   separate follow-ups.
@@ -113,19 +114,17 @@ The other open P1 is the [C++ roadmap](tasks/cpp-current-main-roadmap.md).
 
 ## Last recorded gate
 
-[Journal 746](journal/746-the-open-belongs-to-the-command.md)'s final gate
-passed at rows 8917934-8933603: 15670 checks, 8062 native and 7608 C. 15646
-passed and 24 C checks were skipped. It had no failures, retirements, ghosts
-or new ids. Its two flips were `ex.29` in both modes, recovering. The first
-gate, at rows 8902264-8917933, found the 70 first-ever ids, 35 per mode. It
-failed only on `ex.29`, which asserted the superseded rule. Compiler,
-converter and expand units pass 319/34/36. Earlier gates are in their
-journals.
+[Journal 747](journal/747-a-hard-limit-is-not-a-status.md)'s gate passed at
+rows 8933604-8949299: 15696 checks, 8075 native and 7621 C. 15672 passed and
+24 C checks were skipped. Its 26 first-ever ids were `exh.1`-`exh.12` and
+`55.186` in both modes. It had no flips, failures, retirements or ghosts.
+Compiler, converter and expand units pass 319/34/36. Earlier gates are in
+their journals.
 
 <!-- BEGIN: mk-status (regenerated by contrib/status-update.sh) -->
 ## Current branch: main
 
-## Spec status: 15646 passing / 0 failing of 15670 (spec.db @ bfb219af)
+## Spec status: 15672 passing / 0 failing of 15696 (spec.db @ 525355da)
 
 _Regenerated 2026-12-27 by `mk status`. Edits inside this block will be
 overwritten; edit outside the BEGIN/END markers._

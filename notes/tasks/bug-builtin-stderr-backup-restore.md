@@ -7,10 +7,9 @@ depends: []
 gates:
   - "simple echo/write stdout-to-existing-fd duplication, including >&2 and 1>&2, writes directly to the destination without saving, replacing or restoring process descriptors"
   - "native and C backends share the destination semantics; ordinary code and handlers use the same mechanism"
-  - "ERR accepts caught or suppressed stderr writes while still rejecting an uncaught write failure; SB5101 follows actual lowered effects rather than a blanket redirect exemption"
   - "stdout, stderr, newline behavior, captures, operand evaluation and the handler's saved status remain correct"
   - "other and compound redirects retain their ordered setup, side effects and failure obligations"
-  - "focused native/C specs, a pre-change refusal control and evidence that descriptor backup/restore is absent precede the predicted ordinary gate"
+  - "focused native/C specs, a pre-change control showing the save/dup/restore, and evidence that descriptor backup/restore is absent precede the predicted ordinary gate"
 
 ## Finding
 
@@ -48,8 +47,9 @@ Carry the actual output destination through lowering so the backends and
 ERR failure analysis agree about which operations execute. Cover `write`
 as well as `echo`; its shared echo lowering only changes newline behavior.
 This is not a new stderr builtin, an ERR-only privilege, or permission to
-ignore write errors. An unhandled echo in ERR must still be rejected under
-DD128's explicit failure-handling requirement.
+ignore write errors. ~~An unhandled echo in ERR must still be rejected under
+DD128's explicit failure-handling requirement.~~ DD136 replaced that
+rejection with terminal checked failure.
 
 Do not generalize this into dropping arbitrary redirect lists. Preserve
 ordered file-open side effects, descriptor mappings, diagnostic routing,
@@ -57,16 +57,16 @@ operand/capture behavior and the existing handling rules wherever real
 setup or restoration remains. General file-error classification and
 redirect catchability belong to `runtime-failure-classification` and
 `recoverable-file-failures`. This direct-destination repair is independent:
-remove the unnecessary operations, not just their SB5101 rejection.
+remove the unnecessary operations~~, not just their SB5101 rejection~~.
 
 ## Evidence required
 
 Use the real CLI and both backends. Pin stderr placement, unchanged stdout,
 echo versus write termination, saved handler status and handled write
-failure. Confirm the original compiler refuses the ERR spelling above.
+failure. ~~Confirm the original compiler refuses the ERR spelling above.~~
 Also prove the direct path performs no redirect save/dup/restore; use a
 positive control that still exercises the generic redirect machinery.
-Merely suppressing SB5101 while retaining those operations is not a fix.
+~~Merely suppressing SB5101 while retaining those operations is not a fix.~~
 
 ## Backlog grooming, 2026-12-12
 
@@ -86,6 +86,7 @@ condition as a failure.~~ Since journal 746 it counts one only where the open
 failure is unhandled: outside a condition, and not discarded by `-` or a
 result consumer.
 
-FLAG for DG: confirm a restated gate 3, for example: DD136's attempt/terminal
+~~FLAG for DG: confirm a restated gate 3, for example: DD136's attempt/terminal
 analysis follows the actual lowered effects, so a direct fd-2 write carries no
-descriptor-operation failure.
+descriptor-operation failure.~~ DG, 2026-12-27: SB5101 was removed, so gate 3
+is dropped (journal 747).

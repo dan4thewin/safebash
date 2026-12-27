@@ -5,8 +5,10 @@ status: accepted
    setup position, numeric status or available handling syntax.
 2. Recoverable operation errors use ordinary implicit checks or otherwise-legal
    handling. Fatal faults cannot become resumable results.
-3. Path-specific file errors are recoverable. Fork failure, heap exhaustion
-   and DD25 arithmetic faults are fatal. Classify other causes explicitly.
+3. Path-specific file errors are recoverable. Fork failure, heap exhaustion,
+   DD25 arithmetic faults and `EMFILE`/`ENFILE`/`ENOMEM` from any sash-owned
+   operation are fatal; in a forked child such a fault ends only that child.
+   Classify other causes explicitly.
 4. A failed attached redirect prevents the command from running. Stop at
    the first failure and restore scoped descriptors before continuation.
 5. Preserve result kinds, operand/body boundaries, actual errors and
@@ -34,8 +36,10 @@ errors belong to the first class. DG separately specified that failure
 to fork must abort like heap exhaustion.
 
 This is the accepted contract. DD136 implements uniform fatal
-fork routing; the broader classification and file-handling tasks below
-remain open. It does not settle every recorded setup inconsistency.
+fork routing; ~~the broader classification and file-handling tasks below
+remain open.~~ journal 747 closed the classification task, and the
+file-handling task below remains open. It does not settle every recorded
+setup inconsistency.
 
 ## The two failure classes
 
@@ -74,12 +78,25 @@ a special numeric exit status.
   denied access or a read-only destination does not by itself make future
   execution unreliable. This principle applies to sash-owned file
   operations, not only the first output-redirection example.
-- **Not every failed `open` is a path error.** Resource errors such as
+- ~~**Not every failed `open` is a path error.** Resource errors such as
   `EMFILE`, `ENFILE` or `ENOMEM`, pipe creation failures, and descriptor
   save/restore failures need classification by their cause and the state
   left behind. The implementation task must establish that mapping,
   applying this rule and the settled cases; no blanket "all setup is
-  fatal" or "all open errors are suppressible" shortcut.
+  fatal" or "all open errors are suppressible" shortcut.~~
+- **Descriptor and memory exhaustion is fatal** (DG, 2026-12-27; journal
+  747). `EMFILE`, `ENFILE` and `ENOMEM` abort wherever a sash-owned
+  operation would otherwise report a status or an answer: redirect opens,
+  descriptor duplication, pipe creation, `cd`, file tests, directory
+  opens, `readline`, `mkdtemp`, `getcwd` and builtin writes. DG's test is
+  whether a program can gracefully handle the error and continue to make
+  meaningful progress: "while a very carefully crafted/paranoid program
+  might, in general hitting a hard limit would presage a cascade of
+  failures." A forked stage or job that meets one ends with status 1; its
+  parent handles that status like any child's. `ENOSPC` and `EDQUOT` stay
+  recoverable, because they belong to one filesystem, not to the process.
+  A failed descriptor backup or restoration is fatal, because it leaves the
+  descriptor table unknown.
 - **Continuation requires a known descriptor state.** An open failure
   contained by successful restoration is different from an unrecovered
   restoration failure that leaves output destinations unreliable.
@@ -135,14 +152,16 @@ The delivered [mkdtemp unit](../tasks/mkdtemp-value-intrinsic.md) is
 independent of the remaining file-I/O repairs.
 
 Its implementation classifies invalid parent bytes, required cwd-resolution
-failure, and returned entropy or `mkdirat` errors, including syscall `ENOMEM`,
+failure, and returned entropy or `mkdirat` errors~~, including syscall `ENOMEM`,~~
 as contained failed attempts: no descriptor,
 child or successful pathname has been published, and reserved result storage
 is freed. Runtime heap exhaustion is different: it remains fatal and occurs
-before entropy or creation. Empty/NUL-bearing parents fail before cwd lookup
+before entropy or creation. Since journal 747, an `EMFILE`, `ENFILE` or
+`ENOMEM` from any of those steps is fatal too (rule 3).
+Empty/NUL-bearing parents fail before cwd lookup
 or creation; a relative parent retains ordinary symlink/`..` interpretation.
-This is a constructor-local application of the cause/state rule, not an
-errno-wide policy for other operations. Original delivery is recorded in
+~~This is a constructor-local application of the cause/state rule, not an
+errno-wide policy for other operations.~~ Original delivery is recorded in
 [journal 641](../journal/641-mkdtemp-and-tour-cleanup.md); the parent-directory
 extension is in [journal 678](../journal/678-mkdtemp-parent-directory.md).
 
@@ -156,13 +175,17 @@ capture-condition or an inner `-` continues with this attempt's empty
 text and failure, never an earlier value. A kernel answer that is not an
 absolute path (Linux's `(unreachable)` prefix) is `ENOENT`, for this
 capture and for the directory selectors alike (DD73 rule 3). Runtime heap
-exhaustion remains fatal.
+exhaustion remains fatal, and so, since journal 747, does an `ENOMEM` from
+the lookup itself (rule 3).
 
 `random` stays single-channel: it has no neutral failure value, so there is
 no handling form. Journal 744 retries an interrupted `getrandom` and treats
-every other cause as a fatal fault (`random: getrandom: <cause>`). That
+every other cause as a fatal fault (`random: getrandom: <cause>`). ~~That
 classification is provisional until DG confirms it; the flag lives in
-`runtime-failure-classification`, not here.
+`runtime-failure-classification`, not here.~~ DG moved the classification
+to the backlog for discussion, including a preemptive check (2026-12-27;
+[question](../tasks/q-random-failure-classification.md)). Journal 744's
+behaviour stands until then.
 
 **Direct file reads have an accepted handling surface** (DG, 2026-11-10;
 DD88, journal 610): `if text=$(<file) { ... }` binds the read's text and
@@ -235,8 +258,11 @@ Stopping further work does not undo work that already completed.
 - `runtime-failure-classification`: establish and implement the shared
   operation/cause/state classification and align runtime, both backends
   and ERR effect analysis. Journal 746 recorded the inventory, unified the
-  attached-redirect rule and fixed the wait and path-operand faults. Six
-  policy cases await DG.
+  attached-redirect rule and fixed the wait and path-operand faults. ~~Six
+  policy cases await DG.~~ DG ruled on its six policy cases on 2026-12-27.
+  Journal 747 made exhaustion fatal and closed the task. `random`, the
+  `read`/`readline` error channel and `signal 17 IGN` continue as
+  questions.
 - `bug-fork-failure-reporting-by-form`: use the fatal path uniformly for
   every failed fork, with consistent diagnostics and no resumed branch;
   implemented, verified and accepted on main with DD136 (journals 664/676).

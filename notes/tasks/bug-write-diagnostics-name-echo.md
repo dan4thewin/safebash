@@ -31,3 +31,9 @@ Rechecked at e2471a1c: w1 still prints "echo: write error: No space left on
 device" then "echo: command failed (exit 1)", and w2 prints the first line,
 rc 1. rewrite_write_as_echo (transform/cmd_handlers.rs:668, called at :596 and
 stmt_handlers.rs:1160) is unchanged.
+
+## Journal 747
+
+The exhaustion abort in `sash_write` (DD130 rule 3) reuses the same label:
+an `ENOMEM` write from `write` also reports `echo: write error: Cannot
+allocate memory` (exh.9 pins it for `echo`). The repair should cover it.

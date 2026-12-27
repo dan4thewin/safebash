@@ -398,9 +398,12 @@ capture or a called body. It does not change function result kinds.
 Descriptor integrity and resource-error classification are obligations,
 not a blanket exemption for redirects or backup/restore machinery.
 
-**Implementation is pending** in `runtime-failure-classification` and
+~~**Implementation is pending** in `runtime-failure-classification` and
 `recoverable-file-failures`. The old statement-level `- echo > /bad`
-abort remains a compiler behavior to repair, not the accepted rule.
+abort remains a compiler behavior to repair, not the accepted rule.~~
+Journals 746 and 747 implemented the classification for redirects and
+sash-owned operations; `- echo hi > /bad` now continues. The other file
+APIs remain pending in `recoverable-file-failures`.
 
 ## Diagnostic contract
 

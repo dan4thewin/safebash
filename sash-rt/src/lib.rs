@@ -211,9 +211,14 @@ pub extern "C" fn sash_scope_restore() {
 }
 
 /// `fcntl(fd, F_DUPFD_CLOEXEC, min)`, retaining negative errno for fd bookkeeping.
+///
+/// Its only `EINVAL` is a `min` at or past `RLIMIT_NOFILE`: no descriptor
+/// is free at or above `min`, which is `EMFILE`'s condition. Reporting it as
+/// `EMFILE` makes the exhaustion rule (DD130 rule 3) see it.
 fn sash_fcntl_dupfd_cloexec(fd: i64, min: i64) -> i64 {
     match linux_syscalls::fcntl_dupfd_cloexec(fd as i32, min as i32) {
         Ok(fd) => fd as i64,
+        Err(rustix::io::Errno::INVAL) => -(rustix::io::Errno::MFILE.raw_os_error() as i64),
         Err(error) => -(error.raw_os_error() as i64),
     }
 }
@@ -254,9 +259,11 @@ fn try_protect_owned_fd(fd: i64) -> i64 {
 /// Write one diagnostic segment to the invoker's channel (DD#120).
 /// Every `sash_write(2, …)` in this file used to do this directly; routing
 /// them through one helper is what makes the channel a single object.
+/// It writes directly, because `sash_write` aborts on exhaustion by
+/// writing a diagnostic.
 fn diag_write(buf: *const u8, len: i64) -> i64 {
     let fd = unsafe { SASH_SCOPE_SAVE[2] };
-    sash_write(if fd >= 0 { fd } else { 2 }, buf, len)
+    write_fd(if fd >= 0 { fd } else { 2 }, buf, len)
 }
 
 #[no_mangle]
@@ -269,6 +276,16 @@ pub extern "C" fn sash_write(fd: i64, buf: *const u8, len: i64) -> i64 {
             return n;
         }
     }
+    let written = write_fd(fd, buf, len);
+    if written < 0 {
+        // A pipe write can fail with ENOMEM under a memory limit. Only the
+        // echo/write lowering calls here, so the label is its ordinary one.
+        abort_if_exhausted(b"echo", b"write error");
+    }
+    written
+}
+
+fn write_fd(fd: i64, buf: *const u8, len: i64) -> i64 {
     let slice = unsafe { core::slice::from_raw_parts(buf, len as usize) };
     let fd = unsafe { BorrowedFd::borrow_raw(fd as i32) };
     match rustix::io::write(fd, slice) {
@@ -304,6 +321,39 @@ fn set_last_errno_raw(errno: i64) {
     }
 }
 
+/// DD130 rule 3: descriptor or memory exhaustion (ENOMEM, ENFILE, EMFILE).
+/// A program cannot make meaningful progress past a hard resource limit, so
+/// no sash-owned operation reports one as a status or an answer.
+fn exhausted(errno: i64) -> bool {
+    matches!(errno, 12 | 23 | 24)
+}
+
+/// Abort with `<argv0>: <seg1>[: <seg2>]: <reason>` when the failure just
+/// recorded is exhaustion; otherwise return, so the caller reports it.
+fn abort_if_exhausted(seg1: &[u8], seg2: &[u8]) {
+    sash_abort_if_exhausted(
+        seg1.as_ptr(),
+        seg1.len() as i64,
+        seg2.as_ptr(),
+        seg2.len() as i64,
+    );
+}
+
+/// [`abort_if_exhausted`] for generated code, called only after a failure.
+/// A pipeline's pipe failure checks here once its partial setup is undone.
+#[no_mangle]
+pub extern "C" fn sash_abort_if_exhausted(
+    seg1_ptr: *const u8,
+    seg1_len: i64,
+    seg2_ptr: *const u8,
+    seg2_len: i64,
+) {
+    if exhausted(unsafe { SASH_LAST_ERRNO }) {
+        sash_emsg(seg1_ptr, seg1_len, seg2_ptr, seg2_len);
+        sash_abort(1);
+    }
+}
+
 /// Standard message for the common file/IO errnos. Unknown values fall
 /// back to a numeric form in `sash_emsg`.
 fn errno_str(errno: i64) -> Option<&'static [u8]> {
@@ -313,6 +363,7 @@ fn errno_str(errno: i64) -> Option<&'static [u8]> {
         5 => b"Input/output error",
         6 => b"No such device or address",
         9 => b"Bad file descriptor",
+        12 => b"Cannot allocate memory",
         13 => b"Permission denied",
         17 => b"File exists",
         19 => b"No such device",
@@ -897,11 +948,13 @@ pub extern "C" fn sash_redirect(fd: i64, path: *const u8, flags: i64) -> i64 {
             Ok(f) => f,
             Err(e) => {
                 set_last_errno(e);
+                abort_if_exhausted(path_cstr.to_bytes(), b"");
                 return -1;
             }
         };
         let src = rustix::fd::IntoRawFd::into_raw_fd(opened) as i64;
         let result = sash_dup2(src, fd);
+        let errno = SASH_LAST_ERRNO;
         // `dup2(src, fd)` with `src == fd` is a POSIX no-op that closes
         // nothing, so an unconditional close here destroys the redirect we
         // just installed. `open` hands back the LOWEST free fd, so this fires
@@ -911,8 +964,28 @@ pub extern "C" fn sash_redirect(fd: i64, path: *const u8, flags: i64) -> i64 {
         if src != fd {
             sash_close(src);
         }
+        if result < 0 {
+            // Growing the descriptor table for a high target can be ENOMEM.
+            SASH_LAST_ERRNO = errno;
+            abort_if_exhausted(path_cstr.to_bytes(), b"");
+        }
         result
     }
+}
+
+/// `>&N` / `<&N`: dup2(src_fd, dst_fd), aborting on exhaustion (DD130 rule
+/// 3) with the operand the ordinary failure diagnostic names. A descriptor
+/// past the kernel's initial 64-entry table makes dup2 grow it, which can be
+/// ENOMEM; Linux reports a target past `RLIMIT_NOFILE` as EBADF instead.
+#[no_mangle]
+pub extern "C" fn sash_redirect_dup(src_fd: i64, dst_fd: i64) -> i64 {
+    let result = sash_dup2(src_fd, dst_fd);
+    if result < 0 {
+        let mut buf = [0u8; 20];
+        let n = write_i64(&mut buf, src_fd);
+        abort_if_exhausted(&buf[..n], b"");
+    }
+    result
 }
 
 /// dup2(src_fd, dst_fd).
@@ -1069,7 +1142,7 @@ pub extern "C" fn sash_mkdtemp(
                 *out_status = 1;
             }
             set_last_errno(error);
-            if checked != 0 {
+            if checked != 0 || exhausted(error.raw_os_error() as i64) {
                 sash_emsg(b"mkdtemp".as_ptr(), 7, parent.as_ptr(), parent.len() as i64);
                 sash_abort(1);
             }
@@ -1344,8 +1417,7 @@ pub unsafe extern "C" fn sash_argv_guard(ptr: *const u8, len: i64) {
             diag_write(b": ".as_ptr(), 2);
         }
     }
-    sash_write(
-        2,
+    diag_write(
         b"argument contains a NUL byte and would be truncated at exec\n".as_ptr(),
         60,
     );
@@ -2169,6 +2241,12 @@ pub extern "C" fn sash_read_line(fd: i64) -> (*mut u8, usize) {
         let mut byte = [0u8; 1];
         let n =
             unsafe { rustix::io::read(rustix::fd::BorrowedFd::borrow_raw(fd as i32), &mut byte) };
+        if let Err(e) = n {
+            if exhausted(e.raw_os_error() as i64) {
+                set_last_errno(e);
+                abort_if_exhausted(b"readline", b"");
+            }
+        }
         if !matches!(n, Ok(1)) {
             break;
         }
@@ -3358,6 +3436,34 @@ pub unsafe extern "C" fn sash_regex_replace(
 
 // ── File test operations ─────────────────────────────────────
 
+/// A file test's own lookup. A missing or inaccessible file is the test's
+/// false answer; exhaustion is not an answer (DD130 rule 3).
+fn file_test_lookup<T>(
+    op: &[u8],
+    path: &core::ffi::CStr,
+    result: rustix::io::Result<T>,
+) -> rustix::io::Result<T> {
+    if let Err(e) = &result {
+        if exhausted(e.raw_os_error() as i64) {
+            set_last_errno(*e);
+            abort_if_exhausted(op, path.to_bytes());
+        }
+    }
+    result
+}
+
+fn file_test_stat(path: &core::ffi::CStr) -> rustix::io::Result<rustix::fs::Stat> {
+    file_test_lookup(b"[[: stat", path, rustix::fs::stat(path))
+}
+
+fn file_test_lstat(path: &core::ffi::CStr) -> rustix::io::Result<rustix::fs::Stat> {
+    file_test_lookup(b"[[: lstat", path, rustix::fs::lstat(path))
+}
+
+fn file_test_access(path: &core::ffi::CStr, access: rustix::fs::Access) -> rustix::io::Result<()> {
+    file_test_lookup(b"[[: access", path, rustix::fs::access(path, access))
+}
+
 /// File test: returns 1 if the test passes, 0 otherwise.
 /// op: 0=exists(-e), 1=isfile(-f), 2=isdir(-d), 3=readable(-r),
 ///     4=writable(-w), 5=executable(-x), 6=non-empty(-s), 7=symlink(-L)
@@ -3383,14 +3489,14 @@ pub extern "C" fn sash_file_test(path_ptr: *const u8, path_len: i64, op: i64) ->
     match op {
         0 => {
             // -e: exists (stat succeeds)
-            match rustix::fs::stat(path_cstr) {
+            match file_test_stat(path_cstr) {
                 Ok(_) => 1,
                 Err(_) => 0,
             }
         }
         1 => {
             // -f: is regular file
-            match rustix::fs::stat(path_cstr) {
+            match file_test_stat(path_cstr) {
                 Ok(st) => {
                     if rustix::fs::FileType::from_raw_mode(st.st_mode)
                         == rustix::fs::FileType::RegularFile
@@ -3405,7 +3511,7 @@ pub extern "C" fn sash_file_test(path_ptr: *const u8, path_len: i64, op: i64) ->
         }
         2 => {
             // -d: is directory
-            match rustix::fs::stat(path_cstr) {
+            match file_test_stat(path_cstr) {
                 Ok(st) => {
                     if rustix::fs::FileType::from_raw_mode(st.st_mode)
                         == rustix::fs::FileType::Directory
@@ -3420,19 +3526,19 @@ pub extern "C" fn sash_file_test(path_ptr: *const u8, path_len: i64, op: i64) ->
         }
         3 => {
             // -r: readable
-            rustix::fs::access(path_cstr, rustix::fs::Access::READ_OK).is_ok() as i64
+            file_test_access(path_cstr, rustix::fs::Access::READ_OK).is_ok() as i64
         }
         4 => {
             // -w: writable
-            rustix::fs::access(path_cstr, rustix::fs::Access::WRITE_OK).is_ok() as i64
+            file_test_access(path_cstr, rustix::fs::Access::WRITE_OK).is_ok() as i64
         }
         5 => {
             // -x: executable
-            rustix::fs::access(path_cstr, rustix::fs::Access::EXEC_OK).is_ok() as i64
+            file_test_access(path_cstr, rustix::fs::Access::EXEC_OK).is_ok() as i64
         }
         6 => {
             // -s: non-empty file (size > 0)
-            match rustix::fs::stat(path_cstr) {
+            match file_test_stat(path_cstr) {
                 Ok(st) => {
                     if st.st_size > 0 {
                         1
@@ -3445,7 +3551,7 @@ pub extern "C" fn sash_file_test(path_ptr: *const u8, path_len: i64, op: i64) ->
         }
         7 => {
             // -L / -h: is symlink (use lstat)
-            match rustix::fs::lstat(path_cstr) {
+            match file_test_lstat(path_cstr) {
                 Ok(st) => {
                     if rustix::fs::FileType::from_raw_mode(st.st_mode)
                         == rustix::fs::FileType::Symlink
@@ -3460,7 +3566,7 @@ pub extern "C" fn sash_file_test(path_ptr: *const u8, path_len: i64, op: i64) ->
         }
         8 => {
             // -c: is character device
-            match rustix::fs::stat(path_cstr) {
+            match file_test_stat(path_cstr) {
                 Ok(st) => {
                     if rustix::fs::FileType::from_raw_mode(st.st_mode)
                         == rustix::fs::FileType::CharacterDevice
@@ -3475,7 +3581,7 @@ pub extern "C" fn sash_file_test(path_ptr: *const u8, path_len: i64, op: i64) ->
         }
         9 => {
             // -p: is named pipe (fifo)
-            match rustix::fs::stat(path_cstr) {
+            match file_test_stat(path_cstr) {
                 Ok(st) => {
                     if rustix::fs::FileType::from_raw_mode(st.st_mode) == rustix::fs::FileType::Fifo
                     {
@@ -3489,7 +3595,7 @@ pub extern "C" fn sash_file_test(path_ptr: *const u8, path_len: i64, op: i64) ->
         }
         10 => {
             // -k: sticky bit set
-            match rustix::fs::stat(path_cstr) {
+            match file_test_stat(path_cstr) {
                 Ok(st) => {
                     if st.st_mode & 0o1000 != 0 {
                         1
@@ -3502,7 +3608,7 @@ pub extern "C" fn sash_file_test(path_ptr: *const u8, path_len: i64, op: i64) ->
         }
         11 => {
             // -b: block device
-            match rustix::fs::stat(path_cstr) {
+            match file_test_stat(path_cstr) {
                 Ok(st) => {
                     if rustix::fs::FileType::from_raw_mode(st.st_mode)
                         == rustix::fs::FileType::BlockDevice
@@ -3517,7 +3623,7 @@ pub extern "C" fn sash_file_test(path_ptr: *const u8, path_len: i64, op: i64) ->
         }
         12 => {
             // -g: setgid bit
-            match rustix::fs::stat(path_cstr) {
+            match file_test_stat(path_cstr) {
                 Ok(st) => {
                     if st.st_mode & 0o2000 != 0 {
                         1
@@ -3530,7 +3636,7 @@ pub extern "C" fn sash_file_test(path_ptr: *const u8, path_len: i64, op: i64) ->
         }
         13 => {
             // -u: setuid bit
-            match rustix::fs::stat(path_cstr) {
+            match file_test_stat(path_cstr) {
                 Ok(st) => {
                     if st.st_mode & 0o4000 != 0 {
                         1
@@ -3543,7 +3649,7 @@ pub extern "C" fn sash_file_test(path_ptr: *const u8, path_len: i64, op: i64) ->
         }
         14 => {
             // -G: owned by effective gid
-            match rustix::fs::stat(path_cstr) {
+            match file_test_stat(path_cstr) {
                 Ok(st) => {
                     let egid = rustix::process::getegid().as_raw();
                     if st.st_gid == egid {
@@ -3557,7 +3663,7 @@ pub extern "C" fn sash_file_test(path_ptr: *const u8, path_len: i64, op: i64) ->
         }
         15 => {
             // -O: owned by effective uid
-            match rustix::fs::stat(path_cstr) {
+            match file_test_stat(path_cstr) {
                 Ok(st) => {
                     let euid = rustix::process::geteuid().as_raw();
                     if st.st_uid == euid {
@@ -3571,7 +3677,7 @@ pub extern "C" fn sash_file_test(path_ptr: *const u8, path_len: i64, op: i64) ->
         }
         16 => {
             // -S: is socket
-            match rustix::fs::stat(path_cstr) {
+            match file_test_stat(path_cstr) {
                 Ok(st) => {
                     if rustix::fs::FileType::from_raw_mode(st.st_mode)
                         == rustix::fs::FileType::Socket
@@ -3592,7 +3698,7 @@ pub extern "C" fn sash_file_test(path_ptr: *const u8, path_len: i64, op: i64) ->
             // case -N exists to report true — and a same-second file whose
             // atime nsec is the larger still reports true in bash. A strict
             // `>` with an nsec tiebreak answered "no" to both.
-            match rustix::fs::stat(path_cstr) {
+            match file_test_stat(path_cstr) {
                 Ok(st) => {
                     if st.st_mtime >= st.st_atime {
                         1
@@ -3716,7 +3822,7 @@ pub extern "C" fn sash_file_newer(
         buf[..path.len()].copy_from_slice(path);
         buf[path.len()] = 0;
         let cstr = unsafe { core::ffi::CStr::from_ptr(buf.as_ptr() as *const core::ffi::c_char) };
-        match rustix::fs::stat(cstr) {
+        match file_test_stat(cstr) {
             Ok(st) => Some(st.st_mtime as i64 * 1_000_000_000 + st.st_mtime_nsec as i64),
             Err(_) => None,
         }
@@ -3758,7 +3864,7 @@ pub extern "C" fn sash_file_same_dev(
         buf[..path.len()].copy_from_slice(path);
         buf[path.len()] = 0;
         let cstr = unsafe { core::ffi::CStr::from_ptr(buf.as_ptr() as *const core::ffi::c_char) };
-        match rustix::fs::stat(cstr) {
+        match file_test_stat(cstr) {
             Ok(st) => Some((st.st_dev, st.st_ino)),
             Err(_) => None,
         }
@@ -3805,6 +3911,7 @@ pub extern "C" fn sash_chdir(path_ptr: *const u8, path_len: i64) -> i64 {
         Err(e) => {
             trace::chdir(path, Some(e.raw_os_error()));
             set_last_errno(e);
+            abort_if_exhausted(b"cd", path);
             -1
         }
     }
@@ -3845,7 +3952,7 @@ pub extern "C" fn sash_getcwd(checked: i64, out_len: *mut i64, out_status: *mut 
                 *out_status = 1;
             }
             set_last_errno(error);
-            if checked != 0 {
+            if checked != 0 || exhausted(error.raw_os_error() as i64) {
                 sash_emsg(b"getcwd".as_ptr(), 6, core::ptr::null(), 0);
                 sash_abort(1);
             }

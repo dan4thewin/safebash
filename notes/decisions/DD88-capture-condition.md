@@ -231,8 +231,8 @@ no new suppression spelling such as `$(- <file)` and does not permit
 `- text=$(<file)`. The external `cat` capture remains available.
 Named predicates have the separate accepted extension above.
 
-**Implementation pending:** `recoverable-file-failures`, with
-`runtime-failure-classification`, owns the runtime result, native/C lowering,
+**Implementation pending:** `recoverable-file-failures`~~, with
+`runtime-failure-classification`,~~ owns the runtime result, native/C lowering,
 source and ERR analysis, and independent failure/publication proofs.
 
 ### Regex extension (DD132, accepted 2026-11-18)

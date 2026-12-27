@@ -143,8 +143,8 @@ Existing operational checks include commands, pipeline outcomes, checked
 redirect opens, standalone attests and implicitly checked `mkdtemp` results.
 Their actual cause still matters: in particular, a pipeline's failed fork
 cannot become a recovered command result. Runtime-only guards, arithmetic,
-heap exhaustion, restoration faults and source `exit` do not use the
-attempt continuation.
+heap exhaustion, `EMFILE`/`ENFILE`/`ENOMEM` (DD130 rule 3), restoration
+faults and source `exit` do not use the attempt continuation.
 
 ## State after an abandoned call
 

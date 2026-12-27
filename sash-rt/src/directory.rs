@@ -381,8 +381,14 @@ unsafe fn fill(
             None => select(pattern, &mut paths),
         };
         if let Err(failure) = result {
-            let fatal = matches!(failure, Failure::Regex(_));
-            failure.record(checked != 0);
+            // A bad regex is a program error; exhaustion is not an answer
+            // (DD130 rule 3). Both abort even where the status is handled.
+            let fatal = match &failure {
+                Failure::Regex(_) => true,
+                Failure::System(_, _, errno) => crate::exhausted(errno.raw_os_error() as i64),
+                Failure::Pattern(..) => false,
+            };
+            failure.record(checked != 0 || fatal);
             drop(paths);
             drop(arguments);
             if checked != 0 || fatal {

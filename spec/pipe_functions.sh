@@ -537,8 +537,10 @@ run_sash 'if echo bad > missing-dir/file > keep | /bin/cat { echo bad } else { e
 
 # The compiler/linker are not resource-limited or traced. Only the resulting
 # binary is wrapped, and strace does not follow the already-started children.
+# A real descriptor limit is exhaustion, which no condition handles (DD130
+# rule 3); an injected EIO below still exercises the handled setup failure.
 run_sash_under 'if echo data | /bin/cat { echo bad } else { echo $(status) }' prlimit --nofile=4:4
-[[ $rc = 0 && $out = 1 && -z $rerr ]]; chk p518.15
+[[ $rc = 1 && -z $out && $rerr = './test_bin: pipe: Too many open files' ]]; chk p518.15
 
 run_sash_under 'ERR { - echo $(status) }
 echo data | /bin/cat
@@ -546,7 +548,7 @@ echo bad' strace -qq -o fault.log -e inject=pipe2:error=EIO:when=1
 [[ $rc = 1 && $out = 1 && $rerr == *": pipe: "* ]]; chk h128.p518.16
 
 run_sash_under 'if /bin/touch marker | /bin/cat | /bin/cat { echo bad } else { echo $(status) }' \
-    strace -qq -o fault.log -e inject=pipe2:error=EMFILE:when=2
+    strace -qq -o fault.log -e inject=pipe2:error=EIO:when=2
 [[ $rc = 0 && $out = 1 && ! -e marker && -z $rerr ]]; chk p518.17
 
 rm -f finished
@@ -570,7 +572,7 @@ run_sash_under 'if /bin/sh -c "sleep 0.05; echo done > finished" | /bin/cat { ec
 
 run_sash_under 'if echo data | readline x { echo ${x:!} } else { echo $(status) }' \
     strace -qq -o fault.log -e inject=pipe2:error=EMFILE:when=1
-[[ $rc = 0 && $out = 1 && -z $rerr ]]; chk p518.21
+[[ $rc = 1 && -z $out && $rerr = './test_bin: pipe: Too many open files' ]]; chk p518.21
 
 # errmig.54 a fork failure under `-` is still fatal, and ERR sees the reader's
 #           target unchanged (DD#130). It was `- { echo data | read a }`;
@@ -895,7 +897,7 @@ run_sash_under '/usr/bin/printf "one\ntwo\n" | while readline a {
     attest b [[ -n $b ]]
     echo "$a:$b"
   } else { echo "$a:failed" }
-}' strace -qq -o fault.log -e inject=pipe2:error=EMFILE:when=2
+}' strace -qq -o fault.log -e inject=pipe2:error=EIO:when=2
 [[ $rc = 0 && $out = $'one:failed\ntwo:inner' && -z $rerr ]]; chk pipeown.27
 
 # Reap the outer producer before the inner forks, so its SIGCHLD cannot

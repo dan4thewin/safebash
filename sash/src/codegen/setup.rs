@@ -95,6 +95,12 @@ pub(super) fn declare_runtime_functions(module: &mut ObjectModule) -> ExternFunc
         .declare_function("sash_emsg_status", Linkage::Import, &emsg_status_sig)
         .expect("declare sash_emsg_status");
 
+    // sash_abort_if_exhausted(seg1_ptr, seg1_len, seg2_ptr, seg2_len) -> () —
+    // DD130 rule 3: after a failure, abort when its errno is exhaustion.
+    let abort_if_exhausted = module
+        .declare_function("sash_abort_if_exhausted", Linkage::Import, &emsg_sig)
+        .expect("declare sash_abort_if_exhausted");
+
     // sash_scope_bind() -> () — DD#120. `exec 2>…` rebinds the INVOKER's own
     // stderr, so the diagnostic channel must follow it; `cmd 2>…` must not.
     let mut scope_bind_sig = Signature::new(CallConv::SystemV);
@@ -342,6 +348,10 @@ pub(super) fn declare_runtime_functions(module: &mut ObjectModule) -> ExternFunc
     let dup2_func = module
         .declare_function("sash_dup2", Linkage::Import, &dup2_sig)
         .expect("declare sash_dup2");
+    // sash_redirect_dup(src, dst) -> 0 ok, -1 err; aborts on exhaustion.
+    let redirect_dup = module
+        .declare_function("sash_redirect_dup", Linkage::Import, &dup2_sig)
+        .expect("declare sash_redirect_dup");
 
     // Private redirect backups: close-on-exec, excluding the referenced fd set.
     let mut dup_sig = Signature::new(CallConv::SystemV);
@@ -935,6 +945,7 @@ pub(super) fn declare_runtime_functions(module: &mut ObjectModule) -> ExternFunc
         reader_finish,
         emsg: emsg_func,
         emsg_status: emsg_status_func,
+        abort_if_exhausted,
         scope_bind: scope_bind_func,
         reserve_fds: reserve_fds_func,
         attest_fail: attest_fail_func,
@@ -955,6 +966,7 @@ pub(super) fn declare_runtime_functions(module: &mut ObjectModule) -> ExternFunc
         pipe: pipe_func,
         close: close_func,
         dup2: dup2_func,
+        redirect_dup,
         save_fd: save_fd_func,
         restore_fd: restore_fd_func,
         discard_fd_backup,

@@ -3,7 +3,7 @@ status: open
 priority: P2
 kind: bug
 component: [sash-rt, sash]
-depends: []
+depends: [q-read-error-channel]
 gates:
   - "readline distinguishes a real read failure from EOF and never silently publishes success or an ordinary absent-record result"
   - "interrupted reads follow the existing retry/signal contract rather than becoming EOF"
@@ -53,3 +53,10 @@ Rechecked at e2471a1c: the readline-error row still prints `absent:0`, rc 0,
 with no diagnostic, now also measured in C. Bulk `read values 0<&1` prints
 "sash: read failed", ERR:1:1. sash-rt/src/lib.rs:2137 `if !matches!(n, Ok(1))
 { break; }` is unchanged.
+
+## Journal 747
+
+`EMFILE`, `ENFILE` and `ENOMEM` from `readline` are now fatal (DD130 rule 3,
+exh.10). Every other cause still becomes EOF. The repair waits for DG's
+ruling on the error channel ([question](q-read-error-channel.md)): the
+first gate needs one, and the current interface has none.

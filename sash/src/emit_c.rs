@@ -315,7 +315,8 @@ fn emit_prologue(out: &mut String) {
     writeln!(out, "extern void* sash_alloc(i64 n);").unwrap();
     writeln!(
         out,
-        "extern void sash_emsg(const char* s1p, i64 s1l, const char* s2p, i64 s2l);"
+        "extern void sash_emsg(const char* s1p, i64 s1l, const char* s2p, i64 s2l);\n\
+         extern void sash_abort_if_exhausted(const char* s1p, i64 s1l, const char* s2p, i64 s2l);"
     )
     .unwrap();
     writeln!(
@@ -350,6 +351,7 @@ fn emit_prologue(out: &mut String) {
     writeln!(out, "extern void sash_attempt_end(void);").unwrap();
     writeln!(out, "extern void sash_attempt_abandon(void);").unwrap();
     writeln!(out, "extern i64 sash_dup2(i64 src, i64 dst);").unwrap();
+    writeln!(out, "extern i64 sash_redirect_dup(i64 src, i64 dst);").unwrap();
     writeln!(out, "extern i64 sash_close(i64 fd);").unwrap();
     writeln!(
         out,
@@ -4054,7 +4056,7 @@ fn emit_dup_fd(
 ) -> RedirectFailC {
     let target_fd = crate::ir::validated_fd_number(target);
     let t = e.fresh();
-    let call = format!("(sash_dup2({target_fd}, {fd}) < 0)");
+    let call = format!("(sash_redirect_dup({target_fd}, {fd}) < 0)");
     let guarded = match guard {
         Some(g) => format!("({g}) ? 0 : {call}"),
         None => call,
@@ -4401,7 +4403,16 @@ fn emit_pipeline_setup_failure(
             "    sash_emsg(\"fork\", 4, 0, 0); goto {ABORT_LABEL};"
         )
         .unwrap();
-    } else if checked {
+        return;
+    }
+    // DD130 rule 3: an exhausted pipe is fatal once the setup is undone.
+    writeln!(
+        e.out,
+        "    sash_abort_if_exhausted(\"{operation}\", {}, 0, 0);",
+        operation.len()
+    )
+    .unwrap();
+    if checked {
         emit_checked_failure(
             e,
             "1",

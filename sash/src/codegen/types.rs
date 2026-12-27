@@ -138,6 +138,8 @@ pub(super) struct ExternFuncs {
     pub(super) reader_finish: cranelift_module::FuncId,
     pub(super) emsg: cranelift_module::FuncId,
     pub(super) emsg_status: cranelift_module::FuncId,
+    /// DD130 rule 3: abort after a failure whose errno is exhaustion.
+    pub(super) abort_if_exhausted: cranelift_module::FuncId,
     /// DD#120: re-bind the invoker's own 0/1/2 after an `exec`-scope redirect.
     pub(super) scope_bind: cranelift_module::FuncId,
     pub(super) reserve_fds: cranelift_module::FuncId,
@@ -160,6 +162,8 @@ pub(super) struct ExternFuncs {
     pub(super) pipe: cranelift_module::FuncId,
     pub(super) close: cranelift_module::FuncId,
     pub(super) dup2: cranelift_module::FuncId,
+    /// `>&N` / `<&N`: `dup2` that aborts on exhaustion.
+    pub(super) redirect_dup: cranelift_module::FuncId,
     pub(super) save_fd: cranelift_module::FuncId,
     pub(super) restore_fd: cranelift_module::FuncId,
     pub(super) discard_fd_backup: cranelift_module::FuncId,

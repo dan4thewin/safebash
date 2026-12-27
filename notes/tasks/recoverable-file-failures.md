@@ -3,7 +3,7 @@ status: open
 priority: P2
 kind: compiler
 component: [sash, sash-rt]
-depends: [runtime-failure-classification]
+depends: [runtime-failure-classification, q-read-error-channel]
 gates:
   - "sash-owned path-specific file failures identified by the DD130 inventory have real recoverable handling; missing handling support is not relabeled fatal"
   - "a command's recoverable redirect-open failure is implicitly checked, caught or suppressed by its owning context in both backends"
@@ -187,8 +187,9 @@ was bug, but most of the work is accepted rules.
 ~~One live defect is tracked by gate 8~~ (repaired, journal 746): `if
 target=$(predicate 2>missing/file)` entered ERR (prints ERR:1, rc 1), while `if predicate 2>missing/file` takes the
 false branch (rc 0), contradicting the delivered predicate-capture-conditions
-gate ("agree with plain predicate calls"). The dependency
-runtime-failure-classification is open.
+gate ("agree with plain predicate calls"). ~~The dependency
+runtime-failure-classification is open.~~ That dependency closed with journal
+747.
 
 ## Journal 746
 
@@ -205,6 +206,12 @@ first failed target and restores descriptors.
 Remaining:
 
 - gate 7: DD88 direct slurp capture-conditions, still SB4025;
-- gate 1 for the other file APIs (`$(< f)`, bulk `read`, `readline`);
-- gate 4's resource causes, which await DG
-  (`runtime-failure-classification`, FLAG 2).
+- gate 1 for the other file APIs (`$(< f)`, bulk `read`, `readline`); the
+  read and readline error channel awaits DG
+  ([question](q-read-error-channel.md));
+- ~~gate 4's resource causes, which await DG
+  (`runtime-failure-classification`, FLAG 2).~~ Delivered by journal 747:
+  `EMFILE`, `ENFILE` and `ENOMEM` are fatal at every sash-owned operation
+  (DD130 rule 3). exh.1–12 pin them under conditions, `-`, a forked stage
+  and an ERR attempt. Negation reads the same status, which the runtime
+  never produces on exhaustion.

@@ -66,7 +66,7 @@ mapfile -t paths <<< "$out"
 clean_created condition.trace
 
 all_caught=1
-for cause in EACCES ENOMEM; do
+for cause in EACCES ENOSPC; do
     run_sash_under 'str p=old
 if p=$(mkdtemp) { echo wrong } else { echo "[$p]" $? }' \
         "${tracer[@]}" -o caught.trace -e "inject=mkdirat:error=$cause"
@@ -286,7 +286,7 @@ if p=$(mkdtemp) { echo wrong } else { echo "[$p]" $? }' \
 clean_created no-entropy.trace
 
 all_discarded=1
-for cause in ENOSYS ENOMEM; do
+for cause in ENOSYS EPERM; do
     run_sash_under 'str p=$(- mkdtemp); echo "[$p]"; echo after' \
         "${tracer[@]}" -o entropy-error.trace -e "inject=getrandom:error=$cause"
     [[ $rc == 0 && -z $err && -z $rerr && $out == $'[]\nafter' \

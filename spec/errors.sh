@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup errors
-plan=822
+plan=835
 echo "1..$plan" >&3
 
 set +e
@@ -5297,6 +5297,199 @@ for flags in '' --no-taint --no-taint-cst; do
     done
 done
 [[ $bad = 0 ]]; chk forhead.3
+
+# --- DD130 rule 3: exhausting descriptors or memory (EMFILE, ENFILE, ENOMEM)
+# is fatal at every sash-owned operation. No condition, `-` or ERR attempt
+# receives it as a status; ERR runs once with status 1. A forked stage's
+# exhaustion ends only that child, whose status the parent receives. Each
+# check pairs the exhaustion with a recoverable errno at the same site.
+
+# exh.1 a redirect open: EMFILE under `if`, ENFILE under `-`; EACCES remains
+# the command's status
+ok=1
+run_sash_under 'ERR { - echo "ERR:$(status)" }
+if echo hi > out.txt { echo then } else { echo "else:$(status)" }
+echo after' strace -qq -o fault.log -e inject=$SASH_OPEN_SYSCALL:error=EMFILE:when=1
+[[ $rc = 1 && $out = ERR:1 && -z $err \
+   && $rerr = './test_bin: out.txt: Too many open files' ]] \
+   && grep -q '"out\.txt".*EMFILE.*INJECTED' fault.log || ok=0
+run_sash_under 'ERR { - echo "ERR:$(status)" }
+- echo hi > out.txt
+echo after' strace -qq -o fault.log -e inject=$SASH_OPEN_SYSCALL:error=ENFILE:when=1
+[[ $rc = 1 && $out = ERR:1 && -z $err \
+   && $rerr = './test_bin: out.txt: Too many open files in system' ]] || ok=0
+run_sash_under 'ERR { - echo "ERR:$(status)" }
+if echo hi > out.txt { echo then } else { echo "else:$(status)" }
+echo after' strace -qq -o fault.log -e inject=$SASH_OPEN_SYSCALL:error=EACCES:when=1
+[[ $rc = 0 && $out = $'else:1\nafter' && -z $err && -z $rerr ]] || ok=0
+[[ $ok = 1 ]]; chk exh.1
+
+# exh.2 a descriptor duplication: ENOMEM (growing the descriptor table) is
+# fatal; EBADF remains the command's status
+ok=1
+run_sash_under 'ERR { - echo "ERR:$(status)" }
+if echo hi 99>&1 { echo then } else { echo "else:$(status)" }
+echo after' strace -qq -o fault.log -e inject=$SASH_DUP_SYSCALL:error=ENOMEM:when=1
+[[ $rc = 1 && $out = ERR:1 && -z $err \
+   && $rerr = './test_bin: 1: Cannot allocate memory' ]] \
+   && grep -q "^$SASH_DUP_SYSCALL(1, 99.*ENOMEM.*INJECTED" fault.log || ok=0
+run_sash_under 'ERR { - echo "ERR:$(status)" }
+if echo hi 99>&1 { echo then } else { echo "else:$(status)" }
+echo after' strace -qq -o fault.log -e inject=$SASH_DUP_SYSCALL:error=EBADF:when=1
+[[ $rc = 0 && $out = $'else:1\nafter' && -z $err && -z $rerr ]] || ok=0
+[[ $ok = 1 ]]; chk exh.2
+
+# exh.3 a pipe under a condition: ENFILE is fatal; EIO remains the
+# pipeline's status
+ok=1
+run_sash_under 'ERR { - echo "ERR:$(status)" }
+if echo data | /bin/cat { echo then } else { echo "else:$(status)" }
+echo after' strace -qq -o fault.log -e inject=pipe2:error=ENFILE:when=1
+[[ $rc = 1 && $out = ERR:1 && -z $err \
+   && $rerr = './test_bin: pipe: Too many open files in system' ]] || ok=0
+run_sash_under 'ERR { - echo "ERR:$(status)" }
+if echo data | /bin/cat { echo then } else { echo "else:$(status)" }
+echo after' strace -qq -o fault.log -e inject=pipe2:error=EIO:when=1
+[[ $rc = 0 && $out = $'else:1\nafter' && -z $err && -z $rerr ]] || ok=0
+[[ $ok = 1 ]]; chk exh.3
+
+# exh.4 cd: ENOMEM is fatal; ENOENT remains its status
+ok=1
+run_sash_under 'ERR { - echo "ERR:$(status)" }
+if cd /tmp { echo then } else { echo "else:$(status)" }
+echo after' strace -qq -o fault.log -e inject=chdir:error=ENOMEM:when=1
+[[ $rc = 1 && $out = ERR:1 && -z $err \
+   && $rerr = './test_bin: cd: /tmp: Cannot allocate memory' ]] || ok=0
+run_sash_under 'ERR { - echo "ERR:$(status)" }
+if cd /tmp { echo then } else { echo "else:$(status)" }
+echo after' strace -qq -o fault.log -e inject=chdir:error=ENOENT:when=1
+[[ $rc = 0 && $out = $'else:1\nafter' && -z $err && -z $rerr ]] || ok=0
+[[ $ok = 1 ]]; chk exh.4
+
+# exh.5 a file test: ENOMEM is fatal, not false; EACCES is false
+ok=1
+run_sash_under 'ERR { - echo "ERR:$(status)" }
+if [[ -f /etc/passwd ]] { echo then } else { echo "else:$(status)" }
+echo after' strace -qq -o fault.log -e inject=newfstatat:error=ENOMEM:when=1
+[[ $rc = 1 && $out = ERR:1 && -z $err \
+   && $rerr = './test_bin: [[: stat: /etc/passwd: Cannot allocate memory' ]] \
+   && grep -q '"/etc/passwd".*ENOMEM.*INJECTED' fault.log || ok=0
+run_sash_under 'ERR { - echo "ERR:$(status)" }
+if [[ -f /etc/passwd ]] { echo then } else { echo "else:$(status)" }
+echo after' strace -qq -o fault.log -e inject=newfstatat:error=EACCES:when=1
+[[ $rc = 0 && $out = $'else:1\nafter' && -z $err && -z $rerr ]] || ok=0
+[[ $ok = 1 ]]; chk exh.5
+
+# exh.6 glob and rglob directory opens: EMFILE and ENFILE are fatal; EACCES
+# remains a failed match that leaves the target alone
+ok=1
+run_sash_under 'array a=(old)
+ERR { - echo "ERR:$(status)" }
+if glob a "/etc/pass*" { echo then } else { echo "else:${a[0]:!}" }
+echo after' strace -qq -o fault.log -e inject=$SASH_OPEN_SYSCALL:error=EMFILE:when=1
+[[ $rc = 1 && $out = ERR:1 && -z $err \
+   && $rerr = './test_bin: glob: open: /etc: Too many open files' ]] || ok=0
+run_sash_under 'array a=(old)
+ERR { - echo "ERR:$(status)" }
+if rglob a /etc "^passwd$" { echo then } else { echo "else:${a[0]:!}" }
+echo after' strace -qq -o fault.log -e inject=$SASH_OPEN_SYSCALL:error=ENFILE:when=1
+[[ $rc = 1 && $out = ERR:1 && -z $err \
+   && $rerr = './test_bin: rglob: open: /etc: Too many open files in system' ]] || ok=0
+run_sash_under 'array a=(old)
+ERR { - echo "ERR:$(status)" }
+if glob a "/etc/pass*" { echo then } else { echo "else:${a[0]:!}" }
+echo after' strace -qq -o fault.log -e inject=$SASH_OPEN_SYSCALL:error=EACCES:when=1
+[[ $rc = 0 && $out = $'else:old\nafter' && -z $err && -z $rerr ]] || ok=0
+[[ $ok = 1 ]]; chk exh.6
+
+# exh.7 mkdtemp: ENOMEM from the directory or the entropy is fatal and the
+# target keeps its value; ENOSPC remains a handled failure
+ok=1
+for fault in mkdirat:error=ENOMEM getrandom:error=ENOMEM; do
+    run_sash_under 'str p=old
+ERR { - echo "ERR:[$p]" }
+if p=$(mkdtemp) { echo wrong } else { echo "[$p]" $? }
+echo after' strace -qq -o fault.log -e inject=$fault:when=1
+    [[ $rc = 1 && $out = 'ERR:[old]' && -z $err \
+       && $rerr = './test_bin: mkdtemp: /tmp: Cannot allocate memory' ]] || ok=0
+done
+run_sash_under 'str p=old
+ERR { - echo "ERR:[$p]" }
+if p=$(mkdtemp) { echo wrong } else { echo "[$p]" $? }
+echo after' strace -qq -o fault.log -e inject=mkdirat:error=ENOSPC:when=1
+[[ $rc = 0 && $out = $'[] 1\nafter' && -z $err && -z $rerr ]] || ok=0
+[[ $ok = 1 ]]; chk exh.7
+
+# exh.8 getcwd: ENOMEM is fatal and the target keeps its value; ENAMETOOLONG
+# remains a handled failure
+ok=1
+run_sash_under 'str w=old
+ERR { - echo "ERR:[$w]" }
+if w=$(getcwd) { echo wrong } else { echo "else:[$w]" }
+echo after' strace -qq -o fault.log -e inject=getcwd:error=ENOMEM:when=1
+[[ $rc = 1 && $out = 'ERR:[old]' && -z $err \
+   && $rerr = './test_bin: getcwd: Cannot allocate memory' ]] || ok=0
+run_sash_under 'str w=old
+ERR { - echo "ERR:[$w]" }
+if w=$(getcwd) { echo wrong } else { echo "else:[$w]" }
+echo after' strace -qq -o fault.log -e inject=getcwd:error=ENAMETOOLONG:when=1
+[[ $rc = 0 && $out = $'else:[]\nafter' && -z $err && -z $rerr ]] || ok=0
+[[ $ok = 1 ]]; chk exh.8
+
+# exh.9 an echo write: `-` cannot discard ENOMEM; it still discards EIO
+ok=1
+run_sash_under 'ERR { - echo "ERR:$(status)" }
+- echo hello
+echo after' strace -qq -o fault.log -e inject=write:error=ENOMEM:when=1
+[[ $rc = 1 && $out = ERR:1 && -z $err \
+   && $rerr = './test_bin: echo: write error: Cannot allocate memory' ]] || ok=0
+run_sash_under 'ERR { - echo "ERR:$(status)" }
+- echo hello
+echo after' strace -qq -o fault.log -e inject=write:error=EIO:when=1
+[[ $rc = 0 && $out == *after && $out != *ERR* && -z $err ]] || ok=0
+[[ $ok = 1 ]]; chk exh.9
+
+# exh.10 readline: ENOMEM is fatal, not end of input
+run_sash_under 'ERR { - echo "ERR:$(status)" }
+if readline x { echo "got:${x:!}" } else { echo "else:$(status)" }
+echo after' strace -qq -o fault.log -e inject=read:error=ENOMEM:when=1
+[[ $rc = 1 && $out = ERR:1 && -z $err \
+   && $rerr = './test_bin: readline: Cannot allocate memory' ]] \
+   && grep -q '^read(0,.*ENOMEM.*INJECTED' fault.log; chk exh.10
+
+# exh.11 a forked stage's exhaustion ends only that child: the parent
+# receives its status, and ERR does not run
+run_sash_under 'ERR { - echo "ERR:$(status)" }
+if echo hi 2>err.txt | readline x { echo "got:${x:!}" } else { echo "else:$(status)" }
+echo after' strace -f -qq -o fault.log \
+    -e inject=$SASH_OPEN_SYSCALL:error=EMFILE:when=1
+[[ $rc = 0 && $out = $'else:1\nafter' && -z $err \
+   && $rerr = './test_bin: err.txt: Too many open files' ]] \
+   && grep -q '"err\.txt".*EMFILE.*INJECTED' fault.log; chk exh.11
+
+# exh.12 an ERR attempt does not recover exhaustion (DD136 rule 7): ERR
+# ends with status 1; a missing directory is still recovered
+ok=1
+run_sash_under 'fn f { echo hi > out.txt }
+ERR { : f; - echo after }
+fail 3' strace -qq -o fault.log -e inject=$SASH_OPEN_SYSCALL:error=EMFILE:when=1
+[[ $rc = 1 && -z $out && -z $err \
+   && $rerr = './test_bin: out.txt: Too many open files' ]] || ok=0
+run_sash_under 'fn f { echo hi > out.txt }
+ERR { : f; - echo after }
+fail 3' strace -qq -o fault.log -e inject=$SASH_OPEN_SYSCALL:error=ENOENT:when=1
+[[ $rc = 3 && $out = after && -z $err && -z $rerr ]] || ok=0
+[[ $ok = 1 ]]; chk exh.12
+
+# 55.186 the argv NUL guard reports on the program's stderr even when the
+# stage's own fd 2 is redirected. The body used to follow the redirect.
+run_sash 'str p=$(/usr/bin/printf "a\000b")
+attest p [[ -n $p ]]
+ERR { - echo "ERR:$(status)" }
+/bin/echo ${p:?e} 2>/dev/null
+echo after'
+[[ $rc = 1 && $out = ERR:1 && -z $err \
+   && $rerr = './test_bin: argument contains a NUL byte and would be truncated at exec' ]]; chk 55.186
 
 set -e
 tally
