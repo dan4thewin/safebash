@@ -234,13 +234,17 @@ Stopping further work does not undo work that already completed.
 
 - `runtime-failure-classification`: establish and implement the shared
   operation/cause/state classification and align runtime, both backends
-  and ERR effect analysis.
+  and ERR effect analysis. Journal 746 recorded the inventory, unified the
+  attached-redirect rule and fixed the wait and path-operand faults. Six
+  policy cases await DG.
 - `bug-fork-failure-reporting-by-form`: use the fatal path uniformly for
   every failed fork, with consistent diagnostics and no resumed branch;
   implemented, verified and accepted on main with DD136 (journals 664/676).
 - `recoverable-file-failures`: expose and enforce recoverable file-error
   handling, including attached redirects; depends on the classification
-  work so fatal causes are not accidentally discarded.
+  work so fatal causes are not accidentally discarded. Attached and scoped
+  redirects are delivered (rule 4, journal 746). Slurp capture-conditions
+  (rule 6) and the other file APIs remain.
 
 `q-setup-failure-suppressibility` is resolved as a question, not as an
 implementation. `retire-suppression-on-compounds` no longer awaited a

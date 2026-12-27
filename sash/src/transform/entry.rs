@@ -243,11 +243,12 @@ fn mark_unchecked_in_conditions(ssa: &mut SsaProgram) {
 /// Clear the abort on the instruction in condition position, as
 /// [`crate::ssa::condition_operand_index`] defines it — the definition both
 /// backends use for the redirect guard, so the two cannot pick different
-/// instructions. Only a command or pipeline aborts on its status. A `[[ … ]]`,
-/// a read, a `match`, `attest … in` and `$?` never do, and a redirect scope
-/// recorded condition position on itself when it was built: those leave
-/// nothing to clear, and they end the search — the command before them is not
-/// in condition position and keeps its abort.
+/// instructions. A command or pipeline aborts on its status; a read aborts
+/// only on its attached redirect's failed open (DD#130). A `[[ … ]]`, a
+/// `match`, `attest … in` and `$?` never abort, and a redirect scope recorded
+/// condition position on itself when it was built: those leave nothing to
+/// clear, and they end the search — the command before them is not in
+/// condition position and keeps its abort.
 pub(super) fn uncheck_last_condition_inst(insts: &mut [SsaInst]) {
     let Some(idx) = crate::ssa::condition_operand_index(insts) else {
         return;
@@ -255,7 +256,9 @@ pub(super) fn uncheck_last_condition_inst(insts: &mut [SsaInst]) {
     if let SsaInst::Command { checked, .. }
     | SsaInst::GlobFill { checked, .. }
     | SsaInst::Pipeline { checked, .. }
-    | SsaInst::PipelineFinish { checked, .. } = &mut insts[idx]
+    | SsaInst::PipelineFinish { checked, .. }
+    | SsaInst::ReadLine { checked, .. }
+    | SsaInst::ReadArray { checked, .. } = &mut insts[idx]
     {
         *checked = false;
     }

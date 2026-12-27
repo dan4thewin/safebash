@@ -1,5 +1,6 @@
 title: "BUG: forwarded external/exec redirect setup aborts instead of returning its status"
-status: open
+status: done
+outcome: pushed
 priority: P2
 kind: bug
 component: [sash]
@@ -82,3 +83,26 @@ Rechecked at e2471a1c: `return exec /bin/echo wrong >missing/file` and `return
 directory", ERR:1, rc 31); the exec form is now also measured in C. The
 controls (a direct `if exec …` prints `direct:1`; forwarding through a named
 predicate prints `forwarded:1`) are unchanged.
+
+## Resolution, journal 746
+
+Fixed as part of DD130's shared rule rather than as a return-specific case.
+An attached redirect's open failure is handled wherever the command's own
+result is, and `return` is one such consumer.
+`return /bin/echo wrong >missing/file` and `return exec …` now return
+status 1 to the caller in native and C.
+
+These specs pin each gate:
+
+- 55.159–55.161: the forwarding forms, with an ERR handler that must not
+  run, and with negation, `||` and `-`;
+- 55.162: ordered setup through `return`, with descriptors restored;
+- 55.167: an operand failure is not forwarded;
+- 55.168 and 55.169: the terminal 127 and 1 outcomes.
+
+The base binaries turn 55.159–55.162 red, and so does reverting the shared
+predicate. 55.167–55.169 are guards, and they pass on both.
+
+The C++ integration branch's generated corpus pins native's old ERR outcome,
+in `exec-setup` and `redirected-setup.sb` (`forward-external`). Those native
+comparisons become ordinary agreements when that branch next takes main.

@@ -747,8 +747,9 @@ pub enum SsaInst {
         kind: BuiltinCmd,
         args: Vec<SsaValue>,
         redirects: Vec<crate::ir::Redirect>,
-        /// If true, nonzero exit status aborts the program (DD#55).
-        /// False for commands in condition position (if/while/&&/||).
+        /// If true, nonzero exit status aborts the program (DD#55), and so
+        /// does a failed attached redirect (DD#130). False when a condition,
+        /// caught list or `return` consumes the status, or `-` discards it.
         checked: bool,
     },
     /// Test expression from [[ ]]. Preserved through SSA so codegen
@@ -764,6 +765,10 @@ pub enum SsaInst {
         target: VarRef,
         fd: i64, // 0 = stdin
         redirects: Vec<crate::ir::Redirect>,
+        /// A failed attached redirect aborts (DD#55/DD#130). False when `-`
+        /// discards or a consumer handles this read's status; see
+        /// [`redirect_failure_handled`].
+        checked: bool,
     },
     /// arr[i]=val or map[key]=val — subscript assignment
     SubscriptAssign {
@@ -813,6 +818,8 @@ pub enum SsaInst {
         target: VarRef,
         fd: i64,
         redirects: Vec<crate::ir::Redirect>,
+        /// As [`SsaInst::ReadLine`]'s `checked`.
+        checked: bool,
     },
     /// DD#63: `match S P ARR` out-array form. Fills `array` with
     /// `[whole, g1..gN]` (bash-parity length = group count + 1), clears it
@@ -2427,6 +2434,15 @@ pub(crate) fn condition_inst_index(block: &BasicBlock) -> Option<usize> {
 /// and a failed capture in the test's operand never aborted.
 pub(crate) fn condition_operand_index(insts: &[SsaInst]) -> Option<usize> {
     insts.iter().rposition(sets_condition_status)
+}
+
+/// DD#130: an attached redirect belongs to its operation's failure surface,
+/// so its recoverable open failure is handled exactly where the operation's
+/// own status is — in condition position, or wherever the transform built it
+/// unchecked because a caught list or `return` consumes that status or `-`
+/// discards it. Shared by both backends and the attempt installer.
+pub(crate) fn redirect_failure_handled(in_condition: bool, checked: bool) -> bool {
+    in_condition || !checked
 }
 
 /// Does `inst` set the status a following condition reads? `true` for exactly

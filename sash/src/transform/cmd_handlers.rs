@@ -22,7 +22,7 @@ pub(super) fn handle_read(
     let scope = state.pending_redirect_scope.take().unwrap_or_default();
     super::statements::lower_redirect_scope(
         &scope,
-        !state.result_context.consumes_result(),
+        super::statements::scope_checked(state),
         ssa,
         state,
         block,
@@ -63,7 +63,7 @@ fn lower_newread(
     });
     super::statements::lower_redirect_scope(
         &scope,
-        !state.result_context.consumes_result(),
+        super::statements::scope_checked(state),
         ssa,
         state,
         block,
@@ -88,6 +88,7 @@ fn emit_newread(
             target,
             fd,
             redirects: vec![],
+            checked: state.suppressed == 0,
         },
     };
     ssa.block_mut(block).insts.push(inst);
@@ -104,6 +105,7 @@ fn emit_readline_inst(name: &str, ssa: &mut SsaProgram, state: &mut VersionState
         target,
         fd,
         redirects: vec![],
+        checked: state.suppressed == 0,
     });
 }
 
@@ -337,8 +339,10 @@ fn inline_function_body(
     let arg_values = lift_int_func_args(arg_values, ssa, state, &mut block);
     let rest = super::functions::bind_params(name, &arg_values, ssa, state, block);
     let args = super::functions::materialize_args(rest, ssa, state, block);
-    let checked =
-        !state.result_context.consumes_result() || state.call_class(name) != Some(FnClass::Status);
+    // `-` discards a status call's result, so also its scope's open failure.
+    let checked = state.suppressed == 0
+        && (!state.result_context.consumes_result()
+            || state.call_class(name) != Some(FnClass::Status));
     super::statements::lower_redirect_scope(
         &scope,
         checked,
@@ -648,10 +652,10 @@ pub(super) fn emit_prepared_command(
         return super::statements::lower_permanent_redirects(redirects, ssa, state, block);
     }
     let args = super::functions::retain_args(args, ssa, state, block);
-    let checked = state.suppressed == 0 && !state.result_context.consumes_result();
+    let checked = super::statements::scope_checked(state);
     super::statements::lower_redirect_scope(
         redirects,
-        !state.result_context.consumes_result(),
+        checked,
         ssa,
         state,
         block,

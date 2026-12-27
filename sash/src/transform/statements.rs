@@ -449,6 +449,12 @@ pub(super) fn redirect_targets_execute(redirects: &[Redirect]) -> bool {
     executes
 }
 
+/// DD#130: a scope's open failure aborts unless the operation's status is
+/// consumed or `-` discards it — the scoped form of the attached rule.
+pub(super) fn scope_checked(state: &VersionState) -> bool {
+    state.suppressed == 0 && !state.result_context.consumes_result()
+}
+
 /// Each target runs after the preceding open succeeded, in the same process
 /// and descriptor scope as the command whose arguments are already retained.
 pub(super) fn lower_redirect_scope(
@@ -523,7 +529,7 @@ pub(super) fn lower_permanent_redirects(
 ) -> BlockId {
     lower_redirects(
         redirects,
-        !state.result_context.consumes_result(),
+        scope_checked(state),
         RedirectClose::KeepAndBindOnSuccess,
         ssa,
         state,

@@ -112,9 +112,18 @@ impl SsaInst {
                 target,
                 fd,
                 redirects,
-                ..
+                checked,
             } => {
-                return self.emit_read_array(&target.name, fd, redirects, builder, module, ctx);
+                let handled = crate::ssa::redirect_failure_handled(ctx.in_condition, *checked);
+                return self.emit_read_array(
+                    &target.name,
+                    fd,
+                    redirects,
+                    handled,
+                    builder,
+                    module,
+                    ctx,
+                );
             }
             SsaInst::SplitValue { source, target } => {
                 return self.emit_split_value(source, &target.name, builder, module, ctx);
@@ -266,9 +275,10 @@ impl SsaInst {
                 target,
                 fd,
                 redirects,
-                ..
+                checked,
             } => {
-                return self.emit_readline(target, fd, redirects, builder, module, ctx);
+                let handled = crate::ssa::redirect_failure_handled(ctx.in_condition, *checked);
+                return self.emit_readline(target, fd, redirects, handled, builder, module, ctx);
             }
             SsaInst::Pipeline {
                 stages,
@@ -368,7 +378,7 @@ impl SsaInst {
             BuiltinCmd::TableDelete | BuiltinCmd::TableDeleteIdx => {
                 return self.emit_table_delete(args, *kind, builder, module, ctx)
             }
-            BuiltinCmd::Noop => self.emit_noop(args, redirects, builder, module, ctx),
+            BuiltinCmd::Noop => self.emit_noop(args, redirects, *checked, builder, module, ctx),
             // Trial DD#138: status and the test result are left untouched.
             BuiltinCmd::Nb => super::commands::lower_trace_note(
                 args,
@@ -384,7 +394,9 @@ impl SsaInst {
             BuiltinCmd::Exit | BuiltinCmd::Fail => {
                 return self.emit_exit(*kind, args, builder, module, ctx)
             }
-            BuiltinCmd::Exec => return self.emit_exec(name, args, redirects, builder, module, ctx),
+            BuiltinCmd::Exec => {
+                return self.emit_exec(args, redirects, *checked, builder, module, ctx)
+            }
             BuiltinCmd::Cd => {
                 return super::inst_handlers::handle_cd(args, *checked, builder, module, ctx)
             }
@@ -500,14 +512,15 @@ impl SsaInst {
         &self,
         args: &[SsaValue],
         redirects: &[crate::ir::Redirect],
+        checked: bool,
         builder: &mut FunctionBuilder,
         module: &mut ObjectModule,
         ctx: &mut InstCtx,
     ) {
-        let in_condition = ctx.in_condition;
+        let handled = crate::ssa::redirect_failure_handled(ctx.in_condition, checked);
         super::inst_handlers::emit_redirect_guarded_body(
             redirects,
-            in_condition,
+            handled,
             builder,
             module,
             ctx,
@@ -574,16 +587,16 @@ impl SsaInst {
 
     fn emit_exec(
         &self,
-        _name: &str,
         args: &[SsaValue],
         redirects: &[crate::ir::Redirect],
+        checked: bool,
         builder: &mut FunctionBuilder,
         module: &mut ObjectModule,
         ctx: &mut InstCtx,
     ) -> bool {
         super::inst_handlers::emit_redirect_guarded(
             redirects,
-            ctx.in_condition,
+            crate::ssa::redirect_failure_handled(ctx.in_condition, checked),
             builder,
             module,
             ctx,
@@ -952,22 +965,23 @@ impl SsaInst {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)]
     fn emit_readline(
         &self,
         target: &VarRef,
         fd: &i64,
         redirects: &[crate::ir::Redirect],
+        handled: bool,
         builder: &mut FunctionBuilder,
         module: &mut ObjectModule,
         ctx: &mut InstCtx,
     ) -> bool {
-        // Set up redirects (e.g. herestring <<< "text"). DD#55: a failed
-        // open aborts rather than binding an empty line.
+        // Set up redirects (e.g. herestring <<< "text"). DD#55: an unhandled
+        // failed open aborts rather than binding an empty line.
         let (target, fd) = (target.clone(), *fd);
-        let in_condition = ctx.in_condition;
         super::inst_handlers::emit_redirect_guarded_body(
             redirects,
-            in_condition,
+            handled,
             builder,
             module,
             ctx,
@@ -985,13 +999,13 @@ impl SsaInst {
         module: &mut ObjectModule,
         ctx: &mut InstCtx,
     ) -> bool {
-        let in_condition = ctx.in_condition;
-        // DD#55: a redirect open(2) failure skips the echo body (no
-        // misroute) and aborts unless caught; on success the echo runs and
+        let handled = crate::ssa::redirect_failure_handled(ctx.in_condition, checked);
+        // DD#55/DD#130: a redirect open(2) failure skips the echo body (no
+        // misroute) and aborts unless handled; on success the echo runs and
         // its own write verdict applies.
         super::inst_handlers::emit_redirect_guarded_body(
             redirects,
-            in_condition,
+            handled,
             builder,
             module,
             ctx,
@@ -1247,22 +1261,23 @@ impl SsaInst {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[allow(clippy::too_many_arguments)]
     fn emit_read_array(
         &self,
         array: &str,
         fd: &i64,
         redirects: &[crate::ir::Redirect],
+        handled: bool,
         builder: &mut FunctionBuilder,
         module: &mut ObjectModule,
         ctx: &mut InstCtx,
     ) -> bool {
-        // DD#55: a failed `read a < nosuch` open must abort rather than
-        // yield an empty array, exactly as `readline v < nosuch` does.
+        // DD#55: an unhandled failed `read a < nosuch` open must abort rather
+        // than yield an empty array, exactly as `readline v < nosuch` does.
         let (array, fd) = (array.to_string(), *fd);
-        let in_condition = ctx.in_condition;
         super::inst_handlers::emit_redirect_guarded_body(
             redirects,
-            in_condition,
+            handled,
             builder,
             module,
             ctx,

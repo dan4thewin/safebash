@@ -246,8 +246,9 @@ echo done'
 [[ $rc = 0 && $out = $'1\ndone' && -z $rerr ]]; chk ex.27
 run_sash 'ERR { - echo end }; exec 9> ex_missing/file; echo bad'
 [[ $rc != 0 && $out = end && $rerr == *'ex_missing/file: No such file or directory'* ]]; chk h128.ex.28
+# DD130: a legal `-` discards the recoverable open failure and continues.
 run_sash '- exec 9> ex_missing/file; echo after'
-[[ $rc != 0 && -z $out && $rerr == *'ex_missing/file: No such file or directory'* ]]; chk ex.29
+[[ $rc = 0 && $out = after && -z $rerr && ! -e ex_missing ]]; chk ex.29
 run_sash 'ERR { - echo end }; exec /bin/echo bad > ex_missing/file; echo after'
 [[ $rc != 0 && $out = end && $rerr == *'ex_missing/file: No such file or directory'* ]]; chk h128.ex.30
 run_sash 'if exec /bin/echo bad 9> ex_missing/file { echo bad } else { echo $(status) }; echo done'

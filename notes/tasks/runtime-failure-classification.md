@@ -107,3 +107,49 @@ Rechecked at e2471a1c: DD130 was accepted on 2026-11-06 (journal 581);
 status.md:858-862 says it remains independent work, and no later journal
 records delivery. The fork owner bug-fork-failure-reporting-by-form exists.
 The filed kind was work.
+
+## Inventory and first repairs, journal 746
+
+Measured in native and C. "Repaired" marks journal 746's fixes.
+
+| Operation | Cause | Disposition | Settled by |
+|---|---|---|---|
+| attached or scoped redirect open | any open errno | recoverable; handled exactly where the command's own result is (repaired) | DD130 r3/r4, DD70 addendum |
+| redirect target or `cd` operand | too long, NUL, empty `cd` | recoverable `ENAMETOOLONG`, `EINVAL`, `ENOENT`; was "error 0" or a truncated path (repaired) | DD130 r3 |
+| `cd` | `chdir` errno | recoverable; cwd unchanged | DD130 r3 |
+| fork | any | fatal | DD130 r3 |
+| wait | `ECHILD` from an inherited ignored `SIGCHLD` | `SIGCHLD` reset at startup; was a fabricated 127 (repaired) | |
+| wait | any other non-`EINTR` | fatal, status 1; was a fabricated 127 (repaired) | DD130 r2 |
+| `execve`; argv NUL | any | terminal: 127; 1 | |
+| `pipe2` | `EMFILE` | recoverable (p518.21) | FLAG 2 |
+| descriptor backup | non-`EBADF` dup failure | fatal | FLAG 2 |
+| descriptor restore or discard | any | fatal: the descriptor table is unknown | DD130 r1 |
+| capture start/end | pipe, dup or read failure | fatal | |
+| bulk `read` | read error | aborts even under `if`, as "sash: read failed" | FLAG 4 |
+| `readline` | read error | reported as EOF | FLAG 4, `bug-readline-error-reported-as-eof` |
+| `$(< f)` | open or read error | aborts; its capture-condition is still SB4025 | DD130 r6, `recoverable-file-failures` |
+| `mkdtemp`, `getcwd` | operation errno | operational status, empty text | DD130 r7, DD135 |
+| `random` | non-`EINTR` `getrandom` | fatal (journal 744) | FLAG 3 |
+| `arg`, `getenv` | absent | an answer with an obligation, not a failure | DD101 |
+| `arg` | negative runtime index | fatal "out of range" (lookup.45/46) | DD60 |
+| heap; DD25 arithmetic | | fatal | DD130 r3 |
+
+Not re-measured here: short writes (`bug-echo-partial-line-before-abort`)
+and selector enumeration (`q-glob-semantics`, done).
+
+The three compiler decision sites (the per-instruction guard, bracketed
+scopes and function-call scopes) and DD136's attempt analysis share
+`ssa::redirect_failure_handled`, which covers gate 2 for redirect opens.
+
+FLAG for DG: these cases need a ruling. Journal 746 has the detail.
+
+1. Record DD55's answer-versus-operation criterion (option A): lookups
+   answer with an obligation, operations take the implicit check.
+2. `EMFILE`/`ENFILE`/`ENOMEM` from open, descriptor backup and pipe
+   creation; the current dispositions above conflict.
+3. Record `random`'s fatal classification in a DD.
+4. A read-error channel for `read`/`readline`, the bare-`readline`
+   obligation, and `$?` after EOF.
+5. Whether `signal 17 IGN` should be refused at compile time: every
+   external now fails fatally with `wait: error 10`.
+6. The restated gate 3 of `bug-builtin-stderr-backup-restore`.

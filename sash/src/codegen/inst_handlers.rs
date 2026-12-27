@@ -949,12 +949,12 @@ pub(super) fn handle_general_command(
     module: &mut ObjectModule,
     ctx: &mut InstCtx,
 ) -> bool {
-    let in_condition = ctx.in_condition;
     let checked = *checked;
-    // DD#55: a redirect open(2) failure skips the exec (no misroute) and
-    // aborts unless caught; on success the command runs and its own exit
-    // status applies.
-    emit_redirect_guarded_body(redirects, in_condition, builder, module, ctx, |b, m, c| {
+    let handled = crate::ssa::redirect_failure_handled(ctx.in_condition, checked);
+    // DD#55/DD#130: a redirect open(2) failure skips the exec (no misroute)
+    // and aborts unless handled; on success the command runs and its own
+    // exit status applies.
+    emit_redirect_guarded_body(redirects, handled, builder, module, ctx, |b, m, c| {
         emit_signal_exit_check(b, m, c.signal_deferred, c);
         lower_exec(
             name,
@@ -1095,7 +1095,7 @@ fn emit_open_failure_terminate(
 
 pub(super) fn emit_redirect_guarded_body(
     redirects: &[crate::ir::Redirect],
-    in_condition: bool,
+    handled: bool,
     builder: &mut FunctionBuilder,
     module: &mut ObjectModule,
     ctx: &mut InstCtx,
@@ -1103,7 +1103,7 @@ pub(super) fn emit_redirect_guarded_body(
 ) {
     emit_redirect_guarded(
         redirects,
-        in_condition,
+        handled,
         builder,
         module,
         ctx,
@@ -1117,9 +1117,10 @@ pub(super) fn emit_redirect_guarded_body(
 
 /// Shared setup/failure handling. The body owns successful backups and reports
 /// termination, so exec can commit them and replace the process without a restore.
+/// `handled` is [`crate::ssa::redirect_failure_handled`].
 pub(super) fn emit_redirect_guarded(
     redirects: &[crate::ir::Redirect],
-    in_condition: bool,
+    handled: bool,
     builder: &mut FunctionBuilder,
     module: &mut ObjectModule,
     ctx: &mut InstCtx,
@@ -1157,11 +1158,12 @@ pub(super) fn emit_redirect_guarded(
     let zero = builder.ins().iconst(I64, 0);
     builder.def_var(ctx.exit_status_var, one);
     builder.def_var(ctx.test_result_var, zero);
-    // Caught by if/|| — the failure decides the branch; no diagnostic
-    // (55.25/55.50) and no abort. Otherwise report it on the invoker's scope
-    // fd (DD#120 — the redirect belongs to the command, which never ran),
-    // then put the fds back before transferring to ERR.
-    match (in_condition, ctx.recovery) {
+    // Handled by a condition, a caught list, `return` or `-` — the failure is
+    // the operation's result; no diagnostic (55.25/55.50) and no abort.
+    // Otherwise report it on the invoker's scope fd (DD#120 — the redirect
+    // belongs to the command, which never ran), then put the fds back before
+    // transferring to ERR.
+    match (handled, ctx.recovery) {
         (true, _) => {
             emit_restore(saved.clone(), builder, module, ctx.externs);
             builder.ins().jump(merge_block, &[]);
@@ -1198,9 +1200,9 @@ pub(super) fn emit_redirect_guarded(
 /// the cross-block form of the if/else `emit_redirect_guarded_body` builds
 /// around a single command.
 ///
-/// `checked` is DD#55: outside condition position a failed open restores
-/// the fds, writes `<argv0>: <path>: <reason>` and aborts, so the skip edge
-/// is never actually taken there.
+/// `checked` is DD#55/DD#130: unless a consumer or `-` handles the status, a
+/// failed open restores the fds, writes `<argv0>: <path>: <reason>` and
+/// aborts, so the skip edge is never actually taken there.
 pub(super) fn emit_redirect_push(
     site: u32,
     redirects: &[crate::ir::Redirect],

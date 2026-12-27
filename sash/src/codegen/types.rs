@@ -273,9 +273,10 @@ pub(super) struct InstCtx<'a> {
     pub(super) cl_blocks: &'a std::collections::HashMap<usize, cranelift_codegen::ir::Block>,
     /// DD#55: true when this command is the condition of a catching
     /// construct (last Command/Pipeline of a `Branch`-terminated block).
-    /// Distinct from `checked` (which `-` suppression also clears); used
-    /// so a redirect open(2) setup-failure is caught by `if`/`||` but
-    /// still aborts under bare/`-`.
+    /// [`crate::ssa::redirect_failure_handled`] combines it with the
+    /// instruction's `checked`: a redirect open(2) setup failure is handled
+    /// there or wherever `checked` is clear (DD#130), and aborts only when
+    /// both say the status is unhandled.
     pub(super) in_condition: bool,
     pub(super) recovery: Option<cranelift_codegen::ir::Block>,
     pub(super) signal_deferred: bool,

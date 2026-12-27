@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup errors
-plan=787
+plan=822
 echo "1..$plan" >&3
 
 set +e
@@ -367,13 +367,10 @@ echo after'
 
 # ── DD#55 redirect-open(2): the open is a checked syscall that runs
 # FIRST (the implicit `exec N>file`). On failure the command body is
-# skipped (no misroute), and the abort is governed by CONTEXT — bare
-# and `-` both abort (the `-` binds to the command's write verdict,
-# not the prior open); an enclosing condition (if/||) catches it via
-# the failed final-command result.
-# Nested c backend: redirect open(2)-failure abort is now implemented
-# (emit_redirects_guarded + emit_command skip-body + in_condition, so
-# `- echo > /bad` still aborts while `if`/`||` catch).
+# skipped (no misroute), and the abort is governed by CONTEXT: a bare
+# command aborts; an enclosing condition (if/||) catches it via the
+# failed final-command result; and DD#130 lets `-` discard it with the
+# command's own verdict, replacing DD#70's rule that `-` never could.
 # 55.24 bare redirect open failure aborts — no misroute + diagnostic
 run_sash 'echo hi > /nonexistent_dir_55/f
 echo after'
@@ -385,12 +382,12 @@ echo after'
 run_sash 'if echo hi > /nonexistent_dir_55/f; then echo yes; else echo no; fi'
 [[ $rc = 0 && $out = "no" && -z $err && -z $rerr ]]; chk 55.25
 
-# 55.26 `- echo > /bad` still ABORTS: `-` suppresses echo's write
-# verdict, not the prior `exec N>file` open, which runs first (+ diagnostic)
+# 55.26 `- echo > /bad` continues (DD#130): the open failure is part of
+# echo's result, so `-` discards it; echo never runs, nothing reaches the
+# original stdout, and there is no diagnostic
 run_sash '- echo hi > /nonexistent_dir_55/f
 echo after'
-[[ $rc != 0 && -z $out && -z $err \
-   && $rerr == *"test_bin: /nonexistent_dir_55/f: No such file or directory"* ]]; chk 55.26
+[[ $rc = 0 && $out = "after" && -z $err && -z $rerr ]]; chk 55.26
 
 # 55.50 open failure is catchable with || too (symmetry with if), no diag
 run_sash 'echo hi > /nonexistent_dir_55/f || echo caught'
@@ -1831,12 +1828,12 @@ echo "v=$v"'
 [[ $rc != 0 && -z $out && -z $err \
    && $rerr == *"/nonexistent_dir_55/f: No such file or directory"* ]]; chk 55.61
 
-# 55.62 `- read ARR < nosuch` still ABORTS: `-` suppresses the read's own
-# verdict, not the prior open, which runs first (mirrors 55.26)
-run_sash '- read a < /nonexistent_dir_55/f
+# 55.62 `- read ARR < nosuch` continues (DD#130, mirrors 55.26); the read
+# never runs, so the array keeps its old element
+run_sash 'array a=(old)
+- read a < /nonexistent_dir_55/f
 echo "n=$(len a)"'
-[[ $rc != 0 && -z $out && -z $err \
-   && $rerr == *"/nonexistent_dir_55/f: No such file or directory"* ]]; chk 55.62
+[[ $rc = 0 && $out = "n=1" && -z $err && -z $rerr ]]; chk 55.62
 
 # 55.63/55.64 are NOT fail-first gates — they passed before the guard
 # existed too, because the unguarded read fell through to the harness's
@@ -4789,6 +4786,261 @@ echo done'
     [[ $rc = 0 && $out = $'st=0\nst=3\na\ndone' && -z $err && -z $rerr ]] || bad=1
 done
 [[ $bad = 0 ]]; chk 55.150
+
+# --- DD#130: an attached redirect's open failure is handled exactly when
+# its instruction's own result is -- in a condition, under `-`, as a caught
+# list's right side, as a capture-condition's producer, or forwarded by
+# `return`. Each of these used to abort while the same command's ordinary
+# failure was handled. The body never runs, nothing reaches the original
+# stdout, and suppression still stops at a called body (55.163/55.164).
+
+# 55.151 `-` on an external
+run_sash '- /bin/echo hi > /nonexistent_dir_55/f
+echo after'
+[[ $rc = 0 && $out = "after" && -z $err && -z $rerr ]]; chk 55.151
+
+# 55.152 `-` on readline: the read never runs, so the target keeps its value
+run_sash 'str v=old
+echo "$v" > /dev/null
+- readline v < /nonexistent_dir_55/f
+echo "after:[${v:!}]"'
+[[ $rc = 0 && $out = "after:[old]" && -z $err && -z $rerr ]]; chk 55.152
+
+# 55.153 `-` on a status function call
+run_sash 'fn f { return /bin/true }
+- f > /nonexistent_dir_55/f
+echo after'
+[[ $rc = 0 && $out = "after" && -z $err && -z $rerr ]]; chk 55.153
+
+# 55.154 `-` on `:`
+run_sash '- : > /nonexistent_dir_55/f
+echo after'
+[[ $rc = 0 && $out = "after" && -z $err && -z $rerr ]]; chk 55.154
+
+# 55.155 the right side of a caught `&&` list, in `if` and in `while`
+run_sash 'if /bin/true && /bin/true > /nonexistent_dir_55/f { echo y } else { echo n }
+while /bin/true && /bin/true > /nonexistent_dir_55/f { echo body; break }
+echo after'
+[[ $rc = 0 && $out = $'n\nafter' && -z $err && -z $rerr ]]; chk 55.155
+
+# 55.156 a capture-condition's external producer
+run_sash 'if x=$(/bin/echo hi 2>/nonexistent_dir_55/f) { echo "y:${x:!}" } else { echo "n:$?" }
+echo after'
+[[ $rc = 0 && $out = $'n:1\nafter' && -z $err && -z $rerr ]]; chk 55.156
+
+# 55.157 ... and a named predicate producer (DD#88): false with status 1, as
+# `if pred 2>missing` is; this attempt's empty output replaces the old value
+run_sash 'fn pred { echo hi; return /bin/true }
+ERR { echo "ERR:$?"; exit 31 }
+str target=old
+echo "$target" > /dev/null
+if target=$(pred 2>/nonexistent_dir_55/f) { echo "y:[${target:!}]" } else { echo "n:$?:[${target:!}]" }
+echo done'
+[[ $rc = 0 && $out = $'n:1:[]\ndone' && -z $err && -z $rerr ]]; chk 55.157
+
+# 55.158 `-` inside a capture discards the producer's failure; its output is
+# what it wrote, which is nothing
+run_sash 'str x=$(- /bin/echo hi 2>/nonexistent_dir_55/f)
+echo "x=[${x:!}]"'
+[[ $rc = 0 && $out = "x=[]" && -z $err && -z $rerr ]]; chk 55.158
+
+# 55.159 `return` forwards an external's setup failure as its status (DD#74)
+run_sash 'fn forward { return /bin/echo wrong >/nonexistent_dir_55/f }
+ERR { echo "ERR:$?"; exit 31 }
+if forward { echo wrong } else { echo "forwarded:$?" }
+echo done'
+[[ $rc = 0 && $out = $'forwarded:1\ndone' && -z $err && -z $rerr ]]; chk 55.159
+
+# 55.160 ... and `return exec`: the redirect fails before any replacement
+run_sash 'fn forward { return exec /bin/echo wrong >/nonexistent_dir_55/f }
+ERR { echo "ERR:$?"; exit 31 }
+if forward { echo wrong } else { echo "forwarded:$?" }
+echo done'
+[[ $rc = 0 && $out = $'forwarded:1\ndone' && -z $err && -z $rerr ]]; chk 55.160
+
+# 55.161 the forwarded failure meets negation, `||` and `-` like any status
+run_sash 'fn forward { return exec /bin/echo wrong >/nonexistent_dir_55/f }
+ERR { echo "ERR:$?"; exit 31 }
+if ! forward { echo "neg:$?" } else { echo wrong }
+forward || echo "or:$?"
+- forward
+echo done'
+[[ $rc = 0 && $out = $'neg:0\nor:1\ndone' && -z $err && -z $rerr ]]; chk 55.161
+
+# 55.162 setup stops at the failure: the earlier target was created and
+# stays, the later one is never opened, and stdout is restored
+rm -f first_55_162 later_55_162
+run_sash 'fn forward { return /bin/echo wrong >first_55_162 2>/nonexistent_dir_55/f 3>later_55_162 }
+if forward { echo wrong } else { echo "forwarded:$?" }
+echo done'
+[[ $rc = 0 && $out = $'forwarded:1\ndone' && -z $err && -z $rerr \
+   && -e first_55_162 && ! -s first_55_162 && ! -e later_55_162 ]]; chk 55.162
+
+# 55.163 REGRESSION GUARD: `-` handles the call's own result, not a failure
+# inside the called body
+run_sash 'fn f { /bin/true > /nonexistent_dir_55/f; return /bin/true }
+- f
+echo after'
+[[ $rc = 1 && -z $out && -z $err \
+   && $rerr == *"test_bin: /nonexistent_dir_55/f: No such file or directory"* ]]; chk 55.163
+
+# 55.164 REGRESSION GUARD: ... nor does a capture-condition
+run_sash 'fn f { /bin/true > /nonexistent_dir_55/f; echo hi; return /bin/true }
+if x=$(f) { echo "y:${x:!}" } else { echo "n:$?" }
+echo after'
+[[ $rc = 1 && -z $out && -z $err \
+   && $rerr == *"test_bin: /nonexistent_dir_55/f: No such file or directory"* ]]; chk 55.164
+
+# 55.165 REGRESSION GUARD: an unhandled list's right side still aborts
+run_sash '/bin/false || /bin/true > /nonexistent_dir_55/f
+echo after'
+[[ $rc = 1 && -z $out && -z $err \
+   && $rerr == *"test_bin: /nonexistent_dir_55/f: No such file or directory"* ]]; chk 55.165
+
+# 55.166 REGRESSION GUARD: an unhandled capture still aborts before assignment
+run_sash 'str x=$(/bin/echo hi 2>/nonexistent_dir_55/f)
+echo "x=[${x:!}]"'
+[[ $rc = 1 && -z $out && -z $err \
+   && $rerr == *"test_bin: /nonexistent_dir_55/f: No such file or directory"* ]]; chk 55.166
+
+# 55.167 REGRESSION GUARD: a forwarded target's own evaluation failure is not
+# the producer's result, and is not forwarded
+run_sash 'str e=""
+fn forward { return /bin/echo hi > ${e:?emptytarget} }
+ERR { echo "ERR:$?"; exit 31 }
+if forward { echo wrong } else { echo "forwarded:$?" }
+echo done'
+[[ $rc = 31 && $out = "ERR:1" && -z $err && $rerr == *"test_bin: emptytarget" ]]; chk 55.167
+
+# 55.168 REGRESSION GUARD: an actual replacement failure stays terminal under
+# forwarding -- a failed execve is 127 ...
+run_sash_vanish 'fn forward { return exec SPEC_VANISH_CMD >/dev/null }
+ERR { echo "ERR:$?"; exit 31 }
+if forward { echo wrong } else { echo "forwarded:$?" }
+echo done'
+[[ $rc = 31 && $out = "ERR:127" && -z $err \
+   && $rerr == *": No such file or directory" ]]; chk 55.168
+
+# 55.169 ... and an argv NUL is 1
+run_sash 'str p=$(/usr/bin/printf "a\000b")
+attest p [[ -n $p ]]
+fn forward { return exec /bin/echo ${p:?e} >/dev/null }
+ERR { echo "ERR:$?"; exit 31 }
+if forward { echo wrong } else { echo "forwarded:$?" }
+echo done'
+[[ $rc = 31 && $out = "ERR:1" && -z $err \
+   && $rerr == *"test_bin: argument contains a NUL byte and would be truncated at exec" ]]; chk 55.169
+
+# --- Runtime path operands report their own errno. A path that cannot fit
+# PATH_MAX and an empty cd operand reported "error 0"; an embedded NUL
+# silently acted on the prefix before it.
+long_55=$(printf 'a%.0s' {1..4100})
+
+# 55.170 a too-long dynamic redirect target
+run_sash "str p=/tmp/$long_55
+/bin/true > \${p:?empty}
+echo after"
+[[ $rc = 1 && -z $out && -z $err && $rerr == *": File name too long" ]]; chk 55.170
+
+# 55.171 a too-long cd operand
+run_sash "cd /tmp/$long_55
+echo after"
+[[ $rc = 1 && -z $out && -z $err \
+   && $rerr == *"test_bin: cd: /tmp/aaa"*"a: File name too long" ]]; chk 55.171
+
+# 55.172 an empty cd operand is ENOENT, as chdir("") is
+run_sash 'str d=""
+cd "$d"
+echo after'
+[[ $rc = 1 && -z $out && -z $err \
+   && $rerr = "./test_bin: cd: No such file or directory" ]]; chk 55.172
+
+# 55.173 a NUL in a redirect target is EINVAL; its prefix is never created
+rm -f nul_55_173
+run_sash 'str p=$(/usr/bin/printf "nul_55_173\000y")
+attest p [[ -n $p ]]
+/bin/true > ${p:?empty}
+echo after'
+[[ $rc = 1 && -z $out && -z $err && $rerr == *": Invalid argument" \
+   && ! -e nul_55_173 ]]; chk 55.173
+
+# 55.174 a NUL in a cd operand is EINVAL; cd does not move to its prefix
+run_sash 'str p=$(/usr/bin/printf "/\000y")
+attest p [[ -n $p ]]
+cd ${p:?empty}
+/bin/pwd'
+[[ $rc = 1 && -z $out && -z $err && $rerr == *": Invalid argument" ]]; chk 55.174
+
+# 55.175 an inherited ignored SIGCHLD is reset at startup: the kernel would
+# reap every child itself, and the wait used to report a fabricated 127
+run_sash_under '/bin/sh -c "exit 3" || echo "st:$?"
+echo done' bash -c 'trap "" CHLD; exec "$@"' _
+[[ $rc = 0 && $out = $'st:3\ndone' && -z $err && -z $rerr ]]; chk 55.175
+
+# 55.176 a failed wait is fatal, like a failed fork: the child's verdict is
+# unknown, so `||` must not see one; ERR runs once with status 1
+run_sash_under 'ERR { - echo "ERR:$(status)" }
+/bin/true || echo "st:$?"
+echo after' strace -qq -o fault.log -e inject=wait4:error=EINVAL:when=1
+[[ $rc = 1 && $out = "ERR:1" && -z $err \
+   && $rerr = './test_bin: wait: Invalid argument' ]] \
+   && grep -q '^wait4(.*EINVAL.*INJECTED' fault.log; chk 55.176
+
+# --- The same rule through a bracketed redirect scope: a target with an
+# executable index opens after argument preparation, in its own scope, and
+# `-` and capture-conditions handle that scope's failure too.
+scope_55='array a=(/nonexistent_dir_55/f)
+int i=0
+'
+
+# 55.177 `-` on an external
+run_sash "$scope_55"'- /bin/echo hi > ${a[$((i))]:?e}
+echo after'
+[[ $rc = 0 && $out = "after" && -z $err && -z $rerr ]]; chk 55.177
+
+# 55.178 `-` on echo
+run_sash "$scope_55"'- echo hi > ${a[$((i))]:?e}
+echo after'
+[[ $rc = 0 && $out = "after" && -z $err && -z $rerr ]]; chk 55.178
+
+# 55.179 `-` on read: the array keeps its old element
+run_sash "$scope_55"'array b=(old)
+- read b < ${a[$((i))]:?e}
+echo "after:$(len b)"'
+[[ $rc = 0 && $out = "after:1" && -z $err && -z $rerr ]]; chk 55.179
+
+# 55.180 `-` on readline: the target keeps its value
+run_sash "$scope_55"'str v=old
+echo "$v" > /dev/null
+- readline v < ${a[$((i))]:?e}
+echo "after:[${v:!}]"'
+[[ $rc = 0 && $out = "after:[old]" && -z $err && -z $rerr ]]; chk 55.180
+
+# 55.181 `-` on an fd-only exec
+run_sash "$scope_55"'- exec 3>${a[$((i))]:?e}
+echo after'
+[[ $rc = 0 && $out = "after" && -z $err && -z $rerr ]]; chk 55.181
+
+# 55.182 a capture-condition's producer
+run_sash "$scope_55"'if x=$(/bin/echo hi 2>${a[$((i))]:?e}) { echo "y:${x:!}" } else { echo "n:$?" }
+echo after'
+[[ $rc = 0 && $out = $'n:1\nafter' && -z $err && -z $rerr ]]; chk 55.182
+
+# 55.183 `-` inside a capture
+run_sash "$scope_55"'str x=$(- /bin/echo hi 2>${a[$((i))]:?e})
+echo "x=[${x:!}]"'
+[[ $rc = 0 && $out = "x=[]" && -z $err && -z $rerr ]]; chk 55.183
+
+# 55.184 `-` on `:`
+run_sash "$scope_55"'- : > ${a[$((i))]:?e}
+echo after'
+[[ $rc = 0 && $out = "after" && -z $err && -z $rerr ]]; chk 55.184
+
+# 55.185 REGRESSION GUARD: a bare scoped open failure still aborts
+run_sash "$scope_55"'/bin/echo hi > ${a[$((i))]:?e}
+echo after'
+[[ $rc = 1 && -z $out && -z $err \
+   && $rerr == *"test_bin: /nonexistent_dir_55/f: No such file or directory"* ]]; chk 55.185
 
 # relex.1-relex.11: text re-parsed out of a quoted capture, a subscript index
 # or a sed field reports its real source position (batch-531 B3: each re-parse

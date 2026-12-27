@@ -68,7 +68,11 @@ fn recoverable(inst: &SsaInst, in_condition: bool) -> Option<Failure> {
             checked,
             redirects,
             ..
-        } => command_failure(kind, *checked, redirect_failure(redirects, in_condition)),
+        } => command_failure(
+            kind,
+            *checked,
+            redirect_failure(redirects, in_condition, *checked),
+        ),
         SsaInst::Assign { value, .. } => unchecked_value_failure(value),
         SsaInst::Pipeline { checked, .. }
         | SsaInst::PipelineFinish { checked, .. }
@@ -76,9 +80,12 @@ fn recoverable(inst: &SsaInst, in_condition: bool) -> Option<Failure> {
         SsaInst::GlobFill { checked, .. } => checked.then_some(Failure::Status),
         SsaInst::Attest { .. } => Some(Failure::Guard),
         SsaInst::AttestAll { if_form, .. } => (!if_form).then_some(Failure::Guard),
-        SsaInst::ReadLine { redirects, .. } | SsaInst::ReadArray { redirects, .. } => {
-            redirect_failure(redirects, in_condition).then_some(Failure::Guard)
+        SsaInst::ReadLine {
+            redirects, checked, ..
         }
+        | SsaInst::ReadArray {
+            redirects, checked, ..
+        } => redirect_failure(redirects, in_condition, *checked).then_some(Failure::Guard),
         SsaInst::SourceOrigin(..)
         | SsaInst::AttemptStart { .. }
         | SsaInst::AttemptEnd { .. }
@@ -109,8 +116,8 @@ fn unchecked_value_failure(value: &SsaValue) -> Option<Failure> {
     .then_some(Failure::Status)
 }
 
-fn redirect_failure(redirects: &[Redirect], in_condition: bool) -> bool {
-    !redirects.is_empty() && !in_condition
+fn redirect_failure(redirects: &[Redirect], in_condition: bool, checked: bool) -> bool {
+    !redirects.is_empty() && !crate::ssa::redirect_failure_handled(in_condition, checked)
 }
 
 fn command_failure(kind: &BuiltinCmd, checked: bool, redirect: bool) -> Option<Failure> {

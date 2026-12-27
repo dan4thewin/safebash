@@ -81,8 +81,10 @@ replaces the static prohibition with terminal checked failure: `- echo "error"
 >&2` + `fail 7` prints error to stderr with rc 7 in both backends. Gate 3
 ("SB5101 follows actual lowered effects") and the body's "An unhandled echo in
 ERR must still be rejected" are stale. terminal::redirect_failure is now
-transform/attempts.rs::redirect_failure, which counts any redirect outside a
-condition as a failure.
+transform/attempts.rs::redirect_failure. ~~It counts any redirect outside a
+condition as a failure.~~ Since journal 746 it counts one only where the open
+failure is unhandled: outside a condition, and not discarded by `-` or a
+result consumer.
 
 FLAG for DG: confirm a restated gate 3, for example: DD136's attempt/terminal
 analysis follows the actual lowered effects, so a direct fd-2 write carries no

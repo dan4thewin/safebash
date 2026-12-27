@@ -30,10 +30,10 @@ The concrete current mismatch is:
 echo continued
 ```
 
-With `missing/` absent, this currently aborts with status 1 instead of
-continuing. The equivalent suppressed pipeline stage continues silently.
-Both native results were recorded at `a7787b24` in
-`q-setup-failure-suppressibility`; no repair has been implemented.
+With `missing/` absent, this ~~currently aborts~~ aborted with status 1
+instead of continuing, while the equivalent suppressed pipeline stage
+continued silently. Both native results were recorded at `a7787b24` in
+`q-setup-failure-suppressibility`. Journal 746 repaired the statement form.
 
 ## Required handling
 
@@ -178,13 +178,33 @@ than suppressing SB5101 around unused machinery.
 
 Rechecked at e2471a1c: accepted but undelivered: DD130 R3 (path-specific file
 errors are recoverable) and DD88's slurp capture-condition (journal 610);
-status.md:858-862 calls it independent work. `- /bin/true > missing/out; echo
-continued` aborts with rc 1, and `if target=$(< missing/file)` gives SB4025;
+status.md:858-862 calls it independent work. ~~`- /bin/true > missing/out; echo
+continued` aborts with rc 1~~ (repaired, journal 746), and `if target=$(<
+missing/file)` gives SB4025;
 if/or-list handling of a plain redirect failure already works. The filed kind
 was bug, but most of the work is accepted rules.
 
-One live defect is tracked by gate 8: `if target=$(predicate 2>missing/file)`
-enters ERR (prints ERR:1, rc 1), while `if predicate 2>missing/file` takes the
+~~One live defect is tracked by gate 8~~ (repaired, journal 746): `if
+target=$(predicate 2>missing/file)` entered ERR (prints ERR:1, rc 1), while `if predicate 2>missing/file` takes the
 false branch (rc 0), contradicting the delivered predicate-capture-conditions
 gate ("agree with plain predicate calls"). The dependency
 runtime-failure-classification is open.
+
+## Journal 746
+
+Delivered for attached and scoped redirect opens, in native and C:
+
+- gates 2, 3 and 8;
+- gates 5, 6 and 9 for those forms.
+
+Every consumer now handles the failure: a condition, `-`, a caught list's
+right side, a capture-condition's producer, and `return` forwarding. The
+specs are 55.151–55.185. A handled failure skips the body, stops at the
+first failed target and restores descriptors.
+
+Remaining:
+
+- gate 7: DD88 direct slurp capture-conditions, still SB4025;
+- gate 1 for the other file APIs (`$(< f)`, bulk `read`, `readline`);
+- gate 4's resource causes, which await DG
+  (`runtime-failure-classification`, FLAG 2).

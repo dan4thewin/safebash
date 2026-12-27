@@ -1279,6 +1279,7 @@ fn handle_lastpipe_read(
             target,
             fd: reader_pipe_fd(site),
             redirects: vec![],
+            checked: state.suppressed == 0,
         });
         block
     })

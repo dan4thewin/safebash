@@ -764,7 +764,12 @@ pub extern "C" fn sash_exec(argv: *const *const u8, envp: *const *const u8) -> !
     }
 }
 
-/// Wait for a child process. Returns exit status, or 127 on error.
+/// Wait for a child process and return its exit status.
+///
+/// A `waitpid` failure is fatal (`<argv0>: wait: <reason>`, status 1), like
+/// a failed fork: the child's verdict is unknown, and the old 127 fabricated
+/// a command-not-found result. `sash_startup` resets an inherited ignored
+/// SIGCHLD, which made the kernel reap children before this could.
 ///
 /// A child killed by a signal yields `128 + signum`, the convention bash uses
 /// and the one `emit_signal_exit_check` already applies to the program's own
@@ -782,7 +787,10 @@ pub extern "C" fn sash_wait(pid: i64) -> i64 {
             }
             Ok(None) => return 0,
             Err(e) if e == rustix::io::Errno::INTR => continue,
-            Err(_) => return 127,
+            Err(e) => {
+                set_last_errno(e);
+                fd_backup_abort(b"wait")
+            }
         }
     }
 }
@@ -1751,7 +1759,14 @@ pub unsafe extern "C" fn sash_startup() {
     // them. Both backends reach this through `_start`, so neither has to
     // emit the call.
     sash_scope_bind();
+    // An ignored SIGCHLD survives exec and makes the kernel reap every child
+    // itself, so no wait could report a verdict. Restore the default before
+    // any fork; children inherit it.
+    let _ = unsafe { linux_syscalls::sigaction(SIGCHLD, 0) };
 }
+
+/// Linux's SIGCHLD; the generic and x86_64 numberings agree.
+const SIGCHLD: i32 = 17;
 
 #[cfg(target_arch = "x86_64")]
 #[unsafe(naked)]
@@ -1899,6 +1914,18 @@ pub unsafe extern "C" fn sash_has_nul(s_ptr: *const u8, s_len: i64) -> i64 {
     }
     let bytes = core::slice::from_raw_parts(s_ptr, s_len as usize);
     bytes.contains(&0) as i64
+}
+
+/// A runtime path argument the kernel could take: shorter than `PATH_MAX`
+/// with room for its NUL, and with no NUL of its own.
+fn check_path_arg(ptr: *const u8, len: usize) -> Result<(), rustix::io::Errno> {
+    if len >= 4096 {
+        return Err(rustix::io::Errno::NAMETOOLONG);
+    }
+    if unsafe { sash_has_nul(ptr, len as i64) } != 0 {
+        return Err(rustix::io::Errno::INVAL);
+    }
+    Ok(())
 }
 
 /// DD#77 arith `:-` disposition: `${s:-N}` in arithmetic. The i64 value of `s`
@@ -2187,11 +2214,17 @@ pub extern "C" fn sash_read_line(fd: i64) -> (*mut u8, usize) {
 }
 
 /// Redirect fd to a file, path given as (ptr, len).
+///
+/// The path is checked before the open, so every failure has an errno for
+/// the diagnostic: a path that cannot fit Linux's 4096-byte `PATH_MAX`
+/// with its NUL is `ENAMETOOLONG`, and an embedded NUL is `EINVAL` rather
+/// than silently opening its prefix.
 #[unsafe(no_mangle)]
 pub extern "C" fn sash_redirect_s(fd: i64, path_ptr: *const u8, path_len: i64, flags: i64) -> i64 {
     unsafe {
         let len = path_len as usize;
-        if len >= 4095 {
+        if let Err(e) = check_path_arg(path_ptr, len) {
+            set_last_errno(e);
             return -1;
         }
         let mut buf: [u8; 4096] = [0; 4096];
@@ -3742,17 +3775,25 @@ pub extern "C" fn sash_file_same_dev(
     }
 }
 
-/// Change directory. Returns 0 on success, -1 on error.
+/// Change directory. Returns 0 on success, -1 on error with the errno set.
+///
+/// An empty path is `ENOENT`, as `chdir("")` is; the length and NUL checks
+/// are [`sash_redirect_s`]'s.
 #[unsafe(no_mangle)]
 pub extern "C" fn sash_chdir(path_ptr: *const u8, path_len: i64) -> i64 {
-    if path_ptr.is_null() || path_len <= 0 {
+    let len = path_len.max(0) as usize;
+    if len == 0 {
+        trace::chdir(&[], Some(rustix::io::Errno::NOENT.raw_os_error()));
+        set_last_errno(rustix::io::Errno::NOENT);
         return -1;
     }
-    let path = unsafe { core::slice::from_raw_parts(path_ptr, path_len as usize) };
+    let path = unsafe { core::slice::from_raw_parts(path_ptr, len) };
+    if let Err(e) = check_path_arg(path_ptr, len) {
+        trace::chdir(path, Some(e.raw_os_error()));
+        set_last_errno(e);
+        return -1;
+    }
     let mut buf = [0u8; 4096];
-    if path.len() >= buf.len() {
-        return -1;
-    }
     buf[..path.len()].copy_from_slice(path);
     buf[path.len()] = 0;
     let path_cstr = unsafe { core::ffi::CStr::from_ptr(buf.as_ptr() as *const core::ffi::c_char) };

@@ -918,15 +918,15 @@ fn emit_read_inst(e: &mut Emit, inst: &SsaInst, types: &VarTypes) -> bool {
             target,
             fd,
             redirects,
-            ..
-        } => emit_readline(e, target, *fd, redirects, types),
+            checked,
+        } => emit_readline(e, target, *fd, redirects, *checked, types),
         // DD#99 `read ARRAY` — split the fd's bytes on NUL into an array.
         SsaInst::ReadArray {
             target,
             fd,
             redirects,
-            ..
-        } => emit_read_array(e, &target.name, *fd, redirects, types),
+            checked,
+        } => emit_read_array(e, &target.name, *fd, redirects, *checked, types),
         // DD#99 `read $SRC ARRAY` — the same split with the bytes coming
         // from a value rather than a fd.
         SsaInst::SplitValue { source, target } => emit_split_value(e, source, &target.name, types),
@@ -2330,10 +2330,11 @@ fn emit_command_success(
 }
 
 /// Emit a command whose redirect setup can fail (an open redirect). On
-/// failure: status 1, restore fds, and — unless in an if/|| condition (where
-/// the failed status is caught) — write the `<argv0>: <path>: <reason>`
-/// diagnostic and abort. On success: run the body normally. Mirrors native
-/// emit_redirect_guarded_body (inst_handlers.rs:724).
+/// failure: status 1, restore fds, and — unless the status is handled
+/// ([`crate::ssa::redirect_failure_handled`]: a condition, caught list,
+/// `return` or `-`) — write the `<argv0>: <path>: <reason>` diagnostic and
+/// abort. On success: run the body normally. Mirrors native
+/// `emit_redirect_guarded_body`.
 #[allow(clippy::too_many_arguments)]
 fn emit_redirect_guarded_body(
     e: &mut Emit,
@@ -2346,10 +2347,10 @@ fn emit_redirect_guarded_body(
     rf: &RedirectFailC,
 ) {
     let (failed, path_ptr, path_len) = rf;
-    let in_condition = e.in_condition;
+    let handled = crate::ssa::redirect_failure_handled(e.in_condition, checked);
     writeln!(e.out, "    if ({failed}) {{", failed = failed).unwrap();
     writeln!(e.out, "        __exit_status = 1; __test_result = 0;").unwrap();
-    if !in_condition && e.recovery.is_none() {
+    if !handled && e.recovery.is_none() {
         writeln!(
             e.out,
             "        sash_emsg({p}, {l}, 0, 0);",
@@ -2359,7 +2360,7 @@ fn emit_redirect_guarded_body(
         .unwrap();
     }
     emit_restore(e, saved);
-    if !in_condition {
+    if !handled {
         emit_open_failure_goto(e);
     }
     writeln!(e.out, "    }} else {{").unwrap();
@@ -4946,12 +4947,14 @@ fn emit_table_key(e: &mut Emit, array: &str, index: &VarRef, types: &VarTypes) -
 /// The DD#55 open(2) guard around an arbitrary body — the closure-taking
 /// sibling of [`emit_redirect_guarded_body`], for the reads, whose body is
 /// not a `BuiltinCmd` dispatch. On an open failure the body is skipped (no
-/// misroute), status is 1, and — unless caught by an if/`||` condition —
-/// the `<argv0>: <path>: <reason>` diagnostic is written and the program
+/// misroute), status is 1, and — unless the read's status is handled
+/// ([`crate::ssa::redirect_failure_handled`]) — the
+/// `<argv0>: <path>: <reason>` diagnostic is written and the program
 /// aborts. Mirrors native `emit_redirect_guarded_body`.
 fn emit_guarded_body(
     e: &mut Emit,
     redirects: &[crate::ir::Redirect],
+    checked: bool,
     types: &VarTypes,
     body: impl FnOnce(&mut Emit, &VarTypes),
 ) {
@@ -4960,14 +4963,14 @@ fn emit_guarded_body(
         body(e, types);
         return;
     };
-    let in_condition = e.in_condition;
+    let handled = crate::ssa::redirect_failure_handled(e.in_condition, checked);
     writeln!(e.out, "    if ({failed}) {{").unwrap();
     writeln!(e.out, "        __exit_status = 1; __test_result = 0;").unwrap();
-    if !in_condition && e.recovery.is_none() {
+    if !handled && e.recovery.is_none() {
         writeln!(e.out, "        sash_emsg({path_ptr}, {path_len}, 0, 0);").unwrap();
     }
     emit_restore(e, &saved);
-    if !in_condition {
+    if !handled {
         emit_open_failure_goto(e);
     }
     writeln!(e.out, "    }} else {{").unwrap();
@@ -4984,12 +4987,13 @@ fn emit_readline(
     target: &VarRef,
     fd: i64,
     redirects: &[crate::ir::Redirect],
+    checked: bool,
     types: &VarTypes,
 ) {
     // `readline VAR < file` / `readline VAR <<< word` — apply the redirect
-    // (e.g. herestring → fd 0) around the read, then restore. DD#55: a
-    // failed open aborts rather than reading an empty line.
-    emit_guarded_body(e, redirects, types, |e, _types| {
+    // (e.g. herestring → fd 0) around the read, then restore. DD#55: an
+    // unhandled failed open aborts rather than reading an empty line.
+    emit_guarded_body(e, redirects, checked, types, |e, _types| {
         emit_readline_body(e, target, fd)
     });
 }
@@ -5039,10 +5043,12 @@ fn emit_read_array(
     array: &str,
     fd: i64,
     redirects: &[crate::ir::Redirect],
+    checked: bool,
     types: &VarTypes,
 ) {
-    // DD#55: `read ARR < nosuch` aborts rather than yielding an empty array.
-    emit_guarded_body(e, redirects, types, |e, types| {
+    // DD#55: an unhandled `read ARR < nosuch` aborts rather than yielding an
+    // empty array.
+    emit_guarded_body(e, redirects, checked, types, |e, types| {
         emit_read_array_body(e, array, fd, types)
     });
 }
