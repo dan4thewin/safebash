@@ -5,7 +5,7 @@
 set -eu
 . common.sh
 setup var_modifiers
-plan=242
+plan=261
 echo "1..$plan" >&3
 
 set +e
@@ -319,6 +319,117 @@ run_sash 'echo $EPOCHSECONDS'
 run_sash 'echo $IFS'
 [[ $rc != 0 && -z $out && $err == *SB5017* \
    && $err == *"'\$IFS' is assigned nowhere — unlike bash, sash gives IFS no special meaning (word splitting is eliminated by design). Assign IFS first"* ]]; chk rjr.43
+
+# ── A read of a bash name is the program's own variable only where every path
+# reaching it has assigned the name (DG, journal 745): `str PATH=/foo/bar:$PATH`
+# reads PATH before it sets it. A function starts from its callers, EXIT from
+# every point the program leaves for it, and ERR from nothing. All modes. ──
+path_early="'\$PATH' can be read here before it is assigned — unlike bash, sash does not import PATH from the environment. Read it with \$(getenv PATH), or assign PATH on every path before this read to use it as an ordinary variable"
+seconds_early="'\$SECONDS' can be read here before it is assigned — unlike bash, sash gives SECONDS no special meaning. Assign SECONDS on every path before this read to use it as an ordinary variable"
+# rjr.44 an assignment's own value reads the name before the assignment
+run_sash 'str PATH=/foo/bar:$PATH
+echo $PATH'
+[[ $rc != 0 && -z $out && $err == *":1:19: error [SB5018] $path_early"* \
+   && $(grep -cE 'SB[0-9]{4}' <<<"$err") = 1 ]]; chk rjr.44
+# rjr.45 a read, then the assignment
+run_sash 'echo $PATH
+PATH=/x
+echo $PATH'
+[[ $rc != 0 && -z $out && $err == *":1:6: error [SB5018] $path_early"* \
+   && $(grep -cE 'SB[0-9]{4}' <<<"$err") = 1 ]]; chk rjr.45
+# rjr.46 `+=` reads the name it appends to
+run_sash 'PATH+=:/x
+echo $PATH'
+[[ $rc != 0 && -z $out && $err == *":1:1: error [SB5018] $path_early"* ]]; chk rjr.46
+# rjr.47 … and so does `(( SECONDS++ ))`
+run_sash '(( SECONDS++ ))
+echo $SECONDS'
+[[ $rc != 0 && -z $out && $err == *":1:1: error [SB5017] $seconds_early"* ]]; chk rjr.47
+# rjr.48 one arm's assignment is not every path's
+run_sash 'int n=$(( 2 ))
+if (( n > 1 )) { PATH=/a }
+echo $PATH'
+[[ $rc != 0 && -z $out && $err == *":3:6: error [SB5018] $path_early"* ]]; chk rjr.48
+# rjr.49 a loop body may not run
+run_sash 'for i in a b { echo $i; PATH=/a }
+echo $PATH'
+[[ $rc != 0 && -z $out && $err == *":2:6: error [SB5018] $path_early"* ]]; chk rjr.49
+# rjr.50 a function starts from every call: here, one before the assignment
+run_sash 'fn f { echo $PATH }
+f
+PATH=/a
+f'
+[[ $rc != 0 && -z $out && $err == *":1:13: error [SB5018] $path_early"* \
+   && $(grep -cE 'SB[0-9]{4}' <<<"$err") = 1 ]]; chk rjr.50
+# rjr.51 EXIT starts from every exit: here, one before the assignment
+run_sash 'EXIT { echo "bye $PATH" }
+int n=$(( 2 ))
+if (( n > 5 )) { exit 1 }
+PATH=/a
+echo $PATH'
+[[ $rc != 0 && -z $out && $err == *":1:13: error [SB5018] $path_early"* ]]; chk rjr.51
+# rjr.52 … and from every `signal N EXIT`, which can leave at any later point
+run_sash 'EXIT { echo "bye $PATH" }
+signal 15 EXIT
+PATH=/a
+echo $PATH'
+[[ $rc != 0 && -z $out && $err == *":1:13: error [SB5018] $path_early"* ]]; chk rjr.52
+# rjr.53 ERR starts from nothing, as a failure can reach it from anywhere
+run_sash 'ERR { echo "err $PATH" }
+PATH=/a
+echo $PATH'
+[[ $rc != 0 && -z $out && $err == *":1:12: error [SB5018] $path_early"* ]]; chk rjr.53
+# rjr.54 `$(exec f)`'s child keeps what f assigns (DD#139)
+run_sash 'fn setp { PATH=/a; echo hi }
+x=$(exec setp)
+attest x [[ -n $x ]]
+echo "$x $PATH"
+PATH=/b
+echo $PATH'
+[[ $rc != 0 && -z $out && $err == *":4:6: error [SB5018] $path_early"* ]]; chk rjr.54
+# rjr.55 … as does a pipeline stage that is not the parent's
+run_sash 'fn setp { PATH=/a; echo hi }
+setp | /bin/cat
+echo $PATH
+PATH=/b'
+[[ $rc != 0 && -z $out && $err == *":3:6: error [SB5018] $path_early"* ]]; chk rjr.55
+# rjr.56 a declaration assigns its names in order
+run_sash 'str PATH=/bin X=$PATH
+echo $X'
+[[ $rc = 0 && $out = /bin && -z $err ]]; chk rjr.56
+# rjr.57 every arm assigns
+run_sash 'int n=$(( 2 ))
+if (( n > 1 )) { PATH=/a } elif (( n > 0 )) { PATH=/b } else { PATH=/c }
+echo $PATH'
+[[ $rc = 0 && $out = /a && -z $err ]]; chk rjr.57
+# rjr.58 an arm that leaves need not
+run_sash 'str x=a
+[[ $x == a { PATH=/a } || { exit 2 } ]]
+echo $PATH'
+[[ $rc = 0 && $out = /a && -z $err ]]; chk rjr.58
+# rjr.59 a call assigns what its function does, and `$(f)` runs f in-process
+run_sash 'fn setp { PATH=/a; echo hi }
+x=$(setp)
+echo "$x $PATH"
+PATH=/b
+echo $PATH'
+[[ $rc = 0 && $out = $'hi /a\n/b' && -z $err ]]; chk rjr.59
+# rjr.60 a function called only after the assignment
+run_sash 'fn f { echo "f $PATH" }
+PATH=/a
+f'
+[[ $rc = 0 && $out = 'f /a' && -z $err ]]; chk rjr.60
+# rjr.61 EXIT, where every exit follows the assignment
+run_sash 'EXIT { echo "bye $PATH" }
+fn quit { exit 0 }
+PATH=/a
+echo $PATH
+quit'
+[[ $rc = 0 && $out = $'/a\nbye /a' && -z $err ]]; chk rjr.61
+# rjr.62 an arithmetic assignment reads nothing
+run_sash '(( PATH = 5 ))
+echo $PATH'
+[[ $rc = 0 && $out = 5 && -z $err ]]; chk rjr.62
 
 # ── dropped ${var:OP} operators reject uniformly (DD#65, SB4034) ─────
 # Every split_operator op EXCEPT `:-` was dropped from sash; each rejects with

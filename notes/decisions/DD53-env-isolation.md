@@ -11,9 +11,11 @@ status: implemented
 4. `cd` requires exactly one directory argument, literal or computed.
 5. Names bash defines (`RANDOM`, `IFS`, `SECONDS`, …) or imports from the
    environment (`HOME`, `PATH`, `PWD`, …) have no special meaning. Reading
-   one is refused (SB5017/SB5018, naming any sash alternative) unless the
-   program binds it where the read can see it, under SB5031's scope rule;
-   a bound one is an ordinary variable.
+   one is refused (SB5017/SB5018, naming any sash alternative) unless every
+   path to the read has already assigned it, so a binder that reads its own
+   name (`str PATH=/x:$PATH`, `PATH+=…`, `(( SECONDS++ ))`) is refused too.
+   An assigned one is an ordinary variable. A function starts from all of
+   its calls, EXIT from every point that leaves for it, and ERR from nothing.
 
 ---
 
@@ -194,10 +196,58 @@ Where sash has its own spelling, the advice names it: `$(random)`,
   name (`rjr.37`).
 - A default does not opt out: `${HOME:-none}` with no `HOME` bound is still
   SB5018 (`bvb.3`).
-- "Binds" is SB5031's scope rule, which is flow-insensitive. A binder that
+- ~~"Binds" is SB5031's scope rule, which is flow-insensitive. A binder that
   reads its own name, `str PATH=/usr/local/bin:$PATH`, compiles and reads the
   meaningful zero, giving `/usr/local/bin:`, exactly as an ordinary name
   does. Whether such a binder should count is
-  [`q-bash-name-self-reference`](../tasks/q-bash-name-self-reference.md).
+  [`q-bash-name-self-reference`](../tasks/q-bash-name-self-reference.md).~~
+  The addendum below makes the rule flow-sensitive.
 
 No DD listed bash's shell names before; rule 5 is their first record.
+
+## Addendum 2026-12-27 — assigned before it is read (journal 745)
+
+DG, on [`q-bash-name-self-reference`](../tasks/q-bash-name-self-reference.md):
+"in the example str PATH=/foo/bar:$PATH, logically there is a read of $PATH
+prior to the setting of PATH which would be an error akin to SB5018." That
+is the task's option (c): a read of a listed name is refused unless every
+path reaching it has assigned the name. Other names keep SB5031's scope rule
+and its meaningful zero.
+
+A read that a binding can see, but that some path reaches unassigned, says
+so:
+
+    '$PATH' can be read here before it is assigned — unlike bash, sash does
+    not import PATH from the environment. Read it with $(getenv PATH), or
+    assign PATH on every path before this read to use it as an ordinary
+    variable
+
+A name bound nowhere keeps the "is assigned nowhere" text above. The analysis
+(`validate/name_flow.rs`) tracks only the listed names:
+
+- A statement's reads see the state before it. A declaration assigns its
+  names in order, so `str PATH=/bin X=$PATH` is legal (`rjr.56`), and a bare
+  `str PATH` assigns its meaningful zero. `+=` and `(( SECONDS++ ))` read
+  first (`rjr.46`, `rjr.47`).
+- An `if` without `else`, a loop body and a dispatch without a default may
+  not run (`rjr.48`, `rjr.49`). An arm that leaves by `exit`, `fail`,
+  `return`, `break` or `continue` does not weaken what follows (`rjr.58`).
+- A function starts from what every call to it has assigned (`rjr.50`,
+  `rjr.60`). A call, including `$(f)`, which runs `f` in-process (DD139),
+  then assigns what every return of `f` has assigned (`rjr.59`). A forked
+  call (`f &`, `$(exec f)`, a pipeline stage) assigns nothing (`rjr.54`,
+  `rjr.55`).
+- EXIT starts from what every exit has assigned: the end of the program,
+  each `exit` (including one in a function), a top-level `return`, and each
+  `signal N EXIT`, which can leave at any later point (`rjr.51`, `rjr.52`,
+  `rjr.61`).
+- ERR starts from nothing, as a failure can reach it from anywhere, and a
+  call in ERR assigns nothing, since a failure can abandon it part way
+  (DD136). ERR must assign a listed name itself before reading it
+  (`rjr.53`).
+
+Its precision boundaries, all conservative (they refuse, never admit):
+`while true { PATH=/a; break }` does not count as assigning; a `for`
+variable is not assigned after its loop; a capture in a condition, pattern,
+redirection or arithmetic assigns nothing, nor does an arithmetic call
+(`$(( (f) ))`); `unset` neither assigns nor unassigns.

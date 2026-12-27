@@ -91,4 +91,5 @@ Each SB5050 now ends with a note on how bash differs, for example "Unlike
 bash, assigning HOME does not change the environment of the commands sash
 runs; use /usr/bin/env HOME=… CMD for that (DD#53)". The third row binds
 `SECONDS` by reading it; whether such a binder should count is
-`q-bash-name-self-reference`.
+`q-bash-name-self-reference`. Journal 745 decided that it does not: the read
+precedes the assignment, so it is SB5017.

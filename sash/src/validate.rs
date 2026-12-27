@@ -7,7 +7,7 @@
 //!   1. **Structural validation** — walks IR checking rule violations:
 //!      SB5001 (export), SB5006 (globs), SB5007 (arith mutations),
 //!      SB5009 (word splitting), SB5011 (command resolution),
-//!      SB5012 ($? state machine), SB5017/5018 (unset bash/env names),
+//!      SB5012 ($? state machine), SB5017/5018 (bash/env names read unset),
 //!      SB5019 (numeric test ops), SB5023 (regex validation)
 //!   2. **Taint tracking** (`check_taint`) — forward dataflow:
 //!      sources (getenv, argv, external commands, stdin read) →
@@ -16,7 +16,7 @@
 //! SECURITY: This module + parse/ are the complete validation surface.
 //! Together they guarantee: no tainted data reaches execution without
 //! attest, no dynamic dispatch, no unknown commands, no read of a bash
-//! name the program never sets.
+//! name before the program sets it.
 //!
 //! Trust model:
 //!   - Parser guarantees: only recognized syntax reaches IR
@@ -29,6 +29,8 @@ use crate::regex_validate::Syntax;
 use crate::ssa::arity_phrase;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::RangeInclusive;
+
+mod name_flow;
 
 // ── Entry point ────────────────────────────────────────────────────
 
@@ -3122,11 +3124,13 @@ fn check_retired_regex_filter(elems: &[Expr], diags: &mut Vec<Diagnostic>) {
     }
 }
 
-// ── SB5017/5018: bash names the program never sets ──────────────────
+// ── SB5017/5018: bash names read before the program sets them ───────
 //
 // DG (journal 744): a name bash gives a meaning is an ordinary name in sash.
 // A program that sets one may use it like any other variable; reading one it
 // never sets, as a bash script would, is refused rather than read as empty.
+// DG (journal 745): so is a read the set does not precede on every path —
+// `str PATH=/foo/bar:$PATH` reads PATH before setting it. `name_flow` decides.
 
 /// SB5017: names bash defines itself, each with any meaning note and the
 /// alternative its diagnostic offers.
@@ -3231,10 +3235,11 @@ fn bash_name(name: &str) -> Option<BashName> {
         .map(|&(_, alt)| BashName::Env { alt })
 }
 
-/// SB5017/SB5018: the diagnostic for a read of `name` the program never sets,
-/// if bash would have supplied it — a bash or environment name, or `$0`.
-/// `check_rejected_reads` asks this of every such read, in every position.
-fn rejected_read_diag(name: &str, span: Span) -> Option<Diagnostic> {
+/// SB5017/SB5018: the diagnostic for a read of `name` the program has not
+/// set, if bash would have supplied it — a bash or environment name, or `$0`.
+/// `set_later` says the read's scope does set it, just not first on every
+/// path reaching the read (journal 745). `name_flow` asks this of every read.
+fn rejected_read_diag(name: &str, span: Span, set_later: bool) -> Option<Diagnostic> {
     if let Some((_, msg)) = REJECTED_POSITIONAL
         .iter()
         .find(|(rejected, _)| *rejected == name)
@@ -3242,15 +3247,29 @@ fn rejected_read_diag(name: &str, span: Span) -> Option<Diagnostic> {
         return Some(Diagnostic::error_span(span, "SB5017", msg.to_string()));
     }
     let (code, meaning, alt) = bash_name(name)?.refusal(name);
+    let (fact, when) = read_timing(set_later);
     let advice = match alt.as_str() {
-        "" => format!("Assign {name} first to use it as an ordinary variable"),
-        alt => format!("{alt}, or assign {name} first to use it as an ordinary variable"),
+        "" => format!("Assign {name} {when} to use it as an ordinary variable"),
+        alt => format!("{alt}, or assign {name} {when} to use it as an ordinary variable"),
     };
     Some(Diagnostic::error_span(
         span,
         code,
-        format!("'${name}' is assigned nowhere — unlike bash, {meaning}. {advice}"),
+        format!("'${name}' {fact} — unlike bash, {meaning}. {advice}"),
     ))
+}
+
+/// What a refused read says about the set its scope makes, and where its
+/// advice puts the assignment.
+fn read_timing(set_later: bool) -> (&'static str, &'static str) {
+    if set_later {
+        (
+            "can be read here before it is assigned",
+            "on every path before this read",
+        )
+    } else {
+        ("is assigned nowhere", "first")
+    }
 }
 
 /// SB5050's note for a dead write to a bash name: bash would have given the
@@ -3268,19 +3287,29 @@ fn bash_write_note(name: &str) -> Option<String> {
     })
 }
 
-/// A read of a name the program sets is its own variable's, and a function's
-/// name is SB4019's (Flag mode), whose advice is takeable.
-fn flag_rejected_name(
-    name: &str,
-    span: Span,
-    known: &HashSet<String>,
-    funcs: &HashMap<String, VarType>,
-    diags: &mut Vec<Diagnostic>,
-) {
-    if known.contains(name) || funcs.contains_key(name) {
-        return;
+/// SB5017/SB5018's sink: a read of a name set on every path to it is its own
+/// variable's, and a function's name is SB4019's (Flag mode), whose advice is
+/// takeable. `scope` holds `name_flow`'s bit for each bash name the read's
+/// scope sets anywhere, which decides how a refusal reads.
+struct RejectedReads<'a> {
+    diags: &'a mut Vec<Diagnostic>,
+    scope: name_flow::Names,
+}
+
+impl RejectedReads<'_> {
+    fn flag(
+        &mut self,
+        name: &str,
+        span: Span,
+        known: &HashSet<String>,
+        funcs: &HashMap<String, VarType>,
+    ) {
+        if known.contains(name) || funcs.contains_key(name) {
+            return;
+        }
+        let set_later = (name_flow::bit_of(name) & self.scope) != 0;
+        self.diags.extend(rejected_read_diag(name, span, set_later));
     }
-    diags.extend(rejected_read_diag(name, span));
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────
@@ -10673,8 +10702,9 @@ fn insert_read_target_arg(arg: &Expr, set: &mut HashSet<String>) {
 
 /// Names handled by other rules (their own diagnostics) — skip so the typo
 /// check never double-diagnoses. An unset bash name needs no entry: the
-/// structural batch's `check_rejected_reads` refuses it on this scope rule
-/// first, and a set one is an ordinary variable.
+/// structural batch's `check_rejected_reads` refuses every read of one that
+/// is not set on every path to it first, and a set one is an ordinary
+/// variable.
 fn handled_elsewhere(name: &str) -> bool {
     // DD#100: `A`..`E` are bound by the caller, never assigned in scope.
     // SB5065 owns them (in-scope inside a function, rejected at top level).
@@ -10689,7 +10719,8 @@ fn handled_elsewhere(name: &str) -> bool {
 /// reads (out of scope); their index is still checked.
 pub fn check_undeclared_reads(program: &Program) -> Vec<Diagnostic> {
     let mut diags = Vec::new();
-    // The scope rule SB5017/SB5018 share (`check_rejected_reads`).
+    // The program's own scope; inside a function `check_function_scope` adds
+    // that body's names to it.
     let globals = crate::bindings::global_names(program);
     // DD#58: function names stay out of `globals` — a function is not a
     // variable. The sink tells a bare arithmetic call (`$(( g ))`) from a read.
@@ -10754,7 +10785,7 @@ fn push_function_bodies<'a>(stmts: &'a [Statement], out: &mut Vec<(&'a str, &'a 
 
 /// Slot usage per function, including slots forwarded through a call
 /// (`fn g { f =A }` makes `g` a user of `A` iff `f` uses its first slot).
-/// Recursion is rejected (SB5033), so the fixpoint converges.
+/// Recursion is rejected (SB5037), so the fixpoint converges.
 pub(crate) fn slot_usage_map(program: &Program) -> HashMap<String, SlotUse> {
     let bodies = function_bodies(program);
     let mut map: HashMap<String, SlotUse> = bodies
@@ -13835,7 +13866,7 @@ fn len_operand_word(word: &ExprKind) -> Option<String> {
 
 /// Read-recognition sink shared by SB5031 (flag an undeclared read), the
 /// SB5050 dead-variable check (collect every read), SB5056 (a read of `_`) and
-/// SB5017/SB5018 (a read of a bash name the program never sets). The one
+/// SB5017/SB5018 (a read of a bash name before the program sets it). The one
 /// traversal below drives a single `record` per variable read; the sink
 /// decides what to do — so the passes can never diverge on "what counts as a
 /// read".
@@ -13847,10 +13878,11 @@ enum SinkMode<'a> {
     /// SB5056 runs on source names before each discard receives its own identity.
     Discard(&'a mut Vec<Diagnostic>),
     /// SB5017/SB5018 also run on source names, before binding gives a local
-    /// its own identity. A bash name the read's scope sets is an ordinary
-    /// variable; one it never sets is refused whatever the operator, since
-    /// `${HOME:-x}` is exactly how a bash script reads it (journal 744).
-    Rejected(&'a mut Vec<Diagnostic>),
+    /// its own identity. `known` holds the bash names set on every path to
+    /// the read, which are ordinary variables; any other is refused whatever
+    /// the operator, since `${HOME:-x}` is exactly how a bash script reads it
+    /// (journals 744 and 745).
+    Rejected(RejectedReads<'a>),
 }
 
 struct ReadSink<'a> {
@@ -13900,7 +13932,7 @@ impl ReadSink<'_> {
     /// position. Each of those advises declaring the name, and declaring a
     /// function's or a reserved name is itself an error (SB4019, SB5092), so
     /// those two get the verdict `$x` and `@a` get (DD#58, DD#125). A bash
-    /// name the scope never sets is SB5017/SB5018 here, as in every read.
+    /// name not yet set is SB5017/SB5018 here, as in every read.
     /// Collect and Discard reach these operands by their own routes.
     fn flag_operand_name(&mut self, name: &str, span: Span, known: &HashSet<String>) {
         match &mut self.mode {
@@ -13908,7 +13940,7 @@ impl ReadSink<'_> {
                 ReadVerdict::Reserved(d) | ReadVerdict::Function(d) => diags.push(d),
                 ReadVerdict::Silent | ReadVerdict::Undefined => {}
             },
-            SinkMode::Rejected(diags) => flag_rejected_name(name, span, known, self.funcs, diags),
+            SinkMode::Rejected(r) => r.flag(name, span, known, self.funcs),
             SinkMode::Collect(_) | SinkMode::Discard(_) => {}
         }
     }
@@ -13961,7 +13993,7 @@ impl ReadSink<'_> {
     fn record_splat(&mut self, name: &str, span: Span, known: &HashSet<String>) {
         match &mut self.mode {
             SinkMode::Discard(diags) => flag_discard_name(name, span, diags),
-            SinkMode::Rejected(diags) => flag_rejected_name(name, span, known, self.funcs, diags),
+            SinkMode::Rejected(r) => r.flag(name, span, known, self.funcs),
             SinkMode::Collect(set) => {
                 set.insert(name.to_string());
             }
@@ -13976,9 +14008,9 @@ impl ReadSink<'_> {
     fn record_param(&mut self, name: &str, span: Span, known: &HashSet<String>, opt_out: bool) {
         match &mut self.mode {
             SinkMode::Discard(diags) => flag_discard_name(name, span, diags),
-            // No opt-out: `${HOME:-x}` with HOME set nowhere is a bash
-            // script's read of the environment, which sash does not provide.
-            SinkMode::Rejected(diags) => flag_rejected_name(name, span, known, self.funcs, diags),
+            // No opt-out: `${HOME:-x}` before HOME is set is a bash script's
+            // read of the environment, which sash does not provide.
+            SinkMode::Rejected(r) => r.flag(name, span, known, self.funcs),
             SinkMode::Collect(set) => {
                 set.insert(name.to_string());
             }
@@ -13990,6 +14022,16 @@ impl ReadSink<'_> {
                 ReadVerdict::Undefined if !opt_out => diags.push(undefined_scalar_diag(name, span)),
                 ReadVerdict::Undefined => {}
             },
+        }
+    }
+
+    /// `name+=…` reads `name` first. SB5031 and SB5050 count the append as
+    /// the write it also is; SB5056 and SB5017/SB5018 see the read.
+    fn record_append(&mut self, name: &str, span: Span, known: &HashSet<String>) {
+        match &mut self.mode {
+            SinkMode::Discard(diags) => flag_discard_name(name, span, diags),
+            SinkMode::Rejected(r) => r.flag(name, span, known, self.funcs),
+            SinkMode::Flag(_) | SinkMode::Collect(_) => {}
         }
     }
 }
@@ -14175,6 +14217,27 @@ fn attest_scope(
 /// Default statement handling: check its own expressions, then recurse
 /// into any control-flow child bodies (same scope).
 fn check_stmt_exprs_and_bodies(stmt: &Statement, known: &HashSet<String>, sink: &mut ReadSink) {
+    check_stmt_own_reads(stmt, known, sink);
+    // `structural_bodies`, not `child_bodies`: a capture's producer is reached
+    // from `check_expr_reads`, through the capture expression. Taking it here
+    // as well would check every read in the producer twice.
+    for body in stmt.structural_bodies() {
+        check_reads_in_scope(body, known, sink);
+    }
+}
+
+/// The reads `stmt` makes itself, before any body it holds runs — a decodable
+/// `attest` through its own scope, as [`check_reads_in_scope`] checks it.
+/// `name_flow` checks one statement at a time, each against what is set on
+/// every path reaching it, and walks the bodies itself.
+fn check_stmt_reads_here(stmt: &Statement, known: &HashSet<String>, sink: &mut ReadSink) {
+    match &stmt.kind {
+        StmtKind::Command(c) if try_check_attest_stmt(c, known, sink) => {}
+        _ => check_stmt_own_reads(stmt, known, sink),
+    }
+}
+
+fn check_stmt_own_reads(stmt: &Statement, known: &HashSet<String>, sink: &mut ReadSink) {
     if let StmtKind::Command(c) = &stmt.kind {
         check_discard_command(c, sink);
         flag_collection_operands(c, known, sink);
@@ -14189,12 +14252,6 @@ fn check_stmt_exprs_and_bodies(stmt: &Statement, known: &HashSet<String>, sink: 
     if let StmtKind::ArithTest(a) = &stmt.kind {
         check_arith_reads(a, stmt.span, known, sink);
     }
-    // `structural_bodies`, not `child_bodies`: a capture's producer is reached
-    // from `check_expr_reads`, through the capture expression. Taking it here
-    // as well would check every read in the producer twice.
-    for body in stmt.structural_bodies() {
-        check_reads_in_scope(body, known, sink);
-    }
 }
 
 fn check_assignment_reads(
@@ -14203,12 +14260,10 @@ fn check_assignment_reads(
     known: &HashSet<String>,
     sink: &mut ReadSink,
 ) {
-    if matches!(assignment.op, AssignOp::Arith(_)) {
-        sink.record(&assignment.name, span, known);
-    } else if matches!(assignment.op, AssignOp::Append) {
-        if let SinkMode::Discard(diags) = &mut sink.mode {
-            flag_discard_name(&assignment.name, span, diags);
-        }
+    match &assignment.op {
+        AssignOp::Arith(_) => sink.record(&assignment.name, span, known),
+        AssignOp::Append => sink.record_append(&assignment.name, span, known),
+        AssignOp::Set => {}
     }
 }
 
@@ -14217,8 +14272,8 @@ fn flag_collection_operands(c: &Command, known: &HashSet<String>, sink: &mut Rea
     for (name, span) in collection_operands(c, sink.funcs) {
         sink.flag_operand_name(&name, span, known);
     }
-    if let (SinkMode::Rejected(diags), Some((name, span))) = (&mut sink.mode, own_rule_operand(c)) {
-        flag_rejected_name(&name, span, known, sink.funcs, diags);
+    if let (SinkMode::Rejected(r), Some((name, span))) = (&mut sink.mode, own_rule_operand(c)) {
+        r.flag(&name, span, known, sink.funcs);
     }
 }
 
@@ -14721,8 +14776,8 @@ pub fn check_discard_reads(program: &Program) -> Vec<Diagnostic> {
     diags
 }
 
-/// SB5017/SB5018: reject every read of a bash name the program never sets —
-/// in a word, in arithmetic, as a subscript's subject, and as the bare
+/// SB5017/SB5018: reject every read of a bash name before the program sets
+/// it — in a word, in arithmetic, as a subscript's subject, and as the bare
 /// operand of `len`, `join`, `keys`, `slice`, `attest … in` or `=NAME`.
 ///
 /// The rule used to live in `validate_expr`, which sees only a word's
@@ -14734,25 +14789,17 @@ pub fn check_discard_reads(program: &Program) -> Vec<Diagnostic> {
 ///
 /// Like SB5056, this runs on source names, before bindings, and after
 /// `validate()`'s batch: the read walk relies on its SB4020 to keep an
-/// assignment out of `$(( … ))`.
+/// assignment out of `$(( … ))`, and on SB5071 to keep every function
+/// definition at the top of the program.
 ///
 /// DG (journal 744): sash gives these names no meaning, so a program that
-/// sets one has an ordinary variable. "Sets" is SB5031's scope rule, on the
-/// same walk: a name a read's scope introduces, the globals included, is the
-/// author's. A read of a function's name stays SB4019's, whose advice can be
-/// taken. Everything else bash would have supplied is refused here.
+/// sets one has an ordinary variable. A read of a function's name stays
+/// SB4019's, whose advice can be taken. DG (journal 745): the set must come
+/// first — `str PATH=/foo/bar:$PATH` reads PATH before it sets it, so the
+/// read is refused as a read of a name set nowhere is. `name_flow` decides
+/// which sets reach each read; the read walk is SB5031's.
 pub fn check_rejected_reads(program: &Program) -> Vec<Diagnostic> {
-    let mut diags = Vec::new();
-    let globals = crate::bindings::global_names(program);
-    let funcs = function_returns(program);
-    let mut sink = ReadSink {
-        mode: SinkMode::Rejected(&mut diags),
-        funcs: &funcs,
-    };
-    for block in program.bodies() {
-        check_reads_in_scope(block, &globals, &mut sink);
-    }
-    dedup_identical(diags)
+    name_flow::check(program)
 }
 
 fn flag_discard_name(name: &str, span: Span, diags: &mut Vec<Diagnostic>) {

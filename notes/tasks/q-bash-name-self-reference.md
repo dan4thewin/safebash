@@ -1,12 +1,13 @@
 title: "Does a binder that reads its own bash name count as setting it?"
-status: open
+status: done
+outcome: decided
 priority: P3
 kind: question
 component: [sash]
 depends: []
 gates:
-  - "DG decides whether a binder that reads the bash name it binds (`str PATH=/usr/local/bin:$PATH`, `(( SECONDS++ ))`) makes that name the program's own for SB5017/SB5018"
-  - "if it does not: each such form draws the read's SB5017/SB5018 in both backends, pinned at fresh ids that are red on the before binary, and DD53 rule 5 records the rule"
+  - "[DONE journal 745] DG decides whether a binder that reads the bash name it binds (`str PATH=/usr/local/bin:$PATH`, `(( SECONDS++ ))`) makes that name the program's own for SB5017/SB5018"
+  - "[DONE journal 745, specs rjr.44-rjr.47] if it does not: each such form draws the read's SB5017/SB5018 in both backends, pinned at fresh ids that are red on the before binary, and DD53 rule 5 records the rule"
 
 # Does a binder that reads its own bash name count as setting it?
 
@@ -57,3 +58,20 @@ As I read the ruling, its purpose is to catch a bash name used "as they would
 in bash", and (b) catches the commonest such use with a syntactic test.
 Recommendation: (b). The second row's shape is rarer, and (c)'s analysis
 seems out of proportion to it.
+
+## Decided, journal 745
+
+DG: "in the example str PATH=/foo/bar:$PATH, logically there is a read of
+$PATH prior to the setting of PATH which would be an error akin to SB5018."
+As I read it, that is (c), not the (b) recommended above: the read precedes
+the assignment in the program's flow, which is a definite-assignment rule.
+The implementation is `sash/src/validate/name_flow.rs`, and DD53 rule 5 and
+its 2026-12-27 addendum record it. The rows above, measured again:
+
+| Program | Result |
+|---|---|
+| `str PATH=/usr/local/bin:$PATH` / `echo "[$PATH]"` | SB5018 at 1:25 (shape of `rjr.44`) |
+| `echo "[$PATH]"` / `str PATH=/opt` / `echo "[$PATH]"` | SB5018 at 1:6 (shape of `rjr.45`) |
+| `(( SECONDS++ ))` / `echo "[$SECONDS]"` | SB5017 at 1:1 (`rjr.47`) |
+| `str P=/usr/local/bin:$P` / `echo "[$P]"` | unchanged: `[/usr/local/bin:]` |
+| `echo "[$Q]"` | unchanged: SB5031 at 1:6 |

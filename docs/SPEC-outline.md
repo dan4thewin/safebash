@@ -30,7 +30,7 @@
     4. Declare with `str NAME[=VALUE]` or `int NAME[=VALUE]`; `const` freezes a scalar's value.
     5. First binding fixes type; no redeclaration or shadowing.
     6. Meaningful scalar zeros: `""`, `0`; known but unwritten paths receive them. Unknown names reject.
-        1. Names bash defines or imports (`RANDOM`, `IFS`, `HOME`, `PATH`, …) have no special meaning: unknown ones reject with that note, and bound ones are ordinary variables.
+        1. Names bash defines or imports (`RANDOM`, `IFS`, `HOME`, `PATH`, …) have no special meaning: a read rejects with that note unless every path to it has assigned the name, and an assigned one is an ordinary variable.
     7. Every named binding needs a read. `_` is a repeatable, unreadable discard target.
         1. Each discard site is independent; scalar/list sinks may have different types, and RHS checks/effects still run.
     8. `NAME=VALUE` assigns; assignment replaces, string `+=` concatenates and integer mutation calculates.

@@ -293,6 +293,9 @@ preprocessor and global `ARITH_MAP` are gone.)
 - `validate.rs` — IR validation: structural rules + taint (`check_taint`) +
   positionals + argv-splat (absorbed the old `rules/`, `taint.rs`,
   `validator.rs`, `rule.rs`)
+  - `validate/name_flow.rs` — DD53 rule 5's definite-assignment analysis:
+    a bash or environment name is read only after every path assigns it
+    (SB5017/SB5018)
 - `ssa_taint.rs` — SSA taint verification
 - `regex_validate.rs` — DD#39/#63 regex validation
 - `diagnostic.rs` — error reporting

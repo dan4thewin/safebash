@@ -269,7 +269,8 @@ deferred), by group:
   `convert-brace-forms-passthrough`.
 - `bug-convert-test-whitespace-collapse`: x05's first line is its w2.
 - `q-bash-name-self-reference`: ev5's right-hand side is its question, asked
-  of the compiler.
+  of the compiler. Journal 745 decided it: that read precedes the assignment,
+  so the compiler refuses it (SB5018), which agrees with hoisting it below.
 
 Found during the batch-531 port (step D1, converting the D1 corpus and
 checking that each output compiles). Filed under DG's rule for the port that
