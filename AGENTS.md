@@ -50,7 +50,7 @@ genuine fork unilaterally, narrowing options — the postmortem
 above) and **over-asking** (re-confirming what a source of truth
 already settles; too much hand-holding). The operative test:
 **ask only when a decision is BOTH underdetermined AND
-consequential/irreversible.** Otherwise decide and report. Walk
+consequential/irreversible.** Otherwise decide and record. Walk
 it in order:
 
 0. **No genuine decision** (routine implementation, one clear
@@ -67,8 +67,10 @@ it in order:
    that is itself a consequential fork (step 4).
 3. **A fork exists but is reversible / low-consequence** (an
    internal representation, a staging order, a test layout) →
-   decide, proceed, and **report** the choice + rationale so DG
-   can veto.
+   decide, proceed, and record a notable choice + rationale in
+   the journal. Do not ask DG to confirm it or list it for his
+   veto: "I need neither permission nor prodding to act"
+   (2026-12-27).
 4. **A fork exists that is consequential OR hard to reverse**
    (design, architecture, behavior or language surface, an
    irreversible cleanup) → **ask**: one batched message with
@@ -90,6 +92,14 @@ Two kinds of change DG has said need no approval (2026-12-23):
 A branch with commits main lacks is not concluded; ask. Ask too before
 freeing a concluded branch that a worktree has checked out, because that means
 removing the worktree and its local artifacts.
+
+### Reporting to DG
+
+Keep a report brief: what landed, how it was verified, and any question
+that needs his ruling (step 4). Notable details belong in the journal,
+which DG reads at need. Do not re-list items already awaiting him. In a
+long response, give a diagnostic code's first mention a two-to-five-word
+gloss, as in `SB5050` (dead variable), so he need not look it up.
 
 ## First thing every session
 
@@ -113,7 +123,7 @@ tree under **Decision authority**: a fork that is consequential
 *and* underdetermined (design choice, architecture pivot,
 behavior change, irreversible cleanup) → list options + tradeoffs
 and ask DG before acting; a reversible / low-consequence one →
-decide and report. Defaulting to "I'll just implement option A"
+decide and record. Defaulting to "I'll just implement option A"
 on a consequential fork violates Decision authority.
 
 ## Current state
@@ -355,10 +365,12 @@ on main. A probe alone leaves the task open, with a note. Open tasks carry a
 Open tasks also carry `component`: an inline list with the primary first,
 drawn from `sash`, `sash-rt`, `sash-convert`, `sash-expand`, `sash-trace`,
 `sash-getopt`, `sash-cpp`, `spec` and `repo`. A note that needs DG's ruling
-on a task of another kind says `FLAG for DG:`. Those flags plus the open
-`question` tasks are everything awaiting him. Tasks already `done` before that
-pass keep their old headers. DG chose `open`/`done` plus an outcome field; the
-value lists are the AI's and remain open to DG's revision.
+on a task of another kind says `FLAG for DG:`; a FLAG asks for a ruling the
+work needs, never for confirmation of a choice already made. Those flags
+plus the open `question` tasks are everything awaiting him. Tasks already
+`done` before that pass keep their old headers. DG chose `open`/`done` plus
+an outcome field; the value lists are the AI's and remain open to DG's
+revision.
 
 Every DD body starts with one concise numbered list of its current enforceable
 rules, reconciled against later decisions. Omit retired rules and features;

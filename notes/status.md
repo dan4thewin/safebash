@@ -1,5 +1,5 @@
 title: Status
-modified: 2026-12-26
+modified: 2026-12-27
 
 # Current status
 
@@ -19,7 +19,6 @@ this file are in its git history.
   `$(getcwd)` and the glob selectors alike
   ([DD73](decisions/DD73-glob-absolute-paths.md)).
 - `$(random)` retries an interrupted draw, and any other failure is fatal.
-  DG has not confirmed that disposition.
 - Bash's names (`HOME`, `PATH`, `RANDOM`, `IFS`, …) are not special
   ([DD53](decisions/DD53-env-isolation.md) rule 5). A program that binds
   one has an ordinary variable. A read the program never binds is still
@@ -40,27 +39,13 @@ records two rulings: a heredoc becomes a scanner fatal, which is
 
 ## Awaiting DG
 
-On 2026-12-26, 67 open tasks await DG's ruling: the 28 `kind: question`
-tasks and 39 others whose notes carry a `FLAG for DG`. Journal 744 closed
-the two that journal 741 added, and raised three items:
-- whether a binder that reads the name counts as setting it, as
-  `str PATH=/usr/local/bin:$PATH` does now
-  ([the question](tasks/q-bash-name-self-reference.md) recommends (b));
-- `random`'s fatal disposition, in
-  [failure classification](tasks/runtime-failure-classification.md);
-- the converter's handling of assigned environment names, in
-  [bug-convert-output-fails-to-compile](tasks/bug-convert-output-fails-to-compile.md).
-
-To list them all, from `notes/tasks`:
+Open `kind: question` tasks, and open tasks whose notes carry a
+`FLAG for DG`, wait on his ruling. To list them, from `notes/tasks`:
 
 ```sh
 grep -l '^kind: question' $(grep -l '^status: open' *.md)
 grep -l 'FLAG for DG' $(grep -L '^kind: question' $(grep -l '^status: open' *.md))
 ```
-
-Most journals since 720 also list the choices made without DG, for his
-veto: journals 741, 742 and 743 list ten, five and eight, and journal 744
-lists nineteen.
 
 ## Next
 

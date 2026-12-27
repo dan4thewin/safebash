@@ -87,10 +87,9 @@ successful values. Journal 744 fixed both; their entries in this inventory:
   practice `ENOSYS` before Linux 3.17, is a fatal fault reported as
   `random: getrandom: <cause>`, which `-` cannot suppress.
 
-FLAG for DG: confirm `random`'s fatal classification. It has a single
-result channel, so a recoverable class would first need a handling surface.
-Journal 744 implemented the bug task's recommendation as the floor; no DD
-rule records it yet.
+Journal 744 made `random`'s failures fatal, as the bug task recommended. It
+has a single result channel, so a recoverable class would first need a
+handling surface. No DD rule records the classification yet.
 
 Keep DD128's once-only/main-process handler ownership, allocation-free
 dispatch and actual-global state, DD55's no-reach rule, and typed function

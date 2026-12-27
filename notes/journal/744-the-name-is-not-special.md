@@ -281,7 +281,7 @@ Tasks:
 - `q-bash-name-self-reference` is new.
 - The two converter tasks are updated as above.
 
-## Choices for DG's veto
+## Choices made
 
 For `getcwd` and `random`:
 
@@ -414,3 +414,15 @@ I did not run the QEMU gate, sash-trace's campaign or the C++ spec campaign.
   `rjr.33`'s shape. As I read it, "is not set in this scope" would be
   accurate. I left it, since SB5031's wording predates this change.
 - **The partial `echo` line** is reachable through `random`, as above.
+
+## Afterword: reporting (2026-12-27)
+
+DG: "these veto lists are irksome. I need neither permission nor prodding to
+act." Choices like those above are recorded here for him to read at need, and
+reports stay brief. AGENTS.md's decision tree now says so, and asks for a
+short gloss on a diagnostic code's first mention in a long response. I
+withdrew this journal's two FLAGs, which asked DG to confirm `random`'s
+classification and the converter recommendation, and status.md's tally of
+veto lists. The converter task's two answered FLAGs no longer match the
+FLAG listing, and two open tasks no longer ask for a wording choice to be
+reported for veto.

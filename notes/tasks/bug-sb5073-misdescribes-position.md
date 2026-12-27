@@ -76,7 +76,7 @@ pass a position derived from the statement it descends from, keeping
 `Statement` for real statement lists (bodies, groups, conditions). Then let
 `value_intrinsic_diag` word each position, and say "the whole of a command
 substitution" where the program is already inside one. The advice for a
-condition is a wording choice to report for DG's veto.
+condition is a wording choice for the implementer.
 
 Probes: session `3aa7d418-b532-4435-a433-23cc457c36a9`, `files/peel/census`
 (`s1`-`s6`) and `files/peel/census/sb5073` (`t1`-`t10`).

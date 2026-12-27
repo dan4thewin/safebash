@@ -291,7 +291,7 @@ true && echo 1 )` does not trigger it. "Without the `$?` (m10) … there is no
 extra statement" therefore holds only if m10 also drops the test. All variants
 give SB4035 on both lines.
 
-FLAG for DG (answered below): the Fix section's per-group recommendations
+Flagged for DG, answered below: the Fix section's per-group recommendations
 are still "not yet ruled" (D1; journals 698, 700): int typing, numeric
 operators, `: @args`, collections/fills and splat temporary arrays.
 
@@ -337,7 +337,7 @@ because the converter keeps walking inside a span it could not parse
 journal 726 makes it say that the parts which did parse were converted
 (spec 57.257).
 
-FLAG for DG (answered below): journal 726's additions to the Fix section are
+Flagged for DG, answered below: journal 726's additions to the Fix section are
 not yet ruled either: the index disposition, lc2's continuation, the
 environment modifiers, `base#` literals and the 57.10 move.
 
@@ -385,4 +385,5 @@ script runs and sash does not (DD53); a command that needs it must run as
 no splitting. The order of reads and the first assignment is flow
 information the converter does not yet track.
 
-FLAG for DG: journal 744's addition to the Fix section is not yet ruled.
+Journal 744 added this recommendation. It applies DG's ruling that a
+bash name the program assigns is an ordinary variable (DD53 rule 5).

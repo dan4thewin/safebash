@@ -62,7 +62,7 @@ Report once per stage. The check could run only where the stage's marks are
 visible, for example by not re-checking a `Suppressed` wrapper's child.
 Changing `forwards_condition` for `Suppressed` as a whole would change what
 every other condition check sees under a `-`, so that route needs its own
-census. Which code survives is a wording choice to report for DG's veto;
+census. Which code survives is a wording choice for the implementer;
 SB4076 matches `if - fv { … }`.
 
 [reject-discarded-status-consumers](reject-discarded-status-consumers.md)
