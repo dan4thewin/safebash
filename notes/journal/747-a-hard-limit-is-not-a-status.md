@@ -163,6 +163,11 @@ errno at the same site, plus 55.186.
 - `NEW=26 FLIPS=0 mk gate` passed at rows 8933604-8949299: 15696 checks,
   8075 native and 7621 C; 15672 passed and 24 C checks were skipped. The
   26 first-ever ids were exactly the block in both modes.
+- After the gate, the complexity hook refused the nested `else` in
+  `emit_pipeline_setup_failure` (cognitive 6, limit 4.11). An early return
+  for `fork` restored the original shape. The C it emits for a checked, an
+  `if`-handled and a `-`-suppressed pipeline is byte-identical before and
+  after, so the gate's result stands for the committed tree.
 
 ## Notes
 
