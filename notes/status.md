@@ -12,7 +12,7 @@ this file are in its git history.
 **The open backlog is tiered for a first release candidate
 ([journal 748](journal/748-what-the-release-candidate-needs.md),
 2026-12-29).** Every open task carries an `rc:` line, defined in AGENTS.md:
-22 `blocker`, 9 `decide`, 35 `want`, 38 `known` and 58 `post`. The blockers
+22 `blocker`, 10 `decide`, 35 `want`, 38 `known` and 58 `post`. The blockers
 are 13 decided language changes, 8 bugs and the source license notices;
 most of the language changes are large. To list a tier, from `notes/tasks`:
 
@@ -30,7 +30,7 @@ failed open handled wherever its command's result is (DD130 rule 4).
 ## Awaiting DG
 
 Open `kind: question` tasks, and open tasks whose notes carry a
-`FLAG for DG`, wait on his ruling. The nine marked `rc: decide` are the
+`FLAG for DG`, wait on his ruling. The ten marked `rc: decide` are the
 ones the release candidate needs. To list them, from `notes/tasks`:
 
 ```sh
