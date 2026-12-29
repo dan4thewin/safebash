@@ -7,7 +7,9 @@ status: accepted
    result. Control-flow statements produce neither a value nor status; an
    otherwise legal unconsumed final action is distinct from a result consumer.
 3. `cmd && { … }` is exactly `if cmd { … }`; `cmd || { … }` is exactly
-   `if ! cmd { … }`, including scope, checks and handling permissions.
+   `if cmd { } else { … }`, including scope, checks and handling
+   permissions. Braces only delimit bodies: any other source `{ … }`
+   group is refused (SB4082, DD70).
 4. Word-list `for` requires `in` and a source item. Newline before `in` is
    allowed, semicolon is not; data-dependent empty lists remain legal.
 5. A completed whole-statement closer needs no extra separator. Brace
@@ -87,13 +89,15 @@ and the separator required after a binding list; enforcement belongs
 to `q-statement-form-residuals`. Only otherwise legal constructs qualify,
 not the retired standalone command groups.
 
-**Conditional-block shorthand (DG, 2026-11-09; implementation pending):**
+**Conditional-block shorthand (DG, 2026-11-09; implemented, journal 749):**
 `cmd && { a; b }` is `if cmd { a; b }`, and `cmd || { a; b }` is
-`if ! cmd { a; b }`. DG had already chosen the latter when retiring
+~~`if ! cmd { a; b }`~~ `if cmd { } else { a; b }` — DG chose the `else`
+branch on 2026-12-29, so the block sees the command's own failing status.
+DG had already chosen the failure block when retiring
 general command groups on 2026-10-30; the success-path spelling is now
 accepted too. These braces open an `if` body, not a standalone group.
 DD70 defines the source boundary, DD55 the matching scope/status/checking
-rules, and `retire-command-groups` owns implementation. Function and
+rules, and `retire-command-groups` implemented both. Function and
 dispatch bodies are not command groups and are unaffected.
 
 ## C-style loop sections
@@ -224,7 +228,7 @@ statement's nonexistent result.
 
 **Enforcement is pending** in the existing P3
 `q-compound-as-condition`, now implementation work rather than an open
-question. General-group retirement retains its separate owner.
+question. General-group retirement has landed (journal 749).
 Journal 597 records the ruling; no diagnostic code is allocated here.
 
 ## The condition grammar (the disambiguation)
@@ -332,7 +336,9 @@ This header check is syntactic: the first top-level `{` opens the body.
 Its implementation left `! { … }` legal as a statement-level `&&`
 operand and as a `return` producer. That is historical implementation
 behavior, not a permission under the accepted command-group retirement:
-those source groups must reject (`retire-command-groups`, DD70).
+~~those source groups must reject (`retire-command-groups`, DD70)~~ those
+source groups are now SB4082 (bng.27, bng.28; journal 749). A group in a
+condition keeps SB4027.
 The conditional-block shorthands above do not turn a group into a
 condition or alter this header delimiter rule.
 
@@ -342,8 +348,9 @@ rejection: the statement has no result for `!` to consume. The old
 pending enforcement in `q-compound-as-condition`, not an open policy
 choice. DD66's dispatch-as-boolean refusal remains unchanged.
 
-Specs: errors.sh cnd.1-cnd.7, cnd.11, cnd.12, cnd.22, bng.21-bng.24.
-Journal 537.
+Specs: errors.sh cnd.1-cnd.4, cnd.6, cnd.7, cnd.11, cnd.12, cnd.22,
+cnd.25, cnd.26, bng.21, bng.24, bng.27, bng.28 (cnd.5, bng.22 and bng.23
+retired with the group, journal 749). Journal 537.
 
 ## Addendum (2026-10-27): a stray block keyword is SB4072 wherever a command may stand
 

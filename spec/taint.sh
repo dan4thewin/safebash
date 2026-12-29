@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup taint
-plan=604
+plan=602
 echo "1..$plan" >&3
 
 set +e
@@ -2385,7 +2385,10 @@ y" && -z $err ]]; chk div.16
 # language's sole multi-statement `||` right operand.
 #
 # The predicate is shared, so the same blindness hit an `else { … }` body.
-# Both are fixed by one recursion; div.19/div.22 are the else-side pins.
+# Both were fixed by one recursion. The `{ … }` group is since retired
+# (SB4082) and `cmd || { … }` is now shorthand for `if cmd { } else { … }`,
+# so div.17/18/20/21 are themselves the else-side pins (div.19/div.22, which
+# braced an `else` body's contents, retired with the group).
 
 # div.17 the minimal braced divert
 run_sash 'str x=$(- getenv HOME)
@@ -2397,11 +2400,6 @@ run_sash 'str x=$(- arg 1)
 attest x [[ -n $x ]] || { echo "bad input" >&2; exit 7; }
 echo "got=$x"' val
 [[ $rc = 0 && $out = "got=val" && -z $err ]]; chk div.18
-# div.19 the same blindness on an `else` body
-run_sash 'str x=$(- getenv HOME)
-if attest x [[ $x =~ ^/ ]]; then :; else { exit 1; }; fi
-echo "$x"'
-[[ $rc = 0 && -n $out && -z $err ]]; chk div.19
 # div.20 the braced divert really diverts when the attest fails
 run_sash 'str x=$(- arg 1)
 attest x [[ -n $x ]] || { echo "bad input" >&2; exit 7; }
@@ -2413,11 +2411,6 @@ run_sash 'str x=$(- getenv HOME)
 attest x [[ $x =~ ^/ ]] || { echo no; }
 echo "$x"'
 [[ $rc != 0 && $err == *SB5089* ]]; chk div.21
-# div.22 and the else-side guard rail
-run_sash 'str x=$(- getenv HOME)
-if attest x [[ $x =~ ^/ ]]; then :; else { :; }; fi
-echo "$x"'
-[[ $rc != 0 && $err == *SB5089* ]]; chk div.22
 # div.23 `&&` has no failure branch, braced or not
 run_sash 'str x=$(- getenv HOME)
 attest x [[ $x =~ ^/ ]] && { echo ok; }

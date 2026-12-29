@@ -254,14 +254,15 @@ run_sash 'array a=(5 6 7); if (( ${a[$(len a)]:-9} > 8 )); then echo y; fi'
 
 # --- DD#0 (implicit): bash control-flow constructs must apply
 # compile-time analyses uniformly. A type error at top level must
-# still fire when the same statement is wrapped in a Group, List
+# still fire when the same statement is wrapped in a block, List
 # (&&/||), Pipeline, etc. Regression for journal 056.
 
-# 0.1 type-check descends into Group { ... }. Asserts the specific code:
-# this read `-n $err`, which would keep passing on an unrelated *parse*
-# error, and briefly did while the group surface was being reworked.
+# 0.1 type-check descends into a `cmd && { … }` block (once a `{ … }` group,
+# now retired). Asserts the specific code: this read `-n $err`, which would
+# keep passing on an unrelated *parse* error, and briefly did while the group
+# surface was being reworked.
 run_sash 'int x=5
-{ x=hello; }'
+/bin/true && { x=hello; }'
 [[ $rc != 0 && -z $out && $err == *SB4030* ]]; chk 0.1
 
 # 0.2 type-check descends into left side of `&&`

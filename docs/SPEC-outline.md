@@ -106,8 +106,8 @@
     5. `&&`/`||` short-circuit; do not mix them at one list level.
         1. Short-circuited operands do not evaluate.
         2. Left/middle clauses and a consumed tail must supply results; an unconsumed final action need not.
-        3. `cmd && { ... }` is `if cmd { ... }`; `cmd || { ... }` is `if ! cmd { ... }`.
-        4. No standalone command groups or subshell groups.
+        3. `cmd && { ... }` is `if cmd { ... }`; `cmd || { ... }` is `if cmd { } else { ... }`.
+        4. No standalone command groups or subshell groups (SB4082).
     6. Bracketed tests/arithmetic allow newlines and comments; an owed operand permits continuation.
 8. Arithmetic and string operations
     1. Integer arithmetic, bitwise operations, comparisons, lazy logic and ternaries.

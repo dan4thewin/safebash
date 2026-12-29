@@ -216,9 +216,11 @@ run_sash 'int n=0
 # through a different syntactic door. `cmd | { readline g; }` ran, read a
 # line, and left `g` unset with no diagnostic.
 
-# pf.28 a `{ }` group as the final stage
+# pf.90 a `{ }` group as the final stage is no command at all (SB4082), and
+# its advice names the stages that do consume a pipe (once SB4022: pf.28)
 run_sash '/bin/printf "a\n" | { readline g; attest g [[ -n $g ]]; echo "g=$g" }'
-[[ $rc != 0 && -z $out && $err == *SB4022* ]]; chk pf.28
+[[ $rc != 0 && -z $out && $err == *':1:21: error [SB4082]'* \
+   && $err == *'consume the pipe with `while readline NAME { … }` or `read ARRAY`, or make the commands a function and put its call in the pipeline'* ]]; chk pf.90
 
 # pf.29 an `if` as the final stage — took the right branch, still lost `g`
 run_sash '/bin/printf "a\n" | if readline g; then echo br; fi'
@@ -586,13 +588,14 @@ echo ${a[0]:!}' strace -qq -o fault.log -e inject=clone:error=EAGAIN:when=1
    && $rerr = './test_bin: fork: error 11' ]]; chk errmig.54
 
 # p518.23 suppressed a pipe2 failure by wrapping the pipeline in `- { … }`.
-# It is retired (journal 741): `-` before a group is refused (DD#55), rather
-# than kept as a way to discard a fatal construction fault (DD#130). A
-# reader's construction failure is handled by a condition (p518.21).
+# It is retired (journal 741): `-` does not discard a fatal construction fault
+# (DD#130), and a `{ … }` group is no command at all (SB4082; once SB4014,
+# p518.31). A reader's construction failure is handled by a condition
+# (p518.21).
 run_sash '- { echo data | while readline x { attest x [[ -n $x ]]; echo $x } }
 echo continued'
-[[ $rc != 0 && -z $out \
-   && $err == *':1:1: error [SB4014] `-` suppresses one command, and a `{ }` group is a compound'* ]]; chk p518.31
+[[ $rc != 0 && -z $out && $err == *':1:3: error [SB4082]'* \
+   && $err == *'put the `-` on each command whose failure you mean to discard'* ]]; chk p518.32
 
 rm -f finished
 run_sash_under 'if /bin/sh -c "sleep 0.05; echo done > finished" | /bin/cat | readline x { attest x [[ -n $x ]]; echo $x } else { /bin/cat finished }' \

@@ -120,10 +120,12 @@ compiling and running it (`bc.g3`, `bc.g10`), not just asserted as text.
 
 ### Known residual, accepted
 
-`echo a { echo z }` (spaced) is still a command plus a block; bash reads three
+~~`echo a { echo z }` (spaced) is still a command plus a block; bash reads three
 literal words. Pinned as `bc.g6` so it is a decision on record. A spaced brace
 reads as a deliberate block, and a statement-position block is an existing
-sash surface bash rejects anyway.
+sash surface bash rejects anyway.~~ Closed 2026-12-29 by group retirement
+(journal 749): the spaced brace is SB4082, advising either quoting it or
+ending the statement. `bc.g11` replaced `bc.g6`.
 
 `echo a{b,c}` remains SB5011 rather than bash's `ab ac` — sash has no brace
 expansion. Unchanged by this fix; see `convert-brace-forms-passthrough`.

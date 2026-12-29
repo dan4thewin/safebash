@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup functions
-plan=273
+plan=272
 echo "1..$plan" >&3
 
 set +e
@@ -35,13 +35,15 @@ run_sash 'fn f { local x=5; echo $x }
 f'
 [[ $rc != 0 && -z $out && $err == *SB5011* ]]; chk 18.1
 
-# 18.2 DD#86: `local fn` (DD#18 block-scoped functions) removed — `local` before
-# `fn` is an unknown command
+# 18.13 DD#86: `local fn` (DD#18 block-scoped functions) removed. `local fn
+# inner` is now an ordinary command (bash's `local` is not sash's), and the
+# braces after it are SB4082's: no `{ … }` group remains to read them as.
 run_sash 'fn outer {
   local fn inner { echo inside }
 }
 outer'
-[[ $rc != 0 && $err == *SB5011* ]]; chk 18.2
+[[ $rc != 0 && -z $out && $err == *':2:18: error [SB4082]'* \
+   && $err == *"nothing separates this one from the statement before it"* ]]; chk 18.13
 
 # 18.3 DD#86 (2026-09-11): a `fn` must be defined at the TOP LEVEL. A nested
 # definition used to be accepted and hoisted to a global — which is what
@@ -79,8 +81,8 @@ run_sash 'fn f { echo A } | cat
 f'
 [[ $rc != 0 && $err == *SB5071* ]]; chk 18.7
 
-# 18.8 a `{ … }` group is not the top level either
-run_sash '{ fn f { echo A } }
+# 18.8 an `&&` block is not the top level either
+run_sash '/bin/false && { fn f { echo A } }
 f'
 [[ $rc != 0 && $err == *SB5071* ]]; chk 18.8
 
@@ -1225,17 +1227,10 @@ run_sash "fn f { return $PWD/return-producers/9223372036854775808 }
 f || echo \"rc=\$?\""
 [[ $rc = 0 && $out = "rc=1" && -z $err && -z $rerr ]]; chk 74.86
 
-# 74.62 a predicate whose body is a `{ }` GROUP ending in `return`. The
-# "does every path return?" walk has to descend into the group, or the group
-# reads as a non-returning statement and the predicate is rejected (74.15).
-run_sash 'p() {
-{ return 0; }
-}
-if p; then echo y; else echo n; fi'
-[[ $rc = 0 && $out = "y" && -z $err ]]; chk 74.62
-
-# 74.63 …and through a REDIRECT on the `return` itself. Same walk, the other
-# wrapper: `return /bin/true 2>/dev/null` is a `Redirected` whose body returns.
+# 74.63 the predicate's "does every path return?" walk sees through a
+# REDIRECT on the `return` itself: `return /bin/true 2>/dev/null` is a
+# `Redirected` whose body returns. (Its twin, 74.62, saw through a `{ }`
+# group, which is retired: SB4082.)
 #
 # This used to be spelled `return 0 2>/dev/null`. DG ruled 2026-10-11 that
 # the literal-code form is nonsense — `return N` states the status outright,

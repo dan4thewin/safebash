@@ -86,10 +86,10 @@ pub(super) fn convert(
         };
         if arm.default && !has_arm {
             // Dispatch needs a first pattern. Evaluate the subject once, then
-            // run the sole reachable default without duplicating its body.
-            output.push_str("'' { :; } ]]\n{\n");
+            // run the sole reachable default's body as the statements after
+            // it — sash has no `{ }` group to wrap it in (SB4082).
+            output.push_str("'' { :; } ]]\n");
             output.push_str(&body);
-            output.push_str("\n}");
             break;
         }
         let patterns = if arm.default {

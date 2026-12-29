@@ -1668,8 +1668,11 @@ pub fn parse_command_substitution(scanner: &mut Scanner, span: Span) -> Result<E
     let mut stmts = Vec::new();
     let mut closed = None;
     scanner.enter_cmd_sub();
+    // A capture's producer is not the header list it may stand in.
+    let header_list = scanner.set_header_list(false);
     let shortcut = collect_cmd_sub_body(scanner, span, &mut stmts, &mut closed)
         .map_err(|d| rediagnose_stray(scanner, span, d));
+    scanner.set_header_list(header_list);
     scanner.exit_cmd_sub();
     if let Some(e) = shortcut? {
         return Ok(e);

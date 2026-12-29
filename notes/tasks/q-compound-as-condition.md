@@ -64,7 +64,8 @@ sequence/body carriers, including arithmetic and loop desugaring.
 
 DG retired general command groups and accepted both conditional-block
 shorthands: `cmd && { a; b }` is `if cmd { a; b }`, and
-`cmd || { a; b }` is `if ! cmd { a; b }` (DD70, journal 596).
+`cmd || { a; b }` is ~~`if ! cmd { a; b }`~~ `if cmd { } else { a; b }`
+(DD70, journal 596; DG chose the `else` mapping on 2026-12-29).
 `retire-command-groups` owns enforcement, including `! { ... }` and
 `return { ... }` refusals. Those are no longer choices in this task.
 
@@ -126,7 +127,7 @@ So SB4023 rejects a compound only as a left operand. `!` hides it there
 Only bng.24 (spec/errors.sh) pins a compound condition as a positive:
 `if ! for x in a b { echo $x } || /bin/true { echo y }` prints `a`, `b`, `y`.
 
-### Groups under `!` (historical; now require rejection)
+### Groups under `!` (historical; rejected since journal 749)
 
 SB4027 covers header conditions only (DD#68's 2026-10-26 addendum). Where no
 body follows, a group under `!` is still accepted, as an `&&`/`||` left
@@ -221,3 +222,22 @@ function, and in `$(f)` the function supplies the value, so gate 3's
 rows. The refusal belongs to
 [enforce-capture-single-producer](enforce-capture-single-producer.md),
 which landed in journal 716, not to this task's result-use rule.
+
+## Group retirement landed, 2026-12-29
+
+`retire-command-groups` landed (journal 749). Every source group
+other than the two shorthands is SB4082. bng.22 and bng.23 retired;
+bng.27 and bng.28 pin `! { … }` and `return ! { … }` as refusals, and
+brace.sh bc.h24 pins `return { … }`. The shorthands are parsed as their
+`if` statements, so this task's rule reaches them with no group status
+left to retain: `return a && { b }` is already SB4014 (bc.h16).
+
+The csfx suffix specs (errors.sh) moved off groups onto vehicles that
+are themselves refused. csfx.4-csfx.7, csfx.10 and csfx.20 put `&` or a
+redirect on `! if …`, and csfx.8 on a negated loop in a header; this
+task refuses those vehicles. (csfx.17's `- if …` is already refused at
+the `-`, after the suffix.) Each asserts SB4024 (`&` on a compound) or
+SB4021 (a redirect on a compound) at a pinned column. If the result-use
+refusal fires first, move the vehicle so the suffix diagnostic keeps its
+pin; an unnegated compound carries the suffix (csfx.3's loop under `&`,
+csfx.13's `if` with `2>f`).

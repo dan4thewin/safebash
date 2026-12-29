@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup errors
-plan=835
+plan=836
 echo "1..$plan" >&3
 
 set +e
@@ -632,11 +632,13 @@ echo "$n"'
 run_sash 'str s=a|b
 echo "$s"'
 [[ $rc = 0 && $out = "a|b" && -z $rerr ]]; chk 71.5
-# 71.6-71.9 (journal 537): in a control-flow header the `{` that opens the
+# 71.6-71.8 (journal 537): in a control-flow header the `{` that opens the
 # body also ends a declaration, as it ends a command's words there (DD#68).
 # The declaration took the `{` as its next name and said SB4014 "expected
 # variable name in declaration"; DD#88 makes a typed declaration in a
 # condition SB4025, which the bash-style `if int n=$(cmd); then` already was.
+# (71.9 pinned that the statement level kept SB4014; a `{` now ends a
+# declaration there too, and opens a group SB4082 refuses — brace.sh bc.h21.)
 # 71.6 an `if` declaration with a capture
 run_sash 'if int n=$(/bin/echo 1) { echo "$n" }'
 [[ $rc != 0 && -z $out \
@@ -649,16 +651,6 @@ run_sash 'while int n=1 { break }'
 run_sash 'if /bin/false { echo a } elif str s=$(/bin/echo 1) { echo "$s" }'
 [[ $rc != 0 && -z $out \
    && $err == *':1:31: error [SB4025] a declaration captures a value, but a capture-condition needs a status or boolean'* ]]; chk 71.8
-# 71.9 (control) outside a header the `{` does not end a declaration, so this
-#      is still SB4014. Whether it should split into a declaration and a
-#      block, as `n=1 { … }` splits into an assignment and a block and
-#      `echo a { … }` into a command and a block (bc.g6), is
-#      q-statement-form-residuals; this pins only that 71.6-71.8 left the
-#      statement level alone.
-run_sash 'int n=1 { echo hi }
-echo "$n"'
-[[ $rc != 0 && -z $out \
-   && $err == *':1:1: error [SB4014] expected variable name in declaration'* ]]; chk 71.9
 
 # ── DD#70 (A)/(B) error-model contract ───────────────────────────────
 # (B) must-consume booleans: `match` (regex.sh 63.1c-2f) and a bare
@@ -840,13 +832,16 @@ if p { echo t } else { echo f }'
 run_sash 'if ! { /bin/true } { echo y } else { echo n }'
 [[ $rc != 0 && -z $out \
    && $err == *':1:6: error [SB4027] a `{ }` group cannot be a condition'* ]]; chk bng.21
-# bng.22 (positive) `! { … }` as a `&&` operand at statement level
+# bng.27 `! { … }` as a `&&` operand at statement level, once a positive
+#        (bng.22): the group is retired (SB4082), and a function negates
 run_sash '! { /bin/false } && echo y'
-[[ $rc = 0 && $out = "y" && -z $rerr ]]; chk bng.22
-# bng.23 (positive) `! { … }` as a return producer
+[[ $rc != 0 && -z $out && $err == *':1:3: error [SB4082]'* \
+   && $err == *'make the commands a function and negate its call: `! name`'* ]]; chk bng.27
+# bng.28 ... and as a return producer (once bng.23)
 run_sash 'fn f { return ! { /bin/true } }
 if f { echo y } else { echo n }'
-[[ $rc = 0 && $out = "n" && -z $rerr ]]; chk bng.23
+[[ $rc != 0 && -z $out && $err == *':1:17: error [SB4082]'* \
+   && $err == *'make the commands a function and negate its call: `! name`'* ]]; chk bng.28
 # bng.24 (positive) a negated loop is not a group: still a legal condition
 #        operand
 run_sash 'if ! for x in a b { echo $x } || /bin/true { echo y }'
@@ -1204,9 +1199,10 @@ run_sash 'if /bin/false; /bin/true; then echo Y; else echo N; fi'
 run_sash 'if /bin/true; then /bin/false; fi'
 [[ $rc != 0 && -z $out ]]; chk cc.4
 
-# ── cnd.1-cnd.24: what may stand as a condition (journal 537) ─────────────
+# ── cnd.1-cnd.26: what may stand as a condition (journal 537) ─────────────
 # An empty condition compiled (cnd.1-4). A `{ }` group, which
-# DD#68 bans as a condition, got in behind `&&`, `elif` or `-` (cnd.5-7), and
+# DD#68 bans as a condition, got in behind `&&`, `elif` or `-` (cnd.25, 6, 7;
+# behind `&&` it is now the `if` shorthand, which has no status: cnd.25-26), and
 # a dispatch form, which SB4028 bans, got in the same ways (cnd.8-10, cnd.19)
 # and in the other boolean positions: a `return` producer and an `&&`/`||`
 # operand (cnd.14-17, cnd.20, cnd.21). Behind `! -` it drew `-`'s SB4019
@@ -1232,11 +1228,16 @@ run_sash 'if /bin/false; then echo n; elif then echo y; fi
 echo after'
 [[ $rc != 0 && -z $out \
    && $err == *':1:34: error [SB4027] this header has no condition'* ]]; chk cnd.4
-# cnd.5 a `{ }` group as a condition's `&&` operand is still a group
-#       condition (DD#68); it printed `y`
+# cnd.25 a braced `&&` operand in a condition once printed `y`, and was then
+#        a group condition (cnd.5). It is now `cmd && { … }`, an `if`
+#        statement, which has no status for a condition to test
 run_sash 'if /bin/true && { /bin/true } { echo y }'
 [[ $rc != 0 && -z $out \
-   && $err == *':1:17: error [SB4027] a `{ }` group cannot be a condition'* ]]; chk cnd.5
+   && $err == *':1:17: error [SB4027] `cmd && { … }` can'\''t stand in a condition — it is an `if` statement, which has no status to test'* ]]; chk cnd.25
+# cnd.26 ... and the `||` spelling
+run_sash 'if /bin/false || { /bin/true } { echo y }'
+[[ $rc != 0 && -z $out \
+   && $err == *':1:18: error [SB4027] `cmd || { … }` can'\''t stand in a condition — it is an `if` statement, which has no status to test'* ]]; chk cnd.26
 # cnd.6 ... as an `elif` condition
 run_sash 'if /bin/false; then echo n; elif { /bin/true; }; then echo y; fi'
 [[ $rc != 0 && -z $out \
@@ -2881,10 +2882,9 @@ rm -f sash_rdr_st
 # Note what the parser does with it, because it is not what the surface
 # suggests: `a | b > f` becomes `Pipeline[Command, Redirected(Command)]`, not
 # `Redirected(Pipeline)`. The redirect binds to the FINAL STAGE (verified with
-# --emit-ir), which is bash's semantics. Every spelling that would wrap a
-# pipeline as a unit is rejected at parse — `{ a | b } > f` is SB4021, a
-# backgrounded one SB4024 (NOT SB4022, as this comment said until 2026-10-14;
-# SB4022 is the *pipe* member of the family) — so `Redirected(Pipeline)` is
+# --emit-ir), which is bash's semantics. The one spelling that would wrap a
+# pipeline as a unit, `{ a | b } > f`, is rejected at parse — SB4082 since the
+# `{ … }` group was retired (SB4021 before it) — so `Redirected(Pipeline)` is
 # never constructed.
 # These specs therefore do NOT reach `attach_redirects_to_last_inst`'s
 # `SsaInst::Pipeline` arm; that arm is unreachable by construction. Measured,
@@ -2961,10 +2961,8 @@ echo after'
 # arms of `compound_suffix_fault` and a shared message would not tell them
 # apart.
 
-# csfx.1 a redirect on a compound
-run_sash '{ /bin/echo a | /bin/cat; } >sash_csfx'
-[[ $rc != 0 && -z $out && $err == *SB4021* && $err == *'wrap the compound'* \
-   && ! -e sash_csfx ]]; chk csfx.1
+# (csfx.1, a redirect on a `{ }` group, retired with the group: SB4082,
+# bc.h7. A redirect on a compound is csfx.13 and commands.sh 14.4/14.6.)
 
 # csfx.2 `&&` / `||` on a compound
 run_sash 'for x in a b; do /bin/echo "$x"; done && /bin/echo y'
@@ -2973,40 +2971,41 @@ run_sash 'for x in a b; do /bin/echo "$x"; done && /bin/echo y'
 # csfx.3 `&` on a compound — the case the rdr.47 comment misnamed as SB4022
 run_sash 'while false; do :; done &'
 [[ $rc != 0 && -z $out && $err == *SB4024* && $err != *SB4022* ]]; chk csfx.3
-rm -f sash_csfx
 
 # csfx.4-csfx.11 (journal 537): the same suffixes after a `!`-negated group,
 # and on a comma list in a return producer. Either way the group was hidden
 # from the suffix check: `&` ran it or drew another diagnostic, and a pipe or a
-# redirect crashed the compiler (ICE).
-# csfx.4 `! { … } && b &` (it ran)
-run_sash '! { /bin/false } && /bin/true &
+# redirect crashed the compiler (ICE). The `{ }` group is since retired
+# (SB4082), so the `!`-negated specs carry an `if` or a loop instead: the
+# contract is that the wrapper does not hide a compound, whichever it is.
+# csfx.4 `! if … && b &` (with a group, it ran)
+run_sash '! if /bin/false { : } && /bin/true &
 - wait
 echo after'
 [[ $rc != 0 && -z $out \
    && $err == *':1:3: error [SB4024] `&` on a compound command'* ]]; chk csfx.4
 
-# csfx.5 `a && ! { … } &` (was SB4018)
-run_sash '/bin/true && ! { /bin/false } &
+# csfx.5 `a && ! if … &` (with a group, was SB4018)
+run_sash '/bin/true && ! if /bin/false { : } &
 - wait
 echo after'
 [[ $rc != 0 && -z $out \
    && $err == *':1:16: error [SB4024] `&` on a compound command'* ]]; chk csfx.5
 
-# csfx.6 `return ! { … } &` (it ran)
-run_sash 'fn f { return ! { /bin/true } & }
+# csfx.6 `return ! if … &` (with a group, it ran)
+run_sash 'fn f { return ! if /bin/true { : } & }
 if f { echo y } else { echo n }'
 [[ $rc != 0 && -z $out \
    && $err == *':1:17: error [SB4024] `&` on a compound command'* ]]; chk csfx.6
 
-# csfx.7 `$(! { … } &)` (was an unrelated SB5020)
-run_sash 'x=$(! { /bin/true } &)
+# csfx.7 `$(! if … &)` (with a group, was an unrelated SB5020)
+run_sash 'x=$(! if /bin/true { : } &)
 echo "[$x]"'
 [[ $rc != 0 && -z $out \
    && $err == *':1:7: error [SB4024] `&` on a compound command'* ]]; chk csfx.7
 
-# csfx.8 `if ! { … } & {` (it ran)
-run_sash 'if ! { /bin/true } & { echo y }'
+# csfx.8 `if ! while … & {` (with a group, it ran)
+run_sash 'if ! while /bin/false { : } & { echo y }'
 [[ $rc != 0 && -z $out \
    && $err == *':1:6: error [SB4024] `&` on a compound command'* ]]; chk csfx.8
 
@@ -3019,8 +3018,8 @@ if f { echo "y$n" } else { echo "n$n" }'
 [[ $rc != 0 && -z $out \
    && $err == *':2:15: error [SB4022] a variable assignment isn'\''t allowed as a pipeline stage'* ]]; chk csfx.9
 
-# csfx.10 `! { … } 2>f` (ICE)
-run_sash '! { /bin/true } 2>/dev/null
+# csfx.10 `! if … 2>f` (with a group, an ICE)
+run_sash '! if /bin/true { : } 2>/dev/null
 echo after'
 [[ $rc != 0 && -z $out \
    && $err == *':1:3: error [SB4021] a redirect on a compound command'* ]]; chk csfx.10
@@ -3033,62 +3032,73 @@ if f { echo "y$n" } else { echo "n$n" }'
 [[ $rc != 0 && -z $out \
    && $err == *':2:15: error [SB4046] a redirect cannot attach to a variable assignment'* ]]; chk csfx.11
 
-# csfx.12-csfx.19 (journal 537): an fd-tagged redirect (`2>f`) on a compound
+# csfx.13-csfx.21 (journal 537): an fd-tagged redirect (`2>f`) on a compound
 # gets the bare `>f`'s verdict, code and position, wherever the compound
 # stands. The suffix check saw only operator tokens, so the `2` began a new
 # statement: SB5011 "command '2' not found", SB4022 on a last stage, and a
-# parser ICE after a `-`.
-# csfx.12 at statement level
-run_sash '{ /bin/echo hi } 2>/dev/null'
-[[ $rc != 0 && -z $out \
-   && $err == *':1:1: error [SB4021] a redirect on a compound command'* ]]; chk csfx.12
-
+# parser ICE after a `-`. These were written with `{ }` groups; since the
+# group's retirement (SB4082) they carry an `if` or a loop. Retired with it:
+# csfx.12 (a group at statement level, now csfx.13's `if`) and csfx.18 (a
+# group after `return`, which was never a return producer: the old parser
+# read `return` and then a separate group).
 # csfx.13 on an `if`
 run_sash 'if /bin/true { /bin/echo hi } 2>/dev/null'
 [[ $rc != 0 && -z $out \
    && $err == *':1:1: error [SB4021] a redirect on a compound command'* ]]; chk csfx.13
 
-# csfx.14 as a `&&` operand
-run_sash '/bin/true && { /bin/echo a } 2>/dev/null'
-[[ $rc != 0 && -z $out \
-   && $err == *':1:14: error [SB4021] a redirect on a compound command'* ]]; chk csfx.14
-
 # csfx.15 as a pipeline's first stage
-run_sash '{ /bin/echo a } 2>/dev/null | /bin/cat'
+run_sash 'if /bin/true { /bin/echo a } 2>/dev/null | /bin/cat'
 [[ $rc != 0 && -z $out \
    && $err == *':1:1: error [SB4021] a redirect on a compound command'* ]]; chk csfx.15
 
-# csfx.16 as its last stage (was SB4022)
-run_sash '/bin/echo a | { /bin/cat } 2>/dev/null'
+# csfx.16 as its last stage (with a group, was SB4022)
+run_sash '/bin/echo a | while readline l { /bin/echo $l } 2>/dev/null'
 [[ $rc != 0 && -z $out \
    && $err == *':1:15: error [SB4021] a redirect on a compound command'* ]]; chk csfx.16
 
-# csfx.17 after a `-` (ICE)
-run_sash '- { /bin/echo a } 2>/dev/null'
+# csfx.17 after a `-` (with a group, an ICE)
+run_sash '- if /bin/true { : } 2>/dev/null'
 [[ $rc != 0 && -z $out \
    && $err == *':1:3: error [SB4021] a redirect on a compound command'* ]]; chk csfx.17
-
-# csfx.18 in a return producer
-run_sash 'fn f { return { /bin/echo a } 2>/dev/null }
-if f { echo y }'
-[[ $rc != 0 && -z $out \
-   && $err == *':1:15: error [SB4021] a redirect on a compound command'* ]]; chk csfx.18
 
 # csfx.19 (control) a digit word with a blank before the operator is not an
 #         fd tag, so it is not the compound's redirect. What a word after
 #         `}` starts is q-statement-form-residuals; this pins only that the
 #         first diagnostic is at the `2`, not on the compound.
-run_sash '{ /bin/echo hi } 2 >/dev/null'
+run_sash 'if /bin/true { /bin/echo hi } 2 >/dev/null'
 [[ $rc != 0 && -z $out && $err != *SB4021* \
-   && $err == *':1:18: error ['* ]]; chk csfx.19
+   && $err == *':1:31: error ['* ]]; chk csfx.19
 
-# csfx.20 csfx.10 without the fd tag, `! { … } >f`, was the same parser ICE
-#         before journal 537: the `!` wrapper hid the compound from the
-#         redirect check
-run_sash '! { /bin/true } >/dev/null
+# csfx.20 csfx.10 without the fd tag, `! if … >f` (with a group, the same
+#         parser ICE before journal 537): the `!` wrapper hid the compound
+#         from the redirect check
+run_sash '! if /bin/true { : } >/dev/null
 echo after'
 [[ $rc != 0 && -z $out \
    && $err == *':1:3: error [SB4021] a redirect on a compound command'* ]]; chk csfx.20
+
+# csfx.21-csfx.24 the suffixes on `cmd && { … }` / `cmd || { … }`, which is an
+# `if` statement: one diagnostic at the statement's start, naming it. csfx.21
+# was csfx.14, when the block was a group and the diagnostic sat at its `{`.
+# csfx.21 a redirect
+run_sash '/bin/true && { /bin/echo a } 2>/dev/null'
+[[ $rc != 0 && -z $out \
+   && $err == *':1:1: error [SB4021] a redirect on `cmd && { … }` isn'\''t allowed — it is an `if` statement, a compound command; wrap it in a function and redirect the function'\''s call'* ]]; chk csfx.21
+
+# csfx.22 a pipe
+run_sash '/bin/true && { echo a } | /bin/cat'
+[[ $rc != 0 && -z $out \
+   && $err == *':1:1: error [SB4022] a pipe on `cmd && { … }` isn'\''t allowed — it is an `if` statement, a compound command; wrap it in a function and pipe the function'\''s call'* ]]; chk csfx.22
+
+# csfx.23 `&&` / `||` after the block, here spelled `||`
+run_sash '/bin/false || { echo a } || /bin/true'
+[[ $rc != 0 && -z $out \
+   && $err == *':1:1: error [SB4023] `&&` / `||` on `cmd || { … }` isn'\''t allowed — it is an `if` statement, a compound command; continue inside the braces, or write `if cmd { … } else { … }` for two branches'* ]]; chk csfx.23
+
+# csfx.24 `&`
+run_sash '/bin/true && { echo a } &'
+[[ $rc != 0 && -z $out \
+   && $err == *':1:1: error [SB4024] `&` on `cmd && { … }` isn'\''t allowed — it is an `if` statement, a compound command; wrap it in a function and background the function'\''s call'* ]]; chk csfx.24
 
 # acm.1 a comma list with a write is one arithmetic command, not a compound
 #       (DD#31): it is held as a group only because a part writes, so a pipe
@@ -3170,6 +3180,14 @@ run_sash 'int a=0
 echo "a=$a"'
 [[ $rc != 0 && -z $out \
    && $err == *':2:14: error [SB4023] `&&` / `||` on a compound command'* ]]; chk acm.12
+# acm.13 a `-` on one has nothing to discard: it is one arithmetic statement
+#        (DD#31), not the group it is held as, which is the text it drew
+#        until the `{ }` group was retired
+run_sash 'int a=0 b=0
+- (( a++, b=2 ))
+echo "$a $b"'
+[[ $rc != 0 && -z $out && $(grep -c 'error \[SB' <<< "$err") = 1 \
+   && $err == *':2:1: error [SB4014] `-` has nothing to discard on an arithmetic statement — a write produces no result, and a comparison must be consumed by a condition (DD#31). Drop the `-`'* ]]; chk acm.13
 
 
 # dspan.1 every "expected expression" pointed at 1:1 — `parts_to_expr` built
@@ -4347,13 +4365,15 @@ echo "$n"'
 [[ $rc != 0 && -z $out && $(grep -c 'error \[SB' <<< "$err") = 1 \
    && $err == *':2:27: error [SB4076] `-` has nothing to discard on `break`'* ]]; chk dashxfer.9
 
-# dashcmp.1-dashcmp.7: `-` suppresses one command, so before a compound (a
-# `{ }` group, an `if`, a loop) or a `[[ ]]` dispatch it is refused, naming
-# where the `-` belongs (DD#55; journal 741). bng.26, termination.sh and
-# pipe_functions.sh pin the spellings that used to compile.
+# dashcmp.2-dashcmp.9: `-` suppresses one command, so before a compound (an
+# `if`, a loop) or a `[[ ]]` dispatch it is refused, naming where the `-`
+# belongs (DD#55; journal 741). bng.26, termination.sh and pipe_functions.sh
+# pin the spellings that used to compile. When the `{ }` group was retired,
+# the `if` text gained the `cmd && { … }` block (dashcmp.8, was dashcmp.1) and
+# a `- { … }` became the group's own SB4082 (dashcmp.9, was dashcmp.5).
 run_sash '- if /bin/true { echo y }'
 [[ $rc != 0 && -z $out && $(grep -c 'error \[SB' <<< "$err") = 1 \
-   && $err == *':1:1: error [SB4014] `-` suppresses one command, and an `if` is a compound — put the `-` on each command inside whose failure you mean to discard: `if … { - cmd }`'* ]]; chk dashcmp.1
+   && $err == *':1:1: error [SB4014] `-` suppresses one command, and an `if` (including a `cmd && { … }` / `cmd || { … }` block) is a compound — put the `-` on each command inside whose failure you mean to discard: `if … { - cmd }`'* ]]; chk dashcmp.8
 
 run_sash '- for x in a b { echo "$x" }'
 [[ $rc != 0 && -z $out && $(grep -c 'error \[SB' <<< "$err") = 1 \
@@ -4375,8 +4395,8 @@ run_sash 'for x in a b { if /bin/true { - while /bin/false { echo "$x" } } }'
 run_sash 'echo main
 EXIT { - { echo bye } }'
 [[ $rc != 0 && -z $out && $(grep -c 'error \[SB' <<< "$err") = 1 \
-   && $err == *':2:8: error [SB4014] `-` suppresses one command, and a `{ }` group is a compound'* \
-   && $err == *'`{ - cmd }`'* ]]; chk dashcmp.5
+   && $err == *':2:10: error [SB4082] a `{ … }` group isn'\''t a sash command'* \
+   && $err == *'put the `-` on each command whose failure you mean to discard'* ]]; chk dashcmp.9
 
 run_sash 'echo main
 ERR { - for x in a { echo "$x" } }'

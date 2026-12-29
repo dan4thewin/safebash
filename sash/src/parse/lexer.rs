@@ -276,6 +276,17 @@ impl FnNames {
 
 // ── Scanner ──────────────────────────────────────────────────────────
 
+/// What a `{` written straight after a statement, with no separator, stands
+/// after. It decides SB4082's advice: only after a command's words could the
+/// brace have been meant as an argument.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum JuxtaposedAfter {
+    /// A command's words or redirects: `echo a { b }`.
+    Words,
+    /// A binding — an assignment or declaration: `n=1 { b }`, `int n=1 { b }`.
+    Binding,
+}
+
 /// Scanner: wraps the source and produces SpannedToken on demand.
 ///
 /// Stateful: tracks byte position and last-consumed-end for adjacency.
@@ -307,6 +318,22 @@ pub struct Scanner {
     /// the author wrote a brace *inside a word* and bash would have kept it
     /// literal (`echo a{echo z}`).
     header_depth: usize,
+    /// Whether the statements being parsed are a header condition's own list,
+    /// rather than a body or capture nested inside one. A `cmd && { … }` block
+    /// is an `if` (DD#68), which a header list refuses as a `{ }` condition
+    /// (SB4027). `header_depth` cannot answer this: it stays raised through a
+    /// nested body, as in `if if a { b && { c } } { … }`.
+    header_list: bool,
+    /// Each `{` that stood straight after a finished statement, with no
+    /// separator between them, as in `echo a { echo z }`, and what it stood
+    /// after. It opens a group, which SB4082 refuses wherever it stands; after
+    /// a command's words the author most likely meant the brace as an
+    /// argument, as bash reads it, and the refusal says so.
+    juxtaposed_braces: Vec<(crate::ir::Span, JuxtaposedAfter)>,
+    /// The end of the last `(( … ))` command. Lowering a mutating one to an
+    /// assignment erases its `))`, which a `{` straight after it stands
+    /// after ([`Scanner::just_closed_arith_command`]).
+    arith_command_end: Option<usize>,
     /// First construct whose closing delimiter ran off the end of the source:
     /// `(offset of the opener, what it was)`. The scan-to-closer helpers all
     /// stopped at end-of-input and silently pretended they had found the
@@ -356,6 +383,9 @@ impl Scanner {
             arith_depth: 0,
             cmd_sub_depth: 0,
             header_depth: 0,
+            header_list: false,
+            juxtaposed_braces: Vec::new(),
+            arith_command_end: None,
             unterminated: None,
             attached_hash: None,
             bad_escape: None,
@@ -434,6 +464,41 @@ impl Scanner {
     /// True while parsing a control-flow header condition.
     pub fn in_header(&self) -> bool {
         self.header_depth > 0
+    }
+
+    /// Mark whether the statements now being parsed are a header condition's
+    /// own list (see the field). Returns the previous setting, which the
+    /// caller restores when its list ends.
+    pub fn set_header_list(&mut self, on: bool) -> bool {
+        std::mem::replace(&mut self.header_list, on)
+    }
+
+    /// Whether the statements being parsed are a header condition's own list.
+    pub fn in_header_list(&self) -> bool {
+        self.header_list
+    }
+
+    /// Record that the `{` at `at` follows a statement with no separator
+    /// (see the field).
+    pub fn note_juxtaposed_brace(&mut self, at: crate::ir::Span, after: JuxtaposedAfter) {
+        self.juxtaposed_braces.push((at, after));
+    }
+
+    /// What the `{` at `at` followed with no separator, if it did.
+    pub fn juxtaposed_brace(&self, at: crate::ir::Span) -> Option<JuxtaposedAfter> {
+        self.juxtaposed_braces
+            .iter()
+            .find_map(|&(span, after)| (span == at).then_some(after))
+    }
+
+    /// Record that a `(( … ))` command has just been consumed.
+    pub fn note_arith_command_end(&mut self) {
+        self.arith_command_end = Some(self.last_end);
+    }
+
+    /// Whether the last token consumed was a `(( … ))` command's `))`.
+    pub fn just_closed_arith_command(&self) -> bool {
+        self.arith_command_end == Some(self.last_end)
     }
 
     /// Enter a `$( … )` body. Must be paired with [`exit_cmd_sub`].

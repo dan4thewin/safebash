@@ -8,10 +8,15 @@ gates:
 # `block_falls_through` cannot see through a `{ … }` group
 
 **Historical completed record.** DD70's accepted conditional-block
-sugar now makes `cmd || { ... }` an `if ! cmd { ... }`, not a surviving
-general group. `retire-command-groups` must preserve the legal
+sugar now makes `cmd || { ... }` ~~an `if ! cmd { ... }`~~ the `else`
+body of `if cmd` (DG, 2026-12-29), not a surviving general group.
+`retire-command-groups` must preserve the legal
 attest-diversion behavior and the guard rails below through that `if`
 flow; retiring groups alone is not proof of correct branch merging.
+It did (journal 749): div.17, div.18, div.20, div.21 and div.23 pass
+unchanged through the `else` flow, so they now pin the `else` side.
+div.19 and div.22, which braced an `else` body's contents, retired
+with the group.
 
 `validate.rs::block_falls_through` decides whether a branch reaches the merge
 by inspecting the block's **last statement** and matching a literal

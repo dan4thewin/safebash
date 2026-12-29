@@ -4,7 +4,7 @@ set -eu
 . common.sh
 ir_check=$PWD/ir-json.py
 setup misc
-plan=216
+plan=217
 echo "1..$plan" >&3
 
 set +e
@@ -990,15 +990,15 @@ str x=$(f)
 echo "after [${x:!}]"'
   [[ $rc = 0 && $out = "before" && -z $rerr ]]; chk cap.36
 
-# ── DD#139's refusal matrix: cap.38-76 ─────────────────────────────────
+# ── DD#139's refusal matrix: cap.38-76, cap.100-102 ────────────────────
 # A capture holds one producer. Every other shape DD#139 rule 2 lists, and
 # every builtin rule 3 refuses, is pinned here once, as one located SB5113
 # naming the repair. The rule is structural, so each row must hold in this
 # mode's backend and in `--emit-ir`, with taint checking on and off (the
 # IR half runs in native mode only, like the jir.* specs above). The last
 # rows pin what is not SB5113: a lone fill keeps SB4045, a retired builtin
-# SB5060, a `!` or `-` at the head is judged by its own rules, and a write
-# in a producer's operands keeps its own code.
+# SB5060, a `{ … }` group SB4082, a `!` or `-` at the head is judged by its
+# own rules, and a write in a producer's operands keeps its own code.
 cap_hoist=' — move this into a function; capture `$(f)` to share its effects or `$(exec f)` to isolate them'
 
 # cap_refused WANT SRC...: each SRC fails to compile with exactly one error,
@@ -1033,18 +1033,21 @@ cap_statement() {
     cap_refused ":$at: error [SB5113] \`$name\` produces no captured value; run it as a statement" "$@"
 }
 
-# cap.38-50 rule 2. A list and an empty capture are reported at the `$(`;
-# a lone compound at itself, including a loop that is a pipeline's last
-# stage, the one in-process stage SB4022 leaves for this check.
+# cap.38-50 and cap.100-101 rule 2. A list and an empty capture are reported
+# at the `$(`; a lone compound at itself, including a loop that is a
+# pipeline's last stage, the one in-process stage SB4022 leaves for this
+# check. (A `{ … }` group, once a row here, is no command at all: cap.102.)
 cap_hoisted 1:7 'a statement list' 'str x=$(echo a; echo b)'; chk cap.38
-cap_hoisted 1:9 'a `{ … }` group' 'str x=$({ echo a })'; chk cap.39
 cap_hoisted 1:9 'a declaration' 'str x=$(str y=a)'; chk cap.40
 cap_hoisted 2:9 'an assignment' 'str y=a
 str x=$(y=b)'; chk cap.41
 cap_hoisted 1:9 'a `&&` list' 'str x=$(/bin/true && echo a)'; chk cap.42
 cap_hoisted 1:9 'a `||` list' 'str x=$(/bin/false || echo a)'; chk cap.43
 cap_hoisted 1:9 'a background job' 'str x=$(/bin/sleep 0 &)'; chk cap.44
-cap_hoisted 1:9 'an `if`' 'str x=$(if /bin/true { echo a })'; chk cap.45
+cap_if='an `if` (including a `cmd && { … }` / `cmd || { … }` block)'
+cap_hoisted 1:9 "$cap_if" 'str x=$(if /bin/true { echo a })'; chk cap.100
+cap_hoisted 1:9 "$cap_if" 'str x=$(/bin/true && { echo a })' \
+    'str x=$(/bin/false || { echo a })'; chk cap.101
 cap_hoisted 2:9 'a `[[ … { … } ]]` dispatch' 'str v=a
 str x=$([[ $v == a { echo a; } || { echo b; } ]])'; chk cap.46
 cap_hoisted 1:9 'a loop' 'str x=$(while /bin/false { echo a })' \
@@ -1112,6 +1115,13 @@ str x=$(keys m k)' \
 cap_refused ':1:9: error [SB5060] `mapfile` is retired (DD#99)' 'str x=$(mapfile a)' \
     && cap_refused ':1:9: error [SB5060] `readarray` is retired (DD#99)' \
     'str x=$(readarray a)'; chk cap.74
+
+# cap.102 a `{ … }` group is SB4082 in a capture as everywhere, with advice
+# that names the capture's repair
+cap_refused ':1:9: error [SB4082] a `{ … }` group isn'\''t a sash command' \
+    'str x=$({ echo a })' \
+    && cap_refused 'a capture holds one producer, so make the commands a function (`fn name { … }`) and capture its call: `$(name)`' \
+    'str x=$({ echo a })'; chk cap.102
 
 # cap.75 `! :` is sash's `false` (DD#69), but a capture of it has no legal
 # use, because its `!` keeps its meaning at the head of a capture: an unused

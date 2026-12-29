@@ -1,5 +1,6 @@
 title: "Retire command groups; keep `&&` and `||` blocks as `if` sugar"
-status: open
+status: done
+outcome: pushed
 priority: P3
 kind: compiler
 component: [sash]
@@ -26,8 +27,11 @@ decision is settled; compiler implementation remains open in this task.
 
 ```sh
 cmd && { a; b }          # exactly: if cmd { a; b }
-cmd || { a; b }          # exactly: if ! cmd { a; b }
+cmd || { a; b }          # exactly: if cmd { } else { a; b }
 ```
+
+DG chose the `else` mapping for `||` on 2026-12-29, over the earlier
+`if ! cmd { a; b }` (journal 749).
 
 The right-hand braces open the corresponding `if` body, not a general
 command group. Use ordinary `if` scope and checking, without a new
@@ -38,8 +42,9 @@ reach into operands or called bodies.
 
 Status values and availability, DD126 latches, taint/attest flow,
 bindings and `return`/`break`/`continue` must match that `if`. In
-particular, `||` sugar inherits the negated condition's status behavior;
-it has no special raw-status rule merely because the source uses `||`.
+particular, the `||` block is that `if`'s `else` body, so `$?` there
+reads the command's own failed status, as in any `else`; there is no
+special raw-status rule merely because the source uses `||`.
 There is no new status permission after the construct.
 
 General source groups reject: standalone, under `!` or `-`, as return
@@ -131,3 +136,25 @@ suppresses one command, and a `{ }` group is a compound — put the `-` on
 each command inside…"). p518.23 retired with it, and p518.22 had retired
 earlier. csfx.17 keeps SB4021, which fires first. The other group
 permissions listed above are unchanged.
+
+## Resolution, 2026-12-29
+
+Landed as journal 749 records, in native and C. The parser lowers each
+right-hand block straight to its `if`, and refuses every other source
+group with SB4082. Its advice depends on where the group sits:
+
+- standalone, or after a closer such as `))`, `]]` or `}`: write the
+  commands as ordinary statements;
+- under `!`: make the commands a function and negate its call;
+- as a stage, redirected or under `&`: make the commands a function;
+- straight after a command's words or redirects: quote the `{`, or end
+  the statement;
+- straight after a binding: end the binding with `;` or a newline, then
+  write the commands without braces. A `{` now ends a declaration
+  everywhere, not only in a header.
+
+Three gates passed with the predicted counts. The first recorded 68 new ids
+and retired 40; the second added bc.h17-bc.h23 and retired 71.9; the third
+added bc.h24, which pins `return { … }` (formerly a silent `return`). The old
+binary and targeted reversion stubs turned each new guard red. Journal
+749 has the census, the accepted consequences and the controls.

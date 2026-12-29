@@ -110,7 +110,8 @@ The AI's reading. Decide-and-report items are marked; DG may veto them.
   (DD#126). The 2026-10-29 wait bullet and its options (A)/(B) are
   withdrawn. `- wait` discards a value, as `- int_f` does.
 - **Groups go**, and `foo || { a; b }` becomes sugar for
-  `if ! foo { a; b }`. This language change is not on the branch, so it
+  ~~`if ! foo { a; b }`~~ `if foo { } else { a; b }` (DG's mapping as of
+  2026-12-29, journal 749). This language change is not on the branch, so it
   is `retire-command-groups` in the backlog. **Follow-up, 2026-11-09:**
   DG also accepted `foo && { a; b }` as `if foo { a; b }`.
   The policy is settled in DD55/DD68/DD70/DD95; implementation remains

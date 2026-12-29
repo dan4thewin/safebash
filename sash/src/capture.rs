@@ -235,7 +235,9 @@ fn producer_refusal(stmt: &Statement, functions: Option<&HashSet<String>>) -> Op
         StmtKind::ArithTest(_) => return Some(Refusal::at(stmt, statement_builtin("(( ))"))),
         StmtKind::Group(g) => match g.origin {
             GroupOrigin::ArithComma => return Some(Refusal::at(stmt, statement_builtin("(( ))"))),
-            GroupOrigin::Braced => "a `{ … }` group",
+            GroupOrigin::Braced => {
+                unreachable!("SB4082 refuses every source `{{ … }}` group at parse")
+            }
         },
         StmtKind::ReturnProducer(_) => return Some(Refusal::at(stmt, statement_builtin("return"))),
         StmtKind::Assignment(_) => "an assignment",
@@ -245,7 +247,7 @@ fn producer_refusal(stmt: &Statement, functions: Option<&HashSet<String>>) -> Op
             ListOp::Or => "a `||` list",
             ListOp::Background => "a background job",
         },
-        StmtKind::If(_) => "an `if`",
+        StmtKind::If(_) => crate::ir::IF_NOUN,
         StmtKind::While(_) | StmtKind::For(_) | StmtKind::CFor(_) => "a loop",
         StmtKind::Case(_) => "a `[[ … { … } ]]` dispatch",
         StmtKind::Function(_) => "a function definition",
@@ -426,5 +428,21 @@ mod invariant_tests {
     #[should_panic(expected = "`from_name` never yields a compiler-internal opcode")]
     fn internal_opcodes_have_no_capture_role() {
         BuiltinCmd::LetExit.capture_role();
+    }
+
+    /// SB4082 refuses a source group wherever it stands, before this pass, so
+    /// only a parser that stopped doing so could hand one over as a producer.
+    #[test]
+    #[should_panic(expected = "SB4082 refuses every source `{ … }` group at parse")]
+    fn a_source_group_never_reaches_a_capture() {
+        let span = Span::new(1, 1);
+        let group = Statement::new(
+            StmtKind::Group(crate::ir::Group {
+                body: (vec![]).into(),
+                origin: GroupOrigin::Braced,
+            }),
+            span,
+        );
+        producer_refusal(&group, None);
     }
 }

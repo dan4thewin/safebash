@@ -2445,6 +2445,11 @@ pub struct If {
     pub else_body: Option<Body>,
 }
 
+/// How a diagnostic names an `if` it refuses. The conditional shorthand
+/// `cmd && { … }` / `cmd || { … }` parses to one (DD#68), and a user who wrote
+/// the shorthand would not recognise a bare "an `if`".
+pub(crate) const IF_NOUN: &str = "an `if` (including a `cmd && { … }` / `cmd || { … }` block)";
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct ElifClause {
     pub condition: Body,
@@ -2862,7 +2867,9 @@ pub struct Group {
 /// Which source spelling a [`Group`] stands for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GroupOrigin {
-    /// `{ … }`, written as such.
+    /// `{ … }`, written as such. Parsed only to be refused: braces delimit a
+    /// body, and a group is no sash command (SB4082, DD#68), so none survives
+    /// the parse.
     Braced,
     /// One `(( a, b ))` whose comma carries a mutation, split so each part is
     /// its own statement (DD#31). It is still the single arithmetic command

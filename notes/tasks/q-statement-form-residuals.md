@@ -170,8 +170,9 @@ not bind a path as a name. The independent name guard belongs to
 
 DG's 2026-10-30 group retirement and 2026-11-09 symmetric shorthand
 choice resolve this question. The old measurements below are retained,
-not rerun. bc.g4 remains as `if ! /bin/false { echo a; echo b; }`;
-bc.g5 and g4b require group refusals. g4a and g4c are conditional
+not rerun. bc.g4 remains as ~~`if ! /bin/false { echo a; echo b; }`~~
+`if /bin/false { } else { echo a; echo b; }` (DG's 2026-12-29 `else`
+mapping); bc.g5 and g4b require group refusals. g4a and g4c are conditional
 bodies whose inner lists are separate, just as in an explicit `if`.
 DD95 still forbids a mixed list; it does not forbid different lists
 inside a body. Neither old option was selected as framed.
@@ -260,3 +261,18 @@ b=clean; attest a` gives SB5088); only declaration lists keep the list-wide
 exemption. Already settled: `int n=1 /bin/echo hi` is SB4014, `int n=1 m=2
 echo hi` is SB5092, `if … { } echo done` compiles, and q-clause-on-next-line
 is done.
+
+## Group retirement landed, 2026-12-29
+
+`retire-command-groups` landed (journal 749). Every group-only row
+above is now SB4082: sp1 (bc.h20), sp5, bc.g6 (now bc.g11), sp8
+(bc.h21), sp9 (bc.h22), rt1 and rt2 (bc.h24), rt3, g4b and bc.g5. A
+`{` now ends a declaration everywhere, not only in a header, so sp8 and
+sp9 no longer say "expected variable name"; 71.9 retired. The advice
+for a group straight after a binding asks for a separator and the
+commands without braces. `at_declaration_end` cites the refusal.
+
+That leaves this task's own rows open: d3 (`s=x /bin/echo hi` still
+prints `hi`, then `x`) and the declaration lists' attest adjacency.
+csfx.19 moved onto an `if` vehicle and still pins only that its first
+diagnostic is at the `2`; what that word starts remains this task's.

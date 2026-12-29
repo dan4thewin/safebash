@@ -19,7 +19,8 @@ depends: [DD14, DD55, DD58, DD86, DD88, DD122, DD126, DD127, DD128]
    share its effects or `$(exec f)` to isolate them. This covers:
    - declarations and assignments;
    - statement lists and `&&`/`||` lists;
-   - groups, `if`, `case` and `[[ … { … } ]]`;
+   - `if` (including `cmd && { … }` and `cmd || { … }`), `case` and
+     `[[ … { … } ]]`;
    - loops, including `cmd | while readline …`;
    - tests, `attest` and `NB`;
    - background jobs;

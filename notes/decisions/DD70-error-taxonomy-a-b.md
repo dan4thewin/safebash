@@ -16,8 +16,10 @@ status: accepted
    and explicitly empty word-list loops. Preserve writes, I/O, observable
    operand/body effects, uncertain cases and intentional `:`. Constant
    function results remain legal.
-5. Conditional blocks are exact `if`/`if !` sugar with ordinary body checks,
+5. Conditional blocks are exact `if` sugar: `cmd && { … }` is the body of
+   `if cmd` and `cmd || { … }` its `else` body, with ordinary body checks,
    scope and handling permissions. They produce no result of their own.
+   Any other source `{ … }` group is refused (SB4082).
 6. Apply attached redirects left-to-right, stopping at the first failure.
    Do not run the command after failed setup; restore descriptor state before
    legal continuation. Earlier effects are not rolled back.
@@ -448,9 +450,18 @@ DG retired general command groups on 2026-10-30, retaining the failure
 block as an `if` shorthand. He has now accepted the symmetric success
 block:
 
+<del>
+
 ```sh
 cmd && { a; b }          # exactly: if cmd { a; b }
 cmd || { a; b }          # exactly: if ! cmd { a; b }
+```
+
+</del>
+
+```sh
+cmd && { a; b }          # exactly: if cmd { a; b }
+cmd || { a; b }          # exactly: if cmd { } else { a; b }   (DG, 2026-12-29)
 ```
 
 The braces delimit an `if` body, not an independent command-list
@@ -469,9 +480,30 @@ value or status to consume. An otherwise legal unconsumed final action
 remains a statement (DD74); body failures keep their normal checks.
 `q-compound-as-condition` owns that pending enforcement (journal 597).
 
-**Implementation is pending** in the existing P3
-`retire-command-groups`; no new diagnostic code is allocated here.
+~~**Implementation is pending** in the existing P3
+`retire-command-groups`; no new diagnostic code is allocated here.~~
 Journal 596 records the ruling.
+
+### Implementation (journal 749)
+
+DG chose the `else` branch for the failure block on 2026-12-29, in place
+of `if ! cmd`, so `$?` at the block's head is the command's own failing
+status. Every other source `{ … }` group is SB4082 "a `{ … }` group isn't
+a sash command — braces only delimit a body". Its advice depends on where
+the group stands:
+- a statement in any body, including one straight after a closer such
+  as `))`, `]]` or `}`;
+- a capture's producer;
+- behind `-` or `!`;
+- under a redirect, pipe, list operator or `&`;
+- straight after a command's words or redirects, where quoting the `{`
+  is offered too;
+- straight after a binding, which has no arguments to quote it into, so
+  the advice asks for a separator. A `{` ends a declaration everywhere.
+
+A group in a condition keeps SB4027. A suffix on a block (`cmd && { … } >f`,
+`| c`, `&& c`, `&`) is SB4021-SB4024 at the statement's start, naming the
+`if`. The code is new, because no existing one meant "this is not a command".
 
 ## Relationship to other decisions
 
@@ -715,7 +747,8 @@ since none of them produces output (rdr.50-rdr.57: as a statement, in a
 condition, as a final stage and as a return producer). A redirect on a negated
 `{ … }` is SB4021, with or without an fd tag (csfx.10, csfx.20). Each of these
 crashed the compiler. `&` on a negated group is DD#55's SB4024 (csfx.4-csfx.8,
-DD#55 addendum 2026-10-26).
+DD#55 addendum 2026-10-26). Since the group's retirement those ids carry a
+negated `if` or loop (journal 749).
 
 A return producer hid a comma list (DD#31) the same way, and a pipe or a
 redirect on one crashed the compiler. The list holds a write, so each now gets
@@ -727,10 +760,12 @@ An fd tag hid a redirect from the same checks. They saw only operator tokens,
 so in `{ … } 2>f` the `2` began a new statement: SB5011 "command '2' not
 found" at statement level, SB4022 on a last stage, and a parser ICE after a
 `-`. `2>f` on a compound now gets `>f`'s verdict, code and position wherever
-the compound stands (csfx.12-csfx.18). A digit word with a blank before the
+the compound stands (csfx.12-csfx.18; csfx.12, csfx.14 and csfx.18 retired
+with the group, csfx.21 replaces csfx.14). A digit word with a blank before the
 operator is not a tag, so `{ … } 2 >f` still starts a new statement at the
-`2` in that historical measurement (csfx.19). The source group now
-requires rejection under `retire-command-groups`. DD71's 2026-11-09
+`2` in that historical measurement (csfx.19). ~~The source group now
+requires rejection under `retire-command-groups`.~~ The source group is now
+SB4082, so csfx.19 carries an `if` (journal 749). DD71's 2026-11-09
 boundary rule allows a following statement after an otherwise legal
 completed construct without another separator; it does not make `2`
 a valid command. `q-statement-form-residuals` owns that non-group
@@ -739,10 +774,12 @@ boundary rule, not preservation of this retired-group fixture.
 At this implementation's landing, SB4023 still did not see through `!`:
 `! { /bin/false } && echo y` printed `y` (bng.22), where `{ /bin/false } &&
 echo y` was SB4023. The accepted command-group retirement above now
-requires the negated group to reject; enforcement is pending in
-`retire-command-groups`. A negated loop also slips past SB4023 (c4);
+requires the negated group to reject; ~~enforcement is pending in
+`retire-command-groups`~~ it is SB4082 (bng.27, journal 749). A negated loop
+also slips past SB4023 (c4);
 DD68's no-result rule now requires its rejection too, with enforcement
 pending in `q-compound-as-condition`. The former exception is not an
 ongoing language permission.
 
-Specs: errors.sh rdr.50-rdr.57, csfx.9-csfx.20. Journal 537.
+Specs: errors.sh rdr.50-rdr.57, csfx.9-csfx.11, csfx.13, csfx.15-csfx.17,
+csfx.19-csfx.21. Journal 537; journal 749 retired the group ids.

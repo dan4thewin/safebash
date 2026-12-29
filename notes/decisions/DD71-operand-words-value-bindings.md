@@ -284,10 +284,13 @@ SB4025, which the keyword spelling `if int n=$(cmd); then` already got.
 At that implementation's landing, outside a header a `{` did not end a
 declaration (decide-and-report): `int n=1 { … }` stayed SB4014, while
 the untyped `s=x { echo hi }` split into a binding and a group.
-Those source groups now require rejection under `retire-command-groups`,
-with advice about the block rather than the valid variable name.
+Group retirement (journal 749) rejects both: a `{` now ends a declaration
+everywhere, and either spelling is SB4082, whose advice concerns the
+block (end the binding, then write the commands without braces) rather
+than the valid variable name.
 The 2026-11-09 boundary rule above settles the separate non-group
 assignment/declaration asymmetry; `q-statement-form-residuals` owns its
 pending implementation. Neither refusal changes the operand-word rule.
 
-Specs: errors.sh 71.1-71.9. Journal 537.
+Specs: errors.sh 71.1-71.8 and brace.sh bc.h20-bc.h22 (71.9, the
+statement-level SB4014, retired with it). Journal 537.

@@ -265,9 +265,11 @@ subsequent 2026-11-08 ruling rejects arithmetic prefixes. Operand captures
 remain checked, including inside an arithmetic write; lowering that write
 cannot create permission to suppress a command nested in its expression.
 
-The ban on compound prefixes is enforced: `-` before a `{ }` group, an
-`if`, a loop or a `[[ ]]` dispatch is SB4014 at the `-`, naming where the
-prefix belongs (`retire-suppression-on-compounds`, journal 741).
+The ban on compound prefixes is enforced: `-` before ~~a `{ }` group,~~ an
+`if` (including a conditional block), a loop or a `[[ ]]` dispatch is SB4014
+at the `-`, naming where the prefix belongs (`retire-suppression-on-compounds`,
+journal 741). Since the group's retirement, `- { … }` is the group's own
+SB4082 (journal 749).
 DD88/DD101 capture conditions remain
 legal handling forms; they do not license an outer assignment `-`.
 No body, operand, taint or fatal-fault boundary changes.
@@ -507,7 +509,8 @@ than the command that caused entry to the branch.
 ### Conditional-block shorthand (DG, 2026-11-09)
 
 `cmd && { a; b }` is exactly `if cmd { a; b }`; the previously accepted
-`cmd || { a; b }` is exactly `if ! cmd { a; b }`. DD70 records the
+`cmd || { a; b }` is exactly ~~`if ! cmd { a; b }`~~
+`if cmd { } else { a; b }` (DG, 2026-12-29). DD70 records the
 grammar: these are `if` bodies, not general command groups.
 
 The command's result selects the body once, and a skipped body does
@@ -519,15 +522,17 @@ last one. The shorthand must not catch a bare body command's failure.
 Bindings, taint flow, `return`, `break` and `continue` behave exactly as
 in the corresponding `if`, with no new function or process boundary.
 `$?`, `$(status)` and the DD126 latches follow that same `if` flow,
-including negation's status transformation in the `||` spelling. There
-is no special raw-status exception for a braced failure block, nor new
-permission after the construct.
+~~including negation's status transformation in the `||` spelling~~ so
+the `||` block, an `else` body, reads the command's own failing status.
+There is no special raw-status exception for a braced failure block, nor
+new permission after the construct.
 
-**Enforcement pending:** `retire-command-groups` owns both shorthands
-and removal of general source groups (journal 596). DD68's subsequent
-no-result ruling applies to these `if` shorthands too; consuming the
-construct's own result is rejected. That enforcement remains in
-`q-compound-as-condition` (journal 597).
+~~**Enforcement pending:** `retire-command-groups` owns both shorthands
+and removal of general source groups (journal 596).~~ Both shorthands and
+the removal of general source groups are implemented (journal 749). DD68's
+subsequent no-result ruling applies to these `if` shorthands too;
+consuming the construct's own result is rejected. That enforcement remains
+in `q-compound-as-condition` (journal 597).
 
 ### Evaluation order (DG, 2026-11-06)
 

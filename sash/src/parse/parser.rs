@@ -25,7 +25,9 @@ use super::expr::{
     is_identifier, keyword_to_str, parse_array_literal, parse_assignment_value, parse_expr,
     parse_operand_word, parse_subscript_index, span_from,
 };
-use super::lexer::{advance_line_col, has_bare_spelling, FnNames, LexSpan, Origin, Scanner, Tok};
+use super::lexer::{
+    advance_line_col, has_bare_spelling, FnNames, JuxtaposedAfter, LexSpan, Origin, Scanner, Tok,
+};
 use crate::diagnostic::Diagnostic;
 use crate::ir::*;
 use crate::legible;
@@ -50,7 +52,7 @@ fn take_handler(
     // A handler body gets the main list's rejected-construct check: without
     // it every dropped operator reached codegen as an ICE.
     for stmt in body.iter() {
-        check_rejected(stmt, diags);
+        check_rejected(stmt, scanner, diags);
     }
     match spans.get(&kind) {
         Some(prev) => diags.push(parse_error(
@@ -330,7 +332,7 @@ fn parse_top_level_item(
     match parse_statement_here(scanner) {
         // Constructs parsed only so they can be reported, not accepted.
         Ok(stmt) => {
-            check_rejected(&stmt, diags);
+            check_rejected(&stmt, scanner, diags);
             program.statements.push(stmt);
         }
         Err(d) => {
@@ -387,9 +389,58 @@ fn parse_statement_inner(scanner: &mut Scanner) -> Result<Statement, Diagnostic>
     reject_arith_comma_list_op(&stmt, scanner)?;
 
     if is_compound(&stmt.kind) {
-        reject_compound_postfix(stmt, scanner)
-    } else {
-        maybe_wrap_redirects(scanner, stmt)
+        return reject_compound_postfix(stmt, scanner);
+    }
+    maybe_wrap_redirects(scanner, stmt)
+}
+
+/// Record a `{` that stands straight after the chain just parsed, with no
+/// `;`, newline or operator between them: `echo a { echo z }`. It opens a
+/// group, which SB4082 refuses with advice for what it stood after
+/// ([`juxtaposed_after`]). After a closing `}`, `))` or `]]` a group is merely
+/// another group. Only a header condition's own list may end at a `{`, which
+/// opens its body (DD#68).
+fn note_juxtaposed_brace(scanner: &mut Scanner, chain: &Statement) {
+    if scanner.in_header_list() || !matches!(scanner.peek().token, Tok::LBrace) {
+        return;
+    }
+    if let Some(after) = juxtaposed_after(chain, scanner.just_closed_arith_command()) {
+        let start = scanner.peek().span.start;
+        let at = span_from(scanner, start);
+        scanner.note_juxtaposed_brace(at, after);
+    }
+}
+
+/// What a `{` straight after `stmt` stands after, or `None` when `stmt` ends
+/// at a closer of its own: a block's `}`, an arithmetic command's `))` or a
+/// test's `]]`. A statement written straight after a closer is already a
+/// statement of its own (`fn f { a } b`, `(( a = 1 )) b`), so a `{` there was
+/// not meant as an argument. `arith_closed` says the chain ended at a `))`,
+/// which lowering a mutating `(( … ))` to an assignment erases.
+///
+/// **Total over `StmtKind` — do not add a wildcard.**
+fn juxtaposed_after(stmt: &Statement, arith_closed: bool) -> Option<JuxtaposedAfter> {
+    match &stmt.kind {
+        StmtKind::If(_)
+        | StmtKind::While(_)
+        | StmtKind::CFor(_)
+        | StmtKind::For(_)
+        | StmtKind::Case(_)
+        | StmtKind::Function(_)
+        | StmtKind::Group(_)
+        | StmtKind::ArithTest(_) => None,
+        StmtKind::Command(c) if is_bracket_test(c) => None,
+        StmtKind::Command(_) | StmtKind::Redirected(_) => Some(JuxtaposedAfter::Words),
+        StmtKind::Assignment(_) if arith_closed => None,
+        StmtKind::Assignment(_) | StmtKind::Declaration(_) => Some(JuxtaposedAfter::Binding),
+        StmtKind::Pipeline(p) => p
+            .commands
+            .last()
+            .and_then(|s| juxtaposed_after(s, arith_closed)),
+        StmtKind::List(l) => juxtaposed_after(&l.right, arith_closed),
+        StmtKind::Suppressed(inner)
+        | StmtKind::Negated(inner)
+        | StmtKind::ReturnProducer(inner) => juxtaposed_after(inner, arith_closed),
     }
 }
 
@@ -542,40 +593,200 @@ fn stray_keyword_message(tok: &Tok) -> Option<String> {
     })
 }
 
+/// A composition that may follow a command but not a compound command.
+#[derive(Clone, Copy)]
+enum Postfix {
+    Redirect,
+    Pipe,
+    ListOp,
+    Background,
+}
+
+/// The postfix at the cursor, if any; `None` is a statement's end. An
+/// fd-tagged redirect (`2>f`) has no operator token, so the token test alone
+/// cannot see it. Unchecked, the `2` began a new statement and drew SB5011
+/// "command '2' not found".
+fn postfix_at(scanner: &mut Scanner) -> Option<Postfix> {
+    if binding_fd_word(scanner).is_some() {
+        return Some(Postfix::Redirect);
+    }
+    postfix_after(&scanner.peek().token)
+}
+
+/// [`postfix_at`] for a token already in hand.
+fn postfix_after(next: &Tok) -> Option<Postfix> {
+    if is_redirect_op(next) {
+        return Some(Postfix::Redirect);
+    }
+    match next {
+        Tok::Pipe => Some(Postfix::Pipe),
+        Tok::AndAnd | Tok::OrOr => Some(Postfix::ListOp),
+        Tok::Amp => Some(Postfix::Background),
+        _ => None,
+    }
+}
+
 /// SB4021–SB4024 reject all postfix composition on compound commands.
 /// Sash idiom: wrap the compound in a function for composition.
 fn reject_compound_postfix(
     stmt: Statement,
     scanner: &mut Scanner,
 ) -> Result<Statement, Diagnostic> {
-    // An fd-tagged redirect (`2>f`) has no operator token, so the token table
-    // below cannot see it. Unchecked, the `2` began a new statement and drew
-    // SB5011 "command '2' not found".
-    if binding_fd_word(scanner).is_some() {
-        return Err(compound_redirect_error(stmt.span));
-    }
-    match compound_postfix_rejection(&scanner.peek().token, stmt.span) {
-        Some(err) => Err(err),
+    match postfix_at(scanner) {
+        Some(postfix) => Err(compound_postfix_error(postfix, &stmt)),
         None => Ok(stmt),
     }
 }
 
-/// Lookup table: which diagnostic a particular trailing token should raise
-/// after a compound command. None ⇒ allowed (statement terminator).
-fn compound_postfix_rejection(next: &Tok, span: Span) -> Option<Diagnostic> {
-    if is_redirect_op(next) {
-        return Some(compound_redirect_error(span));
+/// The diagnostic for `postfix` after the compound `stmt`. A source `{ }`
+/// group is no compound but a retired spelling, so it is told so (SB4082).
+fn compound_postfix_error(postfix: Postfix, stmt: &Statement) -> Diagnostic {
+    if is_braced_group(stmt) {
+        return group_postfix_error(postfix, stmt.span);
     }
-    if matches!(next, Tok::Pipe) {
-        return Some(compound_pipe_error(span));
+    match postfix {
+        Postfix::Redirect => compound_redirect_error(stmt.span),
+        Postfix::Pipe => compound_pipe_error(stmt.span),
+        Postfix::ListOp => compound_list_op_error(stmt.span),
+        Postfix::Background => compound_background_error(stmt.span),
     }
-    if matches!(next, Tok::AndAnd | Tok::OrOr) {
-        return Some(compound_list_op_error(span));
+}
+
+/// A `{ … }` group the user wrote.
+fn is_braced_group(stmt: &Statement) -> bool {
+    matches!(&stmt.kind, StmtKind::Group(g) if g.origin == GroupOrigin::Braced)
+}
+
+/// SB4082 — a source `{ … }` group (DD#68). Braces delimit a body and nothing
+/// else. A group added neither a scope nor a status of its own, so each use
+/// has a plainer spelling, which `advice` names for where the group stands.
+fn group_error(span: Span, advice: &str) -> Diagnostic {
+    parse_error(
+        span,
+        "SB4082",
+        format!(
+            "a `{{ … }}` group isn't a sash command — braces only delimit a body (of an \
+             `if`, a loop, a function, or `cmd && {{ … }}` / `cmd || {{ … }}`); {advice}"
+        ),
+    )
+}
+
+/// SB4082 for a postfix on a source group: the composition, written without
+/// one.
+fn group_postfix_error(postfix: Postfix, span: Span) -> Diagnostic {
+    let advice = match postfix {
+        Postfix::Redirect => "make the commands a function and redirect its call",
+        Postfix::Pipe => "make the commands a function and put its call in the pipeline",
+        Postfix::ListOp => "write the commands as statements and test the last: `a; b && c`",
+        Postfix::Background => "make the commands a function and background its call",
+    };
+    group_error(span, advice)
+}
+
+/// Where a source `{ … }` group stands with nothing after it, which decides
+/// SB4082's advice. A group with a postfix is refused as it is parsed
+/// ([`group_postfix_error`]); these are found on the finished statement
+/// ([`check_rejected`]), which does not abort it.
+#[derive(Clone, Copy)]
+enum GroupPlace {
+    /// A statement of its own, in any body: `{ a; b }`.
+    Statement,
+    /// Under a `-`: `- { a; b }`.
+    Dash,
+    /// Under a `!`: `! { a; b }`.
+    Bang,
+    /// A capture's producer: `$( { a; b } )`.
+    Producer,
+    /// Straight after a command's words, wherever that stands:
+    /// `echo a { b }` ([`note_juxtaposed_brace`]).
+    Juxtaposed,
+    /// Straight after a binding: `n=1 { b }`, `int n=1 { b }`.
+    AfterBinding,
+}
+
+impl GroupPlace {
+    fn advice(self) -> &'static str {
+        match self {
+            GroupPlace::Statement => {
+                "a group adds no scope, so write its commands as ordinary statements"
+            }
+            GroupPlace::Dash => "put the `-` on each command whose failure you mean to discard",
+            GroupPlace::Bang => "make the commands a function and negate its call: `! name`",
+            GroupPlace::Producer => {
+                "a capture holds one producer, so make the commands a function \
+                 (`fn name { … }`) and capture its call: `$(name)`"
+            }
+            GroupPlace::Juxtaposed => {
+                "nothing separates this one from the statement before it — quote \
+                 the `{` (`'{'`) to pass it as an argument, or end that statement \
+                 (`;` or a newline) and write the commands without braces"
+            }
+            GroupPlace::AfterBinding => {
+                "nothing separates this one from the statement before it — end \
+                 that statement (`;` or a newline) and write the commands \
+                 without braces"
+            }
+        }
     }
-    if matches!(next, Tok::Amp) {
-        return Some(compound_background_error(span));
+}
+
+/// Where a group among `parent`'s structural children stands.
+///
+/// **Total over `StmtKind` — do not add a wildcard.** A new kind with a body
+/// must say what a group there would have meant.
+fn group_place(parent: &Statement) -> GroupPlace {
+    match &parent.kind {
+        StmtKind::Suppressed(_) => GroupPlace::Dash,
+        StmtKind::Negated(_) => GroupPlace::Bang,
+        StmtKind::Pipeline(p) if p.negated => GroupPlace::Bang,
+        StmtKind::Pipeline(_)
+        | StmtKind::Assignment(_)
+        | StmtKind::Declaration(_)
+        | StmtKind::Command(_)
+        | StmtKind::If(_)
+        | StmtKind::While(_)
+        | StmtKind::CFor(_)
+        | StmtKind::For(_)
+        | StmtKind::Case(_)
+        | StmtKind::Function(_)
+        | StmtKind::Redirected(_)
+        | StmtKind::List(_)
+        | StmtKind::Group(_)
+        | StmtKind::ArithTest(_)
+        | StmtKind::ReturnProducer(_) => GroupPlace::Statement,
     }
-    None
+}
+
+/// SB4082 if `stmt` is a source group standing at `place` — or straight after
+/// a statement, which overrides where that is.
+fn source_group_error(
+    stmt: &Statement,
+    place: GroupPlace,
+    scanner: &Scanner,
+) -> Option<Diagnostic> {
+    let place = match scanner.juxtaposed_brace(stmt.span) {
+        Some(JuxtaposedAfter::Words) => GroupPlace::Juxtaposed,
+        Some(JuxtaposedAfter::Binding) => GroupPlace::AfterBinding,
+        None => place,
+    };
+    is_braced_group(stmt).then(|| group_error(stmt.span, place.advice()))
+}
+
+/// SB4082 for each source group among `parent`'s immediate children: the
+/// statements of its bodies and the producers of its captures.
+fn child_group_errors(parent: &Statement, scanner: &Scanner) -> Vec<Diagnostic> {
+    let place = group_place(parent);
+    let structural = parent
+        .structural_bodies()
+        .into_iter()
+        .flatten()
+        .filter_map(|s| source_group_error(s, place, scanner));
+    let producers = parent
+        .cmdsub_bodies()
+        .into_iter()
+        .flatten()
+        .filter_map(|s| source_group_error(s, GroupPlace::Producer, scanner));
+    structural.chain(producers).collect()
 }
 
 /// SB4021 — a redirect on a compound command. Keyed on what follows the
@@ -628,6 +839,9 @@ fn compound_background_error(span: Span) -> Diagnostic {
 
 /// Check if a statement kind is a compound command.
 ///
+/// A source `{ … }` group counts, so a postfix on one reaches
+/// [`compound_postfix_error`], which refuses the group itself (SB4082).
+///
 /// A comma with a write, `(( a++, a < 3 ))`, lowers to a group so each part
 /// can be its own statement (DD#31), but it is still one arithmetic command:
 /// it takes the answers `(( a++ ))` takes, which name it by its write ("a
@@ -663,8 +877,23 @@ fn reject_arith_comma_list_op(stmt: &Statement, scanner: &mut Scanner) -> Result
     Ok(())
 }
 
-/// Parse a list of statements until a stop token.
+/// Parse a body's statements until a stop token.
 fn parse_body_until(scanner: &mut Scanner, stop: &[Tok]) -> Result<Body, Diagnostic> {
+    parse_list_until(scanner, stop, false)
+}
+
+/// Parse a list of statements until a stop token: a body, or with `header`
+/// a control-flow header's own condition list, where a `cmd && { … }` block
+/// is refused ([`Scanner::set_header_list`]). The outer setting is restored
+/// even when the list fails, because recovery parses on.
+fn parse_list_until(scanner: &mut Scanner, stop: &[Tok], header: bool) -> Result<Body, Diagnostic> {
+    let outer = scanner.set_header_list(header);
+    let list = collect_list_until(scanner, stop);
+    scanner.set_header_list(outer);
+    list
+}
+
+fn collect_list_until(scanner: &mut Scanner, stop: &[Tok]) -> Result<Body, Diagnostic> {
     let start = scanner.peek().span.start;
     let span = span_from(scanner, start);
     let mut stmts = Vec::new();
@@ -700,7 +929,7 @@ fn tok_eq(a: &Tok, b: &Tok) -> bool {
 /// it ([`condition_shape_fault`]).
 fn parse_compound_list(scanner: &mut Scanner, stop: &[Tok]) -> Result<Body, Diagnostic> {
     scanner.enter_header();
-    let result = parse_body_until(scanner, stop);
+    let result = parse_list_until(scanner, stop, true);
     scanner.exit_header();
     let list = result?;
     if list.is_empty() {
@@ -742,9 +971,11 @@ fn missing_condition_error(scanner: &mut Scanner) -> Diagnostic {
 /// statement of the list, an `&&`/`||` operand, a pipeline stage, or under a
 /// `-`, `!` or `return`. A `{ }` group is SB4027 (DD#68) and a `[[ ]]`
 /// dispatch SB4028 (DD#66(b)). Judging only the list's own statements let
-/// `while - { … }`, `if a && { b } { … }`, `if - [[ $x == a { … } ]] { … }`
+/// `while - { … }`, `if a && ! { b } { … }`, `if - [[ $x == a { … } ]] { … }`
 /// and a keyword `elif { … }; then` through, and the dispatch rule was checked
-/// for `if` and `while` but never for either `elif`.
+/// for `if` and `while` but never for either `elif`. (`if a && { b } { … }`
+/// is the conditional shorthand, an `if`, which the header list refuses as it
+/// parses it: [`and_or_block`].)
 ///
 /// Whether a statement is a dispatch, wrapped or bare, is `dispatch_in`'s call
 /// here as at every single-operand position, so no position judges it with a
@@ -1652,14 +1883,14 @@ fn at_declaration_end(scanner: &mut Scanner) -> bool {
                 | Tok::AmpGt
                 | Tok::HereString
         )
-        // In a control-flow header a `{` opens the body (DD#68), so it
-        // ends the declaration as it ends a command's words there
-        // (`brace_after_word`). Taking it as the next declarator name
-        // reported SB4014 on `if int n=$(cmd) {`, which DD#88 makes
-        // SB4025. Outside a header the `{` is left alone: whether
-        // `int n=1 { … }` is a declaration and a block, as `n=1 { … }`
-        // is an assignment and a block, is q-statement-form-residuals.
-        || (scanner.in_header() && matches!(scanner.peek().token, Tok::LBrace))
+        // A `{` ends the declaration wherever it stands. In a control-flow
+        // header it opens the body (DD#68), as it ends a command's words
+        // there (`brace_after_word`); taking it as the next declarator name
+        // reported SB4014 on `if int n=$(cmd) {`, which DD#88 makes SB4025.
+        // Elsewhere it opens a group, which SB4082 refuses with advice about
+        // the block, where SB4014 "expected variable name" pointed at a
+        // complete declaration (`int n=1 { echo hi }`).
+        || matches!(scanner.peek().token, Tok::LBrace)
 }
 
 /// Parse one `name`, `name=value`, or `name=(array)` within a declaration
@@ -1774,6 +2005,7 @@ fn parse_arith_stmt(scanner: &mut Scanner) -> Result<Statement, Diagnostic> {
     scanner.next(); // consume ((
 
     let expr = parse_arith_command(scanner, span)?;
+    scanner.note_arith_command_end();
     let stmt = lower_arith_command(expr, span);
     Ok(stmt)
 }
@@ -1861,15 +2093,34 @@ fn parse_return_producer_head(scanner: &mut Scanner) -> Result<Statement, Diagno
     }
 }
 
+/// The SB4014 text for a `return` given no status producer (DD#74).
+const RETURN_PRODUCER_TEXT: &str =
+    "return: expected a status producer (a command, `[[ … ]]`, or `(( … ))`)";
+
 /// SB4014 — `return` was given something that is neither a status *producer*
 /// (DD#74) nor a status *value*. Shared by the guard in `parse_return` and the
 /// `None` arm below so the sentence exists once.
 fn return_producer_error(span: Span) -> Diagnostic {
-    parse_error(
-        span,
-        "SB4014",
-        "return: expected a status producer (a command, `[[ … ]]`, or `(( … ))`)".to_string(),
-    )
+    parse_error(span, "SB4014", RETURN_PRODUCER_TEXT.to_string())
+}
+
+/// What a folded `return` producer may not be. The conditional shorthand
+/// folds into an `if` (`return a && { b }`), which produces no status
+/// (SB4014), and a trailing `&` folds outermost, so one test covers `return
+/// A &`, `return ! A &` and `return A && B &`: the function would return
+/// success for a producer that has not finished (SB4024).
+fn return_producer_fault(folded: &Statement, span: Span) -> Option<Diagnostic> {
+    if matches!(folded.kind, StmtKind::If(_)) {
+        return Some(parse_error(
+            span,
+            "SB4014",
+            format!(
+                "{RETURN_PRODUCER_TEXT} — `cmd && {{ … }}` and `cmd || {{ … }}` are `if` \
+                 statements, which produce no status; put the `return` inside the block"
+            ),
+        ));
+    }
+    is_background_job(folded).then(|| background_status_error(span, "return"))
 }
 
 /// The non-producer path: `return`, `return 7`, `return $?`, `return "5"` —
@@ -1924,11 +2175,8 @@ fn parse_return(scanner: &mut Scanner) -> Result<Statement, Diagnostic> {
     // `parse_return_value_form` raises live, so probing the message found
     // the other one and read as proof this arm worked.
     let folded = maybe_wrap_redirects(scanner, producer)?;
-    // A trailing `&` folds outermost, so this one test covers `return A &`,
-    // `return ! A &` and `return A && B &`: the function would return success
-    // for a producer that has not finished.
-    if is_background_job(&folded) {
-        return Err(background_status_error(span, "return"));
+    if let Some(fault) = return_producer_fault(&folded, span) {
+        return Err(fault);
     }
     Ok(Statement::new(
         StmtKind::ReturnProducer(Box::new(folded)),
@@ -1952,7 +2200,9 @@ fn parse_negated(scanner: &mut Scanner) -> Result<Statement, Diagnostic> {
     //
     // DD#70 names the unit as one command, `[[ ]]` or `(( ))`. A compound is
     // accepted here as it always has been; whether it should be is the open
-    // question in `notes/tasks/q-compound-as-condition.md`.
+    // question in `notes/tasks/q-compound-as-condition.md`. A source `{ … }`
+    // group is no compound but a retired spelling, refused (SB4082) under a
+    // `!` as anywhere else.
     let stmt = dispatch_statement(scanner, Reach::Unit)?;
     // DD#66(b): `! [[ dispatch ]]` — the dispatch is statement-only, through
     // a `-` too, so `! - [[ … ]]` names the dispatch rather than the `-`.
@@ -1980,7 +2230,7 @@ fn parse_negated(scanner: &mut Scanner) -> Result<Statement, Diagnostic> {
     // pipeline is always still ahead as a trailing `|`. Escape hatch: wrap the
     // pipeline in a function and negate the function.
     if matches!(scanner.peek().token, Tok::Pipe) {
-        return Err(negate_pipeline_error(span));
+        return Err(negated_pipe_error(&stmt, span));
     }
     // Wrap the single unit in a negated 1-command pipeline.
     Ok(Statement::new(
@@ -1990,6 +2240,15 @@ fn parse_negated(scanner: &mut Scanner) -> Result<Statement, Diagnostic> {
         }),
         span,
     ))
+}
+
+/// SB4040 for `! X | …` — or SB4082 when `X` is a source `{ … }` group,
+/// which no pipeline takes, negated or not.
+fn negated_pipe_error(stmt: &Statement, span: Span) -> Diagnostic {
+    if is_braced_group(stmt) {
+        return group_postfix_error(Postfix::Pipe, stmt.span);
+    }
+    negate_pipeline_error(span)
 }
 
 /// SB4040: `!` may only negate the **terminal** segment of a pipeline (DD#70).
@@ -2120,6 +2379,23 @@ fn compound_suppression_message(compound: &str, example: &str) -> String {
     )
 }
 
+/// A `-` before a group. A source `{ … }` there is SB4082's
+/// ([`child_group_errors`]). DD#31's split `(( a++, … ))` is one arithmetic
+/// statement, and a `-` has nothing to discard on it (SB4014).
+fn group_suppression_error(span: Span, origin: GroupOrigin) -> Option<Diagnostic> {
+    match origin {
+        GroupOrigin::Braced => None,
+        GroupOrigin::ArithComma => Some(parse_error(
+            span,
+            "SB4014",
+            "`-` has nothing to discard on an arithmetic statement — a write produces \
+             no result, and a comparison must be consumed by a condition (DD#31). \
+             Drop the `-`"
+                .to_string(),
+        )),
+    }
+}
+
 /// The SB4076 text for a `-` before a control transfer (DD#55).
 fn transfer_suppression_message(word: &str, transfer: crate::ssa::ControlTransfer) -> String {
     use crate::ssa::ControlTransfer as T;
@@ -2134,18 +2410,20 @@ fn transfer_suppression_message(word: &str, transfer: crate::ssa::ControlTransfe
     format!("`-` has nothing to discard on `{word}` — {why}. Drop the `-`")
 }
 
-/// DD#55: a `-` prefixes one command. A compound — a `{ }` group, `if`, a
-/// loop or a `[[ ]]` dispatch — is not one (SB4014), and a control transfer
-/// has no failure of its own to discard (SB4076). Located at the `-`.
+/// DD#55: a `-` prefixes one command. A compound — an `if` (the conditional
+/// shorthand `cmd && { … }` included), a loop or a `[[ ]]` dispatch — is not
+/// one (SB4014), and a control transfer has no failure of its own to discard
+/// (SB4076). Located at the `-`. A source `{ … }` group under a `-` is
+/// SB4082's ([`child_group_errors`]).
 ///
 /// Judged on the finished statement, from [`check_rejected`], rather than as
 /// a fatal error at the `-`. A fatal error inside a `{ }` body aborts the
 /// whole top-level statement, and recovery then reports its closing `}` as
 /// SB4072 (`bug-parse-error-in-block-cascades-sb4072`). A form another rule
-/// already forbids keeps that rule's answer: `! - {` (SB4019), `- { } 2>f`
-/// (SB4021), `a | - exit` (SB4022), `- exit &` (SB4024), `- exit 2>f`
+/// already forbids keeps that rule's answer: `! - {` (SB4019), `- if a { b }
+/// 2>f` (SB4021), `a | - exit` (SB4022), `- exit &` (SB4024), `- exit 2>f`
 /// (SB4046) all fail during parsing, before this runs, and `$(- exit)` is
-/// SB5113's, because [`check_rejected`] does not enter a capture.
+/// SB5113's, because this walk does not enter a capture.
 ///
 /// **Total over `StmtKind` — do not add a wildcard.** A new compound must
 /// be classified here, not admitted by default.
@@ -2155,8 +2433,7 @@ fn suppression_target_error(stmt: &Statement) -> Option<Diagnostic> {
     };
     let target = dash_target(inner);
     let (compound, example) = match &target.kind {
-        StmtKind::Group(_) => ("a `{ }` group", "{ - cmd }"),
-        StmtKind::If(_) => ("an `if`", "if … { - cmd }"),
+        StmtKind::If(_) => (crate::ir::IF_NOUN, "if … { - cmd }"),
         StmtKind::While(w) if w.until => ("an `until` loop", "until … { - cmd }"),
         StmtKind::While(_) => ("a `while` loop", "while … { - cmd }"),
         StmtKind::For(_) | StmtKind::CFor(_) => ("a `for` loop", "for … { - cmd }"),
@@ -2177,6 +2454,7 @@ fn suppression_target_error(stmt: &Statement) -> Option<Diagnostic> {
                 transfer_suppression_message(name, transfer),
             ));
         }
+        StmtKind::Group(g) => return group_suppression_error(stmt.span, g.origin),
         // One command's status, or a statement `-` never reaches here:
         // `dash_target` descends a list, `push_suppression_into_pipeline`
         // moves a pipeline's `-` onto its first stage, and a declaration or
@@ -3578,10 +3856,11 @@ fn command_from_words(mut name: Expr, mut args: Vec<Expr>) -> Result<Command, Di
 /// Adjacency is the discriminator. `echo a{echo z}` glues the brace to the
 /// word, which in bash is a literal `a{echo z}`; sash used to end the command
 /// there and open an anonymous group, so it silently printed `a` then `z`.
-/// That is SB4071. A *spaced* `{` (`cmd || { a; b; }`) reads as a deliberate
-/// group and still terminates the list, as does any `{` inside a control-flow
-/// header, where it opens the block body (DD#68) — `if /bin/true a{echo y}`
-/// stays legal even though the brace is adjacent.
+/// That is SB4071. A *spaced* `{` ends the command and opens a group, which
+/// SB4082 refuses with advice for that place ([`note_juxtaposed_brace`]). Any
+/// `{` inside a control-flow header ends the command too, because it opens
+/// the block body (DD#68) — `if /bin/true a{echo y}` stays legal even though
+/// the brace is adjacent.
 fn brace_after_word(scanner: &mut Scanner) -> Result<bool, Diagnostic> {
     if scanner.in_header() || !scanner.next_is_adjacent() {
         return Ok(false);
@@ -3591,8 +3870,8 @@ fn brace_after_word(scanner: &mut Scanner) -> Result<bool, Diagnostic> {
         span_from(scanner, sp.start),
         "SB4071",
         "a `{` here is glued to the preceding word — bash would keep it \
-         literal, but sash would read it as a block. Quote it for a literal \
-         brace (`'a{b}'`), or put a space before it for a block"
+         literal, but in sash an unquoted `{` only opens a body. Quote it for \
+         a literal brace (`'a{b}'`)"
             .to_string(),
     ))
 }
@@ -3947,7 +4226,7 @@ fn statement_form_label(stmt: &Statement) -> Option<&'static str> {
 ///
 /// The advice is the statement's own: wrapping one in a function only moves
 /// it into the function's forked child. Compound commands (`if`, `for`,
-/// `match`) in a *non-final* stage are rejected by `compound_postfix_rejection`
+/// `match`) in a *non-final* stage are rejected by [`reject_compound_postfix`]
 /// (the `|` follows the compound, so the parser sees it as a postfix); in the
 /// *final* stage by `reject_nonconsuming_final_stage`. `&&`/`||` on a test
 /// stays legal — only the pipe discards the result.
@@ -4069,12 +4348,13 @@ fn head_builtin(stmt: &Statement) -> Option<(crate::ssa::BuiltinCmd, &str)> {
 /// through a `readline`/`read`.
 ///
 /// Every other compound is forked like bash's `( … )`: it reads the pipe and
-/// then throws away everything it assigned. `cmd | { readline g; }` ran, read
-/// a line into `g`, and left `g` unset with no diagnostic; `cmd | if readline
-/// g; then …; fi` took the right branch and still lost `g`. That is exactly
+/// then throws away everything it assigned. `cmd | if readline g; then …;
+/// fi` took the right branch and lost `g`, and `cmd | { readline g; }` read
+/// a line into `g` and left it unset, with no diagnostic. That is exactly
 /// the bundling DD#38 rejects `( … )` for, arriving through a different
 /// syntactic door — so it gets DD#38's answer, and SB4022's existing advice:
-/// wrap it in a function, which *is* a legal stage.
+/// wrap it in a function, which *is* a legal stage. A source `{ … }` group is
+/// no compound now but a retired spelling (SB4082), with the same advice.
 ///
 /// Runs after [`reject_statement_form_pipeline_stage`], which has specific
 /// wording for the statement forms and the in-process builtins. The default
@@ -4120,6 +4400,11 @@ fn reject_nonconsuming_final_stage(commands: &[Statement]) -> Result<(), Diagnos
             ),
         )),
         StmtKind::While(_) => Ok(()),
+        StmtKind::Group(g) if g.origin == GroupOrigin::Braced => Err(group_error(
+            last.span,
+            "consume the pipe with `while readline NAME { … }` or `read ARRAY`, or make \
+             the commands a function and put its call in the pipeline",
+        )),
         _ => Err(parse_error(
             last.span,
             "SB4022",
@@ -4179,7 +4464,8 @@ fn mixed_list_error(span: Span) -> Diagnostic {
 /// matching `ListOp`. `&` produces `Background` with a synthetic
 /// `true` right-hand side, or SB4024 for a job whose effect would be lost
 /// with its child ([`background_list_op`]); the binary ops parse one more
-/// operand each.
+/// operand each. A `{ … }` block on the right ends the chain as the `if` it
+/// spells ([`conditional_block`]).
 fn parse_trailing_list_op(
     scanner: &mut Scanner,
     mut left: Statement,
@@ -4201,7 +4487,12 @@ fn parse_trailing_list_op(
         };
         check_and_or_link(pipeline_operand, chain_op.as_ref(), &op, left.span)?;
         chain_op = Some(op.clone());
-        let right = parse_and_or_operand(scanner, spelling)?;
+        let right = match parse_and_or_operand(scanner, spelling)? {
+            AndOrRight::Operand(right) => *right,
+            AndOrRight::Block(block) => {
+                return conditional_block(scanner, left, op, block, spelling)
+            }
+        };
         pipeline_operand = plain_pipeline_span(&right);
         let span = left.span;
         left = Statement::new(
@@ -4229,6 +4520,7 @@ fn finish_list(scanner: &mut Scanner, left: Statement) -> Result<Statement, Diag
     if matches!(scanner.peek().token, Tok::Amp) {
         return background_list_op(scanner, left);
     }
+    note_juxtaposed_brace(scanner, &left);
     Ok(left)
 }
 
@@ -4268,11 +4560,22 @@ fn check_and_or_link(
     }
 }
 
-/// Consume a `&&` / `||` and parse its right operand.
-fn parse_and_or_operand(scanner: &mut Scanner, spelling: &str) -> Result<Statement, Diagnostic> {
+/// The right of a `&&` / `||`: an operand, or the block of the conditional
+/// shorthand `cmd && { … }` / `cmd || { … }`.
+enum AndOrRight {
+    Operand(Box<Statement>),
+    Block(Body),
+}
+
+/// Consume a `&&` / `||` and parse its right operand, or the block a `{` opens
+/// there.
+fn parse_and_or_operand(scanner: &mut Scanner, spelling: &str) -> Result<AndOrRight, Diagnostic> {
     let op_start = scanner.peek().span.start;
     scanner.next(); // consume && / ||
     skip_terminators(scanner);
+    if matches!(scanner.peek().token, Tok::LBrace) {
+        return and_or_block(scanner, spelling).map(AndOrRight::Block);
+    }
     // A missing right operand is a syntax error (SB4056), not an implicit
     // `true`. The old `.unwrap_or(true_cmd)` silently turned `echo a &&`
     // into `echo a && true`, which compiled and ran while bash rejects the
@@ -4294,7 +4597,101 @@ fn parse_and_or_operand(scanner: &mut Scanner, spelling: &str) -> Result<Stateme
     if let Some(d) = dispatch_in(&right) {
         return Err(dispatch_stmt_only_error(d.span));
     }
-    Ok(right)
+    Ok(AndOrRight::Operand(Box::new(right)))
+}
+
+/// The block of `cmd && { … }` / `cmd || { … }` (the `{` is at the cursor).
+///
+/// A header's own condition list refuses it (SB4027): the shorthand is an
+/// `if`, so it leaves no status for the header to test, and a `{` there
+/// cannot be told from the header's body. A body or capture nested in the
+/// header is not its list ([`Scanner::set_header_list`]).
+fn and_or_block(scanner: &mut Scanner, spelling: &str) -> Result<Body, Diagnostic> {
+    let start = scanner.peek().span.start;
+    let span = span_from(scanner, start);
+    // Parsed even when refused, so recovery resumes after its `}` rather
+    // than reporting that `}` as closing nothing (SB4072).
+    let block = parse_brace_block(scanner, span)?;
+    if scanner.in_header_list() {
+        return Err(parse_error(
+            span,
+            "SB4027",
+            format!(
+                "`cmd {spelling} {{ … }}` can't stand in a condition — it is an `if` \
+                 statement, which has no status to test; write the test as a `;`-list or \
+                 an `&&`/`||` list of commands (e.g. `if a && b {{ … }}`)"
+            ),
+        ));
+    }
+    Ok(block)
+}
+
+/// DD#68's conditional shorthand: `cmd && { … }` is `if cmd { … }`, and
+/// `cmd || { … }` is `if cmd { } else { … }`. `left` is the whole chain so
+/// far, so `a && b && { c }` is `if a && b { c }`.
+///
+/// The block ends the chain. What follows it is the postfix on an `if`, a
+/// compound (SB4021–SB4024), and its message names the shorthand the user
+/// wrote rather than an `if` they did not.
+fn conditional_block(
+    scanner: &mut Scanner,
+    left: Statement,
+    op: ListOp,
+    block: Body,
+    spelling: &str,
+) -> Result<Statement, Diagnostic> {
+    let span = left.span;
+    let origin = left.source.origin;
+    let condition = Body::new(vec![left], span).with_origin(origin);
+    let stmt = match op {
+        ListOp::And => make_if(span, condition, block, vec![], None),
+        ListOp::Or => make_if(
+            span,
+            condition,
+            Body::new(vec![], span),
+            vec![],
+            Some(block),
+        ),
+        ListOp::Background => unreachable!("`and_or_operator` yields only `&&` and `||`"),
+    };
+    match postfix_at(scanner) {
+        Some(postfix) => Err(block_postfix_error(postfix, span, spelling)),
+        None => Ok(stmt),
+    }
+}
+
+/// SB4021–SB4024 for a postfix on `cmd && { … }` / `cmd || { … }`.
+fn block_postfix_error(postfix: Postfix, span: Span, spelling: &str) -> Diagnostic {
+    let (code, what, advice) = match postfix {
+        Postfix::Redirect => (
+            "SB4021",
+            "a redirect",
+            "wrap it in a function and redirect the function's call",
+        ),
+        Postfix::Pipe => (
+            "SB4022",
+            "a pipe",
+            "wrap it in a function and pipe the function's call",
+        ),
+        Postfix::ListOp => (
+            "SB4023",
+            "`&&` / `||`",
+            "continue inside the braces, or write `if cmd { … } else { … }` for two branches",
+        ),
+        Postfix::Background => (
+            "SB4024",
+            "`&`",
+            "wrap it in a function and background the function's call",
+        ),
+    };
+    parse_error(
+        span,
+        code,
+        format!(
+            "{what} on `cmd {spelling} {{ … }}` isn't allowed — it is an `if` statement, \
+             a compound command; {advice}"
+        ),
+    )
 }
 
 /// Parse one `&&`/`||` chain operand or `|` stage: a command + its
@@ -4395,14 +4792,15 @@ fn wrap_pipeline_part(scanner: &mut Scanner, stmt: Statement) -> Result<Statemen
 /// A command absorbs its own redirects in `parse_simple_command`, so anything
 /// left here follows a statement that cannot take one: a test, an assignment,
 /// a declaration, an `attest`, or a compound — which arrives only as a `!`
-/// operand (`! { … } >f`). The redirects are collected rather than peeked at,
-/// so an fd-prefixed `2>f`, which has no operator token, is seen too.
+/// operand (`! if a { b } >f`), and is told SB4082 if it is a source `{ … }`
+/// group. The redirects are collected rather than peeked at, so an
+/// fd-prefixed `2>f`, which has no operator token, is seen too.
 fn reject_trailing_redirects(scanner: &mut Scanner, stmt: &Statement) -> Result<(), Diagnostic> {
     if parse_trailing_redirects(scanner, stmt.span)?.is_empty() {
         return Ok(());
     }
     if is_compound(&stmt.kind) {
-        return Err(compound_redirect_error(stmt.span));
+        return Err(compound_postfix_error(Postfix::Redirect, stmt));
     }
     let what = redirect_reject_noun(&stmt.kind);
     Err(parse_error(
@@ -4556,9 +4954,10 @@ fn background_list_op(scanner: &mut Scanner, left: Statement) -> Result<Statemen
 /// as the assignment it is. A function definition under `&` is SB5071's.
 ///
 /// A compound gets the answer `reject_compound_postfix` gives the `&` right
-/// after one. It reaches here only under `!`, whose one-command wrapper hid
-/// it from that check: `! { … } &`, `a && ! if … { … } &`. That arm was an
-/// ICE claiming no compound could arrive, and those programs reached it.
+/// after one, SB4082 for a source group included. It reaches here only under
+/// `!`, whose one-command wrapper hid it from that check: `! { … } &`,
+/// `a && ! if … { … } &`. That arm was an ICE claiming no compound could
+/// arrive, and those programs reached it.
 ///
 /// **Total over `StmtKind` on purpose — do not add a wildcard.** A new kind
 /// must say whether a fork loses what it does.
@@ -4581,7 +4980,7 @@ fn background_fault(stmt: &Statement) -> Option<Diagnostic> {
         | StmtKind::CFor(_)
         | StmtKind::For(_)
         | StmtKind::Case(_)
-        | StmtKind::Group(_) => Some(compound_background_error(stmt.span)),
+        | StmtKind::Group(_) => Some(compound_postfix_error(Postfix::Background, stmt)),
         StmtKind::ReturnProducer(_) => unreachable!(
             "ICE: a return producer reached background_fault — parse_return folds the \
              producer's own `&` and refuses it (SB4024)"
@@ -4828,12 +5227,16 @@ fn expect_word(scanner: &mut Scanner, span: Span, msg: &str) -> Result<String, D
 }
 
 /// Check for rejected constructs in a parsed statement.
-fn check_rejected(stmt: &Statement, diags: &mut Vec<Diagnostic>) {
+fn check_rejected(stmt: &Statement, scanner: &Scanner, diags: &mut Vec<Diagnostic>) {
     walk_exprs(stmt, &mut |expr| {
         check_rejected_expr(expr, diags);
     });
     walk_scoped_structural_stmts(std::slice::from_ref(stmt), "", &mut |s, _| {
         diags.extend(suppression_target_error(s));
+    });
+    diags.extend(source_group_error(stmt, GroupPlace::Statement, scanner));
+    walk_stmt_tree(std::slice::from_ref(stmt), &mut |s| {
+        diags.extend(child_group_errors(s, scanner));
     });
 }
 

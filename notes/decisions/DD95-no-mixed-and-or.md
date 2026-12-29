@@ -5,8 +5,8 @@ status: accepted
    within tests, or procedural `if`/dispatch structure between commands.
 2. Both operators short-circuit: an unreached operand has no evaluation,
    output, mutation or failure. Negation acts on the result actually produced.
-3. Conditional-block shorthands are exact `if`/`if !` sugar with independent
-   body lists, not grouping. They produce no result for a further consumer;
+3. Conditional-block shorthands are exact `if` sugar (the `||` block is the
+   `else` body) with independent body lists, not grouping. They produce no result for a further consumer;
    an otherwise legal unconsumed final action remains distinct.
 
 ---
@@ -81,8 +81,8 @@ identical in both contexts. The error-handling idiom (`cmd || die`,
 
 **Conditional blocks are not grouping (DG, 2026-11-09).** The accepted
 shorthands are `cmd && { a; b }` for `if cmd { a; b }` and
-`cmd || { a; b }` for `if ! cmd { a; b }` (DD70). General command
-groups are retired; implementation is pending in `retire-command-groups`.
+`cmd || { a; b }` for ~~`if ! cmd { a; b }`~~ `if cmd { } else { a; b }`
+(DD70). General command groups are retired (SB4082, journal 749).
 A body has its own lists, just like an explicit `if`, so
 `cmd && { other || recover }` does not mix operators in one list.
 An actually mixed outer list still gets SB4053. This is not a way to

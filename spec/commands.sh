@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup commands
-plan=237
+plan=236
 echo "1..$plan" >&3
 
 set +e
@@ -1304,16 +1304,6 @@ run_sash '- /bin/sh -c "exit 8" &
 int s=$(waitstatus)
 echo "s=$s"'
 [[ $rc = 0 && $out = "s=8" && -z $err ]]; chk 126.30
-
-# 126.31 a group is braces, not a catching construct — the latch survives to
-#        the next statement inside it
-run_sash '{
-  - /bin/sh -c "exit 2" &
-  - wait $!
-  int s=$(waitstatus)
-  echo "s=$s"
-}'
-[[ $rc = 0 && $out = "s=2" && -z $err ]]; chk 126.31
 
 # 126.32 `wait` no longer owns `$?`, so the DD#55 suppression exception that
 #        used to keep the status readable after `- wait` is gone: `-` means
