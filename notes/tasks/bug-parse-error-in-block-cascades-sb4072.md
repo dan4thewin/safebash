@@ -292,3 +292,11 @@ handler128.18's program has that shape. As I read fix options (a)-(c), each
 removes the SB4072s in b1 and b3-b5 (b5 is k4's `else` shape). None brings
 back b4's second backtick, because under each one an error still ends its
 statement.
+
+## DD143, 2026-12-29
+
+SB4083 (a status slot holds one producer; journal 750) is the second shape:
+the header is refused before its block opens. slot.13's program (cf.n22's),
+`for i in 1 2 {` / `  while break {` / `    echo "in $i"` / `  }` /
+`  echo "after while $i"` / `}` / `echo done`, reports SB4083 at 2:9, then
+SB4072 at 4:3 and 6:1. slot.13 asserts only the SB4083.

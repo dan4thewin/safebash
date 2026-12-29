@@ -5,8 +5,10 @@ status: accepted
    every returning path must match its void, status or integer kind.
 2. Predicate consumers require status/boolean results, not void or integer
    values. An unconsumed final action in a logical-list statement is not a
-   predicate. DD88 named-predicate captures bind stdout and consume the
-   function's explicit status; ordinary handling does not extend into its body.
+   predicate; a control transfer may stand there, a compound may not (DD143).
+   A status slot holds one producer (DD143). DD88 named-predicate
+   captures bind stdout and consume the function's explicit status; ordinary
+   handling does not extend into its body.
 3. `return` forwards only compatible producer results, including legal
    composites and redirects; it cannot forward a discarded or nonexistent result.
 4. Ordinary producer handling does not catch operand/body failures or fatal
@@ -89,11 +91,13 @@ still has an unsuppressed stage. Enforcement is pending in
 **Resultless control flow (DG, 2026-11-09; DD68).** The same consumer
 boundary applies to `if`, `while`, `until` and `for`: they are
 statements, not status producers. A left/middle clause or a consumed
-list tail cannot be such a statement; an otherwise legal unconsumed
-final action can. A condition inside a compound has a result, but
-the compound itself does not inherit it. This includes the DD70
-conditional-block shorthands. Enforcement is pending in
-`q-compound-as-condition`.
+list tail cannot be such a statement; ~~an otherwise legal unconsumed
+final action can~~ since DD143 (2026-12-29) neither can a statement's
+final action (c8), which takes the `cmd && { … }` block instead. A
+condition inside a compound has a result, but the compound itself does
+not inherit it. This includes the DD70 conditional-block shorthands.
+~~Enforcement is pending in `q-compound-as-condition`.~~ DD143 enforces
+it as SB4083 (journal 750).
 
 A predicate's status comes **only** from an explicit `return`. There is **no
 implicit trailing status**: a bare trailing `grep` / ~~`[[ … ]]` / `(( … ))`~~ as

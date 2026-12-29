@@ -23,7 +23,8 @@ date: 2026-10-03
    contributes. A consumed pipeline needs an unsuppressed status-producing
    stage. Final readers take no attached redirects, and neither does a
    reader that a final loop binds to the pipe, on any descriptor (SB4077).
-   A final loop is resultless and accepts neither `-` nor `!`; its body
+   A final loop is resultless and accepts neither `-` nor `!`, and a
+   pipeline ending in one fills no status slot (DD#143); its body
    checks and the producer-status aggregate remain separate (DD#55/DD#70).
 6. Start producers and consume concurrently; close the reader, reap,
    then evaluate producer status. Exiting reader scopes closes and
@@ -297,23 +298,30 @@ statement, beneath its `-`/`!` marks (`Statement::stage_marks`), is a
   in C the producer died of SIGPIPE. So `stage_marks` peels only the `-`/`!`
   marks, while `stage_body` also peels a redirect for classifiers that ask
   what a stage runs.
-- A `while` final stage ~~may carry `-` but~~ does not accept `!`, which is SB4022
-  (decide-and-report). The loop's own status never joins the pipeline's, so
-  `!` would have nothing to invert. Both forms used to ICE. This SB4022 and
-  SB4073 (a last-stage loop that never reads the pipe) name the loop the
-  user wrote: SB4073 said `while` for an `until`.
+- A `while` final stage ~~may carry `-` but~~ does not accept `!`, which ~~is SB4022~~
+  (decide-and-report) is SB4083 since DD#143: a loop has no status for `!` to
+  invert (errors.sh slot.7; the SB4022 arm is deleted, journal 750). The
+  loop's own status never joins the pipeline's, so `!` would have nothing to
+  invert. Both forms used to ICE. ~~This SB4022 and~~ SB4073 (a last-stage loop
+  that never reads the pipe) ~~name~~ names the loop the user wrote: SB4073
+  said `while` for an `until`.
 
 DD#55's later compound-prefix ban also rejects `-` on the final loop:
-SB4014 since journal 741 (pf.88, pf.89; errors.sh dashcmp.7).
+SB4014 since journal 741 (pf.88, ~~pf.89~~; errors.sh dashcmp.7). pf.89, the
+suppressed loop in an `if` condition, is retired by journal 750: that
+pipeline fills no status slot, so SB4083 comes first (slot.9).
 DD#55/DD#70 treat it as resultless: its body remains checked, and
 unsuppressed producer status supplies the separate pipeline aggregate.
+That aggregate is checked, never consumed: a pipeline ending in a loop
+fills no status slot (DD#143, SB4083).
 This does not withdraw the status-handling forms on final
 `read`/`readline` commands above.
 
 A mark on a reader no longer changes its taint (DD#24 addendum 2026-10-26).
 
 Specs: pipe_functions.sh pf.35-pf.68 (pf.52, `a | b &`, is DD#55's;
-~~pf.47, pf.48~~ are retired by journal 741 for pf.88, pf.89);
+~~pf.47, pf.48~~ are retired by journal 741 for pf.88, pf.89; ~~pf.45,
+pf.68~~ by journal 750 for errors.sh slot.7);
 coverage.sh cov.182 (now pins SB5069 with `&&`, since `read A | read B` is
 SB4022 by pf.46); taint.sh 24.22-24.25, ~~24.28, 24.29~~ 24.30-24.32
 (re-expressed 2026-12-14, journal 718). Journal 537.

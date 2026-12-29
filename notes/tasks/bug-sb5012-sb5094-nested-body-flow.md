@@ -276,7 +276,7 @@ not from this filing's old counts.
 - The false SB5020 on a clean pipe's reader variable (w5):
   `bug-validator-taints-clean-pipe-while-reader`.
 - Refusing consumed `if`/loop results, including through `!`:
-  `q-compound-as-condition` (policy settled, implementation pending).
+  `q-compound-as-condition` (landed as DD143, journal 750).
 
 ## Backlog grooming, 2026-12-12
 
@@ -359,3 +359,10 @@ diagnostic, a located SB5113:
 cb13, cb16, cl1 and ev12 still print `in=0`, `in=3`, `nonempty` and `in=3`.
 cb21 stays SB5012 at 1:10, cl5 stays SB5094 at 1:13 and cb14 stays SB5012 at
 2:13. The scope listed above remains open.
+
+## DD143, 2026-12-29
+
+nf1 and nf2 are now SB4083 at their `for` (1:6 and 2:6): a loop has no
+status for `!` to invert (DD143, journal 750). Like the group rows, that
+refusal is not a nested-flow fix. The bodies' legal forms are a plain `for`
+statement, p4t, whose `0 a`, `0 b` is the oracle, and a function body.

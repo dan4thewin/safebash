@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup errors
-plan=836
+plan=857
 echo "1..$plan" >&3
 
 set +e
@@ -842,10 +842,9 @@ run_sash 'fn f { return ! { /bin/true } }
 if f { echo y } else { echo n }'
 [[ $rc != 0 && -z $out && $err == *':1:17: error [SB4082]'* \
    && $err == *'make the commands a function and negate its call: `! name`'* ]]; chk bng.28
-# bng.24 (positive) a negated loop is not a group: still a legal condition
-#        operand
-run_sash 'if ! for x in a b { echo $x } || /bin/true { echo y }'
-[[ $rc = 0 && $out = $'a\nb\ny' && -z $rerr ]]; chk bng.24
+# bng.24 ran a negated loop as a condition operand. It is retired (journal
+#        750): a loop has no status for `!` to invert (DD#143), and slot.5
+#        pins the refusal of its program.
 # bng.25 pinned that `- until` parses like `- while` (it was SB4014
 #        "expected expression" at its condition). It is retired, journal 741:
 #        `-` before any compound is now refused (DD#55). bng.26 keeps the
@@ -1184,17 +1183,17 @@ run_sash $'echo $\'a\\u2028b\''
 [[ $ok = 1 && $rc = 0 && -z $err && $out = $'a\xe2\x80\xa8b' ]]; chk srctext.8
 
 # ── Compound-condition catch (DD#55; DG 2026-08-19). `&&`/`||` operands in a
-# condition are caught (not aborted); a `;` list's non-final member and an
-# if-body's final command are bare → they abort.
+# condition are caught (not aborted); an if-body's final command is bare → it
+# aborts.
 # cc.1 `&&` RHS failure is caught → else branch
 run_sash 'if /bin/true && /bin/false; then echo Y; else echo N; fi'
 [[ $rc = 0 && $out = "N" && -z $rerr ]]; chk cc.1
 # cc.2 `||` both sides fail → condition false → else (the `||` $?-reset fix)
 run_sash 'if /bin/false || /bin/false; then echo Y; else echo N; fi'
 [[ $rc = 0 && $out = "N" && -z $rerr ]]; chk cc.2
-# cc.3 `if a; b` is `a; if b` — the non-final `a` aborts (bare, discarded)
-run_sash 'if /bin/false; /bin/true; then echo Y; else echo N; fi'
-[[ $rc != 0 && -z $out ]]; chk cc.3
+# cc.3 pinned that `if a; b` aborted on the non-final `a`. It is retired
+# (journal 750): a condition is one producer (DD#143), and slot.2 pins the
+# refusal of its program.
 # cc.4 a failing if-body final command aborts (bare-command-uncaught)
 run_sash 'if /bin/true; then /bin/false; fi'
 [[ $rc != 0 && -z $out ]]; chk cc.4
@@ -2159,15 +2158,9 @@ echo done'
   [[ $rc = 1 && -z $out && -z $err \
  && $rerr == *'/nonexistent_dir_55/f: No such file or directory'* ]]; chk 55.103
 
-  # 55.104 ... as the non-final member of an `if` list. DD#55: `if a; b` is
-  # `a; if b`, so `a` is a bare command and keeps its abort. bc.a7 pins that
-  # for `if false; true`; with a `[[ … ]]` as the final member the scan
-  # skipped the test, settled on `a` and unchecked it
-  run_sash 'x=a
-if /bin/sh -c "exit 3"; [[ $x == a ]] { echo yes }
-echo done'
-  [[ $rc = 3 && -z $out && -z $err \
- && $rerr == *'/bin/sh: command failed (exit 3)'* ]]; chk 55.104
+  # 55.104 pinned the abort of a non-final `if` list member. It is retired
+  # (journal 750) with the list itself: a condition is one producer
+  # (DD#143), and slot.1-slot.3 pin the refusal
 
   # 55.105-55.106 aborted before the fix too: the old scan unchecked a
   # pipeline and stopped at a redirect. No shape above reaches those two
@@ -2976,38 +2969,34 @@ run_sash 'while false; do :; done &'
 # and on a comma list in a return producer. Either way the group was hidden
 # from the suffix check: `&` ran it or drew another diagnostic, and a pipe or a
 # redirect crashed the compiler (ICE). The `{ }` group is since retired
-# (SB4082), so the `!`-negated specs carry an `if` or a loop instead: the
-# contract is that the wrapper does not hide a compound, whichever it is.
-# csfx.4 `! if … && b &` (with a group, it ran)
-run_sash '! if /bin/false { : } && /bin/true &
+# (SB4082), so the `!`-negated specs carried an `if` or a loop instead: the
+# contract was that the wrapper does not hide a compound, whichever it is.
+# csfx.4-csfx.8 put `&` after one. They are retired (journal 750): an `if` or
+# a loop has no status for `!` to invert (DD#143), which is refused before the
+# `&` is read, so the `!` has nothing left to hide; slot.5 and slot.6 pin
+# the refusal. A redirect is read with the compound, so csfx.10 and csfx.20
+# still reach SB4021.
+
+# csfx.25-csfx.28 move csfx.5-csfx.8's contracts onto the wrapper that is
+# left: an `&&` list does not hide a compound from `&`, in a statement, a
+# return producer, a capture and a condition. SB4024 is judged before
+# DD#143's refusal of a compound as an operand (slot.20).
+run_sash '/bin/true && if /bin/false { : } &
 - wait
 echo after'
-[[ $rc != 0 && -z $out \
-   && $err == *':1:3: error [SB4024] `&` on a compound command'* ]]; chk csfx.4
-
-# csfx.5 `a && ! if … &` (with a group, was SB4018)
-run_sash '/bin/true && ! if /bin/false { : } &
-- wait
-echo after'
-[[ $rc != 0 && -z $out \
-   && $err == *':1:16: error [SB4024] `&` on a compound command'* ]]; chk csfx.5
-
-# csfx.6 `return ! if … &` (with a group, it ran)
-run_sash 'fn f { return ! if /bin/true { : } & }
+[[ $rc != 0 && -z $out && $err != *SB4083* \
+   && $err == *':1:14: error [SB4024] `&` on a compound command'* ]]; chk csfx.25
+run_sash 'fn f { return /bin/true && if /bin/true { : } & }
 if f { echo y } else { echo n }'
-[[ $rc != 0 && -z $out \
-   && $err == *':1:17: error [SB4024] `&` on a compound command'* ]]; chk csfx.6
-
-# csfx.7 `$(! if … &)` (with a group, was an unrelated SB5020)
-run_sash 'x=$(! if /bin/true { : } &)
+[[ $rc != 0 && -z $out && $err != *SB4083* \
+   && $err == *':1:28: error [SB4024] `&` on a compound command'* ]]; chk csfx.26
+run_sash 'x=$(/bin/true && if /bin/true { : } &)
 echo "[$x]"'
-[[ $rc != 0 && -z $out \
-   && $err == *':1:7: error [SB4024] `&` on a compound command'* ]]; chk csfx.7
-
-# csfx.8 `if ! while … & {` (with a group, it ran)
-run_sash 'if ! while /bin/false { : } & { echo y }'
-[[ $rc != 0 && -z $out \
-   && $err == *':1:6: error [SB4024] `&` on a compound command'* ]]; chk csfx.8
+[[ $rc != 0 && -z $out && $err != *SB4083* \
+   && $err == *':1:18: error [SB4024] `&` on a compound command'* ]]; chk csfx.27
+run_sash 'if /bin/true && while /bin/false { : } & { echo y }'
+[[ $rc != 0 && -z $out && $err != *SB4083* \
+   && $err == *':1:17: error [SB4024] `&` on a compound command'* ]]; chk csfx.28
 
 # csfx.9 a comma list with a write is one arithmetic command (DD#31), held
 #        as a group only because a part writes, so a pipe on one in a return
@@ -5510,6 +5499,140 @@ ERR { - echo "ERR:$(status)" }
 echo after'
 [[ $rc = 1 && $out = ERR:1 && -z $err \
    && $rerr = './test_bin: argument contains a NUL byte and would be truncated at exec' ]]; chk 55.186
+
+# ── DD#143: a status slot holds one producer (SB4083) ─────────────────────
+# A condition, `!`'s operand, `return`'s producer and an `&&`/`||` operand
+# each consume a status, so each holds one status producer. SB4083 has five
+# raise sites — a list, a compound with no status, a pipeline ending in a
+# loop, a control transfer, and a statement's last `&&`/`||` operand — so
+# every refusal asserts its site's full text. The controls run each repair
+# the advice names.
+slot_list='a condition is one status producer, not a list of statements — join the tests with `&&`, or move the statements into a function and test its call'
+slot_if='an `if` (including a `cmd && { … }` / `cmd || { … }` block)'
+slot_move='move it into a function that `return`s one, and use the function'\''s call'
+slot_reader='move the loop into a function and pipe into its call (the call runs in a forked child, so the loop'\''s assignments are lost)'
+slot_stmt='run it as a statement of its own'
+
+# slot.1-slot.3 a header's condition is not a list, in either spelling and
+# in a loop's header; the error is at the second statement
+run_sash 'if /bin/true; /bin/false { echo y } else { echo n }'
+[[ $rc != 0 && -z $out && $err == *":1:15: error [SB4083] $slot_list"* ]]; chk slot.1
+run_sash 'if /bin/false; /bin/true; then echo Y; else echo N; fi'
+[[ $rc != 0 && -z $out && $err == *":1:16: error [SB4083] $slot_list"* ]]; chk slot.2
+run_sash 'until /bin/false; /bin/true { : }'
+[[ $rc != 0 && -z $out && $err == *":1:19: error [SB4083] $slot_list"* ]]; chk slot.3
+
+# slot.4-slot.8 a compound has no status, as a condition, under `!` (also
+# as a pipeline's last stage), and as `return`'s producer
+run_sash 'if for x in a b { echo $x } { echo y }'
+[[ $rc != 0 && -z $out \
+   && $err == *":1:4: error [SB4083] a loop has no status for the condition to test — $slot_move"* ]]; chk slot.4
+run_sash 'if ! for x in a b { echo $x } || /bin/true { echo y }'
+[[ $rc != 0 && -z $out \
+   && $err == *":1:6: error [SB4083] a loop has no status for \`!\` to invert — $slot_move"* ]]; chk slot.5
+run_sash '! if /bin/false { : } && /bin/true
+echo after'
+[[ $rc != 0 && -z $out \
+   && $err == *":1:3: error [SB4083] $slot_if has no status for \`!\` to invert — $slot_move"* ]]; chk slot.6
+run_sash '/bin/echo a | ! until readline x { break }
+echo after'
+[[ $rc != 0 && -z $out \
+   && $err == *":1:17: error [SB4083] a loop has no status for \`!\` to invert — $slot_move"* ]]; chk slot.7
+run_sash 'fn f { return /bin/true && if /bin/true { : } }
+if f { echo y }'
+[[ $rc != 0 && -z $out \
+   && $err == *":1:28: error [SB4083] $slot_if has no status for \`return\` to pass on — $slot_move"* ]]; chk slot.8
+
+# slot.9-slot.10 a pipeline ending in a loop: the loop runs in this process
+# and its status never joins the pipeline's (DD#122). slot.11 and slot.12
+# run the advice: the loop in a function, piped into its call, as a
+# condition and as `return`'s producer; the call forks, so `n` stays 0
+run_sash 'if /bin/printf "a\nb\n" | while readline x { echo "got ${x:!}" } { echo t } else { echo f }'
+[[ $rc != 0 && -z $out \
+   && $err == *":1:4: error [SB4083] a pipeline ending in a loop has no status for the condition to test — $slot_reader"* ]]; chk slot.9
+run_sash 'fn f { return /bin/echo a | while readline x { echo "${x:!}" } }
+if f { echo y }'
+[[ $rc != 0 && -z $out \
+   && $err == *":1:15: error [SB4083] a pipeline ending in a loop has no status for \`return\` to pass on — $slot_reader"* ]]; chk slot.10
+run_sash 'int n=0
+fn consume {
+  while readline v {
+    attest v [[ -n $v ]]
+    (( n++ ))
+  }
+  return 0
+}
+if /bin/sh -c "echo record; exit 7" | consume { echo bad } else { echo "else:$(status) n=$n" }'
+[[ $rc = 0 && $out = 'else:7 n=0' && -z $err && -z $rerr ]]; chk slot.11
+run_sash 'fn g {
+  while readline v { attest v [[ -n $v ]] }
+  return 0
+}
+fn f { return /bin/sh -c "echo a; exit 5" | g }
+if f { echo y } else { echo "n:$(status)" }'
+[[ $rc = 0 && $out = n:5 && -z $err && -z $rerr ]]; chk slot.12
+
+# slot.13-slot.18 a control transfer leaves before it has a status, for each
+# consumer. slot.13 was cf.n22's program; slot.14 is the transfer as a
+# condition's last operand. slot.19: a statement's last operand is an action,
+# not a test, so it may leave
+run_sash 'for i in 1 2 {
+  while break {
+    echo "in $i"
+  }
+  echo "after while $i"
+}
+echo done'
+[[ $rc != 0 && -z $out \
+   && $err == *":2:9: error [SB4083] \`break\` leaves before it has a status for the condition to test — $slot_stmt"* ]]; chk slot.13
+run_sash 'if /bin/false || exit 3 { echo y }'
+[[ $rc != 0 && -z $out \
+   && $err == *":1:18: error [SB4083] \`exit\` leaves before it has a status for the condition to test — $slot_stmt"* ]]; chk slot.14
+run_sash '! exit 1
+echo after'
+[[ $rc != 0 && -z $out \
+   && $err == *":1:3: error [SB4083] \`exit\` leaves before it has a status for \`!\` to invert — $slot_stmt"* ]]; chk slot.15
+run_sash 'fn f -> int { return exit 7 }; - f; EXIT { echo exit }'
+[[ $rc != 0 && -z $out \
+   && $err == *":1:22: error [SB4083] \`exit\` leaves before it has a status for \`return\` to pass on — $slot_stmt"* ]]; chk slot.16
+run_sash 'fail 7 || echo resumed; ERR { - echo err }'
+[[ $rc != 0 && -z $out \
+   && $err == *":1:1: error [SB4083] \`fail\` leaves before it has a status for \`||\` to test — $slot_stmt"* ]]; chk slot.17
+run_sash 'exit 7 && echo resumed; EXIT { echo exit }'
+[[ $rc != 0 && -z $out \
+   && $err == *":1:1: error [SB4083] \`exit\` leaves before it has a status for \`&&\` to test — $slot_stmt"* ]]; chk slot.18
+run_sash '/bin/false || exit 3
+echo wrong'
+[[ $rc = 3 && -z $out && -z $err && -z $rerr ]]; chk slot.19
+
+# slot.20-slot.22 a statement's last `&&`/`||` operand may not be a compound;
+# the block form says the same thing. slot.23 and slot.24 run it: in the
+# block the reader pipeline is a statement, so the loop's writes land here
+run_sash '/bin/true && for x in a b { echo $x }
+echo after'
+[[ $rc != 0 && -z $out \
+   && $err == *":1:14: error [SB4083] a loop can't be an operand of \`&&\` — put it inside the block of \`cmd && { … }\`"* ]]; chk slot.20
+run_sash '/bin/false || if /bin/true { echo y }
+echo after'
+[[ $rc != 0 && -z $out \
+   && $err == *":1:15: error [SB4083] $slot_if can't be an operand of \`||\` — put it inside the block of \`cmd || { … }\`"* ]]; chk slot.21
+run_sash 'int n=0
+/bin/true && /bin/echo a | while readline x { attest x [[ -n $x ]]; (( n++ )) }
+echo "n=$n"'
+[[ $rc != 0 && -z $out \
+   && $err == *":2:14: error [SB4083] a pipeline ending in a loop can't be an operand of \`&&\` — put it inside the block of \`cmd && { … }\`"* ]]; chk slot.22
+run_sash '/bin/true && { for x in a b { echo $x } }
+echo after'
+[[ $rc = 0 && $out = $'a\nb\nafter' && -z $err && -z $rerr ]]; chk slot.23
+run_sash 'int n=0
+/bin/true && { /bin/echo a | while readline x { attest x [[ -n $x ]]; (( n++ )) } }
+echo "n=$n"'
+[[ $rc = 0 && $out = n=1 && -z $err && -z $rerr ]]; chk slot.24
+
+# slot.25 SB4027's advice for a group condition no longer names a list
+run_sash 'if { /bin/true; } { echo y }'
+[[ $rc != 0 && -z $out \
+   && $err == *':1:4: error [SB4027] a `{ }` group cannot be a condition — join the tests with `&&` (e.g. `if a && b { … }`), or move the commands into a function and test its call'* ]]; chk slot.25
 
 set -e
 tally

@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup taint
-plan=602
+plan=601
 echo "1..$plan" >&3
 
 set +e
@@ -3941,17 +3941,10 @@ for outer in a b { _="$outer"
 echo "$x"'
 [[ $rc != 0 && $err == *':9:6: error [SB5020]'* ]]; chk loopflow.13
 
-# The while condition belongs to its own loop, not the enclosing for.
-# The body is dead but checked as reached, so it must neither write `x` nor
-# loop back to a second acquisition over the first (DD#128 rule 9).
-run_sash 'str x=clean
-for k in a b { _="$k"
-    while x=$(/bin/echo dirty); break { break }
-    attest x [[ $x == dirty ]]
-    x=clean
-}
-echo "$x"'
-[[ $rc = 0 && $out = clean && -z $err && -z $rerr ]]; chk adjpolicy.7
+# adjpolicy.7 ran a `while` whose condition was a list ending in `break`,
+# inside a `for`. It is retired (journal 750): a condition is one producer,
+# and `break` has no status for one (DD#143); slot.3 and slot.13 pin the
+# refusals.
 
 # A captured function's loops do not hide the enclosing loop's later cleanup.
 # adjpolicy.10 replaced adjpolicy.8, whose loops sat in a capture body (DD#139).
@@ -4316,25 +4309,20 @@ attest x [[ -n $x ]]
 echo "$x"'
 [[ $rc = 0 && $out == default && -z $err && -z $rerr ]]; chk dispose.9
 
-# dispose.10 a failure edge disposes of exactly what may have failed: after
-# `a && b` or `a; b` fails, the else branch may write the later capture's
-# target, but not the earlier one's, which may have succeeded
+# dispose.10 also ran its `&&` case's twin, `a; b`, whose list condition is
+# retired (journal 750, DD#143). dispose.20 keeps the `&&` case: a failure
+# edge disposes of exactly what may have failed, so after `a && b` fails, the
+# else branch may write the later capture's target, but not the earlier
+# one's, which may have succeeded
 run_sash 'if x=$(/bin/echo a) && y=$(/bin/echo b) {
   echo "${x:!} ${y:!}"
 } else {
   y=1
   x=1
   echo "${x:!} ${y:!}"
-}
-if s=$(/bin/echo a); t=$(/bin/echo b) {
-  echo "${s:!} ${t:!}"
-} else {
-  t=1
-  s=1
-  echo "${s:!} ${t:!}"
 }'
-[[ $rc != 0 && -z $out && $(grep -cE 'SB[0-9]{4}' <<<"$err") = 2 ]] \
-    && _sb5114 5:3 x 'acquired at 1:4' && _sb5114 12:3 s 'acquired at 8:4'; chk dispose.10
+[[ $rc != 0 && -z $out && $(grep -cE 'SB[0-9]{4}' <<<"$err") = 1 ]] \
+    && _sb5114 5:3 x 'acquired at 1:4'; chk dispose.20
 
 # dispose.11 a negated reader is excluded: its success is the pipeline's failure
 run_sash 'str x

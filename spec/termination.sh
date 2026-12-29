@@ -1,7 +1,7 @@
 #!/bin/bash
 # DD128: cause selects cleanup independently of the full integer status.
 . common.sh
-plan=38
+plan=34
 setup termination
 set +e
 
@@ -38,11 +38,10 @@ run_sash 'exit 7; ERR { - echo wrong }'
 run_sash 'fail 0; EXIT { echo wrong }'
 [[ $rc = 0 && -z $out && -z $err && -z $rerr ]]; chk exfail.11
 
-run_sash 'if fail 0 { echo wrong }; echo resumed; ERR { - echo err }'
-[[ $rc = 0 && $out = err && -z $err ]]; chk exfail.12
-
-run_sash 'fail 7 || echo resumed; ERR { - echo err }'
-[[ $rc = 7 && $out = err && -z $err ]]; chk exfail.13
+# exfail.12, 13, 15 and 16 ran `exit` or `fail` as a condition or an `||`
+# operand, where it ended the program. They are retired (journal 750): a
+# transfer leaves before it has a status for the slot (DD#143), and
+# slot.14-slot.18 pin the refusal.
 
 # exfail.14 and exfail.17 ran `- fail` and `- exit 7`, which ended the
 # program as the unprefixed forms do. They are retired (journal 741): `-` has
@@ -51,12 +50,6 @@ run_sash 'fail 7 || echo resumed; ERR { - echo err }'
 run_sash '- fail; echo resumed; ERR { - echo err }'
 [[ $rc != 0 && -z $out \
    && $err == *':1:1: error [SB4076] `-` has nothing to discard on `fail` — it ends the program, and no prefix makes it resumable. Drop the `-`'* ]]; chk exfail.40
-
-run_sash 'if exit 7 { echo wrong }; echo resumed; EXIT { echo exit }'
-[[ $rc = 7 && $out = exit && -z $err ]]; chk exfail.15
-
-run_sash 'exit 7 || echo resumed; EXIT { echo exit }'
-[[ $rc = 7 && $out = exit && -z $err ]]; chk exfail.16
 
 run_sash '- exit 7; echo resumed; EXIT { echo exit }'
 [[ $rc != 0 && -z $out \

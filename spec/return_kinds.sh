@@ -1,7 +1,7 @@
 #!/bin/bash
 # DD55/DD58/DD74/DD86: result kinds, not numeric ceremony.
 . common.sh
-plan=52
+plan=44
 setup return_kinds
 set +e
 
@@ -127,20 +127,14 @@ run_sash 'fn f -> int { exit 7; echo unreachable }; - f; EXIT { echo exit }'
 run_sash 'fn f -> int { if (( 1 )) { exit 7 } else { fail 0 } }; - f; EXIT { echo exit }; ERR { - echo wrong }'
 [[ $rc = 7 && $out = exit && -z $err ]]; chk retkind.43
 
-run_sash 'fn f -> int { if exit 7 { : } }; - f; EXIT { echo exit }'
-[[ $rc = 7 && $out = exit && -z $err ]]; chk retkind.44
-
-run_sash 'fn f -> int { fail 0 || echo wrong }; - f; ERR { - echo err }'
-[[ $rc = 0 && $out = err && -z $err ]]; chk retkind.45
+# retkind.44, 45, 47, 48 and 53-56 ended a function by running `exit` or
+# `fail` in a status slot: a condition, an `||` operand or `return`'s
+# producer. They are retired (journal 750): a transfer leaves before it has a
+# status for the slot (DD#143), and slot.13-slot.18 pin the refusal.
+# retkind.42 and retkind.43 keep a terminating path through a function.
 
 run_sash 'fn f { return 0; return }; if f { echo yes }'
 [[ $rc = 0 && $out = yes && -z $err ]]; chk retkind.46
-
-run_sash 'fn f -> int { return exit 7 }; - f; EXIT { echo exit }'
-[[ $rc = 7 && $out = exit && -z $err ]]; chk retkind.47
-
-run_sash 'fn f -> int { return fail 0 }; - f; ERR { - echo err }'
-[[ $rc = 0 && $out = err && -z $err ]]; chk retkind.48
 
 run_sash 'fn f { return "5" }; - f'
 [[ $err == *SB4030* && $err == *'`return` takes an integer result'* ]]; chk retkind.49
@@ -153,18 +147,6 @@ run_sash 'ERR { - echo err }; fn g -> int { return 7 }; fn f -> int { return g >
 
 run_sash 'ERR { - echo err }; fn g { echo good }; fn f { return g >retkind-missing/out }; f; echo bad'
 [[ $rc = 1 && $out = err && $rerr == *'retkind-missing/out'* && -z $err ]]; chk retkind.52
-
-run_sash 'fn f -> int { while exit 7 { return } }; - f; EXIT { echo exit }'
-[[ $rc = 7 && $out = exit && -z $err ]]; chk retkind.53
-
-run_sash 'fn f -> int { until fail 0 { return } }; - f; ERR { - echo err }'
-[[ $rc = 0 && $out = err && -z $err ]]; chk retkind.54
-
-run_sash 'fn f -> int { if (( 0 )) { return 3 } elif exit 7 { return } }; - f; EXIT { echo exit }'
-[[ $rc = 7 && $out = exit && -z $err ]]; chk retkind.55
-
-run_sash 'fn f -> int { fail 0 || return }; - f; ERR { - echo err }'
-[[ $rc = 0 && $out = err && -z $err ]]; chk retkind.56
 
 set -e
 tally

@@ -1,5 +1,6 @@
 title: "Reject using `if`, `while`, `until` and `for` statements as result producers"
-status: open
+status: done
+outcome: pushed
 priority: P3
 kind: compiler
 component: [sash]
@@ -36,12 +37,13 @@ already have separate refusal owners.
 
 Use DD74's actual consumer boundary, not the old option A's overbroad
 "either operand" wording. An otherwise legal final action in a
-statement-level logical list is not a predicate. Historical c8
-(`cmd && if ...`) therefore remains legal; c10's consumed condition
-tail does not. A middle clause supplies the following connector's
-decision, and the final clause supplies the result when the enclosing
-list is itself consumed. A non-final member of an otherwise legal
-sequential condition list remains a statement.
+statement-level logical list is not a predicate. ~~Historical c8
+(`cmd && if ...`) therefore remains legal;~~ (c8 is refused; see
+below.) c10's consumed condition tail does not. A middle clause
+supplies the following connector's decision, and the final clause
+supplies the result when the enclosing list is itself consumed. A
+non-final member of an otherwise legal sequential condition list
+remains a statement.
 
 Normal conditions inside the statement still supply their own
 handling status. Body commands keep their checks, including the last
@@ -241,3 +243,49 @@ SB4021 (a redirect on a compound) at a pinned column. If the result-use
 refusal fires first, move the vehicle so the suffix diagnostic keeps its
 pin; an unnegated compound carries the suffix (csfx.3's loop under `&`,
 csfx.13's `if` with `2>f`).
+
+## c8 refused, 2026-12-29
+
+DG refused c8. A compound is no longer an `&&`/`||` operand anywhere,
+including the unconsumed final action of a statement-level list
+(`/bin/true && for x in a { … }`). The conditional-block shorthand is
+the repair: `cmd && { for x in a { … } }` is `if cmd { … }`. Otherwise a
+statement-level list's right operand stays an action, so
+`cmd || exit 1` and `[[ -z $x ]] && x=dflt` are unchanged.
+
+DG also said he would reject `if for x in a { … }; /bin/true { … }` in
+review, and asked whether conditions should take DD139's capture
+limits: one status producer per condition slot. DG accepted the
+recommendation that followed: *"yes to recommendation; implement"*. That is
+DD143.
+Probes taken for it:
+- A non-final `(( a > 10 ))` in a condition list compiles and its result
+  is dropped. With a=7, `if (( a > 10 )); /bin/true { echo y }` prints y.
+  As a bare statement the same comparison is SB5007. Fix this whichever
+  way the question is ruled.
+- `printf 'a\n' | while readline x; [[ ${x:!} != END ]] { … }` loops
+  forever after EOF. The non-final `readline`'s EOF is discarded, as a
+  bare `readline`'s is (`q-read-error-channel`).
+
+## Resolution, 2026-12-29
+
+Landed in native and C as journal 750 records. DD143 states the rule for
+every status slot: a condition, `!`'s operand, `return`'s producer and an
+`&&`/`||` operand. A slot holds one status producer, so a `;`/newline list
+of statements is refused, and so are an `if` (including both block
+shorthands), a loop, a pipeline ending in a reader loop, and a control
+transfer. A statement's own list ends in an action, so `cmd || exit 1`
+stays legal. Each refusal is SB4083, at parse time.
+
+- c1-c5, c9b, c10 and c8 are refused; bng.24 retired, and slot.5 pins its
+  shape.
+- Both probes above are lists, so both are refused at the second
+  statement.
+- csfx.4-csfx.8 retired: the `!` is refused before the `&`, so it has
+  nothing left to hide. csfx.25-csfx.28 move their contract onto an `&&`
+  list, which still does not hide a compound from `&` (SB4024). csfx.10 and
+  csfx.20 keep SB4021, because a redirect is read with the compound.
+- 35 ids retired and 33 added; journal 750 lists them with the controls.
+
+Narrowing the AST's condition to one statement is
+[narrow-condition-carrier](narrow-condition-carrier.md).

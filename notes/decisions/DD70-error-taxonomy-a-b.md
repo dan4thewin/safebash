@@ -18,7 +18,8 @@ status: accepted
    function results remain legal.
 5. Conditional blocks are exact `if` sugar: `cmd && { … }` is the body of
    `if cmd` and `cmd || { … }` its `else` body, with ordinary body checks,
-   scope and handling permissions. They produce no result of their own.
+   scope and handling permissions. They produce no result of their own and
+   fill no status slot (DD143).
    Any other source `{ … }` group is refused (SB4082).
 6. Apply attached redirects left-to-right, stopping at the first failure.
    Do not run the command after failed setup; restore descriptor state before
@@ -477,8 +478,10 @@ in one list; the body's own lists are separate, just as in an explicit
 `if`. DD68 now also settles that `if` and loops are resultless
 statements: neither a direct construct nor its shorthand supplies a
 value or status to consume. An otherwise legal unconsumed final action
-remains a statement (DD74); body failures keep their normal checks.
-`q-compound-as-condition` owns that pending enforcement (journal 597).
+remains a statement (DD74), though since DD143 no compound can be one (c8);
+body failures keep their normal checks.
+~~`q-compound-as-condition` owns that pending enforcement (journal 597).~~
+DD143 enforces it as SB4083 (journal 750; ruling in journal 597).
 
 ~~**Implementation is pending** in the existing P3
 `retire-command-groups`; no new diagnostic code is allocated here.~~
@@ -746,9 +749,11 @@ on a negated `[[ … ]]`, `(( … ))`, assignment, declaration or `attest` is SB
 since none of them produces output (rdr.50-rdr.57: as a statement, in a
 condition, as a final stage and as a return producer). A redirect on a negated
 `{ … }` is SB4021, with or without an fd tag (csfx.10, csfx.20). Each of these
-crashed the compiler. `&` on a negated group is DD#55's SB4024 (csfx.4-csfx.8,
+crashed the compiler. `&` on a negated group is DD#55's SB4024 (~~csfx.4-csfx.8,~~
 DD#55 addendum 2026-10-26). Since the group's retirement those ids carry a
-negated `if` or loop (journal 749).
+negated `if` or loop (journal 749). ~~csfx.4-csfx.8~~ are retired by journal
+750: an `if` or loop has no status for `!` to invert, which is SB4083 (DD#143),
+refused before the `&` (slot.5, slot.6).
 
 A return producer hid a comma list (DD#31) the same way, and a pipe or a
 redirect on one crashed the compiler. The list holds a write, so each now gets
@@ -777,9 +782,9 @@ echo y` was SB4023. The accepted command-group retirement above now
 requires the negated group to reject; ~~enforcement is pending in
 `retire-command-groups`~~ it is SB4082 (bng.27, journal 749). A negated loop
 also slips past SB4023 (c4);
-DD68's no-result rule now requires its rejection too, with enforcement
-pending in `q-compound-as-condition`. The former exception is not an
-ongoing language permission.
+DD68's no-result rule now requires its rejection too, ~~with enforcement
+pending in `q-compound-as-condition`~~ and it is SB4083 (DD143, journal
+750). The former exception is not an ongoing language permission.
 
 Specs: errors.sh rdr.50-rdr.57, csfx.9-csfx.11, csfx.13, csfx.15-csfx.17,
 csfx.19-csfx.21. Journal 537; journal 749 retired the group ids.

@@ -94,3 +94,5 @@ DD128's two over-refusing residuals belong elsewhere:
 - a loop body that cannot run, because its condition always breaks
   (adjpolicy.7), is still checked as reached and loops back. That is how
   the taint walk treats such a condition, not a rule 9 choice.
+  adjpolicy.7 is retired by journal 750: DD143 refuses a `break` in a
+  condition (SB4083), so that spelling no longer compiles.

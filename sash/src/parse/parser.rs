@@ -391,7 +391,63 @@ fn parse_statement_inner(scanner: &mut Scanner) -> Result<Statement, Diagnostic>
     if is_compound(&stmt.kind) {
         return reject_compound_postfix(stmt, scanner);
     }
-    maybe_wrap_redirects(scanner, stmt)
+    let stmt = maybe_wrap_redirects(scanner, stmt)?;
+    reject_compound_operand(&stmt, scanner)?;
+    Ok(stmt)
+}
+
+/// SB4083 for a statement's last `&&`/`||` operand that has no status
+/// (DD#143 rule 4): `cmd && for x in a { … }`. A statement's last operand is
+/// an action, not a test, so a control transfer may stand there (`cmd ||
+/// exit 1`), but a compound is not a command and the block form says the
+/// same thing plainly: `cmd && { for x in a { … } }`.
+///
+/// Only a statement's own list is an action. A header's list and `return`'s
+/// producer consume the last operand's status, and their own judges refuse a
+/// compound there with advice for the slot ([`condition_list_fault`],
+/// [`return_producer_fault`]). A capture consumes its statement's status too,
+/// and refuses any list (SB5113, DD#139). The suppressed form `- a && for …`
+/// is judged here when its body is parsed, before the `-` wraps it.
+fn reject_compound_operand(stmt: &Statement, scanner: &Scanner) -> Result<(), Diagnostic> {
+    if scanner.in_header_list() || scanner.in_cmd_sub() {
+        return Ok(());
+    }
+    match compound_operand(stmt) {
+        Some((noun, span, op)) => Err(compound_operand_error(noun, span, op)),
+        None => Ok(()),
+    }
+}
+
+/// The statement-level list's last operand, as its noun and span, with its
+/// operator, when it has no status of its own. A trailing `&` backgrounds
+/// the whole chain.
+fn compound_operand(stmt: &Statement) -> Option<(&'static str, Span, &'static str)> {
+    let StmtKind::List(l) = &stmt.kind else {
+        return None;
+    };
+    let op = match l.op {
+        ListOp::And => "&&",
+        ListOp::Or => "||",
+        ListOp::Background => return compound_operand(&l.left),
+    };
+    match slot_fault(&l.right)? {
+        SlotFault::NoStatus(noun, span) => Some((noun, span, op)),
+        // In the block the pipeline is a statement, and its loop's
+        // assignments still land in this process.
+        SlotFault::ReaderPipeline(span) => Some((READER_PIPELINE_NOUN, span, op)),
+        // An action may leave: `cmd || exit 1`, `cmd || return 1`.
+        SlotFault::Transfer(..) => None,
+    }
+}
+
+fn compound_operand_error(noun: &str, span: Span, op: &str) -> Diagnostic {
+    parse_error(
+        span,
+        "SB4083",
+        format!(
+            "{noun} can't be an operand of `{op}` — put it inside the block of `cmd {op} {{ … }}`"
+        ),
+    )
 }
 
 /// Record a `{` that stands straight after the chain just parsed, with no
@@ -911,22 +967,17 @@ fn tok_eq(a: &Tok, b: &Tok) -> bool {
     std::mem::discriminant(a) == std::mem::discriminant(b)
 }
 
-/// Parse a compound list (condition) — one or more statements.
+/// Parse a control-flow header's condition: one status producer (DD#143).
 ///
 /// Every caller is a control-flow *header* (`if`/`elif`/`while`/`until`),
 /// so this is also where the header region is marked: inside it a `{`
 /// terminates a command's word list unconditionally, because it opens the
 /// block body (DD#68). See [`Scanner::enter_header`].
 ///
-/// The last statement supplies the condition's status, so it cannot be a
-/// background job (SB4024): `if A & {` took the branch on the fork's 0 while
-/// the child reported `A`'s failure as uncaught, and `while A & {` forks once
-/// per iteration. An earlier `A &` in the list is an ordinary statement.
-///
-/// It is also the one place the condition's *shape* is judged, for every
-/// header and both spellings: there must be a condition
-/// ([`missing_condition_error`]), and no `{ }` group or dispatch anywhere in
-/// it ([`condition_shape_fault`]).
+/// The statements are parsed as a list, which is what the keyword spellings
+/// delimit (`if a; b; then`), and then judged: there must be a condition
+/// ([`missing_condition_error`]), and the list must be one producer
+/// ([`condition_list_fault`]).
 fn parse_compound_list(scanner: &mut Scanner, stop: &[Tok]) -> Result<Body, Diagnostic> {
     scanner.enter_header();
     let result = parse_list_until(scanner, stop, true);
@@ -935,13 +986,61 @@ fn parse_compound_list(scanner: &mut Scanner, stop: &[Tok]) -> Result<Body, Diag
     if list.is_empty() {
         return Err(missing_condition_error(scanner));
     }
-    if let Some(fault) = list.iter().find_map(condition_shape_fault) {
-        return Err(fault);
+    match condition_list_fault(&list, !scanner.at_eof()) {
+        Some(fault) => Err(fault),
+        None => Ok(list),
     }
-    if let Some(last) = list.last().filter(|s| is_background_job(s)) {
-        return Err(background_status_error(last.span, "condition"));
-    }
-    Ok(list)
+}
+
+/// What is wrong with a header's non-empty condition list, judged in this
+/// order for every header and both spellings:
+///
+/// - its *shape*: no `{ }` group or dispatch anywhere in it
+///   ([`condition_shape_fault`]);
+/// - a background job last (SB4024): `if A & {` took the branch on the
+///   fork's 0 while the child reported `A`'s failure as uncaught, and
+///   `while A & {` forked once per iteration. Judged before the list rule so
+///   `if a; b & {` keeps the answer it had;
+/// - once the header's delimiter is reached, its one producer
+///   ([`condition_producer_fault`]). A list that ran to the end of the input
+///   is missing its body, which the caller reports: the lines it swallowed
+///   are not a condition anyone wrote.
+fn condition_list_fault(list: &[Statement], delimited: bool) -> Option<Diagnostic> {
+    list.iter()
+        .find_map(condition_shape_fault)
+        .or_else(|| background_condition_fault(list))
+        .or_else(|| delimited.then(|| condition_producer_fault(list)).flatten())
+}
+
+/// DD#143 for a delimited condition list: more than one statement is SB4083
+/// at the second (`if a; b {` tested `b` alone, and whatever `a` did was
+/// hidden in the header); one statement must be a status producer that
+/// stays to report ([`slot_fault`]).
+fn condition_producer_fault(list: &[Statement]) -> Option<Diagnostic> {
+    list.get(1)
+        .map(|second| condition_list_error(second.span))
+        .or_else(|| {
+            list.first()
+                .and_then(slot_fault)
+                .map(|f| f.error(Slot::Condition))
+        })
+}
+
+/// SB4024 for a condition list whose last statement is a background job.
+fn background_condition_fault(list: &[Statement]) -> Option<Diagnostic> {
+    let last = list.last().filter(|s| is_background_job(s))?;
+    Some(background_status_error(last.span, "condition"))
+}
+
+/// SB4083 for a header condition of more than one statement, at the second.
+fn condition_list_error(span: Span) -> Diagnostic {
+    parse_error(
+        span,
+        "SB4083",
+        "a condition is one status producer, not a list of statements — join the \
+         tests with `&&`, or move the statements into a function and test its call"
+            .to_string(),
+    )
 }
 
 /// SB4027 — a header with no condition. The brace spelling was already
@@ -981,8 +1080,8 @@ fn missing_condition_error(scanner: &mut Scanner) -> Diagnostic {
 /// here as at every single-operand position, so no position judges it with a
 /// test of its own.
 ///
-/// A nested compound (`if if a { b } { c }`) is not a shape fault here: whether
-/// a compound may supply a condition's status is a separate question.
+/// A nested compound (`if if a { b } { c }`) is not a shape fault here: it
+/// has no status, which is [`slot_fault`]'s to judge (DD#143).
 ///
 /// **Total over `StmtKind` — do not add a wildcard.**
 fn condition_shape_fault(stmt: &Statement) -> Option<Diagnostic> {
@@ -1051,6 +1150,142 @@ fn background_status_error(span: Span, consumer: &str) -> Diagnostic {
     )
 }
 
+// ── DD#143: a status slot holds one producer ─────────────────
+
+/// A position whose status a consumer acts on (DD#143 rule 1), named by
+/// what the consumer does with it.
+#[derive(Clone, Copy)]
+enum Slot<'s> {
+    /// An `if`/`elif`/`while`/`until` condition.
+    Condition,
+    /// The operand of a `!`.
+    Negation,
+    /// `return`'s producer (DD#74).
+    Return,
+    /// An `&&`/`||` operand with that operator after it.
+    Link(&'s str),
+}
+
+impl Slot<'_> {
+    fn consumer(self) -> String {
+        match self {
+            Slot::Condition => "the condition to test".to_string(),
+            Slot::Negation => "`!` to invert".to_string(),
+            Slot::Return => "`return` to pass on".to_string(),
+            Slot::Link(op) => format!("`{op}` to test"),
+        }
+    }
+}
+
+/// Why a statement cannot fill a status slot (DD#143 rule 3).
+enum SlotFault {
+    /// A compound, which has no status of its own, by its noun.
+    NoStatus(&'static str, Span),
+    /// A pipeline whose last stage is a reader loop (DD#122): the loop runs
+    /// in this process, and its status never joins the pipeline's. A
+    /// function cannot pass the pipeline's status on either, since `return`'s
+    /// producer is a slot too, so the repair is a function holding the loop.
+    ReaderPipeline(Span),
+    /// A control transfer, which leaves before it has a status, by the name
+    /// it was written with.
+    Transfer(String, Span),
+}
+
+impl SlotFault {
+    /// SB4083 for this fault in `slot`.
+    fn error(&self, slot: Slot) -> Diagnostic {
+        let consumer = slot.consumer();
+        let (span, message) = match self {
+            SlotFault::NoStatus(noun, span) => (
+                span,
+                format!(
+                    "{noun} has no status for {consumer} — move it into a function that \
+                     `return`s one, and use the function's call"
+                ),
+            ),
+            SlotFault::ReaderPipeline(span) => (
+                span,
+                format!(
+                    "{READER_PIPELINE_NOUN} has no status for {consumer} — move the loop \
+                     into a function and pipe into its call (the call runs in a forked \
+                     child, so the loop's assignments are lost)"
+                ),
+            ),
+            SlotFault::Transfer(name, span) => (
+                span,
+                format!(
+                    "`{name}` leaves before it has a status for {consumer} — run it as a \
+                     statement of its own"
+                ),
+            ),
+        };
+        parse_error(*span, "SB4083", message)
+    }
+}
+
+/// How a diagnostic names a pipeline whose last stage is a reader loop.
+const READER_PIPELINE_NOUN: &str = "a pipeline ending in a loop";
+
+/// Why `stmt` cannot fill a status slot, if it cannot (DD#143). A list or a
+/// wrapper is judged by what supplies its status, so a fault anywhere a status
+/// is taken from is found.
+///
+/// The shapes other rules own are not judged twice: a dispatch is SB4028
+/// ([`dispatch_in`]), a `{ }` group SB4082 and the comma form `(( a++, a < 3
+/// ))` a legal arithmetic command (DD#31), a function definition anywhere but
+/// a statement of the main list SB5071, an assignment or declaration SB4025
+/// unless DD#88 lets its capture's status stand, and a background job SB4024.
+///
+/// **Total over `StmtKind` — do not add a wildcard.**
+fn slot_fault(stmt: &Statement) -> Option<SlotFault> {
+    match &stmt.kind {
+        StmtKind::Suppressed(inner) | StmtKind::Negated(inner) => slot_fault(inner),
+        StmtKind::Redirected(r) => slot_fault(&r.body),
+        StmtKind::List(l) => list_slot_fault(l),
+        StmtKind::Pipeline(p) => pipeline_slot_fault(p, stmt.span),
+        StmtKind::If(_) => Some(SlotFault::NoStatus(crate::ir::IF_NOUN, stmt.span)),
+        StmtKind::While(_) | StmtKind::CFor(_) | StmtKind::For(_) => {
+            Some(SlotFault::NoStatus("a loop", stmt.span))
+        }
+        StmtKind::Command(_) | StmtKind::ReturnProducer(_) => transfer_fault(stmt),
+        StmtKind::Case(_)
+        | StmtKind::Function(_)
+        | StmtKind::Group(_)
+        | StmtKind::Assignment(_)
+        | StmtKind::Declaration(_)
+        | StmtKind::ArithTest(_) => None,
+    }
+}
+
+/// [`slot_fault`] for a list. An `&&`/`||` list's status is its operands';
+/// a background job's is SB4024's.
+fn list_slot_fault(l: &List) -> Option<SlotFault> {
+    match l.op {
+        ListOp::And | ListOp::Or => slot_fault(&l.left).or_else(|| slot_fault(&l.right)),
+        ListOp::Background => None,
+    }
+}
+
+/// [`slot_fault`] for a pipeline. A last-stage reader loop has no status
+/// (DD#122 rule 5); every other stage is a command once DD#122's stage rules
+/// have run (SB4022), and a one-stage `!` pipeline's operand was judged at
+/// its `!`.
+fn pipeline_slot_fault(p: &Pipeline, span: Span) -> Option<SlotFault> {
+    match p.commands.as_slice() {
+        [_, .., last] if matches!(last.stage_body().kind, StmtKind::While(_)) => {
+            Some(SlotFault::ReaderPipeline(span))
+        }
+        stages => stages.iter().find_map(slot_fault),
+    }
+}
+
+/// [`slot_fault`] for a command: a control transfer leaves first (DD#55).
+fn transfer_fault(stmt: &Statement) -> Option<SlotFault> {
+    let (builtin, name) = head_builtin(stmt)?;
+    builtin.control_transfer()?;
+    Some(SlotFault::Transfer(name.to_string(), stmt.span))
+}
+
 // ── if/elif/else/fi ──────────────────────────────────────────
 
 /// DD#68: parse a `{ … }` block body (the `{` is at the cursor).
@@ -1068,12 +1303,15 @@ fn parse_brace_block(scanner: &mut Scanner, span: Span) -> Result<Body, Diagnost
 }
 
 /// DD#68: a `{ … }` group cannot be a control-flow condition (it is
-/// ambiguous with the brace body). The condition must be a `;`-list.
+/// ambiguous with the brace body), and a condition is one status producer
+/// (DD#143).
 fn brace_group_cond_error(span: Span) -> Diagnostic {
     parse_error(
         span,
         "SB4027",
-        "a `{ }` group cannot be a condition — use a `;`-list (e.g. `if a; b { … }`)".to_string(),
+        "a `{ }` group cannot be a condition — join the tests with `&&` (e.g. `if a && b { … }`), \
+         or move the commands into a function and test its call"
+            .to_string(),
     )
 }
 
@@ -2108,7 +2346,8 @@ fn return_producer_error(span: Span) -> Diagnostic {
 /// folds into an `if` (`return a && { b }`), which produces no status
 /// (SB4014), and a trailing `&` folds outermost, so one test covers `return
 /// A &`, `return ! A &` and `return A && B &`: the function would return
-/// success for a producer that has not finished (SB4024).
+/// success for a producer that has not finished (SB4024). Anything else that
+/// cannot fill a status slot is DD#143's (SB4083): `return a && for …`.
 fn return_producer_fault(folded: &Statement, span: Span) -> Option<Diagnostic> {
     if matches!(folded.kind, StmtKind::If(_)) {
         return Some(parse_error(
@@ -2120,7 +2359,10 @@ fn return_producer_fault(folded: &Statement, span: Span) -> Option<Diagnostic> {
             ),
         ));
     }
-    is_background_job(folded).then(|| background_status_error(span, "return"))
+    if is_background_job(folded) {
+        return Some(background_status_error(span, "return"));
+    }
+    slot_fault(folded).map(|fault| fault.error(Slot::Return))
 }
 
 /// The non-producer path: `return`, `return 7`, `return $?`, `return "5"` —
@@ -2198,11 +2440,10 @@ fn parse_negated(scanner: &mut Scanner) -> Result<Statement, Diagnostic> {
     // too, so `! - a | b` meets SB4019 below instead of negating the whole
     // `a | b` it used to swallow.
     //
-    // DD#70 names the unit as one command, `[[ ]]` or `(( ))`. A compound is
-    // accepted here as it always has been; whether it should be is the open
-    // question in `notes/tasks/q-compound-as-condition.md`. A source `{ … }`
-    // group is no compound but a retired spelling, refused (SB4082) under a
-    // `!` as anywhere else.
+    // DD#70 names the unit as one command, `[[ ]]` or `(( ))`, and the `!` is
+    // a status slot (DD#143): a compound or a control transfer under it is
+    // refused below. A source `{ … }` group is no compound but a retired
+    // spelling, refused (SB4082) under a `!` as anywhere else.
     let stmt = dispatch_statement(scanner, Reach::Unit)?;
     // DD#66(b): `! [[ dispatch ]]` — the dispatch is statement-only, through
     // a `-` too, so `! - [[ … ]]` names the dispatch rather than the `-`.
@@ -2231,6 +2472,9 @@ fn parse_negated(scanner: &mut Scanner) -> Result<Statement, Diagnostic> {
     // pipeline in a function and negate the function.
     if matches!(scanner.peek().token, Tok::Pipe) {
         return Err(negated_pipe_error(&stmt, span));
+    }
+    if let Some(fault) = slot_fault(&stmt) {
+        return Err(fault.error(Slot::Negation));
     }
     // Wrap the single unit in a negated 1-command pipeline.
     Ok(Statement::new(
@@ -4360,10 +4604,10 @@ fn head_builtin(stmt: &Statement) -> Option<(crate::ssa::BuiltinCmd, &str)> {
 /// wording for the statement forms and the in-process builtins. The default
 /// here is to reject, so a new `StmtKind` fails closed.
 ///
-/// A `while` or `until` that reads the pipe may not carry `!`. The loop runs in
-/// this process and its own status never joins the pipeline's, so there is
-/// nothing for the `!` to invert; the transform had no lowering for it, and
-/// `a | ! while readline x { … }` reached an ICE.
+/// A `while` or `until` that reads the pipe never carries `!` here: DD#143
+/// refuses a loop as `!`'s operand (SB4083) when the stage is parsed. The loop
+/// runs in this process and its own status never joins the pipeline's, so
+/// there is nothing for the `!` to invert.
 ///
 /// A reader in such a loop may not carry a redirect ([`redirected_reader_fault`]),
 /// which is checked first: a loop whose only reader is redirected does not read
@@ -4373,7 +4617,6 @@ fn head_builtin(stmt: &Statement) -> Option<(crate::ssa::BuiltinCmd, &str)> {
 fn reject_nonconsuming_final_stage(commands: &[Statement]) -> Result<(), Diagnostic> {
     let stage = &commands[commands.len() - 1];
     let last = stage.stage_body();
-    let (_, _, negated) = stage.stage_marks();
     if let Some(err) = redirected_reader_fault(last) {
         return Err(err);
     }
@@ -4386,16 +4629,6 @@ fn reject_nonconsuming_final_stage(commands: &[Statement]) -> Result<(), Diagnos
                 "this `{}` is a pipeline's last stage but never reads it — the \
                  loop runs in the parent, so the pipe reaches it only through \
                  `readline` or `read`; add one, or drop the `|`",
-                w.keyword()
-            ),
-        )),
-        StmtKind::While(w) if negated => Err(parse_error(
-            last.span,
-            "SB4022",
-            format!(
-                "a negated `{}` isn't allowed as a pipeline's last stage — the \
-                 loop reads the pipe in this process and its own status never \
-                 joins the pipeline's, so `!` has nothing to invert; drop the `!`",
                 w.keyword()
             ),
         )),
@@ -4479,13 +4712,13 @@ fn parse_trailing_list_op(
     // let one text mean two things, sash rejects the mixture — and out here
     // there is nothing to group with, because the answer is `if` or dispatch.
     let mut chain_op: Option<ListOp> = None;
-    // The operand just before the next operator, when it is a pipeline.
-    let mut pipeline_operand = plain_pipeline_span(&left);
+    // The operand just before the next operator.
+    let mut operand = LinkOperand::of(&left);
     loop {
         let Some((op, spelling)) = and_or_operator(&scanner.peek().token) else {
             return finish_list(scanner, left);
         };
-        check_and_or_link(pipeline_operand, chain_op.as_ref(), &op, left.span)?;
+        check_and_or_link(&operand, chain_op.as_ref(), &op, spelling, left.span)?;
         chain_op = Some(op.clone());
         let right = match parse_and_or_operand(scanner, spelling)? {
             AndOrRight::Operand(right) => *right,
@@ -4493,7 +4726,7 @@ fn parse_trailing_list_op(
                 return conditional_block(scanner, left, op, block, spelling)
             }
         };
-        pipeline_operand = plain_pipeline_span(&right);
+        operand = LinkOperand::of(&right);
         let span = left.span;
         left = Statement::new(
             StmtKind::List(List {
@@ -4533,30 +4766,57 @@ fn plain_pipeline_span(stmt: &Statement) -> Option<Span> {
     }
 }
 
-/// The two rules on a `&&`/`||` link, checked before its right operand.
+/// The operand before an `&&`/`||`, as [`check_and_or_link`] judges it: its
+/// span when it is a multi-stage pipeline, and why it cannot fill the
+/// operator's status slot, if it cannot (DD#143).
+struct LinkOperand {
+    pipeline: Option<Span>,
+    fault: Option<SlotFault>,
+}
+
+impl LinkOperand {
+    fn of(stmt: &Statement) -> Self {
+        LinkOperand {
+            pipeline: plain_pipeline_span(stmt),
+            fault: slot_fault(stmt),
+        }
+    }
+}
+
+/// The three rules on a `&&`/`||` link, checked before its right operand, in
+/// this order.
 ///
 /// DD#55 / SB4023: the operand on the operator's left may not be a pipeline —
 /// `&&`/`||` after a pipeline is ambiguous postfix (what does it test?), the
 /// same rule as on a compound. A pipeline as the *consequent* (`A && a | b`)
 /// is fine, because no operator follows it.
 ///
-/// DD#95 / SB4053: one chain does not mix `&&` and `||`.
+/// DD#95 / SB4053: one chain does not mix `&&` and `||`. Its `if … else`
+/// advice also repairs an operand that fails the next rule.
+///
+/// DD#143 / SB4083: the operand fills the operator's status slot, so it is a
+/// producer — `exit 1 && b` and `break || b` leave before there is a status
+/// to test. A statement's last operand fills no slot (`cmd || exit 1`).
 fn check_and_or_link(
-    pipeline_operand: Option<Span>,
+    operand: &LinkOperand,
     chain_op: Option<&ListOp>,
     op: &ListOp,
+    spelling: &str,
     span: Span,
 ) -> Result<(), Diagnostic> {
-    if let Some(pipeline) = pipeline_operand {
+    if let Some(pipeline) = operand.pipeline {
         return Err(parse_error(
             pipeline,
             "SB4023",
             "`&&` / `||` on a pipeline isn't allowed — use `if pipeline; then …; fi`".to_string(),
         ));
     }
-    match chain_op {
-        Some(prev) if prev != op => Err(mixed_list_error(span)),
-        _ => Ok(()),
+    if matches!(chain_op, Some(prev) if prev != op) {
+        return Err(mixed_list_error(span));
+    }
+    match &operand.fault {
+        Some(fault) => Err(fault.error(Slot::Link(spelling))),
+        None => Ok(()),
     }
 }
 
@@ -4618,8 +4878,8 @@ fn and_or_block(scanner: &mut Scanner, spelling: &str) -> Result<Body, Diagnosti
             "SB4027",
             format!(
                 "`cmd {spelling} {{ … }}` can't stand in a condition — it is an `if` \
-                 statement, which has no status to test; write the test as a `;`-list or \
-                 an `&&`/`||` list of commands (e.g. `if a && b {{ … }}`)"
+                 statement, which has no status to test; write the test as an `&&`/`||` \
+                 list of commands (e.g. `if a && b {{ … }}`)"
             ),
         ));
     }
@@ -4954,10 +5214,12 @@ fn background_list_op(scanner: &mut Scanner, left: Statement) -> Result<Statemen
 /// as the assignment it is. A function definition under `&` is SB5071's.
 ///
 /// A compound gets the answer `reject_compound_postfix` gives the `&` right
-/// after one, SB4082 for a source group included. It reaches here only under
-/// `!`, whose one-command wrapper hid it from that check: `! { … } &`,
-/// `a && ! if … { … } &`. That arm was an ICE claiming no compound could
-/// arrive, and those programs reached it.
+/// after one, SB4082 for a source group included. It reaches here inside a
+/// job that check does not see into: a reader loop as the pipeline's last
+/// stage, `a | while readline x { … } &`, and a list's compound operand,
+/// `a && if … { … } &`. It once arrived under `!` too, `a && ! if … { … } &`,
+/// through an arm that was an ICE; DD#143 now refuses a compound under `!`
+/// (SB4083) before the job is judged.
 ///
 /// **Total over `StmtKind` on purpose — do not add a wildcard.** A new kind
 /// must say whether a fork loses what it does.

@@ -6,7 +6,7 @@
 set -eu
 . common.sh
 setup regex
-plan=335
+plan=333
 echo "1..$plan" >&3
 
 set +e
@@ -1591,7 +1591,7 @@ if match a "$copy" { echo matched }'
 [[ $rc != 0 && $err == *SB5106* ]]; chk regexproof.80
 
 run_sash 'const p="("
-if [[ r? $p ]] || :; _directory=$(mkdtemp) {
+if [[ r? $p ]] || _directory=$(mkdtemp) {
     /bin/rmdir "$_directory"
     if match a "$p" { echo matched }
 }'
@@ -1800,11 +1800,10 @@ SASH_CFLAGS=--no-taint run_sash 'fn f { /bin/false; echo data }
 if out=$(sub "$(f)" a X) { echo "$out" } else { echo caught }'
 [[ $rc = 1 && -z $out && -z $err && $rerr == *'/bin/false: command failed'* ]]; chk regexresult.33
 
-run_sash 'if out=$(sub abc z X); true { echo "$out" }'
-[[ $rc != 0 && $err == *SB4018* && $err == *sub* && $err == *boolean* ]]; chk regexresult.34
-
-run_sash 'if out=$(/bin/false); true { echo "wrong:${out:!}" }'
-[[ $rc = 1 && -z $out && -z $err && $rerr == *'/bin/false: command failed'* ]]; chk regexresult.35
+# regexresult.34 and regexresult.35 put a capture before a condition's last
+# statement. They are retired (journal 750): a condition is one producer
+# (DD#143), so there is no such member; regexresult.11 and regexresult.13 pin
+# a `sub` or `match` capture as a statement.
 
 run_sash 'sub abc a X'
 [[ $rc != 0 && $err == *SB5073* && $err == *'x=$(- sub …)'* ]]; chk regexresult.36

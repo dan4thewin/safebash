@@ -9,7 +9,7 @@ setup brace
 # backend had a control-flow gap (until / `(( ))`) that these forms hit; all
 # eight constructs were later measured byte-identical between the backends, so
 # the guard was stale and is gone. Running both modes keeps it that way.
-plan=65
+plan=64
 echo "1..$plan" >&3
 
 set +e
@@ -41,10 +41,9 @@ run_sash 'if true && false { echo y } else { echo n }'
 [[ $rc = 0 && $out = "n" && -z $err ]]; chk bc.a6b
 
 # A7 list condition
-# bc.a7 `if a; b` is `a; if b` (DG 2026-08-19): the non-final `false` is a bare
-# command whose status is discarded → it ABORTS (never reaches `if true`).
-run_sash 'if false; true { echo y } else { echo n }'
-[[ $rc != 0 && -z $out ]]; chk bc.a7
+# bc.a7 ran `if false; true`, whose non-final `false` aborted. It is retired
+# (journal 750): a condition is one producer (DD#143), and slot.1 and slot.2
+# pin the refusal of a list.
 
 # bc.a8 `||` condition: both sides fail → condition false → else (the right
 # operand's failure is caught, not aborted — DD#55; the fix that unmasked the

@@ -3,9 +3,10 @@ status: accepted
 
 1. `if`, `while`, `until` and both `for` forms use brace bodies or equivalent
    keyword bodies, without mixing delimiters within one construct.
-2. `if`/`while`/`until` require a condition; written conditions consume a real
-   result. Control-flow statements produce neither a value nor status; an
-   otherwise legal unconsumed final action is distinct from a result consumer.
+2. `if`/`while`/`until` require a condition, which holds exactly one status
+   producer (DD143). Control-flow statements produce neither a value nor
+   status, so none fills a status slot or is an `&&`/`||` operand, not even
+   a statement's last one (DD143).
 3. `cmd && { … }` is exactly `if cmd { … }`; `cmd || { … }` is exactly
    `if cmd { } else { … }`, including scope, checks and handling
    permissions. Braces only delimit bodies: any other source `{ … }`
@@ -15,8 +16,7 @@ status: accepted
 5. A completed whole-statement closer needs no extra separator. Brace
    `else`/`elif` may follow newlines and comments, but not a semicolon or
    another statement; this does not extend to other suffixes.
-6. Control flow introduces no lexical scope. A `while`/`until` condition
-   belongs to that loop for `break` and `continue`.
+6. Control flow introduces no lexical scope.
 7. C-style `for` initializes once, tests before each iteration, and updates
    after body fall-through or a `continue` targeting that loop. A transfer
    out of the loop bypasses its update. Omitted conditions mean true.
@@ -202,14 +202,18 @@ negation, a status-return producer, or an `&&`/`||` continuation
 decided by that result. Marks, redirects and placement inside another
 body do not create a result.
 
-This is a **result-use rule**, not a ban on every compound appearing
-near a connector. DD74's distinction applies: a left/middle logical
+~~This is a **result-use rule**, not a ban on every compound appearing
+near a connector.~~ DD74's distinction applies: a left/middle logical
 clause supplies a decision, as does the tail of a consumed list;
 an otherwise legal final action in a statement list does not.
-Thus `cmd && if other { action }` remains an ordinary unconsumed action,
+~~Thus `cmd && if other { action }` remains an ordinary unconsumed action,
 while using that final `if` to decide an enclosing condition rejects.
 An earlier statement in an otherwise legal sequential condition list
-also remains a statement, not the list's final result producer.
+also remains a statement, not the list's final result producer.~~
+DD143 (2026-12-29) refuses a compound as that final action too (c8):
+`cmd && if other { action }` is written `cmd && { if other { action } }`.
+A control transfer may still stand last (`cmd || exit 1`). A condition
+holds one producer, so there is no sequential condition list.
 
 The conditional-block shorthands above are `if` statements too, not
 exceptions with an implicit result. Ordinary statement execution,
@@ -220,24 +224,28 @@ does not grant fresh permission after completion.
 An explicit `return` inside a body still returns from its enclosing
 function. A function can therefore perform procedural work and return
 its chosen status or value; that is the function's result, not an
-implicit result of its final `if` or loop. Likewise, an otherwise legal
-stdout capture may contain control flow: its value is captured output.
+implicit result of its final `if` or loop. ~~Likewise, an otherwise legal
+stdout capture may contain control flow: its value is captured output.~~
+A capture holds one producer (DD139), so its control flow lives in the
+function it calls.
 DD55/DD122 pipeline aggregates and reader bodies keep their contracts.
 Do not confuse those enclosing operations' results with a body
 statement's nonexistent result.
 
-**Enforcement is pending** in the existing P3
+~~**Enforcement is pending** in the existing P3
 `q-compound-as-condition`, now implementation work rather than an open
-question. General-group retirement has landed (journal 749).
-Journal 597 records the ruling; no diagnostic code is allocated here.
+question.~~ DD143 enforces it at parse time as SB4083 (journal 750).
+General-group retirement has landed (journal 749).
+Journal 597 records the ruling.
 
 ## The condition grammar (the disambiguation)
 
-In the **brace form**, the condition is a **command list** (pipelines,
-`&&`/`||`, `;`/newline-separated) and the **first top-level `{` ends the
-condition and opens the body.** A `{ }` group **may not** appear as an
-`if`/`while`/`until` condition. `for`'s `LIST` is words, likewise ending
-at the first top-level `{`.
+In the **brace form**, the condition is ~~a **command list** (pipelines,
+`&&`/`||`, `;`/newline-separated)~~ **one status producer** (DD143): a
+command, a pipeline, or an `&&`/`||` list of them. The **first top-level
+`{` ends the condition and opens the body.** A `{ }` group **may not**
+appear as an `if`/`while`/`until` condition. `for`'s `LIST` is words,
+likewise ending at the first top-level `{`.
 
 This is unambiguous because of three existing choices:
 - **`{` is reserved** everywhere (`echo {`, `echo a{` are SB4014; a literal
@@ -248,16 +256,20 @@ This is unambiguous because of three existing choices:
   `{`-free and self-delimits at `]]`.
 
 Banning a brace-group *condition* costs nothing: a group condition is
-exactly a `;`-list, which is still allowed —
-`if { a; b; }; then c; fi` ≡ `if a; b { c }`. All real conditions work:
+exactly a `;`-list, ~~which is still allowed —
+`if { a; b; }; then c; fi` ≡ `if a; b { c }`~~ and DD143 refuses that as
+well. The statements go before the header, or into a function whose call
+is the condition. All real conditions work:
 `if cmd { }`, ~~`if [[ x ]] { }`,~~ `if a && b { }`, `if a | b { }`,
-`if a; b { }`, `if ! cmd { }`, `if (( x )) { }`.
+~~`if a; b { }`,~~ `if ! cmd { }`, `if (( x )) { }`.
 
-**Newlines:** the condition runs *to* the `{` (newlines separate condition
-commands, as before `then`). A missing body is an error that consumes
-following lines until a `{`/EOF — the same failure mode as a missing
-`then`, so not new; the diagnostic should special-case "expected `{` body
-after the condition."
+**Newlines:** the condition runs *to* the `{` (~~newlines separate condition
+commands, as before `then`~~ a newline ends its one producer). A missing
+body is an error that consumes following lines until a `{`/EOF — the same
+failure mode as a missing `then`, so not new; the diagnostic should
+special-case "expected `{` body after the condition." Under DD143 the
+first swallowed line is SB4083 when a later `{` exists; at EOF the
+missing-body diagnostic stands.
 
 **No mixing within one construct:** the form is fixed by the delimiter
 after the condition — `then` ⇒ sugar (expect `fi`), `{` ⇒ brace (expect
@@ -344,13 +356,15 @@ condition or alter this header delimiter rule.
 
 A negated loop is a compound, not a group, but it now also requires
 rejection: the statement has no result for `!` to consume. The old
-`if ! for x in a b { … } || /bin/true { … }` evidence belongs to the
+`if ! for x in a b { … } || /bin/true { … }` evidence ~~belongs to the
 pending enforcement in `q-compound-as-condition`, not an open policy
-choice. DD66's dispatch-as-boolean refusal remains unchanged.
+choice~~ is SB4083 (DD143, journal 750). DD66's dispatch-as-boolean
+refusal remains unchanged.
 
 Specs: errors.sh cnd.1-cnd.4, cnd.6, cnd.7, cnd.11, cnd.12, cnd.22,
-cnd.25, cnd.26, bng.21, bng.24, bng.27, bng.28 (cnd.5, bng.22 and bng.23
-retired with the group, journal 749). Journal 537.
+cnd.25, cnd.26, bng.21, ~~bng.24~~, bng.27, bng.28 (cnd.5, bng.22 and bng.23
+retired with the group, journal 749; bng.24 by journal 750 for slot.5).
+Journal 537.
 
 ## Addendum (2026-10-27): a stray block keyword is SB4072 wherever a command may stand
 
@@ -438,4 +452,11 @@ loop. `for i in 1 2 { while break { … }; echo "after while $i" }` printed only
 `done` (B101). The push now comes before the condition, so the `break`
 leaves the `while` and the loop body after it runs.
 
-Specs `control_flow.sh` cf.n22, cf.n23; journal 542.
+Specs ~~`control_flow.sh` cf.n22, cf.n23~~; journal 542.
+
+Since DD143 a condition holds one status producer, and a `break` or
+`continue` leaves before it has one, so neither can stand in a loop's
+condition (SB4083). The B101 program is now refused (errors.sh slot.13);
+cf.n22 and cf.n23 are retired (journal 750). Whether the push order and
+SB5081's condition case are still reachable is recorded in
+`narrow-condition-carrier`.

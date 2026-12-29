@@ -5,7 +5,7 @@
 set -eu
 . common.sh
 setup control_flow
-plan=193
+plan=191
 echo "1..$plan" >&3
 
 set +e
@@ -572,29 +572,11 @@ for x in a b { str s=$(first_pair $x); echo "[$s]" }
 echo end'
 [[ $rc = 0 && $out = $'[a1]\n[b1]\nend' && -z $err ]]; chk cf.n29
 
-# cf.n22-cf.n23 (journal 542): a `while`/`until` condition belongs to its own
-# loop, as SB5081 already judged, so a `break` there leaves that loop. It used
-# to leave the enclosing `for` instead (B101).
-
-# cf.n22 while
-run_sash 'for i in 1 2 {
-  while break {
-    echo "in $i"
-  }
-  echo "after while $i"
-}
-echo done'
-[[ $rc = 0 && $out = $'after while 1\nafter while 2\ndone' && -z $err ]]; chk cf.n22
-
-# cf.n23 until
-run_sash 'for i in 1 2 {
-  until break {
-    echo "in $i"
-  }
-  echo "after until $i"
-}
-echo done'
-[[ $rc = 0 && $out = $'after until 1\nafter until 2\ndone' && -z $err ]]; chk cf.n23
+# cf.n22-cf.n23 (journal 542) ran a `break` as a `while`/`until` condition,
+# where it left that loop rather than the enclosing `for` (B101). They are
+# retired (journal 750): `break` leaves before it has a status for the
+# condition to test (DD#143), and slot.13 pins the refusal of cf.n22's
+# program.
 
 # --- SB5097: the loop COUNT on break/continue ------------------------
 # SB5081 rejects a `break`/`continue` that would be a silent no-op for want of

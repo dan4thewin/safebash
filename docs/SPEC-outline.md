@@ -97,15 +97,15 @@
     3. `while COND { ... }`, `until COND { ... }`, `for NAME in ITEMS { ... }`, `for ((INIT; COND; STEP)) { ... }`.
         1. Word-list `for` requires `in` and a written source item; no semicolon before `in`.
         2. Runtime-empty data is legal; an empty string is one item.
-        3. `break [N]`/`continue [N]` target enclosing loops in the current body; a while/until condition belongs to its loop.
+        3. `break [N]`/`continue [N]` target enclosing loops in the current body.
     4. Block rules
         1. `then`/`fi` and `do`/`done` are equivalent delimiters; do not mix delimiter styles within a construct.
-        2. Conditions must exist and supply a real result.
+        2. Conditions must exist and hold one status producer: a command, a pipeline ending in one, or an `&&`/`||` list of them; never a `;` list, loop, `if` or control transfer (SB4083).
         3. Control-flow bodies introduce no scope or subshell; ordinary loop bindings survive the loop.
         4. Ordinary `const` is scalar-only and unavailable in loop bodies.
     5. `&&`/`||` short-circuit; do not mix them at one list level.
         1. Short-circuited operands do not evaluate.
-        2. Left/middle clauses and a consumed tail must supply results; an unconsumed final action need not.
+        2. Left/middle clauses and a consumed tail must supply results; an unconsumed final action need not, and may be a control transfer but not a loop or `if`.
         3. `cmd && { ... }` is `if cmd { ... }`; `cmd || { ... }` is `if cmd { } else { ... }`.
         4. No standalone command groups or subshell groups (SB4082).
     6. Bracketed tests/arithmetic allow newlines and comments; an owed operand permits continuation.

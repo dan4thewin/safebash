@@ -11,7 +11,7 @@
 set -eu
 . common.sh
 setup pipe_functions
-plan=251
+plan=247
 echo "1..$plan" >&3
 
 set +e
@@ -323,11 +323,9 @@ run_sash '/bin/printf "a\0b\0" | read ar 2>/dev/null
 echo "n=$(len ar)"'
 [[ $rc != 0 && -z $out \
    && $err == *':1:24: error [SB4022] a redirect on `read` isn'\''t allowed when it is a pipeline'\''s last stage'* ]]; chk pf.44
-# pf.45 a negated reader loop as the last stage (ICE)
-run_sash '/bin/echo a | ! while readline x { echo "got ${x:!}" }
-echo after'
-[[ $rc != 0 && -z $out \
-   && $err == *':1:17: error [SB4022] a negated `while` isn'\''t allowed as a pipeline'\''s last stage'* ]]; chk pf.45
+# pf.45 ran a negated reader loop as the last stage (an ICE), refused with
+#       SB4022. It is retired (journal 750): a loop has no status for `!` to
+#       invert (DD#143), and slot.7 pins the refusal
 # pf.46 `read` as an earlier stage (was SB5069; cov.182 now pins SB5069
 #       with `&&`)
 run_sash 'while read A | read B; do echo x; done'
@@ -335,21 +333,16 @@ run_sash 'while read A | read B; do echo x; done'
    && $err == *':1:7: error [SB4022] `read` runs in this process only as a pipeline'\''s last stage'* ]]; chk pf.46
 # pf.47 and pf.48 (positive) ran a suppressed reader loop as the last stage,
 #       and in a condition (each had been an ICE). They are retired, journal
-#       741: `-` before a loop is refused (DD#55), so pf.88 and pf.89 pin
-#       the refusal. A reader's own failure is handled by a condition
-#       (p518.21).
+#       741: `-` before a loop is refused (DD#55), so pf.88 pins the
+#       refusal. pf.89 pinned it in a condition, and is retired too (journal
+#       750): a pipeline ending in a loop has no status for the condition to
+#       test (DD#143), and slot.9 pins that. A reader's own failure is
+#       handled by a condition (p518.21).
 run_sash '/bin/echo a | - while readline x { echo "got ${x:!}" }
 echo after'
 [[ $rc != 0 && -z $out \
    && $err == *':1:15: error [SB4014] `-` suppresses one command, and a `while` loop is a compound'* \
    && $err == *'`while … { - cmd }`'* ]]; chk pf.88
-run_sash 'if /bin/printf "a\nb\n" | - while readline x { echo "got ${x:!}" } {
-  echo t
-} else {
-  echo f
-}'
-[[ $rc != 0 && -z $out \
-   && $err == *':1:27: error [SB4014] `-` suppresses one command, and a `while` loop is a compound'* ]]; chk pf.89
 # pf.84 (positive) `a | - readline y` in a captured function (was pf.49, the
 #       same statements as an anonymous capture body, which DD#139 retired:
 #       native died with the bare-command bug, and gcc rejected the C output)
@@ -453,11 +446,8 @@ run_sash '/bin/echo a | until /bin/false { break }
 echo after'
 [[ $rc != 0 && -z $out \
    && $err == *':1:15: error [SB4073] this `until` is a pipeline'\''s last stage but never reads it'* ]]; chk pf.67
-# pf.68 ... and so does pf.45's SB4022 for a negated reader loop
-run_sash '/bin/echo a | ! until readline x { break }
-echo after'
-[[ $rc != 0 && -z $out \
-   && $err == *':1:17: error [SB4022] a negated `until` isn'\''t allowed as a pipeline'\''s last stage'* ]]; chk pf.68
+# pf.68 pinned that pf.45's SB4022 named an `until` too. It is retired with
+#       pf.45 (journal 750); slot.7 is its program
 # pf.85 a final-stage loop that reads under `!` reads the pipe: the `!` sugar
 #       is a one-command pipeline, which hid the reader, so these three were
 #       a false SB4073 (bug-negated-reader-loop-false-sb4073)
@@ -701,11 +691,11 @@ run_sash 'ERR { - echo "end:$(status)" }
 echo bad'
 [[ $rc = 7 && $out = $'record\nend:7' && $rerr == *"command failed (exit 7)"* ]]; chk h128.pipeown.7
 
-run_sash 'if /bin/sh -c "echo record; exit 7" | while readline v {
-  attest v [[ -n $v ]]
-  echo $v
-} { echo bad } else { echo $(status) }'
-[[ $rc = 0 && $out = $'record\n7' && -z $rerr ]]; chk pipeown.8
+# pipeown.8, pipeown.11, pipeown.30 and pipeown.34 tested a pipeline ending
+# in a loop as a condition, reading its failure in `else`. They are retired
+# (journal 750): such a pipeline has no status for a condition (DD#143),
+# which slot.9 pins. h128.pipeown.7 already reached pipeown.8's failure
+# through ERR; pipeown.50-pipeown.52 do the same for the other three.
 
 run_sash '- /bin/sh -c "echo record; exit 7" | while readline v {
   attest v [[ -n $v ]]
@@ -721,11 +711,15 @@ run_sash 'echo record | - /bin/sh -c "cat; exit 9" | while readline v {
 echo after'
 [[ $rc = 0 && $out = $'record\nafter' && -z $rerr ]]; chk pipeown.10
 
-run_sash 'if /bin/sh -c "echo record; exit 4" | /bin/sh -c "cat; exit 9" | while readline v {
+# pipeown.50 (was pipeown.11): the first failing stage in source order sets
+# the pipeline's status, ahead of a later stage's
+run_sash 'ERR { - echo "end:$(status)" }
+/bin/sh -c "echo record; exit 4" | /bin/sh -c "cat; exit 9" | while readline v {
   attest v [[ -n $v ]]
   echo $v
-} { echo bad } else { echo $(status) }'
-[[ $rc = 0 && $out = $'record\n4' && -z $rerr ]]; chk pipeown.11
+}
+echo bad'
+[[ $rc = 4 && $out = $'record\nend:4' && $rerr == *"command failed (exit 4)"* ]]; chk pipeown.50
 
 # Early completion closes the reader before waiting, allowing producer SIGPIPE.
 run_sash '- /usr/bin/seq 1 200000 | readline v
@@ -882,10 +876,10 @@ echo $n $p' prlimit --nofile=12:12
 
 run_sash 'ERR {
   - echo "end:$(status)"
-  if /bin/sh -c "echo cleanup; exit 9" | while readline x {
+  - /bin/sh -c "echo cleanup; exit 9" | while readline x {
     attest x [[ -n $x ]] || x=empty
     - echo $x
-  } { : } else { : }
+  }
   - echo complete
 }
 echo record | while readline v {
@@ -934,13 +928,16 @@ echo $v $p' strace -qq -o fault.log -e inject=wait4:error=EINTR:when=1
 [[ $rc = 0 && $out = "record -1" && -z $rerr ]]; chk pipeown.29
 
 # An authored wait may reap a producer; finishing still uses its real status.
-run_sash 'if /bin/sh -c "echo record; exit 7" | while readline v {
+# pipeown.51 (was pipeown.30)
+run_sash 'ERR { - echo "end:$(status)" }
+/bin/sh -c "echo record; exit 7" | while readline v {
   attest v [[ -n $v ]]
   int p=$(( (wait) ))
   if (( p > 0 )) { echo reaped }
   echo $v
-} { echo bad } else { echo $(status) }'
-[[ $rc = 0 && $out = $'reaped\nrecord\n7' && -z $rerr ]]; chk pipeown.30
+}
+echo bad'
+[[ $rc = 7 && $out = $'reaped\nrecord\nend:7' && $rerr == *"command failed (exit 7)"* ]]; chk pipeown.51
 
 run_sash 'if /bin/true | read a { echo bad } else { echo "$(len a):empty" }
 if /bin/echo record | read b { echo "$(len b):full" } else { echo bad }'
@@ -963,7 +960,10 @@ run_sash 'exec 0< reader-stdin
 }'
 [[ $rc = 0 && $out = $'stdin\none\ntwo' && -z $rerr ]]; chk pipeown.33
 
-run_sash 'if /bin/sh -c "echo outer; exit 7" | while readline a {
+# pipeown.52 (was pipeown.34): the inner reader's waits reap both producers,
+# and the outer pipeline still finishes with its own producer's status
+run_sash 'ERR { - echo "end:$(status)" }
+/bin/sh -c "echo outer; exit 7" | while readline a {
   attest a [[ -n $a ]]
   echo inner | while readline b {
     attest b [[ -n $b ]]
@@ -972,8 +972,9 @@ run_sash 'if /bin/sh -c "echo outer; exit 7" | while readline a {
     if (( p > 0 && q > 0 )) { echo reaped }
     echo $a $b
   }
-} { echo bad } else { echo $(status) }'
-[[ $rc = 0 && $out = $'reaped\nouter inner\n7' && -z $rerr ]]; chk pipeown.34
+}
+echo bad'
+[[ $rc = 7 && $out = $'reaped\nouter inner\nend:7' && $rerr == *"command failed (exit 7)"* ]]; chk pipeown.52
 
 run_sash 'int n=0
 echo pipe | while (( n < 1 )) {

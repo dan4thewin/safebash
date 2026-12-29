@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup scratch
-plan=109
+plan=108
 echo "1..$plan" >&3
 
 set +e
@@ -216,9 +216,8 @@ run_sash 'str _x=ok; if attest _x p? && [[ $_x == ok ]] { echo $_x } else { echo
 [[ $rc != 0 && $err == *SB5107* && $err == *"'_x'"* ]]; chk scratchperm.14
 
 # An attest elsewhere in a general condition is still implicitly checked.
-run_sash 'str _x=bad; if :; attest _x [[ $_x == ok ]] { echo yes } else { echo no }'
-[[ $rc = 1 && -z $out && -z $err && $rerr == *"attest: _x = 'bad' failed the gate"* ]]; chk scratchperm.15
-
+# scratchperm.15 ran it as a list's last statement. It is retired (journal
+# 750) with the list (DD#143); scratchperm.16 keeps the `&&` form.
 run_sash 'str _x=bad; if /bin/true && attest _x [[ $_x == ok ]] { echo yes } else { echo no }'
 [[ $rc = 1 && -z $out && -z $err && $rerr == *"attest: _x = 'bad' failed the gate"* ]]; chk scratchperm.16
 

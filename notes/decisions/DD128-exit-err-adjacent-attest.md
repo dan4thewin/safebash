@@ -435,7 +435,8 @@ The other two can only over-refuse:
 
 - Dead code is checked as if reached. A loop body that never runs is still
   entered and loops back in the analysis, so a write in it, or a
-  re-acquisition it could never repeat, is refused (adjpolicy.7).
+  re-acquisition it could never repeat, is refused (~~adjpolicy.7~~, retired
+  by journal 750: its condition ended in `break`, which DD143 refuses).
 - The analysis follows DG's arguments-first order (2026-11-07): the
   arguments' captures and disposals come before the redirect targets'.
   The runtime still reads a scalar target before the arguments

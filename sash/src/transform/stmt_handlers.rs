@@ -1011,11 +1011,11 @@ impl<'a> FinalStage<'a> {
     /// thing deciding it, which is how `cmd | while (( n < 1 )); do /bin/cat;
     /// done` compiled and silently discarded the pipeline's output.
     ///
-    /// A `! while` final stage is SB4022 at parse
-    /// (`reject_nonconsuming_final_stage`): the loop's status never joins the
-    /// pipeline's, so the `!` has nothing to invert. The `!self.negated` test
-    /// stays as a backstop — left unclassified, a negated loop reaches the
-    /// regular path, whose stage lowering ICEs on any compound.
+    /// A `! while` final stage is SB4083 at parse (DD#143: a loop has no
+    /// status for `!` to invert, and its own status never joins the
+    /// pipeline's). The `!self.negated` test stays as a backstop — left
+    /// unclassified, a negated loop reaches the regular path, whose stage
+    /// lowering ICEs on any compound.
     fn consumes_as_statement(&self) -> bool {
         let is_while = matches!(self.body.kind, StmtKind::While(_)) && !self.negated;
         is_while || is_array_read_last(self.body)
@@ -1369,8 +1369,8 @@ fn lower_one_pipeline_stage(
 /// say what it knows.
 const COMPOUND_STAGE_IS_REJECTED_AT_PARSE: &str =
     "ICE: a compound command reached a pipeline stage — SB4022 rejects one at \
-     parse, so a stage is always a Command; the compound-stage lowering was \
-     never exercised and must be written knowingly";
+     parse, and SB4083 one under `!`, so a stage is always a Command; the \
+     compound-stage lowering was never exercised and must be written knowingly";
 
 /// A `Command` pipeline stage that names a known function: the call is inlined
 /// into a forked child of its own, starting at a fresh entry block recorded in
@@ -2189,15 +2189,15 @@ mod invariant_tests {
         lower_one_pipeline_stage(&stmt, 0, &mut ssa, &mut state, &mut block, &mut stages);
     }
 
-    /// `a | ! while …` is SB4022 at parse (`reject_nonconsuming_final_stage`),
-    /// so no program reaches this shape. Were that relaxed,
+    /// `a | ! while …` is SB4083 at parse (DD#143 refuses a loop as `!`'s
+    /// operand), so no program reaches this shape. Were that relaxed,
     /// `consumes_as_statement`'s `!self.negated` term keeps a negated loop off
     /// the reader-loop path, which would lower it with an inverted status that
     /// never joins the pipeline's, so the `!` would compile to nothing. The
     /// loop goes down the regular path instead, and the compound-stage ICE
     /// fires.
     #[test]
-    #[should_panic(expected = "SB4022 rejects one at parse")]
+    #[should_panic(expected = "SB4083 one under `!`")]
     fn a_negated_final_loop_stage_is_not_a_reader_loop() {
         let (mut ssa, mut state, block) = fixtures();
         let span = Span::new(1, 1);

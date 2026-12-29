@@ -956,9 +956,6 @@ echo "after=$index"
 for ((;;)) {
     break
 }
-while break; true {
-    echo missed
-}
 for item in one two {
     echo "$item"
     while true {
@@ -1051,7 +1048,7 @@ fail 0
 if forwarded { echo wrong } else { echo condition }
 /bin/false logical || echo logical
 if ! /bin/false negated { echo negation }
-if /bin/true prefix; /bin/true condition { echo sequence }
+if /bin/true condition { echo tested }
 int n=0
 while /bin/false loop { n+=1 }
 for (( ; n < 1 ; n+=1 )) { echo iteration }
@@ -1121,10 +1118,9 @@ echo $n
                 (9, 2, Break),
                 (11, 3, Continue),
                 (16, 15, Break),
-                (18, 18, Break),
-                (24, 21, Continue),
+                (21, 18, Continue),
+                (25, 24, Break),
                 (28, 27, Break),
-                (31, 30, Break),
             ],
         );
     }
@@ -1354,7 +1350,6 @@ echo $n
             ("returned", Return, false),
             ("logical", LogicalGuard, false),
             ("negated", Negation, false),
-            ("prefix", Statement, true),
             ("condition", Condition, false),
             ("loop", Condition, false),
         ] {

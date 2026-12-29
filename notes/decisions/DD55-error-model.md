@@ -12,7 +12,8 @@ status: implemented
    forwarded as that same result.
 3. Bindings, mutations and control-flow statements produce no result or fresh
    status permission. Discard does not legalize them, control transfers or
-   known pointless computation (DD31/DD68/DD70).
+   known pointless computation (DD31/DD68/DD70). A status slot holds one
+   producer (DD143).
 4. Status reads are confined to the first evaluated handling expression.
    Evaluation is left-to-right; function bodies start with fresh status and
    latch availability. A capture is not a body: its producer's operands,
@@ -478,13 +479,15 @@ or to decide a logical-list continuation.
 
 Use the actual consumer boundary (DD74), not a blanket ban on list
 operands: an otherwise legal unconsumed final action remains a
-statement. Ordinary inner conditions still supply their own handling
+statement (since DD143, a control transfer but not a compound).
+Ordinary inner conditions still supply their own handling
 status; no fresh status permission follows the compound's completion.
 Body checks, explicit returns inside bodies, function-call results,
 capture output and pipeline aggregates remain under their existing
 contracts. This is not a new way to catch a body failure.
 
-`q-compound-as-condition` owns pending enforcement. The earlier
+~~`q-compound-as-condition` owns pending enforcement.~~ DD143 enforces
+it as SB4083 (journal 750). The earlier
 compound-suppression ban is enforced (journal 741); a `-` cannot give a
 statement a result. Journal 597.
 
@@ -531,8 +534,9 @@ new permission after the construct.
 and removal of general source groups (journal 596).~~ Both shorthands and
 the removal of general source groups are implemented (journal 749). DD68's
 subsequent no-result ruling applies to these `if` shorthands too;
-consuming the construct's own result is rejected. That enforcement remains
-in `q-compound-as-condition` (journal 597).
+consuming the construct's own result is rejected. ~~That enforcement
+remains in `q-compound-as-condition` (journal 597).~~ It is SB4083
+(DD143, journal 750; ruling in journal 597).
 
 ### Evaluation order (DG, 2026-11-06)
 
@@ -1063,10 +1067,12 @@ questions; DG resolved them:
   0` — a condition, or the left of an enclosing `&&`/`||`), uncheck the right
   operand's terminal command too.
 
-- **`if a; b` is `a; if b`** (DG). A `;` list's non-final member is a **bare
+- ~~**`if a; b` is `a; if b`** (DG). A `;` list's non-final member is a **bare
   command** whose status is discarded → it **aborts** (bare-command-uncaught).
   Only `&&`/`||` operands (logical parts of one boolean) are caught; a `;`
-  sequence is not. So `if a; b` runs `a` (aborts on failure), then `if b`.
+  sequence is not. So `if a; b` runs `a` (aborts on failure), then `if b`.~~
+  A condition holds one producer (DD143): `if a; b` is SB4083, written
+  `a; if b`, where `a` is a statement with its ordinary check.
 
 - **A failing FINAL command in an if/else BODY aborts** (DG). Its status is
   discarded, exactly like a top-level `false` — bare-command-uncaught. The old
@@ -1142,8 +1148,10 @@ time, so it comes before anything a later pass would say about the statement.
 **What a job may run.** A statement whose effect lands on the process that runs
 it would act on the child and be lost.
 - Compounds (DG's reserved words). `if … &` and `{ … } &` were already
-  SB4024; they now are too when a `!` or a list hides them (`! { … } &`,
-  `a && ! { … } &`).
+  SB4024; they now are too when ~~a `!` or~~ a list hides them (~~`! { … } &`,
+  `a && ! { … } &`~~ `a && if … &`). A `!` can no longer hide one: `! { … }`
+  is SB4082 (journal 749), and `!` on an `if` or loop is SB4083, refused
+  before the `&` (DD143, journal 750).
 - `return`, `break`, `continue`, `exit` (decide-and-report: DG's "reserved
   words" read as including the control words). `return N &` returned into the
   caller's code in the child, `break &`/`continue &` ran the rest of the loop
@@ -1219,7 +1227,8 @@ and once-only fatal dispatch remain; END's old silent exception is gone
 (historical row e1).
 
 Specs: errors.sh 55.107-55.144, 71.4, bng.18, ~~bng.25~~ (retired by
-journal 741; bng.26 pins the refusal), csfx.4-csfx.8; pipe_functions.sh
+journal 741; bng.26 pins the refusal), ~~csfx.4-csfx.8~~ (retired by
+journal 750; slot.5 and slot.6 pin the `!` refusal); pipe_functions.sh
 pf.52. Journal 537.
 
 ## Addendum (2026-10-29, batch-531 port F5): a body called from a condition is checked
