@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: audit
 component: [sash, repo]
+rc: post
 depends: []
 gates:
   - "a candidate is adopted only if it finds a defect on code where the answer was NOT already known"

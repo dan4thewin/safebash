@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: question
 component: [sash]
+rc: known
 depends: []
 gates:
   - "DG decides between the zsh-style generic N-binder `for` and the attest-style map-aware two-binder form, or rejects both"

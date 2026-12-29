@@ -3,6 +3,7 @@ status: open
 priority: P4
 kind: question
 component: [sash]
+rc: known
 depends: []
 gates:
   - "DG rules: render the user's own name where the diagnostic knows it, use an unmistakable metavariable such as `ARRAY`, or keep the `a`/`m` convention"

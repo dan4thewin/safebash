@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: question
 component: [sash]
+rc: known
 depends: []
 gates:
   - "DG rules on the remaining questions below; Q1, Q2, Q3 and Q5 are settled in DD31/DD55/DD70, with separate implementation tasks"

@@ -3,6 +3,7 @@ status: open
 priority: P1
 kind: component
 component: [sash-cpp]
+rc: post
 depends:
   - cpp-language-completion
   - cpp-readable-oracle-output

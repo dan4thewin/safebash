@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: bug
 component: [sash-convert]
+rc: want
 depends: []
 gates:
   - "`cd1` and `cd3` keep the caller's working directory in both backends, or the compiler rejects their converted text"

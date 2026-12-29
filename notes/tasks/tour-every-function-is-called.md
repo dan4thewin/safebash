@@ -3,6 +3,7 @@ status: open
 priority: P4
 kind: docs
 component: [repo]
+rc: want
 depends: []
 gates:
   - "`docs/tour/tour.md` gains a section beside \"Every variable is read\" in which a function nothing calls is refused with SB5116, with the remedy"

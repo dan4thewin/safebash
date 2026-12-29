@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: component
 component: [sash-convert]
+rc: want
 depends: []
 gates:
   - "sash-convert detects when a bash `local x` inside a function shadows a same-named top-level global and either renames it (with a MANUAL/CHECK marker) or emits a review comment — since sash (DD#86) forbids shadowing (SB5049)"

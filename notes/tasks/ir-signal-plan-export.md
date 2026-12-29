@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: component
 component: [sash-cpp]
+rc: post
 depends:
   - cpp-process-reader-emission
 gates:

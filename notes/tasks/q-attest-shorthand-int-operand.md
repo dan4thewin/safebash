@@ -3,6 +3,7 @@ status: open
 priority: P4
 kind: question
 component: [sash]
+rc: post
 depends: []
 gates:
   - "DG rules on the question below; the ruling is recorded as an addendum to DD#93 (Part B)"

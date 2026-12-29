@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: cleanup
 component: [sash]
+rc: post
 depends: []
 gates:
   - "either a spec drives the `arrvals` arm of the C backend's parameter-expansion dispatch, or that arm is removed"

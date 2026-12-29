@@ -2,6 +2,7 @@ title: Fuzz target for the front-end (differential vs bash)
 status: open
 kind: tooling
 component: [sash]
+rc: post
 depends: []
 gates:
   - tests

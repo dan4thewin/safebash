@@ -1,5 +1,6 @@
 title: "Reject literal NUL in regex patterns; consider banning raw source NUL"
-status: open
+status: done
+outcome: pushed
 priority: P2
 kind: question
 component: [sash]
@@ -77,3 +78,13 @@ task maps to question.
 FLAG for DG: only gate 2 is undecided, the scope of a source-wide raw-NUL ban
 (the task says it is "not an adopted policy"). Settle it, or close the task
 since the pattern half is delivered?
+
+## Closed, journal 748
+
+DD142 settles gate 2, the only one the grooming above left open. DG decided
+it on 2026-12-26 (journals 739 and 740): a raw NUL anywhere in the source,
+comments and strings included, is SB4081, and a `$'…'` escape still puts
+one in a string (DD142 rules 1 and 5). `srctext.6` pins the refusal. The
+other gates were already delivered: `rxcompile.1` pins SB5023 for a literal
+pattern and `regexvalid.4` the `r?` refusal of a dynamic one, in native and
+C alike.

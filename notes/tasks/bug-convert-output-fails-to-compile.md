@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: bug
 component: [sash-convert]
+rc: want
 depends: []
 gates:
   - "every row under What converts to a program that compiles and prints what bash prints, or the failing line carries a `# MANUAL:` marker naming the change the user must make"

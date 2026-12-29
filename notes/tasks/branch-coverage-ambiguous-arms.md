@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: audit
 component: [sash, repo]
+rc: post
 depends:
 gates:
 

@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: cleanup
 component: [sash]
+rc: post
 depends: []
 gates:
   - "a non-callee `(x)` parses as grouping around `x`, so an arithmetic `FuncCall` always names a function, a compiler-owned name, or an unknown name beside an operand"

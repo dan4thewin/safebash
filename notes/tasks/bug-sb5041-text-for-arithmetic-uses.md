@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: compiler
 component: [sash]
+rc: want
 depends: []
 gates:
   - "reconcile the implementation with DD81/DD86's unique hoisted definitions before changing SB5041 advice"

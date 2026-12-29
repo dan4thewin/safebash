@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: tooling
 component: [spec, sash]
+rc: post
 depends: []
 gates:
   - "a harness triggers each diagnostic that suggests a spelling and compiles the suggestion"

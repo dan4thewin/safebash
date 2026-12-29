@@ -2,6 +2,7 @@ title: Adversarial audit run-3
 status: open
 kind: audit
 component: [sash, sash-rt]
+rc: want
 depends: []
 gates:
   - commit

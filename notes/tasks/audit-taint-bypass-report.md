@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: compiler
 component: [sash]
+rc: post
 depends: []
 gates:
   - "one generated report enumerates every taint-relevant construct: bless / bless-all / map-bless, the `:!` taint-off operator (DD#91), --no-taint / --no-taint-cst usage, and (for context) every external-capture taint source"

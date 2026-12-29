@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: docs
 component: [spec]
+rc: post
 depends: []
 blocked-on: "DG — two DECIDE gates below (id keying, and the `dd` value for named suites)"
 gates:

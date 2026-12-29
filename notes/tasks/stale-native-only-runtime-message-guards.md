@@ -3,6 +3,7 @@ status: open
 priority: P4
 kind: cleanup
 component: [spec]
+rc: post
 depends: []
 gates:
   - "each of the ten checks listed below asserts its `$rerr` message in both modes, without the `! in_modes native ||` guard"

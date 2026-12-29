@@ -3,6 +3,7 @@ status: open
 priority: P4
 kind: bug
 component: [sash-convert, spec]
+rc: known
 depends: []
 gates:
   - "an ERROR span into which the names collector inserts an `array` keyword (or an `array NAME; ` statement or prefix line) gets the \"parts inside it that did parse were converted\" outcome, or the insertion is withheld from the span"

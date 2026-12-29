@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: bug
 component: [sash]
+rc: blocker
 depends: []
 gates:
   - "No parsed element disappears when a literal contains a recognized map pair."

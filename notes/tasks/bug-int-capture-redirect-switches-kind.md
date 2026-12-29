@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: bug
 component: [sash]
+rc: blocker
 depends: []
 gates:
   - "direct integer-function captures consume the returned integer with or without attached redirects, in assignment, argument and interpolation positions"

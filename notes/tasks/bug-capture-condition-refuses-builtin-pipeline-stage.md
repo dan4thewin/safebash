@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: bug
 component: [sash]
+rc: want
 depends: []
 gates:
   - "nb1 and nb3 compile in both backends and branch on the pipeline aggregate, printing `got hi` and `got bye`"

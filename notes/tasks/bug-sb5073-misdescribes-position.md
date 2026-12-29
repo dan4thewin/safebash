@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: bug
 component: [sash]
+rc: known
 depends: []
 gates:
   - "a value intrinsic in a pipeline stage, under `!`, as an `&&`/`||` operand, as a `return` producer or as a background job gets SB5073 text that names where it is; none is told it is outside a command substitution when it is inside one, or that it is a bare statement when it is not"

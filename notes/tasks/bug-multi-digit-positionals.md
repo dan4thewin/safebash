@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: bug
 component: [sash]
+rc: decide
 depends: []
 gates:
   - "DG chooses (a) or (b) under Decision needed; the ruling is recorded as a DD75 addendum that also settles DD75's `$1..$n` / `$1..$9` disagreement"

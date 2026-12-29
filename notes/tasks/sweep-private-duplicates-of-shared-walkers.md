@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: cleanup
 component: [sash]
+rc: post
 depends: []
 gates:
   - "every module-private function whose body duplicates a `crate::ir` / `crate::ssa` walker is listed"

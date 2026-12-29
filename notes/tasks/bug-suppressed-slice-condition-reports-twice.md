@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: bug
 component: [sash]
+rc: known
 depends: []
 gates:
   - "`- slice …` as an `if`, `elif`, `while` or `until` condition gets exactly one diagnostic in native and C, as `if - fv { … }` does for a void function"

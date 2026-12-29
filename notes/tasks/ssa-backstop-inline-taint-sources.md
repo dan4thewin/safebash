@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: compiler
 component: [sash]
+rc: post
 depends: []
 gates:
   - "under `--no-taint-cst` the SSA backstop rejects an inline slurp or value-builtin capture written directly at a sink: each shape in the table below that now compiles"

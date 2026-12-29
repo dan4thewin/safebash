@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: question
 component: [sash-rt, sash]
+rc: post
 depends:
 gates: DG decides whether `(...)` may carry a counted repetition
 note: the rejection is shipped and specced (39.28/39.29). The former

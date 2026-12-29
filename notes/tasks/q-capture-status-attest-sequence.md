@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: question
 component: [sash]
+rc: decide
 depends: []
 gates:
   - "DD#121 makes the intended scope of capture-condition branch adjacency explicit"

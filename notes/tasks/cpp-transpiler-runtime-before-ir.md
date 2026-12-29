@@ -2,6 +2,7 @@ title: "Complete the external C++ runtime alongside generated language support"
 status: open
 kind: component
 component: [sash-cpp]
+rc: post
 depends:
   - cpp-current-main-runtime-alignment
   - cpp-process-reader-emission

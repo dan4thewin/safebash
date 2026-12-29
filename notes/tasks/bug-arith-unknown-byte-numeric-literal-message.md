@@ -3,6 +3,7 @@ status: open
 priority: P4
 kind: bug
 component: [sash, spec]
+rc: known
 depends: []
 gates:
   - "a byte that begins no numeric literal (`\"`, `'`, a backtick, `@`) reports what it is, without the 0x/0o/0b advice"

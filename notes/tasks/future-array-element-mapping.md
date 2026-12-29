@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: question
 component: [sash]
+rc: post
 depends: ["bug-sed-op-on-array-empties-it"]
 gates:
   - "a decision recorded, not necessarily an implementation"

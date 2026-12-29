@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: question
 component: [sash]
+rc: post
 depends: []
 gates:
   - "DG rules whether a redirect-free process-replacing `exec PROGRAM` ends a returning path for definite-return (SB4037), recorded as a DD74 addendum"

@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: bug
 component: [sash]
+rc: want
 depends: []
 gates:
   - "every program in the first table compiles and runs as its top-level twin does, in both backends"

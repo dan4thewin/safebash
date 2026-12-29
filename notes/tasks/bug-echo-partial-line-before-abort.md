@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: bug
 component: [sash, sash-rt]
+rc: want
 depends: []
 gates:
   - "each historical argument-failure program below emits none of the builtin's own bytes, to stdout or to its redirect target, and retains its failure message/status in both backends"

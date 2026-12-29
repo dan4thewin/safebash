@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: bug
 component: [sash]
+rc: known
 depends: []
 gates:
   - "for an operand that is not a collection, SB5062's `len` and `join` sentences do not advise `len NAME` or `join NAME SEP` as a repair"

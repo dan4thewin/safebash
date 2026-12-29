@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: tooling
 component: [repo]
+rc: post
 depends: []
 gates:
   - "Worktree-based checks refuse mismatched source/configuration inputs before assessing them, including partial staging and relevant files absent from the staged diff"

@@ -3,6 +3,7 @@ status: open
 priority: P4
 kind: compiler
 component: [sash]
+rc: blocker
 depends: []
 gates:
   - "DD71's whole-statement boundaries need no extra separator; a value's closer is not a statement boundary, in native and C"

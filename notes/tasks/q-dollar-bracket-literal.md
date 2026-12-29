@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: question
 component: [sash]
+rc: decide
 depends: []
 gates:
   - "DG rules: keep `$[` as literal text, reject it with a diagnostic directing to `$(( … ))`, or accept it as sugar"

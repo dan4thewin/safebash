@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: cleanup
 component: [sash]
+rc: post
 depends: []
 gates:
   - "`StmtKind::ArithTest` either yields its `Expansion` payloads from `direct_exprs` or the eight compensations are justified in writing"

@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: bug
 component: [sash-rt]
+rc: known
 depends: []
 gates:
   - "an integer outside the platform PID domain cannot select another child by truncation"

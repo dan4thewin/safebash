@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: question
 component: [sash]
+rc: known
 depends:
 gates:
   - "DONE: rejected by a diagnostic that names the real cause (SB4014, 2026-09-13)"

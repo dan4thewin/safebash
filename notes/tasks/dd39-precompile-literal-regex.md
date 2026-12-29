@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: compiler
 component: [sash, sash-rt]
+rc: post
 depends:
   - dd39-compiletime-regex-validation
 gates:

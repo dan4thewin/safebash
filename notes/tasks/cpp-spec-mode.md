@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: tooling
 component: [spec, sash-cpp, sash]
+rc: post
 depends: []
 gates:
   - "each spec program native compiles is also exported with --emit-ir and, where sash-to-cpp admits it, built and run as C++ against the same assertions"

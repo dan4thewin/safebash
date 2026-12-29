@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: bug
 component: [sash]
+rc: known
 
 # A map's literal key cannot contain `}` or `{`, but a runtime key can
 

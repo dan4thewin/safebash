@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: compiler
 component: [sash]
+rc: known
 depends: []
 gates:
   - "When undertaking the task, evaluate diagnostic approaches, including per-pattern positions, explicit pattern text and a catalogue of unique regexes"

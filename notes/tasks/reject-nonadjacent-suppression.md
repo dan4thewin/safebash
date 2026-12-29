@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: compiler
 component: [sash]
+rc: blocker
 depends: []
 gates:
   - "Assignment-prefix - receives a located refusal in native and C, independent of taint switches; no implicit rewriting to an inner prefix"

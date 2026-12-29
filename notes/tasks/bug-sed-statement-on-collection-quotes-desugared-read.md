@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: bug
 component: [sash]
+rc: known
 depends: []
 gates:
   - "dg1 and dg2 each report one diagnostic, in both backends, that names the `=~ s/…/…/` statement form and the collection, without quoting `$a`/`$m` or asking for a `( … )` literal"

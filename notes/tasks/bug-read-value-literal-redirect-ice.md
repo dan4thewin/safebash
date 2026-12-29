@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: bug
 component: [sash]
+rc: want
 depends: []
 gates:
   - "The real CLI handles attached literal and nonliteral non-executing redirects on read SOURCE TARGET without a panic, including condition and ordinary statement positions."

@@ -2,6 +2,7 @@ title: "Prove source/runtime signal handling and local protection"
 status: open
 kind: tooling
 component: [sash-cpp]
+rc: post
 depends:
   - ir-signal-plan-export
 gates:

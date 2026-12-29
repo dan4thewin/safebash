@@ -3,6 +3,7 @@ status: open
 priority: P4
 kind: bug
 component: [sash]
+rc: known
 depends: []
 gates:
   - "every still-invalid program under What and Cause reports its own diagnostics and nothing at a block's closing `}` (k4 reports SB4020 alone)"

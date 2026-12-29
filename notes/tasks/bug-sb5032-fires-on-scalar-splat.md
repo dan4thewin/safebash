@@ -3,6 +3,7 @@ status: open
 priority: P4
 kind: bug
 component: [sash]
+rc: known
 depends: []
 gates:
   - "dg3 reports SB5079 only, in both backends"

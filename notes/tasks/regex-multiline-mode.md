@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: question
 component: [sash, sash-rt]
+rc: post
 depends: [bug-regex-line-anchors]
 gates:
   - "DG selects the opt-in spelling and scope before implementation"

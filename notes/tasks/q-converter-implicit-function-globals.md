@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: question
 component: [sash-convert]
+rc: want
 depends: []
 gates:
   - "DG has chosen how the converter represents a function's assignment without `local` (A, B or C below)"

@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: bug
 component: [sash]
+rc: want
 depends: []
 gates:
   - "every row of the first table is SB5007 \"non-final comma expression … must be a mutation\" in both backends, as a statement, in the background and in a condition alike"

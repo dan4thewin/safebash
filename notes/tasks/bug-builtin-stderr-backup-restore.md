@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: bug
 component: [sash]
+rc: known
 depends: []
 gates:
   - "simple echo/write stdout-to-existing-fd duplication, including >&2 and 1>&2, writes directly to the destination without saving, replacing or restoring process descriptors"

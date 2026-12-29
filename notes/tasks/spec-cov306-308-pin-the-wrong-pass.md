@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: bug
 component: [spec]
+rc: post
 depends: []
 gates:
   - "each of `--emit-ir`, `--manifest` and `--emit-c` is shown to reject a program whose ONLY diagnostic is raised by the transform"

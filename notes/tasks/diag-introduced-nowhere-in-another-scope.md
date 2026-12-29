@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: bug
 component: [sash]
+rc: known
 depends: []
 gates:
   - "when another function introduces the name, the message says so and names the function (`d1`, `d2`, `d3`, `d6`, `d7`)"

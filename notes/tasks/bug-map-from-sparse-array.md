@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: bug
 component: [sash-rt]
+rc: want
 depends: []
 gates:
   - "Convert present sparse String Array elements pairwise in the native Array traversal order"

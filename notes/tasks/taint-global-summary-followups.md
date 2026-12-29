@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: audit
 component: [sash]
+rc: post
 depends: []
 gates:
   - "gflow.20-.22 retain their located SB5020 diagnostics, including under each merge reversion control"

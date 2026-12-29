@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: compiler
 component: [sash]
+rc: blocker
 depends: []
 gates:
   - "Direct and transitive exec PROGRAM in stdout-capture bodies receive a located compile-time refusal in native and C, independently of taint switches"

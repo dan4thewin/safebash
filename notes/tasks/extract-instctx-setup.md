@@ -2,6 +2,7 @@ title: Extract InstCtx setup boilerplate from codegen handlers
 status: open
 kind: cleanup
 component: [sash]
+rc: post
 depends: []
 gates: []
 investigated: 2026-06-08

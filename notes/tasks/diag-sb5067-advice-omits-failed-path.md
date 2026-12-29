@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: bug
 component: [sash]
+rc: known
 depends: []
 gates:
   - "gflow.27's SB5067 offers a repair its body does not already follow, such as gflow.32's clean replacement on the failed path"

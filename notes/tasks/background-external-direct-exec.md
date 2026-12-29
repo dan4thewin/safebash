@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: compiler
 component: [sash]
+rc: blocker
 depends: []
 gates:
   - "A single external background job execs directly in its child in native and C; getcpid/$! identifies that command, not a wrapper"

@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: bug
 component: [sash]
+rc: known
 depends: []
 gates:
   - "no program in the first table is reported as an unrecognised parameter operator; each gets a diagnostic for the index's real fault, in both backends"

@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: docs
 component: [repo, sash-rt]
+rc: blocker
 depends: []
 gates:
   - "Copyright-holder identification is confirmed rather than inferred from Git authorship"

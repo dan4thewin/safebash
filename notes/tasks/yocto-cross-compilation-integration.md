@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: tooling
 component: [repo, sash]
+rc: post
 depends: [aarch64-qemu-spec-gate]
 gates:
   - "A real Yocto recipe or SDK build uses the host sash executable with explicitly selected target tools and runtime."

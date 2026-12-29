@@ -1,5 +1,5 @@
 title: Status
-modified: 2026-12-27
+modified: 2026-12-29
 
 # Current status
 
@@ -9,42 +9,42 @@ this file are in its git history.
 
 ## Focus
 
-**Exhausting descriptors or memory is fatal at every sash-owned operation
-([journal 747](journal/747-a-hard-limit-is-not-a-status.md), 2026-12-27).**
-DG ruled on the six cases journal 746 flagged. `EMFILE`, `ENFILE` and
-`ENOMEM` now abort with a diagnostic where a redirect, descriptor
-duplication, pipe, `cd`, file test, directory scan, `readline`, `mkdtemp`,
-`getcwd` or `echo` used to report them as a status
-([DD130](decisions/DD130-recoverable-and-fatal-failures.md) rule 3). In a
-forked child only the child ends. DD55 rule 1 records the line between an
-answer and an operation. The
-[classification task](tasks/runtime-failure-classification.md) is closed;
-`random`'s classification, the read error channel and `signal 17 IGN`
-continue as questions.
+**The open backlog is tiered for a first release candidate
+([journal 748](journal/748-what-the-release-candidate-needs.md),
+2026-12-29).** Every open task carries an `rc:` line, defined in AGENTS.md:
+22 `blocker`, 9 `decide`, 35 `want`, 38 `known` and 58 `post`. The blockers
+are 13 decided language changes, 8 bugs and the source license notices;
+most of the language changes are large. To list a tier, from `notes/tasks`:
 
-Earlier the same day, journal 746 made a redirect's failed open handled
-wherever its command's own result is (DD130 rule 4). Journal 745 refuses a
-read of a bash or environment name that some path reaches unassigned (DD53
-rule 5), and journal 744 implemented the journal 741 rulings on `getcwd`,
-`$(random)` and bash names. The compiler-backlog pass
-([journals 741](journal/741-nothing-to-discard.md)-[743](journal/743-the-separator-is-a-value.md))
-records why each remaining compiler task was skipped.
+```sh
+grep -l '^rc: blocker' $(grep -l '^status: open' *.md)
+```
+
+Before that, journal 747 made exhausting descriptors or memory (`EMFILE`,
+`ENFILE`, `ENOMEM`) fatal at every sash-owned operation
+([DD130](decisions/DD130-recoverable-and-fatal-failures.md) rule 3).
+Journals 744-746 implemented the journal 741 rulings, refused reads of
+unassigned bash or environment names (DD53 rule 5) and made a redirect's
+failed open handled wherever its command's result is (DD130 rule 4).
 
 ## Awaiting DG
 
 Open `kind: question` tasks, and open tasks whose notes carry a
-`FLAG for DG`, wait on his ruling. To list them, from `notes/tasks`:
+`FLAG for DG`, wait on his ruling. The nine marked `rc: decide` are the
+ones the release candidate needs. To list them, from `notes/tasks`:
 
 ```sh
 grep -l '^kind: question' $(grep -l '^status: open' *.md)
 grep -l 'FLAG for DG' $(grep -L '^kind: question' $(grep -l '^status: open' *.md))
+grep -l '^rc: decide' $(grep -l '^status: open' *.md)
 ```
 
 ## Next
 
-The compiler-backlog pass has no determined task left. Each remaining one
-waits on a ruling from DG, on its blocker, or on a decision to take on
-large work.
+The release candidate waits on its 22 blockers. The compiler-backlog pass
+([journals 741](journal/741-nothing-to-discard.md)-[743](journal/743-the-separator-is-a-value.md))
+left no determined compiler task: each waits on a ruling from DG, on its
+blocker, or on a decision to take on large work.
 
 The chain DG directed on 2026-12-11 has eight items left, in order:
 [uniform caught attest and prompt EXIT](tasks/uniform-caught-attest-prompt-exit.md),
@@ -55,7 +55,8 @@ the [DD24 use-site audit](tasks/audit-dd24-use-site-list.md) (P1),
 [`wait` pid truncation](tasks/bug-wait-pid-selector-truncation.md),
 [`readline` error as EOF](tasks/bug-readline-error-reported-as-eof.md), which
 now waits on the [read-channel question](tasks/q-read-error-channel.md), and
-[hoisting order](tasks/q-capture-hoisting-order.md).
+[hoisting order](tasks/q-capture-hoisting-order.md). Four are RC blockers,
+three `want` and one `known`.
 
 65 bugs are open: one P1,
 [a discarded call loses an attested global](tasks/bug-discarded-call-loses-attested-global.md)
@@ -66,7 +67,8 @@ now waits on the [read-channel question](tasks/q-read-error-channel.md), and
 grep -H '^priority:' $(grep -l '^kind: bug' $(grep -l '^status: open' *.md)) | sort -t: -k3
 ```
 
-The other open P1 is the [C++ roadmap](tasks/cpp-current-main-roadmap.md).
+The other open P1s are the DD24 use-site audit and the
+[C++ roadmap](tasks/cpp-current-main-roadmap.md).
 
 ## What main holds
 
@@ -102,9 +104,11 @@ The other open P1 is the [C++ roadmap](tasks/cpp-current-main-roadmap.md).
 - For [recoverable file handling](tasks/recoverable-file-failures.md),
   redirects are delivered; slurp capture-conditions and the other file APIs
   remain, `read` and `readline` behind the read-channel question.
-- The [public language specification](tasks/specification-document.md) and
-  [source license notices](tasks/apply-source-license-notices.md) are
-  separate follow-ups.
+- The [source license notices](tasks/apply-source-license-notices.md) are
+  an RC prerequisite. The [RC documentation pass](tasks/rc-user-docs-pass.md)
+  follows the blockers; the
+  [public language specification](tasks/specification-document.md) follows
+  the RC.
 - [Tracking both Cargo lockfiles](tasks/track-cargo-lockfiles.md),
   [hook snapshot agreement](tasks/q-complexity-gate-without-index.md) and
   the [C-oracle link policy](tasks/c-backend-link-policy.md) are accepted

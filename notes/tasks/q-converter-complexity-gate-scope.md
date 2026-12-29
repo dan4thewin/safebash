@@ -2,6 +2,7 @@ title: "Should the complexity gate cover sash-convert?"
 status: open
 kind: question
 component: [repo, sash-convert]
+rc: post
 
 # Should the complexity gate cover sash-convert?
 

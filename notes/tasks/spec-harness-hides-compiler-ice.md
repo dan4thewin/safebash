@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: bug
 component: [spec]
+rc: want
 depends: []
 gates:
   - "an ICE in either backend, at any phase, is visible to every spec: its text lands in `$err`, or the harness fails the check outright"

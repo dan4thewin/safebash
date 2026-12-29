@@ -2,6 +2,7 @@ title: "Run the full sanitizer gate without hiding descriptor-exhaustion cases"
 status: open
 kind: tooling
 component: [sash-cpp]
+rc: post
 depends: []
 gates:
   - "a consistent host compiler, linker, and sanitizer runtime start and run the complete fixture set"

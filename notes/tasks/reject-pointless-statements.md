@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: compiler
 component: [sash]
+rc: blocker
 depends: []
 gates:
   - "Known result-only statements receive a located pointless-statement error in native and C, independent of taint switches"

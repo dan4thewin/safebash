@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: bug
 component: [spec]
+rc: post
 depends: []
 gates:
   - "the replacement for pipeown.28, errmig.56, proves the outer producer reaped before the inner forks and no restarted clone before its third-entry injection, in both modes"

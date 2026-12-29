@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: bug
 component: [sash]
+rc: want
 depends: []
 gates:
   - "quoted integer-cell filenames follow DD119 without requiring a string disposition"

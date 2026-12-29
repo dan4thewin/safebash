@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: compiler
 component: [sash]
+rc: want
 depends: []
 gates:
   - "a `:!` or `len` disposes of an acquisition only where it runs: in a skipped `||` operand of a test or of arithmetic, or in a capture there, it disposes of nothing, so lazy1-lazy3 below are SB5114"

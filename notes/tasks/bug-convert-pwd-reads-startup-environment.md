@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: bug
 component: [sash-convert]
+rc: want
 depends: []
 gates:
   - "DG chooses the conversion for `$PWD` and `$OLDPWD` (options below)"

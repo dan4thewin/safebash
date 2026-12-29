@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: question
 component: [sash]
+rc: post
 depends: []
 gates:
   - "DG rules on Q4, SB4077's advice for a lockstep read; Q1-Q3 are answered below (2026-12-16) and DD#122's 2026-12-16 addendum records them"

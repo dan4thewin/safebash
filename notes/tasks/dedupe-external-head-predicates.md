@@ -3,6 +3,7 @@ status: open
 priority: P4
 kind: cleanup
 component: [sash]
+rc: post
 depends: []
 gates:
   - "one predicate decides whether a literal command head runs an external program, for the validator's taint walk, the transform's clean-pipe test and SB4025's capture classification"

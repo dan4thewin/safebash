@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: question
 component: [sash, sash-rt]
+rc: decide
 depends: []
 gates:
   - "DG decides the error channel for `read` and `readline`, the bare-`readline` obligation and `$?` after end of input"

@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: bug
 component: [sash]
+rc: blocker
 depends: []
 gates:
   - "DD86's left-to-right rule holds across argument lists and within words and reached operands, for captures and value calls, in both backends"

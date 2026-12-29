@@ -2,6 +2,7 @@ title: "Automate the Darwin adapter call-fault controls"
 status: open
 kind: tooling
 component: [sash-cpp]
+rc: post
 depends: []
 gates:
   - "repeatable unprivileged Darwin controls exercise pipe/capture close-on-exec and unlink failures"

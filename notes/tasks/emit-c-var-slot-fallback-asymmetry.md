@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: bug
 component: [sash]
+rc: post
 depends: []
 gates:
   - explain all 20 exact-version misses in load_var_or_empty_c

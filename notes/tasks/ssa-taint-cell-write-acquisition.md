@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: bug
 component: [sash]
+rc: post
 depends: []
 gates:
   - "The real native and C CLI reject the reproducer with --no-taint-cst using the SSA backstop; normal compilation continues to report SB5021."

@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: bug
 component: [sash]
+rc: want
 depends: []
 gates:
   - "Forbidden echo/write splats reject with SB5030 inside captures as well as ordinary commands."

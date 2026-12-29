@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: question
 component: [sash]
+rc: decide
 depends: []
 gates:
   - "DG rules (a) or (b) for the left half; DD#55 or DD#122 records the ruling. The right half follows from DG's 2026-12-15 ruling as journal 721 reads it, a reading that awaits his veto (DD#122 rule 8, SB4079)"

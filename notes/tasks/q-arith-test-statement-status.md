@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: compiler
 component: [sash]
+rc: blocker
 depends: []
 gates:
   - "Arithmetic mutations produce no value/status and establish no fresh permission to read $? or $(status), in native and C"

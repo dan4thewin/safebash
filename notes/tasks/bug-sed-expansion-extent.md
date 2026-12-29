@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: bug
 component: [sash]
+rc: want
 depends: []
 gates:
   - "one chain grammar, the statement form's (DD#63 Path B and DD#96), decides where every `${…:s/…}` payload ends: scalar, cell and positional; bare, inside `\"…\"`, inside a `$( )` within `\"…\"`, inside `$(( ))`, and inside a subscript"

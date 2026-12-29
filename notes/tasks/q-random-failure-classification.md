@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: question
 component: [sash-rt, sash]
+rc: decide
 depends: []
 gates:
   - "DG decides the classification, including whether a preemptive check moves the failure to startup"

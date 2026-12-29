@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: bug
 component: [sash]
+rc: blocker
 depends: []
 gates:
   - "an attest-all binder that names a binding visible at the attest is rejected, by a diagnostic that names DD#86's no-shadowing rule"

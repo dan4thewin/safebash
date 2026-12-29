@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: bug
 component: [sash]
+rc: blocker
 depends: []
 gates:
   - "`- wait` and `- wait PID` as a direct `if`/`elif`/`while`/`until` condition, and wherever their result decides an `&&`/`||` continuation (`- wait && …`, `- wait || …`, `if a || - wait { … }`), receive a located refusal in native and C, independent of taint switches"

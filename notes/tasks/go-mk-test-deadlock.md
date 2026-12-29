@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: tooling
 component: [repo]
+rc: post
 source: journal 511 (2026-10-16)
 depends: []
 gates:

@@ -3,6 +3,7 @@ status: open
 priority: P4
 kind: cleanup
 component: [sash]
+rc: post
 depends: []
 gates:
   - "`stmt_can_write_capture` no longer answers for a statement kind that cannot reach it from a capture: its parameter is narrowed, or each remaining arm is justified in writing under AGENTS.md's cold-arm and orthogonality rules"

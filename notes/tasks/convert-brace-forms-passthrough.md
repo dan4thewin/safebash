@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: bug
 component: [sash-convert]
+rc: want
 depends: []
 gates:
   - "bash `echo a{b}` converts to something `sash` accepts and that still prints `a{b}`"

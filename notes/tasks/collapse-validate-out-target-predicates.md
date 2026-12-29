@@ -3,6 +3,7 @@ status: open
 priority: P4
 kind: cleanup
 component: [sash]
+rc: post
 source: audit-string-keyed-builtin-dispatch (re-filed 2026-10-14)
 depends: []
 gates:

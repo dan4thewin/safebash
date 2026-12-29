@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: question
 component: [sash]
+rc: decide
 depends: []
 gates:
   - "DG rules on (a): an int collection's splat into a string collection literal stays legal, as a documented DD#76 conversion, or is SB4030 like `array x=(${s[0]})`"

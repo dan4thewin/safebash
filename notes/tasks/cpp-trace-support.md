@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: component
 component: [sash-cpp]
+rc: post
 depends: []
 gates:
   - "DG decides the scope before any implementation"

@@ -3,6 +3,7 @@ status: open
 priority: P4
 kind: question
 component: [sash]
+rc: known
 depends: []
 gates:
   - "DG rules on Q1 and Q2; the rulings are recorded in DD#68 beside its F1+F4 addendum"

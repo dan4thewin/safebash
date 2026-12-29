@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: compiler
 component: [sash]
+rc: blocker
 depends: []
 gates:
   - "DD68's no-result rule rejects consumed control-flow statements through conditions, negation, status returns and logical-list decisions in native and C, independently of taint checking"

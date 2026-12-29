@@ -3,6 +3,7 @@ status: open
 priority: P4
 kind: cleanup
 component: [sash]
+rc: post
 depends: []
 gates:
   - "one classification of an arith sexpr decides how its arguments lower, and both `funccall_to_ssa` and `ir::sexpr_operand_step` ask it"

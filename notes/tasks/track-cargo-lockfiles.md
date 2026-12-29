@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: tooling
 component: [repo]
+rc: want
 depends: []
 gates:
   - "Cargo.lock and sash-rt/Cargo.lock are tracked build inputs for their respective workspaces"

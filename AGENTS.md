@@ -375,6 +375,24 @@ plus the open `question` tasks are everything awaiting him. Tasks already
 an outcome field; the value lists are the AI's and remain open to DG's
 revision.
 
+Open tasks also carry `rc`, on the line after `component`: how much the
+first release candidate needs them (journal 748). File new tasks with one,
+and re-tier when a ruling or finding changes the impact. DG asked for the
+triage; the tiers are the AI's judgement, open to his revision.
+- `blocker`: resolve before the RC. A decided change to the accepted
+  language or its semantics that plausible programs meet; a bug that gives
+  silently wrong results, bypasses taint or crashes on such programs; or a
+  release prerequisite.
+- `decide`: needs DG's ruling before the RC, because an answer would narrow
+  or change constructs users plausibly write.
+- `want`: desirable, not required. Non-breaking user-visible fixes,
+  narrowings confined to rare spellings, converter correctness, gate
+  integrity and pre-release audits.
+- `known`: shippable as a known issue. Pathological spellings, diagnostic
+  wording, duplicate reports and cascades.
+- `post`: after the RC. Cleanup, tooling, experiments and additive
+  widenings.
+
 Every DD body starts with one concise numbered list of its current enforceable
 rules, reconciled against later decisions. Omit retired rules and features;
 scope provisional rules explicitly as trials. Keep nuance and history below,

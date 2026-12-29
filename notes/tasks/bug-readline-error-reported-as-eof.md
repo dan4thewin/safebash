@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: bug
 component: [sash-rt, sash]
+rc: blocker
 depends: [q-read-error-channel]
 gates:
   - "readline distinguishes a real read failure from EOF and never silently publishes success or an ordinary absent-record result"

@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: bug
 component: [sash]
+rc: want
 depends: []
 gates:
   - "every program in the first table below is a compile error that names the malformed name, in both backends: none prints, none ICEs, none fails in gcc"

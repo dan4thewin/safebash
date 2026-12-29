@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: component
 component: [sash-convert]
+rc: want
 depends:
   - capture-exec-fork
 gates:

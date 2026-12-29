@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: bug
 component: [sash]
+rc: want
 depends: []
 gates:
   - "no anonymous capture body remains (DD139 rules 2 and 4); a function a capture calls starts with unavailable status and no inherited latch, and caller-derived reads there get SB5012/SB5094 regardless of spelling, outer handling or nesting"

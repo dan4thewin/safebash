@@ -2,6 +2,7 @@ title: Converter handles compound-command postfix rejections
 status: open
 kind: component
 component: [sash-convert]
+rc: want
 depends: [align-parser-with-decisions]
 gates: []
 

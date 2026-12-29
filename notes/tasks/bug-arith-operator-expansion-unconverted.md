@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: bug
 component: [sash]
+rc: blocker
 depends: []
 gates:
   - "in arithmetic, a string-typed expansion with any operator but `:-` and `:?` is SB4030, for scalars and cells alike, the sed sugar included"

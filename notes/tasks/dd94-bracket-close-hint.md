@@ -3,6 +3,7 @@ status: open
 priority: P4
 kind: bug
 component: [sash]
+rc: known
 depends: []
 gates:
   - "must not fire for an ordinary missing `]]` with no comment on the line"

@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: question
 component: [spec, sash]
+rc: post
 depends: []
 gates:
   - "The intended libc/default-library boundary and any need for pthread linkage are measured and explicitly decided."

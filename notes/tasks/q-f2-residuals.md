@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: question
 component: [sash, sash-rt]
+rc: known
 depends: []
 gates:
   - "R2's accepted DD55 single-write rule is implemented by bug-echo-partial-line-before-abort; this question record does not duplicate that work"

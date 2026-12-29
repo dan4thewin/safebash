@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: bug
 component: [spec]
+rc: post
 depends: []
 gates:
   - Capture the actual file timestamps and executable identity during a failing run.

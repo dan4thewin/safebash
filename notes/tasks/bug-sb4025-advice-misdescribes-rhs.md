@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: bug
 component: [sash, sash-convert]
+rc: known
 depends: []
 gates:
   - "every still-rejected row of the first table gets advice that describes its own RHS; v4 and v5 retain their intrinsic/concatenation explanation"

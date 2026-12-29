@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: compiler
 component: [sash]
+rc: blocker
 depends: []
 gates:
   - "standalone commands and legal pipeline stages evaluate and retain arguments before evaluating targets or applying their attached redirects, in both backends"

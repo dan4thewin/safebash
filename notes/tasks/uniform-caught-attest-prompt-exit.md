@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: compiler
 component: [sash]
+rc: blocker
 depends: []
 gates:
   - "ordinary, const and scratch subjects share path-sensitive caught-attest read safety"

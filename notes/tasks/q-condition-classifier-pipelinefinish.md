@@ -3,6 +3,7 @@ status: open
 priority: P4
 kind: question
 component: [sash]
+rc: post
 depends: []
 gates:
   - "DG rules between the options below"

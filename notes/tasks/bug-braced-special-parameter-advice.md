@@ -3,6 +3,7 @@ status: open
 priority: P4
 kind: bug
 component: [sash, spec]
+rc: known
 depends: []
 gates:
   - "each braced special's diagnostic names the special parameter it spells and the sash spelling that works, or says that sash has none"

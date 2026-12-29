@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: question
 component: [sash]
+rc: known
 depends: []
 gates:
   - "DG decides whether this is a policy or a non-problem"

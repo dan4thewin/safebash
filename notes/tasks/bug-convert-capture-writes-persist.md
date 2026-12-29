@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: bug
 component: [sash-convert]
+rc: want
 depends: []
 gates:
   - "`i3`, `i4`, `ce`, `nest2`, `sc1`, `sc2` and `us1` print bash's output in both backends, or the compiler rejects their converted text"

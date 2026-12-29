@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: tooling
 component: [spec]
+rc: post
 depends: []
 gates:
   - "one command runs the last gate sweep's first-ever ids against a binary built from a named base revision, in both modes, and lists each id that passes there"

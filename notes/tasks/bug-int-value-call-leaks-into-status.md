@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: bug
 component: [sash]
+rc: blocker
 depends: []
 gates:
   - "`/bin/true`, then `int n=$(( (count) ))` with `fn count -> int { return 7 }`, then `$?` no longer reads 7 in either backend"

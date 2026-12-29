@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: docs
 component: [repo]
+rc: post
 depends: []
 gates:
   - "DECIDE: the logical ordering and id scheme (the current DD numbering is chronological, not logical)"

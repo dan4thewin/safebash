@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: component
 component: [sash-convert]
+rc: post
 depends: [dd68-brace-control-flow, DD67-native-syntax-sugar-policy]
 gates:
   - "sash-convert mode that rewrites ALL accepted sugar to native-only: then…fi / do…done -> { }, name()/function name -> fn name, flat `cmd` -> $(cmd)"

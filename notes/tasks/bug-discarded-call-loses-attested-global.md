@@ -3,6 +3,7 @@ status: open
 priority: P1
 kind: bug
 component: [sash]
+rc: blocker
 depends: []
 gates:
   - "the m17 program below prints `in[dirty]` then `[dirty]` natively, as the C oracle already does"

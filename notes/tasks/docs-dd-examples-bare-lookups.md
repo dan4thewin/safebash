@@ -3,6 +3,7 @@ status: open
 priority: P4
 kind: docs
 component: [repo]
+rc: post
 depends: []
 gates:
   - "every DD example that is meant to compile, or to fail for one named rule, handles or discards each bare `$(getenv NAME)` and `$(arg N)` lookup, or uses a default"

@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: question
 component: [sash]
+rc: known
 depends: []
 gates:
   - "DG has chosen between judging a function body at its definition (I) and in execution order (E)"

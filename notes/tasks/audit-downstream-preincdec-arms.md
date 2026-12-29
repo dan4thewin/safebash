@@ -3,6 +3,7 @@ status: open
 priority: P4
 kind: cleanup
 component: [sash]
+rc: post
 depends: []
 gates:
   - "each remaining site is either proven reachable or removed"

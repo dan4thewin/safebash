@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: bug
 component: [sash]
+rc: known
 depends: []
 gates:
   - "e2, e3 and e5 report each return-kind error once, at the function's definition, in both backends"

@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: bug
 component: [sash-rt, sash]
+rc: want
 depends: []
 gates:
   - "a pipeline stage or `$(exec f)` reading a producer that starts `g >/dev/null &`, or an external `cmd >/dev/null &`, sees EOF without waiting for the job, in native and C"

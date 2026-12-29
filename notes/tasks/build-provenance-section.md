@@ -2,6 +2,7 @@ title: "Record build provenance in native executables"
 status: open
 kind: question
 component: [sash]
+rc: want
 priority: P3
 depends: []
 gates:

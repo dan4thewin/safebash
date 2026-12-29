@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: compiler
 component: [sash]
+rc: blocker
 depends: []
 gates:
   - "Directly suppressed results in conditions, logical-list decisions, capture conditions and status return producers receive located refusals in native and C, independent of taint switches"

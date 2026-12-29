@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: component
 component: [sash-convert]
+rc: want
 depends: []
 gates:
   - "Select and record the converter migration policy before implementation; do not infer automatic reset, replacement, renaming or annotation from native-language adoption"

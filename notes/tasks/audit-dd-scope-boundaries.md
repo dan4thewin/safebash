@@ -2,6 +2,7 @@ title: Audit DDs for scope boundaries stated out loud but never enforced
 status: open
 kind: audit
 component: [sash]
+rc: post
 depends: []
 gates:
   - every DD grepped for a sentence that grants a form in another position

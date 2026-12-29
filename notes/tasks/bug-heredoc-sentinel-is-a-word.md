@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: bug
 component: [sash]
+rc: want
 depends: []
 gates:
   - "`/bin/echo __HEREDOC__` prints `__HEREDOC__`: no word a user can write reads as a heredoc"

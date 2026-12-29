@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: question
 component: [sash]
+rc: post
 depends: []
 gates:
   - "a mode-0700 root-owned program is rejected for a non-root target user"

@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: compiler
 component: [sash]
+rc: blocker
 depends: []
 gates:
   - "implement DD55/DD68/DD70/DD95's accepted conditional-block sugar and general-group retirement in native and C"

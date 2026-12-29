@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: tooling
 component: [sash-trace, spec]
+rc: post
 depends: []
 gates:
   - "ex.46 and ex.47 name a high descriptor other than 99 and still fail the actual redirect under `ulimit -Sn 70`, in both modes, keeping their ids"

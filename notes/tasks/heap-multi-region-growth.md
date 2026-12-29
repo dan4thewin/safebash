@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: question
 component: [sash-rt]
+rc: decide
 depends: []
 
 # Grow the heap on demand instead of reserving one fixed region

@@ -3,6 +3,7 @@ status: open
 priority: P2
 kind: compiler
 component: [sash, sash-rt]
+rc: blocker
 depends: [runtime-failure-classification, q-read-error-channel]
 gates:
   - "sash-owned path-specific file failures identified by the DD130 inventory have real recoverable handling; missing handling support is not relabeled fatal"

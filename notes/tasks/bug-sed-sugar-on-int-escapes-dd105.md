@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: bug
 component: [sash]
+rc: want
 depends: []
 gates:
   - "`${n:s/…}` on an int-typed scalar or cell is SB4030, as `$(sub $n …)` and `n =~ s/…/` already are"

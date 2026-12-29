@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: bug
 component: [sash]
+rc: known
 depends:
   - q-sb5055-function-body-judging
 gates:

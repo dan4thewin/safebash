@@ -3,6 +3,7 @@ status: open
 priority: P4
 kind: cleanup
 component: [sash, sash-trace, sash-cpp]
+rc: post
 depends: []
 gates:
   - "every producer of an unknown parameter, slot or word type is enumerated, and each is shown unreachable from a program the CLI accepts"

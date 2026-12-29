@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: cleanup
 component: [sash]
+rc: post
 depends: []
 gates:
   - "no codegen helper re-derives a base name by parsing an SSA key suffix"

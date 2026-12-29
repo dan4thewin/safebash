@@ -2,6 +2,7 @@ title: "Experiment: IR-driven trace augmentor"
 status: open
 kind: component
 component: [sash-trace]
+rc: post
 depends:
   - emit-ir-json-for-c-transpiler
 gates:

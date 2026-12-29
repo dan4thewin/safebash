@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: question
 component: [sash]
+rc: want
 depends: []
 
 DG chose existing buffer paths first for DD127's read boundary (2026-11-02,

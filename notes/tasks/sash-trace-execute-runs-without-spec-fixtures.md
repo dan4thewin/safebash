@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: tooling
 component: [sash-trace, spec]
+rc: post
 depends: []
 gates:
   - "a census of the harvested corpus counts the programs whose execute runs report a missing file in their run directory, and separates those whose spec wrote the file from those that test a missing one"

@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: bug
 component: [sash]
+rc: known
 depends: []
 gates:
   - "DG rules whether the `=~ s/…/…/` statement form accepts an element target, as the spaced `a[0] = y` already does"

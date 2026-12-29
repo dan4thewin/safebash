@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: bug
 component: [sash]
+rc: known
 depends: []
 gates:
   - "a `${k:s/…/…/}` index on an indexed array is still SB4030 in every spelling, with advice the author can follow"

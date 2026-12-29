@@ -3,6 +3,7 @@ status: open
 priority: P1
 kind: audit
 component: [sash]
+rc: want
 depends: []
 gates:
   - "every entry in DD#24's use-site list has a spec pinning it in every position the 2026-08-26 amendment names (argument, assignment RHS, `[[ ]]` operand, subscript index, array-literal element, redirect target, arithmetic operand, function argument, nested cmdsub)"

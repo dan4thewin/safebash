@@ -3,6 +3,7 @@ status: open
 priority: P4
 kind: bug
 component: [sash, sash-rt]
+rc: known
 depends: []
 gates:
   - "w1 and w2 below name `write`, both backends"

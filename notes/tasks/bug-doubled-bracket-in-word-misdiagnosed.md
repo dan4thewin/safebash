@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: bug
 component: [sash]
+rc: known
 depends: []
 gates:
   - "every spelling in the table below is rejected with a message saying that a doubled bracket in a word is read as a `[[ … ]]` delimiter (DD#59) and that quoting keeps it literal"

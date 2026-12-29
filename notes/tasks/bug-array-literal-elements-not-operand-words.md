@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: bug
 component: [sash]
+rc: known
 depends: []
 gates:
   - "an unquoted `|`, `&`, `&&`, `||`, `{` or `}` inside an indexed element or a map value is a literal character of the element, as it is in a scalar value (m7, ar15, ar16), in both backends"

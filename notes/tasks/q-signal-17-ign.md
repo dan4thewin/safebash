@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: question
 component: [sash, sash-rt]
+rc: decide
 depends: []
 gates:
   - "DG decides whether an ignored `SIGCHLD` is refused, deferred to `exec`, or kept"

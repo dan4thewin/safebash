@@ -3,6 +3,7 @@ status: open
 priority: P4
 kind: bug
 component: [sash]
+rc: known
 depends: []
 gates:
   - "DG picks R1 or R2 (no DD settles the count)"

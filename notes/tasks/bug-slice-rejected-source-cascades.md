@@ -3,6 +3,7 @@ status: open
 priority: P4
 kind: bug
 component: [sash]
+rc: known
 depends: []
 gates:
   - "a program whose only fault is a rejected `slice` source (s1, s2) reports that SB4030 alone, with no second diagnostic about the destination"

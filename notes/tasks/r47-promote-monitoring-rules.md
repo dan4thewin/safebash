@@ -3,6 +3,7 @@ status: open
 priority: P3
 kind: tooling
 component: [repo]
+rc: post
 source: https://github.com/dan4thewin/safebash/blob/f02477dd31e67a0fe6fe3c4a359935569c4715d8/notes/opus-47-review.md
 depends: []
 redirected: 2026-06-07
