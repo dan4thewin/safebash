@@ -85,8 +85,8 @@ with `-`. A middle clause is consumed by the next connector; a final
 clause is consumed when the whole list is a condition. Thus
 `a || - b` remains legal as a statement, but `if a || - b { ... }`
 rejects. Per-stage discard remains legal when a pipeline's aggregate
-still has an unsuppressed stage. Enforcement is pending in
-`reject-discarded-status-consumers`.
+still has an unsuppressed stage. ~~Enforcement is pending in
+`reject-discarded-status-consumers`.~~ SB4084 enforces this (journal 752).
 
 **Resultless control flow (DG, 2026-11-09; DD68).** The same consumer
 boundary applies to `if`, `while`, `until` and `for`: they are

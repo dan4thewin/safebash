@@ -2239,19 +2239,20 @@ fn emit_store_bg_pid_c(e: &mut Emit, args: &[SsaValue]) {
 /// backends agree about a childless wait — they used to disagree precisely
 /// because this function had a `None` branch that emitted no call at all, so
 /// `$?` was 0 here and 127 natively and no spec read it.
+///
+/// It sets no test result, as native's `emit_wait` sets none. An
+/// unconditional `__test_result = 1` here once made the backends disagree
+/// about a condition that tested a `- wait` (journal 720); SB4084 now refuses
+/// every such consumer.
 fn emit_wait_c(e: &mut Emit, args: &[SsaValue], types: &VarTypes) {
     let mut argv = vec![SsaValue::Literal("wait".to_string())];
     argv.extend(args.iter().cloned());
     emit_wait_value_c(e, &argv, types);
-    writeln!(e.out, "    __test_result = 1;").unwrap();
 }
 
 /// DD#126 `wait` as a value: emit the call and return the C expression naming
 /// the reaped pid (or -1). `argv` is the whole `["wait", pid?]` vector.
-///
-/// The status temp is seeded with the current `__exit_status` and written back
-/// unconditionally, because the runtime overwrites it only on a reap. Mirrors
-/// `value_handlers::emit_wait_value`.
+/// Mirrors `value_handlers::emit_wait_value`.
 fn emit_wait_value_c(e: &mut Emit, argv: &[SsaValue], types: &VarTypes) -> String {
     let pid = match argv.get(1) {
         Some(arg) => lower_value_as_int(e, arg, types),

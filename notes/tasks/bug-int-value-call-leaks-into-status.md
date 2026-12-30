@@ -2,7 +2,7 @@ title: "bug: an int function's value call leaks its answer into $?"
 status: open
 priority: P2
 kind: bug
-component: [sash]
+component: [sash, sash-cpp]
 rc: blocker
 depends: []
 gates:
@@ -62,3 +62,14 @@ Only repair 1, value calls preserving the status register, reaches these.
 It changes no program's legality, so the repair needs no ruling. Gates 1
 and 2 now hold by refusal. Gate 3 concerns the exit status and EXIT's entry
 status.
+
+## Note, journal 752
+
+The leak also sets the exit status through a discarded call. With
+`fn g -> int { return 3 }`, a program ending in `- g` exits 3, at base and
+now. One ending in `/bin/false || - g` exited 0 at base only because `||`'s
+top-level reset ran after its right side. Journal 752 moved that reset before
+a discarded right side, as a lone `- g` needs, so it exits 3 too. Native and C
+agree, and so does the C++ consumer on both programs. Repair 1 should leave
+both at 0, and the consumer needs the same change. The consumer does not
+admit arithmetic calls, so the original table cannot be compared there.

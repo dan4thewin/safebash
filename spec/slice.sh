@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup slice
-plan=62
+plan=63
 echo "1..$plan" >&3
 
 set +e
@@ -233,6 +233,28 @@ run_sash 'array source=(a); if slice source 0 copy { echo "$(join copy ,)" }'
 
 run_sash 'array source=(a); - slice source 0 copy; echo "$(join copy ,)"'
 [[ $rc != 0 && $err == *SB4076* && $err == *'no result'* ]]; chk slice.46
+
+# slice.65 a `- slice` whose result a condition or `return` would take:
+# SB4076 at the `-`, once, since `slice` has none to discard. The `slice`
+# beneath the `-` is not judged again as the condition's command. The
+# condition forms reported SB4025 there as well, and so did `return - slice`
+# once `return - X` parsed (journal 752). The `&&` statement is the control:
+# its `-` covers the list, so `slice` is `&&`'s operand and SB4025 alone
+# reports it.
+bad=0
+for pair in '1:22|SB4076|if - slice source 0 copy { echo y }' \
+    '1:44|SB4076|if /bin/false { : } elif - slice source 0 copy { echo y }' \
+    '1:25|SB4076|while - slice source 0 copy { break }' \
+    '1:25|SB4076|until - slice source 0 copy { break }' \
+    '1:35|SB4076|if /bin/true && - slice source 0 copy { echo y }' \
+    '1:33|SB4076|fn f { return - slice source 0 copy }; f' \
+    '1:21|SB4025|- slice source 0 copy && echo y'; do
+    IFS='|' read -r pos code source <<< "$pair"
+    run_sash "array source=(a); $source"
+    [[ $rc != 0 && -z $out && $(grep -cE 'SB[0-9]{4}' <<< "$err") = 1 \
+       && $err == *":$pos: error [$code] \`slice\` fills its destination but has no result to test, return or discard"* ]] || bad=1
+done
+[[ $bad = 0 ]]; chk slice.65
 
 run_sash 'fn copy { return slice A 0 B }
 array source=(a); array dest; copy =source =dest; echo "$(join dest ,)"'

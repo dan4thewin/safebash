@@ -279,8 +279,9 @@ uses only its unsuppressed stages' aggregate.
 Ordinary `if x=$(cmd)` and `if ! x=$(cmd)` remain handling forms. The
 lowering's unchecked/suppressed flags do not make those source-level
 discard: the condition consumes the status. Conversely, `x=$(- cmd)`
-without a status consumer remains a legal stdout capture. Enforcement
-is pending in `reject-discarded-status-consumers` (journal 589).
+without a status consumer remains a legal stdout capture. ~~Enforcement
+is pending in `reject-discarded-status-consumers` (journal 589).~~ Validate
+refuses each discarded form with SB4025 at the assignment (journal 752).
 
 ## Why the original shape
 

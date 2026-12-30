@@ -29,6 +29,7 @@ use super::lexer::{
     advance_line_col, has_bare_spelling, FnNames, JuxtaposedAfter, LexSpan, Origin, Scanner, Tok,
 };
 use crate::diagnostic::Diagnostic;
+use crate::function_facts::FnClass;
 use crate::ir::*;
 use crate::legible;
 
@@ -212,7 +213,9 @@ pub fn parse(source: &str) -> Result<(Program, Vec<Diagnostic>), Vec<Diagnostic>
     let (_, first, _) = parse_items(source, FnNames::collecting());
     let known: std::collections::BTreeSet<String> =
         first.function_defs().map(|f| f.name.clone()).collect();
-    let (scanner, mut program, diags) = parse_items(source, FnNames::knowing(known.clone()));
+    let classes = first_pass_classes(&first, &known);
+    let (scanner, mut program, diags) =
+        parse_items(source, FnNames::knowing(known.clone(), classes));
 
     if let Some(d) = scanner_fatal(&scanner) {
         return Err(vec![d]);
@@ -228,6 +231,27 @@ pub fn parse(source: &str) -> Result<(Program, Vec<Diagnostic>), Vec<Diagnostic>
     assert_no_magic_sugar(&program);
     program.identify_source_nodes();
     Ok((program, diags))
+}
+
+/// DD#55: each function's class, from the first pass's definitions, for a
+/// status slot to tell what a `-` before a call discarded (SB4084). A call
+/// may precede the definition it names, so the second pass cannot decide it
+/// as it goes. A redefined name gets none: which definition is in force at a
+/// call is DD#86's to settle, and it refuses the program.
+fn first_pass_classes(
+    first: &Program,
+    known: &std::collections::BTreeSet<String>,
+) -> std::collections::HashMap<String, crate::function_facts::FnClass> {
+    let mut seen = std::collections::HashSet::new();
+    let redefined: std::collections::HashSet<&str> = first
+        .function_defs()
+        .map(|f| f.name.as_str())
+        .filter(|name| !seen.insert(*name))
+        .collect();
+    let mut classes =
+        crate::function_facts::static_classes(first, &known.iter().cloned().collect());
+    classes.retain(|name, _| !redefined.contains(name.as_str()));
+    classes
 }
 
 /// One pass of [`parse`] over the whole program.
@@ -412,7 +436,7 @@ fn reject_compound_operand(stmt: &Statement, scanner: &Scanner) -> Result<(), Di
     if scanner.in_header_list() || scanner.in_cmd_sub() {
         return Ok(());
     }
-    match compound_operand(stmt) {
+    match compound_operand(stmt, scanner.fn_names()) {
         Some((noun, span, op)) => Err(compound_operand_error(noun, span, op)),
         None => Ok(()),
     }
@@ -421,22 +445,23 @@ fn reject_compound_operand(stmt: &Statement, scanner: &Scanner) -> Result<(), Di
 /// The statement-level list's last operand, as its noun and span, with its
 /// operator, when it has no status of its own. A trailing `&` backgrounds
 /// the whole chain.
-fn compound_operand(stmt: &Statement) -> Option<(&'static str, Span, &'static str)> {
+fn compound_operand(stmt: &Statement, fns: &FnNames) -> Option<(&'static str, Span, &'static str)> {
     let StmtKind::List(l) = &stmt.kind else {
         return None;
     };
     let op = match l.op {
         ListOp::And => "&&",
         ListOp::Or => "||",
-        ListOp::Background => return compound_operand(&l.left),
+        ListOp::Background => return compound_operand(&l.left, fns),
     };
-    match slot_fault(&l.right)? {
+    match slot_fault(&l.right, fns)? {
         SlotFault::NoStatus(noun, span) => Some((noun, span, op)),
         // In the block the pipeline is a statement, and its loop's
         // assignments still land in this process.
         SlotFault::ReaderPipeline(span) => Some((READER_PIPELINE_NOUN, span, op)),
-        // An action may leave: `cmd || exit 1`, `cmd || return 1`.
-        SlotFault::Transfer(..) => None,
+        // An action may leave: `cmd || exit 1`, `cmd || return 1`. Nothing
+        // tests its status, so a `-` may discard it: `cmd && - rm f`.
+        SlotFault::Transfer(..) | SlotFault::Discarded { .. } => None,
     }
 }
 
@@ -508,9 +533,10 @@ fn juxtaposed_after(stmt: &Statement, arith_closed: bool) -> Option<JuxtaposedAf
 /// `Suppressed(List(Background, …))`, DD#126). As a list operand or pipeline
 /// stage it takes that operand alone. Letting it take the rest of the statement
 /// there is what made `a && - b || c` nest to the right, against the left fold,
-/// and slip past SB4053 (DD#95); and what made `a && - b &` background `b`
-/// alone. Under `!` it takes the single unit `!` negates, which
-/// `parse_negated` then rejects (SB4019).
+/// and slip past SB4053 (DD#95), and what made `a && - b &` background `b`
+/// alone. After `return` it takes the producer's first operand the same way.
+/// Under `!` it takes the single unit `!` negates, which `parse_negated` then
+/// rejects (SB4019).
 #[derive(Clone, Copy)]
 enum Reach {
     Statement,
@@ -986,7 +1012,7 @@ fn parse_compound_list(scanner: &mut Scanner, stop: &[Tok]) -> Result<Body, Diag
     if list.is_empty() {
         return Err(missing_condition_error(scanner));
     }
-    match condition_list_fault(&list, !scanner.at_eof()) {
+    match condition_list_fault(&list, !scanner.at_eof(), scanner.fn_names()) {
         Some(fault) => Err(fault),
         None => Ok(list),
     }
@@ -1005,23 +1031,27 @@ fn parse_compound_list(scanner: &mut Scanner, stop: &[Tok]) -> Result<Body, Diag
 ///   ([`condition_producer_fault`]). A list that ran to the end of the input
 ///   is missing its body, which the caller reports: the lines it swallowed
 ///   are not a condition anyone wrote.
-fn condition_list_fault(list: &[Statement], delimited: bool) -> Option<Diagnostic> {
+fn condition_list_fault(list: &[Statement], delimited: bool, fns: &FnNames) -> Option<Diagnostic> {
     list.iter()
         .find_map(condition_shape_fault)
         .or_else(|| background_condition_fault(list))
-        .or_else(|| delimited.then(|| condition_producer_fault(list)).flatten())
+        .or_else(|| {
+            delimited
+                .then(|| condition_producer_fault(list, fns))
+                .flatten()
+        })
 }
 
 /// DD#143 for a delimited condition list: more than one statement is SB4083
 /// at the second (`if a; b {` tested `b` alone, and whatever `a` did was
 /// hidden in the header); one statement must be a status producer that
 /// stays to report ([`slot_fault`]).
-fn condition_producer_fault(list: &[Statement]) -> Option<Diagnostic> {
+fn condition_producer_fault(list: &[Statement], fns: &FnNames) -> Option<Diagnostic> {
     list.get(1)
         .map(|second| condition_list_error(second.span))
         .or_else(|| {
             list.first()
-                .and_then(slot_fault)
+                .and_then(|first| slot_fault(first, fns))
                 .map(|f| f.error(Slot::Condition))
         })
 }
@@ -1189,13 +1219,74 @@ enum SlotFault {
     /// A control transfer, which leaves before it has a status, by the name
     /// it was written with.
     Transfer(String, Span),
+    /// A status a `-` discarded (DD#55): a consumer cannot take it, and no
+    /// replacement stands in for it. Located at the `-`, or at the pipeline
+    /// whose every stage is under one. `link` is the operator after the
+    /// first command of a `- a || b` list, which the `-` belongs to alone,
+    /// so that operator is the consumer it leaves without a status.
+    Discarded {
+        what: Discard,
+        span: Span,
+        link: Option<&'static str>,
+    },
+}
+
+/// What a `-` in a status slot discarded ([`SlotFault::Discarded`]).
+enum Discard {
+    /// A command's status.
+    Command,
+    /// The pid `wait` returns, which is no status even before the `-`
+    /// (SB4016).
+    Wait,
+    /// The int an int function returns (DD#55), which is no status even
+    /// before the `-` (SB4030): the function's name, and whether the call
+    /// passes arguments.
+    Int(String, bool),
+    /// The status of every stage of a pipeline.
+    Pipeline,
+}
+
+impl Discard {
+    /// SB4084's text for this discard, with no status left for `consumer`.
+    fn message(&self, consumer: &str) -> String {
+        match self {
+            Discard::Command => format!(
+                "`-` discards this command's status, leaving none for {consumer} — \
+                 handle the status without the `-`"
+            ),
+            Discard::Wait => format!(
+                "`- wait` discards the pid `wait` returns, and a pid is not a status for \
+                 {consumer} — test it with `(( (wait) > 0 ))`, and read the child's \
+                 outcome with `$(waitstatus)`"
+            ),
+            Discard::Int(name, args) => {
+                let call = if *args {
+                    format!("{name} …")
+                } else {
+                    name.clone()
+                };
+                format!(
+                    "`- {call}` discards the int `{name}` returns, and an int is not a status \
+                     for {consumer} — test it with `(( ({call}) != 0 ))`"
+                )
+            }
+            Discard::Pipeline => format!(
+                "every stage of this pipeline is under `-`, so it has no status for \
+                 {consumer} — keep the `-` off a stage whose status should decide"
+            ),
+        }
+    }
 }
 
 impl SlotFault {
-    /// SB4083 for this fault in `slot`.
+    /// SB4083 for this fault in `slot`, or SB4084 for a discarded status.
     fn error(&self, slot: Slot) -> Diagnostic {
         let consumer = slot.consumer();
         let (span, message) = match self {
+            SlotFault::Discarded { what, span, link } => {
+                let consumer = link.map_or(consumer, |op| Slot::Link(op).consumer());
+                return parse_error(*span, "SB4084", what.message(&consumer));
+            }
             SlotFault::NoStatus(noun, span) => (
                 span,
                 format!(
@@ -1236,13 +1327,19 @@ const READER_PIPELINE_NOUN: &str = "a pipeline ending in a loop";
 /// a statement of the main list SB5071, an assignment or declaration SB4025
 /// unless DD#88 lets its capture's status stand, and a background job SB4024.
 ///
+/// A `-` discards the status a slot needs (DD#55, SB4084), judged before
+/// anything its operand holds, since it stands first.
+///
 /// **Total over `StmtKind` — do not add a wildcard.**
-fn slot_fault(stmt: &Statement) -> Option<SlotFault> {
+fn slot_fault(stmt: &Statement, fns: &FnNames) -> Option<SlotFault> {
     match &stmt.kind {
-        StmtKind::Suppressed(inner) | StmtKind::Negated(inner) => slot_fault(inner),
-        StmtKind::Redirected(r) => slot_fault(&r.body),
-        StmtKind::List(l) => list_slot_fault(l),
-        StmtKind::Pipeline(p) => pipeline_slot_fault(p, stmt.span),
+        StmtKind::Suppressed(inner) => {
+            discarded_fault(inner, stmt.span, fns).or_else(|| slot_fault(inner, fns))
+        }
+        StmtKind::Negated(inner) => slot_fault(inner, fns),
+        StmtKind::Redirected(r) => slot_fault(&r.body, fns),
+        StmtKind::List(l) => list_slot_fault(l, fns),
+        StmtKind::Pipeline(p) => pipeline_slot_fault(p, stmt.span, fns),
         StmtKind::If(_) => Some(SlotFault::NoStatus(crate::ir::IF_NOUN, stmt.span)),
         StmtKind::While(_) | StmtKind::CFor(_) | StmtKind::For(_) => {
             Some(SlotFault::NoStatus("a loop", stmt.span))
@@ -1259,9 +1356,9 @@ fn slot_fault(stmt: &Statement) -> Option<SlotFault> {
 
 /// [`slot_fault`] for a list. An `&&`/`||` list's status is its operands';
 /// a background job's is SB4024's.
-fn list_slot_fault(l: &List) -> Option<SlotFault> {
+fn list_slot_fault(l: &List, fns: &FnNames) -> Option<SlotFault> {
     match l.op {
-        ListOp::And | ListOp::Or => slot_fault(&l.left).or_else(|| slot_fault(&l.right)),
+        ListOp::And | ListOp::Or => slot_fault(&l.left, fns).or_else(|| slot_fault(&l.right, fns)),
         ListOp::Background => None,
     }
 }
@@ -1270,13 +1367,219 @@ fn list_slot_fault(l: &List) -> Option<SlotFault> {
 /// (DD#122 rule 5); every other stage is a command once DD#122's stage rules
 /// have run (SB4022), and a one-stage `!` pipeline's operand was judged at
 /// its `!`.
-fn pipeline_slot_fault(p: &Pipeline, span: Span) -> Option<SlotFault> {
+///
+/// A stage's own `-` is no fault: the pipeline's status is its other stages'
+/// (`- a | b`). With every stage under one, it has none (DD#55, SB4084) —
+/// provided each stage had a status to lose. A stage that has none is refused
+/// by a rule of its own, which answers for the pipeline: a value intrinsic
+/// (SB5073), an int function (SB4030), a name sash refuses (SB4001, SB4043),
+/// `mapfile` (SB5060) and an expansion head (SB5011).
+fn pipeline_slot_fault(p: &Pipeline, span: Span, fns: &FnNames) -> Option<SlotFault> {
     match p.commands.as_slice() {
         [_, .., last] if matches!(last.stage_body().kind, StmtKind::While(_)) => {
             Some(SlotFault::ReaderPipeline(span))
         }
-        stages => stages.iter().find_map(slot_fault),
+        stages => stages
+            .iter()
+            .find_map(|stage| slot_fault(stage.stage_marks().0, fns))
+            .or_else(|| {
+                (!p.has_unsuppressed_stage() && stages.iter().all(|s| stage_discards(s, fns)))
+                    .then_some(SlotFault::Discarded {
+                        what: Discard::Pipeline,
+                        span,
+                        link: None,
+                    })
+            }),
     }
+}
+
+/// Whether a `-` before `stage` would discard a command's status: whether
+/// the stage has one of its own ([`discarded`] at [`Seat::Stage`]).
+fn stage_discards(stage: &Statement, fns: &FnNames) -> bool {
+    matches!(
+        discarded(stage.stage_body(), Seat::Stage, fns),
+        Some(Discard::Command)
+    )
+}
+
+/// [`slot_fault`] for the operand of a `-`: the status it discarded, when a
+/// slot needed it (DD#55, SB4084). The `-` belongs to the first command of a
+/// `- a || b` list alone ([`dash_target`]), whose status was the first
+/// operator's to test ([`first_link`]).
+fn discarded_fault(inner: &Statement, span: Span, fns: &FnNames) -> Option<SlotFault> {
+    Some(SlotFault::Discarded {
+        what: discarded(dash_target(inner).stage_body(), Seat::Slot, fns)?,
+        span,
+        link: first_link(inner),
+    })
+}
+
+/// Where a `-` stands: before a slot's operand, or before a pipeline stage,
+/// which runs in a forked child whose exit status is the stage's own.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Seat {
+    Slot,
+    Stage,
+}
+
+/// What a `-` seated at `seat` discarded from `target`, the statement it
+/// stands before beneath its marks and redirect, if `target` had a status to
+/// lose.
+///
+/// Only a command can have one ([`discarded_command`]). A `return` producer
+/// leaves before it has one (SB4076), and every other target is refused under
+/// a `-` by a rule of its own, which answers for it: a compound or a `[[ ]]`
+/// dispatch (SB4014, SB4028), an arithmetic statement (SB4014), a `{ }` group
+/// (SB4082), a declaration or definition (`unsuppressible_error`) and an
+/// assignment (`reject-nonadjacent-suppression`); as a pipeline stage, each
+/// is SB4022's (DD#122). The marks and redirect `stage_body` peels are named
+/// only to keep the match total.
+///
+/// **Total over `StmtKind` — do not add a wildcard.**
+fn discarded(target: &Statement, seat: Seat, fns: &FnNames) -> Option<Discard> {
+    match &target.kind {
+        StmtKind::Command(c) => {
+            let (builtin, name) = head_builtin(target)?;
+            discarded_command(c, builtin, name, seat, fns)
+        }
+        StmtKind::ReturnProducer(_)
+        | StmtKind::List(_)
+        | StmtKind::Pipeline(_)
+        | StmtKind::If(_)
+        | StmtKind::While(_)
+        | StmtKind::CFor(_)
+        | StmtKind::For(_)
+        | StmtKind::Case(_)
+        | StmtKind::Function(_)
+        | StmtKind::Group(_)
+        | StmtKind::Assignment(_)
+        | StmtKind::Declaration(_)
+        | StmtKind::ArithTest(_) => None,
+        StmtKind::Suppressed(_) | StmtKind::Negated(_) | StmtKind::Redirected(_) => {
+            unreachable!("`stage_body` peels every mark and redirect")
+        }
+    }
+}
+
+/// What a `-` before the command `c`, run as `builtin` under `name`,
+/// discarded, if the command had a status to lose (DD#55). A command that
+/// has none is left to the rule that says why, rather than reported as
+/// having lost one:
+///
+/// - a control transfer leaves first (SB4076);
+/// - a value producer is no statement: a value intrinsic (SB5073), the
+///   `keys m` splat (SB5073) and the `argv` splat (SB5063). A `keys` or
+///   `argv` of neither form's arity is SB4045's, since no form is evident;
+/// - `slice` and `NB` leave the status as it was (SB4076, SB5111),
+///   `attest` is no command a `-` takes (SB4014), and `mapfile` is retired
+///   (SB5060);
+/// - a name sash refuses: dynamic execution (SB4001) and `trap` (SB4043);
+/// - a call [`discarded_call`] finds has no status at `seat`.
+///
+/// `wait` hands back a pid, which no rule inside a `-` reports, so it has
+/// its own text. A malformed spelling of a command that has a status, such
+/// as `cd` with no directory, keeps SB4084: parsing stops before the later
+/// passes judge its arguments.
+///
+/// **Total over `BuiltinCmd` — do not add a wildcard.** A new builtin must
+/// say whether it has a status to discard.
+fn discarded_command(
+    c: &Command,
+    builtin: crate::ssa::BuiltinCmd,
+    name: &str,
+    seat: Seat,
+    fns: &FnNames,
+) -> Option<Discard> {
+    use crate::ssa::BuiltinCmd as B;
+    match builtin {
+        B::Echo
+        | B::Write
+        | B::Test
+        | B::Noop
+        | B::Exec
+        | B::Cd
+        | B::Close
+        | B::Read
+        | B::Glob
+        | B::Rglob
+        | B::Signal
+        | B::Unset
+        | B::Match
+        | B::MatchAll => Some(Discard::Command),
+        B::Wait => Some(Discard::Wait),
+        B::Keys => (c.args.len() == 2).then_some(Discard::Command),
+        B::Argv => (matches!(c.args.len(), 1 | 2) && !crate::validate::argv_command_is_splat(c))
+            .then_some(Discard::Command),
+        B::Other => discarded_call(c, name, seat, fns),
+        B::Exit
+        | B::Fail
+        | B::Break
+        | B::Continue
+        | B::Return
+        | B::Slice
+        | B::Nb
+        | B::Attest
+        | B::Mapfile
+        | B::Len
+        | B::Strlen
+        | B::Join
+        | B::Sub
+        | B::Gsub
+        | B::Toupper
+        | B::Tolower
+        | B::Basename
+        | B::Dirname => None,
+        B::NegateTestResult
+        | B::InvertBranch
+        | B::SetTestFromStatus
+        | B::SetTestFromPipe
+        | B::LetExit
+        | B::TestValue
+        | B::StoreBgPid
+        | B::TrapSignal
+        | B::SignalFlag
+        | B::SignalCheckpoint
+        | B::TableDelete
+        | B::TableDeleteIdx => {
+            unreachable!("`from_name` never yields a compiler-internal opcode")
+        }
+    }
+}
+
+/// [`discarded_command`] for a call of a function or an external, by what
+/// it hands back (DD#55). An external has a status, and so does a status
+/// function; an int function's int is no status even before the `-`, so it
+/// has its own text. A void function has none to discard (SB4076, SB4037)
+/// but as a pipeline stage, whose forked child's exit status is one; and a
+/// name defined twice is DD#86's to refuse.
+///
+/// The first pass knows no classes, and judges no call: a fault only it
+/// raised would drop the item holding it, so the second pass would meet a
+/// definition the first never saw.
+fn discarded_call(c: &Command, name: &str, seat: Seat, fns: &FnNames) -> Option<Discard> {
+    if fns.is_collecting() || crate::validate::refused_by_name(name) {
+        return None;
+    }
+    match fns.class_of(name) {
+        Some(FnClass::Status) => Some(Discard::Command),
+        Some(FnClass::Int) => Some(Discard::Int(name.to_string(), !c.args.is_empty())),
+        Some(FnClass::Void) => (seat == Seat::Stage).then_some(Discard::Command),
+        None => (!fns.defines(name)).then_some(Discard::Command),
+    }
+}
+
+/// The operator after the first command of an `&&`/`||` list, through a
+/// trailing `&`: the leftmost operand's consumer, as the left fold nests it.
+fn first_link(stmt: &Statement) -> Option<&'static str> {
+    let StmtKind::List(l) = &stmt.kind else {
+        return None;
+    };
+    let op = match l.op {
+        ListOp::And => "&&",
+        ListOp::Or => "||",
+        ListOp::Background => return first_link(&l.left),
+    };
+    first_link(&l.left).or(Some(op))
 }
 
 /// [`slot_fault`] for a command: a control transfer leaves first (DD#55).
@@ -2327,8 +2630,42 @@ fn parse_return_producer_head(scanner: &mut Scanner) -> Result<Statement, Diagno
         // the `!` onto the terminal unit and rejects a non-terminal `!`
         // (`return ! X | Y` → SB4040), instead of the bare-`!` SB4014.
         Tok::Bang => parse_negated(scanner),
+        ref t if is_dash(t) => parse_suppressed_return_producer(scanner),
         _ => parse_simple_or_assignment(scanner),
     }
+}
+
+/// DD#55: `return - X` — a suppressed producer, whose status is gone before
+/// `return` can pass it on (SB4084, [`return_producer_fault`]). The `-` takes
+/// its operand alone ([`Reach::Operand`]), so `return - a | b` passes on
+/// `b`'s status and `return - a && b` leaves the `&&` nothing to test.
+///
+/// An assignment under the `-` keeps the SB4014 every `return -` had before.
+/// `reject-nonadjacent-suppression` owns refusing `- x=$(cmd)` wherever it
+/// stands, and until it does, `return - x=$(g)` would pass on `g`'s status
+/// through the `-`. One written as `(( … ))` is DD#31's, refused with the
+/// arithmetic prefix ([`unsuppressible_target_error`]).
+fn parse_suppressed_return_producer(scanner: &mut Scanner) -> Result<Statement, Diagnostic> {
+    let dash = scanner.peek().span;
+    let at = span_from(scanner, dash.start);
+    let stmt = parse_suppressed(scanner, Reach::Operand)?;
+    match &stmt.kind {
+        StmtKind::Suppressed(inner)
+            if matches!(inner.kind, StmtKind::Assignment(_))
+                && !scanner.wrote_arith_command(inner.span) =>
+        {
+            Err(return_producer_error(at))
+        }
+        _ => Ok(stmt),
+    }
+}
+
+/// Whether `tok` begins a `return` producer (DD#74) rather than a status
+/// value. Out-of-range numerals are still values: SB4030 owns their
+/// rejection. A nonnumeral such as `-x` can still name an external producer.
+fn starts_return_producer(tok: &Tok) -> bool {
+    matches!(tok, Tok::DblBracketOpen | Tok::DblParen | Tok::Bang)
+        || matches!(tok, Tok::Word(w) if !is_decimal_numeral(w))
 }
 
 /// The SB4014 text for a `return` given no status producer (DD#74).
@@ -2348,7 +2685,7 @@ fn return_producer_error(span: Span) -> Diagnostic {
 /// A &`, `return ! A &` and `return A && B &`: the function would return
 /// success for a producer that has not finished (SB4024). Anything else that
 /// cannot fill a status slot is DD#143's (SB4083): `return a && for …`.
-fn return_producer_fault(folded: &Statement, span: Span) -> Option<Diagnostic> {
+fn return_producer_fault(folded: &Statement, span: Span, fns: &FnNames) -> Option<Diagnostic> {
     if matches!(folded.kind, StmtKind::If(_)) {
         return Some(parse_error(
             span,
@@ -2362,19 +2699,20 @@ fn return_producer_fault(folded: &Statement, span: Span) -> Option<Diagnostic> {
     if is_background_job(folded) {
         return Some(background_status_error(span, "return"));
     }
-    slot_fault(folded).map(|fault| fault.error(Slot::Return))
+    slot_fault(folded, fns).map(|fault| fault.error(Slot::Return))
 }
 
 /// The non-producer path: `return`, `return 7`, `return $?`, `return "5"` —
 /// a status *value*, parsed as a plain `return` command.
 ///
-/// A reserved word, a bare `-`, or `=` is neither a producer nor a value, and
-/// this is where they used to be absorbed as an *argument* and dropped:
-/// `return if` compiled and yielded 0 where bash reports "numeric argument
-/// required" (rc 2), and `return - echo hi` additionally threw the command
-/// away without running it. `keyword_to_str` is the canonical reserved-word
-/// list (parse/expr.rs), so a keyword added later is covered here without a
-/// second list to keep in step.
+/// A reserved word, a `-` before no producer, or `=` is neither a producer nor
+/// a value, and this is where they used to be absorbed as an *argument* and
+/// dropped: `return if` compiled and yielded 0 where bash reports "numeric
+/// argument required" (rc 2), and `return - echo hi` additionally threw the
+/// command away without running it. (A `-` before a producer is a suppressed
+/// producer, which [`parse_return_producer_head`] takes.) `keyword_to_str` is
+/// the canonical reserved-word list (parse/expr.rs), so a keyword added later
+/// is covered here without a second list to keep in step.
 fn parse_return_value_form(scanner: &mut Scanner, after: &Tok) -> Result<Statement, Diagnostic> {
     if super::expr::keyword_to_str(after).is_some() || matches!(after, Tok::Dash | Tok::Eq) {
         let bad = scanner.peek_n(1).span;
@@ -2383,13 +2721,17 @@ fn parse_return_value_form(scanner: &mut Scanner, after: &Tok) -> Result<Stateme
     parse_simple_or_assignment(scanner)
 }
 
+/// Whether the `return` at the scanner takes a producer (DD#74), suppressed or
+/// not (`return - X`, DD#55), rather than a status value. `after` is the token
+/// after `return`.
+fn return_takes_producer(scanner: &mut Scanner, after: &Tok) -> bool {
+    starts_return_producer(after)
+        || (is_dash(after) && starts_return_producer(&scanner.peek_n(2).token))
+}
+
 fn parse_return(scanner: &mut Scanner) -> Result<Statement, Diagnostic> {
     let after = scanner.peek_n(1).token.clone();
-    // Out-of-range numerals are still values: SB4030 owns their rejection.
-    // A nonnumeral such as `-x` can still name an external producer.
-    let is_producer = matches!(after, Tok::DblBracketOpen | Tok::DblParen | Tok::Bang)
-        || matches!(&after, Tok::Word(w) if !is_decimal_numeral(w));
-    if !is_producer {
+    if !return_takes_producer(scanner, &after) {
         return parse_return_value_form(scanner, &after);
     }
     let sp = scanner.peek().span;
@@ -2417,7 +2759,7 @@ fn parse_return(scanner: &mut Scanner) -> Result<Statement, Diagnostic> {
     // `parse_return_value_form` raises live, so probing the message found
     // the other one and read as proof this arm worked.
     let folded = maybe_wrap_redirects(scanner, producer)?;
-    if let Some(fault) = return_producer_fault(&folded, span) {
+    if let Some(fault) = return_producer_fault(&folded, span, scanner.fn_names()) {
         return Err(fault);
     }
     Ok(Statement::new(
@@ -2473,7 +2815,7 @@ fn parse_negated(scanner: &mut Scanner) -> Result<Statement, Diagnostic> {
     if matches!(scanner.peek().token, Tok::Pipe) {
         return Err(negated_pipe_error(&stmt, span));
     }
-    if let Some(fault) = slot_fault(&stmt) {
+    if let Some(fault) = slot_fault(&stmt, scanner.fn_names()) {
         return Err(fault.error(Slot::Negation));
     }
     // Wrap the single unit in a negated 1-command pipeline.
@@ -2520,9 +2862,12 @@ fn negate_pipeline_error(span: Span) -> Diagnostic {
 /// through `dispatch_statement`'s `-` arm. Any other `-` is an ordinary word:
 /// `- - a` is a command named `-` (SB5011).
 fn at_suppression(scanner: &mut Scanner) -> bool {
-    let tok = &scanner.peek().token;
-    let dash = matches!(tok, Tok::Dash) || matches!(tok, Tok::Word(w) if w == "-");
-    dash && dash_prefixes_command(scanner)
+    is_dash(&scanner.peek().token) && dash_prefixes_command(scanner)
+}
+
+/// A `-`: the lexer's standalone `Dash`, or a word that is `-` alone.
+fn is_dash(tok: &Tok) -> bool {
+    matches!(tok, Tok::Dash) || matches!(tok, Tok::Word(w) if w == "-")
 }
 
 /// Whether the token after the `-` at the scanner begins a command the `-`
@@ -2663,7 +3008,8 @@ fn transfer_suppression_message(word: &str, transfer: crate::ssa::ControlTransfe
 /// shorthand `cmd && { … }` included), a loop or a `[[ ]]` dispatch — is not
 /// one (SB4014), and a control transfer has no failure of its own to discard
 /// (SB4076). Located at the `-`. A source `{ … }` group under a `-` is
-/// SB4082's ([`child_group_errors`]).
+/// SB4082's ([`child_group_errors`]). A command whose status an `&&`/`||`
+/// tests cannot have it discarded ([`discarded_list_error`]).
 ///
 /// Judged on the finished statement, from [`check_rejected`], rather than as
 /// a fatal error at the `-`. A fatal error inside a `{ }` body aborts the
@@ -2671,20 +3017,31 @@ fn transfer_suppression_message(word: &str, transfer: crate::ssa::ControlTransfe
 /// SB4072 (`bug-parse-error-in-block-cascades-sb4072`). A form another rule
 /// already forbids keeps that rule's answer: `! - {` (SB4019), `- if a { b }
 /// 2>f` (SB4021), `a | - exit` (SB4022), `- exit &` (SB4024), `- exit 2>f`
-/// (SB4046) all fail during parsing, before this runs, and `$(- exit)` is
+/// (SB4046) and `- exit 3 && b` (SB4083) all fail during parsing, before this
+/// runs, as does every `-` in a status slot ([`slot_fault`]). `$(- exit)` is
 /// SB5113's, because this walk does not enter a capture.
 ///
 /// An arithmetic statement has no status to discard either (DD#31, SB4014).
 /// A mutating `(( … ))` is lowered to the assignment it performs, so the
 /// scanner remembers which assignments were written that way.
-///
-/// **Total over `StmtKind` — do not add a wildcard.** A new compound must
-/// be classified here, not admitted by default.
 fn suppression_target_error(stmt: &Statement, scanner: &Scanner) -> Option<Diagnostic> {
     let StmtKind::Suppressed(inner) = &stmt.kind else {
         return None;
     };
-    let target = dash_target(inner);
+    unsuppressible_target_error(dash_target(inner), stmt.span, scanner)
+        .or_else(|| discarded_list_error(inner, stmt.span, scanner.fn_names()))
+}
+
+/// [`suppression_target_error`] for what the `-` stands before, located at
+/// the `-`.
+///
+/// **Total over `StmtKind` — do not add a wildcard.** A new compound must
+/// be classified here, not admitted by default.
+fn unsuppressible_target_error(
+    target: &Statement,
+    span: Span,
+    scanner: &Scanner,
+) -> Option<Diagnostic> {
     let (compound, example) = match &target.kind {
         StmtKind::If(_) => (crate::ir::IF_NOUN, "if … { - cmd }"),
         StmtKind::While(w) if w.until => ("an `until` loop", "until … { - cmd }"),
@@ -2702,15 +3059,15 @@ fn suppression_target_error(stmt: &Statement, scanner: &Scanner) -> Option<Diagn
             let (builtin, name) = head_builtin(target)?;
             let transfer = builtin.control_transfer()?;
             return Some(parse_error(
-                stmt.span,
+                span,
                 "SB4076",
                 transfer_suppression_message(name, transfer),
             ));
         }
-        StmtKind::Group(g) => return group_suppression_error(stmt.span, g.origin),
-        StmtKind::ArithTest(_) => return Some(arith_suppression_error(stmt.span)),
+        StmtKind::Group(g) => return group_suppression_error(span, g.origin),
+        StmtKind::ArithTest(_) => return Some(arith_suppression_error(span)),
         StmtKind::Assignment(_) if scanner.wrote_arith_command(target.span) => {
-            return Some(arith_suppression_error(stmt.span));
+            return Some(arith_suppression_error(span));
         }
         // One command's status, or a statement `-` never reaches here:
         // `dash_target` descends a list, `push_suppression_into_pipeline`
@@ -2723,15 +3080,24 @@ fn suppression_target_error(stmt: &Statement, scanner: &Scanner) -> Option<Diagn
         | StmtKind::List(_) => return None,
     };
     Some(parse_error(
-        stmt.span,
+        span,
         "SB4014",
         compound_suppression_message(compound, example),
     ))
 }
 
+/// DD#55: a head `-` belongs to the first command of an `&&`/`||` list
+/// alone, and that command's status is what the first operator tests, so
+/// `- a || b` leaves the `||` nothing to test (SB4084). A statement's last
+/// operand is an action, whose status nothing tests: `a && - b` stands.
+fn discarded_list_error(inner: &Statement, span: Span, fns: &FnNames) -> Option<Diagnostic> {
+    let op = first_link(inner)?;
+    Some(discarded_fault(inner, span, fns)?.error(Slot::Link(op)))
+}
+
 /// The statement a head `-` is written before. It takes the whole `&&`/`||`
-/// list or `&` job ([`Reach`]), so `- exit 3 && b` stands before `exit 3`, the
-/// leftmost operand of the left fold.
+/// list or `&` job ([`Reach`]), so `- a && b` stands before `a`, the leftmost
+/// operand of the left fold.
 fn dash_target(inner: &Statement) -> &Statement {
     match &inner.kind {
         StmtKind::List(l) => dash_target(&l.left),
@@ -4725,7 +5091,7 @@ fn parse_trailing_list_op(
     // there is nothing to group with, because the answer is `if` or dispatch.
     let mut chain_op: Option<ListOp> = None;
     // The operand just before the next operator.
-    let mut operand = LinkOperand::of(&left);
+    let mut operand = LinkOperand::of(&left, scanner.fn_names());
     loop {
         let Some((op, spelling)) = and_or_operator(&scanner.peek().token) else {
             return finish_list(scanner, left);
@@ -4738,7 +5104,7 @@ fn parse_trailing_list_op(
                 return conditional_block(scanner, left, op, block, spelling)
             }
         };
-        operand = LinkOperand::of(&right);
+        operand = LinkOperand::of(&right, scanner.fn_names());
         let span = left.span;
         left = Statement::new(
             StmtKind::List(List {
@@ -4787,10 +5153,10 @@ struct LinkOperand {
 }
 
 impl LinkOperand {
-    fn of(stmt: &Statement) -> Self {
+    fn of(stmt: &Statement, fns: &FnNames) -> Self {
         LinkOperand {
             pipeline: plain_pipeline_span(stmt),
-            fault: slot_fault(stmt),
+            fault: slot_fault(stmt, fns),
         }
     }
 }

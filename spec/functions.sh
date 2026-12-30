@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup functions
-plan=272
+plan=271
 echo "1..$plan" >&3
 
 set +e
@@ -1040,12 +1040,11 @@ return -
 f'
 [[ $rc != 0 && $err == *"return: expected a status producer"* ]]; chk 74.51
 
-# 74.52 `return - CMD` additionally threw the command away WITHOUT running it
-run_sash 'f() {
-return - /bin/echo hi
-}
-f'
-[[ $rc != 0 && -z $out && $err == *"return: expected a status producer"* ]]; chk 74.52
+# 74.52 is retired (journal 752). `return - CMD` once threw the command away
+# without running it, then SB4014's generic producer message refused it. It
+# is SB4084 now, naming `return` as the consumer the `-` leaves without a
+# status: errors.sh 55.190 pins that, and 55.195 the partial pipelines
+# `return` passes on.
 
 # 74.53 a bare `=`
 run_sash 'f() {

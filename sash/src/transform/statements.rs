@@ -758,8 +758,9 @@ fn lower_arith_test_stmt(
     );
     let val = expr_to_value(&ir_expr, state);
     // DD#55 2026-10-30: a `-` discards the test's status, not its operands'.
-    // SB4014 refuses `- (( … ))` itself, but a `-` reaches every operand of
-    // its list, as in `- cmd && (( … ))` (noreach.14).
+    // SB4014 refuses `- (( … ))` itself and SB4084 a command head's list, but
+    // an assignment head's `-` still reaches every operand of its list, as in
+    // `- x=$(cmd) && (( … ))` (noreach.14), until reject-nonadjacent-suppression.
     let val =
         super::functions::unsuppressed(state, |state| lift_int_func_calls(val, ssa, state, block));
     ssa.block_mut(*block).insts.push(SsaInst::internal(
@@ -1011,8 +1012,9 @@ fn track_collection_kind(name: &str, val: &SsaValue, state: &mut VersionState) {
 /// operand or inlined body's failures. Preserve that result for the consumer.
 /// At statement level, `a || b` instead resets status after its checked right
 /// side completes; otherwise the left failure could escape a successful guard.
+/// `lower_short_circuit` resets before a discarded right side instead.
 pub(super) fn finish_list_right(
-    is_or: bool,
+    reset: bool,
     caught: bool,
     ssa: &mut SsaProgram,
     state: &mut VersionState,
@@ -1021,7 +1023,7 @@ pub(super) fn finish_list_right(
     if caught {
         super::entry::uncheck_last_condition_inst(&mut ssa.block_mut(block).insts);
     }
-    if is_or {
+    if reset {
         reset_or_status_at_top_level(caught, ssa, state, block);
     }
 }
@@ -1063,7 +1065,9 @@ fn lower_list_stmt(
     // Suppression consumes the status too: under `-` the right operand runs
     // unchecked, so its completing says nothing about success, and `||`'s
     // top-level reset would turn a failed right side into status 0
-    // (`- /bin/false || /bin/false` exited 0, B84).
+    // (`- /bin/false || /bin/false` exited 0, B84). A command head is SB4084
+    // now; only an assignment head (`- x=$(/bin/false) || /bin/false`) still
+    // takes a whole list, until reject-nonadjacent-suppression.
     let caught = state.result_context.consumes_result() || state.suppressed > 0;
     match l.op {
         ListOp::And | ListOp::Or => lower_short_circuit(l, ssa, state, block, caught),
@@ -1101,10 +1105,34 @@ fn lower_short_circuit(
         false_block,
     };
 
+    let reset_after = place_or_reset(l, caught, ssa, state, right_block);
     let right_end = lower_one(&l.right, ssa, state, right_block);
-    finish_list_right(!is_and, caught, ssa, state, right_end);
+    finish_list_right(reset_after, caught, ssa, state, right_end);
     ssa.block_mut(right_end).terminator = Terminator::Goto(merge_block);
     merge_block
+}
+
+/// Where `||`'s top-level status reset goes: after its right side, or before
+/// a discarded one. `a || - b` ends with the status `- b` leaves, as a lone
+/// `- b` does. The `||` consumed a's failure, and a discarded operand that
+/// sets no status (`- wait`) must not let it escape. Emits the early reset
+/// into `right_block`; answers whether the reset after the right side is
+/// still owed (never for `&&`).
+fn place_or_reset(
+    l: &List,
+    caught: bool,
+    ssa: &mut SsaProgram,
+    state: &mut VersionState,
+    right_block: BlockId,
+) -> bool {
+    if !matches!(l.op, ListOp::Or) {
+        return false;
+    }
+    if caught || !matches!(l.right.kind, StmtKind::Suppressed(_)) {
+        return true;
+    }
+    reset_or_status_at_top_level(caught, ssa, state, right_block);
+    false
 }
 
 /// `cmd &` — fork; the child runs the command and exits with its status

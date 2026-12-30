@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup errors
-plan=870
+plan=886
 echo "1..$plan" >&3
 
 set +e
@@ -4190,10 +4190,14 @@ run_sash '- toupper token'
 run_sash 'str x=$(- toupper token; echo trailing); echo "$x"'
 [[ $rc != 0 && -z $out && $err == *':1:7: error [SB5113] a capture holds one producer, not a statement list'* && $err != *SB5073* ]]; chk supval.25
 
+# errmig.42 is retired (journal 752): validate now refuses any discarded
+# status as a capture condition, with SB4025's own text and site, before the
+# producer's kind is weighed. errmig.59 pins that.
 run_sash 'fn speak { echo token }
 if x=$(- speak) { echo "$x" }'
-[[ $rc != 0 && -z $out && $err == *SB4025* &&
-   $err == *"an undiscarded status or boolean"* ]]; chk errmig.42
+[[ $rc != 0 && -z $out && $(grep -cE 'SB[0-9]{4}' <<< "$err") = 1 \
+   && $err == *':2:4: error [SB4025] an assignment captures a value, but a capture-condition needs a status or boolean'* \
+   && $err == *'not a typed declaration, discarded status, value-only intrinsic'* ]]; chk errmig.59
 
 # DD#139 retired supval.27, an `int` capture of a statement list: SB5113
 # refuses the list (supval.25) before its result kind could be weighed.
@@ -4796,12 +4800,15 @@ echo done'
 
 # noreach.14 a capture in an arithmetic test's operand, under a `-` that
 #            reaches the test through its list. Source `- (( … ))` is SB4014
-#            since journal 751, and that refusal proves nothing about this
-#            barrier.
+#            since journal 751, and a command head's list is SB4084 since
+#            journal 752 (the `-` leaves `&&` no status to test), so the
+#            vehicle is an assignment head until reject-nonadjacent-suppression
+#            makes the `-` command-local.
 SASH_CFLAGS=--no-taint run_sash 'map m
 m[k]=1
-- /bin/true && (( ${m[$(/bin/false)]:-0} != 0 )) && echo yes
-echo after'
+- x=$(/bin/echo a) && (( ${m[$(/bin/false)]:-0} != 0 )) && echo yes
+echo after
+echo "x=[$x]"'
 [[ $rc = 1 && -z $out && -z $err && $rerr == *'/bin/false: command failed (exit 1)'* ]]; chk noreach.14
 
 # noreach.15 an int call assigned in an arithmetic statement
@@ -4827,25 +4834,48 @@ if x=$(/bin/echo $(f)) { echo "yes [$x]" } else { echo no }
 echo done'
 [[ $rc = 1 && -z $out && -z $err && $rerr == *'/bin/false: command failed (exit 1)'* ]]; chk noreach.17
 
-# 55.145-55.147: a `-` over a `||` list keeps the right operand's status
-# (batch-531 B84). The right operand runs unchecked under `-`, and `||`'s
-# top-level reset to 0 assumed a completed right side had passed its check, so
-# 55.145 and 55.146 exited 0. Suppression consumes the status the way a
-# condition does, so the reset no longer applies: the program exits with the
-# right side's status, as a lone `- /bin/false` does. 55.147 is the control.
+# 55.145-55.147 are retired (journal 752). They pinned batch-531 B84: under a
+# statement head's `-` over a `||` list, the right operand ran unchecked and
+# `||`'s top-level reset to 0 hid its failure. A command head's list is SB4084
+# now (55.189), since the `-` leaves `||` no status to test.
 #
-# 55.145 an external right side that fails
-run_sash '- /bin/false || /bin/false'
-[[ $rc = 1 && -z $out && -z $err && -z $rerr ]]; chk 55.145
+# 55.197-55.201: a `||` right side whose status is discarded still ends the
+# program with that status, as a lone `- /bin/false` does (DD#126). On the
+# operand route, `a || - b`, the reset ran after b and turned its discarded
+# failure into 0; it now runs before b, so b's own status is the result and
+# an operand that sets none (`- wait`) still clears the left failure. 55.200
+# is B84's remaining route, an assignment head's `-` over the whole list,
+# until reject-nonadjacent-suppression; 55.201 holds the controls.
+#
+# 55.197 an external right side's own status, not the left side's 1
+run_sash '/bin/false || - /bin/sh -c "exit 3"'
+[[ $rc = 3 && -z $out && -z $err && -z $rerr ]]; chk 55.197
 
-# 55.146 a status function's returned 1 as the right side
+# 55.198 a status function's returned 1 as the right side
 run_sash 'fn f { /bin/echo in; return 1 }
-- /bin/false || f'
-[[ $rc = 1 && $out = in && -z $err && -z $rerr ]]; chk 55.146
+/bin/false || - f'
+[[ $rc = 1 && $out = in && -z $err && -z $rerr ]]; chk 55.198
 
-# 55.147 a right side that succeeds still exits 0
-run_sash '- /bin/false || /bin/true'
-[[ $rc = 0 && -z $out && -z $err && -z $rerr ]]; chk 55.147
+# 55.199 the same list in a background job: `$(waitstatus)` read 0
+run_sash '/bin/false || - /bin/sh -c "exit 3" &
+- wait
+int s=$(waitstatus)
+echo "s=$s"'
+[[ $rc = 0 && $out = s=3 && -z $err && -z $rerr ]]; chk 55.199
+
+# 55.200 an assignment head's `-` over the list: the right side runs unchecked
+SASH_CFLAGS=--no-taint run_sash '- x=$(/bin/false) || /bin/sh -c "exit 3" sh "$x"'
+[[ $rc = 3 && -z $out && -z $err && -z $rerr ]]; chk 55.200
+
+# 55.201 right sides that succeed, do not run, or set no status exit 0
+bad=0
+for source in '/bin/false || - /bin/true' '/bin/true || - /bin/false' \
+    $'/bin/true &\n/bin/false || - wait' \
+    '- x=$(/bin/false) || /bin/sh -c "exit 0" sh "$x"'; do
+    SASH_CFLAGS=--no-taint run_sash "$source"
+    [[ $rc = 0 && -z $out && -z $err && -z $rerr ]] || bad=1
+done
+[[ $bad = 0 ]]; chk 55.201
 
 # 55.148-55.150: a pipeline whose every stage is `-` leaves a discarded status,
 # as a lone `- cmd` does (55.15), so a later `$?` is SB5012's discarded
@@ -5724,6 +5754,222 @@ echo "n=$n"'
 run_sash 'if { /bin/true; } { echo y }'
 [[ $rc != 0 && -z $out \
    && $err == *':1:4: error [SB4027] a `{ }` group cannot be a condition — join the tests with `&&` (e.g. `if a && b { … }`), or move the commands into a function and test its call'* ]]; chk slot.25
+
+# --- DD#55: a discarded status cannot be consumed (SB4084, journal 752). A
+# `-` leaves no status, so nothing may test or pass on what it discarded: a
+# condition head, a list operand that `&&`, `||` or the condition reads,
+# `return`'s producer, a pipeline with every stage under `-`, `- wait`,
+# whose discarded value is a pid, or an int call, whose int was never a
+# status. Each program reports exactly one SB4084, naming the consumer; a
+# `-` before a command with no status to lose keeps its own rule (55.204).
+dsc_cmd='`-` discards this command'\''s status, leaving none for'
+dsc_cmd_fix='— handle the status without the `-`'
+dsc_wait='`- wait` discards the pid `wait` returns, and a pid is not a status for'
+dsc_wait_fix='— test it with `(( (wait) > 0 ))`, and read the child'\''s outcome with `$(waitstatus)`'
+dsc_pipe='every stage of this pipeline is under `-`, so it has no status for'
+dsc_pipe_fix='— keep the `-` off a stage whose status should decide'
+dsc_cond='the condition to test'
+dsc_or='`||` to test'
+dsc_and='`&&` to test'
+dsc_ret='`return` to pass on'
+
+# dsc POS KIND CONSUMER SOURCE: SOURCE reports one SB4084 at POS; else bad=1
+dsc() {
+    local text fix
+    case $2 in
+        cmd) text=$dsc_cmd fix=$dsc_cmd_fix ;;
+        wait) text=$dsc_wait fix=$dsc_wait_fix ;;
+        pipe) text=$dsc_pipe fix=$dsc_pipe_fix ;;
+    esac
+    run_sash "$4"
+    [[ $rc != 0 && -z $out && $(grep -cE 'SB[0-9]{4}' <<< "$err") = 1 \
+       && $err == *":$1: error [SB4084] $text $3 $fix"* ]] || bad=1
+}
+
+# dsi POS CALL NAME CONSUMER SOURCE: as dsc, for the int a call of NAME,
+# spelled CALL, hands back
+dsi() {
+    run_sash "$5"
+    [[ $rc != 0 && -z $out && $(grep -cE 'SB[0-9]{4}' <<< "$err") = 1 \
+       && $err == *":$1: error [SB4084] \`- $2\` discards the int \`$3\` returns, and an int is not a status for $4 — test it with \`(( ($2) != 0 ))\`"* ]] || bad=1
+}
+
+# 55.187 a condition head: `if`, `elif`, `while`, `until`
+bad=0
+dsc 1:4 cmd "$dsc_cond" 'if - /bin/false { echo y } else { echo n }'
+dsc 1:26 cmd "$dsc_cond" 'if /bin/false { : } elif - /bin/false { echo y }'
+dsc 2:7 cmd "$dsc_cond" $'echo start\nwhile - /bin/false { break }'
+dsc 1:7 cmd "$dsc_cond" 'until - /bin/true { break }'
+[[ $bad = 0 ]]; chk 55.187
+
+# 55.188 a condition list's operand, first, last or between
+bad=0
+dsc 1:4 cmd "$dsc_or" 'if - /bin/false || /bin/true { echo y }'
+dsc 1:18 cmd "$dsc_cond" 'if /bin/false || - /bin/true { echo y }'
+dsc 1:17 cmd "$dsc_and" 'if /bin/true && - /bin/false && /bin/true { echo y }'
+[[ $bad = 0 ]]; chk 55.188
+
+# 55.189 a statement list's tested operand, in main, a function, a block, a
+# dispatch arm and EXIT, redirected, and in a background job
+bad=0
+dsc 1:1 cmd "$dsc_and" '- /bin/false && echo yes'
+dsc 1:1 cmd "$dsc_or" '- /bin/false || echo no'
+dsc 1:15 cmd "$dsc_or" '/bin/false || - /bin/false || echo z'
+dsc 1:8 cmd "$dsc_or" $'fn f { - /bin/false || echo no }\nf'
+dsc 1:16 cmd "$dsc_or" '/bin/true && { - /bin/false 2>/dev/null || echo no }'
+dsc 2:14 cmd "$dsc_or" $'str s=a\n[[ $s == a { - /bin/false || echo no } ]]'
+dsc 1:8 cmd "$dsc_or" 'EXIT { - /bin/false || echo no }'
+dsc 1:1 cmd "$dsc_or" '- /bin/false || /bin/true &'
+[[ $bad = 0 ]]; chk 55.189
+
+# 55.190 `return`'s producer, alone or as the operand it passes on; an
+# earlier operand reports its own list operator. The first replaces 74.52,
+# which pinned SB4014's generic producer message for `return - cmd`
+bad=0
+dsc 1:15 cmd "$dsc_ret" $'fn f { return - /bin/echo hi }\nf || echo no'
+dsc 1:28 cmd "$dsc_ret" $'fn f { return /bin/true && - /bin/false }\nf || echo no'
+dsc 1:29 cmd "$dsc_or" $'fn f { return /bin/false || - /bin/false || /bin/true }\nf || echo no'
+dsc 1:15 cmd "$dsc_and" $'fn f { return - /bin/false && /bin/true }\nf || echo no'
+[[ $bad = 0 ]]; chk 55.190
+
+# 55.191 a pipeline with every stage under `-`, reported at its first stage
+bad=0
+dsc 1:6 pipe "$dsc_cond" 'if - /bin/false | - /bin/cat { echo y }'
+dsc 1:9 pipe "$dsc_cond" 'while - /bin/false | - /bin/cat { break }'
+dsc 1:20 pipe "$dsc_cond" 'if /bin/false || - /bin/true | - /bin/cat { echo y }'
+dsc 1:17 pipe "$dsc_ret" $'fn f { return - /bin/false | - /bin/cat }\nf || echo no'
+[[ $bad = 0 ]]; chk 55.191
+
+# 55.192 `- wait`, with or without a pid, wherever a status is read
+bad=0
+dsc 2:4 wait "$dsc_cond" $'/bin/true &\nif - wait { echo y }'
+dsc 2:31 wait "$dsc_cond" $'/bin/true &\nif /bin/false { echo a } elif - wait { echo y }'
+dsc 2:7 wait "$dsc_cond" $'/bin/true &\nwhile - wait { break }'
+dsc 2:1 wait "$dsc_and" $'/bin/true &\n- wait && echo y'
+dsc 2:1 wait "$dsc_or" $'/bin/true &\n- wait || echo z'
+dsc 2:17 wait "$dsc_cond" $'/bin/true &\nif /bin/true && - wait { echo y }'
+dsc 2:18 wait "$dsc_cond" $'/bin/true &\nif /bin/false || - wait { echo y }'
+dsc 2:7 wait "$dsc_cond" $'/bin/true &\nuntil - wait { break }'
+dsc 2:14 wait "$dsc_cond" $'/bin/true &\nint p=$!; if - wait $p { echo y }'
+dsc 3:1 wait "$dsc_and" $'/bin/true &\nint p=$!\n- wait $p && echo y'
+dsc 1:15 wait "$dsc_ret" $'fn f { return - wait }\n/bin/true &\nf || echo no'
+[[ $bad = 0 ]]; chk 55.192
+
+# 55.193 an int call and a `[[ ]]` test under `-` in a condition. Both
+# compiled at base, and the test printed `y` as if no `-` were there
+bad=0
+dsi 1:30 f f "$dsc_cond" 'fn f -> int { return 3 }; if - f { echo y }'
+dsc 1:13 cmd "$dsc_cond" 'str s=a; if - [[ $s == a ]] { echo y }'
+[[ $bad = 0 ]]; chk 55.193
+
+# 55.194 `return - <assignment>` stays SB4014 until a `-` before an
+# assignment is command-local (reject-nonadjacent-suppression)
+bad=0
+for source in $'fn g { return /bin/false }\nfn f { return - x=$(g) }\nf || echo no' \
+    $'str x\nfn f { return - x=1 && /bin/true }\nf || echo no'; do
+    run_sash "$source"
+    [[ $rc != 0 && -z $out && $(grep -cE 'SB[0-9]{4}' <<< "$err") = 1 \
+       && $err == *':2:15: error [SB4014] return: expected a status producer (a command, `[[ … ]]`, or `(( … ))`)'* ]] || bad=1
+done
+[[ $bad = 0 ]]; chk 55.194
+
+# 55.195 `return` passes on a pipeline that keeps an unsuppressed stage: its
+# aggregate is that stage's status. Base refused the leading `-` (SB4014)
+run_sash 'fn r1 { return /bin/sh -c "exit 3" | - /bin/false }
+fn r2 { return - /bin/false | /bin/sh -c "exit 4" }
+r1 || echo "r1=$(status)"
+r2 || echo "r2=$(status)"'
+[[ $rc = 0 && $out = $'r1=3\nr2=4' && -z $err && -z $rerr ]]; chk 55.195
+
+# 55.196 the control: a `-` whose status nothing reads stays legal, as the
+# last operand of a list, a partial or whole pipeline, a background job and
+# an untested `- wait`, with or without a pid
+run_sash '/bin/true && - /bin/false
+/bin/false || - /bin/false
+if - /bin/false | /bin/true { echo p1 }
+if /bin/true | - /bin/false { echo p2 }
+- /bin/false | - /bin/cat
+- /bin/false &
+- wait
+echo "s=$(waitstatus)"
+/bin/true &
+/bin/true && - wait
+- /bin/sh -c "exit 5" &
+int p=$!
+- wait $p
+echo "t=$(waitstatus)"
+echo ok'
+[[ $rc = 0 && $out = $'p1\np2\ns=1\nt=5\nok' && -z $err && -z $rerr ]]; chk 55.196
+
+# 55.202 the refusals `- wait` already met keep their codes: `!` with `-`
+# (SB4019), a capture condition (SB4025, with SB4076 for the capture's own
+# `-`), a predicate that ends in `- wait` (SB4037) and a mixed list (SB4053)
+# kept POS CODES TEXT SOURCE: SOURCE reports exactly CODES, and TEXT at POS
+kept() {
+    run_sash "$4"
+    [[ $rc != 0 && -z $out \
+       && $(grep -oE 'SB[0-9]{4}' <<< "$err" | sort | tr '\n' ' ') = "$2 " \
+       && $err == *":$1: error [$3"* ]] || bad=1
+}
+bad=0
+kept 2:4 SB4019 'SB4019] `!` cannot negate a `-`-suppressed command' \
+    $'/bin/true &\nif ! - wait { echo y }'
+kept 2:4 'SB4025 SB4076' 'SB4025] an assignment captures a value' \
+    $'/bin/true &\nif x=$(- wait) { echo y }'
+kept 2:8 'SB4025 SB4076' 'SB4076] `wait` returns only its value' \
+    $'/bin/true &\nif x=$(- wait) { echo y }'
+kept 1:1 SB4037 'SB4037] function `f` is used as a predicate' \
+    $'fn f { - wait }\n/bin/true &\nif f { echo y }'
+kept 2:3 SB4053 'SB4053] `&&` and `||` in one list are ambiguous' \
+    $'/bin/true &\n- wait && echo a || echo b'
+[[ $bad = 0 ]]; chk 55.202
+
+# 55.203 a call under `-`, by what its function hands back, whatever the
+# consumer and wherever the definition: an int was never a status, so it has
+# its own text, and a status function's status is discarded. Base compiled
+# the forward references and the int with arguments, reading nothing
+bad=0
+dsi 1:53 'f …' f "$dsc_cond" \
+    'fn f -> int { return $(( ${1:-0} + ${2:-0} )) }; if - f 1 2 { echo y }'
+dsi 2:1 f f "$dsc_and" $'fn f -> int { return 3 }\n- f && echo y'
+dsi 2:15 g g "$dsc_ret" $'fn g -> int { return 3 }\nfn f { return - g }\nf || echo no'
+dsi 1:11 g g "$dsc_cond" $'fn w { if - g { echo y } }\nfn g -> int { return 3 }\nw'
+dsc 1:11 cmd "$dsc_cond" $'fn w { if - s { echo y } }\nfn s { return 0 }\nw'
+[[ $bad = 0 ]]; chk 55.203
+
+# 55.204 a `-` before a command with no status to lose keeps the rule that
+# says why: a value intrinsic or the `keys m` splat (SB5073), an `argv` of
+# no evident form (SB4045), a void function called, defined later or passed
+# on (SB4076; base said SB4014 for `return`) or tested by a list (SB4037),
+# an expansion head (SB5011), a refused name (SB4001) and `NB` (SB5111).
+# slice.sh's slice.65 pins `slice` (SB4076)
+bad=0
+kept 1:6 SB5073 'SB5073] `random` is a value intrinsic' 'if - random { echo y }'
+kept 2:3 SB5073 'SB5073] `keys` splats a collection' $'map m=([k]=v)\n- keys m && echo y'
+kept 1:6 SB4045 'SB4045] `argv` takes `a` (every argument)' 'if - argv { echo y }'
+kept 2:4 SB4076 "SB4076] function 'v' returns nothing, so" $'fn v { echo v }\nif - v { echo y }'
+kept 1:11 SB4076 "SB4076] function 'v' returns nothing, so" \
+    $'fn w { if - v { echo y } }\nfn v { echo v }\nw'
+kept 2:15 SB4076 "SB4076] function 'v' returns nothing, so" \
+    $'fn v { echo v }\nfn f { return - v }\nf || echo n'
+kept 1:1 SB4037 'SB4037] function `v` is used as a predicate' $'fn v { echo v }\n- v && echo y'
+kept 2:6 SB5011 'SB5011] a command name must be a literal path' $'str x=/bin/true\nif - $x { echo y }'
+kept 1:6 SB4001 'SB4001] `eval` is rejected' 'if - eval /bin/true { echo y }'
+kept 1:6 'SB5110 SB5111' 'SB5111] NB must be a statement of its own' 'if - NB hi { echo y }'
+[[ $bad = 0 ]]; chk 55.204
+
+# 55.205 a pipeline with every stage under `-` answers for its stages: one
+# with no status of its own keeps its rule (SB5073, SB4030), while a void
+# function's stage has its child's exit status, which the `-` discards.
+# Base compiled the condition and refused `return`'s producer (SB4014)
+bad=0
+kept 2:6 SB5073 'SB5073] `toupper` is a value intrinsic' \
+    $'str x=a\nif - toupper $x | - /bin/cat { echo y }'
+kept 2:6 SB4030 'SB4030] int function `g` used as a pipeline stage' \
+    $'fn g -> int { return 3 }\nif - g | - /bin/cat { echo y }'
+dsc 2:6 pipe "$dsc_cond" $'fn v { echo v }\nif - v | - /bin/cat { echo y }'
+dsc 2:17 pipe "$dsc_ret" $'fn v { echo v }\nfn f { return - v | - /bin/cat }\nf || echo n'
+[[ $bad = 0 ]]; chk 55.205
 
 set -e
 tally

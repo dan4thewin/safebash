@@ -1,5 +1,6 @@
 title: "Bug: `- slice` as a condition is reported twice, SB4076 at the `-` and SB4025 at `slice`, with one sentence"
-status: open
+status: done
+outcome: pushed
 priority: P3
 kind: bug
 component: [sash]
@@ -70,3 +71,19 @@ SB4076 matches `if - fv { … }`.
 will add a refusal for a consumed discarded status. `if - slice …` still
 needs exactly one diagnostic when it lands, so whichever task lands first
 should carry this gate.
+
+## Resolution, 2026-12-30
+
+Carried by reject-discarded-status-consumers
+([journal 752](../journal/752-a-discard-leaves-nothing-to-test.md)).
+`check_slice_result_use` now returns the condition context the statement's
+children see: once it reports a stage, the bare `slice` beneath the `-` is not
+judged again as a condition's command. `forwards_condition` is unchanged.
+Each program in the first table gets SB4076 alone, at the `-`, as
+`if - fv { … }` does. `slice` has no status for that task's SB4084 to report,
+so it keeps this rule. `if /bin/true && - slice …` doubled the same way, and
+so did `return - slice …` once that task let `return - X` parse (base:
+SB4014). slice.65 pins those six positions and `- slice … && echo y`, still
+SB4025 at `slice`, each with exactly one `SB[0-9]{4}` code and the full text,
+in native and C. It fails on the pre-fix binary and under a stub that
+reverts the fix. The second table keeps its verdicts.

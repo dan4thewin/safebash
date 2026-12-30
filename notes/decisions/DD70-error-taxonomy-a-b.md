@@ -217,7 +217,8 @@ conditions that consume a discarded status, rather than inventing success
 or exposing the discarded result. An all-suppressed pipeline has no status for
 such a consumer. Partial pipelines still supply their unsuppressed-stage
 aggregate. A final `a || - b` at statement level remains legal.
-`reject-discarded-status-consumers` owns enforcement; Q3 in
+~~`reject-discarded-status-consumers` owns enforcement;~~ SB4084, and SB4025
+for a capture condition, enforce it (journal 752); Q3 in
 `q-suppression-and-stage-residuals` is settled (journal 589).
 
 **A consumed value is not a spare status (DG, 2026-11-08; DD55).**

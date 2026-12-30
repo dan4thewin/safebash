@@ -330,11 +330,31 @@ forms, existing `!`/`-` refusals and `$?` availability rules. This does
 not reset process exit bookkeeping or child outcomes. In particular,
 `- wait` discards its pid, not DD126's separate `waitstatus` output.
 
-**Partial enforcement:** DD101's lookup capture-conditions reject
+~~**Partial enforcement:** DD101's lookup capture-conditions reject
 source-discarded results (journal 663). `reject-discarded-status-consumers`
 still owns the general source-level refusals and preservation controls. Q3 in
 `q-suppression-and-stage-residuals` is settled as a policy question;
-journal 589 records the decision. No new diagnostic code is selected here.
+journal 589 records the decision. No new diagnostic code is selected here.~~
+
+**Implemented (journal 752).** The parser refuses a discarded status in the
+slot that would consume it: SB4084, at the `-` of a suppressed command or
+`- wait`, or at the first stage of an all-suppressed pipeline, naming the
+consumer (a condition, `&&`, `||` or `return`). `- wait`'s advice treats the
+result as a pid. SB4084 reports only a status the `-` discarded. A command
+with none to lose keeps the rule that says why: a value intrinsic or splat
+(SB5073), a void function (SB4076, SB4037), `slice`, `NB`, a refused name
+and an expansion head. An int call has advice of its own, since its int was
+never a status. An all-suppressed pipeline is reported only when every stage
+had a status, and a void function's stage has its child's exit status. A
+call's class comes from the parser's first pass, so a call before its
+definition is judged the same way. A capture condition over a discarded
+status is SB4025 at the assignment, as DD101's lookup forms have been since
+journal 663. Earlier refusals of overlapping spellings (SB4016, SB4019,
+SB4024, SB4025 with SB4076, SB4037, SB4053) keep their codes. `- a &`, a
+redirected `- a 2>f` statement and a partially suppressed pipeline stay
+legal. An assignment head's `-` still covers its whole list
+(`- x=$(cmd) || b`) until `reject-nonadjacent-suppression` makes it
+command-local; `return - x=…` is SB4014 meanwhile.
 
 ### No inert prefix on a value-intrinsic capture (DG, 2026-11-08)
 
@@ -1398,8 +1418,9 @@ These are checked as if the `-` were absent:
 - ~~a capture or `-> int` call in the operands of a suppressed `(( ))` test.~~
   DD31 rejects the prefixed form itself; legal arithmetic operands remain checked.
   Until `reject-nonadjacent-suppression` makes a list prefix command-local,
-  a `-` still reaches a later test in its list, and that test's operands
-  stay checked (noreach.14).
+  ~~a `-`~~ an assignment head's `-` still reaches a later test in its list
+  (a command head's list is SB4084 since journal 752), and that test's
+  operands stay checked (noreach.14).
 
 So `fn f { /bin/false; echo x; return 1 }; - f` now aborts at the
 `/bin/false`; it used to print `x` and carry on. `f`'s `return 1` is still
@@ -1447,13 +1468,19 @@ still has to abort.
 DD31 also rejects arithmetic prefixes (journal 593; SB4014 since journal
 751). ~~Review historical arithmetic barrier fixtures, including
 noreach.14, with `q-arith-test-statement-status`; an earlier source
-refusal is not proof that a lowering barrier works.~~ Journal 751 moved
+refusal is not proof that a lowering barrier works.~~ ~~Journal 751 moved
 noreach.14 to `- /bin/true && (( ${m[$(/bin/false)]:-0} != 0 )) && echo
 yes`, where the `-` reaches the test through its list, and re-proved it:
 without the barrier the program prints `after` and exits 0. A write
 reached the same way still loses its operand's failure, as at base:
 `- /bin/true && (( n = ${m[$(/bin/false)]:-0} ))` continues with `n` 0
-under `--no-taint`. `reject-nonadjacent-suppression` owns that repair.
+under `--no-taint`.~~ Journal 752 refuses that command head's list
+(SB4084), so noreach.14 now reaches the test from an assignment head:
+`- x=$(/bin/echo a) && (( ${m[$(/bin/false)]:-0} != 0 )) && echo yes`.
+Re-proved by stub: without the barrier it prints `after` and exits 0. A
+write reached the same way still loses its operand's failure, as at base:
+`- x=$(/bin/echo a) && (( n = ${m[$(/bin/false)]:-0} ))` continues with
+`n` 0 under `--no-taint`. `reject-nonadjacent-suppression` owns that repair.
 Once a list prefix binds only its adjacent command, no `-` reaches
 arithmetic, and that task reconsiders the barrier and noreach.14.
 
@@ -1474,3 +1501,13 @@ discarded status (Q3, journal 589), so these leading-prefix logical lists
 must reject. The adjacency and consumer enforcement tasks must coordinate
 review of 55.145-55.147, use fresh ids for changed contracts and preserve
 genuine status-retention coverage on legal routes.
+
+Journal 752 does that review. A command head's list is SB4084 (55.189),
+so 55.145-55.147 are retired. Fresh ids pin retention on the legal routes.
+A final `a || - b` ends the program, or a background job's
+`$(waitstatus)`, with b's own status, as a lone `- b` does (DD126;
+55.197-55.199). On that operand route the `||` reset ran after b and
+turned its discarded failure into 0. It now runs before b, so an operand
+that sets no status (`- wait`) still clears the left failure (55.201).
+55.200 pins the assignment head's whole-list route, which keeps B84's
+retention until `reject-nonadjacent-suppression` removes that route.

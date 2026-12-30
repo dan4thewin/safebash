@@ -21,6 +21,8 @@
 //! SECURITY: The scanner never silently drops input. Every byte becomes part
 //! of a token. Unknown sequences become Word tokens for the parser to reject.
 
+use crate::function_facts::FnClass;
+
 // ── Source spans ─────────────────────────────────────────────────────
 
 /// Source span for error reporting.
@@ -235,6 +237,10 @@ pub(super) fn advance_line_col(
 /// no arithmetic at all and yields the program's function definitions; the
 /// second knows their names.
 ///
+/// The second pass knows each function's class too, decided by its exits
+/// (DD#55), so a status slot can tell what a `-` before a call discarded
+/// (SB4084).
+///
 /// Every scanner carries one, and a scanner nested in another must carry its
 /// parent's: [`Scanner::with_origin`] takes it as a required argument, so a
 /// construction site that forgot the names is a compile error rather than a
@@ -242,6 +248,7 @@ pub(super) fn advance_line_col(
 #[derive(Clone, Debug, Default)]
 pub(crate) struct FnNames {
     known: std::rc::Rc<std::collections::BTreeSet<String>>,
+    classes: std::rc::Rc<std::collections::HashMap<String, FnClass>>,
     collecting: bool,
 }
 
@@ -254,10 +261,15 @@ impl FnNames {
         }
     }
 
-    /// The second pass, which knows the program's function names.
-    pub(crate) fn knowing(names: std::collections::BTreeSet<String>) -> Self {
+    /// The second pass, which knows the program's function names and their
+    /// classes.
+    pub(crate) fn knowing(
+        names: std::collections::BTreeSet<String>,
+        classes: std::collections::HashMap<String, FnClass>,
+    ) -> Self {
         Self {
             known: std::rc::Rc::new(names),
+            classes: std::rc::Rc::new(classes),
             collecting: false,
         }
     }
@@ -271,6 +283,17 @@ impl FnNames {
     /// is a function the program defines or a name the compiler owns.
     pub(crate) fn is_callee(&self, name: &str) -> bool {
         self.known.contains(name) || crate::resolve::arith_denotation(name).is_some()
+    }
+
+    /// Whether the program defines a function `name`.
+    pub(crate) fn defines(&self, name: &str) -> bool {
+        self.known.contains(name)
+    }
+
+    /// DD#55: what a call of the function `name` hands back. `None` for a
+    /// name the program does not define, and in the first pass.
+    pub(crate) fn class_of(&self, name: &str) -> Option<FnClass> {
+        self.classes.get(name).copied()
     }
 }
 

@@ -1,5 +1,7 @@
 title: "Bug: `- wait` deciding a condition or an `&&`/`||` continuation reads a stale truth value natively and a forced true in C"
-status: open
+status: done
+outcome: superseded
+superseded-by: reject-discarded-status-consumers
 priority: P2
 kind: bug
 component: [sash]
@@ -114,3 +116,15 @@ same time.
   Q3 settled the policy.
 - [bug-wait-backends-diverge-no-children](bug-wait-backends-diverge-no-children.md)
   (done, DD126) was a different divergence: `$?` after a childless wait.
+
+## Resolution, 2026-12-30
+
+Superseded by reject-discarded-status-consumers
+([journal 752](../journal/752-a-discard-leaves-nothing-to-test.md)), the
+first route above. Every position in gate 1 is SB4084 at the `-`, with gate
+2's pid advice; 55.192 asserts the full text at each, in native and C, and
+fails on the pre-fix binary. Statement-level `- wait`, an unconsumed tail and
+`$(waitstatus)` keep working (55.196, 55.201), `$(wait)` and `(( (wait) ))`
+keep their existing specs, and the older refusals keep their codes (55.202).
+With nothing left to read it, C's `__test_result = 1` is gone, and both
+stale doc comments are corrected.

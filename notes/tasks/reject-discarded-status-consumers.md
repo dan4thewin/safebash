@@ -1,5 +1,6 @@
 title: Reject source-level consumption of a discarded status
-status: open
+status: done
+outcome: pushed
 priority: P3
 kind: compiler
 component: [sash]
@@ -165,3 +166,24 @@ branch. Every other suppressed head probed is wrong only in the way this task
 already records: it compiles, but gives one answer in both backends.
 Delivering this task closes that bug as superseded. A `wait`-only subset may
 land first, as journal 663 did for `getenv`.
+
+## Resolution, 2026-12-30
+
+Landed in native and C
+([journal 752](../journal/752-a-discard-leaves-nothing-to-test.md)). The
+parser refuses a discarded status where something consumes it: SB4084 at the
+`-`, naming the consumer (a condition, `&&`, `||` or `return`). That covers a
+suppressed command or `- wait` as a condition, a consumed list operand
+including a middle clause, `return - X`, and an all-suppressed pipeline in any
+of those (55.187-55.193, 55.195). It reports only a status the `-` discarded:
+a command with none to lose keeps its own rule (55.204; a void function's
+SB4076 stays pinned by peel.21-23, and `slice`'s by slice.65, which now
+reports it once), an int call has its own advice (55.193, 55.203), and a
+pipeline is reported only when every stage had a status, a void function's
+stage included (55.205). A capture condition over a discarded status is SB4025
+(errmig.59, 88.32, 88.33). An unconsumed tail, `- a &`, a redirected `- a 2>f`
+statement and a partly suppressed pipeline stay legal (55.196, 55.201, 88.34),
+and `a || - b` now ends with b's status (55.197-55.199). Spellings refused
+earlier keep their codes (55.202). An assignment head's `-` still reaches its
+list, and `return - x=…` stays SB4014, until reject-nonadjacent-suppression
+(55.194, 55.200, noreach.14).

@@ -910,9 +910,11 @@ impl SsaInst {
     }
 
     /// DD#126: the `- wait` statement. Reaps a child for the effect and drops
-    /// the pid; the status lands in `$?` exactly as it does for the value
-    /// spellings, because both go through `emit_wait_value`. A *bare* `wait`
-    /// never reaches here — SB4016 rejects it.
+    /// the pid. Like the value spellings, which share `emit_wait_value`, it
+    /// leaves `$?` and the test result alone: the reaped child's status goes
+    /// to the runtime latch `$(waitstatus)` reads. A *bare* `wait` never
+    /// reaches here — SB4016 rejects it — and no condition or `&&`/`||`
+    /// decision can test a `- wait` (SB4084).
     fn emit_wait(
         &self,
         args: &[SsaValue],

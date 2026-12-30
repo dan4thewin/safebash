@@ -188,3 +188,22 @@ ICE (assert depth zero). Legal list-reach forms tripped it
 as an `if` condition), so it was reverted. When this task makes the prefix
 command-local, re-probe: if no `-` reaches arithmetic, convert the barrier
 to an ICE then, and retire or re-vehicle noreach.14.
+
+## Note, journal 752
+
+reject-discarded-status-consumers made a consumed `-` before a command,
+`- wait` or an all-suppressed pipeline SB4084, so `- a || b`, `- a && b` and
+their condition forms no longer compile. Whole-list reach now exists only
+through an assignment head, as in `- x=$(cmd) && …` and `- x=$(cmd) || …`.
+- Gate 3's evidence moved there. With `--no-taint`, `map m; m[k]=1; int n=0;
+  - x=$(/bin/echo a) && (( n = ${m[$(/bin/false)]:-0} )); echo "after $n [$x]"`
+  prints `after 0 [a]` and loses the operand failure, as at base.
+  noreach.14 now rides `- x=$(/bin/echo a) && (( ${m[$(/bin/false)]:-0} != 0 ))
+  && echo yes`, and removing the barrier still turns it red.
+- `return - <assignment>` is held at SB4014 by a stopgap in
+  `parse_suppressed_return_producer` (55.194). The assignment-prefix refusal
+  covers that form; retire the stopgap and 55.194 with it.
+- `lower_list_stmt`'s B84 clause (`|| state.suppressed > 0`) and 55.200 now
+  serve only assignment heads. Once no `-` reaches a list, delete the clause,
+  retire or convert 55.200, and re-probe the barrier for the ICE conversion
+  the journal-751 note describes.

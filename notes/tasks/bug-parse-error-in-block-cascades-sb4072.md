@@ -300,3 +300,16 @@ the header is refused before its block opens. slot.13's program (cf.n22's),
 `for i in 1 2 {` / `  while break {` / `    echo "in $i"` / `  }` /
 `  echo "after while $i"` / `}` / `echo done`, reports SB4083 at 2:9, then
 SB4072 at 4:3 and 6:1. slot.13 asserts only the SB4083.
+
+## SB4084, 2026-12-30
+
+SB4084 (a discarded status consumed; journal 752) refuses a header in the
+same way, so it cascades like SB4083 in one-line and multi-line bodies:
+
+| Id | Program | Diagnostics |
+|---|---|---|
+| i2 | `str x=a` / `if - /bin/false { echo y; echo z }` / `echo $x` | SB4084 2:4; SB4072 2:34 |
+| w6 | `str x=a` / `while - /bin/false && /bin/true { echo y; break }` / `echo $x` | SB4084 2:7; SB4072 2:49 |
+
+The new SB4084 specs assert their code and position, not the absence of
+SB4072.

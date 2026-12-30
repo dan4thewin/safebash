@@ -6,7 +6,7 @@ set -eu
 . common.sh
 setup capture_cond
 set +e
-plan=123
+plan=125
 echo "1..$plan" >&3
 
 # 88.1 non-negated success: the then-branch runs, stdout captured into x
@@ -311,9 +311,8 @@ rm -f sash_cc_in
 run_sash 'if x=$(/bin/echo hi 3>&1) { attest x [[ -n $x ]]; /bin/echo "ok [$x]" }'
 [[ $rc = 0 && $out = "ok [hi]" && -z $err ]]; chk 88.23
 
-# 88.24 `- cmd` suppression composes with a surviving redirect
-run_sash 'if x=$(- /bin/sh -c "echo OUT; echo ERR >&2" 2>/dev/null) { attest x [[ -n $x ]]; /bin/echo "ok [$x]" }'
-[[ $rc = 0 && $out = "ok [OUT]" && -z $err ]]; chk 88.24
+# 88.24 is retired (journal 752). It ran `if x=$(- cmd 2>/dev/null)`, testing
+# the status the `-` discards; SB4025 refuses that condition now (88.32).
 
 # 88.25 `while` takes the same form
 run_sash 'int n = 0
@@ -426,6 +425,40 @@ run_sash 'if x=$(if true { /bin/echo y }) { echo "got $x" }'
 run_sash 'str c=/bin/echo
 if x=$(${c} hi 2>&1) { echo "got $x" }'
 [[ $rc != 0 && -z $out && $err == *SB4025* ]]; chk 88.31
+
+# ── 88.32-88.34: a discarded status is no capture condition (journal 752). A
+# `-` inside the capture leaves the assignment no status for the condition, a
+# list operator or a loop to test, so SB4025 refuses it like any other
+# value-only capture. Out of a condition the same capture stays legal (88.34).
+cc_value='error [SB4025] an assignment captures a value, but a capture-condition needs a status or boolean'
+cc_kinds='not a typed declaration, discarded status, value-only intrinsic'
+
+# 88.32 a suppressed external with a surviving redirect (88.24's program)
+run_sash 'if x=$(- /bin/sh -c "echo OUT; echo ERR >&2" 2>/dev/null) { attest x [[ -n $x ]]; /bin/echo "ok [$x]" }'
+[[ $rc != 0 && -z $out && $(grep -cE 'SB[0-9]{4}' <<< "$err") = 1 \
+   && $err == *":1:4: $cc_value"* && $err == *"$cc_kinds"* ]]; chk 88.32
+
+# 88.33 tested by `&&`, `||` and `while`, a suppressed status function, and
+# a pipeline with every stage under `-`
+bad=0
+for pair in '1:1|x=$(- /bin/false) && echo yes' '1:1|x=$(- /bin/false) || echo no' \
+    '1:7|while x=$(- /bin/false) { break }' \
+    '1:32|fn f { return /bin/false }; if x=$(- f) { echo y }' \
+    '1:4|if x=$(- /bin/false | - /bin/cat) { echo y }'; do
+    run_sash "${pair#*|}"
+    [[ $rc != 0 && -z $out && $(grep -cE 'SB[0-9]{4}' <<< "$err") = 1 \
+       && $err == *":${pair%%|*}: $cc_value"* && $err == *"$cc_kinds"* ]] || bad=1
+done
+[[ $bad = 0 ]]; chk 88.33
+
+# 88.34 the control: a pipeline that keeps an unsuppressed stage still tests
+# its status, and a discarded capture whose status nothing tests stays legal
+run_sash 'if x=$(- /bin/false | /bin/cat) { echo "t[${x:!}]" } else { echo f }
+/bin/true && y=$(- /bin/false)
+echo "[${y:!}]"
+str z=$(- /bin/sh -c "echo Z; exit 3")
+echo "[${z:!}]"'
+[[ $rc = 0 && $out = $'t[]\n[]\n[Z]' && -z $err && -z $rerr ]]; chk 88.34
 
 
 # DD101: bare lookups must handle presence independently of their tainted text.

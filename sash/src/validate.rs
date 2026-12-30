@@ -1655,7 +1655,7 @@ fn validate_stmt_ctx(
     in_condition: bool,
     syntax: Syntax,
 ) {
-    check_slice_result_use(stmt, in_condition, diags);
+    let in_condition = check_slice_result_use(stmt, in_condition, diags);
     match &stmt.kind {
         StmtKind::Command(c) => validate_command(c, stmt.span, diags, syntax),
         StmtKind::Declaration(d) => validate_declaration_stmt(d, stmt.span, in_condition, diags),
@@ -1699,24 +1699,34 @@ fn validate_owned_exprs(stmt: &Statement, diags: &mut Vec<Diagnostic>, syntax: S
     }
 }
 
-fn check_slice_result_use(stmt: &Statement, in_condition: bool, diags: &mut Vec<Diagnostic>) {
+/// DD#137 rule 10: `slice` has no result — nothing for `-` to discard
+/// (SB4076), nor for a condition, `!` or `return` to test (SB4025).
+/// Returns the condition context the statement's children see. A report
+/// covers the whole stage, so the bare `slice` beneath a reported `-` is not
+/// judged again as a condition's command.
+fn check_slice_result_use(
+    stmt: &Statement,
+    in_condition: bool,
+    diags: &mut Vec<Diagnostic>,
+) -> bool {
     let (body, suppressed, negated) = stmt.stage_marks();
     let StmtKind::Command(c) = &body.kind else {
-        return;
+        return in_condition;
     };
     if expr_literal_str(&c.name) != "slice" {
-        return;
+        return in_condition;
     }
     let code = match (suppressed, in_condition || negated) {
         (true, _) => "SB4076",
         (false, true) => "SB4025",
-        (false, false) => return,
+        (false, false) => return in_condition,
     };
     diags.push(Diagnostic::error_span(
         stmt.span,
         code,
         "`slice` fills its destination but has no result to test, return or discard".to_string(),
     ));
+    false
 }
 
 /// DD#70/#71: a typed declaration is a value binding, not a boolean/exit
@@ -1890,9 +1900,14 @@ fn validate_assignment_stmt(
 /// `$(a | b)`, an isolated call `$(exec f)` (DD139 rule 6: the child's status),
 /// bare `$(arg N)` / `$(getenv NAME)` (DD101 lookup status),
 /// `$(mkdtemp)` / `$(getcwd)` (DD130 rule 7 operational status), or a regex
-/// text/boolean capture (DD132). Defaulted lookups and source-discarded
-/// results do not qualify, nor does an isolated call's discarded or negated
-/// status. Nor do concatenations or literal RHSs.
+/// text/boolean capture (DD132). Defaulted lookups do not qualify, nor do
+/// concatenations or literal RHSs.
+///
+/// DD#55: nor does a status the source discards. A producer's own `-` or `!`
+/// consumes it ([`crate::ir::Producer::status_consumed`]), whatever the
+/// producer runs, and so does a `-` on every stage of a pipeline
+/// ([`crate::ir::Pipeline::has_unsuppressed_stage`]). A partly suppressed
+/// pipeline keeps the aggregate over its other stages.
 ///
 /// Redirects are peeled and not judged here. Whether a redirect leaves the
 /// capture with a writer is a property of **every** capture, not of this one
@@ -1906,29 +1921,31 @@ fn is_capture_condition_rhs(value: &Expr) -> bool {
         return false;
     };
     let producer = capture.producer();
-    let stmt = producer.statement();
-    if producer.is_isolated() {
-        return !producer.status_consumed();
+    if producer.status_consumed() {
+        return false;
     }
-    match &stmt.stage_body().kind {
-        StmtKind::Command(c) => {
-            is_external_command_head(c) || is_intrinsic_capture_condition(stmt, c)
-        }
-        // `$(a | b)` — every stage must be an external command.
-        StmtKind::Pipeline(p) => {
-            p.commands.len() > 1 && p.commands.iter().all(stmt_is_external_command)
-        }
+    if producer.is_isolated() {
+        return true;
+    }
+    match &producer.statement().stage_body().kind {
+        StmtKind::Command(c) => is_external_command_head(c) || is_intrinsic_capture_condition(c),
+        StmtKind::Pipeline(p) => is_external_pipeline_condition(p),
         _ => false,
     }
 }
 
-fn is_intrinsic_capture_condition(stmt: &Statement, c: &crate::ir::Command) -> bool {
+/// `$(a | b)`: every stage must be an external command, and at least one must
+/// keep its status.
+fn is_external_pipeline_condition(p: &Pipeline) -> bool {
+    p.commands.len() > 1
+        && p.has_unsuppressed_stage()
+        && p.commands.iter().all(stmt_is_external_command)
+}
+
+fn is_intrinsic_capture_condition(c: &crate::ir::Command) -> bool {
     let ExprKind::Literal(name) = &c.name.kind else {
         return false;
     };
-    if matches!(stmt.kind, StmtKind::Suppressed(_)) {
-        return false;
-    }
     match crate::ssa::intrinsic_verdict(name, c.args.len()) {
         Some(crate::ssa::IntrinsicVerdict::Presence) => true,
         Some(crate::ssa::IntrinsicVerdict::Match | crate::ssa::IntrinsicVerdict::Operation) => {
@@ -2418,28 +2435,41 @@ fn heredoc_in(stmt: &Statement) -> Option<Diagnostic> {
     (marker(&c.name) || c.args.iter().any(marker)).then(|| heredoc_diag(stmt.span))
 }
 
+/// Whether a command head `name` is refused for what it names, wherever it
+/// stands: a value intrinsic is no statement (SB5073), and dynamic execution
+/// (SB4001) and `trap` (SB4043) are not sash. The parser asks before it
+/// judges a `-` in a status slot (SB4084), so the rule naming the command
+/// answers, not a lost status the command never had.
+pub(crate) fn refused_by_name(name: &str) -> bool {
+    VALUE_ONLY_INTRINSICS.contains(&name) || is_dynexec(name) || is_trap(name)
+}
+
+/// SB4001's names, the dynamic-execution builtins.
+fn is_dynexec(name: &str) -> bool {
+    matches!(name, "eval" | "source" | "." | "command" | "coproc")
+}
+
 /// SB4001: reject dynamic-execution builtins.
 fn check_dynexec(name: &str, span: Span, diags: &mut Vec<Diagnostic>) -> bool {
-    if name == "eval" || name == "source" || name == "." || name == "command" {
-        diags.push(Diagnostic::error_span(
-            span,
-            "SB4001",
-            format!(
-                "`{name}` is rejected — sash forbids dynamic command execution; a program's \
-                 behavior is fixed at compile time and there is no runtime interpreter to run \
-                 constructed code"
-            ),
-        ));
-    } else if name == "coproc" {
-        diags.push(Diagnostic::error_span(
-            span,
-            "SB4001",
-            "sash has no `coproc` — asynchronous coprocesses are outside its model".to_string(),
-        ));
-    } else {
+    if !is_dynexec(name) {
         return false;
     }
+    let message = if name == "coproc" {
+        "sash has no `coproc` — asynchronous coprocesses are outside its model".to_string()
+    } else {
+        format!(
+            "`{name}` is rejected — sash forbids dynamic command execution; a program's \
+             behavior is fixed at compile time and there is no runtime interpreter to run \
+             constructed code"
+        )
+    };
+    diags.push(Diagnostic::error_span(span, "SB4001", message));
     true
+}
+
+/// SB4043's name.
+fn is_trap(name: &str) -> bool {
+    name == "trap"
 }
 
 /// SB4043 (DD#56): `trap` is not part of native sash. The signal model is the
@@ -2447,7 +2477,7 @@ fn check_dynexec(name: &str, span: Span, diags: &mut Vec<Diagnostic>) -> bool {
 /// converter rewrites bash `trap` to those. Reject a hand-written `trap`,
 /// pointing at the native forms.
 fn check_trap(name: &str, span: Span, diags: &mut Vec<Diagnostic>) {
-    if name == "trap" {
+    if is_trap(name) {
         diags.push(Diagnostic::error_span(
             span,
             "SB4043",

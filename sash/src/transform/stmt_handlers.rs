@@ -271,10 +271,6 @@ fn lower_test_operand(
     block
 }
 
-/// `var s/pattern/replacement/flags` — bash-style sed substitution
-/// against the named variable. DD#39 compile-time regex validation.
-/// Single-arg form only. Returns `None` when the arg does not start
-/// with `s/` or the substitution body is malformed.
 /// DD#126: `wait` returns a pid, so a bare `wait` statement drops a value.
 /// Same rule and same remedy as SB4016 on a `-> int` function — `- wait` is
 /// the "reap one, I don't care which" spelling.
@@ -1833,8 +1829,9 @@ fn push_set_test_from_status(ssa: &mut SsaProgram, block: BlockId, checked: bool
 
 fn reject_resultless_capture_condition(a: &Assignment, state: &mut VersionState) {
     let sp = a.value.span;
-    // This rejects the capture outright (`$(- f)` included), so the capture
-    // check's advice on the same capture would only lead to another SB4025.
+    // This rejects the capture outright, so the capture check's advice on the
+    // same capture would only lead to another SB4025. (`$(- f)` never arrives:
+    // validate refuses a discarded status first, DD#55.)
     state.expr_diagnostics.get_mut().retain(|(at, _)| *at != sp);
     state.diagnostics.push(format!(
         "{}:{}: error [SB4025] a capture condition requires an undiscarded status or boolean; \
