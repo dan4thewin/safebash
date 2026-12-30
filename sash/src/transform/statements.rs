@@ -757,7 +757,9 @@ fn lower_arith_test_stmt(
         stmt.span,
     );
     let val = expr_to_value(&ir_expr, state);
-    // DD#55 2026-10-30: `- (( … ))` discards the test's status, not its operands'.
+    // DD#55 2026-10-30: a `-` discards the test's status, not its operands'.
+    // SB4014 refuses `- (( … ))` itself, but a `-` reaches every operand of
+    // its list, as in `- cmd && (( … ))` (noreach.14).
     let val =
         super::functions::unsuppressed(state, |state| lift_int_func_calls(val, ssa, state, block));
     ssa.block_mut(*block).insts.push(SsaInst::internal(

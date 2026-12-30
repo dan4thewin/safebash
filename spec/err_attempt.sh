@@ -108,18 +108,18 @@ fail 9'
 run_sash 'fn zero { return 0 }
 fn full { return 256 }
 ERR {
-    if ! full { echo "yes:$?" } else { echo wrong }
-    if ! zero { echo wrong } else { echo "no:$?" }
+    if ! full { echo yes } else { echo wrong }
+    if ! zero { echo wrong } else { echo no }
 }
 fail 9'
-[[ $rc = 9 && $out = $'yes:0\nno:1' && -z $err && -z $rerr ]]; chk errtry.16
+[[ $rc = 9 && $out = $'yes\nno' && -z $err && -z $rerr ]]; chk errtry.16
 
 run_sash 'fn predicate { echo partial; if [[ $1 == fail ]] { fail 0 }; return 0 }
 ERR {
-    if ! text=$(predicate fail) { echo "[${text:!}]:$?" } else { echo wrong }
+    if ! text=$(predicate fail) { echo "[${text:!}]" } else { echo wrong }
 }
 fail 9'
-[[ $rc = 9 && $out = '[partial]:0' && -z $err && -z $rerr ]]; chk errtry.17
+[[ $rc = 9 && $out = '[partial]' && -z $err && -z $rerr ]]; chk errtry.17
 
 run_sash 'fn change_dir { cd /sash-err-attempt-missing; echo lost }
 fn close_fd { close 9; echo lost }

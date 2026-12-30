@@ -995,10 +995,22 @@ pub fn for_head_keys(producer: &Producer) -> Option<&Expr> {
 /// are reached. Descending here as well would visit every expression in a
 /// producer once per enclosing level and emit each diagnostic depth+1 times
 /// (journal 308).
+pub fn walk_expr_tree<'a>(expr: &'a Expr, f: &mut impl FnMut(&'a Expr)) {
+    walk_expr_tree_pruned(expr, &mut |e| {
+        f(e);
+        true
+    });
+}
+
+/// [`walk_expr_tree`] for a caller that walks some subtrees itself: `f`
+/// answers whether to descend below the node it was handed. The status
+/// walker stops at `$(( … ))` to visit its parts in evaluation order.
 ///
 /// Total over `ExprKind` on purpose — do not add a wildcard.
-pub fn walk_expr_tree<'a>(expr: &'a Expr, f: &mut impl FnMut(&'a Expr)) {
-    f(expr);
+pub(crate) fn walk_expr_tree_pruned<'a>(expr: &'a Expr, f: &mut impl FnMut(&'a Expr) -> bool) {
+    if !f(expr) {
+        return;
+    }
     match &expr.kind {
         ExprKind::DoubleQuoted(parts) | ExprKind::Concat(parts) => walk_each(parts, f),
         ExprKind::Array(elems) => walk_each(elems, f),
@@ -1007,18 +1019,20 @@ pub fn walk_expr_tree<'a>(expr: &'a Expr, f: &mut impl FnMut(&'a Expr)) {
             walk_opt(pe.index.as_deref(), f);
             walk_opt(pe.operand.as_deref(), f);
         }
-        ExprKind::Test(t) => walk_test_exprs(t, f),
-        ExprKind::Subscript { index, .. } => walk_expr_tree(index, f),
+        ExprKind::Test(t) => walk_test_operands(t, &mut |e| walk_expr_tree_pruned(e, f)),
+        ExprKind::Subscript { index, .. } => walk_expr_tree_pruned(index, f),
         // `$(( … ))` — descend into any `${…}` expansions embedded in the arith
         // tree (`ArithExpr::Expansion`), so expr-level checks (e.g. the DD#65
         // pruned-operator SB4034 reject) apply inside arithmetic too. Without
         // this, `$(( ${s:?…} ))` bypassed the reject and ICE'd in codegen.
-        ExprKind::Arithmetic(arith) => walk_arith_expansions(arith, f),
+        ExprKind::Arithmetic(arith) => {
+            walk_arith_expansion_roots(arith, &mut |e| walk_expr_tree_pruned(e, f))
+        }
         // `$(<file)` — the path is an ordinary expression and may itself be an
         // expansion (`$(<$f)`), so expr-level checks must reach it. Omitting
         // this arm used to be silent behind a wildcard, leaving the subtree
         // unvisited. The match is now exhaustive.
-        ExprKind::SlurpFile(path) => walk_expr_tree(path, f),
+        ExprKind::SlurpFile(path) => walk_expr_tree_pruned(path, f),
         ExprKind::Literal(_)
         | ExprKind::SingleQuoted(_)
         | ExprKind::SimpleExpansion(_)
@@ -1026,24 +1040,24 @@ pub fn walk_expr_tree<'a>(expr: &'a Expr, f: &mut impl FnMut(&'a Expr)) {
     }
 }
 
-/// Walk each expr in a slice via `walk_expr_tree`.
-fn walk_each<'a>(items: &'a [Expr], f: &mut impl FnMut(&'a Expr)) {
+/// Walk each expr in a slice via `walk_expr_tree_pruned`.
+fn walk_each<'a>(items: &'a [Expr], f: &mut impl FnMut(&'a Expr) -> bool) {
     for it in items {
-        walk_expr_tree(it, f);
+        walk_expr_tree_pruned(it, f);
     }
 }
 
 /// Walk the value of each `(key, value)` pair (assoc-array literal).
-fn walk_each_pair<'a>(pairs: &'a [(String, Expr)], f: &mut impl FnMut(&'a Expr)) {
+fn walk_each_pair<'a>(pairs: &'a [(String, Expr)], f: &mut impl FnMut(&'a Expr) -> bool) {
     for (_, v) in pairs {
-        walk_expr_tree(v, f);
+        walk_expr_tree_pruned(v, f);
     }
 }
 
 /// Walk an optional operand expr.
-fn walk_opt<'a>(operand: Option<&'a Expr>, f: &mut impl FnMut(&'a Expr)) {
+fn walk_opt<'a>(operand: Option<&'a Expr>, f: &mut impl FnMut(&'a Expr) -> bool) {
     if let Some(e) = operand {
-        walk_expr_tree(e, f);
+        walk_expr_tree_pruned(e, f);
     }
 }
 
@@ -1468,11 +1482,6 @@ fn walk_test_parts_mut<'a>(t: &'a mut TestExpr, f: &mut impl FnMut(ValuePartMut<
             walk_test_parts_mut(r, f);
         }
     }
-}
-
-/// Walk expressions inside a TestExpr.
-fn walk_test_exprs<'a>(t: &'a TestExpr, f: &mut impl FnMut(&'a Expr)) {
-    walk_test_operands(t, &mut |e| walk_expr_tree(e, f));
 }
 
 /// A complete script — a sequence of statements.
@@ -3325,6 +3334,17 @@ impl ArithExpr {
         }
     }
 
+    /// [`children`](Self::children), each paired with whether it is
+    /// arithmetic-valued: an intrinsic's word operand or a quoted map key is
+    /// not, and only the expansions embedded in it are evaluated.
+    pub(crate) fn evaluated_children(&self) -> Vec<(&ArithExpr, bool)> {
+        let values = self.value_children();
+        self.children()
+            .into_iter()
+            .map(|child| (child, values.iter().any(|v| std::ptr::eq(*v, child))))
+            .collect()
+    }
+
     /// The immediate sub-expressions of this node, in source order.
     ///
     /// Naming the children in one place rather than re-deriving the shape in
@@ -3594,9 +3614,10 @@ pub(crate) fn mutation_target_in(a: &ArithExpr) -> Option<String> {
 /// names its target instead ([`mutation_target_in`], DG 2026-09-23), because a
 /// quotation invites the reader to compare it with their source and four of
 /// the five sites could not produce one that matched. What is left here are
-/// the two sites that quote a **non**-mutation: a bare-statement comparison,
-/// and a non-final comma part that was required to be a mutation and is not.
-/// For those the expression *is* the complaint, so quoting it is the message.
+/// the two sites that quote a **non**-mutation: a bare statement's comparison
+/// or value, and a non-final comma part that was required to be a mutation and
+/// is not. For those the expression *is* the complaint, so quoting it is the
+/// message.
 ///
 /// **Total over `ArithExpr` on purpose — do not add a wildcard.** A new variant must decide how it is
 /// quoted instead of inheriting `...` from a `_` arm — that is how the `?`

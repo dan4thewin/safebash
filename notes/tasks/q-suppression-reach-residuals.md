@@ -75,7 +75,9 @@ prints `after 0`. ~~`hoist_arith_mutations` (transform/statements.rs) lowers
 the store as a suppressed assignment~~ The parser lowers a top-level
 `(( n = … ))` into an assignment (`suppressed { assignment n = arithmetic }`;
 the hoist never handled it, and journal 729 deleted the hoist), so its operand
-capture inherits the `-`. The test form (noreach.14) aborts.
+capture inherits the `-`. ~~The test form (noreach.14) aborts.~~ Journal
+751 refuses both prefixes (SB4014); the barrier and noreach.14 now ride on
+list reach (`reject-nonadjacent-suppression`, journal 751 note).
 
 **Ruled, 2026-11-08:** reject this source prefix. DD31 makes mutations
 no-result writes; adjacency does not create a result to discard.

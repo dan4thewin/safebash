@@ -14,7 +14,13 @@ status: implemented
    status permission. Discard does not legalize them, control transfers or
    known pointless computation (DD31/DD68/DD70). A status slot holds one
    producer (DD143).
-4. Status reads are confined to the first evaluated handling expression.
+4. A status read (`$?`, `$(status)`) is legal only as the first expression
+   evaluated in a branch entered on a caught failure: an `else` body, an
+   `elif` condition, `||`'s right side or an `until` body, and at ERR/EXIT
+   entry. The failure must report a status of its own: every command that
+   can fail there is a function call or an external command, not negated.
+   Success branches and loop-repeated positions have no status to read, and
+   status never carries between statements.
    Evaluation is left-to-right; function bodies start with fresh status and
    latch availability. A capture is not a body: its producer's operands,
    like direct intrinsic reads, use the surrounding context, with the same
@@ -461,11 +467,13 @@ This does not make operand failures unchecked or arithmetic faults
 recoverable. It is independent of DD70's effect/use check and does not
 retire discard for other eligible operations.
 
-**Partial enforcement:** a write used as another calculation's operand is
+~~**Partial enforcement:**~~ **Enforced.** A write used as another
+calculation's operand is
 refused, and parentheses give a write no result (DD31; journal 729).
-`q-arith-test-statement-status` still owns the rest of the arithmetic
+~~`q-arith-test-statement-status` still owns the rest of the arithmetic
 contract, including the fresh status permission a write still leaves and
-source `-` on arithmetic. Ordinary assignment prefixes and the no-reach
+source `-` on arithmetic.~~ Journal 751 enforces the rest: a write leaves no
+status, and source `-` on arithmetic is SB4014. Ordinary assignment prefixes and the no-reach
 repair retain their owner in `reject-nonadjacent-suppression`. Journal 593
 records the policy.
 
@@ -499,15 +507,49 @@ Three patterns for a command that can fail:
 |---------|---------|
 | `cmd` | Implicit check — abort on nonzero |
 | `- cmd` | Suppressed — don't care, `$?` unavailable |
-| `cmd \|\| action` / `if cmd` / `while cmd` | Explicit handling — `$?` available in handling position |
+| `cmd \|\| action` / `if cmd` / `while cmd` | Explicit handling — `$?` available where the failure is handled |
 
-`$?` is scoped to the handling expression (`||` RHS, `if`/`while`
-body), not available as a general-purpose variable in subsequent
+`$?` is scoped to the handling expression (`||` RHS, ~~`if`/`while`
+body~~ an `else` body, an `elif` condition or an `until` body), not
+available as a general-purpose variable in subsequent
 statements. Furthermore, `$?` (or `$(status)`) is only valid as the
 **first expression evaluated** in the handling branch — once another
 command executes, the status is consumed and unavailable. This
 prevents stale-status bugs where `$?` refers to something other
 than the command that caused entry to the branch.
+
+### Only a caught failure has a status (DG, 2026-12-30)
+
+An unhandled failure aborts, so no failing status survives to be read
+unless something caught it. DG drew the consequence: a status read makes
+sense only in a branch entered because a failure was caught, or in ERR.
+Rule 4 states it, and the first-expression rule still applies there.
+
+```sash
+/bin/false || echo "$?"           # 1: the right side of || handles the failure
+if f { … } else { echo "$?" }     # f's own status
+until f { echo "$?" }             # each failed attempt's status
+if f { echo "$?" }                # SB5012: a success branch reads only 0
+while f { echo "$?" }             # SB5012: success, and repeated
+if [[ -n $x ]] { … } else { echo "$?" }  # SB5012: a test fails with no status of its own
+/bin/true; echo "$?"              # SB5012: status does not carry to the next statement
+```
+
+A then body, `&&`'s right side, a loop or `for` body, an `if !` then body and
+a dispatch arm are refused. A success leaves `0`, and `!` turns a failure into
+a success. A builtin, a test, `read` or a lookup fails with a fixed or absent
+status, so its failure carries nothing to read. Only a function call or an
+external command reports a status of its own. In a pipeline or an `&&` chain,
+every command that can fail must be one. A loop position runs again, so it
+would read another attempt's status.
+
+An `until` body runs because its condition failed. It reads that status
+itself, not a negation's `0`: `until f` is not `while ! f`. Arithmetic
+writes leave no status (DD#31). `x=$(- cmd)` gives the next position no
+status either, because the capture's result was discarded.
+
+Journal 751 implements the rule in `validate/status_flow.rs`, one walker
+for SB5012 (status not available) and SB5094 (latch not available).
 
 ### Conditional-block shorthand (DG, 2026-11-09)
 
@@ -1049,8 +1091,8 @@ compiler. Condition position is recognized syntactically. ~~`local`
 doesn't swallow.~~ Arithmetic mutations produce no result; arithmetic
 comparisons supply a condition result, not an implicit failure check.
 Bare `(( 0 ))` is rejected by DD31, not a way to set a failing status.
-The remaining arithmetic enforcement is tracked in
-`q-arith-test-statement-status`.
+~~The remaining arithmetic enforcement is tracked in
+`q-arith-test-statement-status`.~~ Journal 751 implements the rest.
 
 ## Compound-condition catch + list/body abort (2026-08-19, DG)
 
@@ -1355,6 +1397,9 @@ These are checked as if the `-` were absent:
   there (`- echo $(g)`);
 - ~~a capture or `-> int` call in the operands of a suppressed `(( ))` test.~~
   DD31 rejects the prefixed form itself; legal arithmetic operands remain checked.
+  Until `reject-nonadjacent-suppression` makes a list prefix command-local,
+  a `-` still reaches a later test in its list, and that test's operands
+  stay checked (noreach.14).
 
 So `fn f { /bin/false; echo x; return 1 }; - f` now aborts at the
 `/bin/false`; it used to print `x` and carry on. `f`'s `return 1` is still
@@ -1399,10 +1444,18 @@ inert prefix cannot stand in for proof of the operand barrier.~~
 noreach.12 now spells the barrier as `$(- getenv "$(/bin/false)")`. A
 bare lookup's presence status is a legal discard, so the operand failure
 still has to abort.
-DD31 also rejects arithmetic prefixes (journal 593). Review historical
-arithmetic barrier fixtures, including noreach.14, with
-`q-arith-test-statement-status`; an earlier source refusal is not proof
-that a lowering barrier works.
+DD31 also rejects arithmetic prefixes (journal 593; SB4014 since journal
+751). ~~Review historical arithmetic barrier fixtures, including
+noreach.14, with `q-arith-test-statement-status`; an earlier source
+refusal is not proof that a lowering barrier works.~~ Journal 751 moved
+noreach.14 to `- /bin/true && (( ${m[$(/bin/false)]:-0} != 0 )) && echo
+yes`, where the `-` reaches the test through its list, and re-proved it:
+without the barrier the program prints `after` and exits 0. A write
+reached the same way still loses its operand's failure, as at base:
+`- /bin/true && (( n = ${m[$(/bin/false)]:-0} ))` continues with `n` 0
+under `--no-taint`. `reject-nonadjacent-suppression` owns that repair.
+Once a list prefix binds only its adjacent command, no `-` reaches
+arithmetic, and that task reconsiders the barrier and noreach.14.
 
 Specs: errors.sh noreach.1-noreach.16. Rewritten to the rule: errors.sh
 supval.7, supval.8 and supval.18-supval.21. Journal 548.

@@ -3,6 +3,6 @@ str path=""
 if : | /bin/echo "$((1 / zero))" 2>early.err >${path:-early.out} {
     echo wrong
 } else {
-    echo "argument:$?"
+    echo "argument"
 }
 echo done

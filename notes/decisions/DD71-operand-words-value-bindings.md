@@ -121,8 +121,9 @@ arithmetic mutations: a write neither returns its assigned value nor
 manufactures a success status. It cannot supply an operand value to
 another calculation or create fresh `$?`/`$(status)` permission.
 Capture conditions consume the captured operation's result, not an
-assignment result. Arithmetic enforcement is queued in
-`q-arith-test-statement-status`; ordinary assignment-prefix enforcement
+assignment result. ~~Arithmetic enforcement is queued in
+`q-arith-test-statement-status`;~~ Journal 751 implements arithmetic
+enforcement; ordinary assignment-prefix enforcement
 remains with `reject-nonadjacent-suppression`.
 
 ## Statement boundaries and binding lists (DG, 2026-11-09)

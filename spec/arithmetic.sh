@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup arithmetic
-plan=578
+plan=616
 echo "1..$plan" >&3
 
 set +e
@@ -110,9 +110,10 @@ run_sash 'int x=0; int y=0; (( x=1, y=2 )); echo $x $y'
 run_sash 'int x=0; if (( x=1, x > 0 )); then echo yes; fi'
 [[ $rc = 0 && $out = "yes" && -z $err ]]; chk 31.11
 
-# 31.13 statement (( )) exit status always 0
-run_sash 'int x=0; (( x = 0 )); _=$x; echo $?'
-[[ $rc = 0 && $out = "0" && -z $err ]]; chk 31.13
+# 31.196 an arithmetic write's status does not carry to the next statement,
+# like any other success (DD#55) — 31.13 read it there and is retired
+run_sash 'int x=0; (( x = 0 )); echo $?'
+[[ $rc != 0 && -z $out && $err == *SB5012*'does not carry past the statement'* ]]; chk 31.196
 
 # 31.14 bare (( x > 0 )) as statement is compile error
 run_sash 'int x=5; (( x > 0 ))'
@@ -407,12 +408,12 @@ run_sash 'echo $(( $$ > 0 ))'
 # 31.21 $$ inside a compound arithmetic operand (pid*2 is positive)
 run_sash 'echo $(( $$ * 2 > 0 ))'
 [[ $rc = 0 && $out = "1" && -z $err ]]; chk 31.21
-# 31.22 $? (=1 after arith-false) as a compound operand → 1 + 7 = 8
-run_sash '(( 0 )); echo $(( $? + 7 ))'
+# 31.22 $? (=1 after /bin/false) as a compound operand → 1 + 7 = 8
+run_sash '/bin/false || echo $(( $? + 7 ))'
 [[ $rc = 0 && $out = "8" && -z $err ]]; chk 31.22
-# 31.23 $? (=0 after arith-true) as a compound operand → 0 + 7 = 7
-run_sash '(( 1 )); echo $(( $? + 7 ))'
-[[ $rc = 0 && $out = "7" && -z $err ]]; chk 31.23
+# 31.23 ...and a status other than 1 (sh's exit 3) → 3 + 7 = 10
+run_sash '/bin/sh -c "exit 3" || echo $(( $? + 7 ))'
+[[ $rc = 0 && $out = "10" && -z $err ]]; chk 31.23
 # 31.24 $# (arg count) as a compound operand (already worked — pin it)
 run_sash 'f() { array _=(@args); echo $(( $# * 2 )); }; f a b c'
 [[ $rc = 0 && $out = "6" && -z $err ]]; chk 31.24
@@ -435,8 +436,8 @@ run_sash 'echo $(( (getppid) > 0 ))'
 # sx.4 epochseconds in a sexpr — unix time is large/positive
 run_sash 'echo $(( (epochseconds) > 0 ))'
 [[ $rc = 0 && $out = "1" && -z $err ]]; chk sx.4
-# sx.5 status in a sexpr — arith-false sets status 1
-run_sash '(( 0 )); echo $(( (status) ))'
+# sx.5 status in a sexpr — the handled failure's status 1
+run_sash '/bin/false || echo $(( (status) ))'
 [[ $rc = 0 && $out = "1" && -z $err ]]; chk sx.5
 # sx.6 int intrinsic composes in a larger arith expression
 run_sash 'echo $(( (argc) + 10 ))'
@@ -510,8 +511,8 @@ run_sash 'fn g { echo hi; }; echo $(( (g) ))'
 # sx.17 an undefined name, parenthesised, is still an undefined read
 run_sash 'int n=$(( (zz) )); echo $n'
 [[ $rc != 0 && -z $out && $err == *SB5031* ]]; chk sx.17
-# sx.18 ... and as a bare `(( ))` statement, not only in `$(( ))`
-run_sash '(( (zz) )); echo done'
+# sx.18 ... and in a bare `(( ))` statement, not only in `$(( ))`
+run_sash 'int n=0; (( n = (zz) ))'
 [[ $rc != 0 && -z $out && $err == *SB5031* ]]; chk sx.18
 # sx.19 arguments make it unambiguously a call — an unknown callee is SB5011
 run_sash 'int n=$(( (nosuchfn 1) )); echo $n'
@@ -1647,8 +1648,8 @@ run_sash 'int a=0; int b=0; (( b = (a += 2) )); echo "$a $b"'
 # background with the bare write's SB4024. Before, `(( (a=0) ))` was a test of
 # the value (status 1), and `(( (a=1) )) &` compiled and lost its write in the
 # child.
-run_sash 'int a=1; (( (a=0) )); echo "$? $a"'
-[[ $rc = 0 && $out = "0 0" && -z $err ]]; chk 31.186
+run_sash 'int a=1; (( (a=0) )); echo "$a"'
+[[ $rc = 0 && $out = "0" && -z $err && -z $rerr ]]; chk 31.186
 run_sash 'int a=1; (( (a++) )); echo $a'
 [[ $rc = 0 && $out = "2" && -z $err ]]; chk 31.187
 run_sash 'int array v=(1 2 3); (( (v[0]+=1) )); echo ${v[0]}'
@@ -1854,12 +1855,128 @@ run_sash 'int k=0; for (( ; k++, k<3; )); do echo "$k"; done'
 # 31.57 the mutation must not be final — a comma condition ending in one is
 # still SB5007, now via the same shared check `while` has always used
 run_sash 'int k=0; for (( ; k<3, k++; )); do echo "$k"; done'
-[[ $rc != 0 && $err == *SB5007* ]]; chk 31.57
+[[ $rc != 0 && $err == *SB5007*'mutation of k not allowed in condition'* ]]; chk 31.57
 
 # 31.58 a comma condition with no mutation anywhere is still SB5007 — this is
 # the half of the DD#31 comma rule that no other path enforces
 run_sash 'int k=0; for (( ; k<3, k>0; k++ )); do echo "$k"; done'
 [[ $rc != 0 && $err == *"must be a mutation"* ]]; chk 31.58
+
+# ── DD#31 comma parts, in every position (journal 751) ────────────
+# A non-final part runs only for its effect, so it must be a mutation wherever
+# the comma stands: a statement, a background job or a condition. Before
+# journal 751 the check saw only a comma left whole in a condition, so each of
+# 31.197-206 compiled and dropped or misread its part, and 31.207 drew the
+# bare-statement advice inside an `if`. A statement comma's final part is a
+# statement too (31.208-209): an unused value there is the bare one's SB5007.
+run_sash 'int a=0
+(( a<3, a>1 ))
+echo "a=$a"'
+[[ $rc != 0 && -z $out && $err == *SB5007*'non-final comma expression a < 3 must be a mutation'* ]]; chk 31.197
+run_sash 'int a=0
+(( a<3, a>1 )) &
+- wait
+echo "a=$a"'
+[[ $rc != 0 && -z $out && $err == *SB5007*'non-final comma expression a < 3 must be a mutation'* ]]; chk 31.198
+run_sash 'int a=0
+(( a, a ))
+echo "a=$a"'
+[[ $rc != 0 && -z $out && $err == *SB5007*'non-final comma expression a must be a mutation'* ]]; chk 31.199
+run_sash 'int a=0
+(( a>1, a<3 ))
+echo "a=$a"'
+[[ $rc != 0 && -z $out && $err == *SB5007*'non-final comma expression a > 1 must be a mutation'* ]]; chk 31.200
+run_sash 'int a=0
+(( a, a++ ))
+echo "a=$a"'
+[[ $rc != 0 && -z $out && $err == *SB5007*'non-final comma expression a must be a mutation'* ]]; chk 31.201
+run_sash 'int a=0
+(( a + 1, a++ ))
+echo "a=$a"'
+[[ $rc != 0 && -z $out && $err == *SB5007*'non-final comma expression a + 1 must be a mutation'* ]]; chk 31.202
+run_sash 'int a=0
+if (( a, a++, a<3 )) { echo y }
+echo "a=$a"'
+[[ $rc != 0 && -z $out && $err == *SB5007*'non-final comma expression a must be a mutation'* ]]; chk 31.203
+run_sash 'int a=0
+if (( a + 1, a++, a<3 )) { echo y }
+echo "a=$a"'
+[[ $rc != 0 && -z $out && $err == *SB5007*'non-final comma expression a + 1 must be a mutation'* ]]; chk 31.204
+run_sash 'int a=0
+while (( a, a++, a<3 )) { echo "w$a" }
+echo "a=$a"'
+[[ $rc != 0 && -z $out && $err == *SB5007*'non-final comma expression a must be a mutation'* ]]; chk 31.205
+run_sash 'int a=0
+if (( a++, a, a<3 )) { echo y }
+echo "a=$a"'
+[[ $rc != 0 && -z $out && $err == *SB5007*'non-final comma expression a must be a mutation'* ]]; chk 31.206
+run_sash 'int a=0
+if (( a<3, a++, a<3 )) { echo y }
+echo "a=$a"'
+[[ $rc != 0 && -z $out && $err == *SB5007*'non-final comma expression a < 3 must be a mutation'* \
+   && $err != *'bare statement'* ]]; chk 31.207
+run_sash 'int a=0
+(( a++, a ))
+echo "a=$a"'
+[[ $rc != 0 && -z $out && $err == *SB5007*'value a as bare statement has no effect — write a variable (`(( n += 1 ))`) or compare it in a condition (`if (( n != 0 ))`)'* ]]; chk 31.208
+run_sash 'int a=1; (( (a+=2), 1 )); echo $a'
+[[ $rc != 0 && -z $out && $err == *SB5007*'value 1 as bare statement has no effect'* ]]; chk 31.209
+
+# ── DD#31 rule 6: an arithmetic condition is a truth value (journal 751) ──
+# A comparison, or `&&`, `||` and `!` over comparisons; a ternary's selector
+# and branches and a comma's final part likewise. Bash reads `(( n ))` as
+# `n != 0`; sash asks for the comparison and spells a constant condition `:`
+# or `! :`. Each position that takes a condition is checked (31.210-220), with
+# the advice for each spelling. All of these compiled before.
+run_sash 'int n=1; if (( n )) { echo y }'
+[[ $rc != 0 && -z $out && $err == *SB5007*'an arithmetic condition must be a comparison'*'compare an integer explicitly: `(( n != 0 ))`, not `(( n ))`'* ]]; chk 31.210
+run_sash 'int n=0; if /bin/false { echo wrong } elif (( !n )) { echo y }'
+[[ $rc != 0 && -z $out && $err == *SB5007*'`(( n == 0 ))`, not `(( !n ))`'* ]]; chk 31.211
+run_sash 'int n=0; while (( 1 )) { (( n += 1 )); if (( n > 2 )) { break } }; echo $n'
+[[ $rc != 0 && -z $out && $err == *SB5007*'a condition that is always true is `:`'* ]]; chk 31.212
+run_sash 'int n=0; until (( 0 )) { (( n += 1 )); if (( n > 2 )) { break } }; echo $n'
+[[ $rc != 0 && -z $out && $err == *SB5007*'a condition that is never true is `! :`'* ]]; chk 31.213
+run_sash 'for (( i=0; i; i++ )) { echo $i }'
+[[ $rc != 0 && -z $out && $err == *SB5007*'not `(( n ))`'* ]]; chk 31.214
+run_sash 'int n=1; (( n )) && echo y'
+[[ $rc != 0 && -z $out && $err == *SB5007*'not `(( n ))`'* ]]; chk 31.215
+run_sash 'int n=1; if ! (( n )) { echo y } else { echo z }'
+[[ $rc != 0 && -z $out && $err == *SB5007*'not `(( n ))`'* ]]; chk 31.216
+run_sash 'fn f { int n=1; return (( n )) }
+if f { echo y }'
+[[ $rc != 0 && -z $out && $err == *SB5007*'not `(( n ))`'* ]]; chk 31.217
+run_sash 'int n=1 a=1 b=1; if (( n ? a > 0 : b > 0 )) { echo y }'
+[[ $rc != 0 && -z $out && $err == *SB5007*'not `(( n ))`'* ]]; chk 31.218
+run_sash 'int n=1; if (( n > 0 ? n : 0 == 1 )) { echo y }'
+[[ $rc != 0 && -z $out && $err == *SB5007*'not `(( n ))`'* ]]; chk 31.219
+run_sash 'int a=0; if (( a += 1, a )) { echo y }'
+[[ $rc != 0 && -z $out && $err == *SB5007*'not `(( n ))`'* ]]; chk 31.220
+# 31.221 truth values compose: `&&`, `||`, `!` and a ternary over comparisons
+run_sash 'int n=1 m=2; if (( n != 0 && !(m == 0) && (n > 0 ? m > 1 : m < 1) || n < 0 )) { echo y }'
+[[ $rc = 0 && $out = y && -z $err ]]; chk 31.221
+# 31.222 a `-` has nothing to discard on a write: it has no result and no
+#        status (acm.13 pins the comma statement)
+run_sash 'int n=0
+- (( n += 1 ))
+echo $n'
+[[ $rc != 0 && -z $out && $(grep -cE 'error \[SB[0-9]{4}\]' <<< "$err") = 1 \
+   && $err == *':2:1: error [SB4014] `-` has nothing to discard on an arithmetic statement'* ]]; chk 31.222
+# 31.223 nor on a comparison, which only a condition may consume
+run_sash 'int n=0
+- (( n > 0 ))'
+[[ $rc != 0 && -z $out && $(grep -cE 'error \[SB[0-9]{4}\]' <<< "$err") = 1 \
+   && $err == *':2:1: error [SB4014] `-` has nothing to discard on an arithmetic statement'* ]]; chk 31.223
+# 31.224 a bare test has no effect (DD31 rule 3); it compiled and tested `a`
+#        before. 31.208 pins the same message on a comma's final part
+run_sash 'int a=0
+(( a ))
+echo "a=$a"'
+[[ $rc != 0 && -z $out && $err == *':2:1: error [SB5007] value a as bare statement has no effect'* ]]; chk 31.224
+# 31.225 nor has a bare calculation
+run_sash 'int a=0
+(( a + 1 ))
+echo "a=$a"'
+[[ $rc != 0 && -z $out && $err == *':2:1: error [SB5007] value a + 1 as bare statement has no effect'* ]]; chk 31.225
 
 # 31.59-31.63 pin the TEXT of the SB5007 briefs, not just the code. Found by
 # coverage: `arith_brief`'s `==` / `!=` / `>=` operator arms were cold while
@@ -2628,19 +2745,75 @@ echo $(( a[(status)] ))'
 #      span twice — the enclosing expansion is the unit, not the read
 run_sash 'echo $(( (status) + (status) ))'
 [[ $rc != 0 && $(grep -c SB5012 <<< "$err") = 1 ]]; chk as.5
-# as.6 the availability rule is unchanged where it was already right: a
-#      preceding command makes the arithmetic read legal
-run_sash '/bin/true
-echo $(( $? ))'
-[[ $rc = 0 && $out = "0" && -z $err ]]; chk as.6
+# as.6 the availability rule is the same as outside arithmetic: a failure the
+#      branch handles makes the arithmetic read legal
+run_sash 'if /bin/false { echo wrong } else { echo $(( $? )) }'
+[[ $rc = 0 && $out = "1" && -z $err ]]; chk as.6
 # as.7 …and the sexpr spelling agrees with the sugar
-run_sash '/bin/true
-echo $(( (status) ))'
-[[ $rc = 0 && $out = "0" && -z $err ]]; chk as.7
-# as.8 the three spellings of the same read agree on the same value
-run_sash '(( 0 ))
-echo "$(( $? )) $(( (status) ))"'
+run_sash 'if /bin/false { echo wrong } else { echo $(( (status) )) }'
+[[ $rc = 0 && $out = "1" && -z $err ]]; chk as.7
+# as.8 the spellings of the same read agree on the same value
+run_sash 'if /bin/false { echo wrong } else { echo "$(( $? )) $(( (status) ))" }'
 [[ $rc = 0 && $out = "1 1" && -z $err ]]; chk as.8
+
+# ── Reads are checked in evaluation order (journal 751) ─────────────────────
+# Operands run left to right and an operation after its operands; a ternary
+# alternative starts from the state after its condition; an indexed write
+# evaluates its index before its value, in `(( ))` and as a statement alike.
+# A call that may run before a read can replace the status (or the latch) it
+# reads, so the same two operands are legal in one order and SB5012 in the
+# other. An unordered check, applying every effect in the expression before
+# checking any read, would refuse the legal order too (keyeval.6 is one).
+# as.9 a read before a call is the handled failure's status: 3 + 10
+run_sash 'fn f -> int { return 10 }
+/bin/sh -c "exit 3" || echo $(( (status) + (f) ))'
+[[ $rc = 0 && $out = "13" && -z $err ]]; chk as.9
+# as.10 …and after it, the call may have replaced it
+run_sash 'fn f -> int { return 10 }
+/bin/sh -c "exit 3" || echo $(( (f) + (status) ))'
+[[ $rc != 0 && -z $out && $err == *SB5012*'a capture or call that may run before this read'* ]]; chk as.10
+# as.11 a ternary alternative starts after the condition, not after the other
+#       alternative
+run_sash 'fn f -> int { return 10 }
+int n=0
+/bin/sh -c "exit 3" || echo $(( n ? (f) : (status) ))'
+[[ $rc = 0 && $out = "3" && -z $err ]]; chk as.11
+# as.12 an indexed `(( ))` write evaluates its index first
+run_sash 'fn f -> int { return 10 }
+int array a=(0 0 0 0 0)
+/bin/sh -c "exit 3" || (( a[(status)] = (f) ))
+echo "${a[3]} ${a[0]}"'
+[[ $rc = 0 && $out = "10 0" && -z $err ]]; chk as.12
+# as.13 …so a read in its value follows a call in its index
+run_sash 'fn f -> int { return 10 }
+int array a=(0 0 0 0 0 0 0 0 0 0 0 0)
+/bin/sh -c "exit 3" || (( a[(f)] = (status) ))'
+[[ $rc != 0 && -z $out && $err == *SB5012*'a capture or call that may run before this read'* ]]; chk as.13
+# as.14 the statement form agrees: the index is read before the capture runs
+run_sash 'fn t { echo 10 }
+array a=(x x x x x x x x x x x x)
+/bin/sh -c "exit 3" || a[$?]=$(t)
+echo "${a[3]} ${a[0]} ${a[10]}"'
+[[ $rc = 0 && $out = "10 x x" && -z $err ]]; chk as.14
+# as.15 the wait latch follows the same order (DD#126): read, then call
+run_sash 'fn f -> int { return 1 }
+- /bin/sh -c "exit 5" &
+- wait
+echo $(( (waitstatus) + (f) ))'
+[[ $rc = 0 && $out = "6" && -z $err ]]; chk as.15
+# as.16 …and a call before the read may wait, so it is SB5094. The old check
+#       saw only the latch the statement started with, and printed this call's
+#       answer.
+run_sash 'fn f -> int { return 1 }
+- /bin/sh -c "exit 5" &
+- wait
+echo $(( (f) + (waitstatus) ))'
+[[ $rc != 0 && -z $out && $err == *SB5094* ]]; chk as.16
+# as.17 argument words follow the same order: a capture in an earlier word may
+#       replace the status a later word reads (q-capture-hoisting-order)
+run_sash 'fn t { echo tt; return 4 }
+/bin/sh -c "exit 3" || echo "$(- t)" "$?"'
+[[ $rc != 0 && -z $out && $err == *':2:38: error [SB5012]'*'a capture or call that may run before this read'* ]]; chk as.17
 
 
 # ── SB4020 names the token the user WROTE (atok_to_text) ────────────────────
@@ -2834,14 +3007,14 @@ run_sash 'echo $(( (mapfile) ))'
 [[ $rc != 0 && -z $out && $err == *SB4030* && $err == *"\`mapfile\`"* ]]; chk 58.46
 run_sash 'echo $(( (attest) ))'
 [[ $rc != 0 && -z $out && $err == *SB4030* && $err == *"\`attest\`"* ]]; chk 58.47
-# 58.48 the rule applies to the bare `(( … ))` statement test, not just
+# 58.48 the rule applies to a bare `(( … ))` statement, not just
 # `$(( … ))` — two entry points into the same walker.
 run_sash 'int x=1
-(( (exit) ))'
+(( x = (exit) ))'
 [[ $rc != 0 && -z $out && $err == *SB4030* && $err == *"\`exit\`"* ]]; chk 58.48
 # 58.49 ...and to a `(( … ))` condition.
 run_sash 'int x=1
-if (( (cd) )) { echo y; }'
+if (( (cd) != 0 )) { echo y; }'
 [[ $rc != 0 && -z $out && $err == *SB4030* && $err == *"\`cd\`"* ]]; chk 58.49
 # 58.50 a *string* callee keeps its own message: there the advice is to capture
 # first, which is advice a command has no use for. The two faults stay distinct.
@@ -2888,9 +3061,8 @@ run_sash 'echo $(( getppid > 0 ))'
 [[ $rc = 0 && $out = "1" && -z $err ]]; chk 58.58
 
 # 58.59 a stateful one: the bare word reads the `?` slot, like `$(status)`
-run_sash '/bin/true
-echo $(( status ))'
-[[ $rc = 0 && $out = "0" && -z $err ]]; chk 58.59
+run_sash '/bin/false || echo $(( status ))'
+[[ $rc = 0 && $out = "1" && -z $err ]]; chk 58.59
 
 # 58.60 bare and sexpr are ONE node, not two code paths that agree today
 run_sash 'echo $(( (argc) - argc ))'

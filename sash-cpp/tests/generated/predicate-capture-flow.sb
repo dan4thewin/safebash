@@ -17,7 +17,7 @@ fn good {
     return 0
 }
 while text=$(step) {
-    echo "while:$?:$text"
+    echo "while:$text"
 }
 echo "stopped:$attempts:$text"
 until text=$(ready) {
@@ -25,9 +25,9 @@ until text=$(ready) {
 }
 echo "ready:$rounds:$text"
 left=$(step) || echo "or:$?:$left"
-right=$(good) && echo "and:$?:$right"
+right=$(good) && echo "and:$right"
 if ! inverted=$(step) {
-    echo "not:$?:$inverted"
+    echo "not:$inverted"
 }
 short=$(good) || echo unreachable
 echo "short:$short:$attempts"

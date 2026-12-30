@@ -940,11 +940,14 @@ impl Emitter<'_> {
             _ => None,
         };
         let saved = initial.map(|value| self.temp(value));
-        let handled = usage == Use::Condition || forwarded_kind == Some(ResultKind::Status);
+        // DD130: a recoverable open failure is handled wherever the operation's
+        // own result is: in a condition, by status forwarding, or by `-`.
+        let handled = matches!(usage, Use::Condition | Use::Discard)
+            || forwarded_kind == Some(ResultKind::Status);
         let mut completions = Vec::new();
         for redirect in redirects {
             let value = self.redirect_value(redirect)?;
-            let completion = handled.then(|| self.temp_name());
+            let completion = (handled && saved.is_some()).then(|| self.temp_name());
             let prefix = completion
                 .as_ref()
                 .map(|name| format!("const auto {name} = "))
@@ -1013,12 +1016,7 @@ impl Emitter<'_> {
             self.close(");");
         }
         self.close("();");
-        let setup_use = if usage == Use::Discard {
-            Use::Statement
-        } else {
-            usage
-        };
-        self.checked_result(&result, &format!("{result}.status"), setup_use)
+        self.checked_result(&result, &format!("{result}.status"), usage)
     }
 
     fn persistent_redirects(
@@ -1037,13 +1035,7 @@ impl Emitter<'_> {
             self.close("});");
         }
         let result = self.temp(&format!("source_persistent_redirect({steps})"));
-        // Native redirect setup remains checked under source discard.
-        let setup_use = if usage == Use::Discard {
-            Use::Statement
-        } else {
-            usage
-        };
-        self.checked_result(&result, &format!("{result}.status"), setup_use)
+        self.checked_result(&result, &format!("{result}.status"), usage)
     }
 
     pub(super) fn redirect_value(&mut self, redirect: &Redirect) -> Result<String, String> {

@@ -939,16 +939,16 @@ str y=""
 echo done'
 [[ $rc = 0 && $out = $'ok\ndone' && -z $err && -z $rerr ]]; chk lazy.7
 
-# lazy.8 control: the operand that ran last sets the result and `$?`
+# lazy.8 control: the operand that ran last sets the result
 run_sash 'x=a
 y=c
-[[ $x == a && $y == b ]] || echo "alt $?"
-[[ $x == b || $y == c ]] && echo "and $?"
+[[ $x == a && $y == b ]] || echo alt
+[[ $x == b || $y == c ]] && echo and
 if [[ $x == a && ( $y == b || $y == c ) ]] { echo nest1 }
-if [[ ! ( $x == a && $y == b ) ]] { echo neg1 $? }
+if [[ ! ( $x == a && $y == b ) ]] { echo neg1 }
 if [[ ! ( $x == a && $y == c ) ]] { echo bad } else { echo neg2 }
 echo end'
-[[ $rc = 0 && $out = $'alt 1\nand 0\nnest1\nneg1 0\nneg2\nend' \
+[[ $rc = 0 && $out = $'alt\nand\nnest1\nneg1\nneg2\nend' \
    && -z $err && -z $rerr ]]; chk lazy.8
 
 # lazy.9 control: a loop condition re-runs its right operand on every
@@ -1180,7 +1180,7 @@ echo $i $j $trips $outer $inner'
 # Counts beyond the nesting depth still select the outer loop.
 run_sash 'int i=0 trips=0
 for (( i=0; i<3; i++ )) {
-  while (( 1 )) {
+  while : {
     (( trips++ ))
     if (( trips>5 )) { break 2 }
     continue 9
@@ -1218,17 +1218,16 @@ echo $i $j $trips'
 run_sash 'int i=0 trips=0
 for (( ; i++, i<4; )) { (( trips++ )); continue }
 echo $i $trips
-for (( ;; )) { echo empty:$?; break }'
-[[ $rc = 0 && $out = $'4 3\nempty:0' && -z $err && -z $rerr ]]; chk cforir.6
+for (( ;; )) { echo empty; break }'
+[[ $rc = 0 && $out = $'4 3\nempty' && -z $err && -z $rerr ]]; chk cforir.6
 
 # An omitted condition is success, not an invocation of PATH's `true`.
 mkdir loop_condition_bin
 printf '#!/bin/sh\nexit 1\n' >loop_condition_bin/true
 chmod +x loop_condition_bin/true
-PATH="$PWD/loop_condition_bin:$PATH" run_sash '- /bin/false
-for ((;;)) { echo implicit:$?; break }
+PATH="$PWD/loop_condition_bin:$PATH" run_sash 'for ((;;)) { echo implicit; break }
 if true { echo wrong } else { echo explicit:$? }'
-[[ $rc = 0 && $out = $'implicit:0\nexplicit:1' && -z $err && -z $rerr ]]; chk cforir.20
+[[ $rc = 0 && $out = $'implicit\nexplicit:1' && -z $err && -z $rerr ]]; chk cforir.20
 rm loop_condition_bin/true
 rmdir loop_condition_bin
 
@@ -1236,7 +1235,7 @@ run_sash 'int seeded=0 checked=0 updated=0 i=0 trips=0
 fn seed -> int { (( seeded++ )); return 0 }
 fn more -> int { (( checked++ )); return $(( i<3 )) }
 fn advance -> int { (( updated++ )); return $(( i+1 )) }
-for (( i=(seed); (more); i=(advance) )) {
+for (( i=(seed); (more) != 0; i=(advance) )) {
   (( trips++ ))
   if (( trips>5 )) { break }
   continue

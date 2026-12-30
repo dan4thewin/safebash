@@ -42,6 +42,23 @@ choice may need DG if they change which programs are legal:
 2. An assignment containing a value call ends status availability, so the
    later `$?` becomes SB5012 (a validation change).
 
-`_=$(( … ))` establishing availability belongs with
+~~`_=$(( … ))` establishing availability belongs with
 `q-arith-test-statement-status` (assignments have no result, DD31); keep
-the two consistent.
+the two consistent.~~ Journal 751 settled availability; see below.
+
+## Journal 751, 2026-12-30
+
+Only a caught failure has a status now (DD55 rule 4). `/bin/true` leaves
+nothing to read, so every `$?` read in the table is SB5012, and repair 2's
+refusal already holds for reads in main. Base printed `f:7 7`.
+
+The leak is still observable, unchanged from base in native:
+
+- a program whose last statement is `_=$(( (count) ))` exits 7, not 0;
+- an EXIT handler whose first statement reads `$(status)` reads 7 after
+  that ending.
+
+Only repair 1, value calls preserving the status register, reaches these.
+It changes no program's legality, so the repair needs no ruling. Gates 1
+and 2 now hold by refusal. Gate 3 concerns the exit status and EXIT's entry
+status.

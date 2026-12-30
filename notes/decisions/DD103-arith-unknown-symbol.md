@@ -31,9 +31,13 @@ Measured 2026-09-13 — every read spelling already obeyed the rule:
 | `$(( ${zz} ))`      | rejected       | SB5031 |
 | `$(( zz[0] ))`      | rejected       | SB5031 |
 | `$(( a[zz] ))`      | rejected       | SB5031 |
-| `(( zz ))`          | rejected       | SB5031 |
+| `(( zz ))`          | rejected       | ~~SB5031~~ SB5007 |
 | **`$(( (zz) ))`**   | **`0`**        | —      |
 | **`$(( (zz 1) ))`** | **`0`**        | —      |
+
+Since journal 751 a bare `(( zz ))` statement is SB5007 before the name is
+resolved, because a test statement has no effect. A condition such as
+`if (( zz != 0 ))` still reports SB5031.
 
 The DD#58 sexpr node `ArithExpr::FuncCall` was the **only** hole, and it
 leaked in both shapes.

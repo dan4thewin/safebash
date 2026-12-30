@@ -121,6 +121,7 @@ choices!(IntrinsicVerdict {
 choices!(Builtin {
     Write,
     NegateTestResult,
+    InvertBranch,
     SetTestFromStatus,
     SetTestFromPipe,
     LetExit,

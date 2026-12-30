@@ -1,7 +1,7 @@
 # sash-trace-augment
 
 An independent tool that reads the compiler's checked
-[JSON IR14](../docs/IR.md) and prints equivalent sash source. By default it
+[JSON IR15](../docs/IR.md) and prints equivalent sash source. By default it
 also inserts `NB` trace notes
 ([DD#138](../notes/decisions/DD138-trace-runtime-and-nb.md)). Compile the
 result with `sash --trace`: the debug runtime writes the notes, together with
@@ -97,7 +97,7 @@ notes it would add, so the result of a program with notes still needs
 |---|---|
 | `build`, `check` | Locked build; `cargo fmt` and clippy with warnings denied |
 | `corpus` | Harvests every program the native spec suite compiles and the tour, plus generated C++ fixtures when `sash-cpp/` is present, and exports their IR. It first removes an earlier harvest's sources and IR. Runs spec files: serialize with other spec campaigns |
-| `cli-test` | Malformed and unsupported documents are refused with no output; harvesting works without C++, missing required inputs still fail, and a re-harvest keeps nothing from the previous one; `execute` keeps a program's `/tmp` writes private and refuses a work tree under `/tmp` |
+| `cli-test` | Malformed and unsupported documents are refused with no output; harvesting works without C++, missing required inputs still fail, and a re-harvest keeps nothing from the previous one; a character SB4081 refuses in source prints as its `$'…'` escape; `execute` keeps a program's `/tmp` writes private and refuses a work tree under `/tmp` |
 | `roundtrip` | Printed source re-exports to the same program tree and checked facts (ignoring locations and authored command spellings), and printing again is stable; augmented source compiles with `--trace` |
 | `execute` | Original, printed and augmented programs give identical stdout, stderr and status; the augmented one runs with fd 99 on a log. A program with notes of its own is compiled with `--trace` in every variant, and its note records must survive: the printed program writes exactly the original's, the augmented one writes them among its own. The campaign runs in unprivileged user and mount namespaces with an empty `noatime` tmpfs on `/tmp`, discarded with them, so nothing a program leaves there outlives it. Without user namespaces it exits 2 |
 | `controls` | Disables each mechanism in a private copy and requires the matching harness to fail |

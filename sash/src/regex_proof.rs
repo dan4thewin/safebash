@@ -580,7 +580,7 @@ impl Checker<'_> {
                 self.attest_all(source, binders, test, *is_map, *if_form, origin, flow);
             }
             SsaInst::Command {
-                kind: BuiltinCmd::NegateTestResult,
+                kind: BuiltinCmd::NegateTestResult | BuiltinCmd::InvertBranch,
                 ..
             } => {
                 flow.outcomes.swap(0, 1);

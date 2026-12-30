@@ -17,16 +17,16 @@ run_sash 'fn f { return 0 }; - f; echo done'
 run_sash 'fn f -> int { return 0 }; int n=$(f); echo "$n"'
 [[ $rc = 0 && $out = 0 && -z $err ]]; chk retkind.4
 
-run_sash 'fn f -> int { if (( 1 )) { return 7 } else { return 7 } }; int n=$(f); echo "$n"'
+run_sash 'fn f -> int { if : { return 7 } else { return 7 } }; int n=$(f); echo "$n"'
 [[ $rc = 0 && $out = 7 && -z $err ]]; chk retkind.5
 
-run_sash 'fn f { if (( 1 )) { return 3 } else { return 3 } }; if f { echo wrong } else { echo status:$? }'
+run_sash 'fn f { if : { return 3 } else { return 3 } }; if f { echo wrong } else { echo status:$? }'
 [[ $rc = 0 && $out = status:3 && -z $err ]]; chk retkind.6
 
-run_sash 'fn f { if (( 1 )) { return } else { return 0 } }; - f'
+run_sash 'fn f { if : { return } else { return 0 } }; - f'
 [[ $err == *SB4037* && $err == *"bare return and fall-through supply no result"* ]]; chk retkind.7
 
-run_sash 'fn f { if (( 1 )) { return 0 } }; - f'
+run_sash 'fn f { if : { return 0 } }; - f'
 [[ $err == *SB4037* && $err == *"every returning path"* ]]; chk retkind.8
 
 run_sash 'fn f -> int { return }; - f'
@@ -35,10 +35,10 @@ run_sash 'fn f -> int { return }; - f'
 run_sash 'fn f -> int { : }; - f'
 [[ $err == *SB4037* && $err == *"integer result"* ]]; chk retkind.10
 
-run_sash 'fn f -> int { if (( 1 )) { return 3 } }; int n=$(f); echo "$n"'
+run_sash 'fn f -> int { if : { return 3 } }; int n=$(f); echo "$n"'
 [[ $err == *SB4037* && $err == *"every returning path"* ]]; chk retkind.11
 
-run_sash 'fn f { if (( 1 )) { return }; echo done }; f; echo after'
+run_sash 'fn f { if : { return }; echo done }; f; echo after'
 [[ $rc = 0 && $out = after && -z $err ]]; chk retkind.12
 
 run_sash 'fn g { echo good }; fn f { return g }; f'
@@ -65,7 +65,7 @@ run_sash 'fn g { : }; fn f -> int { return g }; - f'
 run_sash 'fn g { return 0 }; fn f -> int { return g >forwarded }; - f'
 [[ $err == *SB4030* && $err == *"return producer supplies status"* ]]; chk retkind.20
 
-run_sash 'fn g { : }; fn f { if (( 1 )) { return 0 }; return g }; - f'
+run_sash 'fn g { : }; fn f { if : { return 0 }; return g }; - f'
 [[ $err == *SB4030* && $err == *"return producer supplies void"* ]]; chk retkind.21
 
 run_sash 'fn f -> int { return "" }; - f'
@@ -80,7 +80,7 @@ run_sash 'fn f -> int { int n=$((${1:?})); if (( n == 0 )) { return 0 }; return 
 run_sash 'fn f { int n=$((${1:?})); if (( n == 0 )) { return 0 }; return f $((n-1)) }; if f 3 { echo yes }'
 [[ $rc = 0 && $out = yes && -z $err ]]; chk retkind.25
 
-run_sash 'fn f -> int { if (( 1 )) { exit 7 }; return 0 }; - f; EXIT { echo exit }'
+run_sash 'fn f -> int { if : { exit 7 }; return 0 }; - f; EXIT { echo exit }'
 [[ $rc = 7 && $out = exit && -z $err ]]; chk retkind.26
 
 run_sash 'fn f -> int { fail 0 }; - f; ERR { - echo err }'
@@ -124,7 +124,7 @@ run_sash 'fn g { echo good }; fn f { return g >forwarded }; - f'
 run_sash 'fn f -> int { exit 7; echo unreachable }; - f; EXIT { echo exit }'
 [[ $rc = 7 && $out = exit && -z $err ]]; chk retkind.42
 
-run_sash 'fn f -> int { if (( 1 )) { exit 7 } else { fail 0 } }; - f; EXIT { echo exit }; ERR { - echo wrong }'
+run_sash 'fn f -> int { if : { exit 7 } else { fail 0 } }; - f; EXIT { echo exit }; ERR { - echo wrong }'
 [[ $rc = 7 && $out = exit && -z $err ]]; chk retkind.43
 
 # retkind.44, 45, 47, 48 and 53-56 ended a function by running `exit` or
@@ -139,7 +139,7 @@ run_sash 'fn f { return 0; return }; if f { echo yes }'
 run_sash 'fn f { return "5" }; - f'
 [[ $err == *SB4030* && $err == *'`return` takes an integer result'* ]]; chk retkind.49
 
-run_sash 'fn f -> int { if (( 1 )) { return $(( (f) )) } }; - f'
+run_sash 'fn f -> int { if : { return $(( (f) )) } }; - f'
 [[ $err == *SB4037* && $err == *"every returning path"* ]]; chk retkind.50
 
 run_sash 'ERR { - echo err }; fn g -> int { return 7 }; fn f -> int { return g >retkind-missing/out }; - f; echo bad'

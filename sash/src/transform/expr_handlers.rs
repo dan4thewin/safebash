@@ -246,6 +246,7 @@ fn is_output_builtin(kind: BuiltinCmd) -> bool {
              bare builtin name"
         ),
         BuiltinCmd::NegateTestResult
+        | BuiltinCmd::InvertBranch
         | BuiltinCmd::SetTestFromStatus
         | BuiltinCmd::SetTestFromPipe
         | BuiltinCmd::LetExit

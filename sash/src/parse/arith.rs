@@ -448,6 +448,62 @@ fn binop_kind(op: IrArithOp) -> ArithKind {
     }
 }
 
+/// DD#31: whether an arithmetic expression is a truth value, which is what a
+/// condition must be (`if (( n != 0 ))`, never `if (( n ))`). A truth value is
+/// a comparison, or `&&`, `||` and `!` over truth values; a ternary is one
+/// when its selector and both arms are, and a parenthesis when its content
+/// is. A comma never arrives: its callers check the prelude and classify the
+/// final part (`arith_comma_value` in `validate.rs`).
+///
+/// **Total over `ArithExpr` on purpose — do not add a wildcard.** A new
+/// variant must not become a truth value by default.
+pub fn is_arith_boolean(expr: &ArithExpr) -> bool {
+    match &expr.kind {
+        ArithExprKind::PreIncDec { .. } => unreachable!("{}", crate::ir::PREFIX_INCDEC_INVARIANT),
+        // `fold_sequence` builds a comma only at the top of an expression;
+        // parentheses hold one `parse_expr`, so `(( (a, b) ))` is SB4020.
+        // Answering here would skip the nested comma's prelude check.
+        ArithExprKind::Comma(_) => unreachable!(
+            "a comma stands only at the top of an arithmetic expression, \
+             where `arith_comma_value` classifies its final part"
+        ),
+        ArithExprKind::BinOp {
+            left,
+            op: IrArithOp::And | IrArithOp::Or,
+            right,
+        } => [left.as_ref(), right.as_ref()]
+            .into_iter()
+            .all(is_arith_boolean),
+        ArithExprKind::BinOp { op, .. } => binop_kind(*op) == ArithKind::Comparison,
+        ArithExprKind::UnaryOp {
+            op: IrUnaryArithOp::Not,
+            operand,
+        } => is_arith_boolean(operand),
+        ArithExprKind::Ternary {
+            cond,
+            true_val,
+            false_val,
+        } => [cond.as_ref(), true_val.as_ref(), false_val.as_ref()]
+            .into_iter()
+            .all(is_arith_boolean),
+        ArithExprKind::Paren(inner) => is_arith_boolean(inner),
+        ArithExprKind::UnaryOp {
+            op: IrUnaryArithOp::Neg | IrUnaryArithOp::Pos | IrUnaryArithOp::BitNot,
+            ..
+        }
+        | ArithExprKind::Literal(_)
+        | ArithExprKind::Var(_)
+        | ArithExprKind::DollarVar(_)
+        | ArithExprKind::FuncCall { .. }
+        | ArithExprKind::Expansion(_)
+        | ArithExprKind::Subscript { .. }
+        | ArithExprKind::Assign { .. }
+        | ArithExprKind::CompoundAssign { .. }
+        | ArithExprKind::PostIncDec { .. }
+        | ArithExprKind::SubscriptAssign { .. } => false,
+    }
+}
+
 /// Parse one arithmetic *statement* slot and apply the rules every such
 /// context shares: no prefix `++`/`--` (DD#31 — "Only postfix `x++` and
 /// `x--`. No prefix forms."), and no nested mutation.
@@ -2310,6 +2366,32 @@ mod tests {
     #[should_panic(expected = "prefix ++/-- never survives the parser")]
     fn reject_nested_mutation_rejects_prefix_incdec() {
         let _ = reject_nested_mutation(&prefix_incdec(), Span::new(1, 1));
+    }
+
+    #[test]
+    #[should_panic(expected = "prefix ++/-- never survives the parser")]
+    fn is_arith_boolean_rejects_prefix_incdec() {
+        let _ = is_arith_boolean(&prefix_incdec());
+    }
+
+    /// `(( (n > 5, n > 0) ))` is SB4020, and a condition's top-level comma
+    /// reaches the classifier only as its final part. A test that stops
+    /// panicking means a nested comma parses, and its prelude goes unchecked.
+    #[test]
+    #[should_panic(expected = "a comma stands only at the top of an arithmetic expression")]
+    fn is_arith_boolean_rejects_a_comma() {
+        let comparison = |op| {
+            ArithExpr::generated(ArithExprKind::BinOp {
+                left: Box::new(ArithExpr::generated(ArithExprKind::Var("n".into()))),
+                op,
+                right: Box::new(ArithExpr::generated(ArithExprKind::Literal(0))),
+            })
+        };
+        let comma =
+            ArithExprKind::Comma(vec![comparison(IrArithOp::Gt), comparison(IrArithOp::Lt)]);
+        let _ = is_arith_boolean(&ArithExpr::generated(ArithExprKind::Paren(Box::new(
+            ArithExpr::generated(comma),
+        ))));
     }
 
     /// `lower_arith_command` routes only `ArithKind::Mutation` into

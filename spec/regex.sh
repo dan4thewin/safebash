@@ -1597,25 +1597,26 @@ if [[ r? $p ]] || _directory=$(mkdtemp) {
 }'
 [[ $rc != 0 && $err == *SB5106* ]]; chk migratea.102
 
-run_sash 'array _patterns=("(" a)
-if /bin/false { exit 1 } else {
+# regexproof.88-89: a proof never covers a `$?`-indexed cell, because a status
+# change kills no fact. Each reads two statuses legally, first in its own else
+# (journal 751 re-vehicled both: a then-branch `$?` read is now SB5012).
+run_sash 'array _patterns=(x a "(")
+if /bin/sh -c "exit 1" { exit 1 } else {
     if [[ r? "${_patterns[$?]}" ]] {
-        if match a "${_patterns[$?]}" { echo matched }
-    }
-}'
-[[ $rc != 0 && $err == *SB5106* ]]; chk regexproof.88
-
-run_sash 'array _patterns=("(" a)
-if /bin/false { exit 1 } else {
-    const first="${_patterns[$?]}"
-    if [[ r? $first ]] {
-        const second="${_patterns[$?]}"
-        if [[ r? $first ]] {
-            if match a "$second" { echo matched }
+        if /bin/sh -c "exit 2" { exit 1 } else {
+            if match a "${_patterns[$?]}" { echo matched }
         }
     }
 }'
-[[ $rc != 0 && $err == *SB5106* ]]; chk regexproof.89
+[[ $rc != 0 && $err == *SB5106* && $err != *SB5012* ]]; chk regexproof.88
+
+run_sash 'array _patterns=(x a "(")
+if /bin/sh -c "exit 1" { exit 1 } else { const first="${_patterns[$?]}" }
+if [[ r? $first ]] {
+    if /bin/sh -c "exit 2" { exit 1 } else { const second="${_patterns[$?]}" }
+    if match a "$second" { echo matched }
+}'
+[[ $rc != 0 && $err == *SB5106* && $err != *SB5012* ]]; chk regexproof.89
 
 run_sash 'array _patterns=("(" a)
 if /bin/false { exit 1 } else {
@@ -1681,21 +1682,21 @@ if match b "${_patterns[5]}" { echo matched }'
 [[ $rc != 0 && $err == *SB5106* ]]; chk regexproof.99
 
 # DD132: regex captures carry text and a separately consumed Boolean.
-run_sash 'if out=$(sub abc b B) { echo "$?:[$out]" } else { echo wrong }'
-[[ $rc = 0 && $out = '0:[aBc]' && -z $err && -z $rerr ]]; chk regexresult.1
+run_sash 'if out=$(sub abc b B) { echo "[$out]" } else { echo wrong }'
+[[ $rc = 0 && $out = '[aBc]' && -z $err && -z $rerr ]]; chk regexresult.1
 
 run_sash 'str out=old
-if out=$(sub abc z X) { echo wrong } else { echo "$?:[$out]" }'
-[[ $rc = 0 && $out = '1:[abc]' && -z $err && -z $rerr ]]; chk regexresult.2
+if out=$(sub abc z X) { echo wrong } else { echo "miss:[$out]" }'
+[[ $rc = 0 && $out = 'miss:[abc]' && -z $err && -z $rerr ]]; chk regexresult.2
 
 run_sash 'if out=$(sub abc b b) { echo "matched:[$out]" } else { echo wrong }'
 [[ $rc = 0 && $out = 'matched:[abc]' && -z $err && -z $rerr ]]; chk regexresult.3
 
-run_sash 'if out=$(gsub abab b B) { echo "$?:[$out]" } else { echo wrong }'
-[[ $rc = 0 && $out = '0:[aBaB]' && -z $err && -z $rerr ]]; chk regexresult.4
+run_sash 'if out=$(gsub abab b B) { echo "[$out]" } else { echo wrong }'
+[[ $rc = 0 && $out = '[aBaB]' && -z $err && -z $rerr ]]; chk regexresult.4
 
-run_sash 'if out=$(gsub abc z X) { echo wrong } else { echo "$?:[$out]" }'
-[[ $rc = 0 && $out = '1:[abc]' && -z $err && -z $rerr ]]; chk regexresult.5
+run_sash 'if out=$(gsub abc z X) { echo wrong } else { echo "miss:[$out]" }'
+[[ $rc = 0 && $out = 'miss:[abc]' && -z $err && -z $rerr ]]; chk regexresult.5
 
 run_sash 'if out=$(sub "" "^$" "") { echo "matched:[$out]" } else { echo wrong }'
 [[ $rc = 0 && $out = 'matched:[]' && -z $err && -z $rerr ]]; chk regexresult.6
@@ -1703,15 +1704,15 @@ run_sash 'if out=$(sub "" "^$" "") { echo "matched:[$out]" } else { echo wrong }
 run_sash 'if out=$(gsub ab "^" X) { echo "matched:[$out]" } else { echo wrong }'
 [[ $rc = 0 && $out = 'matched:[Xab]' && -z $err && -z $rerr ]]; chk regexresult.7
 
-run_sash 'if out=$(match abc123 "[0-9]+") { echo "$?:[$out]" } else { echo wrong }'
-[[ $rc = 0 && $out = '0:[123]' && -z $err && -z $rerr ]]; chk regexresult.8
+run_sash 'if out=$(match abc123 "[0-9]+") { echo "[$out]" } else { echo wrong }'
+[[ $rc = 0 && $out = '[123]' && -z $err && -z $rerr ]]; chk regexresult.8
 
 run_sash 'if out=$(match abc "^") { echo "matched:[$out]" } else { echo wrong }'
 [[ $rc = 0 && $out = 'matched:[]' && -z $err && -z $rerr ]]; chk regexresult.9
 
 run_sash 'str out=old
-if out=$(match abc z) { echo wrong } else { echo "$?:[$out]" }'
-[[ $rc = 0 && $out = '1:[]' && -z $err && -z $rerr ]]; chk regexresult.10
+if out=$(match abc z) { echo wrong } else { echo "miss:[$out]" }'
+[[ $rc = 0 && $out = 'miss:[]' && -z $err && -z $rerr ]]; chk regexresult.10
 
 run_sash 'str out=$(sub abc a X); echo "$out"'
 [[ $rc != 0 && $err == *SB4018* && $err == *'`sub`'* && $err == *boolean* ]]; chk regexresult.11
@@ -1747,8 +1748,8 @@ run_sash 'if str out=$(sub abc a X) { echo "$out" }'
 run_sash 'out=$(sub abc z X) || echo "miss:[$out]"'
 [[ $rc = 0 && $out = 'miss:[abc]' && -z $err && -z $rerr ]]; chk regexresult.21
 
-run_sash 'if ! out=$(match abc z) { echo "$?:[$out]" } else { echo wrong }'
-[[ $rc = 0 && $out = '0:[]' && -z $err && -z $rerr ]]; chk regexresult.22
+run_sash 'if ! out=$(match abc z) { echo "miss:[$out]" } else { echo wrong }'
+[[ $rc = 0 && $out = 'miss:[]' && -z $err && -z $rerr ]]; chk regexresult.22
 
 run_sash 'str text=aa
 while _out=$(sub "$text" a "") { echo "[$_out]"; text=$_out }

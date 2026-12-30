@@ -25,7 +25,7 @@ for invalid in "" word " 1" "1 " + - 0x 0b2 0o8 1.0 9223372036854775808 -9223372
     if attest invalid (( rejected = invalid / divisor )) {
         echo invalid-accepted
     } else {
-        echo "invalid:$?:$rejected"
+        echo "invalid:$rejected"
     }
 }
 str braced=12

@@ -3,4 +3,4 @@ ERR {
     exit 31
 }
 - exec >prefix.out <missing/file >later.out
-echo wrong
+echo continued

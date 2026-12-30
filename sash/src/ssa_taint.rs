@@ -553,7 +553,7 @@ impl TaintOutcomes {
         }
         match inst {
             SsaInst::Command {
-                kind: BuiltinCmd::NegateTestResult,
+                kind: BuiltinCmd::NegateTestResult | BuiltinCmd::InvertBranch,
                 ..
             } => self.0.swap(0, 1),
             SsaInst::AttemptEnd { failed: true } => self.reset(Some(false)),

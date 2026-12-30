@@ -8,6 +8,7 @@ use crate::ScFinding;
 use std::collections::{HashMap, HashSet};
 use tree_sitter::Node;
 
+mod arith_conditions;
 mod cases;
 mod modifiers;
 
@@ -469,6 +470,10 @@ fn convert_node(
         "ERROR" => {
             return convert_error_node(node, source, patches, prefix_lines, annotate, collections);
         }
+        // DD#31: a condition is a comparison, never a bare integer. Only
+        // insertions, so the reads inside still take their dispositions.
+        "compound_statement" => arith_conditions::convert_compound(node, source, patches),
+        "c_style_for_statement" => arith_conditions::convert_c_for(node, source, patches),
         _ => {}
     }
 

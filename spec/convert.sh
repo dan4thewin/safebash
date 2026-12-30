@@ -6,7 +6,7 @@ set -eu
 # Run only in native mode to avoid 3× redundancy.
 [[ ${SASH_MODE:-native} != native ]] && exit 0
 setup convert
-plan=422
+plan=433
 echo "1..$plan" >&3
 
 set +e
@@ -1295,11 +1295,12 @@ echo $y'
 [[ $rc = 0 && $out == *'CHECK: prefix'* && $out == *'$(( ++i ))'* ]]; chk 57.162
 
 # 57.163 `(( ++i ))` as an `if` condition is the same compound_statement node
-#        as the bare statement form — only the parent field distinguishes them
+#        as the bare statement form — only the parent field distinguishes them.
+#        The prefix stays; only the DD#31 comparison is added.
 run_convert '#!/bin/bash
 declare -i i=0
 if (( ++i )); then echo hi; fi'
-[[ $rc = 0 && $out == *'CHECK: prefix'* && $out == *'(( ++i ))'* ]]; chk 57.163
+[[ $rc = 0 && $out == *'CHECK: prefix'* && $out == *'(( ++i != 0 ))'* ]]; chk 57.163
 
 # ---- DD#118: the converter must emit the explicit test spellings ----
 
@@ -1479,12 +1480,13 @@ if [[ $? == 0 ]]; then echo ok; fi'
 [[ $rc = 0 && $out == *'"$(status)"'* && $out != *'"$(status)  # was'* && -z $err ]]; chk 57.187
 
 # 57.188 round trip: the conversions above compile and print what bash does
+# (the `$?` read sits in an elif since journal 751)
 run_convert '#!/bin/bash
 declare -i n=3
 if [[ $n == 3 ]]; then echo yes; fi
 for (( i=0; i<1; i++ )); do
-  /bin/true
-  if [[ $? == 0 && $i == 0 ]]; then echo body; fi
+  if /bin/false; then echo wrong
+  elif [[ $? == 1 && $i == 0 ]]; then echo body; fi
 done'
 converted=$out
 run_sash "$converted"
@@ -2771,20 +2773,22 @@ echo $x' $'a\nb\n1'; chk cv713.3
 cv713_roundtrip 'echo "a
 $HOME" | wc -l' 2; chk cv713.4
 
-cv713_roundtrip '/bin/true
-echo "rc=$?"' rc=0; chk cv713.5
+# cv713.5-9 and cv713.53 read a failure's status: since journal 751 only a
+# failure has one, and only its handler may read it.
+cv713_roundtrip 'if /bin/false; then echo wrong; else
+echo "rc=$?"; fi' rc=1; chk cv713.5
 
-cv713_roundtrip '/bin/true; x=$?; echo "first x=$x"
-echo "again x=$x"' $'first x=0\nagain x=0'; chk cv713.6
+cv713_roundtrip '/bin/false || x=$?; echo "first x=$x"
+echo "again x=$x"' $'first x=1\nagain x=1'; chk cv713.6
 
-cv713_roundtrip '/bin/true
-if [ $? = 0 ]; then echo yes2; fi' yes2; chk cv713.7
+cv713_roundtrip 'if /bin/false; then echo wrong
+elif [ $? = 1 ]; then echo yes2; fi' yes2; chk cv713.7
 
-cv713_roundtrip '/bin/true
-[[ $? == 0 ]] && echo ok' ok; chk cv713.8
+cv713_roundtrip 'if /bin/false; then echo wrong; else
+[[ $? == 1 ]] && echo ok; fi' ok; chk cv713.8
 
-cv713_roundtrip '/bin/true
-x=$?; echo "after x=$x"' 'after x=0'; chk cv713.9
+cv713_roundtrip 'if /bin/false; then echo wrong; else
+x=$?; echo "after x=$x"; fi' 'after x=1'; chk cv713.9
 
 cv713_capture_refusal 'x="p
 q$(a[0]=1; echo ${a[0]})"
@@ -3074,9 +3078,8 @@ cv713_roundtrip 'printf "%s|" "$\
 1" "$\
 {1}"' 'arg|arg|' arg; chk cv713.52
 
-cv713_roundtrip '/bin/true
-printf "%s|" "$\
-?"' '0|'; chk cv713.53
+cv713_roundtrip '/bin/false || printf "%s|" "$\
+?"' '1|'; chk cv713.53
 
 cv713_roundtrip 'x=value
 printf "%s|" "$\
@@ -3408,6 +3411,83 @@ converted=$out bad=0
 [[ $rc = 0 && -z $err && $converted = $'echo "a\eb"' ]] || bad=1
 SASH_MODE=native run_sash "$converted"
 [[ $bad = 0 && $rc != 0 && -z $out && $err = "-c:1:8: error [SB4081] the source holds U+001B, a control character — TAB and LF are the only ones a program's text may hold, because a reader cannot see the rest for what they are; remove it, or write \`\$'\\u001B'\` to put one in a string" ]]; chk 57.263
+
+
+# cv751.1-11: DD#31 makes an arithmetic condition a truth value, so the
+# converter adds the comparison bash leaves implicit (journal 751). Each row
+# pins the converted text, then round-trips it through bash and both backends.
+cv751_roundtrip() {
+    local source=$1 expected=$2 fragment bad=0
+    shift 2
+    run_convert "$source"
+    for fragment in "$@"; do
+        [[ $out == *"$fragment"* ]] || bad=1
+    done
+    cv713_roundtrip "$source" "$expected" || bad=1
+    [[ $bad = 0 ]]
+}
+
+# a constant condition becomes the in-process `:` (sash's own advice)
+cv751_roundtrip 'if (( 1 )); then echo one; fi
+if (( 0 )); then echo wrong; else echo zero; fi' $'one\nzero' \
+    'if :; then echo one' 'if ! :; then echo wrong'; chk cv751.1
+
+cv751_roundtrip 'declare -i n=2
+if (( n )); then echo nonzero; fi
+if (( !n )); then echo wrong; else echo notzero; fi' $'nonzero\nnotzero' \
+    '(( n != 0 ))' '(( n == 0 ))'; chk cv751.2
+
+# `&&` and `||` pass the rule to each side; a comparison is left alone
+cv751_roundtrip 'declare -i a=1 b=2
+if (( a && b > 1 )); then echo both; fi
+if (( !a || b )); then echo either; fi' $'both\neither' \
+    '(( a != 0 && b > 1 ))' '(( a == 0 || b != 0 ))'; chk cv751.3
+
+# an operator binding looser than `!=` is parenthesized; a tighter one is not
+cv751_roundtrip 'declare -i a=6 b=3
+if (( a & b )); then echo bits; fi
+if (( a - b )); then echo differ; fi
+if (( a ? b : 0 )); then echo tern; fi' $'bits\ndiffer\ntern' \
+    '(( (a & b) != 0 ))' '(( a - b != 0 ))' '(( (a ? b : 0) != 0 ))'; chk cv751.4
+
+cv751_roundtrip 'declare -i x=4
+if (( x << 1 )); then echo shift; fi
+if (( x % 2 )); then echo wrong; else echo even; fi' $'shift\neven' \
+    '(( x << 1 != 0 ))' '(( x % 2 != 0 ))'; chk cv751.5
+
+cv751_roundtrip 'declare -i n=0
+if (( (n) )); then echo wrong; else echo paren; fi
+if (( (!n) )); then echo negparen; fi' $'paren\nnegparen' \
+    '(( (n) != 0 ))' '(( (n == 0) ))'; chk cv751.6
+
+cv751_roundtrip 'declare -i n=3
+while (( n )); do n=$(( n - 1 )); done
+echo "n=$n"
+until (( !n )); do echo never; done' 'n=0' \
+    'while (( n != 0 ))' 'until (( n == 0 ))'; chk cv751.7
+
+cv751_roundtrip 'for (( i = 3; i; i-- )); do echo "i=$i"; done' $'i=3\ni=2\ni=1' \
+    'for (( i = 3; i != 0; i-- ))'; chk cv751.8
+
+# an `&&`/`||` operand's status is read too
+cv751_roundtrip 'declare -i n=2
+(( n )) && echo and
+(( !n )) || echo or' $'and\nor' \
+    '(( n != 0 )) && echo and' '(( n == 0 )) || echo or'; chk cv751.9
+
+# only a comma list's last element is the truth value
+cv751_roundtrip 'declare -i n=0
+if (( n++, n )); then echo "comma $n"; fi' 'comma 1' \
+    '(( n++, n != 0 ))'; chk cv751.10
+
+# the comparison wraps an assignment whole; sash then refuses the mutation in
+# a condition, but the text a reader takes away keeps bash's meaning
+run_convert 'declare -i a=5 c=0
+if (( c = a - 5 )); then echo wrong; else echo "assign $c"; fi'
+converted=$out
+SASH_MODE=native run_sash "$converted"
+[[ $converted == *'(( (c = a - 5) != 0 ))'* && $rc != 0 \
+   && $err == *'error [SB5007] mutation of c not allowed in condition'* ]]; chk cv751.11
 
 set -e
 tally

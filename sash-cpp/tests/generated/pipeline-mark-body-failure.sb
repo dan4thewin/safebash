@@ -6,7 +6,7 @@ fn broken {
     return 7
 }
 if - broken | /bin/cat {
-    echo "body:$?"
+    echo "body"
 } else {
     echo wrong
 }

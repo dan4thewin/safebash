@@ -4186,29 +4186,23 @@ collect
 for person in saved { echo ${person:!} }'
 [[ $rc != 0 && $err == *SB5067* && $err == *'collect'* ]]; chk globintro.3
 
+# atteststatus.1-2 no longer read the attest's status (journal 751: only a
+# failure has one, and a builtin's failure reports none of its own).
 run_sash 'array values=(bad)
 if attest value in values [[ $value == good ]] { echo wrong }
-else { echo "failed:$?" }
-if /bin/false { echo wrong } else {
-    if attest value in values p? { echo "passed:$?" } else { fail }
-}
+else { echo failed }
+if attest value in values p? { echo passed } else { fail }
 array empty=()
-if /bin/false { echo wrong } else {
-    if attest value in empty p? { echo "empty:$?" } else { fail }
-}'
-[[ $rc == 0 && $out == $'failed:1\npassed:0\nempty:0' ]]; chk atteststatus.1
+if attest value in empty p? { echo empty } else { fail }'
+[[ $rc == 0 && $out == $'failed\npassed\nempty' ]]; chk atteststatus.1
 
 run_sash 'map values=([key]=bad)
 if attest key value in values [[ $key == key && $value == good ]] { echo wrong }
-else { echo "failed:$?" }
-if /bin/false { echo wrong } else {
-    if attest key value in values p? { echo "passed:$?" } else { fail }
-}
+else { echo failed }
+if attest key value in values p? { echo passed } else { fail }
 map empty=()
-if /bin/false { echo wrong } else {
-    if attest key value in empty p? { echo "empty:$?" } else { fail }
-}'
-[[ $rc == 0 && $out == $'failed:1\npassed:0\nempty:0' ]]; chk atteststatus.2
+if attest key value in empty p? { echo empty } else { fail }'
+[[ $rc == 0 && $out == $'failed\npassed\nempty' ]]; chk atteststatus.2
 
 # dispose.N: DD#128 rule 9 (SB5114; DG 2026-12-09, with appends and the
 # pipeline failure edge ruled 2026-12-14). A write to a binding that still

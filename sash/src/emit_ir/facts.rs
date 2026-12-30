@@ -467,6 +467,7 @@ fn builtin(value: BuiltinCmd) -> &'static str {
     match value {
         BuiltinCmd::Write => "write",
         BuiltinCmd::NegateTestResult => "negate_test_result",
+        BuiltinCmd::InvertBranch => "invert_branch",
         BuiltinCmd::SetTestFromStatus => "set_test_from_status",
         BuiltinCmd::SetTestFromPipe => "set_test_from_pipe",
         BuiltinCmd::LetExit => "let_exit",

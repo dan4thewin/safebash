@@ -14,13 +14,13 @@ echo valid
 
 str scalar=bad
 if attest scalar [[ $scalar == good ]] { echo wrong }
-else { echo "scalar:$?" }
+else { echo "scalar" }
 array stops=(bad "")
 if attest part in stops [[ ${part:?late-cell-ran} == good ]] { echo wrong }
-else { echo "array:$?" }
+else { echo "array" }
 if attest key value in table [[ $key == a && $value == one ]] { echo wrong }
-else { echo "map:$?" }
+else { echo "map" }
 array patterns=('^[a-z]+$' '[')
 if attest pattern in patterns r? { echo wrong }
-else { echo "regex:$?" }
+else { echo "regex" }
 echo done

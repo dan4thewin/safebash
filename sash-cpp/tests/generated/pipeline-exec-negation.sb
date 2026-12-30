@@ -1,5 +1,5 @@
 if : | ! @EXEC_TARGET@ {
-    echo "negated:$?"
+    echo "negated"
 } else {
     echo wrong
 }

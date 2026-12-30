@@ -1,5 +1,6 @@
 title: "Bug: a comma's non-final part is checked only on an unsplit comma in a condition — `(( a, a++ ))`, `if (( a, a++, a<3 ))` and `(( a<3, a>1 ))` compile, though DD#31 says each non-final part must be a mutation"
-status: open
+status: done
+outcome: pushed
 priority: P3
 kind: bug
 component: [sash]
@@ -165,3 +166,17 @@ Every row of the first table and of pc8 is unchanged: pc1, pc4 and pc7 print
 `a=0`; m3, m4 and m5 `a=1`; c1 and c5 `y a=1`; c4 `w1 w2 a=3`; c3 is SB5007
 with the bare-statement advice at 2:4; pc8 gives the non-final message.
 Gates 1, 2 and 5-8 stay open.
+
+## Resolution, 2026-12-30
+
+Landed in native and C with `q-arith-test-statement-status`
+([journal 751](../journal/751-only-a-failure-has-a-status.md)). One check on
+the comma, in every position, gives pc8's message for each row of the first
+table: pc1, pc2 (in the background), pc4, pc7, m3, m4, c1, c2, c4 and c5 are
+31.197-31.206. c3 gets it too, without the bare-statement advice (31.207). A
+statement comma's final part is checked as a statement, so m5 is SB5007
+"value a as bare statement has no effect" (31.208), and so is cov.259's
+unused `1` (31.209). w1 keeps its write and prints `y` (31.191). cov.259
+keeps its write on a legal tail, `(( (a+=2), b = 1 ))`, and prints `3 1`.
+31.57 now asserts the final-part message and cov.2 the non-final one, the
+rule each comment names.

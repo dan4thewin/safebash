@@ -36,13 +36,13 @@ int value=$(forward_int)
 echo "integer:$value"
 forward_void
 if forward_external { echo wrong } else { echo "external:$?" }
-if forward_echo { echo "echo:$?" }
-if forward_write { echo "write:$?" }
-if forward_noop { echo "noop:$?" }
+if forward_echo { echo "echo" }
+if forward_write { echo "write" }
+if forward_noop { echo "noop" }
 array values=(old)
 if forward_slot token =values { echo wrong } else { echo "slot:$?:${values[0]}" }
 for label in data eof {
-    if forward_read { echo "$label:true:$?" } else { echo "$label:false:$?" }
+    if forward_read { echo "$label:true" } else { echo "$label:false:$?" }
 }
 if captured=$(forward_read 2>capture.err) {
     echo wrong

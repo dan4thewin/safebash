@@ -76,9 +76,12 @@ a direct `$(<file)` read, and DD135's `$(mkdtemp [DIR])`:
   existing DD#55 handling-position rule), so `if x=$(cmd) { … } else { echo $? }`
   reads the real failing code in the else branch;
 - `!`, `else`, and `$?`-first-in-branch behave **identically to a plain command
-  condition** — in particular the negated spelling `if ! x=$(cmd) { … }`
+  condition**. ~~in particular the negated spelling `if ! x=$(cmd) { … }`
   replaces `$?` with the negated boolean (0/1), losing the magnitude, exactly
-  like `if ! cmd`. To read the numeric code in-branch, use the non-negated
+  like `if ! cmd`.~~ Since journal 751 a negated condition leaves no status in
+  either branch (SB5012, DD55 rule 4), exactly like `if ! cmd`: its then body
+  runs on success, and its else body follows a negation's fixed failure.
+  To read the numeric code in-branch, use the non-negated
   `if x=$(cmd) { use $x } else { echo "failed: $?" }` form.
 
 ### Scope
@@ -143,7 +146,8 @@ otherwise-legal redirected calls. No new function annotation is needed.
 Invoke the function **once**. On return, use its explicit DD74 status:
 zero is true, nonzero is false. Do not test the output's emptiness or the
 last internal command's status. Preserve the full returned status for the
-existing handling-position `$?`; negation retains its existing 0/1 rule.
+existing handling-position `$?`; ~~negation retains its existing 0/1 rule~~
+a negated condition has no status to read (journal 751).
 A false return still binds this attempt's stdout, possibly empty or partial,
 not the target's previous value. Existing capture byte/newline handling stays.
 
@@ -340,10 +344,13 @@ void/integer and invalid-shape diagnostics; no new code is selected here.
 ## Tests
 
 `spec/capture_cond.sh` 88.1–88.18: success/failure branches, `$?`-in-else real
-code, negated form, `$?`-first-in-then, pipeline + pipefail status, `while`
+code, negated form, ~~`$?`-first-in-then~~, pipeline + pipefail status, `while`
 form, bare-external head (88.17), taint bless (SB5020), dead-var (SB5050), the
-`!` vs `else` `$?`-magnitude contrast (88.15/16), and the exclusions with their
+~~`!` vs `else` `$?`-magnitude contrast (88.15/16)~~ `else` reading the real
+code (88.16), and the exclusions with their
 messages (~~user-fn /~~ concat / intrinsic / builtin / literal → SB4025).
+Journal 751 retired 88.4 (a then body read `0`) and 88.15 (a negated then
+body read `0`): both are SB5012 now, pinned by errors.sh st.6 and st.7.
 Journal 236 records that original scope. Inventory function cases by their
 actual result kind before changing specs: void/integer refusals remain,
 while named-predicate refusals need new contracts at fresh ids.

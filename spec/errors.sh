@@ -3,7 +3,7 @@
 set -eu
 . common.sh
 setup errors
-plan=857
+plan=870
 echo "1..$plan" >&3
 
 set +e
@@ -2840,21 +2840,20 @@ rm -f sash_rdr_ap
 # "no preceding command" — naming the one thing that had just happened. Its
 # two sibling predicates (`stmt_backgrounds_job`, `stmt_reaps_child`) both
 # peel the wrapper already, and the first of those carries a doc recording
-# this exact fault being fixed for `$!`.
+# this exact fault being fixed for `$!`. Only a failure has a status now
+# (journal 751), so these read a redirected command's failure.
 rm -f sash_rdr_st
-run_sash '/bin/echo hi > sash_rdr_st
+run_sash 'if /bin/sh -c "exit 3" > sash_rdr_st { echo wrong } else {
 int x = $(status)
-echo "st=$x"'
-[[ $rc = 0 && $out = "st=0" && -z $err ]]; chk rdr.42
-run_sash '/bin/echo hi > sash_rdr_st
-echo $?'
-[[ $rc = 0 && $out = "0" && -z $err ]]; chk rdr.43
+echo "st=$x" }'
+[[ $rc = 0 && $out = "st=3" && -z $err ]]; chk rdr.42
+run_sash '/bin/sh -c "exit 3" > sash_rdr_st || echo $?'
+[[ $rc = 0 && $out = "3" && -z $err ]]; chk rdr.43
 # rdr.44 the status is still readable when the `$?` is itself inside the
 # redirected statement
-run_sash '/bin/true
-/bin/echo $? > sash_rdr_st
+run_sash '/bin/false || /bin/echo $? > sash_rdr_st
 /bin/cat sash_rdr_st'
-[[ $rc = 0 && $out = "0" && -z $err ]]; chk rdr.44
+[[ $rc = 0 && $out = "1" && -z $err ]]; chk rdr.44
 # rdr.45 suppression is NOT peeled, and must not be. DD#55: "`$?` is not
 # available after `- cmd` — reading `$?` after `-` is a compile error. You
 # said you don't care; you don't get to inspect it." 55.15 pins the
@@ -2912,7 +2911,7 @@ run_sash 'if ! [[ -n x ]] >/dev/null { echo y } else { echo n }'
 [[ $rc != 0 && -z $out \
    && $err == *':1:6: error [SB4046] a redirect cannot attach to a `[[ … ]]` test'* ]]; chk rdr.50
 # rdr.51 `if ! (( … )) >f`
-run_sash 'if ! (( 1 )) >/dev/null { echo y } else { echo n }'
+run_sash 'if ! (( 1 == 1 )) >/dev/null { echo y } else { echo n }'
 [[ $rc != 0 && -z $out \
    && $err == *':1:6: error [SB4046] a redirect cannot attach to an arithmetic test'* ]]; chk rdr.51
 # rdr.52 `if ! x=b >f`
@@ -3483,23 +3482,23 @@ exit $n'
 # DD#111: `$?` is sugar for `$(status)`, which is int-returning. These pin the
 # int-ness at the sinks. Nothing caught it before: neutering `status` out of
 # `is_int_returning_intrinsic` broke `int x=$?` / `exit $?` / `wait $?` with a
-# FULLY GREEN sweep. `(( 0 ))` is the non-aborting way to set a failing status.
-run_sash '(( 0 ))
+# FULLY GREEN sweep. A failing condition is the non-aborting way to reach a
+# failure's status.
+run_sash 'if /bin/false { echo wrong } else {
 int n=$?
-echo "[$n]"'
+echo "[$n]" }'
 [[ $rc = 0 && $out = "[1]" && -z $err ]]; chk isink.13
 
-run_sash '(( 0 ))
-exit $?'
+run_sash '/bin/false || exit $?'
 [[ $rc = 1 && -z $err ]]; chk isink.14
 
 # ...and the intrinsic spelling must type identically to the punctuation. This
 # is the DD#111 invariant itself: after the desugar they are the same node, so
 # a divergence here means a construction site was not routed through
 # `magic_sugar_expansion`.
-run_sash '(( 0 ))
+run_sash 'if /bin/false { echo wrong } else {
 int n=$(status)
-echo "[$n]"'
+echo "[$n]" }'
 [[ $rc = 0 && $out = "[1]" && -z $err ]]; chk isink.15
 
 # --- DD#120: the invoker's channel -------------------------------------
@@ -3695,10 +3694,10 @@ echo "[$s]"'
 
 # csc.29 control: a value intrinsic IS the right thing when it is the whole
 #        substitution — the descent must not reject what it now walks into
-run_sash '/bin/true
+run_sash 'if /bin/sh -c "exit 3" { echo wrong } else {
 int n=$(status)
-echo "[$n]"'
-[[ $rc = 0 && $out = "[0]" && -z $err ]]; chk csc.29
+echo "[$n]" }'
+[[ $rc = 0 && $out = "[3]" && -z $err ]]; chk csc.29
 
 # csc.30 control: a value intrinsic among several statements is the statement
 #        list SB5113 refuses (DD#139), not SB5073's statement-position sentence
@@ -4029,7 +4028,7 @@ run_sash "echo \"\$(echo \$'\\101\\cA')\""
 # 2026-10-29), so on a void function, or on a capture that binds an `-> int`
 # function's int, it has nothing to discard: SB4076. The ids that spelled one
 # of those now pin the rejection; the rest keep their programs.
-run_sash 'fn speak { if (( 1 )) { /bin/false }; echo hello }
+run_sash 'fn speak { if : { /bin/false }; echo hello }
 - speak
 echo after'
 [[ $rc != 0 && -z $out && $err == *':2:1: error [SB4076]'* \
@@ -4144,14 +4143,14 @@ echo $(descend 1)'
 
 # A later prefix must not uncheck blocks emitted by an earlier capture. `safe`
 # returns a status, so `- safe` is legal and discards it.
-run_sash 'fn count -> int { if (( 1 )) { /bin/false }; return 7 }
+run_sash 'fn count -> int { if : { /bin/false }; return 7 }
 fn safe { echo hello; return 1 }
 int n=$(count)
 - safe
 echo "$n"'
 [[ $rc = 1 && -z $out && -z $err && $rerr == *'command failed (exit 1)'* ]]; chk supval.15
 
-SASH_CFLAGS=--no-taint run_sash 'fn speak { if (( 1 )) { /bin/false }; echo token }
+SASH_CFLAGS=--no-taint run_sash 'fn speak { if : { /bin/false }; echo token }
 fn safe { echo hello; return 1 }
 str x=$(speak)
 - safe
@@ -4170,12 +4169,12 @@ str x=$(- /bin/echo $(boom))
 echo "[$x]"'
 [[ $rc = 1 && -z $out && -z $err && $rerr == *'/bin/false: command failed (exit 1)'* ]]; chk migratea.63
 
-SASH_CFLAGS=--no-taint run_sash 'fn boom { if (( 1 )) { /bin/false }; echo token }
+SASH_CFLAGS=--no-taint run_sash 'fn boom { if : { /bin/false }; echo token }
 - /bin/echo $(boom)
 echo after'
 [[ $rc = 1 && -z $out && -z $err && $rerr == *'/bin/false: command failed (exit 1)'* ]]; chk migratea.64
 
-SASH_CFLAGS=--no-taint run_sash 'fn speak { if (( 1 )) { /bin/false }; echo token }
+SASH_CFLAGS=--no-taint run_sash 'fn speak { if : { /bin/false }; echo token }
 str x=$(- speak 2>&1)
 echo "[$x]"'
 [[ $rc != 0 && -z $out && $err == *':2:9: error [SB4076]'* \
@@ -4200,8 +4199,8 @@ if x=$(- speak) { echo "$x" }'
 # refuses the list (supval.25) before its result kind could be weighed.
 run_sash 'fn safe { echo hello; return 1 }
 int choose=1
-if (( choose )) {
-if (( choose )) { /bin/false }
+if (( choose != 0 )) {
+if (( choose != 0 )) { /bin/false }
 } else { - safe }
 echo after'
 [[ $rc = 1 && -z $out && -z $err && $rerr == *'command failed (exit 1)'* ]]; chk supval.28
@@ -4400,10 +4399,103 @@ echo after'
 
 run_sash 'if /bin/true { echo branch; }; echo "$?"'
 [[ $rc != 0 && -z $out && $err == *SB5012* && $err == *'handling scope has ended'* ]]; chk diagmsg.2
-run_sash '/bin/true; str saved="$?"; echo "$saved $?"'
-[[ $rc != 0 && -z $out && $err == *SB5012* && $err == *'already been consumed'* ]]; chk diagmsg.3
-run_sash 'if /bin/true { echo "$?"; echo "$?"; }'
-[[ $rc != 0 && -z $out && $err == *SB5012* && $err == *'already been consumed'* ]]; chk diagmsg.4
+# diagmsg.3-4 (a second read was "already consumed") retired in journal 751:
+# a read no longer consumes; the status is gone after its statement (st.9).
+
+# st.1-st.16: only a failure has a status (journal 751, DD#55). It is read
+# first in the branch that handles the failure, and holds the failing
+# command's own code; anywhere else the read is SB5012, with the reason.
+run_sash 'if /bin/sh -c "exit 3" { echo wrong } else { echo "else $?" }
+if /bin/sh -c "exit 4" { echo wrong } elif (( $? == 4 )) { echo "elif 4" }
+/bin/sh -c "exit 5" || echo "or $?"
+/bin/sh -c "exit 6" || { echo "block $?" }'
+[[ $rc = 0 && $out = $'else 3\nelif 4\nor 5\nblock 6' && -z $err ]]; chk st.1
+
+# an until body handles its condition's failure, on every pass
+run_sash 'int n=0
+fn ready { if (( n >= 2 )) { return 0 } else { return 5 } }
+until ready { echo "until $?"; n=$(( n + 1 )) }
+echo "n=$n"'
+[[ $rc = 0 && $out = $'until 5\nuntil 5\nn=2' && -z $err ]]; chk st.2
+
+# a read does not consume: the first statement may read it again
+run_sash 'if /bin/sh -c "exit 3" { echo wrong } else { echo "$? $?" }'
+[[ $rc = 0 && $out = '3 3' && -z $err ]]; chk st.3
+
+# a branch that runs on success has no status to read
+run_sash 'if /bin/true { echo $? }'
+[[ $rc != 0 && -z $out && $err == *':1:21: error [SB5012]'* \
+   && $err == *'runs only when its condition succeeds'* ]]; chk st.4
+
+run_sash '/bin/true && echo $?'
+[[ $rc != 0 && -z $out && $err == *':1:19: error [SB5012]'* \
+   && $err == *'runs only when its condition succeeds'* ]]; chk st.5
+
+# a capture condition is no exception (88.4 read 0 here)
+run_sash 'if x=$(/bin/echo hi) { echo "status $?" }
+attest x [[ -n $x ]]; /bin/echo "$x"'
+[[ $rc != 0 && -z $out && $err == *':1:29: error [SB5012]'* \
+   && $err == *'runs only when its condition succeeds'* ]]; chk st.6
+
+# nor is `!`, whose branch runs when the command fails (88.15 read 0 here)
+run_sash 'if ! x=$(/bin/sh -c "/bin/echo o; exit 7") { /bin/echo "neg $?" }
+attest x [[ -n $x ]]; /bin/echo "x=[$x]"'
+[[ $rc != 0 && -z $out && $err == *':1:56: error [SB5012]'* \
+   && $err == *'under `!`, the condition succeeds when the command fails'* ]]; chk st.7
+
+# a builtin's failure reports no status of its own
+run_sash 'str v=a
+if [[ $v == b ]] { echo wrong } else { echo $? }'
+[[ $rc != 0 && -z $out && $err == *':2:45: error [SB5012]'* \
+   && $err == *'may report no status of its own'* ]]; chk st.8
+
+# the status does not outlive the statement that first reads it
+# (diagmsg.3-4 called the second read "already consumed")
+run_sash 'if /bin/sh -c "exit 3" { echo wrong } else {
+    echo first
+    echo $?
+}'
+[[ $rc != 0 && -z $out && $err == *':3:10: error [SB5012]'* \
+   && $err == *'does not carry past the statement that set it'* ]]; chk st.9
+
+# nor does a success's (nonvoid.3 read it after an unhandled call)
+run_sash '/bin/true
+echo "st $?"'
+[[ $rc != 0 && -z $out && $err == *':2:6: error [SB5012]'* \
+   && $err == *'does not carry past the statement that set it'* ]]; chk st.10
+
+# every command that can fail must report: here the `[[ ]]` side of `&&`
+run_sash 'str v=a
+if /bin/true && [[ $v == b ]] { echo wrong } else { echo $? }'
+[[ $rc != 0 && -z $out && $err == *':2:58: error [SB5012]'* \
+   && $err == *'may report no status of its own'* ]]; chk st.11
+
+# `!` turns an external's success into the failure, which has no code
+run_sash 'if ! /bin/true { echo wrong } else { echo $? }'
+[[ $rc != 0 && -z $out && $err == *':1:43: error [SB5012]'* \
+   && $err == *'may report no status of its own'* ]]; chk st.12
+
+# a lookup is a builtin: its miss has no code either
+run_sash 'if x=$(getenv SASH_SPEC_UNSET) { echo wrong } else { echo "$? [${x:!}]" }'
+[[ $rc != 0 && -z $out && $err == *':1:59: error [SB5012]'* \
+   && $err == *'may report no status of its own'* ]]; chk st.13
+
+# a loop inside the handler repeats the read
+run_sash 'if /bin/false { echo wrong } else {
+    for x in a b { echo "$x $?" }
+}'
+[[ $rc != 0 && -z $out && $err == *':2:25: error [SB5012]'* \
+   && $err == *'a loop repeats this position'* ]]; chk st.14
+
+# a later read neither handles a lookup nor sees its status (lookup.55-56
+# asserted SB4018 here: the read is refused on its own now)
+run_sash 'x=$(getenv SASH_SPEC_SET); int code=$?; echo "${x:!}:$code"'
+[[ $rc != 0 && -z $out && $err == *':1:37: error [SB5012]'* \
+   && $err == *'does not carry past the statement that set it'* ]]; chk st.15
+
+run_sash 'x=$(arg 1); int code=$?; echo "${x:!}:$code"' alpha
+[[ $rc != 0 && -z $out && $err == *':1:22: error [SB5012]'* \
+   && $err == *'does not carry past the statement that set it'* ]]; chk st.16
 
 # DD101: lookup.27 now pins rejection of a consumed, source-discarded lookup.
 
@@ -4427,11 +4519,8 @@ run_sash 'fn f { return 3 }
 echo after'
 [[ $rc != 0 && -z $out && $err == *':2:14: error [SB4016]'* ]]; chk nonvoid.2
 
-# reading `$?` afterwards does not handle it
-run_sash 'fn f { return 3 }
-f
-echo "st $?"'
-[[ $rc != 0 && -z $out && $err == *':2:1: error [SB4016]'* ]]; chk nonvoid.3
+# nonvoid.3 (reading `$?` afterwards does not handle it) retired in journal
+# 751: that read is refused on its own (st.10).
 
 # inside a function body (g itself falls off the end, so it is void)
 run_sash 'fn f { return 3 }
@@ -4705,23 +4794,26 @@ SASH_CFLAGS=--no-taint run_sash 'if x=$(/bin/echo $(/bin/false) | /bin/cat) { ec
 echo done'
 [[ $rc = 0 && $out = $'no\ndone' && -z $err && $rerr == *'/bin/false: command failed (exit 1)'* ]]; chk noreach.13
 
-# noreach.14 a capture in an arithmetic test's operand
+# noreach.14 a capture in an arithmetic test's operand, under a `-` that
+#            reaches the test through its list. Source `- (( … ))` is SB4014
+#            since journal 751, and that refusal proves nothing about this
+#            barrier.
 SASH_CFLAGS=--no-taint run_sash 'map m
 m[k]=1
-- (( ${m[$(/bin/false)]:-0} ))
+- /bin/true && (( ${m[$(/bin/false)]:-0} != 0 )) && echo yes
 echo after'
 [[ $rc = 1 && -z $out && -z $err && $rerr == *'/bin/false: command failed (exit 1)'* ]]; chk noreach.14
 
-# noreach.15 an int call assigned inside an arithmetic test
+# noreach.15 an int call assigned in an arithmetic statement
 run_sash 'fn h -> int { /bin/false; return 3 }
 int n=0
-- (( n = (h) ))
+(( n = (h) ))
 echo "after $n"'
 [[ $rc = 1 && -z $out && -z $err && $rerr == *'/bin/false: command failed (exit 1)'* ]]; chk noreach.15
 
-# noreach.16 an int call as an arithmetic test's operand
+# noreach.16 an int call as an arithmetic condition's operand
 run_sash 'fn h -> int { /bin/false; return 3 }
-- (( (h) ))
+if (( (h) != 0 )) { echo yes }
 echo after'
 [[ $rc = 1 && -z $out && -z $err && $rerr == *'/bin/false: command failed (exit 1)'* ]]; chk noreach.16
 
@@ -4788,11 +4880,10 @@ done
 bad=0
 for flags in '' --no-taint --no-taint-cst; do
     SASH_CFLAGS="$flags" run_sash '- /bin/sh -c "exit 4" | /bin/cat
-echo "st=$?"
 if - /bin/sh -c "exit 4" | /bin/sh -c "/bin/cat; exit 3" { echo yes } else { echo "st=$?" }
 - /bin/echo a | - /bin/cat
 echo done'
-    [[ $rc = 0 && $out = $'st=0\nst=3\na\ndone' && -z $err && -z $rerr ]] || bad=1
+    [[ $rc = 0 && $out = $'st=3\na\ndone' && -z $err && -z $rerr ]] || bad=1
 done
 [[ $bad = 0 ]]; chk 55.150
 
@@ -4870,11 +4961,11 @@ echo done'
 # 55.161 the forwarded failure meets negation, `||` and `-` like any status
 run_sash 'fn forward { return exec /bin/echo wrong >/nonexistent_dir_55/f }
 ERR { echo "ERR:$?"; exit 31 }
-if ! forward { echo "neg:$?" } else { echo wrong }
+if ! forward { echo neg } else { echo wrong }
 forward || echo "or:$?"
 - forward
 echo done'
-[[ $rc = 0 && $out = $'neg:0\nor:1\ndone' && -z $err && -z $rerr ]]; chk 55.161
+[[ $rc = 0 && $out = $'neg\nor:1\ndone' && -z $err && -z $rerr ]]; chk 55.161
 
 # 55.162 setup stops at the failure: the earlier target was created and
 # stays, the later one is never opened, and stdout is restored
@@ -5314,10 +5405,10 @@ done
 # check pairs the exhaustion with a recoverable errno at the same site.
 
 # exh.1 a redirect open: EMFILE under `if`, ENFILE under `-`; EACCES remains
-# the command's status
+# the command's failure
 ok=1
 run_sash_under 'ERR { - echo "ERR:$(status)" }
-if echo hi > out.txt { echo then } else { echo "else:$(status)" }
+if echo hi > out.txt { echo then } else { echo else }
 echo after' strace -qq -o fault.log -e inject=$SASH_OPEN_SYSCALL:error=EMFILE:when=1
 [[ $rc = 1 && $out = ERR:1 && -z $err \
    && $rerr = './test_bin: out.txt: Too many open files' ]] \
@@ -5328,65 +5419,65 @@ echo after' strace -qq -o fault.log -e inject=$SASH_OPEN_SYSCALL:error=ENFILE:wh
 [[ $rc = 1 && $out = ERR:1 && -z $err \
    && $rerr = './test_bin: out.txt: Too many open files in system' ]] || ok=0
 run_sash_under 'ERR { - echo "ERR:$(status)" }
-if echo hi > out.txt { echo then } else { echo "else:$(status)" }
+if echo hi > out.txt { echo then } else { echo else }
 echo after' strace -qq -o fault.log -e inject=$SASH_OPEN_SYSCALL:error=EACCES:when=1
-[[ $rc = 0 && $out = $'else:1\nafter' && -z $err && -z $rerr ]] || ok=0
+[[ $rc = 0 && $out = $'else\nafter' && -z $err && -z $rerr ]] || ok=0
 [[ $ok = 1 ]]; chk exh.1
 
 # exh.2 a descriptor duplication: ENOMEM (growing the descriptor table) is
-# fatal; EBADF remains the command's status
+# fatal; EBADF remains the command's failure
 ok=1
 run_sash_under 'ERR { - echo "ERR:$(status)" }
-if echo hi 99>&1 { echo then } else { echo "else:$(status)" }
+if echo hi 99>&1 { echo then } else { echo else }
 echo after' strace -qq -o fault.log -e inject=$SASH_DUP_SYSCALL:error=ENOMEM:when=1
 [[ $rc = 1 && $out = ERR:1 && -z $err \
    && $rerr = './test_bin: 1: Cannot allocate memory' ]] \
    && grep -q "^$SASH_DUP_SYSCALL(1, 99.*ENOMEM.*INJECTED" fault.log || ok=0
 run_sash_under 'ERR { - echo "ERR:$(status)" }
-if echo hi 99>&1 { echo then } else { echo "else:$(status)" }
+if echo hi 99>&1 { echo then } else { echo else }
 echo after' strace -qq -o fault.log -e inject=$SASH_DUP_SYSCALL:error=EBADF:when=1
-[[ $rc = 0 && $out = $'else:1\nafter' && -z $err && -z $rerr ]] || ok=0
+[[ $rc = 0 && $out = $'else\nafter' && -z $err && -z $rerr ]] || ok=0
 [[ $ok = 1 ]]; chk exh.2
 
 # exh.3 a pipe under a condition: ENFILE is fatal; EIO remains the
-# pipeline's status
+# pipeline's failure
 ok=1
 run_sash_under 'ERR { - echo "ERR:$(status)" }
-if echo data | /bin/cat { echo then } else { echo "else:$(status)" }
+if echo data | /bin/cat { echo then } else { echo else }
 echo after' strace -qq -o fault.log -e inject=pipe2:error=ENFILE:when=1
 [[ $rc = 1 && $out = ERR:1 && -z $err \
    && $rerr = './test_bin: pipe: Too many open files in system' ]] || ok=0
 run_sash_under 'ERR { - echo "ERR:$(status)" }
-if echo data | /bin/cat { echo then } else { echo "else:$(status)" }
+if echo data | /bin/cat { echo then } else { echo else }
 echo after' strace -qq -o fault.log -e inject=pipe2:error=EIO:when=1
-[[ $rc = 0 && $out = $'else:1\nafter' && -z $err && -z $rerr ]] || ok=0
+[[ $rc = 0 && $out = $'else\nafter' && -z $err && -z $rerr ]] || ok=0
 [[ $ok = 1 ]]; chk exh.3
 
-# exh.4 cd: ENOMEM is fatal; ENOENT remains its status
+# exh.4 cd: ENOMEM is fatal; ENOENT remains its failure
 ok=1
 run_sash_under 'ERR { - echo "ERR:$(status)" }
-if cd /tmp { echo then } else { echo "else:$(status)" }
+if cd /tmp { echo then } else { echo else }
 echo after' strace -qq -o fault.log -e inject=chdir:error=ENOMEM:when=1
 [[ $rc = 1 && $out = ERR:1 && -z $err \
    && $rerr = './test_bin: cd: /tmp: Cannot allocate memory' ]] || ok=0
 run_sash_under 'ERR { - echo "ERR:$(status)" }
-if cd /tmp { echo then } else { echo "else:$(status)" }
+if cd /tmp { echo then } else { echo else }
 echo after' strace -qq -o fault.log -e inject=chdir:error=ENOENT:when=1
-[[ $rc = 0 && $out = $'else:1\nafter' && -z $err && -z $rerr ]] || ok=0
+[[ $rc = 0 && $out = $'else\nafter' && -z $err && -z $rerr ]] || ok=0
 [[ $ok = 1 ]]; chk exh.4
 
 # exh.5 a file test: ENOMEM is fatal, not false; EACCES is false
 ok=1
 run_sash_under 'ERR { - echo "ERR:$(status)" }
-if [[ -f /etc/passwd ]] { echo then } else { echo "else:$(status)" }
+if [[ -f /etc/passwd ]] { echo then } else { echo else }
 echo after' strace -qq -o fault.log -e inject=newfstatat:error=ENOMEM:when=1
 [[ $rc = 1 && $out = ERR:1 && -z $err \
    && $rerr = './test_bin: [[: stat: /etc/passwd: Cannot allocate memory' ]] \
    && grep -q '"/etc/passwd".*ENOMEM.*INJECTED' fault.log || ok=0
 run_sash_under 'ERR { - echo "ERR:$(status)" }
-if [[ -f /etc/passwd ]] { echo then } else { echo "else:$(status)" }
+if [[ -f /etc/passwd ]] { echo then } else { echo else }
 echo after' strace -qq -o fault.log -e inject=newfstatat:error=EACCES:when=1
-[[ $rc = 0 && $out = $'else:1\nafter' && -z $err && -z $rerr ]] || ok=0
+[[ $rc = 0 && $out = $'else\nafter' && -z $err && -z $rerr ]] || ok=0
 [[ $ok = 1 ]]; chk exh.5
 
 # exh.6 glob and rglob directory opens: EMFILE and ENFILE are fatal; EACCES
@@ -5417,16 +5508,16 @@ ok=1
 for fault in mkdirat:error=ENOMEM getrandom:error=ENOMEM; do
     run_sash_under 'str p=old
 ERR { - echo "ERR:[$p]" }
-if p=$(mkdtemp) { echo wrong } else { echo "[$p]" $? }
+if p=$(mkdtemp) { echo wrong } else { echo "[$p]" }
 echo after' strace -qq -o fault.log -e inject=$fault:when=1
     [[ $rc = 1 && $out = 'ERR:[old]' && -z $err \
        && $rerr = './test_bin: mkdtemp: /tmp: Cannot allocate memory' ]] || ok=0
 done
 run_sash_under 'str p=old
 ERR { - echo "ERR:[$p]" }
-if p=$(mkdtemp) { echo wrong } else { echo "[$p]" $? }
+if p=$(mkdtemp) { echo wrong } else { echo "[$p]" }
 echo after' strace -qq -o fault.log -e inject=mkdirat:error=ENOSPC:when=1
-[[ $rc = 0 && $out = $'[] 1\nafter' && -z $err && -z $rerr ]] || ok=0
+[[ $rc = 0 && $out = $'[]\nafter' && -z $err && -z $rerr ]] || ok=0
 [[ $ok = 1 ]]; chk exh.7
 
 # exh.8 getcwd: ENOMEM is fatal and the target keeps its value; ENAMETOOLONG
@@ -5460,7 +5551,7 @@ echo after' strace -qq -o fault.log -e inject=write:error=EIO:when=1
 
 # exh.10 readline: ENOMEM is fatal, not end of input
 run_sash_under 'ERR { - echo "ERR:$(status)" }
-if readline x { echo "got:${x:!}" } else { echo "else:$(status)" }
+if readline x { echo "got:${x:!}" } else { echo else }
 echo after' strace -qq -o fault.log -e inject=read:error=ENOMEM:when=1
 [[ $rc = 1 && $out = ERR:1 && -z $err \
    && $rerr = './test_bin: readline: Cannot allocate memory' ]] \
@@ -5469,10 +5560,10 @@ echo after' strace -qq -o fault.log -e inject=read:error=ENOMEM:when=1
 # exh.11 a forked stage's exhaustion ends only that child: the parent
 # receives its status, and ERR does not run
 run_sash_under 'ERR { - echo "ERR:$(status)" }
-if echo hi 2>err.txt | readline x { echo "got:${x:!}" } else { echo "else:$(status)" }
+if echo hi 2>err.txt | readline x { echo "got:${x:!}" } else { echo else }
 echo after' strace -f -qq -o fault.log \
     -e inject=$SASH_OPEN_SYSCALL:error=EMFILE:when=1
-[[ $rc = 0 && $out = $'else:1\nafter' && -z $err \
+[[ $rc = 0 && $out = $'else\nafter' && -z $err \
    && $rerr = './test_bin: err.txt: Too many open files' ]] \
    && grep -q '"err\.txt".*EMFILE.*INJECTED' fault.log; chk exh.11
 

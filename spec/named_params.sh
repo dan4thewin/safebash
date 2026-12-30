@@ -118,10 +118,10 @@ save "out141.txt"
 run_sash 'fn zero(int n, str tag) { if (( n == 0 )) { fail 0 }; echo "$tag $n"; return 0 }
 ERR {
     if zero 0 "a" { echo wrong } else { echo "abnormal:$?" }
-    if zero 3 "b" { echo "normal:$?" } else { echo wrong }
+    if zero 3 "b" { echo normal } else { echo wrong }
 }
 fail 9'
-[[ $rc == 9 && $out == $'abnormal:0\nb 3\nnormal:0' ]]; chk 141.16
+[[ $rc == 9 && $out == $'abnormal:0\nb 3\nnormal' ]]; chk 141.16
 
 run_sash 'fn f(int x) { echo $(( x + 1 )) }
 f 007

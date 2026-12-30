@@ -11,6 +11,12 @@ status: implemented
    position, non-final parts mutate and the final read-only result is consumed.
    Parentheses do not give a write a result.
 5. Prefix increment/decrement is invalid; postfix forms are statement-only.
+6. An arithmetic condition is a truth value: a comparison, or `&&`, `||` or
+   `!` over truth values. A ternary's selector and both branches, and a
+   comma's final part, are truth values too. This holds in `if`, `elif`,
+   `while` and `until`, the C-style `for` test, `&&`/`||`/`!` operands and
+   `return` producers. Compare an integer explicitly (`(( n != 0 ))`); a
+   constant condition is spelled `:` or `! :`.
 
 ---
 
@@ -65,19 +71,46 @@ arithmetic comparison into a legal statement. Ordinary operand checks
 and fatal arithmetic faults remain unchanged. An outer prefix cannot
 discard an operand's failure, and fatal faults remain fatal.
 
-**Partial enforcement:** parentheses no longer give a write a result, and a
+~~**Partial enforcement:**~~ **Enforced** (journal 751). Parentheses no
+longer give a write a result, and a
 write used as another expression's operand is refused at any depth (journal
 729). A parenthesized write is the bare write wherever it stands, including
 a condition comma's non-final part. As an operand, a write is SB4020 in a
 `(( … ))` statement, an assignment, an attest predicate or a `$(( … ))`
 value, and SB5007 in a condition; nothing is hoisted out of an expression
-any more. `q-arith-test-statement-status` still owns the rest: the status
+any more. ~~`q-arith-test-statement-status` still owns the rest: the status
 and fresh `$?` permission a write still leaves, source `-` on a mutation,
 bare tests and calculations, statement commas with a non-mutation part, and
-the migration of status-source fixtures. Ordinary assignment prefixes
+the migration of status-source fixtures.~~ Journal 751 implements the rest.
+A write leaves no status and a bare test or calculation is SB5007. Source
+`-` on arithmetic is a parse error, SB4014. A statement comma holds only
+mutations. Ordinary assignment prefixes
 remain with `reject-nonadjacent-suppression`; the comma tasks retain their
 shared classification and list-placement work. Journal 593 records the
 ruling.
+
+## Conditions are truth values (DG, 2026-12-30)
+
+DG judged an arithmetic condition more coherent if it must be a truth
+value: rule 6. `if (( n ))` becomes `if (( n != 0 ))`. The same
+step that made status reads follow only caught failures (DD#55 rule 4)
+leaves a condition with one job, choosing a branch.
+
+```sash
+if (( n != 0 )) { … }            # an integer compared explicitly
+while (( i += 1, i < 5 )) { … }  # a comma's final part is the truth value
+if (( a > 0 && !(b < 0) )) { … }
+if (( n )) { … }                 # SB5007: compare it, (( n != 0 ))
+if (( !n )) { … }                # SB5007: (( n == 0 ))
+if (( 1 )) { … }                 # SB5007: spell it `:`
+if (( c > 0 ? a : b )) { … }     # SB5007: the branches are integers
+```
+
+A constant has a better spelling than a comparison. `:` is always true and
+`! :` never is. Both run in the process; `true` and `false` fork and exec
+(DD#23). An integer still has every value context: `$(( ))`, an assignment,
+an argument and a comparison's operand. Journal 751 records the ruling and
+the converter's rewrites.
 
 ## Increment/decrement (Go rule)
 
@@ -120,9 +153,11 @@ The non-final rule must hold before and after splitting, and parentheses
 must not disguise a mutation as a test. The final part obeys its enclosing
 context; a preceding write cannot make a discarded final comparison or
 calculation legal. Parentheses no longer disguise a mutation (journal 729):
-`if (( (a+=2), a>0 ))` keeps its write and consumes its comparison. The
+`if (( (a+=2), a>0 ))` keeps its write and consumes its comparison. ~~The
 existing enforcement still misses the other distinctions in some forms, as
-recorded below and in `bug-arith-comma-nonfinal-part-unchecked`.
+recorded below and in `bug-arith-comma-nonfinal-part-unchecked`.~~ Journal
+751 closes the remaining forms. A statement comma's every part must write,
+and a condition comma's final part must be a truth value (rule 6).
 The 2026-11-08 ruling settles the result contract, not the separate question
 of which logical-list positions accept an arithmetic comma.
 
@@ -192,13 +227,14 @@ touch, so both are filed rather than fixed:
   condition. So `(( a<3, a>1 ))`, `(( a, a++ ))` and `if (( a, a++, a<3 ))`
   compiled, and `if (( a<3, a++, a<3 ))` was given the bare-statement advice.
   The former "enforcement is shared" description claimed too much. Filed as
-  `bug-arith-comma-nonfinal-part-unchecked`.
+  `bug-arith-comma-nonfinal-part-unchecked`, which journal 751 closed.
 - A lone test statement, such as `(( a ))` or `(( 0 ))`, compiled, set `$?`
   from its value and did not abort. The suite used it as a non-aborting
   status source. DG rejected that statement form on 2026-11-08 and settled
   mutations as no-result writes, replacing the former "exit status is
-  always 0" claim. `q-arith-test-statement-status` now owns enforcement;
-  these are historical measurements, not a new fixture census.
+  always 0" claim. ~~`q-arith-test-statement-status` now owns enforcement;~~
+  Journal 751 enforces it; these are historical measurements, not a new
+  fixture census.
 
 **Mechanics.**
 - The parser's compound test no longer counts the group.

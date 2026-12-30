@@ -4,6 +4,6 @@ ERR { echo "ERR:$?"; exit 31 }
 if exec 3>prefix.out 4<missing/file >${paths[$((1 / divisor))]:-unused} {
     echo wrong
 } else {
-    echo "failed:$?"
+    echo "failed"
 }
 echo done

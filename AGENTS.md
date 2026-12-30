@@ -136,9 +136,11 @@ on a consequential fork violates Decision authority.
   (`docs/sash-expand.1`, DD54); its real-CLI tests live in `sash-expand/tests`
 - **sash-getopt/** — option-parsing helper (`mk sash-getopt-test`)
 - **sash-cpp/** — in-tree C++17 runtime and source-shaped transpiler. Its
-  independent Rust consumer reads the shared JSON IR version 14, without
+  independent Rust consumer reads the shared JSON IR version 15, without
   importing compiler internals. `sash-cpp/transpiler/README.md` defines its
-  bounded capability manifest; adoption acceptance is tracked in journal 724
+  bounded capability manifest; adoption acceptance is tracked in journal 724.
+  Its tests run from `sash-cpp/` (`mk -p 1 test`, `mk -p 1 slice-test`; see
+  `sash-cpp/AGENTS.md`) and are outside `mk test` and `mk gate`
 - **sash-trace/** — independent IR→source trace augmentor (`sash-trace-augment`,
   DD#138 `NB` notes); a separate Cargo workspace that reads only `--emit-ir`
   JSON. Test with `cd sash-trace && mk -p 1 test CORPUS=…` after `mk corpus`
@@ -296,6 +298,10 @@ preprocessor and global `ARITH_MAP` are gone.)
   - `validate/name_flow.rs` — DD53 rule 5's definite-assignment analysis:
     a bash or environment name is read only after every path assigns it
     (SB5017/SB5018)
+  - `validate/status_flow.rs` — where `$?`/`$(status)` (DD55 rule 4) and the
+    `getcpid`/`waitstatus` latches (DD126 rule 4) may be read (SB5012/SB5094),
+    walked in evaluation order; any capture or call that may run first
+    clobbers the read
 - `ssa_taint.rs` — SSA taint verification
 - `regex_validate.rs` — DD#39/#63 regex validation
 - `diagnostic.rs` — error reporting

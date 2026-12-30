@@ -18,7 +18,7 @@ echo "$(len pieces)"
 if /usr/bin/true | readline empty {
     echo unexpected
 } else {
-    echo "eof:$?:${empty:!}"
+    echo "eof:${empty:!}"
 }
 array records=(kept)
 fill =records
@@ -29,5 +29,5 @@ echo "slot:$(len records):${records[0]:!}:${records[1]:!}"
 }
 /usr/bin/true | - readline discarded
 if /usr/bin/true | ! readline inverted {
-    echo "inverted:$?:${inverted:!}:${discarded:!}"
+    echo "inverted:${inverted:!}:${discarded:!}"
 }

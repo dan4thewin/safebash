@@ -1134,8 +1134,9 @@ still running
 
 
 Test a result with `if`, `&&` or `||`. A leading `-` discards one command's
-result on purpose. `$(status)` (also `$?`) is available only in the handling
-context, before another command executes.
+result on purpose. `$(status)` (also `$?`) is available only where a failure
+is handled, such as `||`'s right side or an `else` body, and only before
+another command executes.
 
 
 

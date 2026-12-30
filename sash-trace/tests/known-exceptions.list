@@ -2,8 +2,10 @@
 #
 # These use fd 99 themselves. Under `--trace` the runtime owns fd 99, so the
 # compiler rightly refuses them (SB5112, trial DD#138); they cannot be traced.
-882bdf9d560c7aad
-e19921ee0cb2de4e
+# ex.46, ex.47 and exh.2 (both of exh.2's runs share one source).
+69a88790025bdaf4
+4fbb53c366217814
+33761eb342f23106
 
 # A store note reads a binding that a clean write over a disposed
 # acquisition left tainted. The write is legal, but disposal is not

@@ -217,10 +217,12 @@ impl Emitter<'_> {
             reader_depth: self.reader_depth,
             header_update: true,
         });
+        // An until loop only inverts the branch: its body reads the failed
+        // condition's own status (DD#55), so no status is projected here.
         if self.can_wrap_body(condition)? {
             let condition = self.header_condition(condition)?;
             let condition = if until {
-                format!("source_test(!({condition}))")
+                format!("!({condition})")
             } else {
                 condition
             };
@@ -230,12 +232,12 @@ impl Emitter<'_> {
             self.open("while (true)");
             self.loop_contents(node, |this| {
                 let condition = this.condition(condition)?;
-                let condition = if until {
-                    this.negate_condition(&condition)
-                } else {
+                let leave = if until {
                     condition
+                } else {
+                    format!("!({condition})")
                 };
-                this.line(&format!("if (!({condition})) break;"));
+                this.line(&format!("if ({leave}) break;"));
                 this.body(body)
             })?;
         }

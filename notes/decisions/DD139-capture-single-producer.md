@@ -379,11 +379,13 @@ exec vs no exec; F5 by meaning".
   SB5094 already judging capture operands this way. A capture's `$?` in the
   second statement of a handling branch is SB5012, and its `$!` after an
   intervening statement is SB5094. Two `$?` rows of
-  [q-capture-hoisting-order](../tasks/q-capture-hoisting-order.md) stay open
-  there:
-  - `cmd || echo "$(t)" "$?"` compiles where it must be SB5012;
+  [q-capture-hoisting-order](../tasks/q-capture-hoisting-order.md) ~~stay
+  open there~~ were open there, and journal 751 closed the first:
+  - ~~`cmd || echo "$(t)" "$?"` compiles where it must be SB5012;~~ journal
+    751's status walker makes it SB5012, because a capture that may run
+    before the read can replace the status (as.17);
   - `cmd || echo "[$?]" "$(t)"` reads `$(t)`'s status where it must read
-    `cmd`'s.
+    `cmd`'s. This row stays open.
 - **F2, process replacement in the isolated child: allowed.** The 11-08
   refusal is structural, but its motivating failure was an `exec` replacing
   the process that would finish the capture. In `$(exec f)`'s child the

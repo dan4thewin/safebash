@@ -1,5 +1,6 @@
 title: Enforce no-result arithmetic mutations and reject value-only statements
-status: open
+status: done
+outcome: pushed
 priority: P3
 kind: compiler
 component: [sash]
@@ -243,3 +244,36 @@ above is refused for its unused comparison. cov.259 still compiles, so gate
 `bug-nested-arith-assign-dropped` records DG's 2026-08-28 fork A, which
 introduced the hoist. DD31's 2026-11-08 ruling superseded it, and that task
 now says so. `bug-sb4020-advice-for-nested-mutation` closed with this change.
+
+## Resolution, 2026-12-30
+
+Landed in native and C as [journal 751](../journal/751-only-a-failure-has-a-status.md)
+records. DG's ruling, "yes to narrowing and booleans with sub-rules", went
+past this task's write rule. Only a caught failure has a status (DD55 rule 4),
+and an arithmetic condition is a truth value (DD31 rule 6).
+
+- Gate 1: a write leaves no status to read. Nor does any success: the read
+  is SB5012 everywhere except first in the branch that handles a failure.
+  31.196 pins the write (31.13 read it, and is retired), and st.1-st.16 pin
+  the positions and their reasons.
+- Gate 2: `- (( … ))` is SB4014 on a write (31.222), a comparison (31.223)
+  and a comma (acm.13). A bare test, `(( a ))`, and a bare calculation,
+  `(( a + 1 ))`, are SB5007 (31.224, 31.225), as is a comma's unused final
+  value (31.208, 31.209). Each holds under `--no-taint`.
+- Gate 3: met in journal 729.
+- Gate 4: a comma's non-final parts are mutations in every position
+  (31.197-31.207); a statement comma's final part is a statement (31.208,
+  31.209); a condition comma keeps its write prelude (31.191), and its final
+  part must be a truth value (31.210-31.220). cov.259 keeps its write on a
+  legal tail, `(( (a+=2), b = 1 ))`.
+- Gate 5: handled reads (st.1-st.3, as.9), evaluation order (as.11, as.12,
+  as.14, as.15) and composed truth values (31.221) are the positive
+  controls. A capture condition's else branch still reads the child's
+  status (cap.80, cap.83); under the narrowing its success branch has none
+  (st.6, st.7).
+- Gate 6: the thirteen status-source specs now read a handled failure. Those
+  that read a success's 0 (31.23, cov.351) read an `exit 3` instead; the
+  rest keep their values. Eight ids whose reads the narrowing refuses are
+  retired into 31.196 and st.6-st.16. noreach.14 now reaches its operand
+  through a legal list, so no refusal stands in for the barrier.
+- Gate 7: journal 751's controls (old binary, reversion stubs) and gate.

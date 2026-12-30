@@ -22,11 +22,6 @@
   ],
   "pending_native": [
     {
-      "rule": "General braced-group retirement and symmetric conditional-block sugar are pending; current parse_group still constructs GroupOrigin::Braced.",
-      "evidence": ["notes/tasks/retire-command-groups.md", "sash/src/parse/parser.rs#parse_group"],
-      "owner": "notes/tasks/cpp-language-completion.md"
-    },
-    {
       "rule": "Source-order value stabilization and arguments-first attached redirects have native implementation owners. DG explicitly selected arguments-first throughout C++ now; do not add ordinary timing facts to reproduce native partial-lifting defects or claim the native owners are complete.",
       "evidence": ["notes/tasks/q-capture-hoisting-order.md", "notes/tasks/q-stage-capture-redirect-order.md"],
       "owner": "notes/tasks/ir-checked-source-facts.md"
@@ -488,7 +483,7 @@
       "covers": ["stmt:List", "list-op:And", "list-op:Or", "stmt:Suppressed", "stmt:Negated"],
       "rule": "DD55/DD70/DD74: handling, negation and explicit result discard are distinct; no mark reaches operand captures or called bodies.",
       "facts": ["result", "operand", "control", "capture", "validation"],
-      "cpp": "Generated lazy and/or, explicit result discard and condition negation preserve actual result use, including compatible named-status forwarding through shared condition emission. Condition negation and until share the grouped truth/status projection, matching while ! COND. Real pipelines retain per-stage discard/negation through the shared first-effective-failure selector.",
+      "cpp": "Generated lazy and/or, explicit result discard and condition negation preserve actual result use, including compatible named-status forwarding through shared condition emission. Condition negation projects truth/status; until only inverts the branch, so its body reads the failed condition's own status (DD55). Real pipelines retain per-stage discard/negation through the shared first-effective-failure selector.",
       "gap": "Logical forwarding outside a status function explicitly refuses, including anonymous capture returns. Unsupported pipeline subforms refuse. Background jobs preserve ordinary no-reach boundaries. Best-effort/ERR attempts remain separate.",
       "first_slice": "required", "owner": "notes/tasks/cpp-first-generated-slice.md",
       "evidence": ["sash/src/ir.rs#StmtKind", "sash/src/transform/stmt_handlers.rs", "sash/src/transform/functions.rs", "sash-cpp/transpiler/src/emit/statements.rs#negate_condition", "sash-cpp/transpiler/src/emit/control.rs#while_loop"],
@@ -497,10 +492,10 @@
     {
       "id": "source-groups",
       "covers": ["stmt:Group", "group-origin:Braced"],
-      "rule": "Current AST still constructs source braced groups; accepted group retirement remains separately pending.",
+      "rule": "DD68: source braced groups are retired. The parser builds GroupOrigin::Braced only to refuse it (SB4082), so none reaches legal IR.",
       "facts": ["control", "result", "location", "validation"],
-      "cpp": "No general source-group feature is required by the first slice.",
-      "gap": "Do not claim the pending source-group retirement is already implemented or confuse source groups with generated arithmetic carriers or first-class C-for nodes.",
+      "cpp": "No source group reaches the consumer; a group in legal IR is the parser's arithmetic comma carrier.",
+      "gap": "Do not confuse retired source groups with generated arithmetic carriers or first-class C-for nodes.",
       "first_slice": "refuse", "owner": "notes/tasks/cpp-language-completion.md",
       "evidence": ["sash/src/ir.rs#GroupOrigin", "sash/src/parse/parser.rs#parse_group", "notes/tasks/retire-command-groups.md"],
       "acceptance": "A refused braced group cannot sneak through a redirect/mark; a legal C-for is exported as its own source node, not mistaken for a group."
@@ -510,11 +505,11 @@
       "covers": ["group-origin:ArithComma"],
       "rule": "The parser-generated carrier for ordered arithmetic mutations is distinct from a source braced group.",
       "facts": ["control", "operand", "location", "result"],
-      "cpp": "Ordered statements can implement legal mutations without admitting general source groups.",
-      "gap": "Retain or normalize the explicit origin through shared source facts; never heuristically reconstruct it from arbitrary group contents.",
+      "cpp": "A C-for init/update header emits the carrier as ordered comma-separated mutations.",
+      "gap": "Only C-for init/update headers admit the carrier. A comma statement, a body comma statement and a DD31 comma condition such as while (( a += 1, a < 5 )) refuse as unsupported command groups. Retain or normalize the explicit origin through shared source facts; never heuristically reconstruct it from arbitrary group contents.",
       "first_slice": "internal", "owner": "notes/tasks/ir-checked-source-facts.md",
       "evidence": ["sash/src/ir.rs#GroupOrigin", "sash/src/parse/arith.rs"],
-      "acceptance": "A legal mutation sequence keeps source order and no-result semantics, even while general braced groups remain a first-slice refusal."
+      "acceptance": "A legal mutation sequence keeps source order and no-result semantics; a comma condition's truth is its final comparison."
     },
     {
       "id": "dispatch",
@@ -709,7 +704,7 @@
       "rule": "DD86/DD119/DD130 and experiment DD#140.16: retain arguments before sequential attached target evaluation/application, preserving source descriptor reservations and failure ownership. DG selected this consistently in C++; native repair remains separately pending.",
       "facts": ["fd", "operand", "result", "capture", "control"],
       "cpp": "Every admitted command/stage/function/reader retains arguments before attached targets. Each target evaluates immediately before applying its redirect; setup failure stops later targets/body work. Generic external/named/echo/write/no-op calls support legal discard and compatible void/status/int forwarding, retaining full results outside callbacks. Conditions/status forwarding handle returned setup/restoration failures as false/status 1, replacing any completed result without rolling back effects. Operand/body failures stay outside those catches. Child redirect failures retain typed errno/public status 2 and are quiet when handled. Attached readers suspend lexical pipe input. Lazy persistent steps snapshot all declared destinations before effects and commit descriptor bindings/invoker snapshots only on complete success. Canonical source-FD reservations enter run before private allocation and survive handlers.",
-      "gap": "Only redirects around admitted command/reader/forwarding/stage forms, replacing exec and supported fd-only exec targets are accepted. Supported general/sole-command stdout bodies and named-predicate conditions use the same temporary scopes. Other redirected builtin/compound forms and direct redirected integer captures remain unsupported. Discard and void/int forwarding retain checked attached setup; pending general file recovery is not adopted. Persistent failure rolls descriptors back, not earlier file effects. Replacement uses temporary scopes without invoker rebinding. Native ordering, external-return setup and captured-predicate setup defects retain explicit corpus differences and native owners.",
+      "gap": "Only redirects around admitted command/reader/forwarding/stage forms, replacing exec and supported fd-only exec targets are accepted. Supported general/sole-command stdout bodies and named-predicate conditions use the same temporary scopes. Other redirected builtin/compound forms and direct redirected integer captures remain unsupported. Discard drops a recoverable setup failure as native does (DD130); void/int forwarding retains checked attached setup. Persistent failure rolls descriptors back, not earlier file effects. Replacement uses temporary scopes without invoker rebinding. Native ordering, external-return setup and captured-predicate setup defects retain explicit corpus differences and native owners.",
       "first_slice": "required", "owner": "notes/tasks/cpp-language-completion.md",
       "evidence": ["sash/src/ir.rs#Redirect", "sash/src/ir.rs#program_referenced_fds", "sash-cpp/src/platform_posix.cpp"],
       "acceptance": "A failing argument leaves later redirect files untouched. A failing open cannot run later targets or the body on the old fd; callback operand faults cannot become handled setup errors. Reservations survive handler entry and failed invoker setup. Valid native timing observations do not alter generated C++."
@@ -719,7 +714,7 @@
       "covers": ["builtin:exec", "builtin:cd", "builtin:close"],
       "rule": "DD55/DD86: process replacement, cwd mutation and fd close have distinct source roles and process restrictions.",
       "facts": ["target", "operand", "fd", "result", "control"],
-      "cpp": "Close validates its literal fd against retained source inventory and preserves operational status 0/1 across checking, conditions, discard and forwarding. Lazy fd-only exec commits an ordered descriptor transaction and atomically rebinds invoker channels; setup failure is status 1 and remains checked under discard, while operand failures propagate independently. Close and empty exec do not rebind. Command-bearing exec uses the retained resolved absolute NUL-free target in admitted main, named/integer function, handler and child contexts. It preserves PID without another fork and retains typed child publication across separately rendered calls. Attached setup is temporary, sequential, status 1 and independently handleable/forwardable; actual source argv/NUL errors (1) and exec syscall failures (127) are terminal.",
+      "cpp": "Close validates its literal fd against retained source inventory and preserves operational status 0/1 across checking, conditions, discard and forwarding. Lazy fd-only exec commits an ordered descriptor transaction and atomically rebinds invoker channels; setup failure is status 1 and discard drops it (DD130), while operand failures propagate independently. Close and empty exec do not rebind. Command-bearing exec uses the retained resolved absolute NUL-free target in admitted main, named/integer function, handler and child contexts. It preserves PID without another fork and retains typed child publication across separately rendered calls. Attached setup is temporary, sequential, status 1 and independently handleable/forwardable; actual source argv/NUL errors (1) and exec syscall failures (127) are terminal.",
       "gap": "Cwd mutation, relative exec targets and other unsupported operand/capture compositions remain refused. Native's forwarded exec setup failure is a separately backlogged defect; its accepted exec-in-stdout-capture rejection is also pending. Do not confuse direct integer calls with stdout captures or infer new frontend legality from runtime support.",
       "first_slice": "required", "owner": "notes/tasks/cpp-language-completion.md",
       "evidence": ["sash/src/ssa.rs#acts_on_its_process", "sash/src/validate.rs", "sash-cpp/src/platform_posix.cpp"],

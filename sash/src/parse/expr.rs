@@ -508,8 +508,9 @@ fn parse_dollar_arm(
 /// `validate::find_status_reads` matched `SimpleExpansion("?")` and nothing
 /// else, so reversing the fold without moving it would have left the
 /// availability check finding nothing — every spec still green, and SB5012
-/// never raised again. It now recognises `ir::intrinsic_call_name`, pinned to
-/// this constructor by `intrinsic_expansion_round_trips`.
+/// never raised again. Its successor, `validate::status_flow`, recognises
+/// `ir::intrinsic_call_name`, pinned to this constructor by
+/// `intrinsic_expansion_round_trips`.
 pub(crate) fn magic_sugar_expansion(name: &str, span: Span) -> Option<Expr> {
     Some(intrinsic_expansion(magic_sugar_intrinsic(name)?, span))
 }

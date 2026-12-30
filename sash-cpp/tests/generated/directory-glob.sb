@@ -9,11 +9,11 @@ array none=()
 glob none "files/no*"
 echo "none:$(len none)"
 if glob paths "files/*.txt" "absent/*" { echo wrong }
-else { echo "partial:$?:$(len paths):${paths[0]}" }
+else { echo "partial:$(len paths):${paths[0]}" }
 str bad="files/a*b*"
-if glob paths "$bad" { echo wrong } else { echo "invalid:$?:$(len paths)" }
+if glob paths "$bad" { echo wrong } else { echo "invalid:$(len paths)" }
 str binary_pattern=$'files/\@*'
-if glob paths "$binary_pattern" { echo wrong } else { echo "nul:$?:$(len paths)" }
+if glob paths "$binary_pattern" { echo wrong } else { echo "nul:$(len paths)" }
 array empty=()
 glob paths @{empty:~}
 echo "empty:$(len paths)"

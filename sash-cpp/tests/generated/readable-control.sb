@@ -31,8 +31,8 @@ walk
 echo "number:$(number)"
 if verdict { echo wrong } else {
     int full_status=$?
-    if (( full_status == 256 )) { echo "status:$full_status:$?" }
-    if [[ "$full_status" == 0 ]] { echo wrong } else { echo "false:$?" }
+    if (( full_status == 256 )) { echo "status:$full_status" }
+    if [[ "$full_status" == 0 ]] { echo wrong } else { echo "false" }
 }
 array values=(one two)
 count_items =values

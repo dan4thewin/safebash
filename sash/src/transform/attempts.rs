@@ -126,6 +126,7 @@ fn command_failure(kind: &BuiltinCmd, checked: bool, redirect: bool) -> Option<F
         BuiltinCmd::Other | BuiltinCmd::Echo | BuiltinCmd::Cd | BuiltinCmd::Close => checked,
         BuiltinCmd::Write
         | BuiltinCmd::NegateTestResult
+        | BuiltinCmd::InvertBranch
         | BuiltinCmd::SetTestFromStatus
         | BuiltinCmd::SetTestFromPipe
         | BuiltinCmd::LetExit

@@ -549,12 +549,15 @@ pub(super) fn lower_loop(
     let cond_exit = lower_stmts(&w.condition, ssa, state, header);
     state.result_context = result_context;
 
-    // `until` = `while ! cond`: negate the condition's result once, in the
-    // block where the condition FINISHES. That is `cond_exit`, not `header`.
-    // For `[[ ]]`, `(( ))` and a plain command the two are the same block,
-    // which is why those forms were correct; a user-function condition is
+    // `until` enters its body when the condition fails: flip the branch once,
+    // in the block where the condition FINISHES, and leave `$?` as the
+    // condition's own status for the body to read (DD#55). Unlike `!`, which
+    // rewrites the status too, this sigil flips only the branch.
+    //
+    // The block is `cond_exit`, not `header`. For `[[ ]]`, `(( ))` and a
+    // plain command the two are the same block; a user-function condition is
     // inlined into fresh blocks, so `header` ends with a `Goto` into the
-    // callee and the negate landed *before* the condition ran — on the
+    // callee and a flip there landed *before* the condition ran — on the
     // previous iteration's value, which the callee then overwrote. `until f`
     // silently behaved exactly like `while f`.
     //
@@ -562,7 +565,7 @@ pub(super) fn lower_loop(
     // binding is installed by its enclosing pipeline consumer.
     if w.until {
         ssa.block_mut(cond_exit).insts.push(SsaInst::internal(
-            BuiltinCmd::NegateTestResult,
+            BuiltinCmd::InvertBranch,
             vec![],
             state.suppressed == 0,
         ));

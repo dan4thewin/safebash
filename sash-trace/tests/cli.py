@@ -124,6 +124,29 @@ def execute_isolation(sash, augment):
             refused.returncode, refused.stderr)
     print('Execute isolation passed: program writes to /tmp stay private; a work tree under /tmp is refused.')
 
+def unseen_controls(sash, augment):
+    """A character SB4081 refuses in source text (DD142) reaches the IR only
+    through a `$'…'` escape, so the print must spell it as one: in a
+    single-quoted string, in a double-quoted run and beyond the Basic
+    Multilingual Plane. The printed program compiles and prints the same bytes."""
+    sash, augment = (str(Path(shutil.which(p) or p).resolve()) for p in (sash, augment))
+    source = "echo $'\\u200b' $'a\\u2028b' \"c$'\\ufeff'd\" $'\\U000e0001'\n"
+    with tempfile.TemporaryDirectory(prefix='sash-trace-unseen-') as directory:
+        root = Path(directory)
+        def ok(args, data=None):
+            r = subprocess.run(args, cwd=root, input=data, capture_output=True, timeout=60)
+            assert r.returncode == 0, (args, r.stderr.decode(errors='replace'))
+            return r.stdout
+        (root / 'a.sb').write_text(source)
+        printed = ok([augment, '--print', '-'], ok([sash, '--emit-ir', 'a.sb']))
+        (root / 'b.sb').write_bytes(printed)
+        outputs = []
+        for name in ('a', 'b'):
+            ok([sash, f'{name}.sb', '-o', name])
+            outputs.append(ok([f'./{name}']))
+        assert outputs == ['\u200b a\u2028b c\ufeffd \U000e0001\n'.encode()] * 2, (printed, outputs)
+    print('Unseen-character controls passed: refused characters print as their escapes.')
+
 def stream_controls(augment, text):
     """Arguments and standard streams (journals 737, 738): the command line
     follows sash's grammar, so help wins and goes to stdout, a malformed line
@@ -217,6 +240,7 @@ def main():
             failures += 1
     total = 1 + sum(1 for _ in mutations(doc, text))
     stream_controls(a.augment, text)
+    unseen_controls(a.sash, a.augment)
     harvest_controls(a.sash, Path(__file__).with_name('harvest.sh'))
     execute_isolation(a.sash, a.augment)
     print({'ok': total - failures, 'failed': failures})

@@ -2243,7 +2243,7 @@ fn parse_arith_stmt(scanner: &mut Scanner) -> Result<Statement, Diagnostic> {
     scanner.next(); // consume ((
 
     let expr = parse_arith_command(scanner, span)?;
-    scanner.note_arith_command_end();
+    scanner.note_arith_command(span);
     let stmt = lower_arith_command(expr, span);
     Ok(stmt)
 }
@@ -2625,19 +2625,24 @@ fn compound_suppression_message(compound: &str, example: &str) -> String {
 
 /// A `-` before a group. A source `{ … }` there is SB4082's
 /// ([`child_group_errors`]). DD#31's split `(( a++, … ))` is one arithmetic
-/// statement, and a `-` has nothing to discard on it (SB4014).
+/// statement.
 fn group_suppression_error(span: Span, origin: GroupOrigin) -> Option<Diagnostic> {
     match origin {
         GroupOrigin::Braced => None,
-        GroupOrigin::ArithComma => Some(parse_error(
-            span,
-            "SB4014",
-            "`-` has nothing to discard on an arithmetic statement — a write produces \
-             no result, and a comparison must be consumed by a condition (DD#31). \
-             Drop the `-`"
-                .to_string(),
-        )),
+        GroupOrigin::ArithComma => Some(arith_suppression_error(span)),
     }
+}
+
+/// DD#31: a `-` has nothing to discard on an arithmetic statement (SB4014).
+fn arith_suppression_error(span: Span) -> Diagnostic {
+    parse_error(
+        span,
+        "SB4014",
+        "`-` has nothing to discard on an arithmetic statement — a write produces \
+         no result, and a comparison must be consumed by a condition (DD#31). \
+         Drop the `-`"
+            .to_string(),
+    )
 }
 
 /// The SB4076 text for a `-` before a control transfer (DD#55).
@@ -2669,9 +2674,13 @@ fn transfer_suppression_message(word: &str, transfer: crate::ssa::ControlTransfe
 /// (SB4046) all fail during parsing, before this runs, and `$(- exit)` is
 /// SB5113's, because this walk does not enter a capture.
 ///
+/// An arithmetic statement has no status to discard either (DD#31, SB4014).
+/// A mutating `(( … ))` is lowered to the assignment it performs, so the
+/// scanner remembers which assignments were written that way.
+///
 /// **Total over `StmtKind` — do not add a wildcard.** A new compound must
 /// be classified here, not admitted by default.
-fn suppression_target_error(stmt: &Statement) -> Option<Diagnostic> {
+fn suppression_target_error(stmt: &Statement, scanner: &Scanner) -> Option<Diagnostic> {
     let StmtKind::Suppressed(inner) = &stmt.kind else {
         return None;
     };
@@ -2699,6 +2708,10 @@ fn suppression_target_error(stmt: &Statement) -> Option<Diagnostic> {
             ));
         }
         StmtKind::Group(g) => return group_suppression_error(stmt.span, g.origin),
+        StmtKind::ArithTest(_) => return Some(arith_suppression_error(stmt.span)),
+        StmtKind::Assignment(_) if scanner.wrote_arith_command(target.span) => {
+            return Some(arith_suppression_error(stmt.span));
+        }
         // One command's status, or a statement `-` never reaches here:
         // `dash_target` descends a list, `push_suppression_into_pipeline`
         // moves a pipeline's `-` onto its first stage, and a declaration or
@@ -2707,8 +2720,7 @@ fn suppression_target_error(stmt: &Statement) -> Option<Diagnostic> {
         | StmtKind::Declaration(_)
         | StmtKind::Pipeline(_)
         | StmtKind::Function(_)
-        | StmtKind::List(_)
-        | StmtKind::ArithTest(_) => return None,
+        | StmtKind::List(_) => return None,
     };
     Some(parse_error(
         stmt.span,
@@ -5494,7 +5506,7 @@ fn check_rejected(stmt: &Statement, scanner: &Scanner, diags: &mut Vec<Diagnosti
         check_rejected_expr(expr, diags);
     });
     walk_scoped_structural_stmts(std::slice::from_ref(stmt), "", &mut |s, _| {
-        diags.extend(suppression_target_error(s));
+        diags.extend(suppression_target_error(s, scanner));
     });
     diags.extend(source_group_error(stmt, GroupPlace::Statement, scanner));
     walk_stmt_tree(std::slice::from_ref(stmt), &mut |s| {

@@ -15,9 +15,10 @@ set +e
 # prior spec exercises a bare mutation in condition position
 run_sash 'if (( x=1 )); then echo hi; fi'
 [[ $rc != 0 && -z $out && $err == *SB5007* ]]; chk cov.1
-# cov.2 DD#31 comma-in-condition: a non-final part that isn't a mutation → SB5007
+# cov.2 DD#31 comma-in-condition: a non-final part that isn't a mutation → SB5007.
+# The final `b=2` is a second error, so the message is what pins this rule.
 run_sash 'int a=0; int b=0; while (( a==1, b=2 )); do echo x; done'
-[[ $rc != 0 && -z $out && $err == *SB5007* ]]; chk cov.2
+[[ $rc != 0 && -z $out && $err == *SB5007*'non-final comma expression a == 1 must be a mutation'* ]]; chk cov.2
 # cov.3 DD#31 comma-in-condition: a final part that IS a mutation → SB5007
 run_sash 'int a=0; while (( a=1, a=2 )); do echo x; done'
 [[ $rc != 0 && -z $out && $err == *SB5007* ]]; chk cov.3
@@ -143,7 +144,7 @@ run_sash 'f=rvfile2; echo a > ${f:?empty}; echo b >> ${f:?empty}; cat $f'
 # cov.29-48 arithmetic-operator coverage: no feature spec exercises these
 # operators with a variable operand, leaving transform/expr_handlers.rs
 # (unaryop_to_ssa / try_fold_unop / incdec_to_ssa / compound_assign_to_ssa /
-# comma_to_ssa) and validate_arith_comma_in_condition's passing path
+# comma_to_ssa) and validate_arith_comma_prelude's passing path
 # untested. All compile+run identically in native and c.
 # unary ops in $(( )) with a runtime (variable) operand — unaryop_to_ssa
 run_sash 'int x=5; echo $(( -x ))'
@@ -189,8 +190,8 @@ run_sash 'int x=5; (( x ^= 1 )); echo $x'
 run_sash 'int a=1; int b=2; echo $(( a, b ))'
 [[ $rc = 0 && $out = 2 && -z $err ]]; chk cov.47
 # comma-in-condition PASSING path: a non-final mutation then a final
-# test — validate_arith_comma_in_condition accepts (cov.1-3 reject)
-run_sash 'int a=0; if (( a += 1, a )); then echo y; fi'
+# comparison — validate_arith_comma_prelude accepts (cov.1-3 reject)
+run_sash 'int a=0; if (( a += 1, a != 0 )); then echo y; fi'
 [[ $rc = 0 && $out = y && -z $err ]]; chk cov.48
 # cov.49-57 arithmetic ternary `cond ? a : b` — no feature spec exercises it,
 # leaving native transform/codegen (SsaValue::Ternary / lower_ternary_value /
@@ -277,7 +278,7 @@ run_sash 'int x=0; echo $(( 5 / x ))'
 run_sash 'int x=0; echo $(( 5 % x ))'
 [[ $rc = 2 && -z $out && $rerr == *"division by zero"* ]]; chk cov.69
 # cov.70 non-final comma in a condition that is NOT a mutation → SB5007 via
-# validate_arith_comma_in_condition (a bare name `a` as a non-final comma part).
+# validate_arith_comma_prelude (a bare name `a` as a non-final comma part).
 # Distinct from cov.2 (`a==1, b=2`) whose final `b=2` mutation trips the earlier
 # mutation-in-condition check first; here the non-final `a` reaches the comma
 # validator's "must be a mutation" arm. Front-end reject — all modes.
@@ -705,7 +706,7 @@ run_sash 'int x=0; if (( 1 + x-- )); then echo y; fi'
 run_sash 'int x=0; (( x-- )); echo $x'
 [[ $rc = 0 && $out = "-1" && -z $err ]]; chk cov.152
 # cov.153 a comma expression whose FINAL part is a pure test is accepted:
-# the mutation is hoisted, so validate_arith_comma_in_condition allows it
+# the mutation is hoisted, so validate_arith_comma_prelude allows it
 run_sash 'int x=0; if (( x++, x < 5 )); then echo y; fi'
 [[ $rc = 0 && $out = y && -z $err ]]; chk cov.153
 
@@ -879,7 +880,7 @@ run_sash 's="x"; echo $s $?'
 
 # cov.188 `$*` inside `(( … ))` — the arith walker has its own `$@`/`$*` arm,
 # separate from the expression one, and the `*` half is a distinct branch
-run_sash 'if (( $* )); then echo y; fi'
+run_sash 'if (( $* != 0 )); then echo y; fi'
 [[ $rc != 0 && -z $out && $err == *SB5045* ]]; chk cov.188
 
 # cov.189 `args` written by a DECLARATION rather than a plain assignment —
@@ -1340,14 +1341,14 @@ run_sash 'int a[3]; int x=1; (( y = a[++x] ))'
 # statement's write. `classify_arith_expr` sees through the `Paren`, and
 # `lower_arith_mutation_structured`'s `Paren` arm lowers the bare write it
 # holds (DD#31 rule 4, journal 729). In cov.259 the write is a comma's first
-# part. That comma's final `1` is an unused value, which DD#31 rejects; the
-# comma tail is not yet enforced (q-arith-test-statement-status).
+# part. Its final part is a write too: a final unused value, as in
+# `(( (a+=2), 1 ))`, is SB5007 (31.209, journal 751).
 run_sash 'int a=1; (( (a+=2) )); echo $a'
 [[ $rc == 0 && $out == 3 ]]; chk cov.256
 run_sash 'int a=10; (( (a-=3) )); echo $a'
 [[ $rc == 0 && $out == 7 ]]; chk cov.258
-run_sash 'int a=1; (( (a+=2), 1 )); echo $a'
-[[ $rc == 0 && $out == 3 ]]; chk cov.259
+run_sash 'int a=1 b=0; (( (a+=2), b = 1 )); echo $a $b'
+[[ $rc == 0 && $out == "3 1" ]]; chk cov.259
 
 # cov.378-379 a test statement's operand write is SB4020 from
 # `reject_mutation_operand`, which names the target -- a cell as `v[…]`. They
@@ -1442,9 +1443,9 @@ run_sash 'str s=$(- arg 1); attest s i?; int n=$(( ${s:-0} )); int c=0; if attes
 # silent second answer to "what is a keyword?" beside `classify_word_token`'s
 # real one. These pin the hand-rolled paths that actually produce them, so a
 # future migration of keyword promotion under logos cannot quietly lose one.
-run_sash 'if (( 1 )); then echo a; elif (( 1 )); then echo b; else echo c; fi'
+run_sash 'if :; then echo a; elif :; then echo b; else echo c; fi'
 [[ $rc == 0 && $out == a ]]; chk cov.284
-run_sash 'if (( 0 )); then echo a; elif (( 1 )); then echo b; else echo c; fi'
+run_sash 'if ! :; then echo a; elif :; then echo b; else echo c; fi'
 [[ $rc == 0 && $out == b ]]; chk cov.285
 run_sash 'int i=0; int s=0; while (( i < 3 )); do (( s = s + i )); (( i = i + 1 )); done; echo $s'
 [[ $rc == 0 && $out == 3 ]]; chk cov.286
@@ -1501,7 +1502,7 @@ run_sash 'for x in str; do echo $x; done'
 [[ $rc == 0 && $out == str ]]; chk cov.304
 # A reserved word being usable as a bare word must not stop it introducing its
 # own construct — the parser decides that before word parsing is reached.
-run_sash 'if (( 1 )); then echo if; fi'
+run_sash 'if :; then echo if; fi'
 [[ $rc == 0 && $out == if ]]; chk cov.305
 
 # cov.306-308: transform-time compile errors must gate EVERY backend, not just
@@ -1757,33 +1758,36 @@ echo "cwd=$p"'
 # elsewhere. Checked before assuming — the twin mistake at cov.331 above was
 # to declare which lowering a spelling reaches without measuring it.
 #
-# `(( … ))` is the status source because an uncaught `/bin/false` aborts the
-# program (DD#55), so it cannot be used to produce a non-zero status to read.
-# cov.350 arith-false sets status 1, captured as an int
-run_sash '(( 0 ))
+# Only a failure has a status, read first in the branch that handles it
+# (DD#55, journal 751), so each program reads it in an `else`.
+# cov.350 a failed /bin/false leaves status 1, captured as an int
+run_sash 'if /bin/false { echo wrong } else {
 int n=$(status)
-echo $n'
+echo $n }'
 [[ $rc = 0 && $out = "1" && -z $err ]]; chk cov.350
-# cov.351 …and arith-true sets 0. Both directions, so a stuck arm returning a
-# constant fails one of the two.
-run_sash '(( 1 ))
+# cov.351 …and another command's 3. Two values, so a stuck arm returning a
+# constant fails one of the two. (This used to read the 0 a success left;
+# a success no longer has a status to read.)
+run_sash 'if /bin/sh -c "exit 3" { echo wrong } else {
 int n=$(status)
-echo $n'
-[[ $rc = 0 && $out = "0" && -z $err ]]; chk cov.351
+echo $n }'
+[[ $rc = 0 && $out = "3" && -z $err ]]; chk cov.351
 # cov.352 the captured value is a real int, not a string that prints like one
 # — it composes arithmetically.
-run_sash '(( 0 ))
+run_sash 'if /bin/false { echo wrong } else {
 int n=$(status)
-echo $(( n + 10 ))'
+echo $(( n + 10 )) }'
 [[ $rc = 0 && $out = "11" && -z $err ]]; chk cov.352
-# cov.353 the int-typed capture CONSUMES the status, like every other reader.
-# This pins that the SB5012 availability machine sees this spelling too: a
-# second read with no intervening command is rejected. It also exercises the
-# arithmetic half of that machine, which was blind until 2026-09-30.
-run_sash '(( 0 ))
+# cov.353 the SB5012 availability machine sees this spelling: an int-typed
+# capture after the branch's first statement is rejected. So is the
+# arithmetic read after it, the half of that machine that was blind until
+# 2026-09-30. (Until journal 751 a read consumed the status; now status
+# never carries past its statement, and both reads are refused for that.)
+run_sash 'if /bin/false { echo wrong } else {
+echo first
 int n=$(status)
-echo "$n $(( $? ))"'
-[[ $rc != 0 && $err == *SB5012* ]]; chk cov.353
+echo "$n $(( $? ))" }'
+[[ $rc != 0 && $(grep -c 'SB5012.*does not carry past the statement' <<<"$err") = 2 ]]; chk cov.353
 
 # cov.354-355 unary `+` in arithmetic (`parse_prefix`'s `ATok::Plus` arm, and
 # the `IrUnaryArithOp::Pos` arms it feeds in the SSA transform and the IR

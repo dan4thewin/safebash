@@ -26,7 +26,7 @@ if render plain middle last =values 2>plain.err {
     echo "plain:$?"
 }
 if /usr/bin/true 2>&1 {
-    echo "true:$?"
+    echo "true"
 } else {
     echo unexpected
 }

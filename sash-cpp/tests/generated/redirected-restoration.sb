@@ -6,13 +6,13 @@ fn forward { return predicate 2>redirected.err }
 ERR { echo "ERR:$?:$completed"; exit 31 }
 if [[ $route == condition ]] {
     if predicate 2>redirected.err {
-        echo "handled:true:$?:$completed"
+        echo "handled:true:$completed"
     } else {
         echo "handled:false:$?:$completed"
     }
 } else {
     if forward {
-        echo "handled:true:$?:$completed"
+        echo "handled:true:$completed"
     } else {
         echo "handled:false:$?:$completed"
     }

@@ -7,7 +7,7 @@ fn produce {
 }
 str text=old
 if text=$(produce yes) {
-    echo "yes:$?:$calls:[$text]"
+    echo "yes:$calls:[$text]"
 } else {
     echo unexpected
 }

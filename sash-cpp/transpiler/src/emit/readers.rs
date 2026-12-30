@@ -136,7 +136,7 @@ impl Emitter<'_> {
         self.open(&format!("if ({error})"));
         self.line("last_status = 1;");
         self.line(&format!("{verdict} = false;"));
-        if matches!(usage, Use::Statement | Use::Discard) {
+        if usage == Use::Statement {
             self.line(&format!("throw sash::SetupError(*{error}, 1);"));
         }
         self.close("");

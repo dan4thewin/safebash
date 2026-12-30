@@ -7,7 +7,8 @@
 //!   1. **Structural validation** — walks IR checking rule violations:
 //!      SB5001 (export), SB5006 (globs), SB5007 (arith mutations),
 //!      SB5009 (word splitting), SB5011 (command resolution),
-//!      SB5012 ($? state machine), SB5017/5018 (bash/env names read unset),
+//!      SB5012/SB5094 (status and latch flow),
+//!      SB5017/5018 (bash/env names read unset),
 //!      SB5019 (numeric test ops), SB5023 (regex validation)
 //!   2. **Taint tracking** (`check_taint`) — forward dataflow:
 //!      sources (getenv, argv, external commands, stdin read) →
@@ -31,6 +32,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::ops::RangeInclusive;
 
 mod name_flow;
+mod status_flow;
 
 // ── Entry point ────────────────────────────────────────────────────
 
@@ -51,15 +53,7 @@ fn validate_block(
     }
     check_commands(block, cx, diags); // SB5011: command resolution
 
-    // SB5012: a terminal handler is entered because of a
-    // triggering status, so `$?` is available as its first action; the
-    // top-level block starts with no status.
-    let seed = if index == 0 {
-        StatusState::Undefined
-    } else {
-        StatusState::Available
-    };
-    check_dollar_question(block, seed, diags);
+    status_flow::check(block, index != 0, cx.funcs, diags); // SB5012/SB5094
     check_regex_replacements(block, diags); // SB4033: sub/gsub replacement escape
 }
 
@@ -1672,8 +1666,7 @@ fn validate_stmt_ctx(
         StmtKind::For(f) => validate_for(f, diags, syntax),
         StmtKind::Group(g) => validate_group(g, in_condition, diags, syntax),
         StmtKind::ArithTest(expr) => {
-            // SB5007: check arithmetic in context
-            validate_arith_context(expr, stmt.span, in_condition, diags);
+            validate_arith_context(expr, stmt.span, ArithPlace::of(in_condition), diags);
         }
         StmtKind::Case(c) => {
             check_vacuous_dispatch(c, diags);
@@ -1684,11 +1677,15 @@ fn validate_stmt_ctx(
         // reset-context constructs (Function, Case) — see `validate_nested`.
         _ => validate_nested(stmt, in_condition, diags, syntax),
     }
+    validate_owned_exprs(stmt, diags, syntax);
+}
+
+fn validate_owned_exprs(stmt: &Statement, diags: &mut Vec<Diagnostic>, syntax: Syntax) {
     // Validate the expressions this statement owns. The walk is deliberately
-    // NON-recursive: this function already visits every nested statement (via
-    // `validate_nested` / the `If`/`While`/`For`/`Group` arms), so a deep walk
-    // here would re-validate every nested expression once per enclosing level
-    // and emit each diagnostic depth+1 times (journal 308).
+    // NON-recursive: `validate_stmt_ctx` already visits every nested statement
+    // (via `validate_nested` / the `If`/`While`/`For`/`Group` arms), so a deep
+    // walk here would re-validate every nested expression once per enclosing
+    // level and emit each diagnostic depth+1 times (journal 308).
     walk_own_exprs_in_stmt(stmt, &mut |expr, span| validate_expr(expr, span, diags));
     // A capture's producer (DD#139) gets the same validation as a statement
     // written in place. This has to live here rather than in
@@ -2232,26 +2229,25 @@ fn stmt_is_collection_intrinsic(stmt: &Statement) -> bool {
         .is_some_and(|c| crate::resolve::is_collection_intrinsic(expr_literal_str(&c.name)))
 }
 
-/// DD#31: a comma expression like `(a=1, x<5)` desugars to a
-/// Group whose body is a sequence of mutations followed by a
-/// final ArithTest. In condition context, the mutations must
-/// validate as *non*-condition (they're statements), while the
-/// trailing ArithTest validates as condition. Outside that
-/// shape, forward `in_condition` unchanged to every body
-/// statement.
+/// DD#31: a comma with a write, `(( a++, x < 5 ))`, is split into a group of
+/// one statement per part. Every non-final part runs only for its effect and
+/// must be a mutation, wherever the comma stands; the final part is the
+/// comma's value, judged where the comma stands. The only group that reaches
+/// validation is such a comma: a source `{ … }` is refused while parsing
+/// (SB4082, [`crate::ir::GroupOrigin::Braced`]).
 fn validate_group(g: &Group, in_condition: bool, diags: &mut Vec<Diagnostic>, syntax: Syntax) {
-    let is_comma_pattern = in_condition
-        && g.body
-            .last()
-            .is_some_and(|s| matches!(s.kind, StmtKind::ArithTest(_)));
-    if !is_comma_pattern {
-        validate_children(&g.body, in_condition, diags, syntax);
+    let Some((last, init)) = g.body.split_last() else {
         return;
+    };
+    for part in init {
+        if let StmtKind::ArithTest(expr) = &part.kind {
+            validate_arith_context(expr, part.span, ArithPlace::CommaPrelude, diags);
+            validate_owned_exprs(part, diags, syntax);
+        } else {
+            validate_stmt_ctx(part, diags, false, syntax);
+        }
     }
-    let last = g.body.len() - 1;
-    for (i, s) in g.body.iter().enumerate() {
-        validate_stmt_ctx(s, diags, i == last, syntax);
-    }
+    validate_stmt_ctx(last, diags, in_condition, syntax);
 }
 
 // ── SB5001/SB5002/SB4001: command-level rejections ─────────────
@@ -3708,22 +3704,46 @@ fn check_vacuous_dispatch(c: &Case, diags: &mut Vec<Diagnostic>) {
 
 // ── SB5007: arithmetic context validation ───────────────────────
 //
-// Rules:
-//   - In condition (if/while): mutations are rejected
-//   - As bare statement: comparisons are rejected (no-op), and a write used
-//     as an operand is rejected (SB4020)
+// Rules (DD#31):
+//   - A statement performs a write. A test or calculation standing as a
+//     statement has no effect, and a write used as an operand is rejected
+//     (SB4020)
+//   - A condition is a truth value (`if (( n != 0 ))`, never `if (( n ))`)
+//     and writes nothing
+//   - A comma's non-final parts must be mutations; its final part is the
+//     value, judged where the comma stands
 //   - Prefix ++/-- always rejected (use postfix or explicit)
-//   - DD#31: comma expressions allowed if non-final=mutation, final=comparison
+
+/// Where an arithmetic test stands.
+#[derive(Clone, Copy)]
+enum ArithPlace {
+    /// A bare `(( … ))`, or a C-style `for` header's init or update.
+    Statement,
+    /// An `if`/`elif`/`while`/`until` condition, a C-style `for` test, an
+    /// `&&`/`||`/`!` operand, or a `return` producer.
+    Condition,
+    /// A non-final part of a comma split because another part writes.
+    CommaPrelude,
+}
+
+impl ArithPlace {
+    /// Where a test standing as a whole statement is.
+    fn of(in_condition: bool) -> Self {
+        if in_condition {
+            Self::Condition
+        } else {
+            Self::Statement
+        }
+    }
+}
 
 /// SB5007: validate arithmetic expression in context.
 fn validate_arith_context(
     expr: &ArithExpr,
     span: Span,
-    in_condition: bool,
+    place: ArithPlace,
     diags: &mut Vec<Diagnostic>,
 ) {
-    use crate::parse::classify_arith_expr;
-
     // No prefix `++`/`--` arm here: one cannot arrive. `reject_prefix_incdec`
     // rejects it (SB4020) in both parse entry points — `parse_arith_slot` for
     // `(( … ))` and every C-style `for` slot, `parse_arith_expansion` for
@@ -3734,43 +3754,33 @@ fn validate_arith_context(
     // silently lower `++x` into `x = x + 1` rather than fail. `x++` is
     // allowed and `++x` is not, so they do not share a fate.
     // Specs cov.23 / cov.163-165 / 31.6 pin the parser's rejection.
-    let kind = classify_arith_expr(expr);
     check_arith_const_faults(expr, span, diags);
     check_arith_intrinsic_calls(expr, span, diags);
-    if in_condition {
-        validate_arith_in_condition(expr, span, diags);
-    } else {
-        validate_arith_as_statement(expr, kind, span, diags);
+    match place {
+        ArithPlace::Statement => validate_arith_as_statement(expr, span, diags),
+        ArithPlace::Condition => validate_arith_in_condition(expr, span, diags),
+        ArithPlace::CommaPrelude => validate_arith_comma_prelude(expr, span, diags),
     }
 }
 
-/// In condition context (`if (( … ))`, `while (( … ))`, etc.):
-/// DD#31 permits comma expressions whose non-final parts are
-/// mutations and final part is a comparison. Outside that shape,
-/// any mutation — top-level or embedded — is rejected (SB5007).
+/// In condition context (`if (( … ))`, `while (( … ))`, etc.) the value must
+/// be a truth value, and nothing in the condition may write (SB5007).
+///
+/// A top-level write, parenthesised or not (`if (( x=5 ))`, `if (( (a=2) ))`),
+/// never arrives: `lower_arith_command` made it an assignment statement, and
+/// `validate_assignment_stmt` gives it this same SB5007. One embedded under an
+/// operator (`while (( (i=i+1) <= 3 ))`) or in a call's argument is found
+/// here. The statement form `(( … ))` is where a write belongs.
+///
+/// The message names the mutation's *target*, not the expression around it
+/// (DG, 2026-09-23). Quoting the expression said `mutation ...` for
+/// `while (( (i=i+1) <= 3 ))` — eliding the very thing being rejected — and
+/// made the parenthesised and decomposed forms of one program report
+/// differently. `mutation_target_in` answers "is there one" and "which" at
+/// once, so the two cannot disagree.
 fn validate_arith_in_condition(expr: &ArithExpr, span: Span, diags: &mut Vec<Diagnostic>) {
-    if let ArithExpr {
-        kind: ArithExprKind::Comma(exprs),
-        ..
-    } = expr
-    {
-        validate_arith_comma_in_condition(exprs, span, diags);
-        return;
-    }
-    // A condition is a pure test: a mutation embedded in it — under an
-    // operator (`while (( (i=i+1) <= 3 ))`) or in a call's argument — is
-    // rejected here. A top-level one, parenthesised or not (`if (( x=5 ))`,
-    // `if (( (a=2) ))`), never arrives: `lower_arith_command` made it an
-    // assignment statement, and `validate_assignment_stmt` gives it this same
-    // SB5007. The statement form `(( … ))` is where a write belongs.
-    //
-    // The message names the mutation's *target*, not the expression around it
-    // (DG, 2026-09-23). Quoting the expression said `mutation ...` for
-    // `while (( (i=i+1) <= 3 ))` — eliding the very thing being rejected — and
-    // made the parenthesised and decomposed forms of one program report
-    // differently. `mutation_target_in` answers "is there one" and "which" at
-    // once, so the two cannot disagree.
-    if let Some(target) = crate::ir::mutation_target_in(expr) {
+    let value = arith_comma_value(expr, span, diags);
+    if let Some(target) = crate::ir::mutation_target_in(value) {
         diags.push(Diagnostic::error_span(
             span,
             "SB5007",
@@ -3781,49 +3791,83 @@ fn validate_arith_in_condition(expr: &ArithExpr, span: Span, diags: &mut Vec<Dia
             ),
         ));
     }
+    if !crate::parse::is_arith_boolean(value) {
+        diags.push(non_boolean_condition_diag(value, span));
+    }
 }
 
-/// DD#31 comma expression in condition context: every non-final part must be
-/// a mutation.
+/// DD#31: a condition is a truth value, so an integer is compared explicitly.
+/// A constant is the one case with a better spelling than the comparison: the
+/// in-process `:`, not `true`/`false`, which fork and exec (DD#23).
+fn non_boolean_condition_diag(value: &ArithExpr, span: Span) -> Diagnostic {
+    let advice = match value.kind {
+        ArithExprKind::Literal(0) => "a condition that is never true is `! :`",
+        ArithExprKind::Literal(_) => "a condition that is always true is `:`",
+        ArithExprKind::UnaryOp {
+            op: crate::ir::IrUnaryArithOp::Not,
+            ..
+        } => "compare an integer explicitly: `(( n == 0 ))`, not `(( !n ))`",
+        _ => "compare an integer explicitly: `(( n != 0 ))`, not `(( n ))`",
+    };
+    Diagnostic::error_span(
+        span,
+        "SB5007",
+        format!(
+            "an arithmetic condition must be a comparison, or `&&`, `||` or `!` over \
+             comparisons — {advice} (DD#31)"
+        ),
+    )
+}
+
+/// The value a comma stands for is its final part's. Every earlier part runs
+/// only for its effect, so it must be a mutation (DD#31).
 ///
 /// No part that arrives here is itself a mutation, parenthesised or not. A
 /// comma with such a part classifies as `ArithKind::Mutation`
 /// (`classify_arith_expr`), and `lower_arith_command` splits it into a `Group`
-/// of statements before validation runs. DD#31's other half, "the final part
-/// must be a comparison", is then enforced on the decomposed form by
-/// `validate_assignment_stmt` (SB5007, mutation-in-condition), identically for
-/// `if`, `while`, `until`, and a C-style `for` header. A second check for it
-/// here used to be reachable only from the `for` header, which was the one
-/// context that skipped the decomposition; that was a bug, and closing it made
-/// this the only site that still reports the *non-final* half.
+/// of statements, which `validate_group` judges part by part. So every
+/// non-final part here is an error. A part may still hold a write as an
+/// operand (`if (( 1 + (a=1), a > 0 ))`); the non-final error is reported for
+/// it.
+fn arith_comma_value<'a>(
+    expr: &'a ArithExpr,
+    span: Span,
+    diags: &mut Vec<Diagnostic>,
+) -> &'a ArithExpr {
+    let ArithExprKind::Comma(parts) = &expr.kind else {
+        return expr;
+    };
+    let Some((last, init)) = parts.split_last() else {
+        return expr;
+    };
+    for part in init {
+        validate_arith_comma_prelude(part, span, diags);
+    }
+    arith_comma_value(last, span, diags)
+}
+
+/// DD#31: a non-final comma part runs only for its effect, so it must be a
+/// mutation (SB5007).
 ///
-/// So every non-final part here is an error, and the mutation test below is a
-/// tautology given that precondition. It is kept because it states the rule
-/// DD#31 actually specifies rather than the shape the current pass ordering
-/// happens to deliver. A part may still hold a write as an operand
-/// (`if (( 1 + (a=1), a > 0 ))`); the non-final error is reported for it.
-///
-/// Empty comma lists are no-ops.
-fn validate_arith_comma_in_condition(exprs: &[ArithExpr], span: Span, diags: &mut Vec<Diagnostic>) {
+/// The mutation test is a tautology for every part that arrives (see
+/// [`arith_comma_value`] and `validate_group`). It is kept because it states
+/// the rule DD#31 actually specifies rather than the shape the current pass
+/// ordering happens to deliver.
+fn validate_arith_comma_prelude(expr: &ArithExpr, span: Span, diags: &mut Vec<Diagnostic>) {
     use crate::parse::{classify_arith_expr, ArithKind};
 
-    let Some((_last, init)) = exprs.split_last() else {
-        return;
-    };
-    for e in init {
-        if classify_arith_expr(e) != ArithKind::Mutation {
-            let desc = crate::ir::arith_brief(e);
-            diags.push(Diagnostic::error_span(
-                span,
-                "SB5007",
-                format!("non-final comma expression {} must be a mutation", desc),
-            ));
-        }
+    if classify_arith_expr(expr) != ArithKind::Mutation {
+        let desc = crate::ir::arith_brief(expr);
+        diags.push(Diagnostic::error_span(
+            span,
+            "SB5007",
+            format!("non-final comma expression {} must be a mutation", desc),
+        ));
     }
 }
 
-/// As a bare statement (`(( … ))` standalone): a comparison is a
-/// no-op (the program does nothing with the boolean); flag it (SB5007).
+/// As a bare statement (`(( … ))` standalone), arithmetic only writes (DD#31).
+/// A test or calculation there does nothing with its value: SB5007.
 ///
 /// A test statement holds no write of its own: `classify_arith_expr` sends a
 /// top-level write, parenthesised or not, to the assignment path, so any write
@@ -3831,26 +3875,18 @@ fn validate_arith_comma_in_condition(exprs: &[ArithExpr], span: Span, diags: &mu
 /// `(( b && (a=1) ))`) and supplies no value — SB4020, DD#31 rules 2 and 4,
 /// in the parser's own words. These used to be hoisted in front of the test
 /// (journal 729).
-fn validate_arith_as_statement(
-    expr: &ArithExpr,
-    kind: crate::parse::ArithKind,
-    span: Span,
-    diags: &mut Vec<Diagnostic>,
-) {
-    use crate::parse::ArithKind;
-
-    if kind == ArithKind::Comparison {
-        let desc = crate::ir::arith_brief(expr);
-        diags.push(Diagnostic::error_span(
-            span,
-            "SB5007",
-            format!(
-                "comparison {} as bare statement has no effect — \
-                 use in if/while condition",
-                desc
-            ),
-        ));
-    }
+fn validate_arith_as_statement(expr: &ArithExpr, span: Span, diags: &mut Vec<Diagnostic>) {
+    let value = arith_comma_value(expr, span, diags);
+    let desc = crate::ir::arith_brief(value);
+    let message = if crate::parse::is_arith_boolean(value) {
+        format!("comparison {desc} as bare statement has no effect — use in if/while condition")
+    } else {
+        format!(
+            "value {desc} as bare statement has no effect — write a variable \
+             (`(( n += 1 ))`) or compare it in a condition (`if (( n != 0 ))`)"
+        )
+    };
+    diags.push(Diagnostic::error_span(span, "SB5007", message));
     if let Err(diag) = crate::parse::reject_mutation_operand(expr, span) {
         diags.push(diag);
     }
@@ -4044,574 +4080,6 @@ fn walk_exprs_in_stmt(stmt: &Statement, f: &mut impl FnMut(&Expr, Span)) {
 /// recursion.
 fn walk_own_exprs_in_stmt(stmt: &Statement, f: &mut impl FnMut(&Expr, Span)) {
     crate::ir::walk_own_exprs(stmt, &mut |expr| f(expr, expr.span));
-}
-
-// ── SB5012: $? availability state machine ─────────────────────
-//
-// Unavailable states retain whether status was absent, discarded, consumed or scoped away.
-// In || branches: inherited status available only for first statement.
-// SECURITY: prevents use-after-consume and uninitialized $? reads.
-
-/// Availability and the reason a status became unavailable.
-#[derive(Clone, Copy, PartialEq)]
-enum StatusState {
-    Undefined,
-    Available,
-    Discarded,
-    Consumed,
-    ScopeEnded,
-}
-
-impl StatusState {
-    fn unavailable_reason(self) -> Option<&'static str> {
-        match self {
-            Self::Undefined => Some("no preceding command"),
-            Self::Available => None,
-            Self::Discarded => Some("the preceding result was explicitly discarded"),
-            Self::Consumed => Some("the available status has already been consumed"),
-            Self::ScopeEnded => Some("the preceding handling scope has ended"),
-        }
-    }
-}
-
-/// DD#126: a compiler-managed value that a single statement produces as a
-/// *side* output, separate from its status.
-#[derive(Clone, Copy, PartialEq)]
-enum Latch {
-    /// The pid of a job this statement backgrounded — `$(getcpid)` / `$!`.
-    ChildPid,
-    /// The exit status of the child this statement reaped — `$(waitstatus)`.
-    WaitStatus,
-}
-
-/// Whether a latch written by the *immediately preceding* statement is still
-/// readable. Both latches are single-slot and silently overwritten, so a read
-/// one statement too late is a wrong answer rather than an error — which is
-/// exactly what `$!` did before this rule existed
-/// (`notes/tasks/bug-bg-pid-slot-unavailable.md`).
-///
-/// One enum, not two, because no statement both backgrounds a job and reaps
-/// one: at most one latch can be fresh.
-#[derive(Clone, Copy, PartialEq)]
-enum LatchState {
-    Stale,
-    Fresh(Latch),
-}
-
-/// What the statement about to be checked may read: the `$?` availability
-/// state and the compiler-managed latch, walked together by one walker so the
-/// two cannot drift (`notes/journal/456-the-copy-that-never-got-the-fix.md`).
-#[derive(Clone, Copy)]
-struct FlowState {
-    status: StatusState,
-    latch: LatchState,
-}
-
-impl FlowState {
-    fn new(status: StatusState) -> Self {
-        FlowState {
-            status,
-            latch: LatchState::Stale,
-        }
-    }
-
-    /// After a catching construct (`if`/`while`/`for`/`case`, or a `&&`/`||`
-    /// list): which branch ran is not known, so nothing survives.
-    fn end_construct(&mut self) {
-        self.status = StatusState::ScopeEnded;
-        self.latch = LatchState::Stale;
-    }
-}
-
-/// Check $? usage across a statement list.
-fn check_dollar_question(stmts: &[Statement], seed: StatusState, diags: &mut Vec<Diagnostic>) {
-    let mut state = FlowState::new(seed);
-    for stmt in stmts {
-        check_dq_stmt(stmt, &mut state, diags);
-    }
-}
-
-fn check_dq_stmt(stmt: &Statement, state: &mut FlowState, diags: &mut Vec<Diagnostic>) {
-    match &stmt.kind {
-        StmtKind::List(l) => check_dq_list(l, state, diags),
-        StmtKind::Group(g) => {
-            check_dq_group(g, state, diags);
-            // A group is braces, not a catching construct: its last statement
-            // owns the latch on the way out, so do not overwrite it below.
-            return;
-        }
-        StmtKind::Function(f) => check_dq_function(f, diags),
-        StmtKind::If(i) => check_dq_if(i, state, diags),
-        StmtKind::While(w) => check_dq_loop(w.loop_parts(), state, diags),
-        StmtKind::CFor(f) => check_dq_loop(f.loop_parts(stmt.span), state, diags),
-        StmtKind::For(f) => check_dq_for(f, state, diags),
-        StmtKind::Case(c) => check_dq_case(c, state, diags),
-        _ => check_dq_leaf(stmt, state, diags),
-    }
-    state.latch = latch_after(stmt, state.latch);
-}
-
-fn check_dq_group(g: &crate::ir::Group, state: &mut FlowState, diags: &mut Vec<Diagnostic>) {
-    for stmt in &g.body {
-        check_dq_stmt(stmt, state, diags);
-    }
-}
-
-/// What a statement leaves the latch in — **the single authority**, applied
-/// above to every statement shape there is.
-///
-/// It has to be structural rather than a transition inside [`check_dq_list`],
-/// because `- cmd &` is `Suppressed(List(Background, …))` — the suppression
-/// wraps the whole list — and so never reaches that arm at all. Answering it
-/// in two places is how the first cut rejected `- cmd & ; int p=$!`.
-///
-/// Trial DD#138: a trace note leaves the incoming latch as it was.
-fn latch_after(stmt: &Statement, incoming: LatchState) -> LatchState {
-    if crate::trace_notes::is_note(stmt) {
-        incoming
-    } else if stmt_backgrounds_job(stmt) {
-        LatchState::Fresh(Latch::ChildPid)
-    } else if stmt_reaps_child(stmt) {
-        LatchState::Fresh(Latch::WaitStatus)
-    } else {
-        LatchState::Stale
-    }
-}
-
-/// Does this statement background a job? `cmd &` is a `ListOp::Background`
-/// list; `- cmd &` wraps that list in the suppression.
-fn stmt_backgrounds_job(stmt: &Statement) -> bool {
-    match &stmt.kind {
-        StmtKind::Suppressed(inner) => stmt_backgrounds_job(inner),
-        StmtKind::Redirected(r) => stmt_backgrounds_job(&r.body),
-        StmtKind::List(l) => l.op == crate::ir::ListOp::Background,
-        _ => false,
-    }
-}
-
-/// `a && b` / `a || b`: left runs normally, right is a branch so
-/// inherited $? is available only for the first statement.
-fn check_dq_list(l: &crate::ir::List, state: &mut FlowState, diags: &mut Vec<Diagnostic>) {
-    check_dq_stmt(&l.left, state, diags);
-    let mut branch_state = FlowState {
-        status: StatusState::Available,
-        latch: state.latch,
-    };
-    check_dq_stmt_branch(&l.right, &mut branch_state, diags);
-    state.end_construct();
-}
-
-/// A function body is checked in a fresh status context — the caller's `$?`
-/// state does not flow in.
-///
-/// Terminal handlers are seeded with [`StatusState::Available`] by
-/// [`validate`], because each is
-/// ENTERED because of a triggering status (an abort's exit code, `exit N`, a
-/// signal `128+n`, or the last command's status on normal exit). That status is
-/// available as the block's FIRST action, so `EXIT { echo "exited $?" }` is valid.
-fn check_dq_function(f: &crate::ir::Function, diags: &mut Vec<Diagnostic>) {
-    let mut fn_state = FlowState::new(StatusState::Undefined);
-    for s in &f.body {
-        check_dq_stmt(s, &mut fn_state, diags);
-    }
-}
-
-/// `if … then … (elif …)* (else …)? fi`: walk the condition with
-/// the inherited state, then each branch body with the
-/// first-statement-only rule. After the construct, state is
-/// undefined regardless of which branch ran.
-fn check_dq_if(i: &crate::ir::If, state: &mut FlowState, diags: &mut Vec<Diagnostic>) {
-    for s in &i.condition {
-        check_dq_stmt(s, state, diags);
-    }
-    check_dq_body_branch(&i.then_body, *state, diags);
-    for elif in &i.elif_clauses {
-        let mut es = *state;
-        for s in &elif.condition {
-            check_dq_stmt(s, &mut es, diags);
-        }
-        check_dq_body_branch(&elif.body, es, diags);
-    }
-    if let Some(ref eb) = i.else_body {
-        check_dq_body_branch(eb, *state, diags);
-    }
-    state.end_construct();
-}
-
-/// The condition uses inherited state; the body and update start from it.
-/// After the loop, status and process latches are out of scope.
-fn check_dq_loop(w: LoopParts<'_>, state: &mut FlowState, diags: &mut Vec<Diagnostic>) {
-    for s in w.init.iter().chain(w.condition.iter()) {
-        check_dq_stmt(s, state, diags);
-    }
-    let mut bs = *state;
-    for s in w.body.iter().chain(w.update) {
-        check_dq_stmt(s, &mut bs, diags);
-    }
-    state.end_construct();
-}
-
-/// `for x in … do … done`: word list does not consume $? (literal/
-/// expansion only). Body re-reads inherited state fresh for each
-/// iteration. After the loop, state is undefined — for is a
-/// catching construct (caught/uncaught model).
-fn check_dq_for(f: &crate::ir::For, state: &mut FlowState, diags: &mut Vec<Diagnostic>) {
-    let mut bs = *state;
-    for s in &f.body {
-        check_dq_stmt(s, &mut bs, diags);
-    }
-    state.end_construct();
-}
-
-/// `case word in pat) body ;; … esac`: scrutinee does not consume
-/// $? (it's a word). Each arm body re-reads inherited state fresh.
-/// After the case, state is undefined — case is a catching construct.
-fn check_dq_case(c: &crate::ir::Case, state: &mut FlowState, diags: &mut Vec<Diagnostic>) {
-    for item in &c.items {
-        let mut bs = *state;
-        for s in &item.body {
-            check_dq_stmt(s, &mut bs, diags);
-        }
-    }
-    state.end_construct();
-}
-
-/// Default arm: a leaf-ish statement (Command, Pipeline, etc.).
-/// Two responsibilities: (1) if it consumes `$?`, raise SB5012
-/// when the status is unavailable; (2) update state to reflect
-/// what this statement does (sets, consumes, or neither).
-fn check_dq_leaf(stmt: &Statement, state: &mut FlowState, diags: &mut Vec<Diagnostic>) {
-    if stmt_uses_status(stmt) {
-        if let Some(reason) = state.status.unavailable_reason() {
-            emit_status_unavailable(stmt, reason, diags);
-        }
-        state.status = StatusState::Consumed;
-    }
-    // Reads are checked against the *incoming* latch, before this statement's
-    // own transition, so `- /bin/x & ; - wait $!` reads a fresh `$!` and only
-    // then latches the status it reaped.
-    check_latch_reads(stmt, state.latch, diags);
-    if let Some(next) = leaf_status_after(stmt) {
-        state.status = next;
-    }
-}
-
-/// SB5094: a latch read is legal only in the statement immediately after the
-/// one that wrote it.
-fn check_latch_reads(stmt: &Statement, latch: LatchState, diags: &mut Vec<Diagnostic>) {
-    let mut reads = Vec::new();
-    find_latch_reads(stmt, &mut reads);
-    for (span, want) in reads {
-        if latch != LatchState::Fresh(want) {
-            diags.push(Diagnostic::error_span(
-                span,
-                "SB5094",
-                latch_unavailable_msg(want),
-            ));
-        }
-    }
-}
-
-/// Total over `Latch` on purpose — do not add a wildcard.
-fn latch_unavailable_msg(want: Latch) -> String {
-    match want {
-        Latch::ChildPid => {
-            "$(getcpid) is not available here — it reads the pid of a job \
-             backgrounded by the immediately preceding statement (the punctuation sugar \
-             $! reads the same value)"
-        }
-        Latch::WaitStatus => {
-            "$(waitstatus) is not available here — it reads the status of \
-             the child reaped by the immediately preceding statement"
-        }
-    }
-    .to_string()
-}
-
-/// Collect the span and kind of every latch read in `stmt`. Mirrors
-/// [`find_status_reads`]: both intrinsics are `$( )` heads after the DD#111
-/// desugar, and both can also appear as an arithmetic sexpr.
-fn find_latch_reads(stmt: &Statement, out: &mut Vec<(Span, Latch)>) {
-    for (name, which) in LATCH_INTRINSICS {
-        find_one_latch_read(stmt, name, which, out);
-    }
-}
-
-/// The canonical spelling of each latch reader. `$!` is parser-level
-/// punctuation sugar for `$(getcpid)` (DD#111), so only the long form appears
-/// here — and the diagnostics name the long form for the same reason.
-const LATCH_INTRINSICS: [(&str, Latch); 2] = [
-    ("getcpid", Latch::ChildPid),
-    ("waitstatus", Latch::WaitStatus),
-];
-
-fn find_one_latch_read(stmt: &Statement, name: &str, which: Latch, out: &mut Vec<(Span, Latch)>) {
-    walk_exprs_in_stmt(stmt, &mut |expr, _| {
-        if expr_calls_intrinsic(expr, name, false) {
-            out.push((expr.span, which));
-        }
-    });
-    if arith_test_names_intrinsic(stmt, name) {
-        out.push((stmt.span, which));
-    }
-}
-
-/// What a leaf statement leaves `$?` in, or `None` for a statement that says
-/// nothing about it (so the inherited state survives).
-fn leaf_status_after(stmt: &Statement) -> Option<StatusState> {
-    // A redirect says where the output goes, not what becomes of the status:
-    // `cmd >f` ran a command and set `$?` exactly as `cmd` did. Peel it before
-    // asking anything else.
-    //
-    // Every other statement-shape predicate in this file already does
-    // (`stmt_backgrounds_job`, `stmt_reaps_child`), and `stmt_backgrounds_job`
-    // carries a doc recording the identical fault being fixed for `$!`. This
-    // one was missed, so `/bin/echo hi >f` followed by `$?` drew a false
-    // SB5012 claiming there was "no preceding command" — the message naming
-    // the one thing that had demonstrably just happened.
-    //
-    // Suppression is *not* peeled, and DD#55 says so outright: "`$?` is not
-    // available after `- cmd` — reading `$?` after `-` is a compile error.
-    // You said you don't care; you don't get to inspect it." It names
-    // `- cmd; return $?` as a compile error specifically (spec 55.15).
-    //
-    // DD#21 only lists `-` as one of three dispositions, from which this
-    // follows but is not stated. Cite the rule that states it.
-    if let StmtKind::Redirected(r) = &stmt.kind {
-        return leaf_status_after(&r.body);
-    }
-    if discards_status(stmt) {
-        return Some(StatusState::Discarded);
-    }
-    if is_command_like(stmt)
-        || is_assignment_from_arith(stmt)
-        || capture_assignment_sets_status(stmt)
-    {
-        return Some(StatusState::Available);
-    }
-    None
-}
-
-/// DD#126: does this statement reap a child, in any spelling?
-///
-/// `wait` is the one command whose status output is not `$?`: it returns a
-/// *pid*, and the reaped child's status goes to the `$(waitstatus)` latch. So
-/// `- wait` is an ordinary suppression — the *pid* is what is discarded — and
-/// this predicate's one job is to say the latch is now fresh, in every
-/// spelling: a capture (`int p=$(wait)`) and an arithmetic `(( wait > 0 ))`
-/// are neither of them a `StmtKind::Command`.
-fn stmt_reaps_child(stmt: &Statement) -> bool {
-    match &stmt.kind {
-        StmtKind::Suppressed(inner) => stmt_reaps_child(inner),
-        StmtKind::Redirected(r) => stmt_reaps_child(&r.body),
-        StmtKind::Command(c) => expr_literal_str(&c.name) == "wait",
-        _ => {
-            let mut found = arith_test_names_intrinsic(stmt, "wait");
-            walk_own_exprs_in_stmt(stmt, &mut |e, _| found |= expr_calls_wait(e));
-            found
-        }
-    }
-}
-
-/// A capture-condition assignment (`x=$(external cmd)`) runs a command and sets
-/// `$?`, so — like a plain command — it makes the status available as the first
-/// expression of a handling branch (`if x=$(cmd) { … } else { echo $? }`).
-/// So does an isolated call (DD#139 rule 6) whose own `-` or `!` keeps it from
-/// being a condition: the child's status is in `$?`, as `x=$(- cmd)`'s is.
-fn capture_assignment_sets_status(stmt: &Statement) -> bool {
-    let StmtKind::Assignment(a) = &stmt.kind else {
-        return false;
-    };
-    is_capture_condition_rhs(&a.value)
-        || matches!(&a.value.kind, ExprKind::CommandSubstitution(c) if c.producer().is_isolated())
-}
-
-/// Emit an SB5012 at every `$?` / `$(status)` in `stmt`.
-fn emit_status_unavailable(stmt: &Statement, reason: &str, diags: &mut Vec<Diagnostic>) {
-    let mut spans = Vec::new();
-    find_status_reads(stmt, &mut spans);
-    for span in spans {
-        diags.push(Diagnostic::error_span(
-            span,
-            "SB5012",
-            format!(
-                "$(status) is not available here — {reason} \
-                 (the punctuation sugar $? reads the same value)"
-            ),
-        ));
-    }
-}
-
-/// Collect the span of every status read in `stmt` — `$(status)`, `$?`, and
-/// the arithmetic sexpr `(status)`.
-///
-/// **This is the AST-level half of SB5012 and it is load-bearing.** Until the
-/// DD#111 desugar this matched `SimpleExpansion("?")`, which covered
-/// `$(status)` only because the parser folded the intrinsic into that node.
-/// Reversing that fold without moving this would leave the walk finding
-/// nothing, and the availability state machine below would go **silently
-/// vacuous** — every spec still passing, and SB5012 simply never raised again.
-/// `crate::ir::intrinsic_call_name` is the recogniser; its round-trip test
-/// pins it to the constructor.
-///
-/// **Two node types carry a status read, not one.** `walk_all_exprs` visits
-/// `Expr`s, and an arithmetic `(status)` is an `ArithExpr::FuncCall` — a
-/// different type, structurally invisible to an `Expr` walk however thorough.
-/// `$(( $? ))` and `$(( (status) ))` were both accepted with no preceding
-/// command while `"$?"` and `"$(status)"` were correctly rejected. The
-/// arithmetic tree has no per-node span, so the enclosing `$(( … ))` carries
-/// the diagnostic — and carries it **once**, however many reads it holds,
-/// because repeating one span would print the same line twice.
-fn expr_reads_status(expr: &Expr) -> bool {
-    expr_calls_intrinsic(expr, "status", false)
-}
-
-/// DD#126: `$(wait)` or `$(wait $p)`, or `wait` inside `$(( … ))`.
-fn expr_calls_wait(expr: &Expr) -> bool {
-    expr_calls_intrinsic(expr, "wait", true)
-}
-
-/// Does `expr` name intrinsic `want` — as a `$( )` head or inside `$(( … ))`?
-///
-/// Two node types carry such a call, not one, which is the point of the doc
-/// above: `walk_all_exprs` visits `Expr`s, and `(status)` in arithmetic is an
-/// `ArithExpr::FuncCall`, a different type that an `Expr` walk cannot see
-/// however thorough. One walker answers it for `status` (SB5012) and for
-/// `wait` (DD#126 status availability) so the two cannot drift.
-///
-/// `with_args` is the one place they genuinely differ. SB5012 wants the DD#111
-/// nullary shape exactly — `intrinsic_call_name`'s doc records that
-/// `$(status 5)` is SB4045, a different thing from a status read — while
-/// `$(wait $p)` is an ordinary `wait`.
-fn expr_calls_intrinsic(expr: &Expr, want: &str, with_args: bool) -> bool {
-    let head = match &expr.kind {
-        ExprKind::CommandSubstitution(capture) if with_args => capture
-            .producer()
-            .value_command()
-            .map(|c| expr_literal_str(&c.name)),
-        _ => crate::ir::intrinsic_call_name(expr),
-    };
-    if head == Some(want) {
-        return true;
-    }
-    let ExprKind::Arithmetic(a) = &expr.kind else {
-        return false;
-    };
-    let mut found = false;
-    walk_arith_funccalls(a, &mut |name, _| found |= name == want);
-    found
-}
-
-fn find_status_reads(stmt: &Statement, spans: &mut Vec<Span>) {
-    walk_exprs_in_stmt(stmt, &mut |expr, _| {
-        if expr_reads_status(expr) {
-            spans.push(expr.span);
-        }
-    });
-    if arith_test_names_intrinsic(stmt, "status") {
-        spans.push(stmt.span);
-    }
-}
-
-/// Does the `(( … ))` *statement* form name intrinsic `want`?
-///
-/// **A `(( … ))` statement is structurally invisible to an `Expr` walk.** Its
-/// children hang off an `ArithExpr`, and `Statement::direct_exprs` yields
-/// nothing at all for `StmtKind::ArithTest` — deliberately, so the passes that
-/// want `ArithExpr` nodes walk the arith tree themselves. Every check that
-/// asks "does this statement name intrinsic X" therefore has to ask the arith
-/// tree separately, and two of them were not:
-///
-/// * `if (( (status) == 0 )) { … }` read `$?` with no preceding command and
-///   raised **no SB5012** — the `$(( … ))` *expression* form was caught, the
-///   statement form was not;
-/// * `while (( wait > 0 )) { int s=$(waitstatus) }` did not register as a
-///   reap, so the drain loop DD#126 exists for could not read its own status.
-///
-/// The arith tree has no per-node span, so the enclosing statement carries the
-/// diagnostic — once, however many reads it holds.
-fn arith_test_names_intrinsic(stmt: &Statement, want: &str) -> bool {
-    let StmtKind::ArithTest(a) = &stmt.kind else {
-        return false;
-    };
-    let mut found = false;
-    walk_arith_funccalls(a, &mut |name, _| found |= name == want);
-    found
-}
-
-fn stmt_uses_status(stmt: &Statement) -> bool {
-    let mut spans = Vec::new();
-    find_status_reads(stmt, &mut spans);
-    !spans.is_empty()
-}
-
-/// `- cmd` discards its result, and so does a pipeline whose every stage is
-/// `-`: its aggregate covers no stage, so `$?` after `- a | - b` would read
-/// a status nobody produced. A partially suppressed pipeline keeps the
-/// aggregate over its other stages.
-fn discards_status(stmt: &Statement) -> bool {
-    match &stmt.kind {
-        StmtKind::Suppressed(_) => true,
-        StmtKind::Pipeline(p) => !p.has_unsuppressed_stage(),
-        _ => false,
-    }
-}
-
-/// A trace note (trial DD#138) is a command that leaves status untouched; its
-/// own reads are still checked like any statement's.
-fn is_command_like(stmt: &Statement) -> bool {
-    !crate::trace_notes::is_note(stmt)
-        && matches!(
-            &stmt.kind,
-            StmtKind::Command(_)
-                | StmtKind::Pipeline(_)
-                | StmtKind::List(_)
-                | StmtKind::ArithTest(_)
-        )
-}
-
-fn is_assignment_from_arith(stmt: &Statement) -> bool {
-    if let StmtKind::Assignment(a) = &stmt.kind {
-        matches!(&a.value.kind, ExprKind::Arithmetic(_))
-    } else {
-        false
-    }
-}
-
-/// In || branches, status is available only for the first statement.
-/// In handling branches (||, if/else), inherited status available for first statement only.
-/// After that, the inherited status is gone.
-fn check_dq_stmt_branch(stmt: &Statement, state: &mut FlowState, diags: &mut Vec<Diagnostic>) {
-    match &stmt.kind {
-        StmtKind::Group(g) => {
-            check_dq_body_branch(&g.body, *state, diags);
-            state.end_construct();
-        }
-        _ => {
-            // Single statement branch: normal check
-            check_dq_stmt(stmt, state, diags);
-        }
-    }
-}
-
-/// Apply first-statement-only rule to a body (Vec<Statement>).
-fn check_dq_body_branch(stmts: &[Statement], state: FlowState, diags: &mut Vec<Diagnostic>) {
-    // Trial DD#138: a trace note leaves status untouched, so notes ahead of
-    // the first real statement do not end the handling position.
-    let first = stmts
-        .iter()
-        .position(|s| !crate::trace_notes::is_note(s))
-        .unwrap_or(stmts.len());
-    let mut first_state = state;
-    for (i, s) in stmts.iter().enumerate() {
-        if i <= first {
-            check_dq_stmt(s, &mut first_state, diags);
-        } else {
-            // After first statement, inherited status is consumed
-            let mut inner = FlowState::new(StatusState::Consumed);
-            check_dq_stmt(s, &mut inner, diags);
-        }
-    }
 }
 
 // ── SB5011: Command resolution ─────────────────────────────────
@@ -6218,6 +5686,7 @@ fn command_arg_elidable(name: &str, index: usize) -> bool {
         // cannot write one, so no `:~` can reach their arguments. `false` is
         // the answer that stays correct if that ever changes.
         B::NegateTestResult
+        | B::InvertBranch
         | B::SetTestFromStatus
         | B::SetTestFromPipe
         | B::LetExit
@@ -9381,6 +8850,7 @@ fn command_can_abort(name: &str, handled: bool) -> bool {
         | BuiltinCmd::Glob
         | BuiltinCmd::Rglob => !handled,
         BuiltinCmd::NegateTestResult
+        | BuiltinCmd::InvertBranch
         | BuiltinCmd::SetTestFromStatus
         | BuiltinCmd::SetTestFromPipe
         | BuiltinCmd::LetExit

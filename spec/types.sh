@@ -3440,17 +3440,18 @@ run_sash 'str s="$(signum)"
 echo $s'
 [[ $rc = 0 && $out = "0" && -z $err ]]; chk den.12
 
-# den.13/den.14 status — the preceding command is what makes it available
-#                (SB5012 otherwise), so the type error is reached only with
-#                one in front of it.
-run_sash 'true
-str s=$(status)
-echo $s'
+# den.13/den.14 status — only a failure's handler can read it (SB5012
+#                otherwise), so the type error is reached only inside one.
+run_sash 'if /bin/false { echo wrong } else {
+    str s=$(status)
+    echo $s
+}'
 [[ $rc != 0 && -z $out && $err == *SB4030* ]]; chk den.13
-run_sash 'true
-str s="$(status)"
-echo $s'
-[[ $rc = 0 && $out = "0" && -z $err ]]; chk den.14
+run_sash 'if /bin/false { echo wrong } else {
+    str s="$(status)"
+    echo $s
+}'
+[[ $rc = 0 && $out = "1" && -z $err ]]; chk den.14
 
 # den.15/den.16 getcpid — needs a preceding `&`
 run_sash 'sleep 0 &

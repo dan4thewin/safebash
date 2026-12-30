@@ -9,5 +9,5 @@ if text=$(/bin/echo data | ! /bin/cat) {
     attest text [[ -n $text ]]
     echo wrong
 } else {
-    echo "failed:$?:<${text:!}>"
+    echo "failed:<${text:!}>"
 }

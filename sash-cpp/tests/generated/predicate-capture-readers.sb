@@ -7,7 +7,7 @@ fn relay {
 }
 for label in data eof {
     if text=$(relay) {
-        echo "$label:true:$?:${text:!}"
+        echo "$label:true:${text:!}"
     } else {
         echo "$label:false:$?:${text:!}"
     }

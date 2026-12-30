@@ -67,9 +67,9 @@ run_sash 'name=world; echo "hello $naem"'
 run_sash 'echo ${x:-$undef_y}'
 [[ $rc != 0 && -z $out && $err == *SB4070* ]]; chk ud.13
 
-# ud.14 specials are not flagged ($? after a command)
-run_sash '/bin/true; echo $?'
-[[ $rc = 0 && $out = "0" && -z $err ]]; chk ud.14
+# ud.14 specials are not flagged ($? where a failure's status is readable)
+run_sash '/bin/false || echo $?'
+[[ $rc = 0 && $out = "1" && -z $err ]]; chk ud.14
 
 # ud.15 a typo inside a command substitution is caught (a capture's reads
 #       see the enclosing scope, so an unknown name there is still a typo)

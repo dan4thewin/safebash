@@ -130,7 +130,7 @@ as a read and is rejected:
 - `b=$a` — RHS read of tainted `a`
 - `cmd "$x"` — command argument
 - `arr[$x]=v` — index expression
-- `(( x ))` / `$(( x ))` — arithmetic operand
+- `if (( x != 0 ))` / `$(( x ))` — arithmetic operand
 - Passing as a function argument
 - ~~`join @arr`~~ `join arr` when any element is tainted (DD100)
 
@@ -145,7 +145,7 @@ The `b=$a` case above was **not** enforced for scalar assignment until
 2026-08-18: `taint_assignment` uniquely *propagated* taint (`b=$a` compiled
 and marked `b` tainted, caught only at a later sink) instead of rejecting the
 read, silently implementing the Perl-style flow model this DD explicitly
-rejects. Every other read site (`arr=($a)` SB5021, `(( a ))` SB4030, `f $a`
+rejects. Every other read site (`arr=($a)` SB5021, ~~`(( a ))`~~ `if (( a != 0 ))` SB4030, `f $a`
 SB5020, `m=([k]=$a)` SB5021) rejected correctly; scalar assignment was the lone
 offender. Now `b=$a` (and `b="$a"`, `b=${a}`, `b=${x:-$a}`, `b+=$a`) is a
 rejected read (SB5020) directing to bless-at-source. Assignment *from a source*

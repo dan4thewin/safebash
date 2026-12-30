@@ -15,13 +15,13 @@ fn file_line {
 if readline line > first.out < missing/file > later.out {
     echo unexpected
 } else {
-    echo "failed:$?:${line:!}"
+    echo "failed:${line:!}"
 }
 array records=(kept)
 if read records < missing/file {
     echo "unexpected:$(len records)"
 } else {
-    echo "read-failed:$?:$(len records)"
+    echo "read-failed:$(len records)"
 }
 /usr/bin/printf 'split\0' > fields.bin
 read records < fields.bin
@@ -31,7 +31,7 @@ for _path in fields.bin missing/file {
         if read _fresh < $_path {
             echo "fresh:$(len _fresh)"
         } else {
-            echo "fresh-failed:$?:$(len _fresh)"
+            echo "fresh-failed:$(len _fresh)"
         }
     }
 }

@@ -6,7 +6,7 @@ set -eu
 . common.sh
 setup capture_cond
 set +e
-plan=127
+plan=123
 echo "1..$plan" >&3
 
 # 88.1 non-negated success: the then-branch runs, stdout captured into x
@@ -23,11 +23,8 @@ run_sash 'if ! x=$(/bin/echo hi) { /bin/echo bang }
 attest x [[ -n $x ]]; /bin/echo "got [$x]"'
 [[ $rc = 0 && $out = "got [hi]" && -z $err ]]; chk 88.3
 
-# 88.4 `$?` as the FIRST action in the then-branch is 0 on success (x still must
-# be read somewhere — here after the if)
-run_sash 'if x=$(/bin/echo hi) { /bin/echo "status $?" }
-attest x [[ -n $x ]]; /bin/echo "$x"'
-[[ $rc = 0 && $out = $'status 0\nhi' && -z $err ]]; chk 88.4
+# 88.4 (a then-branch read was 0) retired in journal 751: a branch that runs
+# on success has no status to read (errors.sh st.6).
 
 # 88.5 the captured command actually FAILS → else branch (no abort)
 run_sash 'if x=$(/bin/false) { attest x [[ -n $x ]]; /bin/echo "[$x]" } else { /bin/echo caught }'
@@ -45,20 +42,12 @@ run_sash 'if x=$(/bin/false | /bin/cat) { attest x [[ -n $x ]]; /bin/echo ok } e
 run_sash 'while x=$(/bin/echo one) { attest x [[ -n $x ]]; /bin/echo "[$x]"; break }'
 [[ $rc = 0 && $out = "[one]" && -z $err ]]; chk 88.8
 
-# ── `!` vs `else`: `$?` magnitude under negation (uniform with a plain command
-# condition — `!` = NegateTestResult collapses the stored status to 0/1; the
-# capture does NOT change this). This is the DD#88 negation contrast. ──
+# ── `!` vs `else` (DD#88): a failing capture's status is read in `else`.
+# Under `!` the branch runs when the condition succeeds, so it has no status
+# to read (SB5012, DD#55) — the same as `if ! cmd`. 88.15 (that branch
+# read 0) retired in journal 751 (errors.sh st.7). ──
 
-# 88.15 negated `if ! x=$(cmd)` on a FAILING command: the bang-branch is taken,
-# and `$?` there is the NEGATED boolean (0), NOT the command's real code — `!`
-# collapses the magnitude, exactly like `if ! cmd`. (x is read after the if.)
-run_sash 'if ! x=$(/bin/sh -c "/bin/echo o; exit 7") { /bin/echo "neg $?" }
-attest x [[ -n $x ]]; /bin/echo "x=[$x]"'
-[[ $rc = 0 && $out = $'neg 0\nx=[o]' && -z $err ]]; chk 88.15
-
-# 88.16 the SAME failing command via the non-negated `else` form: `$?` in the
-# else branch is the command's REAL exit code (7). Use this spelling to read the
-# numeric status in-branch.
+# 88.16 the `else` branch reads the failing command's REAL exit code (7).
 run_sash 'if x=$(/bin/sh -c "/bin/echo o; exit 7") { attest x [[ -n $x ]]; /bin/echo "ok [$x]" } else { /bin/echo "else $?" }'
 [[ $rc = 0 && $out = "else 7" && -z $err ]]; chk 88.16
 
@@ -137,11 +126,11 @@ run_sash 'fn full { echo candidate; return 256 }
 fn empty { echo ""; return 0 }
 str first=no
 if [[ $first == yes ]] { echo wrong } elif ! text=$(full) {
-    echo "neg:$?:$text"
+    echo "neg:$text"
 } else { echo wrong }
 text=$(full) || echo "or:$?:$text"
-text=$(empty) && echo "and:$?:[$text]"'
-[[ $rc = 0 && $out = $'neg:0:candidate\nor:256:candidate\nand:0:[]' &&
+text=$(empty) && echo "and:[$text]"'
+[[ $rc = 0 && $out = $'neg:candidate\nor:256:candidate\nand:[]' &&
    -z $err && -z $rerr ]]; chk predcap.3
 
 run_sash 'str text=old
@@ -243,11 +232,11 @@ run_sash 'str h="seed"
 if h=$(getenv SASH_SPEC_SET) { attest h [[ -n $h ]]; /bin/echo "hit [$h]" } else { /bin/echo miss }'
 [[ $rc = 0 && $out = "hit [/spec/value]" && -z $err ]]; chk dd101.5
 
-# dd101.6 ...and an unset name takes the else-branch, where `$?` is the real
-# nonzero lookup status (DD#55 handling-position rule)
+# dd101.6 ...and an unset name takes the else-branch (a lookup's failure has no
+# status of its own to read there, DD#55)
 run_sash 'str h="seed"
-if h=$(getenv SASH_SPEC_UNSET) { attest h [[ -n $h ]]; /bin/echo "hit [$h]" } else { /bin/echo "miss $?" }'
-[[ $rc = 0 && $out = "miss 1" && -z $err ]]; chk dd101.6
+if h=$(getenv SASH_SPEC_UNSET) { attest h [[ -n $h ]]; /bin/echo "hit [$h]" } else { /bin/echo miss }'
+[[ $rc = 0 && $out = "miss" && -z $err ]]; chk dd101.6
 
 # dd101.7 a failed lookup does NOT abort — DD#101 rules abort out by
 # construction, since `||` branches on a status and an abort would tear the
@@ -474,15 +463,15 @@ run_sash 'fn f { x=$(getenv SASH_SPEC_SET); attest x [[ -n $x ]]; echo "$x"; ret
 # function body that replaces it.
 
 # Presence, not length, selects the branch. Failure binds this attempt's empty text.
-run_sash 'if x=$(arg 1) { echo "$? [${x:!}]" } else { echo absent }' alpha
-[[ $rc = 0 && $out = '0 [alpha]' && -z $err && -z $rerr ]]; chk lookup.13
+run_sash 'if x=$(arg 1) { echo "[${x:!}]" } else { echo absent }' alpha
+[[ $rc = 0 && $out = '[alpha]' && -z $err && -z $rerr ]]; chk lookup.13
 
-run_sash 'if x=$(arg 1) { echo "$? [${x:!}]" } else { echo absent }' ''
-[[ $rc = 0 && $out = '0 []' && -z $err && -z $rerr ]]; chk lookup.14
+run_sash 'if x=$(arg 1) { echo "[${x:!}]" } else { echo absent }' ''
+[[ $rc = 0 && $out = '[]' && -z $err && -z $rerr ]]; chk lookup.14
 
 run_sash 'str x=old
-if x=$(arg 1) { echo present } else { echo "$? [${x:!}]" }'
-[[ $rc = 0 && $out = '1 []' && -z $err && -z $rerr ]]; chk lookup.15
+if x=$(arg 1) { echo present } else { echo "[${x:!}]" }'
+[[ $rc = 0 && $out = '[]' && -z $err && -z $rerr ]]; chk lookup.15
 
 # Missing text remains a string even when copied into collection storage.
 run_sash 'x=$(- getenv SASH_SPEC_UNSET)
@@ -686,12 +675,8 @@ run_sash "v=\$(getenv SASH_SPEC_UNSET \$'x\\x00y')
 echo \"\${v:!}\" | /usr/bin/od -An -tx1"
 [[ $rc = 0 && ${out// /} = 7800790a && -z $err && -z $rerr ]]; chk lookup.54
 
-# Reading a status later does not retroactively handle its producer.
-run_sash 'x=$(getenv SASH_SPEC_SET); int code=$?; echo "${x:!}:$code"'
-[[ $rc != 0 && $err == *SB4018* && $err == *"lookup status"* ]]; chk lookup.55
-
-run_sash 'x=$(arg 1); int code=$?; echo "${x:!}:$code"' alpha
-[[ $rc != 0 && $err == *SB4018* && $err == *"lookup status"* ]]; chk lookup.56
+# lookup.55-56 (a later `$?` read did not handle the lookup: SB4018) retired
+# in journal 751: that read is refused on its own now (errors.sh st.15-16).
 
 # Converter value projections remain executable with ordinary taint checks.
 run_convert 'echo ~ "$HOME" "$1"'

@@ -334,6 +334,10 @@ pub struct Scanner {
     /// assignment erases its `))`, which a `{` straight after it stands
     /// after ([`Scanner::just_closed_arith_command`]).
     arith_command_end: Option<usize>,
+    /// Where each `(( … ))` command began. Lowering a mutating one to an
+    /// assignment erases its spelling too, which a `-` before it must still
+    /// see ([`Scanner::wrote_arith_command`]).
+    arith_commands: Vec<crate::ir::Span>,
     /// First construct whose closing delimiter ran off the end of the source:
     /// `(offset of the opener, what it was)`. The scan-to-closer helpers all
     /// stopped at end-of-input and silently pretended they had found the
@@ -386,6 +390,7 @@ impl Scanner {
             header_list: false,
             juxtaposed_braces: Vec::new(),
             arith_command_end: None,
+            arith_commands: Vec::new(),
             unterminated: None,
             attached_hash: None,
             bad_escape: None,
@@ -491,9 +496,16 @@ impl Scanner {
             .find_map(|&(span, after)| (span == at).then_some(after))
     }
 
-    /// Record that a `(( … ))` command has just been consumed.
-    pub fn note_arith_command_end(&mut self) {
+    /// Record that the `(( … ))` command beginning at `at` has just been
+    /// consumed.
+    pub fn note_arith_command(&mut self, at: crate::ir::Span) {
         self.arith_command_end = Some(self.last_end);
+        self.arith_commands.push(at);
+    }
+
+    /// Whether the statement beginning at `at` was written `(( … ))`.
+    pub fn wrote_arith_command(&self, at: crate::ir::Span) -> bool {
+        self.arith_commands.contains(&at)
     }
 
     /// Whether the last token consumed was a `(( … ))` command's `))`.

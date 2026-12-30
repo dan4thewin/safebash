@@ -77,6 +77,9 @@ pub enum BuiltinCmd {
     // ─── Compiler-internal sigils (transform → codegen protocol) ───
     /// Flip test_result_var and exit_status_var (post-`!`).
     NegateTestResult,
+    /// Flip test_result_var alone: `until` enters its body when the
+    /// condition fails, and the body reads that failure's own status.
+    InvertBranch,
     /// Set test_result_var from the current exit status (`test = $? == 0`).
     /// Emitted after a capture-condition (`if x=$(cmd)`): the suppressed
     /// capture leaves the command's status in `$?` but does not set the branch
@@ -363,6 +366,7 @@ impl BuiltinCmd {
             // Compiler-internal sigils: never written in source, so no
             // trailing redirect can reach them.
             Self::NegateTestResult
+            | Self::InvertBranch
             | Self::SetTestFromStatus
             | Self::SetTestFromPipe
             | Self::LetExit
@@ -455,6 +459,7 @@ impl BuiltinCmd {
             // the test status, the exit path, a job, a signal, or a table of
             // the process that runs it.
             Self::NegateTestResult
+            | Self::InvertBranch
             | Self::SetTestFromStatus
             | Self::SetTestFromPipe
             | Self::LetExit
@@ -510,6 +515,7 @@ impl BuiltinCmd {
             Self::Attest | Self::Test | Self::Nb => CaptureRole::Statement,
 
             Self::NegateTestResult
+            | Self::InvertBranch
             | Self::SetTestFromStatus
             | Self::SetTestFromPipe
             | Self::LetExit
@@ -569,6 +575,7 @@ impl BuiltinCmd {
             | Self::Basename
             | Self::Dirname
             | Self::NegateTestResult
+            | Self::InvertBranch
             | Self::SetTestFromStatus
             | Self::SetTestFromPipe
             | Self::LetExit
@@ -593,6 +600,7 @@ impl BuiltinCmd {
     pub fn internal_name(self) -> Option<&'static str> {
         Some(match self {
             Self::NegateTestResult => "__negate_test_result",
+            Self::InvertBranch => "__invert_branch",
             Self::SetTestFromStatus => "__set_test_from_status",
             Self::SetTestFromPipe => "__set_test_from_pipe",
             Self::LetExit => "__let_exit",
@@ -2399,9 +2407,10 @@ pub enum Terminator {
 ///   `Branch`, `while`/`until` in a `Loop`; DD#55 lists them together as
 ///   condition position. Native tested `Branch` alone, so a failed open in a
 ///   `while` condition aborted instead of ending the loop.
-/// - the scan runs in reverse and **skips `__negate_test_result`**. DD#70
-///   places that sigil *after* the operand it negates, and DD#55 counts the
-///   operand of `!` as condition position. Both backends took the sigil for
+/// - the scan runs in reverse and **skips `__negate_test_result`** (and
+///   `until`'s `__invert_branch`). DD#70 places that sigil *after* the
+///   operand it negates, and DD#55 counts the operand of `!` as condition
+///   position. Both backends took the sigil for
 ///   the condition, so `if ! cmd > /bad/f` aborted in both.
 /// - the scan stops at **every** instruction that sets the status
 ///   ([`condition_operand_index`]). It stopped only at those that carry
@@ -2456,8 +2465,12 @@ pub(crate) fn sets_condition_status(inst: &SsaInst) -> bool {
     match inst {
         // DD#70: the `!` sigil follows the operand it negates and only
         // rewrites that operand's status; the operand is in condition position.
+        // `until`'s sigil flips only the branch that follows its operand.
         SsaInst::Command {
-            kind: BuiltinCmd::NegateTestResult | BuiltinCmd::SignalCheckpoint,
+            kind:
+                BuiltinCmd::NegateTestResult
+                | BuiltinCmd::InvertBranch
+                | BuiltinCmd::SignalCheckpoint,
             ..
         } => false,
         SsaInst::Command { .. }
@@ -3782,8 +3795,9 @@ mod api_contract_tests {
 
     /// The compiler-internal opcodes: no source spelling reaches them, so a
     /// predicate's arm for them is pinned here or nowhere.
-    const INTERNAL_OPCODES: [BuiltinCmd; 11] = [
+    const INTERNAL_OPCODES: [BuiltinCmd; 12] = [
         BuiltinCmd::NegateTestResult,
+        BuiltinCmd::InvertBranch,
         BuiltinCmd::SetTestFromStatus,
         BuiltinCmd::SetTestFromPipe,
         BuiltinCmd::LetExit,

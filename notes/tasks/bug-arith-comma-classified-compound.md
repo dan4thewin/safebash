@@ -97,10 +97,22 @@ SB4023 text still calls the comma list a compound command;
 reject_arith_comma_list_op is still at parser.rs:549. x01/x05 as written (a
 bare call to `f`) are now SB4016 under return-kind enforcement; with `- f`
 they print y,a=1 and a=1. d02 is still SB4023 rather than DD31's 2026-11-08
-`-` refusal, which belongs to q-arith-test-statement-status (`- (( a++ ))`
-still compiles).
+`-` refusal~~, which belongs to q-arith-test-statement-status (`- (( a++ ))`
+still compiles)~~; `- (( a++ ))` is SB4014 since journal 751 (see below).
 
 FLAG for DG: gate 1 needs the ruling DD31:159 has held since 2026-10-27: (a)
 treat a logical-list operand as a condition position (the task's
 recommendation, since the SB5007 rows and the `!`/return twins already do), or
 (b) a dedicated comma-placement refusal.
+
+## Journal 751, 2026-12-30
+
+Re-probed in native against base 8bce0798. Every row is unchanged except
+that `- (( a++ ))` is now SB4014. d02 is still SB4023: the parser refuses
+the comma list before the `-`, which still reaches the whole list until
+`reject-nonadjacent-suppression` binds it to the adjacent command.
+
+DD31 rule 6 now makes an arithmetic `&&`/`||`/`!` operand a truth-valued
+condition. `(( a )) || echo y` and `/bin/true && (( a )) && echo y` are
+SB5007. That is option (a)'s premise for plain arithmetic, but rule 6 does
+not rule on comma placement, so the FLAG stands.

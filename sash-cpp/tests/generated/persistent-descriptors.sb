@@ -3,8 +3,8 @@ fn close_missing { return close 100 }
 exec 9>&1 3>descriptor.out
 echo descriptor >&3
 close 3
-close 3 || echo "closed:$?"
-if close 100 { echo wrong } else { echo "reserved:$?" }
+close 3 || echo "closed"
+if close 100 { echo wrong } else { echo "reserved" }
 if close_missing { echo wrong } else { echo "forwarded:$?" }
 - close 100
 exec <input.txt

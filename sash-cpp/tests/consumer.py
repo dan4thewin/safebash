@@ -81,6 +81,8 @@ REFUSALS = {
     "arithmetic-call-in-capture": "unsupported: arithmetic function/intrinsic call",
     "named-parameters": "unsupported: named function parameters",
     "trace-notes": "unsupported: NB trace notes",
+    "command-group": "unsupported: command groups",
+    "cfor-body-group": "unsupported: command groups",
 }
 
 UNSUPPORTED = {
@@ -91,13 +93,15 @@ UNSUPPORTED = {
     "arithmetic-default": "str value=\"\"\necho \"$(( ${value:-3} + 1 ))\"\n",
     "signals": "signal 2 EXIT\necho safe\n",
     "err-attempt": "fn attempt { /bin/false }\nERR { : attempt }\nfail\n",
-    "command-group": "{ echo unsupported; }\n",
+    # Source { … } groups are retired (SB4082); an arithmetic comma statement
+    # is the remaining producer of a group node.
+    "command-group": "int a=0\n(( a=1, a+=1 ))\n",
     "isolated-capture": "fn child { echo isolated }\nstr text=$(exec child)\n"
                         "attest text [[ -n $text ]]\necho \"$text\"\n",
     "named-parameters": "fn greet(who) { echo \"hello $who\" }\ngreet world\n",
     "trace-notes": "NB note\necho hi\n",
-    "cfor-body-group": "int index=0\nfor (( index=0; index<1; index+=1 )) {\n"
-                       "    { echo unsupported; }\n}\n",
+    "cfor-body-group": "int a=0\nint index=0\nfor (( index=0; index<1; index+=1 )) {\n"
+                       "    (( a=1, a+=1 ))\n}\n",
 }
 
 
@@ -336,8 +340,10 @@ def ordinary_control(suite, document):
             "ordinary C-for sections moved out of their header")
     require(re.search(rb"while \(source_test\([^\n]*remaining > [^\n]+\) \{", code),
             "ordinary while condition moved out of its header")
-    require(re.search(rb"while \(source_test\(![^\n]*remaining >= [^\n]+\) \{", code),
+    require(re.search(rb"while \(!\([^\n]*remaining >= [^\n]+\) \{", code),
             "until condition is not a recognizable negated while header")
+    require(not re.search(rb"while \(source_test\(!", code),
+            "until condition projects a negated status over its own")
     require(b"continue;" in code and b"break;" in code,
             "ordinary loop transfers are not structured")
     require(b"std::int64_t index{};" in code, "fresh function-local initialization lost")
@@ -386,12 +392,15 @@ def reader_header_control(suite, documents):
 
 def effectful_control(suite, document):
     code = control_translation(suite, "control-header-effects", document)
+    # DD143: a condition holds one producer, so a header effect is the call
+    # itself, and a transfer can only be in the body.
     require(re.search(rb"while \(\[&\]\(\) -> bool \{\s*"
-                      rb"::sash_generated::advance_attempts\(\);\s*return source_test\(", code),
-            "condition-prefix effects are not kept inside the repeated header")
-    require(code.count(b"while (true)") == 1 and
-            re.search(rb"while \(true\) \{\s*::sash_generated::advance_step\(\);", code),
-            "an escaping condition transfer lost its necessary statement scope")
+                      rb"[^\n]*::sash_generated::advance_attempts\(\);", code),
+            "condition call effects are not kept inside the repeated header")
+    require(b"while (true)" not in code and
+            re.search(rb"while \(\[&\]\(\) -> bool \{\s*"
+                      rb"[^\n]*::sash_generated::advance_step\(\);", code),
+            "a body transfer moved its condition out of the natural header")
     require(re.search(rb"while \(source_test\([^\n]*hits[^\n]*&& \(\[&\]", code),
             "lazy condition work moved out of the reached operand")
     require(re.search(rb"for \(index = [^\n;]+, sum = [^\n;]+;"

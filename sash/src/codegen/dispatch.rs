@@ -354,6 +354,7 @@ impl SsaInst {
                 return self.emit_echo(args, redirects, *checked, builder, module, ctx)
             }
             BuiltinCmd::NegateTestResult => self.emit_negate_test_result(builder, ctx),
+            BuiltinCmd::InvertBranch => self.emit_invert_branch(builder, ctx),
             BuiltinCmd::SetTestFromStatus => self.emit_set_test_from_status(builder, ctx),
             BuiltinCmd::SetTestFromPipe => {
                 let [arg] = BuiltinCmd::SetTestFromPipe.expect_ssa_args(args);
@@ -447,6 +448,16 @@ impl SsaInst {
         builder.def_var(test_result_var, flipped);
         // A recovered fail 0 is false despite its numeric status.
         builder.def_var(exit_status_var, cur);
+    }
+
+    /// `until`: enter the body when the condition fails, leaving `$?` as the
+    /// condition's own status for the body to read.
+    fn emit_invert_branch(&self, builder: &mut FunctionBuilder, ctx: &mut InstCtx) {
+        let test_result_var = ctx.test_result_var;
+        let cur = builder.use_var(test_result_var);
+        let one = builder.ins().iconst(I64, 1);
+        let flipped = builder.ins().isub(one, cur);
+        builder.def_var(test_result_var, flipped);
     }
 
     /// `test_result = (exit_status == 0)` — sync the branch truth value from

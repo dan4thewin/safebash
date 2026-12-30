@@ -4,7 +4,7 @@ cd data
 if [[ $(getcwd) == "$original/data" ]] { echo entered }
 fn back { cd .. }
 back
-if cd absent { echo wrong } else { echo "missing:$(status)" }
+if cd absent { echo wrong } else { echo "missing" }
 if [[ $(getcwd) == $original ]] { echo unchanged }
 str temporary=$(mkdtemp data)
 if [[ -d $temporary && -O $temporary && $(dirname "$temporary") == "$original/data" ]] {
@@ -18,7 +18,7 @@ str default=$(mkdtemp)
 if [[ -d $default && $(dirname "$default") == /tmp ]] { echo default }
 /bin/rmdir "$default"
 str result=old
-if result=$(mkdtemp absent) { echo wrong } else { echo "missing:[$result]:$(status)" }
+if result=$(mkdtemp absent) { echo wrong } else { echo "missing:[$result]" }
 if result=$(mkdtemp "") { echo wrong } else { echo "empty:[$result]" }
 if result=$(mkdtemp $'data\@suffix') { echo wrong } else { echo "nul:[$result]" }
 str ignored=$(- mkdtemp absent)
@@ -27,7 +27,7 @@ echo "discard:[$ignored]"
 cd gone
 /bin/rmdir ../gone
 result=old
-if result=$(getcwd) { echo wrong } else { echo "cwd-missing:[$result]:$(status)" }
+if result=$(getcwd) { echo wrong } else { echo "cwd-missing:[$result]" }
 str dropped=$(- getcwd)
 echo "cwd-discard:[$dropped]"
 exit 0

@@ -73,7 +73,8 @@
         4. No `!` combined with `-` on the same unit.
     7. Reject known result-only unused work, even with explicit discard; retain useful effects and uncertain cases.
         1. `:` does not make an otherwise pointless enclosing test useful.
-    8. `$?` is available only in the first evaluated handling expression, not later statements.
+    8. `$?` is available only first in a branch entered on a caught failure (`else`, an `elif` condition, `||`'s right side, an `until` body) or at ERR/EXIT entry.
+        1. The failure must be a function call's or external command's own, not negated; success branches, loop-repeated positions and later statements have no status (SB5012).
     9. Recoverability follows cause and available recovery state, not setup position or missing handling syntax.
         1. Ordinary path-specific I/O failures are recoverable; fork, heap and arithmetic faults are fatal.
         2. Ordinary result handling does not reach operand/body failures; ERR-owned attempts have the explicit boundary below.
@@ -111,11 +112,11 @@
     6. Bracketed tests/arithmetic allow newlines and comments; an owed operand permits continuation.
 8. Arithmetic and string operations
     1. Integer arithmetic, bitwise operations, comparisons, lazy logic and ternaries.
-    2. `((...))` statements mutate without a value/status; `$((...))` evaluates without mutation.
+    2. `((...))` statements mutate without a value/status; bare tests and calculations reject. `$((...))` evaluates without mutation.
         1. Arithmetic values use `$((...))`, not an unwrapped expression.
-    3. Arithmetic conditions consume a read-only result, true when nonzero.
+    3. Arithmetic conditions are truth values: comparisons, or `&&`/`||`/`!` over truth values, including ternary parts and a comma's final part; compare integers explicitly (`(( n != 0 ))`).
         1. Statement commas contain only mutations.
-        2. Condition commas permit mutation preludes followed by one read-only result.
+        2. Condition commas permit mutation preludes followed by one truth value.
         3. Postfix `++`/`--` are statement-only; prefix forms and writes used as values reject.
     4. String-to-integer reads require `:-N` or `:?MESSAGE`.
         1. Runtime conversion accepts complete, representable prefixed integers and leading-zero decimal strings.

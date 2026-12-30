@@ -1183,10 +1183,10 @@ fn required { int n=0; return ${n:?bad} }
 fn ivalue -> int { int n=5; return ${n:?bad} }
 fn idefault -> int { int n=-4; return ${n:-7} }
 defaulted || echo "default=$?"
-if required { echo "required=$?" }
+if required { echo required }
 echo "$(ivalue) $(idefault)"'
 [[ $rc = 0 && $out = "default=7
-required=0
+required
 5 -4" && -z $err && -z $rerr ]]; chk 74.82
 
 # 74.83 an integer collection cell retains its type through the same slot.

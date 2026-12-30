@@ -55,7 +55,7 @@ fn input {
 echo row | while readline row {
     attest row [[ -n $row ]]
     if captured=$(input) {
-        echo "$row:$?:$captured"
+        echo "$row:$captured"
     } else {
         echo unexpected
     }

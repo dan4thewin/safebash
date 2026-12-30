@@ -14,7 +14,7 @@ one-producer captures. [Journal 724](../notes/journal/724-cpp-main-adoption.md)
 records main adoption and its measured acceptance.
 Historical platform/corpus results below are not renewed acceptance.
 Native-only `--trace`, generated signals and ERR attempts remain unsupported
-by the consumer; native `$(exec f)`, listed in JSON14 `isolated_captures`, DD141's
+by the consumer; native `$(exec f)`, listed in JSON15 `isolated_captures`, DD141's
 named function parameters and DD138 `NB` notes, carried as the builtin `nb`, are refused.
 Its capability manifest, build route and generated corpus are separate from the broader runtime API
 documented here. The following examples are hand-written:
@@ -425,15 +425,16 @@ failures retain errno and terminate with 127. They bypass inspectable command
 wrappers, enter the ordinary failure route, and terminate directly if already
 inside ERR. Saved invoker diagnostics survive temporary redirection.
 
-The generated consumer uses the retained JSON14 target from main, named/integer
+The generated consumer uses the retained JSON15 target from main, named/integer
 functions, handlers and child bodies. Process-local stage state preserves typed
 child error publication even through separately rendered functions. Public
 `StageContext::exec` still uses argument-error status 2.
 Attached redirects use temporary scopes: retain arguments first, then evaluate
 and apply one target at a time. Failed redirect setup is independently
 handleable status 1, including through compatible forwarding; source discard
-still checks setup. It neither runs the replacement nor rebinds invoker
-channels. Earlier file effects remain, later targets do not run.
+drops it, as native does (DD#130, journal 751). It neither runs the
+replacement nor rebinds invoker channels. Earlier file effects remain, later
+targets do not run.
 [Journal 724.067](../notes/journal/724.067-process-replacement-and-generated-err.md)
 records the generated and runtime evidence.
 
@@ -515,7 +516,7 @@ metadata supply an empty explicit set; 0, 1, and 2 are always reserved.
 The synchronous driver borrows and validates the initializer list without
 allocation; its reservation scope outlives failed snapshot construction
 and both handlers. Duplicate/unsorted entries do not change membership.
-JSON version 14 exports the compiler's canonical source-fd set; the generated
+JSON version 15 exports the compiler's canonical source-fd set; the generated
 driver passes it to `run` before private allocation, including through handlers.
 Private backup, capture, pipe, and diagnostic numbers are runtime/OS
 allocations, not compiler-assigned identities to encode in the IR.
@@ -601,7 +602,8 @@ redirect-target restrictions, and slurps remain unsupported.
 DG's arguments-first rule applies consistently to ordinary commands, stages,
 function calls and readers, before sequential target evaluation/application.
 Generated setup failures project to native status 1 rather than generic
-runtime status 2. Unlike `- close`, `- exec` still checks redirect setup.
+runtime status 2. Like `- close`, `- exec` drops a redirect setup failure
+(DD#130, journal 751).
 Command-bearing exec instead uses the temporary replacement scopes described
 above; it does not commit a persistent invoker-channel transaction.
 [Journal 724.066](../notes/journal/724.066-ordered-redirects-and-exec-targets.md)

@@ -174,6 +174,7 @@ fn builtin_denotation(k: BuiltinCmd) -> Option<ArithDenotation> {
         // opcode is a compile error here. `Statement` is nonetheless the
         // right answer if the route ever opened: an opcode is not a value.
         B::NegateTestResult
+        | B::InvertBranch
         | B::SetTestFromStatus
         | B::SetTestFromPipe
         | B::LetExit
@@ -327,7 +328,7 @@ fn arith_call_sites(
     });
 }
 
-fn arith_operation_sites(
+pub(crate) fn arith_operation_sites(
     a: &ArithExpr,
     is_value_fn: &dyn Fn(&str) -> bool,
     visit: &mut dyn FnMut(&ArithExpr, &str, CommandTarget),
@@ -1085,6 +1086,7 @@ mod shadowed_arm_tests {
     fn internal_builtin_denotations_are_statements() {
         for kind in [
             BuiltinCmd::NegateTestResult,
+            BuiltinCmd::InvertBranch,
             BuiltinCmd::SetTestFromStatus,
             BuiltinCmd::SetTestFromPipe,
             BuiltinCmd::LetExit,

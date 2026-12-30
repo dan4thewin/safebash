@@ -8,7 +8,7 @@ fn pattern {
     echo "absent/*"
 }
 if glob paths "files/*.txt" "$(pattern)" { echo wrong }
-else { echo "partial:$?:$(len paths):${paths[0]}:$calls" }
+else { echo "partial:$(len paths):${paths[0]}:$calls" }
 for choice in "files/*.txt" "absent/*" {
     if glob _scratch "$choice" {
         echo "fresh:$(len _scratch)"

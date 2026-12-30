@@ -149,7 +149,9 @@ while (( wait > 0 )) { int s=$(status) }
 ```
 
 could not read the reaped child's status — `$?` held the condition's. That is
-the drain loop DD#126 exists for, so the gap was the feature.
+the drain loop DD#126 exists for, so the gap was the feature. Since journal
+751 only a caught failure has a status (DD55 rule 4), so a `while` body has
+no `$?` at all, and `waitstatus` is the only way to read the reaped child's.
 
 ### The rule
 
@@ -187,7 +189,11 @@ statement — no special case.
 
 Reads are checked against the *incoming* latch, before the statement's own
 transition, so `- wait $!` reads a fresh `$!` and then latches the status it
-reaped. A named ~~or anonymous~~ function body is a fresh context: it cannot
+reaped. Within the statement, evaluation runs left to right (DD86), so a read
+also follows whatever runs before it (journal 751). A function call that may
+run first could background a job or reap a child, so a later `$(getcpid)` or
+`$(waitstatus)` read is SB5094; an earlier `wait` does the same to
+`$(waitstatus)` (as.16). A call after the read leaves it alone (as.15). A named ~~or anonymous~~ function body is a fresh context: it cannot
 see its caller's latch. ~~Captures are anonymous bodies under DD86; their
 own spawn/reap operations can establish fresh latches.~~ Under DD139 a
 capture is not a body: `$(wait)` reaps in the surrounding context, and a

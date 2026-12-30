@@ -63,8 +63,8 @@ failure to disappear. This paragraph used to attribute that lowering to
 `hoist_arith_mutations`, as `q-suppression-reach-residuals` did. Both were
 wrong: at 825fea9f, which recorded R2, `classify_arith_expr` already sent a
 top-level `=` to the assignment path (journal 729). DD31 now
-rejects that arithmetic prefix; `q-arith-test-statement-status` owns its
-refusal. Preserve the operand barrier on legal paths and account for
+rejects that arithmetic prefix; ~~`q-arith-test-statement-status` owns its
+refusal~~ journal 751 refuses it with SB4014. Preserve the operand barrier on legal paths and account for
 unreachable paths rather than letting an earlier source refusal stand
 as proof of a lowering fix. An internal store must not recreate
 source-level suppression reach.
@@ -100,9 +100,10 @@ on legal source rather than treating an earlier prefix refusal as cover.
 Q1's control-transfer prefix rejection has its own owner,
 `reject-control-transfer-suppression`. The no-op/arithmetic-write
 boundary is separate from adjacency: DD70 preserves the intentional
-no-op, while DD31 rejects arithmetic prefixes. Coordinate with
+no-op, while DD31 rejects arithmetic prefixes. ~~Coordinate with
 `q-arith-test-statement-status`, including its historical status-source
-and noreach.14 fixture review, without duplicate checks or barrier claims.
+and noreach.14 fixture review, without duplicate checks or barrier claims.~~
+(Journal 751 moved noreach.14 onto list reach; see the journal 751 note.)
 Q5 is settled by DD70's independent statement-effect check, owned by
 `reject-pointless-statements`. Result-kind-valid discard can still be
 pointless; do not make either check a substitute for the other.
@@ -150,7 +151,9 @@ the hoist applied, and it leaked the same way.
 My reading, which DG accepted on 2026-12-23 ("journal 729: 3 changes OK"):
 gate 3's barrier obligation now concerns that lowering, since no hoist
 remains. The gate text is unchanged.
-`q-arith-test-statement-status` gate 2 still owns refusing R2's `-` itself.
+~~`q-arith-test-statement-status` gate 2 still owns refusing R2's `-` itself.~~
+Journal 751 refuses an adjacent arithmetic `-` (SB4014); R2's list-reached
+`-` remains this task's.
 
 ## Note, journal 741
 
@@ -167,3 +170,21 @@ Each judges only the statement a head `-` stands before (`dash_target`,
 the leftmost operand of an `&&`/`||` list). `- a || b` still parses as one
 suppressed list, so this task's adjacency check and the whole-list binding
 are unchanged.
+
+## Note, journal 751
+
+`q-arith-test-statement-status` made source `-` on arithmetic SB4014,
+including R2's `- (( n = … ))`. Whole-list reach is now the only route by
+which a `-` reaches arithmetic. It still loses R2's operand failure, as at
+base: with `--no-taint`, `map m; m[k]=1; int n=0;
+- /bin/true && (( n = ${m[$(/bin/false)]:-0} )); echo "after $n"` prints
+`after 0`, while the unprefixed list aborts on `/bin/false`. Gate 3's
+evidence is this form now. A test reached the same way stays checked by
+`lower_arith_test_stmt`'s `unsuppressed` barrier. noreach.14 moved onto
+`- /bin/true && (( ${m[$(/bin/false)]:-0} != 0 )) && echo yes`, and removing
+the barrier turns it red. Journal 751 first converted that barrier to an
+ICE (assert depth zero). Legal list-reach forms tripped it
+(`- /bin/false && (( n != 0 )) && echo A`, its `||` twin and the same list
+as an `if` condition), so it was reverted. When this task makes the prefix
+command-local, re-probe: if no `-` reaches arithmetic, convert the barrier
+to an ICE then, and retire or re-vehicle noreach.14.

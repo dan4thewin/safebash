@@ -4,7 +4,7 @@
 # `exec` has two forms:
 #   - fd manipulation:   `exec > file` / `exec 2>&1` — redirect the RUNNING
 #     process's file descriptors, persisting for the rest of the program (no
-#     fork). $? = 0.
+#     fork). It succeeds unless a redirect fails.
 #   - program replacement: `exec CMD args` — execve(2) the current process with
 #     CMD; control never returns (statements after it are unreachable).
 #
@@ -231,19 +231,19 @@ run_sash 'exec /usr/bin/printf "[%s]" ok'
 # Bare exec is a successful no-op, including its condition verdict and EXIT.
 run_sash 'exec; echo ok'
 [[ $rc = 0 && $out = ok && -z $rerr ]]; chk ex.23
-run_sash 'if exec { echo $(status) } else { echo failed }'
-[[ $rc = 0 && $out = 0 && -z $rerr ]]; chk ex.24
+run_sash 'if exec { echo then } else { echo failed }'
+[[ $rc = 0 && $out = then && -z $rerr ]]; chk ex.24
 run_sash 'EXIT { echo end }; exec; echo body'
 [[ $rc = 0 && $out = $'body\nend' && -z $rerr ]]; chk h128.ex.25
 
-run_sash 'if exec 9> ex_condition { echo $(status) } else { echo failed }; close 9'
-[[ $rc = 0 && $out = 0 && -f ex_condition && -z $rerr ]]; chk ex.26
+run_sash 'if exec 9> ex_condition { echo then } else { echo failed }; close 9'
+[[ $rc = 0 && $out = then && -f ex_condition && -z $rerr ]]; chk ex.26
 
 # Failed setup must replace an earlier true verdict, skip the body and roll back.
 run_sash '/bin/true
-if exec 9> ex_missing/file { echo bad } else { echo $(status) }
+if exec 9> ex_missing/file { echo bad } else { echo caught }
 echo done'
-[[ $rc = 0 && $out = $'1\ndone' && -z $rerr ]]; chk ex.27
+[[ $rc = 0 && $out = $'caught\ndone' && -z $rerr ]]; chk ex.27
 run_sash 'ERR { - echo end }; exec 9> ex_missing/file; echo bad'
 [[ $rc != 0 && $out = end && $rerr == *'ex_missing/file: No such file or directory'* ]]; chk h128.ex.28
 # DD130: a legal `-` discards the recoverable open failure and continues.
@@ -251,8 +251,8 @@ run_sash '- exec 9> ex_missing/file; echo after'
 [[ $rc = 0 && $out = after && -z $rerr && ! -e ex_missing ]]; chk ex.29
 run_sash 'ERR { - echo end }; exec /bin/echo bad > ex_missing/file; echo after'
 [[ $rc != 0 && $out = end && $rerr == *'ex_missing/file: No such file or directory'* ]]; chk h128.ex.30
-run_sash 'if exec /bin/echo bad 9> ex_missing/file { echo bad } else { echo $(status) }; echo done'
-[[ $rc = 0 && $out = $'1\ndone' && -z $rerr ]]; chk ex.31
+run_sash 'if exec /bin/echo bad 9> ex_missing/file { echo bad } else { echo caught }; echo done'
+[[ $rc = 0 && $out = $'caught\ndone' && -z $rerr ]]; chk ex.31
 
 # Persistent redirects commit their backups instead of leaking one every time.
 saved_soft_limit=$(ulimit -Sn)
@@ -276,9 +276,9 @@ close 3'
 
 # Saving stdout must not make a closed dup source appear open.
 run_sash '- close 3
-if exec 1>&3 { echo wrong } else { echo $(status) }
+if exec 1>&3 { echo wrong } else { echo caught }
 echo restored'
-[[ $rc = 0 && $out = $'1\nrestored' && -z $rerr ]]; chk ex.34
+[[ $rc = 0 && $out = $'caught\nrestored' && -z $rerr ]]; chk ex.34
 
 # A scoped redirect to an originally closed fd must close it again.
 run_sash 'echo quiet 9> ex_scoped
@@ -319,13 +319,13 @@ run_sash 'exec 9> ex_numeric; echo ok >&09; close 9'
 
 # Invalid high descriptors must fail the actual redirect, not backup allocation.
 ulimit -Sn 70
-run_sash 'if exec > ex_no_backup 99> /dev/null { echo bad } else { echo $(status) }; echo restored'
-[[ $rc = 0 && $out = $'1\nrestored' && -z $rerr ]]; chk ex.46
-run_sash 'if exec 1>&99 { echo bad } else { echo $(status) }; echo restored'
+run_sash 'if exec > ex_no_backup 99> /dev/null { echo bad } else { echo caught }; echo restored'
+[[ $rc = 0 && $out = $'caught\nrestored' && -z $rerr ]]; chk ex.46
+run_sash 'if exec 1>&99 { echo bad } else { echo caught }; echo restored'
 ulimit -Sn "$saved_soft_limit"
-[[ $rc = 0 && $out = $'1\nrestored' && -z $rerr ]]; chk ex.47
-run_sash 'if exec 1>&2147483647 { echo bad } else { echo $(status) }; echo restored'
-[[ $rc = 0 && $out = $'1\nrestored' && -z $rerr ]]; chk ex.48
+[[ $rc = 0 && $out = $'caught\nrestored' && -z $rerr ]]; chk ex.47
+run_sash 'if exec 1>&2147483647 { echo bad } else { echo caught }; echo restored'
+[[ $rc = 0 && $out = $'caught\nrestored' && -z $rerr ]]; chk ex.48
 
 # A function's close operands must not name its enclosing redirect's backups.
 run_sash 'fn f { - close 3; - close 4; - close 5; - close 6; - close 7; - close 8; echo body }

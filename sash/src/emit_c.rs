@@ -2396,6 +2396,10 @@ fn emit_command_body(
             writeln!(e.out, "    __test_result = 1 - __test_result;").unwrap();
             writeln!(e.out, "    __exit_status = 1 - __test_result;").unwrap();
         }
+        // `until`: flip the branch only; the body reads the condition's status.
+        BuiltinCmd::InvertBranch => {
+            writeln!(e.out, "    __test_result = 1 - __test_result;").unwrap();
+        }
         // Capture-condition (`if x=$(cmd)`): sync the branch truth value from
         // $? after the suppressed capture (mirrors native emit_set_test_from_status).
         BuiltinCmd::SetTestFromStatus => {

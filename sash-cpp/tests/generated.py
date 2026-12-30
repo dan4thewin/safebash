@@ -17,12 +17,12 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / "tests" / "generated"
-WIRE_VERSION = 14
+WIRE_VERSION = 15
 EXPECTED = {
     "readable-report": b"reports/daily.txt: 8\n",
     "reader-header-scratch": b"if 2\nif 2\nrepeat 2\nrepeat 1\nexpired 0\n"
     b"line left\nline right\neof:[]\nappend 2\nempty 2\n",
-    "readable-control": b"for:4:5\nwhile:2\nwhile:0\nuntil:2\nnumber:42\nstatus:256:0\nfalse:1\nsize:2\n",
+    "readable-control": b"for:4:5\nwhile:2\nwhile:0\nuntil:2\nnumber:42\nstatus:256\nfalse\nsize:2\n",
     "control-header-effects": b"prefix:5:10\nbody:3\nstep:4\nhit:1\nhit:2\nlazy:2\n"
     b"index:0\nindex:1\nindex:3\nupdate:4:10\n",
     "control-counted": b"0:one\n1:one\n2:one\nouter:3\n1:one\n1:two\n2:one\nround:2\n"
@@ -44,12 +44,12 @@ EXPECTED = {
     b"integer:-0x80:-128\ninteger:0B101:5\ninteger:0o17:15\n"
     b"integer:9223372036854775807:9223372036854775807\n"
     b"integer:-9223372036854775808:-9223372036854775808\n"
-    + b"invalid:1:0\n" * 13
+    + b"invalid:0\n" * 13
     + b"braced:12:36\ntyped:22:42:23\nprior:statement:170\nprior:caught:2\nprior:failed:0\n",
     # DD121 normalizes if ! attest into swapped unnegated arms, including status.
-    "attest-convert-contexts": b"local:7:21\nlocal:false:1:0\ncapture:11:22\nsecond:5:6\n"
-    b"fresh:3:5\nfresh:false:1:0\nfresh:0:2\nfresh:4:6\ninput:17:34\n"
-    b"negated:1:0\nresolved:9\nor:1:0\nunchanged:8:bad\n",
+    "attest-convert-contexts": b"local:7:21\nlocal:false:0\ncapture:11:22\nsecond:5:6\n"
+    b"fresh:3:5\nfresh:false:0\nfresh:0:2\nfresh:4:6\ninput:17:34\n"
+    b"negated:0\nresolved:9\nor:0\nunchanged:8:bad\n",
     "attest-convert-failure": b"ERR:1:77:bad\n",
     "collection-pairs": b"pairs:7:b,old,a,one,b,two,tail\ndrop:2:one:two\n"
     b"fill:3:tail\nduplicate:2:tail\nempty-key:3:tail\nrequired:2:[]:value\n"
@@ -70,7 +70,7 @@ EXPECTED = {
     "core-substring": b"scalar:[cdef]:[]:[]:[cd]\nnegative:[ef]:[bcd]:[abc]:[]\n"
     b"limits:[]:[abcdef]:[bcdef]:[]\nempty:[]:[]\nbytes:[\xc3]:[\xa9\0]:[\0Z]\n"
     b"slots:[cde]:[def]:[]:[]\nsizes:2:2\nkey:[bc]:1:[ha]\nvalues:bcd:ab/ef\n",
-    "collection-attests": b"valid\nscalar:1\narray:1\nmap:1\nregex:1\ndone\n",
+    "collection-attests": b"valid\nscalar\narray\nmap\nregex\ndone\n",
     "core-lists": b"[begin]\n[two words]\n[]\n[three]\n[fallback]\n[end]\n[]\n"
     b"[two words]\n[]\n[three]\n[0]\n[a\0b]\n[]\n5:two words:[]:after\n"
     b"[value]\nvalue\n[3]\n[5]\n[0]\n9,3,5,10,3,5\n3,5\n",
@@ -79,12 +79,12 @@ EXPECTED = {
     b"number:3\nnumber:7\nargument:alpha\nargument:two words\n"
     b"erased:first\nerased:third\ninserted:first\ninserted:first\ninserted:last\n",
     "directory-glob": b"prefix\na.txt\nb.txt\nfolder.txt\n.hidden\na.txt\n"
-    b"none:0\npartial:1:6:prefix\ninvalid:1:6\nnul:1:6\nempty:6\n",
+    b"none:0\npartial:6:prefix\ninvalid:6\nnul:6\nempty:6\n",
     "directory-rglob": b"prefix\na.txt\nb.txt\nfolder.txt\n.hidden\nb.txt\na.txt\n"
-    b"empty:7:1\nmissing:1:7\n",
+    b"empty:7:1\nmissing:7\n",
     "directory-lists": b"head\na.txt\nb.txt\nfolder.txt\n*.txt\n*\n.hidden\ntail\na.txt\n"
     b"loop:b.txt\nloop:.hidden\nliteral:files/*.txt\ndone\n",
-    "directory-publication": b"partial:1:1:kept:1\nfresh:2\nempty:0\n",
+    "directory-publication": b"partial:1:kept:1\nfresh:2\nempty:0\n",
     "directory-operands": b"first\nready:1\nsecond\nERR:7:2:0\n",
     "core-lookups": b"arg:argument\nempty:[]\nabsent:[]\nenv:value\nenv-empty:[]\n"
     b"env-absent:[]\ndiscard:[]\nenv-discard:[]\ndefault-empty:[]\n"
@@ -104,26 +104,26 @@ EXPECTED = {
     + b"clean\n" * 5 + b"rejected\n" * 10 + b"ordered:old:7:dir\n",
     "filesystem-tests": b"regular\ndirectory\nowner\ndangling\nkinds\nempty\ntime\n"
     b"same\nmissing\nmissing-empty\nnul\n",
-    "filesystem-paths": b"entered\nmissing:1\nunchanged\ncreated\nspelled\ndefault\n"
-    b"missing:[]:1\nempty:[]\nnul:[]\ndiscard:[]\ncwd-missing:[]:1\ncwd-discard:[]\n",
+    "filesystem-paths": b"entered\nmissing\nunchanged\ncreated\nspelled\ndefault\n"
+    b"missing:[]\nempty:[]\nnul:[]\ndiscard:[]\ncwd-missing:[]\ncwd-discard:[]\n",
     "core-boundaries": b"ERR:1:old:1:kept:0\n",
     "lookup-names": b"present:[prefix=value]\nselected:[prefix=value]\n"
     b"present:[]\nselected:[]\n" + b"absent:[]\nselected:[fallback]\n" * 2
     + b"present:[value]\nselected:[value]\npresent:[blank]\nselected:[blank]\n",
     "capture-reader-pipelines": b"complete:2:first\nsecond\nempty:2:\ndiscard:3:payload\n"
     b"break:4:first\nreturn:5:chosen\ndone:5\n",
-    "status-forwarding-values": b"and-skip:-257:1\nor-skip:0:101\nand-run:257:211\n"
-    b"or-run:257:222\nnegated:0:223\nyes:true:0:test\nno:false:1:test\n"
-    b"zero:false:1:arithmetic\nnonzero:true:0:arithmetic\ncapture:7\npipeline:1:pipeline\n",
-    "status-forwarding-readers": b"data:false:1\neof:true:0\nleft:false:0\nright:false:1\n"
+    "status-forwarding-values": b"and-skip:-257:1\nor-skip:101\nand-run:257:211\n"
+    b"or-run:257:222\nnegated:223\nyes:true:test\nno:false:1:test\n"
+    b"zero:false:1:arithmetic\nnonzero:true:arithmetic\ncapture:7\npipeline:1:pipeline\n",
+    "status-forwarding-readers": b"data:false:1\neof:true\nleft:false:0\nright:false:1\n"
     b"redirected:false:0\ncapture:false:0\nreader:false:0\n",
     "status-forwarding-barriers": b"ERR:1:9:old\n",
-    "redirected-results": b"status:-257\ninteger:257\nexternal:9\necho:0\nwrite:0\nnoop:0\n"
-    b"slot:257:changed\noutput\ndata:true:0\noutput\neof:false:0\n"
+    "redirected-results": b"status:-257\ninteger:257\nexternal:9\necho\nwrite\nnoop\n"
+    b"slot:257:changed\noutput\ndata:true\noutput\neof:false:0\n"
     b"capture:false:0:output\nreader:-257\nvoid-capture:start:calls:7\n",
     "redirected-setup": b"ERR:1:0\n",
     "redirected-barriers": b"ERR:1:9\n",
-    "redirected-restoration": b"inside\nhandled:true:0:9\n",
+    "redirected-restoration": b"inside\nhandled:true:9\n",
     "slurp-values": b"empty:[][]\nbytes:[A\0B\r]\ninteger:[integer-path]\nlarge:["
     + b"x" * 16384 + b"\0tail\r]\nstatus:257:integer-path:257\n",
     "slurp-contexts": b"one:first\ntwo:first\nouter:inner:first\norder:first:first:second:1\n",
@@ -165,18 +165,18 @@ EXPECTED = {
     "operand-contexts": b"scope:word:word:slot:word\nfresh:[set]\nfresh:[]\nchild\n"
     b"after-stage:parent\nchild\nafter-job:parent\nrow:stdin\n",
     "operand-publication": b"ERR:2:9:old:old:old\n",
-    "predicate-capture-values": b"yes:0:1:[yes]\nno:257:2:[A\0B\r]\n"
+    "predicate-capture-values": b"yes:1:[yes]\nno:257:2:[A\0B\r]\n"
     b"empty:257:3:[]\nnegative:-257:[negative]\n",
-    "predicate-capture-flow": b"while:0:1\nwhile:0:2\nstopped:3:3\n"
-    b"until:0:u1\nuntil:0:u2\nready:3:u3\nor:19:4\nand:0:good\n"
-    b"not:0:5\nshort:good:5\n",
-    "predicate-capture-readers": b"data:true:0:output\neof:false:0:output\n"
+    "predicate-capture-flow": b"while:1\nwhile:2\nstopped:3:3\n"
+    b"until:23:u1\nuntil:23:u2\nready:3:u3\nor:19:4\nand:good\n"
+    b"not:5\nshort:good:5\n",
+    "predicate-capture-readers": b"data:true:output\neof:false:0:output\n"
     b"redirected:false:0:output\nuntil:false:0:output\n",
     "predicate-capture-contexts": b"scope:7:argument:slot:changed\n"
     b"nested:[7:nested:changed\ncomplete]\n11:child\nafter-stage:parent\n"
-    b"11:child\nafter-job:parent\nrow:0:stdin\n",
+    b"11:child\nafter-job:parent\nrow:stdin\n",
     "predicate-capture-redirects": b"capture:257:old:7:new:slot:changed:new\n"
-    b"external:9:external\nplain:middle:last:changed\nplain:257\ntrue:0\n",
+    b"external:9:external\nplain:middle:last:changed\nplain:257\ntrue\n",
     "predicate-capture-publication": b"",
     "publication": b"",
     "terminal": b"",
@@ -205,18 +205,18 @@ EXPECTED = {
     "pipeline-captures": b"captured:<A\0B>\nbytes=266239\nfailed:7:<data>\n",
     "pipeline-body-failure": b"body:1\ndone\nEXIT\n",
     "pipeline-argument-failure": b"argument:2\ndone\n",
-    "pipeline-marks": b"seven\ndiscarded:0\nfirst:3\ninverted:1\nall-discarded\nsignal:0\nEXIT\n",
-    "pipeline-mark-captures": b"captured:<A\0B>\nfailed:1:<data>\n",
-    "pipeline-mark-body-failure": b"body:0\ndone\nEXIT\n",
-    "pipeline-mark-argument-failure": b"argument:0\ndone\n",
+    "pipeline-marks": b"seven\ndiscarded\nfirst\ninverted\nall-discarded\nsignal\nEXIT\n",
+    "pipeline-mark-captures": b"captured:<A\0B>\nfailed:<data>\n",
+    "pipeline-mark-body-failure": b"body\ndone\nEXIT\n",
+    "pipeline-mark-argument-failure": b"argument\ndone\n",
     "pipeline-exec-failure": b"exec:127\n",
-    "pipeline-exec-discard": b"discarded:0\n",
-    "pipeline-exec-negation": b"negated:0\n",
+    "pipeline-exec-discard": b"discarded\n",
+    "pipeline-exec-negation": b"negated\n",
     "pipeline-exec-order": b"first:3\n",
     "pipeline-redirects": b"status:7\nparent\n",
-    "pipeline-redirect-before-arguments": b"argument:2\ndone\n",
-    "pipeline-redirect-builtin-arguments": b"argument:2\ndone\n",
-    "pipeline-redirect-executing-target": b"argument:2\ndone\n",
+    "pipeline-redirect-before-arguments": b"argument\ndone\n",
+    "pipeline-redirect-builtin-arguments": b"argument\ndone\n",
+    "pipeline-redirect-executing-target": b"argument\ndone\n",
     "pipeline-redirect-function-arguments": b"argument:2\ndone\n",
     "pipeline-redirect-parent-targets": b"fallback kept empty cell absent mapped missing\nempty:<> nul:<\0>\ndone\n",
     "pipeline-redirect-order": b"caught\ndone\n",
@@ -224,17 +224,17 @@ EXPECTED = {
     "pipeline-redirect-negation": b"handled\ndone\n",
     "pipeline-redirect-capture": b"hidden:<>\nmerged:<outerr>\n",
     "readers": b"2\nstdin=helper-one\none:inner\nstdin=helper-two\ntwo:inner\n"
-    b"eof:0:\nslot:2:kept:one\nhead:3:one::tail\ninverted:0::\n",
-    "reader-stdin": b"first\nblank:\nread:3:nul:inside\r\nlast\neof:0:3\nfresh:2\nfresh:0\n",
-    "reader-forward": b"not:1:inverted\ndata:yes:0\neof:no:0\npipe:0\n",
-    "reader-redirects": b"outer-one:file\nouter-two:file\nfailed:1:file\n"
-    b"read-failed:1:1\nread:2:split\nfresh:1\nfresh-failed:1:0\n",
+    b"eof:\nslot:2:kept:one\nhead:3:one::tail\ninverted::\n",
+    "reader-stdin": b"first\nblank:\nread:3:nul:inside\r\nlast\neof:3\nfresh:2\nfresh:0\n",
+    "reader-forward": b"not:inverted\ndata:yes\neof:no:0\npipe:0\n",
+    "reader-redirects": b"outer-one:file\nouter-two:file\nfailed:file\n"
+    b"read-failed:1\nread:2:split\nfresh:1\nfresh-failed:0\n",
     "reader-transfers": b"returned:9\nfirst\nreader-return:7\n"
     b"0:one:two\n1:one:two\n2:one:two\ndone:2\n",
     "reader-streaming": b"records:20000\nready\ndone\nearly:packet\nclosed:141\n",
     "reader-return-failure": b"seen:one\n",
     "reader-terminal": b"seen:one\nEXIT:9\n",
-    "reader-discard-redirect": b"ERR:1:kept\n",
+    "reader-discard-redirect": b"after:kept\n",
     "reader-read-error": b"ERR:1:kept\n",
     "reader-argument-order": b"ERR:2\n",
     "jobs": b"worker\nparent:1:0\n1:7\n1:0\ndrained:0\n1\nselector:1:0\n707\n-1\n",
@@ -247,20 +247,20 @@ EXPECTED = {
     "job-argument-failure": b"argument:1:2\nEXIT\n",
     "job-redirect-failure": b"redirect:1:1\n",
     "redirect-failure": b"ERR:1\n",
-    "persistent-descriptors": b"closed:1\nreserved:1\nforwarded:1\nread:input\nrestored\n",
+    "persistent-descriptors": b"closed\nreserved\nforwarded:1\nread:input\nrestored\n",
     "persistent-rollback": b"restored\n",
     "persistent-exit": b"",
     "persistent-error": b"",
     "persistent-failure": b"ERR:1\n",
-    "persistent-discard-failure": b"ERR:1\n",
+    "persistent-discard-failure": b"continued\n",
     "persistent-nested": b"outside\n",
     "persistent-targets": b"outside\n",
-    "persistent-target-failure": b"failed:1\ndone\n",
+    "persistent-target-failure": b"failed\ndone\n",
     "persistent-target-operand": b"ERR:2\n",
     "exec-contexts": b"before\nreplaced\n",
     "exec-failure": b"ERR:127\n",
     "exec-redirect": b"",
-    "exec-setup": b"handled:1\nnegated:0\nforwarded:1\nlogical:1\nERR:1\n",
+    "exec-setup": b"handled\nnegated\nforwarded:1\nlogical\ncontinued\nEXIT\n",
     "exec-redirect-failure": b"ERR:127\n",
     "exec-nul": b"ERR:1\n",
     "exec-children": b"job:1:7\nstage:7\nEXIT\n",
@@ -336,7 +336,7 @@ FILES = {
     },
     "persistent-rollback": {
         "prefix.out": b"", "discarded.out": b"", "later.out": None, "never.out": None,
-        "kept.out": b"failed:1\nclosed:1\nnegated:0\ncontinued\ndiscard-closed:1\n",
+        "kept.out": b"failed\nclosed\nnegated\ncontinued\ndiscard-closed\n",
     },
     "persistent-exit": {
         "permanent.out": b"body\nEXIT:7\n", "permanent.err": b"handler-error\n",
@@ -379,8 +379,7 @@ NATIVE_EXPECTED = {
     b"number:3\nnumber:7\nargument:alpha\nargument:two words\n"
     b"erased:first\nerased:third\ninserted:first\ninserted:last\ninserted:earlier\n",
     "predicate-capture-redirects": b"capture:257:new:7:new:slot:changed:new\n"
-    b"external:9:external\nplain:middle:last:changed\nplain:257\ntrue:0\n",
-    "exec-setup": b"handled:1\nnegated:0\nERR:1\n",
+    b"external:9:external\nplain:middle:last:changed\nplain:257\ntrue\n",
     "operand-order": b"new T1 new\nold:T2:new\nnew/T3/new\nnew/T4/new\n"
     b"discard:5:new\nleft:right:\ninteger\n0:1:1\nnew/T6/new\ncell:kept:changed\n",
 }
@@ -483,9 +482,9 @@ CASES = [
     ("redirected-setup", ["condition"], 0, None),
     ("redirected-setup", ["forward-function"], 0, None),
     ("redirected-setup", ["forward-external"], 0, None),
-    ("redirected-setup", ["discard-function"], 31, b"missing/file: No such file or directory"),
-    ("redirected-setup", ["discard-external"], 31, b"missing/file: No such file or directory"),
-    ("redirected-setup", ["discard-int"], 31, b"missing/file: No such file or directory"),
+    ("redirected-setup", ["discard-function"], 0, None),
+    ("redirected-setup", ["discard-external"], 0, None),
+    ("redirected-setup", ["discard-int"], 0, None),
     ("redirected-setup", ["forward-int"], 31, b"missing/file: No such file or directory"),
     ("redirected-setup", ["forward-void"], 31, b"missing/file: No such file or directory"),
     ("redirected-barriers", ["body"], 31, b"/usr/bin/false: command failed (exit 1)"),
@@ -502,7 +501,7 @@ CASES = [
     ("persistent-exit", [], 7, None),
     ("persistent-error", [], 31, None),
     ("persistent-failure", [], 31, b"missing/file: No such file or directory"),
-    ("persistent-discard-failure", [], 31, b"missing/file: No such file or directory"),
+    ("persistent-discard-failure", [], 0, None),
     ("persistent-target-operand", [], 31, b"division by zero"),
     ("redirect-argument-order", [], 31, b"division by zero"),
     ("redirect-conditional-order", [], 31, b"division by zero"),
@@ -513,7 +512,7 @@ CASES = [
     ("redirect-failure", [], 31, b"missing/file: No such file or directory"),
     ("reader-return-failure", [], 7, b"/bin/sh: command failed (exit 7)"),
     ("reader-terminal", [], 9, None),
-    ("reader-discard-redirect", [], 1, b"missing/file: No such file or directory"),
+    ("reader-discard-redirect", [], 0, None),
     ("reader-read-error", [], 1, b"read NUL records: Bad file descriptor"),
     ("reader-argument-order", [], 31, b"division by zero"),
     ("pipeline-body-failure", [], 0, b"/usr/bin/false: command failed (exit 1)"),
@@ -556,7 +555,7 @@ CASES = [
     for route in ("main", "stage", "job")
 ] + [
     ("exec-redirect", [], 7, None),
-    ("exec-setup", [], 31, b"missing/file: No such file or directory"),
+    ("exec-setup", [], 0, None),
     ("exec-redirect-failure", [], 31, b"No such file or directory"),
     ("exec-children", [], 0, None),
     ("exec-argument-order", [], 31, b"division by zero"),
@@ -624,12 +623,6 @@ def succeeded(result, label):
 
 def check_result(name, args, expected_status, diagnostic, result, *, native=False):
     label = name + (":" + args[0] if args else "")
-    native_redirect_gap = native and (
-        (name == "redirected-setup" and args == ["forward-external"])
-        or (name == "predicate-capture-publication" and args == ["setup"]))
-    if native_redirect_gap:
-        expected_status = 31
-        diagnostic = b"missing/file: No such file or directory"
     if native and name == "compound-failure" and args == ["negative"]:
         # DD140.07 rejects negative C++ indices; native accepts the negative-key write.
         expected_status = 0
@@ -677,9 +670,12 @@ def check_result(name, args, expected_status, diagnostic, result, *, native=Fals
         expected_output = b"ERR:1:old:1:kept:1\n"
     if name == "redirected-setup":
         if args == ["condition"]:
-            expected_output = b"external:1:0\npredicate:1:0\nnegated:0:0\n"
+            expected_output = b"external:1:0\npredicate:1:0\nnegated:0\n"
         elif args[0].startswith("forward-") and expected_status == 0:
             expected_output = b"handled:1:0\n"
+        elif args[0].startswith("discard-"):
+            # DD130: a discarded operation's redirect failure is handled.
+            expected_output = b""
     if name == "redirected-barriers" and args == ["operand"]:
         expected_output = b"ERR:2:5\n"
     if name == "status-forwarding-barriers" and args == ["operand"]:
@@ -701,7 +697,7 @@ def check_result(name, args, expected_status, diagnostic, result, *, native=Fals
         expected_output = {
             "body": b"ERR:1:9:old\n",
             "operand": b"ERR:2:5:old\n",
-            "setup": b"ERR:1:0:old\n" if native else b"setup:false:1::0\ndone\n",
+            "setup": b"setup:false:1::0\ndone\n",
             "fail": b"ERR:0:9:old\n",
             "complete": b"false:257:unpublished:9\ndone\n",
         }[args[0]]

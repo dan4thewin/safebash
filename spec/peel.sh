@@ -87,9 +87,9 @@ echo after'
    && $err == *':1:6: error [SB4075] this redirect sends the command'*'leaving the `$( … )` capture with nothing to read'* ]]; chk peel.32
 
 # ...and a redirect that keeps stdout leaves the capture fed.
-run_sash 'if x=$(/bin/echo a | ! /bin/cat 2>kept-err) { echo "y[${x:!}]" } else { echo "n[$?][${x:!}]" }
+run_sash 'if x=$(/bin/echo a | ! /bin/cat 2>kept-err) { echo "y[${x:!}]" } else { echo "n[${x:!}]" }
 echo after'
-[[ $rc = 0 && $out = $'n[1][a]\nafter' && -z $err && -z $rerr ]]; chk peel.33
+[[ $rc = 0 && $out = $'n[a]\nafter' && -z $err && -z $rerr ]]; chk peel.33
 
 # N2: a for-loop source names the command beneath `-` and a redirect, as it
 # names a bare one; it said "a command substitution".

@@ -237,21 +237,23 @@ run_sash 'echo hi; x=$(if [[ 1 == 1 ]]; then status; fi)'
     && $err != *SB5073* ]]; chk 23.29
 
 # 23.30 the exemption itself still holds — this is what 23.24 protects.
-run_sash 'echo hi; echo "$(status)"'
+run_sash 'echo hi; /bin/false || echo "$(status)"'
 [[ $rc = 0 && $out = "hi
-0" && -z $err ]]; chk 23.30
+1" && -z $err ]]; chk 23.30
 
 # 23.33 and the repair the diagnostics name works: the body hoisted into a
-# function (SB5113's advice), the intrinsic read mid-body as a value through
-# its punctuation `$?` rather than as a bare statement (SB5073's), and the
-# function captured. It replaces 23.31, which ran the list in the capture
+# function (SB5113's advice), the intrinsic read in the body's handling branch
+# as a value through its punctuation `$?` rather than as a bare statement
+# (SB5073's), and the function captured. The failing command is a function, so
+# the capture stays compiler-owned and clean. It replaces 23.31, which ran the list in the capture
 # itself; DD#139 retired 23.32 too, a list with no intrinsic, which SB5113
 # refuses like any other.
-run_sash 'fn f { echo a; echo $? }
+run_sash 'fn g { return 1 }
+fn f { echo a; g || echo $? }
 echo hi; echo "$(f)"'
 [[ $rc = 0 && $out = "hi
 a
-0" && -z $err ]]; chk 23.33
+1" && -z $err ]]; chk 23.33
 
 # --- DD#14 compound redirects ---
 
@@ -1326,8 +1328,7 @@ echo $waitstatus'
 #        expression form was checked; this one silently was not.
 run_sash 'if (( (status) == 0 )) { echo y }'
 [[ $rc != 0 && $err == *SB5012* ]]; chk 126.34
-run_sash '/bin/true
-if (( (status) == 0 )) { echo y }'
+run_sash 'if /bin/false { echo wrong } elif (( (status) == 1 )) { echo y }'
 [[ $rc = 0 && $out = "y" && -z $err ]]; chk 126.35
 
 # 126.36 how a background failure reaches the parent's exit status now that
@@ -1495,9 +1496,9 @@ run_sash_under '/usr/bin/printf "a\nb\n" | while readline line {
 }' strace -qq -o capext.trace -e inject=pipe2:error=EIO:when=2
 [[ $rc = 0 && $out = $'a:[]\nb:[cap]' && -z $rerr ]]; chk capext.17
 
-run_sash_under 'if ! x=$(/bin/echo bad) { echo "caught=$?" }
+run_sash_under 'if ! x=$(/bin/echo bad) { echo caught }
 echo "x=[${x:!}]"' strace -qq -o capext.trace -e inject=pipe2:error=EIO:when=1
-[[ $rc = 0 && $out = $'caught=0\nx=[]' && -z $rerr ]]; chk capext.19
+[[ $rc = 0 && $out = $'caught\nx=[]' && -z $rerr ]]; chk capext.19
 
 # Argument-side wait happens even when constructing the capture pipe fails.
 run_sash_under '- /bin/true &

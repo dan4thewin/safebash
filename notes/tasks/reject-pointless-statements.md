@@ -84,7 +84,8 @@ or silently relax DD31's separate arithmetic placement restrictions.
 The new check grants no otherwise forbidden syntax or result channel.
 DD31's 2026-11-08 rule makes mutations no-result writes and rejects bare
 or suppressed arithmetic comparisons/tests, independently of operand
-effects. `q-arith-test-statement-status` owns that enforcement; its
+effects. ~~`q-arith-test-statement-status` owns that enforcement;~~ Journal
+751 implemented that enforcement; its
 source refusals must not masquerade as proof of this effect analysis.
 
 Coordinate with the adjacency, discarded-status-consumer, control-prefix

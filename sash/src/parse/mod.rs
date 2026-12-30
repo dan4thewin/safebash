@@ -23,5 +23,5 @@ mod parser;
 mod tests;
 
 pub(crate) use arith::reject_mutation_operand;
-pub use arith::{classify_arith_expr, parse_dd72_literal, ArithKind};
+pub use arith::{classify_arith_expr, is_arith_boolean, parse_dd72_literal, ArithKind};
 pub use parser::parse;

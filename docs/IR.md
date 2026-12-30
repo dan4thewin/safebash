@@ -1,4 +1,4 @@
-# JSON IR, version 14
+# JSON IR, version 15
 
 `sash --emit-ir FILE.sb` writes one UTF-8 JSON document, pretty-printed with
 two-space indentation and a final newline. Native binaries do not embed it
@@ -24,7 +24,9 @@ DD#138's `NB` trace notes: `--emit-ir` checks a program with notes as
 is the new builtin classification `nb`. Version 14 renames the
 `intrinsic_verdict` value `creation` to `operation` and gives `getcwd` that
 verdict alongside `mkdtemp`, because DD#130 rule 7 now gives both an
-operational status (journal 744). A consumer must
+operational status (journal 744). Version 15 adds the builtin classification
+`invert_branch`: an `until` condition flips only the branch it selects, so
+its body reads the failed condition's own status (DD#55). A consumer must
 recognize the version explicitly; nothing upgrades an older document,
 including one recovered from a binary built before 2026-12-23 (DD#109).
 
@@ -59,7 +61,7 @@ Every document has these fields:
 
 | Field | Contents |
 |---|---|
-| `ir_version` | Integer `14` |
+| `ir_version` | Integer `15` |
 | `producer` | `name: "sash"`, `version`: compiler package-version string |
 | `validation` | `structure`, `binding_resolution`, `types`: `"enforced"`; `source_taint`, `ssa_taint`: `"enforced"` or `"bypassed"` |
 | `qualifications` | `command_resolution: "producer_filesystem"`, `lowering_observations: "native_linux"` |
@@ -355,11 +357,12 @@ are zero-based too.
 The builtin classification vocabulary, also used by native observations, is:
 
 ```text
-write negate_test_result set_test_from_status set_test_from_pipe let_exit
-test_value store_bg_pid trap_signal signal_flag signal_checkpoint table_delete
-table_delete_idx echo test noop nb exit fail exec cd wait close attest read
-mapfile argv glob rglob break continue return signal unset len strlen keys
-slice join sub gsub match match_all toupper tolower basename dirname other
+write negate_test_result invert_branch set_test_from_status set_test_from_pipe
+let_exit test_value store_bg_pid trap_signal signal_flag signal_checkpoint
+table_delete table_delete_idx echo test noop nb exit fail exec cd wait close
+attest read mapfile argv glob rglob break continue return signal unset len
+strlen keys slice join sub gsub match match_all toupper tolower basename
+dirname other
 ```
 
 These are compiler categories, including internal operations. For example,
@@ -435,7 +438,7 @@ descriptor numbers are not source identities.
 
 `native_lowering` preserves actual native decisions, not a second executable
 program, with one legacy-namespace exception: `exec_targets` is now owned by
-shared source resolution. JSON14 retains its existing field location.
+shared source resolution. JSON15 retains its existing field location.
 This object has `origins`, `private_initializations`, `scratch_constructions`,
 `capture_results`, `exec_targets`, `stage_redirects`, `handler_inputs`,
 `observations` and `exiting_signals`.
@@ -458,7 +461,7 @@ the carrier and body IDs are different. Scratch construction rows are
 
 The C++ consumer obtains private declarations directly from checked lexical
 owners and binding types, not from these native initialization visits.
-JSON14 still requires `private_initializations`, but an empty array leaves
+JSON15 still requires `private_initializations`, but an empty array leaves
 generated C++ unchanged. Supplied rows must still have consistent origins,
 ownership and native storage types, without duplicate visits. This removes
 the native declaration dependency; other required admission joins remain.
@@ -470,7 +473,7 @@ observations. C++ emission instead uses the capture-keyed `acquisitions`
 classification and the parent expression's checked `scalar_words`
 type: `value` consumes that type, while `output` requires a string and captures
 stdout. `file_read` and `unresolved` are not command-capture classifications.
-JSON14 still requires `capture_results`, but empty evidence leaves generated
+JSON15 still requires `capture_results`, but empty evidence leaves generated
 C++ unchanged. Supplied rows must name unique command-substitution expressions,
 with matching source origins and the same channel/type as those frontend facts.
 
@@ -478,7 +481,7 @@ Capture channels are separate from presence/match results, transport and taint.
 `handler_inputs` contains
 `{handler: "exit" or "err", inputs: [{binding, value: native_variable_ref}]}`.
 Handler presence comes from `program`, and C++ global storage comes from
-checked bindings/types. JSON14 still requires `handler_inputs`, but its array
+checked bindings/types. JSON15 still requires `handler_inputs`, but its array
 may be empty even when source handlers are present. Supplied entries must
 name existing handlers; duplicate handlers/bindings, non-global inputs and
 invalid native variable references still refuse. Required ERR-import metadata
@@ -588,7 +591,7 @@ checked source operation/loop and stage marks. A captured named function may
 execute a parent-reader pipeline; DD139 rejects a read/readline stage or
 reader loop directly inside the capture's own pipeline producer.
 Read/readline contributes unless discarded; a final reader loop does not.
-JSON14 still requires `observations`, but empty evidence leaves these programs'
+JSON15 still requires `observations`, but empty evidence leaves these programs'
 generated C++ unchanged. Supplied reader launches require normal completion
 at every site. Repeated visits must agree with one another and the source;
 preserved-status completions do not satisfy normal completion. Discarded

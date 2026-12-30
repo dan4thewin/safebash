@@ -187,3 +187,24 @@ separate unfinished work. Neither broad implementation workstream closes.
 Completion updates the coordinator, the documented operation vocabulary,
 capability manifest, examples, and current status together. Historical
 hand-written pairs remain useful runtime controls, not the completion metric.
+
+## Release-candidate language changes - 2026-12-30
+
+[Journal 751](../journal/751-only-a-failure-has-a-status.md) records the C++ side
+of RC changes #1–#3 (journals 749–751).
+
+- Source `{ … }` groups are retired (SB4082). The consumer's remaining group
+  refusal covers the arithmetic comma carrier, which it admits only in a
+  C-for init/update header. A comma statement `(( a = 1, b = 2 ))` and
+  DD31's comma condition `while (( a += 1, a < 5 ))` refuse. DD31's boolean
+  rule makes the latter the canonical mutate-then-test header, so this gap is
+  now likelier to be met.
+- DD143 leaves one producer per condition. `control.rs`'s `while (true)`
+  fallback for a transfer escaping the condition may now be unreachable; that
+  is unverified, so it stays.
+- Until only inverts the branch; its body reads the failed condition's status.
+- Discard now drops a recoverable redirect setup failure, as native has since
+  journal 746 (DD130).
+- FLAG for DG: an unhandled pipeline-stage redirect failure ends the program
+  with status 2 in C++ and 1 natively. DD#140.03 keeps setup errors' existing
+  projection. Should C++ align on native's 1?

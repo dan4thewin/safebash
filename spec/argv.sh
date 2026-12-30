@@ -282,10 +282,11 @@ f a b'
 [[ $rc = 0 && $out = "12" && -z $err ]]; chk av.h1
 
 # av.h2 $? (clean everywhere) is readable inside $(( )) at top level
-run_sash 'true
-x=$(( $? + 5 ))
-echo $x'
-[[ $rc = 0 && $out = "5" && -z $err ]]; chk av.h2
+run_sash 'if /bin/false { echo wrong } else {
+    x=$(( $? + 5 ))
+    echo $x
+}'
+[[ $rc = 0 && $out = "6" && -z $err ]]; chk av.h2
 
 # av.h3 $# drives a (( )) comparison condition inside a function.
 run_sash 'fn f {

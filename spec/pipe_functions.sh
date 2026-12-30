@@ -482,8 +482,8 @@ run_sash '- close 9
 if /bin/echo bad 1>&9 | /bin/cat { echo bad } else { echo $(status) }'
 [[ $rc = 0 && $out = 1 && -z $rerr ]]; chk p518.5
 
-run_sash 'if echo data > /dev/full | /bin/cat { echo bad } else { echo $(status) }'
-[[ $rc = 0 && $out = 1 && -z $rerr ]]; chk p518.6
+run_sash 'if echo data > /dev/full | /bin/cat { echo bad } else { echo caught }'
+[[ $rc = 0 && $out = caught && -z $rerr ]]; chk p518.6
 
 run_sash 'ERR { - echo $(status) }
 /bin/echo bad < missing | /bin/cat
@@ -524,14 +524,14 @@ run_sash ': | /bin/cat'
 [[ $rc = 0 && -z $out && -z $rerr ]]; chk p518.13
 
 printf keep > keep
-run_sash 'if echo bad > missing-dir/file > keep | /bin/cat { echo bad } else { echo $(status) }'
-[[ $rc = 0 && $out = 1 && $(<keep) = keep && -z $rerr ]]; chk p518.14
+run_sash 'if echo bad > missing-dir/file > keep | /bin/cat { echo bad } else { echo caught }'
+[[ $rc = 0 && $out = caught && $(<keep) = keep && -z $rerr ]]; chk p518.14
 
 # The compiler/linker are not resource-limited or traced. Only the resulting
 # binary is wrapped, and strace does not follow the already-started children.
 # A real descriptor limit is exhaustion, which no condition handles (DD130
 # rule 3); an injected EIO below still exercises the handled setup failure.
-run_sash_under 'if echo data | /bin/cat { echo bad } else { echo $(status) }' prlimit --nofile=4:4
+run_sash_under 'if echo data | /bin/cat { echo bad } else { echo caught }' prlimit --nofile=4:4
 [[ $rc = 1 && -z $out && $rerr = './test_bin: pipe: Too many open files' ]]; chk p518.15
 
 run_sash_under 'ERR { - echo $(status) }
@@ -562,7 +562,7 @@ run_sash_under 'if /bin/sh -c "sleep 0.05; echo done > finished" | /bin/cat { ec
    && grep -q '^wait4(.*EINTR.*INJECTED' fault.log \
    && grep -qE '^wait4\(.* = [1-9][0-9]*$' fault.log; chk errmig.53
 
-run_sash_under 'if echo data | readline x { echo ${x:!} } else { echo $(status) }' \
+run_sash_under 'if echo data | readline x { echo ${x:!} } else { echo caught }' \
     strace -qq -o fault.log -e inject=pipe2:error=EMFILE:when=1
 [[ $rc = 1 && -z $out && $rerr = './test_bin: pipe: Too many open files' ]]; chk p518.21
 
@@ -947,9 +947,9 @@ run_sash 'if : | readline a { echo bad } else { echo empty }
 if /bin/sh -c "echo record; exit 7" | readline b {
   attest b [[ -n $b ]]
   echo bad $b
-} else { echo $(status) }
+} else { echo caught }
 echo "[${a:!}]"'
-[[ $rc = 0 && $out = $'empty\n7\n[]' && -z $rerr ]]; chk pipeown.32
+[[ $rc = 0 && $out = $'empty\ncaught\n[]' && -z $rerr ]]; chk pipeown.32
 
 printf 'stdin\n' > reader-stdin
 run_sash 'exec 0< reader-stdin
@@ -1168,7 +1168,7 @@ echo after'
 # the child, which reports the command, and the parent reports the function.
 
 # pf.82 a function stage
-run_sash 'fn f { /bin/false; echo "after $?" }
+run_sash 'fn f { /bin/false; echo after }
 f | /bin/cat
 echo done'
 [[ $rc = 1 && -z $out \

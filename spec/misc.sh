@@ -4,7 +4,7 @@ set -eu
 . common.sh
 ir_check=$PWD/ir-json.py
 setup misc
-plan=217
+plan=218
 echo "1..$plan" >&3
 
 set +e
@@ -384,11 +384,11 @@ run_sash "s=\$($EXPAND sash_test_config.conf); attest s [[ -n \$s ]]; - matchall
 # spv.1 $$ and $(getpid) are the same value (this process's pid)
 run_sash 'p=$$; q=$(getpid); (( p == q )) && echo Y'
 [[ $rc = 0 && $out = "Y" && -z $err ]]; chk spv.1
-# spv.2 $? sugar reads the last status (arith-false → 1)
-run_sash '(( 0 )); echo $?'
+# spv.2 $? sugar reads a failure's status (/bin/false → 1)
+run_sash '/bin/false || echo $?'
 [[ $rc = 0 && $out = "1" && -z $err ]]; chk spv.2
 # spv.3 $(status) keyword reads the same status
-run_sash '(( 0 )); echo $(status)'
+run_sash '/bin/false || echo $(status)'
 [[ $rc = 0 && $out = "1" && -z $err ]]; chk spv.3
 # spv.4 $! and $(getcpid) are the same value. Both have to be read in the
 # one statement after the `&` — DD#126 makes the child-pid latch readable
@@ -1166,8 +1166,8 @@ f'; chk cap.76
 # A forked child evaluates the operands and runs `f` with stdout on the
 # capture. Only the text and the exit status come back. The text is tainted
 # and never buffered; the status behaves as an external command's: it is
-# implicitly checked, `-` discards the check and leaves it in `$?`, and it
-# is a DD#88 capture condition. Before capture-exec-fork every `$(exec f)`
+# implicitly checked, `-` discards the check, and it is a DD#88 capture
+# condition, whose else branch reads it. Before capture-exec-fork every `$(exec f)`
 # here was SB5011, an `exec` target that is not on PATH.
 
 # cap_runs WANT SRC: SRC compiles in this mode's backend and prints exactly
@@ -1177,12 +1177,12 @@ cap_runs() {
     [[ $rc = 0 && $out = "$1" && -z $rerr ]]
 }
 
-# cap.77 The text comes back, and a void call's status is 0. The operands
-# are ordinary words.
-cap_runs '[hello world two 2] 0' 'fn greet { echo "hello $1 ${args[1]} $#" }
+# cap.77 The text comes back. The operands are ordinary words. (A void
+# call's status of 0 is no longer readable after the statement: journal 751.)
+cap_runs '[hello world two 2]' 'fn greet { echo "hello $1 ${args[1]} $#" }
 str w=world
 t=$(exec greet "$w" two)
-echo "[${t:!}] $?"'; chk cap.77
+echo "[${t:!}]"'; chk cap.77
 
 # cap.78 A failing status is implicitly checked: the abort names the call
 # with the child's status, as it would an external command.
@@ -1192,16 +1192,24 @@ str t=$(exec bad)
 echo "unreached ${t:!}"'
 [[ $rc = 3 && $out = before && $rerr == *": bad: command failed (exit 3)" ]]; chk cap.78
 
-# cap.79 `-` discards the check, and the status stays in `$?`. For a void
-# call too, with no SB4076: the child's exit status is a result to discard.
-# Making the status available afterwards was this change's own SB5012 bug.
-cap_runs '3 [partial]
-0 [ok]' 'fn bad { echo partial; return 3 }
+# cap.79 `-` discards the check, and the program goes on with the text. For
+# a void call too, with no SB4076: the child's exit status is a result to
+# discard. (The status no longer stays in `$?` afterwards: cap.103.)
+cap_runs '[partial]
+[ok]' 'fn bad { echo partial; return 3 }
 fn fine { echo ok }
 t=$(- exec bad)
-echo "$? [${t:!}]"
+echo "[${t:!}]"
 u=$(- exec fine)
-echo "$? [${u:!}]"'; chk cap.79
+echo "[${u:!}]"'; chk cap.79
+# cap.103 Only a failure has a status (journal 751): a discarded one does not
+# carry past its statement. The child's status is read in a capture
+# condition's else branch instead (cap.83).
+run_sash 'fn bad { echo partial; return 3 }
+t=$(- exec bad)
+echo "$? [${t:!}]"'
+[[ $rc != 0 && -z $out \
+   && $err == *':3:6: error [SB5012] $(status) is not available here — status does not carry past the statement that set it'* ]]; chk cap.103
 
 # cap.80 The isolated call is a capture condition. The else branch reads
 # the status and the partial text.
@@ -1236,10 +1244,8 @@ run_sash 'EXIT { echo "EXIT ran" >&2 }
 ERR { echo "ERR ran" >&2 }
 fn quits { echo partial; exit 4 }
 fn fails { echo part; fail 6 }
-t=$(- exec quits)
-echo "$? [${t:!}]"
-u=$(- exec fails)
-echo "$? [${u:!}]"'
+if t=$(exec quits) { echo wrong } else { echo "$? [${t:!}]" }
+if u=$(exec fails) { echo wrong } else { echo "$? [${u:!}]" }'
 [[ $rc = 0 && $out = "4 [partial]
 6 [part]" && $rerr = "EXIT ran" ]]; chk cap.83
 
@@ -1270,8 +1276,7 @@ str t=$(exec f)
 echo "[${t:!}] after"' \
     && cap_runs '4 [a
 b]' 'fn f { echo a; exec /bin/sh -c "echo b; exit 4" }
-t=$(- exec f)
-echo "$? [${t:!}]"'; chk cap.86
+if t=$(exec f) { echo wrong } else { echo "$? [${t:!}]" }'; chk cap.86
 
 # cap.87 An integer function is rejected: its value is not a process
 # status. The advice names the wrapper.

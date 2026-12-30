@@ -176,9 +176,10 @@ general replacement using retained targets, temporary attached setup and
 actual PID preservation across main/functions/handlers/children. Generated
 ERR operational failures terminate once instead of escaping as host exceptions;
 this does not implement ERR attempts. DG kept correct C++ setup forwarding
-and backlogged the native defect, which journal 746 has since repaired. The
+and backlogged the native defect, which journal 746 has since repaired. ~~The
 generated corpus's pinned native divergences (`exec-setup`,
-`forward-external`) need updating when this branch takes main.
+`forward-external`) need updating when this branch takes main.~~ Neither is
+pinned any longer; journal 751 removed `exec-setup`'s.
 [Journal 724.068](../journal/724.068-general-kernel-captures.md) delivers structured
 kernel-backed captures with lexical body isolation, complete RHS publication,
 source newline treatment and selective capture-I/O status projection.

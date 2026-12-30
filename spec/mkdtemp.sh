@@ -58,19 +58,17 @@ run_sash_under 'str p=$(mkdtemp); echo $p' \
    && -d $out && ! -e missing ]]; chk mkd.3
 clean_created tmpdir.trace
 
-run_sash_under 'if p=$(mkdtemp) { int code=$?; echo $p; echo $code } else { echo wrong }' \
+run_sash_under 'if p=$(mkdtemp) { echo $p } else { echo wrong }' \
     "${tracer[@]}" -o condition.trace
-mapfile -t paths <<< "$out"
-[[ $rc == 0 && -z $err && -z $rerr && ${#paths[@]} == 2 \
-   && -d ${paths[0]} && ${paths[1]} == 0 ]]; chk mkd.4
+[[ $rc == 0 && -z $err && -z $rerr && -d $out ]]; chk mkd.4
 clean_created condition.trace
 
 all_caught=1
 for cause in EACCES ENOSPC; do
     run_sash_under 'str p=old
-if p=$(mkdtemp) { echo wrong } else { echo "[$p]" $? }' \
+if p=$(mkdtemp) { echo wrong } else { echo "[$p]" }' \
         "${tracer[@]}" -o caught.trace -e "inject=mkdirat:error=$cause"
-    [[ $rc == 0 && -z $err && -z $rerr && $out == '[] 1' \
+    [[ $rc == 0 && -z $err && -z $rerr && $out == '[]' \
        && $(grep -c "mkdirat(.*$cause.*INJECTED" caught.trace) == 1 ]] || all_caught=0
     clean_created caught.trace
 done
@@ -222,21 +220,21 @@ run_sash_under 'str p=$(mkdtemp); echo $p' "${tracer[@]}" -o dir-collision.trace
 clean_created dir-collision.trace
 
 run_sash_under 'str p=old
-if p=$(mkdtemp) { echo wrong } else { echo "[$p]" $? }' \
+if p=$(mkdtemp) { echo wrong } else { echo "[$p]" }' \
     "${tracer[@]}" -o exhausted.trace \
     -e "inject=getrandom:retval=16:poke_exit=@arg1=$suffix"
-[[ $rc == 0 && -z $err && -z $rerr && $out == '[] 1' \
+[[ $rc == 0 && -z $err && -z $rerr && $out == '[]' \
    && $(<"$collision/marker") == keep \
    && $(grep -c 'mkdirat(.*EEXIST' exhausted.trace) == 128 \
    && $(grep -c '^mkdirat(.*= 0$' exhausted.trace) == 0 ]]; chk mkd.29
 clean_created exhausted.trace
 
 run_sash_under 'str p=old
-if p=$(mkdtemp) { echo wrong } else { echo "[$p]" $? }' \
+if p=$(mkdtemp) { echo wrong } else { echo "[$p]" }' \
     "${tracer[@]}" -o collision-error.trace \
     -e "inject=getrandom:retval=16:poke_exit=@arg1=$suffix:when=1" \
     -e inject=mkdirat:error=EACCES:when=2
-[[ $rc == 0 && -z $err && -z $rerr && $out == '[] 1' \
+[[ $rc == 0 && -z $err && -z $rerr && $out == '[]' \
    && $(<"$collision/marker") == keep \
    && $(grep -c 'mkdirat(.*EEXIST' collision-error.trace) == 1 \
    && $(grep -c 'mkdirat(.*EACCES.*INJECTED' collision-error.trace) == 1 ]]; chk mkd.30
@@ -278,9 +276,9 @@ run_sash_under 'str p=$(mkdtemp); echo $p' "${tracer[@]}" -o short.trace \
 clean_created short.trace
 
 run_sash_under 'str p=old
-if p=$(mkdtemp) { echo wrong } else { echo "[$p]" $? }' \
+if p=$(mkdtemp) { echo wrong } else { echo "[$p]" }' \
     "${tracer[@]}" -o no-entropy.trace -e inject=getrandom:retval=0
-[[ $rc == 0 && -z $err && -z $rerr && $out == '[] 1' \
+[[ $rc == 0 && -z $err && -z $rerr && $out == '[]' \
    && $(grep -c '^getrandom(.*INJECTED' no-entropy.trace) == 1 \
    && $(grep -c '^mkdirat(' no-entropy.trace) == 0 ]]; chk mkd.35
 clean_created no-entropy.trace
@@ -366,16 +364,16 @@ run_parent "str p=\$(mkdtemp \$(dirname $PWD/parent/file)/); echo \$p"
    && -d $out ]]; chk mkd.47
 
 run_parent 'str p=old
-if p=$(mkdtemp "") { echo wrong } else { echo "[$p]" $? }
+if p=$(mkdtemp "") { echo wrong } else { echo "[$p]" }
 str q=$(- mkdtemp ""); echo "[$q]"'
-[[ $rc == 0 && -z $err && -z $rerr && $out == $'[] 1\n[]' \
+[[ $rc == 0 && -z $err && -z $rerr && $out == $'[]\n[]' \
    && $(grep -cE '^(getcwd|getrandom|mkdirat)\(' parent.trace) == 0 ]]; chk mkd.48
 
 all_missing=1
 for parent in missing/child parent-file; do
     run_parent "str p=old
-if p=\$(mkdtemp $parent) { echo wrong } else { echo \"[\$p]\" \$? }"
-    [[ $rc == 0 && -z $err && -z $rerr && $out == '[] 1' \
+if p=\$(mkdtemp $parent) { echo wrong } else { echo \"[\$p]\" }"
+    [[ $rc == 0 && -z $err && -z $rerr && $out == '[]' \
        && ! -e missing && $(<parent-file) == keep \
        && $(grep -c '^mkdirat(.*= 0$' parent.trace) == 0 ]] || all_missing=0
 done
@@ -389,16 +387,16 @@ p=$(mkdtemp missing/child); echo after'
    && ! -e missing ]]; chk mkd.50
 
 run_parent 'str p=old
-if p=$(mkdtemp $'"'parent\\x00/tail'"') { echo wrong } else { echo "[$p]" $? }
+if p=$(mkdtemp $'"'parent\\x00/tail'"') { echo wrong } else { echo "[$p]" }
 str q=$(- mkdtemp $'"'\\x00parent'"'); echo "[$q]"'
-[[ $rc == 0 && -z $err && -z $rerr && $out == $'[] 1\n[]' \
+[[ $rc == 0 && -z $err && -z $rerr && $out == $'[]\n[]' \
    && $(grep -cE '^(getcwd|getrandom|mkdirat)\(' parent.trace) == 0 ]]; chk mkd.51
 
-run_parent "if p=\$(mkdtemp parent) { echo wrong } else { echo \"[\$p]\" \$? }
+run_parent "if p=\$(mkdtemp parent) { echo wrong } else { echo \"[\$p]\" }
 str q=\$(mkdtemp $PWD/parent); echo \$q" -e inject=getcwd:error=ENOENT
 mapfile -t paths <<< "$out"
 [[ $rc == 0 && -z $err && -z $rerr && ${#paths[@]} == 2 \
-   && ${paths[0]} == '[] 1' && ${paths[1]} == "$PWD/parent/sash."* \
+   && ${paths[0]} == '[]' && ${paths[1]} == "$PWD/parent/sash."* \
    && -d ${paths[1]} && $(grep -c 'getcwd(.*ENOENT.*INJECTED' parent.trace) == 1 \
    && $(grep -c '^mkdirat(.*= 0$' parent.trace) == 1 ]]; chk mkd.52
 
@@ -485,16 +483,16 @@ fail 5"
 [[ $rc == 5 && -z $err && -z $rerr && $out == "$PWD/parent/sash."* \
    && -d $out ]]; chk mkd.65
 
-run_parent 'if p=$(mkdtemp /) { echo wrong } else { echo "[$p]" $? }' \
+run_parent 'if p=$(mkdtemp /) { echo wrong } else { echo "[$p]" }' \
     -e inject=mkdirat:error=EACCES
-[[ $rc == 0 && -z $err && -z $rerr && $out == '[] 1' \
+[[ $rc == 0 && -z $err && -z $rerr && $out == '[]' \
    && $(grep -cE '^mkdirat\(AT_FDCWD, "/sash\.[0-9a-f]{32}", 0700\).*EACCES.*INJECTED' parent.trace) == 1 \
    && $(grep -c '^getcwd(' parent.trace) == 0 ]]; chk mkd.66
 
 # Linux can return "(unreachable)/..." after an unmatched chroot; it is not absolute.
-run_parent 'if p=$(mkdtemp .) { echo wrong } else { echo "[$p]" $? }' \
+run_parent 'if p=$(mkdtemp .) { echo wrong } else { echo "[$p]" }' \
     -e inject=getcwd:retval=16:poke_exit=@arg1=28756e726561636861626c65292f7800
-[[ $rc == 0 && -z $err && -z $rerr && $out == '[] 1' \
+[[ $rc == 0 && -z $err && -z $rerr && $out == '[]' \
    && $(grep -c 'getcwd(.*(unreachable)/x.*INJECTED' parent.trace) == 1 \
    && $(grep -cE '^(getrandom|mkdirat)\(' parent.trace) == 0 ]]; chk mkd.67
 clean_created parent.trace
@@ -538,8 +536,8 @@ mkdir -p gone
 run_sash 'cd gone
 /bin/rmdir ../gone
 str w=old
-if w=$(getcwd) { echo "yes [$w]" } else { echo "no [$w]" $? }'
-[[ $rc == 0 && -z $err && -z $rerr && $out == 'no [] 1' ]]; chk gcwd.4
+if w=$(getcwd) { echo "yes [$w]" } else { echo "no [$w]" }'
+[[ $rc == 0 && -z $err && -z $rerr && $out == 'no []' ]]; chk gcwd.4
 
 # gcwd.5 the report names the actual cause
 run_sash_under 'str w=$(getcwd)

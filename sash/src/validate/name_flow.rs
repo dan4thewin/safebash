@@ -296,6 +296,7 @@ impl Flow {
             BuiltinCmd::Signal => self.signal(c, s),
             BuiltinCmd::Write
             | BuiltinCmd::NegateTestResult
+            | BuiltinCmd::InvertBranch
             | BuiltinCmd::SetTestFromStatus
             | BuiltinCmd::SetTestFromPipe
             | BuiltinCmd::LetExit

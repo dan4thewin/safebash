@@ -1,14 +1,21 @@
 int attempts=0
 int total=0
-fn advance_attempts { (( attempts += 1 )) }
-while advance_attempts; (( attempts < 5 )) {
+fn advance_attempts {
+    (( attempts += 1 ))
+    return (( attempts < 5 ))
+}
+while advance_attempts {
     (( total += attempts ))
 }
 echo "prefix:$attempts:$total"
 
 int step=0
-fn advance_step { (( step += 1 )) }
-while advance_step; if (( step < 3 )) { continue }; (( step < 4 )) {
+fn advance_step {
+    (( step += 1 ))
+    return (( step < 4 ))
+}
+while advance_step {
+    if (( step < 3 )) { continue }
     echo "body:$step"
 }
 echo "step:$step"

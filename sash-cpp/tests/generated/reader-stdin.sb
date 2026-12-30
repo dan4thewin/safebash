@@ -12,7 +12,7 @@ if read records {
 if read records {
     echo unexpected
 } else {
-    echo "eof:$?:$(len records)"
+    echo "eof:$(len records)"
 }
 for source in $'one\@two\@' "" {
     read $source _fresh

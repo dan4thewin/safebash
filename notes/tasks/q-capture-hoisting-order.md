@@ -204,7 +204,8 @@ item 4 of DG's chain in status.md. Order within one word is fixed
 - the argument list: `echo "$g" "$(f)" "$g"` prints `new X new`;
 - `$?` row 1: `/bin/sh -c "exit 3"` or-listed with `echo "[$?]" "$(t)"` prints
   `[0] ` where DD55 requires 3;
-- `$?` row 2: the swapped row compiles where DD55 requires SB5012;
+- ~~`$?` row 2: the swapped row compiles where DD55 requires SB5012;~~
+  SB5012 since journal 751 (see the note below);
 - the match row prints `n2 x=zz`; it should print y2.
 
 ## DD139, 2026-12-13
@@ -260,4 +261,16 @@ The general bug is unchanged. Rechecked 2026-12-26: `str s=x`,
 `fn f { s=y; write "+"; }`, `echo "$s" "$(f)"` prints `y +` (required `x +`);
 with f replacing `a=(x y)` by `(y z)`, `echo "${a[0]}" "$(f)" "${a[0]}"` prints
 `y + y` (required `x + y`).
+
+## Journal 751, 2026-12-30
+
+Journal 751's status walker reads a capture or call that may run before a
+`$?` read as clobbering it, so row 2 and ev13 are SB5012 in both modes, with
+or without `--no-taint`. So are `cmd || echo "$(- t)$?"` within one word and
+the row 2 shape with a function that returns 4, which as.17 pins. The walker
+refuses these; it does not change evaluation order.
+
+Row 1 still prints `[0] ` where it must read 3, and ev14 still prints
+`in=3`, so gate 3 remains open for row 1. The argument-list and match rows
+were not re-probed.
 

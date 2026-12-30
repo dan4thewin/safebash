@@ -20,7 +20,7 @@ if [[ $route == condition ]] {
         echo wrong
     } else { echo "predicate:$?:$completed" }
     if ! echo wrong >early.out 2>missing/file >late.out {
-        echo "negated:$?:$completed"
+        echo "negated:$completed"
     }
 } elif [[ $route == forward-function ]] {
     if forward_function { echo wrong } else { echo "handled:$?:$completed" }

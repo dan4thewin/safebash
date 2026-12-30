@@ -311,7 +311,8 @@ state preserves typed error publication through separately rendered calls.
 Attached redirects use temporary nested scopes, not persistent invoker
 rebinding. Arguments precede sequential target evaluation/application.
 Recoverable setup failure returns status 1 to compatible condition, negation,
-logical and forwarding consumers; source discard still checks it. Earlier
+logical and forwarding consumers; ~~source discard still checks it~~
+source discard drops it (DD#130, journal 751). Earlier
 file effects remain and later targets/body work do not run.
 Native's forwarded attached-exec setup incorrectly enters ERR instead of
 returning 1. DG directed **"Keep the C++ behavior, backlog the native fix,
@@ -474,8 +475,10 @@ as false/status 1. A restoration error can follow a completed body, so it
 must replace any saved success without rolling back completed global or I/O
 effects. The runtime callback remains outside setup/restoration catches:
 operand/body errors and terminal transfers never become handled redirects.
-Discard and void/int forwarding keep checked setup; no fabricated integer or
-pending general file-recovery policy is introduced.
+~~Discard and void/int forwarding keep checked setup; no fabricated integer or
+pending general file-recovery policy is introduced.~~ Void/int forwarding keeps
+checked setup and discard drops it (DD#130, journal 751); no fabricated
+integer is introduced.
 
 DD88's existing named-predicate rule also applies to attached redirects:
 failed setup completes false and publishes empty output, not the previous

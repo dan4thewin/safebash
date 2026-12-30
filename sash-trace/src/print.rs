@@ -1186,7 +1186,7 @@ impl Printer {
                     return Ok(value.to_string());
                 }
                 if value.contains(['}', '$', '"', '\'', '\\', '`'])
-                    || value.chars().any(char::is_whitespace)
+                    || value.chars().any(|c| c.is_whitespace() || unseen(c))
                 {
                     Ok(quote_single(value))
                 } else {
@@ -1356,7 +1356,7 @@ fn bare_safe(value: &str) -> bool {
         && !value.starts_with('#')
         && !chars
             .iter()
-            .any(|c| c.is_whitespace() || "\"'`;&|<>(){}".contains(*c) || c.is_control())
+            .any(|c| c.is_whitespace() || "\"'`;&|<>(){}".contains(*c) || unseen(*c))
         && chars
             .iter()
             .enumerate()
@@ -1399,15 +1399,48 @@ fn raw_safe(value: &str) -> bool {
         && !value.starts_with('#')
         && !value
             .chars()
-            .any(|c| c.is_whitespace() || "\"';`".contains(c) || c.is_control())
+            .any(|c| c.is_whitespace() || "\"';`".contains(c) || unseen(c))
 }
 
 /// Text that can appear literally between double quotes.
 fn quoted_safe(value: &str) -> bool {
-    !value.is_empty()
-        && !value
-            .chars()
-            .any(|c| c == '"' || c == '$' || c.is_control())
+    !value.is_empty() && !value.chars().any(|c| c == '"' || c == '$' || unseen(c))
+}
+
+/// `Default_Ignorable_Code_Point` (Unicode 15.0, `DerivedCoreProperties.txt`),
+/// as sash's `legible.rs` reads it.
+const DEFAULT_IGNORABLE: [(u32, u32); 17] = [
+    (0x00AD, 0x00AD),
+    (0x034F, 0x034F),
+    (0x061C, 0x061C),
+    (0x115F, 0x1160),
+    (0x17B4, 0x17B5),
+    (0x180B, 0x180F),
+    (0x200B, 0x200F),
+    (0x202A, 0x202E),
+    (0x2060, 0x206F),
+    (0x3164, 0x3164),
+    (0xFE00, 0xFE0F),
+    (0xFEFF, 0xFEFF),
+    (0xFFA0, 0xFFA0),
+    (0xFFF0, 0xFFF8),
+    (0x1BCA0, 0x1BCA3),
+    (0x1D173, 0x1D17A),
+    (0xE0000, 0xE0FFF),
+];
+
+/// A character printed only as its `$'…'` escape: a control, or any other
+/// character SB4081 refuses in source text (DD142) — an invisible
+/// (`Default_Ignorable_Code_Point`) character, or the line or paragraph
+/// separator. Other whitespace, such as a no-break space, may stand in a
+/// string as written.
+fn unseen(c: char) -> bool {
+    let v = u32::from(c);
+    c.is_control()
+        || matches!(c, '\u{2028}' | '\u{2029}')
+        || DEFAULT_IGNORABLE
+            .iter()
+            .any(|&(lo, hi)| (lo..=hi).contains(&v))
 }
 
 /// Spell a decoded string as a `$'…'` cstring (DD115).
@@ -1424,7 +1457,8 @@ fn cstring(value: &str) -> String {
             c if (c as u32) < 0x20 || c as u32 == 0x7f => {
                 out.push_str(&format!("\\x{:02x}", c as u32))
             }
-            c if c.is_control() => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c if unseen(c) && (c as u32) > 0xffff => out.push_str(&format!("\\U{:08x}", c as u32)),
+            c if unseen(c) => out.push_str(&format!("\\u{:04x}", c as u32)),
             c => out.push(c),
         }
     }
@@ -1434,8 +1468,7 @@ fn cstring(value: &str) -> String {
 
 /// Spell a decoded string as a single-quoted or `$'…'` cstring (DD115).
 fn quote_single(value: &str) -> String {
-    let plain =
-        !value.is_empty() && !value.contains('\'') && !value.chars().any(|c| c.is_control());
+    let plain = !value.is_empty() && !value.contains('\'') && !value.chars().any(unseen);
     if plain || value.is_empty() {
         return format!("'{value}'");
     }
